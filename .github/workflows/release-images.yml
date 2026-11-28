@@ -63,7 +63,8 @@ on:
         type: string
         required: false
 
-# Candidates stage run-specific artifacts. Only Release and rolling-alias writes share a cross-ref lock.
+# Candidates stage run-specific artifacts. Publication and the scheduled Daily
+# readback share a cross-ref lock so the readback cannot observe a partial write.
 concurrency:
   group: release-candidate-${{ github.ref }}
   queue: max
@@ -73,10 +74,40 @@ permissions:
   packages: read
 
 jobs:
+  check-scheduled-daily:
+    name: check for an already-published scheduled Daily
+    if: github.repository == 'antgroup/ai-vision' && github.event_name == 'schedule'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    concurrency:
+      group: release-publication
+      queue: max
+    permissions:
+      contents: read
+    outputs:
+      unchanged: ${{ steps.baseline.outputs.unchanged }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: baseline
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/ci/release_publish.py check-scheduled-daily
+
   prepare:
+    needs: [check-scheduled-daily]
     if: >-
+      !cancelled() &&
       github.repository == 'antgroup/ai-vision' &&
-      !inputs.recover_formal_run_id && !inputs.recover_formal_run_attempt
+      !inputs.recover_formal_run_id && !inputs.recover_formal_run_attempt &&
+      (github.event_name != 'schedule' ||
+        (needs.check-scheduled-daily.result == 'success' &&
+          needs.check-scheduled-daily.outputs.unchanged == 'false'))
     name: resolve exact source and external dependency
     runs-on: ubuntu-22.04
     timeout-minutes: 15
@@ -313,7 +344,7 @@ jobs:
       CANDIDATE_TAG: ${{ needs.prepare.outputs.candidate_tag }}
       IMAGE: ${{ matrix.image }}
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         image: [aivision-be, aivision-fe, antcollector-gw, agentlens]
     steps:
@@ -460,7 +491,7 @@ jobs:
     runs-on: ${{ vars.AIVISION_E2E_DOCKER_LINUX_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 60
     strategy:
-      fail-fast: false
+      fail-fast: true
       max-parallel: 1
       matrix:
         backend: [oceanbase, seekdb]
@@ -573,10 +604,10 @@ jobs:
 
   personal:
     name: Personal Edition (linux/${{ matrix.architecture }})
-    needs: [prepare, assets, artifact-smoke]
+    needs: [prepare, acceptance]
     if: needs.prepare.outputs.personal_edition == 'true'
     strategy:
-      fail-fast: false
+      fail-fast: true
       max-parallel: 2
       matrix:
         include:
@@ -607,17 +638,8 @@ jobs:
           path: base-assets
       - uses: actions/download-artifact@v4
         with:
-          pattern: release-smoke-${{ github.run_attempt }}-*
-          path: base-receipts
-          merge-multiple: true
-      - uses: actions/download-artifact@v4
-        with:
-          name: cli-smoke-${{ github.run_attempt }}-windows-x64
-          path: base-receipts
-      - name: Freeze the distributed input after both database smokes
-        run: |
-          python3 scripts/ci/release_candidate.py freeze --base-only --directory base-assets \
-            --receipts base-receipts --output base-acceptance/candidate-acceptance.json
+          name: release-base-acceptance-${{ github.run_attempt }}
+          path: base-acceptance
       - name: Prepare space for the actual container images and archives
         run: |
           set -euo pipefail

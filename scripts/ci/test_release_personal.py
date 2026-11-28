@@ -95,13 +95,20 @@ class PersonalReleaseTests(unittest.TestCase):
                     module.freeze(self.directory, smokes, personal=receipts, **candidate)
                 path.write_bytes(original)
 
-    def test_personal_build_can_start_after_dual_database_but_final_freeze_requires_sources(self):
+    def test_personal_build_waits_for_sources_and_both_database_smokes(self):
         import yaml
 
         workflow = Path(__file__).resolve().parents[2] / ".github/workflows/release-images.yml"
         jobs = yaml.safe_load(workflow.read_text())["jobs"]
-        self.assertIn("artifact-smoke", jobs["personal"]["needs"])
-        self.assertIn("public-source-checks", jobs["acceptance"]["needs"])
+        acceptance = jobs["acceptance"]
+        self.assertCountEqual(acceptance["needs"], ["prepare", "assets", "artifact-smoke", "public-source-checks"])
+        for prerequisite in acceptance["needs"]:
+            self.assertIn(f"needs.{prerequisite}.result == 'success'", acceptance["if"])
+        personal = jobs["personal"]
+        self.assertCountEqual(personal["needs"], ["prepare", "acceptance"])
+        self.assertTrue(any(step.get("uses") == "actions/download-artifact@v4" and step.get("with") == {
+            "name": "release-base-acceptance-${{ github.run_attempt }}", "path": "base-acceptance",
+        } for step in personal["steps"]))
         self.assertTrue({"acceptance", "personal"} <= set(jobs["personal-acceptance"]["needs"]))
-        self.assertIn("personal-acceptance", jobs["publish-development"]["needs"])
-        self.assertIn("personal-acceptance", jobs["publish-stable"]["needs"])
+        for name in ("preflight", "publish-development", "publish-stable"):
+            self.assertIn("personal-acceptance", jobs[name]["needs"])

@@ -25,7 +25,7 @@ jobs:
     env:
       IMAGE_REPOSITORY: ${{ fromJSON(inputs.image_repositories)[matrix.image.name] }}
     strategy:
-      fail-fast: false
+      fail-fast: true
       max-parallel: 4
       matrix:
         image: ${{ fromJSON(inputs.images) }}

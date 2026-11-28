@@ -10,7 +10,7 @@ Native compilation is available through an [optional candidate workflow](../../.
 
 | Run | Source and version | Result after validation |
 | --- | --- | --- |
-| Scheduled Daily, 02:23 Asia/Shanghai | Exact event commit on the default `develop` branch. `VERSION-daily.YYYYMMDD` | Versioned prerelease with both Linux Personal Edition kits, plus the rolling `daily` entry |
+| Scheduled Daily, 02:23 Asia/Shanghai | Exact event commit on the default `develop` branch. `VERSION-daily.YYYYMMDD` | For a new source commit or the first Daily, a versioned prerelease with both Linux Personal Edition kits and an updated rolling `daily` entry |
 | Manual `daily`, default `publish=false` | Current default branch; `VERSION-daily.YYYYMMDD[.N]` | Frozen candidate assets and acceptance; no Release or product aliases |
 | Manual `dev`, default `publish=false` | Current default branch; `VERSION-dev.YYYYMMDD.RUN_NUMBER[.ATTEMPT]` | Frozen development candidate; no Release or product aliases |
 | Manual trial alias | Selected pushed branch; unique non-version alias and selected candidate channel | Candidate assets only; publication is rejected before version-tag writes |
@@ -18,7 +18,9 @@ Native compilation is available through an [optional candidate workflow](../../.
 | Manual `release_preview=true` | Selected branch and exact `VERSION` | Formal release qualification and frozen artifacts with publication disabled |
 | Push of a `v*` tag | Tag matches `VERSION` and identifies a commit in `main` history | Reviewed stable Release or RC prerelease after protected approval |
 
-GitHub schedules the Daily after this workflow reaches the default `develop` branch. The snapshot date comes from the original run creation time in Asia/Shanghai and stays fixed on reruns. Scheduled runs use revision `1`. After qualification, the workflow publishes the versioned prerelease, downloads and verifies its assets, then advances the rolling `daily` entry.
+GitHub schedules the Daily after this workflow reaches the default `develop` branch. Before preparing a candidate, the scheduled run checks whether the rolling `daily` entry already publishes the exact event commit. It skips the build when the linked versioned Release's checksummed manifest, both Git tags, and all five rolling image aliases agree. A different commit or a repository with neither a rolling Release nor a `daily` tag proceeds to qualification. Unavailable or inconsistent publication evidence stops the scheduled run. See [Daily and Dev publication recovery](#daily-and-dev-publication-recovery) for interrupted publications.
+
+The snapshot date comes from the original run creation time in Asia/Shanghai and stays fixed on reruns. Scheduled builds use revision `1`. After qualification, the workflow publishes the versioned prerelease, downloads and verifies its assets, then advances the rolling `daily` entry.
 
 An explicit `publish=true` manual Daily/Dev run still publishes after the same source and artifact gates. Use the separate promotion workflow to review a manual candidate and publish its frozen assets.
 
@@ -39,6 +41,8 @@ PRs select Linux basic checks by changed paths, including version/release PRs. I
 5. Verify anonymous access to all five public candidate image references. Run the full source checks with the staged owned images and the pinned SigNoz precision fixture. Deploy the packaged Linux amd64 CLI and exact release images separately against OceanBase CE and seekdb. Require health, authentication, OTLP ingestion and API readback (including native memory operations), recast persistence, image identity and cleanup checks.
 6. Freeze the exact asset sizes and hashes and both sanitized passed smoke receipts in `candidate-acceptance.json`. When the run includes Personal Edition, qualify both kits and add their receipts to final acceptance. Candidate-only runs stop after acceptance.
 7. During publication, validate candidate provenance and current remote state, tag the five public packages, publish the versioned Release, then download and compare its actual asset bytes before moving rolling aliases. Stable and RC additionally require reviewed notes and protected approval.
+
+A failure cancels the remaining jobs in the same image build, index assembly, packaged deployment smoke, or Personal Edition matrix. The source checks and packaged deployment checks run in parallel and must both pass before qualification proceeds to Personal Edition or publication.
 
 The public manifest pins five service images under `ghcr.io/antgroup/ai-vision/`. Publication applies product-version and rolling tags to the qualified `frontend`, `backend`, `ingest-gateway`, `diagnosis` and `data-backend` packages. The `data-backend` package carries a digest-pinned copy of an approved `ghcr.io/ob-labs/signoz-ob` index. `data_backend_mirror` records both references with the same digest. SigNoz owns its upstream tags and build evidence. The OceanBase CE and seekdb references remain pinned to their upstream images.
 
@@ -159,7 +163,8 @@ single-container edition with embedded seekdb. On a manual Daily run, select
 `personal_edition=true` and `publish=false` to qualify those same platforms.
 Formal previews also qualify the Windows x64 CLI alongside the Personal Edition
 and distributed artifacts. The native jobs consume the frozen distributed
-candidate after both database smokes pass.
+candidate and the base acceptance receipt from the same workflow attempt after
+the source checks and both database smokes pass.
 Both run actual installs from the candidate files and record packaged image and
 CLI identities and persistent first-use results. Each architecture also checks
 native memory operation readback on the packaged data backend. The final `release-assets`

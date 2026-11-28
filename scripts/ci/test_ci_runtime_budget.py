@@ -26,16 +26,15 @@ class RuntimeBudgetTests(unittest.TestCase):
         dispatch = document.get('on', document.get(True))['workflow_dispatch']['inputs']
         self.assertNotIn('include_openshell', dispatch)
         jobs = document['jobs']
-        self.assertEqual(jobs['prepare']['if'].strip(),
-                         f"github.repository == '{PUBLIC_REPOSITORY}' && "
-                         "!inputs.recover_formal_run_id && !inputs.recover_formal_run_attempt")
+        self.assertIn(f"github.repository == '{PUBLIC_REPOSITORY}'", jobs['prepare']['if'])
+        self.assertIn("!inputs.recover_formal_run_id && !inputs.recover_formal_run_attempt", jobs['prepare']['if'])
         self.assertNotIn('openshell', jobs)
         self.assertNotIn('source-checks', jobs)
         self.assertIn('public-data-backend', jobs['assets']['needs'])
         self.assertNotIn('if', jobs['assets'])
         self.assertNotIn('openshell-catalog', str(jobs['assets']['steps']))
 
-    def test_candidates_queue_per_ref_and_only_publishers_share_the_publication_queue(self):
+    def test_candidates_queue_per_ref_while_daily_readback_and_writes_share_a_queue(self):
         images, promote = workflow('release-images.yml'), workflow('promote-release.yml')
         jobs = images['jobs']
         publishers = (jobs['publish-stable'], jobs['recover-formal'],
@@ -45,6 +44,7 @@ class RuntimeBudgetTests(unittest.TestCase):
         gate = gates[0]
         self.assertEqual(images['concurrency'], {'group': 'release-candidate-${{ github.ref }}', 'queue': 'max'})
         self.assertEqual(gate, {'group': 'release-publication', 'queue': 'max'})
+        self.assertEqual(jobs['check-scheduled-daily']['concurrency'], gate)
         self.assertNotEqual(promote.get('concurrency', {}).get('group'), gate['group'])
         for name in ('prepare', 'build-services', 'build-backend', 'manifest', 'artifact-smoke', 'personal'):
             self.assertNotEqual(jobs[name].get('concurrency', {}).get('group'), gate['group'])

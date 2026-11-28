@@ -122,6 +122,21 @@ def caller_selected(job, plan):
 
 
 class WorkflowGateTests(unittest.TestCase):
+    def test_scheduled_daily_provenance_precedes_preparation_and_leaves_manual_path_open(self):
+        jobs = workflow("release-images.yml")["jobs"]
+        self.assertIn("check-scheduled-daily", jobs)
+        gate = jobs["check-scheduled-daily"]
+        self.assertIn("github.event_name == 'schedule'", gate["if"])
+        self.assertEqual(gate["permissions"], {"contents": "read"})
+        self.assertIn("release_publish.py check-scheduled-daily", str(gate["steps"]))
+        self.assertEqual(jobs["prepare"]["needs"], ["check-scheduled-daily"])
+        conditions = jobs["prepare"]["if"]
+        self.assertIn("!cancelled()", conditions)
+        self.assertIn("github.event_name != 'schedule'", conditions)
+        self.assertIn("needs.check-scheduled-daily.result == 'success'", conditions)
+        self.assertIn("needs.check-scheduled-daily.outputs.unchanged == 'false'", conditions)
+        self.assertNotIn("check-scheduled-daily", jobs["recover-formal"]["needs"])
+
     def test_daily_plan_uses_original_run_date_across_reruns_and_forwards_selection(self):
         images = workflow("release-images.yml")["jobs"]
         step = next(step for step in images["prepare"]["steps"] if step.get("id") == "plan")
@@ -211,6 +226,18 @@ class WorkflowGateTests(unittest.TestCase):
             self.assertIn("personal-acceptance", jobs[name]["needs"])
             self.assertIn("!inputs.release_preview", jobs[name]["if"])
 
+    def test_release_cancels_matrix_peers_when_qualification_is_already_blocked(self):
+        jobs = workflow("release-images.yml")["jobs"]
+        critical_jobs = {
+            "build": workflow("release-image-build.yml")["jobs"]["build"],
+            "manifest": jobs["manifest"],
+            "artifact-smoke": jobs["artifact-smoke"],
+            "personal": jobs["personal"],
+        }
+        for name, job in critical_jobs.items():
+            with self.subTest(job=name):
+                self.assertIs(job["strategy"]["fail-fast"], True)
+
     def test_stable_dependency_comes_from_the_versioned_lock(self):
         lock = json.loads((ROOT / "deploy/config/release-dependencies.json").read_text())
         self.assertRegex(lock["product_version"], r"^\d+\.\d+\.\d+$")
@@ -257,9 +284,8 @@ class WorkflowGateTests(unittest.TestCase):
 
     def test_public_daily_runs_full_source_checks_with_verified_candidate_images(self):
         jobs = workflow("release-images.yml")["jobs"]
-        self.assertEqual(jobs["prepare"]["if"].strip(),
-                         "github.repository == 'antgroup/ai-vision' && "
-                         "!inputs.recover_formal_run_id && !inputs.recover_formal_run_attempt")
+        self.assertIn("github.repository == 'antgroup/ai-vision'", jobs["prepare"]["if"])
+        self.assertIn("!inputs.recover_formal_run_id && !inputs.recover_formal_run_attempt", jobs["prepare"]["if"])
         self.assertNotIn("source-checks", jobs)
         self.assertNotIn("include_openshell", triggers(workflow("release-images.yml"))["workflow_dispatch"]["inputs"])
         full = jobs["public-source-checks"]

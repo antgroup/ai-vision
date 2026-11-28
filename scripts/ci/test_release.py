@@ -1336,6 +1336,70 @@ class DailyPublicationTests(unittest.TestCase):
         self.assertEqual(self.remote.releases["daily"]["body"], body)
         self.remote.events.clear()
 
+    def check_scheduled_daily(self, event_sha, *, event="schedule", verify_tag=None):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            with (patch.object(sys, "argv", ["release_publish.py", "check-scheduled-daily"]),
+                  patch.dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_REF="refs/heads/develop",
+                             GITHUB_SHA=event_sha, GITHUB_REPOSITORY=PUBLIC_REPOSITORY,
+                             GITHUB_OUTPUT=str(output)),
+                  patch("release_publish.api", side_effect=self.remote.api),
+                  patch("release_publish.subprocess.run", side_effect=self.remote.download),
+                  patch("release_publish.public_registry.verify_public_tag", side_effect=verify_tag) as registry):
+                publish_main()
+            return output.read_text(), [call.args for call in registry.call_args_list]
+
+    def test_scheduled_daily_skips_only_an_exact_published_source_with_matching_rolling_tags(self):
+        self.prepare()
+        self.remote.default_branch = "develop"
+        old_source = self.bundle_previous.plan["source_sha"]
+
+        output, reads = self.check_scheduled_daily(old_source)
+
+        self.assertEqual(output, "unchanged=true\n")
+        manifest = json.loads((self.bundle_previous.directory / "release-manifest.json").read_text())
+        self.assertCountEqual(reads, [(f"{package}:daily", manifest["images"][name])
+                                     for name, package in PACKAGES.items()])
+        self.assertEqual(self.check_scheduled_daily(SHA), ("unchanged=false\n", []))
+        self.assert_no_publication_writes()
+
+    def test_scheduled_daily_without_rolling_release_and_tag_builds_a_catchup(self):
+        self.prepare()
+        self.remote.default_branch = "develop"
+        del self.remote.releases["daily"], self.remote.tags["daily"]
+        self.assertEqual(self.check_scheduled_daily(SHA), ("unchanged=false\n", []))
+        self.assert_no_publication_writes()
+
+    def test_scheduled_daily_refuses_unverified_or_interrupted_rolling_state(self):
+        self.prepare()
+        self.remote.default_branch = "develop"
+        old_source = self.bundle_previous.plan["source_sha"]
+        tag = self.bundle_previous.plan["release_tag"]
+        with patch.dict(self.remote.tags, daily=SHA):
+            with self.assertRaisesRegex(ValueError, "release tag moved away"):
+                self.check_scheduled_daily(old_source)
+        with patch.dict(self.remote.tags, {tag: SHA}):
+            with self.assertRaisesRegex(ValueError, "release tag moved away"):
+                self.check_scheduled_daily(old_source)
+        with patch.dict(self.remote.assets[300], {"SHA256SUMS": b"invalid  release-manifest.json\n"}):
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                self.check_scheduled_daily(old_source)
+        with patch.dict(self.remote.releases):
+            del self.remote.releases[tag]
+            with self.assertRaisesRegex(ValueError, "published versioned Release provenance"):
+                self.check_scheduled_daily(old_source)
+        with patch.object(self.remote, "download", side_effect=RuntimeError("provenance unavailable")):
+            with self.assertRaisesRegex(RuntimeError, "provenance unavailable"):
+                self.check_scheduled_daily(old_source)
+        with self.assertRaisesRegex(ValueError, "rolling alias changed"):
+            self.check_scheduled_daily(old_source, verify_tag=ValueError("rolling alias changed"))
+        with self.assertRaisesRegex(ValueError, "schedule"):
+            self.check_scheduled_daily(old_source, event="workflow_dispatch")
+        del self.remote.releases["daily"]
+        with self.assertRaisesRegex(ValueError, "no published rolling Release provenance"):
+            self.check_scheduled_daily(old_source)
+        self.assert_no_publication_writes()
+
     def test_failed_edit_after_daily_tag_move_is_repaired_with_frozen_assets(self):
         self.prepare(
             incoming={"version": "0.6.0", "snapshot_date": "20261127"},
