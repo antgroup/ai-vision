@@ -200,6 +200,7 @@ interface NativeTraceDetailProps {
   /** Labs MCP/decision APIs are reachable; public trace links must pass false. */
   labsApi?: boolean
   showHeaderActions?: boolean
+  shareBanner?: React.ReactNode
 }
 
 const KNOWN_IO_KEYS = new Set([
@@ -296,6 +297,7 @@ export function NativeTraceDetail({
   traceData: externalTraceData,
   labsApi = true,
   showHeaderActions = true,
+  shareBanner,
 }: NativeTraceDetailProps) {
   const { t, i18n } = useTranslation()
   const pricingCurrency = usePricingCurrency()
@@ -1171,6 +1173,7 @@ export function NativeTraceDetail({
           </div>
         ) : (
           <div className="flex h-full flex-col">
+            {shareBanner}
             {/* Header */}
             <div className="flex shrink-0 items-center justify-between border-b p-4 max-lg:flex-wrap max-lg:gap-2">
               <div className="min-w-0 flex-1">

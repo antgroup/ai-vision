@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Locator } from "@playwright/test"
 import { mcpPage, prepare, trace, uiText } from "./traceLabs.fixtures"
 
 test.use({ timezoneId: "UTC" })
@@ -16,6 +16,19 @@ const session = {
   io: sessionIO,
   timeRange,
 }
+async function expectUncoveredText(locator: Locator) {
+  await expect
+    .poll(() =>
+      locator.evaluate((element) => {
+        const { x, y, width, height } = element.getBoundingClientRect()
+        return element.contains(
+          element.ownerDocument.elementFromPoint(x + width / 2, y + height / 2)
+        )
+      })
+    )
+    .toBe(true)
+}
+
 const cases = [
   {
     name: "one-hour Trace expiration",
@@ -117,6 +130,10 @@ for (const scenario of cases) {
       })
     )
 
+    await page.route(`**/api/v1/share/trace/${trace.traceId}?*`, (route) =>
+      route.fulfill({ json: { code: 0, data: trace } })
+    )
+
     const params = new URLSearchParams({
       spaceId: "space-a",
       agent: "Codex",
@@ -163,6 +180,16 @@ for (const scenario of cases) {
     await expect(banner).not.toContainText(/7 days|Invalid Date/)
     if (expected) await expect(banner).toContainText(expected)
     else await expect(banner).not.toContainText("Expires at")
+    await expectUncoveredText(banner)
+
+    if (type === "session" && expected) {
+      await page.getByTitle(uiText(language, "traceLabels.traceDetail")).click()
+      const drilldownBanner = page
+        .getByTestId("native-trace-detail")
+        .getByText(/^Shared by Reviewer · /)
+      await expect(drilldownBanner).toContainText(expected)
+      await expectUncoveredText(drilldownBanner)
+    }
     expect(creator.unexpected).toEqual([])
   })
 }
