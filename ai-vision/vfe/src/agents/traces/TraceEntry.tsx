@@ -89,17 +89,18 @@ function TraceContent() {
     isCustom,
     fromTimestamp: customFrom,
     toTimestamp: customTo,
-    manualRefreshTick,
+    queryRefreshTick,
   } = useTimeFilter()
   const spaceId = currentSpace?.id ?? ""
-  const { fromTimestamp, toTimestamp } = useMemo(() => {
+  // Re-anchor preset bounds on both timer and manual refreshes.
+  const { fromTimestamp, toTimestamp, refreshTick } = useMemo(() => {
     const { from, to } = getPresetTimeWindow(timeRange)
     return {
       fromTimestamp: isCustom && customFrom ? customFrom : from,
       toTimestamp: isCustom && customTo ? customTo : to,
+      refreshTick: queryRefreshTick,
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timeRange, isCustom, customFrom, customTo, manualRefreshTick])
+  }, [timeRange, isCustom, customFrom, customTo, queryRefreshTick])
 
   const [searchParams, setSearchParams] = useSearchParams()
   const initialSearchTraceId = searchParams.get("query_traceid") || ""
@@ -449,7 +450,7 @@ function TraceContent() {
           agentProduct={agentProduct}
           spaceId={spaceId}
           timeRange={effectiveTimeRange}
-          refreshTick={manualRefreshTick}
+          refreshTick={refreshTick}
           initialSearchTraceId={initialSearchTraceId}
           selectedTraceId={selectedTraceId}
           selectedTraceTimeRange={selectedTraceTimeRange}
@@ -466,7 +467,7 @@ function TraceContent() {
     agentUuid: currentAgent?.uuid ?? null,
     spaceId,
     timeRange: effectiveTimeRange,
-    refreshTick: manualRefreshTick,
+    refreshTick,
     initialSearchTraceId,
     selectedTraceId,
     selectedTraceTimeRange,
