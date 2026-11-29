@@ -3,12 +3,29 @@ import { useTranslation } from "react-i18next"
 
 import type { TableColumn } from "@/lib/schemas/observability"
 
+function sortableDuration(value: unknown): number | bigint | null {
+  if (typeof value === "bigint") return value
+  if (typeof value === "number") return Number.isFinite(value) ? value : null
+  if (typeof value !== "string") return null
+
+  const text = value.trim()
+  if (!text) return null
+  const duration = Number(text)
+  if (!Number.isFinite(duration)) return null
+  // Integer telemetry can arrive as a string to avoid JSON number rounding.
+  if (Number.isInteger(duration) && !Number.isSafeInteger(duration)) {
+    const integer = /^([+-]?\d+)(?:\.0*)?$/.exec(text)
+    if (integer) return BigInt(integer[1])
+  }
+  return duration
+}
+
 export function useTableControls(
   rows: Record<string, unknown>[],
   columns: TableColumn[],
   initialPageSize = 10,
   initialShowAll = false,
-  defaultSortKey?: string,
+  defaultSortKey?: string
 ) {
   const { t } = useTranslation()
   const standardPageSizes = [5, 10, 20, 50]
@@ -34,11 +51,11 @@ export function useTableControls(
               c.key === "time" ||
               c.key === "timestamp" ||
               c.key === "cost_ms" ||
-              c.key.endsWith("_tokens"),
+              c.key.endsWith("_tokens")
           )
-          .map((c) => c.key),
+          .map((c) => c.key)
       ),
-    [columns],
+    [columns]
   )
 
   const handleSort = useCallback(
@@ -51,20 +68,36 @@ export function useTableControls(
       }
       setPage(1)
     },
-    [sortKey, setPage],
+    [sortKey, setPage]
   )
 
+  const sortDurations = columns.some(
+    (column) => column.key === sortKey && column.data_type === "duration"
+  )
   const sortedRows = useMemo(() => {
     if (!sortKey) return rows
+    if (sortDurations) {
+      const direction = sortDirection === "asc" ? 1 : -1
+      return rows
+        .map((row) => ({ row, duration: sortableDuration(row[sortKey]) }))
+        .sort(({ duration: a }, { duration: b }) => {
+          if (a === null) return b === null ? 0 : 1
+          if (b === null) return -1
+          if (a < b) return -direction
+          if (a > b) return direction
+          return 0
+        })
+        .map(({ row }) => row)
+    }
     return [...rows].sort((a, b) => {
       const comparison = String(a[sortKey] ?? "").localeCompare(
         String(b[sortKey] ?? ""),
         undefined,
-        { numeric: true },
+        { numeric: true }
       )
       return sortDirection === "asc" ? comparison : -comparison
     })
-  }, [rows, sortDirection, sortKey])
+  }, [rows, sortDirection, sortDurations, sortKey])
 
   const filteredRows = useMemo(() => {
     if (!searchText) return sortedRows
@@ -77,7 +110,7 @@ export function useTableControls(
           val !== undefined &&
           String(val).toLowerCase().includes(lower)
         )
-      }),
+      })
     )
   }, [sortedRows, searchText, columns])
 
@@ -92,7 +125,7 @@ export function useTableControls(
       setSearchText(text)
       setPage(1)
     },
-    [setPage],
+    [setPage]
   )
 
   return {
