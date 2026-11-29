@@ -70,6 +70,7 @@ interface RawTraceVariablePickerProps {
   onOpenChange: (open: boolean) => void
   sample: unknown
   samples?: Array<{ trace_id: string; test_input: Record<string, unknown> }>
+  activeTraceId?: string
   onActiveTraceChange?: (traceId: string) => void
   onRequestTrace?: (traceId: string) => void
   traceLoading?: boolean
@@ -1176,6 +1177,7 @@ export function TraceIdInput({
   const request = () => {
     const traceId = draft.trim()
     if (!traceId) return
+    setDraft(traceId)
     onRequest(traceId)
     setOpen(false)
   }
@@ -1272,6 +1274,7 @@ export function TraceIdInput({
                   value={sample.trace_id}
                   data-checked={sample.trace_id === value}
                   onSelect={() => {
+                    setDraft(sample.trace_id)
                     onSelect(sample.trace_id)
                     setOpen(false)
                   }}
@@ -1362,6 +1365,7 @@ export function RawTraceVariablePicker({
   onOpenChange,
   sample,
   samples,
+  activeTraceId: controlledTraceId,
   onActiveTraceChange,
   onRequestTrace,
   traceLoading = false,
@@ -1380,7 +1384,8 @@ export function RawTraceVariablePicker({
         ]
       : []
   }, [sample, samples])
-  const [activeTraceId, setActiveTraceId] = useState("")
+  const [localTraceId, setLocalTraceId] = useState("")
+  const activeTraceId = controlledTraceId ?? localTraceId
   const activeSample = activeTraceId
     ? traceSamples.find((item) => item.trace_id === activeTraceId)
     : traceSamples[0]
@@ -1458,14 +1463,13 @@ export function RawTraceVariablePicker({
   /* eslint-disable react-hooks/set-state-in-effect -- reset local picker state when a new sample opens. */
   useEffect(() => {
     if (!open || traceSamples.length === 0) return
-    if (!activeTraceId) {
+    if (controlledTraceId === undefined && !activeTraceId) {
       const nextTraceId = traceSamples[0]?.trace_id
       if (!nextTraceId) return
-      setActiveTraceId(nextTraceId)
+      setLocalTraceId(nextTraceId)
       onActiveTraceChange?.(nextTraceId)
       return
     }
-    if (!traceSamples.some((item) => item.trace_id === activeTraceId)) return
     if (spans.length === 0) return
     setSelectedIndex(0)
     setSelectedPath([])
@@ -1490,6 +1494,7 @@ export function RawTraceVariablePicker({
   }, [
     activeSample?.trace_id,
     activeTraceId,
+    controlledTraceId,
     onActiveTraceChange,
     open,
     expressionMode,
@@ -1499,13 +1504,17 @@ export function RawTraceVariablePicker({
   ])
 
   const selectTrace = (traceId: string) => {
-    setActiveTraceId(traceId)
+    if (controlledTraceId === undefined) setLocalTraceId(traceId)
     onActiveTraceChange?.(traceId)
   }
 
   const requestTrace = (traceId: string) => {
     const normalized = traceId.trim()
     if (!normalized) return
+    if (controlledTraceId !== undefined && onRequestTrace) {
+      onRequestTrace(normalized)
+      return
+    }
     selectTrace(normalized)
     if (!traceSamples.some((sample) => sample.trace_id === normalized)) {
       onRequestTrace?.(normalized)
