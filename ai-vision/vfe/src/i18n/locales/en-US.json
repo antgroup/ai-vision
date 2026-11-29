@@ -4401,7 +4401,8 @@
     "invalidTitle": "Invalid link",
     "missingSignature": "Required signature parameters are missing. Use the complete link.",
     "failedTitle": "Unable to open link",
-    "invalidDescription": "The link is invalid or has expired."
+    "invalidDescription": "The link is invalid or has expired.",
+    "retryDescription": "Check your connection or try again in a moment."
   },
   "modelSpan": {
     "chat": "Model chat",

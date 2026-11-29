@@ -5,6 +5,7 @@ let isRedirecting = false
 
 type RequestOptions = RequestInit & {
   skipAuthRedirect?: boolean
+  skipAuthRefresh?: boolean
 }
 
 type TokenRefreshResult =
@@ -135,7 +136,11 @@ export async function fetchWithSession(
   path: string,
   options: RequestOptions = {}
 ): Promise<Response> {
-  const { skipAuthRedirect = false, ...requestOptions } = options
+  const {
+    skipAuthRedirect = false,
+    skipAuthRefresh = false,
+    ...requestOptions
+  } = options
   const send = () => {
     const headers = new Headers(requestOptions.headers)
     if (!headers.has("Content-Type"))
@@ -156,7 +161,7 @@ export async function fetchWithSession(
   }
   let response = await send()
 
-  if (response.status === 401) {
+  if (response.status === 401 && !skipAuthRefresh) {
     requestOptions.signal?.throwIfAborted()
     const refreshResult = await refreshAccessToken()
     requestOptions.signal?.throwIfAborted()

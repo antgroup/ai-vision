@@ -4401,7 +4401,8 @@
     "invalidTitle": "無効なリンク",
     "missingSignature": "リンクに必要な署名パラメーターがありません。完全なリンクを使用してください。",
     "failedTitle": "リンクを開けません",
-    "invalidDescription": "リンクが無効か、有効期限が切れています。"
+    "invalidDescription": "リンクが無効か、有効期限が切れています。",
+    "retryDescription": "ネットワーク接続を確認するか、しばらくしてから再試行してください。"
   },
   "modelSpan": {
     "chat": "モデル対話",

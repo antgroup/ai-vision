@@ -3,9 +3,13 @@ import { useMemo } from "react"
 import { useSearchParams } from "react-router-dom"
 import { useQuery } from "@tanstack/react-query"
 
-import { api } from "@/lib/api"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useLinkTheme } from "@/hooks/use-link-theme"
+import { SignedLinkMessage } from "@/components/traces/shared/SignedLinkMessage"
+import {
+  getSignedLink,
+  isInvalidSignedLinkError,
+} from "@/components/traces/shared/signedLink"
 import { TraceLinkShell } from "@/components/traces/shared/TraceLinkShell"
 import { ObservationDetailPanel } from "@/components/traces-lf"
 import type { DisplayExchangeRates } from "@/features/model-pricing/currency"
@@ -46,23 +50,6 @@ function ObservationLinkLoading({ embedded }: { embedded: boolean }) {
   )
 }
 
-function ObservationLinkMessage({
-  title,
-  message,
-}: {
-  title: string
-  message: string
-}) {
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-6">
-      <div className="w-full max-w-xl rounded-lg border bg-card p-6 text-center shadow-sm">
-        <h1 className="text-lg font-semibold text-foreground">{title}</h1>
-        <p className="mt-2 text-sm text-muted-foreground">{message}</p>
-      </div>
-    </div>
-  )
-}
-
 export default function ObservationLinkPage() {
   const { t } = useTranslation()
   const [searchParams] = useSearchParams()
@@ -78,15 +65,16 @@ export default function ObservationLinkPage() {
     return params.toString()
   }, [payload, sig])
 
-  const { data, isLoading } = useQuery({
+  const { data, error, isLoading, refetch } = useQuery({
     queryKey: ["observationLinkDetail", payload, sig],
-    queryFn: () =>
-      api.get<ApiResponse<ObservationLinkDetailResponse>>(
+    queryFn: ({ signal }) =>
+      getSignedLink<ApiResponse<ObservationLinkDetailResponse>>(
         `/observation-link/detail?${queryString}`,
-        { skipAuthRedirect: true }
+        signal
       ),
     enabled: !!payload && !!sig,
     retry: false,
+    networkMode: "always",
   })
 
   const detail = isSuccess<ObservationLinkDetailResponse>(data)
@@ -95,7 +83,7 @@ export default function ObservationLinkPage() {
 
   if (!payload || !sig) {
     return (
-      <ObservationLinkMessage
+      <SignedLinkMessage
         title={t("linkPage.invalidTitle")}
         message={t("linkPage.missingSignature")}
       />
@@ -107,10 +95,14 @@ export default function ObservationLinkPage() {
   }
 
   if (!detail) {
+    const invalid = isInvalidSignedLinkError(error)
     return (
-      <ObservationLinkMessage
+      <SignedLinkMessage
         title={t("linkPage.failedTitle")}
-        message={data?.message || t("linkPage.invalidDescription")}
+        message={t(
+          invalid ? "linkPage.invalidDescription" : "linkPage.retryDescription"
+        )}
+        onRetry={invalid ? undefined : () => void refetch()}
       />
     )
   }

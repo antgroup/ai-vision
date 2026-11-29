@@ -4398,7 +4398,8 @@
     "invalidTitle": "链接无效",
     "missingSignature": "链接缺少必要的签名参数，请使用完整链接。",
     "failedTitle": "无法打开链接",
-    "invalidDescription": "链接无效或已过期。"
+    "invalidDescription": "链接无效或已过期。",
+    "retryDescription": "请检查网络连接，或稍后重试。"
   },
   "modelSpan": {
     "chat": "模型对话",
