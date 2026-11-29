@@ -1506,6 +1506,14 @@ test("the guide keeps keyboard focus when MCP configuration fails and can contin
     "trend",
     "operations",
   ])
+  // Trace details start reading the configuration before the drawer opens.
+  const configResponse = Promise.withResolvers<void>()
+  let configRequestHeld = false
+  await page.route("**/labs/mcp/configs", async (route) => {
+    configRequestHeld = true
+    await configResponse.promise
+    await route.fallback()
+  })
   await page.locator('[data-product-guide="trace-row"]').click()
   await page
     .locator('[data-product-guide="mcp-summary"]')
@@ -1534,11 +1542,6 @@ test("the guide keeps keyboard focus when MCP configuration fails and can contin
   await card
     .getByRole("button", { name: text("actions.importConfig"), exact: true })
     .click()
-  const configResponse = Promise.withResolvers<void>()
-  await page.route("**/labs/mcp/configs?*", async (route) => {
-    await configResponse.promise
-    await route.fallback()
-  })
   const config = page.locator('[data-product-guide="mcp-config"]')
   const continueToDiagnosis = card.getByRole("button", {
     name: text("actions.continueToDiagnosis"),
@@ -1546,6 +1549,7 @@ test("the guide keeps keyboard focus when MCP configuration fails and can contin
   })
   try {
     await page.locator('[data-product-guide="mcp-config-open"]').click()
+    await expect.poll(() => configRequestHeld).toBe(true)
     await expect(card).toContainText(text("steps.mcpConfigLoading"))
     await continueToDiagnosis.focus()
     await expect(continueToDiagnosis).toBeFocused()
