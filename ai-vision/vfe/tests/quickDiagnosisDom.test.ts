@@ -6,21 +6,34 @@ import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { JSDOM } from "jsdom"
 import React, { act, createElement, useState } from "react"
-import { createRoot } from "react-dom/client"
 import ts from "typescript"
 const require = createRequire(import.meta.url)
-// Initialize the actual Query runtime in browser mode so refetchInterval is exercised.
+// Initialize React DOM input events and Query refetch intervals in browser mode.
 const bootstrapDOM = new JSDOM("", { url: "https://test.invalid" })
-const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window")
-Object.defineProperty(globalThis, "window", {
-  configurable: true,
-  value: bootstrapDOM.window,
-  writable: true,
-})
+const domGlobals = {
+  window: bootstrapDOM.window,
+  document: bootstrapDOM.window.document,
+}
+const originalDOMGlobals = new Map<string, PropertyDescriptor | undefined>()
+for (const [name, value] of Object.entries(domGlobals)) {
+  originalDOMGlobals.set(
+    name,
+    Object.getOwnPropertyDescriptor(globalThis, name)
+  )
+  Object.defineProperty(globalThis, name, {
+    configurable: true,
+    value,
+    writable: true,
+  })
+}
+const { createRoot } =
+  require("react-dom/client") as typeof import("react-dom/client")
 const { QueryClient, QueryClientProvider } =
   require("@tanstack/react-query") as typeof import("@tanstack/react-query")
-if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow)
-else Reflect.deleteProperty(globalThis, "window")
+for (const [name, descriptor] of originalDOMGlobals) {
+  if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+  else Reflect.deleteProperty(globalThis, name)
+}
 bootstrapDOM.window.close()
 const sourceRoot = fileURLToPath(new URL("../src/", import.meta.url))
 function load(
@@ -401,211 +414,6 @@ test("real diagnosis panel runs a saved rule, locks double click, runs again and
     assert.equal(
       client.getQueryData(["quick-task", "user:space:agent", "t2"]),
       undefined
-    )
-  } finally {
-    await act(async () => root.unmount())
-    client.clear()
-    dom.window.close()
-    for (const [name, descriptor] of originals) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
-      else Reflect.deleteProperty(globalThis, name)
-    }
-  }
-})
-
-test("feedback visibility pending keeps editor read-only until protected GET confirms, then remains immutable", async () => {
-  const dom = new JSDOM("<div id='root'></div>", {
-    url: "https://test.invalid",
-  })
-  const originals = new Map<string, PropertyDescriptor | undefined>()
-  for (const [name, value] of Object.entries({
-    window: dom.window,
-    document: dom.window.document,
-    navigator: dom.window.navigator,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  })) {
-    originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
-    Object.defineProperty(globalThis, name, {
-      configurable: true,
-      value,
-      writable: true,
-    })
-  }
-  originals.set("fetch", Object.getOwnPropertyDescriptor(globalThis, "fetch"))
-  let visible = false,
-    writes = 0,
-    reads = 0
-  const record = {
-    uuid: "r",
-    task_uuid: "t",
-    job_uuid: "j",
-    diagnoser_uuid: "rule",
-    diagnoser_version: "1",
-    target_type: "trace",
-    target_id: "trace-a",
-    owner_id: null,
-    exp_ver_id: "",
-    verdict: "bad",
-    summary: "Frozen finding",
-    metrics: [],
-    execution: { status: "succeeded", code: "", msg: "", evidence: {} },
-    trace_snapshot: {},
-    review_status: "pending",
-    feedback: null,
-    reviewed_by: null,
-    reviewed_at: null,
-    diagnosed_at: "2026-01-01",
-    target_created_at: "2026-01-01",
-    definition_source: "task_snapshot",
-    definition: {
-      uuid: "rule",
-      name: "Frozen",
-      key: "tool_success",
-      metrics: [],
-      score_role: "signal",
-      weight: 0,
-    },
-    can_feedback: true,
-  }
-  globalThis.fetch = async (url, init) => {
-    const path = String(url)
-    if (path.endsWith("/feedback") && init?.method === "POST") {
-      writes++
-      return Response.json(
-        {
-          code: 0,
-          message: "success",
-          data: { ...record, review_status: "confirmed" },
-          meta: { visibility: "pending" },
-        },
-        { status: 202 }
-      )
-    }
-    if (path.endsWith("records/r")) {
-      reads++
-      return Response.json({
-        code: 0,
-        message: "success",
-        data: visible
-          ? { ...record, review_status: "confirmed", can_feedback: false }
-          : record,
-      })
-    }
-    if (path.includes("/projection"))
-      return Response.json({
-        code: 0,
-        message: "success",
-        data: {
-          projection_kind: "semantic",
-          steps: [],
-          user_query: "Question",
-        },
-      })
-    throw Error(`Unexpected request ${path}`)
-  }
-  const client = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false, gcTime: Infinity },
-      mutations: { gcTime: Infinity },
-    },
-  })
-  const { TraceTranscriptDrawer } = load(
-    "components/diagnose/badcase-detail/TraceTranscriptDrawer.tsx",
-    new Map(),
-    {
-      "@/contexts/SpaceContext": {
-        useSpace: () => ({ currentSpace: { id: "space", permissions: [] } }),
-      },
-      "@/contexts/UserContext": {
-        useUser: () => ({ user: { user_uuid: "user" } }),
-      },
-      "@/i18n": { isChineseLocale: () => true },
-      sonner: { toast: { info: () => {}, success: () => {}, error: () => {} } },
-    }
-  ) as { TraceTranscriptDrawer: React.ComponentType<Record<string, unknown>> }
-  const root = createRoot(dom.window.document.getElementById("root")!)
-  try {
-    await act(async () => {
-      root.render(
-        createElement(
-          QueryClientProvider,
-          { client },
-          createElement(TraceTranscriptDrawer, {
-            recordUuid: "r",
-            agentUuid: "agent",
-            onClose: () => {},
-          })
-        )
-      )
-      await tick()
-    })
-    await act(async () => {
-      await tick()
-    })
-    const confirm = Array.from(
-      dom.window.document.querySelectorAll("button")
-    ).find((b) => b.textContent === "diagnose.badcase.feedbackConfirm")!
-    assert.ok(confirm)
-    await act(async () => confirm.click())
-    const submit = Array.from(
-      dom.window.document.querySelectorAll("button")
-    ).find((b) => b.textContent === "diagnose.badcase.feedbackSubmit")!
-    await act(async () => {
-      submit.click()
-      await tick()
-    })
-    assert.equal(writes, 1)
-    assert.match(dom.window.document.body.textContent ?? "", /feedbackSyncing/)
-    assert.equal(
-      Array.from(dom.window.document.querySelectorAll("button")).some(
-        (b) => b.textContent === "diagnose.badcase.feedbackSubmit"
-      ),
-      false
-    )
-    assert.equal(
-      (
-        client.getQueryData([
-          "diagnosis-record",
-          "space",
-          "r",
-          "agent",
-          "user",
-        ]) as { review_status: string }
-      ).review_status,
-      "pending"
-    )
-    visible = true
-    await act(async () => {
-      await client.invalidateQueries({
-        queryKey: ["diagnosis-record", "space", "r"],
-      })
-      await tick()
-    })
-    await act(async () => {
-      await tick()
-    })
-    assert.ok(reads >= 3)
-    assert.doesNotMatch(
-      dom.window.document.body.textContent ?? "",
-      /feedbackSyncing/
-    )
-    assert.equal(
-      Array.from(dom.window.document.querySelectorAll("button")).some(
-        (b) => b.textContent === "diagnose.badcase.feedbackConfirm"
-      ),
-      false
-    )
-    assert.equal(
-      (
-        client.getQueryData([
-          "diagnosis-record",
-          "space",
-          "r",
-          "agent",
-          "user",
-        ]) as { review_status: string }
-      ).review_status,
-      "confirmed"
     )
   } finally {
     await act(async () => root.unmount())
@@ -1073,7 +881,13 @@ function transcriptRecord(
   }
 }
 
-function loadTranscriptDrawer() {
+function loadTranscriptDrawer(
+  toast: Partial<
+    Record<"info" | "success" | "error", (message: string) => void>
+  > = {}
+) {
+  const SheetPart = ({ children }: { children: React.ReactNode }) =>
+    createElement("div", null, children)
   return load(
     "components/diagnose/badcase-detail/TraceTranscriptDrawer.tsx",
     new Map(),
@@ -1085,7 +899,18 @@ function loadTranscriptDrawer() {
         useUser: () => ({ user: { user_uuid: "user" } }),
       },
       "@/i18n": { isChineseLocale: () => true },
-      sonner: { toast: { info: () => {}, success: () => {}, error: () => {} } },
+      "@/components/ui/sheet": {
+        Sheet: SheetPart,
+        SheetContent: SheetPart,
+        SheetTitle: SheetPart,
+      },
+      "@/components/ui/input": {
+        Input: (props: React.ComponentProps<"input">) =>
+          createElement("input", props),
+      },
+      sonner: {
+        toast: { info: () => {}, success: () => {}, error: () => {}, ...toast },
+      },
     }
   ).TraceTranscriptDrawer as React.ComponentType<Record<string, unknown>>
 }
@@ -1096,6 +921,259 @@ function deferredResponse() {
     resolveResponse = resolve
   })
   return { promise, resolve: resolveResponse }
+}
+
+const feedbackButtons = {
+  confirm: "diagnose.badcase.feedbackConfirm",
+  cannotJudge: "diagnose.badcase.feedbackCannotJudge",
+  submit: "diagnose.badcase.feedbackSubmit",
+}
+
+function feedbackRemark(dom: JSDOM) {
+  return dom.window.document.querySelector<HTMLInputElement>(
+    'input[placeholder^="diagnose.badcase."]'
+  )
+}
+
+async function enterFeedbackRemark(dom: JSDOM, remark: string) {
+  const input = feedbackRemark(dom)
+  assert.ok(input, "selecting a verdict opens the remark field")
+  const setValue = Object.getOwnPropertyDescriptor(
+    dom.window.HTMLInputElement.prototype,
+    "value"
+  )?.set
+  assert.ok(setValue)
+  await act(async () => {
+    setValue.call(input, remark)
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }))
+  })
+}
+
+test("a failed feedback write preserves the draft for retry and a successful write clears it", async () => {
+  await withQuickDOM(async ({ dom, render, settle, button }) => {
+    const record = transcriptRecord({}, { can_feedback: true })
+    const firstWrite = deferredResponse()
+    const writes: unknown[] = []
+    const messages: string[] = []
+    globalThis.fetch = async (url, init) => {
+      const path = String(url)
+      if (path.endsWith("/records/record-safe")) return success(record)
+      if (
+        path.endsWith("/records/record-safe/feedback") &&
+        init?.method === "POST"
+      ) {
+        const payload = JSON.parse(String(init.body))
+        writes.push(payload)
+        return writes.length === 1
+          ? firstWrite.promise
+          : success({ ...record, ...payload })
+      }
+      throw Error(`Unexpected request ${path}`)
+    }
+    const Drawer = loadTranscriptDrawer({
+      success: (message) => messages.push(message),
+      error: (message) => messages.push(message),
+    })
+    await render(
+      createElement(Drawer, {
+        recordUuid: record.uuid,
+        agentUuid: "agent",
+        onClose: () => {},
+      })
+    )
+    await act(async () => button(feedbackButtons.cannotJudge).click())
+    const remark = "Need the original source to verify."
+    await enterFeedbackRemark(dom, remark)
+    await act(async () => button(feedbackButtons.submit).click())
+    await settle()
+    assert.equal(writes.length, 1)
+    assert.equal(button(feedbackButtons.submit)?.disabled, true)
+    assert.equal(feedbackRemark(dom)?.value, remark)
+    assert.equal(feedbackRemark(dom)?.disabled, true)
+    await act(async () =>
+      firstWrite.resolve(
+        Response.json({ code: 503, message: "Unavailable" }, { status: 503 })
+      )
+    )
+    await settle()
+
+    assert.deepEqual(messages, ["diagnose.badcase.feedbackFailed"])
+    assert.equal(
+      button(feedbackButtons.cannotJudge).getAttribute("aria-pressed"),
+      "true"
+    )
+    assert.equal(feedbackRemark(dom)?.value, remark)
+    assert.equal(feedbackRemark(dom)?.disabled, false)
+    assert.equal(button(feedbackButtons.submit)?.disabled, false)
+    await act(async () => button(feedbackButtons.submit).click())
+    await settle()
+
+    const payload = { review_status: "cannotJudge", feedback: { remark } }
+    assert.deepEqual(writes, [payload, payload])
+    assert.deepEqual(messages, [
+      "diagnose.badcase.feedbackFailed",
+      "diagnose.badcase.feedbackSuccess",
+    ])
+    assert.equal(button(feedbackButtons.submit), undefined)
+    assert.equal(feedbackRemark(dom), null)
+    await act(async () => button(feedbackButtons.cannotJudge).click())
+    assert.equal(feedbackRemark(dom)?.value, "")
+  })
+})
+
+for (const outcome of ["202 accepted", "503 visibility timeout"]) {
+  test(`feedback ${outcome} blocks duplicate writes until the protected read confirms it`, async () => {
+    await withQuickDOM(async ({ dom, client, render, settle, button }) => {
+      const record = transcriptRecord({}, { can_feedback: true })
+      const confirmed = {
+        ...record,
+        review_status: "confirmed",
+        can_feedback: false,
+      }
+      let visible = false
+      let writes = 0
+      let reads = 0
+      globalThis.fetch = async (url, init) => {
+        const path = String(url)
+        if (
+          path.endsWith("/records/record-safe/feedback") &&
+          init?.method === "POST"
+        ) {
+          writes++
+          return outcome === "202 accepted"
+            ? Response.json(
+                { code: 0, data: confirmed, meta: { visibility: "pending" } },
+                { status: 202 }
+              )
+            : Response.json(
+                { code: 5031, message: "Visibility timeout" },
+                { status: 503 }
+              )
+        }
+        if (path.endsWith("/records/record-safe")) {
+          reads++
+          return success(visible ? confirmed : record)
+        }
+        throw Error(`Unexpected request ${path}`)
+      }
+      const Drawer = loadTranscriptDrawer()
+      await render(
+        createElement(Drawer, {
+          recordUuid: record.uuid,
+          agentUuid: "agent",
+          onClose: () => {},
+        })
+      )
+      await act(async () => button(feedbackButtons.confirm).click())
+      await act(async () => button(feedbackButtons.submit).click())
+      await settle()
+
+      const body = dom.window.document.body
+      assert.match(body.textContent ?? "", /feedbackSyncing/)
+      assert.match(body.textContent ?? "", /feedbackReadOnly/)
+      assert.equal(button(feedbackButtons.confirm), undefined)
+      assert.equal(button(feedbackButtons.submit), undefined)
+      assert.equal(writes, 1)
+      assert.ok(reads >= 2, "the protected read is retried after acceptance")
+
+      visible = true
+      await act(async () => {
+        await client.invalidateQueries({
+          queryKey: ["diagnosis-record", "space", record.uuid],
+        })
+      })
+      await settle()
+      assert.doesNotMatch(body.textContent ?? "", /feedbackSyncing/)
+      assert.equal(button(feedbackButtons.confirm), undefined)
+      assert.equal(writes, 1)
+    })
+  })
+}
+
+for (const status of [202, 403]) {
+  test(`a late ${status} response from another record leaves the current feedback draft alone`, async () => {
+    await withQuickDOM(async ({ dom, render, settle, button }) => {
+      const oldRecord = transcriptRecord(
+        {},
+        {
+          uuid: "record-old",
+          summary: "Previous diagnosis",
+          can_feedback: true,
+        }
+      )
+      const newRecord = transcriptRecord(
+        {},
+        {
+          uuid: "record-new",
+          summary: "Current diagnosis",
+          can_feedback: true,
+        }
+      )
+      const lateWrite = deferredResponse()
+      const messages: string[] = []
+      let closes = 0
+      let writes = 0
+      globalThis.fetch = async (url, init) => {
+        const path = String(url)
+        if (path.endsWith("/records/record-old")) return success(oldRecord)
+        if (path.endsWith("/records/record-new")) return success(newRecord)
+        if (
+          path.endsWith("/records/record-old/feedback") &&
+          init?.method === "POST"
+        ) {
+          writes++
+          return lateWrite.promise
+        }
+        throw Error(`Unexpected request ${path}`)
+      }
+      const logMessage = (message: string) => messages.push(message)
+      const Drawer = loadTranscriptDrawer({
+        error: logMessage,
+        info: logMessage,
+        success: logMessage,
+      })
+      const drawer = (recordUuid: string) =>
+        createElement(Drawer, {
+          recordUuid,
+          agentUuid: "agent",
+          onClose: () => closes++,
+        })
+      await render(drawer(oldRecord.uuid))
+      await act(async () => button(feedbackButtons.confirm).click())
+      await enterFeedbackRemark(dom, "Previous draft")
+      await act(async () => button(feedbackButtons.submit).click())
+      await settle()
+      assert.equal(writes, 1)
+
+      await render(drawer(newRecord.uuid))
+      assert.match(
+        dom.window.document.body.textContent ?? "",
+        /Current diagnosis/
+      )
+      assert.equal(feedbackRemark(dom), null)
+      await act(async () => button(feedbackButtons.cannotJudge).click())
+      await enterFeedbackRemark(dom, "Current draft")
+      await act(async () =>
+        lateWrite.resolve(
+          status === 202
+            ? Response.json(
+                { code: 0, data: oldRecord, meta: { visibility: "pending" } },
+                { status }
+              )
+            : Response.json({ code: 403, message: "Denied" }, { status })
+        )
+      )
+      await settle()
+      assert.deepEqual(messages, [])
+      assert.equal(closes, 0)
+      assert.match(
+        dom.window.document.body.textContent ?? "",
+        /Current diagnosis/
+      )
+      assert.equal(button(feedbackButtons.submit)?.disabled, false)
+      assert.equal(feedbackRemark(dom)?.value, "Current draft")
+    })
+  })
 }
 
 const transcriptTraceProps = {

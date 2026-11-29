@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
@@ -110,7 +110,28 @@ function isRawProjection(
 
 /* ── 主组件 ── */
 
-export function TraceTranscriptDrawer({
+export function TraceTranscriptDrawer(props: TraceTranscriptDrawerProps) {
+  const { user } = useUser()
+  const { currentSpace } = useSpace()
+  const spaceId = currentSpace?.id ?? ""
+  const userUuid = user?.user_uuid
+  // A record context change starts a new drawer and feedback mutation.
+  return (
+    <TraceTranscriptDrawerContent
+      key={JSON.stringify([
+        spaceId,
+        userUuid,
+        props.agentUuid,
+        props.recordUuid,
+      ])}
+      {...props}
+      spaceId={spaceId}
+      userUuid={userUuid}
+    />
+  )
+}
+
+function TraceTranscriptDrawerContent({
   recordUuid,
   traceId: propsTraceId,
   jobUuid: propsJobUuid,
@@ -119,12 +140,11 @@ export function TraceTranscriptDrawer({
   overviewEvidence,
   onClose,
   onOpenRawTrace,
-}: TraceTranscriptDrawerProps) {
+  spaceId,
+  userUuid,
+}: TraceTranscriptDrawerProps & { spaceId: string; userUuid?: string }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const { user } = useUser()
-  const { currentSpace } = useSpace()
-  const spaceId = currentSpace?.id ?? ""
 
   const effectiveRecordUuid = recordUuid ?? null
   const replayRecordKey = [
@@ -162,7 +182,7 @@ export function TraceTranscriptDrawer({
   )
   const feedbackPending = awaitingReview !== null
   const alive = useRef(true)
-  useEffect(() => {
+  useLayoutEffect(() => {
     alive.current = true
     return () => {
       alive.current = false
@@ -177,10 +197,10 @@ export function TraceTranscriptDrawer({
       spaceId,
       effectiveRecordUuid,
       agentUuid,
-      user?.user_uuid,
+      userUuid,
     ],
     queryFn: () => getRecord(spaceId, effectiveRecordUuid!),
-    enabled: open && !!effectiveRecordUuid && !!spaceId && !!user?.user_uuid,
+    enabled: open && !!effectiveRecordUuid && !!spaceId && !!userUuid,
     retry: false,
     refetchInterval: (q) =>
       feedbackPending &&
@@ -268,7 +288,7 @@ export function TraceTranscriptDrawer({
     queryKey: [
       "trace-projection",
       spaceId,
-      user?.user_uuid,
+      userUuid,
       finalTraceId,
       finalJobUuid,
       finalCenterTime,
@@ -283,7 +303,7 @@ export function TraceTranscriptDrawer({
       open &&
       !effectiveRecordUuid &&
       !!spaceId &&
-      !!user?.user_uuid &&
+      !!userUuid &&
       !recordQuery.isError &&
       !!finalTraceId &&
       !!finalJobUuid &&
@@ -309,13 +329,7 @@ export function TraceTranscriptDrawer({
         return
       }
       queryClient.setQueryData(
-        [
-          "diagnosis-record",
-          spaceId,
-          effectiveRecordUuid,
-          agentUuid,
-          user?.user_uuid,
-        ],
+        ["diagnosis-record", spaceId, effectiveRecordUuid, agentUuid, userUuid],
         result.record
       )
       setAwaitingReview(null)
@@ -346,7 +360,7 @@ export function TraceTranscriptDrawer({
             spaceId,
             effectiveRecordUuid,
             agentUuid,
-            user?.user_uuid,
+            userUuid,
           ],
         })
       } else {
@@ -364,15 +378,21 @@ export function TraceTranscriptDrawer({
     !feedbackPending &&
     recordQuery.data.review_status !== "confirmed" &&
     recordQuery.data.review_status !== "falsePositive"
-  const handleFeedback = (
+  const handleFeedback = async (
     reviewStatus: Exclude<ReviewStatus, "pending">,
     remark: string
   ) => {
-    if (!canFeedback) return
-    feedbackMutation.mutate({
-      review_status: reviewStatus,
-      feedback: { remark },
-    })
+    if (!canFeedback || feedbackMutation.isPending) return false
+    try {
+      await feedbackMutation.mutateAsync({
+        review_status: reviewStatus,
+        feedback: { remark },
+      })
+      return true
+    } catch (error) {
+      // This timeout means the write was accepted and only readback timed out.
+      return isFeedbackVisibilityTimeout(error)
+    }
   }
 
   const permissionLost = [
@@ -392,11 +412,11 @@ export function TraceTranscriptDrawer({
           spaceId,
           effectiveRecordUuid,
           agentUuid,
-          user?.user_uuid,
+          userUuid,
         ],
       })
       queryClient.removeQueries({
-        queryKey: ["trace-projection", spaceId, user?.user_uuid],
+        queryKey: ["trace-projection", spaceId, userUuid],
       })
       onClose()
     } else if (
@@ -417,7 +437,7 @@ export function TraceTranscriptDrawer({
     spaceId,
     effectiveRecordUuid,
     agentUuid,
-    user?.user_uuid,
+    userUuid,
     onClose,
     t,
   ])
