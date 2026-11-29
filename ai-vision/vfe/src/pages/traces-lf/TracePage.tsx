@@ -928,6 +928,7 @@ export default function TracePage({
   }, [rawSessions, sessionUsageQueries])
 
   const activeMeta = view === "trace" ? traceMeta : sessionMeta
+  const totalIncomplete = view === "trace" && traceMeta?.complete === false
   const maskActionLabel = t(
     desensitized ? "traceLabels.unmaskData" : "traceLabels.maskData"
   )
@@ -1115,7 +1116,12 @@ export default function TracePage({
             <div className="flex-1">
               {typeof activeMeta?.totalItems === "number" ? (
                 <span className="text-sm text-muted-foreground">
-                  {t("common.total", { count: activeMeta.totalItems })}
+                  {t(
+                    totalIncomplete
+                      ? "traceSearch.incompleteTotal"
+                      : "common.total",
+                    { count: activeMeta.totalItems }
+                  )}
                 </span>
               ) : null}
             </div>
@@ -1144,6 +1150,12 @@ export default function TracePage({
               />
             </div>
           </div>
+
+          {totalIncomplete && (
+            <p className="text-sm text-muted-foreground">
+              {t("traceSearch.incompleteScanHint")}
+            </p>
+          )}
 
           <p
             data-source-cost-note
@@ -1356,10 +1368,18 @@ export default function TracePage({
             </div>
           ) : view === "trace" && sortedTraces.length === 0 ? (
             <div className="flex min-h-72 flex-col items-center justify-center gap-3 px-6 text-center">
-              <p className="text-sm">{t("traceSearch.emptyRangeTitle")}</p>
-              <p className="max-w-xl text-sm text-muted-foreground">
-                {t("traceSearch.emptyRangeDescription")}
+              <p className="text-sm">
+                {t(
+                  totalIncomplete
+                    ? "traceSearch.incompleteEmptyTitle"
+                    : "traceSearch.emptyRangeTitle"
+                )}
               </p>
+              {!totalIncomplete && (
+                <p className="max-w-xl text-sm text-muted-foreground">
+                  {t("traceSearch.emptyRangeDescription")}
+                </p>
+              )}
               {hasActiveListFilters && (
                 <Button variant="outline" size="sm" onClick={clearAll}>
                   {t("traceSearch.clearAll")}
@@ -1687,6 +1707,7 @@ export default function TracePage({
                 page={page}
                 totalPages={totalPages}
                 totalItems={activeMeta?.totalItems ?? 0}
+                totalIncomplete={totalIncomplete}
                 limit={limit}
                 setPage={setPage}
                 setLimit={(value) => {

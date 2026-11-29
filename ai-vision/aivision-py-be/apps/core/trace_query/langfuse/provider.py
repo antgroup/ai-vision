@@ -66,38 +66,43 @@ class LangfuseTraceProvider:
         page: int,
         limit: int,
     ) -> dict[str, Any]:
+        """Page through local matches in a window of up to 500 scoped traces."""
         from apps.core.views import get_langfuse_auth_header
 
         keyword_lower = keyword.lower()
-        # tags 多选 OR：trace.tags 与已选 tags 有任意交集即命中
-        selected_tags = [t for t in (tags or []) if isinstance(t, str) and t.strip()]
-        target_end = page * limit
-        filtered: list[dict[str, Any]] = []
-        lf_page = 1
-        max_scanned = 500
-        scanned = 0
-        last_data: dict[str, Any] = {}
+        selected_tags = {t for t in (tags or []) if isinstance(t, str) and t.strip()}
+        start = (page - 1) * limit
+        end = start + limit
+        items: list[dict[str, Any]] = []
+        total = 0
+        complete = False
+        upstream_limit = 100
+        max_upstream_pages = 5
+        headers = get_langfuse_auth_header(lf_config)
 
-        while scanned < max_scanned:
-            search_params = {**base_params, "page": lf_page, "limit": 100}
+        # Scan the same upstream window for every requested result page.
+        for lf_page in range(1, max_upstream_pages + 1):
+            search_params = {**base_params, "page": lf_page, "limit": upstream_limit}
             with external_call_timer("langfuse", "list_traces"):
                 resp = http_requests.get(
                     f"{lf_config['host']}/api/public/traces",
                     params=search_params,
-                    headers=get_langfuse_auth_header(lf_config),
+                    headers=headers,
                     timeout=30,
                 )
                 resp.raise_for_status()
                 last_data = resp.json()
 
             traces = last_data.get("data", [])
-            if not traces:
-                break
-
-            scanned += len(traces)
-            for trace in traces:
+            for trace in traces[:upstream_limit]:
                 if not isinstance(trace, dict):
                     continue
+                if selected_tags:
+                    trace_tags = trace.get("tags")
+                    if not isinstance(trace_tags, list) or not any(
+                        isinstance(tag, str) and tag in selected_tags for tag in trace_tags
+                    ):
+                        continue
                 if keyword_lower:
                     input_payload = json.dumps(
                         trace.get("input", ""),
@@ -105,32 +110,31 @@ class LangfuseTraceProvider:
                     ).lower()
                     if keyword_lower not in input_payload:
                         continue
-                if selected_tags:
-                    trace_tags = trace.get("tags", [])
-                    if not isinstance(trace_tags, list) or not (
-                        set(selected_tags) & set(trace_tags)
-                    ):
-                        continue
-                filtered.append(trace)
+                if start <= total < end:
+                    items.append(trace)
+                total += 1
 
-            if len(filtered) >= target_end:
+            total_pages = (last_data.get("meta") or {}).get("totalPages")
+            if len(traces) > upstream_limit:
+                break
+            if type(total_pages) is int and total_pages >= 0:
+                complete = lf_page >= total_pages
+            else:
+                complete = not traces
+            if complete or not traces:
                 break
 
-            total_pages = last_data.get("meta", {}).get("totalPages", 1)
-            if lf_page >= total_pages:
-                break
-            lf_page += 1
-
-        start = (page - 1) * limit
-        total = len(filtered)
-        last_data["data"] = filtered[start : start + limit]
-        last_data["meta"] = {
-            "page": page,
-            "limit": limit,
-            "totalItems": total,
-            "totalPages": max(1, (total + limit - 1) // limit),
+        return {
+            **last_data,
+            "data": items,
+            "meta": {
+                "page": page,
+                "limit": limit,
+                "totalItems": total,
+                "totalPages": max(1, (total + limit - 1) // limit),
+                "complete": complete,
+            },
         }
-        return last_data
 
     @staticmethod
     def _scalar_param(query: BaseTraceQuery, key: str) -> str | None:

@@ -23,6 +23,7 @@ export function TracePagination({
   page,
   totalPages,
   totalItems,
+  totalIncomplete = false,
   limit,
   setPage,
   setLimit,
@@ -31,6 +32,7 @@ export function TracePagination({
   page: number
   totalPages: number
   totalItems: number
+  totalIncomplete?: boolean
   limit: number
   setPage: (page: number) => void
   setLimit: (limit: number) => void
@@ -58,7 +60,9 @@ export function TracePagination({
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 pt-4">
       <span className="mr-2 hidden text-sm whitespace-nowrap text-muted-foreground sm:inline">
-        {t("common.total", { count: totalItems })}
+        {t(totalIncomplete ? "traceSearch.incompleteTotal" : "common.total", {
+          count: totalItems,
+        })}
       </span>
       <Pagination
         className="mx-0 w-auto max-w-full shrink-0"
