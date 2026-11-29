@@ -303,7 +303,7 @@ test("create and edit submit only write-only token changes, with real form valid
   const create = await mount(
     "features/sandbox-connections/SandboxConnectionForm.tsx",
     "SandboxConnectionForm",
-    { spaceId: "space-one", onSaved() {}, onCancel() {} },
+    { spaceId: "space-one", onSaved() {}, onClose() {} },
     {
       createSandboxConnection: async (...args: unknown[]) => {
         calls.push(args)
@@ -343,7 +343,7 @@ test("create and edit submit only write-only token changes, with real form valid
   const edit = await mount(
     "features/sandbox-connections/SandboxConnectionForm.tsx",
     "SandboxConnectionForm",
-    { spaceId: "space-one", connection, onSaved() {}, onCancel() {} },
+    { spaceId: "space-one", connection, onSaved() {}, onClose() {} },
     {
       updateSandboxConnection: async (...args: unknown[]) => {
         calls.push(args)

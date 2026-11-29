@@ -548,7 +548,6 @@ export function CreateRuleDiagnoserForm({
             })
       )
       queryClient.invalidateQueries({ queryKey: ["diagnosers"] })
-      onClose()
     },
     onError: (e: Error) => toast.error(e.message),
   })
@@ -913,7 +912,7 @@ export function CreateRuleDiagnoserForm({
         <Button
           size="sm"
           disabled={!canSubmit}
-          onClick={() => mutation.mutate()}
+          onClick={() => mutation.mutate(undefined, { onSuccess: onClose })}
         >
           {mutation.isPending
             ? t("diagnose.diagnoser.rule.submitting", {

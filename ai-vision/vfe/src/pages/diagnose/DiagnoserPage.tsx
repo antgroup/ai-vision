@@ -855,7 +855,9 @@ export function DiagnoserPage() {
         existingScenarios={existingScenarios}
         modelConnections={modelConnections}
         canCreateRuleDiagnoser={canManageDiagnosers}
-        onClose={() => setEditor(null)}
+        onClose={() =>
+          setEditor((current) => (current === activeEditor ? null : current))
+        }
       />
 
       <AlertDialog
