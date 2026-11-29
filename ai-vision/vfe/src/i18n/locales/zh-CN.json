@@ -3876,6 +3876,7 @@
     "lowConfidence": "低置信度"
   },
   "frameworkOnboarding": {
+    "projectCreationPermissionHint": "您可以选择已有项目。如需创建项目，请联系空间管理员获取权限。",
     "showSource": "查看适配模块源码",
     "advanced": "生产接入与兼容范围",
     "verifyTitle": "验证本次请求",
