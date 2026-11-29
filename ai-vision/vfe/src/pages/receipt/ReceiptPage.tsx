@@ -58,15 +58,27 @@ export default function ReceiptPage() {
   const { user } = useUser()
   const { setCustomTime } = useTimeFilter()
   const [searchParams, setSearchParams] = useSearchParams()
+  const timeInitialized = useRef(false)
 
   useEffect(() => {
+    // Router updates can recreate setCustomTime. Default only on page entry.
+    if (timeInitialized.current) return
+    timeInitialized.current = true
+
+    if (
+      searchParams.get("range") ||
+      (searchParams.get("from") && searchParams.get("to"))
+    ) {
+      return
+    }
+
     const now = new Date()
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)
     startOfMonth.setHours(0, 0, 0, 0)
     const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0)
     endOfMonth.setHours(23, 59, 59, 0)
     setCustomTime(startOfMonth.toISOString(), endOfMonth.toISOString())
-  }, [setCustomTime])
+  }, [searchParams, setCustomTime])
 
   const receiptUser = useMemo(
     () =>
