@@ -203,6 +203,20 @@ export default function SharePage() {
     (detail.session as unknown as Record<string, unknown> | undefined)
       ?.sessionId
 
+  const showBannerInNativeTrace =
+    isNativeProtocol &&
+    ((resource_type === "trace" && Boolean(traceId)) ||
+      (resource_type === "session" &&
+        !isDrilldownLoading &&
+        Boolean(drilldownTraceId && drilldownTrace)))
+  const shareBanner = (
+    <ShareBanner
+      sharerName={share_info.sharer_name}
+      createdAt={share_info.created_at}
+      expiresAt={share_info.expires_at}
+    />
+  )
+
   const renderDrilldownTrace = () => {
     if (isDrilldownLoading) {
       return (
@@ -254,6 +268,7 @@ export default function SharePage() {
             demoCost={demoCost}
             showHeaderActions={false}
             labsApi={false}
+            shareBanner={shareBanner}
           />
         </>
       )
@@ -290,11 +305,7 @@ export default function SharePage() {
   return (
     <TraceLinkShell showBrand={!isFullscreen}>
       <div className="flex h-full flex-col overflow-hidden">
-        <ShareBanner
-          sharerName={share_info.sharer_name}
-          createdAt={share_info.created_at}
-          expiresAt={share_info.expires_at}
-        />
+        {!showBannerInNativeTrace && shareBanner}
         {drilldownTraceId && resource_type === "session" ? (
           renderDrilldownTrace()
         ) : resource_type === "trace" && traceId ? (
@@ -309,6 +320,7 @@ export default function SharePage() {
               demoCost={demoCost}
               showHeaderActions={false}
               labsApi={false}
+              shareBanner={shareBanner}
             />
           ) : (
             <TraceDetailPanel

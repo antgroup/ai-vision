@@ -1,14 +1,21 @@
 import { useTranslation } from "react-i18next"
 import { Link2 } from "lucide-react"
 
+import { formatShareExpiration } from "./shared/shareExpiration"
+
 interface ShareBannerProps {
   sharerName: string
   createdAt: string
-  expiresAt: string
+  expiresAt?: string | null
 }
 
-export function ShareBanner({ sharerName, createdAt }: ShareBannerProps) {
+export function ShareBanner({
+  sharerName,
+  createdAt,
+  expiresAt,
+}: ShareBannerProps) {
   const { t, i18n } = useTranslation()
+  const expiration = formatShareExpiration(expiresAt, i18n.resolvedLanguage)
 
   const formattedDate = (() => {
     try {
@@ -23,6 +30,7 @@ export function ShareBanner({ sharerName, createdAt }: ShareBannerProps) {
       <Link2 className="size-3.5 shrink-0" />
       <span>
         {t("share.banner", { name: sharerName, time: formattedDate })}
+        {expiration && <> · {t("share.expiresAt", { time: expiration })}</>}
       </span>
     </div>
   )
