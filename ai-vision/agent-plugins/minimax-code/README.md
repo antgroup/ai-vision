@@ -51,6 +51,10 @@ Generation and tool spans are siblings under the turn. Native hooks do not expos
 
 Desktop 3.1.19 can persist an aborted assistant response during streaming. AI Vision then shows a cancelled model span and marks unreported usage as missing. In the real desktop Stop tests, MiniMax omitted the request duration from one model record per interrupted turn. The collector leaves that duration unavailable. Using the desktop row's update time would include tool execution or the delay before cancellation. Those two spans trigger Weaver Guard's `llm_missing_duration` rule.
 
+## Tested environment
+
+MiniMax Code Desktop 3.1.19 on macOS was tested with the native Mini App and tool hooks. The read-only session permission requires MiniMax Code 3.1.6 or later. On Windows x64 the signed 3.1.19 client was tested through startup; binding in an authenticated native session is still pending. The terminal qualification uses the official CLI v0.7.2.
+
 ## Verification
 
 Run `npm test` in this directory. The candidate workflow builds both artifacts, verifies their common collector files, and exercises a packaged CLI against a loopback provider. The deployed acceptance harness supports `--native-hooks` for direct `mcode exec` and performs a scoped AI Vision readback after two tool turns and two interruption scenarios. On native Windows, `npm run build` and `python tests/test_windows_minimax_console.py` exercise console cancellation with a synthetic host. Desktop Mini App contract tests emulate the host. See [PR #61](https://github.com/antgroup/ai-vision/pull/61) for separate real-client and real-model results.
