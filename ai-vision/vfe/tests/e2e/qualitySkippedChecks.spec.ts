@@ -94,6 +94,8 @@ for (const [scenario, language] of [
     if (scenario === "historical") delete stats.tasks[0].check_examples
     const fixture = await qualityPage(page, language, "overview", {
       stats,
+      taskUuid:
+        scenario === "historical" ? stats.tasks[0].task_uuid : undefined,
       timeRange: { range: "7d" },
       triggerName: uiText(language, "timeFilter.presets.7d"),
     })
@@ -107,6 +109,13 @@ for (const [scenario, language] of [
       (await scoreCard.boundingBox())!.y
     )
     if (scenario === "historical") {
+      expect(
+        fixture.statsRequests.some(
+          (url) =>
+            url.searchParams.get("job_uuid") === "job" &&
+            url.searchParams.get("task_uuid") === stats.tasks[0].task_uuid
+        )
+      ).toBe(true)
       await expect(section).toContainText(
         uiText(language, "diagnose.skippedChecks.historical")
       )

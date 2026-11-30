@@ -3,9 +3,11 @@ import { prepare } from "./traceLabs.fixtures"
 import type {
   DiagnosisRunOptions,
   DiagnosisStatsResponse,
+  TaskDTO,
 } from "../../src/components/diagnose/types"
 
 type QualityPageOptions = {
+  taskUuid?: string
   stats?: DiagnosisStatsResponse
   now?: string
   timeRange?: { from: string; to: string } | { range: string }
@@ -125,6 +127,27 @@ export async function qualityPage(
       statsRequests.push(url)
       return ok(options.stats ?? { categories: [], tasks: [] })
     }
+    const task = options.stats?.tasks.find(
+      ({ task_uuid }) =>
+        path === `/api/v1/spaces/space-a/diagnose/tasks/${task_uuid}`
+    )
+    if (task && route.request().method() === "GET" && !url.search) {
+      return ok({
+        uuid: task.task_uuid,
+        job_uuid: "job",
+        status: "succeeded",
+        worker: null,
+        scheduled_at: task.time,
+        started_at: task.time,
+        finished_at: task.time,
+        attempt: 1,
+        msg: "",
+        stats: null,
+        definition_source: task.definition_source,
+        gmt_create: task.time,
+        gmt_modified: task.time,
+      } satisfies TaskDTO)
+    }
     if (view === "list" && path.endsWith("/diagnose/tasks"))
       return ok({ items: [], total: 0 })
     if (path.endsWith("/diagnose/records")) {
@@ -142,6 +165,7 @@ export async function qualityPage(
     agent: "Codex",
     job: "job",
     view,
+    ...(options.taskUuid && { task: options.taskUuid }),
     ...(options.timeRange ??
       (options.storedRange
         ? {}
