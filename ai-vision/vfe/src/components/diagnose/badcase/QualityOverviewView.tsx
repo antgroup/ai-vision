@@ -23,6 +23,7 @@ import { getTask } from "../jobApi"
 import type { QuickInvalidatedScope } from "../TraceDiagnosisPanel"
 
 import { fetchDiagnosisStats, listJobs } from "../diagnoseApi"
+import { ExecutionTraceLinks } from "../ExecutionTraceLinks"
 import { DiagnosisScopeSummary } from "../DiagnosisScopeSummary"
 import { scopeFromQuality } from "../diagnosisScope"
 import { isUserSharedSpace } from "../resourceScopes"
@@ -256,11 +257,16 @@ export function QualityOverviewView({
       }),
     enabled: canQuerySelectedJob && !exceedsMaxRange,
   })
+  const metadataTaskUuid =
+    taskUuid ?? findStatsTask(query.data?.tasks ?? [])?.task_uuid
   const taskQuery = useQuery({
-    queryKey: ["quick-task", identity, taskUuid],
-    queryFn: () => getTask(spaceId, taskUuid!),
+    queryKey: ["quick-task", identity, metadataTaskUuid],
+    queryFn: () => getTask(spaceId, metadataTaskUuid!),
     enabled:
-      canQuerySelectedJob && !!taskUuid && !!user?.user_uuid && !pointRevoked,
+      canQuerySelectedJob &&
+      !!metadataTaskUuid &&
+      !!user?.user_uuid &&
+      !pointRevoked,
     retry: false,
     refetchInterval: (q) =>
       q.state.error
@@ -274,7 +280,7 @@ export function QualityOverviewView({
   const task = taskQuery.data
   const taskMatchesScope =
     !!task &&
-    task.uuid === taskUuid &&
+    task.uuid === metadataTaskUuid &&
     task.job_uuid === jobUuid &&
     (!task.quick_run || task.quick_run.agent_uuid === agentUuid)
   const currentTaskSucceeded =
@@ -597,6 +603,18 @@ export function QualityOverviewView({
   }
 
   if (!query.data && !taskUuid) return null
+  const originalTraceLinks =
+    canQuerySelectedJob &&
+    taskMatchesScope &&
+    taskQuery.isSuccess &&
+    !denied &&
+    !pointRevoked &&
+    currentAgent ? (
+      <ExecutionTraceLinks
+        task={task}
+        scope={{ spaceId, agentUuid, agentProduct: currentAgent.agent_product }}
+      />
+    ) : null
   if (!resolvedTask) {
     return (
       <div data-quality-guide="empty">
@@ -636,6 +654,7 @@ export function QualityOverviewView({
             ) : null}
           </div>
         ) : null}
+        {originalTraceLinks}
         <EmptyQualityOverviewRow categories={categoryDefinitions} />
       </div>
     )
@@ -660,6 +679,7 @@ export function QualityOverviewView({
 
   return (
     <div className="space-y-3">
+      {displayedTaskUuid === metadataTaskUuid ? originalTraceLinks : null}
       {displayedTask ? (
         <DiagnosisScopeSummary
           scope={scopeFromQuality(displayedTask)}

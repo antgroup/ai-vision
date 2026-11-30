@@ -30,13 +30,14 @@ from apps.core.views import (
     ModelConnectionReferencesView,
     ModelConnectionTestView,
     ModelConnectionValidateView,
-    RuleTrialView,
     RuleInputPreviewView,
+    RuleTrialView,
     TraceProjectionView,
 )
 from apps.core.views.diagnosis_quick_run import (
     DiagnosisRunOptionsView,
     DiagnosisRunView,
+    OriginalTraceWindowView,
     QuickRunOptionsView,
     QuickRunView,
 )
@@ -189,6 +190,11 @@ urlpatterns = [
         "v1/spaces/<str:space_id>/diagnose/tasks/<str:task_uuid>",
         DiagnoseTaskDetailView.as_view(),
         name="diagnose_task_detail",
+    ),
+    path(
+        "v1/spaces/<str:space_id>/diagnose/tasks/<str:task_uuid>/traces/<str:trace_id>/source-window",
+        OriginalTraceWindowView.as_view(),
+        name="diagnose_original_trace_window",
     ),
     path(
         "v1/spaces/<str:space_id>/diagnose/tasks/<str:task_uuid>/cancel",

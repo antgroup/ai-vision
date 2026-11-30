@@ -204,6 +204,7 @@ export function ExecutionHistoryDrawer({
 
       <TaskDetailDialog
         spaceId={spaceId}
+        job={job}
         taskUuid={canView ? selectedTaskUuid : null}
         onClose={() => setSelectedTaskUuid(null)}
       />

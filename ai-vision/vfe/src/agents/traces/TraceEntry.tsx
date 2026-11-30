@@ -24,6 +24,7 @@ import { useTranslation } from "react-i18next"
 import { useQuery } from "@tanstack/react-query"
 import { toast } from "sonner"
 
+import { OriginalTraceDestination } from "@/components/diagnose/OriginalTraceDestination"
 import { Button } from "@/components/ui/button"
 import { Hint } from "@/components/error/Hint"
 import { SpaceAgentGuard } from "@/components/error/SpaceAgentGuard"
@@ -75,7 +76,11 @@ export function TraceEntry() {
 
   return (
     <SpaceAgentGuard>
-      <TraceContent key={demoScene} />
+      {searchParams.has("diagnosis_task") ? (
+        <OriginalTraceDestination />
+      ) : (
+        <TraceContent key={demoScene} />
+      )}
     </SpaceAgentGuard>
   )
 }

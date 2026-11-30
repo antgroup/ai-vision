@@ -411,3 +411,25 @@ class QuickGuardedAPIView(QuickAPIView):
             except QuickRunError as exc:
                 response = quick_error(exc)
         return super().finalize_response(request, response, *args, **kwargs)
+
+
+class OriginalTraceWindowView(QuickGuardedAPIView):
+    """Resolve a single original Trace using only the authorized execution's Job."""
+
+    def get(self, request, space_id, task_uuid, trace_id):
+        scoped = self.quick_contexts.get(task_uuid)
+        if not scoped:
+            raise QuickRunError("QUICK_PERMISSION_DENIED", 403)
+        _, context = scoped
+        if (
+            request.query_params.get("agent_uuid") != str(context["agent_uuid"])
+            or trace_id not in context["trace_ids"]
+        ):
+            raise QuickRunError("QUICK_PERMISSION_DENIED", 403)
+        return success_response(
+            service.remote(
+                "GET",
+                f"trace/{trace_id}/source-window",
+                params={"job_uuid": context["job_uuid"]},
+            )
+        )

@@ -1311,6 +1311,13 @@
         "descPlaceholder": "Optional, ≤ 200 chars"
       },
       "task": {
+        "originalTraces": {
+          "open": "View original trace",
+          "list": "Original traces ({{count}})",
+          "countsOnly": "This execution has no saved list of selected trace IDs. Its counts can include traces without a case record.",
+          "unavailable": "This trace is unavailable in the original space and Agent. It may have expired or access may have changed.",
+          "loadError": "The trace source could not be reached. Try again."
+        },
         "title": "Task Detail",
         "job": "Job",
         "status": "Status",

@@ -1325,6 +1325,14 @@ Master 推送任务给 Worker 执行。
 `user_id/session_id`。Coding trace 出现多个 CHAT anchor 时视为不可投影，不静默选择第一轮。
 trace/dataset/job 不存在时返回 `404`；不可投影的 Trace 返回 `projection_kind: raw` 和原始 `spans`。
 
+### GET /api/v1/trace/{trace_id}/source-window
+
+For an explicitly selected Trace, the required `job_uuid` identifies its fixed Dataset.
+The lookup applies the same tenant, space, product, and personal identity predicates as
+execution and returns the first and last matching span timestamps in epoch milliseconds
+(`{trace_id, window: {start_ms, end_ms}}`). A selected ID whose source has expired
+returns `window: null`. IDs outside the fixed selection return 404.
+
 ---
 
 ## 10. 质量诊断统计

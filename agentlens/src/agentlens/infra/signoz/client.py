@@ -88,6 +88,14 @@ class InMemorySignozClient:
                     continue
             result.append(r)
         order_sql = sql.replace("`", "")
+        if "min(period) AS first_period" in order_sql:
+            periods = [row["period"] for row in result if row.get("period") is not None]
+            return [
+                {
+                    "first_period": min(periods, default=None),
+                    "last_period": max(periods, default=None),
+                }
+            ]
         if re.match(r"SELECT\s+DISTINCT\s+trace_id\s+FROM\b", order_sql.lstrip(), re.IGNORECASE):
             result = [
                 {"trace_id": key} for key in dict.fromkeys(row.get("trace_id") for row in result)

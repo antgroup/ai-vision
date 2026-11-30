@@ -1314,6 +1314,13 @@
         "errCronRequired": "定时调度需填写 Cron 表达式"
       },
       "task": {
+        "originalTraces": {
+          "open": "查看原始 Trace",
+          "list": "原始 Trace（{{count}} 条）",
+          "countsOnly": "本次执行未保存所选 Trace 的 ID 列表。统计数量可能包含没有案例记录的 Trace。",
+          "unavailable": "此 Trace 在原空间和 Agent 中不可用。数据可能已过期，或访问权限已变更。",
+          "loadError": "无法读取 Trace 数据源，请重试。"
+        },
         "title": "执行详情",
         "job": "所属诊断任务",
         "status": "状态",

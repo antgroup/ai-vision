@@ -3,7 +3,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import literal_column, select, table
+from sqlalchemy import func, literal_column, select, table
 from sqlalchemy.sql import quoted_name
 
 from agentlens.domain.dataset import TraceQuerySpec
@@ -124,6 +124,35 @@ class TraceStore:
         self, dataset_spec: dict, trace_ids: list[str], *, for_diagnosis_input: bool = False
     ) -> list[dict]:
         """Complete exact IDs in a server-owned scope, without a relative time cutoff."""
+        statement = self._explicit_trace_query(dataset_spec, trace_ids).order_by(
+            self.dialect.column("period").asc()
+        )
+        # Only ephemeral preflight material retains these original marker types.
+        # Runner/CUSTOM/Core continue to receive the default logical strings.
+        preserve_types = ("record.body", "job_uuid", "task_uuid") if for_diagnosis_input else ()
+        return self.client.query_select(
+            statement, log_sql=False, preserve_attribute_types=preserve_types
+        )
+
+    def explicit_trace_window(self, dataset_spec: dict, trace_id: str) -> tuple[int, int] | None:
+        """Return the first and last scoped span timestamps for any selected ID."""
+        period = self.dialect.column("period")
+        statement = self._explicit_trace_query(dataset_spec, [trace_id]).with_only_columns(
+            func.min(period).label("first_period"), func.max(period).label("last_period")
+        )
+        (row,) = self.client.query_select(statement, log_sql=False)
+        if row["first_period"] is None:
+            return None
+
+        def millis(value):
+            # OceanBase stores epoch nanoseconds. Flat stores expose local period text.
+            if isinstance(value, int) or str(value).isdigit():
+                return int(value) // 1_000_000
+            return int(parse_period(str(value)).timestamp() * 1000)
+
+        return millis(row["first_period"]), millis(row["last_period"])
+
+    def _explicit_trace_query(self, dataset_spec: dict, trace_ids: list[str]):
         validate_explicit_trace_ids(trace_ids)
         table_name = dataset_spec.get("query", {}).get("table", "")
         if not isinstance(table_name, str) or not re.fullmatch(
@@ -147,18 +176,7 @@ class TraceStore:
             if not isinstance(column, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", column):
                 raise ValueError("invalid scope column")
             conditions.append(self.dialect.column(column) == str(value))
-        statement = (
-            select(literal_column("*"))
-            .select_from(source)
-            .where(*conditions)
-            .order_by(self.dialect.column("period").asc())
-        )
-        # Only ephemeral preflight material retains these original marker types.
-        # Runner/CUSTOM/Core continue to receive the default logical strings.
-        preserve_types = ("record.body", "job_uuid", "task_uuid") if for_diagnosis_input else ()
-        return self.client.query_select(
-            statement, log_sql=False, preserve_attribute_types=preserve_types
-        )
+        return select(literal_column("*")).select_from(source).where(*conditions)
 
     def read_trace_rows_by_id(
         self,
