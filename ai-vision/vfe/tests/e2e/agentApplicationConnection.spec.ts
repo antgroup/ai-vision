@@ -5,23 +5,33 @@ const agentUuid = "33333333-3333-4333-8333-333333333333"
 const spaceUuid = "44444444-4444-4444-8444-444444444444"
 const publicUrl = "https://vision.example.test"
 const appName = "DeepSeek Harness"
+type SavedGuide = "linux-only" | "windows-and-unix" | "minimax-native"
 
 async function mockFleet(
   page: Page,
   options: {
     catalogUnavailable?: boolean
     hermes?: boolean
-    savedGuide?: "linux-only" | "windows-and-unix"
+    savedGuide?: SavedGuide
   } = {}
 ) {
   const linuxOnly = options.savedGuide === "linux-only"
-  const name = options.hermes ? "Hermes Agent" : linuxOnly ? "Codex" : appName
+  const minimax = options.savedGuide === "minimax-native"
+  const name = minimax
+    ? "MiniMax Code (PoC)"
+    : options.hermes
+      ? "Hermes Agent"
+      : linuxOnly
+        ? "Codex"
+        : appName
   const product = options.hermes
     ? "Hermes"
     : linuxOnly
       ? "Codex"
-      : "DeepSeekHarness"
-  const plugin = linuxOnly ? "codex" : "dsh"
+      : minimax
+        ? "MiniMaxCode"
+        : "DeepSeekHarness"
+  const plugin = linuxOnly ? "codex" : minimax ? "minimax-code" : "dsh"
   const state = { runs: 0, unexpected: [] }
   const paths: string[] = []
   await page.addInitScript(() => localStorage.setItem("language", "zh-CN"))
@@ -54,6 +64,7 @@ async function mockFleet(
             code: 0,
             data: {
               installation_token: "fixture-install-token",
+              base_url: publicUrl,
               expires_at: new Date(Date.now() + 60_000).toISOString(),
             },
           },
@@ -114,6 +125,14 @@ async function mockFleet(
         config_guide: {
           schema: "v2",
           plugin_key: plugin,
+          ...(minimax
+            ? {
+                minimax_desktop: {
+                  url: "/api/public/onboarding/plugins/minimax-code/0.1.0/aivision-minimax-0.1.0.zip",
+                  sha256: "a".repeat(64),
+                },
+              }
+            : {}),
           ...(linuxOnly ? {} : { host: plugin }),
           sections: [
             {
@@ -186,7 +205,7 @@ async function openFleet(
 
 async function openSavedGuide(
   page: Page,
-  savedGuide: "linux-only" | "windows-and-unix",
+  savedGuide: SavedGuide,
   userAgent: string
 ) {
   await page.addInitScript((value) => {
@@ -201,6 +220,42 @@ async function openSavedGuide(
     .click()
   return { paths, dialog: page.getByRole("dialog") }
 }
+
+test("MiniMax Desktop users download the plugin and copy a scoped grant without a CLI", async ({
+  page,
+  context,
+}, testInfo) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  const { paths, dialog } = await openSavedGuide(
+    page,
+    "minimax-native",
+    "Windows"
+  )
+  await dialog.getByRole("tab", { name: "桌面客户端" }).click()
+  await expect(
+    dialog.getByRole("link", { name: /下载原生插件/ })
+  ).toHaveAttribute("href", /aivision-minimax-0.1.0\.zip$/)
+  await expect(dialog.getByText(/Get-Command aiv/)).toHaveCount(0)
+  await expect(
+    dialog.getByRole("button", { name: "复制安装授权" })
+  ).toHaveCount(0)
+  await dialog.getByRole("button", { name: "生成安装授权" }).click()
+  await dialog.getByRole("button", { name: "复制安装授权" }).click()
+  expect(
+    JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
+  ).toEqual({
+    base_url: publicUrl,
+    space_id: spaceUuid,
+    agent_uuid: agentUuid,
+    installation_token: "fixture-install-token",
+  })
+  expect(
+    paths.filter((path) => path.endsWith("/installation-tokens"))
+  ).toHaveLength(1)
+  await dialog.screenshot({
+    path: testInfo.outputPath("minimax-desktop-market.png"),
+  })
+})
 
 test("a Windows browser can only generate a command for a supported Agent host", async ({
   page,

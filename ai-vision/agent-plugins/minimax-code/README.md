@@ -1,40 +1,48 @@
-# MiniMax Code CLI PoC
+# MiniMax Code observer (PoC)
 
-This integration collects traces from `mcode exec` tasks started with the AI Vision launcher. The PoC requires MiniMax Code v0.7.2 and uses a version-specific history format. macOS and glibc Linux use the GitHub release. The Windows x64 source installer recognizes the official Windows installer and npm launcher layouts for the pinned version. Configure a model in the same MiniMax Code profile before running a task.
+Connect local MiniMax Code terminal and desktop sessions to an Ant AI Vision space. The Agent Market entry offers a terminal installer and a desktop ZIP. Both install the same native tool hooks. The desktop ZIP also includes a Mini App for authorizing collection without installing either CLI.
 
-## Enable it in a source deployment
+## Source deployment
 
-From the repository root, build the preview artifact into the deployment's `AIVISION_PLUGIN_ARTIFACTS_DIR`. Source deployments use `ai-vision/agent-plugins/dist` by default.
+From the repository root, build the preview into the deployment's plugin directory:
 
 ```sh
 python3 ai-vision/agent-plugins/scripts/build_plugins.py \
   --agent minimax-code --output "${AIVISION_PLUGIN_ARTIFACTS_DIR:-ai-vision/agent-plugins/dist}"
 ```
 
-Run the existing deployment command `manage.py configure_third_party_agents --endpoint <SigNoz URL>` to register the market entry. In the target AI Vision space, open **MiniMax Code CLI (PoC)** in Agent Market and run its generated installation command. It exchanges the one-use grant for a scoped Agent credential.
+Run `manage.py configure_third_party_agents --endpoint <SigNoz URL>` in the backend environment. Open **MiniMax Code (PoC)** in the target space's Agent Market. The existing one-use installation grant is exchanged for a credential scoped to that space and Agent.
 
-Run the launcher printed by the installer. It accepts `mcode exec` arguments and writes the resulting Trace ID to stderr. Use the session ID from stdout with `--session` to continue that session.
+## Terminal
+
+Use the installation command in Agent Market with MiniMax Code CLI v0.7.2 and a configured model. In a new session, check that **AI Vision Observer Hooks (PoC)** is enabled under `/plugins`. The native plugin observes ordinary interactive and bare `mcode exec` turns in the bound profile.
+
+The terminal installer also prints a launcher for headless work. It uses the host's structured stream, model phase diagnostics and committed responses. For example:
 
 ```sh
 ~/.minimax/aivision/minimax-code/run --cwd /path/to/project "Read README.md and count its lines."
 ~/.minimax/aivision/minimax-code/run --cwd /path/to/project --session SESSION_ID "Read a second file."
 ```
 
-On Windows x64, run the PowerShell launcher printed by the source installer.
+On Windows x64 use `& "$env:USERPROFILE\.minimax\aivision\minimax-code\run.ps1" --cwd "C:\path\to\project" "Read README.md."` directly in the console. Use Ctrl-C for headless tasks and the host's **Esc stop** control in the interactive terminal. Native hooks and the launcher coordinate delivery when both observe a turn.
 
-```powershell
-& "$env:USERPROFILE\.minimax\aivision\minimax-code\run.ps1" --cwd "C:\path\to\project" "Read README.md and count its lines."
-```
+## Desktop
 
-Run the launcher directly in the Windows console to cancel a task with Ctrl+C. The launcher and host receive that console event together. PowerShell pipelines and external process termination can stop the launcher before it exports the Trace.
+1. In Agent Market choose the desktop instructions, download the ZIP and check its SHA-256. Extract **both** folders, `aivision-minimax` and `aivision-minimax-desktop`, into the active MiniMax profile's `plugins/` directory (normally `~/.minimax/plugins/` or `%USERPROFILE%\.minimax\plugins\`).
+2. Restart MiniMax Code Desktop, enable the hooks and the **AI Vision for MiniMax Code (PoC)** Mini App, and open the Mini App. The desktop observer uses the host's `session.read` permission, available in Desktop 3.1.6 and later. The hooks require a `node` executable with the built-in `node:sqlite` module on the desktop application's PATH (Node.js 22.13+).
+3. Copy the desktop authorization from Agent Market, paste it in the Mini App and review the space, ingest destination and collection mode before enabling collection. If the terminal installer already bound the same profile, the Mini App shows that binding. A shared binding covers enabled clients using that profile.
+4. Run a local conversation in MiniMax Code and open its Trace in AI Vision. The Mini App can observe the desktop's terminal status while running. The hooks also work with the Mini App closed. Reopening the Mini App restores its observer when authorized. Use the client's Stop control to cancel a desktop turn.
 
-## Trace behavior
+MiniMax CLI v0.7.2 skips an entire plugin when its Mini App declares `session.read`. Keeping the desktop panel in a companion folder lets a CLI and a desktop client share the same profile and collector. The preview ZIP is available from the AI Vision deployment.
 
-Each turn produces a Trace with separate model and tool spans. Token counts come from individual committed MiniMax Code responses. The launcher also takes the terminal outcome from the structured CLI stream and closes any running tool span when a turn is cancelled. Calls interrupted before MiniMax Code reports usage have missing counts.
+## Data & access
 
-For producer-side validation, the launcher uses the scoped ingest token's opaque observation subject for `user.id` and `ant.username`. AI Vision authenticates the token and sets the authoritative Resource identity at ingestion. Weaver Guard accepts those Resource fields when validating stored traces.
+The Mini App requests read-only session observation. It records IDs and turn lifecycle events. It exchanges the one-use grant with the selected AI Vision base URL and shows the resulting ingest destination. Desktop-created bindings start in Privacy mode. Privacy redacts prompt, reply and tool content. A terminal installation configured for Full collection also exports that content. Disable the native hooks in MiniMax to stop hook collection. Removing a desktop-created binding disconnects every observer sharing it.
 
-The installer defaults to Privacy. Full collection includes prompt, response, and tool content. The launcher uses temporary host diagnostics for model timings and removes them after the run. It checks the CLI version before reading the version-specific session history. Interactive TUI, ACP, desktop, and web runs require separate integrations.
+For turns seen by a hook or the Mini App, the collector checks the host's committed outcome in the profile's local runtime database and reads the matching session's committed responses for per-request model and cache Tokens. These host data formats are version-specific. The collector keeps binding-scoped delivery state and tool IDs, names and timing under `aivision/minimax-code/native/`; credentials stay outside the plugin folders. The gateway authenticates the scoped ingest token and assigns the authoritative resource identity. The observer does not start model requests.
 
-Run the focused tests with `npm test` from this directory.
-On native Windows, run `npm run build` followed by `python tests/test_windows_minimax_console.py` to exercise console cancellation with a synthetic CLI and local ingest endpoint. The managed `run.ps1` test uses PowerShell 7.
+Generation and tool spans are siblings under the turn. Native hooks do not expose a provider request-start event. When a user stops streaming before the host commits an assistant record, native observation can establish a cancelled turn only. The managed launcher can additionally close the observed model phase with missing usage. An interrupted tool retains the previously committed model calls and their actual Tokens.
+
+## Verification
+
+Run `npm test` in this directory. The candidate workflow builds both artifacts, verifies their common collector files, and exercises a packaged CLI against a loopback provider. The deployed acceptance harness supports `--native-hooks` for direct `mcode exec` and performs a scoped AI Vision readback after two tool turns and two interruption scenarios. On native Windows, `npm run build` and `python tests/test_windows_minimax_console.py` exercise console cancellation with a synthetic host. Desktop Mini App contract tests emulate the host. See [PR #61](https://github.com/antgroup/ai-vision/pull/61) for separate real-client and real-model results.

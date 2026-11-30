@@ -32,7 +32,7 @@ from ..services.observation_subject_service import require_default_subject
 from ..services.onboarding_demo import DEMO_METADATA_KEY
 from ..services.operation_log_service import log_op
 from ..services.personal_diagnosis import sync_personal_diagnosis_after_commit
-from ..services.plugin_artifacts import market_display_scope, preview_plugin_available
+from ..services.plugin_artifacts import market_display_fields, preview_plugin_available
 from ..services.space_key_policy import (
     atomic_space_key_creation,
     key_count_exceeded,
@@ -128,7 +128,7 @@ class AgentTypeListView(APIView):
             [
                 {
                     **agent_type,
-                    "display_scope": market_display_scope(
+                    **market_display_fields(
                         agent_type["display_scope"], agent_type["config_guide"]
                     ),
                 }

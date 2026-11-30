@@ -10,7 +10,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from apps.core.models import AgentTypeConfig
-from apps.core.services.plugin_artifacts import latest_plugin, plugins_root, plugin_catalog
+from apps.core.services.plugin_artifacts import latest_plugin, native_onboarding_enabled, plugins_root, plugin_catalog
 from apps.core.management.commands.configure_signoz_datasource import _validate_endpoint
 
 
@@ -50,7 +50,7 @@ def installation_guide(plugin):
     run_task = restart + "，执行一次包含模型调用和工具调用的任务"
     custom_config = '使用自定义配置目录时，安装命令追加 --config-dir "目录路径"，Agent 启动时也使用该目录'
     if plugin["key"] == "minimax-code":
-        requirements[1] = {"label": "MiniMax Code CLI", "value": "在 macOS 或 glibc Linux 上安装 mcode 0.7.2，并配置可用的模型"}
+        requirements[1] = {"label": "MiniMax Code CLI", "value": "安装 mcode 0.7.2 并配置模型。使用同一配置目录的终端和桌面会话将共用空间绑定和采集模式。"}
         run_task = "执行安装完成时显示的启动命令，运行一次包含模型调用和工具调用的 mcode exec 任务"
         custom_config = '使用自定义配置目录时，安装命令追加 --config-dir "目录路径"，再运行安装器显示的启动命令'
     guide = {
@@ -92,6 +92,14 @@ def installation_guide(plugin):
     }
     if plugin.get("host"):
         guide["host"] = plugin["host"]
+    if plugin["key"] == "minimax-code":
+        desktop = latest_plugin(plugin, "").get("desktop_download")
+        if desktop:
+            guide["minimax_desktop"] = desktop
+            setup = guide["sections"][1]["platforms"]
+            if not native_onboarding_enabled():
+                setup["Windows"] = setup["macOS/Linux"]
+            guide["sections"][2]["steps"][0] = "在 /plugins 中刷新并启用 aivision-minimax，运行含工具调用的任务；也可以使用安装器显示的 mcode exec 启动命令"
     return guide
 
 

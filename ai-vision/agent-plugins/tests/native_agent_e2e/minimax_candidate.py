@@ -67,7 +67,7 @@ def run(command, *, env, cwd, timeout=45):
     return result
 
 
-def check_turn(launcher, env, task, provider, server, *, mode, session=None):
+def check_turn(launcher, env, task, provider, server, *, mode, session=None, native=False):
     before = len(provider.requests)
     command = [*launcher, "--cwd", str(task), "--permission", "full", "--max-steps", "5", "--model", MODEL]
     if session:
@@ -80,9 +80,17 @@ def check_turn(launcher, env, task, provider, server, *, mode, session=None):
     if end["result"]["status"] != "succeeded" or (session and start["sessionId"] != session):
         raise RuntimeError("Native MiniMax Code turn did not finish or resume")
     trace = re.search(r"AI Vision Trace ([0-9a-f]{32}) \(succeeded\)", result.stderr)
-    if trace is None:
+    if not native and trace is None:
         raise RuntimeError("No exported trace ID was reported")
-    rows = [span for span in server.spans if span["trace_id"] == trace[1]]
+    deadline = time.monotonic() + 20
+    while True:
+        rows = [span for span in server.spans if span["attributes"].get("agentic.turn.id") == start["turnId"]]
+        if rows or time.monotonic() >= deadline:
+            break
+        time.sleep(.2)
+    trace_ids = {row["trace_id"] for row in rows}
+    if len(trace_ids) != 1 or (trace and trace_ids != {trace[1]}):
+        raise RuntimeError("Installed collector did not deliver one trace for the host turn")
     kinds = {}
     for row in rows:
         attrs = row["attributes"]
@@ -245,6 +253,7 @@ def main():
                  "--space-id", server.space_id, "--agent-uuid", server.agent_uuid,
                  "--installation-token", server.installation_token, "--config-dir", env["MINIMAX_DATA_DIR"]],
                 env=env, cwd=task)
+            run([*host_command, "plugin", "enable", "aivision-minimax@local"], env=env, cwd=task)
             session, full = check_turn(launcher, env, task, provider, server, mode="full")
             receipt.write_text(f"receipt: {uuid4().hex}\n", encoding="utf-8")
             _, privacy = check_turn(launcher, env, task, provider, server, mode="privacy", session=session)
@@ -257,10 +266,15 @@ def main():
             reports = 2 + len(cancellation)
             if server.counts != {"exchanges": 1, "refreshes": reports + 1, "confirmations": 1, "reports": reports}:
                 raise RuntimeError("Unexpected installation or collector request counts")
+            bare = [*host_command, "exec", "--output-format", "stream-json"]
+            native_session, first = check_turn(bare, env, task, provider, server, mode="privacy", native=True)
+            _, second = check_turn(bare, env, task, provider, server, mode="privacy", session=native_session, native=True)
+            if server.counts["reports"] != reports + 2:
+                raise RuntimeError("Native hooks and the launcher delivered duplicate or missing turns")
             print(json.dumps({"status": "passed", "host": host, "agent": "mcode 0.7.2",
                               "artifact_sha256": server.download["sha256"],
                               "model": "loopback fixture", "turns": [full, privacy],
-                              "agent_status": status, **cancellation}))
+                              "agent_status": status, "native_plugin_turns": [first, second], **cancellation}))
 
 
 if __name__ == "__main__":

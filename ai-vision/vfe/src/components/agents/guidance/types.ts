@@ -41,6 +41,7 @@ export interface ConfigGuideV2 {
   schema: "v2"
   plugin_key?: string
   host?: string
+  minimax_desktop?: { url: string; sha256: string }
   native_relay_onboarding?: {
     enabled: boolean
     hermes_version?: string

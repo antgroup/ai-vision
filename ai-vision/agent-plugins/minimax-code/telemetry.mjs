@@ -226,10 +226,10 @@ function terminalError(status) {
   return status === 'failed' ? 'execution_failed' : 'interrupted';
 }
 
-/** Assemble one headless turn from its live stream and the host's committed records. */
+/** Assemble one observed turn from its live events and the host's committed records. */
 export function buildTrace({
   events = [], rows = [], diagnostics = [], observedStartTimeMs, observedEndTimeMs,
-  collectionMode = 'privacy', turnNumber, agentInstance, termination: processExit,
+  collectionMode = 'privacy', turnNumber, agentInstance, termination: processExit, trigger = 'programmatic',
 }) {
   const anchor = events.find(event => event?.schemaVersion === 1 && textValue(event.sessionId) && textValue(event.turnId));
   if (!anchor) return undefined;
@@ -316,7 +316,7 @@ export function buildTrace({
       'gen_ai.span.kind': 'CHAT',
       'gen_ai.operation.name': 'invoke_agent',
       'gen_ai.agent.name': product,
-      'agentic.turn.trigger': 'programmatic',
+      'agentic.turn.trigger': trigger,
       'gen_ai.input.messages': prompt ? messageAttribute('user', messageText(prompt), mode) : undefined,
       'gen_ai.output.messages': lastMessage ? messageAttribute('assistant', messageText(lastMessage), mode) : undefined,
     },
@@ -364,7 +364,7 @@ function scopedObservationSubject(authorization, config) {
 }
 
 /** The installer-provisioned credential is exchanged for scoped OTLP authorization. */
-export async function exportTrace(trace, ingestConfigPath) {
+export async function exportTrace(trace, ingestConfigPath, bindingCurrent) {
   const config = JSON.parse(await readFile(ingestConfigPath, 'utf8'));
   const endpoint = config.endpoint.replace(/\/$/, '').replace(/\/v1\/(traces|logs|metrics)$/, '') + '/v1/traces';
   const { ingestHeaders } = await sharedModule('ingest-auth.mjs');
@@ -378,6 +378,7 @@ export async function exportTrace(trace, ingestConfigPath) {
       spans: scope.spans.map(span => ({ ...span, attributes: [...span.attributes, ...labels] })),
     })),
   }));
+  if (bindingCurrent && !bindingCurrent()) throw new Error('AI Vision installation changed before export');
   const response = await fetch(endpoint, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
     headers: { ...headers, 'Content-Type': 'application/json' },

@@ -1,0 +1,110 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { bindings, parseGrant } from '../miniapp/node/binding.mjs';
+import { desktopObserver, desktopProfile } from '../miniapp/node/server.mjs';
+
+const grant = {
+  base_url: 'https://vision.example.test', agent_uuid: '126f2806-2211-4b2d-8067-8041139efe72',
+  space_id: '8382ff8a-7811-4131-b5cb-da7886ed40f2', installation_token: 'aiv-install-fixture',
+};
+const credential = 'aiv-agent-fixture';
+async function fixture(t) {
+  const profile = await mkdtemp(join(tmpdir(), 'minimax-desktop-'));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const dataDir = join(profile, 'miniapp-data');
+  await mkdir(dataDir, { mode: 0o700 });
+  const ingestConfig = join(profile, 'aivision', 'minimax-code', 'ingest.json');
+  return { store: bindings({ profile, ingestConfig, dataDir }), ingestConfig };
+}
+const reply = data => Response.json({ code: 0, data });
+
+test('desktop authorization rejects cleartext remote grants and malformed scope before exchange', () => {
+  assert.throws(() => parseGrant({ ...grant, base_url: 'http://vision.example.test' }));
+  assert.throws(() => parseGrant({ ...grant, base_url: 'https://u:p@vision.example.test' }));
+  assert.throws(() => parseGrant({ ...grant, agent_uuid: 'not-a-uuid' }));
+  assert.equal(parseGrant({ ...grant, base_url: 'http://127.0.0.1:8000/' }).base_url, 'http://127.0.0.1:8000');
+});
+
+test('desktop keeps exchanged credentials private and confirms the shared binding only after consent', async t => {
+  const { store, ingestConfig } = await fixture(t);
+  let attempts = 0;
+  let exchanges = 0;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.redirect, 'error');
+    if (url.endsWith('/exchange')) {
+      exchanges++;
+      assert.equal(options.headers.authorization, 'Bearer ' + grant.installation_token);
+      assert.deepEqual(JSON.parse(options.body), { agent_uuid: grant.agent_uuid, space_id: grant.space_id });
+      return reply({ ...grant, agent_credential: credential, agent_product: 'MiniMaxCode',
+        endpoint: 'https://collector.example.test', token: 'ephemeral-fixture-token' });
+    }
+    assert.equal(url, grant.base_url + '/openapi/v1/agents/' + grant.agent_uuid + '/installation-complete');
+    assert.equal(options.headers.authorization, 'Bearer ' + credential);
+    if (++attempts === 1) return new Response('', { status: 503 });
+    return reply({ status: 1, space_id: grant.space_id, agent_uuid: grant.agent_uuid });
+  });
+  const draft = await store.exchange(grant);
+  assert.equal(draft.pending.endpoint, 'https://collector.example.test');
+  assert.equal(draft.binding, null);
+  assert.doesNotMatch(JSON.stringify(draft), /aiv-(agent|install)-fixture|ephemeral-fixture-token/);
+  await assert.rejects(readFile(ingestConfig), { code: 'ENOENT' });
+  await assert.rejects(store.activate(), /503/);
+  await assert.rejects(readFile(ingestConfig), { code: 'ENOENT' });
+  const installed = await store.activate();
+  assert.equal(installed.binding.collection_mode, 'privacy');
+  assert.equal(installed.pending, null);
+  assert.equal(exchanges, 1);
+  const file = await readFile(ingestConfig, 'utf8');
+  assert.doesNotMatch(file, /aiv-install-fixture|ephemeral-fixture-token/);
+  assert.equal(JSON.parse(file).agent_credential, credential);
+  await store.disconnect();
+  assert.equal((await store.status()).binding, null);
+});
+
+test('desktop refuses to overwrite or disconnect an existing installer binding', async t => {
+  const { store, ingestConfig } = await fixture(t);
+  await mkdir(join(ingestConfig, '..'), { recursive: true });
+  const existing = JSON.stringify({ agent_uuid: grant.agent_uuid, collection_mode: 'full' });
+  await writeFile(ingestConfig, existing, { mode: 0o600 });
+  await assert.rejects(store.exchange(grant), /already exists/);
+  await assert.rejects(store.disconnect(), /installer/);
+  assert.equal(await readFile(ingestConfig, 'utf8'), existing);
+});
+
+test('all-session desktop observer delivers only correlated lifecycle, including user stop', async () => {
+  let handlers;
+  let subscriptions = 0;
+  const received = [];
+  const observer = desktopObserver({ observe(target, options) {
+    assert.deepEqual(target, { all: true });
+    subscriptions++;
+    handlers = options;
+    return new Promise(resolve => options.signal.addEventListener('abort', resolve));
+  } }, event => received.push(event));
+  observer.watch();
+  observer.watch();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(subscriptions, 1);
+  handlers.onEvent({ type: 'turn.started', sessionId: 's', turnId: 't', title: 'private' });
+  handlers.onEvent({ type: 'message.committed', text: 'private full reply' });
+  handlers.onEvent({ type: 'turn.finished', sessionId: 's', turnId: 't', status: 'aborted', text: 'private' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(received.map(e => [e.type, e.sessionId, e.turnId, e.status]), [
+    ['turn.started', 's', 't', undefined], ['turn.finished', 's', 't', 'aborted'],
+  ]);
+  assert.doesNotMatch(JSON.stringify(received), /private/);
+  observer.stop();
+  assert.equal(handlers.signal.aborted, true);
+  assert.equal(observer.state(), 'off');
+});
+
+test('signed Desktop runtime binds its active profile despite temporary package staging', () => {
+  const profile = join(tmpdir(), 'isolated-mcode-profile');
+  const pluginRoot = join(tmpdir(), 'mavis-miniapp-random', 'package');
+  assert.equal(desktopProfile({ pluginRoot, dataDir: join(profile, 'v2', 'plugin-data', 'liveboards', 'aivision-minimax-desktop') }), profile);
+  assert.equal(desktopProfile({ pluginRoot: join(profile, 'plugins', 'aivision-minimax-desktop'), dataDir: tmpdir() }), profile);
+  assert.throws(() => desktopProfile({ pluginRoot, dataDir: tmpdir() }), /Unsupported/);
+});

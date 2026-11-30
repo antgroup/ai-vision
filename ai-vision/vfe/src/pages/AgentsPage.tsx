@@ -44,6 +44,7 @@ import {
 } from "@/components/ui/dialog"
 import { DialogContent } from "@/components/dialogs/DialogContent"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Tooltip,
   TooltipContent,
@@ -60,6 +61,7 @@ import {
   supportsPluginInstallation,
 } from "@/components/agents/guidance/localizeGuideSections"
 import { HermesRelayGuide } from "./onboarding/HermesRelayGuide"
+import { MiniMaxDesktopGuide } from "./onboarding/MiniMaxDesktopGuide"
 import { isHermesRelayOnboarding } from "./onboarding/hermesRelayConfiguration"
 import { ApplicationConnectionDetails } from "./onboarding/ApplicationConnectionDetails"
 import { EnableSteps, Fireworks } from "@/components/agents/celebration"
@@ -862,8 +864,16 @@ function OnboardingDialog({
   } | null>(null)
   const hasInstallationCommand = Boolean(installationAuthorization)
   const isPlugin = Boolean(v2Guide?.plugin_key)
+  const desktopDownload =
+    v2Guide?.plugin_key === "minimax-code" ? v2Guide.minimax_desktop : undefined
+  const [installSurface, setInstallSurface] = useState("cli")
+  const desktopSelected = Boolean(
+    desktopDownload && installSurface === "desktop"
+  )
   const canInstallPlugin =
-    isPlugin && v2Guide && supportsPluginInstallation(v2Guide, installPlatform)
+    isPlugin &&
+    v2Guide &&
+    (desktopSelected || supportsPluginInstallation(v2Guide, installPlatform))
   const isManualPlugin = isManualPluginGuide(
     modalAgent.setupMode,
     modalAgent.configGuide
@@ -1172,7 +1182,40 @@ function OnboardingDialog({
           ) : isConfigGuideV2(configGuide) ? (
             <>
               <div className="max-h-[60vh] min-h-0 space-y-5 overflow-y-auto pr-1">
-                {isNativeHermes && nativeRelayConfig ? (
+                {desktopDownload && (
+                  <Tabs
+                    value={installSurface}
+                    onValueChange={setInstallSurface}
+                  >
+                    <TabsList>
+                      <TabsTrigger value="cli">
+                        {t("agentAccess.minimaxDesktop.terminal")}
+                      </TabsTrigger>
+                      <TabsTrigger value="desktop">
+                        {t("agentAccess.minimaxDesktop.desktop")}
+                      </TabsTrigger>
+                    </TabsList>
+                  </Tabs>
+                )}
+                {desktopDownload && desktopSelected ? (
+                  <MiniMaxDesktopGuide
+                    key={installationAuthorization?.expires_at}
+                    download={desktopDownload}
+                    grant={
+                      installationAuthorization && agentUuid
+                        ? {
+                            base_url:
+                              installationAuthorization.base_url ||
+                              window.location.origin,
+                            space_id: spaceId,
+                            agent_uuid: agentUuid,
+                            installation_token:
+                              installationAuthorization.installation_token,
+                          }
+                        : undefined
+                    }
+                  />
+                ) : isNativeHermes && nativeRelayConfig ? (
                   <HermesRelayGuide
                     key={`${spaceId}:${agentUuid ?? ""}`}
                     config={{
@@ -1196,20 +1239,30 @@ function OnboardingDialog({
                 {canInstallPlugin && !hasInstallationCommand && (
                   <p className="text-sm text-muted-foreground">
                     {canManage
-                      ? t("agentAccess.generateHint", {
-                          name: modalAgent.name,
-                          space: currentSpace?.name,
-                        })
+                      ? t(
+                          desktopSelected
+                            ? "agentAccess.minimaxDesktop.generateHint"
+                            : "agentAccess.generateHint",
+                          {
+                            name: modalAgent.name,
+                            space: currentSpace?.name,
+                          }
+                        )
                       : t("agentAccess.contactAdmin")}
                   </p>
                 )}
                 {canInstallPlugin && hasInstallationCommand && (
                   <p className="text-sm text-muted-foreground">
-                    {t("agentAccess.expiresAt", {
-                      time: new Date(
-                        installationAuthorization!.expires_at
-                      ).toLocaleTimeString(),
-                    })}
+                    {t(
+                      desktopSelected
+                        ? "agentAccess.minimaxDesktop.expires"
+                        : "agentAccess.expiresAt",
+                      {
+                        time: new Date(
+                          installationAuthorization!.expires_at
+                        ).toLocaleTimeString(),
+                      }
+                    )}
                   </p>
                 )}
                 {manualPending && !isNativeHermes && (
@@ -1243,11 +1296,17 @@ function OnboardingDialog({
                       {enableMutation.isPending && (
                         <Loader2 className="size-4 animate-spin" />
                       )}
-                      {modalAgent.status === "disabled"
-                        ? t("agentAccess.reconnectGenerate")
-                        : hasInstallationCommand
-                          ? t("agentAccess.regenerate")
-                          : t("agentAccess.generate")}
+                      {desktopSelected
+                        ? t(
+                            hasInstallationCommand
+                              ? "agentAccess.minimaxDesktop.regenerate"
+                              : "agentAccess.minimaxDesktop.generate"
+                          )
+                        : modalAgent.status === "disabled"
+                          ? t("agentAccess.reconnectGenerate")
+                          : hasInstallationCommand
+                            ? t("agentAccess.regenerate")
+                            : t("agentAccess.generate")}
                     </Button>
                   )
                 ) : modalAgent.status === "disabled" ? (

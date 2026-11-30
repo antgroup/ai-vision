@@ -6,7 +6,8 @@ import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 
 import { readRows, readSessionRows } from './history.mjs';
-import { buildTrace, exportTrace } from './telemetry.mjs';
+import { buildTrace } from './telemetry.mjs';
+import { claimLauncherTurn, exportLauncherTurn } from './native.mjs';
 
 const CANCELLATION_GRACE_MS = 65_000;
 const WINDOWS_DRAIN_GRACE_MS = 2_000;
@@ -67,7 +68,7 @@ function forceWindowsExit(child) {
   });
 }
 
-async function captureExec({ mcode, mcodeArgs, args, profile }, diagnosticsPath) {
+async function captureExec({ mcode, mcodeArgs, args, profile, ingestConfig }, diagnosticsPath) {
   const windows = process.platform === 'win32';
   const observedStartTimeMs = Date.now();
   const child = spawn(mcode, [
@@ -76,7 +77,7 @@ async function captureExec({ mcode, mcodeArgs, args, profile }, diagnosticsPath)
     // Keep both processes on the same Windows console for CTRL_C_EVENT.
     detached: !windows,
     stdio: ['pipe', 'pipe', 'inherit'],
-    env: { ...process.env, MINIMAX_DATA_DIR: profile, MAVIS_DATA_DIR: profile },
+    env: { ...process.env, MINIMAX_DATA_DIR: profile, MAVIS_DATA_DIR: profile, AIVISION_MINIMAX_LAUNCHER: '1' },
   });
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
 
@@ -139,6 +140,7 @@ async function captureExec({ mcode, mcodeArgs, args, profile }, diagnosticsPath)
   // A pending write can fail even after capture ends and while the trace exports.
   process.stdout.on('error', closeStdout);
   const events = [];
+  let claimed = false;
   const consume = async () => {
     for await (const line of lines) {
       const observedTimeMs = Date.now();
@@ -151,7 +153,13 @@ async function captureExec({ mcode, mcodeArgs, args, profile }, diagnosticsPath)
       }
       try {
         const event = JSON.parse(line);
-        if (event?.schemaVersion === 1) events.push({ ...event, observedTimeMs });
+        if (event?.schemaVersion === 1) {
+          events.push({ ...event, observedTimeMs });
+          if (!claimed && typeof event.sessionId === 'string' && typeof event.turnId === 'string') {
+            await claimLauncherTurn({ profile, ingestConfig }, event.sessionId, event.turnId);
+            claimed = true;
+          }
+        }
       } catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
       }
@@ -203,7 +211,7 @@ async function run() {
       .filter(event => modelDiagnostics.has(event.kind));
     const trace = buildTrace({ ...execution, rows, diagnostics, collectionMode });
     if (trace) {
-      await exportTrace(trace, options.ingestConfig);
+      await exportLauncherTurn(trace, options);
       console.error(`AI Vision Trace ${trace.traceId} (${trace.status})`);
     } else if (sessionId) {
       console.error('AI Vision did not find a started MiniMax Code turn to export.');

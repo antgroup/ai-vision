@@ -22,7 +22,12 @@ function installPlatforms(guide: ConfigGuideV2, section: SetupStepsSection) {
   if (!BUILTIN_PLUGIN_KEYS.has(guide.plugin_key ?? "")) return platforms
 
   return platforms.flatMap(([name, config]) => {
-    if (name !== "Windows") return [[name, config] as const]
+    if (
+      name !== "Windows" ||
+      (guide.plugin_key === "minimax-code" && guide.minimax_desktop)
+    ) {
+      return [[name, config] as const]
+    }
 
     // Remove unsupported CLI steps without discarding other saved instructions.
     const modes = Object.entries(config.modes)
@@ -80,6 +85,7 @@ const GUIDE_TEXT_KEYS = [
   "requirements.agent",
   "requirements.python",
   "requirements.node",
+  "requirements.minimaxCli",
   "requirements.hermes",
   "requirements.sourceLabel",
   "requirements.source",
@@ -89,8 +95,12 @@ const GUIDE_TEXT_KEYS = [
   "verification.configDir",
   "verification.restartHermes",
   "verification.checkHermes",
+  "verification.minimaxTask",
+  "verification.minimaxConfig",
+  "verification.minimaxLauncher",
   "setup.installOnHost",
   "setup.nativeMode",
+  "setup.minimaxCli",
   "setup.runCommand",
   "setup.installProduction",
   "setup.sourceMode",

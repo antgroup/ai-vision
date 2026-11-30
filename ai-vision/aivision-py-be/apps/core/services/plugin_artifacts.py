@@ -78,6 +78,8 @@ def _artifact_names(plugin: dict, version: str):
                 yield f"{binary}-{version}-{system}-{arch}{extension}"
     elif package := plugin.get("package"):
         yield f"{package}-{version}.tgz"
+        if plugin["key"] == "minimax-code":
+            yield f"aivision-minimax-{version}.zip"
 
 
 def artifact_path(key: str, version: str, filename: str) -> Path | None:
@@ -134,26 +136,43 @@ def latest_plugin(plugin: dict, base: str) -> dict:
             })
         if result["downloads"]:
             result["version"] = version
+            desktop = manifest.get("desktop_download")
+            if key == "minimax-code" and isinstance(desktop, dict):
+                filename = f"aivision-minimax-{version}.zip"
+                if (desktop.get("filename") == filename
+                        and re.fullmatch(r"[a-f0-9]{64}", str(desktop.get("sha256", "")))
+                        and artifact_path(key, version, filename)):
+                    result["desktop_download"] = {"url": f"{prefix}/{version}/{filename}", "sha256": desktop["sha256"]}
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return result
 
 
+def _preview_artifact(guide):
+    try:
+        for plugin in plugin_catalog():
+            if plugin.get("preview") and plugin["key"] == guide.get("plugin_key"):
+                return latest_plugin(plugin, "")
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
 def preview_plugin_available(guide) -> bool:
     if not isinstance(guide, dict) or guide.get("preview") is not True:
         return True
-    try:
-        return any(
-            plugin.get("preview")
-            and plugin["key"] == guide.get("plugin_key")
-            and latest_plugin(plugin, "")["downloads"]
-            for plugin in plugin_catalog()
-        )
-    except (OSError, ValueError):
-        return False
+    return bool(_preview_artifact(guide).get("downloads"))
 
 
-def market_display_scope(display_scope, guide):
-    # Keep the type available to existing Agents and trace routing. Only the
-    # market card and new installation entry points depend on the artifact.
-    return display_scope if preview_plugin_available(guide) else "HIDDEN"
+def market_display_fields(display_scope, guide):
+    # Existing Agent bindings survive withdrawal of one or both preview artifacts.
+    if isinstance(guide, dict) and guide.get("preview") is True:
+        available = _preview_artifact(guide)
+        if not available.get("downloads"):
+            display_scope = "HIDDEN"
+        if "minimax_desktop" in guide:
+            guide = dict(guide)
+            guide.pop("minimax_desktop")
+            if desktop := available.get("desktop_download"):
+                guide["minimax_desktop"] = desktop
+    return {"display_scope": display_scope, "config_guide": guide}

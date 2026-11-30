@@ -321,6 +321,22 @@ class ThirdPartyOnboardingTests(SpaceKeyTestCase):
             command = steps[0]["command"]
             self.assertIn("aiv connect minimax-code", command)
             self.assertIn("--installation-token '{installationToken}'", command)
+            self.assertNotIn("minimax_desktop", guide)
+            zip_name = f"aivision-minimax-{version}.zip"
+            zip_data = b"candidate native plugin"
+            (plugin / version / zip_name).write_bytes(zip_data)
+            manifest_path = plugin / "latest.json"
+            manifest = json.loads(manifest_path.read_text())
+            manifest["desktop_download"] = {"filename": zip_name, "sha256": hashlib.sha256(zip_data).hexdigest()}
+            manifest_path.write_text(json.dumps(manifest))
+            call_command("configure_third_party_agents", endpoint="http://query.test", stdout=StringIO())
+            kind.refresh_from_db()
+            desktop = kind.config_guide["minimax_desktop"]
+            self.assertTrue(desktop["url"].endswith("/" + zip_name))
+            self.assertEqual(desktop["sha256"], manifest["desktop_download"]["sha256"])
+            fetched = APIClient().get(desktop["url"])
+            self.assertEqual(fetched.status_code, 200)
+            self.assertEqual(b"".join(fetched.streaming_content), zip_data)
             browser = APIClient()
             browser.force_authenticate(user=self.user)
             prefix = f"/api/v1/spaces/{self.space.uuid}/agents"
@@ -368,6 +384,12 @@ class ThirdPartyOnboardingTests(SpaceKeyTestCase):
             self.assertEqual(market_scope_v2(), "ALL")
             self.assertEqual(market_scope_v1(), "ALL")
 
+            (plugin / version / zip_name).unlink()
+            for entries in (browser.get(space_catalog).data["data"]["agent_types"],
+                            browser.get("/api/v1/agent-types").data["data"]):
+                item = next(row for row in entries if row["agent_product"] == "MiniMaxCode")
+                self.assertEqual(item["display_scope"], "ALL")
+                self.assertNotIn("minimax_desktop", item["config_guide"])
             artifact.unlink()
             withdrawn = browser.get(space_catalog).data["data"]
             self.assertEqual(market_scope(withdrawn["agent_types"]), "HIDDEN")

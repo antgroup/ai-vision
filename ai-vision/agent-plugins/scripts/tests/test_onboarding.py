@@ -94,14 +94,20 @@ class InstallerTests(unittest.TestCase):
             launcher.write_bytes(b'old launcher')
             model_host = Path(temp) / 'mcode'
             node = Path(temp) / 'node'
-            model_host.write_text('#!/bin/sh\nprintf "0.7.2\\n"\n')
+            model_host.write_text(
+                '#!/bin/sh\nif [ "$1" = "plugin" ]; then\n'
+                '  echo \'{"installed":[{"pluginId":"aivision-minimax@local","installed":true,"enabled":true}]}\'\n'
+                'else\n  echo 0.7.2\nfi\n'
+            )
             node.write_text('#!/bin/sh\nprintf "%s\\n" "$MINIMAX_DATA_DIR" "$@"\n')
             model_host.chmod(0o700)
             node.chmod(0o700)
             archive = io.BytesIO()
             with tarfile.open(fileobj=archive, mode='w:gz') as package:
                 for name, payload in {'package/package.json': b'{"name":"observ-minimax-code"}',
-                                      'package/dist/index.js': b'// installed wrapper fixture'}.items():
+                                      'package/dist/index.js': b'// installed wrapper fixture',
+                                      'package/aivision-minimax/.minimax-plugin/plugin.json': b'{"name":"aivision-minimax"}',
+                                      'package/aivision-minimax/hooks/capture.mjs': b'// hook fixture'}.items():
                     member = tarfile.TarInfo(name)
                     member.size = len(payload)
                     package.addfile(member, io.BytesIO(payload))
@@ -134,6 +140,7 @@ class InstallerTests(unittest.TestCase):
                 elif url.endswith('/installation-complete'):
                     self.assertEqual(headers['Authorization'], 'Bearer '+authorization)
                     self.assertTrue(os.access(launcher, os.X_OK))
+                    self.assertTrue((root/'plugins/aivision-minimax/hooks/capture.mjs').is_file())
                     self.assertEqual((managed/'ingest.json').stat().st_mode & 0o777, 0o600)
                     if confirm_fails:
                         raise installer.ConnectError('Confirmation unavailable')
@@ -154,6 +161,7 @@ class InstallerTests(unittest.TestCase):
                     installer.install(args)
                 self.assertEqual(launcher.read_bytes(), b'old launcher')
                 self.assertFalse((managed/'ingest.json').exists())
+                self.assertFalse((root/'plugins/aivision-minimax').exists())
                 self.assertEqual(list((managed/'versions').iterdir()), [])
                 confirm_fails = False
                 launcher.with_name('run.aivision-backup').mkdir()
@@ -163,6 +171,13 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(requests.count('installation-complete'), 2)
             self.assertTrue(status['installed'])
             self.assertEqual(status['registration'], 'verified')
+            native_hook = root/'plugins/aivision-minimax/hooks/capture.mjs'
+            native_hook.write_bytes(b'// locally edited')
+            receipt = json.loads((managed/'installation.json').read_text())
+            self.assertIsNone(installer.native_registered('minimax-code', root, Path(receipt['installed_path']), managed, args, receipt))
+            with self.assertRaisesRegex(installer.ConnectError, 'differs from the managed installation'):
+                with installer.install_minimax_package(root, Path(receipt['installed_path'])/'aivision-minimax', managed):
+                    self.fail('Unexpected replacement of a locally edited plugin')
             self.assertEqual(status['credential'], 'valid')
             self.assertEqual(status['collection_mode'], 'privacy')
             self.assertIn('post-installation cleanup', diagnostics.getvalue())

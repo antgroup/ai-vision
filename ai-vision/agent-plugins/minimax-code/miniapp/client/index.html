@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AI Vision · MiniMax Code</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main>
+    <h1>Connect to AI Vision</h1>
+    <p>Send traces from this MiniMax profile to your AI Vision space.</p>
+    <section id="new" hidden>
+      <label for="grant">Agent Market desktop authorization</label>
+      <textarea id="grant" rows="4" autocomplete="off" spellcheck="false"
+        placeholder="Paste the JSON from your space"></textarea>
+      <label for="grant-file">Or open an authorization JSON file</label>
+      <input id="grant-file" type="file" accept=".json,application/json">
+      <p id="destination"></p>
+      <button id="exchange" disabled>Exchange authorization</button>
+    </section>
+    <section id="config" hidden>
+      <dl>
+        <dt>AI Vision</dt><dd id="base"></dd>
+        <dt>Space</dt><dd id="space"></dd>
+        <dt>Trace destination</dt><dd id="endpoint"></dd>
+        <dt>Collection mode</dt><dd id="mode"></dd>
+        <dt>Desktop observer</dt><dd id="observer"></dd>
+      </dl>
+      <p id="details"></p>
+      <button id="activate" hidden>Enable collection in this profile</button>
+      <button id="observe" hidden>Connect desktop observer</button>
+      <button id="disconnect" class="secondary" hidden>Remove shared binding</button>
+    </section>
+    <p id="notice" role="status" aria-live="polite"></p>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

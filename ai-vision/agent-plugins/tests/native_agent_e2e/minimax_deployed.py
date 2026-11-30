@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import base64
 from contextlib import nullcontext
+import hashlib
 import ipaddress
 import json
 import os
@@ -198,8 +199,11 @@ def wait_detail(client, space, agent, trace, timeout):
     raise QualificationError(f"Timed out waiting for the complete Trace {trace}")
 
 
-def run_turn(launcher, env, task, model, prompt, mode, *, session=None, cancel=None):
-    command = [str(launcher), "--cwd", str(task), "--permission", "full", "--max-steps", "8", "--model", model]
+def run_turn(launcher, env, task, model, prompt, mode, *, session=None, cancel=None, native=False):
+    command = [str(launcher)]
+    if native:
+        command += ["exec", "--output-format", "stream-json"]
+    command += ["--cwd", str(task), "--permission", "full", "--max-steps", "8", "--model", model]
     if session:
         command += ["--session", session]
     sent = waiting = False
@@ -247,9 +251,17 @@ def run_turn(launcher, env, task, model, prompt, mode, *, session=None, cancel=N
     start, = [event for event in events if event["type"] == "turn.started"]
     completed, = [event for event in events if event["type"] == "exec.completed"]
     require(code == (130 if cancel else 0) and (not cancel or sent) and (not session or start["sessionId"] == session)
-            and match is not None and match[2].decode() == status and completed["result"]["status"] == status,
+            and completed["result"]["status"] == status,
             f"Native task terminal outcome did not match {status} (exit {code}, Trace emitted: {match is not None})")
-    return {"trace_id": match[1].decode(), "session_id": start["sessionId"], "turn_id": start["turnId"],
+    if native:
+        # The hook never writes its Trace ID into the user's terminal. Look up the
+        # stored trace by the same stable host identity and verify its actual rows.
+        key = json.dumps(["minimax-code", start["sessionId"], start["turnId"]], separators=(",", ":"))
+        trace_id = hashlib.sha256(key.encode()).hexdigest()[:32]
+    else:
+        require(match is not None and match[2].decode() == status, "Launcher did not report the expected trace")
+        trace_id = match[1].decode()
+    return {"trace_id": trace_id, "native_hooks": native, "session_id": start["sessionId"], "turn_id": start["turnId"],
             "mode": mode, "exit_code": code, "status": status, "scenario": cancel or "tool-turn",
             "aggregate": completed["result"].get("usage") or {}, "events": events}
 
@@ -334,12 +346,18 @@ def summarize(detail, run, space, agent, subject):
                           item["attributes"].get("error.type")) for item in tools)
     expected_tools = [] if run["scenario"] == "model" else [("bash", "ERROR", "cancelled") if cancelled else
                                                            ("bash", "OK", None), ("read", "OK", None)]
-    require(tool_status == expected_tools and len(models) == {"model": 1, "tool": 2, "tool-turn": 3}[run["scenario"]]
+    model_counts = {"model": (1,), "tool": (2,), "tool-turn": (3,)}[run["scenario"]]
+    if run.get("native_hooks") and run["scenario"] == "model":
+        # Native hooks expose no provider-start event. Some hosts persist an
+        # aborted assistant response, while others can only attest the turn.
+        model_counts = (0, 1)
+    require(tool_status == expected_tools and len(models) in model_counts
             and (run["scenario"] != "model" or not completions), "Trace did not retain every expected native model and tool span")
     return {"trace_id": run["trace_id"], "session_id": run["session_id"], "turn_id": run["turn_id"],
             "span_ids": sorted(item["span_id"] for item in spans), "spans": len(spans), "mode": run["mode"],
             "turn_number": int(root_attr["agentic.turn.number"]), "status": run["status"], "scenario": run["scenario"],
-            "exit_code": run["exit_code"], "per_request_tokens": [list(entry) for entry in completions],
+            "exit_code": run["exit_code"], "native_hooks": run.get("native_hooks", False),
+            "per_request_tokens": [list(entry) for entry in completions],
             "model_usage_missing": run["scenario"] == "model", "tools": [list(tool) for tool in tool_status]}
 
 
@@ -371,9 +389,14 @@ def qualify(client, args, space, digest, root):
                 "--api-key-env", "OPENAI_API_KEY" if live else "MINIMAX_FIXTURE_API_KEY"],
                "Configure the qualified MiniMax Code model", native_env, task)
         agent, subject, launcher = install(client, args, space, digest, env, task)
+        if args.native_hooks:
+            invoke([str(args.mcode), "plugin", "enable", "aivision-minimax@local"], "Enable native MiniMax hooks", env, task)
+            launcher = args.mcode
         session, reports = None, []
         for label, mode, cancel in (("initial-tool-turn", "full", None), ("resumed-tool-turn", "privacy", None),
                                     ("active-tool-cancel", "privacy", "tool"), ("model-stream-cancel", "privacy", "model")):
+            if args.native_hooks:
+                mode = "privacy"  # A bare host uses the scope's saved collection mode.
             marker = uuid4().hex
             receipt.write_text(f"receipt: {marker}\n", encoding="utf-8")
             prompt = ("Read receipt.txt with the read tool, then run exactly wc -l receipt.txt using the bash tool. "
@@ -386,7 +409,7 @@ def qualify(client, args, space, digest, root):
                 provider.scenario = {"tool": "cancel-tool", "model": "cancel"}.get(cancel, "cache-usage")
                 before = len(provider.requests)
             run = run_turn(launcher, native_env, task, "custom_provider:ai-vision-fixture/" + model, prompt, mode,
-                           session=None if cancel == "model" else session, cancel=cancel)
+                           session=None if cancel == "model" else session, cancel=cancel, native=args.native_hooks)
             if not session:
                 session = run["session_id"]
             detail = wait_detail(client, space, agent, run["trace_id"], args.trace_timeout)
@@ -426,6 +449,7 @@ def main():
     parser.add_argument("--account-file", type=Path, required=True)
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--artifact-sha256")
+    parser.add_argument("--native-hooks", action="store_true", help="Run bare mcode exec with the installed native plugin")
     parser.add_argument("--trace-timeout", type=int, default=60)
     args = parser.parse_args()
     os.umask(0o077)

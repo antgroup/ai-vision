@@ -1,0 +1,248 @@
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+
+import { readSessionRows } from './history.mjs';
+import { acquireWorker, bindingAt, cleanLedger, hostModelTimings, hostTerminal, openHost, openLedger, rememberTurn } from './native-store.mjs';
+import { buildTrace, exportTrace } from './telemetry.mjs';
+
+const pluginId = 'aivision-minimax';
+const modulePath = fileURLToPath(import.meta.url);
+const id = value => typeof value === 'string' && value.length > 0 && value.length <= 512;
+const nativeHooks = new Set(['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop']);
+
+export function nativeProfile(env = process.env, pluginRoot = env.PLUGIN_ROOT) {
+  // The CLI deliberately strips MINIMAX_DATA_DIR from the Hook environment.
+  // Both local and marketplace Hooks still get the active profile's PLUGIN_DATA.
+  const data = env.PLUGIN_DATA;
+  if (data && isAbsolute(data) && basename(data) === pluginId) {
+    const hooks = dirname(data);
+    const plugins = dirname(hooks);
+    const v2 = dirname(plugins);
+    if (basename(hooks) === 'hooks' && basename(plugins) === 'plugin-data' && basename(v2) === 'v2') return dirname(v2);
+  }
+  if (pluginRoot && isAbsolute(pluginRoot) && basename(dirname(pluginRoot)) === 'plugins') return dirname(dirname(pluginRoot));
+  return resolve(env.MINIMAX_DATA_DIR || env.MAVIS_DATA_DIR || join(homedir(), '.minimax'));
+}
+
+export const nativeConfigPath = profile => join(profile, 'aivision', 'minimax-code', 'ingest.json');
+
+function settings(options = {}) {
+  const profile = options.profile ?? nativeProfile();
+  return { profile, ingestConfig: options.ingestConfig ?? nativeConfigPath(profile) };
+}
+
+function hookEvent(input) {
+  const kind = input?.hook_event_name;
+  if (!nativeHooks.has(kind) || !id(input.session_id) || !id(input.turn_id)) return;
+  const event = { session: input.session_id, turn: input.turn_id };
+  if (kind === 'PreToolUse' || kind === 'PostToolUse') {
+    if (!id(input.tool_use_id) || !id(input.tool_name)) return;
+    const error = input.is_error ?? input.tool_response?.isError;
+    event.tool = { id: input.tool_use_id, name: input.tool_name, start: kind === 'PreToolUse',
+      error: typeof error === 'boolean' ? Number(error) : null };
+  }
+  // Stop is a pre-settlement hook. It can also be followed by another model
+  // request; the committed host outcome, never this hook, closes the turn.
+  return event;
+}
+
+function schedule(db, options, key, now) {
+  const owner = randomUUID();
+  if (!acquireWorker(db, now, owner)) return;
+  const child = spawn(process.execPath, [modulePath, '--drain', options.profile, options.ingestConfig, key, owner], {
+    cwd: options.profile, detached: true, stdio: 'ignore', windowsHide: true,
+  });
+  child.on('error', () => {}); // The lease expires if the worker cannot start.
+  child.unref();
+}
+
+function record(event, options = {}) {
+  if (!event) return false;
+  const paths = settings(options);
+  const binding = bindingAt(paths.ingestConfig);
+  if (!binding) return false;
+  const db = openLedger(paths.ingestConfig, binding.key);
+  try {
+    const now = options.now ?? Date.now();
+    rememberTurn(db, event, now, binding.mode);
+    if (options.schedule !== false) schedule(db, paths, binding.key, now);
+    return true;
+  } finally {
+    db.close();
+  }
+}
+
+export function observeHook(input, options) {
+  if (process.env.AIVISION_MINIMAX_LAUNCHER === '1') return false;
+  return record(hookEvent(input), options);
+}
+
+export function observeDesktop(input, options) {
+  if (!id(input?.sessionId) || !id(input.turnId)) return false;
+  if (input.type !== 'turn.started' && input.type !== 'turn.finished') return false;
+  const status = { finished: 'succeeded', aborted: 'cancelled', error: 'failed' }[input.status];
+  if (input.type === 'turn.finished' && !status) return false;
+  return record({ session: input.sessionId, turn: input.turnId, desktop: true,
+    status: input.type === 'turn.finished' ? status : undefined }, options);
+}
+
+export function claimLauncherTurn(options, session, turn) {
+  if (!id(session) || !id(turn)) return;
+  const binding = bindingAt(options.ingestConfig);
+  if (!binding) return;
+  const db = openLedger(options.ingestConfig, binding.key);
+  try {
+    rememberTurn(db, { session, turn }, Date.now(), binding.mode);
+    db.prepare('UPDATE turns SET owner_pid=? WHERE session=? AND turn=? AND sent_ms IS NULL').run(process.pid, session, turn);
+  } finally {
+    db.close();
+  }
+}
+
+function ownerAlive(pid) {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
+async function deliver(db, trace, paths, binding, send, launcher) {
+  const args = [trace.sessionId, trace.turnId];
+  const now = Date.now();
+  const changed = db.prepare(`UPDATE turns SET lease_until=? WHERE session=? AND turn=?
+      AND sent_ms IS NULL AND lease_until < ? AND (? OR owner_pid IS NULL)`)
+    .run(now + 30000, ...args, now, launcher ? 1 : 0).changes;
+  if (!changed) return false;
+  try {
+    if (bindingAt(paths.ingestConfig)?.key !== binding.key) return false;
+    await send(trace, paths.ingestConfig, () => bindingAt(paths.ingestConfig)?.key === binding.key);
+    db.prepare('UPDATE turns SET sent_ms=?,owner_pid=NULL WHERE session=? AND turn=?').run(Date.now(), ...args);
+    db.prepare('DELETE FROM tools WHERE session=? AND turn=?').run(...args);
+    return true;
+  } finally {
+    db.prepare('UPDATE turns SET lease_until=0 WHERE session=? AND turn=?').run(...args);
+  }
+}
+
+export async function exportLauncherTurn(trace, options) {
+  const paths = settings(options);
+  const binding = bindingAt(paths.ingestConfig);
+  if (!binding) {
+    const config = JSON.parse(readFileSync(paths.ingestConfig, 'utf8'));
+    if (!config.space_key || config.agent_credential) throw new Error('MiniMax Code is not bound to an AI Vision space');
+    // Older launcher installations can still export with their original SpaceKey.
+    await (options.send ?? exportTrace)(trace, paths.ingestConfig);
+    return true;
+  }
+  const db = openLedger(paths.ingestConfig, binding.key);
+  try {
+    rememberTurn(db, { session: trace.sessionId, turn: trace.turnId }, Date.now(), binding.mode);
+    return await deliver(db, trace, paths, binding, options.send ?? exportTrace, true);
+  } finally {
+    db.close();
+  }
+}
+
+function eventsFor(db, row, terminal) {
+  const base = { schemaVersion: 1, sessionId: row.session, turnId: row.turn };
+  const events = [{ ...base, type: 'turn.started', timestampMs: row.first_ms }];
+  const tools = db.prepare('SELECT * FROM tools WHERE session=? AND turn=?').all(row.session, row.turn);
+  for (const tool of tools) {
+    const event = (time, status) => ({ ...base, timestampMs: time, type: 'item.updated',
+      item: { type: 'tool_call', toolCall: { id: tool.id, name: tool.name, status } } });
+    if (tool.start_ms !== null) events.push(event(tool.start_ms, 'started'));
+    if (tool.end_ms !== null) events.push(event(tool.end_ms, tool.error === 1 ? 'failed' : 'finished'));
+  }
+  events.push({ ...base, type: 'turn.completed', timestampMs: terminal.time, status: terminal.status });
+  return events;
+}
+
+export async function drainNative(options = {}) {
+  const paths = settings(options);
+  const binding = bindingAt(paths.ingestConfig);
+  if (!binding || (options.key && options.key !== binding.key)) return 0;
+  const db = openLedger(paths.ingestConfig, binding.key);
+  let host;
+  try {
+    const now = Date.now();
+    cleanLedger(db, now);
+    host = openHost(paths.profile);
+    const pending = db.prepare('SELECT * FROM turns WHERE sent_ms IS NULL ORDER BY first_ms').all();
+    let watch = 0;
+    for (const row of pending) {
+      if (ownerAlive(row.owner_pid)) {
+        watch++;
+        continue;
+      }
+      if (row.owner_pid) {
+        db.prepare('UPDATE turns SET owner_pid=NULL WHERE session=? AND turn=? AND owner_pid=?').run(row.session, row.turn, row.owner_pid);
+      }
+      const state = hostTerminal(host, row.session, row.turn);
+      if (state?.active) {
+        watch++;
+        continue;
+      }
+      const terminal = state ?? (row.status && { status: row.status, time: row.end_ms });
+      if (!terminal) {
+        // Unknown schema / unavailable history: do not invent an outcome or
+        // leave a polling process running. A future callback retries the turn.
+        if (now - row.seen_ms < 30000) watch++;
+        continue;
+      }
+      const rows = await readSessionRows(paths.profile, row.session);
+      const trace = buildTrace({
+        events: eventsFor(db, row, terminal), rows, diagnostics: hostModelTimings(host, row.session, row.turn, rows),
+        collectionMode: row.mode === 'full' ? binding.mode : 'privacy', trigger: row.desktop ? 'interactive' : 'unknown',
+      });
+      if (trace) await deliver(db, trace, paths, binding, options.send ?? exportTrace, false);
+    }
+    return watch;
+  } finally {
+    host?.close();
+    db.close();
+  }
+}
+
+async function runWorker(profile, ingestConfig, key, owner) {
+  if (bindingAt(ingestConfig)?.key !== key) return;
+  const db = openLedger(ingestConfig, key);
+  let backoff = 0;
+  try {
+    // One worker per grant. The host settles after synchronous Hooks return;
+    // a cancellation may produce no further callbacks until the next session.
+    await delay(300);
+    while (bindingAt(ingestConfig)?.key === key) {
+      if (!db.prepare('UPDATE worker SET lease_until=? WHERE id=1 AND owner=?').run(Date.now() + 30000, owner).changes) return;
+      try {
+        const iteration = Date.now();
+        const remaining = await drainNative({ profile, ingestConfig, key });
+        if (!remaining) {
+          // A callback arriving during the final drain must start another worker.
+          const released = db.prepare(`DELETE FROM worker WHERE owner=? AND NOT EXISTS
+            (SELECT 1 FROM turns WHERE sent_ms IS NULL AND seen_ms >= ?)`).run(owner, iteration);
+          if (released.changes) return;
+        }
+        backoff = 0;
+      } catch {
+        backoff = Math.min(backoff + 1, 4);
+      }
+      await delay(750 * (2 ** backoff));
+    }
+  } finally {
+    db.prepare('DELETE FROM worker WHERE owner=?').run(owner);
+    db.close();
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === modulePath && process.argv[2] === '--drain') {
+  const [profile, ingestConfig, key, owner] = process.argv.slice(3);
+  await runWorker(profile, ingestConfig, key, owner).catch(() => { process.exitCode = 1; });
+}

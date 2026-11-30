@@ -2603,6 +2603,19 @@
     }
   },
   "agentAccess": {
+    "minimaxDesktop": {
+      "terminal": "Terminal",
+      "desktop": "Desktop app",
+      "requirements": "Use MiniMax Code Desktop 3.1.6 or newer on macOS or Windows, with Node.js 22.13 or later (including node:sqlite) available to its plugin hooks.",
+      "download": "Download native plugin (.zip)",
+      "install": "Extract both folders (aivision-minimax and aivision-minimax-desktop) into the plugins directory of your MiniMax profile (usually ~/.minimax/plugins). Restart MiniMax Code and enable both plugins.",
+      "bind": "Open the AI Vision Mini App. If this profile is already connected from the terminal, check the existing destination and start observing. For a new profile, paste the authorization and confirm collection. Run a local task with tools and check its trace in AI Vision.",
+      "copy": "Copy installation authorization",
+      "generateHint": "Generate installation authorization for {{space}}.",
+      "expires": "Authorization expires at {{time}}.",
+      "generate": "Generate installation authorization",
+      "regenerate": "Generate new authorization"
+    },
     "guide": {
       "prerequisitesTitle": "Prerequisites",
       "verificationTitle": "View collected data",
@@ -2612,6 +2625,7 @@
         "cli": "Ensure aivision-cli (aiv) is installed on this machine; it runs the onboarding command",
         "agent": "Installed and configured to call models and run tools",
         "python": "3.11 or later; the installer checks PATH or uv for an already installed compatible version",
+        "minimaxCli": "Install mcode 0.7.2 and configure a model. Local terminal and desktop sessions using this profile share the space binding and collection mode.",
         "node": "Installed",
         "hermes": "Official hermes-agent 0.18.2 is installed and can call models and run tools",
         "sourceLabel": "Source code",
@@ -2620,13 +2634,17 @@
       "verification": {
         "restart": "Restart {{name}} and run a task that includes model calls and tool calls",
         "restartCodex": "Restart {{name}}, enter /hooks to review and trust the newly added AI Vision hooks, then run a task that includes model calls and tool calls",
+        "minimaxLauncher": "Use the launcher printed by the installer for an mcode exec task that calls a model and a tool.",
         "checkData": "Open the dashboard and task traces in the current space to confirm that data has been reported",
         "configDir": "When using a custom configuration directory, add --config-dir \"directory-path\" to the installation command and use the same directory when starting the Agent",
+        "minimaxTask": "Refresh local plugins in /plugins, enable aivision-minimax and run a task that uses tools. You can also run mcode exec with the launcher printed by the installer.",
         "restartHermes": "Restart Hermes and run a task that includes model calls and a read_file tool call",
+        "minimaxConfig": "For a custom profile, append --config-dir \"PATH\" to the installation command and run the launcher printed by the installer.",
         "checkHermes": "Check model and tool inputs and outputs, usage, and unknown markers in the current Agent's dashboard and task traces"
       },
       "setup": {
         "installOnHost": "Install on the machine running the Agent",
+        "minimaxCli": "CLI setup",
         "nativeMode": "Native installation",
         "runCommand": "Copy and run the installation command; authorization and reporting will be configured automatically",
         "installProduction": "Install the production plugin",
