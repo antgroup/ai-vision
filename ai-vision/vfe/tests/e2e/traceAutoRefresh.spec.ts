@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import { guideAgent, guideFixture, guideTraceId } from "./productGuide.fixtures"
 import { mcpPage, prepare, trace, uiText } from "./traceLabs.fixtures"
 
 const startTime = new Date("2026-10-16T02:00:00.000Z")
@@ -561,4 +562,79 @@ test("SigNoz content search finishes its watched list request across a timer tic
     keyword: "fixture input",
     page: 1,
   })
+})
+
+test("SigNoz rolling refresh preserves diagnosis choices until the time range changes", async ({
+  page,
+}) => {
+  await prepare(page)
+  await page.clock.install({ time: startTime })
+  await page.route("**/api/**", async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const response = guideFixture(
+      url.pathname,
+      request.method(),
+      request.postData() ? request.postDataJSON() : null,
+      { runs: 0, unexpected: [], diagnoseModes: ["rule", "llm"] },
+      url.searchParams
+    )
+    await route.fulfill({ status: response.status, json: response.body })
+  })
+  const listResponse = () =>
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/signoz/traces/list") && response.ok()
+    )
+  await page.goto(
+    `/trace?spaceId=space-a&agent=langfuse&agent_uuid=${guideAgent}&source_system=signoz&range=1h`
+  )
+  const checkbox = page.getByLabel(
+    text("diagnose.quick.selectTrace").replace("{{id}}", guideTraceId),
+    { exact: true }
+  )
+  await expect(checkbox).toBeVisible()
+  // The preset picker replaces the current URL. Keep the 1h entry so Back
+  // can change the range without dismissing the modal or reloading the page.
+  await page.evaluate(() => history.pushState(history.state, "", location.href))
+  await page
+    .getByRole("button", { name: text("timeFilter.presets.1h") })
+    .click()
+  const initial = listResponse()
+  await page
+    .getByRole("button", { name: text("timeFilter.presets.3h") })
+    .click()
+  const firstWindow = (await initial).request().postDataJSON() as ListRequest
+  expect(Date.parse(firstWindow.to) - Date.parse(firstWindow.from)).toBe(
+    threeHours
+  )
+  await enableRefresh(page)
+  await checkbox.click()
+  const run = page.getByRole("button", { name: text("diagnose.quick.open") })
+  await run.click()
+  const dialog = page.getByRole("dialog", {
+    name: text("diagnose.quick.title"),
+  })
+  const diagnoser = dialog.getByRole("combobox")
+  await diagnoser.selectOption("llm-a")
+
+  const refreshed = listResponse()
+  await page.clock.fastForward(refreshInterval)
+  const response = await refreshed
+  await response.finished()
+  const nextWindow = response.request().postDataJSON() as ListRequest
+  expect(Date.parse(nextWindow.to)).toBeGreaterThan(Date.parse(firstWindow.to))
+  await expect(dialog).toBeVisible()
+  await expect(diagnoser).toHaveValue("llm-a")
+  await expect(checkbox).toBeChecked()
+
+  await page.goBack()
+  await expect(page).toHaveURL((url) => url.searchParams.get("range") === "1h")
+  await expect(dialog).toBeHidden()
+  await expect(checkbox).toBeVisible()
+  await expect(checkbox).not.toBeChecked()
+  await expect(run).toBeHidden()
+  await checkbox.click()
+  await run.click()
+  await expect(diagnoser).toHaveValue("")
 })

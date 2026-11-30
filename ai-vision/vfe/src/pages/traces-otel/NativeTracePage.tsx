@@ -1174,7 +1174,7 @@ export default function NativeTracePage({
     agentUuid,
     agentProduct,
     sourceSystem,
-    pageTimeKey,
+    timeSelectionKey ?? pageTimeKey,
     view,
     traceSearch,
     listFilters,
