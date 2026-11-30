@@ -23,11 +23,14 @@ export function OriginalTraceDestination() {
   const { user } = useUser()
   const traceId = params.get("traceId") ?? ""
   const task = params.get("diagnosis_task") ?? ""
-  const space = params.get("spaceId")
+  // Personal space URLs drop spaceId during normalization. The execution still owns its source.
+  const routeSpace = params.get("spaceId")
+  const space = params.get("diagnosis_space") ?? routeSpace
   const agent = params.get("agent_uuid")
   const inScope =
     !!space &&
     !!agent &&
+    (!routeSpace || routeSpace === space) &&
     space === currentSpace?.id &&
     agent === currentAgent?.uuid &&
     !!traceId &&
@@ -69,6 +72,7 @@ export function OriginalTraceDestination() {
     )
     const next = new URLSearchParams(params)
     next.delete("diagnosis_task")
+    next.delete("diagnosis_space")
     next.set("source_system", "signoz")
     next.set("trace_from", from)
     next.set("trace_to", to)

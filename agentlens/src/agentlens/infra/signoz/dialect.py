@@ -77,6 +77,13 @@ def period_to_unix_nano(value: str) -> int:
     return int(parsed.timestamp()) * 1_000_000_000 + parsed.microsecond * 1_000
 
 
+def source_period_nanos(value: str | int) -> int:
+    """Normalize an OceanBase nanosecond timestamp or flat-store period to one instant."""
+    if isinstance(value, int) or str(value).isdigit():
+        return int(value)
+    return period_to_unix_nano(str(value))
+
+
 def unix_nano_to_period(value: int | float) -> str:
     """Render epoch nanoseconds as the period text shape the stores expect."""
     nanos = int(value)
@@ -256,5 +263,6 @@ __all__ = [
     "period_to_unix_nano",
     "quote_identifier",
     "quote_literal",
+    "source_period_nanos",
     "unix_nano_to_period",
 ]

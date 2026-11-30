@@ -15,6 +15,7 @@ from agentlens.infra.signoz.dialect import (
     parse_period,
     quote_identifier,
     quote_literal,
+    source_period_nanos,
 )
 from agentlens.service.datasource.dataset_filter import (
     compile_dataset_filter,
@@ -134,23 +135,26 @@ class TraceStore:
             statement, log_sql=False, preserve_attribute_types=preserve_types
         )
 
-    def explicit_trace_window(self, dataset_spec: dict, trace_id: str) -> tuple[int, int] | None:
+    def explicit_trace_window(
+        self, dataset_spec: dict, trace_id: str, agent_uuid: str
+    ) -> tuple[int, int] | None:
         """Return the first and last scoped span timestamps for any selected ID."""
         period = self.dialect.column("period")
-        statement = self._explicit_trace_query(dataset_spec, [trace_id]).with_only_columns(
-            func.min(period).label("first_period"), func.max(period).label("last_period")
+        statement = (
+            self._explicit_trace_query(dataset_spec, [trace_id])
+            .where(self.dialect.column("resource.attributes.aivision.agent.id") == agent_uuid)
+            .with_only_columns(
+                func.min(period).label("first_period"), func.max(period).label("last_period")
+            )
         )
         (row,) = self.client.query_select(statement, log_sql=False)
         if row["first_period"] is None:
             return None
 
-        def millis(value):
-            # OceanBase stores epoch nanoseconds. Flat stores expose local period text.
-            if isinstance(value, int) or str(value).isdigit():
-                return int(value) // 1_000_000
-            return int(parse_period(str(value)).timestamp() * 1000)
-
-        return millis(row["first_period"]), millis(row["last_period"])
+        return (
+            source_period_nanos(row["first_period"]) // 1_000_000,
+            source_period_nanos(row["last_period"]) // 1_000_000,
+        )
 
     def _explicit_trace_query(self, dataset_spec: dict, trace_ids: list[str]):
         validate_explicit_trace_ids(trace_ids)

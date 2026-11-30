@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom"
 import { useTranslation } from "react-i18next"
-import { originalTraceUrl, type ExecutionScope } from "./executionNavigation"
+import { originalTraceUrl } from "./executionNavigation"
+import type { ExecutionScope } from "./qualityResultsUrl"
 import type { TaskDTO } from "./types"
 
 export function ExecutionTraceLinks({

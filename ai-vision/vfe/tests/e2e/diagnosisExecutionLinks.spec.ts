@@ -9,10 +9,11 @@ const endTime = sourceTime + 6_000
 const finished = "2026-11-30T09:10:00Z"
 const older = "2026-11-29T07:00:00Z"
 
-async function fixture(page: Page, ids: string[] | null) {
+async function fixture(page: Page, ids: string[] | null, spaceType: 1 | 2 = 2) {
   await prepare(page)
   await mcpPage(page, {
     navigate: false,
+    spaceType,
     spacePermissions: ["diagnosis.read", "diagnosis.job.manage"],
   })
   await page.clock.setFixedTime(new Date("2026-11-30T10:00:00Z"))
@@ -103,16 +104,48 @@ async function fixture(page: Page, ids: string[] | null) {
   await page.route("**/spaces/space-a/signoz/**", (route) => {
     const url = new URL(route.request().url())
     requests.push(url)
-    const data = url.pathname.endsWith("/detail")
-      ? {
-          ...trace,
-          traceId,
-          spans: [
-            { ...trace.spans[0], name: "Checkout workflow", trace_id: traceId },
-          ],
-        }
-      : { data: [], meta: { page: 1, limit: 20, totalItems: 0, totalPages: 0 } }
-    return route.fulfill({ json: { code: 0, data } })
+    if (url.pathname.endsWith("/detail")) {
+      const params = url.searchParams
+      const available =
+        url.pathname.endsWith(`/trace/${traceId}/detail`) &&
+        params.get("agent_uuid") === job.agent_uuid &&
+        Date.parse(params.get("from") ?? "") <= sourceTime &&
+        Date.parse(params.get("to") ?? "") >= endTime
+      if (!available)
+        return route.fulfill({
+          status: 404,
+          json: { code: 3019, message: "Telemetry record not found" },
+        })
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            ...trace,
+            traceId,
+            spans: [
+              {
+                ...trace.spans[0],
+                name: "Checkout workflow",
+                trace_id: traceId,
+                resource: {
+                  "aivision.space.id": job.space_uuid,
+                  "aivision.agent.id": job.agent_uuid,
+                },
+              },
+            ],
+          },
+        },
+      })
+    }
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          data: [],
+          meta: { page: 1, limit: 20, totalItems: 0, totalPages: 0 },
+        },
+      },
+    })
   })
   await page.route("**/diagnose/**", (route) => {
     const url = new URL(route.request().url())
@@ -357,3 +390,104 @@ test("a transient source failure can be retried from the task's trace link", asy
     "ready"
   )
 })
+
+test("personal space normalization preserves the execution's original trace", async ({
+  page,
+}, info) => {
+  const { requests, job, task } = await fixture(page, [traceId], 1)
+  const { promise, resolve } = Promise.withResolvers<void>()
+  await page.route("**/source-window?*", async (route) => {
+    await promise
+    await route.fallback()
+  })
+  await page.goto(`/badcase?${scope}&job=${job.uuid}&task=${task.uuid}`)
+  await page.getByRole("link", { name: new RegExp(traceId) }).click()
+  try {
+    await expect(page).toHaveURL(
+      (url) =>
+        url.pathname === "/trace" &&
+        url.searchParams.has("diagnosis_task") &&
+        !url.searchParams.has("spaceId")
+    )
+  } finally {
+    resolve()
+  }
+  await expect(page.getByTestId("native-trace-detail")).toHaveAttribute(
+    "data-guide-state",
+    "ready"
+  )
+  expect(
+    requests.some(
+      (u) =>
+        u.pathname.endsWith(
+          `/spaces/space-a/diagnose/tasks/${task.uuid}/traces/${traceId}/source-window`
+        ) && u.searchParams.get("agent_uuid") === "eino-checkout"
+    )
+  ).toBe(true)
+  await page.screenshot({
+    path: info.outputPath("personal-trace.png"),
+    animations: "disabled",
+  })
+})
+
+test("a different execution space cannot use the current personal space", async ({
+  page,
+}) => {
+  const { requests, task } = await fixture(page, [traceId], 1)
+  await page.goto(
+    `/trace?${scope}&diagnosis_task=${task.uuid}&diagnosis_space=other-space&traceId=${traceId}`
+  )
+  await expect(page).toHaveURL((url) => !url.searchParams.has("spaceId"))
+  await expect(page.getByText(traceId, { exact: true })).toBeVisible()
+  await expect(page.getByText(/may have expired/)).toBeVisible()
+  expect(
+    requests.filter((u) => u.pathname.endsWith("/source-window"))
+  ).toHaveLength(0)
+})
+
+for (const { outcome, status, json } of [
+  {
+    outcome: "HTTP 404",
+    status: 404,
+    json: { code: 404, message: "Not found" },
+  },
+  {
+    outcome: "code 3019",
+    status: 200,
+    json: { code: 3019, message: "Telemetry record not found" },
+  },
+  {
+    outcome: "empty spans",
+    status: 200,
+    json: { code: 0, data: { traceId, spans: [] } },
+  },
+]) {
+  test(`native detail ${outcome} with a missing trace preserves the selected ID`, async ({
+    page,
+  }, info) => {
+    const { requests } = await fixture(page, [traceId])
+    await page.route(`**/signoz/trace/${traceId}/detail?*`, (route) =>
+      route.fulfill({ status, json })
+    )
+    const dialog = await openExecution(page)
+    await dialog.getByRole("link", { name: new RegExp(traceId) }).click()
+    const detail = page.getByTestId("native-trace-detail")
+    await expect(detail).toHaveAttribute("data-guide-state", "error")
+    expect(requests.some((u) => u.pathname.endsWith("/source-window"))).toBe(
+      true
+    )
+    await expect(detail.getByText(traceId, { exact: true })).toBeVisible()
+    await expect(detail.getByText(/may have expired/)).toBeVisible()
+    await page.screenshot({
+      path: info.outputPath("detail-unavailable.png"),
+      animations: "disabled",
+    })
+    await detail
+      .getByRole("button", {
+        name: uiText("en-US", "common.close"),
+        exact: true,
+      })
+      .click()
+    await expect(detail).toHaveCount(0)
+  })
+}

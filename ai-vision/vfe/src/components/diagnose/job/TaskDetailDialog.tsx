@@ -35,7 +35,7 @@ import { DialogContent } from "@/components/dialogs/DialogContent"
 
 import { useAgent } from "@/contexts/AgentContext"
 import { ExecutionTraceLinks } from "../ExecutionTraceLinks"
-import { qualityResultsUrl } from "../executionNavigation"
+import { qualityResultsUrl } from "../qualityResultsUrl"
 import type { JobDTO } from "../types"
 import { useUser } from "@/contexts/UserContext"
 import { useSpace } from "@/contexts/SpaceContext"
