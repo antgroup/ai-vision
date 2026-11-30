@@ -81,7 +81,7 @@ class ConfigTests(unittest.TestCase):
 
 
 class InstallerTests(unittest.TestCase):
-    @unittest.skipIf(os.name == 'nt', 'MiniMax Code CLI PoC uses a POSIX launcher')
+    @unittest.skipIf(os.name == 'nt', 'MiniMax Code Beta uses a POSIX launcher')
     def test_minimax_code_market_grant_installs_launcher_and_reuses_credential(self):
         agent_uuid = '5bdb516f-502f-4f76-914a-d8e7e44ced88'
         base = 'https://vision.test'
@@ -116,7 +116,7 @@ class InstallerTests(unittest.TestCase):
             def artifact(name):
                 return {'name': name, 'url': base+'/api/'+name, 'sha256': hashlib.sha256(bodies[name]).hexdigest()}
             catalog = {'agents': [{'key': 'minimax-code', 'version': 'test',
-                'plugin': {'key': 'minimax-code', 'host': 'mcode', 'name': 'MiniMax Code CLI (PoC)',
+                'plugin': {'key': 'minimax-code', 'host': 'mcode', 'name': 'MiniMax Code CLI (Beta)',
                            'package': 'observ-minimax-code', 'product': 'MiniMaxCode'},
                 'downloads': [{**artifact('wrapper.tgz'), 'platform': 'all', 'arch': 'all',
                                'target_filename': 'observ-minimax-code.tgz', 'collection_modes': ['full', 'privacy']}]}],

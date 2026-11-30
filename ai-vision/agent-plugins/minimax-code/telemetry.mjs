@@ -146,16 +146,26 @@ function toolSpan(toolId, tool, ctx) {
   const end = tool.endedAt ?? ctx.end;
   const start = tool.duration !== undefined ? Math.max(0, end - tool.duration) : Math.min(end, tool.startedAt ?? end);
   const name = toolName(tool.name);
+  // MiniMax namespaces registered MCP tools as mcp__<server>__<tool>.
+  // Keep the host identifier for matching the observed server and tool.
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
+  const logicalName = mcp ? mcp[1] + '.' + mcp[2] : name;
   return traceSpan({
     ...ctx,
     spanId: hash([ctx.traceId, 'tool', toolId], 16), parentSpanId: ctx.spanId,
-    name: 'tool ' + name, kind: 1, start, end, error,
+    name: (mcp ? 'mcp ' : 'tool ') + logicalName, kind: 1, start, end, error,
     attrs: {
       ...ctx.attrs,
       'gen_ai.span.kind': 'TOOL',
       'gen_ai.operation.name': 'execute_tool',
       'gen_ai.tool.call.id': toolId,
       'gen_ai.tool.name': name,
+      ...(mcp ? {
+        'agentic.tool.type': 'mcp',
+        'agentic.tool.name': logicalName,
+        'agentic.tool.raw_name': name,
+        'agentic.tool.id': name,
+      } : {}),
       'agentic.tool.duration_ms': tool.duration !== undefined || tool.startedAt !== undefined ? end - start : undefined,
       'gen_ai.tool.call.arguments': boundedJson(ctx.mode === 'privacy' ? '[REDACTED]' : tool.input),
       'gen_ai.tool.call.result': boundedJson(ctx.mode === 'privacy' ? '[REDACTED]' : tool.output),

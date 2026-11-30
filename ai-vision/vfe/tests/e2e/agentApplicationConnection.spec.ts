@@ -18,7 +18,7 @@ async function mockFleet(
   const linuxOnly = options.savedGuide === "linux-only"
   const minimax = options.savedGuide === "minimax-native"
   const name = minimax
-    ? "MiniMax Code (PoC)"
+    ? "MiniMax Code (Beta)"
     : options.hermes
       ? "Hermes Agent"
       : linuxOnly
@@ -235,6 +235,8 @@ test("MiniMax Desktop users download the plugin and copy a scoped grant without 
   await expect(
     dialog.getByRole("link", { name: /下载原生插件/ })
   ).toHaveAttribute("href", /aivision-minimax-0.1.0\.zip$/)
+  await expect(dialog.getByText(/从 Mini App → Installed 打开/)).toBeVisible()
+  await expect(dialog.getByText(/将复制的 JSON 粘贴到 Mini App/)).toBeVisible()
   await expect(dialog.getByText(/Get-Command aiv/)).toHaveCount(0)
   await expect(
     dialog.getByRole("button", { name: "复制安装授权" })

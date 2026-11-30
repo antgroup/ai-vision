@@ -919,13 +919,13 @@ def preflight(args):
             raise ConnectError('MiniMax Code on Windows requires the x64 source installer')
         if system not in {'Darwin', 'Linux', 'Windows'} or (system == 'Linux' and (
                 platform.libc_ver()[0] == 'musl' or list(Path('/lib').glob('ld-musl-*.so.1')))):
-            raise ConnectError('MiniMax Code CLI PoC requires macOS, glibc Linux, or Windows x64')
+            raise ConnectError('MiniMax Code Beta requires macOS, glibc Linux, or Windows x64')
         command = [plugin['host']]
         if minimax_windows:
             command.append(plugin['host_entry'])
         version = run([*command, '--version'], native_env(agent, root)).strip()
         if version != MINIMAX_CODE_HOST_VERSION:
-            raise ConnectError(f'MiniMax Code CLI PoC requires mcode {MINIMAX_CODE_HOST_VERSION}')
+            raise ConnectError(f'MiniMax Code Beta requires mcode {MINIMAX_CODE_HOST_VERSION}')
         plugin = {**plugin, 'host': os.path.abspath(plugin['host']), 'node': os.path.abspath(node), 'host_version': version}
     return agent, base, catalog, entry, plugin, root, item
 

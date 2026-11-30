@@ -194,7 +194,7 @@ async function run() {
 
   const version = await promisify(execFile)(options.mcode, [...options.mcodeArgs, '--version'], { timeout: 5_000 });
   if (version.stdout.trim() !== SUPPORTED_VERSION) {
-    throw new Error(`This PoC requires MiniMax Code ${SUPPORTED_VERSION}`);
+    throw new Error(`The AI Vision plugin requires MiniMax Code ${SUPPORTED_VERSION}`);
   }
 
   const instanceDir = join(options.profile, 'aivision', 'minimax-code');

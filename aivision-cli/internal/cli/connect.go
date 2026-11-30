@@ -479,7 +479,7 @@ installer. The installer downloads the matching hook and verifies its SHA-256.
 A successful connection saves the Agent context for aiv agent status and queries.
 No Agent UUID, installation token or query SpaceKey is needed for this flow.
 Repeating the command reuses the Agent and avoids duplicate hook registration.
-New installations default to Full, with Privacy for MiniMax Code CLI (PoC).
+New installations default to Full, with Privacy for MiniMax Code CLI (Beta).
 Existing installations retain their mode.
 Privacy removes content locally while retaining trace structure, timing and usage.
 Restart the host and start a new session after changing modes. Historical data is

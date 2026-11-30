@@ -26,7 +26,7 @@ await cp(new URL('hooks/', source), new URL('hooks/', core), { recursive: true }
 await copyFile(new URL(manifestPath, source), new URL(manifestPath, core));
 const { hooks, ...companion } = manifest;
 await json(new URL(manifestPath, desktop), {
-  ...companion, name: desktopName, displayName: 'AI Vision for MiniMax Code (PoC)',
+  ...companion, name: desktopName, displayName: 'AI Vision for MiniMax Code (Beta)',
   description: 'Bind an AI Vision space and authorize collection of local MiniMax Code conversations.',
   exampleQueries: ['Open AI Vision to connect my local sessions.'],
 });

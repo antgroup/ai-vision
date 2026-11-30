@@ -1,21 +1,23 @@
-# MiniMax Code observer (PoC)
+# MiniMax Code observer (Beta)
 
 Connect local MiniMax Code terminal and desktop sessions to an Ant AI Vision space. The Agent Market entry offers a terminal installer and a desktop ZIP. Both install the same native tool hooks. The desktop ZIP also includes a Mini App for authorizing collection without installing either CLI.
 
 ## Source deployment
 
-From the repository root, build the preview into the deployment's plugin directory:
+From the repository root, build the Beta plugin into the deployment's plugin directory.
 
 ```sh
 python3 ai-vision/agent-plugins/scripts/build_plugins.py \
   --agent minimax-code --output "${AIVISION_PLUGIN_ARTIFACTS_DIR:-ai-vision/agent-plugins/dist}"
 ```
 
-Run `manage.py configure_third_party_agents --endpoint <SigNoz URL>` in the backend environment. Open **MiniMax Code (PoC)** in the target space's Agent Market. The existing one-use installation grant is exchanged for a credential scoped to that space and Agent.
+Run `manage.py configure_third_party_agents --endpoint <SigNoz URL>` in the backend environment. Open **MiniMax Code (Beta)** in the target space's Agent Market. The existing one-use installation grant is exchanged for a credential scoped to that space and Agent.
+
+For an existing deployment, rebuild the plugin artifacts and run the same configuration command to refresh the Agent Market label. Existing space bindings and Agent product identities are reused.
 
 ## Terminal
 
-Use the installation command in Agent Market with MiniMax Code CLI v0.7.2 and a configured model. In a new session, check that **AI Vision Observer Hooks (PoC)** is enabled under `/plugins`. The native plugin observes ordinary interactive and bare `mcode exec` turns in the bound profile.
+Use the installation command in Agent Market with MiniMax Code CLI v0.7.2 and a configured model. In a new session, check that **AI Vision Observer Hooks (Beta)** is enabled under `/plugins`. The native plugin observes ordinary interactive and bare `mcode exec` turns in the bound profile.
 
 The terminal installer also prints a launcher for headless work. It uses the host's structured stream, model phase diagnostics and committed responses. For example:
 
@@ -28,12 +30,12 @@ On Windows x64 use `& "$env:USERPROFILE\.minimax\aivision\minimax-code\run.ps1" 
 
 ## Desktop
 
-1. In Agent Market choose the desktop instructions, download the ZIP and check its SHA-256. Extract **both** folders, `aivision-minimax` and `aivision-minimax-desktop`, into the active MiniMax profile's `plugins/` directory (normally `~/.minimax/plugins/` or `%USERPROFILE%\.minimax\plugins\`).
-2. Restart MiniMax Code Desktop, enable the hooks and the **AI Vision for MiniMax Code (PoC)** Mini App, and open the Mini App. The desktop observer uses the host's `session.read` permission, available in Desktop 3.1.6 and later. The hooks require a `node` executable with the built-in `node:sqlite` module on the desktop application's PATH (Node.js 22.13+).
-3. Paste the desktop authorization from Agent Market, or import its JSON file. Select **Review destination**, check the space, ingest endpoint and collection mode, then select **Enable collection**. If the terminal installer already bound the same profile, the Mini App shows that binding. A shared binding covers enabled clients using that profile.
-4. Run a local conversation in MiniMax Code. In AI Vision, open **MiniMax Code (PoC)** and select **Agent traces**. Keep the Mini App running to receive live desktop Stop events. The hooks also work with the Mini App closed. Reopening the Mini App restores its observer when authorized. Use the client's Stop control to cancel a desktop turn.
+1. In Agent Market, open **MiniMax Code (Beta)** and choose **Desktop app**. Download the plugin ZIP and check its SHA-256. Extract **both** folders, `aivision-minimax` and `aivision-minimax-desktop`, into the active MiniMax profile's `plugins/` directory (normally `~/.minimax/plugins/` or `%USERPROFILE%\.minimax\plugins\`).
+2. Restart MiniMax Code Desktop and enable both plugins. Open **Mini App → Installed**, then select **AI Vision for MiniMax Code (Beta)** and choose **Use**. The desktop observer uses the host's `session.read` permission, available in Desktop 3.1.6 and later. The hooks require a `node` executable with the built-in `node:sqlite` module on the desktop application's PATH (Node.js 22.13+).
+3. On the Agent Market **Desktop app** tab, select **Generate installation authorization**, then **Copy installation authorization**. Paste the copied JSON in the Mini App, select **Review destination**, check the space, ingest endpoint and collection mode, then select **Enable collection**. If the terminal installer already bound the same profile, the Mini App shows that binding. A shared binding covers enabled clients using that profile.
+4. Run a local conversation in MiniMax Code. In AI Vision, open **MiniMax Code (Beta)** and select **Agent traces**. Keep the Mini App running to receive live desktop Stop events. The hooks also work with the Mini App closed. Reopening the Mini App restores its observer when authorized. Use the client's Stop control to cancel a desktop turn.
 
-MiniMax CLI v0.7.2 skips an entire plugin when its Mini App declares `session.read`. Keeping the desktop panel in a companion folder lets a CLI and a desktop client share the same profile and collector. The preview ZIP is available from the AI Vision deployment.
+MiniMax CLI v0.7.2 skips an entire plugin when its Mini App declares `session.read`. Keeping the desktop panel in a companion folder lets a CLI and a desktop client share the same profile and collector. The Beta ZIP is available from deployments that build the plugin explicitly.
 
 ## Data & access
 

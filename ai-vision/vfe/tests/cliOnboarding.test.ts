@@ -71,7 +71,7 @@ const knownPlugins = [
   ["opencode", "OpenCode", "opencode"],
   ["openclaw", "OpenClaw", "openclaw"],
   ["pi", "Pi", "pi"],
-  ["minimax-code", "MiniMax Code CLI (PoC)", "mcode"],
+  ["minimax-code", "MiniMax Code CLI (Beta)", "mcode"],
   ["dsh", "DSH", "dsh"],
 ] as const
 

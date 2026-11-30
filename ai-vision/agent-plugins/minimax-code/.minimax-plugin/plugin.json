@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "aivision-minimax",
-  "displayName": "AI Vision Observer Hooks (PoC)",
+  "displayName": "AI Vision Observer Hooks (Beta)",
   "description": "Observe local MiniMax Code tasks in the AI Vision space you connect.",
   "version": "0.1.0",
   "author": "Ant AI Vision",

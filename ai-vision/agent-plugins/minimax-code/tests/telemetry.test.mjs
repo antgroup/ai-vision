@@ -105,6 +105,40 @@ test('does not export a model tool proposal with no execution evidence', () => {
   assert.equal(attrs(spans[1])['gen_ai.usage.input_tokens'], '0');
 });
 
+test('classifies actual MiniMax MCP tool execution without changing the raw identity or privacy boundary', () => {
+  const name = 'mcp__rollout_metrics__get_rollout_metrics';
+  const result = '{"error_rate_percent":1.8,"p95_latency_ms":410}';
+  const input = {
+    events: [
+      event('turn.started', 10),
+      toolEvent('item.started', 120, 1, { name }),
+      event('turn.completed', 230),
+    ],
+    rows: [
+      assistant('model', 20, {}, [{ ...read, name, arguments: { revision: 'v1.8.4' } }]),
+      row('tool', { role: 'toolResult', toolCallId: 'call-1', toolName: name, timestamp: epoch + 170,
+        isError: false, content: [text(result)] }),
+    ],
+  };
+  const tool = otlpSpans(buildTrace({ ...input, collectionMode: 'full' })).find(span => span.name.startsWith('mcp '));
+  const attributes = attrs(tool);
+  assert.equal(tool.name, 'mcp rollout_metrics.get_rollout_metrics');
+  assert.equal(attributes['gen_ai.span.kind'], 'TOOL');
+  assert.equal(attributes['gen_ai.tool.name'], name);
+  assert.equal(attributes['gen_ai.tool.call.id'], 'call-1');
+  assert.equal(attributes['agentic.tool.type'], 'mcp');
+  assert.equal(attributes['agentic.tool.name'], 'rollout_metrics.get_rollout_metrics');
+  assert.equal(attributes['agentic.tool.raw_name'], name);
+  assert.equal(attributes['agentic.tool.id'], name);
+  assert.equal(attributes['agentic.tool.duration_ms'], '50');
+  assert.deepEqual(JSON.parse(attributes['gen_ai.tool.call.arguments']), { revision: 'v1.8.4' });
+  assert.equal(JSON.parse(attributes['gen_ai.tool.call.result']), result);
+  const privateTool = otlpSpans(buildTrace(input)).find(span => span.name.startsWith('mcp '));
+  assert.equal(attrs(privateTool)['agentic.tool.raw_name'], name);
+  assert.equal(JSON.parse(attrs(privateTool)['gen_ai.tool.call.arguments']), '[REDACTED]');
+  assert.equal(JSON.parse(attrs(privateTool)['gen_ai.tool.call.result']), '[REDACTED]');
+});
+
 test('retains the pinned host cancellation result when the tool error is committed', () => {
   const trace = buildTrace({
     events: [event('turn.started', 10), toolEvent('item.started', 120, 1),
