@@ -16,6 +16,7 @@ from apps.core.models import (
     AgentTypeConfig,
     DataSource,
     DiagnosisQuickRunRequest,
+    DiagnosisRunTrace,
     Space,
 )
 from apps.core.services.diagnosis_quick_input import QuickRunError, digest
@@ -115,6 +116,7 @@ class QuickRunDatabaseTests(TestCase):
         )
         self.assertEqual(DiagnosisQuickRunRequest.objects.count(), 1)
         self.assertEqual(len(self.created), 1)
+        self.assertEqual(DiagnosisRunTrace.objects.count(), 1)
         self.agent.refresh_from_db()
         self.assertEqual(self.agent.status, 2)
         preflight = next(
@@ -129,6 +131,95 @@ class QuickRunDatabaseTests(TestCase):
         self.assertEqual(
             preflight["dataset_spec"]["agent_product_filter"], "actual-product"
         )
+
+    def test_trace_history_backfill_paging_and_current_access(self):
+        from importlib import import_module
+
+        from django.apps import apps
+        from django.db import connection
+
+        def historical(ids, **kwargs):
+            return DiagnosisQuickRunRequest.objects.create(
+                space=self.space,
+                user=kwargs.pop("user", self.user),
+                agent=self.agent,
+                request_id=str(uuid4()),
+                canonical_input={"trace_ids": ids},
+                resolved_plan={},
+                provisioning_step="accepted",
+                **kwargs,
+            )
+
+        first = historical(["A:1.2", "b"])
+        second = historical(["A:1.2"])
+        # Equal submission times paginate by receipt identity.
+        DiagnosisQuickRunRequest.objects.filter(pk=second.pk).update(
+            gmt_create=first.gmt_create
+        )
+        historical(["a:1.2"])
+        historical(["A:1.2-extra"])
+        historical(["A:1.2"], user=self.other)
+        historical(["A:1.2"], gmt_deleted=timezone.now())
+        backfill = import_module(
+            "apps.core.migrations.0040_backfill_diagnosis_run_traces"
+        ).backfill
+        for _ in range(2):
+            backfill(apps, SimpleNamespace(connection=connection))
+        self.assertEqual(DiagnosisRunTrace.objects.count(), 7)
+
+        def summaries(method, path, *, json):
+            self.assertEqual((method, path), ("POST", "runs/trace-history"))
+            self.assertEqual(json["space_uuid"], self.space.uuid)
+            self.assertEqual(json["agent_uuid"], self.agent.uuid)
+            self.assertEqual(json["trace_id"], "A:1.2")
+            self.assertEqual(len(json["receipts"]), 1)
+            r = json["receipts"][0]
+            self.assertIn(r["receipt_uuid"], (first.uuid, second.uuid))
+            self.assertIn("A:1.2", r["trace_ids"])
+            return {r["task_uuid"]: {"status": "succeeded", "checks": []}}
+
+        self.gateway.side_effect = summaries
+        url = self.base + "/runs/trace-history"
+        params = {"agent_uuid": self.agent.uuid, "trace_id": "A:1.2", "limit": "1"}
+        page = self.client.get(url, params).data["data"]
+        self.assertEqual([r["task_uuid"] for r in page["items"]], [second.task_uuid])
+        # Insertion between pages must not repeat the previous page.
+        newest = historical(["A:1.2"])
+        backfill(apps, SimpleNamespace(connection=connection))
+        params["before"] = page["next_cursor"]
+        older = self.client.get(url, params).data["data"]
+        self.assertIsNone(older["next_cursor"])
+        self.assertEqual([r["job_uuid"] for r in older["items"]], [first.job_uuid])
+        self.assertNotIn(newest.task_uuid, str(older))
+        self.assertEqual(
+            self.client.get(url, params | {"trace_id": "different"}).status_code, 422
+        )
+        params.pop("before")
+        self.gateway.reset_mock()
+        for fields in ({"trace_id": "A:1"}, {"trace_id": "A:1.20"}):
+            self.assertEqual(
+                self.client.get(url, params | fields).data["data"]["items"], []
+            )
+        for fields in ({"limit": "21"}, {"before": "-1"}, {"before": "9" * 20}):
+            self.assertEqual(self.client.get(url, params | fields).status_code, 422)
+        self.client.force_authenticate(user=self.other)
+        self.assertEqual(self.client.get(url, params).status_code, 403)
+        self.client.force_authenticate(user=self.user)
+        self.assertEqual(
+            self.client.get(url, params | {"agent_uuid": "foreign"}).status_code, 404
+        )
+        from apps.core.models import SpaceMember
+
+        membership = SpaceMember.objects.get(space=self.space, user=self.user)
+        membership.role = 3
+        membership.save()
+        self.assertEqual(self.client.get(url, params).status_code, 403)
+        membership.role = 1
+        membership.save()
+        self.agent.status = 0
+        self.agent.save()
+        self.assertEqual(self.client.get(url, params).status_code, 404)
+        self.gateway.assert_not_called()
 
     def test_foreign_binding_rejects_without_receipt_or_remote(self):
         with self.assertRaises(QuickRunError):

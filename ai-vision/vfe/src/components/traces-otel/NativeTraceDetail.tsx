@@ -1,3 +1,4 @@
+import { TraceDiagnosisHistory } from "@/components/diagnose/TraceDiagnosisHistory"
 import { writeClipboardText } from "@/lib/clipboard"
 import { parseStructuredTraceJson } from "@/components/traces/shared/traceJson"
 import {
@@ -1224,6 +1225,27 @@ export function NativeTraceDetail({
                       >
                         {t("diagnose.quick.open")}
                       </Button>
+                    ) : null}
+                    {onRunDiagnosis &&
+                    traceId &&
+                    agentUuid &&
+                    agentProduct &&
+                    userUuid ? (
+                      <TraceDiagnosisHistory
+                        key={JSON.stringify([
+                          userUuid,
+                          spaceId,
+                          agentUuid,
+                          traceId,
+                        ])}
+                        {...{
+                          spaceId,
+                          agentUuid,
+                          agentProduct,
+                          userUuid,
+                          traceId,
+                        }}
+                      />
                     ) : null}
                     <HeaderIconButton
                       label={t("share.title")}

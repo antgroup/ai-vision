@@ -167,6 +167,22 @@
     "relaxed": "ゆったり"
   },
   "traceDetail": {
+    "diagnosisHistory": {
+      "title": "診断履歴",
+      "empty": "このトレースを選択して実行した診断はありません。",
+      "emptyPage": "このページに表示できる実行はありません。",
+      "error": "診断履歴を読み込めませんでした。",
+      "record": "記録の詳細",
+      "newer": "新しい実行",
+      "older": "古い実行",
+      "outcomes": {
+        "good": "問題なし",
+        "bad": "問題あり",
+        "failed": "チェック失敗",
+        "skipped": "スキップ",
+        "unknown": "このトレースの結果は不明"
+      }
+    },
     "resizePanes": "トレースパネルの幅を調整",
     "resizePanesHint": "ドラッグで幅を調整、ダブルクリックでリセット",
     "title": "トレース",

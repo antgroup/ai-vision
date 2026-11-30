@@ -8,7 +8,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from apps.core.models import Agent, DiagnosisQuickRunRequest
+from apps.core.models import Agent, DiagnosisQuickRunRequest, DiagnosisRunTrace
 from apps.core.permissions.constants import (
     DIAGNOSIS_EXECUTE,
     MODEL_CONNECTION_MANAGE,
@@ -291,7 +291,7 @@ def submit(user, space_id, agent_uuid, body, *, saved_diagnoser=False):
             raise QuickRunError("QUICK_PLAN_CHANGED", 409)
         try:
             with transaction.atomic():
-                receipt, _ = DiagnosisQuickRunRequest.objects.get_or_create(
+                receipt, created = DiagnosisQuickRunRequest.objects.get_or_create(
                     space=ctx.space,
                     user=user,
                     request_id=intent["request_id"],
@@ -303,6 +303,22 @@ def submit(user, space_id, agent_uuid, body, *, saved_diagnoser=False):
                         "plan_digest": prepared["plan_digest"],
                     },
                 )
+                if created:
+                    DiagnosisRunTrace.objects.bulk_create(
+                        [
+                            DiagnosisRunTrace(
+                                receipt=receipt,
+                                submitted_at=receipt.gmt_create,
+                                scope_trace_key=DiagnosisRunTrace.key(
+                                    receipt.space_id,
+                                    receipt.user_id,
+                                    receipt.agent_id,
+                                    trace_id,
+                                ),
+                            )
+                            for trace_id in intent["trace_ids"]
+                        ]
+                    )
         except IntegrityError:
             receipt = DiagnosisQuickRunRequest.objects.get(
                 space=ctx.space, user=user, request_id=intent["request_id"]

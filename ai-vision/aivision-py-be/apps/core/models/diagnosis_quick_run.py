@@ -1,5 +1,6 @@
 """Durable provisioning receipt; execution remains an AgentLens Task."""
 
+import hashlib
 from uuid import uuid4
 
 from django.db import models
@@ -38,3 +39,28 @@ class DiagnosisQuickRunRequest(models.Model):
                 name="uk_quick_space_user_request",
             )
         ]
+
+
+class DiagnosisRunTrace(models.Model):
+    """Exact, case-sensitive selection membership even on case-insensitive databases."""
+
+    receipt = models.ForeignKey(
+        DiagnosisQuickRunRequest, on_delete=models.CASCADE, db_constraint=False
+    )
+    submitted_at = models.DateTimeField()
+    scope_trace_key = models.CharField(max_length=64)
+
+    class Meta:
+        db_table = "aivision_diagnosis_run_trace"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["scope_trace_key", "submitted_at", "receipt"],
+                name="uk_trace_run_receipt",
+            )
+        ]
+
+    @staticmethod
+    def key(space_id, user_id, agent_id, trace_id):
+        return hashlib.sha256(
+            f"{space_id}:{user_id}:{agent_id}:{trace_id}".encode()
+        ).hexdigest()

@@ -39,3 +39,33 @@ no repair claim. Budget summary is forwarded from AgentLens unchanged; unknown u
 Database tests require `AIVISION_QUICK_TEST_DB_BACKEND=oceanbase|seekdb` and a controller-owned isolated Django
 connection. Never run them against default settings or substitute SQLite/MySQL. Pure tests use a dummy backend and
 cannot connect to a database. Source code does not start services or provision test databases.
+
+## Trace diagnosis history
+
+`GET /api/v1/spaces/{space}/diagnose/runs/trace-history` takes the exact
+`agent_uuid` and `trace_id`, an optional `limit` (1–20, default 5), and a
+`before` cursor returned as `next_cursor` by the preceding page. Each page
+requires current READ and EXECUTE access, an active owned observation binding,
+and undeleted receipts owned by the caller in that Space and Agent instance.
+Both legacy quick selections and saved-check selections are eligible.
+
+The cursor follows immutable submission time, newest first, with the receipt
+primary key breaking ties. It is bound to the owner, Space, Agent and exact
+case-sensitive trace ID. Each page reads at most one extra index entry and
+makes one batched AgentLens request for its receipts. Missing or expired Tasks
+and receipts whose frozen identity cannot be verified produce no entry. A short
+or empty page can therefore still have a continuation. An upstream failure
+returns an error so the caller can retry.
+
+Each item contains `submitted_at`, `job_uuid`, `task_uuid`, Task `status`, and
+a `checks` list. A check has a frozen name when available, the Diagnoser UUID,
+a trace outcome and a nullable Record UUID. A visible current-attempt Record
+supplies the verdict. A completed check whose complete counters prove it
+skipped every selected trace supplies `skipped`. Missing evidence, including
+a mixed batch without a matching Record, yields `unknown`.
+
+Apply migrations 0039 and 0040 with older receipt writers stopped, then start
+the updated backend. The bounded, replayable backfill indexes the selections of
+existing receipts. New receipt and membership rows are written in the same
+transaction. Deploy AgentLens with its internal history endpoint before enabling
+the new frontend. Older clients continue to use their existing run APIs.

@@ -1568,6 +1568,20 @@ Task safe diagnoser metadata 可额外带 builtin_key/canonical_variant/prompt_v
 新的 trusted snapshot policy 不是 HTTP 任意开关，quick/retest 创建服务完成本人 Trace/Space/binding 授权后提供。
 详见 [通用 Core](diagnoser/llm/general-core.md) 和 [调度与 Task 预算](scheduling.md)。
 
+### Resolve a page of explicit trace history
+
+The internal platform-token endpoint `POST /api/v1/runs/trace-history` accepts
+`space_uuid`, `agent_uuid`, `trace_id`, and 1–20 platform-authorized receipts.
+Each receipt supplies `receipt_uuid`, `dataset_uuid`, `job_uuid`, `task_uuid`
+and the full fixed `trace_ids` selection. AgentLens joins those exact Tasks to
+their Jobs, validates the managed receipt identity and frozen selection, then
+reads matching trace Record identifiers and verdicts in one telemetry query
+using the existing 90-day Record detail window. The result is keyed by Task
+UUID and contains its status and a check list. An expired Task or mismatched
+receipt is omitted. For a check without a visible current-attempt Record,
+only complete, all-skipped coverage proves a skip. Mixed counters leave that
+trace's outcome unknown. Django owns end-user authorization and pagination.
+
 ### Run a saved diagnoser on selected Traces
 
 The browser calls `GET /v1/spaces/{space}/diagnose/runs/options?agent_uuid=...` and

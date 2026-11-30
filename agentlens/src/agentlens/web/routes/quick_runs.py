@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
 from agentlens.service.datasource.signoz import TraceStore
+from agentlens.service.diagnosis_record_store import DiagnosisRecordStore
 from agentlens.service.quick_runs import (
     preflight,
     public_catalog,
@@ -14,7 +15,8 @@ from agentlens.service.quick_runs import (
     task_context,
     validate_plan_current,
 )
-from agentlens.web.deps import SessionDep, SettingsDep, get_trace_store
+from agentlens.service.trace_run_history import trace_run_history
+from agentlens.web.deps import SessionDep, SettingsDep, get_record_store, get_trace_store
 from agentlens.web.routes.diagnoser import TableDep, ensure_diagnoser_presets
 
 router = APIRouter(prefix="/api/v1/quick-runs", tags=["quick-runs"])
@@ -113,3 +115,27 @@ class ValidateInput(BaseModel):
 def validate(payload: ValidateInput, session: SessionDep, traces: TraceDep):
     validate_plan_current(session, traces, payload.plan)
     return {"valid": True}
+
+
+class HistoryReceipt(BaseModel):
+    receipt_uuid: str = Field(pattern=r"^[a-f0-9]{32}$")
+    job_uuid: str = Field(pattern=r"^[a-f0-9]{32}$")
+    task_uuid: str = Field(pattern=r"^[a-f0-9]{32}$")
+    dataset_uuid: str = Field(pattern=r"^[a-f0-9]{32}$")
+    trace_ids: list[str] = Field(min_length=1, max_length=10)
+
+
+class TraceHistoryInput(BaseModel):
+    space_uuid: str = Field(min_length=1, max_length=64)
+    agent_uuid: str = Field(min_length=1, max_length=64)
+    trace_id: str = Field(pattern=r"^[A-Za-z0-9._:-]{1,128}$")
+    receipts: list[HistoryReceipt] = Field(min_length=1, max_length=20)
+
+
+@diagnosis_runs_router.post("/trace-history")
+def history(
+    payload: TraceHistoryInput,
+    session: SessionDep,
+    records: Annotated[DiagnosisRecordStore, Depends(get_record_store)],
+):
+    return trace_run_history(session, records, **payload.model_dump())

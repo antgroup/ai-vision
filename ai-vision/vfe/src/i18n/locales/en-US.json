@@ -167,6 +167,22 @@
     "relaxed": "Spacious"
   },
   "traceDetail": {
+    "diagnosisHistory": {
+      "title": "Diagnosis history",
+      "empty": "No explicit diagnosis runs for this trace.",
+      "emptyPage": "No accessible executions on this page.",
+      "error": "Could not load diagnosis history.",
+      "record": "Record details",
+      "newer": "Newer runs",
+      "older": "Older runs",
+      "outcomes": {
+        "good": "No issue found",
+        "bad": "Finding",
+        "failed": "Check failed",
+        "skipped": "Skipped",
+        "unknown": "Trace outcome unavailable"
+      }
+    },
     "resizePanes": "Resize trace panels",
     "resizePanesHint": "Drag to resize; double-click to reset",
     "title": "Trace",

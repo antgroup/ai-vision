@@ -572,6 +572,38 @@ class DiagnosisRecordStore:
     def _order_by_period_desc(self) -> str:
         return f" ORDER BY {self._c('period')} DESC"
 
+    def trace_history_records(self, task_uuids: list[str], trace_id: str) -> list[dict]:
+        """Read only record identities and verdicts for a bounded page of exact Tasks."""
+        if not task_uuids:
+            return []
+        columns = (
+            "period",
+            "attributes.uuid",
+            "attributes.attempt",
+            "attributes.job_uuid",
+            "attributes.task_uuid",
+            "attributes.target_type",
+            "attributes.target_id",
+            "attributes.diagnoser_uuid",
+            "attributes.verdict",
+        )
+        selected = ", ".join(self.dialect.select_col(column) for column in columns)
+        parameters = {f"task_{i}": value for i, value in enumerate(task_uuids)}
+        tasks = ", ".join(":" + key for key in parameters)
+        parameters["trace_id"] = trace_id
+        where = [
+            *self._base_where(parameters=parameters),
+            *self._record_detail_window(),
+            f"{self._c('attributes.task_uuid')} IN ({tasks})",
+            f"{self._c('attributes.target_type')} = 'trace'",
+            f"{self._c('attributes.target_id')} = :trace_id",
+        ]
+        rows = self.reader.query(
+            f"SELECT {selected} FROM {self.table} WHERE " + " AND ".join(where),
+            parameters=parameters,
+        )
+        return [_strip_prefix(row) for row in _dedup_list_rows(rows)]
+
     def query_trace_records(
         self,
         *,
@@ -778,16 +810,21 @@ class DiagnosisRecordStore:
         rows = self.reader.query(sql)
         return _dedup_latest([_record_from_row(r) for r in rows])
 
+    def _record_detail_window(self) -> list[str]:
+        now = datetime.now()
+        start = (now - timedelta(days=90)).strftime("%Y-%m-%d %H:%M:%S")
+        return [
+            self.dialect.time_ge("period", start),
+            self.dialect.time_lt("period", now.isoformat(timespec="microseconds")),
+        ]
+
     def get_record(self, uuid: str) -> DiagnosisRecord | None:
-        end = datetime.now().isoformat(timespec="microseconds")
-        start = (datetime.now() - timedelta(days=90)).strftime("%Y-%m-%d %H:%M:%S")
         parameters = {"record_uuid": _esc(uuid)}
         uuid_col = self._c("attributes.uuid")
         where = [
             *self._base_where(parameters=parameters),
             f"{uuid_col} = :record_uuid",
-            self.dialect.time_ge("period", _esc(start, _SAFE_TS)),
-            self.dialect.time_lt("period", _esc(end, _SAFE_VERSION_TS)),
+            *self._record_detail_window(),
         ]
         attempt_col = self.dialect.int_col("attributes.attempt")
         sql = (

@@ -168,6 +168,22 @@
     "relaxed": "宽松"
   },
   "traceDetail": {
+    "diagnosisHistory": {
+      "title": "诊断历史",
+      "empty": "该 Trace 尚无显式选中后运行的诊断。",
+      "emptyPage": "此页没有可查看的执行记录。",
+      "error": "未能加载诊断历史。",
+      "record": "记录详情",
+      "newer": "较新记录",
+      "older": "较早记录",
+      "outcomes": {
+        "good": "未发现问题",
+        "bad": "发现问题",
+        "failed": "检查失败",
+        "skipped": "已跳过",
+        "unknown": "该 Trace 的结果未知"
+      }
+    },
     "resizePanes": "调整轨迹面板宽度",
     "resizePanesHint": "拖拽调整宽度，双击恢复默认",
     "title": "轨迹",

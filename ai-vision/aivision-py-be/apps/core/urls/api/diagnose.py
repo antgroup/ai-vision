@@ -35,6 +35,7 @@ from apps.core.views import (
     TraceProjectionView,
 )
 from apps.core.views.diagnosis_quick_run import (
+    DiagnosisTraceHistoryView,
     DiagnosisRunOptionsView,
     DiagnosisRunView,
     QuickRunOptionsView,
@@ -78,6 +79,10 @@ urlpatterns = [
     path(
         "v1/spaces/<str:space_id>/diagnose/runs/options",
         DiagnosisRunOptionsView.as_view(),
+    ),
+    path(
+        "v1/spaces/<str:space_id>/diagnose/runs/trace-history",
+        DiagnosisTraceHistoryView.as_view(),
     ),
     path("v1/spaces/<str:space_id>/diagnose/runs", DiagnosisRunView.as_view()),
     path(
