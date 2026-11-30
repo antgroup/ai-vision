@@ -39,6 +39,7 @@ export type GuideSection =
 
 export interface ConfigGuideV2 {
   schema: "v2"
+  preview?: boolean
   plugin_key?: string
   host?: string
   minimax_desktop?: { url: string; sha256: string }

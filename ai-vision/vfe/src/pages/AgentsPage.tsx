@@ -52,6 +52,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { AgentCard } from "@/components/agents/AgentCard"
+import { FeatureBetaBadge } from "@/components/FeatureBetaBadge"
 import { Hint } from "@/components/error/Hint"
 import { SpaceGuard } from "@/components/error/SpaceAgentGuard"
 import { WarningsBar } from "@/components/agents/guidance"
@@ -359,6 +360,7 @@ function AgentFleetContent({
                 agentProduct={agent.agent_product}
                 agentUuid={agent.uuid}
                 displayName={displayName}
+                preview={agentType?.config_guide?.preview === true}
                 description={
                   identity
                     ? t("agentAccess.connectedVia", {
@@ -721,9 +723,12 @@ function AgentMarketContent({
           </div>
 
           <div className="mb-4 space-y-1.5">
-            <h3 className="truncate text-base font-medium text-foreground">
-              {displayName}
-            </h3>
+            <div className="flex items-center gap-2">
+              <h3 className="truncate text-base font-medium text-foreground">
+                {displayName}
+              </h3>
+              {agentType.config_guide?.preview === true && <FeatureBetaBadge />}
+            </div>
             {description && description !== displayName && (
               <p className="truncate text-xs text-muted-foreground">
                 {description}
@@ -1058,9 +1063,12 @@ function OnboardingDialog({
                 />
               </div>
               <div className="min-w-0 wrap-break-word">
-                <DialogTitle className="leading-snug">
-                  {dialogTitle}
-                </DialogTitle>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <DialogTitle className="leading-snug">
+                    {dialogTitle}
+                  </DialogTitle>
+                  {v2Guide?.preview && <FeatureBetaBadge />}
+                </div>
                 {description && (
                   <DialogDescription>{description}</DialogDescription>
                 )}

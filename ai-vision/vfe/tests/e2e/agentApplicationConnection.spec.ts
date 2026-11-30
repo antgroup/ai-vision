@@ -18,7 +18,7 @@ async function mockFleet(
   const linuxOnly = options.savedGuide === "linux-only"
   const minimax = options.savedGuide === "minimax-native"
   const name = minimax
-    ? "MiniMax Code (Beta)"
+    ? "MiniMax Code"
     : options.hermes
       ? "Hermes Agent"
       : linuxOnly
@@ -116,10 +116,13 @@ async function mockFleet(
       const applicationType = {
         agent_product: product,
         agent_name: product,
-        display_name: name,
+        // Existing spaces can retain the older suffixed catalog name.
+        display_name: minimax ? name + " (Beta)" : name,
         category: "CUSTOM",
         description: "在 Agent 所在机器安装采集插件",
-        icon: `/assets/agents/${plugin}.svg`,
+        icon: minimax
+          ? "/assets/agents/minimax-code.png"
+          : `/assets/agents/${plugin}.svg`,
         capabilities: { supports_trace: true },
         setup_mode: "CLI",
         config_guide: {
@@ -127,6 +130,7 @@ async function mockFleet(
           plugin_key: plugin,
           ...(minimax
             ? {
+                preview: true,
                 minimax_desktop: {
                   url: "/api/public/onboarding/plugins/minimax-code/0.1.0/aivision-minimax-0.1.0.zip",
                   sha256: "a".repeat(64),
@@ -213,11 +217,16 @@ async function openSavedGuide(
   }, userAgent)
   const { name, paths } = await mockFleet(page, { savedGuide })
   await page.locator('[data-product-guide="agent-market-tab"]').click()
-  await page
+  const card = page
     .locator('[data-product-guide="agent-market"] .rounded-xl')
     .filter({ has: page.getByRole("heading", { name, exact: true }) })
-    .getByRole("button", { name: "查看接入说明" })
-    .click()
+  if (savedGuide === "minimax-native") {
+    await expect(card.getByText("测试版", { exact: true })).toBeVisible()
+    await card
+      .getByRole("img", { name, exact: true })
+      .evaluate((image: HTMLImageElement) => image.decode())
+  }
+  await card.getByRole("button", { name: "查看接入说明" }).click()
   return { paths, dialog: page.getByRole("dialog") }
 }
 
