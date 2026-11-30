@@ -414,6 +414,7 @@ async function fixture(
         }
       if (
         (name.startsWith("@/pages/") &&
+          name !== "@/pages/receipt/utils/timeRange" &&
           name !== "@/pages/settings/SettingsPage" &&
           name !== "@/pages/diagnose/DiagnoserPage" &&
           name !== "@/pages/SandboxConnectionsPage") ||
