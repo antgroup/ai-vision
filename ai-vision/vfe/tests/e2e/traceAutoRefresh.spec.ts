@@ -47,7 +47,7 @@ async function openTraceList(
   autoRefresh = false,
   delayForRequest?: (ordinal: number) => number,
   previewFixture?: {
-    recurringTraceId: string
+    recurringId: string
     beforeReply: (ordinal: number) => Promise<void>
   }
 ) {
@@ -67,7 +67,7 @@ async function openTraceList(
     })
   }
   const detailRequests: URLSearchParams[] = []
-  const traceIoRequests: { traceIds: string[]; from: string; to: string }[] = []
+  const previewRequests: { ids: string[]; from: string; to: string }[] = []
   const langfuseRow = (id: string) => ({
     id,
     name: id,
@@ -141,7 +141,7 @@ async function openTraceList(
           code: 0,
           data: {
             data: previewFixture
-              ? [row, listRow(previewFixture.recurringTraceId)]
+              ? [row, listRow(previewFixture.recurringId)]
               : [row],
             io_deferred: source === "langfuse" && listKind === "traces",
             facets: { env: [], scene: [], username: [], tags: [] },
@@ -161,20 +161,17 @@ async function openTraceList(
       finishedReplies.add(ordinal)
     }
   })
-  await page.route(`${endpoint}/sessions/io`, (route) =>
-    route.fulfill({ json: { code: 0, data: { data: [] } } })
-  )
-  await page.route(`${endpoint}/traces/io`, async (route) => {
-    const request = route
-      .request()
-      .postDataJSON() as (typeof traceIoRequests)[number]
-    const ordinal = traceIoRequests.push(request)
+  await page.route(`${endpoint}/${listKind}/io`, async (route) => {
+    const body = route.request().postDataJSON()
+    const ids: string[] =
+      listKind === "sessions" ? body.sessionIds : body.traceIds
+    const ordinal = previewRequests.push({ ids, from: body.from, to: body.to })
     await previewFixture?.beforeReply(ordinal)
     return route.fulfill({
       json: {
         code: 0,
         data: {
-          data: request.traceIds.map((id) => ({
+          data: ids.map((id) => ({
             id,
             input: `Hydrated input for ${id}`,
             output: previewFixture
@@ -211,7 +208,7 @@ async function openTraceList(
   return {
     listRequests,
     detailRequests,
-    traceIoRequests,
+    previewRequests,
     scheduledReplies,
     finishedReplies,
     maxActiveRequests: () => maxActiveRequests,
@@ -360,9 +357,9 @@ for (const source of ["signoz", "langfuse"] as const) {
       await expect(resultRow(page, 1)).toBeVisible()
       if (view === "trace") {
         await expect(firstPreview).toBeVisible()
-        expect(fixture.traceIoRequests).toMatchObject([
+        expect(fixture.previewRequests).toMatchObject([
           {
-            traceIds: ["list-result-1"],
+            ids: ["list-result-1"],
             from: listRequests[0].from,
             to: listRequests[0].to,
           },
@@ -403,73 +400,11 @@ for (const source of ["signoz", "langfuse"] as const) {
     expect(fixture.listRequests.map((request) => request.page)).toEqual([
       1, 2, 1,
     ])
-    expect(fixture.traceIoRequests.map((request) => request.traceIds)).toEqual([
+    expect(fixture.previewRequests.map((request) => request.ids)).toEqual([
       ["list-result-1"],
       ["list-result-2"],
       ["list-result-3"],
     ])
-  })
-
-  test(`${source} displays slow previews across rolling list refreshes`, async ({
-    page,
-  }) => {
-    const recurringTraceId = "recurring-trace"
-    const first = Promise.withResolvers<void>()
-    const second = Promise.withResolvers<void>()
-    try {
-      const fixture = await openTraceList(
-        page,
-        source,
-        { range: "3h" },
-        true,
-        undefined,
-        {
-          recurringTraceId,
-          beforeReply: async (ordinal) => {
-            if (ordinal === 1) await first.promise
-            if (ordinal === 2) await second.promise
-          },
-        }
-      )
-      const row = page.getByRole("row").filter({ hasText: recurringTraceId })
-      const preview = (batch: number) =>
-        row.getByText(`Preview batch ${batch} for ${recurringTraceId}`, {
-          exact: true,
-        })
-      await expect.poll(() => fixture.traceIoRequests.length).toBe(1)
-      await page.clock.fastForward(refreshInterval)
-      await expect(resultRow(page, 2)).toBeVisible()
-      await page.clock.fastForward(5_000)
-      first.resolve()
-      await expect(preview(1)).toBeVisible()
-      await expect(
-        row.getByText(`Hydrated input for ${recurringTraceId}`, { exact: true })
-      ).toBeVisible()
-      await expect.poll(() => fixture.traceIoRequests.length).toBe(2)
-      expect(fixture.traceIoRequests[1]).toMatchObject({
-        from: fixture.listRequests[1].from,
-        to: fixture.listRequests[1].to,
-        traceIds: expect.arrayContaining([recurringTraceId, "list-result-2"]),
-      })
-
-      // A new page can contain the same trace. Its own preview must win even
-      // if the previous page's background request completes afterwards.
-      await page.getByRole("link", { name: text("common.next") }).click()
-      await expect(resultRow(page, 3)).toBeVisible()
-      await expect(preview(3)).toBeVisible()
-      const lateReply = page.waitForResponse(
-        (response) =>
-          response.url().endsWith("/traces/io") &&
-          response.request().postDataJSON().traceIds.includes("list-result-2")
-      )
-      second.resolve()
-      await (await lateReply).finished()
-      await expect(preview(3)).toBeVisible()
-      await expect(preview(2)).toHaveCount(0)
-    } finally {
-      first.resolve()
-      second.resolve()
-    }
   })
 
   test(`${source} queues one manual refresh behind a pending list`, async ({
@@ -621,6 +556,75 @@ for (const source of ["signoz", "langfuse"] as const) {
     expect(detailRequests).toHaveLength(1)
     expect(detailRequests[0].get("from")).toBe(drawerWindow.from)
     expect(detailRequests[0].get("to")).toBe(drawerWindow.to)
+  })
+}
+
+for (const [source, view] of [
+  ["signoz", "trace"],
+  ["langfuse", "trace"],
+  ["signoz", "session"],
+] as const) {
+  test(`${source} ${view} displays slow previews across rolling list refreshes`, async ({
+    page,
+  }) => {
+    const recurringId = "recurring-id"
+    const idsField = view === "trace" ? "traceIds" : "sessionIds"
+    const first = Promise.withResolvers<void>()
+    const second = Promise.withResolvers<void>()
+    try {
+      const fixture = await openTraceList(
+        page,
+        source,
+        { range: "3h", view },
+        true,
+        undefined,
+        {
+          recurringId,
+          beforeReply: async (ordinal) => {
+            if (ordinal === 1) await first.promise
+            if (ordinal === 2) await second.promise
+          },
+        }
+      )
+      const row = page.getByRole("row").filter({ hasText: recurringId })
+      const preview = (batch: number) =>
+        row.getByText(`Preview batch ${batch} for ${recurringId}`, {
+          exact: true,
+        })
+      await expect.poll(() => fixture.previewRequests.length).toBe(1)
+      await page.clock.fastForward(refreshInterval)
+      await expect(resultRow(page, 2)).toBeVisible()
+      await page.clock.fastForward(5_000)
+      first.resolve()
+      await expect(preview(1)).toBeVisible()
+      await expect(
+        row.getByText(`Hydrated input for ${recurringId}`, { exact: true })
+      ).toBeVisible()
+      await expect.poll(() => fixture.previewRequests.length).toBe(2)
+      expect(fixture.previewRequests[1]).toMatchObject({
+        from: fixture.listRequests[1].from,
+        to: fixture.listRequests[1].to,
+        ids: expect.arrayContaining([recurringId, "list-result-2"]),
+      })
+
+      // A new page can contain the same trace. Its own preview must win even
+      // if the previous page's background request completes afterwards.
+      await page.getByRole("link", { name: text("common.next") }).click()
+      await expect(resultRow(page, 3)).toBeVisible()
+      await expect(preview(3)).toBeVisible()
+      const lateReply = page.waitForResponse(
+        (response) =>
+          response.url().endsWith(`/${view}s/io`) &&
+          response.request().postDataJSON()[idsField].includes("list-result-2")
+      )
+      second.resolve()
+      await (await lateReply).finished()
+      await expect(preview(3)).toBeVisible()
+      await expect(preview(2)).toHaveCount(0)
+    } finally {
+      first.resolve()
+      second.resolve()
+    }
   })
 }
 

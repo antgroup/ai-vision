@@ -984,35 +984,31 @@ export default function NativeTracePage({
   )
 
   const sessionIoWindow = sessionsData?.listWindow ?? listWindow
-  const { data: sessionIoData, isLoading: sessionIoLoading } = useQuery({
-    queryKey: [
-      "nativeSessionIOBatch",
-      spaceId,
-      agentProduct,
-      agentUuid,
-      sourceSystem,
-      sessionIds,
-      sessionIoWindow,
-    ],
-    queryFn: () =>
-      fetchNativeSessionIOBatch(spaceId, {
-        sessionIds,
-        session_semantics: "canonical-trace-v1",
-        from: sessionIoWindow[0],
-        to: sessionIoWindow[1],
-        agent_product: agentProduct || undefined,
-        agent_uuid: agentUuid || undefined,
-        sourceSystem,
-      }),
-    enabled:
-      !!spaceId &&
-      !thresholdErrors.length &&
-      view === "session" &&
-      !desensitized &&
-      sessionIds.length > 0,
-    staleTime: 60_000,
-    refetchOnWindowFocus: false,
-  })
+  const { data: sessionIoData, isFetching: sessionIoLoading } =
+    useTraceListDetailsQuery({
+      queryKey: [
+        "nativeSessionIOBatch",
+        ...sessionQueryKey.slice(0, -1),
+        desensitized,
+      ],
+      request: [sessionIds, sessionIoWindow],
+      queryFn: () =>
+        fetchNativeSessionIOBatch(spaceId, {
+          sessionIds,
+          session_semantics: "canonical-trace-v1",
+          from: sessionIoWindow[0],
+          to: sessionIoWindow[1],
+          agent_product: agentProduct || undefined,
+          agent_uuid: agentUuid || undefined,
+          sourceSystem,
+        }),
+      enabled:
+        !!spaceId &&
+        !thresholdErrors.length &&
+        view === "session" &&
+        !desensitized &&
+        sessionIds.length > 0,
+    })
 
   const sessionIoMap = useMemo(() => {
     const map = new Map(sessionPreviewMap)
