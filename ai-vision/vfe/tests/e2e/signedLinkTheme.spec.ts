@@ -197,3 +197,25 @@ test("leaving a signed detail restores the site theme with the new route", async
   )
   expect(switchedWhileShowingDetail).toBe(false)
 })
+
+test("a signed route error keeps following the system theme", async ({
+  page,
+}) => {
+  await prepare(page)
+  await page.emulateMedia({ colorScheme: "dark" })
+  await page.route("**/api/v1/observation-link/detail?*", (route) =>
+    route.fulfill({
+      json: { code: 0, data: { ...routes[1].data, trace: null } },
+    })
+  )
+  await page.goto("/observation-link?payload=fixture&sig=fixture&theme=system")
+  await expect(
+    page.getByRole("heading", {
+      name: /Page failed to load|Unexpected Application Error/,
+    })
+  ).toBeVisible()
+  await expectTheme(page, "dark")
+  await page.emulateMedia({ colorScheme: "light" })
+  await expectTheme(page, "light")
+  expect(await savedTheme(page)).toBeNull()
+})

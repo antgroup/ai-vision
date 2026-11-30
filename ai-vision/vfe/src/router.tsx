@@ -86,11 +86,13 @@ const routes: RouteObject[] = [
     path: "/trace-link",
     handle: { allowLinkTheme: true },
     element: <TraceLinkPage />,
+    errorElement: <ErrorFallback />,
   },
   {
     path: "/observation-link",
     handle: { allowLinkTheme: true },
     element: <ObservationLinkPage />,
+    errorElement: <ErrorFallback />,
   },
   {
     path: "/share/trace",
