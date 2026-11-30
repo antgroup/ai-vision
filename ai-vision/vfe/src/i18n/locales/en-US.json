@@ -1417,6 +1417,9 @@
         "every5Min": "Every 5 minutes"
       },
       "history": {
+        "loadFailed": "Could not load execution history.",
+        "openExecution": "Open execution {{id}}",
+        "page": "Page {{page}} of {{pages}}",
         "last30Days": "Last 30 days",
         "empty": "No executions in this time range",
         "taskId": "Execution ID",

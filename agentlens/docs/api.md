@@ -55,7 +55,8 @@ x-antmonitor-token: <your-token>
 诊断记录的 `reviewed_at/diagnosed_at/target_created_at`、Job 的 `gmt_create/gmt_modified`、Task
 的时间字段及诊断统计批次 `time` 均输出带时区偏移的 ISO 8601 字符串。无时区的存储值按服务运行环境
 的本地时区补充偏移，例如 UTC 环境输出 `+00:00`，`Asia/Shanghai` 输出 `+08:00`；已有时区的值
-保留其偏移。客户端按用户本地时区展示，数据库值、调度逻辑时间和请求过滤参数的本地时间口径不变。
+保留其偏移。客户端按用户本地时区展示，数据库值和调度逻辑时间仍使用服务本地时间。Task 列表的
+带偏移时间边界按下文的 Task 查询契约转换。
 
 ---
 
@@ -943,7 +944,7 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 ### GET /api/v1/tasks
 
-列出指定 Job 的 Task，支持按状态过滤。
+列出指定 Job 的 Task，支持按状态和调度时间过滤。`total` 是分页前满足全部过滤条件的 Task 数量。
 
 **查询参数**：
 
@@ -951,7 +952,19 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 |---|---|---|---|
 | status | string | 否 | 按状态过滤（pending/dispatched/running/succeeded/failed/canceled） |
 | job_uuid | string | 是 | Job UUID |
-| limit | int | 否 | 返回数量上限，默认 50 |
+| start_time | datetime | 否 | `scheduled_at` 下界（含） |
+| end_time | datetime | 否 | `scheduled_at` 上界（含） |
+| limit | int | 否 | 返回数量上限，默认 20，范围 1–200 |
+| offset | int | 否 | 跳过的结果数，默认 0，最小值为 0 |
+| sort_by | string | 否 | `gmt_modified`（默认）或 `scheduled_at`。按所选字段降序，时间相同时按内部 ID 降序 |
+
+时间边界支持 ISO 8601。无偏移值沿用 AgentLens 服务的本地时间口径。带偏移值（包括 `Z`）先转换为
+服务本地时间，再与数据库中的 `DATETIME` 比较。例如，`Asia/Shanghai` 部署将
+`2026-06-07T00:00:00-07:00` 和 `2026-06-07T07:00:00Z` 都按本地 `2026-06-07 15:00:00` 查询。
+
+执行历史以浏览器本地午夜作为「今天」的下界，近 7 天和近 30 天分别回溯 168 和 720 小时。分页和
+轮询未结束任务时复用上下界。刷新或切换时段会重算边界并返回第一页。保持上界可以排除调度时间
+晚于上界的新任务。补发旧调度时刻的任务和删除仍可能改变分页结果。
 
 **响应 200**：
 

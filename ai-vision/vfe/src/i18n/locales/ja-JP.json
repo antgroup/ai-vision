@@ -1400,6 +1400,9 @@
         "every5Min": "5 分ごと"
       },
       "history": {
+        "loadFailed": "実行履歴を読み込めませんでした。",
+        "openExecution": "実行 {{id}} を開く",
+        "page": "{{page}} / {{pages}} ページ",
         "last30Days": "過去 30 日",
         "empty": "この期間の実行履歴はありません",
         "taskId": "実行 ID",

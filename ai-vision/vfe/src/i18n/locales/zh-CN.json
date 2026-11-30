@@ -1417,6 +1417,9 @@
         "every5Min": "每 5 分钟"
       },
       "history": {
+        "loadFailed": "无法加载执行历史。",
+        "openExecution": "打开执行记录 {{id}}",
+        "page": "第 {{page}} 页，共 {{pages}} 页",
         "last30Days": "近 30 天",
         "empty": "该时间范围内暂无执行记录",
         "taskId": "执行 ID",
