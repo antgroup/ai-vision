@@ -127,7 +127,9 @@ import {
   parseNanoToMs,
   parseTraceListFilters,
   parseTraceSearch,
-  traceListUrlStateKey,
+  traceViewUrlKeys,
+  traceViewFromUrl,
+  sessionDetailFromUrl,
   syncTraceViewSearchParams,
 } from "@/agents/traces/sofaTraceTime"
 import type { TraceListFilters, TraceFacets } from "@/agents/types/langfuse"
@@ -198,10 +200,11 @@ export default function NativeTracePage({
   const queryClient = useQueryClient()
   // URL params for trace/session linking
   const [searchParams, setSearchParams] = useSearchParams()
-  const hasDemoSceneWindow = demoCost && searchParams.has("demo_scene")
-  const initialView =
-    searchParams.get("view") === "session" ? "session" : "trace"
-  const initialSessionId = searchParams.get("sessionId")
+  const initialView = traceViewFromUrl(searchParams)
+  const initialSession = sessionDetailFromUrl(searchParams, {
+    from: timeRangeProp.fromTimestamp,
+    to: timeRangeProp.toTimestamp,
+  })
 
   const [view, setView] = useState<TraceViewMode>(initialView)
   const [page, setPage] = useState(1)
@@ -216,11 +219,8 @@ export default function NativeTracePage({
   >(null)
   const [limit, setLimit] = useState(20)
   const detailNavigation = useDetailNavigation(
-    initialView === "session" && initialSessionId
-      ? { kind: "session", id: initialSessionId }
-      : selectedTraceIdProp
-        ? { kind: "trace", id: selectedTraceIdProp }
-        : null
+    initialSession ??
+      (selectedTraceIdProp ? { kind: "trace", id: selectedTraceIdProp } : null)
   )
   const currentDetail = detailNavigation.current
   const { openFromList: openDetailFromList, clear: clearDetail } =
@@ -393,57 +393,56 @@ export default function NativeTracePage({
 
   const fromTimestamp = timeRangeProp.fromTimestamp
   const toTimestamp = timeRangeProp.toTimestamp
-  const lastSyncedUrlRef = useRef(traceListUrlStateKey(searchParams))
+  const lastSyncedUrlRef = useRef(traceViewUrlKeys(searchParams))
 
   // Restore explicit navigation first. Record our own writes so they cannot
   // feed back into state and erase a draft while the user is typing.
   useEffect(() => {
     const currentUrl = searchParams.toString()
-    const listUrlKey = traceListUrlStateKey(searchParams)
-    if (listUrlKey !== lastSyncedUrlRef.current) {
-      lastSyncedUrlRef.current = listUrlKey
-      const restoredSearch = parseTraceSearch(searchParams)
-      setTraceSearch(restoredSearch)
-      setTraceIdDraft(
-        restoredSearch.type === "traceId" ? restoredSearch.keyword : ""
-      )
-      const sessionKeyword = searchParams.get("query_sessionid") ?? ""
-      setSessionIdKeyword(sessionKeyword)
-      setSessionIdDraft(sessionKeyword)
-      const restoredView =
-        searchParams.get("view") === "session" ? "session" : "trace"
-      const restoredFilters = restoreTraceListThresholdInputs(
-        searchParams,
-        parseTraceListFilters(searchParams)
-      )
-      setListFilters(
-        restoredView === "session"
-          ? sessionListFilters(restoredFilters)
-          : traceListFilters(restoredFilters)
-      )
-      if (restoredView === "session" && hasTraceOnlyFilters(restoredFilters))
-        toast.info(t("traceSearch.traceOnlyFiltersCleared"))
-      setView(restoredView)
-      const restoredSessionId = searchParams.get("sessionId")
-      if (
-        restoredView === "session" &&
-        restoredSessionId &&
-        restoredSessionId !== selectedSessionId
-      ) {
-        openDetailFromList({ kind: "session", id: restoredSessionId })
-      } else if (
-        selectedSessionId &&
-        (restoredView !== "session" || !restoredSessionId)
-      ) {
-        clearDetail()
+    const urlKeys = traceViewUrlKeys(searchParams)
+    const restoreList = urlKeys.list !== lastSyncedUrlRef.current.list
+    const restoreSession = urlKeys.session !== lastSyncedUrlRef.current.session
+    if (restoreList || restoreSession) {
+      lastSyncedUrlRef.current = urlKeys
+      if (restoreList) {
+        const restoredSearch = parseTraceSearch(searchParams)
+        setTraceSearch(restoredSearch)
+        setTraceIdDraft(
+          restoredSearch.type === "traceId" ? restoredSearch.keyword : ""
+        )
+        const sessionKeyword = searchParams.get("query_sessionid") ?? ""
+        setSessionIdKeyword(sessionKeyword)
+        setSessionIdDraft(sessionKeyword)
+        const restoredView = traceViewFromUrl(searchParams)
+        const restoredFilters = restoreTraceListThresholdInputs(
+          searchParams,
+          parseTraceListFilters(searchParams)
+        )
+        setListFilters(
+          restoredView === "session"
+            ? sessionListFilters(restoredFilters)
+            : traceListFilters(restoredFilters)
+        )
+        if (restoredView === "session" && hasTraceOnlyFilters(restoredFilters))
+          toast.info(t("traceSearch.traceOnlyFiltersCleared"))
+        setView(restoredView)
+        setPage(1)
       }
-      setPage(1)
+      if (restoreSession || (restoreList && selectedSessionId)) {
+        const target = sessionDetailFromUrl(searchParams, {
+          from: fromTimestamp,
+          to: toTimestamp,
+        })
+        if (target) openDetailFromList(target)
+        else if (selectedSessionId) clearDetail()
+      }
       return
     }
     const next = createLatestSearchParams(searchParams)
     syncTraceViewSearchParams(next, {
       view,
       selectedSessionId,
+      sessionTimeRange,
       traceIdKeyword: traceSearch.type === "traceId" ? traceSearch.keyword : "",
       contentSearch: traceSearch,
       sessionIdKeyword,
@@ -452,12 +451,13 @@ export default function NativeTracePage({
       filters: listFilters,
     })
     if (next.toString() === currentUrl) return
-    lastSyncedUrlRef.current = traceListUrlStateKey(next)
+    lastSyncedUrlRef.current = traceViewUrlKeys(next)
     setSearchParams(next, { replace: true })
   }, [
     searchParams,
     view,
     selectedSessionId,
+    sessionTimeRange,
     traceSearch,
     sessionIdKeyword,
     fromTimestamp,
@@ -1050,13 +1050,8 @@ export default function NativeTracePage({
     to: string | undefined
   }>(() => {
     if (!selectedTraceId) return { from: undefined, to: undefined }
-    // The scenario link already supplies a stable window. The list's delayed
-    // response should not trigger another detail load after it opens.
-    if (
-      hasDemoSceneWindow &&
-      selectedTraceId === selectedTraceIdProp &&
-      selectedTraceTimeRange
-    )
+    // A detail link owns its window, including one restored by browser history.
+    if (selectedTraceId === selectedTraceIdProp && selectedTraceTimeRange)
       return {
         from: selectedTraceTimeRange.from,
         to: selectedTraceTimeRange.to,
@@ -1080,13 +1075,7 @@ export default function NativeTracePage({
       from: new Date(startMs - DETAIL_PADDING_MS).toISOString(),
       to: new Date(effectiveEnd + DETAIL_PADDING_MS).toISOString(),
     }
-  }, [
-    hasDemoSceneWindow,
-    selectedTraceId,
-    selectedTraceIdProp,
-    selectedTraceTimeRange,
-    traces,
-  ])
+  }, [selectedTraceId, selectedTraceIdProp, selectedTraceTimeRange, traces])
 
   const handleSort = (field: SortField) => {
     if (sortField === field) {
@@ -1131,6 +1120,43 @@ export default function NativeTracePage({
   const hasActiveContentSearch =
     (traceSearch.type === "input" || traceSearch.type === "output") &&
     traceSearch.keyword.trim().length > 0
+  const showSessionMatches =
+    hasActiveContentSearch ||
+    !!listFilters.username ||
+    !!listFilters.env ||
+    !!listFilters.tags?.length
+  const matchedKeyword = hasActiveContentSearch
+    ? traceSearch.keyword
+    : undefined
+  const { captureSessionMatches } = detailNavigation
+  // A direct link has no clicked row. Capture evidence if the list loads the
+  // same window, so subsequent rolling results cannot replace its highlights.
+  useEffect(() => {
+    if (
+      !showSessionMatches ||
+      currentDetail?.kind !== "session" ||
+      currentDetail.matches ||
+      currentDetail.timeRange?.from !== sessionsData?.listWindow[0] ||
+      currentDetail.timeRange?.to !== sessionsData?.listWindow[1]
+    )
+      return
+    const ids = rawSessions.find(
+      (row) => row.session_id === currentDetail.id
+    )?.matched_trace_ids
+    if (ids)
+      captureSessionMatches(currentDetail.navigationKey, {
+        traceIds: ids,
+        keyword: matchedKeyword,
+      })
+  }, [
+    captureSessionMatches,
+    currentDetail,
+    matchedKeyword,
+    rawSessions,
+    sessionsData,
+    showSessionMatches,
+  ])
+
   const hasExternalSearch =
     view === "trace"
       ? !!traceSearch.keyword
@@ -1863,7 +1889,17 @@ export default function NativeTracePage({
                           detailNavigation.openFromList({
                             kind: "session",
                             id: session.session_id,
-                            timeRange: { from: fromTimestamp, to: toTimestamp },
+                            matches:
+                              showSessionMatches && session.matched_trace_ids
+                                ? {
+                                    traceIds: session.matched_trace_ids,
+                                    keyword: matchedKeyword,
+                                  }
+                                : undefined,
+                            timeRange: {
+                              from: sessionIoWindow[0],
+                              to: sessionIoWindow[1],
+                            },
                           })
                         }}
                         cellPadding={densityConfig.cellPaddingClassName}
@@ -1995,6 +2031,7 @@ export default function NativeTracePage({
           detailNavigation.openRelated({
             kind: "session",
             id: sessionId,
+            timeRange: { from: fromTimestamp, to: toTimestamp },
             focusTraceId: focusTraceId ?? null,
           })
         }}
@@ -2054,17 +2091,14 @@ export default function NativeTracePage({
               sessionId={selectedSessionId}
               sessionSemantics="canonical-trace-v1"
               matchedTraceIds={
-                hasActiveContentSearch ||
-                !!listFilters.username ||
-                !!listFilters.env ||
-                !!listFilters.tags?.length
-                  ? rawSessions.find(
-                      (row) => row.session_id === selectedSessionId
-                    )?.matched_trace_ids
+                currentDetail?.kind === "session"
+                  ? currentDetail.matches?.traceIds
                   : undefined
               }
               matchedSearchKeyword={
-                hasActiveContentSearch ? traceSearch.keyword : undefined
+                currentDetail?.kind === "session"
+                  ? currentDetail.matches?.keyword
+                  : undefined
               }
               spaceId={spaceId}
               agentProduct={agentProduct}
@@ -2082,11 +2116,11 @@ export default function NativeTracePage({
                 }
                 detailNavigation.closeCurrent(currentDetail?.navigationKey)
               }}
-              onNavigateToTrace={(traceId) => {
+              onNavigateToTrace={(traceId, startMs, endMs) => {
                 setIsSessionFullscreen(false)
                 changeView("trace")
+                onTraceSelect?.(traceId, startMs, endMs, sessionTimeRange)
                 detailNavigation.openRelated({ kind: "trace", id: traceId })
-                onTraceSelect?.(traceId)
               }}
             />
           )}

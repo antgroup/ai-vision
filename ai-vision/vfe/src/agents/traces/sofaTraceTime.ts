@@ -1,14 +1,40 @@
-import type { TraceListFilters } from "@/agents/types/langfuse"
+import type {
+  TraceListFilters,
+  TraceQueryTimeRange,
+} from "@/agents/types/langfuse"
 import type { TraceSearchValue } from "@/agents/types/trace"
 
 export const SOFA_TRACE_HALF_WINDOW_MS = 30 * 60 * 1000
 
-/** Only list-owned state triggers restoration; detail and time have other owners. */
-export function traceListUrlStateKey(params: URLSearchParams): string {
-  return JSON.stringify(
-    [
-      "view",
-      "sessionId",
+export function traceViewFromUrl(params: URLSearchParams) {
+  const view = params.get("view")
+  return view === "session" || (!view && params.has("sessionId"))
+    ? "session"
+    : "trace"
+}
+
+export function sessionDetailFromUrl(
+  params: URLSearchParams,
+  fallback?: TraceQueryTimeRange
+) {
+  const id = params.get("sessionId")
+  if (traceViewFromUrl(params) !== "session" || !id) return null
+  const from = params.get("session_from")
+  const to = params.get("session_to")
+  const legacyFrom = params.get("from")
+  const legacyTo = params.get("to")
+  let timeRange = fallback
+  if (from && to) timeRange = { from, to }
+  else if (legacyFrom && legacyTo)
+    timeRange = { from: legacyFrom, to: legacyTo }
+  return { kind: "session" as const, id, timeRange }
+}
+
+// Browser history can change the drawer without changing the page or filters.
+export function traceViewUrlKeys(params: URLSearchParams) {
+  const list = JSON.stringify([
+    traceViewFromUrl(params),
+    ...[
       "query_traceid",
       "query_sessionid",
       "query_search_type",
@@ -22,8 +48,9 @@ export function traceListUrlStateKey(params: URLSearchParams): string {
       "min_span_count",
       "min_trace_count",
       "min_total_tokens",
-    ].map((key) => params.get(key))
-  )
+    ].map((key) => params.get(key)),
+  ])
+  return { list, session: JSON.stringify(sessionDetailFromUrl(params)) }
 }
 
 export function createLatestSearchParams(prev: URLSearchParams) {
@@ -83,22 +110,12 @@ export function computeTraceTimeWindow(
   return { from: fallbackFrom, to: fallbackTo }
 }
 
-function setUrlTimeRange(
-  params: URLSearchParams,
-  fromTimestamp: string,
-  toTimestamp: string
-) {
-  if (!fromTimestamp || !toTimestamp) return
-  params.delete("range")
-  params.set("from", fromTimestamp)
-  params.set("to", toTimestamp)
-}
-
 export function syncTraceViewSearchParams(
   params: URLSearchParams,
   {
     view,
     selectedSessionId,
+    sessionTimeRange,
     traceIdKeyword,
     sessionIdKeyword,
     contentSearch,
@@ -108,6 +125,7 @@ export function syncTraceViewSearchParams(
   }: {
     view: string
     selectedSessionId?: string | null
+    sessionTimeRange?: TraceQueryTimeRange | null
     traceIdKeyword?: string | null
     sessionIdKeyword?: string | null
     contentSearch?: TraceSearchValue | null
@@ -120,17 +138,25 @@ export function syncTraceViewSearchParams(
   const hasExplicitTimeRange = params.has("from") && params.has("to")
   const hasPresetTimeRange = params.has("range")
 
-  if (isSessionView) {
-    params.set("view", "session")
-    if (selectedSessionId) {
-      params.set("sessionId", selectedSessionId)
-      setUrlTimeRange(params, fromTimestamp, toTimestamp)
-    } else {
-      params.delete("sessionId")
-    }
+  if (isSessionView) params.set("view", "session")
+  else params.delete("view")
+
+  if (isSessionView && selectedSessionId) {
+    params.set("sessionId", selectedSessionId)
   } else {
-    params.delete("view")
     params.delete("sessionId")
+  }
+  if (
+    isSessionView &&
+    selectedSessionId &&
+    sessionTimeRange?.from &&
+    sessionTimeRange.to
+  ) {
+    params.set("session_from", sessionTimeRange.from)
+    params.set("session_to", sessionTimeRange.to)
+  } else {
+    params.delete("session_from")
+    params.delete("session_to")
   }
 
   if (traceIdKeyword) {

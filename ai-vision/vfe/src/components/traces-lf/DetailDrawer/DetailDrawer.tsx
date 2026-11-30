@@ -115,9 +115,9 @@ export function DetailDrawer({
               setIsFullscreen(false)
               onClose()
             }}
-            onNavigateToTrace={(tid) => {
+            onNavigateToTrace={(...args) => {
               setIsFullscreen(false)
-              onOpenTrace(tid)
+              onOpenTrace(...args)
             }}
           />
         )}

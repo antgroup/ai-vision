@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from "react"
 import { useSearchParams } from "react-router-dom"
-import { useQuery, useQueries, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueries } from "@tanstack/react-query"
 import {
   ArrowUp,
   ArrowDown,
@@ -34,7 +34,9 @@ import {
   createLatestSearchParams,
   syncTraceViewSearchParams,
   parseTraceSearch,
-  traceListUrlStateKey,
+  traceViewUrlKeys,
+  traceViewFromUrl,
+  sessionDetailFromUrl,
 } from "@/agents/traces/sofaTraceTime"
 import type { TracePageContext } from "@/agents/types/trace"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
@@ -352,7 +354,6 @@ export default function TracePage({
   onTraceDeselect,
 }: TracePageContext & { listRefresh?: TraceListRefresh }) {
   const { t } = useTranslation()
-  const queryClient = useQueryClient()
   const { currentSpace } = useSpace()
   const { user } = useUser()
   const fromTimestamp = timeRangeProp.fromTimestamp
@@ -360,16 +361,18 @@ export default function TracePage({
 
   const userUuid = user?.user_uuid || ""
 
-  const sessionTimeRange = useMemo<TraceQueryTimeRange>(
+  const listTimeRange = useMemo<TraceQueryTimeRange>(
     () => ({ from: fromTimestamp, to: toTimestamp }),
     [fromTimestamp, toTimestamp]
   )
 
   // URL params for session/trace linking
   const [searchParams, setSearchParams] = useSearchParams()
-  const initialView =
-    searchParams.get("view") === "session" ? "session" : "trace"
-  const initialSessionId = searchParams.get("sessionId")
+  const initialView = traceViewFromUrl(searchParams)
+  const initialSession = sessionDetailFromUrl(searchParams, {
+    from: timeRangeProp.fromTimestamp,
+    to: timeRangeProp.toTimestamp,
+  })
 
   // View state
   const [view, setView] = useState<TraceViewMode>(initialView)
@@ -382,11 +385,8 @@ export default function TracePage({
   }
   const [limit, setLimit] = useState(20)
   const detailNavigation = useDetailNavigation(
-    initialSessionId
-      ? { kind: "session", id: initialSessionId, timeRange: sessionTimeRange }
-      : selectedTraceIdProp
-        ? { kind: "trace", id: selectedTraceIdProp }
-        : null
+    initialSession ??
+      (selectedTraceIdProp ? { kind: "trace", id: selectedTraceIdProp } : null)
   )
   const currentDetail = detailNavigation.current
   const { openFromList: openDetailFromList, clear: clearDetail } =
@@ -395,6 +395,8 @@ export default function TracePage({
     currentDetail?.kind === "session" ? currentDetail.id : null
   const selectedTraceId =
     currentDetail?.kind === "trace" ? currentDetail.id : null
+  const sessionTimeRange =
+    currentDetail?.kind === "session" ? currentDetail.timeRange : null
   const focusTraceId =
     currentDetail?.kind === "session"
       ? (currentDetail.focusTraceId ?? null)
@@ -491,62 +493,57 @@ export default function TracePage({
     Object.values(listFilters).some((value) =>
       Array.isArray(value) ? value.length > 0 : value !== undefined
     )
-  const lastSyncedUrlRef = useRef(traceListUrlStateKey(searchParams))
+  const lastSyncedUrlRef = useRef(traceViewUrlKeys(searchParams))
 
   // Sync view mode, session, and search keyword to URL params
   useEffect(() => {
     const currentUrl = searchParams.toString()
-    const listUrlKey = traceListUrlStateKey(searchParams)
-    if (listUrlKey !== lastSyncedUrlRef.current) {
-      lastSyncedUrlRef.current = listUrlKey
-      const restoredView =
-        searchParams.get("view") === "session" ? "session" : "trace"
-      const restoredSearch = parseTraceSearch(searchParams)
-      const restoredInput =
-        restoredView === "trace" && restoredSearch.type === "input"
-          ? restoredSearch.keyword
-          : ""
-      const restoredId = searchParams.get("query_traceid") ?? ""
-      setInputKeyword(restoredInput)
-      setInputKeywordDraft(restoredInput)
-      setTraceIdKeyword(restoredId)
-      setTraceIdKeywordDraft(restoredId)
-      const sessionKeyword = searchParams.get("query_sessionid") ?? ""
-      setSessionIdKeyword(sessionKeyword)
-      setSessionIdKeywordDraft(sessionKeyword)
-      const restoredFilters = parseTraceListFilters(searchParams)
-      const supported = supportedListFilters(restoredFilters, restoredView)
-      setListFilters(supported)
-      if (
-        JSON.stringify(supported) !== JSON.stringify(restoredFilters) ||
-        hasUnsupportedContentSearch(searchParams, restoredView)
-      )
-        toast.info(t("traceSearch.traceOnlyFiltersCleared"))
-      setView(restoredView)
-      const restoredSessionId = searchParams.get("sessionId")
-      if (
-        restoredView === "session" &&
-        restoredSessionId &&
-        restoredSessionId !== selectedSessionId
-      ) {
-        openDetailFromList({
-          kind: "session",
-          id: restoredSessionId,
-          timeRange: sessionTimeRange,
-        })
-      } else if (
-        selectedSessionId &&
-        (restoredView !== "session" || !restoredSessionId)
-      ) {
-        clearDetail()
+    const urlKeys = traceViewUrlKeys(searchParams)
+    const restoreList = urlKeys.list !== lastSyncedUrlRef.current.list
+    const restoreSession = urlKeys.session !== lastSyncedUrlRef.current.session
+    if (restoreList || restoreSession) {
+      lastSyncedUrlRef.current = urlKeys
+      if (restoreList) {
+        const restoredView = traceViewFromUrl(searchParams)
+        const restoredSearch = parseTraceSearch(searchParams)
+        const restoredInput =
+          restoredView === "trace" && restoredSearch.type === "input"
+            ? restoredSearch.keyword
+            : ""
+        const restoredId = searchParams.get("query_traceid") ?? ""
+        setInputKeyword(restoredInput)
+        setInputKeywordDraft(restoredInput)
+        setTraceIdKeyword(restoredId)
+        setTraceIdKeywordDraft(restoredId)
+        const sessionKeyword = searchParams.get("query_sessionid") ?? ""
+        setSessionIdKeyword(sessionKeyword)
+        setSessionIdKeywordDraft(sessionKeyword)
+        const restoredFilters = parseTraceListFilters(searchParams)
+        const supported = supportedListFilters(restoredFilters, restoredView)
+        setListFilters(supported)
+        if (
+          JSON.stringify(supported) !== JSON.stringify(restoredFilters) ||
+          hasUnsupportedContentSearch(searchParams, restoredView)
+        )
+          toast.info(t("traceSearch.traceOnlyFiltersCleared"))
+        setView(restoredView)
+        setPage(1)
       }
-      setPage(1)
+      if (restoreSession) {
+        const target = sessionDetailFromUrl(searchParams, {
+          from: fromTimestamp,
+          to: toTimestamp,
+        })
+        if (target) openDetailFromList(target)
+        else if (selectedSessionId) clearDetail()
+      }
       return
     }
     const next = createLatestSearchParams(searchParams)
     syncTraceViewSearchParams(next, {
       view,
       selectedSessionId,
+      sessionTimeRange,
       traceIdKeyword,
       contentSearch:
         view === "trace" && inputKeyword
@@ -558,7 +555,7 @@ export default function TracePage({
       filters: listFilters,
     })
     if (next.toString() === currentUrl) return
-    lastSyncedUrlRef.current = traceListUrlStateKey(next)
+    lastSyncedUrlRef.current = traceViewUrlKeys(next)
     setSearchParams(next, { replace: true })
   }, [
     searchParams,
@@ -891,9 +888,21 @@ export default function TracePage({
 
   // Async token usage hydration for sessions
   const sessionUsageScope = JSON.stringify(sessionQueryKey.slice(0, -1))
-  const displayedSessionWindow = sessionsData?.listWindow
-  const [sessionUsageFrom, sessionUsageTo] =
-    displayedSessionWindow ?? listWindow
+  const sessionUsageWindow = sessionsData?.listWindow ?? listWindow
+  const [sessionUsageFrom, sessionUsageTo, sessionUsageTick] =
+    sessionUsageWindow
+  const usageBatch = useMemo(
+    () => ({
+      key: JSON.stringify([
+        sessionUsageScope,
+        sessionUsageFrom,
+        sessionUsageTo,
+        sessionUsageTick,
+      ]),
+      failedIds: new Set<string>(),
+    }),
+    [sessionUsageScope, sessionUsageFrom, sessionUsageTo, sessionUsageTick]
+  )
   const sessionUsageQueries = useQueries({
     queries: rawSessions.map((session) => {
       return {
@@ -914,6 +923,11 @@ export default function TracePage({
               data: LangfuseSessionDetail
             }>(`/spaces/${spaceId}/lf/session/${session.id}/detail${suffix}`)
             .then(throwOnApiError)
+            .then((response) => ({ ...response, windowKey: usageBatch.key }))
+            .catch((error: unknown) => {
+              usageBatch.failedIds.add(session.id)
+              throw error
+            })
         },
         enabled: view === "session" && !!spaceId && needsTokenUsage(session),
         staleTime: 60_000,
@@ -922,19 +936,17 @@ export default function TracePage({
     }),
   })
 
-  // Refresh only the visible, enabled session queries when a new list arrives.
-  // An active detail read can finish across ticks without delaying the list.
+  // When an older read settles, fetch the latest displayed batch for this row.
+  // Leave failures in this batch to the query's retry policy.
   useEffect(() => {
-    if (view === "session" && displayedSessionWindow) {
-      void queryClient.refetchQueries(
-        {
-          queryKey: ["sessionUsageHydration", sessionUsageScope],
-          type: "active",
-        },
-        { cancelRefetch: false }
-      )
-    }
-  }, [view, displayedSessionWindow, queryClient, sessionUsageScope])
+    sessionUsageQueries.forEach((query, index) => {
+      if (!query.isEnabled || query.fetchStatus !== "idle") return
+      if (query.data?.windowKey === usageBatch.key) return
+      if (query.isError && usageBatch.failedIds.has(rawSessions[index].id))
+        return
+      void query.refetch({ cancelRefetch: false })
+    })
+  }, [rawSessions, sessionUsageQueries, usageBatch])
 
   const mergedSessions = useMemo(() => {
     return rawSessions.map((session, index) => {
@@ -997,12 +1009,17 @@ export default function TracePage({
 
   const selectedTraceTimeRange = useMemo(() => {
     if (!selectedTraceId) return null
-    return (
-      buildTraceDetailTimeRange(
-        mergedTraces.find((trace) => trace.id === selectedTraceId)
-      ) ?? selectedTraceTimeRangeProp
+    if (selectedTraceId === selectedTraceIdProp && selectedTraceTimeRangeProp)
+      return selectedTraceTimeRangeProp
+    return buildTraceDetailTimeRange(
+      mergedTraces.find((trace) => trace.id === selectedTraceId)
     )
-  }, [selectedTraceId, mergedTraces, selectedTraceTimeRangeProp])
+  }, [
+    selectedTraceId,
+    selectedTraceIdProp,
+    selectedTraceTimeRangeProp,
+    mergedTraces,
+  ])
 
   const sortedSessions = useMemo(() => {
     if (sessionSortField === "lastActivity") return mergedSessions
@@ -1655,7 +1672,10 @@ export default function TracePage({
                             detailNavigation.openFromList({
                               kind: "session",
                               id: item.id,
-                              timeRange: sessionTimeRange,
+                              timeRange: {
+                                from: sessionUsageFrom,
+                                to: sessionUsageTo,
+                              },
                             })
                           }}
                           className={`cursor-pointer border-b border-border transition-colors hover:bg-accent ${
@@ -1744,11 +1764,7 @@ export default function TracePage({
         traceId={selectedTraceId}
         traceTimeRange={selectedTraceTimeRange}
         sessionId={selectedSessionId}
-        sessionTimeRange={
-          currentDetail?.kind === "session"
-            ? (currentDetail.timeRange ?? sessionTimeRange)
-            : null
-        }
+        sessionTimeRange={sessionTimeRange}
         focusTraceId={focusTraceId}
         onClose={() => {
           if (detailNavigation.returnTo) {
@@ -1756,17 +1772,17 @@ export default function TracePage({
           }
           detailNavigation.closeCurrent(currentDetail?.navigationKey)
         }}
-        onOpenTrace={(traceId) => {
+        onOpenTrace={(traceId, startMs, endMs) => {
           changeView("trace")
+          onTraceSelect?.(traceId, startMs, endMs, sessionTimeRange)
           detailNavigation.openRelated({ kind: "trace", id: traceId })
-          onTraceSelect?.(traceId)
         }}
         onOpenSession={(sessionId, focusTid) => {
           changeView("session")
           detailNavigation.openRelated({
             kind: "session",
             id: sessionId,
-            timeRange: sessionTimeRange,
+            timeRange: listTimeRange,
             focusTraceId: focusTid ?? null,
           })
         }}

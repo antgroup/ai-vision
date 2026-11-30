@@ -84,6 +84,7 @@ async function openTraceList(
       if (source === "signoz") {
         return {
           session_id: id,
+          matched_trace_ids: [trace.traceId],
           created_at: fixedWindow.from,
           last_activity: fixedWindow.to,
           trace_count: 1,
@@ -221,6 +222,29 @@ function resultRow(page: Page, request: number, includeHidden = false) {
     .filter({ hasText: `list-result-${request}` })
 }
 
+// The application replaces the current detail URL. Seed two history entries
+// so native back/forward navigation can restore another version of the drawer.
+async function goBackToDetail(page: Page, params: Record<string, string>) {
+  await page.evaluate((params) => {
+    const current = location.href
+    const previous = new URL(current)
+    for (const [key, value] of Object.entries(params))
+      previous.searchParams.set(key, value)
+    const entry = history.state
+    history.pushState(
+      { ...entry, idx: entry.idx + 1, key: "previous-detail" },
+      "",
+      previous
+    )
+    history.pushState(
+      { ...entry, idx: entry.idx + 2, key: "current-detail" },
+      "",
+      current
+    )
+  }, params)
+  await page.goBack()
+}
+
 async function enableRefresh(page: Page) {
   const control = page.getByRole("combobox", {
     name: text("autoRefresh.label"),
@@ -328,6 +352,34 @@ for (const source of ["signoz", "langfuse"] as const) {
   })
 
   for (const view of ["trace", "session"] as const) {
+    test(`${source} ${view} keeps the latest list after leaving and returning`, async ({
+      page,
+    }) => {
+      const { listRequests } = await openTraceList(page, source, {
+        ...fixedWindow,
+        view,
+      })
+      const refresh = page.getByRole("button", {
+        name: text("common.refresh"),
+        exact: true,
+      })
+      await expect(resultRow(page, 1)).toBeVisible()
+      await refresh.click()
+      await expect(resultRow(page, 2)).toBeVisible()
+
+      await page
+        .getByRole("link", { name: text("nav.dashboard"), exact: true })
+        .click()
+      await expect(resultRow(page, 2)).toHaveCount(0)
+      await page.goBack()
+      await expect(resultRow(page, 2)).toBeVisible()
+      expect(listRequests).toHaveLength(2)
+
+      await refresh.click()
+      await expect(resultRow(page, 3)).toBeVisible()
+      expect(listRequests).toHaveLength(3)
+    })
+
     test(`${source} ${view} polling lets 35-second list requests finish`, async ({
       page,
     }) => {
@@ -377,6 +429,212 @@ for (const source of ["signoz", "langfuse"] as const) {
       expect(fixture.maxActiveRequests()).toBe(1)
     })
   }
+
+  test(`${source} opens the displayed session window during a rolling refresh`, async ({
+    page,
+  }) => {
+    const fixture = await openTraceList(
+      page,
+      source,
+      { range: "3h", view: "session" },
+      true,
+      (ordinal) => (ordinal === 2 ? 10_000 : 0)
+    )
+    const reads: URLSearchParams[] = []
+    await page.route("**/session/list-result-1/detail?**", (route) => {
+      reads.push(new URL(route.request().url()).searchParams)
+      return route.fulfill({
+        json: { code: 0, data: { id: "list-result-1", traces: [] } },
+      })
+    })
+    await expect(resultRow(page, 1)).toBeVisible()
+    await page.clock.fastForward(refreshInterval)
+    await expect.poll(() => fixture.scheduledReplies.has(2)).toBe(true)
+    const { from, to } = fixture.listRequests[0]
+    await resultRow(page, 1).click()
+    await expect
+      .poll(() => reads.map((p) => [p.get("from"), p.get("to")]))
+      .toEqual([[from, to]])
+    const params = new URL(page.url()).searchParams
+    expect(params.get("session_from")).toBe(from)
+    expect(params.get("session_to")).toBe(to)
+    expect(params.get("range")).toBe("3h")
+    await page.clock.fastForward(10_000)
+    await expect(resultRow(page, 2, true)).toBeAttached()
+    expect(reads).toHaveLength(1)
+    expect(fixture.listRequests).toHaveLength(2)
+  })
+
+  test(`${source} opens an early session turn after it leaves the rolling list`, async ({
+    page,
+  }) => {
+    const { listRequests, detailRequests } = await openTraceList(
+      page,
+      source,
+      { view: "session", range: "3h" },
+      true
+    )
+    await expect(resultRow(page, 1)).toBeVisible()
+    const first = listRequests[0]
+    const timestamp = new Date(Date.parse(first.from) + 5000).toISOString()
+    const sessionId = "list-result-1"
+    await page.route("**/session/list-result-1/detail?**", (route) =>
+      route.fulfill({
+        json: {
+          code: 0,
+          data:
+            source === "signoz"
+              ? {
+                  sessionId,
+                  traceCount: 1,
+                  traceIds: [trace.traceId],
+                  timeRange: { from: first.from, to: first.to },
+                }
+              : {
+                  id: sessionId,
+                  traces: [
+                    {
+                      id: trace.traceId,
+                      name: "Early turn",
+                      timestamp,
+                      latency: 1,
+                    },
+                  ],
+                },
+        },
+      })
+    )
+    const traceListReply = Promise.withResolvers<void>()
+    if (source === "langfuse") {
+      await page.route("**/lf/traces/list", async (route) => {
+        await traceListReply.promise
+        const row = {
+          id: trace.traceId,
+          name: "Returned list trace",
+          timestamp,
+          latency: 1,
+          tags: [],
+          observations: [],
+          scores: [],
+        }
+        return route.fulfill({
+          json: {
+            code: 0,
+            data: {
+              data: [row],
+              meta: { page: 1, limit: 20, totalItems: 1, totalPages: 1 },
+            },
+          },
+        })
+      })
+    }
+    if (source === "signoz") {
+      await page.route("**/signoz/traces/io", (route) =>
+        route.fulfill({
+          json: {
+            code: 0,
+            data: {
+              data: [{ id: trace.traceId, input: "early turn", output: "ok" }],
+            },
+          },
+        })
+      )
+      await page.route("**/signoz/traces/list", (route) => {
+        const request = route.request().postDataJSON()
+        const rows =
+          Date.parse(request.from) <= Date.parse(timestamp)
+            ? [
+                {
+                  trace_id: trace.traceId,
+                  name: "Early turn",
+                  start_time_unix_nano: timestamp,
+                  end_time_unix_nano: timestamp,
+                  span_count: 1,
+                },
+              ]
+            : []
+        return route.fulfill({
+          json: {
+            code: 0,
+            data: {
+              data: rows,
+              meta: {
+                page: 1,
+                limit: request.limit,
+                totalPages: 1,
+                totalItems: rows.length,
+              },
+            },
+          },
+        })
+      })
+    }
+    await resultRow(page, 1).click()
+    const turn = page.getByTitle(text("traceLabels.traceDetail"), {
+      exact: true,
+    })
+    await expect(turn).toBeVisible()
+    await page.clock.fastForward(refreshInterval)
+    await expect(resultRow(page, 2, true)).toBeAttached()
+    await expect(resultRow(page, 1, true)).toHaveCount(0)
+    expect(Date.parse(listRequests[1].from)).toBeGreaterThan(
+      Date.parse(timestamp)
+    )
+    const marker = page
+      .getByRole("dialog")
+      .getByText("Matched trace", { exact: true })
+    const summary = page
+      .getByRole("dialog")
+      .getByText("1 of 1 traces matched. All turns remain visible.", {
+        exact: true,
+      })
+    if (source === "signoz") {
+      await expect(marker).toBeVisible()
+      await expect(summary).toBeVisible()
+    }
+    await turn.click()
+    await expect.poll(() => detailRequests.length).toBeGreaterThan(0)
+    if (source === "langfuse") {
+      const heading = page
+        .getByRole("dialog")
+        .getByRole("heading", { name: trace.traceId })
+      await expect(heading).toBeVisible()
+      traceListReply.resolve()
+      await expect(
+        page
+          .getByRole("row", { includeHidden: true })
+          .filter({ hasText: "Returned list trace" })
+      ).toBeAttached()
+      await expect(heading).toBeVisible()
+      expect(detailRequests).toHaveLength(1)
+    }
+    const params = new URL(page.url()).searchParams
+    for (const request of detailRequests) {
+      expect(request.get("from")).toBe(params.get("trace_from"))
+      expect(request.get("to")).toBe(params.get("trace_to"))
+      expect(Date.parse(request.get("from")!)).toBeLessThanOrEqual(
+        Date.parse(timestamp)
+      )
+      expect(Date.parse(request.get("to")!)).toBeGreaterThanOrEqual(
+        Date.parse(timestamp)
+      )
+    }
+    await goBackToDetail(page, {
+      trace_from: drawerWindow.from,
+      trace_to: drawerWindow.to,
+    })
+    await expect
+      .poll(() => detailRequests.at(-1)?.get("from"))
+      .toBe(drawerWindow.from)
+    expect(detailRequests.at(-1)?.get("to")).toBe(drawerWindow.to)
+    await page.goForward()
+    await expect(page).toHaveURL(
+      (url) => url.searchParams.get("trace_from") === params.get("trace_from")
+    )
+    await page.keyboard.press("Escape")
+    await expect(turn).toBeVisible()
+    if (source === "signoz") await expect(marker).toBeVisible()
+  })
 
   test(`${source} reuses fresh previews on a return to the previous page`, async ({
     page,
@@ -628,6 +886,94 @@ for (const [source, view] of [
   })
 }
 
+test("SigNoz restores match markers for the same session with different history filters", async ({
+  page,
+}) => {
+  await prepareRefreshPage(page, false)
+  const ids = ["first-turn", "second-turn"]
+  const sessionId = "filtered-session"
+  await page.route("**/signoz/sessions/list", (route) => {
+    const env = route.request().postDataJSON().env
+    const row = {
+      session_id: sessionId,
+      created_at: fixedWindow.from,
+      last_activity: fixedWindow.to,
+      trace_count: 2,
+      matched_trace_ids: [ids[env === "alpha" ? 0 : 1]],
+    }
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          data: [row],
+          meta: { page: 1, limit: 20, totalItems: 1, totalPages: 1 },
+        },
+      },
+    })
+  })
+  await page.route("**/signoz/session/filtered-session/detail?**", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          sessionId,
+          traceCount: 2,
+          traceIds: ids,
+          timeRange: fixedWindow,
+        },
+      },
+    })
+  )
+  await page.route("**/signoz/traces/list", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          data: ids.map((id) => ({
+            trace_id: id,
+            name: id,
+            start_time_unix_nano: fixedWindow.from,
+            end_time_unix_nano: fixedWindow.to,
+            span_count: 1,
+          })),
+          meta: { page: 1, limit: 200, totalItems: 2, totalPages: 1 },
+        },
+      },
+    })
+  )
+  await page.route("**/signoz/**/io", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: { data: ids.map((id) => ({ id, input: id, output: "ok" })) },
+      },
+    })
+  )
+  const params = new URLSearchParams({
+    spaceId: "space-a",
+    agent: "Codex",
+    agent_uuid: "agent",
+    source_system: "signoz",
+    sessionId,
+    view: "session",
+    env: "alpha",
+    ...fixedWindow,
+  })
+  await page.goto(`/trace?${params}`)
+  const marker = (index: number) =>
+    page
+      .getByTestId("native-session-turn")
+      .nth(index)
+      .getByText("Matched trace", { exact: true })
+  await expect(marker(0)).toBeVisible()
+  await goBackToDetail(page, { env: "beta" })
+  await expect(marker(1)).toBeVisible()
+  await expect(marker(0)).toHaveCount(0)
+  await page.goForward()
+  await expect(marker(0)).toBeVisible()
+  await expect(marker(1)).toHaveCount(0)
+})
+
 test("SigNoz content search finishes its watched list request across a timer tick", async ({
   page,
 }) => {
@@ -748,11 +1094,190 @@ test("SigNoz rolling refresh preserves diagnosis choices until the time range ch
   await expect(diagnoser).toHaveValue("")
 })
 
-for (const view of ["trace", "session"] as const) {
-  test(`Langfuse ${view} keeps slow token usage visible while its list polls`, async ({
+async function openSessionUsagePages(
+  page: Page,
+  timeParams: Record<string, string>
+) {
+  await prepareRefreshPage(page, false)
+  const endpoint = "**/api/v1/spaces/space-a/lf"
+  const listPages: number[] = []
+  const reads = new Map<string, number>()
+  await page.route(`${endpoint}/sessions/list`, (route) => {
+    const { page: pageNumber } = route.request().postDataJSON() as ListRequest
+    listPages.push(pageNumber)
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          data: Array.from({ length: 20 }, (_, index) => ({
+            id: `page-${pageNumber}-session-${index}`,
+            createdAt: fixedWindow.from,
+            lastActivity: fixedWindow.to,
+            traceCount: 1,
+          })),
+          meta: { page: pageNumber, limit: 20, totalItems: 40, totalPages: 2 },
+        },
+      },
+    })
+  })
+  await page.route(`${endpoint}/session/*/detail?**`, (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-2)!
+    const count = (reads.get(id) ?? 0) + 1
+    reads.set(id, count)
+    return route.fulfill({
+      json: { code: 0, data: { id, totalTokens: 100 + count, traces: [] } },
+    })
+  })
+  const tokenCells = (pageNumber: number, total: number) =>
+    page
+      .getByRole("row")
+      .filter({ hasText: `page-${pageNumber}-session-` })
+      .getByText(`${text("nativeSpanUsage.total")} ${total}`, { exact: true })
+  const next = page.getByRole("link", { name: text("common.next") })
+  const previous = page.getByRole("link", { name: text("common.prev") })
+  const params = new URLSearchParams({
+    spaceId: "space-a",
+    agent: "Codex",
+    agent_uuid: "agent",
+    source_system: "langfuse",
+    view: "session",
+    ...timeParams,
+  })
+  await page.goto(`/trace?${params}`)
+  return { listPages, reads, tokenCells, next, previous }
+}
+
+test("Langfuse opening a session keeps the fresh rolling page and its usage", async ({
+  page,
+}) => {
+  const { listPages, reads, tokenCells, next } = await openSessionUsagePages(
+    page,
+    { range: "3h" }
+  )
+  await expect(tokenCells(1, 101)).toHaveCount(20)
+  await next.click()
+  await expect(tokenCells(2, 101)).toHaveCount(20)
+  const id = "page-2-session-0"
+  await page.getByText(id, { exact: true }).click()
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect.poll(() => reads.get(id)).toBe(2)
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toBeHidden()
+  await expect(tokenCells(2, 101)).toHaveCount(20)
+  expect(new URL(page.url()).searchParams.get("range")).toBe("3h")
+  expect(listPages).toEqual([1, 2])
+  for (const [session, count] of reads)
+    expect(count, session).toBe(session === id ? 2 : 1)
+})
+
+test("Langfuse Session pagination reuses fresh token totals and refreshes them on demand", async ({
+  page,
+}) => {
+  const { listPages, reads, tokenCells, next, previous } =
+    await openSessionUsagePages(page, fixedWindow)
+  await expect(tokenCells(1, 101)).toHaveCount(20)
+  await next.click()
+  await expect(tokenCells(2, 101)).toHaveCount(20)
+  await previous.click()
+  await expect(tokenCells(1, 101)).toHaveCount(20)
+  expect(listPages).toEqual([1, 2])
+  expect([...reads.values()]).toEqual(Array(40).fill(1))
+
+  // Return to a stale page without changing the refresh generation.
+  await next.click()
+  await expect(tokenCells(2, 101)).toHaveCount(20)
+  await page.clock.fastForward(61_000)
+  await previous.click()
+  await expect(tokenCells(1, 102)).toHaveCount(20)
+
+  // The fixed time bounds stay the same. An explicit refresh gets new totals.
+  await page
+    .getByRole("button", { name: text("common.refresh"), exact: true })
+    .click()
+  await expect(tokenCells(1, 103)).toHaveCount(20)
+  expect(listPages).toEqual([1, 2, 1, 1])
+  for (const [id, count] of reads) {
+    expect(count, id).toBe(id.startsWith("page-1-") ? 3 : 1)
+  }
+})
+
+test("Langfuse Session usage recovers from an old failure and stops retrying a failed current window", async ({
+  page,
+}) => {
+  await prepareRefreshPage(page, false)
+  const endpoint = "**/api/v1/spaces/space-a/lf"
+  const windows: string[] = []
+  const reads: string[] = []
+  const first = Promise.withResolvers<void>()
+  await page.route(`${endpoint}/sessions/list`, (route) => {
+    windows.push(route.request().postDataJSON().to)
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          data: [
+            { id: "session" },
+            { id: `list-result-${windows.length}`, totalTokens: 1 },
+          ],
+          meta: { page: 1, limit: 20, totalPages: 1, totalItems: 2 },
+        },
+      },
+    })
+  })
+  await page.route(`${endpoint}/session/session/detail?**`, async (route) => {
+    const to = new URL(route.request().url()).searchParams.get("to")!
+    reads.push(to)
+    if (reads.length === 1) await first.promise
+    const window = windows.indexOf(to) + 1
+    return route.fulfill({
+      json:
+        window % 2 === 1
+          ? { code: 1, message: "Usage unavailable" }
+          : { code: 0, data: { id: "session", totalTokens: 100 + window } },
+    })
+  })
+  await page.goto(
+    "/trace?spaceId=space-a&agent=Codex&agent_uuid=agent&source_system=langfuse&range=3h&view=session"
+  )
+  const refresh = page.getByRole("button", {
+    name: text("common.refresh"),
+    exact: true,
+  })
+  const refreshTo = async (n: number) => {
+    await page.clock.fastForward(5_000)
+    await refresh.click()
+    await expect(resultRow(page, n)).toBeVisible()
+  }
+  const total = (n: number) =>
+    page.getByText(`${text("nativeSpanUsage.total")} ${n}`, { exact: true })
+  try {
+    await expect.poll(() => reads.length).toBe(1)
+    await refreshTo(2)
+    first.resolve()
+    await expect(total(102)).toBeVisible()
+    await refreshTo(3)
+    await expect
+      .poll(() => reads.filter((to) => to === windows[2]).length)
+      .toBe(2)
+    await expect(total(102)).toBeVisible()
+    await page.clock.fastForward(60_000)
+    await refreshTo(4)
+    await expect(total(104)).toBeVisible()
+    expect(reads.filter((to) => to === windows[2])).toHaveLength(2)
+  } finally {
+    first.resolve()
+  }
+})
+
+for (const [view, refresh] of [
+  ["trace", "poll"],
+  ["session", "poll"],
+  ["session", "manual"],
+] as const) {
+  test(`Langfuse ${view} catches up slow token usage after a ${refresh} refresh`, async ({
     page,
   }) => {
-    await prepareRefreshPage(page, true)
+    await prepareRefreshPage(page, refresh === "poll")
     const endpoint = "**/api/v1/spaces/space-a/lf"
     const id = "recurring-id"
     let listCount = 0
@@ -808,10 +1333,23 @@ for (const view of ["trace", "session"] as const) {
       row.getByText(`${text("nativeSpanUsage.total")} ${n}`, { exact: true })
     await expect.poll(() => releases.length).toBe(1)
     await page.clock.fastForward(refreshInterval)
+    if (refresh === "manual") {
+      await page
+        .getByRole("button", { name: text("common.refresh"), exact: true })
+        .click()
+    }
     await expect(resultRow(page, 2)).toBeVisible()
     await page.clock.fastForward(5_000)
     releases[0]()
     await expect(total(877)).toBeVisible()
+    await expect.poll(() => releases.length).toBe(2)
+    expect(peak).toBe(1)
+    if (refresh === "manual") {
+      releases[1]()
+      await expect(total(878)).toBeVisible()
+      expect(listCount).toBe(2)
+      return
+    }
 
     await page.clock.fastForward(25_000)
     await expect(resultRow(page, 3)).toBeVisible()

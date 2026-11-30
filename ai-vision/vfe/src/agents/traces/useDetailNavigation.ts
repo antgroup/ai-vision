@@ -5,6 +5,11 @@ export type DetailTimeRange = {
   to?: string
 }
 
+type SessionMatches = {
+  traceIds: string[]
+  keyword?: string
+}
+
 export type DetailNavigationTarget =
   | {
       kind: "trace"
@@ -16,6 +21,7 @@ export type DetailNavigationTarget =
       kind: "session"
       id: string
       timeRange?: DetailTimeRange | null
+      matches?: SessionMatches
       focusTraceId?: string | null
       navigationKey: number
     }
@@ -75,7 +81,14 @@ export function useDetailNavigation(
           return previous
         }
         if (previous.returnTo && isSameTarget(previous.returnTo, target)) {
-          return { current: createTarget(target), returnTo: null }
+          return {
+            current: createTarget({
+              ...previous.returnTo,
+              ...target,
+              timeRange: previous.returnTo.timeRange ?? target.timeRange,
+            }),
+            returnTo: null,
+          }
         }
         return {
           current: createTarget(target),
@@ -84,6 +97,22 @@ export function useDetailNavigation(
       })
     },
     [createTarget]
+  )
+
+  const captureSessionMatches = useCallback(
+    (navigationKey: number, matches: SessionMatches) => {
+      setState((previous) => {
+        const target = previous.current
+        if (
+          target?.kind !== "session" ||
+          target.navigationKey !== navigationKey ||
+          target.matches
+        )
+          return previous
+        return { ...previous, current: { ...target, matches } }
+      })
+    },
+    []
   )
 
   const closeCurrent = useCallback((navigationKey?: number) => {
@@ -105,6 +134,7 @@ export function useDetailNavigation(
   return {
     current: state.current,
     returnTo: state.returnTo,
+    captureSessionMatches,
     openFromList,
     openRelated,
     closeCurrent,
