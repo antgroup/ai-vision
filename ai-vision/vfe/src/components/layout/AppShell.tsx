@@ -237,13 +237,22 @@ function ActiveDemoDataBadge({ stackOnPhone }: { stackOnPhone: boolean }) {
   ) : null
 }
 
-function buildSharedNavigationSearch(search: string) {
+function buildSharedNavigationSearch(
+  search: string,
+  { includeAgentUuid = false }: { includeAgentUuid?: boolean } = {}
+) {
   const params = new URLSearchParams(search)
   const next = new URLSearchParams()
 
   for (const key of ["agent", "spaceId", "range", "from", "to"]) {
     const value = params.get(key)
     if (value) next.set(key, value)
+  }
+
+  // Management routes can retain a stale UUID after AgentContext removes the product.
+  if (includeAgentUuid && next.has("agent")) {
+    const agentUuid = params.get("agent_uuid")
+    if (agentUuid) next.set("agent_uuid", agentUuid)
   }
 
   const value = next.toString()
@@ -531,9 +540,11 @@ export function AppShell() {
   const mainNavTargets = useMemo(
     () => ({
       "/dashboard": dashboardLink,
-      "/trace": `/trace${sharedNavigationSearch}`,
+      "/trace": `/trace${buildSharedNavigationSearch(location.search, {
+        includeAgentUuid: true,
+      })}`,
     }),
-    [dashboardLink, sharedNavigationSearch]
+    [dashboardLink, location.search]
   )
 
   return (
