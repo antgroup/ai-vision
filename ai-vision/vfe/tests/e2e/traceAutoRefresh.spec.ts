@@ -19,6 +19,27 @@ type ListRequest = { page: number; from: string; to: string }
 
 const text = (key: string) => uiText("en-US", key)
 
+async function prepareRefreshPage(page: Page, autoRefresh: boolean) {
+  await prepare(page)
+  await page.clock.install({ time: startTime })
+  await page.addInitScript(
+    (interval) => {
+      localStorage.setItem("autoRefreshInterval", String(interval))
+    },
+    autoRefresh ? refreshInterval : 0
+  )
+  await mcpPage(page, { navigate: false })
+
+  await page.route("**/datasource-config", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: { traceSources: ["signoz", "langfuse"], defaultSource: "signoz" },
+      },
+    })
+  )
+}
+
 async function openTraceList(
   page: Page,
   source: Source,
@@ -30,15 +51,7 @@ async function openTraceList(
     beforeReply: (ordinal: number) => Promise<void>
   }
 ) {
-  await prepare(page)
-  await page.clock.install({ time: startTime })
-  await page.addInitScript(
-    (interval) => {
-      localStorage.setItem("autoRefreshInterval", String(interval))
-    },
-    autoRefresh ? refreshInterval : 0
-  )
-  await mcpPage(page, { navigate: false })
+  await prepareRefreshPage(page, autoRefresh)
 
   const prefix = source === "signoz" ? "signoz" : "lf"
   const endpoint = `**/api/v1/spaces/space-a/${prefix}`
@@ -65,14 +78,6 @@ async function openTraceList(
     observations: [],
     scores: [],
   })
-  await page.route("**/datasource-config", (route) =>
-    route.fulfill({
-      json: {
-        code: 0,
-        data: { traceSources: ["signoz", "langfuse"], defaultSource: "signoz" },
-      },
-    })
-  )
   const listKind = params.view === "session" ? "sessions" : "traces"
   function listRow(id: string) {
     if (listKind === "sessions") {
@@ -738,3 +743,92 @@ test("SigNoz rolling refresh preserves diagnosis choices until the time range ch
   await run.click()
   await expect(diagnoser).toHaveValue("")
 })
+
+for (const view of ["trace", "session"] as const) {
+  test(`Langfuse ${view} keeps slow token usage visible while its list polls`, async ({
+    page,
+  }) => {
+    await prepareRefreshPage(page, true)
+    const endpoint = "**/api/v1/spaces/space-a/lf"
+    const id = "recurring-id"
+    let listCount = 0
+    await page.route(`${endpoint}/${view}s/list`, async (route) => {
+      const ordinal = ++listCount
+      const row = (id: string, totalTokens: number) => ({
+        id,
+        name: id,
+        timestamp: fixedWindow.from,
+        createdAt: fixedWindow.from,
+        lastActivity: fixedWindow.to,
+        tags: [],
+        totalTokens,
+      })
+      await route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            data: [row(id, 0), row(`list-result-${ordinal}`, 10)],
+            meta: { page: 1, limit: 20, totalItems: 2, totalPages: 1 },
+          },
+        },
+      })
+    })
+
+    const releases: (() => void)[] = []
+    let active = 0
+    let peak = 0
+    const usageEndpoint =
+      view === "trace" ? "traces/usage" : `session/${id}/detail?**`
+    await page.route(`${endpoint}/${usageEndpoint}`, async (route) => {
+      const gate = Promise.withResolvers<void>()
+      const ordinal = releases.push(gate.resolve)
+      peak = Math.max(peak, ++active)
+      await gate.promise
+      const totalTokens = 876 + ordinal
+      const value = {
+        id,
+        inputTokens: totalTokens - 1,
+        outputTokens: 1,
+        totalTokens,
+      }
+      await route.fulfill({
+        json: { code: 0, data: view === "trace" ? { data: [value] } : value },
+      })
+      active--
+    })
+    await page.goto(
+      `/trace?spaceId=space-a&agent=Codex&agent_uuid=agent&source_system=langfuse&range=3h&view=${view}`
+    )
+    const row = page.getByRole("row").filter({ hasText: id })
+    const total = (n: number) =>
+      row.getByText(`${text("nativeSpanUsage.total")} ${n}`, { exact: true })
+    await expect.poll(() => releases.length).toBe(1)
+    await page.clock.fastForward(refreshInterval)
+    await expect(resultRow(page, 2)).toBeVisible()
+    await page.clock.fastForward(5_000)
+    releases[0]()
+    await expect(total(877)).toBeVisible()
+
+    await page.clock.fastForward(25_000)
+    await expect(resultRow(page, 3)).toBeVisible()
+    await expect.poll(() => releases.length).toBe(2)
+    await expect(total(877)).toBeVisible()
+    expect(peak).toBe(1)
+
+    // Change scope with the old usage read still in flight and reuse the ID.
+    await page
+      .getByRole("button", { name: text("timeFilter.presets.3h") })
+      .click()
+    await page
+      .getByRole("button", { name: text("timeFilter.presets.1h") })
+      .click()
+    await expect(resultRow(page, 4)).toBeVisible()
+    await expect.poll(() => releases.length).toBe(3)
+    await expect(total(877)).toBeHidden()
+    releases[2]()
+    await expect(total(879)).toBeVisible()
+    releases[1]()
+    await expect.poll(() => active).toBe(0)
+    await expect(total(879)).toBeVisible()
+  })
+}

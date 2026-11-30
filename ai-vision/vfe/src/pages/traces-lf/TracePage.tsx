@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from "react"
 import { useSearchParams } from "react-router-dom"
-import { useQuery, useQueries } from "@tanstack/react-query"
+import { useQuery, useQueries, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowUp,
   ArrowDown,
@@ -328,6 +328,14 @@ type TraceUsage = {
   usageDetails?: Record<string, number> | null
 }
 
+function needsTokenUsage(row: LangfuseTrace | LangfuseSession) {
+  return (
+    (row.inputTokens ?? 0) <= 0 &&
+    (row.outputTokens ?? 0) <= 0 &&
+    (row.totalTokens ?? 0) <= 0
+  )
+}
+
 export default function TracePage({
   agentKey,
   agentProduct,
@@ -344,6 +352,7 @@ export default function TracePage({
   onTraceDeselect,
 }: TracePageContext & { listRefresh?: TraceListRefresh }) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
   const { currentSpace } = useSpace()
   const { user } = useUser()
   const fromTimestamp = timeRangeProp.fromTimestamp
@@ -721,12 +730,7 @@ export default function TracePage({
   const usageTraceIds = useMemo(
     () =>
       rawTraces
-        .filter(
-          (trace) =>
-            (trace.inputTokens ?? 0) <= 0 &&
-            (trace.outputTokens ?? 0) <= 0 &&
-            (trace.totalTokens ?? 0) <= 0
-        )
+        .filter(needsTokenUsage)
         .map((trace) => trace.id)
         .filter(Boolean),
     [rawTraces]
@@ -807,15 +811,9 @@ export default function TracePage({
   }, [traceIoDeferred, traceIOQuery.data])
 
   // Async token usage hydration for traces
-  const traceUsageQuery = useQuery({
-    queryKey: [
-      "traceUsageBatch",
-      spaceId,
-      agentProduct,
-      agentUuid,
-      usageTraceIds,
-      traceIoWindow,
-    ],
+  const traceUsageQuery = useTraceListDetailsQuery({
+    queryKey: ["traceUsageBatch", ...traceQueryKey.slice(0, -1)],
+    request: [usageTraceIds, traceIoWindow],
     queryFn: () =>
       api
         .post<{
@@ -831,8 +829,6 @@ export default function TracePage({
         })
         .then(throwOnApiError),
     enabled: view === "trace" && !!spaceId && usageTraceIds.length > 0,
-    staleTime: 60_000,
-    refetchOnWindowFocus: false,
   })
 
   const hydratedTraceUsage = useMemo(() => {
@@ -853,7 +849,9 @@ export default function TracePage({
   const mergedTraces = useMemo(
     () =>
       rawTraces.map((trace) => {
-        const hydrated = hydratedTraceUsage.get(trace.id)
+        const hydrated = needsTokenUsage(trace)
+          ? hydratedTraceUsage.get(trace.id)
+          : undefined
         const hydratedIO = hydratedTraceIO.get(trace.id)
         return {
           ...trace,
@@ -883,27 +881,23 @@ export default function TracePage({
     rawTraces.forEach((trace) => {
       pendingMap.set(
         trace.id,
-        usageIdSet.has(trace.id) && traceUsageQuery.isFetching
+        usageIdSet.has(trace.id) &&
+          traceUsageQuery.isFetching &&
+          !hydratedTraceUsage.has(trace.id)
       )
     })
     return pendingMap
-  }, [rawTraces, usageTraceIds, traceUsageQuery.isFetching])
+  }, [rawTraces, usageTraceIds, traceUsageQuery.isFetching, hydratedTraceUsage])
 
   // Async token usage hydration for sessions
+  const sessionUsageScope = JSON.stringify(sessionQueryKey.slice(0, -1))
+  const displayedSessionWindow = sessionsData?.listWindow
   const [sessionUsageFrom, sessionUsageTo] =
-    sessionsData?.listWindow ?? listWindow
+    displayedSessionWindow ?? listWindow
   const sessionUsageQueries = useQueries({
     queries: rawSessions.map((session) => {
       return {
-        queryKey: [
-          "sessionUsageHydration",
-          spaceId,
-          agentProduct,
-          agentUuid,
-          session.id,
-          sessionUsageFrom,
-          sessionUsageTo,
-        ],
+        queryKey: ["sessionUsageHydration", sessionUsageScope, session.id],
         queryFn: () => {
           const params = new URLSearchParams()
           if (agentProduct) params.set("agent_product", agentProduct)
@@ -921,22 +915,31 @@ export default function TracePage({
             }>(`/spaces/${spaceId}/lf/session/${session.id}/detail${suffix}`)
             .then(throwOnApiError)
         },
-        enabled:
-          view === "session" &&
-          !!spaceId &&
-          (session.inputTokens ?? 0) <= 0 &&
-          (session.outputTokens ?? 0) <= 0 &&
-          (session.totalTokens ?? 0) <= 0,
+        enabled: view === "session" && !!spaceId && needsTokenUsage(session),
         staleTime: 60_000,
         refetchOnWindowFocus: false,
       }
     }),
   })
 
+  // Refresh only the visible, enabled session queries when a new list arrives.
+  // An active detail read can finish across ticks without delaying the list.
+  useEffect(() => {
+    if (view === "session" && displayedSessionWindow) {
+      void queryClient.refetchQueries(
+        {
+          queryKey: ["sessionUsageHydration", sessionUsageScope],
+          type: "active",
+        },
+        { cancelRefetch: false }
+      )
+    }
+  }, [view, displayedSessionWindow, queryClient, sessionUsageScope])
+
   const mergedSessions = useMemo(() => {
     return rawSessions.map((session, index) => {
       const resp = sessionUsageQueries[index]?.data
-      if (!resp) return session
+      if (!resp || !needsTokenUsage(session)) return session
       return {
         ...session,
         inputTokens: resp.data.inputTokens,
@@ -949,13 +952,10 @@ export default function TracePage({
   const pendingSessionUsage = useMemo(() => {
     const pendingMap = new Map<string, boolean>()
     rawSessions.forEach((session, index) => {
-      const needsHydration =
-        (session.inputTokens ?? 0) <= 0 &&
-        (session.outputTokens ?? 0) <= 0 &&
-        (session.totalTokens ?? 0) <= 0
+      const query = sessionUsageQueries[index]
       pendingMap.set(
         session.id,
-        needsHydration && !!sessionUsageQueries[index]?.isFetching
+        needsTokenUsage(session) && !!query?.isFetching && !query.data
       )
     })
     return pendingMap
