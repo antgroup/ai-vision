@@ -1286,6 +1286,36 @@ for (const [framework, expectedExisting] of [
   })
 }
 
+for (const saved of [undefined, "retired-sdk"]) {
+  test(`Langfuse edit persists an explicitly selected default for a project with ${saved ?? "no saved framework"}`, async () => {
+    const page = await fixture("langfuse", false, false, false, 2, {
+      framework: saved,
+    })
+    try {
+      const toggle = page.text("langfuseOnboarding.existingApplication")
+      const verify = page.text("frameworkOnboarding.verify")
+      await page.enterTrace()
+      await page.click(toggle)
+      await page.click(toggle)
+      await page.click(verify)
+      assert.ok(page.report())
+      await page.click("LangGraph")
+      assert.equal(page.report(), null)
+      await page.click(toggle)
+      await page.click(toggle)
+      await page.click(verify)
+      assert.deepEqual(
+        page.requests
+          .filter(({ url }) => url.endsWith("/mark-connected"))
+          .map(({ body }) => body),
+        [{}, { metadata: { framework: "langgraph" } }]
+      )
+    } finally {
+      await page.cleanup()
+    }
+  })
+}
+
 for (const credentialAccess of ["denied", "quota"] as const) {
   test(`Langfuse edit exposes the host and a placeholder when credential access is ${credentialAccess}`, async () => {
     const page = await fixture("langfuse", false, false, false, 2, {

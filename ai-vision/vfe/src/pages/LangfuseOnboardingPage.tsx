@@ -87,7 +87,8 @@ function LangfuseOnboardingGuide({
   const [choice, setChoice] = useState<{
     frameworkId: string | null
     existingTracing: boolean
-    savedFrameworkId: string | null
+    savedFramework: unknown
+    saveFrameworkOnRestore: boolean
   }>()
   const [envFormat, setEnvFormat] = useState<EnvironmentFormat>("shell")
   const [exampleMode, setExampleMode] = useState("existing")
@@ -167,20 +168,28 @@ function LangfuseOnboardingGuide({
   const supportFrameworks = allFrameworks.filter(
     (guide) => guideLanguage(guide) === effectiveLanguage
   )
-  const verificationFramework = isExistingApplication
-    ? null
-    : activeFramework?.id
+  const restoreFramework = choice?.saveFrameworkOnRestore
+    ? selectedFramework?.id
+    : undefined
+  const requestedFramework = isExistingApplication ? null : restoreFramework
   const frameworkUpdate =
-    isEditing && choice && verificationFramework !== choice.savedFrameworkId
-      ? verificationFramework
+    isEditing && choice && requestedFramework !== choice.savedFramework
+      ? requestedFramework
       : undefined
   const verification = useOnboardingTraceVerification({
     product: LANGFUSE_AGENT_PRODUCT,
     projectUuid: selectedProjectUuid,
     frameworkUpdate,
-    verificationFramework: isEditing ? verificationFramework : undefined,
-    onFrameworkSaved: (savedFrameworkId) =>
-      setChoice((current) => current && { ...current, savedFrameworkId }),
+    verificationFramework: isEditing ? requestedFramework : undefined,
+    onFrameworkSaved: (savedFramework) =>
+      setChoice(
+        (current) =>
+          current && {
+            ...current,
+            savedFramework,
+            saveFrameworkOnRestore: true,
+          }
+      ),
   })
 
   const frameworkEnvTemplate =
@@ -192,14 +201,14 @@ function LangfuseOnboardingGuide({
   // The refreshed agent list can arrive after the user starts the next edit.
   const chooseGuide = (
     guide: FrameworkGuide | undefined,
-    existingTracing: boolean
+    existingTracing: boolean,
+    saveFrameworkOnRestore = !existingTracing
   ) => {
     setChoice((current) => ({
       frameworkId: guide?.id ?? null,
       existingTracing,
-      savedFrameworkId: current
-        ? current.savedFrameworkId
-        : (initialFramework?.id ?? null),
+      savedFramework: current ? current.savedFramework : savedFrameworkValue,
+      saveFrameworkOnRestore,
     }))
   }
   const selectFramework = (guide: FrameworkGuide) => {
@@ -219,12 +228,17 @@ function LangfuseOnboardingGuide({
       !verification.verifying &&
       selectedFramework &&
       selectedFramework.id === initialFramework?.id &&
-      selectedFramework.id === choice?.savedFrameworkId
+      (restoreFramework === undefined ||
+        restoreFramework === choice?.savedFramework)
     ) {
       // Undoing an unsaved edit returns ownership to the refreshed project.
       setChoice(undefined)
     } else {
-      chooseGuide(selectedFramework, !isExistingApplication)
+      chooseGuide(
+        selectedFramework,
+        !isExistingApplication,
+        choice?.saveFrameworkOnRestore ?? false
+      )
     }
     setLanguage(effectiveLanguage)
   }
