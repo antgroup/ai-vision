@@ -724,3 +724,97 @@ for (const runtime of [
     assert.equal(table.total, 12)
   })
 }
+
+for (const kind of ["counts", "tokens", "latency"] as const) {
+  const step = 300_000
+  function prepare(points: number[][], from: number, to: number) {
+    const range = { type: "absolute", from, to } as const
+    const rows = points.map(([time, value]) => ({ time, value, model: "m" }))
+    const result =
+      kind === "tokens"
+        ? helpers.prepareTimeseriesRows(
+            rows,
+            [{ key: "value", name: "Input" }],
+            range,
+            step,
+            { preserveMissingValues: true }
+          )!
+        : helpers.pivotTimeseries(rows, "model", "value", {
+            timeRange: range,
+            bucketSizeMs: step,
+            valueSemantics: kind === "latency" ? "measurement" : "additive",
+          })!
+    const key = result.series.metrics[0].key
+    assert.deepEqual(result.series.xDomain, [from, to])
+    return result.data.map((row) => [row.timestamp, row[key]])
+  }
+
+  test(`aligned five-minute ${kind} windows preserve only reported endpoint rows`, () => {
+    const from = windowStart
+    const to = from + step
+    const first = [[from, 12]]
+    assert.deepEqual(prepare(first, from, to), first)
+    const withEndpoint = [...first, [to, 21]]
+    assert.deepEqual(prepare(withEndpoint, from, to), withEndpoint)
+  })
+
+  test(`offset five-minute ${kind} padding fills only missing source buckets`, () => {
+    const from = windowStart + 37_000
+    const to = from + 5 * step
+    const points = [
+      [windowStart, 3], // The first source bucket overlaps the selected window.
+      [windowStart + step, 12],
+      [windowStart + 2 * step, 21],
+      [windowStart + 4 * step, 0],
+      [to, 7],
+    ]
+    assert.deepEqual(prepare(points, from, to), [
+      [from, 3],
+      [windowStart + step, 12],
+      [windowStart + 2 * step, 21],
+      [windowStart + 3 * step, kind === "counts" ? 0 : null],
+      [windowStart + 4 * step, 0],
+      [to, 7],
+    ])
+  })
+}
+
+test("an occupied final five-minute bucket has no artificial end point", () => {
+  const step = 300_000
+  const from = windowStart + 37_000
+  const to = from + 2 * step
+  const series = helpers.prepareTimeseriesRows(
+    [{ time: windowStart + 2 * step, input_tokens: 7 }],
+    [input],
+    { type: "absolute", from, to },
+    step,
+    { preserveMissingValues: true }
+  )!.series
+  assert.deepEqual(series.xDomain, [from, to])
+  assert.deepEqual(series.data, [
+    { timestamp: from, input_tokens: null },
+    { timestamp: windowStart + step, input_tokens: null },
+    { timestamp: windowStart + 2 * step, input_tokens: 7 },
+  ])
+})
+
+test("wider count buckets still sum relative to the selected window", () => {
+  const step = 600_000
+  const from = windowStart + 37_000
+  const to = from + 2 * step + 1
+  const result = helpers.pivotTimeseries(
+    [
+      { time: from, event: "request", count: 12 },
+      { time: windowStart + step, event: "request", count: 21 },
+    ],
+    "event",
+    "count",
+    { timeRange: { type: "absolute", from, to }, bucketSizeMs: step }
+  )!
+  assert.deepEqual(result.data, [
+    { timestamp: from, request: 33 },
+    { timestamp: from + step, request: 0 },
+    { timestamp: from + 2 * step, request: 0 },
+    { timestamp: to, request: 0 },
+  ])
+})

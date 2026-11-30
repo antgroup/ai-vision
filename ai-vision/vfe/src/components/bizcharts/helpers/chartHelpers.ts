@@ -186,57 +186,47 @@ function bucketTimestamp(
   return Math.min(bucketStart, timeWindow.end)
 }
 
-/**
- * Fill the requested domain with zero-valued rows, matching the legacy
- * TimeseriesChartPanel behavior: use the exact domain start/end and add the
- * exact end point when it is not on a bucket boundary.
- */
+/** Pad unoccupied intervals on the same grid used by the source or renderer. */
 function padTimeseriesToDomain(
   data: ChartDatum[],
   metrics: ChartMetricConfig[],
   timeWindow: { start: number; end: number },
   bucketSizeMs: number,
   fillValue: 0 | null = 0
-): ChartDatum[] {
-  if (metrics.length === 0 || bucketSizeMs <= 0) return data
+) {
+  if (!data.length || !metrics.length || bucketSizeMs <= 0) return
 
-  const rowsByTime = new Map<number, ChartDatum>()
+  const { start, end } = timeWindow
+  // Five-minute source buckets are on clock boundaries. Wider render
+  // buckets are aggregated relative to the selected start in bucketTimestamp.
+  const sourceGrid = bucketSizeMs <= LEGACY_TIMESERIES_BUCKET_MS
+  const firstBucket = sourceGrid
+    ? Math.floor(start / bucketSizeMs) * bucketSizeMs
+    : start
+  const occupied = new Set<number>()
   for (const row of data) {
     const ts = Number(row.timestamp)
-    if (Number.isFinite(ts)) {
-      rowsByTime.set(ts, row)
+    occupied.add(Math.floor((ts - firstBucket) / bucketSizeMs))
+    // A partial first bucket can be labelled just before the visible domain.
+    if (ts >= firstBucket && ts < start) row.timestamp = start
+  }
+
+  const emptyValues = Object.fromEntries(metrics.map((m) => [m.key, fillValue]))
+  // Only buckets intersecting [start, end) can be missing from the query.
+  const bucketCount = Math.ceil((end - firstBucket) / bucketSizeMs)
+  for (let i = 0; i < bucketCount; i++) {
+    if (!occupied.has(i)) {
+      data.push({
+        ...emptyValues,
+        timestamp: Math.max(start, firstBucket + i * bucketSizeMs),
+      })
     }
   }
 
-  for (const row of rowsByTime.values()) {
-    for (const m of metrics) {
-      if (row[m.key] === undefined) {
-        row[m.key] = fillValue
-      }
-    }
+  // Wider render buckets also use an exact end point for the legacy domain.
+  if (!sourceGrid && !data.some((row) => row.timestamp === end)) {
+    data.push({ ...emptyValues, timestamp: end })
   }
-
-  for (let ts = timeWindow.start; ts <= timeWindow.end; ts += bucketSizeMs) {
-    if (!rowsByTime.has(ts)) {
-      const row: ChartDatum = { timestamp: ts }
-      for (const m of metrics) {
-        row[m.key] = fillValue
-      }
-      rowsByTime.set(ts, row)
-    }
-  }
-
-  if (!rowsByTime.has(timeWindow.end)) {
-    const row: ChartDatum = { timestamp: timeWindow.end }
-    for (const m of metrics) {
-      row[m.key] = fillValue
-    }
-    rowsByTime.set(timeWindow.end, row)
-  }
-
-  return Array.from(rowsByTime.values()).sort(
-    (a, b) => Number(a.timestamp) - Number(b.timestamp)
-  )
 }
 
 /**
@@ -309,12 +299,9 @@ export function prepareTimeseriesRows(
     bucketedMap.set(ts, target)
   }
 
-  let data = Array.from(bucketedMap.values()).sort(
-    (a, b) => Number(a.timestamp) - Number(b.timestamp)
-  )
-
-  if (timeWindow && data.length > 0) {
-    data = padTimeseriesToDomain(
+  const data = Array.from(bucketedMap.values())
+  if (timeWindow) {
+    padTimeseriesToDomain(
       data,
       metrics,
       timeWindow,
@@ -324,6 +311,7 @@ export function prepareTimeseriesRows(
   }
 
   if (data.length === 0) return undefined
+  data.sort((a, b) => Number(a.timestamp) - Number(b.timestamp))
 
   const xDomain: [number, number] | undefined = timeWindow
     ? [timeWindow.start, timeWindow.end]
@@ -464,15 +452,13 @@ export function pivotTimeseries(
     bucketedMap.set(ts, target)
   }
 
-  let data = Array.from(bucketedMap.values()).sort(
-    (a, b) => Number(a.timestamp) - Number(b.timestamp)
-  )
-
-  if (timeWindow && data.length > 0) {
-    data = padTimeseriesToDomain(data, metrics, timeWindow, renderBucketSizeMs)
+  const data = Array.from(bucketedMap.values())
+  if (timeWindow) {
+    padTimeseriesToDomain(data, metrics, timeWindow, renderBucketSizeMs)
   }
 
   if (data.length === 0) return undefined
+  data.sort((a, b) => Number(a.timestamp) - Number(b.timestamp))
 
   const activeMetrics = metrics.filter((m) =>
     data.some((row) => asNumber(row[m.key]) !== 0)
@@ -538,32 +524,7 @@ function pivotMeasurements(
   const timeWindow = timeRange ? resolveQueryTimeWindow(timeRange) : null
   if (timeWindow) {
     const step = resolveRenderBucketSizeMs(timeWindow, bucketSizeMs)
-    const occupied = new Set(
-      data.map((point) =>
-        Math.floor((Number(point.timestamp) - timeWindow.start) / step)
-      )
-    )
-    for (
-      let timestamp = timeWindow.start;
-      step > 0 && timestamp <= timeWindow.end;
-      timestamp += step
-    ) {
-      if (occupied.has(Math.floor((timestamp - timeWindow.start) / step)))
-        continue
-      data.push({
-        timestamp,
-        ...Object.fromEntries(metrics.map((metric) => [metric.key, null])),
-      })
-    }
-    if (
-      !byTime.has(timeWindow.end) &&
-      !data.some((point) => point.timestamp === timeWindow.end)
-    ) {
-      data.push({
-        timestamp: timeWindow.end,
-        ...Object.fromEntries(metrics.map((metric) => [metric.key, null])),
-      })
-    }
+    padTimeseriesToDomain(data, metrics, timeWindow, step, null)
   }
   data.sort((a, b) => Number(a.timestamp) - Number(b.timestamp))
   const activeMetrics = metrics.filter((metric) =>
