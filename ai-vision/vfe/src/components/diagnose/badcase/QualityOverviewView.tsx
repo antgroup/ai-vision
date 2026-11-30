@@ -603,18 +603,40 @@ export function QualityOverviewView({
   }
 
   if (!query.data && !taskUuid) return null
-  const originalTraceLinks =
-    canQuerySelectedJob &&
-    taskMatchesScope &&
-    taskQuery.isSuccess &&
-    !denied &&
-    !pointRevoked &&
-    currentAgent ? (
-      <ExecutionTraceLinks
-        task={task}
-        scope={{ spaceId, agentUuid, agentProduct: currentAgent.agent_product }}
-      />
-    ) : null
+  let originalTraceLinks = null
+  if (canQuerySelectedJob && currentAgent && !pointRevoked) {
+    if (taskQuery.isSuccess && taskMatchesScope && !denied) {
+      originalTraceLinks = (
+        <ExecutionTraceLinks
+          task={task}
+          scope={{
+            spaceId,
+            agentUuid,
+            agentProduct: currentAgent.agent_product,
+          }}
+        />
+      )
+    } else if (!taskUuid && taskMetadataUnavailable) {
+      originalTraceLinks = (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 text-sm"
+        >
+          <span>{t("diagnose.job.task.originalTraces.linksLoadError")}</span>
+          {!denied && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={taskQuery.isFetching}
+              onClick={() => void taskQuery.refetch()}
+            >
+              {t("common.retry")}
+            </Button>
+          )}
+        </div>
+      )
+    }
+  }
   if (!resolvedTask) {
     return (
       <div data-quality-guide="empty">

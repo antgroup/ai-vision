@@ -1312,6 +1312,7 @@
       },
       "task": {
         "originalTraces": {
+          "linksLoadError": "Could not load the original trace links for this execution.",
           "open": "View original trace",
           "list": "Original traces ({{count}})",
           "countsOnly": "This execution has no saved list of selected trace IDs. Its counts can include traces without a case record.",

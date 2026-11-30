@@ -491,3 +491,97 @@ for (const { outcome, status, json } of [
     await expect(detail).toHaveCount(0)
   })
 }
+
+test("a disabled original source keeps the selected trace ID next to the reason", async ({
+  page,
+}, info) => {
+  const { requests } = await fixture(page, [traceId])
+  await page.route("**/Eino/datasource-config", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: { traceSources: ["langfuse"], defaultSource: "langfuse" },
+      },
+    })
+  )
+  const detailReads: string[] = []
+  page.on("request", (req) => {
+    if (/\/(signoz|lf)\/trace\//.test(new URL(req.url()).pathname))
+      detailReads.push(req.url())
+  })
+  const dialog = await openExecution(page)
+  await dialog.getByRole("link", { name: new RegExp(traceId) }).click()
+  await expect(
+    page.getByRole("heading", {
+      name: uiText("en-US", "hint.requestedSourceUnavailable"),
+    })
+  ).toBeVisible()
+  await expect(
+    page.getByText(/Source signoz is unsupported or not configured/)
+  ).toBeVisible()
+  expect(
+    requests.filter((u) => u.pathname.endsWith("/source-window"))
+  ).toHaveLength(1)
+  const params = new URL(page.url()).searchParams
+  expect(params.get("source_system")).toBe("signoz")
+  expect(Date.parse(params.get("trace_from")!)).toBe(sourceTime - 600_000)
+  await expect(page.getByText(traceId, { exact: true })).toBeVisible()
+  await page.screenshot({
+    path: info.outputPath("disabled-source.png"),
+    animations: "disabled",
+  })
+  expect(detailReads).toEqual([])
+})
+
+test("a latest execution detail failure can retry its original links in place", async ({
+  page,
+}, info) => {
+  const { requests, job, task } = await fixture(page, [traceId, expiredId])
+  const reads: string[] = []
+  await page.route("**/diagnose/tasks/*", (route) => {
+    reads.push(new URL(route.request().url()).pathname)
+    if (reads.length === 1)
+      return route.fulfill({
+        status: 503,
+        json: { code: 5030, message: "Task details temporarily unavailable" },
+      })
+    return route.fallback()
+  })
+  await page.goto(`/badcase?${scope}&job=${job.uuid}`)
+  const selected = page.getByText("Selected 2 Traces", { exact: true })
+  await expect(selected).toBeVisible()
+  const path = `/api/v1/spaces/space-a/diagnose/tasks/${task.uuid}`
+  await expect.poll(() => reads).toEqual([path])
+  const statsReads = () =>
+    requests.filter((u) => u.pathname.endsWith("/stats")).length
+  const statsBeforeRetry = statsReads()
+  const links = page.getByRole("link", { name: /View original trace/ })
+  await expect(links).toHaveCount(0)
+  const error = page.getByRole("status").filter({
+    hasText: uiText("en-US", "diagnose.job.task.originalTraces.linksLoadError"),
+  })
+  await expect(error).toBeVisible()
+  await page.screenshot({
+    path: info.outputPath("overview-detail-error.png"),
+    animations: "disabled",
+  })
+  await error
+    .getByRole("button", { name: uiText("en-US", "common.retry") })
+    .click()
+  await expect(error).toHaveCount(0)
+  await expect(selected).toBeVisible()
+  await page.getByText("Original traces (2)").click()
+  await expect(links).toHaveCount(2)
+  for (const id of [traceId, expiredId]) {
+    const href = await links.filter({ hasText: id }).getAttribute("href")
+    const params = new URL(href!, page.url()).searchParams
+    expect(params.get("diagnosis_task")).toBe(task.uuid)
+    expect(params.get("traceId")).toBe(id)
+  }
+  expect(reads).toEqual([path, path])
+  expect(statsReads()).toBe(statsBeforeRetry)
+  await page.screenshot({
+    path: info.outputPath("overview-detail-recovered.png"),
+    animations: "disabled",
+  })
+})

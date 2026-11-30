@@ -1315,6 +1315,7 @@
       },
       "task": {
         "originalTraces": {
+          "linksLoadError": "无法加载本次执行的原始 Trace 链接。",
           "open": "查看原始 Trace",
           "list": "原始 Trace（{{count}} 条）",
           "countsOnly": "本次执行未保存所选 Trace 的 ID 列表。统计数量可能包含没有案例记录的 Trace。",
