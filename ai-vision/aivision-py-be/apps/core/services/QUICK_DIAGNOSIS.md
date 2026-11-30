@@ -67,6 +67,9 @@ a unique latest version for the exact check, Task attempt and trace.
 The promoted identity and verdict must agree with the readable canonical body.
 Each explicit recorded Space must match. A legacy Record
 with no Space requires exact Job, Task, attempt, trace and check identities.
+Opening a Record from trace history fetches its current detail again, including
+on browser forward navigation and reload. A Task retry can replace the verdict
+and body under the same Record UUID.
 A completed single-trace check with recorded skip counters yields `skipped`,
 including when a separate source projection was incomplete. For multiple
 traces, only complete coverage proving every selection skipped yields

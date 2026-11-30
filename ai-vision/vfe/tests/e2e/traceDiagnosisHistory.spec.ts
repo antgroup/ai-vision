@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test"
 import { mcpPage, prepare, uiText } from "./traceLabs.fixtures"
 
 const prefix = "traceDetail.diagnosisHistory"
-const runs = [
+const exampleRuns = [
   {
     job_uuid: "job-new",
     task_uuid: "task-new",
@@ -37,6 +37,7 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
   test(`${locale} opens exact trace executions and records`, async ({
     page,
   }, testInfo) => {
+    const runs = structuredClone(exampleRuns)
     await prepare(page, locale)
     await mcpPage(page, { traceDetail: true })
     const requests: string[] = []
@@ -160,6 +161,9 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
       task: "task-new",
       detail: "record-b",
     })
+    let recordReads = 0
+    let summary = "The tool call timed out."
+    const retryResponse = Promise.withResolvers<void>()
     // Resolve the destination with scoped fixtures through its normal HTTP entry points.
     await page.route("**/diagnose/**", async (route) => {
       const url = new URL(route.request().url())
@@ -214,7 +218,10 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
             : [],
         })
       }
-      if (path === "records/record-b")
+      if (path === "records/record-b") {
+        expect(route.request().method()).toBe("GET")
+        recordReads++
+        if (recordReads === 2) await retryResponse.promise
         return ok({
           uuid: "record-b",
           job_uuid: "job-new",
@@ -222,20 +229,54 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
           diagnoser_uuid: "rule-b",
           target_type: "trace",
           target_id: "labs-trace",
-          verdict: "bad",
+          verdict: runs[0].checks[0].outcome,
           review_status: "pending",
-          summary: "The tool call timed out.",
+          summary,
           metrics: [],
           execution: { status: "succeeded" },
           trace_snapshot: {},
         })
+      }
       await route.fallback()
     })
     await detail.click()
     await expect(page).toHaveURL(dest.href)
-    await expect(
-      page.getByText("The tool call timed out.", { exact: true })
-    ).toBeVisible()
+    const originalBody = page.getByText(summary, { exact: true })
+    await expect(originalBody).toBeVisible()
+    expect(recordReads).toBe(1)
+
+    await page.goBack()
+    runs[0].checks[0].outcome = "good"
+    summary = "The retry completed successfully."
+    await trigger.click()
+    await expect(rows.first()).toContainText(
+      uiText(locale, `${prefix}.outcomes.good`)
+    )
+    // Keep the second GET pending to catch a stale first paint from the same UUID.
+    try {
+      await detail.click()
+      await expect.poll(() => recordReads).toBe(2)
+      await expect(originalBody).toBeHidden()
+    } finally {
+      retryResponse.resolve()
+    }
+    await expect(page.getByText(summary, { exact: true })).toBeVisible()
+
+    if (locale === "en-US")
+      await page.screenshot({
+        path: testInfo.outputPath("record-after-retry.png"),
+        animations: "disabled",
+      })
+    await page.goBack()
+    summary = "The retained record was updated again."
+    await page.goForward()
+    await expect(page.getByText(summary, { exact: true })).toBeVisible()
+    expect(recordReads).toBe(3)
+    summary = "The latest record after refresh."
+    await page.reload()
+    await expect(page.getByText(summary, { exact: true })).toBeVisible()
+    expect(recordReads).toBe(4)
+
     await page.goBack()
     await trigger.click()
     const oldPoint = page.waitForResponse((response) => {

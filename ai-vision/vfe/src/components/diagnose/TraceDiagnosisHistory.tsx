@@ -139,6 +139,7 @@ function HistoryPage({
                 {check.record_uuid && (
                   <Link
                     className="text-sm text-primary underline underline-offset-4"
+                    state={{ traceHistoryRecordUuid: check.record_uuid }}
                     to={qualityResultsUrl(
                       scope,
                       run.job_uuid,
