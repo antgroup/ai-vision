@@ -89,18 +89,28 @@ function TraceContent() {
     isCustom,
     fromTimestamp: customFrom,
     toTimestamp: customTo,
-    queryRefreshTick,
+    queryRefreshTick: requestedTick,
+    manualRefreshTick: manualTick,
   } = useTimeFilter()
+  const [admittedTick, setAdmittedTick] = useState(0)
+  const admitListRefresh = useCallback(() => {
+    setAdmittedTick((tick) => tick + 1)
+  }, [])
   const spaceId = currentSpace?.id ?? ""
-  // Re-anchor preset bounds on both timer and manual refreshes.
+  const agentProduct = currentAgent?.agent_product ?? ""
+  const runtimeType = resolveRuntimeType(currentAgent, agentTypes)
+  const traceConfig = resolveTraceConfig(runtimeType, agentProduct)
+  const windowTick = traceConfig?.traceView ? requestedTick : admittedTick
+
+  // The active list admits refreshes before rolling bounds move forward.
   const { fromTimestamp, toTimestamp, refreshTick } = useMemo(() => {
     const { from, to } = getPresetTimeWindow(timeRange)
     return {
       fromTimestamp: isCustom && customFrom ? customFrom : from,
       toTimestamp: isCustom && customTo ? customTo : to,
-      refreshTick: queryRefreshTick,
+      refreshTick: windowTick,
     }
-  }, [timeRange, isCustom, customFrom, customTo, queryRefreshTick])
+  }, [timeRange, isCustom, customFrom, customTo, windowTick])
 
   const [searchParams, setSearchParams] = useSearchParams()
   const initialSearchTraceId = searchParams.get("query_traceid") || ""
@@ -211,8 +221,6 @@ function TraceContent() {
     )
   }, [setSearchParams])
 
-  const agentProduct = currentAgent?.agent_product ?? ""
-
   const {
     data: dsConfig,
     isLoading: dsConfigLoading,
@@ -305,6 +313,29 @@ function TraceContent() {
     fromTimestamp,
     toTimestamp,
   ])
+
+  const hasFixedListWindow =
+    (urlFromTimestamp && urlToTimestamp) ||
+    (!urlTimeRange && initialSearchTraceId) ||
+    (isCustom && customFrom && customTo)
+  const timeSelectionKey = JSON.stringify(
+    hasFixedListWindow
+      ? [
+          "fixed",
+          effectiveTimeRange.fromTimestamp,
+          effectiveTimeRange.toTimestamp,
+        ]
+      : ["preset", timeRange, isCustom, customFrom, customTo]
+  )
+  const listRefresh = useMemo(
+    () => ({
+      requestedTick,
+      manualTick,
+      timeSelectionKey,
+      admit: admitListRefresh,
+    }),
+    [requestedTick, manualTick, timeSelectionKey, admitListRefresh]
+  )
 
   const selectedTraceTimeRange = useMemo(() => {
     if (!selectedTraceId) return null
@@ -414,9 +445,7 @@ function TraceContent() {
     )
   }
 
-  const runtimeType = resolveRuntimeType(currentAgent, agentTypes)
   const capabilities = resolveCapabilities(agentProduct, agentTypes)
-  const traceConfig = resolveTraceConfig(runtimeType, agentProduct)
   const agentDisplayLabel = resolveAgentDisplayName(agentProduct, agentTypes)
 
   // --- State: agent doesn't support trace ---
@@ -468,6 +497,7 @@ function TraceContent() {
     spaceId,
     timeRange: effectiveTimeRange,
     refreshTick,
+    listRefresh,
     initialSearchTraceId,
     selectedTraceId,
     selectedTraceTimeRange,

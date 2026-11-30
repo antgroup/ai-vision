@@ -22,7 +22,8 @@ async function openTraceList(
   page: Page,
   source: Source,
   params: Record<string, string> = {},
-  autoRefresh = false
+  autoRefresh = false,
+  delayForRequest?: (ordinal: number) => number
 ) {
   await prepare(page)
   await page.clock.install({ time: startTime })
@@ -37,7 +38,18 @@ async function openTraceList(
   const prefix = source === "signoz" ? "signoz" : "lf"
   const endpoint = `**/api/v1/spaces/space-a/${prefix}`
   const listRequests: ListRequest[] = []
+  const scheduledReplies = new Set<number>()
+  const finishedReplies = new Set<number>()
+  const delayedReplies = new Map<number, () => void>()
+  let activeRequests = 0
+  let maxActiveRequests = 0
+  if (delayForRequest) {
+    await page.exposeFunction("releaseTraceListReply", (ordinal: number) => {
+      delayedReplies.get(ordinal)?.()
+    })
+  }
   const detailRequests: URLSearchParams[] = []
+  const traceIoRequests: { traceIds: string[]; from: string; to: string }[] = []
   const langfuseRow = (id: string) => ({
     id,
     name: id,
@@ -56,41 +68,108 @@ async function openTraceList(
       },
     })
   )
-  await page.route(`${endpoint}/traces/list`, (route) => {
+  const listKind = params.view === "session" ? "sessions" : "traces"
+  function listRow(id: string) {
+    if (listKind === "sessions") {
+      if (source === "signoz") {
+        return {
+          session_id: id,
+          created_at: fixedWindow.from,
+          last_activity: fixedWindow.to,
+          trace_count: 1,
+        }
+      }
+      return {
+        id,
+        createdAt: fixedWindow.from,
+        lastActivity: fixedWindow.to,
+        traceCount: 1,
+        totalTokens: 10,
+      }
+    }
+    if (source === "langfuse") return langfuseRow(id)
+    return {
+      trace_id: id,
+      name: id,
+      start_time_unix_nano: fixedWindow.from,
+      end_time_unix_nano: fixedWindow.from,
+      span_count: 1,
+    }
+  }
+  await page.route(`${endpoint}/${listKind}/list`, async (route) => {
     const request = route.request().postDataJSON() as ListRequest
-    listRequests.push(request)
-    const id = `list-result-${listRequests.length}`
-    const row =
-      source === "signoz"
-        ? {
-            trace_id: id,
-            name: id,
-            start_time_unix_nano: fixedWindow.from,
-            end_time_unix_nano: fixedWindow.from,
-            span_count: 1,
+    const ordinal = listRequests.push(request)
+    const id = `list-result-${ordinal}`
+    activeRequests += 1
+    maxActiveRequests = Math.max(maxActiveRequests, activeRequests)
+
+    const delay = delayForRequest?.(ordinal) ?? 0
+    if (delay) {
+      const reply = Promise.withResolvers<void>()
+      delayedReplies.set(ordinal, reply.resolve)
+      await page.evaluate(
+        ({ ordinal, delay }) => {
+          const fixture = window as Window & {
+            releaseTraceListReply: (ordinal: number) => Promise<void>
           }
-        : langfuseRow(id)
+          window.setTimeout(
+            () => void fixture.releaseTraceListReply(ordinal),
+            delay
+          )
+        },
+        { ordinal, delay }
+      )
+      scheduledReplies.add(ordinal)
+      await reply.promise
+      delayedReplies.delete(ordinal)
+    }
+
+    const row = listRow(id)
+    try {
+      await route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            data: [row],
+            io_deferred: source === "langfuse" && listKind === "traces",
+            facets: { env: [], scene: [], username: [], tags: [] },
+            meta: {
+              page: request.page,
+              limit: 20,
+              totalItems: 40,
+              totalPages: 2,
+              environmentFacetsComplete: true,
+              userIdentityFacetsComplete: true,
+            },
+          },
+        },
+      })
+    } finally {
+      activeRequests -= 1
+      finishedReplies.add(ordinal)
+    }
+  })
+  await page.route(`${endpoint}/sessions/io`, (route) =>
+    route.fulfill({ json: { code: 0, data: { data: [] } } })
+  )
+  await page.route(`${endpoint}/traces/io`, (route) => {
+    const request = route
+      .request()
+      .postDataJSON() as (typeof traceIoRequests)[number]
+    traceIoRequests.push(request)
     return route.fulfill({
       json: {
         code: 0,
         data: {
-          data: [row],
-          facets: { env: [], scene: [], username: [], tags: [] },
-          meta: {
-            page: request.page,
-            limit: 20,
-            totalItems: 40,
-            totalPages: 2,
-            environmentFacetsComplete: true,
-            userIdentityFacetsComplete: true,
-          },
+          data: request.traceIds.map((id) => ({
+            id,
+            input: `Hydrated input for ${id}`,
+            output: null,
+          })),
         },
       },
     })
   })
-  await page.route(`${endpoint}/traces/io`, (route) =>
-    route.fulfill({ json: { code: 0, data: { data: [] } } })
-  )
   await page.route(`${endpoint}/trace/${trace.traceId}/detail?**`, (route) => {
     detailRequests.push(new URL(route.request().url()).searchParams)
     return route.fulfill({
@@ -114,7 +193,14 @@ async function openTraceList(
     ...params,
   })
   await page.goto(`/trace?${filters}`)
-  return { listRequests, detailRequests }
+  return {
+    listRequests,
+    detailRequests,
+    traceIoRequests,
+    scheduledReplies,
+    finishedReplies,
+    maxActiveRequests: () => maxActiveRequests,
+  }
 }
 
 function resultRow(page: Page, request: number, includeHidden = false) {
@@ -151,10 +237,12 @@ for (const source of ["signoz", "langfuse"] as const) {
   test(`${source} auto and manual refresh advance rolling trace bounds`, async ({
     page,
   }) => {
-    const { listRequests } = await openTraceList(
+    const { listRequests, scheduledReplies } = await openTraceList(
       page,
       source,
-      source === "signoz" ? {} : { range: "3h" }
+      source === "signoz" ? {} : { range: "3h" },
+      false,
+      (ordinal) => (ordinal === 3 ? 2_000 : 0)
     )
     await expect(resultRow(page, 1)).toBeVisible()
     await expect(
@@ -172,6 +260,9 @@ for (const source of ["signoz", "langfuse"] as const) {
     await expect(search).toBeFocused()
 
     await page.clock.fastForward(refreshInterval)
+    await expect.poll(() => scheduledReplies.has(3)).toBe(true)
+    await expect(resultRow(page, 2)).toHaveCount(0)
+    await page.clock.fastForward(2_000)
     await expect(resultRow(page, 3)).toBeVisible()
     const auto = listRequests[2]
     expect(auto.page).toBe(1)
@@ -224,6 +315,158 @@ for (const source of ["signoz", "langfuse"] as const) {
     expectListScope(source, listRequests)
   })
 
+  for (const view of ["trace", "session"] as const) {
+    test(`${source} ${view} polling lets 35-second list requests finish`, async ({
+      page,
+    }) => {
+      const fixture = await openTraceList(
+        page,
+        source,
+        { range: "3h", view },
+        true,
+        () => 35_000
+      )
+      const { listRequests, scheduledReplies } = fixture
+      await expect.poll(() => scheduledReplies.has(1)).toBe(true)
+
+      await page.clock.fastForward(refreshInterval)
+      expect(fixture.finishedReplies.size).toBe(0)
+      await page.clock.fastForward(5_000)
+      await expect(resultRow(page, 1)).toBeVisible()
+      expect(listRequests).toHaveLength(1)
+      const firstPreview = resultRow(page, 1).getByText(
+        "Hydrated input for list-result-1",
+        { exact: true }
+      )
+      if (view === "trace") await expect(firstPreview).toBeVisible()
+
+      await page.clock.fastForward(25_000)
+      await expect.poll(() => scheduledReplies.has(2)).toBe(true)
+      await expect(resultRow(page, 1)).toBeVisible()
+      if (view === "trace") {
+        await expect(firstPreview).toBeVisible()
+        expect(fixture.traceIoRequests).toMatchObject([
+          {
+            traceIds: ["list-result-1"],
+            from: listRequests[0].from,
+            to: listRequests[0].to,
+          },
+        ])
+      }
+      expect(
+        Date.parse(listRequests[1].to) - Date.parse(listRequests[0].to)
+      ).toBeGreaterThanOrEqual(2 * refreshInterval)
+      await page.clock.fastForward(refreshInterval)
+      await expect(resultRow(page, 1)).toBeVisible()
+      await page.clock.fastForward(5_000)
+      await expect(resultRow(page, 2)).toBeVisible()
+      await expect(resultRow(page, 1)).toHaveCount(0)
+      expect(listRequests).toHaveLength(2)
+      expect(fixture.maxActiveRequests()).toBe(1)
+    })
+  }
+
+  test(`${source} queues one manual refresh behind a pending list`, async ({
+    page,
+  }) => {
+    const fixture = await openTraceList(
+      page,
+      source,
+      fixedWindow,
+      false,
+      () => 35_000
+    )
+    await expect.poll(() => fixture.scheduledReplies.has(1)).toBe(true)
+    const refresh = page.getByRole("button", {
+      name: text("common.refresh"),
+      exact: true,
+    })
+    await refresh.click()
+    await refresh.click()
+    await page.clock.fastForward(30_000)
+    expect(fixture.listRequests).toHaveLength(1)
+
+    await page.clock.fastForward(5_000)
+    await expect.poll(() => fixture.scheduledReplies.has(2)).toBe(true)
+    await expect(resultRow(page, 1)).toBeVisible()
+    await page.clock.fastForward(35_000)
+    await expect(resultRow(page, 2)).toBeVisible()
+    expect(fixture.listRequests).toHaveLength(2)
+    expect(fixture.maxActiveRequests()).toBe(1)
+  })
+
+  test(`${source} switches pages while a fixed-window refresh is pending`, async ({
+    page,
+  }) => {
+    const fixture = await openTraceList(
+      page,
+      source,
+      fixedWindow,
+      true,
+      (ordinal) => {
+        if (ordinal === 2) return 35_000
+        return ordinal === 3 ? 2_000 : 0
+      }
+    )
+    await expect(resultRow(page, 1)).toBeVisible()
+
+    await page.clock.fastForward(refreshInterval)
+    await expect.poll(() => fixture.scheduledReplies.has(2)).toBe(true)
+    await expect(resultRow(page, 1)).toBeVisible()
+
+    await page.getByRole("link", { name: text("common.next") }).click()
+    await expect.poll(() => fixture.scheduledReplies.has(3)).toBe(true)
+    await expect(resultRow(page, 1)).toHaveCount(0)
+    await page.clock.fastForward(2_000)
+    await expect(resultRow(page, 3)).toBeVisible()
+    expect(fixture.finishedReplies.has(2)).toBe(false)
+    expect(fixture.listRequests).toMatchObject([
+      { ...fixedWindow, page: 1 },
+      { ...fixedWindow, page: 1 },
+      { ...fixedWindow, page: 2 },
+    ])
+
+    const control = page.getByRole("combobox", {
+      name: text("autoRefresh.label"),
+    })
+    await control.click()
+    await page.getByRole("option", { name: text("autoRefresh.off") }).click()
+    await page.clock.fastForward(33_000)
+    await expect.poll(() => fixture.finishedReplies.has(2)).toBe(true)
+    await expect(resultRow(page, 3)).toBeVisible()
+    await expect(resultRow(page, 2)).toHaveCount(0)
+  })
+
+  test(`${source} switches explicit URL time bounds while a list is pending`, async ({
+    page,
+  }) => {
+    const fixture = await openTraceList(
+      page,
+      source,
+      fixedWindow,
+      false,
+      (ordinal) => (ordinal === 1 ? 35_000 : 0)
+    )
+    await expect.poll(() => fixture.scheduledReplies.has(1)).toBe(true)
+    await page.evaluate(({ from, to }) => {
+      const url = new URL(window.location.href)
+      url.searchParams.set("from", from)
+      url.searchParams.set("to", to)
+      window.history.replaceState(window.history.state, "", url)
+      window.dispatchEvent(new PopStateEvent("popstate"))
+    }, drawerWindow)
+    await expect(resultRow(page, 2)).toBeVisible()
+    expect(fixture.listRequests).toMatchObject([
+      { ...fixedWindow, page: 1 },
+      { ...drawerWindow, page: 1 },
+    ])
+
+    await page.clock.fastForward(35_000)
+    await expect.poll(() => fixture.finishedReplies.has(1)).toBe(true)
+    await expect(resultRow(page, 2)).toBeVisible()
+    await expect(resultRow(page, 1)).toHaveCount(0)
+  })
+
   test(`${source} rolling refresh preserves an open trace and its separate window`, async ({
     page,
   }) => {
@@ -274,3 +517,48 @@ for (const source of ["signoz", "langfuse"] as const) {
     expect(detailRequests[0].get("to")).toBe(drawerWindow.to)
   })
 }
+
+test("SigNoz content search finishes its watched list request across a timer tick", async ({
+  page,
+}) => {
+  const fixture = await openTraceList(
+    page,
+    "signoz",
+    { range: "3h" },
+    true,
+    (ordinal) => (ordinal === 2 ? 35_000 : 0)
+  )
+  await expect(resultRow(page, 1)).toBeVisible()
+  await page
+    .getByRole("button", { name: text("traceSearch.openContentAria") })
+    .click()
+  const dialog = page.getByRole("dialog", {
+    name: text("traceSearch.modalTitle"),
+  })
+  const keyword = dialog.getByRole("textbox", {
+    name: text("traceSearch.contentKeywordAria"),
+  })
+  await keyword.fill("fixture input")
+  await keyword.press("Enter")
+  await expect.poll(() => fixture.scheduledReplies.has(2)).toBe(true)
+  expect(fixture.listRequests[1]).toMatchObject({
+    searchType: "input",
+    keyword: "fixture input",
+    page: 1,
+  })
+
+  await page.clock.fastForward(refreshInterval)
+  await expect(dialog).toBeVisible()
+  await page.clock.fastForward(5_000)
+  await expect(dialog).toBeHidden()
+  await expect(resultRow(page, 2)).toBeVisible()
+  expect(fixture.listRequests).toHaveLength(2)
+
+  await page.clock.fastForward(25_000)
+  await expect(resultRow(page, 3)).toBeVisible()
+  expect(fixture.listRequests[2]).toMatchObject({
+    searchType: "input",
+    keyword: "fixture input",
+    page: 1,
+  })
+})

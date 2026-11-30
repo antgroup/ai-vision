@@ -83,6 +83,12 @@ import { TraceTagsCell } from "./TraceTagsCell"
 import { TraceListFilters as TraceListFiltersBar } from "@/agents/traces/TraceListFilters"
 import { parseTraceListFilters } from "@/agents/traces/sofaTraceTime"
 import { useDetailNavigation } from "@/agents/traces/useDetailNavigation"
+import {
+  keepTraceListPage,
+  useTraceListRefresh,
+  type TraceListRefresh,
+  type TraceListWindow,
+} from "@/agents/traces/useTraceListRefresh"
 
 type TraceViewMode = "trace" | "session"
 
@@ -312,6 +318,8 @@ function getTraceHeaderCellClassName(_col: string, sortable: boolean): string {
   return `${baseClassName} ${interactiveClassName}`.trim()
 }
 
+type ListResponse<T> = { code: number; message?: string; data: T }
+
 type TraceUsage = {
   inputTokens: number
   outputTokens: number
@@ -326,13 +334,14 @@ export default function TracePage({
   spaceId,
   timeRange: timeRangeProp,
   refreshTick,
+  listRefresh,
   sourceToggle,
   initialSearchTraceId = "",
   selectedTraceId: selectedTraceIdProp = null,
   selectedTraceTimeRange: selectedTraceTimeRangeProp = null,
   onTraceSelect,
   onTraceDeselect,
-}: TracePageContext) {
+}: TracePageContext & { listRefresh?: TraceListRefresh }) {
   const { t } = useTranslation()
   const { currentSpace } = useSpace()
   const { user } = useUser()
@@ -561,33 +570,40 @@ export default function TracePage({
   const serverOrderBy =
     sortField === "timestamp" ? `timestamp.${sortOrder}` : "timestamp.desc"
 
+  const listWindow: TraceListWindow = [fromTimestamp, toTimestamp, refreshTick]
+  const timeSelectionKey = listRefresh?.timeSelectionKey
+  const traceQueryKey = [
+    "traces",
+    spaceId,
+    agentProduct,
+    agentUuid,
+    page,
+    limit,
+    timeSelectionKey,
+    serverOrderBy,
+    inputKeyword,
+    traceIdKeyword,
+    listFilters.env,
+    listFilters.scene,
+    listFilters.username,
+    listFilters.tags ?? [],
+    listWindow,
+  ] as const
+
   // Trace query
   const {
     data: tracesData,
     isLoading: tracesLoading,
     isError: tracesError,
     refetch: refetchTraces,
-  } = useQuery({
-    queryKey: [
-      "traces",
-      spaceId,
-      agentProduct,
-      agentUuid,
-      page,
-      limit,
-      timeRangeProp,
-      fromTimestamp,
-      toTimestamp,
-      serverOrderBy,
-      inputKeyword,
-      traceIdKeyword,
-      listFilters.env,
-      listFilters.scene,
-      listFilters.username,
-      listFilters.tags ?? [],
-      refreshTick,
-    ],
-    queryFn: () => {
+    fetchStatus: traceFetchStatus,
+  } = useQuery<
+    ListResponse<TraceListResponse> & { listWindow: TraceListWindow }
+  >({
+    queryKey: traceQueryKey,
+    placeholderData: (previousData, previousQuery) =>
+      keepTraceListPage(traceQueryKey, previousData, previousQuery?.queryKey),
+    queryFn: ({ signal }) => {
       const body: Record<string, unknown> = {
         page: page,
         limit: limit,
@@ -606,12 +622,13 @@ export default function TracePage({
       if (view === "trace" && listFilters.tags && listFilters.tags.length > 0)
         body.tags = listFilters.tags
       return api
-        .post<{
-          code: number
-          message?: string
-          data: TraceListResponse
-        }>(`/spaces/${spaceId}/lf/traces/list`, body)
+        .post<ListResponse<TraceListResponse>>(
+          `/spaces/${spaceId}/lf/traces/list`,
+          body,
+          { signal }
+        )
         .then(throwOnApiError)
+        .then((response) => ({ ...response, listWindow }))
     },
     enabled: !!spaceId && view === "trace",
     refetchOnWindowFocus: false,
@@ -620,29 +637,34 @@ export default function TracePage({
   const tracesResp = tracesData?.data as TraceListResponse | undefined
   const facets: TraceFacets | undefined = tracesResp?.facets ?? undefined
 
+  const sessionQueryKey = [
+    "sessions",
+    spaceId,
+    agentProduct,
+    agentUuid,
+    page,
+    limit,
+    timeSelectionKey,
+    sessionIdKeyword,
+    listFilters.env,
+    listFilters.username,
+    listWindow,
+  ] as const
+
   // Session query
   const {
     data: sessionsData,
     isLoading: sessionsLoading,
     isError: sessionsError,
     refetch: refetchSessions,
-  } = useQuery({
-    queryKey: [
-      "sessions",
-      spaceId,
-      agentProduct,
-      agentUuid,
-      page,
-      limit,
-      timeRangeProp,
-      fromTimestamp,
-      toTimestamp,
-      sessionIdKeyword,
-      listFilters.env,
-      listFilters.username,
-      refreshTick,
-    ],
-    queryFn: () => {
+    fetchStatus: sessionFetchStatus,
+  } = useQuery<
+    ListResponse<SessionListResponse> & { listWindow: TraceListWindow }
+  >({
+    queryKey: sessionQueryKey,
+    placeholderData: (previousData, previousQuery) =>
+      keepTraceListPage(sessionQueryKey, previousData, previousQuery?.queryKey),
+    queryFn: ({ signal }) => {
       const body: Record<string, unknown> = {
         page,
         limit,
@@ -655,15 +677,27 @@ export default function TracePage({
       if (listFilters.env) body.env = listFilters.env
       if (listFilters.username) body.username = listFilters.username
       return api
-        .post<{
-          code: number
-          message?: string
-          data: SessionListResponse
-        }>(`/spaces/${spaceId}/lf/sessions/list`, body)
+        .post<ListResponse<SessionListResponse>>(
+          `/spaces/${spaceId}/lf/sessions/list`,
+          body,
+          { signal }
+        )
         .then(throwOnApiError)
+        .then((response) => ({ ...response, listWindow }))
     },
     enabled: !!spaceId && view === "session",
     refetchOnWindowFocus: false,
+  })
+
+  useTraceListRefresh({
+    refresh: listRefresh,
+    queryKey: view === "trace" ? traceQueryKey : sessionQueryKey,
+    fetchStatus: view === "trace" ? traceFetchStatus : sessionFetchStatus,
+    localSort:
+      view === "trace"
+        ? `${sortField}.${sortOrder}`
+        : `${sessionSortField}.${sessionSortOrder}`,
+    enabled: !!spaceId,
   })
 
   // Session-level facets: aggregated from session list response (counts sessions, not traces)
@@ -712,6 +746,8 @@ export default function TracePage({
     currentSpace?.type === 2 || langfuseLinkScope === "project"
   const includeTraceIO = !desensitized
 
+  // Keep hydrated cells in the window of the rows currently displayed.
+  const traceIoWindow = tracesData?.listWindow ?? listWindow
   const traceIOQuery = useQuery({
     queryKey: [
       "traceListHydration",
@@ -719,11 +755,9 @@ export default function TracePage({
       agentProduct,
       agentUuid,
       traceIds,
-      fromTimestamp,
-      toTimestamp,
       serverOrderBy,
       includeTraceIO,
-      refreshTick,
+      traceIoWindow,
     ],
     queryFn: () =>
       api
@@ -731,8 +765,8 @@ export default function TracePage({
           `/spaces/${spaceId}/lf/traces/io`,
           {
             traceIds,
-            from: fromTimestamp,
-            to: toTimestamp,
+            from: traceIoWindow[0],
+            to: traceIoWindow[1],
             agent_product: agentProduct,
             agent_uuid: agentUuid,
             orderBy: serverOrderBy,
@@ -785,9 +819,7 @@ export default function TracePage({
       agentProduct,
       agentUuid,
       usageTraceIds,
-      fromTimestamp,
-      toTimestamp,
-      refreshTick,
+      traceIoWindow,
     ],
     queryFn: () =>
       api
@@ -797,8 +829,8 @@ export default function TracePage({
           data: TraceUsageBatchResponse
         }>(`/spaces/${spaceId}/lf/traces/usage`, {
           traceIds: usageTraceIds,
-          from: fromTimestamp,
-          to: toTimestamp,
+          from: traceIoWindow[0],
+          to: traceIoWindow[1],
           agent_product: agentProduct,
           agent_uuid: agentUuid,
         })
@@ -861,6 +893,8 @@ export default function TracePage({
   }, [rawTraces, usageTraceIds, traceUsageQuery.isFetching])
 
   // Async token usage hydration for sessions
+  const [sessionUsageFrom, sessionUsageTo] =
+    sessionsData?.listWindow ?? listWindow
   const sessionUsageQueries = useQueries({
     queries: rawSessions.map((session) => {
       return {
@@ -870,14 +904,17 @@ export default function TracePage({
           agentProduct,
           agentUuid,
           session.id,
-          fromTimestamp,
-          toTimestamp,
+          sessionUsageFrom,
+          sessionUsageTo,
         ],
         queryFn: () => {
           const params = new URLSearchParams()
           if (agentProduct) params.set("agent_product", agentProduct)
           if (agentUuid) params.set("agent_uuid", agentUuid)
-          appendTraceTimeRangeParams(params, sessionTimeRange)
+          appendTraceTimeRangeParams(params, {
+            from: sessionUsageFrom,
+            to: sessionUsageTo,
+          })
           const suffix = params.toString() ? `?${params.toString()}` : ""
           return api
             .get<{

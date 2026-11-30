@@ -82,6 +82,7 @@ function pageUi(
     useMemo: (callback: () => unknown) => callback(),
     useCallback: (callback: unknown) => callback,
     useEffect: () => {},
+    useLayoutEffect: () => {},
     useRef: () => ({ current: null }),
   }
   const harness = nativeUiHarness({

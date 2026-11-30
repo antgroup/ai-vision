@@ -62,6 +62,7 @@ function setup({
     },
     useMemo: (fn: () => unknown) => fn(),
     useCallback: (fn: unknown) => fn,
+    useLayoutEffect: () => {},
     useEffect(effect: () => unknown, next?: readonly unknown[]) {
       const index = cursor++
       const previous = deps[index]
