@@ -1113,6 +1113,56 @@ test("existing Langfuse instrumentation verifies project scope and keeps depende
   }
 })
 
+test("browsing other languages with existing tracing keeps the original framework", async () => {
+  const page = await fixture("langfuse", false, false, false, 2, {
+    framework: "langchain",
+  })
+  try {
+    const toggle = page.text("langfuseOnboarding.existingApplication")
+    await page.click(toggle)
+    for (const language of ["typescript", "python"]) {
+      const tab = page.document.querySelector<HTMLButtonElement>(
+        `[role="tab"][id$="-trigger-${language}"]`
+      )!
+      await act(async () => tab.focus())
+      assert.equal(tab.getAttribute("aria-selected"), "true")
+      assert.equal(page.button(toggle).getAttribute("aria-pressed"), "true")
+    }
+    await page.click(toggle)
+    assert.equal(page.button("LangChain").getAttribute("aria-pressed"), "true")
+    await page.enterTrace()
+    await page.click(page.text("frameworkOnboarding.verify"))
+    assert.deepEqual(
+      page.requests.find(({ url }) => url.endsWith("/mark-connected"))?.body,
+      {}
+    )
+  } finally {
+    await page.cleanup()
+  }
+})
+
+test("undoing existing tracing after switching market projects opens the new project's guide", async () => {
+  const page = await fixture("langfuse", false, true)
+  try {
+    const toggle = page.text("langfuseOnboarding.existingApplication")
+    await page.selectProject("Project A")
+    assert.equal(page.button("LangGraph").getAttribute("aria-pressed"), "true")
+    await page.click(toggle)
+    await page.selectProject("Project B")
+    assert.equal(page.button(toggle).getAttribute("aria-pressed"), "true")
+    await page.click(toggle)
+    assert.equal(page.button("LangChain").getAttribute("aria-pressed"), "true")
+    assert.match(
+      page.document.querySelector(
+        `pre[aria-label="${page.text("langfuseOnboarding.installLabel")}"]`
+      )?.textContent ?? "",
+      /pip install.*langchain/
+    )
+  } finally {
+    await page.cleanup()
+  }
+})
+
 test("Relay edit defaults to the first framework and keeps credentials collapsed", async () => {
   const page = await fixture("nvidia-nemo-relay", false, false, false, 2, {
     framework: null,

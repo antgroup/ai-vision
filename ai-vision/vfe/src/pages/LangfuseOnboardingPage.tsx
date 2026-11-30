@@ -2,6 +2,7 @@ import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useNavigate, useSearchParams } from "react-router-dom"
 
+import { useSpace } from "@/contexts/SpaceContext"
 import {
   OnboardingPageTemplate,
   type OnboardingCodeBlock,
@@ -65,15 +66,29 @@ function getTestScriptName(frameworkName: string, language: FrameworkLanguage) {
 }
 
 export function LangfuseOnboardingPage() {
-  const { t } = useTranslation()
-  const navigate = useNavigate()
+  const { currentSpace } = useSpace()
   const [searchParams] = useSearchParams()
   const initialProjectId = searchParams.get("agent_uuid")
-  const [frameworkChoice, setFrameworkChoice] = useState<{
-    id: string | null
-    explicit: boolean
+  return (
+    <LangfuseOnboardingGuide
+      key={JSON.stringify([currentSpace?.id, initialProjectId])}
+      initialProjectId={initialProjectId}
+    />
+  )
+}
+
+function LangfuseOnboardingGuide({
+  initialProjectId,
+}: {
+  initialProjectId: string | null
+}) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const [choice, setChoice] = useState<{
+    frameworkId: string | null
+    existingTracing: boolean
+    savedFrameworkId: string | null
   }>()
-  const [existingTracing, setExistingTracing] = useState<boolean>()
   const [envFormat, setEnvFormat] = useState<EnvironmentFormat>("shell")
   const [exampleMode, setExampleMode] = useState("existing")
   const [language, setLanguage] = useState<FrameworkLanguage>("python")
@@ -139,36 +154,33 @@ export function LangfuseOnboardingPage() {
     savedFrameworkValue,
     isEditing && savedFrameworkValue !== null
   )
-  const selectedFramework = frameworkChoice
-    ? allFrameworks.find((guide) => guide.id === frameworkChoice.id)
+  const selectedFramework = choice
+    ? allFrameworks.find((guide) => guide.id === choice.frameworkId)
     : initialFramework
-  const effectiveLanguage = selectedFramework
-    ? guideLanguage(selectedFramework)
-    : language
   const isExistingApplication =
-    existingTracing ?? (isEditing && !initialFramework)
+    choice?.existingTracing ?? (isEditing && !initialFramework)
   const activeFramework = isExistingApplication ? undefined : selectedFramework
+  const effectiveLanguage = activeFramework
+    ? guideLanguage(activeFramework)
+    : language
   const hasGuide = isExistingApplication || !!activeFramework
   const supportFrameworks = allFrameworks.filter(
     (guide) => guideLanguage(guide) === effectiveLanguage
   )
-  // An inferred default or a legacy label should survive an unverified round trip.
-  const keepStoredFramework =
-    !frameworkChoice?.explicit &&
-    initialFramework?.id === activeFramework?.id &&
-    savedFrameworkValue !== activeFramework?.id
+  const verificationFramework = isExistingApplication
+    ? null
+    : activeFramework?.id
   const frameworkUpdate =
-    isEditing && existingTracing !== undefined
-      ? isExistingApplication
-        ? null
-        : keepStoredFramework
-          ? undefined
-          : activeFramework?.id
+    isEditing && choice && verificationFramework !== choice.savedFrameworkId
+      ? verificationFramework
       : undefined
   const verification = useOnboardingTraceVerification({
     product: LANGFUSE_AGENT_PRODUCT,
     projectUuid: selectedProjectUuid,
     frameworkUpdate,
+    verificationFramework: isEditing ? verificationFramework : undefined,
+    onFrameworkSaved: (savedFrameworkId) =>
+      setChoice((current) => current && { ...current, savedFrameworkId }),
   })
 
   const frameworkEnvTemplate =
@@ -176,32 +188,45 @@ export function LangfuseOnboardingPage() {
       ? (activeFramework?.envDotenv ?? CUSTOM_ENV_DOTENV)
       : (activeFramework?.envShell ?? CUSTOM_ENV_SHELL)
 
+  // Compare edits with the project as opened, then with each acknowledged write.
+  // The refreshed agent list can arrive after the user starts the next edit.
+  const chooseGuide = (
+    guide: FrameworkGuide | undefined,
+    existingTracing: boolean
+  ) => {
+    setChoice((current) => ({
+      frameworkId: guide?.id ?? null,
+      existingTracing,
+      savedFrameworkId: current
+        ? current.savedFrameworkId
+        : (initialFramework?.id ?? null),
+    }))
+  }
   const selectFramework = (guide: FrameworkGuide) => {
-    setExistingTracing(false)
-    setFrameworkChoice({ id: guide.id, explicit: true })
+    chooseGuide(guide, false)
     setLanguage(guideLanguage(guide))
   }
   const selectLanguage = (next: FrameworkLanguage) => {
     setLanguage(next)
-    const keepExistingTracing = isExistingApplication && next !== "go"
-    setExistingTracing(keepExistingTracing)
-    setFrameworkChoice({
-      id:
-        keepExistingTracing && !selectedFramework
-          ? null
-          : (guideForLanguage(allFrameworks, selectedFramework, next)?.id ??
-            null),
-      explicit: true,
-    })
+    if (isExistingApplication && next !== "go") return
+    chooseGuide(guideForLanguage(allFrameworks, selectedFramework, next), false)
   }
 
   const toggleExistingApplication = () => {
-    // Verification can replace the project's saved framework while this guide is open.
-    setFrameworkChoice(
-      frameworkChoice ?? { id: selectedFramework?.id ?? null, explicit: false }
-    )
+    if (
+      isEditing &&
+      isExistingApplication &&
+      !verification.verifying &&
+      selectedFramework &&
+      selectedFramework.id === initialFramework?.id &&
+      selectedFramework.id === choice?.savedFrameworkId
+    ) {
+      // Undoing an unsaved edit returns ownership to the refreshed project.
+      setChoice(undefined)
+    } else {
+      chooseGuide(selectedFramework, !isExistingApplication)
+    }
     setLanguage(effectiveLanguage)
-    setExistingTracing(!isExistingApplication)
   }
 
   const isPipFramework = effectiveLanguage === "python"
@@ -515,11 +540,11 @@ export function LangfuseOnboardingPage() {
         selectedId: selectedProjectUuid,
         onSelect: (id) => {
           setSelectedProjectId(id)
-          if (isExistingApplication) return
           const saved = langfuseProjects.find((project) => project.uuid === id)
             ?.metadata?.framework
           const framework = resolveProjectFramework(allFrameworks, saved)
-          if (framework) selectFramework(framework)
+          if (isExistingApplication) chooseGuide(framework, true)
+          else if (framework) selectFramework(framework)
         },
         selectLabel: t("langfuseOnboarding.selectProject"),
         searchLabel: t("langfuseOnboarding.searchProject"),
@@ -552,12 +577,11 @@ export function LangfuseOnboardingPage() {
       }
       verification={
         <>
-          {frameworkUpdate !== undefined &&
-            frameworkUpdate !== savedFrameworkValue && (
-              <p className="text-sm text-muted-foreground">
-                {t("agentAccess.saveSetupHint")}
-              </p>
-            )}
+          {frameworkUpdate !== undefined && (
+            <p className="text-sm text-muted-foreground">
+              {t("agentAccess.saveSetupHint")}
+            </p>
+          )}
           <TraceVerification verification={verification} />
         </>
       }

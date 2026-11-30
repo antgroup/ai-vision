@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page, type Route } from "@playwright/test"
 import {
   guideFixture,
   guideAgent,
@@ -53,12 +53,10 @@ async function prepareGuide(
   return { state, errors, text, card }
 }
 
-test("Langfuse edit restores and saves the previous guide after verification refreshes the project", async ({
-  page,
-}) => {
+async function openLangfuseEdit(page: Page, savedFramework = "langchain") {
   const { state } = await prepareGuide(
     page,
-    { guidePending: false, savedFramework: "langchain" },
+    { guidePending: false, savedFramework },
     "en-US",
     `/access/langfuse-onboarding?spaceId=${guideSpace}&agent_uuid=${guideAgent}`
   )
@@ -74,6 +72,17 @@ test("Langfuse edit restores and saves the previous guide after verification ref
     exact: true,
   })
   const saveHint = page.getByText(uiText("en-US", "agentAccess.saveSetupHint"))
+  await page
+    .getByRole("textbox", { name: "Trace ID for this request" })
+    .fill(guideTraceId)
+  return { state, toggle, framework, install, verify, saveHint }
+}
+
+test("Langfuse edit restores and saves the previous guide after verification refreshes the project", async ({
+  page,
+}) => {
+  const { state, toggle, framework, install, verify, saveHint } =
+    await openLangfuseEdit(page)
   async function verifyAndRefresh() {
     const refreshed = page.waitForResponse(
       (response) =>
@@ -89,9 +98,6 @@ test("Langfuse edit restores and saves the previous guide after verification ref
   await expect(install).toBeVisible()
   await toggle.click()
   await expect(install).toHaveCount(0)
-  await page
-    .getByRole("textbox", { name: "Trace ID for this request" })
-    .fill(guideTraceId)
   await expect(saveHint).toBeVisible()
   await verifyAndRefresh()
   expect(state.savedFramework).toBeNull()
@@ -103,6 +109,55 @@ test("Langfuse edit restores and saves the previous guide after verification ref
   await verifyAndRefresh()
   expect(state.savedFramework).toBe("langchain")
   expect(state.markWrites).toBe(2)
+})
+
+test("Langfuse edit can save the restored legacy framework before the first refresh completes", async ({
+  page,
+}) => {
+  const { state, toggle, framework, install, verify, saveHint } =
+    await openLangfuseEdit(page, "LangChain")
+  await expect(framework).toHaveAttribute("aria-pressed", "true")
+  let delayedRefresh: Route | undefined
+  await page.route(
+    `**/api/v2/spaces/${guideSpace}/agents`,
+    (route) => {
+      delayedRefresh = route
+    },
+    { times: 1 }
+  )
+  try {
+    await toggle.click()
+    await verify.click()
+    await expect.poll(() => Boolean(delayedRefresh)).toBe(true)
+    expect(state.savedFramework).toBeNull()
+    await toggle.click()
+    await expect(install).toBeVisible()
+    await expect(saveHint).toBeVisible()
+    await verify.click()
+    await expect.poll(() => state.savedFramework).toBe("langchain")
+    await expect(saveHint).toHaveCount(0)
+  } finally {
+    await delayedRefresh?.fallback()
+  }
+  await page.reload()
+  await expect(framework).toHaveAttribute("aria-pressed", "true")
+})
+
+test("verifying after undoing a Langfuse edit preserves another tab's saved choice", async ({
+  page,
+}) => {
+  const { state, toggle, verify, saveHint } = await openLangfuseEdit(page)
+  await toggle.click()
+  await toggle.click()
+  await expect(saveHint).toHaveCount(0)
+  state.savedFramework = null // Another tab saved existing tracing.
+  const write = page.waitForRequest((request) =>
+    request.url().endsWith("/mark-connected")
+  )
+  await verify.click()
+  expect((await write).postDataJSON()).toEqual({})
+  await expect.poll(() => state.markWrites).toBe(1)
+  await expect(toggle).toHaveAttribute("aria-pressed", "true")
 })
 
 const secondAgentName = "Second test Agent"

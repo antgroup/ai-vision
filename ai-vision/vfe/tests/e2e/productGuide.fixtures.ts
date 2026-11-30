@@ -345,9 +345,9 @@ export function guideFixture(
               category: "framework",
               metadata: {
                 framework: state.savedFramework,
-                ...(state.demoWrites?.length && {
-                  onboarding_demo: { sample_digest: "test-demo" },
-                }),
+                ...(state.demoWrites?.length
+                  ? { onboarding_demo: { sample_digest: "test-demo" } }
+                  : {}),
               },
               status: 1,
             },
