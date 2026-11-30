@@ -188,8 +188,10 @@ export interface TraceListResponse {
     limit: number
     totalItems: number
     totalPages: number
-    /** False when totals only cover the scanned window. */
+    /** False when totalItems is a lower bound. */
     complete?: boolean
+    /** Null when the next page requires reading more of the scan window. */
+    hasNext?: boolean | null
   }
   facets?: TraceFacets | null
   io_deferred?: boolean

@@ -24,6 +24,7 @@ export function TracePagination({
   totalPages,
   totalItems,
   totalIncomplete = false,
+  canGoNext = page < totalPages,
   limit,
   setPage,
   setLimit,
@@ -33,6 +34,7 @@ export function TracePagination({
   totalPages: number
   totalItems: number
   totalIncomplete?: boolean
+  canGoNext?: boolean
   limit: number
   setPage: (page: number) => void
   setLimit: (limit: number) => void
@@ -113,17 +115,17 @@ export function TracePagination({
             <PaginationNext
               href="#"
               aria-label={t("common.next")}
-              aria-disabled={page >= totalPages}
-              tabIndex={page >= totalPages ? -1 : undefined}
+              aria-disabled={!canGoNext}
+              tabIndex={canGoNext ? undefined : -1}
               text=""
               size="icon"
               onClick={(e) => {
                 e.preventDefault()
-                if (page < totalPages) setPage(page + 1)
+                if (canGoNext) setPage(page + 1)
               }}
               className={cn(
                 "size-8 p-0! sm:size-9",
-                page >= totalPages && "pointer-events-none opacity-50"
+                !canGoNext && "pointer-events-none opacity-50"
               )}
             />
           </PaginationItem>

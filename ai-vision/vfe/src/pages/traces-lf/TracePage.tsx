@@ -929,6 +929,12 @@ export default function TracePage({
 
   const activeMeta = view === "trace" ? traceMeta : sessionMeta
   const totalIncomplete = view === "trace" && traceMeta?.complete === false
+  const hasNext = view === "trace" ? traceMeta?.hasNext : undefined
+  const previousTracePage = view === "trace" && page > 1 && (
+    <Button variant="outline" size="sm" onClick={() => setPage(page - 1)}>
+      {t("common.prev")}
+    </Button>
+  )
   const maskActionLabel = t(
     desensitized ? "traceLabels.unmaskData" : "traceLabels.maskData"
   )
@@ -1151,9 +1157,13 @@ export default function TracePage({
             </div>
           </div>
 
-          {totalIncomplete && (
+          {totalIncomplete && hasNext !== true && (
             <p className="text-sm text-muted-foreground">
-              {t("traceSearch.incompleteScanHint")}
+              {t(
+                hasNext === null
+                  ? "traceSearch.checkNextPage"
+                  : "traceSearch.incompleteScanHint"
+              )}
             </p>
           )}
 
@@ -1359,6 +1369,7 @@ export default function TracePage({
               >
                 {t("common.retry")}
               </Button>
+              {previousTracePage}
             </div>
           ) : isLoading ? (
             <div className="flex flex-col gap-3">
@@ -1370,16 +1381,17 @@ export default function TracePage({
             <div className="flex min-h-72 flex-col items-center justify-center gap-3 px-6 text-center">
               <p className="text-sm">
                 {t(
-                  totalIncomplete
+                  totalIncomplete || page > 1
                     ? "traceSearch.incompleteEmptyTitle"
                     : "traceSearch.emptyRangeTitle"
                 )}
               </p>
-              {!totalIncomplete && (
+              {!totalIncomplete && page === 1 && (
                 <p className="max-w-xl text-sm text-muted-foreground">
                   {t("traceSearch.emptyRangeDescription")}
                 </p>
               )}
+              {previousTracePage}
               {hasActiveListFilters && (
                 <Button variant="outline" size="sm" onClick={clearAll}>
                   {t("traceSearch.clearAll")}
@@ -1708,6 +1720,7 @@ export default function TracePage({
                 totalPages={totalPages}
                 totalItems={activeMeta?.totalItems ?? 0}
                 totalIncomplete={totalIncomplete}
+                canGoNext={hasNext === null ? true : hasNext}
                 limit={limit}
                 setPage={setPage}
                 setLimit={(value) => {

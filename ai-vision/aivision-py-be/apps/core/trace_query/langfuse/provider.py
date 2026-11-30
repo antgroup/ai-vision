@@ -75,12 +75,11 @@ class LangfuseTraceProvider:
         end = start + limit
         items: list[dict[str, Any]] = []
         total = 0
-        complete = False
         upstream_limit = 100
         max_upstream_pages = 5
         headers = get_langfuse_auth_header(lf_config)
 
-        # Scan the same upstream window for every requested result page.
+        # Read only enough upstream pages to fill the requested slice.
         for lf_page in range(1, max_upstream_pages + 1):
             search_params = {**base_params, "page": lf_page, "limit": upstream_limit}
             with external_call_timer("langfuse", "list_traces"):
@@ -116,14 +115,23 @@ class LangfuseTraceProvider:
 
             total_pages = (last_data.get("meta") or {}).get("totalPages")
             if len(traces) > upstream_limit:
-                break
-            if type(total_pages) is int and total_pages >= 0:
+                complete = False
+            elif type(total_pages) is int and total_pages >= 0:
                 complete = lf_page >= total_pages
             else:
                 complete = not traces
-            if complete or not traces:
+            can_continue = (
+                not complete
+                and 0 < len(traces) <= upstream_limit
+                and lf_page < max_upstream_pages
+            )
+            if total >= end or not can_continue:
                 break
 
+        # Matches in the last fetched page may already prove that Next has rows.
+        has_next: bool | None = total > end
+        if not has_next and can_continue:
+            has_next = None
         return {
             **last_data,
             "data": items,
@@ -133,6 +141,7 @@ class LangfuseTraceProvider:
                 "totalItems": total,
                 "totalPages": max(1, (total + limit - 1) // limit),
                 "complete": complete,
+                "hasNext": has_next,
             },
         }
 
