@@ -158,3 +158,42 @@ for (const scenario of routes) {
     await expectTheme(site, "light")
   })
 }
+
+test("leaving a signed detail restores the site theme with the new route", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/auth/{me,refresh,csrf}", (route) =>
+    route.request().url().endsWith("/csrf")
+      ? route.fulfill({ json: { code: 0 } })
+      : route.fulfill({ status: 401, json: { code: 401 } })
+  )
+  await openSignedDetail(page, routes[1])
+  await expectTheme(page, "dark")
+
+  const change = await page.evaluateHandle((detailText) => {
+    const state = { switchedWhileShowingDetail: false }
+    const root = document.documentElement
+    const observer = new MutationObserver(() => {
+      if (
+        root.classList.contains("light") &&
+        document.querySelector("main")?.textContent?.includes(detailText)
+      ) {
+        state.switchedWhileShowingDetail = true
+      }
+    })
+    observer.observe(root, { attributes: true, attributeFilter: ["class"] })
+    return { state, observer }
+  }, routes[1].visibleText)
+
+  await page.getByRole("link", { name: "AI Vision" }).click()
+  await expect(page.locator("form")).toBeVisible()
+  await expectTheme(page, "light")
+  expect(await savedTheme(page)).toBeNull()
+  const switchedWhileShowingDetail = await change.evaluate(
+    ({ state, observer }) => {
+      observer.disconnect()
+      return state.switchedWhileShowingDetail
+    }
+  )
+  expect(switchedWhileShowingDetail).toBe(false)
+})
