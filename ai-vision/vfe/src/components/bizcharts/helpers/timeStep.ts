@@ -20,6 +20,7 @@ const ALL_STEPS = [
   { step: "P1D", label: "1 天", bucketMs: 86_400_000 },
 ] as const
 
+const FINEST_STEP = ALL_STEPS[0].step
 const DEFAULT_STEP = "P1D"
 
 export function getAvailableSteps(timeRange: QueryTimeRange): TimeStepOption[] {
@@ -31,13 +32,17 @@ export function getAvailableSteps(timeRange: QueryTimeRange): TimeStepOption[] {
   const span = window.end - window.start
   return ALL_STEPS.map((s) => {
     const points = span / s.bucketMs
-    return { ...s, disabled: points > MAX_POINTS || points < MIN_POINTS }
+    return {
+      ...s,
+      disabled:
+        points > MAX_POINTS || (points < MIN_POINTS && s.step !== FINEST_STEP),
+    }
   })
 }
 
 /**
  * Pick the coarsest step that yields 10–100 data points.
- * Fallback: coarsest step with ≥ MIN_POINTS.
+ * Fallback: coarsest step with ≥ MIN_POINTS, or the finest step for shorter windows.
  */
 export function resolveDefaultStep(timeRange: QueryTimeRange): string {
   const window = resolveQueryTimeWindow(timeRange)
@@ -55,7 +60,7 @@ export function resolveDefaultStep(timeRange: QueryTimeRange): string {
     if (points >= MIN_POINTS) return ALL_STEPS[i].step
   }
 
-  return DEFAULT_STEP
+  return FINEST_STEP
 }
 
 export function stepBucketMs(step: string): number {

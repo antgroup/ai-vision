@@ -46,6 +46,44 @@ const input = { key: "input_tokens", name: "Input excluding cache" }
 const output = { key: "output_tokens", name: "Output" }
 const cache = { key: "cache_read_tokens", name: "Cached input" }
 
+test("trend intervals keep a selectable default for short windows", () => {
+  const { getAvailableSteps, resolveDefaultStep } = load(
+    fileURLToPath(
+      new URL(
+        "../src/components/bizcharts/helpers/timeStep.ts",
+        import.meta.url
+      )
+    )
+  ) as typeof import("../src/components/bizcharts/helpers/timeStep.ts")
+  type Range = Parameters<typeof resolveDefaultStep>[0]
+  const absolute = (span: number): Range => ({
+    type: "absolute",
+    from: windowStart,
+    to: windowStart + span,
+  })
+  const cases: [Range, string, string[]][] = [
+    [{ type: "relative", range: "5m" }, "PT5M", ["PT5M"]],
+    [absolute(1), "PT5M", ["PT5M"]],
+    [absolute(600_000 - 1), "PT5M", ["PT5M"]],
+    [absolute(600_000), "PT5M", ["PT5M"]],
+    [absolute(1_200_000), "PT10M", ["PT5M", "PT10M"]],
+    [{ type: "relative", range: "24h" }, "PT1H", ["PT5M", "PT10M", "PT1H"]],
+    [{ type: "relative", range: "30d" }, "P1D", ["P1D"]],
+    [absolute(0), "P1D", ["P1D"]],
+    [absolute(-1), "P1D", ["P1D"]],
+  ]
+  for (const [range, step, options] of cases) {
+    assert.equal(resolveDefaultStep(range), step, JSON.stringify(range))
+    assert.deepEqual(
+      getAvailableSteps(range)
+        .filter((option) => !option.disabled)
+        .map((option) => option.step),
+      options,
+      JSON.stringify(range)
+    )
+  }
+})
+
 test("Framework Activity marks a single bucket and breaks lines across missing intervals", () => {
   let rows: Record<string, unknown>[] = []
   const { load: loadUi } = nativeUiHarness({
@@ -94,16 +132,16 @@ test("Framework Activity marks a single bucket and breaks lines across missing i
       "ChartPanel"
     ).find((node) => node.props.title === "metrics.events")!.props
 
-  const bucket = Date.parse("2026-11-11T00:00:00Z")
+  const bucket = Date.parse("2026-11-11T07:20:00Z")
   const from = Date.parse("2026-11-11T07:21:40Z")
-  rows = [{ time: "2026-11-11T00:00:00.000000000Z", kind: "llm", count: 4 }]
+  rows = [{ time: "2026-11-11T07:20:00.000000000Z", kind: "llm", count: 4 }]
   const single = activityChart(from, from + 98_000)
   const singleSeries = single.series as NonNullable<
     ReturnType<typeof helpers.pivotTimeseries>
   >["series"]
   assert.deepEqual(singleSeries.data, [{ timestamp: bucket, llm: 4 }])
   assert.equal(singleSeries.showPoints, true)
-  assert.equal(single.subtitle, "dashboard.granularity dashboard.steps.P1D")
+  assert.equal(single.subtitle, "dashboard.granularity dashboard.steps.PT5M")
 
   const first = Date.parse("2026-11-11T07:20:00Z")
   const later = Date.parse("2026-11-11T09:20:00Z")
