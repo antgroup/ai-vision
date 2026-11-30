@@ -47,6 +47,7 @@ import {
   buildCreatePayload,
   canStepExecTime,
   clampExecTime,
+  getCustomCron,
   getDefaultFirstExecutionTime,
   getDatasetLimit,
   getDatasetTimeOffset,
@@ -109,7 +110,11 @@ function formatWindowTime(value: Date, includeDate: boolean): string {
   ).padStart(2, "0")} ${time}`
 }
 
-function getTraceWindowExample(form: JobFormData, t: TFunction): string {
+function getTraceWindowExample(
+  form: JobFormData,
+  t: TFunction,
+  customCron: string | null
+): string {
   const formatDuration = (value: string) => {
     const match = value.match(/^(\d+)(m|h|d)$/)
     return match
@@ -127,7 +132,7 @@ function getTraceWindowExample(form: JobFormData, t: TFunction): string {
   }
 
   const triggerAt = new Date(form.firstExecutionTime.replace(" ", "T"))
-  if (Number.isNaN(triggerAt.getTime())) {
+  if (customCron || Number.isNaN(triggerAt.getTime())) {
     return t("diagnose.job.drawer.windowNoTime", {
       offset: offsetLabel,
       range: rangeLabel,
@@ -256,6 +261,7 @@ export function JobDrawer({
   )
   const [nameError, setNameError] = useState("")
   const defaultExecTime = useMemo(() => getDefaultExecTime(), [])
+  const customCron = getCustomCron(form)
   const isMinuteFrequency = isMinuteScheduleFrequency(form.frequency)
   const canIncreaseExecTime = canStepExecTime(
     form.firstExecutionTime,
@@ -483,7 +489,7 @@ export function JobDrawer({
         status: form.status,
         trigger_type: form.triggerType,
         schedule_cron:
-          form.triggerType === "schedule"
+          form.triggerType === "schedule" && !form.preservedCron
             ? scheduleToCron(form.frequency, form.firstExecutionTime)
             : undefined,
         dataset_uuid: dataset.uuid,
@@ -804,7 +810,7 @@ export function JobDrawer({
                 </Field>
               </div>
               <p className="-mt-2 text-xs leading-5 text-muted-foreground">
-                {getTraceWindowExample(form, t)}
+                {getTraceWindowExample(form, t, customCron)}
               </p>
               <Field label={t("diagnose.job.drawer.filter")}>
                 <Textarea
@@ -866,7 +872,7 @@ export function JobDrawer({
                 <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
                   <Field label={t("diagnose.job.drawer.frequency")}>
                     <Select
-                      value={form.frequency}
+                      value={customCron ? "custom" : form.frequency}
                       disabled={readonly}
                       onValueChange={(value) =>
                         setForm((prev) => {
@@ -874,23 +880,31 @@ export function JobDrawer({
                           return {
                             ...prev,
                             frequency,
-                            firstExecutionTime: isMinuteScheduleFrequency(
-                              frequency
-                            )
-                              ? getDefaultFirstExecutionTime(frequency)
-                              : clampExecTime(
-                                  prev.firstExecutionTime,
-                                  frequency,
-                                  defaultExecTime
-                                ),
+                            preservedCron: null,
+                            firstExecutionTime:
+                              customCron || isMinuteScheduleFrequency(frequency)
+                                ? getDefaultFirstExecutionTime(frequency)
+                                : clampExecTime(
+                                    prev.firstExecutionTime,
+                                    frequency,
+                                    defaultExecTime
+                                  ),
                           }
                         })
                       }
                     >
-                      <SelectTrigger className="w-[140px]">
+                      <SelectTrigger
+                        aria-label={t("diagnose.job.drawer.frequency")}
+                        className="w-[140px]"
+                      >
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent position="popper">
+                        {customCron && (
+                          <SelectItem value="custom" disabled>
+                            {t("diagnose.job.drawer.customCron")}
+                          </SelectItem>
+                        )}
                         {SCHEDULE_FREQUENCY_OPTIONS.map((option) => (
                           <SelectItem key={option.value} value={option.value}>
                             {t(`diagnose.job.frequency.${option.value}`)}
@@ -899,7 +913,15 @@ export function JobDrawer({
                       </SelectContent>
                     </Select>
                   </Field>
-                  {!readonly ? (
+                  {customCron && (
+                    <Field
+                      label={t("diagnose.job.drawer.savedCron")}
+                      hint={t("diagnose.job.drawer.replaceCronHint")}
+                    >
+                      <code className="text-sm break-all">{customCron}</code>
+                    </Field>
+                  )}
+                  {!customCron && !readonly && (
                     <Field
                       label={t("diagnose.job.drawer.firstRun")}
                       required
@@ -924,6 +946,7 @@ export function JobDrawer({
                                   onClick={() =>
                                     setForm((prev) => ({
                                       ...prev,
+                                      preservedCron: null,
                                       firstExecutionTime: stepExecTime(
                                         prev.firstExecutionTime,
                                         1,
@@ -953,6 +976,7 @@ export function JobDrawer({
                                   onClick={() =>
                                     setForm((prev) => ({
                                       ...prev,
+                                      preservedCron: null,
                                       firstExecutionTime: stepExecTime(
                                         prev.firstExecutionTime,
                                         -1,
@@ -975,7 +999,7 @@ export function JobDrawer({
                         </div>
                       </div>
                     </Field>
-                  ) : null}
+                  )}
                 </div>
               ) : null}
             </div>
