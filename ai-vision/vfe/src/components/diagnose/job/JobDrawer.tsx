@@ -479,7 +479,7 @@ export function JobDrawer({
       })
       const updatedJob = await updateJob(spaceId, jobUuid!, {
         name: form.name.trim(),
-        description: form.description.trim() || undefined,
+        description: form.description.trim(),
         status: form.status,
         trigger_type: form.triggerType,
         schedule_cron:
