@@ -675,7 +675,7 @@ function AgentMarketContent({
     )
 
     return (
-      <div
+      <article
         key={agentType.agent_name}
         className="relative w-full overflow-hidden rounded-xl border border-border bg-card shadow-sm"
       >
@@ -768,7 +768,7 @@ function AgentMarketContent({
             {t("agentAccess.viewGuide")}
           </Button>
         </div>
-      </div>
+      </article>
     )
   }
 
