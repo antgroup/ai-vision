@@ -124,9 +124,14 @@ function pageUi(
             data:
               !options.facetError && !options.facetFetching
                 ? {
-                    data: {
-                      data: { env: [{ value: "local", count: 1 }] },
-                      meta: { complete: true, environmentFacetsComplete: true },
+                    value: {
+                      data: {
+                        data: { env: [{ value: "local", count: 1 }] },
+                        meta: {
+                          complete: true,
+                          environmentFacetsComplete: true,
+                        },
+                      },
                     },
                   }
                 : undefined,

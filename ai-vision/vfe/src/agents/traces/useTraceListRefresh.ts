@@ -55,27 +55,48 @@ export function useTraceListDetailsQuery<T>({
 }) {
   const { queryKey, enabled } = options
   const requestKey = JSON.stringify([queryKey, request])
-  const lastRequest = useRef<string | null>(null)
-  const query = useQuery({
+  const failedAttempt = useRef<{ requestKey: string; error: unknown } | null>(
+    null
+  )
+  const { data, error, isError, isFetching, fetchStatus, refetch } = useQuery({
     ...options,
-    queryFn: (context) => {
-      lastRequest.current = requestKey
-      return queryFn(context)
+    queryFn: async (context) => {
+      try {
+        const value = await queryFn(context)
+        // React Query accepts or discards the batch marker with its response.
+        return { requestKey, value }
+      } catch (error) {
+        failedAttempt.current = { requestKey, error }
+        throw error
+      }
     },
     staleTime: 60_000,
     refetchOnWindowFocus: false,
   })
-  const { fetchStatus, refetch } = query
+  const completedRequest = data?.requestKey
   useEffect(() => {
+    if (!enabled || fetchStatus !== "idle" || completedRequest === requestKey)
+      return
+    // Leave a failed batch to the query's retry policy or the user's Retry.
+    // A cancelled request reverts to the previous cached result and error.
+    const failure = failedAttempt.current
     if (
-      enabled &&
-      fetchStatus === "idle" &&
-      lastRequest.current !== requestKey
-    ) {
-      void refetch({ cancelRefetch: false })
-    }
-  }, [enabled, fetchStatus, refetch, requestKey])
-  return query
+      isError &&
+      failure?.requestKey === requestKey &&
+      failure.error === error
+    )
+      return
+    void refetch({ cancelRefetch: false })
+  }, [
+    enabled,
+    fetchStatus,
+    completedRequest,
+    requestKey,
+    isError,
+    error,
+    refetch,
+  ])
+  return { data: data?.value, isError, isFetching, refetch }
 }
 
 export function useTraceListRefresh({

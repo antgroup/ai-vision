@@ -376,6 +376,35 @@ for (const source of ["signoz", "langfuse"] as const) {
     })
   }
 
+  test(`${source} reuses fresh previews on a return to the previous page`, async ({
+    page,
+  }) => {
+    const fixture = await openTraceList(page, source, fixedWindow)
+    const preview = (n: number) =>
+      resultRow(page, n).getByText(`Hydrated input for list-result-${n}`, {
+        exact: true,
+      })
+    await expect(preview(1)).toBeVisible()
+    await page.getByRole("link", { name: text("common.next") }).click()
+    await expect(preview(2)).toBeVisible()
+    await page.getByRole("link", { name: text("common.prev") }).click()
+    await expect(preview(1)).toBeVisible()
+
+    // An explicit refresh is a new batch, even within the cache lifetime.
+    await page
+      .getByRole("button", { name: text("common.refresh"), exact: true })
+      .click()
+    await expect(preview(3)).toBeVisible()
+    expect(fixture.listRequests.map((request) => request.page)).toEqual([
+      1, 2, 1,
+    ])
+    expect(fixture.traceIoRequests.map((request) => request.traceIds)).toEqual([
+      ["list-result-1"],
+      ["list-result-2"],
+      ["list-result-3"],
+    ])
+  })
+
   test(`${source} displays slow previews across rolling list refreshes`, async ({
     page,
   }) => {

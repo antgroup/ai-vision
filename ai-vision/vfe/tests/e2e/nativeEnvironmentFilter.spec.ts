@@ -182,20 +182,25 @@ function expectScopedFacetRequest(
   expect(facet).not.toHaveProperty("limit")
 }
 
-async function openEnvironment(page: Page, language = "en-US") {
+async function openFacet(
+  page: Page,
+  dimension: "environment" | "username",
+  language = "en-US"
+) {
   const more = page.getByRole("button", {
     name: uiText(language, "traceFilters.more"),
     exact: true,
   })
-  const environment = page.getByRole("button", {
-    name: uiText(language, "traceFilters.environment"),
+  const picker = page.getByRole("button", {
+    name: uiText(language, `traceFilters.${dimension}`),
     exact: true,
   })
   // Closing Radix content remains visible during its exit animation. The
-  // trigger state identifies whether its environment picker can be opened.
+  // trigger state identifies whether its facet picker can be opened.
   if ((await more.getAttribute("aria-expanded")) !== "true") await more.click()
   await expect(more).toHaveAttribute("aria-expanded", "true")
-  await environment.click()
+  await picker.click()
+  return picker
 }
 
 for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
@@ -247,7 +252,7 @@ for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
       for (const field of ["environment", "usage", "reportedUsage", "coverage"])
         expect(initialList.fields).toContain(field)
 
-      await openEnvironment(page, language)
+      await openFacet(page, "environment", language)
       const option = page.getByRole("option", { name: /^local/ })
       await expect(option).toBeVisible()
       await expect(page.getByRole("option", { name: /^prod/ })).toHaveCount(0)
@@ -259,7 +264,7 @@ for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
       })
 
       await page.keyboard.press("Escape")
-      await openEnvironment(page, language)
+      await openFacet(page, "environment", language)
       await expect(option).toBeVisible()
       expect(fixture.facets).toHaveLength(1)
       await option.click()
@@ -288,7 +293,7 @@ for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
         .poll(() => fixture.lists.at(-1)?.filters)
         .toEqual([{ field: "userId", op: "=", value: "reviewer" }])
       expect(fixture.facets).toHaveLength(1)
-      await openEnvironment(page, language)
+      await openFacet(page, "environment", language)
       await expect(option).toBeVisible()
       expect(fixture.facets).toHaveLength(2)
       expect(fixture.facets[1].filters).toEqual(fixture.lists.at(-1)?.filters)
@@ -305,7 +310,7 @@ test("lazy environment failures remain visible and retry within the same scope",
 }, testInfo) => {
   const fixture = await tracePage(page, { failFacets: true })
   expect(fixture.facets).toHaveLength(0)
-  await openEnvironment(page)
+  await openFacet(page, "environment")
   await expect(page.getByRole("alert")).toContainText(
     uiText("en-US", "traceFilters.loadValuesError").replace(
       "{{label}}",
@@ -332,7 +337,7 @@ test("complete canonical environment facets remain immediately usable without an
   page,
 }) => {
   const fixture = await tracePage(page, { complete: true })
-  await openEnvironment(page)
+  await openFacet(page, "environment")
   await expect(page.getByRole("option", { name: /^local/ })).toBeVisible()
   expect(fixture.facets).toHaveLength(0)
   expect(fixture.unexpected).toEqual([])
@@ -342,6 +347,72 @@ for (const [dimension, value] of [
   ["environment", "local"],
   ["username", "reviewer"],
 ] as const) {
+  test(`returning to a range reloads interrupted SigNoz ${dimension} options`, async ({
+    page,
+  }) => {
+    const fixture = await tracePage(page)
+    const option = page.getByRole("option", { name: new RegExp(`^${value}`) })
+    await openFacet(page, dimension)
+    await expect(option).toContainText("(1)")
+    await page.keyboard.press("Escape")
+    await page.keyboard.press("Escape")
+    const listCount = fixture.lists.length
+    await page
+      .getByRole("button", {
+        name: uiText("en-US", "common.refresh"),
+        exact: true,
+      })
+      .click()
+    await expect.poll(() => fixture.lists.length).toBeGreaterThan(listCount)
+
+    const facetsUrl = "**/signoz/traces/facets"
+    const release = Promise.withResolvers<void>()
+    await page.route(
+      facetsUrl,
+      async (route) => {
+        await release.promise
+        await route.fallback()
+      },
+      { times: 1 }
+    )
+    try {
+      const started = page.waitForRequest(facetsUrl)
+      await openFacet(page, dimension)
+      await started
+      await page.keyboard.press("Escape")
+      await page.keyboard.press("Escape")
+      // The preset picker replaces its history entry. Keep the fixed range for Back.
+      await page.evaluate(() =>
+        history.pushState(history.state, "", location.href)
+      )
+      await page.getByRole("button", { name: /2026-10-.*~/ }).click()
+      await page
+        .getByRole("tab", { name: uiText("en-US", "timeFilter.quickSelect") })
+        .click()
+      await page
+        .getByRole("button", {
+          name: uiText("en-US", "timeFilter.presets.3h"),
+          exact: true,
+        })
+        .click()
+      await expect.poll(() => fixture.lists.at(-1)?.from).not.toBe(from)
+      // SigNoz drains the HTTP response after the query has been cancelled.
+      const drained = page.waitForResponse(facetsUrl)
+      release.resolve()
+      await (await drained).finished()
+      await page.goBack()
+      await expect(page).toHaveURL(
+        (url) => url.searchParams.get("from") === from
+      )
+      await openFacet(page, dimension)
+      await expect(option).toContainText("(3)")
+      expect(fixture.facets).toHaveLength(3)
+      expect(fixture.facets[2]).toEqual(fixture.facets[1])
+    } finally {
+      release.resolve()
+    }
+  })
+
   for (const range of ["fixed", "rolling"]) {
     test(`${range} auto-refresh keeps the SigNoz ${dimension} picker open`, async ({
       page,
@@ -351,15 +422,8 @@ for (const [dimension, value] of [
         localStorage.setItem("autoRefreshInterval", "30000")
       )
       const fixture = await tracePage(page, { rolling: range === "rolling" })
-      await page
-        .getByRole("button", {
-          name: uiText("en-US", "traceFilters.more"),
-          exact: true,
-        })
-        .click()
       const label = uiText("en-US", `traceFilters.${dimension}`)
-      const picker = page.getByRole("button", { name: label, exact: true })
-      await picker.click()
+      const picker = await openFacet(page, dimension)
       const option = page.getByRole("option", { name: new RegExp(`^${value}`) })
       await expect(option).toBeVisible()
       const search = page.getByRole("combobox", {
