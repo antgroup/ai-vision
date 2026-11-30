@@ -2602,13 +2602,17 @@
       "desktop": "デスクトップアプリ",
       "requirements": "macOS または Windows 版の MiniMax Code Desktop 3.1.6 以降を使用し、プラグインの Hooks から node:sqlite を含む Node.js 22.13 以降を実行できるようにしてください。",
       "download": "ネイティブプラグインをダウンロード（.zip）",
-      "install": "展開した aivision-minimax と aivision-minimax-desktop の両フォルダーを MiniMax プロファイルの plugins ディレクトリ（通常は ~/.minimax/plugins）に配置します。MiniMax Code を再起動して両方のプラグインを有効にし、Mini App → Installed から AI Vision for MiniMax Code (Beta) を開きます。",
-      "bind": "初回接続時は「インストール認証情報を生成」を選び、「インストール認証情報をコピー」を押します。取得した JSON を Mini App に貼り付け、送信先を確認して収集を有効にしてください。同じプロファイルがターミナルから接続済みの場合は、既存の送信先を確認して観測を開始します。",
+      "install": "ZIP 内の 2 つのフォルダーを MiniMax プロファイルの plugins にコピーします。既定の場所は macOS では ~/.minimax/plugins、Windows では %USERPROFILE%\\.minimax\\plugins です。",
+      "bind": "ここで使い切りの認証情報を生成してコピーします。Mini App に JSON を貼り付け、スペースと収集モードを確認してから収集を開始します。ターミナルで同じプロファイルを接続済みの場合は既存の接続を確認します。",
       "copy": "インストール認証情報をコピー",
-      "generateHint": "{{space}} のインストール認証情報を生成してください。",
       "expires": "認証の有効期限は {{time}} です。",
       "generate": "インストール認証情報を生成",
-      "regenerate": "認証情報を再生成"
+      "regenerate": "認証情報を再生成",
+      "installTitle": "観測プラグインをインストール",
+      "packageDetails": "動作要件、フォルダー名、チェックサム",
+      "openTitle": "Mini App を開く",
+      "open": "MiniMax Code を再起動し、AI Vision の両方のプラグインを有効にします。ローカルセッションで次の順に開きます。",
+      "bindTitle": "「{{space}}」に接続"
     },
     "guide": {
       "prerequisitesTitle": "接続の前提条件",

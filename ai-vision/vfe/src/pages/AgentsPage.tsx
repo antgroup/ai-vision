@@ -1201,6 +1201,11 @@ function OnboardingDialog({
                   <MiniMaxDesktopGuide
                     key={installationAuthorization?.expires_at}
                     download={desktopDownload}
+                    spaceName={currentSpace?.name || spaceId}
+                    expiresAt={installationAuthorization?.expires_at}
+                    canManage={canManage}
+                    pending={enableMutation.isPending}
+                    onGenerate={handleEnable}
                     grant={
                       installationAuthorization && agentUuid
                         ? {
@@ -1236,35 +1241,29 @@ function OnboardingDialog({
                     agentProduct={modalAgent.product}
                   />
                 )}
-                {canInstallPlugin && !hasInstallationCommand && (
-                  <p className="text-sm text-muted-foreground">
-                    {canManage
-                      ? t(
-                          desktopSelected
-                            ? "agentAccess.minimaxDesktop.generateHint"
-                            : "agentAccess.generateHint",
-                          {
+                {canInstallPlugin &&
+                  !desktopSelected &&
+                  !hasInstallationCommand && (
+                    <p className="text-sm text-muted-foreground">
+                      {canManage
+                        ? t("agentAccess.generateHint", {
                             name: modalAgent.name,
                             space: currentSpace?.name,
-                          }
-                        )
-                      : t("agentAccess.contactAdmin")}
-                  </p>
-                )}
-                {canInstallPlugin && hasInstallationCommand && (
-                  <p className="text-sm text-muted-foreground">
-                    {t(
-                      desktopSelected
-                        ? "agentAccess.minimaxDesktop.expires"
-                        : "agentAccess.expiresAt",
-                      {
+                          })
+                        : t("agentAccess.contactAdmin")}
+                    </p>
+                  )}
+                {canInstallPlugin &&
+                  !desktopSelected &&
+                  installationAuthorization && (
+                    <p className="text-sm text-muted-foreground">
+                      {t("agentAccess.expiresAt", {
                         time: new Date(
-                          installationAuthorization!.expires_at
+                          installationAuthorization.expires_at
                         ).toLocaleTimeString(),
-                      }
-                    )}
-                  </p>
-                )}
+                      })}
+                    </p>
+                  )}
                 {manualPending && !isNativeHermes && (
                   <p role="status" className="text-sm text-muted-foreground">
                     {t("agentAccess.manualPendingHint")}
@@ -1288,7 +1287,8 @@ function OnboardingDialog({
                   {t("common.close")}
                 </Button>
                 {isPlugin ? (
-                  canInstallPlugin && (
+                  canInstallPlugin &&
+                  !desktopSelected && (
                     <Button
                       onClick={handleEnable}
                       disabled={enableMutation.isPending || !canManage}
@@ -1296,17 +1296,11 @@ function OnboardingDialog({
                       {enableMutation.isPending && (
                         <Loader2 className="size-4 animate-spin" />
                       )}
-                      {desktopSelected
-                        ? t(
-                            hasInstallationCommand
-                              ? "agentAccess.minimaxDesktop.regenerate"
-                              : "agentAccess.minimaxDesktop.generate"
-                          )
-                        : modalAgent.status === "disabled"
-                          ? t("agentAccess.reconnectGenerate")
-                          : hasInstallationCommand
-                            ? t("agentAccess.regenerate")
-                            : t("agentAccess.generate")}
+                      {modalAgent.status === "disabled"
+                        ? t("agentAccess.reconnectGenerate")
+                        : hasInstallationCommand
+                          ? t("agentAccess.regenerate")
+                          : t("agentAccess.generate")}
                     </Button>
                   )
                 ) : modalAgent.status === "disabled" ? (

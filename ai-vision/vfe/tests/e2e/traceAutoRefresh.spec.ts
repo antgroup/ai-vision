@@ -1163,6 +1163,11 @@ test("Langfuse opening a session keeps the fresh rolling page and its usage", as
   await expect.poll(() => reads.get(id)).toBe(2)
   await page.keyboard.press("Escape")
   await expect(page.getByRole("dialog")).toBeHidden()
+  await expect(page).toHaveURL((url) =>
+    ["sessionId", "session_from", "session_to"].every(
+      (key) => !url.searchParams.has(key)
+    )
+  )
   await expect(tokenCells(2, 101)).toHaveCount(20)
   expect(new URL(page.url()).searchParams.get("range")).toBe("3h")
   expect(listPages).toEqual([1, 2])

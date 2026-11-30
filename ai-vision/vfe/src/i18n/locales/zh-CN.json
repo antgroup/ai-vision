@@ -2619,13 +2619,17 @@
       "desktop": "桌面客户端",
       "requirements": "使用 macOS 或 Windows 版 MiniMax Code Desktop 3.1.6 或以上版本，确保插件 Hooks 可以运行 Node.js 22.13 或更高版本（含 node:sqlite）。",
       "download": "下载原生插件（.zip）",
-      "install": "将解压后的 aivision-minimax 和 aivision-minimax-desktop 两个文件夹放入 MiniMax 配置目录的 plugins 文件夹（默认 ~/.minimax/plugins）。重启 MiniMax Code 并启用两个插件，再从 Mini App → Installed 打开 AI Vision for MiniMax Code (Beta)。",
-      "bind": "首次接入时，点击「生成安装授权」，再点「复制安装授权」。将复制的 JSON 粘贴到 Mini App，核对上报地址后开启采集。如果终端已绑定同一配置目录，核对已有上报地址并开始观测。",
+      "install": "将 ZIP 中的两个目录一起复制到 MiniMax 配置的 plugins 文件夹。macOS 默认是 ~/.minimax/plugins，Windows 默认是 %USERPROFILE%\\.minimax\\plugins。",
+      "bind": "在这里生成并复制一次性授权。将 JSON 粘贴到 Mini App，核对空间和采集模式，再开启采集。已用终端接入同一配置的用户可直接核对现有连接。",
       "copy": "复制安装授权",
-      "generateHint": "为 {{space}} 生成安装授权。",
       "expires": "授权有效期至 {{time}}。",
       "generate": "生成安装授权",
-      "regenerate": "重新生成授权"
+      "regenerate": "重新生成授权",
+      "installTitle": "安装观测插件",
+      "packageDetails": "查看运行要求、目录名和校验值",
+      "openTitle": "打开 Mini App",
+      "open": "重启 MiniMax Code，启用 AI Vision 的两个插件。在本地会话中打开以下入口。",
+      "bindTitle": "连接到「{{space}}」"
     },
     "guide": {
       "prerequisitesTitle": "接入前提",

@@ -35,7 +35,11 @@ On Windows x64 use `& "$env:USERPROFILE\.minimax\aivision\minimax-code\run.ps1" 
 3. On the Agent Market **Desktop app** tab, select **Generate installation authorization**, then **Copy installation authorization**. Paste the copied JSON in the Mini App, select **Review destination**, check the space, ingest endpoint and collection mode, then select **Enable collection**. If the terminal installer already bound the same profile, the Mini App shows that binding. A shared binding covers enabled clients using that profile.
 4. Run a local conversation in MiniMax Code. In AI Vision, open **MiniMax Code (Beta)** and select **Agent traces**. Keep the Mini App running to receive live desktop Stop events. The hooks also work with the Mini App closed. Reopening the Mini App restores its observer when authorized. Use the client's Stop control to cancel a desktop turn.
 
-MiniMax CLI v0.7.2 skips an entire plugin when its Mini App declares `session.read`. Keeping the desktop panel in a companion folder lets a CLI and a desktop client share the same profile and collector. The Beta ZIP is available from deployments that build the plugin explicitly.
+MiniMax CLI v0.7.2 skips an entire plugin when its Mini App declares `session.read`. Keeping the desktop panel in a companion folder lets a CLI and a desktop client share the same profile and collector. The Beta ZIP is available from deployments that build the plugin explicitly. Install both folders from that one download. The terminal-only installer installs just the hooks.
+
+## Distribution
+
+The public [MiniMax Plugin Marketplace submission guide](https://agent.minimax.io/docs/code/agents/plugin-submission) accepts Skills, MCP servers and Connector Apps, and explicitly excludes hook manifests and hook JSON. This Beta is distributed through the AI Vision Agent Market. A collector with hooks needs an agreed intake path with MiniMax before it can be listed. The [desktop Mini App community](https://github.com/MiniMax-AI/MiniMax-Code-MiniApps/blob/main/CONTRIBUTING.md) separately accepts self-contained packages by pull request. Its review calls for explicit disclosure of session access and network destinations. A community contribution and an official Marketplace listing have separate review paths.
 
 ## Data & access
 

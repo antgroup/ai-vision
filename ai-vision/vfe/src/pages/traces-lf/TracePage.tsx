@@ -497,40 +497,43 @@ export default function TracePage({
 
   // Sync view mode, session, and search keyword to URL params
   useEffect(() => {
-    const currentUrl = searchParams.toString()
-    const urlKeys = traceViewUrlKeys(searchParams)
+    // Router renders can lag a history write. Use one browser URL snapshot for
+    // restoring and comparing, so an immediate close cannot restore the old session.
+    const next = createLatestSearchParams(searchParams)
+    const currentUrl = next.toString()
+    const urlKeys = traceViewUrlKeys(next)
     const restoreList = urlKeys.list !== lastSyncedUrlRef.current.list
     const restoreSession = urlKeys.session !== lastSyncedUrlRef.current.session
     if (restoreList || restoreSession) {
       lastSyncedUrlRef.current = urlKeys
       if (restoreList) {
-        const restoredView = traceViewFromUrl(searchParams)
-        const restoredSearch = parseTraceSearch(searchParams)
+        const restoredView = traceViewFromUrl(next)
+        const restoredSearch = parseTraceSearch(next)
         const restoredInput =
           restoredView === "trace" && restoredSearch.type === "input"
             ? restoredSearch.keyword
             : ""
-        const restoredId = searchParams.get("query_traceid") ?? ""
+        const restoredId = next.get("query_traceid") ?? ""
         setInputKeyword(restoredInput)
         setInputKeywordDraft(restoredInput)
         setTraceIdKeyword(restoredId)
         setTraceIdKeywordDraft(restoredId)
-        const sessionKeyword = searchParams.get("query_sessionid") ?? ""
+        const sessionKeyword = next.get("query_sessionid") ?? ""
         setSessionIdKeyword(sessionKeyword)
         setSessionIdKeywordDraft(sessionKeyword)
-        const restoredFilters = parseTraceListFilters(searchParams)
+        const restoredFilters = parseTraceListFilters(next)
         const supported = supportedListFilters(restoredFilters, restoredView)
         setListFilters(supported)
         if (
           JSON.stringify(supported) !== JSON.stringify(restoredFilters) ||
-          hasUnsupportedContentSearch(searchParams, restoredView)
+          hasUnsupportedContentSearch(next, restoredView)
         )
           toast.info(t("traceSearch.traceOnlyFiltersCleared"))
         setView(restoredView)
         setPage(1)
       }
       if (restoreSession) {
-        const target = sessionDetailFromUrl(searchParams, {
+        const target = sessionDetailFromUrl(next, {
           from: fromTimestamp,
           to: toTimestamp,
         })
@@ -539,7 +542,6 @@ export default function TracePage({
       }
       return
     }
-    const next = createLatestSearchParams(searchParams)
     syncTraceViewSearchParams(next, {
       view,
       selectedSessionId,

@@ -10,7 +10,7 @@
   <main>
     <header class="heading">
       <h1 data-copy="title">Connect to AI Vision</h1>
-      <p data-copy="intro">Send MiniMax Code traces to a space you choose.</p>
+      <p data-copy="intro">Connect this MiniMax profile to your AI Vision space to see model calls, tools and token usage.</p>
     </header>
 
     <ol class="steps" id="steps" hidden>
@@ -24,11 +24,15 @@
       <button id="retry" class="secondary" type="button" data-copy="retry" hidden>Try again</button>
     </section>
     <section class="surface" id="new" aria-labelledby="grant-title" hidden>
-      <h2 id="grant-title" tabindex="-1" data-copy="grantTitle">Use your Agent Market authorization</h2>
-      <p data-copy="grantGuide">In Agent Market, open MiniMax Code (Beta) and choose the Desktop app tab. Select Generate installation authorization, then Copy installation authorization to get the JSON.</p>
+      <h2 id="grant-title" tabindex="-1" data-copy="grantTitle">Paste your installation authorization</h2>
+      <aside class="source" aria-labelledby="source-title">
+        <h3 id="source-title" data-copy="sourceTitle">Where do I get the JSON?</h3>
+        <p class="route" data-copy="marketPath">AI Vision Agent Market › MiniMax Code (Beta) › Desktop app</p>
+        <p data-copy="grantGuide">Select Generate installation authorization, then Copy installation authorization. Return here to paste it.</p>
+      </aside>
       <form id="grant-form">
         <label for="grant" data-copy="grantLabel">Authorization JSON</label>
-        <input id="grant" type="password" autocomplete="off" spellcheck="false"
+        <input id="grant" type="password" aria-describedby="grant-preview" autocomplete="off" spellcheck="false"
           placeholder="Paste the copied JSON">
         <div class="file-row">
           <label class="file-picker">
@@ -63,7 +67,7 @@
       </div>
       <div class="next" id="next" hidden>
         <h3 data-copy="nextTitle">Find your first trace</h3>
-        <p data-copy="nextGuide">Run a task in MiniMax Code. In AI Vision, open MiniMax Code (Beta) and select Agent traces.</p>
+        <p data-copy="nextGuide">Ask MiniMax Code to read a project file. In AI Vision, open MiniMax Code (Beta) › Agent traces and inspect the tool call and model tokens.</p>
         <p id="observer-help" class="hint"></p>
         <button id="observe" class="secondary" type="button" data-copy="observe" hidden>Start desktop observer</button>
       </div>
