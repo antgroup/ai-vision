@@ -140,8 +140,14 @@ export function useReceiptData({
   selectedAgents,
 }: UseReceiptDataInput): UseReceiptDataReturn {
   const { currentSpace } = useSpace()
-  const { isCustom, fromTimestamp, toTimestamp, timeRange, refreshTick } =
-    useTimeFilter()
+  const {
+    isCustom,
+    fromTimestamp,
+    toTimestamp,
+    timeRange,
+    refreshTick,
+    queryRefreshTick,
+  } = useTimeFilter()
 
   const spaceId = currentSpace?.id ?? ""
   const scope: DashboardScope = "personal"
@@ -155,7 +161,7 @@ export function useReceiptData({
         timeRange,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isCustom, fromTimestamp, toTimestamp, timeRange, refreshTick]
+    [isCustom, fromTimestamp, toTimestamp, timeRange, queryRefreshTick]
   )
 
   const [rows, setRows] = useState<NormalizedAgentRow[]>([])
@@ -169,12 +175,16 @@ export function useReceiptData({
     .join("|")
   const timeKey = timeRangeKey(queryTimeRange)
 
+  // The picker can advance refreshTick before the new URL bounds arrive.
+  // Invalidate cached results here and fetch when the range or query refresh changes.
   useEffect(() => {
     if (refreshTick !== prevRefreshTickRef.current) {
       prevRefreshTickRef.current = refreshTick
       clearResultCache()
     }
+  }, [refreshTick])
 
+  useEffect(() => {
     if (!spaceId || selectedAgents.length === 0) {
       startTransition(() => {
         setRows([])
@@ -237,7 +247,7 @@ export function useReceiptData({
       })
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spaceId, selectionKey, timeKey, refreshTick])
+  }, [spaceId, selectionKey, timeKey, queryRefreshTick])
 
   const totals = useMemo(
     () => (rows.length ? aggregateTotals(rows) : EMPTY_TOTALS),

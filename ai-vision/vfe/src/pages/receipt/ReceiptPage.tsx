@@ -8,7 +8,7 @@
  *
  * Page is mounted as a child of AppShell (so it inherits AuthGuard +
  * SpaceProvider + AgentProvider + TimeFilterProvider), but no sidebar
- * entry — it's reached only by direct URL.
+ * entry. It is reached through the Help menu or a direct URL.
  */
 
 import {
@@ -35,6 +35,7 @@ import {
   type ReceiptAgentDescriptor,
 } from "./hooks/useReceiptData"
 import { formatDateOnly } from "./utils/format"
+import { getReceiptMonth } from "./utils/timeRange"
 
 const URL_PARAM_AGENTS = "agents"
 
@@ -72,12 +73,8 @@ export default function ReceiptPage() {
       return
     }
 
-    const now = new Date()
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)
-    startOfMonth.setHours(0, 0, 0, 0)
-    const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0)
-    endOfMonth.setHours(23, 59, 59, 0)
-    setCustomTime(startOfMonth.toISOString(), endOfMonth.toISOString())
+    const { from, to } = getReceiptMonth()
+    setCustomTime(from, to)
   }, [searchParams, setCustomTime])
 
   const receiptUser = useMemo(

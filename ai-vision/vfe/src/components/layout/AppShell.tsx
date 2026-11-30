@@ -81,6 +81,7 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { logout } from "@/lib/api"
 import { documentationUrl } from "@/lib/documentation"
+import { getReceiptMonth } from "@/pages/receipt/utils/timeRange"
 import { cn } from "@/lib/utils"
 import { useUser } from "@/contexts/UserContext"
 import { useSpace } from "@/contexts/SpaceContext"
@@ -150,6 +151,19 @@ const sidebarLabelClass =
 const sidebarLabelWithBadgeClass =
   "flex min-w-0 flex-1 flex-wrap items-center gap-1 whitespace-normal! group-data-[collapsible=icon]:sr-only"
 
+function MonthlyReviewMenuItem({ label }: { label: string }) {
+  const search = new URLSearchParams(getReceiptMonth())
+
+  return (
+    <DropdownMenuItem asChild className="font-normal">
+      <NavLink to={`/receipt?${search}`}>
+        <Bot />
+        {label}
+      </NavLink>
+    </DropdownMenuItem>
+  )
+}
+
 function HelpMenu() {
   const guide = useProductGuide()
   const { t } = useTranslation()
@@ -196,12 +210,7 @@ function HelpMenu() {
             {t("nav.access")}
           </NavLink>
         </DropdownMenuItem>
-        <DropdownMenuItem asChild className="font-normal">
-          <NavLink to="/receipt">
-            <Bot />
-            {t("common.monthlyReview")}
-          </NavLink>
-        </DropdownMenuItem>
+        <MonthlyReviewMenuItem label={t("common.monthlyReview")} />
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild className="font-normal">
           <NavLink to="/about">

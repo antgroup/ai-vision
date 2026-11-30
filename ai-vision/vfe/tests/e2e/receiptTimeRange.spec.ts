@@ -15,14 +15,17 @@ const monthEnd = "2026-10-31T23:59:59.000Z"
 const presetStart = "2026-10-28T09:00:00.000Z"
 const monthLabel = "2026-10-01 00:00 ~ 2026-10-31 23:59"
 const presetLabel = "Last 3 hours"
+const summaryKey = "codex.dashboard.summary"
+const summaryPath = `/api/v2/spaces/${guideSpace}/agent-products/Codex/signoz/query`
 
 async function openReceipt(
   page: Page,
-  timeParams: Record<string, string> = {}
+  timeParams: Record<string, string> = {},
+  fixedNow = now
 ) {
   const state: FixtureState = { runs: 0, unexpected: [] }
-  const ranges: AgentQueryPayload["timeRange"][] = []
-  await page.clock.setFixedTime(new Date(now))
+  const summaries: AgentQueryPayload[] = []
+  await page.clock.setFixedTime(new Date(fixedNow))
   await page.addInitScript(() => localStorage.setItem("language", "en-US"))
   await page.route("**/api/**", async (route) => {
     const request = route.request()
@@ -44,8 +47,8 @@ async function openReceipt(
         agent_types: [],
       })
     }
-    if (body?.queryKey === "codex.dashboard.summary") {
-      ranges.push(body.timeRange)
+    if (url.pathname === summaryPath && body?.queryKey === summaryKey) {
+      summaries.push(body)
       return ok({
         queryKey: body.queryKey,
         columns: [],
@@ -73,8 +76,7 @@ async function openReceipt(
     async expectRange(
       label: string,
       params: Record<string, string>,
-      from: string,
-      to: string
+      printedPeriod: string
     ) {
       await expect(page).toHaveURL(
         (url) =>
@@ -85,21 +87,41 @@ async function openReceipt(
           )
       )
       await expect(header.getByRole("button", { name: label })).toBeVisible()
-      await expect
-        .poll(() => ranges.at(-1))
-        .toEqual({
-          type: "absolute",
-          from: Date.parse(from),
-          to: Date.parse(to),
-        })
+      await expect(page.getByText(printedPeriod, { exact: true })).toBeVisible()
       await expect(
-        page.getByText(`${from.slice(0, 10)} ~ ${to.slice(0, 10)}`, {
-          exact: true,
-        })
-      ).toBeVisible()
+        page.getByRole("button", { name: "Save receipt" })
+      ).toBeEnabled()
       expect(state.unexpected).toEqual([])
     },
+    async expectSummaries(...bounds: [from: string, to: string][]) {
+      await expect
+        .poll(() => summaries)
+        .toEqual(
+          bounds.map(([from, to]) =>
+            expect.objectContaining({
+              queryKey: summaryKey,
+              scope: "personal",
+              timeRange: {
+                type: "absolute",
+                from: Date.parse(from),
+                to: Date.parse(to),
+              },
+            })
+          )
+        )
+    },
   }
+}
+
+async function chooseShortPreset(
+  page: Page,
+  header: ReturnType<Page["locator"]>,
+  label: string
+) {
+  await header.getByRole("button", { name: label }).click()
+  const picker = page.getByRole("dialog")
+  await picker.getByRole("tab", { name: "Quick select" }).click()
+  await picker.getByRole("button", { name: presetLabel }).click()
 }
 
 test("a receipt without URL time defaults to the month and keeps a selected preset", async ({
@@ -109,21 +131,25 @@ test("a receipt without URL time defaults to the month and keeps a selected pres
   await receipt.expectRange(
     monthLabel,
     { from: monthStart, to: monthEnd },
-    monthStart,
-    monthEnd
+    "2026-10-01 ~ 2026-10-31"
   )
 
-  await receipt.header.getByRole("button", { name: monthLabel }).click()
-  const picker = page.getByRole("dialog")
-  await picker.getByRole("tab", { name: "Quick select" }).click()
-  await picker.getByRole("button", { name: presetLabel }).click()
-  await receipt.expectRange(presetLabel, { range: "3h" }, presetStart, now)
+  await receipt.expectSummaries([monthStart, monthEnd])
+
+  await chooseShortPreset(page, receipt.header, monthLabel)
+  await receipt.expectRange(
+    presetLabel,
+    { range: "3h" },
+    "2026-10-28 ~ 2026-10-28"
+  )
+  await receipt.expectSummaries([monthStart, monthEnd], [presetStart, now])
 })
 
 test("a receipt keeps a custom range applied from the picker", async ({
   page,
 }) => {
   const receipt = await openReceipt(page)
+  await receipt.expectSummaries([monthStart, monthEnd])
   await receipt.header.getByRole("button", { name: monthLabel }).click()
   const picker = page.getByRole("dialog")
   await picker.getByRole("button", { name: /October 19th, 2026/ }).click()
@@ -134,9 +160,9 @@ test("a receipt keeps a custom range applied from the picker", async ({
   await receipt.expectRange(
     "2026-10-01 00:00 ~ 2026-10-19 23:59",
     { from, to },
-    from,
-    to
+    "2026-10-01 ~ 2026-10-19"
   )
+  await receipt.expectSummaries([monthStart, monthEnd], [from, to])
 })
 
 test("an explicit preset survives opening a receipt and returning via browser history", async ({
@@ -144,12 +170,14 @@ test("an explicit preset survives opening a receipt and returning via browser hi
 }) => {
   const params = { range: "3h" }
   const receipt = await openReceipt(page, params)
-  await receipt.expectRange(presetLabel, params, presetStart, now)
+  await receipt.expectRange(presetLabel, params, "2026-10-28 ~ 2026-10-28")
+  await receipt.expectSummaries([presetStart, now])
 
   await page.getByRole("link", { name: "Settings", exact: true }).click()
   await expect(page).toHaveURL((url) => url.pathname === "/settings")
   await page.goBack()
-  await receipt.expectRange(presetLabel, params, presetStart, now)
+  await receipt.expectRange(presetLabel, params, "2026-10-28 ~ 2026-10-28")
+  await receipt.expectSummaries([presetStart, now])
 
   await page.getByRole("link", { name: "Settings", exact: true }).click()
   await page.getByRole("button", { name: "Help", exact: true }).click()
@@ -157,9 +185,9 @@ test("an explicit preset survives opening a receipt and returning via browser hi
   await receipt.expectRange(
     monthLabel,
     { from: monthStart, to: monthEnd },
-    monthStart,
-    monthEnd
+    "2026-10-01 ~ 2026-10-31"
   )
+  await receipt.expectSummaries([presetStart, now], [monthStart, monthEnd])
 })
 
 test("a custom deep link keeps both epoch bounds", async ({ page }) => {
@@ -170,7 +198,70 @@ test("a custom deep link keeps both epoch bounds", async ({ page }) => {
   await receipt.expectRange(
     "2026-10-02 10:00 ~ 2026-10-03 11:00",
     params,
-    from,
-    to
+    "2026-10-02 ~ 2026-10-03"
   )
+  await receipt.expectSummaries([from, to])
+})
+
+test.describe("near a local calendar month boundary", () => {
+  test.use({ timezoneId: "Asia/Shanghai" })
+
+  test("Monthly AI Review changes the open receipt to the full local month and Back restores the preset", async ({
+    page,
+  }) => {
+    // November 1, 01:00 in Shanghai is still October 31 in UTC.
+    const localNow = "2026-10-31T17:00:00.000Z"
+    const localMonthStart = "2026-10-31T16:00:00.000Z"
+    const localMonthEnd = "2026-11-30T15:59:59.000Z"
+    const localPresetStart = "2026-10-31T14:00:00.000Z"
+    const localMonthLabel = "2026-11-01 00:00 ~ 2026-11-30 23:59"
+    const localMonthParams = { from: localMonthStart, to: localMonthEnd }
+
+    const receipt = await openReceipt(page, {}, localNow)
+    await receipt.expectRange(
+      localMonthLabel,
+      localMonthParams,
+      "2026-11-01 ~ 2026-11-30"
+    )
+    await receipt.expectSummaries([localMonthStart, localMonthEnd])
+
+    await chooseShortPreset(page, receipt.header, localMonthLabel)
+    await receipt.expectRange(
+      presetLabel,
+      { range: "3h" },
+      "2026-10-31 ~ 2026-11-01"
+    )
+    await receipt.expectSummaries(
+      [localMonthStart, localMonthEnd],
+      [localPresetStart, localNow]
+    )
+    const shortReceiptUrl = page.url()
+
+    await page.getByRole("button", { name: "Help", exact: true }).click()
+    await page.getByRole("menuitem", { name: "Monthly AI Review" }).click()
+    await receipt.expectRange(
+      localMonthLabel,
+      localMonthParams,
+      "2026-11-01 ~ 2026-11-30"
+    )
+    await receipt.expectSummaries(
+      [localMonthStart, localMonthEnd],
+      [localPresetStart, localNow],
+      [localMonthStart, localMonthEnd]
+    )
+
+    await page.goBack()
+    await expect(page).toHaveURL(shortReceiptUrl)
+    await receipt.expectRange(
+      presetLabel,
+      { range: "3h" },
+      "2026-10-31 ~ 2026-11-01"
+    )
+    // The fixed clock keeps the short result within the query cache TTL.
+    await receipt.expectSummaries(
+      [localMonthStart, localMonthEnd],
+      [localPresetStart, localNow],
+      [localMonthStart, localMonthEnd]
+    )
+  })
 })
