@@ -1,4 +1,4 @@
-"""Open the installed candidate in stock Windows Desktop, then exercise its own binding API."""
+"""Open the installed candidate in stock Windows Desktop, then confirm the scoped grant in its embedded UI."""
 from __future__ import annotations
 
 import argparse
@@ -7,10 +7,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import sqlite3
 import subprocess
 import time
-from urllib.request import ProxyHandler, Request, build_opener
 from zipfile import ZipFile
 
 from minimax_candidate import MiniMaxOnboardingServer
@@ -19,7 +17,10 @@ from minimax_candidate import MiniMaxOnboardingServer
 COMPANION = "aivision-minimax-desktop"
 CORE = "aivision-minimax"
 TITLE = "AI Vision for MiniMax Code (PoC)"
-LOCAL_HTTP = build_opener(ProxyHandler({}))
+
+
+class DesktopSignInRequired(RuntimeError):
+    """The actual host requires an account before opening the Mini App."""
 
 
 def wait_for(description, read, timeout=45):
@@ -49,26 +50,6 @@ def install_plugins(dist, profile):
     return digest
 
 
-def dashboard(profile):
-    database = profile / "v2/sqlite/runtime-state.sqlite"
-    if not database.exists():
-        return
-    try:
-        with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=0.2) as db:
-            record = db.execute("SELECT preferred_port FROM local_runtime_liveboard_state WHERE plugin_id=?",
-                                (COMPANION,)).fetchone()
-    except sqlite3.OperationalError:
-        return
-    if record and isinstance(record[0], int) and 0 < record[0] < 65536:
-        url = f"http://127.0.0.1:{record[0]}"
-        try:
-            with LOCAL_HTTP.open(url + "/dashboard", timeout=1) as result:
-                if b"<h1>Connect to AI Vision</h1>" in result.read():
-                    return url
-        except OSError:
-            pass
-
-
 def click_named(window, names):
     from comtypes import COMError
     from pywinauto.uia_defines import NoPatternInterfaceError
@@ -92,6 +73,9 @@ def click_named(window, names):
             "known_controls": sorted({(info.control_type, info.name) for info in visible if info.name in safe}),
             "roles": dict(Counter(info.control_type for info in visible)),
         }, ensure_ascii=True))
+        labels = {info.name for info in visible}
+        if names == ["Mini App"] and {"Sign in", "Create an account or log in to continue"} <= labels:
+            raise DesktopSignInRequired("Signed Windows Desktop started. Mini App binding requires an authenticated Windows desktop.") from None
         raise
     try:
         control.iface_invoke.Invoke()
@@ -102,32 +86,48 @@ def click_named(window, names):
             control.click_input()
 
 
-def request(url, route, body=None):
-    payload = None if body is None else json.dumps(body).encode("utf-8")
-    headers = {"Content-Type": "application/json", "X-AIVision-MiniApp": "1"}
-    with LOCAL_HTTP.open(Request(url + route, data=payload, headers=headers), timeout=20) as response:
-        return json.load(response)
+def verify_binding(window, profile, server):
+    from pywinauto import Desktop
+    from win32con import GW_OWNER
+    from win32gui import GetWindow
 
-
-def verify_binding(url, profile, server):
-    if request(url, "/status")["binding"] is not None:
+    binding = profile / "aivision/minimax-code/ingest.json"
+    if binding.exists():
         raise AssertionError("Fresh host unexpectedly has a prior binding")
     identity = {"base_url": server.endpoint, "space_id": server.space_id, "agent_uuid": server.agent_uuid}
-    received = request(url, "/exchange", {**identity, "installation_token": server.installation_token})
-    binding = profile / "aivision/minimax-code/ingest.json"
-    if binding.exists() or received["binding"] or received["pending"]["space_id"] != server.space_id:
-        raise AssertionError("The grant did not remain pending before consent")
-    result = request(url, "/activate", {})
-    if (server.counts["exchanges"] != 1 or server.counts["confirmations"] != 1 or
-            any(result["binding"].get(key) != value for key, value in identity.items()) or
-            result["binding"]["collection_mode"] != "privacy" or not binding.is_file()):
+    grant_file = profile.parent / "loopback-authorization.json"
+    grant_file.write_text(json.dumps({**identity, "installation_token": server.installation_token}), encoding="utf-8")
+    try:
+        # MiniMax authenticates its own embedded webview. Use its file chooser
+        # and consent buttons exactly as an account holder would.
+        click_named(window, ["Or open an authorization JSON file"])
+        gui = Desktop(backend="uia")
+        dialog = wait_for("the Desktop's own Open dialog",
+                          lambda: next((w for w in gui.windows(class_name="#32770")
+                                        if w.process_id() == window.process_id() or
+                                        GetWindow(w.handle, GW_OWNER) == window.handle), None))
+        filename = wait_for("the Open dialog file name",
+                            lambda: next((c for c in dialog.descendants(control_type="Edit")
+                                          if c.element_info.name.rstrip(":") == "File name"), None))
+        filename.iface_value.SetValue(str(grant_file))
+        click_named(dialog, ["Open"])
+        click_named(window, ["Exchange authorization"])
+        wait_for("the loopback grant exchange", lambda: server.counts["exchanges"] == 1)
+        if binding.exists() or server.counts["confirmations"]:
+            raise AssertionError("The grant did not remain pending before consent")
+        click_named(window, ["Enable collection in this profile"])
+        wait_for("the loopback installation confirmation", lambda: server.counts["confirmations"] == 1)
+    finally:
+        grant_file.unlink(missing_ok=True)
+    saved = json.loads(binding.read_text(encoding="utf-8"))
+    if any(saved.get(key) != value for key, value in identity.items()) or saved.get("collection_mode") != "privacy":
         raise AssertionError("Desktop installation did not confirm the selected identity in Privacy mode")
     # Check the host has actually admitted the Mini App through its agent API.
     def admitted():
         for log in (profile / "v2/observability/logs").glob("runtime-*.log"):
             for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
                 if "Mini App Agent run" in line and all('"' + s + '"' in line for s in (COMPANION, "observe", "admission")):
-                    return request(url, "/status")["observer"] == "observing"
+                    return True
     wait_for("Desktop session.read observer admission", admitted)
 
 
@@ -145,28 +145,38 @@ def main():
     env = {**os.environ, "MINIMAX_DATA_DIR": str(profile), "MAVIS_DATA_DIR": str(profile)}
     app = subprocess.Popen([str(args.app), "--force-renderer-accessibility", "--lang=en-US",
                             "--user-data-dir=" + str(work / "electron")], env=env)
+    report = {"desktop_version": "3.1.19", "platform": "windows-x64", "source_sha": os.environ["SOURCE_SHA"],
+              "desktop_zip_sha256": digest, "native_window_opened": False, "miniapp_binding": "not reached"}
     window = None
     try:
         gui = Desktop(backend="uia")
         window = wait_for("the signed Desktop's own Windows window",
                           lambda: next((w for w in gui.windows(process=app.pid)
                                         if w.is_visible() and w.element_info.class_name == "Chrome_WidgetWin_1"), None), 75)
+        report["native_window_opened"] = True
         click_named(window, ["Mini App"])
         click_named(window, ["Installed"])
         click_named(window, ["Use · " + TITLE, "Open full app · " + TITLE])
-        url = wait_for("the candidate dashboard launched by Desktop", lambda: dashboard(profile))
+        report.update(installed_miniapp_opened_from_desktop=True, miniapp_binding="started")
         with MiniMaxOnboardingServer(args.plugins, args.dist) as server:
-            verify_binding(url, profile, server)
+            verify_binding(window, profile, server)
+        report.update(miniapp_binding="passed", loopback_market_exchange_and_confirmation=True,
+                      desktop_observer_admitted=True)
         # Both folders were input. Verify the host separately materialized the core hook plugin.
         hooks = profile / "v2/plugin-data/hooks" / CORE
         wait_for("Desktop registration of the common hook plugin", hooks.is_dir)
-        report = {"desktop_version": "3.1.19", "platform": "windows-x64", "source_sha": os.environ["SOURCE_SHA"],
-                  "desktop_zip_sha256": digest, "hooks_data_created_by_host": True,
-                  "installed_miniapp_opened_from_desktop": True, "loopback_market_exchange_and_confirmation": True,
-                  "desktop_observer_admitted": True}
+        report["hooks_data_created_by_host"] = True
+    except DesktopSignInRequired:
+        report["miniapp_binding"] = "blocked by Desktop sign-in"
+        raise
+    finally:
         (work / "result.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(json.dumps(report))
-    finally:
+        summary = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary:
+            with open(summary, "a", encoding="utf-8") as output:
+                print(f"Signed Windows Desktop window opened: {report['native_window_opened']}.", file=output)
+                print(f"Mini App binding: {report['miniapp_binding']}.", file=output)
         try:
             if window is not None:
                 try:
