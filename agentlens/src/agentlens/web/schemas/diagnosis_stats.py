@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from agentlens.domain.check_evidence import CheckExamples
 from agentlens.web.schemas.common import LocalDateTime
 
 
@@ -78,6 +79,7 @@ class DiagnosisTaskStats(BaseModel):
         "legacy_current_definition"
     )
     skip_reasons: dict[str, dict[str, int]] = Field(default_factory=dict)
+    check_examples: CheckExamples | None = None
     selector: DiagnosisSelectorStats | None = None
     global_: DiagnosisGlobalStats = Field(alias="global", serialization_alias="global")
 

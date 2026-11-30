@@ -8,7 +8,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from agentlens.domain.check_evidence import CheckExamples, read_check_examples
 from agentlens.domain.errors import InvalidTimeRange
+from agentlens.domain.scope import SHARED_SPACE_UUIDS
 from agentlens.domain.task_stats import TaskStats, canonical_task_stats
 from agentlens.infra.antcollector import AntcollectorClient
 from agentlens.infra.signoz.client import SignozClient
@@ -36,6 +38,11 @@ class TaskStatsSnapshot:
     end_time: datetime | None = None
     # Job 所属 Space；仅作为 span 属性 space_id 上报，不参与统计口径。
     space_uuid: str = ""
+    check_examples: CheckExamples | None = None
+
+
+def _examples_visible(owner_id: str, space_uuid: str | None) -> bool:
+    return bool(owner_id or (space_uuid and space_uuid not in SHARED_SPACE_UUIDS))
 
 
 def _esc(value: str) -> str:
@@ -178,6 +185,11 @@ class TaskStatsStore:
             "stats": stats,
         }
         attributes = {key: body[key] for key in body if key != "stats"}
+        # Older v3 readers strictly validate body.stats but ignore envelope additions.
+        if snapshot.check_examples and _examples_visible(snapshot.owner_id, snapshot.space_uuid):
+            examples = read_check_examples(snapshot.check_examples.model_dump(), stats)
+            if examples is not None:
+                body["check_examples"] = examples.model_dump()
         if snapshot.space_uuid:
             attributes["space_id"] = snapshot.space_uuid
         self.writer.write_span(
@@ -199,6 +211,7 @@ class TaskStatsStore:
         stats: TaskStats,
         business_time: datetime,
         owner_stats: dict[str, TaskStats] | None = None,
+        check_examples: dict[str, CheckExamples] | None = None,
         space_uuid: str = "",
     ) -> None:
         owners = sorted((owner_stats or {}).items())
@@ -232,6 +245,7 @@ class TaskStatsStore:
                 status=status,
                 stats_scope="global",
                 owner_id="",
+                check_examples=(check_examples or {}).get(""),
                 stats=stats,
                 period=business_time,
                 space_uuid=space_uuid,
@@ -252,6 +266,7 @@ class TaskStatsStore:
                         stats_scope="owner",
                         owner_id=owner_id,
                         stats=owner_snapshot_stats,
+                        check_examples=(check_examples or {}).get(owner_id),
                         period=business_time,
                         space_uuid=space_uuid,
                     )
@@ -417,6 +432,9 @@ class TaskStatsStore:
             stats_scope=stats_scope,
             owner_id=owner_id,
             stats=stats,
+            check_examples=read_check_examples(body.get("check_examples"), stats)
+            if _examples_visible(owner_id, _row_value(row, "space_id"))
+            else None,
             period=_period_from_row(row),
             end_time=_end_time_from_row(row),
         )

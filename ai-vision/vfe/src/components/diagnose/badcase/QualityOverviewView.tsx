@@ -31,6 +31,7 @@ import type {
   DiagnosisStatsDiagnoser,
   OverviewTraceEvidence,
 } from "../types"
+import { SkippedChecks } from "./SkippedChecks"
 import { CategoryCard, CategoryDetailSection } from "./overview/CategoryViews"
 import {
   categoryTrend,
@@ -661,10 +662,13 @@ export function QualityOverviewView({
   return (
     <div className="space-y-3">
       {displayedTask ? (
-        <DiagnosisScopeSummary
-          scope={scopeFromQuality(displayedTask)}
-          scoreUnavailable={displayedTask.global.score === null}
-        />
+        <>
+          <DiagnosisScopeSummary
+            scope={scopeFromQuality(displayedTask)}
+            scoreUnavailable={displayedTask.global.score === null}
+          />
+          <SkippedChecks key={displayedTask.task_uuid} task={displayedTask} />
+        </>
       ) : null}
       <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_minmax(0,5fr)]">
         <article

@@ -1640,6 +1640,37 @@
       "triggerReasons": "Trigger Reasons",
       "userQuery": "User Question"
     },
+    "skippedChecks": {
+      "title": "Skipped checks",
+      "historical": "This run has no trace-level skip details available. The specific missing item was not recorded for this view.",
+      "unspecified": "The specific evidence item was not recorded. Inspect the trace and the check’s input requirements.",
+      "redacted": "Use an approved trace with sufficient visible evidence, or choose a check that can use the available material.",
+      "budget": "Review the request budget before rerunning this check.",
+      "applicability": "Review which traces this check supports and choose a matching trace or check.",
+      "more": "Show {{count}} more",
+      "sample": "Details available for {{shown}} of {{total}} skipped checks.",
+      "judged": "Evaluated checks · sample of individual trace scores",
+      "score": "{{score}} / 100 · Metrics passed {{good}} / {{total}}",
+      "phase": {
+        "pre_evaluate": "Input screening",
+        "applicability": "Evidence check",
+        "evaluate": "During evaluation"
+      },
+      "material": {
+        "current_request": "Current request",
+        "final_response": "Final response",
+        "executed_artifact": "Delivery evidence",
+        "observed_fact_comparison": "Observed execution result",
+        "provided_context": "Provided context"
+      },
+      "help": {
+        "current_request": "Record the current user request and its source span.",
+        "final_response": "Record the final user-visible response and its source span.",
+        "executed_artifact": "Delivery evidence is missing. Inspect the tool step for a recorded successful file write with its target, content and result, or a verification command and its outcome. To assess the response text alone, use Text Response Check.",
+        "observed_fact_comparison": "Record the command or tool call and a result that can be matched to the claim in the final response.",
+        "provided_context": "Record the reference material actually supplied to the model and its source."
+      }
+    },
     "scope": {
       "title": "Scope of this batch",
       "selected": "Selected {{value}} Traces",

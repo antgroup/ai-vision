@@ -1815,3 +1815,33 @@ Only this explicit runtime enables imports/files/reference tests; absent fields 
 semantics. UTF-8/base64 materials are bounded to 20 files, 256 KiB each and 512 KiB total decoded.
 Unknown runtime IDs, invalid/mismatched hashes and unsafe paths are validation failures. Execution
 requires a qualified compatible sandbox and never falls back locally. See [runtime details](diagnoser/sandbox.md).
+
+### Trace-level explanations for skipped checks
+
+A frozen v3 quality point can include `check_examples`. Its optional lists use
+the same attempt, task and owner scope as the counters. Each list retains the
+first 20 eligible trace/check pairs in worker order. Use `skip_reasons` for
+the complete number of skipped checks (one per diagnoser, even for multi-metric
+checks). Individual metric skips are counted in `global.categories` as before.
+
+- `skipped[]` contains `trace_id`, `diagnoser_uuid`, `phase` (pre_evaluate,
+  applicability or evaluate), a safe reason code and an `evidence` list.
+  Core gates can identify current_request, final_response, executed_artifact,
+  observed_fact_comparison and provided_context. The list describes the gate that
+  stopped execution. An empty list means the specific item was not recorded.
+- `evaluated[]` contains the two IDs and good/bad metric counts for individually
+  completed quality checks. The individual score uses that check's fully judged
+  metrics. Partial batch scores still follow the frozen lightweight-v1 policy.
+- Both lists contain only identifiers, enums and counts. IDs are restricted to
+  1–128 ASCII letters, digits, dots, underscores, colons or hyphens. Unsupported
+  identifiers retain their counters. Unknown executor reasons map to `other`.
+  Names come from the same task's frozen definitions. The service never fetches
+  current traces, records or current check definitions to reconstruct examples.
+
+The worker writes the optional field beside `stats` in the terminal telemetry
+span body, after the terminal attempt fence. OceanBase Task stats and the
+canonical v3 counter object keep their existing shape. Older v3 readers ignore
+the envelope extension. New readers can consume older writers: an absent or
+invalid extension leaves counts and scores available with unknown detail.
+A global span for a shared or unidentified space contains no examples. Owner
+spans contain only that owner's examples, with their own retention limit.

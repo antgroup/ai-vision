@@ -336,7 +336,28 @@ export interface DiagnosisStatsCategory {
   diagnosers: DiagnosisStatsDiagnoser[]
 }
 
+export interface CheckIdentity {
+  trace_id: string
+  diagnoser_uuid: string
+}
+
+export interface SkippedCheck extends CheckIdentity {
+  phase: "pre_evaluate" | "applicability" | "evaluate"
+  reason: string
+  evidence: Array<
+    | "current_request"
+    | "final_response"
+    | "executed_artifact"
+    | "observed_fact_comparison"
+    | "provided_context"
+  >
+}
+
 export interface DiagnosisStatsTask {
+  check_examples?: {
+    skipped: SkippedCheck[]
+    evaluated: Array<CheckIdentity & { good: number; bad: number }>
+  } | null
   task_uuid: string
   time: string
   target_type: "trace"

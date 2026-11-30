@@ -95,8 +95,21 @@ def test_known_schema_historical_revision_exposes_only_safe_definition_metadata(
         creator=None,
         modifier=None,
         execution_snapshot=snapshot,
+        stats={
+            "skip_reasons": {
+                "dg-old": {
+                    "missing_required_evidence: private text": 1,
+                    "private reason": 2,
+                    "another private reason": 1,
+                    "legacy_query_input_missing_or_blank": 1,
+                }
+            }
+        },
     )
     result = _out(task)
+    assert result.stats["skip_reasons"] == {
+        "dg-old": {"other": 3, "query_missing_or_blank": 1, "missing_required_evidence": 1}
+    }
     assert result.definition_source == "task_snapshot"
     assert result.diagnoser_definitions["dg-old"]["name"] == "Historical label"
     assert result.diagnoser_definitions["dg-old"]["revision"] == "0.9.0"

@@ -1640,6 +1640,37 @@
       "triggerReasons": "触发依据",
       "userQuery": "用户问题"
     },
+    "skippedChecks": {
+      "title": "跳过的检查",
+      "historical": "本次运行没有可展示的逐条跳过详情，无法确定具体缺少哪项证据。",
+      "unspecified": "未记录具体证据项。请查看轨迹并核对检查所需的输入。",
+      "redacted": "请选择有权使用且可见证据充分的轨迹，或选择适合现有材料的检查。",
+      "budget": "重新运行前请核对诊断请求预算。",
+      "applicability": "请核对检查支持的轨迹类型，选择匹配的轨迹或检查。",
+      "more": "再显示 {{count}} 项",
+      "sample": "共跳过 {{total}} 次检查，其中 {{shown}} 次有可用详情。",
+      "judged": "已评估的检查 · 单条轨迹得分示例",
+      "score": "{{score}} / 100 分 · {{total}} 项指标中 {{good}} 项通过",
+      "phase": {
+        "pre_evaluate": "输入筛选",
+        "applicability": "证据检查",
+        "evaluate": "执行检查时"
+      },
+      "material": {
+        "current_request": "当前请求",
+        "final_response": "最终回复",
+        "executed_artifact": "交付证据",
+        "observed_fact_comparison": "实际执行结果",
+        "provided_context": "提供给模型的上下文"
+      },
+      "help": {
+        "current_request": "请记录当前用户请求及其来源 Span。",
+        "final_response": "请记录用户可见的最终回复及其来源 Span。",
+        "executed_artifact": "缺少交付证据。请检查工具调用步骤，确认是否记录了成功写入文件的目标、内容与结果，或验证命令及其结果。若只评估回复文本，可使用文本回应检查。",
+        "observed_fact_comparison": "请记录命令或工具调用，以及可与最终回复中的陈述对应的实际结果。",
+        "provided_context": "请记录实际提供给模型的参考材料及其来源。"
+      }
+    },
     "scope": {
       "title": "本次检查范围",
       "selected": "选定 {{value}} 条轨迹",

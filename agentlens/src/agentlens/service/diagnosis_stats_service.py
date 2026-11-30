@@ -163,6 +163,9 @@ class DiagnosisStatsService:
             if snapshot.stats.get("schema_version") == 3
             else "legacy_current_definition",
             "skip_reasons": snapshot.stats.get("skip_reasons", {}),
+            "check_examples": snapshot.check_examples.model_dump()
+            if snapshot.check_examples
+            else None,
             "global": {
                 "score": _score(global_ratio),
                 "categories": category_nodes,
