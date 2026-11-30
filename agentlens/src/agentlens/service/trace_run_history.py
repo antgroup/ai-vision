@@ -6,6 +6,7 @@ from agentlens.domain.errors import ExternalUnavailable, Validation
 from agentlens.domain.task_stats import canonical_task_stats
 from agentlens.infra.ob.models import JobModel, TaskModel
 from agentlens.infra.signoz.client import SignozQueryError
+from agentlens.service.datasource.signoz import DATASET_SCOPE_FIELDS
 from agentlens.service.execution_snapshot import snapshot_definitions
 from agentlens.service.quick_runs import MANAGED_BY
 
@@ -33,6 +34,29 @@ def _all_skipped(stats, definition, selection_size):
     )
 
 
+def _matches_source(spec, accepted, space_uuid):
+    # The explicit worker query reads a table and the three column/value pairs.
+    # Relative time and custom query filters do not participate in that read.
+    if not isinstance(spec, dict) or not isinstance(accepted, dict):
+        return False
+    query, expected_query = spec.get("query"), accepted.get("query")
+    return (
+        spec.get("space_filter") == space_uuid
+        and isinstance(query, dict)
+        and isinstance(expected_query, dict)
+        and bool(query.get("table"))
+        and query["table"] == expected_query.get("table")
+        and spec.get("runtime_type") == accepted.get("runtime_type")
+        and all(
+            isinstance(accepted.get(key), str)
+            and accepted[key].strip()
+            and spec.get(key) == accepted[key]
+            for pair in DATASET_SCOPE_FIELDS
+            for key in pair
+        )
+    )
+
+
 def _matches_snapshot(snapshot, receipt, space_uuid, agent_uuid):
     if not isinstance(snapshot, dict):
         return False
@@ -49,13 +73,17 @@ def _matches_snapshot(snapshot, receipt, space_uuid, agent_uuid):
         and job.get("space_uuid") == dataset.get("space_uuid") == space_uuid
         and job.get("agent_uuid") == dataset.get("agent_uuid") == agent_uuid
         and policy.get("kind") in ("bounded_core_v1", "bounded_diagnosis_v1")
+        and dataset.get("type") == "signoz"
+        and _matches_source(spec, receipt["dataset_spec"], space_uuid)
         and isinstance(selection, dict)
         and selection.get("mode") == "explicit"
         and selection.get("trace_ids") == policy.get("fixed_trace_ids") == receipt["trace_ids"]
     )
 
 
-def trace_run_history(session, records, *, space_uuid, agent_uuid, trace_id, receipts):
+def trace_run_history(
+    session, records, *, record_detail, space_uuid, agent_uuid, trace_id, receipts
+):
     requested = {r["task_uuid"]: r for r in receipts}
     stmt = (
         select(TaskModel, JobModel)
@@ -115,6 +143,10 @@ def trace_run_history(session, records, *, space_uuid, agent_uuid, trace_id, rec
         )
     except SignozQueryError as exc:
         raise ExternalUnavailable("Diagnosis record history unavailable") from exc
-    for identity, row in evidence.items():
-        checks_by_identity[identity].update(outcome=row["verdict"], record_uuid=row["uuid"])
+    for identity, record in evidence.items():
+        try:
+            detail = record_detail(record)
+        except (ValueError, TypeError, KeyError):
+            continue
+        checks_by_identity[identity].update(outcome=detail.verdict.value, record_uuid=detail.uuid)
     return items

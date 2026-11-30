@@ -147,7 +147,13 @@ class QuickRunDatabaseTests(TestCase):
                 agent=self.agent,
                 request_id=str(uuid4()),
                 canonical_input={"trace_ids": ids},
-                resolved_plan={},
+                resolved_plan={
+                    "dataset_spec": {
+                        "space_filter": self.space.uuid,
+                        "username": self.agent.observation_subject_binding.subject_id,
+                        "query": {"table": "historical_traces"},
+                    }
+                },
                 provisioning_step=kwargs.pop("provisioning_step", "accepted"),
                 **kwargs,
             )
@@ -208,6 +214,7 @@ class QuickRunDatabaseTests(TestCase):
             r = json["receipts"][0]
             self.assertIn(r["receipt_uuid"], (first.uuid, second.uuid))
             self.assertIn("A:1.2", r["trace_ids"])
+            self.assertEqual(r["dataset_spec"], first.resolved_plan["dataset_spec"])
             return {r["task_uuid"]: {"status": "succeeded", "checks": []}}
 
         self.gateway.side_effect = summaries
@@ -303,6 +310,30 @@ class QuickRunDatabaseTests(TestCase):
         result = submit(self.user, self.space.uuid, self.agent.uuid, self.body)
         self.assertEqual(result["task_uuid"], receipt.task_uuid)
         self.assertEqual(len(self.created), 1)
+
+    def test_history_rechecks_accepted_source_space_and_observation_subject(self):
+        submit(self.user, self.space.uuid, self.agent.uuid, self.body)
+        receipt = DiagnosisQuickRunRequest.objects.get()
+        spec = receipt.resolved_plan["dataset_spec"]
+        url = self.base + "/runs/trace-history"
+        params = {"agent_uuid": self.agent.uuid, "trace_id": "trace-a"}
+        self.gateway.reset_mock()
+        for field, value in (
+            ("space_filter", None),
+            ("space_filter", "other-space"),
+            ("username", "other-subject"),
+        ):
+            with self.subTest(field=field, value=value):
+                altered = dict(spec)
+                if value is None:
+                    del altered[field]
+                else:
+                    altered[field] = value
+                DiagnosisQuickRunRequest.objects.filter(pk=receipt.pk).update(
+                    resolved_plan=receipt.resolved_plan | {"dataset_spec": altered}
+                )
+                self.assertEqual(self.client.get(url, params).data["data"]["items"], [])
+        self.gateway.assert_not_called()
 
     def test_delayed_retry_is_newest_by_task_schedule(self):
         def fail_create(method, path, **kwargs):

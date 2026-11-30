@@ -1572,13 +1572,18 @@ Task safe diagnoser metadata 可额外带 builtin_key/canonical_variant/prompt_v
 
 The internal platform-token endpoint `POST /api/v1/runs/trace-history` accepts
 `space_uuid`, `agent_uuid`, `trace_id`, and 1–20 platform-authorized receipts.
-Each receipt supplies `receipt_uuid`, `dataset_uuid`, `job_uuid`, `task_uuid`
-and the full fixed `trace_ids` selection. AgentLens joins those exact Tasks to
-their Jobs, validates the managed receipt, frozen Job and Dataset scope, and both frozen selections, then
-reads matching trace Record identifiers and verdicts in one telemetry query
-using the existing 90-day Record detail window. The result is keyed by Task
-UUID and contains its status and a check list. An expired Task or mismatched
-receipt is omitted. Explicit Record Spaces must match before version selection.
+Each receipt supplies `receipt_uuid`, `dataset_uuid`, `job_uuid`, `task_uuid`,
+the full fixed `trace_ids` and the accepted plan's `dataset_spec`. AgentLens
+validates the frozen Job, Dataset, selections, source table, runtime and the
+Space, observation subject and product column/value pairs used by the worker.
+An expired Task or inconsistent source or receipt is omitted.
+
+One telemetry query finds candidate Record UUIDs for the exact trace and Tasks.
+For those UUIDs it resolves the same tenant, Record type, 90-day window and
+descending attempt/period order as standard Record detail. Only a unique latest
+version with a readable canonical detail, consistent envelope, matching Space
+and exact check identity supplies a verdict and link. A tied latest version or
+mismatched detail leaves the check without Record evidence.
 A recorded single-trace check skip remains visible when another projection was
 incomplete. Multi-trace selections require complete all-skipped coverage to
 prove a skip without a Record. Mixed counters leave the outcome unknown.

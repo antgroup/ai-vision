@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 
 from django.core import signing
-from django.db.models import Q
+from django.db.models import F, Q
 
 from apps.core.models import DiagnosisRunTrace
 from apps.core.permissions.constants import DIAGNOSIS_READ
@@ -47,7 +47,9 @@ def trace_history(user, space_id, params):
             Q(scheduled_at__lt=before) | Q(scheduled_at=before, receipt_id__lt=pk)
         )
     page = list(
-        rows.order_by("-scheduled_at", "-receipt_id").only(
+        rows.annotate(dataset_spec=F("receipt__resolved_plan__dataset_spec"))
+        .order_by("-scheduled_at", "-receipt_id")
+        .only(
             "scheduled_at",
             "receipt__uuid",
             "receipt__job_uuid",
@@ -69,7 +71,14 @@ def trace_history(user, space_id, params):
     for row in page:
         receipt = row.receipt
         ids = receipt.canonical_input.get("trace_ids")
-        if not isinstance(ids, list) or trace_id not in ids:
+        spec = row.dataset_spec
+        if (
+            not isinstance(ids, list)
+            or trace_id not in ids
+            or not isinstance(spec, dict)
+            or spec.get("space_filter") != str(ctx.space.uuid)
+            or spec.get("username") != agent.observation_subject_binding.subject_id
+        ):
             continue
         schedules[receipt.task_uuid] = row.scheduled_at
         receipts.append(
@@ -79,6 +88,7 @@ def trace_history(user, space_id, params):
                 "task_uuid": receipt.task_uuid,
                 "dataset_uuid": receipt.dataset_uuid,
                 "trace_ids": ids,
+                "dataset_spec": spec,
             }
         )
     items = []

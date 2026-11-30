@@ -59,8 +59,13 @@ returns an error so the caller can retry.
 
 Each item contains `scheduled_at`, `job_uuid`, `task_uuid`, Task `status`, and
 a `checks` list. A check has a frozen name when available, the Diagnoser UUID,
-a trace outcome and a nullable Record UUID. A visible current-attempt Record
-supplies the verdict. Each explicit recorded Space must match. A legacy Record
+a trace outcome and a nullable Record UUID. The accepted source Space and
+observation subject must match the authorized binding, and the worker's frozen
+table, runtime and source predicates must match the accepted plan.
+A Record supplies a verdict and link only when the standard detail GET resolves
+a unique latest version for the exact check, Task attempt and trace.
+The promoted identity and verdict must agree with the readable canonical body.
+Each explicit recorded Space must match. A legacy Record
 with no Space requires exact Job, Task, attempt, trace and check identities.
 A completed single-trace check with recorded skip counters yields `skipped`,
 including when a separate source projection was incomplete. For multiple

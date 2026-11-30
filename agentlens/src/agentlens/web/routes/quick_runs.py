@@ -22,6 +22,7 @@ from agentlens.service.trace_run_history import trace_run_history
 from agentlens.web.deps import SessionDep, SettingsDep, get_record_store, get_trace_store
 from agentlens.web.routes.diagnoser import TableDep, ensure_diagnoser_presets
 from agentlens.web.schemas.common import LocalDateTime
+from agentlens.web.schemas.diagnosis_record import record_detail_out
 
 router = APIRouter(prefix="/api/v1/quick-runs", tags=["quick-runs"])
 diagnosis_runs_router = APIRouter(prefix="/api/v1/runs", tags=["diagnosis-runs"])
@@ -153,6 +154,7 @@ def validate(payload: ValidateInput, session: SessionDep, traces: TraceDep):
 
 
 class HistoryReceipt(BaseModel):
+    dataset_spec: dict
     receipt_uuid: str = Field(pattern=r"^[a-f0-9]{32}$")
     job_uuid: str = Field(pattern=r"^[a-f0-9]{32}$")
     task_uuid: str = Field(pattern=r"^[a-f0-9]{32}$")
@@ -173,4 +175,6 @@ def history(
     session: SessionDep,
     records: Annotated[DiagnosisRecordStore, Depends(get_record_store)],
 ):
-    return trace_run_history(session, records, **payload.model_dump())
+    return trace_run_history(
+        session, records, record_detail=record_detail_out, **payload.model_dump()
+    )
