@@ -78,10 +78,12 @@ export const router = createBrowserRouter([
   },
   {
     path: "/trace-link",
+    handle: { allowLinkTheme: true },
     element: <TraceLinkPage />,
   },
   {
     path: "/observation-link",
+    handle: { allowLinkTheme: true },
     element: <ObservationLinkPage />,
   },
   {
