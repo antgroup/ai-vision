@@ -6,6 +6,7 @@ Contributions through usage feedback, issues, reproductions, documentation, test
 
 - Usage questions or defects: check existing [issues](https://github.com/antgroup/ai-vision/issues), then use the [bug report form](https://github.com/antgroup/ai-vision/issues/new?template=1-bug-report.yml) to describe the scenario, minimal reproduction, expected and actual results, environment, and actual version. If the version cannot be determined, write `unknown` and explain why.
 - Feature requests: use the [feature request form](https://github.com/antgroup/ai-vision/issues/new?template=2-feature-request.yml) to explain the use case and desired outcome. Blank issues remain available for questions and other feedback; reporting does not commit you to implementing a fix.
+- To help look after an area on an ongoing basis, read about [project Members](GOVERNANCE.md#project-members) and use the [Member nomination form](https://github.com/antgroup/ai-vision/issues/new?template=3-member-nomination.yml). Self-nominations are welcome.
 - Focused fixes, tests, and documentation corrections: use or open a related issue, then submit a focused PR. An RFC is not required first.
 - Cross-component protocols, public contracts, major architecture changes, or governance changes: align on scope and tradeoffs in an issue or RFC first. See the [RFC index](docs/rfcs/README.md) for process proposals. Existing [AgentLens ADRs](agentlens/docs/adr/README.md) retain their structure.
 
@@ -63,7 +64,7 @@ Reviewers follow [REVIEW.md](REVIEW.md), separating required fixes from non-bloc
 
 ## Create an issue or PR
 
-Use the [issue forms](https://github.com/antgroup/ai-vision/issues/new/choose) on the web. For CLI or API submissions, mirror the required fields in the [bug form](.github/ISSUE_TEMPLATE/1-bug-report.yml) or [feature form](.github/ISSUE_TEMPLATE/2-feature-request.yml) as Markdown headings. Use a specific title, verify any version and reproduction information, and state what is unknown. Optional fields can be omitted. Follow the [security policy](SECURITY.md) when reporting a vulnerability.
+Use the [issue forms](https://github.com/antgroup/ai-vision/issues/new/choose) on the web. For CLI or API submissions, mirror the required fields of the appropriate form as Markdown headings. Use the [bug report](.github/ISSUE_TEMPLATE/1-bug-report.yml), [feature request](.github/ISSUE_TEMPLATE/2-feature-request.yml), or [Member nomination](.github/ISSUE_TEMPLATE/3-member-nomination.yml). Use a specific title, verify any version and reproduction information, and state what is unknown. Optional fields can be omitted. Follow the [security policy](SECURITY.md) when reporting a vulnerability.
 
 For every PR, reference at least one existing issue in this repository in the [PR body](.github/PULL_REQUEST_TEMPLATE.md). Use `Refs #123` for related or partially addressed work, including PRs to non-default branches. Use `Closes #123` when a PR to the default branch fully resolves that issue. Release and backmerge PRs can reuse the relevant tracking issue, even after it closes. Small changes can use short natural sentences. For example, a docs change can report the paths and links checked and indicate whether example commands were run.
 

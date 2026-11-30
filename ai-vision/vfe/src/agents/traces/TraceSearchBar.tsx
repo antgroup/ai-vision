@@ -416,7 +416,7 @@ export const TraceSearchBar = forwardRef<
         >
           <DialogContent
             size="detail"
-            className="gap-0 bg-transparent p-0 shadow-none ring-0 duration-100"
+            className="gap-0 overflow-hidden bg-transparent p-0 shadow-none ring-0 duration-100"
             showCloseButton={false}
             onOpenAutoFocus={(event) => event.preventDefault()}
             onEscapeKeyDown={(event) => {

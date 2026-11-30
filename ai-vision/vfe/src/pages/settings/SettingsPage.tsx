@@ -289,7 +289,7 @@ function SpaceSettingsPage() {
     setNameSaving(true)
     setNameConfirmOpen(false)
     try {
-      const res = await api.put<{ code: number; message?: string }>(
+      const res = await api.patch<{ code: number; message?: string }>(
         `/spaces/${spaceId}/settings`,
         { name: trimmed }
       )

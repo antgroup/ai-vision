@@ -58,6 +58,9 @@ type TimeFilterState = {
   queryRefreshTick: number
   /** Incremented only when the user clicks manual refresh */
   manualRefreshTick: number
+  /** Last refresh admitted by the Trace list, retained across route changes */
+  traceListRefreshTick: number
+  admitTraceListRefresh: () => void
   /** Select a preset time range */
   setTimeRange: (range: string) => void
   /** Set a custom time range */
@@ -202,6 +205,10 @@ function TimeFilterProviderInner({
   const [refreshTick, setRefreshTick] = useState(0)
   const [queryRefreshTick, setQueryRefreshTick] = useState(0)
   const [manualRefreshTick, setManualRefreshTick] = useState(0)
+  const [traceListRefreshTick, setTraceListRefreshTick] = useState(0)
+  const admitTraceListRefresh = useCallback(() => {
+    setTraceListRefreshTick((tick) => tick + 1)
+  }, [])
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const lastRefreshRef = useRef(0)
 
@@ -336,6 +343,8 @@ function TimeFilterProviderInner({
         refreshTick,
         queryRefreshTick,
         manualRefreshTick,
+        traceListRefreshTick,
+        admitTraceListRefresh,
         setTimeRange,
         setCustomTime,
         setRefreshInterval,

@@ -199,8 +199,14 @@ export async function mcpPage(
   {
     traceDetail = false,
     spaceRole = 1,
+    spacePermissions = [],
     navigate = true,
-  }: { traceDetail?: boolean; spaceRole?: number; navigate?: boolean } = {}
+  }: {
+    traceDetail?: boolean
+    spaceRole?: number
+    spacePermissions?: string[]
+    navigate?: boolean
+  } = {}
 ) {
   let configs: Record<string, unknown>[] = traceDetail
     ? [
@@ -296,7 +302,7 @@ export async function mcpPage(
             status: 1,
             gmt_create: time(0),
             role: spaceRole,
-            permissions: [],
+            permissions: spacePermissions,
             collaboration_enabled: true,
           },
         ],

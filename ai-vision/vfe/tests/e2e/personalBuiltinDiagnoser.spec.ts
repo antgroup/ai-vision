@@ -254,6 +254,130 @@ test("a personal-space manager can restore a threshold and copy its rule", async
   ])
 })
 
+for (const mode of ["llm", "rule"] as const) {
+  for (const reopen of [false, true]) {
+    test(`late ${mode} save refreshes the list and preserves ${reopen ? "a reopened editor" : "another editor"}`, async ({
+      page,
+    }, info) => {
+      const itemA: DiagnoserDTO = {
+        ...latencyRule,
+        uuid: "diagnoser-a",
+        name: "Diagnoser A",
+        description: "Original A",
+        type: "custom",
+        mode,
+        spec: {
+          category: "outcome",
+          scenario: "common",
+          ...(mode === "llm"
+            ? { prompt: "Evaluate the outcome." }
+            : { code: "def diagnose(data):\n    return []" }),
+        },
+      }
+      const itemB = {
+        ...itemA,
+        uuid: "diagnoser-b",
+        name: "Diagnoser B",
+        description: "Original B",
+      }
+      const items = [itemA, itemB]
+      const saveGate = Promise.withResolvers<void>()
+      const writes: string[] = []
+      const locale = "en-US"
+      const text = (key: string) => uiText(locale, key)
+      await prepareSpace(page, ["diagnosis.read", "diagnosis.manage"], {
+        language: locale,
+      })
+      await page.setViewportSize({ width: 1440, height: 1000 })
+      await page.route(
+        "**/api/v1/spaces/space-a/diagnose/**",
+        async (route) => {
+          const request = route.request()
+          const { pathname } = new URL(request.url())
+          const ok = (data: unknown) =>
+            route.fulfill({ json: { code: 0, message: "success", data } })
+          if (request.method() === "PATCH") {
+            const item = items.find((item) =>
+              pathname.endsWith(`/${item.uuid}`)
+            )
+            if (!item) return route.fulfill({ status: 404 })
+            writes.push(item.uuid)
+            if (writes.length === 1) await saveGate.promise
+            item.description = request.postDataJSON().description
+            return ok(item)
+          }
+          if (pathname.endsWith("/diagnosers"))
+            return ok({ items, total: items.length })
+          if (pathname.endsWith("/trace-sample")) return ok({ samples: [] })
+          return ok({ items: [], total: 0 })
+        }
+      )
+
+      const dialog = page.getByRole("dialog", {
+        name: text("diagnose.diagnoser.form.editTitle"),
+      })
+      const description = dialog.getByPlaceholder(
+        text("diagnose.diagnoser.llm.descriptionPlaceholder")
+      )
+      const save = dialog.getByRole("button", {
+        name: text("common.save"),
+        exact: true,
+      })
+      const close = dialog.getByRole("button", {
+        name: text("common.close"),
+        exact: true,
+      })
+
+      const edit = async (item: DiagnoserDTO) => {
+        await page
+          .getByRole("heading", { name: item.name, exact: true })
+          .locator("..")
+          .getByRole("button")
+          .click()
+        await page
+          .getByRole("menuitem", { name: text("common.edit"), exact: true })
+          .click()
+        await expect(description).toHaveValue(item.description)
+      }
+      const savedDescription = "Saved A from the first opening"
+      const draft = "Draft from the current opening"
+      const currentItem = reopen ? itemA : itemB
+
+      await page.goto(routeUrl)
+      try {
+        await edit(itemA)
+        await description.fill(savedDescription)
+        await save.click()
+        await expect.poll(() => writes.slice()).toEqual([itemA.uuid])
+        await close.click()
+        await expect(dialog).toBeHidden()
+        await edit(currentItem)
+        await description.fill(draft)
+      } finally {
+        saveGate.resolve()
+      }
+
+      await expect(
+        page.getByText(savedDescription, { exact: true })
+      ).toBeVisible()
+      if (!reopen) {
+        await page.screenshot({
+          path: info.outputPath(`late-${mode}-save.png`),
+          animations: "disabled",
+        })
+      }
+      await expect(dialog).toBeVisible()
+      await expect(description).toHaveValue(draft)
+      await save.click()
+      await expect(dialog).toBeHidden()
+      await expect(
+        page.getByText(draft, { exact: true }).and(page.locator("p"))
+      ).toBeVisible()
+      expect(writes).toEqual([itemA.uuid, currentItem.uuid])
+    })
+  }
+}
+
 const jobRoute = "/diagnose-jobs?spaceId=space-a&agent=Codex&agent_uuid=agent"
 const schedule: JobDTO = {
   uuid: "built-in-schedule",

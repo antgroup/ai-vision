@@ -9,6 +9,7 @@ This agreement takes effect when the PR introducing it receives approval from at
 | Participant | Current responsibility |
 |---|---|
 | Users and contributors | Report problems, provide reproductions or improvements, and take responsibility for submitted content and validation claims |
+| [Project Members](#project-members) | Help triage reports, verify fixes, and support contributors in an agreed area |
 | Relevant maintainers | Triage issues, review changes, confirm component contracts and validation scope, and follow up on regressions |
 | Core maintainers | Coordinate direction across components, resolve disagreements, assign maintenance responsibilities, and plan releases |
 | Release lead | Assemble the release scope, artifact validation, release notes, and open issues; carry out the approved release |
@@ -35,7 +36,7 @@ Record confirmations only after the people involved consent to the responsibilit
 
 ## Contributions and decisions
 
-- Submit focused PRs for routine fixes, tests, and documentation. `main` is currently the baseline and default target. See [CONTRIBUTING.md](CONTRIBUTING.md) for the contribution process.
+- Submit focused PRs for routine fixes, tests, and documentation. Follow the [contribution guide](CONTRIBUTING.md#branches-and-prs) for the current PR target.
 - Before merging, obtain review from at least one relevant maintainer other than the author, using [REVIEW.md](REVIEW.md). For changes spanning components, ask the relevant maintainers to confirm interfaces and impact. One person may review multiple components they understand. Existing maintainers arrange suitable reviewers.
 - Authors provide validation, results, and unverified scope that correspond to the change. Visible UI changes need real screenshots; interaction changes need behavioral assertions or a recording. The contribution guide defines when each applies.
 - Align on cross-component protocols, public compatibility commitments, major architecture changes, or governance changes through an issue or RFC before implementation. Record the decision maker, rationale, scope, and effective conditions in the PR or discussion. Routine changes do not require an RFC.
@@ -52,6 +53,32 @@ Each product version has one GitHub Release body. Stable release notes use Engli
 Issue handling should state the next step and responsible scope. Link fixes to their PRs, validation, and the version containing them. When closing an issue, distinguish what maintainers have verified from environments still awaiting user confirmation. Explain why a request is declined or when it could be reopened.
 
 Follow the [Code of Conduct](CODE_OF_CONDUCT.md) in project collaboration. Use the [security reporting guide](SECURITY.md) for vulnerabilities. Both follow this working agreement's acceptance conditions. Private report handlers and contact routes remain pending confirmation above; these documents do not activate a service or appoint recipients. Keep incident details, credentials, and exploit information out of public issues and PRs.
+
+## Project Members
+
+The Member process takes effect when a core maintainer other than the author explicitly approves the policy PR linked from [the proposal](https://github.com/antgroup/ai-vision/issues/107) and the PR merges into the repository's default branch.
+
+A Member is a contributor who agrees to help look after an area of `antgroup/ai-vision`. For example, a Member helping with frontend regressions might ask a reporter for reproduction steps, verify a fix, and follow up with the reporter. Members can also guide new contributors and review PRs in an advisory capacity. Useful work on issues, documentation, tests, code, and community support all counts. Look for repeated contributions and follow-through in the proposed area. There is no minimum PR count or tenure.
+
+### Nominate a Member
+
+1. **Agree on the scope.** Contributors can nominate themselves. Anyone proposing someone else first obtains their consent to a public nomination. Open a [Member nomination](https://github.com/antgroup/ai-vision/issues/new?template=3-member-nomination.yml) with the candidate's handle, links to their work, and the responsibilities they are willing to take on. The candidate confirms the scope in the issue. A self-nomination already records that confirmation.
+2. **Find a sponsor.** A current maintainer familiar with the work comments in the issue, explains why the evidence supports the proposed scope, and agrees to help the Member get started. A candidate can ask for a sponsor in the nomination.
+3. **Record the decision.** A core maintainer other than the candidate or sponsor considers the evidence and any concerns. They record approval, deferral, or decline with a reason in the issue. For approval, they state the agreed scope and effective date. For a deferral, they explain what would support reconsideration. The sponsor adds the approved appointment to the roster below by PR.
+
+### Access and handoff
+
+After a nomination is approved, an authorized administrator checks the Member's effective access to `antgroup/ai-vision`. The standard repository role for a Member is **Triage**. If existing access already covers Triage, record that verification in the nomination issue. Otherwise, invite someone outside the `antgroup` organization to this repository as an [outside collaborator](https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-outside-collaborators/adding-outside-collaborators-to-repositories-in-your-organization) and explicitly select Triage. For an organization member, grant Triage on this repository. Record a new invitation as pending, then confirm effective access in the issue once the Member accepts.
+
+Triage applies across the repository. Members use it within their agreed area to apply existing labels, assign issues and PRs, request reviews, and close or reopen reports. They can submit advisory reviews. Required PR approvals, pushes, merges, and release publication require higher permissions. See [GitHub's repository roles](https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-repository-roles/repository-roles-for-an-organization) and the project's [triage commands](CONTRIBUTING.md#use-slash-commands).
+
+If the agreed work requires **Write**, such as pushing updates to a shared branch in this repository, a core maintainer other than the candidate or sponsor may authorize it in the nomination issue at appointment or later. Record the reason and agreed responsibilities, then have an administrator grant and verify Write. Write applies to the entire repository. GitHub can count a Write holder's review toward a branch's required approvals. The project still requires [review by a relevant maintainer other than the PR author](#contributions-and-decisions).
+
+A Member can narrow their scope or step back by updating the nomination issue and handing off open work. To expand the scope, record the Member's consent, sponsorship, and independent confirmation in the same issue. For an involuntary change, a core maintainer gives the Member an opportunity to respond and records the decision. The sponsor or a core maintainer updates the roster. An administrator adjusts access to the new duties or, on departure, cancels any pending invitation and removes access granted solely for membership. Preserve access held for other responsibilities and historical credit. The [reconsideration process](#contributions-and-decisions) applies.
+
+### Member roster
+
+Add one entry per approved Member with their GitHub handle, agreed area, effective date, and a link to the nomination decision. Mark former Members with their end date.
 
 ## Contributor growth and future governance
 

@@ -178,10 +178,10 @@ export function CreateRuleDiagnoserForm({
   const [metrics, setMetrics] = useState<MetricDefinitionDraft[]>(() => [
     createDefaultMetricDefinitionDraft(),
   ])
-  const [testInput, setTestInput] = useState(() =>
+  const [syntheticTestInput, setSyntheticTestInput] = useState(() =>
     defaultTestInput(runtimeType)
   )
-  const [activeReferenceTraceId, setActiveReferenceTraceId] = useState("")
+  const [selectedReferenceTraceId, setSelectedReferenceTraceId] = useState("")
   const [requestedTraceId, setRequestedTraceId] = useState("")
   const [tracePickerOpen, setTracePickerOpen] = useState(false)
   const [trialOutcome, setTrialOutcome] = useState<{
@@ -229,31 +229,60 @@ export function CreateRuleDiagnoserForm({
   const requestedTraceQuery = useDiagnoserReferenceTraceSample(
     spaceId,
     agentUuid,
-    open && !!requestedTraceId,
+    open && !!spaceId && !!agentUuid && !!requestedTraceId,
     requestedTraceId
   )
+  const lookupPending =
+    requestedTraceQuery.isPending ||
+    requestedTraceQuery.isFetching ||
+    requestedTraceQuery.isPaused
+  const requestedSample =
+    !lookupPending && requestedTraceQuery.isSuccess
+      ? requestedTraceQuery.data?.samples?.find(
+          (sample) => sample.trace_id === requestedTraceId
+        )
+      : undefined
   const referenceSamples = useMemo(() => {
-    const byTraceId = new Map<
-      string,
-      { trace_id: string; test_input: Record<string, unknown> }
-    >()
-    for (const sample of requestedTraceQuery.data?.samples ?? []) {
-      byTraceId.set(sample.trace_id, sample)
-    }
-    for (const sample of firstReferenceTraceQuery.data?.samples ?? []) {
-      if (!byTraceId.has(sample.trace_id)) {
-        byTraceId.set(sample.trace_id, sample)
-      }
-    }
-    return [...byTraceId.values()]
+    const recent = firstReferenceTraceQuery.data?.samples ?? []
+    if (!requestedTraceId) return recent
+    return [
+      ...(requestedSample ? [requestedSample] : []),
+      ...recent.filter((sample) => sample.trace_id !== requestedTraceId),
+    ]
   }, [
     firstReferenceTraceQuery.data?.samples,
-    requestedTraceQuery.data?.samples,
+    requestedSample,
+    requestedTraceId,
   ])
-  const activeReferenceSample =
-    referenceSamples.find(
-      (sample) => sample.trace_id === activeReferenceTraceId
-    ) ?? referenceSamples[0]
+  const activeReferenceTraceId = syntheticInput
+    ? ""
+    : selectedReferenceTraceId || referenceSamples[0]?.trace_id || ""
+  const activeReferenceSample = referenceSamples.find(
+    (sample) => sample.trace_id === activeReferenceTraceId
+  )
+  const lookupSelected =
+    !!requestedTraceId && activeReferenceTraceId === requestedTraceId
+  const referenceTraceLoading = lookupSelected && lookupPending
+  const referenceTraceError =
+    lookupSelected && !lookupPending && !requestedSample
+      ? (requestedTraceQuery.error?.message ??
+        t("diagnose.diagnoser.form.traceLoadFailed"))
+      : null
+
+  // Derive the payload from the active selection in the same render. An
+  // unresolved selection has no payload for either input preview or trial.
+  const testInput = useMemo(() => {
+    if (syntheticInput) return syntheticTestInput
+    if (activeReferenceSample)
+      return JSON.stringify(activeReferenceSample.test_input, null, 2)
+    return activeReferenceTraceId ? null : defaultTestInput(runtimeType)
+  }, [
+    syntheticInput,
+    syntheticTestInput,
+    activeReferenceSample,
+    activeReferenceTraceId,
+    runtimeType,
+  ])
 
   /* ── Pre-fill on open / edit ── */
   useEffect(() => {
@@ -263,7 +292,7 @@ export function CreateRuleDiagnoserForm({
 
     queueMicrotask(() => {
       if (!active) return
-      setActiveReferenceTraceId("")
+      setSelectedReferenceTraceId("")
       setRequestedTraceId("")
       setTracePickerOpen(false)
       setSandbox(sandboxSelectionFromSpec(editing?.spec ?? {}))
@@ -327,7 +356,7 @@ export function CreateRuleDiagnoserForm({
       setCustomScenario("")
       setCode(DEFAULT_CODE)
       setMetrics([createDefaultMetricDefinitionDraft()])
-      setTestInput(defaultTestInput(runtimeType))
+      setSyntheticTestInput(defaultTestInput(runtimeType))
       setTrialOutcome(null)
     })
 
@@ -347,45 +376,6 @@ export function CreateRuleDiagnoserForm({
       active = false
     }
   }, [open, isEdit, ruleRuntime, runtime.manifest])
-
-  /* eslint-disable react-hooks/set-state-in-effect -- load state mirrors the asynchronous reference sample query. */
-  useEffect(() => {
-    if (!open || syntheticInput) return
-    const hasRequestedTrace = Boolean(requestedTraceId)
-    if (firstReferenceTraceQuery.isLoading && !hasRequestedTrace) {
-      setActiveReferenceTraceId("")
-      return
-    }
-    if (firstReferenceTraceQuery.isError && !hasRequestedTrace) {
-      setActiveReferenceTraceId("")
-      setTestInput(defaultTestInput(runtimeType))
-      return
-    }
-    const response = requestedTraceQuery.data ?? firstReferenceTraceQuery.data
-    if (!response) return
-    const activeSample =
-      referenceSamples.find(
-        (sample) => sample.trace_id === activeReferenceTraceId
-      ) ?? referenceSamples[0]
-    if (activeSample) {
-      setActiveReferenceTraceId(activeSample.trace_id)
-      setTestInput(JSON.stringify(activeSample.test_input, null, 2))
-      return
-    }
-    setTestInput(defaultTestInput(runtimeType))
-  }, [
-    activeReferenceTraceId,
-    syntheticInput,
-    referenceSamples,
-    firstReferenceTraceQuery.data,
-    firstReferenceTraceQuery.isError,
-    firstReferenceTraceQuery.isLoading,
-    requestedTraceId,
-    requestedTraceQuery.data,
-    open,
-    runtimeType,
-  ])
-  /* eslint-enable react-hooks/set-state-in-effect */
 
   /* ── Spec builder ── */
   const buildSpec = (): Record<string, unknown> => {
@@ -428,9 +418,12 @@ export function CreateRuleDiagnoserForm({
     buildSpec(),
     runtime.identity,
     expectedText,
+    syntheticInput,
+    activeReferenceTraceId,
     testInput,
   ])
   const parsedTrialInput = useMemo(() => {
+    if (testInput === null) return null
     try {
       const parsed: unknown = JSON.parse(testInput)
       if (!parsed || typeof parsed !== "object") return null
@@ -480,6 +473,7 @@ export function CreateRuleDiagnoserForm({
   const handleTrial = async () => {
     if (
       !canRunTrial ||
+      testInput === null ||
       inputPreviewBlocked ||
       runtimeBlocked ||
       materialError ||
@@ -548,7 +542,6 @@ export function CreateRuleDiagnoserForm({
             })
       )
       queryClient.invalidateQueries({ queryKey: ["diagnosers"] })
-      onClose()
     },
     onError: (e: Error) => toast.error(e.message),
   })
@@ -565,21 +558,16 @@ export function CreateRuleDiagnoserForm({
     (scenarioSel !== NEW_SCENARIO || !!customScenario.trim())
 
   const selectReferenceTrace = (traceId: string) => {
-    const sample = referenceSamples.find(
-      (candidate) => candidate.trace_id === traceId
-    )
-    if (!sample) return
     setSyntheticInput(false)
-    setActiveReferenceTraceId(traceId)
-    setTestInput(JSON.stringify(sample.test_input, null, 2))
+    setSelectedReferenceTraceId(traceId)
     setTrialOutcome(null)
   }
 
   const requestReferenceTrace = (traceId: string) => {
-    setSyntheticInput(false)
-    setActiveReferenceTraceId(traceId)
-    setRequestedTraceId(traceId)
-    setTrialOutcome(null)
+    selectReferenceTrace(traceId)
+    if (referenceSamples.some((sample) => sample.trace_id === traceId)) return
+    if (traceId !== requestedTraceId) setRequestedTraceId(traceId)
+    else if (!lookupPending) void requestedTraceQuery.refetch()
   }
 
   /* ── Render ── */
@@ -748,14 +736,14 @@ export function CreateRuleDiagnoserForm({
               setMaterials(example.materials)
               setExpectedText(expectedTextFromMaterials(example.materials))
               setSyntheticInput(true)
-              setTestInput(
+              setSyntheticTestInput(
                 JSON.stringify(
                   { ...example.input, runtime_type: runtimeType },
                   null,
                   2
                 )
               )
-              setActiveReferenceTraceId("")
+              setSelectedReferenceTraceId("")
               setTrialOutcome(null)
             }}
           />
@@ -845,8 +833,7 @@ export function CreateRuleDiagnoserForm({
                 value={activeReferenceTraceId}
                 samples={referenceSamples}
                 loading={
-                  firstReferenceTraceQuery.isLoading ||
-                  requestedTraceQuery.isFetching
+                  firstReferenceTraceQuery.isLoading || referenceTraceLoading
                 }
                 onSelect={selectReferenceTrace}
                 onRequest={requestReferenceTrace}
@@ -861,6 +848,7 @@ export function CreateRuleDiagnoserForm({
               onClick={handleTrial}
               disabled={
                 trialLoading ||
+                testInput === null ||
                 inputPreviewBlocked ||
                 !canRunTrial ||
                 runtimeBlocked ||
@@ -878,6 +866,16 @@ export function CreateRuleDiagnoserForm({
               {t("diagnose.diagnoser.form.run")}
             </Button>
           </div>
+          {referenceTraceLoading && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {t("diagnose.diagnoser.form.loadingTrace")}
+            </p>
+          )}
+          {referenceTraceError && (
+            <p role="alert" className="text-xs text-destructive">
+              {referenceTraceError}
+            </p>
+          )}
           {inputPreviewRequired && (
             <RuleInputBudget
               data={inputPreview.data}
@@ -893,8 +891,8 @@ export function CreateRuleDiagnoserForm({
               </p>
               <Textarea
                 aria-label={t("enhancedRule.syntheticInput")}
-                value={testInput}
-                onChange={(event) => setTestInput(event.target.value)}
+                value={syntheticTestInput}
+                onChange={(event) => setSyntheticTestInput(event.target.value)}
                 rows={6}
                 wrap="off"
                 className="field-sizing-fixed max-h-48 overflow-auto font-mono text-xs"
@@ -913,7 +911,7 @@ export function CreateRuleDiagnoserForm({
         <Button
           size="sm"
           disabled={!canSubmit}
-          onClick={() => mutation.mutate()}
+          onClick={() => mutation.mutate(undefined, { onSuccess: onClose })}
         >
           {mutation.isPending
             ? t("diagnose.diagnoser.rule.submitting", {
@@ -928,23 +926,20 @@ export function CreateRuleDiagnoserForm({
         open={tracePickerOpen}
         onOpenChange={setTracePickerOpen}
         expressionMode="python"
+        activeTraceId={activeReferenceTraceId}
         sample={activeReferenceSample?.test_input}
         samples={referenceSamples}
         onActiveTraceChange={selectReferenceTrace}
         onRequestTrace={requestReferenceTrace}
         traceLoading={
-          firstReferenceTraceQuery.isFetching || requestedTraceQuery.isFetching
+          firstReferenceTraceQuery.isFetching || referenceTraceLoading
         }
         traceLoadError={
-          requestedTraceQuery.isError || firstReferenceTraceQuery.isError
-            ? (() => {
-                const error =
-                  requestedTraceQuery.error ?? firstReferenceTraceQuery.error
-                return error instanceof Error
-                  ? error.message
-                  : t("diagnose.diagnoser.form.traceLoadFailed")
-              })()
-            : null
+          referenceTraceError ??
+          (!activeReferenceTraceId && firstReferenceTraceQuery.isError
+            ? (firstReferenceTraceQuery.error?.message ??
+              t("diagnose.diagnoser.form.traceLoadFailed"))
+            : null)
         }
       />
     </div>

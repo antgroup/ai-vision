@@ -1,31 +1,30 @@
 import json
+from time import sleep
 from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import resolve
-from rest_framework.test import APIRequestFactory, force_authenticate
-
-from apps.core.tests.helpers import (
-    create_test_space_member,
-    create_test_agent,
-    create_local_user,
-)
+from requests import Timeout
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
 from apps.core.models import (
-    Agent,
     AgentTypeConfig,
     DataSource,
     ObservationEndpointConfig,
     Space,
     SpaceDatasourceBinding,
-    SpaceMember,
     SpaceObservationCredential,
     SpaceObservationProject,
-    User,
 )
 from apps.core.services.credential_service import encrypt_secret, hash_secret
+from apps.core.tests.helpers import (
+    create_local_user,
+    create_test_agent,
+    create_test_space_member,
+)
+from apps.core.trace_query.langfuse.provider import LangfuseTraceProvider
 from apps.core.trace_query.routing import resolve_trace_source_system
-from apps.core.trace_query.types import TraceListQuery, TraceQueryServiceError
+from apps.core.trace_query.types import TraceQueryServiceError
 from apps.core.views import (
     SessionDetailView,
     SessionListView,
@@ -47,6 +46,108 @@ class TraceRouteResolutionTests(SimpleTestCase):
         for route, expected_url_name in routes.items():
             with self.subTest(route=route):
                 self.assertEqual(resolve(route).url_name, expected_url_name)
+
+
+class LangfuseFilteredTracePaginationTests(SimpleTestCase):
+    config = {
+        "host": "https://langfuse.example.com",
+        "public_key": "pk-test",
+        "secret_key": "sk-test",
+    }
+
+    @patch("apps.core.trace_query.langfuse.provider.http_requests.get")
+    def test_full_page_skips_delayed_or_timed_out_count_reads(self, mock_get):
+        for later_read in ("delay", "timeout"):
+            for match_count in (20, 21):
+                with self.subTest(later_read=later_read, match_count=match_count):
+                    first_page = Mock()
+                    first_page.json.return_value = {
+                        "data": [
+                            {"id": str(i), "tags": ["match"] if i < match_count else []}
+                            for i in range(100)
+                        ],
+                        "meta": {"totalPages": 5},
+                    }
+
+                    def upstream(
+                        _url, *, params, first_page=first_page, later_read=later_read, **_kwargs
+                    ):
+                        if params["page"] == 1:
+                            return first_page
+                        if later_read == "timeout":
+                            raise Timeout("count-only read timed out")
+                        sleep(0.05)
+                        return first_page
+
+                    mock_get.reset_mock()
+                    mock_get.side_effect = upstream
+                    result = LangfuseTraceProvider._filter_traces(
+                        self.config, {}, tags=["match"], page=1, limit=20
+                    )
+
+                    self.assertEqual(
+                        [row["id"] for row in result["data"]],
+                        [str(i) for i in range(20)],
+                    )
+                    self.assertEqual(result["meta"]["totalItems"], match_count)
+                    self.assertFalse(result["meta"]["complete"])
+                    self.assertIs(
+                        result["meta"]["hasNext"], True if match_count > 20 else None
+                    )
+                    self.assertEqual(mock_get.call_count, 1)
+                    self.assertEqual(mock_get.call_args.kwargs["params"]["page"], 1)
+
+    @patch("apps.core.trace_query.langfuse.provider.http_requests.get")
+    def test_scan_cap_keeps_known_matches_reachable_and_marks_incomplete_totals(
+        self, mock_get
+    ):
+        for size, complete in ((500, True), (520, False)):
+            traces = [
+                {
+                    "id": f"trace-{index}",
+                    "tags": ["match"] if index in (1, 500, 501) else [],
+                }
+                for index in range(1, size + 1)
+            ]
+
+            def upstream(_url, *, params, traces=traces, size=size, **_kwargs):
+                start = (params["page"] - 1) * params["limit"]
+                response = Mock()
+                response.json.return_value = {
+                    "data": traces[start : start + params["limit"]],
+                    "meta": {"totalPages": (size + params["limit"] - 1) // params["limit"]},
+                }
+                return response
+
+            mock_get.side_effect = upstream
+            for page, expected_ids in ((1, ["trace-1"]), (2, ["trace-500"]), (3, [])):
+                with self.subTest(size=size, page=page):
+                    mock_get.reset_mock()
+                    result = LangfuseTraceProvider._filter_traces(
+                        self.config, {}, tags=["match"], page=page, limit=1
+                    )
+                    self.assertEqual([row["id"] for row in result["data"]], expected_ids)
+                    self.assertEqual(
+                        result["meta"],
+                        {
+                            "page": page,
+                            "limit": 1,
+                            "totalItems": 1 if page == 1 else 2,
+                            "totalPages": 1 if page == 1 else 2,
+                            "complete": page > 1 and complete,
+                            "hasNext": None if page == 1 else False,
+                        },
+                    )
+                    self.assertEqual(
+                        [
+                            (call.kwargs["params"]["page"], call.kwargs["params"]["limit"])
+                            for call in mock_get.call_args_list
+                        ],
+                        [
+                            (upstream_page, 100)
+                            for upstream_page in range(1, 2 if page == 1 else 6)
+                        ],
+                    )
 
 
 @override_settings(
@@ -258,6 +359,112 @@ class SpaceTraceApiTests(TestCase):
         _, kwargs = mock_get.call_args
         self.assertEqual(kwargs["params"]["page"], 1)
         self.assertEqual(kwargs["params"]["limit"], 100)
+
+    @patch("apps.core.trace_query.langfuse.provider.http_requests.get")
+    def test_langfuse_post_filter_can_continue_with_an_incomplete_total(self, mock_get):
+        matching_indices = [*range(1, 100, 5), *range(115, 120)]
+        traces = [
+            {
+                "id": f"trace-{index}",
+                "input": {
+                    "text": "A Long QuEsTiOn" if index in matching_indices else "other"
+                },
+                "tags": (
+                    ["alpha" if index % 2 == 0 else "beta"]
+                    if index in matching_indices
+                    else ["other"]
+                ),
+            }
+            for index in range(120)
+        ]
+        # A trace carrying both selected tags still counts once.
+        traces[1]["tags"].append("alpha")
+        from_timestamp = "2026-11-01T00:00:00Z"
+        to_timestamp = "2026-11-02T00:00:00Z"
+
+        def upstream(url, *, params, **_kwargs):
+            self.assertEqual(url, "https://langfuse.example.com/api/public/traces")
+            self.assertEqual(params["fromTimestamp"], from_timestamp)
+            self.assertEqual(params["toTimestamp"], to_timestamp)
+            self.assertEqual(params["limit"], 100)
+            self.assertEqual(
+                json.loads(params["filter"]),
+                [{"type": "string", "column": "environment", "operator": "=", "value": "test"}],
+            )
+            start = (params["page"] - 1) * params["limit"]
+            response = Mock()
+            response.json.return_value = {
+                "data": traces[start : start + params["limit"]],
+                "meta": {"totalPages": 2, "totalItems": 120},
+            }
+            return response
+
+        mock_get.side_effect = upstream
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        for filters in ({"tags": ["alpha", "beta"]}, {"input_keyword": "question"}):
+            for page in (1, 2):
+                with self.subTest(filters=filters, page=page):
+                    mock_get.reset_mock()
+                    response = client.post(
+                        f"/api/v1/spaces/{self.space.uuid}/lf/traces/list",
+                        {
+                            **filters,
+                            "page": page,
+                            "limit": 20,
+                            "env": "test",
+                            "from": from_timestamp,
+                            "to": to_timestamp,
+                        },
+                        format="json",
+                    )
+                    self.assertEqual(response.status_code, 200)
+                    payload = response.json()
+                    self.assertEqual(payload["code"], 0)
+                    data = payload["data"]
+                    self.assertEqual(
+                        data["meta"]["totalItems"], 20 if page == 1 else 25
+                    )
+                    self.assertEqual(data["meta"]["totalPages"], page)
+                    self.assertIs(data["meta"]["complete"], page == 2)
+                    self.assertIs(data["meta"]["hasNext"], None if page == 1 else False)
+                    self.assertEqual(data["meta"]["page"], page)
+                    self.assertEqual(data["meta"]["limit"], 20)
+                    start = (page - 1) * 20
+                    self.assertEqual(
+                        [row["id"] for row in data["data"]],
+                        [f"trace-{index}" for index in matching_indices[start : start + 20]],
+                    )
+                    # The list reads as needed. Facets still read both pages.
+                    self.assertEqual(
+                        [call.kwargs["params"]["page"] for call in mock_get.call_args_list],
+                        ([1] if page == 1 else [1, 2]) + [1, 2],
+                    )
+                    self.assertIn({"value": "alpha", "count": 13}, data["facets"]["tags"])
+
+    @patch("apps.core.trace_query.langfuse.provider.http_requests.get")
+    def test_langfuse_post_filter_preserves_required_read_timeouts(self, mock_get):
+        first_page = Mock()
+        first_page.json.return_value = {
+            "data": [{"id": "trace-1", "tags": ["match"]}],
+            "meta": {"totalPages": 5},
+        }
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        for failing_read in (1, 2):
+            with self.subTest(failing_read=failing_read):
+                mock_get.reset_mock()
+                mock_get.side_effect = [first_page] * (failing_read - 1) + [
+                    Timeout("required read timed out"),
+                ]
+                response = client.post(
+                    f"/api/v1/spaces/{self.space.uuid}/lf/traces/list",
+                    {"page": 1, "limit": 20, "tags": ["match"]},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()["code"], 3012)
+                self.assertEqual(mock_get.call_count, failing_read)
 
     def test_build_langfuse_trace_filter_uses_business_space_agent_product_metadata_key(
         self,

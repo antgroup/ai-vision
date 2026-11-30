@@ -322,6 +322,9 @@ export function useOnboardingProjects({
 }: UseOnboardingProjectsOptions) {
   const { currentSpace } = useSpace()
   const spaceId = currentSpace?.id ?? ""
+  const canCreateProject = Boolean(
+    spaceId && currentSpace?.permissions.includes("agent.manage")
+  )
   const { agents, agentTypes, loading, refreshAgents } = useAgent()
   const queryClient = useQueryClient()
   const [applicationName, setApplicationName] = useState("")
@@ -350,7 +353,7 @@ export function useOnboardingProjects({
   const selectedProject =
     projects.find((project) => project.uuid === selectedProjectId) ?? null
 
-  const createApplication = useMutation({
+  const creation = useMutation({
     mutationFn: async (metadata?: { framework: string }) => {
       const response = await api.post<CreateProjectResponse>(
         `/spaces/${spaceId}/agents/create`,
@@ -375,12 +378,22 @@ export function useOnboardingProjects({
     },
   })
 
+  function createApplication(metadata?: { framework: string }) {
+    if (!canCreateProject || !applicationName.trim() || creation.isPending) {
+      return
+    }
+    creation.mutate(metadata)
+  }
+
   return {
     agentTypes,
     spaceId,
     loading,
     applicationName,
+    canCreateProject,
     createApplication,
+    isCreatingApplication: creation.isPending,
+    createApplicationFailed: creation.isError,
     projects,
     selectedProject,
     selectedProjectUuid: selectedProject?.uuid ?? null,

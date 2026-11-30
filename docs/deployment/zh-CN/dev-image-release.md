@@ -10,7 +10,7 @@ native 编译由[可选候选工作流](../../../.github/workflows/native-candid
 
 | 运行方式 | 来源与版本 | 验证通过后的产物 |
 | --- | --- | --- |
-| 定时 Daily，每天北京时间 02:23 | 默认分支 `develop` 上触发事件对应的提交，版本为 `VERSION-daily.YYYYMMDD` | 包含 Linux 双架构个人版制品的版本化预发布，以及滚动 `daily` 入口 |
+| 定时 Daily，每天北京时间 02:23 | 默认分支 `develop` 上触发事件对应的提交，版本为 `VERSION-daily.YYYYMMDD` | 有新提交或首次发布时，生成包含 Linux 双架构个人版制品的版本化预发布，并更新滚动 `daily` 入口 |
 | 手动 `daily`，默认 `publish=false` | 当前默认分支；`VERSION-daily.YYYYMMDD[.N]` | 冻结的候选制品和验收记录，不发布 Release 或产品 alias |
 | 手动 `dev`，默认 `publish=false` | 当前默认分支；`VERSION-dev.YYYYMMDD.RUN_NUMBER[.ATTEMPT]` | 冻结的开发候选版，不发布 Release 或产品 alias |
 | 手动试用 alias | 所选已推送分支；独立的非版本号 alias 和所选候选渠道 | 仅生成候选制品；发布会在写入版本标签之前被拒绝 |
@@ -18,7 +18,9 @@ native 编译由[可选候选工作流](../../../.github/workflows/native-candid
 | 手动 `release_preview=true` | 所选分支及准确的 `VERSION` | 执行正式发布验收并冻结制品，关闭发布 |
 | 推送 `v*` tag | 与 `VERSION` 一致，且指向 `main` 历史中的提交 | 通过受保护审批后的正式 Release 或 RC 预发布 |
 
-工作流合入默认分支 `develop` 后，GitHub 按计划触发 Daily。快照日期取原始运行创建时的 Asia/Shanghai 日期，重跑沿用。定时构建使用修订号 `1`，通过验收并回读 Release 附件后更新滚动入口。
+工作流合入默认分支 `develop` 后，GitHub 按计划触发 Daily。定时任务在准备候选前检查滚动 `daily` 入口是否已经发布同一个事件提交。带版本号的 Release 清单通过校验和检查，且两处 Git 标签和五个滚动镜像标签均与清单一致时，跳过此次构建。提交发生变化，或仓库尚无滚动 Release 和 `daily` 标签时，继续准备和验收候选。发布证据不可用或不一致时，定时任务停止，可参阅 [Daily 和 Dev 发布恢复](#daily-和-dev-发布恢复)。
+
+快照日期取原始运行创建时的 Asia/Shanghai 日期，重跑沿用。定时构建使用修订号 `1`，通过验收并回读 Release 附件后更新滚动入口。
 
 手动 Daily／Dev 设置 `publish=true` 后，可在相同源码和制品检查通过后发布。也可以先审阅手动候选，再用推进工作流发布原有的冻结制品。
 
@@ -41,6 +43,8 @@ PR 按改动路径选择 Linux 基础检查，包括版本和 release PR。集�
 7. 发布时，校验候选来源及当前远端状态，为五个公开镜像添加版本标签，再发布带版本号的 Release。下载并比较实际附件字节后移动滚动标签。正式版和 RC 另需已审阅的说明和受保护审批。
 
 公开候选的 manifest 固定 `ghcr.io/antgroup/ai-vision/` 下的五个服务镜像。发布流程为验收通过的 `frontend`、`backend`、`ingest-gateway`、`diagnosis` 和 `data-backend` 添加产品版本标签和滚动标签。`data-backend` 按 digest 固定获准使用的 `ghcr.io/ob-labs/signoz-ob` 镜像索引副本。`data_backend_mirror` 记录带有相同 digest 的上游和副本引用。SigNoz 维护上游标签及构建证据。OceanBase CE 和 seekdb 继续直接使用固定 digest 的上游镜像。
+
+候选镜像构建、索引组装、制品部署或个人版矩阵内，任一作业失败会取消同一矩阵的其余作业。源码检查与制品部署并行运行，两者都通过后才进入个人版验收或发布。
 
 制品部署验收覆盖 **Linux amd64** 和两个数据库，不覆盖升级、Kubernetes、所有真实模型服务或未执行的平台。native 编译、镜像／CLI 平台可用性分别保留实际证据。
 
@@ -138,8 +142,8 @@ Claude 内部和进程端到端 p95 均低于 50 ms，以及 Claude PostToolUse 
 
 定时 Daily、正式版和 RC 都包含内嵌 seekdb 的 Linux amd64 和 arm64 单容器个人版。
 手动 Daily 可设置 `personal_edition=true` 和 `publish=false` 验收这两个架构。正式预演也会
-验证 Windows x64 CLI、个人版和分布式制品。原生双架构作业使用双库验收
-通过后冻结的分布式候选，实际安装并验证镜像、CLI、首次使用和数据持久化。
+验证 Windows x64 CLI、个人版和分布式制品。源码检查及双库验收均通过后，原生双架构作业使用同一 attempt
+冻结的分布式候选和基础验收凭证，实际安装并验证镜像、CLI、首次使用和数据持久化。
 两种架构均使用包内数据后端验证原生记忆操作回读。
 最终的 `release-assets` 与 `release-acceptance` 保留分布式附件，加入个人版
 安装器、清单、压缩包和验收凭证。晋级使用最终凭证，安装下载使用固定版本 Release。

@@ -92,7 +92,10 @@ export function LangfuseOnboardingPage() {
   const {
     agentTypes,
     applicationName,
+    canCreateProject,
     createApplication,
+    createApplicationFailed,
+    isCreatingApplication,
     loading,
     projects: langfuseProjects,
     selectedProject,
@@ -510,13 +513,13 @@ export function LangfuseOnboardingPage() {
         name: applicationName,
         onNameChange: setApplicationName,
         createLabel: t("langfuseOnboarding.createApplication"),
-        isCreating: createApplication.isPending,
-        createDisabled: !spaceId || !applicationName.trim(),
+        canCreateProject,
+        isCreating: isCreatingApplication,
         onCreate: () =>
-          createApplication.mutate(
+          createApplication(
             activeFramework ? { framework: activeFramework.id } : undefined
           ),
-        createError: createApplication.isError
+        createError: createApplicationFailed
           ? t("langfuseOnboarding.createApplicationFailed")
           : undefined,
       }}

@@ -1764,16 +1764,16 @@ for (const missing of ["provider", "model"] as const) {
         exact: true,
       })
       .click()
+    const chooseAlias = dialog.getByRole("button", {
+      name: uiText(language, "modelPricing.search.alias"),
+      exact: true,
+    })
+    await expect(chooseAlias).toBeEnabled()
     expect(fixture.searches.at(-1)?.searchParams.get("provider")).toBe("openai")
     expect(fixture.searches.at(-1)?.searchParams.get("model")).toBe(
       "catalog-model"
     )
-    await dialog
-      .getByRole("button", {
-        name: uiText(language, "modelPricing.search.alias"),
-        exact: true,
-      })
-      .click()
+    await chooseAlias.click()
     const form = page.getByRole("dialog")
     await expect(form.locator("#pricing-provider")).toHaveValue("openai")
     await expect(form.locator("#pricing-model")).toHaveValue("catalog-model")

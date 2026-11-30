@@ -39,7 +39,8 @@ export interface TracePageContext {
   onTraceSelect?: (
     traceId: string,
     startMs?: number,
-    endMs?: number | null
+    endMs?: number | null,
+    sourceWindow?: TraceQueryTimeRange | null
   ) => void
   onTraceDeselect?: () => void
 }

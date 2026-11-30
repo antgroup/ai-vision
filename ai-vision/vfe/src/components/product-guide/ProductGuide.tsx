@@ -1112,8 +1112,9 @@ function Spotlight({
   const importDialog =
     parent.dataset.productGuide === "mcp-import" ? parent : null
   useEffect(() => {
+    // Each guide step mounts a new card. Live message updates preserve keyboard focus.
     card.current?.focus({ preventScroll: true })
-  }, [message, parent])
+  }, [parent])
   useLayoutEffect(() => {
     const element = layer.current
     // Native top-layer rendering escapes transformed/clipped Radix dialogs while

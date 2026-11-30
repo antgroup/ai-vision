@@ -97,7 +97,7 @@ type OnboardingProjectSection = {
   onNameChange: (value: string) => void
   createLabel: ReactNode
   isCreating?: boolean
-  createDisabled?: boolean
+  canCreateProject: boolean
   onCreate: () => void
   createError?: ReactNode
 }
@@ -432,6 +432,10 @@ export function OnboardingPageTemplate({
 }: OnboardingTemplateProps) {
   const { t } = useTranslation()
   const [showAllSupportOptions, setShowAllSupportOptions] = useState(false)
+  const createPermissionHintId = useId()
+  const creationDescription = project.canCreateProject
+    ? undefined
+    : createPermissionHintId
   const featuredCount = featuredSupportOptionCount ?? supportOptions.length
   const activeSupportOptionIsHidden =
     !showAllSupportOptions &&
@@ -605,6 +609,8 @@ export function OnboardingPageTemplate({
                     value={project.name}
                     placeholder={project.namePlaceholder}
                     aria-label={project.namePlaceholder}
+                    aria-describedby={creationDescription}
+                    disabled={!project.canCreateProject}
                     maxLength={128}
                     onChange={(event) =>
                       project.onNameChange(event.target.value)
@@ -612,9 +618,10 @@ export function OnboardingPageTemplate({
                   />
                   <Button
                     size="sm"
+                    aria-describedby={creationDescription}
                     disabled={
+                      !project.canCreateProject ||
                       project.isCreating ||
-                      project.createDisabled ||
                       !project.name.trim()
                     }
                     onClick={project.onCreate}
@@ -627,11 +634,19 @@ export function OnboardingPageTemplate({
                     {project.createLabel}
                   </Button>
                 </div>
-                {project.createError ? (
+                {!project.canCreateProject && (
+                  <p
+                    id={createPermissionHintId}
+                    className="mt-2 text-sm text-muted-foreground"
+                  >
+                    {t("frameworkOnboarding.projectCreationPermissionHint")}
+                  </p>
+                )}
+                {project.canCreateProject && project.createError && (
                   <p className="mt-2 text-xs text-destructive">
                     {project.createError}
                   </p>
-                ) : null}
+                )}
               </>
             )}
           </div>

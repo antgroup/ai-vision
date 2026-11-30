@@ -354,7 +354,11 @@ export interface NativeSessionDetailPanelProps {
   focusTraceId?: string | null
   onToggleFullscreen: () => void
   onClose: () => void
-  onNavigateToTrace?: (traceId: string) => void
+  onNavigateToTrace?: (
+    traceId: string,
+    startMs?: number,
+    endMs?: number | null
+  ) => void
   showHeaderActions?: boolean
   sessionData?: {
     sessionId: string
@@ -1087,7 +1091,7 @@ function NativeSessionTurnCard({
   highlighted: boolean
   matched?: boolean
   searchQuery?: string
-  onNavigateToTrace?: (traceId: string) => void
+  onNavigateToTrace?: NativeSessionDetailPanelProps["onNavigateToTrace"]
   forceCollapsed: boolean
   collapseSignal: number
 }) {
@@ -1130,7 +1134,11 @@ function NativeSessionTurnCard({
   const handleViewTrace = (event: React.MouseEvent) => {
     event.stopPropagation()
     if (onNavigateToTrace && trace.trace_id) {
-      onNavigateToTrace(trace.trace_id)
+      onNavigateToTrace(
+        trace.trace_id,
+        parseNanoToMs(trace.start_time_unix_nano) ?? undefined,
+        parseNanoToMs(trace.end_time_unix_nano)
+      )
     }
   }
 

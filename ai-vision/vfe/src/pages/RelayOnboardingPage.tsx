@@ -54,7 +54,10 @@ export function RelayOnboardingPage() {
   const {
     agentTypes,
     applicationName,
+    canCreateProject,
     createApplication,
+    createApplicationFailed,
+    isCreatingApplication,
     loading,
     projects: relayProjects,
     selectedProject,
@@ -260,13 +263,13 @@ export function RelayOnboardingPage() {
         name: applicationName,
         onNameChange: setApplicationName,
         createLabel: t("relayOnboarding.createApplication"),
-        isCreating: createApplication.isPending,
-        createDisabled: !spaceId || !applicationName.trim(),
+        canCreateProject,
+        isCreating: isCreatingApplication,
         onCreate: () =>
-          createApplication.mutate(
+          createApplication(
             activeExample ? { framework: activeExample.id } : undefined
           ),
-        createError: createApplication.isError
+        createError: createApplicationFailed
           ? t("relayOnboarding.createApplicationFailed")
           : undefined,
       }}

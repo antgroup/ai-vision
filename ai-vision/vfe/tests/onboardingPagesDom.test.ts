@@ -303,6 +303,10 @@ async function fixture(
             },
           },
         ]
+  let spacePermissions =
+    editProject?.credentialAccess === "denied"
+      ? ["agent.manage"]
+      : ["agent.manage", "agent.ingest_token.mint"]
   const dependencies: Record<string, unknown> = {
     "@tanstack/react-query": reactQuery,
     "react-i18next": { useTranslation: () => ({ t: i18n.t.bind(i18n), i18n }) },
@@ -337,10 +341,7 @@ async function fixture(
       useSpace: () => ({
         currentSpace: {
           id: "space-a",
-          permissions:
-            editProject?.credentialAccess === "denied"
-              ? ["agent.manage"]
-              : ["agent.manage", "agent.ingest_token.mint"],
+          permissions: spacePermissions,
         },
       }),
     },
@@ -375,11 +376,12 @@ async function fixture(
               ? { code: 3033, message: "Space Key quota reached" }
               : { code: 0, data: { key: "fixture-onboarding-key" } }
           }
-          if (product === "Hermes" && url.endsWith("/agents/create"))
+          if (url.endsWith("/agents/create"))
             return {
               code: 0,
               data: {
-                agent_uuid: "hermes-project",
+                agent_uuid:
+                  product === "Hermes" ? "hermes-project" : "created-project",
                 status: 2,
                 metadata: body.metadata ?? {},
               },
@@ -453,15 +455,17 @@ async function fixture(
   const Page = loadSource(path.join(sourceRoot, `pages/${componentName}.tsx`))[
     product === "Hermes" ? "default" : componentName
   ] as ComponentType
-  await act(async () =>
-    root.render(
-      createElement(
-        reactQuery.QueryClientProvider,
-        { client: queryClient },
-        createElement(Page)
+  const render = () =>
+    act(async () =>
+      root.render(
+        createElement(
+          reactQuery.QueryClientProvider,
+          { client: queryClient },
+          createElement(Page)
+        )
       )
     )
-  )
+  await render()
   const document = dom.window.document
   const text = (key: string, options?: Record<string, string | number>) =>
     String(i18n.t(key, options))
@@ -519,6 +523,11 @@ async function fixture(
     button,
     click,
     selectProject,
+    enterInput,
+    async setSpacePermissions(permissions: string[]) {
+      spacePermissions = permissions
+      await render()
+    },
     enterTrace: (value = traceId) =>
       enterInput("frameworkOnboarding.traceId", value),
     enterExpected: (value: string) =>
@@ -574,6 +583,82 @@ async function fixture(
       }
     },
   }
+}
+
+for (const [product, guide, framework] of [
+  ["langfuse", "langfuseOnboarding", "langgraph"],
+  ["nvidia-nemo-relay", "relayOnboarding", "deep-agents"],
+] as const) {
+  test(`${guide} keeps existing project selection available when project creation is read-only`, async () => {
+    const page = await fixture(product)
+    try {
+      const createLabel = page.text(`${guide}.createApplication`)
+      await page.enterInput(`${guide}.applicationNamePlaceholder`, "Draft")
+      assert.equal(page.button(createLabel).disabled, false)
+
+      await page.setSpacePermissions(["agent.read"])
+      assert.equal(
+        page.document.querySelector("h1")?.textContent,
+        page.text(`${guide}.title`)
+      )
+      const createButton = page.button(createLabel)
+      assert.equal(createButton.disabled, true)
+      const hintId = createButton.getAttribute("aria-describedby")
+      assert.ok(hintId)
+      assert.equal(
+        page.document.getElementById(hintId)?.textContent,
+        page.text("frameworkOnboarding.projectCreationPermissionHint")
+      )
+      await page.click(createLabel)
+      await page.selectProject("Project A")
+      assert.equal(
+        page.document
+          .querySelector('button[role="combobox"]')
+          ?.textContent?.trim(),
+        "Project A"
+      )
+      assert.equal(page.button(createLabel).disabled, true)
+      assert.equal(
+        page.requests.some(({ url }) => url.endsWith("/agents/create")),
+        false
+      )
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test(`${guide} sends the existing project payload with agent.manage`, async () => {
+    const page = await fixture(product)
+    try {
+      await page.selectProject("Project A")
+      await page.enterInput(
+        `${guide}.applicationNamePlaceholder`,
+        "  New Project  "
+      )
+      const createLabel = page.text(`${guide}.createApplication`)
+      assert.equal(page.button(createLabel).disabled, false)
+      await page.click(createLabel)
+      await page.waitFor(() =>
+        page.requests.some(({ url }) => url.endsWith("/agents/create"))
+      )
+      assert.deepEqual(
+        page.requests.filter(({ url }) => url.endsWith("/agents/create")),
+        [
+          {
+            method: "POST",
+            url: "/spaces/space-a/agents/create",
+            body: {
+              agent_product: product,
+              name: "New Project",
+              metadata: { framework },
+            },
+          },
+        ]
+      )
+    } finally {
+      await page.cleanup()
+    }
+  })
 }
 
 for (const status of [1, 2, 0]) {

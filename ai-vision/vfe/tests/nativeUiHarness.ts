@@ -95,6 +95,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
   modules["./TraceDocumentPreviews"] =
     modules["@/components/traces/shared/TraceDocumentPreviews"]
   const actualModules: Record<string, string> = {
+    "@/agents/traces/useTraceListRefresh":
+      "agents/traces/useTraceListRefresh.ts",
     "./DshSpanDetails": "components/traces-otel/DshSpanDetails.tsx",
     "@/agents/lib/agent-display": "agents/lib/agent-display.ts",
     "./TraceOverviewExcerpt": "components/traces-otel/TraceOverviewExcerpt.tsx",
@@ -323,6 +325,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./traceJson.ts": "components/traces/shared/traceJson.ts",
     "./traceIntegrity.ts": "components/traces/shared/traceIntegrity.ts",
     "@/components/traces/ShareDialog": "components/traces/ShareDialog.tsx",
+    "./shared/shareExpiration": "components/traces/shared/shareExpiration.ts",
     "@/lib/formatters": "lib/formatters.ts",
     "./builtinDiagnoserPolicy": "components/diagnose/builtinDiagnoserPolicy.ts",
     "./diagnosisRunLabels": "components/diagnose/diagnosisRunLabels.ts",
@@ -363,6 +366,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     if (name.startsWith("@/components/ui/") || shells.has(name)) return shell
     if (
       name === "clsx" ||
+      name === "zod" ||
       name === "tailwind-merge" ||
       name.startsWith("@codemirror/") ||
       name === "@lezer/highlight"

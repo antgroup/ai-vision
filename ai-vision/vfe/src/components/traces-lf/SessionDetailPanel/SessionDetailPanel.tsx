@@ -287,7 +287,11 @@ export interface SessionDetailPanelProps {
   langfuseProjectUrl?: string
   onToggleFullscreen: () => void
   onClose: () => void
-  onNavigateToTrace?: (traceId: string) => void
+  onNavigateToTrace?: (
+    traceId: string,
+    startMs?: number,
+    endMs?: number | null
+  ) => void
   sessionData?: LangfuseSessionDetail | null
   showHeaderActions?: boolean
 }
@@ -751,7 +755,7 @@ function SessionTurnCard({
   desensitized: boolean
   highlighted: boolean
   searchQuery?: string
-  onNavigateToTrace?: (traceId: string) => void
+  onNavigateToTrace?: SessionDetailPanelProps["onNavigateToTrace"]
   forceCollapsed: boolean
   collapseSignal: number
 }) {
@@ -775,7 +779,14 @@ function SessionTurnCard({
   const handleViewTrace = (event: React.MouseEvent) => {
     event.stopPropagation()
     if (onNavigateToTrace && trace.id) {
-      onNavigateToTrace(trace.id)
+      const startMs = Date.parse(trace.timestamp)
+      const latencyMs =
+        trace.latency && trace.latency > 0 ? trace.latency * 1000 : 0
+      onNavigateToTrace(
+        trace.id,
+        Number.isFinite(startMs) ? startMs : undefined,
+        startMs + latencyMs
+      )
     }
   }
 

@@ -400,14 +400,14 @@ def daily_version_order(version):
     return tuple(map(int, (major, minor, patch, snapshot, revision or "1")))
 
 
-def require_newer_daily(existing, plan, repository, *, rolling_source_sha=None):
-    """Return the authenticated previous Daily version tag and source commit."""
+def read_published_daily(existing, repository, *, rolling_source_sha=None):
+    """Authenticate the versioned Daily manifest and both Git tags."""
     require_product_repository(repository)
-    if (existing.get("tag_name") != "daily" or existing.get("draft") is not False
+    if (not isinstance(existing, dict) or existing.get("tag_name") != "daily" or existing.get("draft") is not False
             or type(existing.get("id")) is not int or existing["id"] <= 0):
         raise ValueError("Daily requires known published rolling Release provenance")
     tag = rolling_versioned_tag(existing, repository)
-    current_order = daily_version_order(tag[1:])
+    daily_version_order(tag[1:])
     previous = api(f"repos/{repository}/releases/tags/{tag}", missing=True)
     if (not previous or previous.get("tag_name") != tag or previous.get("draft") is not False
             or not previous.get("published_at") or type(previous.get("id")) is not int
@@ -434,9 +434,55 @@ def require_newer_daily(existing, plan, repository, *, rolling_source_sha=None):
         raise ValueError("Daily versioned manifest differs from its rolling provenance")
     require_live_tag(repository, tag, manifest["source_sha"])
     require_live_tag(repository, "daily", rolling_source_sha or manifest["source_sha"])
-    if daily_version_order(plan["product_version"]) < current_order:
+    return tag, manifest
+
+
+def require_newer_daily(existing, plan, repository, *, rolling_source_sha=None):
+    tag, manifest = read_published_daily(existing, repository, rolling_source_sha=rolling_source_sha)
+    if daily_version_order(plan["product_version"]) < daily_version_order(tag[1:]):
         raise ValueError("refusing to replace a newer published Daily version")
     return tag, manifest["source_sha"]
+
+
+def check_scheduled_daily():
+    """Skip only a scheduled develop candidate already published in full."""
+    if os.environ.get("GITHUB_EVENT_NAME") != "schedule" or os.environ.get("GITHUB_REF") != "refs/heads/develop":
+        raise ValueError("Scheduled Daily provenance requires a schedule event on develop")
+    source_sha = os.environ.get("GITHUB_SHA", "")
+    if not re.fullmatch(r"[a-f0-9]{40}", source_sha):
+        raise ValueError("Scheduled Daily requires the exact event commit SHA")
+    repository = require_product_repository(os.environ.get("GITHUB_REPOSITORY"))
+    endpoint = f"repos/{repository}"
+    live = api(endpoint)
+    if (not isinstance(live, dict) or live.get("full_name") != repository
+            or live.get("visibility") != "public" or live.get("default_branch") != "develop"):
+        raise ValueError("Scheduled Daily requires develop to be the public repository's default branch")
+
+    existing = api(f"{endpoint}/releases/tags/daily", missing=True)
+    unchanged = False
+    if existing is None:
+        if api(f"{endpoint}/git/ref/tags/daily", missing=True) is not None:
+            raise ValueError("Daily tag has no published rolling Release provenance")
+        print("No rolling Daily Release or tag exists. Continuing with the scheduled candidate.")
+    else:
+        tag, manifest = read_published_daily(existing, repository)
+        unchanged = manifest["source_sha"] == source_sha
+        if unchanged:
+            repositories = product_image_repositories(repository)
+            images = manifest.get("images")
+            if not isinstance(images, dict) or set(images) != set(repositories):
+                raise ValueError("Daily manifest provenance must identify its five public images")
+            # A publication can stop after moving image aliases, before the
+            # Git tag or Release metadata changes. This also detects that case
+            # when two publications use the same source commit.
+            for name, package in repositories.items():
+                public_registry.verify_public_tag(f"{package}:daily", images[name])
+            print(f"{tag} already publishes {source_sha}. Skipping the scheduled candidate.")
+        else:
+            print(f"Scheduled event commit {source_sha} differs from {tag}. Continuing with the candidate.")
+
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        output.write(f"unchanged={json.dumps(unchanged)}\n")
 
 
 def require_known_dev_assets(directory, repository, existing):
@@ -751,8 +797,8 @@ def recover_daily_metadata(directory, plan, images, repository, verify_candidate
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("preflight", "publish"))
-    parser.add_argument("--directory", type=Path, required=True)
+    parser.add_argument("command", choices=("preflight", "publish", "check-scheduled-daily"))
+    parser.add_argument("--directory", type=Path)
     parser.add_argument("--acceptance", type=Path, help="frozen acceptance from this workflow attempt")
     parser.add_argument("--candidate-acceptance", type=Path)
     parser.add_argument("--candidate-run-id")
@@ -764,6 +810,11 @@ def main():
     parser.add_argument("--formal-journal", type=Path)
     parser.add_argument("--receipt", type=Path)
     args = parser.parse_args()
+    if args.command == "check-scheduled-daily":
+        check_scheduled_daily()
+        return
+    if args.directory is None:
+        parser.error("the following arguments are required: --directory")
     candidate_inputs = (args.candidate_acceptance, args.candidate_run_id, args.candidate_run_attempt)
     if any(candidate_inputs) and not all(candidate_inputs):
         raise ValueError("frozen candidate promotion requires acceptance, run ID and attempt together")

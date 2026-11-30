@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DialogContent } from "@/components/dialogs/DialogContent"
+import { formatShareExpiration } from "./shared/shareExpiration"
 
 interface ShareDialogProps {
   open: boolean
@@ -34,7 +35,7 @@ interface GenerateResponse {
   message?: string
   data?: {
     url: string
-    expires_at: string
+    expires_at?: string | null
   }
 }
 
@@ -50,7 +51,7 @@ export function ShareDialog({
   fromTimestamp,
   toTimestamp,
 }: ShareDialogProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [copied, setCopied] = useState(false)
 
   const { data, isLoading, error } = useQuery({
@@ -79,11 +80,15 @@ export function ShareDialog({
     retry: false,
   })
 
-  const rawUrl = data && data.code === 0 && data.data ? data.data.url : ""
+  const generatedLink = data?.code === 0 ? data.data : undefined
+  const rawUrl = generatedLink?.url ?? ""
   const shareUrl =
     rawUrl && rawUrl.startsWith("/")
       ? `${window.location.origin}${rawUrl}`
       : rawUrl
+  const expiration = shareUrl
+    ? formatShareExpiration(generatedLink?.expires_at, i18n.resolvedLanguage)
+    : null
   const errorMessage = error
     ? t("share.generateFailed")
     : data && data.code !== 0
@@ -141,9 +146,11 @@ export function ShareDialog({
                   </>
                 )}
               </Button>
-              <p className="text-xs text-muted-foreground">
-                {t("share.validityNote")}
-              </p>
+              {expiration && (
+                <p className="text-xs text-muted-foreground">
+                  {t("share.expiresAt", { time: expiration })}
+                </p>
+              )}
             </>
           )}
         </div>

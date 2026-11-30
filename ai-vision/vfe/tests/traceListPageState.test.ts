@@ -62,6 +62,7 @@ function setup({
     },
     useMemo: (fn: () => unknown) => fn(),
     useCallback: (fn: unknown) => fn,
+    useLayoutEffect: () => {},
     useEffect(effect: () => unknown, next?: readonly unknown[]) {
       const index = cursor++
       const previous = deps[index]
@@ -707,6 +708,33 @@ for (const external of [false, true]) {
     )[0]
     assert.equal(detail.props.sessionId, "old-session")
     assert.equal(h.params().get("custom"), "keep")
+
+    // A legacy link supplies the drawer window through the list parameters.
+    // Another history entry can reuse the same session ID with its own window.
+    const legacy = { from: "2026-10-01T00:00:00Z", to: "2026-10-02T00:00:00Z" }
+    const other = { from: "2026-10-03T00:00:00Z", to: "2026-10-04T00:00:00Z" }
+    for (const range of [legacy, other, legacy]) {
+      const params = new URLSearchParams({
+        view: "session",
+        sessionId: "old-session",
+        ...legacy,
+      })
+      if (range === other) {
+        params.set("session_from", other.from)
+        params.set("session_to", other.to)
+      }
+      h.navigate(params.toString())
+      const panel = uiElements(
+        h.render(),
+        external ? "DetailDrawer" : "NativeSessionDetailPanel"
+      )[0]
+      const actual = external
+        ? panel.props.sessionTimeRange
+        : { from: panel.props.fromTimestamp, to: panel.props.toTimestamp }
+      assert.deepEqual(actual, range)
+      assert.equal(h.params().get("from"), legacy.from)
+      assert.equal(h.params().get("to"), legacy.to)
+    }
   })
 
   test(`${external ? "Langfuse" : "Native"} explains unsupported filters removed from an initial session URL`, () => {

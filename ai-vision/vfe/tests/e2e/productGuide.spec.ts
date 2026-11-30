@@ -1483,7 +1483,7 @@ test("the guide keeps Cancel reachable in the compact MCP import dialog", async 
   expect(errors).toEqual([])
 })
 
-test("the guide can skip an unreadable MCP configuration and continue to diagnosis", async ({
+test("the guide keeps keyboard focus when MCP configuration fails and can continue to diagnosis", async ({
   page,
 }) => {
   const { state, text, card, errors } = await prepareGuide(page, {
@@ -1506,6 +1506,14 @@ test("the guide can skip an unreadable MCP configuration and continue to diagnos
     "trend",
     "operations",
   ])
+  // Trace details start reading the configuration before the drawer opens.
+  const configResponse = Promise.withResolvers<void>()
+  let configRequestHeld = false
+  await page.route("**/labs/mcp/configs", async (route) => {
+    configRequestHeld = true
+    await configResponse.promise
+    await route.fallback()
+  })
   await page.locator('[data-product-guide="trace-row"]').click()
   await page
     .locator('[data-product-guide="mcp-summary"]')
@@ -1534,17 +1542,21 @@ test("the guide can skip an unreadable MCP configuration and continue to diagnos
   await card
     .getByRole("button", { name: text("actions.importConfig"), exact: true })
     .click()
-  await page.locator('[data-product-guide="mcp-config-open"]').click()
   const config = page.locator('[data-product-guide="mcp-config"]')
-  await expect(config).toHaveAttribute("data-guide-state", "error", {
-    timeout: 15000,
-  })
   const continueToDiagnosis = card.getByRole("button", {
     name: text("actions.continueToDiagnosis"),
     exact: true,
   })
-  await expect(continueToDiagnosis).toBeVisible()
-  await continueToDiagnosis.focus()
+  try {
+    await page.locator('[data-product-guide="mcp-config-open"]').click()
+    await expect.poll(() => configRequestHeld).toBe(true)
+    await expect(card).toContainText(text("steps.mcpConfigLoading"))
+    await continueToDiagnosis.focus()
+    await expect(continueToDiagnosis).toBeFocused()
+  } finally {
+    configResponse.resolve()
+  }
+  await expect(card).toContainText(text("steps.mcpConfigError"))
   await expect(continueToDiagnosis).toBeFocused()
   await page.keyboard.press("Enter")
 

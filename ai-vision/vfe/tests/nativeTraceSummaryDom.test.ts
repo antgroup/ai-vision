@@ -82,6 +82,7 @@ function pageUi(
     useMemo: (callback: () => unknown) => callback(),
     useCallback: (callback: unknown) => callback,
     useEffect: () => {},
+    useLayoutEffect: () => {},
     useRef: () => ({ current: null }),
   }
   const harness = nativeUiHarness({
@@ -123,9 +124,14 @@ function pageUi(
             data:
               !options.facetError && !options.facetFetching
                 ? {
-                    data: {
-                      data: { env: [{ value: "local", count: 1 }] },
-                      meta: { complete: true, environmentFacetsComplete: true },
+                    value: {
+                      data: {
+                        data: { env: [{ value: "local", count: 1 }] },
+                        meta: {
+                          complete: true,
+                          environmentFacetsComplete: true,
+                        },
+                      },
                     },
                   }
                 : undefined,
@@ -654,8 +660,8 @@ test("environment dropdown renders localized loading and failure feedback withou
         error: false,
         onRetry() {},
         onFilterChange() {},
+        facetScope: "scope",
         environmentOptions: {
-          requestKey: "scope",
           onOpenChange() {},
           loading: status === "loading",
           error: status === "error",

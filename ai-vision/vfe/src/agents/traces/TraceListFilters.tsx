@@ -50,7 +50,6 @@ import {
 } from "./traceListThresholds"
 
 interface FacetOptionsState {
-  requestKey: string
   onOpenChange: (open: boolean) => void
   loading: boolean
   error: boolean
@@ -76,6 +75,7 @@ interface TraceListFiltersProps {
   usernameSemantics?: "task" | "collector"
   hasExternalSearch?: boolean
   onClearAll?: () => void
+  facetScope?: string
   environmentOptions?: FacetOptionsState
   usernameOptions?: FacetOptionsState
 }
@@ -161,11 +161,14 @@ function FacetPicker({
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
     {}
   )
-  useEffect(() => () => onOpenChange?.(false), [onOpenChange])
+  useEffect(() => {
+    if (!open || !onOpenChange) return
+    onOpenChange(true)
+    return () => onOpenChange(false)
+  }, [open, onOpenChange])
   const changeOpen = (next: boolean) => {
     setOpen(next)
     setSearch("")
-    onOpenChange?.(next)
   }
   // Search the complete tag candidate set before applying the default collapse.
   const query = search.trim().toLocaleLowerCase()
@@ -602,6 +605,7 @@ export function TraceListFilters({
   filters,
   onFilterChange,
   enabledDims,
+  facetScope,
   environmentOptions,
   usernameOptions,
   nativeMetrics = false,
@@ -773,7 +777,7 @@ export function TraceListFilters({
             {enabledDims.includes("username") && (
               <div className="space-y-1.5">
                 <FacetPicker
-                  key={usernameOptions?.requestKey}
+                  key={facetScope}
                   label={usernameLabel}
                   items={facets.username}
                   selected={filters.username ? [filters.username] : []}
@@ -816,7 +820,7 @@ export function TraceListFilters({
             {enabledDims.includes("env") && (
               <div className="space-y-1.5">
                 <FacetPicker
-                  key={environmentOptions?.requestKey}
+                  key={facetScope}
                   label={t("traceFilters.environment")}
                   items={facets.env}
                   selected={filters.env ? [filters.env] : []}

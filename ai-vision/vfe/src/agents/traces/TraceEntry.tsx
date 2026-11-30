@@ -19,7 +19,7 @@ import {
   useRef,
 } from "react"
 import { Bot, GitBranch, Loader2, Store } from "lucide-react"
-import { useNavigate, useSearchParams } from "react-router-dom"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { useQuery } from "@tanstack/react-query"
 import { toast } from "sonner"
@@ -30,6 +30,7 @@ import { SpaceAgentGuard } from "@/components/error/SpaceAgentGuard"
 import { useAgent } from "@/contexts/AgentContext"
 import { useSpace } from "@/contexts/SpaceContext"
 import { useTimeFilter } from "@/contexts/TimeFilterContext"
+import type { TraceQueryTimeRange } from "@/agents/types/langfuse"
 import { getPresetTimeWindow } from "@/lib/timeFilter"
 import { resolveRuntimeType, resolveTraceConfig } from "@/agents/registry"
 import { resolveCapabilities } from "@/agents/registry/capabilities"
@@ -89,17 +90,26 @@ function TraceContent() {
     isCustom,
     fromTimestamp: customFrom,
     toTimestamp: customTo,
-    manualRefreshTick,
+    queryRefreshTick: requestedTick,
+    manualRefreshTick: manualTick,
+    traceListRefreshTick: admittedTick,
+    admitTraceListRefresh: admitListRefresh,
   } = useTimeFilter()
   const spaceId = currentSpace?.id ?? ""
-  const { fromTimestamp, toTimestamp } = useMemo(() => {
+  const agentProduct = currentAgent?.agent_product ?? ""
+  const runtimeType = resolveRuntimeType(currentAgent, agentTypes)
+  const traceConfig = resolveTraceConfig(runtimeType, agentProduct)
+  const windowTick = traceConfig?.traceView ? requestedTick : admittedTick
+
+  // The active list admits refreshes before rolling bounds move forward.
+  const { fromTimestamp, toTimestamp, refreshTick } = useMemo(() => {
     const { from, to } = getPresetTimeWindow(timeRange)
     return {
       fromTimestamp: isCustom && customFrom ? customFrom : from,
       toTimestamp: isCustom && customTo ? customTo : to,
+      refreshTick: windowTick,
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timeRange, isCustom, customFrom, customTo, manualRefreshTick])
+  }, [timeRange, isCustom, customFrom, customTo, windowTick])
 
   const [searchParams, setSearchParams] = useSearchParams()
   const initialSearchTraceId = searchParams.get("query_traceid") || ""
@@ -163,40 +173,48 @@ function TraceContent() {
   }, [fromTimestamp, searchParams, setSearchParams, toTimestamp])
 
   // Selection state — TraceEntry owns traceId URL param
-  const [selectedTraceId, setSelectedTraceId] = useState<string | null>(
-    initialSelectedTraceId || null
-  )
+  const location = useLocation()
+  // A click can render the drawer before the router publishes the new URL.
+  // Bridge only that location. Later history entries own their own windows.
+  const [selection, setSelection] = useState<{
+    id: string | null
+    timeRange?: TraceQueryTimeRange
+    locationKey?: string
+  }>({ id: initialSelectedTraceId || null })
+  const selectedTraceId = selection.id
 
   const onTraceSelect = useCallback(
-    (traceId: string, startMs?: number, endMs?: number | null) => {
-      setSelectedTraceId(traceId)
+    (
+      traceId: string,
+      startMs?: number,
+      endMs?: number | null,
+      sourceWindow?: TraceQueryTimeRange | null
+    ) => {
+      const timeRange =
+        startMs !== undefined && Number.isFinite(startMs)
+          ? computeTraceDetailTimeWindow(startMs, endMs)
+          : computeTraceTimeWindow(
+              traceId,
+              sourceWindow?.from ?? fromTimestamp,
+              sourceWindow?.to ?? toTimestamp
+            )
+      setSelection({ id: traceId, timeRange, locationKey: location.key })
       setSearchParams(
         (prev) => {
           const next = createLatestSearchParams(prev)
           next.set("traceId", traceId)
-          if (startMs !== undefined && !isNaN(startMs)) {
-            const { from, to } = computeTraceDetailTimeWindow(startMs, endMs)
-            next.set("trace_from", from)
-            next.set("trace_to", to)
-          } else {
-            const { from, to } = computeTraceTimeWindow(
-              traceId,
-              fromTimestamp,
-              toTimestamp
-            )
-            next.set("trace_from", from)
-            next.set("trace_to", to)
-          }
+          next.set("trace_from", timeRange.from)
+          next.set("trace_to", timeRange.to)
           return next
         },
         { replace: true }
       )
     },
-    [fromTimestamp, setSearchParams, toTimestamp]
+    [fromTimestamp, location.key, setSearchParams, toTimestamp]
   )
 
   const onTraceDeselect = useCallback(() => {
-    setSelectedTraceId(null)
+    setSelection({ id: null })
     setSearchParams(
       (prev) => {
         const next = createLatestSearchParams(prev)
@@ -209,8 +227,6 @@ function TraceContent() {
       { replace: true }
     )
   }, [setSearchParams])
-
-  const agentProduct = currentAgent?.agent_product ?? ""
 
   const {
     data: dsConfig,
@@ -305,8 +321,33 @@ function TraceContent() {
     toTimestamp,
   ])
 
+  const hasFixedListWindow =
+    (urlFromTimestamp && urlToTimestamp) ||
+    (!urlTimeRange && initialSearchTraceId) ||
+    (isCustom && customFrom && customTo)
+  const timeSelectionKey = JSON.stringify(
+    hasFixedListWindow
+      ? [
+          "fixed",
+          effectiveTimeRange.fromTimestamp,
+          effectiveTimeRange.toTimestamp,
+        ]
+      : ["preset", timeRange, isCustom, customFrom, customTo]
+  )
+  const listRefresh = useMemo(
+    () => ({
+      requestedTick,
+      manualTick,
+      timeSelectionKey,
+      admit: admitListRefresh,
+    }),
+    [requestedTick, manualTick, timeSelectionKey, admitListRefresh]
+  )
+
   const selectedTraceTimeRange = useMemo(() => {
     if (!selectedTraceId) return null
+    if (selection.locationKey === location.key && selection.timeRange)
+      return selection.timeRange
     if (urlTraceFromTimestamp && urlTraceToTimestamp) {
       return { from: urlTraceFromTimestamp, to: urlTraceToTimestamp }
     }
@@ -322,6 +363,8 @@ function TraceContent() {
     return { from, to }
   }, [
     effectiveTimeRange,
+    location.key,
+    selection,
     selectedTraceId,
     urlFromTimestamp,
     urlTimeRange,
@@ -413,9 +456,7 @@ function TraceContent() {
     )
   }
 
-  const runtimeType = resolveRuntimeType(currentAgent, agentTypes)
   const capabilities = resolveCapabilities(agentProduct, agentTypes)
-  const traceConfig = resolveTraceConfig(runtimeType, agentProduct)
   const agentDisplayLabel = resolveAgentDisplayName(agentProduct, agentTypes)
 
   // --- State: agent doesn't support trace ---
@@ -449,7 +490,7 @@ function TraceContent() {
           agentProduct={agentProduct}
           spaceId={spaceId}
           timeRange={effectiveTimeRange}
-          refreshTick={manualRefreshTick}
+          refreshTick={refreshTick}
           initialSearchTraceId={initialSearchTraceId}
           selectedTraceId={selectedTraceId}
           selectedTraceTimeRange={selectedTraceTimeRange}
@@ -466,7 +507,8 @@ function TraceContent() {
     agentUuid: currentAgent?.uuid ?? null,
     spaceId,
     timeRange: effectiveTimeRange,
-    refreshTick: manualRefreshTick,
+    refreshTick,
+    listRefresh,
     initialSearchTraceId,
     selectedTraceId,
     selectedTraceTimeRange,
