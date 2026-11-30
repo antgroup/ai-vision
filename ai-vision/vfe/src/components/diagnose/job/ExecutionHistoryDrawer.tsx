@@ -114,20 +114,31 @@ export function ExecutionHistoryDrawer({
     },
   })
 
-  const total = tasksQuery.isError ? undefined : tasksQuery.data?.total
+  // A revisited page can still contain rows and totals from before a deletion.
+  const isRevalidatingCachedPage =
+    tasksQuery.fetchStatus !== "idle" &&
+    !tasksQuery.isPlaceholderData &&
+    !tasksQuery.isFetchedAfterMount
+  const total =
+    tasksQuery.isError || isRevalidatingCachedPage
+      ? undefined
+      : tasksQuery.data?.total
   const totalPages = Math.max(1, Math.ceil((total ?? 0) / PAGE_SIZE))
   if (
     canLoad &&
     tasksQuery.isSuccess &&
     !tasksQuery.isPlaceholderData &&
-    !tasksQuery.isFetching &&
+    tasksQuery.fetchStatus === "idle" &&
     page > 1 &&
     (page > totalPages || tasksQuery.data.items.length === 0)
   ) {
     setHistory({ ...history, page: Math.min(page - 1, totalPages) })
   }
 
-  const isLoading = tasksQuery.isPending || tasksQuery.isPlaceholderData
+  const isLoading =
+    tasksQuery.isPending ||
+    tasksQuery.isPlaceholderData ||
+    isRevalidatingCachedPage
   const tasks = (tasksQuery.data?.items ?? []).map(toTaskRecord)
 
   function changePage(nextPage: number) {

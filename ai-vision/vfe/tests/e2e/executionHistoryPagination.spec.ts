@@ -43,14 +43,14 @@ function run(job: (typeof jobs)[number], uuid: string, scheduledAt: string) {
   }
 }
 
-async function setup(page: Page) {
+async function setup(page: Page, weeklyCount = 51) {
   await page.clock.setFixedTime(new Date(now))
   await prepare(page)
   await mcpPage(page, {
     navigate: false,
     spacePermissions: ["diagnosis.read", "diagnosis.job.manage"],
   })
-  const weekly = Array.from({ length: 51 }, (_, index) =>
+  const weekly = Array.from({ length: weeklyCount }, (_, index) =>
     run(
       jobs[0],
       "weekly-" + String(index + 1).padStart(3, "0"),
@@ -287,4 +287,68 @@ test("refresh includes runs scheduled after the history was opened", async ({
   await expect(
     history.locator("tbody tr").first().locator("td").first()
   ).toHaveText("new-exec")
+})
+
+test("returning to a cached page after deletion waits for current rows and total", async ({
+  page,
+}) => {
+  const { history, open } = await setup(page, 101)
+  await open(jobs[0])
+  const next = history.getByRole("button", { name: "Next", exact: true })
+  await expect(history.getByText("101 total", { exact: true })).toBeVisible()
+  await next.click()
+  await expect(history.getByText("weekly-051", { exact: true })).toBeVisible()
+  await history.getByRole("button", { name: "Previous", exact: true }).click()
+  await history
+    .getByRole("button", { name: "Open execution weekly-001", exact: true })
+    .click()
+  const detail = page.getByRole("dialog", { name: "Task Detail", exact: true })
+  await detail.getByRole("button", { name: "Delete Task", exact: true }).click()
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Delete", exact: true })
+    .click()
+  await expect(detail).toHaveCount(0)
+  await expect(history.getByText("100 total", { exact: true })).toBeVisible()
+  await expect(history.getByText("weekly-051", { exact: true })).toBeVisible()
+
+  const matchesPageTwo = (url: URL) =>
+    url.pathname.endsWith("/diagnose/tasks") &&
+    url.searchParams.get("job_uuid") === jobs[0].uuid &&
+    url.searchParams.get("offset") === "50"
+  const expectWaitingForPage = async () => {
+    await expect(next).toBeDisabled()
+    await expect(history.getByText("101 total", { exact: true })).toHaveCount(0)
+    await expect(history.getByText("weekly-051", { exact: true })).toHaveCount(
+      0
+    )
+  }
+  const release = Promise.withResolvers<void>()
+  await page.route(
+    matchesPageTwo,
+    async (route) => {
+      await release.promise
+      await route.fallback()
+    },
+    { times: 1 }
+  )
+  try {
+    await page.context().setOffline(true)
+    await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false)
+    await next.click()
+    await expectWaitingForPage()
+
+    const request = page.waitForRequest((request) =>
+      matchesPageTwo(new URL(request.url()))
+    )
+    await page.context().setOffline(false)
+    await request
+    await expectWaitingForPage()
+  } finally {
+    release.resolve()
+    await page.context().setOffline(false)
+  }
+  await expect(history.getByText("100 total", { exact: true })).toBeVisible()
+  await expect(history.getByText("weekly-052", { exact: true })).toBeVisible()
+  await expect(next).toBeDisabled()
 })
