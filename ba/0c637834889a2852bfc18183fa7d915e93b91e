@@ -1,0 +1,49 @@
+ai-vision/agent-plugins/minimax-code/miniapp/node/server.mjs
+  s_e5225aa329b3fd::t_292ff4123051c5 16,18,108,118
+ai-vision/agent-plugins/minimax-code/miniapp/node/binding.mjs
+  s_e5225aa329b3fd::t_292ff4123051c5 167-174
+ai-vision/agent-plugins/minimax-code/miniapp/client/index.html
+  s_e5225aa329b3fd::t_5bae05c6dcb156 5-6,11-24,26-31,33-57,59-61,63-74,76
+  s_e5225aa329b3fd::t_292ff4123051c5 32,62
+ai-vision/agent-plugins/minimax-code/miniapp/client/app.js
+  s_e5225aa329b3fd::t_292ff4123051c5 26-28,45,55,57,70,73,75,127,176,185,190-192,194,207,224-225
+  s_e5225aa329b3fd::t_924c0825dfbf3b 2-25,29-44,46-54,56,58-66,68-69,71-72,74,76-93,95-99,102-104,106-126,128-132,134,140-141,143,146-148,150,153-172,174-175,177-179,186-188,193,196-206,208-215,217-223,226-242,244-247
+ai-vision/agent-plugins/tests/native_agent_e2e/minimax_windows_desktop.py
+  s_e5225aa329b3fd::t_3f14bcb7bd9307 1,17,20-27,57,65-67,145-148,150-151,163-164,168-176,179-181,183-198,221
+  s_e5225aa329b3fd::t_6523c582de86e0 106,117,121,138-142
+  s_e5225aa329b3fd::t_1698a9e5bf3834 152-154,177-178,203-205
+ai-vision/agent-plugins/minimax-code/miniapp/client/style.css
+  s_e5225aa329b3fd::t_5bae05c6dcb156 1-19,21-35,37-38,40-113,115-140
+  s_e5225aa329b3fd::t_292ff4123051c5 141-142
+ai-vision/agent-plugins/minimax-code/README.md
+  s_e5225aa329b3fd::t_c36eae15efdb2c 33-34,51-52
+.github/workflows/minimax-code-desktop.yml
+  s_e5225aa329b3fd::t_6523c582de86e0 18,78,84
+ai-vision/agent-plugins/minimax-code/tests/desktop.test.mjs
+  s_e5225aa329b3fd::t_8111fb5d121e65 77-90,118-140
+  s_b4c11bf2f8b90e::t_1a1af7743b6000 141
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ba0c637834889a2852bfc18183fa7d915e93b91e",
+  "prompts": {},
+  "sessions": {
+    "s_b4c11bf2f8b90e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a226c8-811a-7033-b003-84051009f762",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    },
+    "s_e5225aa329b3fd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22ba9-19fd-7263-895d-540d786cfb13",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}
