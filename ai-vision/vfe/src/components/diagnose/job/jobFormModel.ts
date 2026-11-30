@@ -26,10 +26,10 @@ export interface JobFormData {
 }
 
 const TRACE_DURATION_RE = /^([1-9]\d*)([mhd])$/
-const TRACE_DURATION_UNIT_LABELS = {
-  m: "分钟",
-  h: "小时",
-  d: "天",
+const TRACE_DURATION_UNITS = {
+  m: "minute",
+  h: "hour",
+  d: "day",
 } as const
 
 export const DEFAULT_CRON = "0 * * * *"
@@ -45,17 +45,16 @@ export type ScheduleFrequency =
   | "daily"
 export const SCHEDULE_FREQUENCY_OPTIONS: Array<{
   value: ScheduleFrequency
-  label: string
 }> = [
-  { value: "everyMinute", label: "每 1 分钟" },
-  { value: "every2m", label: "每 2 分钟" },
-  { value: "every3m", label: "每 3 分钟" },
-  { value: "every5m", label: "每 5 分钟" },
-  { value: "hourly", label: "每小时" },
-  { value: "every3h", label: "每 3 小时" },
-  { value: "every6h", label: "每 6 小时" },
-  { value: "every12h", label: "每 12 小时" },
-  { value: "daily", label: "每天" },
+  { value: "everyMinute" },
+  { value: "every2m" },
+  { value: "every3m" },
+  { value: "every5m" },
+  { value: "hourly" },
+  { value: "every3h" },
+  { value: "every6h" },
+  { value: "every12h" },
+  { value: "daily" },
 ]
 export function getInitialForm(
   job: JobDTO | null,
@@ -163,14 +162,6 @@ export function getSpecTimeOffset(spec: Record<string, unknown>): string {
   return getQueryString(spec, "time_offset", "1h")
 }
 
-export function formatTraceTimeRange(value: string): string {
-  return formatTraceDuration(value)
-}
-
-export function formatTraceTimeOffset(value: string): string {
-  return formatTraceDuration(value)
-}
-
 export function isValidTraceDuration(value: string): boolean {
   return TRACE_DURATION_RE.test(value.trim().toLowerCase())
 }
@@ -199,12 +190,16 @@ function getQueryString(
   return typeof value === "string" && value ? value : fallback
 }
 
-function formatTraceDuration(value: string): string {
+export function formatTraceDuration(value: string, locale: string): string {
   const normalized = normalizeTraceDuration(value)
   const match = TRACE_DURATION_RE.exec(normalized)
   if (!match) return value
   const [, amount, unit] = match
-  return `${amount} ${TRACE_DURATION_UNIT_LABELS[unit as keyof typeof TRACE_DURATION_UNIT_LABELS]}`
+  return new Intl.NumberFormat(locale, {
+    style: "unit",
+    unit: TRACE_DURATION_UNITS[unit as keyof typeof TRACE_DURATION_UNITS],
+    unitDisplay: "long",
+  }).format(BigInt(amount))
 }
 
 export function getDefaultExecTime(): string {
@@ -287,13 +282,6 @@ export function isMinuteScheduleFrequency(
     frequency === "every2m" ||
     frequency === "every3m" ||
     frequency === "every5m"
-  )
-}
-
-export function getFrequencyLabel(frequency: ScheduleFrequency): string {
-  return (
-    SCHEDULE_FREQUENCY_OPTIONS.find((option) => option.value === frequency)
-      ?.label ?? frequency
   )
 }
 

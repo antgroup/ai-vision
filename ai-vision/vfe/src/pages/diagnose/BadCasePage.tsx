@@ -30,7 +30,7 @@ import { ApiAuthRedirectError, ApiBusinessError } from "@/lib/api"
 import { getTask } from "@/components/diagnose/jobApi"
 import type { QuickInvalidatedScope } from "@/components/diagnose/TraceDiagnosisPanel"
 import { getDataset, listJobs } from "@/components/diagnose/diagnoseApi"
-import { formatTraceTimeOffset } from "@/components/diagnose/job/jobFormModel"
+import { formatTraceDuration } from "@/components/diagnose/job/jobFormModel"
 
 import { NativeDetailDrawer } from "@/components/traces-otel/DetailDrawer/NativeDetailDrawer"
 import { resolveBadCaseTraceSource } from "@/components/diagnose/badcase-detail/traceSourceSelection"
@@ -66,7 +66,7 @@ function readDatasetTimeOffset(
 
 export function BadCasePage() {
   const productGuide = useProductGuide()
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { currentAgent } = useAgent()
   const { currentSpace } = useSpace()
   const { user } = useUser()
@@ -528,7 +528,10 @@ export function BadCasePage() {
             {diagnosisDelay ? (
               <span className="text-xs whitespace-nowrap text-[var(--color-text-description)] lg:col-start-2">
                 {t("diagnose.overview.diagnosisDelay", {
-                  offset: formatTraceTimeOffset(diagnosisDelay),
+                  offset: formatTraceDuration(
+                    diagnosisDelay,
+                    i18n.resolvedLanguage ?? i18n.language
+                  ),
                 })}
               </span>
             ) : null}
