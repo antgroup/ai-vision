@@ -1820,13 +1820,14 @@ requires a qualified compatible sandbox and never falls back locally. See [runti
 
 A frozen v3 quality point can include `check_examples`. Its optional lists use
 the same attempt, task and owner scope as the counters. Each list retains the
-first 20 eligible trace/check pairs in worker order. Use `skip_reasons` for
-the complete number of skipped checks (one per diagnoser, even for multi-metric
-checks). Individual metric skips are counted in `global.categories` as before.
+first 20 distinct eligible trace/check pairs in worker order. Repeated bindings
+retain their aggregate counts and share one example for the same pair.
+Use `skip_reasons` for the complete number of skip decisions, including repeated
+bindings. A multi-metric decision contributes one reason. Individual metric skips are counted in `global.categories` as before.
 
 - `skipped[]` contains `trace_id`, `diagnoser_uuid`, `phase` (pre_evaluate,
   applicability or evaluate), a safe reason code and an `evidence` list.
-  Core gates can identify current_request, final_response, executed_artifact,
+  Gates can identify current_request, final_response, executed_artifact,
   observed_fact_comparison and provided_context. The list describes the gate that
   stopped execution. An empty list means the specific item was not recorded.
 - `evaluated[]` contains the two IDs and good/bad metric counts for individually
@@ -1843,5 +1844,17 @@ span body, after the terminal attempt fence. OceanBase Task stats and the
 canonical v3 counter object keep their existing shape. Older v3 readers ignore
 the envelope extension. New readers can consume older writers: an absent or
 invalid extension leaves counts and scores available with unknown detail.
-A global span for a shared or unidentified space contains no examples. Owner
-spans contain only that owner's examples, with their own retention limit.
+The worker emits `scoped_check_examples` only for a managed explicit selection
+whose frozen job and dataset agree on a concrete space and Agent. The selection
+must match the bounded execution policy and include the space, Agent product and
+personal observation-subject predicates. A window query or incomplete binding
+retains the aggregate fallback. Owner spans use only that owner's counters and
+examples. Readers ignore earlier unverified envelope fields and reject samples
+that exceed their frozen metric verdicts, skip counts or target count.
+
+On both point and trend reads, Django checks the current caller's quick receipt,
+keeps the receipt's Task, and filters both lists by its fixed trace IDs and frozen
+check definitions. Unverifiable examples leave the authorized Task's counters
+and scores available. Deploy the receipt-aware Django proxy before exposing the
+new AgentLens response publicly. AgentLens readers and workers can then roll
+in either order. Trace examples appear once both support the scoped extension.

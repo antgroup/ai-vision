@@ -91,11 +91,16 @@ for (const [scenario, language] of [
 ]) {
   test(`${scenario} · ${language}`, async ({ page }, testInfo) => {
     const stats = statsFixture(scenario === "mixed")
-    if (scenario === "historical") delete stats.tasks[0].check_examples
+    const historical = scenario === "historical" ? statsFixture() : undefined
+    if (historical) {
+      delete historical.tasks[0].check_examples
+      stats.tasks[0].task_uuid = "recent"
+      stats.tasks[0].time = "2026-10-28T15:00:00"
+    }
     const fixture = await qualityPage(page, language, "overview", {
       stats,
-      taskUuid:
-        scenario === "historical" ? stats.tasks[0].task_uuid : undefined,
+      pointStats: historical,
+      taskUuid: historical?.tasks[0].task_uuid,
       timeRange: { range: "7d" },
       triggerName: uiText(language, "timeFilter.presets.7d"),
     })
@@ -113,12 +118,13 @@ for (const [scenario, language] of [
         fixture.statsRequests.some(
           (url) =>
             url.searchParams.get("job_uuid") === "job" &&
-            url.searchParams.get("task_uuid") === stats.tasks[0].task_uuid
+            url.searchParams.get("task_uuid") === historical!.tasks[0].task_uuid
         )
       ).toBe(true)
       await expect(section).toContainText(
         uiText(language, "diagnose.skippedChecks.historical")
       )
+      await expect(section).toContainText("Actual Delivery Check")
       await expect(section).not.toContainText(skippedTrace)
       await expect(section).not.toContainText("Text Response Check")
     } else {
@@ -148,6 +154,95 @@ for (const [scenario, language] of [
     expect(fixture.unexpected).toEqual([])
   })
 }
+
+test("a skipped signal and a scored quality check share one trace", async ({
+  page,
+}, testInfo) => {
+  const stats = statsFixture()
+  const task = stats.tasks[0]
+  const outcome = task.global.categories[0]
+  const process = task.global.categories[1]
+  const quality = outcome.diagnosers[0]
+  process.diagnosers = [
+    {
+      uuid: "tool",
+      name: "Tool Success Check",
+      score_role: "signal",
+      weight: 1,
+      score: null,
+      metrics: [
+        {
+          id: "tool_success",
+          name: "Tool success",
+          total: 0,
+          good: 0,
+          bad: 0,
+          failed: 0,
+          skipped: 1,
+          score: null,
+        },
+      ],
+    },
+  ]
+  quality.uuid = "text"
+  quality.name = "Text Response Check"
+  quality.score = 100
+  quality.metrics = [
+    {
+      id: "task_completion",
+      name: "Text response",
+      total: 1,
+      good: 1,
+      bad: 0,
+      failed: 0,
+      skipped: 0,
+      score: 100,
+    },
+  ]
+  outcome.score = 100
+  task.global.score = 100
+  task.skip_reasons = { tool: { not_applicable: 1 } }
+  task.check_examples = {
+    skipped: [
+      {
+        trace_id: skippedTrace,
+        diagnoser_uuid: "tool",
+        phase: "applicability",
+        reason: "not_applicable",
+        evidence: [],
+      },
+    ],
+    evaluated: [
+      { trace_id: skippedTrace, diagnoser_uuid: "text", good: 1, bad: 0 },
+    ],
+  }
+  const fixture = await qualityPage(page, "en-US", "overview", {
+    stats,
+    timeRange: { range: "7d" },
+    triggerName: "Last 7 days",
+  })
+  const section = page.getByRole("region", {
+    name: uiText("en-US", "diagnose.skippedChecks.title"),
+  })
+  const skip = section
+    .getByRole("listitem")
+    .filter({ hasText: "Tool Success Check" })
+  const scored = section
+    .getByRole("listitem")
+    .filter({ hasText: "Text Response Check" })
+  await expect(skip).toContainText(skippedTrace)
+  await expect(skip).not.toContainText("100.0 / 100")
+  await expect(scored).toContainText(skippedTrace)
+  await expect(scored).toContainText("100.0 / 100")
+  await expect(
+    page.locator("article[data-quality-guide=scores] strong")
+  ).toHaveText("100.0")
+  await page.screenshot({
+    path: testInfo.outputPath("after-mixed-checks-en-US.png"),
+    animations: "disabled",
+  })
+  expect(fixture.unexpected).toEqual([])
+})
 
 test("expands retained examples and distinguishes omitted checks", async ({
   page,

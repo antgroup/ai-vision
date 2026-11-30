@@ -1,6 +1,7 @@
 """Trace/check attribution through the worker, terminal span and quality API."""
 
 import json
+from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
 from types import SimpleNamespace
@@ -8,8 +9,9 @@ from types import SimpleNamespace
 import pytest
 
 from agentlens.diagnoser.base import ApplicabilitySkipped, Executor
-from agentlens.domain.check_evidence import MAX_CHECK_EXAMPLES
+from agentlens.domain.check_evidence import MAX_CHECK_EXAMPLES, read_check_examples
 from agentlens.domain.enums import DiagnoserMode, DiagnoserType
+from agentlens.domain.execution_policy import bounded_core_execution_policy
 from agentlens.domain.task_stats import canonical_task_stats
 from agentlens.kernel.worker.runner import Runner, _EvaluationTarget, _RunAcc
 from agentlens.service.diagnosis_stats_service import DiagnosisStatsService
@@ -127,6 +129,30 @@ def _mixed_run():
     return acc
 
 
+def _selection(space="business-space"):
+    ids = ["trace-gate", "trace-screen", "trace-good", "trace-budget"]
+    return {
+        "job": {"uuid": "j", "space_uuid": space, "agent_uuid": "agent", "dataset_uuid": "ds"},
+        "dataset": {
+            "uuid": "ds",
+            "space_uuid": space,
+            "agent_uuid": "agent",
+            "type": "signoz",
+            "spec": {
+                "space_column": "space_id",
+                "space_filter": space,
+                "agent_product_column": "agent_product",
+                "agent_product_filter": "product",
+                "username_column": "user_id",
+                "username": "subject",
+                "trace_selection": {"mode": "explicit", "trace_ids": ids},
+                "scope_type": "personal",
+            },
+        },
+        "execution_policy": bounded_core_execution_policy(ids),
+    }
+
+
 @pytest.mark.parametrize("space", ["business-space", "s-user_shared"])
 def test_mixed_run_is_bounded_to_the_queried_owner_and_uses_frozen_definition(space):
     acc = _mixed_run()
@@ -148,6 +174,7 @@ def test_mixed_run_is_bounded_to_the_queried_owner_and_uses_frozen_definition(sp
         stats=acc.stats,
         owner_stats=acc.owner_stats,
         check_examples=acc.check_examples,
+        execution_snapshot=_selection(space),
     )
     assert "private" not in json.dumps(rows)
     for row in rows["agentlens_trace"]:
@@ -176,6 +203,12 @@ def test_mixed_run_is_bounded_to_the_queried_owner_and_uses_frozen_definition(sp
     alice, bob, global_ = read("alice"), read("bob"), read(None)
     assert "trace-budget" not in json.dumps(alice, default=str)
     assert "trace-good" not in json.dumps(bob, default=str)
+    if space == "s-user_shared":
+        for point in (alice, bob, global_):
+            assert point["check_examples"] is None
+            assert "trace-" not in json.dumps(point, default=str)
+        assert alice["skip_reasons"] == {"dg": {"missing_required_evidence": 1}}
+        return
     assert alice["check_examples"]["skipped"] == [
         {
             "trace_id": "trace-gate",
@@ -194,11 +227,7 @@ def test_mixed_run_is_bounded_to_the_queried_owner_and_uses_frozen_definition(sp
     ]
     assert global_["global"]["score"] is None
     assert global_["global"]["categories"][0]["diagnosers"][0]["name"] == "Frozen delivery"
-    if space == "s-user_shared":
-        assert global_["check_examples"] is None
-        assert "trace-" not in json.dumps(global_, default=str)
-    else:
-        assert len(global_["check_examples"]["skipped"]) == 3
+    assert len(global_["check_examples"]["skipped"]) == 3
 
 
 def test_invalid_ids_and_overflow_do_not_change_counts_or_displace_another_owner():
@@ -267,7 +296,10 @@ def test_historical_and_malformed_extensions_preserve_the_frozen_point(extension
     # Older workers could put arbitrary strings in reason counters.
     body["stats"]["skip_reasons"] = stats["skip_reasons"]
     if extension is not None:
-        body["check_examples"] = extension
+        body["scoped_check_examples"] = extension
+    body["check_examples"] = {
+        "evaluated": [{"trace_id": "private", "diagnoser_uuid": "dg-old", "good": 1, "bad": 0}]
+    }
     row["attributes.record.body"] = json.dumps(body)
     task = DiagnosisStatsService(None, store).list_stats(
         job=SimpleNamespace(uuid="j", diagnoser_uuids=[]), task_uuid="t"
@@ -276,3 +308,278 @@ def test_historical_and_malformed_extensions_preserve_the_frozen_point(extension
     assert task["skip_reasons"] == {"dg-old": {"other": 1}}
     assert task["check_examples"] is None
     assert "private" not in json.dumps(task, default=str)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "window",
+        "no-filters",
+        "space",
+        "agent",
+        "product",
+        "user",
+        "column",
+        "selection",
+        "policy",
+        "job",
+    ],
+)
+def test_unproven_frozen_scope_keeps_all_counters_without_ids(change):
+    acc = _mixed_run()
+    frozen = _selection()
+    spec = frozen["dataset"]["spec"]
+    if change == "window":
+        del spec["trace_selection"]
+        del frozen["execution_policy"]
+    elif change == "no-filters":
+        frozen["dataset"]["spec"] = {"query": {"table": "traces"}}
+    elif change == "agent":
+        frozen["dataset"]["agent_uuid"] = "other"
+    elif change == "job":
+        frozen["job"]["uuid"] = "other"
+    elif change == "selection":
+        ids = ["trace-good"]
+        frozen["execution_policy"] = bounded_core_execution_policy(ids)
+        spec["trace_selection"]["trace_ids"] = ids
+    elif change == "policy":
+        frozen["execution_policy"] = {"kind": "future"}
+    else:
+        del spec[
+            {
+                "space": "space_filter",
+                "product": "agent_product_filter",
+                "user": "username",
+                "column": "username_column",
+            }[change]
+        ]
+    store, rows = _store()
+    store.write_terminal_snapshots(
+        task_uuid="t",
+        job_uuid="j",
+        attempt=1,
+        status="succeeded",
+        business_time=datetime.now(),
+        stats=acc.stats,
+        owner_stats=acc.owner_stats,
+        space_uuid="business-space",
+        check_examples=acc.check_examples,
+        execution_snapshot=frozen,
+    )
+    for row in rows["agentlens_trace"]:
+        body = json.loads(row["attributes.record.body"])
+        assert "trace-" not in json.dumps(body)
+        assert body["stats"] == acc.owner_stats.get(body["owner_id"], acc.stats)
+
+
+def test_duplicate_bindings_keep_counts_and_only_one_example_per_trace_and_check():
+    acc = _mixed_run()
+    for _ in range(2):
+        acc.record_skip(
+            "dg",
+            ["quality"],
+            owner_id="alice",
+            trace_id="trace-gate",
+            phase="applicability",
+            reason="missing_required_evidence",
+        )
+        acc.record(_test_record("trace-good"), "dg", owner_id="alice", trace_id="trace-good")
+    for scope, stats in [("", acc.stats), ("alice", acc.owner_stats["alice"])]:
+        assert stats["diagnosers"]["dg"]["quality"]["good"] == 3
+        assert stats["skip_reasons"]["dg"]["missing_required_evidence"] == 3
+        accepted = read_check_examples(acc.check_examples[scope].model_dump(), stats)
+        assert [c.trace_id for c in accepted.evaluated] == ["trace-good"]
+        assert sum(c.trace_id == "trace-gate" for c in accepted.skipped) == 1
+
+
+def test_evaluated_examples_cannot_create_or_reuse_frozen_verdicts_or_targets():
+    acc = _mixed_run()
+    examples = acc.check_examples[""].model_dump()
+    assert read_check_examples(examples, acc.stats)
+    for change in ("all-skipped", "verdict", "reused", "extra-target"):
+        stats, raw = deepcopy(acc.stats), deepcopy(examples)
+        if change == "all-skipped":
+            stats["diagnosers"]["dg"]["quality"].update(good=0, total=0, skipped=4)
+        elif change == "verdict":
+            raw["evaluated"][0].update(good=0, bad=1)
+        elif change == "reused":
+            raw["evaluated"].append({**raw["evaluated"][0], "trace_id": "another"})
+            stats["source"]["total"] += 1
+        else:
+            stats["source"]["total"] -= 1
+        assert read_check_examples(raw, stats) is None
+
+
+@pytest.mark.parametrize("scene", ["saved_delivery", "coding_result", "conversation_qa"])
+def test_managed_framework_selection_roundtrips_real_gates_and_independent_score(
+    session, monkeypatch, scene
+):
+    from unittest.mock import Mock
+    from uuid import uuid4
+
+    from sqlalchemy.orm import sessionmaker
+
+    from agentlens.domain.enums import ModelConnectionStatus
+    from agentlens.domain.model_connection import ModelConnection
+    from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
+    from agentlens.infra.ob.tables.job_table import JobTable
+    from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTable
+    from agentlens.infra.ob.tables.task_table import TaskTable
+    from agentlens.service.datasource.signoz import TraceStore
+    from agentlens.service.quick_runs import digest, preflight, run_quick
+    from agentlens.web.routes.diagnoser import sync_canonical_builtin
+    from tests.unit.service.test_quick_runs import scoped_payload
+
+    models = ModelConnectionTable(session)
+    model = ModelConnection(
+        uuid=uuid4().hex,
+        space_uuid="s",
+        name="fixture",
+        endpoint="https://fixture.invalid/v1",
+        model_name="fixture",
+        api_key="fixture",
+        status=ModelConnectionStatus.AVAILABLE,
+        gmt_create=datetime.now(),
+        gmt_modified=datetime.now(),
+        creator=None,
+        modifier=None,
+    )
+    models.insert(model)
+    store, rows = _store()
+    traces = TraceStore(store.reader)
+    root = {
+        "trace_id": "trace-a",
+        "span_id": "root",
+        "parent_span_id": "",
+        "name": "AGENT",
+        "attributes.gen_ai.span.kind": "AGENT",
+        "attributes.aivision.request.input": "return text",
+        "attributes.aivision.request.output": "sample answer",
+        "space_id": "s",
+        "user_id": "u",
+        "agent_product": "p",
+        "status_code": 1,
+        "start_time_unix_nano": 100,
+        "end_time_unix_nano": 300,
+    }
+    rows["signoz_traces"] = [root, {**root, "trace_id": "foreign", "user_id": "other"}]
+    payload = scoped_payload()
+    if scene == "saved_delivery":
+        checks = DiagnoserTable(session)
+        saved, _ = sync_canonical_builtin(checks, "s", "a", "task_completion", "executed_artifact")
+        checks.update_by_uuid(
+            saved.uuid, {"spec": {**saved.spec, "model_connection_uuid": model.uuid}}
+        )
+        del payload["scene_key"], payload["builtin_keys"]
+        payload["diagnoser_uuid"] = saved.uuid
+    else:
+        payload.update(
+            scene_key=scene,
+            builtin_keys=["task_completion", "tool_success"],
+            model_connection_uuid=model.uuid,
+        )
+    payload["dataset_spec"]["runtime_type"] = "langfuse-sdk"
+    prepared = preflight(session, traces, payload)
+    result = run_quick(
+        session,
+        traces,
+        {
+            **prepared,
+            "receipt_uuid": uuid4().hex,
+            "request_identity": digest([uuid4().hex]),
+            "input_digest": digest(payload),
+            **{k: uuid4().hex for k in ("dataset_uuid", "job_uuid", "task_uuid")},
+        },
+    )
+    task_uuid = result["task_uuid"]
+    tasks = TaskTable(session)
+    assert tasks.cas_dispatch(task_uuid, "w")
+    judge = Mock()
+    judge.judge.return_value = {
+        "metrics": [
+            {
+                "name": "task_completion",
+                "verdict": "good",
+                "reason": "Supplied text.",
+                "evidence": {
+                    "citations": [
+                        {"source_id": "request", "quote": "return text"},
+                        {"source_id": "final", "quote": "sample answer"},
+                    ]
+                },
+            }
+        ]
+    }
+    monkeypatch.setattr("agentlens.diagnoser.executors.llm.base._build_judge", lambda spec: judge)
+    jobs = JobTable(session)
+    Runner(
+        task_table=tasks,
+        job_table=jobs,
+        dataset_table=None,
+        diagnoser_table=None,
+        trace_store=traces,
+        record_store=Mock(),
+        self_uuid="w",
+        model_connection_table=models,
+        task_stats_store=store,
+        session_factory=sessionmaker(bind=session.get_bind()),
+    )._run_sync(task_uuid)
+    task = tasks.get_by_uuid(task_uuid)
+    assert task.status.value == "succeeded", task.msg
+    point = DiagnosisStatsService(None, store).list_stats(
+        job=jobs.get_by_uuid(result["job_uuid"]), task_uuid=task_uuid
+    )["tasks"][0]
+    ids = {
+        d["spec"].get("builtin_key", d["key"]): d["uuid"]
+        for d in task.execution_snapshot["diagnosers"]
+    }
+    examples = point["check_examples"]
+    assert {c["trace_id"] for group in examples.values() for c in group} == {"trace-a"}
+    if scene != "saved_delivery":
+        assert any(c["diagnoser_uuid"] == ids["tool_success"] for c in examples["skipped"])
+    if scene in ("saved_delivery", "coding_result"):
+        judge.judge.assert_not_called()
+        assert any(
+            c["diagnoser_uuid"] == ids["task_completion"] and c["evidence"] == ["executed_artifact"]
+            for c in examples["skipped"]
+        )
+        assert point["global"]["score"] is None
+    else:
+        judge.judge.assert_called_once()
+        assert examples["evaluated"] == [
+            {"trace_id": "trace-a", "diagnoser_uuid": ids["task_completion"], "good": 1, "bad": 0}
+        ]
+        assert point["global"]["score"] == 100
+    body = rows["agentlens_trace"][0]["attributes.record.body"]
+    assert all(x not in body for x in ("return text", "sample answer", "Supplied text.", "foreign"))
+
+
+def test_unverified_prior_writer_does_not_grant_access_to_valid_looking_examples():
+    acc = _mixed_run()
+    frozen = _selection()
+    # Older bounded writers kept the subject predicate but omitted scope_type.
+    del frozen["dataset"]["spec"]["scope_type"]
+    store, rows = _store()
+    store.write_snapshot(
+        TaskStatsSnapshot(
+            "t",
+            "j",
+            1,
+            "succeeded",
+            "global",
+            "",
+            acc.stats,
+            period=datetime.now(),
+            space_uuid="business-space",
+            check_examples=acc.check_examples[""],
+        ),
+        execution_snapshot=frozen,
+    )
+    row = rows["agentlens_trace"][0]
+    body = json.loads(row["attributes.record.body"])
+    assert body["scoped_check_examples"]["evaluated"][0]["trace_id"] == "trace-good"
+    body["check_examples"] = body.pop("scoped_check_examples")
+    row["attributes.record.body"] = json.dumps(body)
+    point = store.latest_succeeded(job_uuid="j", task_uuid="t")
+    assert point.stats == acc.stats
+    assert point.check_examples is None

@@ -312,8 +312,11 @@ class _RunAcc:
                 and definition.get("score_role") == "quality"
                 and all(m.verdict in (Verdict.GOOD, Verdict.BAD) for m in result.metrics)
             ):
-                examples = self.check_examples[scope].evaluated
-                if len(examples) < MAX_CHECK_EXAMPLES:
+                group = self.check_examples[scope]
+                examples = group.evaluated
+                if len(examples) < MAX_CHECK_EXAMPLES and not group.has_pair(
+                    trace_id, diagnoser_uuid
+                ):
                     good = sum(m.verdict == Verdict.GOOD for m in result.metrics)
                     try:
                         examples.append(
@@ -363,8 +366,9 @@ class _RunAcc:
                 continue
             reasons = stats["skip_reasons"].setdefault(diagnoser_uuid, {})
             reasons[code] = reasons.get(code, 0) + 1
-            examples = self.check_examples[scope].skipped
-            if len(examples) < MAX_CHECK_EXAMPLES:
+            group = self.check_examples[scope]
+            examples = group.skipped
+            if len(examples) < MAX_CHECK_EXAMPLES and not group.has_pair(trace_id, diagnoser_uuid):
                 try:
                     examples.append(
                         SkippedCheck(
@@ -576,6 +580,9 @@ class Runner:
             business_time=acc.business_time,
             owner_stats=acc.owner_stats,
             check_examples=acc.check_examples,
+            execution_snapshot=(
+                self._execution_snapshot if getattr(task, "job_uuid", None) == job_uuid else None
+            ),
             space_uuid=space_uuid,
         )
 

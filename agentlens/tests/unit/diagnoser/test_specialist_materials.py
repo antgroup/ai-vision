@@ -76,8 +76,9 @@ def test_ordered_history_uses_actual_indices_even_with_repeated_equal_messages()
     ],
 )
 def test_unknown_or_empty_history_is_not_a_proven_first_turn(items):
-    with pytest.raises(ApplicabilitySkipped):
+    with pytest.raises(ApplicabilitySkipped) as caught:
         build_specialist_materials(trace(items), spec(key="followup_reasonableness"))
+    assert caught.value.evidence == (("provided_context",) if items else ("current_request",))
 
 
 def test_oversized_history_is_skipped_without_taking_last_ten():

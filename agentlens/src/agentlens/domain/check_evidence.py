@@ -1,5 +1,6 @@
 """Content-free, optional examples accompanying a frozen TaskStats span."""
 
+from collections import Counter, defaultdict
 from typing import Annotated, Literal, cast, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -78,9 +79,18 @@ class CheckExamples(BaseModel):
     skipped: list[SkippedCheck] = Field(default_factory=list, max_length=MAX_CHECK_EXAMPLES)
     evaluated: list[EvaluatedCheck] = Field(default_factory=list, max_length=MAX_CHECK_EXAMPLES)
 
+    def has_pair(self, trace_id: str, diagnoser_uuid: str) -> bool:
+        return any(
+            entry.trace_id == trace_id and entry.diagnoser_uuid == diagnoser_uuid
+            for group in (self.skipped, self.evaluated)
+            for entry in group
+        )
+
 
 def read_check_examples(raw: object, stats: dict) -> CheckExamples | None:
     """Discard unsupported examples independently of the canonical scoring facts."""
+    from agentlens.domain.task_stats import task_target_count
+
     if raw is None or stats.get("schema_version") != 3 or not stats.get("skip_reasons"):
         return None
     try:
@@ -89,7 +99,11 @@ def read_check_examples(raw: object, stats: dict) -> CheckExamples | None:
         return None
     definitions = stats["diagnoser_definitions"]
     reasons = public_skip_reasons(stats["skip_reasons"])
+
+    metrics = stats["diagnosers"]
     seen = set()
+    skipped_counts = Counter()
+    evaluated = defaultdict(list)
     for check in examples.skipped:
         pair = (check.trace_id, check.diagnoser_uuid)
         counts = reasons.get(check.diagnoser_uuid, {})
@@ -99,6 +113,7 @@ def read_check_examples(raw: object, stats: dict) -> CheckExamples | None:
             or len(set(check.evidence)) != len(check.evidence)
         ):
             return None
+        skipped_counts[check.diagnoser_uuid] += 1
         counts[check.reason] -= 1
         seen.add(pair)
     for judged in examples.evaluated:
@@ -111,5 +126,27 @@ def read_check_examples(raw: object, stats: dict) -> CheckExamples | None:
             or judged.good + judged.bad != len(definition["metrics"])
         ):
             return None
+        evaluated[judged.diagnoser_uuid].append(judged)
         seen.add(pair)
+    if len({trace_id for trace_id, _ in seen}) > task_target_count(stats):
+        return None
+    for uuid in skipped_counts.keys() | evaluated.keys():
+        counters = [metrics.get(uuid, {}).get(m["name"], {}) for m in definitions[uuid]["metrics"]]
+        samples = evaluated.get(uuid, [])
+        if any(
+            c.get("skipped", 0) < skipped_counts[uuid]
+            or c.get("good", 0) + c.get("bad", 0) < len(samples)
+            for c in counters
+        ):
+            return None
+        # A sample has at most one verdict per metric. Even a subset of the
+        # examples cannot consume more good/bad verdicts than those metrics hold.
+        for verdict in ("good", "bad"):
+            used = 0
+            for size, amount in enumerate(
+                sorted((getattr(sample, verdict) for sample in samples), reverse=True), start=1
+            ):
+                used += amount
+                if used > sum(min(size, c[verdict]) for c in counters):
+                    return None
     return examples

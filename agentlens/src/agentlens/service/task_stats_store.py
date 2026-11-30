@@ -10,12 +10,14 @@ from typing import Any
 
 from agentlens.domain.check_evidence import CheckExamples, read_check_examples
 from agentlens.domain.errors import InvalidTimeRange
-from agentlens.domain.scope import SHARED_SPACE_UUIDS
+from agentlens.domain.execution_policy import validate_execution_policy
+from agentlens.domain.scope import SHARED_SPACE_UUIDS, is_concrete_scope
 from agentlens.domain.task_stats import TaskStats, canonical_task_stats
 from agentlens.infra.antcollector import AntcollectorClient
 from agentlens.infra.signoz.client import SignozClient
 from agentlens.infra.signoz.dialect import ColumnDialect, FlatColumnDialect
 from agentlens.logging import get_logger
+from agentlens.service.datasource.signoz import DATASET_SCOPE_FIELDS
 
 TASK_STATS_SPAN_NAME = "task_stats"
 TASK_STATS_DEFAULT_WINDOW = timedelta(hours=6)
@@ -41,8 +43,49 @@ class TaskStatsSnapshot:
     check_examples: CheckExamples | None = None
 
 
-def _examples_visible(owner_id: str, space_uuid: str | None) -> bool:
-    return bool(owner_id or (space_uuid and space_uuid not in SHARED_SPACE_UUIDS))
+def _examples_visible(space_uuid: str | None) -> bool:
+    return bool(space_uuid and space_uuid not in SHARED_SPACE_UUIDS)
+
+
+def _authorized_example_ids(frozen: dict | None, job_uuid: str, space_uuid: str) -> set[str]:
+    """Only managed, fixed selections bind an exact Agent and its observation subject."""
+    if not isinstance(frozen, dict):
+        return set()
+    job = frozen.get("job", {})
+    dataset = frozen.get("dataset", {})
+    if not isinstance(job, dict) or not isinstance(dataset, dict):
+        return set()
+    spec = dataset.get("spec", {})
+    if (
+        not isinstance(spec, dict)
+        or not is_concrete_scope(space_uuid, job.get("agent_uuid"))
+        or job.get("uuid") != job_uuid
+        or job.get("space_uuid") != space_uuid
+        or dataset.get("space_uuid") != space_uuid
+        or dataset.get("agent_uuid") != job["agent_uuid"]
+        or not dataset.get("uuid")
+        or dataset["uuid"] != job.get("dataset_uuid")
+        or dataset.get("type") != "signoz"
+        or spec.get("space_filter") != space_uuid
+        # Older managed snapshots omitted scope_type but kept all three predicates.
+        or spec.get("scope_type") not in (None, "personal")
+        or any(
+            not isinstance(spec.get(key), str) or not spec[key].strip()
+            for pair in DATASET_SCOPE_FIELDS
+            for key in pair
+        )
+    ):
+        return set()
+    try:
+        policy = validate_execution_policy(frozen.get("execution_policy"))
+    except ValueError:
+        return set()
+    if not policy or spec.get("trace_selection") != {
+        "mode": "explicit",
+        "trace_ids": policy["fixed_trace_ids"],
+    }:
+        return set()
+    return set(policy["fixed_trace_ids"])
 
 
 def _esc(value: str) -> str:
@@ -155,7 +198,9 @@ class TaskStatsStore:
         self.dialect = dialect or FlatColumnDialect()
         self._log = get_logger("task_stats_store")
 
-    def write_snapshot(self, snapshot: TaskStatsSnapshot) -> None:
+    def write_snapshot(
+        self, snapshot: TaskStatsSnapshot, *, execution_snapshot: dict | None = None
+    ) -> None:
         stats = canonical_task_stats(snapshot.stats)
         if stats is None:
             raise ValueError("task stats are not canonical")
@@ -186,10 +231,21 @@ class TaskStatsStore:
         }
         attributes = {key: body[key] for key in body if key != "stats"}
         # Older v3 readers strictly validate body.stats but ignore envelope additions.
-        if snapshot.check_examples and _examples_visible(snapshot.owner_id, snapshot.space_uuid):
+        if snapshot.check_examples and _examples_visible(snapshot.space_uuid):
             examples = read_check_examples(snapshot.check_examples.model_dump(), stats)
-            if examples is not None:
-                body["check_examples"] = examples.model_dump()
+            allowed = _authorized_example_ids(
+                execution_snapshot, snapshot.job_uuid, snapshot.space_uuid
+            )
+            if (
+                allowed
+                and examples
+                and all(
+                    entry.trace_id in allowed
+                    for group in (examples.skipped, examples.evaluated)
+                    for entry in group
+                )
+            ):
+                body["scoped_check_examples"] = examples.model_dump()
         if snapshot.space_uuid:
             attributes["space_id"] = snapshot.space_uuid
         self.writer.write_span(
@@ -212,6 +268,7 @@ class TaskStatsStore:
         business_time: datetime,
         owner_stats: dict[str, TaskStats] | None = None,
         check_examples: dict[str, CheckExamples] | None = None,
+        execution_snapshot: dict | None = None,
         space_uuid: str = "",
     ) -> None:
         owners = sorted((owner_stats or {}).items())
@@ -221,7 +278,7 @@ class TaskStatsStore:
         def enqueue(snapshot: TaskStatsSnapshot) -> None:
             nonlocal written
             try:
-                self.write_snapshot(snapshot)
+                self.write_snapshot(snapshot, execution_snapshot=execution_snapshot)
                 written += 1
             except Exception as exc:  # noqa: BLE001
                 self._log.warning(
@@ -432,8 +489,8 @@ class TaskStatsStore:
             stats_scope=stats_scope,
             owner_id=owner_id,
             stats=stats,
-            check_examples=read_check_examples(body.get("check_examples"), stats)
-            if _examples_visible(owner_id, _row_value(row, "space_id"))
+            check_examples=read_check_examples(body.get("scoped_check_examples"), stats)
+            if _examples_visible(_row_value(row, "space_id"))
             else None,
             period=_period_from_row(row),
             end_time=_end_time_from_row(row),

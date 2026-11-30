@@ -9,6 +9,7 @@ import type {
 type QualityPageOptions = {
   taskUuid?: string
   stats?: DiagnosisStatsResponse
+  pointStats?: DiagnosisStatsResponse
   now?: string
   timeRange?: { from: string; to: string } | { range: string }
   storedRange?: string
@@ -125,9 +126,21 @@ export async function qualityPage(
       })
     if (path.endsWith("/diagnose/stats")) {
       statsRequests.push(url)
+      const taskId = url.searchParams.get("task_uuid")
+      if (taskId && options.pointStats) {
+        return ok({
+          ...options.pointStats,
+          tasks: options.pointStats.tasks.filter(
+            (point) => point.task_uuid === taskId
+          ),
+        })
+      }
       return ok(options.stats ?? { categories: [], tasks: [] })
     }
-    const task = options.stats?.tasks.find(
+    const task = [
+      ...(options.stats?.tasks ?? []),
+      ...(options.pointStats?.tasks ?? []),
+    ].find(
       ({ task_uuid }) =>
         path === `/api/v1/spaces/space-a/diagnose/tasks/${task_uuid}`
     )

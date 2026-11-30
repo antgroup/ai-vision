@@ -604,9 +604,9 @@ def _audit_log(
 # ── Diagnosis Records ──
 
 
-def _inject_requested_owner_id(request, params):
+def _inject_requested_owner_id(request, params, *, quick):
     """Replace a requested owner filter with the authenticated user's UUID."""
-    if getattr(request, "quick_receipts", None):
+    if quick:
         params.pop("owner_id", None)
         return None
     if "owner_id" not in params:
@@ -631,7 +631,9 @@ class DiagnoseRecordListView(QuickGuardedAPIView):
         params = dict(request.query_params)
         params.pop("space_uuid", None)
         params.pop("agent_uuid", None)
-        owner_error = _inject_requested_owner_id(request, params)
+        owner_error = _inject_requested_owner_id(
+            request, params, quick=getattr(request, "quick_receipts", None)
+        )
         if owner_error:
             return owner_error
         exact_task_without_time = (
@@ -714,6 +716,30 @@ class TraceProjectionView(QuickGuardedAPIView):
 # ── Diagnosis Stats ──
 
 
+def _receipt_check_examples(raw, receipt, definitions):
+    if not receipt or not isinstance(raw, dict):
+        return None
+    allowed = receipt.canonical_input["trace_ids"]
+    verified = {}
+    for key, fields in (
+        ("skipped", {"trace_id", "diagnoser_uuid", "reason", "phase", "evidence"}),
+        ("evaluated", {"trace_id", "diagnoser_uuid", "good", "bad"}),
+    ):
+        entries = raw.get(key)
+        if not isinstance(entries, list):
+            return None
+        verified[key] = [
+            entry
+            for entry in entries
+            if isinstance(entry, dict)
+            and entry.keys() == fields
+            and entry["trace_id"] in allowed
+            and isinstance(entry["diagnoser_uuid"], str)
+            and entry["diagnoser_uuid"] in definitions
+        ]
+    return verified if any(verified.values()) else None
+
+
 class DiagnosisStatsView(QuickGuardedAPIView):
     """Stored Task point or the existing Job trend, authorized before cache."""
 
@@ -754,17 +780,53 @@ class DiagnosisStatsView(QuickGuardedAPIView):
             for key in ("job_uuid", "task_uuid", "start_time", "end_time", "owner_id")
             if key in request.query_params
         }
-        owner_error = _inject_requested_owner_id(request, params)
+        # The upstream stats endpoint takes one scalar Job, including for trends.
+        receipt = getattr(request, "quick_receipts", {}).get(
+            request.query_params["job_uuid"]
+        )
+        owner_error = _inject_requested_owner_id(request, params, quick=receipt)
         if owner_error:
             return owner_error
         cache_options = {"cache_empty_tasks": False} if point else {}
-        return _forward_get_cached(
+        response = _forward_get_cached(
             "/api/v1/diagnosis-stats",
             params,
             ttl=30,
             namespace=f"diagnosis-stats:{_request_operator(request)}",
             **cache_options,
         )
+        payload = response.data.get("data")
+        if (
+            response.status_code == 200
+            and isinstance(payload, dict)
+            and isinstance(payload.get("tasks"), list)
+        ):
+            # Apply the current receipt after cache lookup on both point and trend reads.
+            context = self.quick_contexts[receipt.task_uuid][1] if receipt else {}
+            definitions = (
+                context.get("definitions", {})
+                if context.get("definition_source") == "task_snapshot"
+                else {}
+            )
+
+            points = []
+            for row in payload["tasks"]:
+                if not isinstance(row, dict) or (
+                    receipt and row.get("task_uuid") != receipt.task_uuid
+                ):
+                    continue
+                point = dict(row)
+                if "check_examples" in point:
+                    point["check_examples"] = _receipt_check_examples(
+                        point["check_examples"],
+                        receipt,
+                        definitions
+                        if point.get("definition_source") == "task_snapshot"
+                        else {},
+                    )
+                points.append(point)
+            response.data["data"] = {**payload, "tasks": points}
+        return response
 
 
 # ── Diagnosers ──

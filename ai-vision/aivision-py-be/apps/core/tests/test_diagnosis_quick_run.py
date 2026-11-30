@@ -199,6 +199,92 @@ class QuickRunDatabaseTests(TestCase):
         )
         self.assertEqual(len(self.created), 1)
 
+    def test_receipt_filters_cached_point_and_trend_examples_and_foreign_tasks(self):
+        from django.core.cache import cache
+
+        from apps.core.views import agentlens_proxy as proxy
+
+        submit(self.user, self.space.uuid, self.agent.uuid, self.body)
+        receipt = DiagnosisQuickRunRequest.objects.get()
+        real_gateway = self.remote
+
+        def gateway(method, path, **kwargs):
+            context = real_gateway(method, path, **kwargs)
+            if path.endswith("/context"):
+                context["definitions"] = {
+                    "dg": {"uuid": "dg"},
+                    "text": {"uuid": "text"},
+                }
+            return context
+
+        self.gateway.side_effect = gateway
+        good = {"trace_id": "trace-a", "diagnoser_uuid": "text", "good": 1, "bad": 0}
+        skipped = {
+            "trace_id": "trace-a",
+            "diagnoser_uuid": "dg",
+            "phase": "evaluate",
+            "reason": "missing_required_evidence",
+            "evidence": ["final_response"],
+        }
+        point = {
+            "task_uuid": receipt.task_uuid,
+            "definition_source": "task_snapshot",
+            "global": {"score": 50},
+            "skip_reasons": {"dg": {"missing_required_evidence": 2}},
+            "check_examples": {
+                "evaluated": [
+                    good,
+                    {**good, "trace_id": "foreign-trace"},
+                    {**good, "tool_output": "private"},
+                ],
+                "skipped": [skipped, {**skipped, "diagnoser_uuid": "foreign-check"}],
+            },
+        }
+        upstream = {"tasks": [point, {**point, "task_uuid": "foreign-task"}]}
+
+        def resource(path):
+            if path == f"/api/v1/task/{receipt.task_uuid}":
+                return proxy.success_response(
+                    {"uuid": receipt.task_uuid, "job_uuid": receipt.job_uuid}
+                )
+            self.assertEqual(path, f"/api/v1/job/{receipt.job_uuid}")
+            return proxy.success_response(
+                {
+                    "uuid": receipt.job_uuid,
+                    "space_uuid": self.space.uuid,
+                    "agent_uuid": self.agent.uuid,
+                }
+            )
+
+        with patch.object(proxy, "_forward_get", side_effect=resource):
+            for exact in (False, True):
+                params = {"job_uuid": receipt.job_uuid}
+                if exact:
+                    params["task_uuid"] = receipt.task_uuid
+                key = proxy._cache_key(
+                    f"diagnosis-stats:{self.user.uuid}",
+                    "/api/v1/diagnosis-stats",
+                    {k: [v] for k, v in params.items()},
+                )
+                cache.set(key, upstream, 30)
+                response = self.client.get(
+                    self.base + "/stats", {**params, "agent_uuid": self.agent.uuid}
+                )
+                self.assertEqual(response.status_code, 200, response.data)
+                self.assertEqual(
+                    response.data["data"]["tasks"],
+                    [
+                        {
+                            **point,
+                            "check_examples": {
+                                "skipped": [skipped],
+                                "evaluated": [good],
+                            },
+                        }
+                    ],
+                )
+                self.assertEqual(cache.get(key), upstream)
+
     def test_revoked_execute_and_other_user_cannot_read_warm_stats(self):
         from django.core.cache import cache
 
