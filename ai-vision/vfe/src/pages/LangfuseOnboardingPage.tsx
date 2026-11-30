@@ -28,7 +28,6 @@ import {
 } from "@/pages/onboarding/frameworkGuides"
 
 const LANGFUSE_AGENT_PRODUCT = "langfuse"
-const EXISTING_APPLICATION_OPTION = "__existing__"
 const FEATURED_FRAMEWORK_OPTION_COUNT = 6
 
 // Connection settings for services that already emit Langfuse traces,
@@ -70,9 +69,10 @@ export function LangfuseOnboardingPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const initialProjectId = searchParams.get("agent_uuid")
-  const [selectedFrameworkId, setSelectedFrameworkId] = useState<string | null>(
-    null
-  )
+  const [selectedFrameworkId, setSelectedFrameworkId] = useState<
+    string | null
+  >()
+  const [existingTracing, setExistingTracing] = useState<boolean>()
   const [envFormat, setEnvFormat] = useState<EnvironmentFormat>("shell")
   const [exampleMode, setExampleMode] = useState("existing")
   const [language, setLanguage] = useState<FrameworkLanguage>("python")
@@ -138,27 +138,25 @@ export function LangfuseOnboardingPage() {
     savedFrameworkValue,
     isEditing && savedFrameworkValue !== null
   )
-  const effectiveLanguage =
-    selectedFrameworkId === null && initialFramework
-      ? guideLanguage(initialFramework)
-      : language
-  const effectiveFrameworkId =
-    selectedFrameworkId ??
-    initialFramework?.id ??
-    (isEditing ? EXISTING_APPLICATION_OPTION : null)
+  const selectedFramework =
+    selectedFrameworkId === undefined
+      ? initialFramework
+      : allFrameworks.find((guide) => guide.id === selectedFrameworkId)
+  const effectiveLanguage = selectedFramework
+    ? guideLanguage(selectedFramework)
+    : language
   const isExistingApplication =
-    effectiveFrameworkId === EXISTING_APPLICATION_OPTION
+    existingTracing ?? (isEditing && !initialFramework)
+  const activeFramework = isExistingApplication ? undefined : selectedFramework
+  const hasGuide = isExistingApplication || !!activeFramework
   const supportFrameworks = allFrameworks.filter(
     (guide) => guideLanguage(guide) === effectiveLanguage
   )
-  const activeFramework = allFrameworks.find(
-    (framework) => framework.id === effectiveFrameworkId
-  )
   const frameworkUpdate =
-    isEditing && selectedFrameworkId !== null
+    isEditing && existingTracing !== undefined
       ? isExistingApplication
         ? null
-        : activeFramework?.id
+        : (selectedFrameworkId ?? undefined)
       : undefined
   const verification = useOnboardingTraceVerification({
     product: LANGFUSE_AGENT_PRODUCT,
@@ -172,21 +170,26 @@ export function LangfuseOnboardingPage() {
       : (activeFramework?.envShell ?? CUSTOM_ENV_SHELL)
 
   const selectFramework = (guide: FrameworkGuide) => {
+    setExistingTracing(false)
     setSelectedFrameworkId(guide.id)
     setLanguage(guideLanguage(guide))
   }
   const selectLanguage = (next: FrameworkLanguage) => {
     setLanguage(next)
+    const keepExistingTracing = isExistingApplication && next !== "go"
+    setExistingTracing(keepExistingTracing)
     setSelectedFrameworkId(
-      isExistingApplication && next !== "go"
-        ? EXISTING_APPLICATION_OPTION
-        : (guideForLanguage(allFrameworks, activeFramework, next)?.id ?? null)
+      keepExistingTracing && !selectedFramework
+        ? null
+        : (guideForLanguage(allFrameworks, selectedFramework, next)?.id ?? null)
     )
   }
 
-  const selectExistingApplication = () => {
+  const toggleExistingApplication = () => {
+    // In the market, keep the current guide even if the project changes while tracing is on.
+    if (!isEditing) setSelectedFrameworkId(selectedFramework?.id ?? null)
     setLanguage(effectiveLanguage)
-    setSelectedFrameworkId(EXISTING_APPLICATION_OPTION)
+    setExistingTracing(!isExistingApplication)
   }
 
   const isPipFramework = effectiveLanguage === "python"
@@ -434,7 +437,7 @@ export function LangfuseOnboardingPage() {
                   size="sm"
                   className="mt-4 h-auto max-w-full whitespace-normal"
                   aria-pressed={isExistingApplication}
-                  onClick={selectExistingApplication}
+                  onClick={toggleExistingApplication}
                 >
                   {t("langfuseOnboarding.existingApplication")}
                 </Button>
@@ -470,7 +473,7 @@ export function LangfuseOnboardingPage() {
         label: t(`frameworkOnboarding.langfuseLabels.${framework.id}`, {
           defaultValue: framework.label,
         }),
-        active: effectiveFrameworkId === framework.id,
+        active: activeFramework?.id === framework.id,
         onClick: () => selectFramework(framework),
         logo: framework.logo,
         logoLayout: framework.logoLayout,
@@ -524,7 +527,7 @@ export function LangfuseOnboardingPage() {
           : undefined,
       }}
       setupHelp={
-        effectiveFrameworkId ? (
+        hasGuide ? (
           <div className="space-y-2">
             <p>
               {isExistingApplication
@@ -564,14 +567,10 @@ export function LangfuseOnboardingPage() {
         </>
       }
       codeBlocks={
-        effectiveFrameworkId && (!initialProjectId || isEditing)
-          ? onboardingCodeBlocks
-          : []
+        hasGuide && (!initialProjectId || isEditing) ? onboardingCodeBlocks : []
       }
       codeBlocksEmpty={
-        effectiveFrameworkId
-          ? undefined
-          : t("langfuseOnboarding.exampleSelectFirst")
+        hasGuide ? undefined : t("langfuseOnboarding.exampleSelectFirst")
       }
     />
   )
