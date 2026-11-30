@@ -1,8 +1,10 @@
-import { useLayoutEffect, useRef } from "react"
+import { useEffect, useLayoutEffect, useRef } from "react"
 import {
+  useQuery,
   useQueryClient,
   type FetchStatus,
   type QueryKey,
+  type QueryFunctionContext,
 } from "@tanstack/react-query"
 
 export type TraceListWindow = readonly [
@@ -35,6 +37,45 @@ export function keepTraceListPage<T>(
   ) {
     return previousData
   }
+}
+
+// Keep one observer per user selection. A newer list can arrive while its
+// previews or facet options are loading. Finish the active request, then fetch
+// the latest window and IDs while the successful result remains visible.
+export function useTraceListDetailsQuery<T>({
+  request,
+  queryFn,
+  ...options
+}: {
+  queryKey: QueryKey
+  request: QueryKey
+  queryFn: (context: QueryFunctionContext) => Promise<T>
+  enabled: boolean
+  retry?: boolean
+}) {
+  const { queryKey, enabled } = options
+  const requestKey = JSON.stringify([queryKey, request])
+  const lastRequest = useRef<string | null>(null)
+  const query = useQuery({
+    ...options,
+    queryFn: (context) => {
+      lastRequest.current = requestKey
+      return queryFn(context)
+    },
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  })
+  const { fetchStatus, refetch } = query
+  useEffect(() => {
+    if (
+      enabled &&
+      fetchStatus === "idle" &&
+      lastRequest.current !== requestKey
+    ) {
+      void refetch({ cancelRefetch: false })
+    }
+  }, [enabled, fetchStatus, refetch, requestKey])
+  return query
 }
 
 export function useTraceListRefresh({

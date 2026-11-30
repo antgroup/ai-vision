@@ -58,6 +58,7 @@ async function tracePage(
   {
     complete = false,
     failFacets = false,
+    rolling = false,
     language = "en-US",
     theme = "light",
   } = {}
@@ -104,7 +105,7 @@ async function tracePage(
     route.fulfill({ json: { code: 0, data: { data: [] } } })
   )
   await page.route("**/api/v1/spaces/space-a/signoz/traces/facets", (route) => {
-    facets.push(route.request().postDataJSON())
+    const count = facets.push(route.request().postDataJSON())
     return failing
       ? route.fulfill({
           status: 503,
@@ -115,9 +116,9 @@ async function tracePage(
             code: 0,
             data: {
               data: {
-                env: [{ value: "local", count: 1 }],
-                scene: [{ value: "review", count: 1 }],
-                username: [{ value: "reviewer", count: 1 }],
+                env: [{ value: "local", count }],
+                scene: [{ value: "review", count }],
+                username: [{ value: "reviewer", count }],
                 tags: [],
               },
               meta: { complete: true, environmentFacetsComplete: true },
@@ -129,8 +130,7 @@ async function tracePage(
     spaceId: "space-a",
     agent: "Codex",
     agent_uuid: "agent",
-    from,
-    to,
+    ...(rolling ? { range: "3h" } : { from, to }),
     scene: "review",
     username: "reviewer",
     query_traceid: trace.trace_id,
@@ -337,3 +337,51 @@ test("complete canonical environment facets remain immediately usable without an
   expect(fixture.facets).toHaveLength(0)
   expect(fixture.unexpected).toEqual([])
 })
+
+for (const [dimension, value] of [
+  ["environment", "local"],
+  ["username", "reviewer"],
+] as const) {
+  for (const range of ["fixed", "rolling"]) {
+    test(`${range} auto-refresh keeps the SigNoz ${dimension} picker open`, async ({
+      page,
+    }) => {
+      await page.clock.install()
+      await page.addInitScript(() =>
+        localStorage.setItem("autoRefreshInterval", "30000")
+      )
+      const fixture = await tracePage(page, { rolling: range === "rolling" })
+      await page
+        .getByRole("button", {
+          name: uiText("en-US", "traceFilters.more"),
+          exact: true,
+        })
+        .click()
+      const label = uiText("en-US", `traceFilters.${dimension}`)
+      const picker = page.getByRole("button", { name: label, exact: true })
+      await picker.click()
+      const option = page.getByRole("option", { name: new RegExp(`^${value}`) })
+      await expect(option).toBeVisible()
+      const search = page.getByRole("combobox", {
+        name: uiText("en-US", "traceFilters.search").replace(
+          "{{label}}",
+          label
+        ),
+      })
+      await search.fill(value.slice(0, 2))
+      const initialLists = fixture.lists.length
+      await page.clock.fastForward(30_000)
+      await expect
+        .poll(() => fixture.lists.length)
+        .toBeGreaterThan(initialLists)
+      await expect(picker).toHaveAttribute("aria-expanded", "true")
+      await expect.poll(() => fixture.facets.length).toBe(2)
+      await expect(option).toContainText("2")
+      expect(fixture.facets[1].to).toBe(fixture.lists.at(-1)?.to)
+      if (range === "rolling")
+        expect(fixture.facets[1].to).not.toBe(fixture.facets[0].to)
+      await expect(search).toHaveValue(value.slice(0, 2))
+      await expect(search).toBeFocused()
+    })
+  }
+}

@@ -24,7 +24,11 @@ async function openTraceList(
   source: Source,
   params: Record<string, string> = {},
   autoRefresh = false,
-  delayForRequest?: (ordinal: number) => number
+  delayForRequest?: (ordinal: number) => number,
+  previewFixture?: {
+    recurringTraceId: string
+    beforeReply: (ordinal: number) => Promise<void>
+  }
 ) {
   await prepare(page)
   await page.clock.install({ time: startTime })
@@ -131,7 +135,9 @@ async function openTraceList(
         json: {
           code: 0,
           data: {
-            data: [row],
+            data: previewFixture
+              ? [row, listRow(previewFixture.recurringTraceId)]
+              : [row],
             io_deferred: source === "langfuse" && listKind === "traces",
             facets: { env: [], scene: [], username: [], tags: [] },
             meta: {
@@ -153,11 +159,12 @@ async function openTraceList(
   await page.route(`${endpoint}/sessions/io`, (route) =>
     route.fulfill({ json: { code: 0, data: { data: [] } } })
   )
-  await page.route(`${endpoint}/traces/io`, (route) => {
+  await page.route(`${endpoint}/traces/io`, async (route) => {
     const request = route
       .request()
       .postDataJSON() as (typeof traceIoRequests)[number]
-    traceIoRequests.push(request)
+    const ordinal = traceIoRequests.push(request)
+    await previewFixture?.beforeReply(ordinal)
     return route.fulfill({
       json: {
         code: 0,
@@ -165,7 +172,9 @@ async function openTraceList(
           data: request.traceIds.map((id) => ({
             id,
             input: `Hydrated input for ${id}`,
-            output: null,
+            output: previewFixture
+              ? `Preview batch ${ordinal} for ${id}`
+              : null,
           })),
         },
       },
@@ -366,6 +375,68 @@ for (const source of ["signoz", "langfuse"] as const) {
       expect(fixture.maxActiveRequests()).toBe(1)
     })
   }
+
+  test(`${source} displays slow previews across rolling list refreshes`, async ({
+    page,
+  }) => {
+    const recurringTraceId = "recurring-trace"
+    const first = Promise.withResolvers<void>()
+    const second = Promise.withResolvers<void>()
+    try {
+      const fixture = await openTraceList(
+        page,
+        source,
+        { range: "3h" },
+        true,
+        undefined,
+        {
+          recurringTraceId,
+          beforeReply: async (ordinal) => {
+            if (ordinal === 1) await first.promise
+            if (ordinal === 2) await second.promise
+          },
+        }
+      )
+      const row = page.getByRole("row").filter({ hasText: recurringTraceId })
+      const preview = (batch: number) =>
+        row.getByText(`Preview batch ${batch} for ${recurringTraceId}`, {
+          exact: true,
+        })
+      await expect.poll(() => fixture.traceIoRequests.length).toBe(1)
+      await page.clock.fastForward(refreshInterval)
+      await expect(resultRow(page, 2)).toBeVisible()
+      await page.clock.fastForward(5_000)
+      first.resolve()
+      await expect(preview(1)).toBeVisible()
+      await expect(
+        row.getByText(`Hydrated input for ${recurringTraceId}`, { exact: true })
+      ).toBeVisible()
+      await expect.poll(() => fixture.traceIoRequests.length).toBe(2)
+      expect(fixture.traceIoRequests[1]).toMatchObject({
+        from: fixture.listRequests[1].from,
+        to: fixture.listRequests[1].to,
+        traceIds: expect.arrayContaining([recurringTraceId, "list-result-2"]),
+      })
+
+      // A new page can contain the same trace. Its own preview must win even
+      // if the previous page's background request completes afterwards.
+      await page.getByRole("link", { name: text("common.next") }).click()
+      await expect(resultRow(page, 3)).toBeVisible()
+      await expect(preview(3)).toBeVisible()
+      const lateReply = page.waitForResponse(
+        (response) =>
+          response.url().endsWith("/traces/io") &&
+          response.request().postDataJSON().traceIds.includes("list-result-2")
+      )
+      second.resolve()
+      await (await lateReply).finished()
+      await expect(preview(3)).toBeVisible()
+      await expect(preview(2)).toHaveCount(0)
+    } finally {
+      first.resolve()
+      second.resolve()
+    }
+  })
 
   test(`${source} queues one manual refresh behind a pending list`, async ({
     page,

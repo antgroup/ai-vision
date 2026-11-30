@@ -85,6 +85,7 @@ import { parseTraceListFilters } from "@/agents/traces/sofaTraceTime"
 import { useDetailNavigation } from "@/agents/traces/useDetailNavigation"
 import {
   keepTraceListPage,
+  useTraceListDetailsQuery,
   useTraceListRefresh,
   type TraceListRefresh,
   type TraceListWindow,
@@ -571,7 +572,7 @@ export default function TracePage({
     sortField === "timestamp" ? `timestamp.${sortOrder}` : "timestamp.desc"
 
   const listWindow: TraceListWindow = [fromTimestamp, toTimestamp, refreshTick]
-  const timeSelectionKey = listRefresh?.timeSelectionKey
+  const timeSelectionKey = listRefresh?.timeSelectionKey ?? pageTimeKey
   const traceQueryKey = [
     "traces",
     spaceId,
@@ -748,17 +749,13 @@ export default function TracePage({
 
   // Keep hydrated cells in the window of the rows currently displayed.
   const traceIoWindow = tracesData?.listWindow ?? listWindow
-  const traceIOQuery = useQuery({
+  const traceIOQuery = useTraceListDetailsQuery({
     queryKey: [
       "traceListHydration",
-      spaceId,
-      agentProduct,
-      agentUuid,
-      traceIds,
-      serverOrderBy,
+      ...traceQueryKey.slice(0, -1),
       includeTraceIO,
-      traceIoWindow,
     ],
+    request: [traceIds, traceIoWindow],
     queryFn: () =>
       api
         .post<{ code: number; message?: string; data: TraceIOBatchResponse }>(
@@ -776,14 +773,12 @@ export default function TracePage({
         .then(throwOnApiError),
     enabled:
       view === "trace" && !!spaceId && traceIoDeferred && traceIds.length > 0,
-    staleTime: 60_000,
-    refetchOnWindowFocus: false,
   })
 
   const hydratedTraceIO = useMemo(() => {
     const ioMap = new Map<string, Partial<LangfuseTrace>>()
     const resp = traceIOQuery.data
-    if (!resp) return ioMap
+    if (!traceIoDeferred || !resp) return ioMap
     for (const item of resp.data.data) {
       ioMap.set(item.id, {
         input: item.input,
@@ -809,7 +804,7 @@ export default function TracePage({
       })
     }
     return ioMap
-  }, [traceIOQuery.data])
+  }, [traceIoDeferred, traceIOQuery.data])
 
   // Async token usage hydration for traces
   const traceUsageQuery = useQuery({
@@ -874,11 +869,13 @@ export default function TracePage({
     rawTraces.forEach((trace) => {
       pendingMap.set(
         trace.id,
-        traceIoDeferred && includeTraceIO && !!traceIOQuery.isFetching
+        traceIoDeferred &&
+          traceIOQuery.isFetching &&
+          !hydratedTraceIO.has(trace.id)
       )
     })
     return pendingMap
-  }, [rawTraces, traceIoDeferred, includeTraceIO, traceIOQuery.isFetching])
+  }, [rawTraces, traceIoDeferred, traceIOQuery.isFetching, hydratedTraceIO])
 
   const pendingTraceUsage = useMemo(() => {
     const pendingMap = new Map<string, boolean>()
@@ -1508,7 +1505,7 @@ export default function TracePage({
                           <td
                             className={`max-w-[200px] px-3 align-top text-muted-foreground ${densityConfig.cellPaddingClassName}`}
                           >
-                            {pendingTraceIO.get(trace.id) ? (
+                            {includeTraceIO && pendingTraceIO.get(trace.id) ? (
                               <Skeleton className="h-5 w-[160px]" />
                             ) : (
                               <ClampedCellText
@@ -1525,7 +1522,7 @@ export default function TracePage({
                           <td
                             className={`max-w-[200px] px-3 align-top text-muted-foreground ${densityConfig.cellPaddingClassName}`}
                           >
-                            {pendingTraceIO.get(trace.id) ? (
+                            {includeTraceIO && pendingTraceIO.get(trace.id) ? (
                               <Skeleton className="h-5 w-[160px]" />
                             ) : (
                               <ClampedCellText
@@ -1589,7 +1586,7 @@ export default function TracePage({
                           <td
                             className={`max-w-[150px] px-3 align-top text-muted-foreground ${densityConfig.cellPaddingClassName}`}
                           >
-                            {traceIoDeferred && traceIOQuery.isFetching ? (
+                            {pendingTraceIO.get(trace.id) ? (
                               <Skeleton className="h-5 w-[120px]" />
                             ) : (
                               <MetadataHoverCell

@@ -139,6 +139,7 @@ import {
 import { useDetailNavigation } from "@/agents/traces/useDetailNavigation"
 import {
   keepTraceListPage,
+  useTraceListDetailsQuery,
   useTraceListRefresh,
   type TraceListRefresh,
   type TraceListWindow,
@@ -537,7 +538,7 @@ export default function NativeTracePage({
   const serverOrderBy = `${serverSortField}.${sortField === "name" ? "desc" : sortOrder}`
 
   const listWindow: TraceListWindow = [fromTimestamp, toTimestamp, refreshTick]
-  const timeSelectionKey = listRefresh?.timeSelectionKey
+  const timeSelectionKey = listRefresh?.timeSelectionKey ?? pageTimeKey
   const buildTraceQueryKey = (
     searchValue: TraceSearchValue,
     targetPage: number
@@ -597,9 +598,7 @@ export default function NativeTracePage({
   const sessionQueryKey = buildSessionQueryKey(traceSearch, page)
   const listEnabled = !!spaceId && !thresholdErrors.length
   // Shared scope keeps the on-demand facet scan identical to the displayed list.
-  const traceQueryScope = {
-    from: fromTimestamp,
-    to: toTimestamp,
+  const tracePredicates = {
     filters,
     agent_product: agentProduct || undefined,
     agent_uuid: agentUuid || undefined,
@@ -610,6 +609,12 @@ export default function NativeTracePage({
         ? listFilters.tags
         : undefined,
     sourceSystem,
+  }
+
+  const traceQueryScope = {
+    ...tracePredicates,
+    from: fromTimestamp,
+    to: toTimestamp,
   }
 
   const {
@@ -824,8 +829,8 @@ export default function NativeTracePage({
     tracesResp?.meta.userIdentityFacetsComplete !== true
   const environmentFacetScope = JSON.stringify([
     spaceId,
-    traceQueryScope,
-    refreshTick,
+    tracePredicates,
+    timeSelectionKey,
   ])
   const handleEnvironmentOpenChange = useCallback(
     (open: boolean) => {
@@ -835,11 +840,11 @@ export default function NativeTracePage({
   )
   const {
     data: environmentFacets,
-    isFetching: environmentFacetsLoading,
     isError: environmentFacetsError,
     refetch: refetchEnvironmentFacets,
-  } = useQuery({
+  } = useTraceListDetailsQuery({
     queryKey: ["nativeTraceEnvironmentFacets", environmentFacetScope],
+    request: listWindow,
     queryFn: ({ signal }) => {
       ensureValidThresholds()
       return fetchNativeTraceFacets(spaceId, traceQueryScope, signal)
@@ -850,9 +855,7 @@ export default function NativeTracePage({
       view === "trace" &&
       (needsEnvironmentFacets || needsUserIdentityFacets) &&
       environmentFacetRequest === environmentFacetScope,
-    refetchOnWindowFocus: false,
     retry: false,
-    staleTime: 60_000,
   })
 
   // Session-level facets: from session list response
@@ -899,36 +902,33 @@ export default function NativeTracePage({
 
   const traceIoWindow = data?.listWindow ?? listWindow
   // Keep hydrated cells in the window of the rows currently displayed.
-  const { data: ioData, isLoading: traceIoLoading } = useQuery({
-    queryKey: [
-      "nativeTraceIOBatch",
-      "listPreview",
-      spaceId,
-      agentProduct,
-      agentUuid,
-      sourceSystem,
-      traceIds,
-      traceIoWindow,
-    ],
-    queryFn: () =>
-      fetchNativeTraceIOBatch(spaceId, {
-        traceIds,
-        preview_only: "1",
-        from: traceIoWindow[0],
-        to: traceIoWindow[1],
-        agent_product: agentProduct || undefined,
-        agent_uuid: agentUuid || undefined,
-        sourceSystem,
-      }),
-    enabled:
-      !!spaceId &&
-      !thresholdErrors.length &&
-      view === "trace" &&
-      !desensitized &&
-      traceIds.length > 0,
-    staleTime: 60_000,
-    refetchOnWindowFocus: false,
-  })
+  const { data: ioData, isFetching: traceIoLoading } = useTraceListDetailsQuery(
+    {
+      queryKey: [
+        "nativeTraceIOBatch",
+        "listPreview",
+        ...traceQueryKey.slice(0, -1),
+        desensitized,
+      ],
+      request: [traceIds, traceIoWindow],
+      queryFn: () =>
+        fetchNativeTraceIOBatch(spaceId, {
+          traceIds,
+          preview_only: "1",
+          from: traceIoWindow[0],
+          to: traceIoWindow[1],
+          agent_product: agentProduct || undefined,
+          agent_uuid: agentUuid || undefined,
+          sourceSystem,
+        }),
+      enabled:
+        !!spaceId &&
+        !thresholdErrors.length &&
+        view === "trace" &&
+        !desensitized &&
+        traceIds.length > 0,
+    }
+  )
 
   const ioMap = useMemo(() => {
     const map = new Map(previewMap)
@@ -1174,7 +1174,7 @@ export default function NativeTracePage({
     agentUuid,
     agentProduct,
     sourceSystem,
-    timeSelectionKey ?? pageTimeKey,
+    timeSelectionKey,
     view,
     traceSearch,
     listFilters,
@@ -1311,6 +1311,7 @@ export default function NativeTracePage({
               {view === "trace" && (
                 <>
                   <TraceListFiltersBar
+                    facetScope={environmentFacetScope}
                     facets={{
                       env: needsEnvironmentFacets
                         ? environmentFacets?.data.data.env
@@ -1324,11 +1325,9 @@ export default function NativeTracePage({
                     environmentOptions={
                       needsEnvironmentFacets
                         ? {
-                            requestKey: environmentFacetScope,
                             onOpenChange: handleEnvironmentOpenChange,
                             loading:
-                              !!environmentFacetsLoading ||
-                              (!environmentFacets && !environmentFacetsError),
+                              !environmentFacets && !environmentFacetsError,
                             error: !!environmentFacetsError,
                             onRetry: () => void refetchEnvironmentFacets(),
                           }
@@ -1337,11 +1336,9 @@ export default function NativeTracePage({
                     usernameOptions={
                       needsUserIdentityFacets
                         ? {
-                            requestKey: environmentFacetScope,
                             onOpenChange: handleEnvironmentOpenChange,
                             loading:
-                              !!environmentFacetsLoading ||
-                              (!environmentFacets && !environmentFacetsError),
+                              !environmentFacets && !environmentFacetsError,
                             error: !!environmentFacetsError,
                             onRetry: () => void refetchEnvironmentFacets(),
                           }

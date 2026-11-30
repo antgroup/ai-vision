@@ -655,8 +655,8 @@ test("environment dropdown renders localized loading and failure feedback withou
         error: false,
         onRetry() {},
         onFilterChange() {},
+        facetScope: "scope",
         environmentOptions: {
-          requestKey: "scope",
           onOpenChange() {},
           loading: status === "loading",
           error: status === "error",
