@@ -19,7 +19,8 @@ import { uiText } from "./traceLabs.fixtures"
 async function prepareGuide(
   page: Page,
   overrides: Partial<FixtureState> = {},
-  language: string | null = "zh-CN"
+  language: string | null = "zh-CN",
+  start = guideStart
 ) {
   const state: FixtureState = {
     runs: 0,
@@ -45,12 +46,64 @@ async function prepareGuide(
     )
     await route.fulfill({ status: result.status, json: result.body })
   })
-  await page.goto(guideStart)
+  await page.goto(start)
   const text = (key: string) =>
     uiText(language ?? "en-US", "productGuide." + key)
   const card = page.locator(".product-guide-card")
   return { state, errors, text, card }
 }
+
+test("Langfuse edit restores and saves the previous guide after verification refreshes the project", async ({
+  page,
+}) => {
+  const { state } = await prepareGuide(
+    page,
+    { guidePending: false, savedFramework: "langchain" },
+    "en-US",
+    `/access/langfuse-onboarding?spaceId=${guideSpace}&agent_uuid=${guideAgent}`
+  )
+  const toggle = page.getByRole("button", {
+    name: "Already using Langfuse tracing",
+  })
+  const framework = page.getByRole("button", { name: "LangChain", exact: true })
+  const install = page
+    .locator("pre")
+    .filter({ hasText: "pip install langfuse langchain-openai" })
+  const verify = page.getByRole("button", {
+    name: "Verify this Trace",
+    exact: true,
+  })
+  const saveHint = page.getByText(uiText("en-US", "agentAccess.saveSetupHint"))
+  async function verifyAndRefresh() {
+    const refreshed = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname ===
+          `/api/v2/spaces/${guideSpace}/agents` &&
+        response.request().method() === "GET"
+    )
+    await verify.click()
+    await refreshed
+    await expect(saveHint).toHaveCount(0)
+  }
+
+  await expect(install).toBeVisible()
+  await toggle.click()
+  await expect(install).toHaveCount(0)
+  await page
+    .getByRole("textbox", { name: "Trace ID for this request" })
+    .fill(guideTraceId)
+  await expect(saveHint).toBeVisible()
+  await verifyAndRefresh()
+  expect(state.savedFramework).toBeNull()
+
+  await toggle.click()
+  await expect(framework).toHaveAttribute("aria-pressed", "true")
+  await expect(install).toBeVisible()
+  await expect(saveHint).toBeVisible()
+  await verifyAndRefresh()
+  expect(state.savedFramework).toBe("langchain")
+  expect(state.markWrites).toBe(2)
+})
 
 const secondAgentName = "Second test Agent"
 const secondAgentUuid = "22222222-2222-4222-8222-222222222222"

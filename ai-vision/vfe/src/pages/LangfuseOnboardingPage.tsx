@@ -69,9 +69,10 @@ export function LangfuseOnboardingPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const initialProjectId = searchParams.get("agent_uuid")
-  const [selectedFrameworkId, setSelectedFrameworkId] = useState<
-    string | null
-  >()
+  const [frameworkChoice, setFrameworkChoice] = useState<{
+    id: string | null
+    explicit: boolean
+  }>()
   const [existingTracing, setExistingTracing] = useState<boolean>()
   const [envFormat, setEnvFormat] = useState<EnvironmentFormat>("shell")
   const [exampleMode, setExampleMode] = useState("existing")
@@ -138,10 +139,9 @@ export function LangfuseOnboardingPage() {
     savedFrameworkValue,
     isEditing && savedFrameworkValue !== null
   )
-  const selectedFramework =
-    selectedFrameworkId === undefined
-      ? initialFramework
-      : allFrameworks.find((guide) => guide.id === selectedFrameworkId)
+  const selectedFramework = frameworkChoice
+    ? allFrameworks.find((guide) => guide.id === frameworkChoice.id)
+    : initialFramework
   const effectiveLanguage = selectedFramework
     ? guideLanguage(selectedFramework)
     : language
@@ -152,11 +152,18 @@ export function LangfuseOnboardingPage() {
   const supportFrameworks = allFrameworks.filter(
     (guide) => guideLanguage(guide) === effectiveLanguage
   )
+  // An inferred default or a legacy label should survive an unverified round trip.
+  const keepStoredFramework =
+    !frameworkChoice?.explicit &&
+    initialFramework?.id === activeFramework?.id &&
+    savedFrameworkValue !== activeFramework?.id
   const frameworkUpdate =
     isEditing && existingTracing !== undefined
       ? isExistingApplication
         ? null
-        : (selectedFrameworkId ?? undefined)
+        : keepStoredFramework
+          ? undefined
+          : activeFramework?.id
       : undefined
   const verification = useOnboardingTraceVerification({
     product: LANGFUSE_AGENT_PRODUCT,
@@ -171,23 +178,28 @@ export function LangfuseOnboardingPage() {
 
   const selectFramework = (guide: FrameworkGuide) => {
     setExistingTracing(false)
-    setSelectedFrameworkId(guide.id)
+    setFrameworkChoice({ id: guide.id, explicit: true })
     setLanguage(guideLanguage(guide))
   }
   const selectLanguage = (next: FrameworkLanguage) => {
     setLanguage(next)
     const keepExistingTracing = isExistingApplication && next !== "go"
     setExistingTracing(keepExistingTracing)
-    setSelectedFrameworkId(
-      keepExistingTracing && !selectedFramework
-        ? null
-        : (guideForLanguage(allFrameworks, selectedFramework, next)?.id ?? null)
-    )
+    setFrameworkChoice({
+      id:
+        keepExistingTracing && !selectedFramework
+          ? null
+          : (guideForLanguage(allFrameworks, selectedFramework, next)?.id ??
+            null),
+      explicit: true,
+    })
   }
 
   const toggleExistingApplication = () => {
-    // In the market, keep the current guide even if the project changes while tracing is on.
-    if (!isEditing) setSelectedFrameworkId(selectedFramework?.id ?? null)
+    // Verification can replace the project's saved framework while this guide is open.
+    setFrameworkChoice(
+      frameworkChoice ?? { id: selectedFramework?.id ?? null, explicit: false }
+    )
     setLanguage(effectiveLanguage)
     setExistingTracing(!isExistingApplication)
   }
