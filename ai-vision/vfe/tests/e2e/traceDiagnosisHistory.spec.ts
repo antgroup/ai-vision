@@ -6,7 +6,7 @@ const runs = [
   {
     job_uuid: "job-new",
     task_uuid: "task-new",
-    submitted_at: "2026-10-16T03:00:00Z",
+    scheduled_at: "2026-10-16T03:00:00Z",
     status: "succeeded",
     checks: [
       {
@@ -20,7 +20,7 @@ const runs = [
   {
     job_uuid: "job-old",
     task_uuid: "task-old",
-    submitted_at: "2026-10-15T03:00:00Z",
+    scheduled_at: "2026-10-15T03:00:00Z",
     status: "succeeded",
     checks: [
       {
@@ -187,8 +187,8 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
           uuid: run.task_uuid,
           job_uuid: run.job_uuid,
           status: run.status,
-          scheduled_at: run.submitted_at,
-          finished_at: run.submitted_at,
+          scheduled_at: run.scheduled_at,
+          finished_at: run.scheduled_at,
           quick_run: { agent_uuid: "agent", trace_ids: ["labs-trace"] },
           diagnoser_definitions: {},
         })
@@ -204,7 +204,7 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
             ? [
                 {
                   task_uuid: run.task_uuid,
-                  time: run.submitted_at,
+                  time: run.scheduled_at,
                   target_type: "trace",
                   target_count: 1,
                   definition_source: "task_snapshot",

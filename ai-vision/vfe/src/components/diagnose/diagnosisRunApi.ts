@@ -44,7 +44,7 @@ export interface TraceHistoryPage {
   items: {
     job_uuid: string
     task_uuid: string
-    submitted_at: string
+    scheduled_at: string
     status: TaskStatus
     checks: {
       diagnoser_uuid: string

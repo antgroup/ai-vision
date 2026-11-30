@@ -1574,13 +1574,19 @@ The internal platform-token endpoint `POST /api/v1/runs/trace-history` accepts
 `space_uuid`, `agent_uuid`, `trace_id`, and 1–20 platform-authorized receipts.
 Each receipt supplies `receipt_uuid`, `dataset_uuid`, `job_uuid`, `task_uuid`
 and the full fixed `trace_ids` selection. AgentLens joins those exact Tasks to
-their Jobs, validates the managed receipt identity and frozen selection, then
+their Jobs, validates the managed receipt, frozen Job and Dataset scope, and both frozen selections, then
 reads matching trace Record identifiers and verdicts in one telemetry query
 using the existing 90-day Record detail window. The result is keyed by Task
 UUID and contains its status and a check list. An expired Task or mismatched
-receipt is omitted. For a check without a visible current-attempt Record,
-only complete, all-skipped coverage proves a skip. Mixed counters leave that
-trace's outcome unknown. Django owns end-user authorization and pagination.
+receipt is omitted. Explicit Record Spaces must match before version selection.
+A recorded single-trace check skip remains visible when another projection was
+incomplete. Multi-trace selections require complete all-skipped coverage to
+prove a skip without a Record. Mixed counters leave the outcome unknown.
+
+Creation and replay return the persisted Task `scheduled_at` with its UTC
+offset. The internal `POST /api/v1/runs/task-schedules` accepts up to 100
+`task_uuids` and returns their retained schedules for Django's historical
+index backfill. Django owns end-user authorization and pagination.
 
 ### Run a saved diagnoser on selected Traces
 

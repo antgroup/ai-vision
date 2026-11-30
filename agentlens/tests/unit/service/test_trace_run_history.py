@@ -1,5 +1,6 @@
 import json
 import time
+from copy import deepcopy
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -12,7 +13,7 @@ from agentlens.infra.signoz.dialect import SignozObDialect
 from agentlens.infra.signoz.ob_client import SignozObClient
 from agentlens.service.diagnosis_record_store import DiagnosisRecordStore
 from agentlens.service.execution_snapshot import snapshot_definitions
-from agentlens.service.quick_runs import digest, preflight, run_quick
+from agentlens.service.quick_runs import digest, preflight
 from agentlens.web import deps
 from tests.unit.service.test_quick_runs import scoped_payload
 
@@ -23,7 +24,8 @@ def record_table(engine):
     with engine.begin() as conn:
         conn.execute(
             text("""CREATE TABLE history_records (
-            id BIGINT AUTO_INCREMENT PRIMARY KEY, org_id VARCHAR(64), span_name VARCHAR(64),
+            id BIGINT AUTO_INCREMENT PRIMARY KEY, org_id VARCHAR(64),
+            space_id VARCHAR(64), span_name VARCHAR(64),
             `timestamp` BIGINT, attributes JSON)""")
         )
     try:
@@ -44,23 +46,27 @@ def test_exact_record_and_historical_skip_on_seekdb_or_oceanbase(
     trace_id = "Trace:1.2"
     receipts = []
     tasks = []
+    traces = Mock()
+    client.app.dependency_overrides[deps.get_trace_store] = lambda: traces
     for ids in ([trace_id], [trace_id, "sibling"]):
-        traces = Mock()
         traces.read_explicit_trace_rows.return_value = [{"trace_id": id_} for id_ in ids]
         prepared = preflight(session, traces, {**scoped_payload(), "trace_ids": ids})
         receipt = {
             k: uuid4().hex for k in ("receipt_uuid", "dataset_uuid", "job_uuid", "task_uuid")
         }
-        run_quick(
-            session,
-            traces,
-            {
-                **prepared,
-                **receipt,
-                "request_identity": digest(receipt),
-                "input_digest": digest(ids),
-            },
-        )
+        payload = {
+            **prepared,
+            **receipt,
+            "request_identity": digest(receipt),
+            "input_digest": digest(ids),
+        }
+        response = client.post("/api/v1/quick-runs", json=payload)
+        assert response.status_code == 200, response.text
+        accepted = response.json()
+        assert client.post("/api/v1/quick-runs", json=payload).json() == accepted
+        assert client.post(
+            "/api/v1/runs/task-schedules", json={"task_uuids": [receipt["task_uuid"], uuid4().hex]}
+        ).json() == {receipt["task_uuid"]: accepted["scheduled_at"]}
         receipts.append({**receipt, "trace_ids": ids})
         task = session.scalar(select(TaskModel).where(TaskModel.uuid == receipt["task_uuid"]))
         defs = snapshot_definitions(task.execution_snapshot)
@@ -79,6 +85,10 @@ def test_exact_record_and_historical_skip_on_seekdb_or_oceanbase(
                 for metric in definition["metrics"]
             }
         }
+        if len(ids) == 1:
+            # A projection warning is separate from this check's recorded skip.
+            stats["source_complete"] = False
+            stats["source"]["projection_failed"] = 1
         task.status = "succeeded"
         task.attempt = 2
         task.stats = stats
@@ -113,6 +123,31 @@ def test_exact_record_and_historical_skip_on_seekdb_or_oceanbase(
     ):
         assert history(receipts=[receipts[1] | change]) == {}
 
+    snapshot = mixed.execution_snapshot
+    for path, wrong in (
+        (("job", "uuid"), skipped.job_uuid),
+        (("job", "dataset_uuid"), receipts[0]["dataset_uuid"]),
+        (("job", "agent_uuid"), "other"),
+        (("job", "space_uuid"), "other"),
+        (("dataset", "uuid"), receipts[0]["dataset_uuid"]),
+        (("dataset", "agent_uuid"), "other"),
+        (("dataset", "space_uuid"), "other"),
+        (("dataset", "spec", "trace_selection", "mode"), "filter"),
+        (("dataset", "spec", "trace_selection", "trace_ids"), [trace_id]),
+        (("execution_policy", "fixed_trace_ids"), [trace_id]),
+        (("execution_policy", "kind"), "unbounded"),
+    ):
+        changed = deepcopy(snapshot)
+        part = changed
+        for key in path[:-1]:
+            part = part[key]
+        part[path[-1]] = wrong
+        mixed.execution_snapshot = changed
+        session.commit()
+        assert list(history()) == [skipped.uuid], path
+    mixed.execution_snapshot = snapshot
+    session.commit()
+
     common = {
         "uuid": "matching",
         "job_uuid": mixed.job_uuid,
@@ -124,13 +159,15 @@ def test_exact_record_and_historical_skip_on_seekdb_or_oceanbase(
         "verdict": "good",
     }
 
-    def insert(changes, *, org="local", age_days=0):
+    def insert(changes, *, org="local", space=None, age_days=0):
         with engine.begin() as conn:
             conn.execute(
-                text("""INSERT INTO history_records (org_id, span_name, `timestamp`, attributes)
-                       VALUES (:org, 'diagnosis_record', :ts, :attrs)"""),
+                text("""INSERT INTO history_records
+                       (org_id, space_id, span_name, `timestamp`, attributes)
+                       VALUES (:org, :space, 'diagnosis_record', :ts, :attrs)"""),
                 {
                     "org": org,
+                    "space": space,
                     "ts": time.time_ns() - age_days * 86400 * 10**9,
                     "attrs": json.dumps(common | changes),
                 },
@@ -147,8 +184,23 @@ def test_exact_record_and_historical_skip_on_seekdb_or_oceanbase(
     insert({"uuid": "other-org"}, org="another")
     insert({"uuid": "outside-detail-window"}, age_days=91)
     assert history()[mixed.uuid]["checks"][0]["outcome"] == "unknown"
-    insert({})
-    insert({})  # feedback version of the same logical record
+    insert({"space_id": "other"}, space="s")
+    insert({"space_id": "null"})
+    insert({"record.body": json.dumps({"space_uuid": "other"})})
+    insert({}, space="other")
+    assert history()[mixed.uuid]["checks"][0] == {
+        "diagnoser_uuid": check,
+        "name": definition["name"],
+        "outcome": "unknown",
+        "record_uuid": None,
+    }
+    # A legacy row with no explicit Space is eligible only under exact immutable identities.
+    insert({"space_id": None, "record.body": json.dumps({"space_uuid": None})})
+    assert history()[mixed.uuid]["checks"][0]["record_uuid"] == "matching"
+    insert({"space_id": "s", "record.body": json.dumps({"space_uuid": "s"})}, space="s")
+    insert({"verdict": "bad", "space_id": "S"})  # newer version, wrong case
+    insert({"verdict": "bad"}, space="other")  # cannot mask an earlier authorized version
+    insert({"verdict": "bad", "job_uuid": skipped.job_uuid})
     assert history()[mixed.uuid]["checks"] == [
         {
             "diagnoser_uuid": check,

@@ -98,6 +98,9 @@ class ColumnDialect(Protocol):
     def select_col(self, name: str, *, parameters: dict[str, Any] | None = None) -> str:
         """Render one logical column for a SELECT list (aliased back to its logical name)."""
 
+    def nullable_text_col(self, name: str) -> str:
+        """Read a scalar text value, preserving SQL and JSON null as SQL NULL."""
+
     def int_col(self, name: str) -> str:
         """Render one logical column as an integer-typed expression (for ORDER BY / compare)."""
 
@@ -131,6 +134,9 @@ class FlatColumnDialect:
 
     def select_col(self, name: str, *, parameters: dict[str, Any] | None = None) -> str:
         return quote_identifier(name)
+
+    def nullable_text_col(self, name: str) -> str:
+        return self.col(name)
 
     def int_col(self, name: str) -> str:
         return quote_identifier(name)
@@ -211,6 +217,12 @@ class SignozObDialect:
         if rendered == quoted:
             return rendered
         return f"{rendered} AS {quoted}"
+
+    def nullable_text_col(self, name: str) -> str:
+        physical, path = self._resolve_column(name)
+        if path is None:
+            return quote_identifier(physical)
+        return f"JSON_VALUE({quote_identifier(physical)}, {quote_literal(path)})"
 
     def int_col(self, name: str) -> str:
         rendered = self.col(name)

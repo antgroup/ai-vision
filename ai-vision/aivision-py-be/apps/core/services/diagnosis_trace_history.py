@@ -34,19 +34,21 @@ def trace_history(user, space_id, params):
         receipt__user=user,
         receipt__agent=agent,
         receipt__gmt_deleted__isnull=True,
+        receipt__provisioning_step="accepted",
+        scheduled_at__isnull=False,
     )
     if "before" in params:
         try:
-            timestamp, pk = signing.loads(params["before"], salt=key)
+            timestamp, pk = signing.loads(params["before"], salt="task-schedule:" + key)
             before = datetime.fromisoformat(timestamp)
         except (signing.BadSignature, ValueError, TypeError):
             raise QuickRunError("QUICK_INPUT_INVALID") from None
         rows = rows.filter(
-            Q(submitted_at__lt=before) | Q(submitted_at=before, receipt_id__lt=pk)
+            Q(scheduled_at__lt=before) | Q(scheduled_at=before, receipt_id__lt=pk)
         )
     page = list(
-        rows.order_by("-submitted_at", "-receipt_id").only(
-            "submitted_at",
+        rows.order_by("-scheduled_at", "-receipt_id").only(
+            "scheduled_at",
             "receipt__uuid",
             "receipt__job_uuid",
             "receipt__task_uuid",
@@ -59,14 +61,17 @@ def trace_history(user, space_id, params):
         page.pop()
         last = page[-1]
         next_cursor = signing.dumps(
-            [last.submitted_at.isoformat(), last.receipt_id], salt=key
+            [last.scheduled_at.isoformat(), last.receipt_id],
+            salt="task-schedule:" + key,
         )
     receipts = []
+    schedules = {}
     for row in page:
         receipt = row.receipt
-        ids = receipt.canonical_input["trace_ids"]
-        if trace_id not in ids:
-            raise QuickRunError("QUICK_PERMISSION_DENIED", 403)
+        ids = receipt.canonical_input.get("trace_ids")
+        if not isinstance(ids, list) or trace_id not in ids:
+            continue
+        schedules[receipt.task_uuid] = row.scheduled_at
         receipts.append(
             {
                 "receipt_uuid": receipt.uuid,
@@ -88,14 +93,14 @@ def trace_history(user, space_id, params):
                 "receipts": receipts,
             },
         )
-        for row in page:
-            result = summaries.get(row.receipt.task_uuid)
+        for receipt in receipts:
+            result = summaries.get(receipt["task_uuid"])
             if result is not None:
                 items.append(
                     {
-                        "task_uuid": row.receipt.task_uuid,
-                        "job_uuid": row.receipt.job_uuid,
-                        "submitted_at": row.submitted_at,
+                        "task_uuid": receipt["task_uuid"],
+                        "job_uuid": receipt["job_uuid"],
+                        "scheduled_at": schedules[receipt["task_uuid"]],
                         "status": result["status"],
                         "checks": result["checks"],
                     }

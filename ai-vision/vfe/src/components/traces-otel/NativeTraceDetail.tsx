@@ -1,4 +1,3 @@
-import { TraceDiagnosisHistory } from "@/components/diagnose/TraceDiagnosisHistory"
 import { writeClipboardText } from "@/lib/clipboard"
 import { parseStructuredTraceJson } from "@/components/traces/shared/traceJson"
 import {
@@ -52,6 +51,7 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card"
+import { TraceDiagnosisHistory } from "@/components/diagnose/TraceDiagnosisHistory"
 import { IOSection, DetailSection, MetadataTree } from "./shared/MetadataTree"
 import { formatJsonHighlighted } from "./shared/JsonDetailWidgets"
 import {

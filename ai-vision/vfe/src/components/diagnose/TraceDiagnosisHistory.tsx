@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dialog"
 import { DialogContent } from "@/components/dialogs/DialogContent"
 import { Button } from "@/components/ui/button"
-import { setAgentProductInSearch } from "@/agents/lib/agentDashboardRoute"
+import { qualityResultsUrl } from "./qualityResultsUrl"
 import { ApiBusinessError } from "@/lib/api"
 import { getTraceHistory } from "./diagnosisRunApi"
 
@@ -106,14 +106,7 @@ function HistoryPage({
     )
   }
   const { items, next_cursor } = query.data
-  function resultUrl(job: string, task: string, detail?: string) {
-    const params = new URLSearchParams({ spaceId, view: "overview", job, task })
-    if (detail) params.set("detail", detail)
-    return (
-      "/badcase?" +
-      setAgentProductInSearch(params.toString(), agentProduct, { agentUuid })
-    )
-  }
+  const scope = { spaceId, agentUuid, agentProduct }
   return (
     <>
       {items.length === 0 && (
@@ -125,8 +118,8 @@ function HistoryPage({
         {items.map((run) => (
           <li key={run.task_uuid} className="space-y-2 py-3 first:pt-0">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-              <time dateTime={run.submitted_at}>
-                {new Date(run.submitted_at).toLocaleString(
+              <time dateTime={run.scheduled_at}>
+                {new Date(run.scheduled_at).toLocaleString(
                   i18n.resolvedLanguage
                 )}
               </time>
@@ -146,7 +139,8 @@ function HistoryPage({
                 {check.record_uuid && (
                   <Link
                     className="text-sm text-primary underline underline-offset-4"
-                    to={resultUrl(
+                    to={qualityResultsUrl(
+                      scope,
                       run.job_uuid,
                       run.task_uuid,
                       check.record_uuid
@@ -159,7 +153,7 @@ function HistoryPage({
             ))}
             <Link
               className="text-sm text-primary underline underline-offset-4"
-              to={resultUrl(run.job_uuid, run.task_uuid)}
+              to={qualityResultsUrl(scope, run.job_uuid, run.task_uuid)}
             >
               {t("diagnose.quick.openQualityResults")}
             </Link>

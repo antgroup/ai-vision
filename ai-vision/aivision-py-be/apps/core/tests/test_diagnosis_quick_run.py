@@ -88,6 +88,7 @@ class QuickRunDatabaseTests(TestCase):
             return {"valid": True}
         if path == "quick-runs":
             result = {k: data[k] for k in ("dataset_uuid", "job_uuid", "task_uuid")}
+            result["scheduled_at"] = timezone.now().isoformat()
             self.created.setdefault(data["request_identity"], result)
             if self.lost:
                 self.lost = False
@@ -137,35 +138,66 @@ class QuickRunDatabaseTests(TestCase):
 
         from django.apps import apps
         from django.db import connection
+        from django.core.management import call_command
 
         def historical(ids, **kwargs):
             return DiagnosisQuickRunRequest.objects.create(
-                space=self.space,
+                space=kwargs.pop("space", self.space),
                 user=kwargs.pop("user", self.user),
                 agent=self.agent,
                 request_id=str(uuid4()),
                 canonical_input={"trace_ids": ids},
                 resolved_plan={},
-                provisioning_step="accepted",
+                provisioning_step=kwargs.pop("provisioning_step", "accepted"),
                 **kwargs,
             )
 
         first = historical(["A:1.2", "b"])
         second = historical(["A:1.2"])
-        # Equal submission times paginate by receipt identity.
-        DiagnosisQuickRunRequest.objects.filter(pk=second.pk).update(
-            gmt_create=first.gmt_create
-        )
-        historical(["a:1.2"])
-        historical(["A:1.2-extra"])
-        historical(["A:1.2"], user=self.other)
-        historical(["A:1.2"], gmt_deleted=timezone.now())
+        different_case = historical(["a:1.2"])
+        prefix = historical(["A:1.2-extra"])
+        other_owner = historical(["A:1.2"], user=self.other)
+        foreign_space = Space.objects.create(name="foreign", type=1, creator=self.user)
+        other_space = historical(["A:1.2"], space=foreign_space)
+        deleted = historical(["A:1.2"], gmt_deleted=timezone.now())
+        prepared = historical(["A:1.2"], provisioning_step="prepared")
+        orphan = historical(["A:1.2"])
         backfill = import_module(
             "apps.core.migrations.0040_backfill_diagnosis_run_traces"
         ).backfill
         for _ in range(2):
             backfill(apps, SimpleNamespace(connection=connection))
-        self.assertEqual(DiagnosisRunTrace.objects.count(), 7)
+        self.assertEqual(DiagnosisRunTrace.objects.count(), 10)
+
+        # Existing Tasks share a persisted schedule despite distinct receipt allocation times.
+        scheduled_at = timezone.now() - timedelta(days=3)
+        expected = {
+            r.task_uuid
+            for r in (first, second, different_case, prefix, other_owner, other_space)
+        }
+
+        def schedules(method, path, *, json):
+            self.assertEqual((method, path), ("POST", "runs/task-schedules"))
+            self.assertLessEqual(set(json["task_uuids"]), expected | {orphan.task_uuid})
+            return {
+                uuid: scheduled_at.isoformat()
+                for uuid in json["task_uuids"]
+                if uuid in expected
+            }
+
+        self.gateway.side_effect = schedules
+        call_command("backfill_diagnosis_run_schedules")
+        call_command("backfill_diagnosis_run_schedules")
+        self.assertEqual(
+            self.gateway.call_args.kwargs["json"]["task_uuids"], [orphan.task_uuid]
+        )
+        self.assertEqual(
+            DiagnosisRunTrace.objects.filter(scheduled_at=scheduled_at).count(), 7
+        )
+        # Even stale index rows cannot admit a deleted or unaccepted receipt to enrichment.
+        DiagnosisRunTrace.objects.filter(receipt__in=[deleted, prepared]).update(
+            scheduled_at=scheduled_at
+        )
 
         def summaries(method, path, *, json):
             self.assertEqual((method, path), ("POST", "runs/trace-history"))
@@ -186,6 +218,9 @@ class QuickRunDatabaseTests(TestCase):
         # Insertion between pages must not repeat the previous page.
         newest = historical(["A:1.2"])
         backfill(apps, SimpleNamespace(connection=connection))
+        DiagnosisRunTrace.objects.filter(receipt=newest).update(
+            scheduled_at=timezone.now()
+        )
         params["before"] = page["next_cursor"]
         older = self.client.get(url, params).data["data"]
         self.assertIsNone(older["next_cursor"])
@@ -259,9 +294,55 @@ class QuickRunDatabaseTests(TestCase):
         with self.assertRaises(QuickRunError):
             submit(self.user, self.space.uuid, self.agent.uuid, self.body)
         receipt = DiagnosisQuickRunRequest.objects.get()
+        self.assertEqual(receipt.provisioning_step, "prepared")
+        params = {"agent_uuid": self.agent.uuid, "trace_id": "trace-a"}
+        history_url = self.base + "/runs/trace-history"
+        self.gateway.reset_mock()
+        self.assertEqual(self.client.get(history_url, params).data["data"]["items"], [])
+        self.gateway.assert_not_called()
         result = submit(self.user, self.space.uuid, self.agent.uuid, self.body)
         self.assertEqual(result["task_uuid"], receipt.task_uuid)
         self.assertEqual(len(self.created), 1)
+
+    def test_delayed_retry_is_newest_by_task_schedule(self):
+        def fail_create(method, path, **kwargs):
+            if path == "quick-runs":
+                raise QuickRunError("QUICK_UPSTREAM_UNAVAILABLE", 503, True)
+            return self.remote(method, path, **kwargs)
+
+        self.gateway.side_effect = fail_create
+        with self.assertRaises(QuickRunError):
+            submit(self.user, self.space.uuid, self.agent.uuid, self.body)
+        self.gateway.side_effect = self.remote
+        earlier_task = submit(
+            self.user,
+            self.space.uuid,
+            self.agent.uuid,
+            self.body | {"request_id": str(uuid4())},
+        )
+        delayed_task = submit(self.user, self.space.uuid, self.agent.uuid, self.body)
+
+        def summaries(method, path, *, json):
+            return {
+                r["task_uuid"]: {"checks": [], "status": "pending"}
+                for r in json["receipts"]
+            }
+
+        self.gateway.side_effect = summaries
+        url = self.base + "/runs/trace-history"
+        params = {"agent_uuid": self.agent.uuid, "trace_id": "trace-a", "limit": "1"}
+        page = self.client.get(url, params).data["data"]
+        older = self.client.get(url, params | {"before": page["next_cursor"]}).data[
+            "data"
+        ]
+        self.assertEqual(
+            [r["task_uuid"] for r in page["items"] + older["items"]],
+            [delayed_task["task_uuid"], earlier_task["task_uuid"]],
+        )
+        self.assertGreater(
+            page["items"][0]["scheduled_at"], older["items"][0]["scheduled_at"]
+        )
+        self.assertIsNone(older["next_cursor"])
 
     def test_changed_intent_conflicts_without_more_remote_writes(self):
         submit(self.user, self.space.uuid, self.agent.uuid, self.body)

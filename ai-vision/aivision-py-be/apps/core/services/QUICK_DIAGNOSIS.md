@@ -46,10 +46,10 @@ cannot connect to a database. Source code does not start services or provision t
 `agent_uuid` and `trace_id`, an optional `limit` (1–20, default 5), and a
 `before` cursor returned as `next_cursor` by the preceding page. Each page
 requires current READ and EXECUTE access, an active owned observation binding,
-and undeleted receipts owned by the caller in that Space and Agent instance.
+and accepted, undeleted receipts owned by the caller in that Space and Agent instance.
 Both legacy quick selections and saved-check selections are eligible.
 
-The cursor follows immutable submission time, newest first, with the receipt
+The cursor follows the persisted AgentLens Task schedule, newest first, with the receipt
 primary key breaking ties. It is bound to the owner, Space, Agent and exact
 case-sensitive trace ID. Each page reads at most one extra index entry and
 makes one batched AgentLens request for its receipts. Missing or expired Tasks
@@ -57,15 +57,23 @@ and receipts whose frozen identity cannot be verified produce no entry. A short
 or empty page can therefore still have a continuation. An upstream failure
 returns an error so the caller can retry.
 
-Each item contains `submitted_at`, `job_uuid`, `task_uuid`, Task `status`, and
+Each item contains `scheduled_at`, `job_uuid`, `task_uuid`, Task `status`, and
 a `checks` list. A check has a frozen name when available, the Diagnoser UUID,
 a trace outcome and a nullable Record UUID. A visible current-attempt Record
-supplies the verdict. A completed check whose complete counters prove it
-skipped every selected trace supplies `skipped`. Missing evidence, including
-a mixed batch without a matching Record, yields `unknown`.
+supplies the verdict. Each explicit recorded Space must match. A legacy Record
+with no Space requires exact Job, Task, attempt, trace and check identities.
+A completed single-trace check with recorded skip counters yields `skipped`,
+including when a separate source projection was incomplete. For multiple
+traces, only complete coverage proving every selection skipped yields
+`skipped`. A mixed batch without a matching Record yields `unknown`.
 
-Apply migrations 0039 and 0040 with older receipt writers stopped, then start
-the updated backend. The bounded, replayable backfill indexes the selections of
-existing receipts. New receipt and membership rows are written in the same
-transaction. Deploy AgentLens with its internal history endpoint before enabling
-the new frontend. Older clients continue to use their existing run APIs.
+Deploy the updated AgentLens first. Stop older Django receipt writers, apply
+Django migrations 0039–0041, and start the updated Django backend. Run
+`python manage.py backfill_diagnosis_run_schedules` before enabling the new UI.
+The migrations populate exact historical membership locally. The command
+retrieves persisted Task schedules in batches of 100 accepted receipts and
+fills missing keys. It commits each batch and can be rerun after interruption
+or a mixed-version rollout. It reports expired/missing Tasks and leaves them
+out of history. New and recovered runs store the persisted Task schedule in
+the same transaction as receipt acceptance. Prepared receipts remain private
+until successful recovery. Older clients keep their existing run APIs.

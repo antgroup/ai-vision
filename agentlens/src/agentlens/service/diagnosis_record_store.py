@@ -572,10 +572,11 @@ class DiagnosisRecordStore:
     def _order_by_period_desc(self) -> str:
         return f" ORDER BY {self._c('period')} DESC"
 
-    def trace_history_records(self, task_uuids: list[str], trace_id: str) -> list[dict]:
-        """Read only record identities and verdicts for a bounded page of exact Tasks."""
+    def trace_history_records(self, check_identities, *, trace_id: str, space_uuid: str) -> dict:
+        """Latest visible Record per authorized (Job, Task, attempt, Diagnoser) identity."""
+        task_uuids = sorted({identity[1] for identity in check_identities})
         if not task_uuids:
-            return []
+            return {}
         columns = (
             "period",
             "attributes.uuid",
@@ -588,12 +589,23 @@ class DiagnosisRecordStore:
             "attributes.verdict",
         )
         selected = ", ".join(self.dialect.select_col(column) for column in columns)
+        # The collector promotes Space to a physical column. Older spans may carry
+        # only the span attribute or canonical body. Project just the body Space.
+        selected += f", {self._c('space_id')} AS physical_space"
+        selected += f", {self.dialect.nullable_text_col('attributes.space_id')} AS span_space"
+        body = self._c("attributes.record.body")
+        selected += (
+            f", CASE WHEN JSON_VALID({body}) THEN JSON_VALUE({body}, '$.space_uuid') "
+            "END AS body_space"
+        )
         parameters = {f"task_{i}": value for i, value in enumerate(task_uuids)}
         tasks = ", ".join(":" + key for key in parameters)
-        parameters["trace_id"] = trace_id
+        parameters.update(trace_id=trace_id, space_uuid=space_uuid)
+        space_col = self._c("space_id")
         where = [
             *self._base_where(parameters=parameters),
             *self._record_detail_window(),
+            f"({space_col} = :space_uuid OR {space_col} IS NULL OR {space_col} = '')",
             f"{self._c('attributes.task_uuid')} IN ({tasks})",
             f"{self._c('attributes.target_type')} = 'trace'",
             f"{self._c('attributes.target_id')} = :trace_id",
@@ -602,7 +614,32 @@ class DiagnosisRecordStore:
             f"SELECT {selected} FROM {self.table} WHERE " + " AND ".join(where),
             parameters=parameters,
         )
-        return [_strip_prefix(row) for row in _dedup_list_rows(rows)]
+        matches = {}
+        for raw in rows:
+            row = _strip_prefix(raw)
+            if any(
+                row.get(key) not in (None, "", space_uuid)
+                for key in ("physical_space", "span_space", "body_space")
+            ):
+                continue
+            try:
+                attempt = int(row["attempt"] or 0)
+            except (ValueError, TypeError):
+                continue
+            identity = (row["job_uuid"], row["task_uuid"], attempt, row["diagnoser_uuid"])
+            if (
+                identity not in check_identities
+                or row["target_type"] != "trace"
+                or row["target_id"] != trace_id
+                or not row["uuid"]
+                or row["verdict"] not in ("good", "bad", "failed")
+            ):
+                continue
+            # Only matching evidence participates in version selection.
+            rank = (_datetime_rank(row["period"]), row["uuid"])
+            if identity not in matches or matches[identity][0] < rank:
+                matches[identity] = (rank, row)
+        return {identity: row for identity, (_, row) in matches.items()}
 
     def query_trace_records(
         self,

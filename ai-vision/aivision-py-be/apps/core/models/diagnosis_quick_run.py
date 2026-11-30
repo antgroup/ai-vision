@@ -48,13 +48,20 @@ class DiagnosisRunTrace(models.Model):
         DiagnosisQuickRunRequest, on_delete=models.CASCADE, db_constraint=False
     )
     submitted_at = models.DateTimeField()
+    scheduled_at = models.DateTimeField(null=True)
     scope_trace_key = models.CharField(max_length=64)
 
     class Meta:
         db_table = "aivision_diagnosis_run_trace"
+        indexes = [
+            models.Index(
+                fields=["scope_trace_key", "scheduled_at", "receipt"],
+                name="idx_trace_run_schedule",
+            )
+        ]
         constraints = [
             models.UniqueConstraint(
-                fields=["scope_trace_key", "submitted_at", "receipt"],
+                fields=["scope_trace_key", "receipt"],
                 name="uk_trace_run_receipt",
             )
         ]

@@ -11,11 +11,12 @@ from agentlens.service.quick_runs import MANAGED_BY
 
 
 def _all_skipped(stats, definition, selection_size):
-    if not stats or not definition or stats.get("source_complete") is False:
+    if not stats or not definition:
         return False
     source = stats["source"]
-    if (
-        source.get("total") != selection_size
+    if selection_size > 1 and (
+        stats.get("source_complete") is False
+        or source.get("total") != selection_size
         or source.get("invalid")
         or source.get("projection_failed")
     ):
@@ -29,6 +30,28 @@ def _all_skipped(stats, definition, selection_size):
             count["total"] == 0 and count.get("skipped") == selection_size
             for count in counters.values()
         )
+    )
+
+
+def _matches_snapshot(snapshot, receipt, space_uuid, agent_uuid):
+    if not isinstance(snapshot, dict):
+        return False
+    job = snapshot.get("job")
+    dataset = snapshot.get("dataset")
+    policy = snapshot.get("execution_policy")
+    if not all(isinstance(part, dict) for part in (job, dataset, policy)):
+        return False
+    spec = dataset.get("spec")
+    selection = spec.get("trace_selection") if isinstance(spec, dict) else None
+    return (
+        job.get("uuid") == receipt["job_uuid"]
+        and job.get("dataset_uuid") == dataset.get("uuid") == receipt["dataset_uuid"]
+        and job.get("space_uuid") == dataset.get("space_uuid") == space_uuid
+        and job.get("agent_uuid") == dataset.get("agent_uuid") == agent_uuid
+        and policy.get("kind") in ("bounded_core_v1", "bounded_diagnosis_v1")
+        and isinstance(selection, dict)
+        and selection.get("mode") == "explicit"
+        and selection.get("trace_ids") == policy.get("fixed_trace_ids") == receipt["trace_ids"]
     )
 
 
@@ -48,7 +71,6 @@ def trace_run_history(session, records, *, space_uuid, agent_uuid, trace_id, rec
     for task, job in session.execute(stmt):
         receipt = requested.get(task.uuid)
         snap = task.execution_snapshot or {}
-        ids = (snap.get("execution_policy") or {}).get("fixed_trace_ids", [])
         spec = job.spec or {}
         identity = spec.get("quick_receipt") or {}
         if (
@@ -56,10 +78,11 @@ def trace_run_history(session, records, *, space_uuid, agent_uuid, trace_id, rec
             or job.space_uuid != space_uuid
             or job.agent_uuid != agent_uuid
             or spec.get("managed_by") != MANAGED_BY
+            or task.job_uuid != receipt["job_uuid"]
             or job.uuid != receipt["job_uuid"]
             or job.dataset_uuid != receipt["dataset_uuid"]
-            or ids != receipt["trace_ids"]
-            or trace_id not in ids
+            or not _matches_snapshot(snap, receipt, space_uuid, agent_uuid)
+            or trace_id not in receipt["trace_ids"]
             or any(
                 identity.get(k) != receipt[k]
                 for k in ("receipt_uuid", "task_uuid", "job_uuid", "dataset_uuid")
@@ -72,12 +95,14 @@ def trace_run_history(session, records, *, space_uuid, agent_uuid, trace_id, rec
             definitions = {}
         stats = canonical_task_stats(task.stats) if task.status == "succeeded" else None
         checks = []
-        for uuid in definitions or job.diagnoser_uuids:
+        for uuid in definitions or snap["job"].get("diagnoser_uuids", []):
             definition = definitions.get(uuid)
             check = {
                 "diagnoser_uuid": uuid,
                 "name": definition["name"] if definition else None,
-                "outcome": "skipped" if _all_skipped(stats, definition, len(ids)) else "unknown",
+                "outcome": "skipped"
+                if _all_skipped(stats, definition, len(receipt["trace_ids"]))
+                else "unknown",
                 "record_uuid": None,
             }
             checks.append(check)
@@ -85,15 +110,11 @@ def trace_run_history(session, records, *, space_uuid, agent_uuid, trace_id, rec
         items[task.uuid] = {"status": task.status, "checks": checks}
 
     try:
-        rows = records.trace_history_records(list(items), trace_id) if items else []
+        evidence = records.trace_history_records(
+            checks_by_identity, trace_id=trace_id, space_uuid=space_uuid
+        )
     except SignozQueryError as exc:
         raise ExternalUnavailable("Diagnosis record history unavailable") from exc
-    for row in rows:
-        if row["target_type"] != "trace" or row["target_id"] != trace_id:
-            continue
-        check = checks_by_identity.get(
-            (row["job_uuid"], row["task_uuid"], int(row["attempt"] or 0), row["diagnoser_uuid"])
-        )
-        if check and row["verdict"] in ("good", "bad", "failed"):
-            check.update(outcome=row["verdict"], record_uuid=row["uuid"])
+    for identity, row in evidence.items():
+        checks_by_identity[identity].update(outcome=row["verdict"], record_uuid=row["uuid"])
     return items
