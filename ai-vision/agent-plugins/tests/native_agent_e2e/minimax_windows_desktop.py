@@ -1,4 +1,4 @@
-"""Open the installed candidate in stock Windows Desktop, then confirm the scoped grant in its embedded UI."""
+"""Verify signed Desktop startup or a scoped Mini App binding in stock Windows Desktop."""
 from __future__ import annotations
 
 import argparse
@@ -11,16 +11,20 @@ import subprocess
 import time
 from zipfile import ZipFile
 
-from minimax_candidate import MiniMaxOnboardingServer
-
-
 COMPANION = "aivision-minimax-desktop"
 CORE = "aivision-minimax"
 TITLE = "AI Vision for MiniMax Code (PoC)"
+SIGN_IN_PROMPT = "Create an account or log in to continue"
 
 
-class DesktopSignInRequired(RuntimeError):
-    """The actual host requires an account before opening the Mini App."""
+def desktop_entry(controls):
+    """Recognize only the installed client's Mini App navigation or sign-in page."""
+    names = {name for name, _ in controls}
+    if "Mini App" in names:
+        return "mini-app"
+    if SIGN_IN_PROMPT in names and ("Sign in", "Button") in controls:
+        return "sign-in"
+    return None
 
 
 def wait_for(description, read, timeout=45):
@@ -50,7 +54,7 @@ def install_plugins(dist, profile):
     return digest
 
 
-def click_named(window, names):
+def click_named(window, names, *, automation_id=None):
     from comtypes import COMError
     from pywinauto.uia_defines import NoPatternInterfaceError
 
@@ -58,7 +62,9 @@ def click_named(window, names):
     # Only accept named controls inside this process's own window.
     def match():
         controls = [item for item in window.descendants()
-                    if item.element_info.name in names and item.is_visible() and item.is_enabled()]
+                    if (item.element_info.name in names or
+                        (automation_id and item.element_info.automation_id == automation_id)) and
+                    item.is_visible() and item.is_enabled()]
         if controls:
             return next((item for item in controls if item.element_info.control_type == "Button"), controls[0])
     try:
@@ -73,9 +79,6 @@ def click_named(window, names):
             "known_controls": sorted({(info.control_type, info.name) for info in visible if info.name in safe}),
             "roles": dict(Counter(info.control_type for info in visible)),
         }, ensure_ascii=True))
-        labels = {info.name for info in visible}
-        if names == ["Mini App"] and {"Sign in", "Create an account or log in to continue"} <= labels:
-            raise DesktopSignInRequired("Signed Windows Desktop started. Mini App binding requires an authenticated Windows desktop.") from None
         raise
     try:
         control.iface_invoke.Invoke()
@@ -100,7 +103,7 @@ def verify_binding(window, profile, server):
     try:
         # MiniMax authenticates its own embedded webview. Use its file chooser
         # and consent buttons exactly as an account holder would.
-        click_named(window, ["Or open an authorization JSON file"])
+        click_named(window, ["Import JSON file"], automation_id="grant-file")
         gui = Desktop(backend="uia")
         dialog = wait_for("the Desktop's own Open dialog",
                           lambda: next((w for w in gui.windows(class_name="#32770")
@@ -111,11 +114,11 @@ def verify_binding(window, profile, server):
                                           if c.element_info.name.rstrip(":") == "File name"), None))
         filename.iface_value.SetValue(str(grant_file))
         click_named(dialog, ["Open"])
-        click_named(window, ["Exchange authorization"])
+        click_named(window, ["Review destination"], automation_id="exchange")
         wait_for("the loopback grant exchange", lambda: server.counts["exchanges"] == 1)
         if binding.exists() or server.counts["confirmations"]:
             raise AssertionError("The grant did not remain pending before consent")
-        click_named(window, ["Enable collection in this profile"])
+        click_named(window, ["Enable collection"], automation_id="activate")
         wait_for("the loopback installation confirmation", lambda: server.counts["confirmations"] == 1)
     finally:
         grant_file.unlink(missing_ok=True)
@@ -132,12 +135,23 @@ def verify_binding(window, profile, server):
 
 
 def main():
-    from pywinauto import Desktop
-
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Hosted runners can verify the vendor startup screen without signing in. Strict binding uses a loopback "
+               "AI Vision grant and requires an authorized operator to sign in through MiniMax Desktop.",
+    )
     for arg in ("app", "plugins", "dist", "work"):
         parser.add_argument("--" + arg, required=True, type=Path)
+    parser.add_argument("--startup-smoke", action="store_true",
+                        help="Allow the known vendor sign-in page to satisfy startup only")
+    parser.add_argument("--wait-for-sign-in", type=int, default=0, metavar="SECONDS",
+                        help="Wait for an operator to sign in to the isolated Desktop window in strict mode")
     args = parser.parse_args()
+    if not 0 <= args.wait_for_sign_in <= 600 or (args.startup_smoke and args.wait_for_sign_in):
+        parser.error("--wait-for-sign-in takes 0–600 seconds and is available in strict mode only")
+
+    from pywinauto import Desktop
+
     work = args.work.resolve()
     work.mkdir(parents=True, exist_ok=False)
     profile = work / "profile"
@@ -146,18 +160,49 @@ def main():
     app = subprocess.Popen([str(args.app), "--force-renderer-accessibility", "--lang=en-US",
                             "--user-data-dir=" + str(work / "electron")], env=env)
     report = {"desktop_version": "3.1.19", "platform": "windows-x64", "source_sha": os.environ["SOURCE_SHA"],
-              "desktop_zip_sha256": digest, "native_window_opened": False, "miniapp_binding": "not reached"}
+              "desktop_zip_sha256": digest, "native_window_opened": False, "desktop_startup": "not verified",
+              "miniapp_binding": "not reached"}
     window = None
     try:
         gui = Desktop(backend="uia")
-        window = wait_for("the signed Desktop's own Windows window",
-                          lambda: next((w for w in gui.windows(process=app.pid)
-                                        if w.is_visible() and w.element_info.class_name == "Chrome_WidgetWin_1"), None), 75)
+        def own_window():
+            return next((w for w in gui.windows(process=app.pid)
+                         if w.is_visible() and w.element_info.class_name == "Chrome_WidgetWin_1"), None)
+
+        def current_entry():
+            candidate = own_window()
+            if candidate is None:
+                return None
+            entry = desktop_entry({(item.element_info.name, item.element_info.control_type)
+                                   for item in candidate.descendants() if item.is_visible() and
+                                   (item.element_info.control_type != "Button" or item.is_enabled())})
+            return (candidate, entry) if entry else None
+
+        window = wait_for("the signed Desktop's own Windows window", own_window, 75)
         report["native_window_opened"] = True
+        window, entry = wait_for("the Mini App navigation or the vendor sign-in page", current_entry)
+        report["desktop_startup"] = "passed"
+        if entry == "sign-in":
+            report["miniapp_binding"] = "blocked by Desktop sign-in"
+            if args.startup_smoke:
+                return
+            if not args.wait_for_sign_in:
+                raise RuntimeError("Mini App binding requires an authenticated Windows desktop.")
+            print("Sign in to MiniMax using the isolated Desktop window to continue the binding check.", flush=True)
+
+            def signed_in_entry():
+                current = current_entry()
+                return current if current and current[1] == "mini-app" else None
+
+            window, _ = wait_for("Mini App navigation after operator sign-in", signed_in_entry, args.wait_for_sign_in)
+        report["miniapp_binding"] = "in progress"
         click_named(window, ["Mini App"])
         click_named(window, ["Installed"])
         click_named(window, ["Use · " + TITLE, "Open full app · " + TITLE])
         report.update(installed_miniapp_opened_from_desktop=True, miniapp_binding="started")
+
+        from minimax_candidate import MiniMaxOnboardingServer
+
         with MiniMaxOnboardingServer(args.plugins, args.dist) as server:
             verify_binding(window, profile, server)
         report.update(miniapp_binding="passed", loopback_market_exchange_and_confirmation=True,
@@ -166,9 +211,6 @@ def main():
         hooks = profile / "v2/plugin-data/hooks" / CORE
         wait_for("Desktop registration of the common hook plugin", hooks.is_dir)
         report["hooks_data_created_by_host"] = True
-    except DesktopSignInRequired:
-        report["miniapp_binding"] = "blocked by Desktop sign-in"
-        raise
     finally:
         (work / "result.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(json.dumps(report))
@@ -176,6 +218,7 @@ def main():
         if summary:
             with open(summary, "a", encoding="utf-8") as output:
                 print(f"Signed Windows Desktop window opened: {report['native_window_opened']}.", file=output)
+                print(f"Known Desktop startup screen: {report['desktop_startup']}.", file=output)
                 print(f"Mini App binding: {report['miniapp_binding']}.", file=output)
         try:
             if window is not None:

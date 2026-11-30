@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   desktop:
-    name: Signed Windows x64 Desktop and installed Mini App
+    name: Signed Windows x64 Desktop startup
     if: >-
       github.event_name == 'pull_request' && github.repository == 'antgroup/ai-vision' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
@@ -75,13 +75,13 @@ jobs:
           }
           "DESKTOP_EXE=$app" | Out-File $env:GITHUB_ENV -Append
           "MiniMax Code Desktop 3.1.19 x64, Authenticode publisher NANONOBLE PTE. LTD., SHA-256 $digest." | Out-File $env:GITHUB_STEP_SUMMARY -Append
-      - name: Open the installed Mini App in the native desktop and bind a loopback grant
+      - name: Verify the signed Desktop opens its sign-in page or Mini App
         shell: pwsh
         run: |
           $tests = "$env:PLUGINS_DIR/tests/native_agent_e2e"
           python -m pip install -r "$tests/requirements.txt" pywinauto==0.6.9 Pillow
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python "$tests/minimax_windows_desktop.py" --app "$env:DESKTOP_EXE" --plugins "$env:PLUGINS_DIR" --dist "$env:RUNNER_TEMP/desktop-dist" --work "$env:RUNNER_TEMP/desktop-proof"
+          python "$tests/minimax_windows_desktop.py" --startup-smoke --app "$env:DESKTOP_EXE" --plugins "$env:PLUGINS_DIR" --dist "$env:RUNNER_TEMP/desktop-dist" --work "$env:RUNNER_TEMP/desktop-proof"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()

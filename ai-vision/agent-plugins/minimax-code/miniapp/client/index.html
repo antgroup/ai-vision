@@ -2,37 +2,78 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>AI Vision · MiniMax Code</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect to AI Vision</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <main>
-    <h1>Connect to AI Vision</h1>
-    <p>Send traces from this MiniMax profile to your AI Vision space.</p>
-    <section id="new" hidden>
-      <label for="grant">Agent Market desktop authorization</label>
-      <textarea id="grant" rows="4" autocomplete="off" spellcheck="false"
-        placeholder="Paste the JSON from your space"></textarea>
-      <label for="grant-file">Or open an authorization JSON file</label>
-      <input id="grant-file" type="file" accept=".json,application/json">
-      <p id="destination"></p>
-      <button id="exchange" disabled>Exchange authorization</button>
+    <header class="heading">
+      <h1 data-copy="title">Connect to AI Vision</h1>
+      <p data-copy="intro">Send MiniMax Code traces to a space you choose.</p>
+    </header>
+
+    <ol class="steps" id="steps" hidden>
+      <li id="step-authorize" data-copy="authorize">Get authorization</li>
+      <li id="step-review" data-copy="review">Review destination</li>
+      <li id="step-connect" data-copy="connect">Connected</li>
+    </ol>
+
+    <section class="surface" id="startup" aria-labelledby="startup-title">
+      <h2 id="startup-title" data-copy="loading">Checking this profile…</h2>
+      <button id="retry" class="secondary" type="button" data-copy="retry" hidden>Try again</button>
     </section>
-    <section id="config" hidden>
-      <dl>
-        <dt>AI Vision</dt><dd id="base"></dd>
-        <dt>Space</dt><dd id="space"></dd>
-        <dt>Trace destination</dt><dd id="endpoint"></dd>
-        <dt>Collection mode</dt><dd id="mode"></dd>
-        <dt>Desktop observer</dt><dd id="observer"></dd>
+    <section class="surface" id="new" aria-labelledby="grant-title" hidden>
+      <h2 id="grant-title" tabindex="-1" data-copy="grantTitle">Use your Agent Market authorization</h2>
+      <p data-copy="grantGuide">In AI Vision, open Agent Market, select MiniMax Code (PoC), then copy the Desktop authorization.</p>
+      <form id="grant-form">
+        <label for="grant" data-copy="grantLabel">Authorization JSON</label>
+        <input id="grant" type="password" autocomplete="off" spellcheck="false"
+          placeholder="Paste the copied JSON">
+        <div class="file-row">
+          <label class="file-picker">
+            <input id="grant-file" type="file" accept=".json,application/json">
+            <span data-copy="importFile">Import JSON file</span>
+          </label>
+          <span id="file-name" class="hint"></span>
+        </div>
+        <p id="grant-preview" class="hint" hidden></p>
+        <div class="actions">
+          <button id="exchange" type="submit" data-copy="review" disabled>Review destination</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="surface" id="config" aria-labelledby="config-title" hidden>
+      <div class="section-title">
+        <h2 id="config-title" tabindex="-1" data-copy="reviewTitle">Confirm where traces go</h2>
+        <span class="status" id="observer" hidden></span>
+      </div>
+      <p id="config-guide"></p>
+      <dl class="destination">
+        <dt data-copy="vision">AI Vision</dt><dd id="base"></dd>
+        <dt data-copy="space">Space ID</dt><dd id="space"></dd>
+        <dt data-copy="endpoint">Ingest endpoint</dt><dd id="endpoint"></dd>
+        <dt data-copy="mode">Collection mode</dt><dd id="mode"></dd>
       </dl>
-      <p id="details"></p>
-      <button id="activate" hidden>Enable collection in this profile</button>
-      <button id="observe" hidden>Connect desktop observer</button>
-      <button id="disconnect" class="secondary" hidden>Remove shared binding</button>
+      <p class="privacy-note" id="privacy-note"></p>
+      <div class="actions" id="review-actions" hidden>
+        <button id="activate" type="button" data-copy="activate">Enable collection</button>
+        <button id="cancel" class="secondary" type="button" data-copy="cancel">Discard authorization</button>
+      </div>
+      <div class="next" id="next" hidden>
+        <h3 data-copy="nextTitle">Find your first trace</h3>
+        <p data-copy="nextGuide">Run a task in MiniMax Code. In AI Vision, open MiniMax Code (PoC) and select Agent traces.</p>
+        <p id="observer-help" class="hint"></p>
+        <button id="observe" class="secondary" type="button" data-copy="observe" hidden>Start desktop observer</button>
+      </div>
+      <details id="manage" hidden>
+        <summary data-copy="manage">Manage shared connection</summary>
+        <p class="hint" data-copy="removeGuide">Removing this connection stops collection in clients that share this MiniMax profile.</p>
+        <button id="disconnect" class="danger" type="button" data-copy="disconnect">Remove connection</button>
+      </details>
     </section>
-    <p id="notice" role="status" aria-live="polite"></p>
+    <p class="notice" id="notice" role="status" aria-live="polite" hidden></p>
   </main>
   <script type="module" src="/app.js"></script>
 </body>

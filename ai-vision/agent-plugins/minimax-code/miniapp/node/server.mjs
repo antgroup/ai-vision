@@ -13,8 +13,9 @@ export function desktopObserver(agent, record) {
     state = 'off';
   }
   function watch() {
-    if (controller) return;
+    if (controller && state === 'observing') return;
     if (!agent?.observe) throw new BindingError('This client does not support session.read.');
+    stop();
     const observer = new AbortController();
     controller = observer;
     state = 'observing';
@@ -104,7 +105,7 @@ export async function start(context) {
         reply(200, { ...await store.status(), observer: observer.state() });
         return;
       }
-      if (req.method !== 'POST' || !['/exchange', '/activate', '/disconnect', '/observe'].includes(route)) {
+      if (req.method !== 'POST' || !['/exchange', '/activate', '/discard', '/disconnect', '/observe'].includes(route)) {
         reply(404, { error: 'Not found.' });
         return;
       }
@@ -114,6 +115,7 @@ export async function start(context) {
       try {
         if (route === '/exchange') await store.exchange(body);
         if (route === '/activate') await store.activate();
+        if (route === '/discard') await store.discard();
         if (route === '/disconnect') {
           observer.stop();
           await store.disconnect();

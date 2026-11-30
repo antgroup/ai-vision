@@ -74,6 +74,20 @@ test('desktop refuses to overwrite or disconnect an existing installer binding',
   assert.equal(await readFile(ingestConfig, 'utf8'), existing);
 });
 
+test('discarding a pending desktop authorization keeps a concurrently installed CLI binding', async t => {
+  const { store, ingestConfig } = await fixture(t);
+  t.mock.method(globalThis, 'fetch', async () => reply({
+    ...grant, agent_product: 'MiniMaxCode', agent_credential: credential, endpoint: 'https://collector.example.test',
+  }));
+  assert.ok((await store.exchange(grant)).pending);
+  const existing = JSON.stringify({ agent_uuid: grant.agent_uuid, collection_mode: 'full' });
+  await writeFile(ingestConfig, existing, { mode: 0o600 });
+  const status = await store.discard();
+  assert.equal(status.pending, null);
+  assert.equal(status.binding.collection_mode, 'full');
+  assert.equal(await readFile(ingestConfig, 'utf8'), existing);
+});
+
 test('all-session desktop observer delivers only correlated lifecycle, including user stop', async () => {
   let handlers;
   let subscriptions = 0;
@@ -99,6 +113,30 @@ test('all-session desktop observer delivers only correlated lifecycle, including
   observer.stop();
   assert.equal(handlers.signal.aborted, true);
   assert.equal(observer.state(), 'off');
+});
+
+test('restarting a failed desktop observer replaces its existing subscription', async () => {
+  const observers = [];
+  let fail = true;
+  const observer = desktopObserver({ observe(_target, options) {
+    observers.push(options);
+    return new Promise(resolve => options.signal.addEventListener('abort', resolve));
+  } }, () => { if (fail) throw new Error('Failed to record the event'); });
+  observer.watch();
+  await new Promise(resolve => setImmediate(resolve));
+  const started = { type: 'turn.started', sessionId: 's', turnId: 't' };
+  observers[0].onEvent(started);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(observer.state(), 'event processing failed');
+  fail = false;
+  observer.watch();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(observers[0].signal.aborted, true);
+  assert.equal(observers.length, 2);
+  observers[1].onEvent(started);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(observer.state(), 'observing');
+  observer.stop();
 });
 
 test('signed Desktop runtime binds its active profile despite temporary package staging', () => {

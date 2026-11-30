@@ -164,5 +164,12 @@ export function bindings({ profile, ingestConfig, dataDir }) {
     await unlink(pending).catch(error => { if (error.code !== 'ENOENT') throw error; });
     return status();
   }
-  return { status, exchange, activate, disconnect };
+
+  async function discard() {
+    await protectExisting();
+    await unlink(pending).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    return status();
+  }
+
+  return { status, exchange, activate, disconnect, discard };
 }
