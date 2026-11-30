@@ -5,6 +5,7 @@ on:
     branches: [develop]
     paths:
       - '.github/workflows/minimax-code-candidate.yml'
+      - '.github/workflows/minimax-code-desktop.yml'
       - '.github/workflows/minimax-code-oci-candidate.yml'
       - 'ai-vision/agent-plugins/minimax-code/**'
       - 'ai-vision/agent-plugins/scripts/connect'
@@ -12,6 +13,7 @@ on:
       - 'ai-vision/agent-plugins/scripts/tests/test_minimax_windows.py'
       - 'ai-vision/agent-plugins/tests/native_agent_e2e/minimax_candidate.py'
       - 'ai-vision/agent-plugins/tests/native_agent_e2e/minimax_deployed.py'
+      - 'ai-vision/agent-plugins/tests/native_agent_e2e/minimax_windows_desktop.py'
       - 'deploy/tests/minimax_oci_acceptance.py'
       - 'scripts/ci/minimax_oci_candidate.py'
 
@@ -230,6 +232,14 @@ jobs:
             --dist $dist --aiv $aiv --mcode $mcode --host-platform Windows/AMD64 |
             Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  windows-desktop:
+    name: Windows x64 Desktop
+    needs: artifact
+    uses: ./.github/workflows/minimax-code-desktop.yml
+    with:
+      source_sha: ${{ github.event.pull_request.head.sha }}
+      artifact_name: ${{ needs.artifact.outputs.name }}
 
   oci-platform:
     name: Linux amd64 OCI candidate

@@ -257,20 +257,18 @@ def main():
             session, full = check_turn(launcher, env, task, provider, server, mode="full")
             receipt.write_text(f"receipt: {uuid4().hex}\n", encoding="utf-8")
             _, privacy = check_turn(launcher, env, task, provider, server, mode="privacy", session=session)
+            bare = [*host_command, "exec", "--output-format", "stream-json"]
+            native_session, first = check_turn(bare, env, task, provider, server, mode="privacy", native=True)
+            _, second = check_turn(bare, env, task, provider, server, mode="privacy", session=native_session, native=True)
             cancellation = {}
             if windows:
                 console_test = args.repo / "ai-vision/agent-plugins/minimax-code/tests/test_windows_minimax_console.py"
                 cancellation["native_model_cancellation"] = check_windows_cancellation(
                     host_command, env, task, provider, server, console_test)
             status = check_status(args.aiv, env, task, server)
-            reports = 2 + len(cancellation)
+            reports = 4 + len(cancellation)
             if server.counts != {"exchanges": 1, "refreshes": reports + 1, "confirmations": 1, "reports": reports}:
                 raise RuntimeError("Unexpected installation or collector request counts")
-            bare = [*host_command, "exec", "--output-format", "stream-json"]
-            native_session, first = check_turn(bare, env, task, provider, server, mode="privacy", native=True)
-            _, second = check_turn(bare, env, task, provider, server, mode="privacy", session=native_session, native=True)
-            if server.counts["reports"] != reports + 2:
-                raise RuntimeError("Native hooks and the launcher delivered duplicate or missing turns")
             print(json.dumps({"status": "passed", "host": host, "agent": "mcode 0.7.2",
                               "artifact_sha256": server.download["sha256"],
                               "model": "loopback fixture", "turns": [full, privacy],

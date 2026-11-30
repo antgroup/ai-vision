@@ -122,6 +122,7 @@ test('resolves a non-default active profile from the host-owned Hook data direct
   const custom = join(tmpdir(), 'custom profile');
   const data = join(custom, 'v2', 'plugin-data', 'hooks', 'aivision-minimax');
   assert.equal(nativeProfile({ PLUGIN_DATA: data }, join(tmpdir(), 'cache', 'plugin')), custom);
+  assert.equal(nativeProfile({ PLUGIN_DATA: join(custom, 'other-layout') }, join(custom, 'cache', 'plugin')), undefined);
 });
 
 test('launcher keeps supporting legacy SpaceKey installs without authorizing native collection', async t => {

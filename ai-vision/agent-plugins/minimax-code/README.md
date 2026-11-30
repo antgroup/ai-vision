@@ -35,6 +35,8 @@ On Windows x64 use `& "$env:USERPROFILE\.minimax\aivision\minimax-code\run.ps1" 
 
 MiniMax CLI v0.7.2 skips an entire plugin when its Mini App declares `session.read`. Keeping the desktop panel in a companion folder lets a CLI and a desktop client share the same profile and collector. The preview ZIP is available from the AI Vision deployment.
 
+See the [desktop installation dialog in Agent Market](docs/desktop-market.png) and the [connected Mini App in MiniMax Code Desktop](docs/desktop-connected.png). The installation dialog screenshot uses a fixture checksum. Use the SHA-256 shown by your deployment for your download.
+
 ## Data & access
 
 The Mini App requests read-only session observation. It records IDs and turn lifecycle events. It exchanges the one-use grant with the selected AI Vision base URL and shows the resulting ingest destination. Desktop-created bindings start in Privacy mode. Privacy redacts prompt, reply and tool content. A terminal installation configured for Full collection also exports that content. Disable the native hooks in MiniMax to stop hook collection. Removing a desktop-created binding disconnects every observer sharing it.

@@ -25,15 +25,21 @@ export function nativeProfile(env = process.env, pluginRoot = env.PLUGIN_ROOT) {
     const v2 = dirname(plugins);
     if (basename(hooks) === 'hooks' && basename(plugins) === 'plugin-data' && basename(v2) === 'v2') return dirname(v2);
   }
-  if (pluginRoot && isAbsolute(pluginRoot) && basename(dirname(pluginRoot)) === 'plugins') return dirname(dirname(pluginRoot));
-  return resolve(env.MINIMAX_DATA_DIR || env.MAVIS_DATA_DIR || join(homedir(), '.minimax'));
+  if (pluginRoot && isAbsolute(pluginRoot) && basename(pluginRoot) === pluginId && basename(dirname(pluginRoot)) === 'plugins') {
+    return dirname(dirname(pluginRoot));
+  }
+  const configured = env.MINIMAX_DATA_DIR || env.MAVIS_DATA_DIR;
+  if (configured) return resolve(configured);
+  // A future host layout must not silently read another profile's grant.
+  if (data || pluginRoot) return undefined;
+  return join(homedir(), '.minimax');
 }
 
 export const nativeConfigPath = profile => join(profile, 'aivision', 'minimax-code', 'ingest.json');
 
 function settings(options = {}) {
   const profile = options.profile ?? nativeProfile();
-  return { profile, ingestConfig: options.ingestConfig ?? nativeConfigPath(profile) };
+  if (profile) return { profile, ingestConfig: options.ingestConfig ?? nativeConfigPath(profile) };
 }
 
 function hookEvent(input) {
@@ -55,7 +61,10 @@ function schedule(db, options, key, now) {
   const owner = randomUUID();
   if (!acquireWorker(db, now, owner)) return;
   const child = spawn(process.execPath, [modulePath, '--drain', options.profile, options.ingestConfig, key, owner], {
+    // Desktop's process.execPath is its signed Electron Helper. The host's
+    // Node runtime and its worker must both stay in Node mode.
     cwd: options.profile, detached: true, stdio: 'ignore', windowsHide: true,
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
   });
   child.on('error', () => {}); // The lease expires if the worker cannot start.
   child.unref();
@@ -64,6 +73,7 @@ function schedule(db, options, key, now) {
 function record(event, options = {}) {
   if (!event) return false;
   const paths = settings(options);
+  if (!paths) return false;
   const binding = bindingAt(paths.ingestConfig);
   if (!binding) return false;
   const db = openLedger(paths.ingestConfig, binding.key);
@@ -167,6 +177,7 @@ function eventsFor(db, row, terminal) {
 
 export async function drainNative(options = {}) {
   const paths = settings(options);
+  if (!paths) return 0;
   const binding = bindingAt(paths.ingestConfig);
   if (!binding || (options.key && options.key !== binding.key)) return 0;
   const db = openLedger(paths.ingestConfig, binding.key);
