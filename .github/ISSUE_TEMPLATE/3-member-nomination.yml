@@ -1,0 +1,29 @@
+name: Project Member nomination
+description: Volunteer to help look after an area of AI Vision or nominate a consenting contributor.
+title: "Member nomination: "
+body:
+  - type: input
+    id: candidate
+    attributes:
+      label: Candidate
+      description: Enter the candidate's GitHub handle. If you are nominating someone else, ask their permission before posting.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Proposed responsibilities
+      description: Which area would the candidate like to help with, and what work are they willing to take on?
+    validations:
+      required: true
+  - type: textarea
+    id: contributions
+    attributes:
+      label: Relevant contributions
+      description: Link to examples and describe the follow-up. Issue triage, documentation, testing, reviews, code, and user support all count.
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: |
+        A self-nomination confirms the proposed scope. For other nominations, the candidate confirms it in a comment. A maintainer can sponsor the nomination in this issue.
