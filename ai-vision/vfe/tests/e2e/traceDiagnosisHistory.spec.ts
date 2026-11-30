@@ -41,6 +41,7 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
     await prepare(page, locale)
     await mcpPage(page, { traceDetail: true })
     const requests: string[] = []
+    let indexing = true
     let denied = false
     await page.route("**/diagnose/runs/trace-history?*", (route) => {
       const url = new URL(route.request().url())
@@ -51,6 +52,11 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
       expect(url.searchParams.get("trace_id")).toBe("labs-trace")
       const before = url.searchParams.get("before") ?? ""
       requests.push(before)
+      if (indexing)
+        return route.fulfill({
+          status: 503,
+          json: { code: 5030, message: "QUICK_HISTORY_INDEXING" },
+        })
       if (denied)
         return route.fulfill({
           status: 403,
@@ -86,6 +92,15 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
     await trigger.click()
     const dialog = page.getByRole("dialog", { name: title, exact: true })
     const rows = dialog.getByRole("listitem")
+    await expect(dialog.getByRole("status")).toHaveText(
+      uiText(locale, `${prefix}.indexing`)
+    )
+    await expect(rows).toHaveCount(0)
+    await page.screenshot({
+      path: testInfo.outputPath(`indexing-${locale}.png`),
+      animations: "disabled",
+    })
+    indexing = false
     await expect(rows).toHaveCount(2)
     await expect(rows.first()).toContainText("Tool execution")
     await expect(rows.first()).toContainText(
@@ -124,7 +139,7 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
       .getByRole("button", { name: uiText(locale, `${prefix}.newer`) })
       .click()
     await expect(rows).toHaveCount(2)
-    expect(requests).toEqual(["", "8", ""])
+    expect(requests).toEqual(["", "", "8", ""])
     await page.keyboard.press("Escape")
     await expect(trigger).toBeFocused()
     await drawer
@@ -295,3 +310,33 @@ for (const locale of ["en-US", "zh-CN", "ja-JP"] as const) {
     ).toBeVisible()
   })
 }
+
+test("history resumes after a temporary schedule lookup failure", async ({
+  page,
+}) => {
+  await prepare(page, "en-US")
+  await mcpPage(page, { traceDetail: true })
+  await page.clock.install()
+  let reads = 0
+  await page.route("**/diagnose/runs/trace-history?*", (route) => {
+    reads++
+    if (reads === 1)
+      return route.fulfill({
+        status: 503,
+        json: { code: 5030, message: "QUICK_UPSTREAM_UNAVAILABLE" },
+      })
+    return route.fulfill({
+      json: { code: 0, data: { items: exampleRuns, next_cursor: null } },
+    })
+  })
+  const name = uiText("en-US", `${prefix}.title`)
+  await page.getByRole("button", { name, exact: true }).click()
+  const dialog = page.getByRole("dialog", { name, exact: true })
+  await expect(dialog.getByRole("alert")).toContainText(
+    uiText("en-US", `${prefix}.error`)
+  )
+  await expect(dialog.getByRole("listitem")).toHaveCount(0)
+  await page.clock.fastForward(15_000)
+  await expect(dialog.getByRole("listitem")).toHaveCount(2)
+  expect(reads).toBe(2)
+})

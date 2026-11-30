@@ -51,7 +51,7 @@ Both legacy quick selections and saved-check selections are eligible.
 
 The cursor follows the persisted AgentLens Task schedule, newest first, with the receipt
 primary key breaking ties. It is bound to the owner, Space, Agent and exact
-case-sensitive trace ID. Each page reads at most one extra index entry and
+case-sensitive trace ID. Once indexed, each page reads at most one extra membership and
 makes one batched AgentLens request for its receipts. Missing or expired Tasks
 and receipts whose frozen identity cannot be verified produce no entry. A short
 or empty page can therefore still have a continuation. An upstream failure
@@ -75,13 +75,22 @@ including when a separate source projection was incomplete. For multiple
 traces, only complete coverage proving every selection skipped yields
 `skipped`. A mixed batch without a matching Record yields `unknown`.
 
-Deploy the updated AgentLens first. Stop older Django receipt writers, apply
-Django migrations 0039–0041, and start the updated Django backend. Run
-`python manage.py backfill_diagnosis_run_schedules` before enabling the new UI.
-The migrations populate exact historical membership locally. The command
-retrieves persisted Task schedules in batches of 100 accepted receipts and
-fills missing keys. It commits each batch and can be rerun after interruption
-or a mixed-version rollout. It reports expired/missing Tasks and leaves them
-out of history. New and recovered runs store the persisted Task schedule in
-the same transaction as receipt acceptance. Prepared receipts remain private
-until successful recovery. Older clients keep their existing run APIs.
+Docker and native deployments run the standard Django migrations and serve.
+Migration 0042 gives each receipt a nullable index completion time and adds a
+pending-receipt index. Earlier writers can continue inserting receipts or
+accepting previously prepared receipts during rollout. The first authorized
+history read repairs up to 100 pending, accepted receipts for its owner, Space
+and Agent, including selections with no membership rows. It fetches the actual
+Task schedules from AgentLens before locking the receipts. Exact memberships
+and completion markers commit together. A successful lookup that omits a Task
+confirms expiration and completes that receipt without a history entry.
+
+Small scopes return complete history in the same request. When more work
+remains, the API returns retryable HTTP 503 with `QUICK_HISTORY_INDEXING`.
+The open history dialog shows progress and requests the same page again after
+two seconds. An unavailable AgentLens leaves the batch pending; the dialog
+shows a load error and retries HTTP 503 after fifteen seconds. Closing the
+dialog stops polling. Any later authorized read resumes outstanding work,
+including receipts accepted since an earlier pass. New writers index runs in
+the acceptance transaction when AgentLens supplies the schedule. Operators
+can optionally drain all scopes with `python manage.py backfill_diagnosis_run_schedules`.

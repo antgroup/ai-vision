@@ -169,6 +169,7 @@
   },
   "traceDetail": {
     "diagnosisHistory": {
+      "indexing": "正在整理诊断历史。完成后列表会自动更新。",
       "title": "诊断历史",
       "empty": "该 Trace 尚无显式选中后运行的诊断。",
       "emptyPage": "此页没有可查看的执行记录。",

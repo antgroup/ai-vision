@@ -24,6 +24,8 @@ class DiagnosisQuickRunRequest(models.Model):
     job_uuid = models.CharField(max_length=32, unique=True, default=owned_uuid)
     task_uuid = models.CharField(max_length=32, unique=True, default=owned_uuid)
     provisioning_step = models.CharField(max_length=24, default="prepared")
+    # NULL on inserts from older writers as well as on historical receipts.
+    trace_indexed_at = models.DateTimeField(null=True)
     lease_epoch = models.PositiveBigIntegerField(default=0)
     lease_until = models.DateTimeField(null=True)
     safe_error_code = models.CharField(max_length=64, default="")
@@ -33,6 +35,20 @@ class DiagnosisQuickRunRequest(models.Model):
 
     class Meta:
         db_table = "aivision_diagnosis_quick_run_request"
+        indexes = [
+            models.Index(
+                fields=[
+                    "trace_indexed_at",
+                    "provisioning_step",
+                    "gmt_deleted",
+                    "space",
+                    "user",
+                    "agent",
+                    "id",
+                ],
+                name="idx_quick_trace_pending",
+            ),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["space", "user", "request_id"],

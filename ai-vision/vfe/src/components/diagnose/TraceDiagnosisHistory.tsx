@@ -86,7 +86,18 @@ function HistoryPage({
     gcTime: 0,
     staleTime: 0,
     retry: false,
+    refetchInterval: ({ state }) => {
+      const error = state.error
+      if (!(error instanceof ApiBusinessError) || error.statusCode !== 503)
+        return false
+      return error.message === "QUICK_HISTORY_INDEXING" ? 2000 : 15000
+    },
   })
+  if (
+    query.error instanceof ApiBusinessError &&
+    query.error.message === "QUICK_HISTORY_INDEXING"
+  )
+    return <p role="status">{t(`${labels}.indexing`)}</p>
   if (query.isFetching) return <p role="status">{t("common.loading")}</p>
   if (query.isError || !query.data) {
     const denied =

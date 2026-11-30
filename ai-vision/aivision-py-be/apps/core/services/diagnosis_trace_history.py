@@ -10,6 +10,7 @@ from apps.core.models import DiagnosisRunTrace
 from apps.core.permissions.constants import DIAGNOSIS_READ
 
 from . import diagnosis_quick_run as quick
+from . import diagnosis_trace_index as index
 from .diagnosis_quick_input import QuickRunError
 
 
@@ -46,6 +47,11 @@ def trace_history(user, space_id, params):
         rows = rows.filter(
             Q(scheduled_at__lt=before) | Q(scheduled_at=before, receipt_id__lt=pk)
         )
+    pending = index.pending_receipts(space=ctx.space, user=user, agent=agent)
+    checked, _ = index.repair_batch(pending, quick.remote)
+    if checked and pending.exists():
+        # A pending Task may sort before this page, even when following a cursor.
+        raise QuickRunError("QUICK_HISTORY_INDEXING", 503, True)
     page = list(
         rows.annotate(dataset_spec=F("receipt__resolved_plan__dataset_spec"))
         .order_by("-scheduled_at", "-receipt_id")

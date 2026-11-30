@@ -1,6 +1,6 @@
 """Authorize and orchestrate bounded quick runs via the platform HTTP gateway."""
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 from urllib.parse import urlsplit
 
 import requests
@@ -8,7 +8,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from apps.core.models import Agent, DiagnosisQuickRunRequest, DiagnosisRunTrace
+from apps.core.models import Agent, DiagnosisQuickRunRequest
 from apps.core.permissions.constants import (
     DIAGNOSIS_EXECUTE,
     MODEL_CONNECTION_MANAGE,
@@ -28,6 +28,7 @@ from .diagnosis_quick_input import (
     normalize_input,
     normalize_run_input,
 )
+from .diagnosis_trace_index import index_locked_receipts, parse_task_schedule
 
 
 def remote(method, path, **kwargs):
@@ -220,16 +221,6 @@ def receipt_context(user, space_id, receipt):
     return ctx, context
 
 
-def parse_task_schedule(value):
-    try:
-        scheduled_at = datetime.fromisoformat(value)
-        if timezone.is_aware(scheduled_at):
-            return scheduled_at
-    except (ValueError, TypeError):
-        pass
-    raise QuickRunError("QUICK_UPSTREAM_UNAVAILABLE", 503, True)
-
-
 def submit(user, space_id, agent_uuid, body, *, saved_diagnoser=False):
     intent = (normalize_run_input if saved_diagnoser else normalize_input)(
         body, agent_uuid
@@ -301,7 +292,7 @@ def submit(user, space_id, agent_uuid, body, *, saved_diagnoser=False):
             raise QuickRunError("QUICK_PLAN_CHANGED", 409)
         try:
             with transaction.atomic():
-                receipt, created = DiagnosisQuickRunRequest.objects.get_or_create(
+                receipt, _ = DiagnosisQuickRunRequest.objects.get_or_create(
                     space=ctx.space,
                     user=user,
                     request_id=intent["request_id"],
@@ -313,22 +304,6 @@ def submit(user, space_id, agent_uuid, body, *, saved_diagnoser=False):
                         "plan_digest": prepared["plan_digest"],
                     },
                 )
-                if created:
-                    DiagnosisRunTrace.objects.bulk_create(
-                        [
-                            DiagnosisRunTrace(
-                                receipt=receipt,
-                                submitted_at=receipt.gmt_create,
-                                scope_trace_key=DiagnosisRunTrace.key(
-                                    receipt.space_id,
-                                    receipt.user_id,
-                                    receipt.agent_id,
-                                    trace_id,
-                                ),
-                            )
-                            for trace_id in intent["trace_ids"]
-                        ]
-                    )
         except IntegrityError:
             receipt = DiagnosisQuickRunRequest.objects.get(
                 space=ctx.space, user=user, request_id=intent["request_id"]
@@ -385,10 +360,8 @@ def submit(user, space_id, agent_uuid, body, *, saved_diagnoser=False):
         updated = DiagnosisQuickRunRequest.objects.filter(
             pk=receipt.pk, lease_epoch=epoch
         ).update(provisioning_step="accepted", lease_until=None, safe_error_code="")
-        if updated and scheduled_at is not None:
-            DiagnosisRunTrace.objects.filter(
-                receipt=receipt, scheduled_at__isnull=True
-            ).update(scheduled_at=scheduled_at)
+        if updated and scheduled_at is not None and receipt.trace_indexed_at is None:
+            index_locked_receipts([receipt], {receipt.task_uuid: scheduled_at})
     if not updated:
         return {
             "state": "provisioning",

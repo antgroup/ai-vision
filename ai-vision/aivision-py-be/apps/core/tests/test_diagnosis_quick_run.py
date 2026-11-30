@@ -137,8 +137,8 @@ class QuickRunDatabaseTests(TestCase):
         from importlib import import_module
 
         from django.apps import apps
-        from django.db import connection
         from django.core.management import call_command
+        from django.db import connection
 
         def historical(ids, **kwargs):
             return DiagnosisQuickRunRequest.objects.create(
@@ -193,10 +193,9 @@ class QuickRunDatabaseTests(TestCase):
 
         self.gateway.side_effect = schedules
         call_command("backfill_diagnosis_run_schedules")
+        self.gateway.reset_mock()
         call_command("backfill_diagnosis_run_schedules")
-        self.assertEqual(
-            self.gateway.call_args.kwargs["json"]["task_uuids"], [orphan.task_uuid]
-        )
+        self.gateway.assert_not_called()
         self.assertEqual(
             DiagnosisRunTrace.objects.filter(scheduled_at=scheduled_at).count(), 7
         )
@@ -223,7 +222,7 @@ class QuickRunDatabaseTests(TestCase):
         page = self.client.get(url, params).data["data"]
         self.assertEqual([r["task_uuid"] for r in page["items"]], [second.task_uuid])
         # Insertion between pages must not repeat the previous page.
-        newest = historical(["A:1.2"])
+        newest = historical(["A:1.2"], trace_indexed_at=timezone.now())
         backfill(apps, SimpleNamespace(connection=connection))
         DiagnosisRunTrace.objects.filter(receipt=newest).update(
             scheduled_at=timezone.now()
