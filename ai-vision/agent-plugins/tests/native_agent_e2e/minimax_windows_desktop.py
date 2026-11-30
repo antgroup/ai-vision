@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import hashlib
 import json
 import os
@@ -69,6 +70,9 @@ def dashboard(profile):
 
 
 def click_named(window, names):
+    from comtypes import COMError
+    from pywinauto.uia_defines import NoPatternInterfaceError
+
     # Electron exposes both ARIA-labeled buttons and plain navigation text.
     # Only accept named controls inside this process's own window.
     def match():
@@ -76,8 +80,26 @@ def click_named(window, names):
                     if item.element_info.name in names and item.is_visible() and item.is_enabled()]
         if controls:
             return next((item for item in controls if item.element_info.control_type == "Button"), controls[0])
-    control = wait_for("Desktop UI control " + " / ".join(names), match)
-    control.click_input()
+    try:
+        control = wait_for("Desktop UI control " + " / ".join(names), match)
+    except RuntimeError:
+        # Never dump the accessibility tree, input values, or unrestricted text.
+        safe = set(names) | {"Mini App", "Mini Apps", "Installed", "Plugins", "Sign in", "Log in",
+                             "Continue", "Get started", "Next", "Allow", "Skip", "Recently used",
+                             "Use", "Running", TITLE, "小程序", "已安装", "登录", "继续", "下一步"}
+        visible = [item.element_info for item in window.descendants() if item.is_visible()]
+        print("Visible Desktop UI", json.dumps({
+            "known_controls": sorted({(info.control_type, info.name) for info in visible if info.name in safe}),
+            "roles": dict(Counter(info.control_type for info in visible)),
+        }, ensure_ascii=True))
+        raise
+    try:
+        control.iface_invoke.Invoke()
+    except (NoPatternInterfaceError, COMError):
+        try:
+            control.iface_selection_item.Select()
+        except (NoPatternInterfaceError, COMError):
+            control.click_input()
 
 
 def request(url, route, body=None):
@@ -147,7 +169,10 @@ def main():
     finally:
         try:
             if window is not None:
-                window.capture_as_image().save(work / "desktop.png")
+                try:
+                    window.capture_as_image().save(work / "desktop.png")
+                except OSError as error:
+                    print("Could not capture the native window:", type(error).__name__)
         finally:
             if app.poll() is None:
                 # The installer runs in a disposable CI runner. Target just the process tree we started.

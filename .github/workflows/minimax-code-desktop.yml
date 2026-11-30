@@ -41,7 +41,7 @@ jobs:
         with:
           name: ${{ inputs.artifact_name }}
           path: ${{ runner.temp }}/desktop-dist/minimax-code
-      - name: Verify the official installer and install into this runner
+      - name: Verify the official installer and extract its signed application
         shell: pwsh
         run: |
           if ((git rev-parse HEAD) -ne $env:SOURCE_SHA -or
@@ -61,13 +61,19 @@ jobs:
             throw 'Unexpected MiniMax 3.1.19 installer digest, publisher or Authenticode status.'
           }
           $directory = Join-Path $env:RUNNER_TEMP 'minimax-code-desktop'
-          $setupProcess = Start-Process $setup -ArgumentList "/S /D=$directory" -Wait -PassThru
-          if ($setupProcess.ExitCode -ne 0) { throw "Installer exited $($setupProcess.ExitCode)." }
-          $app = @(Get-ChildItem $directory -Filter '*.exe' -File | Where-Object {
-            $_.VersionInfo.ProductVersion -match '^3\.1\.19(?:\.|$)' -and $_.Name -notmatch '^Uninstall'
-          })
-          if ($app.Count -ne 1) { throw 'Cannot identify the installed 3.1.19 Desktop executable.' }
-          "DESKTOP_EXE=$($app[0].FullName)" | Out-File $env:GITHUB_ENV -Append
+          New-Item $directory -ItemType Directory | Out-Null
+          # NSIS exits 0xc0000005 in this hosted image. libarchive can unpack
+          # the embedded 7z directly, preserving the exact vendor program and resources.
+          tar.exe -xf $setup -C $directory
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot extract the signed Desktop distribution.' }
+          $app = Join-Path $directory 'MiniMax Code.exe'
+          $appSignature = Get-AuthenticodeSignature -LiteralPath $app
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $app).Hash -ne 'b9b1793c1afaba19208718b476a1a0c091dab72ffa42e2a8f827a0e4615d4435' -or
+              $appSignature.Status -ne 'Valid' -or $appSignature.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'NANONOBLE PTE. LTD.' -or
+              -not (Test-Path (Join-Path $directory 'resources/app.asar') -PathType Leaf)) {
+            throw 'Unexpected signed application or missing Desktop runtime.'
+          }
+          "DESKTOP_EXE=$app" | Out-File $env:GITHUB_ENV -Append
           "MiniMax Code Desktop 3.1.19 x64, Authenticode publisher NANONOBLE PTE. LTD., SHA-256 $digest." | Out-File $env:GITHUB_STEP_SUMMARY -Append
       - name: Open the installed Mini App in the native desktop and bind a loopback grant
         shell: pwsh
