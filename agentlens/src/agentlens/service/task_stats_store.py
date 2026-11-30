@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from agentlens.domain.check_evidence import CheckExamples, read_check_examples
+from sqlalchemy import and_, case, cast, func, select, table
+from sqlalchemy.dialects.mysql import BINARY
+from sqlalchemy.sql import quoted_name
+
+from agentlens.domain.check_evidence import CheckExamples, WindowChecks, read_check_examples
 from agentlens.domain.errors import InvalidTimeRange
 from agentlens.domain.execution_policy import validate_execution_policy
 from agentlens.domain.scope import SHARED_SPACE_UUIDS, is_concrete_scope
 from agentlens.domain.task_stats import TaskStats, canonical_task_stats
 from agentlens.infra.antcollector import AntcollectorClient
 from agentlens.infra.signoz.client import SignozClient
-from agentlens.infra.signoz.dialect import ColumnDialect, FlatColumnDialect
+from agentlens.infra.signoz.dialect import ColumnDialect, FlatColumnDialect, SignozObDialect
 from agentlens.logging import get_logger
 from agentlens.service.datasource.signoz import DATASET_SCOPE_FIELDS
 
@@ -41,20 +46,22 @@ class TaskStatsSnapshot:
     # Job 所属 Space；仅作为 span 属性 space_id 上报，不参与统计口径。
     space_uuid: str = ""
     check_examples: CheckExamples | None = None
+    window_checks: WindowChecks | None = None
+    window_agent_uuid: str = ""
+    window_source: list[str] | None = None
 
 
 def _examples_visible(space_uuid: str | None) -> bool:
     return bool(space_uuid and space_uuid not in SHARED_SPACE_UUIDS)
 
 
-def _authorized_example_ids(frozen: dict | None, job_uuid: str, space_uuid: str) -> set[str]:
-    """Only managed, fixed selections bind an exact Agent and its observation subject."""
+def _scoped_dataset(frozen: dict | None, job_uuid: str, space_uuid: str) -> dict:
     if not isinstance(frozen, dict):
-        return set()
+        return {}
     job = frozen.get("job", {})
     dataset = frozen.get("dataset", {})
     if not isinstance(job, dict) or not isinstance(dataset, dict):
-        return set()
+        return {}
     spec = dataset.get("spec", {})
     if (
         not isinstance(spec, dict)
@@ -67,14 +74,23 @@ def _authorized_example_ids(frozen: dict | None, job_uuid: str, space_uuid: str)
         or dataset["uuid"] != job.get("dataset_uuid")
         or dataset.get("type") != "signoz"
         or spec.get("space_filter") != space_uuid
-        # Older managed snapshots omitted scope_type but kept all three predicates.
-        or spec.get("scope_type") not in (None, "personal")
-        or any(
-            not isinstance(spec.get(key), str) or not spec[key].strip()
-            for pair in DATASET_SCOPE_FIELDS
-            for key in pair
-        )
     ):
+        return {}
+    fields = DATASET_SCOPE_FIELDS
+    if spec.get("scope_type") == "space" and not any(
+        k in spec for k in ("username_column", "username")
+    ):
+        fields = [pair for pair in fields if pair[1] != "username"]
+    if any(
+        not isinstance(spec.get(k), str) or not spec[k].strip() for pair in fields for k in pair
+    ):
+        return {}
+    return spec
+
+
+def _authorized_example_ids(frozen: dict | None, job_uuid: str, space_uuid: str) -> set[str]:
+    spec = _scoped_dataset(frozen, job_uuid, space_uuid)
+    if not spec or spec.get("scope_type") not in (None, "personal"):
         return set()
     try:
         policy = validate_execution_policy(frozen.get("execution_policy"))
@@ -86,6 +102,14 @@ def _authorized_example_ids(frozen: dict | None, job_uuid: str, space_uuid: str)
     }:
         return set()
     return set(policy["fixed_trace_ids"])
+
+
+def window_identity_stamps(space_uuid: str, agent_uuid: str, spec: dict) -> dict[str, str]:
+    return {
+        "resource.attributes.aivision.space.id": space_uuid,
+        "resource.attributes.aivision.agent.id": agent_uuid,
+        "resource.attributes.aivision.agent.product": spec.get("agent_product_filter", ""),
+    }
 
 
 def _esc(value: str) -> str:
@@ -191,15 +215,60 @@ class TaskStatsStore:
         *,
         table: str,
         dialect: ColumnDialect | None = None,
+        service_token: str = "",
     ) -> None:
         self.reader = reader
         self.writer = writer
         self.table = table
         self.dialect = dialect or FlatColumnDialect()
+        self._window_key = (
+            hmac.digest(service_token.encode(), b"agentlens:window-checks:v1", "sha256")
+            if service_token
+            else None
+        )
         self._log = get_logger("task_stats_store")
 
+    def _window_mac(self, window: dict, stats: dict) -> str:
+        # Telemetry alone cannot attest that the worker observed these IDs.
+        payload = json.dumps([window, stats], sort_keys=True, separators=(",", ":")).encode()
+        return hmac.new(self._window_key, payload, "sha256").hexdigest()
+
+    def is_native_window_table(self, table_name: str) -> bool:
+        return table_name == self.table and isinstance(self.dialect, SignozObDialect)
+
+    def _window_ids(self, candidates: set[str], stamps: dict[str, str]) -> set[str]:
+        """Test every span for each retained ID in the native table and tenant, across windows."""
+        if not candidates:
+            return set()
+        d = self.dialect
+        trace = d.column("trace_id")
+        matches = and_(*(cast(d.column(k), BINARY) == v.encode() for k, v in stamps.items()))
+        verified = func.min(case((matches, 1), else_=0))
+        statement = (
+            select(trace.label("trace_id"), verified.label("verified"))
+            .select_from(table(quoted_name(self.table, True)))
+            .where(*d.tenant_conditions(), trace.in_(sorted(candidates)))
+            .group_by(trace)
+        )
+        try:
+            rows = self.reader.query_select(statement, log_sql=False)
+        except Exception as exc:  # Optional proof must never lose the scored snapshot.
+            self._log.warning(
+                "task_stats.window_identity_unavailable", error_type=type(exc).__name__
+            )
+            return set()
+        return {
+            row["trace_id"]
+            for row in rows
+            if row.get("verified") == 1 and row.get("trace_id") in candidates
+        }
+
     def write_snapshot(
-        self, snapshot: TaskStatsSnapshot, *, execution_snapshot: dict | None = None
+        self,
+        snapshot: TaskStatsSnapshot,
+        *,
+        execution_snapshot: dict | None = None,
+        observed_window_ids: set[str] | None = None,
     ) -> None:
         stats = canonical_task_stats(snapshot.stats)
         if stats is None:
@@ -246,6 +315,51 @@ class TaskStatsStore:
                 )
             ):
                 body["scoped_check_examples"] = examples.model_dump()
+            elif (
+                self._window_key
+                and examples
+                and observed_window_ids is not None
+                and snapshot.status == "succeeded"
+            ):
+                spec = _scoped_dataset(execution_snapshot, snapshot.job_uuid, snapshot.space_uuid)
+                if (
+                    spec.get("scope_type") in ("space", "personal")
+                    and "trace_selection" not in spec
+                    and not execution_snapshot.get("execution_policy")
+                ):
+                    agent_uuid = execution_snapshot["job"]["agent_uuid"]
+                    visible = set()
+                    if (
+                        not snapshot.owner_id
+                        and spec["scope_type"] == "space"
+                        and not spec.get("username")
+                        and self.is_native_window_table(spec.get("query", {}).get("table"))
+                    ):
+                        visible = self._window_ids(
+                            observed_window_ids.intersection(
+                                item.trace_id
+                                for group in (examples.skipped, examples.evaluated)
+                                for item in group
+                            ),
+                            window_identity_stamps(snapshot.space_uuid, agent_uuid, spec),
+                        )
+                    body["window_checks"] = {
+                        **{
+                            key: body[key]
+                            for key in (
+                                "job_uuid",
+                                "task_uuid",
+                                "attempt",
+                                "owner_id",
+                                "stats_scope",
+                            )
+                        },
+                        "space_uuid": snapshot.space_uuid,
+                        "agent_uuid": agent_uuid,
+                        "source": [self.table, spec["agent_product_filter"]] if visible else None,
+                        "checks": WindowChecks.from_examples(examples, visible).model_dump(),
+                    }
+                    body["window_checks_mac"] = self._window_mac(body["window_checks"], stats)
         if snapshot.space_uuid:
             attributes["space_id"] = snapshot.space_uuid
         self.writer.write_span(
@@ -269,6 +383,7 @@ class TaskStatsStore:
         owner_stats: dict[str, TaskStats] | None = None,
         check_examples: dict[str, CheckExamples] | None = None,
         execution_snapshot: dict | None = None,
+        observed_window_ids: set[str] | None = None,
         space_uuid: str = "",
     ) -> None:
         owners = sorted((owner_stats or {}).items())
@@ -278,7 +393,11 @@ class TaskStatsStore:
         def enqueue(snapshot: TaskStatsSnapshot) -> None:
             nonlocal written
             try:
-                self.write_snapshot(snapshot, execution_snapshot=execution_snapshot)
+                self.write_snapshot(
+                    snapshot,
+                    execution_snapshot=execution_snapshot,
+                    observed_window_ids=observed_window_ids,
+                )
                 written += 1
             except Exception as exc:  # noqa: BLE001
                 self._log.warning(
@@ -481,7 +600,34 @@ class TaskStatsStore:
         stats = canonical_task_stats(body.get("stats"))
         if stats is None:
             raise ValueError("body stats are not canonical")
+        # The authenticated collector strips span-level space_id and stamps the resource.
+        space_uuid = (
+            row.get("resource.attributes.aivision.space.id") or _row_value(row, "space_id") or ""
+        )
+        resource_agent = row.get("resource.attributes.aivision.agent.id")
+        window = body.get("window_checks")
+        mac = body.get("window_checks_mac")
+        if (
+            not self._window_key
+            or not isinstance(window, dict)
+            or not isinstance(mac, str)
+            or not re.fullmatch(r"[a-f0-9]{64}", mac)
+            or not hmac.compare_digest(mac, self._window_mac(window, stats))
+            or any(
+                window.get(k) != body[k]
+                for k in ("job_uuid", "task_uuid", "attempt", "owner_id", "stats_scope")
+            )
+            or window.get("space_uuid") != space_uuid
+            or not isinstance(window.get("agent_uuid"), str)
+            or (resource_agent is not None and resource_agent != window["agent_uuid"])
+            or not is_concrete_scope(space_uuid, window["agent_uuid"])
+        ):
+            window = {}
         snapshot = TaskStatsSnapshot(
+            space_uuid=space_uuid,
+            window_source=window.get("source"),
+            window_agent_uuid=window.get("agent_uuid", ""),
+            window_checks=read_check_examples(window.get("checks"), stats, window=True),
             task_uuid=task_uuid,
             job_uuid=job_uuid,
             attempt=attempt,
@@ -490,7 +636,7 @@ class TaskStatsStore:
             owner_id=owner_id,
             stats=stats,
             check_examples=read_check_examples(body.get("scoped_check_examples"), stats)
-            if _examples_visible(_row_value(row, "space_id"))
+            if _examples_visible(space_uuid)
             else None,
             period=_period_from_row(row),
             end_time=_end_time_from_row(row),

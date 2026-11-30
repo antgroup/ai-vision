@@ -72,6 +72,7 @@ from agentlens.infra.ob.tables.job_table import JobTable
 from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTable
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.sandbox import encode_request
+from agentlens.infra.signoz.client import SignozQueryError
 from agentlens.logging import get_logger
 from agentlens.service.datasource.projection.service import project_trace
 from agentlens.service.datasource.record_snapshot import build_record_snapshot
@@ -96,7 +97,7 @@ from agentlens.service.execution_snapshot import (
     validate_current_managed_definitions,
 )
 from agentlens.service.sandbox_execution import SandboxExecutionService
-from agentlens.service.task_stats_store import TaskStatsStore
+from agentlens.service.task_stats_store import TaskStatsStore, window_identity_stamps
 
 DEFAULT_TIME_OFFSET = "1h"
 DEFAULT_GROUP_BATCH_SIZE = 10
@@ -278,6 +279,7 @@ class _RunAcc:
         )
         self.owner_stats: dict[str, TaskStats] = {}
         self.check_examples: dict[str, CheckExamples] = defaultdict(CheckExamples)
+        self.observed_window_ids: set[str] | None = None
         self.business_time = business_time
         self._owner_enabled = owner_enabled
         self._consecutive_failures: dict[str, int] = {}
@@ -580,6 +582,7 @@ class Runner:
             business_time=acc.business_time,
             owner_stats=acc.owner_stats,
             check_examples=acc.check_examples,
+            observed_window_ids=acc.observed_window_ids,
             execution_snapshot=(
                 self._execution_snapshot if getattr(task, "job_uuid", None) == job_uuid else None
             ),
@@ -919,6 +922,7 @@ class Runner:
         selector_fields = set(selector.required_fields()) if selector is not None else set()
         phase1_started = time.perf_counter()
         explicit_rows = None
+        stamps = {}
         if explicit is not None:
             policy = validate_execution_policy(
                 (self._execution_snapshot or {}).get("execution_policy")
@@ -938,11 +942,28 @@ class Runner:
                 raise ValueError("explicit Trace source is missing or outside scope")
             keys, phase1_pre_evaluate_rows = list(explicit["trace_ids"]), explicit_rows
         else:
-            keys, phase1_pre_evaluate_rows = self.traces.read_trace_targets(
-                spec,
-                pre_evaluate_field_names | selector_fields,
-                pre_evaluate_span_names,
-            )
+            acc.observed_window_ids = set()
+            if (
+                self._execution_snapshot
+                and self.task_stats
+                and self.task_stats.is_native_window_table(spec.table)
+                and dataset.spec.get("scope_type") == "space"
+                and dataset.spec.get("agent_product_filter")
+            ):
+                stamps = window_identity_stamps(job.space_uuid, job.agent_uuid, dataset.spec)
+            fields = pre_evaluate_field_names | selector_fields
+            try:
+                keys, phase1_pre_evaluate_rows = self.traces.read_trace_targets(
+                    spec, fields | stamps.keys(), pre_evaluate_span_names
+                )
+            except SignozQueryError:
+                if not stamps:
+                    raise
+                # A legacy source can still execute its original window without identity fields.
+                stamps = {}
+                keys, phase1_pre_evaluate_rows = self.traces.read_trace_targets(
+                    spec, fields, pre_evaluate_span_names
+                )
         phase1_elapsed_ms = round((time.perf_counter() - phase1_started) * 1000)
         policy = validate_execution_policy((self._execution_snapshot or {}).get("execution_policy"))
         if policy is not None:
@@ -1100,6 +1121,19 @@ class Runner:
                 prepared=prepared,
                 record_source_projection=True,
             )
+            if stamps and acc.check_examples.get(""):
+                group = acc.check_examples[""]
+                sampled = {
+                    c.trace_id for entries in (group.skipped, group.evaluated) for c in entries
+                }
+                for tid in sampled.intersection(batch):
+                    target_rows = phase1_rows_by_target.get(tid, [])
+                    if target_rows and all(
+                        all(row.get(k) == v for k, v in stamps.items())
+                        for rows in (target_rows, grouped.get(tid, []))
+                        for row in rows
+                    ):
+                        acc.observed_window_ids.add(tid)
             evaluate_elapsed_ms = round((time.perf_counter() - evaluate_started) * 1000)
             self._log.info(
                 "runner.batch_done",

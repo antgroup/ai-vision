@@ -1644,14 +1644,16 @@
         "final_response": "最終応答",
         "executed_artifact": "成果物の証拠",
         "observed_fact_comparison": "観測された実行結果",
-        "provided_context": "提供されたコンテキスト"
+        "provided_context": "提供されたコンテキスト",
+        "conversation_history": "会話履歴"
       },
       "help": {
         "current_request": "現在のユーザーリクエストと出典の Span を記録してください。",
         "final_response": "ユーザーに表示された最終応答と出典の Span を記録してください。",
         "executed_artifact": "成果物の証拠がありません。ツールの実行ステップを開き、成功したファイル書き込みの対象、内容、結果、または検証コマンドとその結果が記録されているか確認してください。応答の文章だけを評価するにはテキスト応答チェックを使用してください。",
         "observed_fact_comparison": "最終応答の主張に対応するコマンドやツール呼び出しとその結果を記録してください。",
-        "provided_context": "実際にモデルに渡した参考資料とその出典を記録してください。"
+        "provided_context": "実際にモデルに渡した参考資料とその出典を記録してください。",
+        "conversation_history": "以前のユーザーのメッセージとアシスタントの返答を元の順序で記録し、その後に現在のユーザーのリクエストを記録してください。"
       }
     },
     "scope": {

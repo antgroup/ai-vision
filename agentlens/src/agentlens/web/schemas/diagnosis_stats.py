@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from agentlens.domain.check_evidence import CheckExamples
+from agentlens.domain.check_evidence import CheckExamples, WindowChecks
 from agentlens.web.schemas.common import LocalDateTime
 
 
@@ -67,6 +67,17 @@ class DiagnosisSelectorStats(BaseModel):
     failed_batches: int
 
 
+class WindowStatsEvidence(BaseModel):
+    job_uuid: str
+    task_uuid: str
+    attempt: int
+    owner_id: str
+    space_uuid: str
+    agent_uuid: str
+    source: tuple[str, str] | None = None
+    checks: WindowChecks
+
+
 class DiagnosisTaskStats(BaseModel):
     task_uuid: str
     time: LocalDateTime
@@ -80,6 +91,7 @@ class DiagnosisTaskStats(BaseModel):
     )
     skip_reasons: dict[str, dict[str, int]] = Field(default_factory=dict)
     check_examples: CheckExamples | None = None
+    window_checks: WindowStatsEvidence | None = None
     selector: DiagnosisSelectorStats | None = None
     global_: DiagnosisGlobalStats = Field(alias="global", serialization_alias="global")
 

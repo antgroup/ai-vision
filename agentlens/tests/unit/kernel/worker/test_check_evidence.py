@@ -583,3 +583,229 @@ def test_unverified_prior_writer_does_not_grant_access_to_valid_looking_examples
     point = store.latest_succeeded(job_uuid="j", task_uuid="t")
     assert point.stats == acc.stats
     assert point.check_examples is None
+
+
+@pytest.mark.parametrize(
+    ("trigger", "identity_fields"), [("manual", True), ("schedule", True), ("manual", False)]
+)
+def test_native_window_binds_only_observed_ids_to_business_source(
+    engine, trigger, identity_fields, monkeypatch
+):
+    from unittest.mock import Mock
+
+    from sqlalchemy import text
+
+    from agentlens.domain.enums import JobTriggerType
+    from agentlens.infra.signoz.dialect import SignozObDialect
+    from agentlens.infra.signoz.ob_client import SignozObClient
+    from agentlens.service.datasource.signoz import TraceStore
+    from agentlens.service.execution_snapshot import build_execution_snapshot
+    from agentlens.service.task_stats_store import TaskStatsStore
+    from tests.unit.diagnoser.test_rule_identity_v3 import existing, task_inputs
+
+    check = existing(version="3.0.0")
+    job, ds = task_inputs(check)
+    job = replace(job, trigger_type=JobTriggerType(trigger))
+    store, rows = _store(service_token="worker-fixture")
+    table = store.table
+    ds.spec.update(
+        scope_type="space",
+        space_column="space_id",
+        space_filter="space",
+        agent_product_column="agent_product",
+        agent_product_filter="product",
+        query={"table": table, "time_range": "1h", "time_offset": "1h"},
+    )
+    frozen = build_execution_snapshot(job, ds, [check])
+    assert frozen["dataset"]["spec"]["scope_type"] == "space"
+    now = datetime.now().replace(microsecond=0)
+    inside = int(now.timestamp() - 3610) * 10**9
+    outside = inside - 86400 * 10**9
+    stamps = {
+        "aivision.space.id": "space",
+        "aivision.agent.id": "agent",
+        "aivision.agent.product": "product",
+    }
+    native = SignozObClient("", engine=engine)
+    dialect = SignozObDialect(org_id="org")
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            f"CREATE TABLE {table} (org_id VARCHAR(24), space_id VARCHAR(24), "
+            "agent_product VARCHAR(24), trace_id VARCHAR(32), span_id VARCHAR(32), "
+            "span_name VARCHAR(32), timestamp BIGINT, start_time_unix_nano BIGINT, "
+            "resource_attributes JSON, attributes JSON, end_time_unix_nano BIGINT)"
+        )
+    try:
+        with engine.begin() as conn:
+            for org, tid, ts, identity in [
+                ("org", "own", inside, stamps),
+                ("other", "own", inside, {}),
+                ("org", "mixed", inside, stamps),
+                ("org", "mixed", outside, {**stamps, "aivision.agent.id": "AGENT"}),
+                ("org", "foreign", inside, {**stamps, "aivision.space.id": "another"}),
+                ("org", "missing", inside, {}),
+                ("org", "unobserved", outside, stamps),
+            ]:
+                conn.execute(
+                    text(
+                        f"INSERT INTO {table} VALUES "
+                        "(:org, 'space', 'product', :tid, 'root', 'request', "
+                        ":ts, :ts, :identity, NULL, :ts)"
+                    ),
+                    {"org": org, "tid": tid, "ts": ts, "identity": json.dumps(identity)},
+                )
+        task = SimpleNamespace(
+            uuid="t", job_uuid=job.uuid, attempt=2, scheduled_at=now, execution_snapshot=frozen
+        )
+        tasks = Mock()
+        tasks.get_by_uuid.return_value = task
+        runner = Runner(
+            task_table=tasks,
+            job_table=None,
+            dataset_table=None,
+            diagnoser_table=None,
+            trace_store=TraceStore(native, dialect=dialect),
+            record_store=Mock(),
+            task_stats_store=TaskStatsStore(
+                native, store.writer, table=table, dialect=dialect, service_token="worker-fixture"
+            ),
+            self_uuid="worker",
+        )
+        if not identity_fields:
+            from agentlens.infra.signoz.client import SignozQueryError
+
+            read_targets = runner.traces.read_trace_targets
+
+            def legacy_targets(spec, fields, span_names):
+                if "resource.attributes.aivision.agent.id" in fields:
+                    raise SignozQueryError("source lacks identity columns")
+                return read_targets(spec, fields, span_names)
+
+            monkeypatch.setattr(runner.traces, "read_trace_targets", legacy_targets)
+        runner._run_sync(task.uuid)
+        tasks.mark_succeeded.assert_called_once()
+        assert tasks.mark_failed.call_count == 0
+        # Simulate the collector transport only. Both source and stats reads use native SQL.
+        row = rows[table][0]
+        attrs = {
+            key.removeprefix("attributes."): value
+            for key, value in row.items()
+            if key.startswith("attributes.") and key != "attributes.space_id"
+        }
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    f"INSERT INTO {table} VALUES "
+                    "('org','space','product','stats','stats','task_stats',:ts,:ts,:identity,:attrs,:ts)"
+                ),
+                {"ts": inside, "attrs": json.dumps(attrs), "identity": json.dumps(stamps)},
+            )
+        service = DiagnosisStatsService(None, runner.task_stats)
+        # A proxy from before the window protocol gets only ordinary counters.
+        assert "window_checks" not in service.list_stats(job=job, task_uuid="t")["tasks"][0]
+
+        def read(**kwargs):
+            result = service.list_stats(
+                job=job, task_uuid="t", include_window_checks=True, **kwargs
+            )
+            return DiagnosisStatsResponse.model_validate(result).model_dump(
+                mode="json", by_alias=True
+            )["tasks"][0]
+
+        identified = read(window_table=table, window_product="product")
+        wrapper = identified["window_checks"]
+        assert wrapper["source"] == ([table, "product"] if identity_fields else None)
+        assert (wrapper["task_uuid"], wrapper["attempt"], wrapper["agent_uuid"]) == (
+            "t",
+            2,
+            "agent",
+        )
+        assert {entry["trace_id"] for entry in wrapper["checks"]["skipped"]} == (
+            {None, "own"} if identity_fields else {None}
+        )
+        assert len(wrapper["checks"]["skipped"]) == identified["target_count"] == 4
+        assert identified["skip_reasons"][check.uuid] == {"not_applicable": 4}
+        for kwargs in (
+            {},
+            {"window_product": "product"},
+            {"window_table": table, "window_product": "moved"},
+        ):
+            anonymous = read(**kwargs)["window_checks"]
+            assert anonymous["source"] is None
+            assert all(entry["trace_id"] is None for entry in anonymous["checks"]["skipped"])
+        assert not any(
+            x in rows[table][0]["attributes.record.body"]
+            for x in ('"mixed"', '"foreign"', '"missing"', '"unobserved"')
+        )
+        # A telemetry row with plausible metadata cannot introduce an ID on its own.
+        row = rows[table][0]
+        body = json.loads(row["attributes.record.body"])
+        body["window_checks"]["checks"]["skipped"][0]["trace_id"] = "unobserved"
+        attrs["record.body"] = json.dumps(body)
+        with engine.begin() as conn:
+            conn.execute(
+                text(f"UPDATE {table} SET attributes=:attrs WHERE span_name='task_stats'"),
+                {"attrs": json.dumps(attrs)},
+            )
+        unverified = read(window_table=table, window_product="product")
+        assert unverified["window_checks"] is None
+        assert unverified["skip_reasons"] == identified["skip_reasons"]
+    finally:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(f"DROP TABLE {table}")
+
+
+def test_personal_window_and_owner_snapshots_only_carry_their_own_anonymous_hints():
+    store, _ = _store(service_token="worker-fixture")
+    acc = _mixed_run()
+    frozen = _selection()
+    del frozen["execution_policy"], frozen["dataset"]["spec"]["trace_selection"]
+    store.write_terminal_snapshots(
+        task_uuid="t",
+        job_uuid="j",
+        attempt=3,
+        status="succeeded",
+        business_time=datetime.now(),
+        space_uuid="business-space",
+        stats=acc.stats,
+        owner_stats=acc.owner_stats,
+        check_examples=acc.check_examples,
+        observed_window_ids={"trace-gate", "trace-good"},
+        execution_snapshot=frozen,
+    )
+    service = DiagnosisStatsService(None, store)
+    job = SimpleNamespace(
+        uuid="j", space_uuid="business-space", agent_uuid="agent", diagnoser_uuids=[]
+    )
+    for owner, expected in [
+        (None, ["trace-gate", "trace-budget", "trace-screen"]),
+        ("alice", ["trace-gate"]),
+        ("bob", ["trace-budget", "trace-screen"]),
+    ]:
+        point = service.list_stats(
+            job=job,
+            task_uuid="t",
+            owner_id=owner,
+            include_window_checks=True,
+            window_table=store.table,
+            window_product="product",
+        )["tasks"][0]
+        stored = point["window_checks"]
+        assert stored["owner_id"] == (owner or "")
+        assert stored["checks"]["evaluated"] == []
+        expected_checks = [
+            item.model_copy(update={"trace_id": None}).model_dump()
+            for item in acc.check_examples[owner or ""].skipped
+            if item.trace_id in expected
+        ]
+        assert stored["checks"]["skipped"] == expected_checks
+        assert len(expected_checks) == len(expected)
+        assert (
+            point["skip_reasons"]
+            == (acc.owner_stats[owner] if owner else acc.stats)["skip_reasons"]
+        )
+    job.agent_uuid = "different-instance"
+    assert (
+        "window_checks"
+        not in service.list_stats(job=job, task_uuid="t", include_window_checks=True)["tasks"][0]
+    )

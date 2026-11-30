@@ -132,7 +132,12 @@ class DiagnosisStatsPointTests(TestCase):
             args, kw = cached.call_args
             self.assertEqual(
                 args[1],
-                {"job_uuid": ["job"], "task_uuid": ["task"], "owner_id": "caller"},
+                {
+                    "job_uuid": ["job"],
+                    "task_uuid": ["task"],
+                    "owner_id": "caller",
+                    "include_window_checks": True,
+                },
             )
             self.assertFalse(kw["cache_empty_tasks"])
 

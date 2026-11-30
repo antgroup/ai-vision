@@ -274,3 +274,56 @@ test("expands retained examples and distinguishes omitted checks", async ({
   await page.keyboard.press("Enter")
   await expect(last).toBeHidden()
 })
+
+for (const language of ["en-US", "zh-CN", "ja-JP"]) {
+  test(`window history without a trace ID · ${language}`, async ({
+    page,
+  }, testInfo) => {
+    const stats = statsFixture()
+    const task = stats.tasks[0]
+    const check = task.global.categories[0].diagnosers.pop()!
+    check.uuid = "followup"
+    check.name = "Follow-up Reasonableness"
+    check.metrics[0].id = "followup_reasonableness"
+    check.metrics[0].name = "Follow-up reasonableness"
+    task.global.categories[1].diagnosers = [check]
+    task.skip_reasons = { followup: { missing_required_evidence: 1 } }
+    task.check_examples!.skipped = [
+      {
+        trace_id: null,
+        diagnoser_uuid: check.uuid,
+        phase: "applicability",
+        reason: "missing_required_evidence",
+        evidence: ["conversation_history"],
+      },
+    ]
+    const fixture = await qualityPage(page, language, "overview", {
+      stats,
+      timeRange: { range: "7d" },
+      triggerName: uiText(language, "timeFilter.presets.7d"),
+    })
+    const section = page.getByRole("region", {
+      name: uiText(language, "diagnose.skippedChecks.title"),
+    })
+    await expect(section).toContainText(check.name)
+    await expect(section).toContainText(
+      uiText(language, "diagnose.skippedChecks.help.conversation_history")
+    )
+    await expect(section).not.toContainText(
+      uiText(language, "diagnose.skippedChecks.help.provided_context")
+    )
+    await expect(section).not.toContainText(
+      uiText(language, "diagnose.skippedChecks.historical")
+    )
+    await expect(section.getByRole("button")).toHaveCount(0)
+    await expect(section).not.toContainText("Trace")
+    await expect(
+      page.locator("article[data-quality-guide=scores] strong")
+    ).toHaveText("—")
+    await page.screenshot({
+      path: testInfo.outputPath(`after-window-history-${language}.png`),
+      animations: "disabled",
+    })
+    expect(fixture.unexpected).toEqual([])
+  })
+}

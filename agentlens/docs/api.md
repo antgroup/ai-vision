@@ -1828,14 +1828,16 @@ bindings. A multi-metric decision contributes one reason. Individual metric skip
 - `skipped[]` contains `trace_id`, `diagnoser_uuid`, `phase` (pre_evaluate,
   applicability or evaluate), a safe reason code and an `evidence` list.
   Gates can identify current_request, final_response, executed_artifact,
-  observed_fact_comparison and provided_context. The list describes the gate that
+  observed_fact_comparison, provided_context and conversation_history. The last
+  code calls for earlier user and assistant messages in order before the current request. The list describes the gate that
   stopped execution. An empty list means the specific item was not recorded.
 - `evaluated[]` contains the two IDs and good/bad metric counts for individually
   completed quality checks. The individual score uses that check's fully judged
   metrics. Partial batch scores still follow the frozen lightweight-v1 policy.
 - Both lists contain only identifiers, enums and counts. IDs are restricted to
   1–128 ASCII letters, digits, dots, underscores, colons or hyphens. Unsupported
-  identifiers retain their counters. Unknown executor reasons map to `other`.
+  identifiers retain their counters. A scoped window can return a null skipped
+  trace ID with the frozen check, phase and material codes. Unknown executor reasons map to `other`.
   Names come from the same task's frozen definitions. The service never fetches
   current traces, records or current check definitions to reconstruct examples.
 
@@ -1847,14 +1849,43 @@ invalid extension leaves counts and scores available with unknown detail.
 The worker emits `scoped_check_examples` only for a managed explicit selection
 whose frozen job and dataset agree on a concrete space and Agent. The selection
 must match the bounded execution policy and include the space, Agent product and
-personal observation-subject predicates. A window query or incomplete binding
-retains the aggregate fallback. Owner spans use only that owner's counters and
-examples. Readers ignore earlier unverified envelope fields and reject samples
-that exceed their frozen metric verdicts, skip counts or target count.
+personal observation-subject predicates. Django filters point and trend samples
+against the current receipt's Task, fixed trace IDs and frozen check definitions.
 
-On both point and trend reads, Django checks the current caller's quick receipt,
-keeps the receipt's Task, and filters both lists by its fixed trace IDs and frozen
-check definitions. Unverifiable examples leave the authorized Task's counters
-and scores available. Deploy the receipt-aware Django proxy before exposing the
-new AgentLens response publicly. AgentLens readers and workers can then roll
-in either order. Trace examples appear once both support the scoped extension.
+For manual and scheduled SigNoz windows, the worker freezes the dataset scope
+and retains a separate `window_checks` envelope bound to the concrete space,
+Agent, Job, Task, successful attempt and owner scope. A scoped window with
+verified check decisions can supply anonymous skipped items. Owner spans use
+only their own counters and samples. Personal windows and owner-filtered reads
+supply anonymous material hints. Historical windows missing the complete scope
+retain aggregate reasons.
+
+Business windows may also supply an original ID. The worker considers only
+sampled IDs actually observed in the target read. It compares the collector's
+trusted resource space, Agent instance and product stamps on both lightweight
+and hydrated rows. Before writing the snapshot it verifies every span for each
+candidate in the native SigNoz table and tenant, including siblings outside the
+execution window. The worker authenticates the envelope and canonical counters
+with a domain-separated HMAC derived from the existing AgentLens service token.
+The reader checks it before trusting window evidence in telemetry. Readers and
+workers require the same token. After a token rotation, older window samples
+fall back to their aggregate scores and reasons. A missing stamp, different instance or unavailable identity
+query leaves the skip anonymous. Evaluated examples require a verified ID.
+The native ID path assumes the authenticated SigNoz ingestion gateway
+(`spaceauth.require_claims: true`) owns the source table and stamps.
+The evidence contains IDs, enums and counts only.
+
+Django opts in to the window envelope for one authorized Job and strips the
+envelope from the public response. Identified samples additionally require
+business trace READ and the current native route for the exact Agent. The
+source table and product participate in the upstream cache key. Django checks
+the grant, source and scope again when projecting cached data. Point reads also
+match the authorized Task attempt. Both reads retain their existing score and
+owner contracts. The browser reads the frozen stats and never refetches a trace
+to reconstruct an explanation.
+
+Older callers omit the window opt-in and receive aggregate windows. Deploy the
+updated Django proxy before exposing structured samples. AgentLens readers and
+workers can roll in either order. Older v3 readers ignore both sibling fields.
+Unverified extensions or samples exceeding the frozen verdict, skip or target
+budgets leave the canonical counters intact.

@@ -1661,14 +1661,16 @@
         "final_response": "Final response",
         "executed_artifact": "Delivery evidence",
         "observed_fact_comparison": "Observed execution result",
-        "provided_context": "Provided context"
+        "provided_context": "Provided context",
+        "conversation_history": "Conversation history"
       },
       "help": {
         "current_request": "Record the current user request and its source span.",
         "final_response": "Record the final user-visible response and its source span.",
         "executed_artifact": "Delivery evidence is missing. Inspect the tool step for a recorded successful file write with its target, content and result, or a verification command and its outcome. To assess the response text alone, use Text Response Check.",
         "observed_fact_comparison": "Record the command or tool call and a result that can be matched to the claim in the final response.",
-        "provided_context": "Record the reference material actually supplied to the model and its source."
+        "provided_context": "Record the reference material actually supplied to the model and its source.",
+        "conversation_history": "Record the earlier user message and assistant reply in their original order, followed by the current user request."
       }
     },
     "scope": {

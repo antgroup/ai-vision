@@ -341,7 +341,8 @@ export interface CheckIdentity {
   diagnoser_uuid: string
 }
 
-export interface SkippedCheck extends CheckIdentity {
+export interface SkippedCheck extends Omit<CheckIdentity, "trace_id"> {
+  trace_id?: string | null
   phase: "pre_evaluate" | "applicability" | "evaluate"
   reason: string
   evidence: Array<
@@ -350,6 +351,7 @@ export interface SkippedCheck extends CheckIdentity {
     | "executed_artifact"
     | "observed_fact_comparison"
     | "provided_context"
+    | "conversation_history"
   >
 }
 

@@ -13,6 +13,7 @@ EvidenceItem = Literal[
     "executed_artifact",
     "observed_fact_comparison",
     "provided_context",
+    "conversation_history",
 ]
 Phase = Literal["pre_evaluate", "applicability", "evaluate"]
 SkipCode = Literal[
@@ -87,14 +88,46 @@ class CheckExamples(BaseModel):
         )
 
 
-def read_check_examples(raw: object, stats: dict) -> CheckExamples | None:
+class WindowSkippedCheck(SkippedCheck):
+    trace_id: Identifier | None = None
+
+
+class WindowChecks(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    skipped: list[WindowSkippedCheck] = Field(default_factory=list, max_length=MAX_CHECK_EXAMPLES)
+    evaluated: list[EvaluatedCheck] = Field(default_factory=list, max_length=MAX_CHECK_EXAMPLES)
+
+    @classmethod
+    def from_examples(cls, examples: CheckExamples, visible: set[str]):
+        return cls(
+            skipped=[
+                WindowSkippedCheck(
+                    **{
+                        **item.model_dump(),
+                        "trace_id": item.trace_id if item.trace_id in visible else None,
+                    }
+                )
+                for item in examples.skipped
+            ],
+            evaluated=[item for item in examples.evaluated if item.trace_id in visible],
+        )
+
+    def anonymous(self):
+        return WindowChecks(
+            skipped=[item.model_copy(update={"trace_id": None}) for item in self.skipped]
+        )
+
+
+def read_check_examples(
+    raw: object, stats: dict, *, window: bool = False
+) -> CheckExamples | WindowChecks | None:
     """Discard unsupported examples independently of the canonical scoring facts."""
     from agentlens.domain.task_stats import task_target_count
 
     if raw is None or stats.get("schema_version") != 3 or not stats.get("skip_reasons"):
         return None
     try:
-        examples = CheckExamples.model_validate(raw)
+        examples = (WindowChecks if window else CheckExamples).model_validate(raw)
     except ValidationError:
         return None
     definitions = stats["diagnoser_definitions"]
@@ -115,7 +148,8 @@ def read_check_examples(raw: object, stats: dict) -> CheckExamples | None:
             return None
         skipped_counts[check.diagnoser_uuid] += 1
         counts[check.reason] -= 1
-        seen.add(pair)
+        if check.trace_id is not None:
+            seen.add(pair)
     for judged in examples.evaluated:
         definition = definitions.get(judged.diagnoser_uuid)
         pair = (judged.trace_id, judged.diagnoser_uuid)

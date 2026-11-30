@@ -21,18 +21,20 @@ export function SkippedChecks({ task }: { task: DiagnosisStatsTask }) {
   if (!total && !checks.some((check) => check.metrics.some((m) => m.skipped)))
     return null
   const label = (key: string) => t(`diagnose.skippedChecks.${key}`)
-  const identity = (item: CheckIdentity) => (
+  const identity = (item: CheckIdentity | SkippedCheck) => (
     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
       <strong className="font-medium">{names.get(item.diagnoser_uuid)}</strong>
-      <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-        <span className="font-mono break-all">Trace {item.trace_id}</span>
-        <CopyIconButton text={item.trace_id} />
-      </span>
+      {item.trace_id && (
+        <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+          <span className="font-mono break-all">Trace {item.trace_id}</span>
+          <CopyIconButton text={item.trace_id} />
+        </span>
+      )}
     </div>
   )
-  const renderSkip = (item: SkippedCheck) => (
+  const renderSkip = (item: SkippedCheck, index: number) => (
     <li
-      key={JSON.stringify([item.trace_id, item.diagnoser_uuid])}
+      key={JSON.stringify([item.trace_id, item.diagnoser_uuid, index])}
       className="space-y-1"
     >
       {identity(item)}
