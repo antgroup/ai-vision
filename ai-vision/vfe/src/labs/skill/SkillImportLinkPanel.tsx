@@ -51,12 +51,15 @@ export function SkillImportLinkPanel({
     enabled: !!seed,
     retry: false,
   })
-  const resolving = resolveQuery.isPending && !!seed
+  const resolving =
+    !!seed && (resolveQuery.isPending || resolveQuery.fetchStatus !== "idle")
+  const resolvedRepo =
+    seed && resolveQuery.isSuccess && !resolving ? resolveQuery.data : undefined
   const resolveErrorKey = skillResolveErrorKey(resolveQuery.error)
 
   const resolve = () => {
     const target = url.trim()
-    if (!target || resolving) return
+    if (!target || resolving || installing) return
     setDeselected(new Set())
     setInstallResult(null)
     setInstallError("")
@@ -64,7 +67,7 @@ export function SkillImportLinkPanel({
     else setSeed(target)
   }
 
-  const entries = resolveQuery.data?.skills ?? []
+  const entries = resolvedRepo?.skills ?? []
   const selectedEntries = entries.filter((entry) => !deselected.has(entry.path))
   const allSelected =
     entries.length > 0 && selectedEntries.length === entries.length
@@ -80,15 +83,15 @@ export function SkillImportLinkPanel({
   }
 
   const install = async () => {
-    if (!resolveQuery.data || !selectedEntries.length || installing) return
+    if (!resolvedRepo || !selectedEntries.length || installing) return
     setInstalling(true)
     setInstallError("")
     try {
       const result = await installRepoSkills(
         spaceId,
-        resolveQuery.data.source,
+        resolvedRepo.source,
         selectedEntries,
-        resolveQuery.data.branch,
+        resolvedRepo.branch,
         installResult ?? undefined
       )
       await queryClient.invalidateQueries({
@@ -131,14 +134,18 @@ export function SkillImportLinkPanel({
             <Link2 className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--color-text-description)]" />
             <Input
               value={url}
-              onChange={(event) => setUrl(event.target.value)}
+              onChange={(event) => {
+                const next = event.target.value
+                setUrl(next)
+                if (next.trim() !== seed) setSeed("")
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Enter") resolve()
               }}
               placeholder={t("labs.skill.import.link.placeholder")}
               aria-label={t("labs.skill.import.tab.link")}
               spellCheck={false}
-              disabled={resolving || installing || !!installResult}
+              disabled={installing}
               className={`${importDialogStyles.field} pl-9`}
             />
           </div>
@@ -175,7 +182,7 @@ export function SkillImportLinkPanel({
             <span className="min-w-0 text-xs leading-5 break-words text-[var(--color-text-description)]">
               {t("labs.skill.import.link.skillsFound", {
                 count: entries.length,
-                branch: resolveQuery.data?.branch ?? "",
+                branch: resolvedRepo?.branch ?? "",
               })}
             </span>
           </div>
@@ -197,10 +204,7 @@ export function SkillImportLinkPanel({
           message={
             !seed
               ? t("labs.skill.import.link.hint")
-              : !resolveQuery.isFetching &&
-                  !resolveQuery.isError &&
-                  resolveQuery.data &&
-                  !entries.length
+              : resolvedRepo && !entries.length
                 ? t("labs.skill.import.link.empty")
                 : null
           }

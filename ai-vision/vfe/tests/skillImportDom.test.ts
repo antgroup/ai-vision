@@ -5,6 +5,7 @@ import test from "node:test"
 import { JSDOM } from "jsdom"
 import { act, createElement, type ComponentType } from "react"
 import ts from "typescript"
+import type { RepoResolveResult } from "../src/labs/skill/skillApi"
 
 const require = createRequire(import.meta.url)
 const skillText =
@@ -50,9 +51,15 @@ async function fixture(
   const fetches: Array<{ source: string; ref?: string; path: string }> = []
   const resolves: unknown[] = []
   const saves: unknown[] = []
+  const linkResults = new Map<string, Promise<RepoResolveResult>>()
   const api = {
-    resolveSkillRepo: async (_space: string, payload: { skillId?: string }) => {
+    resolveSkillRepo: async (
+      _space: string,
+      payload: { skillId?: string; url?: string }
+    ) => {
       resolves.push(payload)
+      const linkResult = payload.url && linkResults.get(payload.url)
+      if (linkResult) return linkResult
       if (resolveMode === "unresolved")
         throw Object.assign(new Error("Cannot locate the selected file"), {
           code: 3123,
@@ -162,7 +169,14 @@ async function fixture(
         })
       })
   }
+  const button = (label: string) =>
+    [...dom.window.document.querySelectorAll("button")].find(
+      (element) => element.textContent === label
+    )
   return {
+    api,
+    button,
+    linkResults,
     load,
     fetches,
     flush,
@@ -176,9 +190,7 @@ async function fixture(
       await flush()
     },
     async click(label: string) {
-      const element = [...dom.window.document.querySelectorAll("button")].find(
-        (button) => button.textContent === label
-      )
+      const element = button(label)
       assert.ok(element, `Missing button ${label}`)
       await act(async () =>
         element.dispatchEvent(
@@ -208,6 +220,84 @@ async function fixture(
       }
     },
   }
+}
+
+for (const retry of [false, true]) {
+  test(`changing the link invalidates the previous ${retry ? "retry" : "import"} until the new repository resolves`, async () => {
+    const ui = await fixture()
+    const { SkillImportLinkPanel } = ui.load<{
+      SkillImportLinkPanel: ComponentType<Record<string, unknown>>
+    }>("SkillImportLinkPanel.tsx")
+    const first = "https://github.com/owner/repo"
+    const second = "https://github.com/owner/another"
+    const pending = Promise.withResolvers<RepoResolveResult>()
+    ui.linkResults.set(second, pending.promise)
+    const resolve = "labs.skill.import.link.resolve"
+    const install = "labs.skill.import.link.install"
+    const retryFailed = "labs.skill.topic.retryFailed"
+    const assertNoImport = () => {
+      assert.ok(!ui.button(install), "Previous repository still offers Import")
+      assert.ok(
+        !ui.button(retryFailed),
+        "Previous repository still offers Retry"
+      )
+    }
+    try {
+      await ui.render(
+        createElement(SkillImportLinkPanel, {
+          spaceId: "space-a",
+          onClose() {},
+        })
+      )
+      await ui.input(first)
+      await ui.click(resolve)
+      if (retry) {
+        const save = ui.api.saveSkillConfigBatch
+        ui.api.saveSkillConfigBatch = async () => []
+        await ui.click(install)
+        ui.api.saveSkillConfigBatch = save
+      }
+
+      const input = ui.document.querySelector("input")!
+      assert.equal(input.disabled, false)
+      await ui.input(` ${first} `)
+      assert.equal(ui.button(retry ? retryFailed : install)?.disabled, false)
+      await ui.input(second)
+      assertNoImport()
+      assert.ok(!ui.document.querySelector("li"))
+      assert.ok(!ui.document.querySelector('[role="alert"]'))
+      assert.deepEqual(ui.resolves, [{ url: first }])
+
+      await ui.click(resolve)
+      assert.deepEqual(ui.resolves, [{ url: first }, { url: second }])
+      assertNoImport()
+      assert.equal(ui.saves.length, 0)
+      pending.resolve({
+        source: "owner/another",
+        branch: "release",
+        subdir: "",
+        skills: [{ ...entry, path: "SKILL.md" }],
+      })
+      await ui.flush()
+      await ui.click(install)
+      assert.deepEqual(ui.fetches.at(-1), {
+        source: "owner/another",
+        ref: "release",
+        path: "SKILL.md",
+      })
+      assert.equal(ui.saves.length, 1)
+      assert.deepEqual((ui.saves[0] as { raw: unknown }).raw, {
+        content: skillText,
+        importSource: {
+          repository: "owner/another",
+          ref: "release",
+          path: "SKILL.md",
+        },
+      })
+    } finally {
+      await ui.cleanup()
+    }
+  })
 }
 
 test("link imports fetch and save the selected repository branch", async () => {
