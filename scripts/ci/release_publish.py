@@ -29,6 +29,7 @@ from release_plan import (
     require_digest,
     require_draft_notes,
     require_release_environment,
+    workflow_date,
 )
 
 
@@ -445,7 +446,7 @@ def require_newer_daily(existing, plan, repository, *, rolling_source_sha=None):
 
 
 def check_scheduled_daily():
-    """Skip only a scheduled develop candidate already published in full."""
+    """Check whether the published Daily covers this commit or snapshot day."""
     if os.environ.get("GITHUB_EVENT_NAME") != "schedule" or os.environ.get("GITHUB_REF") != "refs/heads/develop":
         raise ValueError("Scheduled Daily provenance requires a schedule event on develop")
     source_sha = os.environ.get("GITHUB_SHA", "")
@@ -459,15 +460,18 @@ def check_scheduled_daily():
         raise ValueError("Scheduled Daily requires develop to be the public repository's default branch")
 
     existing = api(f"{endpoint}/releases/tags/daily", missing=True)
-    unchanged = False
+    skip_candidate = False
     if existing is None:
         if api(f"{endpoint}/git/ref/tags/daily", missing=True) is not None:
             raise ValueError("Daily tag has no published rolling Release provenance")
         print("No rolling Daily Release or tag exists. Continuing with the scheduled candidate.")
     else:
         tag, manifest = read_published_daily(existing, repository)
-        unchanged = manifest["source_sha"] == source_sha
-        if unchanged:
+        run_info = api(f"{endpoint}/actions/runs/{os.environ['GITHUB_RUN_ID']}")
+        snapshot = workflow_date(run_info["created_at"])
+        published_snapshot = daily_version_order(manifest["product_version"])[3]
+        skip_candidate = manifest["source_sha"] == source_sha or published_snapshot >= int(snapshot)
+        if skip_candidate:
             repositories = product_image_repositories(repository)
             images = manifest.get("images")
             if not isinstance(images, dict) or set(images) != set(repositories):
@@ -477,12 +481,12 @@ def check_scheduled_daily():
             # when two publications use the same source commit.
             for name, package in repositories.items():
                 public_registry.verify_public_tag(f"{package}:daily", images[name])
-            print(f"{tag} already publishes {source_sha}. Skipping the scheduled candidate.")
+            print(f"Skipping scheduled {snapshot} at {source_sha}: {tag} publishes {manifest['source_sha']}.")
         else:
             print(f"Scheduled event commit {source_sha} differs from {tag}. Continuing with the candidate.")
 
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        output.write(f"unchanged={json.dumps(unchanged)}\n")
+        output.write(f"skip_candidate={json.dumps(skip_candidate)}\n")
 
 
 def require_known_dev_assets(directory, repository, existing):

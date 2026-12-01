@@ -156,7 +156,10 @@ on the candidate ref for independent strict performance acceptance. It requires
 Codex prompt-seed parent latency, Codex internal p95, and Claude internal and
 process wall p95 below 50 ms. It also requires Claude's 1 MiB PostToolUse
 parent latency below 100 ms.
-Linux release source jobs enforce their original thresholds. On macOS release
+Daily and formal release source jobs measure hook latency before the remaining
+Rust suites. Each benchmark runs once and must pass. The Linux Daily runner
+requires Codex PreToolUse parent p95 below 65 ms. On formal Linux release
+runs the limit is 50 ms. On macOS release
 runners, the Codex delayed-worker startup test requires the parent to return
 in under 120 ms, ahead of the injected 150 ms delay, and verifies that the
 queue drains. Claude PreToolUse requires internal and process wall p95 below

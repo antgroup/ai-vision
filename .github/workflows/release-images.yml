@@ -7,6 +7,7 @@ name: Release images
 on:
   schedule:
     - cron: '23 18 * * *' # 02:23 Asia/Shanghai
+    - cron: '47 5 * * *'  # 13:47 Asia/Shanghai catch-up
   push:
     tags: ["v*"]
   workflow_dispatch:
@@ -84,8 +85,9 @@ jobs:
       queue: max
     permissions:
       contents: read
+      actions: read
     outputs:
-      unchanged: ${{ steps.baseline.outputs.unchanged }}
+      skip_candidate: ${{ steps.baseline.outputs.skip_candidate }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -107,7 +109,7 @@ jobs:
       !inputs.recover_formal_run_id && !inputs.recover_formal_run_attempt &&
       (github.event_name != 'schedule' ||
         (needs.check-scheduled-daily.result == 'success' &&
-          needs.check-scheduled-daily.outputs.unchanged == 'false'))
+          needs.check-scheduled-daily.outputs.skip_candidate == 'false'))
     name: resolve exact source and external dependency
     runs-on: ubuntu-22.04
     timeout-minutes: 15

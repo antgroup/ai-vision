@@ -10,7 +10,7 @@ native 编译由[可选候选工作流](../../../.github/workflows/native-candid
 
 | 运行方式 | 来源与版本 | 验证通过后的产物 |
 | --- | --- | --- |
-| 定时 Daily，每天北京时间 02:23 | 默认分支 `develop` 上触发事件对应的提交，版本为 `VERSION-daily.YYYYMMDD` | 有新提交或首次发布时，生成包含 Linux 双架构个人版制品的版本化预发布，并更新滚动 `daily` 入口 |
+| 定时 Daily，每天北京时间 02:23 和 13:47 | 默认分支 `develop` 上触发事件对应的提交，版本为 `VERSION-daily.YYYYMMDD` | 同一快照日最多自动发布一个版本，包含 Linux 双架构个人版制品，并更新滚动 `daily` 入口 |
 | 手动 `daily`，默认 `publish=false` | 当前默认分支；`VERSION-daily.YYYYMMDD[.N]` | 冻结的候选制品和验收记录，不发布 Release 或产品 alias |
 | 手动 `dev`，默认 `publish=false` | 当前默认分支；`VERSION-dev.YYYYMMDD.RUN_NUMBER[.ATTEMPT]` | 冻结的开发候选版，不发布 Release 或产品 alias |
 | 手动试用 alias | 所选已推送分支；独立的非版本号 alias 和所选候选渠道 | 仅生成候选制品；发布会在写入版本标签之前被拒绝 |
@@ -18,7 +18,9 @@ native 编译由[可选候选工作流](../../../.github/workflows/native-candid
 | 手动 `release_preview=true` | 所选分支及准确的 `VERSION` | 执行正式发布验收并冻结制品，关闭发布 |
 | 推送 `v*` tag | 与 `VERSION` 一致，且指向 `main` 历史中的提交 | 通过受保护审批后的正式 Release 或 RC 预发布 |
 
-工作流合入默认分支 `develop` 后，GitHub 按计划触发 Daily。定时任务在准备候选前检查滚动 `daily` 入口是否已经发布同一个事件提交。带版本号的 Release 清单通过校验和检查，且两处 Git 标签和五个滚动镜像标签均与清单一致时，跳过此次构建。提交发生变化，或仓库尚无滚动 Release 和 `daily` 标签时，继续准备和验收候选。发布证据不可用或不一致时，定时任务停止，可参阅 [Daily 和 Dev 发布恢复](#daily-和-dev-发布恢复)。
+GitHub 每天在默认分支 `develop` 上安排两次运行。[GitHub Actions 在高负载时可能延迟或丢弃定时任务](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)。凌晨任务延迟、漏触发或在发布前失败时，下午还有一次机会。两次运行共用队列，执行相同的验收。
+
+准备候选前，工作流会读取滚动 `daily` 入口。如果已经发布了本次提交，或者已发布的快照日期等于或晚于本次快照日期，工作流会核验版本清单的校验和、两个 Git 标签及五个滚动镜像标签，通过后跳过构建。当天发布后的新提交留到下一天。首次发布时，滚动 Release 和 Git 标签均不存在即可继续。发布证据不一致时检查失败，处理方式见 [Daily 和 Dev 发布恢复](#daily-和-dev-发布恢复)。
 
 快照日期取原始运行创建时的 Asia/Shanghai 日期，重跑沿用。定时构建使用修订号 `1`，通过验收并回读 Release 附件后更新滚动入口。
 

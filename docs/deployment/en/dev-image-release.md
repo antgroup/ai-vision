@@ -10,7 +10,7 @@ Native compilation is available through an [optional candidate workflow](../../.
 
 | Run | Source and version | Result after validation |
 | --- | --- | --- |
-| Scheduled Daily, 02:23 Asia/Shanghai | Exact event commit on the default `develop` branch. `VERSION-daily.YYYYMMDD` | For a new source commit or the first Daily, a versioned prerelease with both Linux Personal Edition kits and an updated rolling `daily` entry |
+| Scheduled Daily, 02:23 and 13:47 Asia/Shanghai | Exact event commit on the default `develop` branch. `VERSION-daily.YYYYMMDD` | At most one scheduled prerelease per Shanghai snapshot day, with both Linux Personal Edition kits and an updated rolling `daily` entry |
 | Manual `daily`, default `publish=false` | Current default branch; `VERSION-daily.YYYYMMDD[.N]` | Frozen candidate assets and acceptance; no Release or product aliases |
 | Manual `dev`, default `publish=false` | Current default branch; `VERSION-dev.YYYYMMDD.RUN_NUMBER[.ATTEMPT]` | Frozen development candidate; no Release or product aliases |
 | Manual trial alias | Selected pushed branch; unique non-version alias and selected candidate channel | Candidate assets only; publication is rejected before version-tag writes |
@@ -18,7 +18,9 @@ Native compilation is available through an [optional candidate workflow](../../.
 | Manual `release_preview=true` | Selected branch and exact `VERSION` | Formal release qualification and frozen artifacts with publication disabled |
 | Push of a `v*` tag | Tag matches `VERSION` and identifies a commit in `main` history | Reviewed stable Release or RC prerelease after protected approval |
 
-GitHub schedules the Daily after this workflow reaches the default `develop` branch. Before preparing a candidate, the scheduled run checks whether the rolling `daily` entry already publishes the exact event commit. It skips the build when the linked versioned Release's checksummed manifest, both Git tags, and all five rolling image aliases agree. A different commit or a repository with neither a rolling Release nor a `daily` tag proceeds to qualification. Unavailable or inconsistent publication evidence stops the scheduled run. See [Daily and Dev publication recovery](#daily-and-dev-publication-recovery) for interrupted publications.
+GitHub schedules two runs on the default `develop` branch. [GitHub Actions can delay or drop scheduled events during high load](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule). The afternoon run gives Daily a second chance if the first event was delayed, missed, or failed before publication. Both runs use the same queue and qualification checks.
+
+Before preparing a candidate, each run reads the rolling `daily` entry. If it already points to the event commit or to a snapshot dated the same day or later, the run verifies the versioned manifest checksum, both Git tags and all five rolling image aliases before skipping the build. Later commits are eligible the next day. A first Daily proceeds when both the rolling Release and its Git tag are absent. Inconsistent publication evidence fails the check. See [Daily and Dev publication recovery](#daily-and-dev-publication-recovery) for interrupted publications.
 
 The snapshot date comes from the original run creation time in Asia/Shanghai and stays fixed on reruns. Scheduled builds use revision `1`. After qualification, the workflow publishes the versioned prerelease, downloads and verifies its assets, then advances the rolling `daily` entry.
 

@@ -127,14 +127,15 @@ class WorkflowGateTests(unittest.TestCase):
         self.assertIn("check-scheduled-daily", jobs)
         gate = jobs["check-scheduled-daily"]
         self.assertIn("github.event_name == 'schedule'", gate["if"])
-        self.assertEqual(gate["permissions"], {"contents": "read"})
+        self.assertEqual(gate["permissions"], {"contents": "read", "actions": "read"})
         self.assertIn("release_publish.py check-scheduled-daily", str(gate["steps"]))
         self.assertEqual(jobs["prepare"]["needs"], ["check-scheduled-daily"])
         conditions = jobs["prepare"]["if"]
         self.assertIn("!cancelled()", conditions)
         self.assertIn("github.event_name != 'schedule'", conditions)
         self.assertIn("needs.check-scheduled-daily.result == 'success'", conditions)
-        self.assertIn("needs.check-scheduled-daily.outputs.unchanged == 'false'", conditions)
+        self.assertEqual(gate["outputs"]["skip_candidate"], "${{ steps.baseline.outputs.skip_candidate }}")
+        self.assertIn("needs.check-scheduled-daily.outputs.skip_candidate == 'false'", conditions)
         self.assertNotIn("check-scheduled-daily", jobs["recover-formal"]["needs"])
 
     def test_daily_plan_uses_original_run_date_across_reruns_and_forwards_selection(self):
