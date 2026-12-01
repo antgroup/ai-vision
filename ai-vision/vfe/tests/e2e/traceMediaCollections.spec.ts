@@ -479,9 +479,21 @@ for (const direction of ["input", "output"] as const) {
           .poll(() => dialogPlayer.evaluate(position))
           .toBeCloseTo(0.5)
         await expect(dialogPlayer).toHaveJSProperty("paused", true)
-        await page.keyboard.press("Escape")
+        await dialogPlayer.evaluate((element: HTMLMediaElement) => {
+          element.currentTime = 0.25
+        })
+        await expect
+          .poll(() => dialogPlayer.evaluate(position))
+          .toBeCloseTo(0.25)
+        if (kind === "video") {
+          await page.evaluate(() =>
+            document.dispatchEvent(new CustomEvent("trace-media-close-preview"))
+          )
+        } else {
+          await page.keyboard.press("Escape")
+        }
         await expect(enlarge).toBeFocused()
-        await expect.poll(() => player.evaluate(position)).toBeCloseTo(0.5)
+        await expect.poll(() => player.evaluate(position)).toBeCloseTo(0.25)
       }
       await cards
         .nth(1)

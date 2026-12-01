@@ -3,7 +3,15 @@ import {
   readTraceMediaText,
   TRACE_HTML_PREVIEW_MAX_BYTES,
 } from "./traceMediaText"
-import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react"
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 import { useTranslation } from "react-i18next"
 import {
   AudioLines,
@@ -144,13 +152,20 @@ function Media({
     left: number
     top: number
   } | null>(null)
+  const changeOpen = useCallback(
+    (next: boolean) => {
+      if (player.current) playbackTime.current = player.current.currentTime
+      setOpen(next)
+    },
+    [setOpen]
+  )
   useEffect(() => {
     if (!open) return
-    const close = () => setOpen(false)
+    const close = () => changeOpen(false)
     document.addEventListener("trace-media-close-preview", close)
     return () =>
       document.removeEventListener("trace-media-close-preview", close)
-  }, [open])
+  }, [open, changeOpen])
   const loaded = loadedSource === effectiveSource
   const [attachmentBlob, setAttachmentBlob] = useState<string | null>(null)
   useEffect(() => {
@@ -251,10 +266,6 @@ function Media({
     setLoadedSource(null)
     setError(false)
     primaryAction.current?.focus({ preventScroll: true })
-  }
-  function changeOpen(next: boolean) {
-    if (player.current) playbackTime.current = player.current.currentTime
-    setOpen(next)
   }
   function enlarge() {
     opener.current =
