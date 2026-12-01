@@ -22,6 +22,23 @@ class ProjectionDeferred(Exception):
     """An unprojectable source remains dirty and forces the verified fallback."""
 
 
+# Moving the pricing list into the existing nonempty statistics object adds
+# exactly this marker to the default JSON encoding of the stored document.
+_PRICING_MARKER_BYTES = len(', "_pricingInventoryV1": true')
+
+
+def _storage_projection(payload):
+    row = payload.get('row', {})
+    groups = row.get('_pricingInventoryV1')
+    if not isinstance(groups, list):
+        return payload
+    # The public statistics receipt covers the original canonical facts.
+    # Only the storage envelope shares their existing private JSON subtree.
+    stored_row = {**row, '_pricingInventoryV1': True,
+                  '_statistics': {**row['_statistics'], '_pricingInventoryV1': groups}}
+    return {**payload, 'row': stored_row}
+
+
 def _payload_size(payload):
     # Default ensure_ascii=True makes characters equal UTF-8 transport bytes.
     # Do not allocate a second whole-document bytes copy just to measure it.
@@ -160,8 +177,8 @@ def build_projection(snapshot, *, space_id, prices):
     except (TypeError, ValueError) as exc:
         raise ProjectionDeferred("unrepresentable_projection") from exc
     groups = project_pricing_groups(trace['observations'], ambiguous=ambiguous, trace_coverage=coverage)
-    # The ASCII JSON envelope gains one key in its existing nonempty row.
-    available = 16 * 1024 * 1024 - 2048 - base_size - len(', "_pricingInventoryV1": ')
+    # Reserve the complete wire layout before accepting optional pricing facts.
+    available = 16 * 1024 * 1024 - 2048 - base_size - len(', "_pricingInventoryV1": ') - _PRICING_MARKER_BYTES
     row['_pricingInventoryV1'] = groups if groups is not None and _payload_size(groups) <= min(65536, available) else None
     return payload
 
@@ -238,6 +255,11 @@ def _recover_source(client, space_id, identifier, snapshot):
 def _publish_chunk(client, payloads, payload_sizes=None):
     if not payloads:
         return []
+    stored = [_storage_projection(payload) for payload in payloads]
+    if payload_sizes is not None:
+        payload_sizes = [size + (_PRICING_MARKER_BYTES if wire is not original else 0)
+                         for size, wire, original in zip(payload_sizes, stored, payloads)]
+    payloads = stored
     # Bound the envelope too; each individual projection has its own smaller
     # validated limit. Splitting never changes per-source revision CAS.
     if len(payloads) > 1:
