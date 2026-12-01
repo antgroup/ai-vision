@@ -965,10 +965,8 @@ test("typed tool content renders prose, command and JSON separately and defers r
       null,
       "telemetry cannot trigger media requests before an explicit action"
     )
-    assert.match(
-      doc.body.textContent!,
-      /https:\/\/example.invalid\/private.png/
-    )
+    assert.match(doc.body.textContent!, /remote image/)
+    assert.doesNotMatch(doc.body.textContent!, /example\.invalid\/private\.png/)
     const code = [...doc.querySelectorAll("[data-content-format='code']")].find(
       (node) => node.textContent?.includes("echo")
     )!

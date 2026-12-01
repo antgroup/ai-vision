@@ -128,6 +128,7 @@ function Media({
   const [assetReady, setAssetReady] = useState(false)
   const [pdfPage, setPdfPage] = useState(1)
   const playbackTime = useRef(0)
+  const player = useRef<HTMLMediaElement | null>(null)
   const primaryAction = useRef<HTMLButtonElement>(null)
   const opener = useRef<HTMLElement | null>(null)
   const effectiveSource = part.source
@@ -251,6 +252,10 @@ function Media({
     setError(false)
     primaryAction.current?.focus({ preventScroll: true })
   }
+  function changeOpen(next: boolean) {
+    if (player.current) playbackTime.current = player.current.currentTime
+    setOpen(next)
+  }
   function enlarge() {
     opener.current =
       document.activeElement instanceof HTMLElement
@@ -258,7 +263,7 @@ function Media({
         : null
     setZoom(1)
     setPosition({ x: 0, y: 0 })
-    setOpen(true)
+    changeOpen(true)
   }
   function attachmentContent(expanded: boolean) {
     if (!mediaSource || failed) return null
@@ -269,6 +274,9 @@ function Media({
           controls
           preload="metadata"
           aria-label={name}
+          ref={(element) => {
+            player.current = element
+          }}
           src={mediaSource}
           className={cn(
             "block w-full",
@@ -281,9 +289,6 @@ function Media({
             if (playbackTime.current)
               event.currentTarget.currentTime = playbackTime.current
             setAssetReady(true)
-          }}
-          onTimeUpdate={(event) => {
-            playbackTime.current = event.currentTarget.currentTime
           }}
           onError={() => setError(true)}
         />
@@ -421,7 +426,7 @@ function Media({
           )}
         </div>
       )}
-      <Dialog open={open && loaded} onOpenChange={setOpen}>
+      <Dialog open={open && loaded} onOpenChange={changeOpen}>
         <DialogContent
           data-trace-media-dialog
           size="workspace"

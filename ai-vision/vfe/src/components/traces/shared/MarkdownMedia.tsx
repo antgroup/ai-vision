@@ -3,14 +3,14 @@ import { readTraceMediaText } from "./traceMediaText"
 import { hasPrivacyMarker } from "@/labs/privacy/privacyMarkers"
 import { useTranslation } from "react-i18next"
 /* eslint-disable react-refresh/only-export-components */
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Dialog, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { DialogContent } from "@/components/dialogs/DialogContent"
 import {
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from "@/components/ui/hover-card"
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
 
 type MediaType = "image" | "video" | "audio" | "file"
 type ShowType = "embedded" | "popup" | "hover"
@@ -180,6 +180,78 @@ function MediaElement({
 const inlineAction =
   "trace-preview-action trace-inline-preview inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-start text-xs text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
 
+function HoverMedia({
+  name,
+  label,
+  children,
+}: {
+  name: string
+  label: (granted: boolean) => ReactNode
+  children: ReactNode
+}) {
+  const [granted, setGranted] = useState(false)
+  const [open, setOpen] = useState(false)
+  const pointerPreview = useRef(false)
+  const leaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined
+  )
+  function cancelClose() {
+    clearTimeout(leaveTimer.current)
+  }
+  function scheduleClose() {
+    if (pointerPreview.current)
+      leaveTimer.current = setTimeout(() => setOpen(false), 180)
+  }
+  useEffect(() => () => clearTimeout(leaveTimer.current), [])
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        cancelClose()
+        pointerPreview.current = false
+        if (next) setGranted(true)
+        setOpen(next)
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className={inlineAction}
+          onPointerEnter={(event) => {
+            cancelClose()
+            if (event.pointerType === "mouse" && granted && !open) {
+              pointerPreview.current = true
+              setOpen(true)
+            }
+          }}
+          onPointerLeave={scheduleClose}
+        >
+          {label(granted)}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label={name}
+        side="top"
+        className="w-auto max-w-[min(32rem,90vw)] p-2"
+        onPointerEnter={cancelClose}
+        onPointerLeave={scheduleClose}
+        onOpenAutoFocus={(event) => {
+          if (pointerPreview.current) event.preventDefault()
+        }}
+        onCloseAutoFocus={(event) => {
+          if (pointerPreview.current) event.preventDefault()
+        }}
+        onFocusCapture={() => {
+          cancelClose()
+          pointerPreview.current = false
+        }}
+      >
+        {children}
+      </PopoverContent>
+    </Popover>
+  )
+}
+
 export function DeferredMarkdownMedia({
   src,
   alt,
@@ -191,7 +263,6 @@ export function DeferredMarkdownMedia({
 }) {
   const { t } = useTranslation()
   const [loadedSource, setLoadedSource] = useState<string | null>(null)
-  const [hoverOpen, setHoverOpen] = useState(false)
   if (!active) return null
   if (src && (hasPrivacyMarker(src) || src.includes("[FILTERED_")))
     return <span>{t("traceMedia.filtered")}</span>
@@ -233,34 +304,15 @@ export function DeferredMarkdownMedia({
     )
   if (parsed.showType === "hover")
     return (
-      <HoverCard
-        open={loaded && hoverOpen}
-        onOpenChange={(open) => {
-          if (loaded) setHoverOpen(open)
-        }}
-        openDelay={200}
-        closeDelay={100}
+      <HoverMedia
+        key={src}
+        name={name}
+        label={(granted) =>
+          action(t(granted ? "traceMedia.preview" : "spanContent.loadMedia"))
+        }
       >
-        <HoverCardTrigger asChild>
-          <button
-            type="button"
-            className={inlineAction}
-            aria-expanded={loaded && hoverOpen}
-            onClick={() => {
-              setLoadedSource(src)
-              setHoverOpen(!loaded || !hoverOpen)
-            }}
-          >
-            {action(t(loaded ? "traceMedia.preview" : "spanContent.loadMedia"))}
-          </button>
-        </HoverCardTrigger>
-        <HoverCardContent
-          className="w-auto max-w-[min(32rem,90vw)] p-2"
-          side="top"
-        >
-          {media}
-        </HoverCardContent>
-      </HoverCard>
+        {media}
+      </HoverMedia>
     )
   return (
     <>

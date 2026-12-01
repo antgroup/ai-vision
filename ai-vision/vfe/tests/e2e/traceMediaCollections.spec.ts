@@ -310,10 +310,25 @@ for (const direction of ["input", "output"] as const) {
       const requests: string[] = []
       await page.route("https://media.example/**", async (route) => {
         requests.push(route.request().url())
+        const range = /^bytes=(\d+)-(\d*)$/.exec(
+          route.request().headers().range ?? ""
+        )
+        const start = range ? Number(range[1]) : 0
+        const last = Math.min(
+          Number(range?.[2] || fixture.body.length - 1),
+          fixture.body.length - 1
+        )
         await route.fulfill({
+          status: range ? 206 : 200,
           contentType: fixture.mime,
-          body: fixture.body,
-          headers: { "Access-Control-Allow-Origin": "*" },
+          body: fixture.body.subarray(start, last + 1),
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Accept-Ranges": "bytes",
+            ...(range && {
+              "Content-Range": `bytes ${start}-${last}/${fixture.body.length}`,
+            }),
+          },
         })
       })
       const block = (index: number) => ({
