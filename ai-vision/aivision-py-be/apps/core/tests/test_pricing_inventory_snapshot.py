@@ -407,6 +407,16 @@ class PricingInventorySnapshotTests(TestCase):
         self.assertEqual([c.kwargs['headers']['X-AIVision-Pricing-Inventory'] for c in self.get.call_args_list],
                          ['1', 'observations'])
         self.assertEqual(self.get.call_args_list[0].kwargs['headers']['X-AIVision-Pricing-Representation'], 'mixed-v1')
+        # With no grouped amounts, the raw-only reducer can keep the original
+        # Decimal directly. A second observation read would be redundant.
+        empty = {**projected, 'groups': [], 'meta': {**projected['meta'], 'billableCalls': 0,
+                                                     'traceCount': 0, 'spanCount': 0}}
+        self.get.reset_mock()
+        self.get.side_effect = [wire({**mixed, 'traceCount': 1, 'spanCount': 1, 'projected': empty})]
+        raw_only = self.client.get(self.base + '/inventory', params)
+        self.assertEqual(raw_only.status_code, 200, raw_only.data)
+        self.assertEqual(raw_only.data['data']['costCoverage']['knownSubtotal'], '0.0000000000005')
+        self.get.assert_called_once()
         for change in ('duplicate', 'time', 'trace', 'space'):
             invalid = deepcopy(mixed)
             detail = invalid['raw'][0]
