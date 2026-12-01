@@ -130,13 +130,20 @@ class WorkflowGateTests(unittest.TestCase):
         jobs = workflow("release-images.yml")["jobs"]
         self.assertIn("check-scheduled-daily", jobs)
         gate = jobs["check-scheduled-daily"]
-        self.assertIn("github.event_name == 'schedule'", gate["if"])
+        self.assertEqual(gate["if"], "github.repository == 'antgroup/ai-vision'")
+        self.assertEqual(gate["steps"][0]["if"], "github.event_name == 'schedule'")
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "result"
+            for event in ("workflow_dispatch", "push"):
+                output.write_text("")
+                subprocess.run(["bash", "-c", gate["steps"][-1]["run"]], check=True, cwd=directory,
+                               env={**os.environ, "GITHUB_EVENT_NAME": event, "GITHUB_OUTPUT": str(output)})
+                self.assertEqual(output.read_text(), "skip_candidate=false\n")
         self.assertEqual(gate["permissions"], {"contents": "read", "actions": "read"})
         self.assertIn("release_publish.py check-scheduled-daily", str(gate["steps"]))
         self.assertEqual(jobs["prepare"]["needs"], ["check-scheduled-daily"])
         conditions = jobs["prepare"]["if"]
         self.assertIn("!cancelled()", conditions)
-        self.assertIn("github.event_name != 'schedule'", conditions)
         self.assertIn("needs.check-scheduled-daily.result == 'success'", conditions)
         self.assertEqual(gate["outputs"]["skip_candidate"], "${{ steps.baseline.outputs.skip_candidate }}")
         self.assertIn("needs.check-scheduled-daily.outputs.skip_candidate == 'false'", conditions)
@@ -421,10 +428,13 @@ class WorkflowGateTests(unittest.TestCase):
         document = workflow("release-images.yml")
         jobs = document["jobs"]
         self.assertIs(triggers(document)["workflow_dispatch"]["inputs"]["publish"]["default"], False)
-        self.assertEqual(jobs["publish-development"]["if"].strip(),
-                         "(github.event_name == 'schedule' && needs.prepare.outputs.channel == 'daily') || "
-                         "(github.event_name == 'workflow_dispatch' && inputs.publish == true &&\n"
-                         "  (needs.prepare.outputs.channel == 'dev' || needs.prepare.outputs.channel == 'daily'))")
+        publisher = jobs["publish-development"]
+        required = " && ".join(f"needs.{job}.result == 'success'" for job in publisher["needs"])
+        condition = " ".join(publisher["if"].split())
+        self.assertEqual(condition, f"!cancelled() && {required} && "
+                         "((github.event_name == 'schedule' && needs.prepare.outputs.channel == 'daily') || "
+                         "(github.event_name == 'workflow_dispatch' && inputs.publish == true && "
+                         "(needs.prepare.outputs.channel == 'dev' || needs.prepare.outputs.channel == 'daily')))")
         plan = next(step for step in jobs["prepare"]["steps"] if step.get("id") == "plan")
         self.assertEqual(plan["env"]["INPUT_PERSONAL_EDITION"],
                          "${{ github.event_name == 'schedule' || inputs.personal_edition == true }}")
