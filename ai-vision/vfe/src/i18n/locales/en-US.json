@@ -1506,7 +1506,8 @@
     },
     "jobSelector": {
       "label": "Diagnosis Job",
-      "auto": "Auto (all)"
+      "auto": "Auto (all)",
+      "traceDiagnosis": "Trace diagnosis"
     },
     "transcript": {
       "title": "Trace Transcript",

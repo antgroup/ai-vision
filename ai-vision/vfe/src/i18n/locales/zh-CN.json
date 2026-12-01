@@ -1506,7 +1506,8 @@
     },
     "jobSelector": {
       "label": "诊断任务",
-      "auto": "自动（全部）"
+      "auto": "自动（全部）",
+      "traceDiagnosis": "轨迹诊断"
     },
     "transcript": {
       "title": "轨迹转录",

@@ -1489,7 +1489,8 @@
     },
     "jobSelector": {
       "label": "診断タスク",
-      "auto": "自動（すべて）"
+      "auto": "自動（すべて）",
+      "traceDiagnosis": "トレース診断"
     },
     "transcript": {
       "title": "トレースの文字起こし",
