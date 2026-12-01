@@ -316,8 +316,17 @@ class PricingInventorySnapshotTests(TestCase):
             with self.subTest(status=status):
                 self.get.side_effect = lambda *args, **kwargs: response(b'private', status=status)
                 result = self.client.get(self.base + '/inventory', self.params)
-                self.assertEqual(result.status_code, 422, result.data)
+                self.assertEqual(result.status_code, status, result.data)
                 self.assertEqual(result.data['code'], code)
+                self.assertIsNone(result.data['data'])
+                self.assertNotIn('private', result.data['message'])
+                if status == 413:
+                    self.assertIsNone(result.get('Retry-After'))
+                    self.assertIn('narrow the time range', result.data['message'].lower())
+                    self.assertNotIn('page', result.data['message'].lower())
+                else:
+                    self.assertEqual(result['Retry-After'], '1')
+                    self.assertIn('retry', result.data['message'].lower())
         self.legacy.assert_not_called()
 
     def test_transport_timeouts_and_disconnects_are_structured(self):
