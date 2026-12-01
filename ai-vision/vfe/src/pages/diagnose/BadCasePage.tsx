@@ -484,7 +484,7 @@ export function BadCasePage() {
     <SpaceAgentGuard>
       <div className="flex min-w-0 flex-col gap-4 overflow-hidden px-4 pt-3 pb-6">
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-          <PageBreadcrumb pageTitle={pageTitle} agentProduct={agentProduct} />
+          <PageBreadcrumb pageTitle={pageTitle} agent={currentAgent} />
           <div className="flex flex-wrap items-center gap-2">
             {traceSource === "signoz" ? (
               <Button variant="outline" size="sm" asChild>

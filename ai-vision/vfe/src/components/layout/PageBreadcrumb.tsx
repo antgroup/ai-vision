@@ -1,5 +1,3 @@
-import { useMemo } from "react"
-
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -7,33 +5,38 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb"
-import { useAgent } from "@/contexts/AgentContext"
-import { resolveAgentDisplayName } from "@/agents/lib/agent-display"
+import { useAgent, type Agent } from "@/contexts/AgentContext"
+import {
+  resolveAgentDisplayName,
+  resolveAgentInstanceDisplayName,
+} from "@/agents/lib/agent-display"
 import { isImageIcon } from "@/agents/lib/agentProducts"
 import { cn } from "@/lib/utils"
 
-interface PageBreadcrumbProps {
+type PageBreadcrumbProps = {
   pageTitle: string
-  agentProduct: string
   compact?: boolean
-}
+} & (
+  | { agent: Agent | null; agentProduct?: never }
+  | { agent?: never; agentProduct: string }
+)
 
 export function PageBreadcrumb({
   pageTitle,
+  agent,
   agentProduct,
   compact = false,
 }: PageBreadcrumbProps) {
   const { agentTypes } = useAgent()
 
-  const agentIcon = useMemo(() => {
-    const matched = agentTypes.find(
-      (agentType) => agentType.agent_product === agentProduct
-    )
-    return matched?.icon ?? null
-  }, [agentTypes, agentProduct])
-  const agentLabel = useMemo(() => {
-    return resolveAgentDisplayName(agentProduct, agentTypes)
-  }, [agentTypes, agentProduct])
+  const product =
+    agent?.agent_product || agent?.agent_name || agentProduct || ""
+  const agentIcon =
+    agentTypes.find((agentType) => agentType.agent_product === product)?.icon ??
+    null
+  const agentLabel = agent
+    ? resolveAgentInstanceDisplayName(agent, agentTypes)
+    : resolveAgentDisplayName(product, agentTypes)
 
   return (
     <Breadcrumb>

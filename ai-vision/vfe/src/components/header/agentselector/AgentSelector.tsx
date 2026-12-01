@@ -18,7 +18,11 @@ import {
   getAgentProductFromDashboardPath,
   isAgentDashboardPath,
 } from "@/agents/lib/agentDashboardRoute"
-import { resolveAgentDisplayName } from "@/agents/lib/agent-display"
+import {
+  isLangfuseAgentProduct,
+  resolveAgentDisplayName,
+  resolveAgentInstanceDisplayName,
+} from "@/agents/lib/agent-display"
 import { isImageIcon } from "@/agents/lib/agentProducts"
 import { cn } from "@/lib/utils"
 
@@ -36,7 +40,7 @@ function getAgentValue(agent: Agent) {
 }
 
 function getAgentOptionValue(agent: Agent) {
-  return agent.agent_product.toLowerCase() === "langfuse"
+  return isLangfuseAgentProduct(agent.agent_product)
     ? String(agent.uuid || "")
     : getAgentValue(agent)
 }
@@ -93,15 +97,9 @@ export function AgentSelector() {
 
       dedupe.set(value, {
         value,
-        label:
-          agent.agent_product.toLowerCase() === "langfuse"
-            ? String(agent.custom_name || agent.name || value)
-            : resolveAgentDisplayName(value, agentTypes),
+        label: resolveAgentInstanceDisplayName(agent, agentTypes),
         category: getCategory(agent),
-        icon:
-          agent.agent_product.toLowerCase() === "langfuse"
-            ? (iconMap.get(agent.agent_product) ?? null)
-            : (iconMap.get(value) ?? null),
+        icon: iconMap.get(getAgentValue(agent)) ?? null,
       })
     }
 

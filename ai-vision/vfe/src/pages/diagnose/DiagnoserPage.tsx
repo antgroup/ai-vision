@@ -567,7 +567,7 @@ export function DiagnoserPage() {
         <div className="flex items-start justify-between">
           <PageBreadcrumb
             pageTitle={t("diagnose.diagnoser.title")}
-            agentProduct={agentUuid}
+            agent={currentAgent}
           />
           <div className="flex items-center gap-2">
             {canTrialSpecialist && (
