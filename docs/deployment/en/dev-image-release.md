@@ -76,6 +76,8 @@ gh run list -R antgroup/ai-vision --workflow release-images.yml --limit 5
 
 This assumes the external dependency variable is configured. Otherwise also pass `-f signoz_image=IMAGE@sha256:DIGEST` with the approved reference. A newly added workflow is dispatchable by name after reaching the default branch.
 
+The [SigNoz lock workflow](../../../.github/workflows/signoz-dependency.yml) checks the upstream image workflow hourly at minute 37 and can also run manually on `develop`. It selects the newest successful image build newer than the lock, including a new attempt of the same run. It verifies both Linux images' source revisions and BuildKit provenance against the exact upstream run and attempt, then opens a lock-only PR against `develop`. An existing open, merged or declined PR for that attempt is left alone. A maintainer reviews the PR and approves the bot-triggered PR checks when GitHub requests approval. After merge, the next eligible Daily qualifies the pinned digest with both databases before publication.
+
 The release plan records the SDK Docker coverage and selection reason.
 A Daily with a verified published baseline, an unchanged SigNoz digest and
 only allowlisted documentation or presentation changes uses the fixed SDK

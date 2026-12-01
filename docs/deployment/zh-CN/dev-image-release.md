@@ -76,6 +76,8 @@ gh run list -R antgroup/ai-vision --workflow release-images.yml --limit 5
 
 此命令假设外部依赖变量已配置；否则另加 `-f signoz_image=IMAGE@sha256:DIGEST`，填写已确认的引用。新增工作流到达默认分支后，才可按名称手动触发。
 
+[SigNoz 依赖锁工作流](../../../.github/workflows/signoz-dependency.yml)计划在每小时第 37 分钟检查上游镜像构建，也可在 `develop` 手动运行。它选取比当前锁更新的最近一次成功镜像构建，包括同一运行的新 attempt，核对两个 Linux 架构的源码提交和 BuildKit 来源记录，然后向 `develop` 提交只改依赖锁的 PR。同一 attempt 已经提过 PR 时，即使 PR 已关闭也不会重新创建。维护者审阅 PR，并在 GitHub 提示时批准机器人触发的 PR 检查。合入后，下一次符合发布条件的 Daily 会用两种数据库验证新 digest，通过后再发布。
+
 发布计划记录 SDK Docker 覆盖范围和选择原因。上一份已发布基线可核验、
 SigNoz 摘要相同且只修改允许范围内的文档或界面时，Daily 运行固定的 SDK
 冒烟集。同次运行仍须通过完整 SDK 浏览器检查和制品部署验收。
