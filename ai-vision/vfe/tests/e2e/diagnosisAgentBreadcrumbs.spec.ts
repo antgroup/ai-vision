@@ -32,11 +32,17 @@ const eino = {
   custom_name: "Eino alias",
 }
 
-async function fixture(page: Page) {
+async function fixture(
+  page: Page,
+  {
+    billingName = billing.custom_name,
+    spacePermissions = ["diagnosis.read"],
+  } = {}
+) {
   await prepare(page, language)
   const { unexpected } = await mcpPage(page, {
     navigate: false,
-    spacePermissions: ["diagnosis.read"],
+    spacePermissions,
   })
   await page.addInitScript(() =>
     localStorage.setItem(
@@ -51,7 +57,12 @@ async function fixture(page: Page) {
         code: 0,
         data: {
           agents: [
-            ...[billing, support, imported, unnamed].map((agent) => ({
+            ...[
+              { ...billing, custom_name: billingName },
+              support,
+              imported,
+              unnamed,
+            ].map((agent) => ({
               ...agent,
               agent_product: "langfuse",
               agent_name: "langfuse",
@@ -92,6 +103,8 @@ async function fixture(page: Page) {
         return ok({ items: [], total: 0 })
       case "model-connections":
         return ok({ items: [], total: 0 })
+      case "diagnoser/trace-sample":
+        return ok({ samples: [] })
       case "runs/options":
         return ok({ can_execute: false, diagnosers: [] })
       default:
@@ -99,6 +112,58 @@ async function fixture(page: Page) {
     }
   })
   return { requests, unexpected }
+}
+
+const longProjectName = "BillingAssistant".repeat(6) + "Prod"
+
+for (const path of ["badcase", "diagnosers", "diagnose-jobs"]) {
+  test(`${path} fits the full project name at a narrow viewport`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const { unexpected } = await fixture(page, {
+      billingName: longProjectName,
+      spacePermissions: ["diagnosis.read", "diagnosis.manage"],
+    })
+    await page.goto(`/${path}?spaceId=space-a&agent_uuid=${billing.uuid}`)
+    const crumb = agentBreadcrumb(page)
+    await expect(crumb).toHaveText(longProjectName)
+    await page.screenshot({
+      path: testInfo.outputPath("narrow-header.png"),
+      animations: "disabled",
+    })
+
+    // A flex item can fit while its text overflows or is clipped.
+    const bounds = await crumb.evaluate((node) => {
+      const label = document.createRange()
+      label.selectNodeContents(node)
+      const { left, right } = label.getBoundingClientRect()
+      const header = node.closest("nav")!.parentElement!.getBoundingClientRect()
+      return {
+        left,
+        right,
+        minLeft: Math.max(0, header.left),
+        maxRight: Math.min(window.innerWidth, header.right),
+      }
+    })
+    expect.soft(bounds.left).toBeGreaterThanOrEqual(bounds.minLeft - 1)
+    expect.soft(bounds.right).toBeLessThanOrEqual(bounds.maxRight + 1)
+
+    if (path === "diagnosers") {
+      const create = page.getByRole("button", {
+        name: uiText(language, "diagnose.diagnoser.create"),
+        exact: true,
+      })
+      await expect(create).toBeInViewport({ ratio: 1 })
+      await create.click()
+      await expect(
+        page.getByRole("dialog", {
+          name: uiText(language, "diagnose.diagnoser.createTitle"),
+        })
+      ).toBeVisible()
+    }
+    expect(unexpected).toEqual([])
+  })
 }
 
 function agentSelector(page: Page) {

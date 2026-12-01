@@ -37,9 +37,12 @@ export function PageBreadcrumb({
   const agentLabel = agent
     ? resolveAgentInstanceDisplayName(agent, agentTypes)
     : resolveAgentDisplayName(product, agentTypes)
+  const wrapInstanceLabel = agent !== undefined && !compact
 
   return (
-    <Breadcrumb>
+    <Breadcrumb
+      className={wrapInstanceLabel ? "max-w-full min-w-0" : undefined}
+    >
       <BreadcrumbList
         className={cn("min-h-8 text-base", compact && "flex-nowrap")}
       >
@@ -50,12 +53,15 @@ export function PageBreadcrumb({
           className={compact ? "max-sm:hidden" : undefined}
         />
         <BreadcrumbItem
-          className={compact ? "min-w-0 max-sm:hidden" : undefined}
+          className={cn(
+            compact && "min-w-0 max-sm:hidden",
+            wrapInstanceLabel && "max-w-full min-w-0"
+          )}
         >
           <BreadcrumbPage
             className={cn(
               "flex items-center gap-1.5 font-normal text-muted-foreground",
-              compact && "min-w-0"
+              (compact || wrapInstanceLabel) && "min-w-0"
             )}
           >
             {isImageIcon(agentIcon) ? (
@@ -69,8 +75,11 @@ export function PageBreadcrumb({
               // <img> would render as a broken-image placeholder.
               <span className="text-sm leading-none">{agentIcon}</span>
             ) : null}
-            {compact ? (
-              <span className="truncate" title={agentLabel}>
+            {compact || wrapInstanceLabel ? (
+              <span
+                className={compact ? "truncate" : "min-w-0 wrap-anywhere"}
+                title={compact ? agentLabel : undefined}
+              >
                 {agentLabel}
               </span>
             ) : (
