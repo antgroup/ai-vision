@@ -1,0 +1,27 @@
+docs/deployment/zh-CN/dev-image-release.md
+  s_3a9cad66530e89::t_1b929b0ed17854 248-249
+  s_3a9cad66530e89::t_ba9ab3d994208c 77,79-81
+docs/deployment/en/dev-image-release.md
+  s_3a9cad66530e89::t_ba9ab3d994208c 77,79-81
+  s_3a9cad66530e89::t_1b929b0ed17854 277-278
+scripts/ci/test_signoz_dependency.py
+  s_3a9cad66530e89::t_7f4aed002548de 3,7-8,23,43,57-73,77,84-103,119,121-123,125-133,135-137,144-168,173-174
+scripts/ci/signoz_dependency.py
+  s_3a9cad66530e89::t_42fcf0174bb6ab 4,10,21,63,65-66,68,70-77,83-131,134,169,195-196
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "44318b14c2cf5ff90b83f59f2b2eca8443f90c3c",
+  "prompts": {},
+  "sessions": {
+    "s_3a9cad66530e89": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f8f-e178-79b3-8919-74d95ded242b",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}
