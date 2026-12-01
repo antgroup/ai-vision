@@ -1,0 +1,63 @@
+ai-vision/aivision-py-be/apps/core/tests/test_pricing_inventory_snapshot.py
+  s_60d6b35c840a77::t_e6615cb9f9bd7f 332-360
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_60d6b35c840a77::t_3f735742cad941 150,156,437,448-449
+ai-vision/vfe/src/features/model-pricing/api.ts
+  s_60d6b35c840a77::t_bbd0dc9a8b36ae 1,71-87
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/snapshot_window.py
+  s_60d6b35c840a77::t_ce8afa61e61a1c 88-91,98,105,212,217
+  s_60d6b35c840a77::t_07bac32adcb49a 93
+  s_60d6b35c840a77::t_2a2b2f586ebd18 107-110
+  s_60d6b35c840a77::t_3f735742cad941 56-57,74-75,81-82,86-87,94
+ai-vision/vfe/tests/nativeQueryTransport.test.ts
+  s_60d6b35c840a77::t_beaf9335c24955 6,432-470
+  s_60d6b35c840a77::t_8dd019d0e53ca2 471
+ai-vision/aivision-py-be/apps/core/trace_query/pricing_inventory.py
+  s_60d6b35c840a77::t_7713526654d353 24,27-28,55-56,58-59,91-92
+  s_60d6b35c840a77::t_839123e2f7d9dc 94-106
+  s_60d6b35c840a77::t_d5e1c903eca06c 1-23,25-26,29-52,54,57,60-90,93,107-113
+  s_60d6b35c840a77::t_17d5fd5c7d5a34 53
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/pagination.py
+  s_60d6b35c840a77::t_2db7cf74b90c22 117,171-172,187-193,242-243
+ai-vision/aivision-py-be/apps/core/services/model_pricing.py
+  s_60d6b35c840a77::t_3f735742cad941 574
+  s_60d6b35c840a77::t_2db7cf74b90c22 572-573,575-586
+  s_60d6b35c840a77::t_2a2b2f586ebd18 587-591,622
+ai-vision/vfe/src/lib/api.ts
+  s_60d6b35c840a77::t_bbd0dc9a8b36ae 38,44-45,52,209-210
+ai-vision/aivision-py-be/apps/core/tests/test_model_pricing.py
+  s_60d6b35c840a77::t_3f735742cad941 267
+ai-vision/vfe/src/features/model-pricing/ModelPricingContent.tsx
+  s_60d6b35c840a77::t_e24ffcaa126e47 32,110
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model_projection.py
+  s_60d6b35c840a77::t_172164f600e244 12,159,282-283
+  s_60d6b35c840a77::t_17d5fd5c7d5a34 140-141,154-155,160-162
+ai-vision/vfe/src/agents/dashboards/DashboardCost.tsx
+  s_60d6b35c840a77::t_e24ffcaa126e47 15,84
+ai-vision/aivision-py-be/apps/core/tests/test_agent_pricing_live.py
+  s_60d6b35c840a77::t_b307d565d92651 12,27
+  s_60d6b35c840a77::t_ca71b6b3a455b3 1-11,13-14,16,18-26,28-62,72,81-107,109-110,116-117,128,130,137,139
+  s_60d6b35c840a77::t_4a90431296a71e 15,63,68-71,108,111-115,118-127,129,131-136,138
+  s_60d6b35c840a77::t_d17451b4553e16 17,64-67,73-80
+ai-vision/aivision-py-be/apps/core/tests/test_agent_pricing_groups.py
+  s_60d6b35c840a77::t_5610d31a362123 1-52
+  s_60d6b35c840a77::t_839123e2f7d9dc 53-55
+ai-vision/docs/observability/model-pricing.md
+  s_60d6b35c840a77::t_17d5fd5c7d5a34 138-149,153-154
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e31939368d4f56d0a9f5c5d2e0c4b727f3ec7576",
+  "prompts": {},
+  "sessions": {
+    "s_60d6b35c840a77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f80-8a5f-7652-980a-712946a6f798",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}
