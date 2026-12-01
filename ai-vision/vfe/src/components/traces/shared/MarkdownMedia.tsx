@@ -182,7 +182,7 @@ function MediaPopup({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="cursor-pointer text-primary underline underline-offset-4"
+        className="trace-preview-action trace-inline-preview cursor-pointer text-primary underline underline-offset-4"
       >
         {label}
       </button>
@@ -221,7 +221,7 @@ function MediaHover({
       <HoverCardTrigger asChild>
         <button
           type="button"
-          className="cursor-pointer text-primary underline underline-offset-4"
+          className="trace-preview-action trace-inline-preview cursor-pointer text-primary underline underline-offset-4"
         >
           {label}
         </button>
@@ -251,7 +251,7 @@ export function DeferredMarkdownMedia({
     return (
       <button
         type="button"
-        className="text-primary underline"
+        className="trace-preview-action trace-inline-preview text-primary underline"
         onClick={() => setLoadedSource(src ?? "")}
       >
         {t("spanContent.loadMedia")}{" "}

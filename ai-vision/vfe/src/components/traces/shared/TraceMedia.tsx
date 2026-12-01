@@ -251,7 +251,7 @@ function Media({
             variant="ghost"
             size="sm"
             className={cn(
-              "h-7 px-2 text-xs",
+              "trace-preview-action h-7 px-2 text-xs",
               gallery && "h-full w-full flex-col gap-2 whitespace-normal"
             )}
             aria-label={t("spanContent.loadMedia")}
@@ -261,11 +261,8 @@ function Media({
               setLoadedSource(effectiveSource)
             }}
           >
-            {gallery && (
-              <Icon
-                aria-hidden="true"
-                className="size-6 text-muted-foreground"
-              />
+            {(gallery || !collection) && (
+              <Icon aria-hidden className={gallery ? "size-6" : "size-4"} />
             )}
             {t(collection ? "traceMedia.load" : "spanContent.loadMedia")}
           </Button>
@@ -302,7 +299,10 @@ function Media({
               type="button"
               variant="ghost"
               size="sm"
-              className={collection ? "size-7 p-0" : "h-7 px-2 text-xs"}
+              className={cn(
+                "trace-preview-action",
+                collection ? "size-7 p-0" : "h-7 px-2 text-xs"
+              )}
               aria-label={t("traceMedia.preview")}
               title={t("traceMedia.preview")}
               onClick={() => {
@@ -311,11 +311,8 @@ function Media({
                 setOpen(true)
               }}
             >
-              {collection ? (
-                <Maximize2 aria-hidden="true" className="size-4" />
-              ) : (
-                t("traceMedia.preview")
-              )}
+              <Maximize2 aria-hidden className="size-4" />
+              {!collection && t("traceMedia.preview")}
             </Button>
           )}
         {!html &&

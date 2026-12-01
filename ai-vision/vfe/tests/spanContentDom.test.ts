@@ -1465,7 +1465,7 @@ test("conversation focus keeps bounded original text, history and full-message m
       )
     )
     const doc = dom.window.document
-    assert.equal(doc.querySelectorAll("[data-content-body]").length, 0)
+    assert.equal(doc.querySelectorAll("[data-content-body]").length, 1)
     assert.deepEqual(
       [...doc.querySelectorAll("[data-message-number]")].map(
         (node) => node.textContent
@@ -1479,11 +1479,13 @@ test("conversation focus keeps bounded original text, history and full-message m
       '[data-conversation-io="output"] [data-message-disclosure]'
     )!
     assert.equal(inputToggle.getAttribute("aria-expanded"), "false")
-    assert.equal(outputToggle.getAttribute("aria-expanded"), "false")
+    assert.equal(outputToggle.getAttribute("aria-expanded"), "true")
+    assert.notEqual(doc.activeElement, outputToggle)
+    const outputPreview = doc.querySelector<HTMLElement>(
+      '[data-conversation-io="output"] [data-content-body]'
+    )!
+    assert.equal(outputPreview.style.maxHeight, "8lh")
     await act(async () => inputToggle.click())
-    assert.equal(doc.querySelectorAll("[data-content-body]").length, 1)
-    assert.equal(outputToggle.getAttribute("aria-expanded"), "false")
-    await act(async () => outputToggle.click())
     assert.equal(doc.querySelectorAll("[data-content-history]").length, 1)
     assert.equal(
       doc.querySelector("[data-content-history]")?.hasAttribute("open"),

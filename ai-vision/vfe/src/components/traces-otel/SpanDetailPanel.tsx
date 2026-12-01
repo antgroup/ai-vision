@@ -348,7 +348,7 @@ export function SpanDetailPanel({
               key={`${span.span_id}/input`}
               value={inputData.value}
               variant="input"
-              initiallyOpen={focusIO === "input"}
+              focusOnMount={focusIO === "input"}
             />
           ) : (
             <IOSection
@@ -374,7 +374,7 @@ export function SpanDetailPanel({
             key={`${span.span_id}/output`}
             value={outputData.value}
             variant="output"
-            initiallyOpen={focusIO === "output"}
+            focusOnMount={focusIO === "output"}
           />
         ) : (
           <IOSection

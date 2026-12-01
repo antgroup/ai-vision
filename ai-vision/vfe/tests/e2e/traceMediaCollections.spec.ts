@@ -127,7 +127,7 @@ async function screenshot(page: Page, name: string) {
 for (const direction of ["input", "output"] as const) {
   test(`${direction} multiple images preserve independent consent, preview and text order`, async ({
     page,
-  }) => {
+  }, testInfo) => {
     const requests: string[] = []
     await page.route("https://media.example/**", async (route) => {
       requests.push(route.request().url())
@@ -175,6 +175,12 @@ for (const direction of ["input", "output"] as const) {
       /Compare these views.*Keep this caption between the sets.*Choose the clearest view/s
     )
     await expectPreservedOrder(content, 3)
+    if (direction === "output") {
+      await imageGroups.first().screenshot({
+        animations: "disabled",
+        path: testInfo.outputPath("output-images.png"),
+      })
+    }
     await screenshot(page, `${direction}-images-unloaded`)
     await cards
       .nth(1)

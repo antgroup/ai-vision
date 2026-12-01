@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { FileText, X } from "lucide-react"
+import { FileCode2, FileText, X } from "lucide-react"
 import remarkGfm from "remark-gfm"
 import { Button } from "@/components/ui/button"
 import {
@@ -36,6 +36,7 @@ function DocumentDialog({
   const [result, setResult] = useState<RemoteResult | null>(null)
   const [attempt, setAttempt] = useState(0)
   const label = t(`traceDocuments.${entry.format}`)
+  const Icon = entry.format === "html" ? FileCode2 : FileText
   const format = entry.format === "html" ? "HTML" : "Markdown"
   const name = qualifier ? `${label} · ${qualifier}` : label
   const source = entry.remote
@@ -76,15 +77,12 @@ function DocumentDialog({
           type="button"
           variant="outline"
           size="sm"
-          className="h-7 max-w-full gap-1.5 px-2 text-xs"
+          className="trace-preview-action max-w-full gap-1.5 px-3 text-xs"
           title={entry.path || name}
           data-trace-document={entry.format}
           data-trace-document-link={entry.remote ? "" : undefined}
         >
-          <FileText
-            className="size-3.5 shrink-0 text-muted-foreground"
-            aria-hidden
-          />
+          <Icon className="size-4 shrink-0" aria-hidden />
           <span className="truncate">{name}</span>
         </Button>
       </DialogTrigger>

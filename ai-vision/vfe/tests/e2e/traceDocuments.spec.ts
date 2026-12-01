@@ -143,7 +143,7 @@ test("inline Trace documents render with literal source and isolated HTML", asyn
 
 test("multiple HTML reports are distinguishable without numbering different formats", async ({
   page,
-}) => {
+}, testInfo) => {
   await prepare(page)
   await publicTrace(page, {
     ...trace,
@@ -162,6 +162,14 @@ test("multiple HTML reports are distinguishable without numbering different form
   await expect(
     page.getByRole("button", { name: markdownLabel, exact: true })
   ).toBeVisible()
+  const output = page.locator("[data-trace-overview-output]")
+  await expect(
+    output.getByRole("button", { name: markdownLabel })
+  ).toBeVisible()
+  await output.screenshot({
+    animations: "disabled",
+    path: testInfo.outputPath("output-documents.png"),
+  })
   for (const [field, heading] of [
     ["first", "First report"],
     ["second", "Second report"],
@@ -245,7 +253,8 @@ test("message fragments assemble within one call and later calls keep their own 
     ["input", "Input brief", input.join("")],
     ["output", "First call result", output.join("")],
   ]) {
-    await section(direction).locator("[data-message-disclosure]").click()
+    if (direction === "input")
+      await section(direction).locator("[data-message-disclosure]").click()
     const trigger = section(direction).getByRole("button", {
       name: uiText("en-US", "traceDocuments.html"),
       exact: true,
@@ -1188,7 +1197,8 @@ test("adjacent model text parts keep a single complete code snippet in each conv
     ["output", "python", "def", outputCode],
   ]) {
     const section = panel.locator(`[data-conversation-io="${direction}"]`)
-    await section.locator("[data-message-disclosure]").click()
+    if (direction === "input")
+      await section.locator("[data-message-disclosure]").click()
     const snippet = section.locator("[data-trace-code]")
     await expect(snippet).toHaveCount(1)
     await expect(snippet).toHaveAttribute("data-language", language)
