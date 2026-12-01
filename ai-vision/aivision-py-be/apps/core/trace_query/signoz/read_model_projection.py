@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from ..native_query import NativeTraceWindow, FIELDS
 from ..native_projection import _display_preview
 from ..metrics_projection import VERSION as METRICS_VERSION, project_metrics
+from ..pricing_inventory import CONTRACT as PRICING_CONTRACT, project_pricing_groups
 from ..statistics_projection import VERSION as STATISTICS_VERSION, project_statistics, decline_statistics
 from ..semantics.observations import timestamp_ns
 from ..types import TraceDetailQuery, TraceQueryServiceError
@@ -136,7 +137,8 @@ def build_projection(snapshot, *, space_id, prices):
             raise ProjectionDeferred("dimension_values_outside_v1_bounds")
     try:
         # requests' JSON transport uses ASCII escaping and rejects NaN too.
-        if _payload_size(payload) > 16 * 1024 * 1024 - 4096:
+        base_size = _payload_size(payload)
+        if base_size > 16 * 1024 * 1024 - 4096:
             # Optional AP facts must not remove a previously representable
             # Trace/Session projection, nor leave missing facts enrolled forever.
             facts = row.pop('_statistics')
@@ -149,10 +151,15 @@ def build_projection(snapshot, *, space_id, prices):
             # Reserve at least 2 KiB for batch framing. The bounded decline can
             # use part of the original 4 KiB reserve, preserving base documents
             # that were already exactly at their previous ordinary soft limit.
-            if _payload_size(payload) > 16 * 1024 * 1024 - 2048:
+            base_size = _payload_size(payload)
+            if base_size > 16 * 1024 * 1024 - 2048:
                 raise ProjectionDeferred("document_outside_v1_bounds")
     except (TypeError, ValueError) as exc:
         raise ProjectionDeferred("unrepresentable_projection") from exc
+    groups = project_pricing_groups(trace['observations'])
+    # The ASCII JSON envelope gains one key in its existing nonempty row.
+    available = 16 * 1024 * 1024 - 2048 - base_size - len(', "_pricingInventoryV1": ')
+    row['_pricingInventoryV1'] = groups if groups is not None and _payload_size(groups) <= min(65536, available) else None
     return payload
 
 
@@ -272,7 +279,8 @@ def project_batch(client, *, space_id, prices, limit=100, after_trace_id="", bac
                                                 "after_trace_id": after_trace_id,
                                                 "required_supplement": METRICS_VERSION,
                                                 "required_statistics": STATISTICS_VERSION,
-                                                "projection_context": projection_context(prices)})
+                                                "projection_context": projection_context(prices),
+                                                "required_pricing": PRICING_CONTRACT})
     if dirty.get("supported") is not True:
         raise ProjectionDeferred(dirty.get("reason", "projector_unavailable"))
     if 'required_supplement' in dirty and dirty['required_supplement'] != METRICS_VERSION:

@@ -329,6 +329,35 @@ class PricingInventorySnapshotTests(TestCase):
                     self.assertIn('retry', result.data['message'].lower())
         self.legacy.assert_not_called()
 
+    def test_legacy_agent_capacity_recovers_only_from_a_complete_single_page(self):
+        agent = create_test_agent(space=self.space, agent_product='langfuse', name='Scoped')
+        params = {**self.params, 'agent_uuid': agent.uuid}
+        detail = self.detail()
+        detail['spans'][0]['resource_attributes']['aivision.agent.id'] = agent.uuid
+        snapshot = self.payload([detail], raw=True)
+        snapshot['meta']['agent_uuid'] = agent.uuid
+        self.get.side_effect = [response(json.dumps(snapshot).encode())]
+        expected = self.client.get(self.base + '/inventory', params)
+        self.assertEqual(expected.status_code, 200, expected.data)
+        page = {'supported': True, 'data': [{**detail, 'spanCount': 1}],
+                'facets': {k: [] for k in ('env', 'scene', 'username', 'tags')},
+                'meta': {**snapshot['meta'], 'contract': 'native-trace-page-v1', 'page': 1, 'limit': 200,
+                         'totalItems': 1, 'totalPages': 1, 'complete': True}}
+        self.get.side_effect = [response(b'', status=413), response(json.dumps(page).encode())]
+        recovered = self.client.get(self.base + '/inventory', params)
+        self.assertEqual((recovered.status_code, recovered.data), (200, expected.data))
+        self.assertTrue(self.get.call_args.args[0].endswith('/traces/page'))
+        page['data'] *= 200
+        page['meta'].update(totalItems=201, totalPages=2)
+        self.get.side_effect = [response(b'', status=413), response(json.dumps(page).encode())]
+        partial = self.client.get(self.base + '/inventory', params)
+        self.assertEqual((partial.status_code, partial.data['code']), (413, 3036))
+        self.get.reset_mock()
+        self.get.side_effect = [response(b'', status=429)]
+        busy = self.client.get(self.base + '/inventory', params)
+        self.assertEqual((busy.status_code, busy.data['code']), (429, 3037))
+        self.get.assert_called_once()
+
     def test_transport_timeouts_and_disconnects_are_structured(self):
         for error, status in ((requests.Timeout('private endpoint'), 504),
                               (requests.ConnectionError('private credentials'), 502)):
