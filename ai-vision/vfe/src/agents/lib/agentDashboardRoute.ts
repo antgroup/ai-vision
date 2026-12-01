@@ -22,6 +22,21 @@ const AGENT_PRODUCT_URL_ALIASES: Record<string, string> = {
   codefuse_cli: "CodeFuse CLI",
 }
 
+export function shouldSyncAgentUrl(pathname: string): boolean {
+  return (
+    pathname === "/" ||
+    pathname === "/dashboard" ||
+    pathname === "/trace" ||
+    pathname === "/trace/compare" ||
+    pathname === "/labs/mcp" ||
+    pathname === "/labs/skill" ||
+    pathname === "/labs/memory" ||
+    pathname === "/badcase" ||
+    pathname === "/diagnosers" ||
+    pathname === "/diagnose-jobs"
+  )
+}
+
 function getRawQueryParam(search: string, name: string) {
   const rawSearch = search.startsWith("?") ? search.slice(1) : search
   if (!rawSearch) return null

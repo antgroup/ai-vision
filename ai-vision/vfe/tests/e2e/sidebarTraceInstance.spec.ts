@@ -147,6 +147,44 @@ test("a copied sidebar Trace link selects the instance on cold start and reload"
   await expect(page.getByRole("cell", { name: secondTraceName })).toBeVisible()
 })
 
+test("a UUID-only Dashboard link opens the selected Trace instance in a fresh context", async ({
+  page,
+  browser,
+}) => {
+  await mockSpace(page)
+  await page.goto(
+    `/dashboard?spaceId=${guideSpace}&agent_uuid=${secondAgentUuid}&range=7d`
+  )
+  await expect(
+    page.getByRole("button", {
+      name: `${uiText("en-US", "agent.selectAgent")}: ${secondAgentName}`,
+      exact: true,
+    })
+  ).toBeVisible()
+  const href = await traceSidebarLink(page).evaluate(
+    (link: HTMLAnchorElement) => link.href
+  )
+  expect
+    .soft(new URL(href).searchParams.get("agent_uuid"))
+    .toBe(secondAgentUuid)
+
+  const freshTab = await browser.newPage()
+  try {
+    const requests = await mockSpace(freshTab)
+    await freshTab.goto(href)
+    const trace = freshTab.getByRole("cell", {
+      name: /^Trace from instance [AB]$/,
+    })
+    await expect(trace).toBeVisible()
+    expect
+      .soft(requests[0])
+      .toEqual({ agent_product: "langfuse", agent_uuid: secondAgentUuid })
+    await expect(trace).toHaveText(secondTraceName, { timeout: 1_000 })
+  } finally {
+    await freshTab.close()
+  }
+})
+
 test("sidebar keeps management links Space-scoped with an instance selected", async ({
   page,
 }) => {
@@ -186,4 +224,20 @@ test("sidebar keeps management links Space-scoped with an instance selected", as
     from,
     to,
   })
+
+  await page.goto(
+    `/settings?spaceId=${guideSpace}&agent=langfuse&agent_uuid=${secondAgentUuid}`
+  )
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/settings" &&
+      !url.searchParams.has("agent") &&
+      url.searchParams.get("agent_uuid") === secondAgentUuid
+  )
+  const managementTraceHref = await traceSidebarLink(page).evaluate(
+    (link: HTMLAnchorElement) => link.href
+  )
+  expect(new URL(managementTraceHref).searchParams.has("agent_uuid")).toBe(
+    false
+  )
 })

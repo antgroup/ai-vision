@@ -104,6 +104,7 @@ import {
   buildAgentDashboardUrl,
   getAgentDashboardRoute,
   isAgentDashboardPath,
+  shouldSyncAgentUrl,
 } from "@/agents/lib/agentDashboardRoute"
 import { NotificationBanner } from "@/components/layout/NotificationBanner"
 import {
@@ -249,8 +250,7 @@ function buildSharedNavigationSearch(
     if (value) next.set(key, value)
   }
 
-  // Management routes can retain a stale UUID after AgentContext removes the product.
-  if (includeAgentUuid && next.has("agent")) {
+  if (includeAgentUuid) {
     const agentUuid = params.get("agent_uuid")
     if (agentUuid) next.set("agent_uuid", agentUuid)
   }
@@ -541,10 +541,10 @@ export function AppShell() {
     () => ({
       "/dashboard": dashboardLink,
       "/trace": `/trace${buildSharedNavigationSearch(location.search, {
-        includeAgentUuid: true,
+        includeAgentUuid: shouldSyncAgentUrl(location.pathname),
       })}`,
     }),
-    [dashboardLink, location.search]
+    [dashboardLink, location.pathname, location.search]
   )
 
   return (
