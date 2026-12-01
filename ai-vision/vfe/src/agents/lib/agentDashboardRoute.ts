@@ -22,6 +22,8 @@ const AGENT_PRODUCT_URL_ALIASES: Record<string, string> = {
   codefuse_cli: "CodeFuse CLI",
 }
 
+// Keep this list aligned with agent-scoped entries in router.tsx. AgentContext
+// reads the instance from these URLs, and sidebar Trace links may forward it.
 export function shouldSyncAgentUrl(pathname: string): boolean {
   return (
     pathname === "/" ||
