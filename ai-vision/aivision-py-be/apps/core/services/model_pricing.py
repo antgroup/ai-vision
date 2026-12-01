@@ -576,10 +576,10 @@ def native_inventory(*, space, user, params):
         if exc.code != 3036 or not query.agent_uuid:
             raise
         # Older data planes budget the metrics snapshot across the product.
-        # A single storage page has its own snapshot and an exact Agent total.
+        # Probe one record first. Only a complete page can supply billing data.
         from apps.core.trace_query.signoz.pagination import query_trace_page
         from apps.core.trace_query.types import TraceListQuery
-        page = query_trace_page(provider, TraceListQuery(space, user, {**frozen, 'page': 1, 'limit': 200}),
+        page = query_trace_page(provider, TraceListQuery(space, user, {**frozen, 'page': 1, 'limit': 1}),
                                 complete_window=True)
         if page is None:
             raise

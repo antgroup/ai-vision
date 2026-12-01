@@ -137,13 +137,15 @@ against the canonical summary. Incomplete, malformed, or inconsistent snapshots
 return a structured error.
 
 For a single Agent, supporting data planes exclude Traces proven to belong to
-another Agent before applying payload limits. They can also return compact
-per-model billing totals when every selected Trace is whole, current and
-projected with the requested prices. Each Trace's billing facts retain the
-parent/child overlap decision across the full window, including midnight.
-Missing facts and boundary-crossing Traces use the existing snapshot reader.
-If a data plane returns a capacity error, a single complete Agent-filtered
-page can recover up to 200 Traces. A partial page cannot supply an inventory.
+another Agent before applying payload limits. In one database snapshot the
+reader combines per-model billing totals from whole, current Traces with
+individual spans from Traces that lack eligible pricing facts. Each Trace
+retains its parent/child overlap decision across midnight. When residual amounts
+exceed the precision of the stored totals, the reader recomputes the inventory
+from individual observations for the same Agent and time window.
+After a capacity error on an older data plane, a one-Trace page checks the
+total. For 2–200 Traces a second, independently complete page supplies the
+entire inventory. A larger window retains the capacity error.
 
 Inventory returns structured errors for capacity (HTTP 413, `3036`) and concurrency
 (HTTP 429, `3037`) limits, upstream HTTP/connection failures (HTTP 502, `3035`), and

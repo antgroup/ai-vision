@@ -169,6 +169,11 @@ def query_trace_page(provider, query, *, complete_window=False):
     if not isinstance(details, list) or len(details) != expected_rows:
         _invalid("incomplete page")
     if complete_window and (page != 1 or len(details) != total):
+        if page == 1 and limit == 1 and 1 < total <= 200:
+            # Concurrent writes can change the total. The second page must
+            # independently prove completeness using its own frozen snapshot.
+            full = TraceListQuery(query.space, query.user, {**query.query_params, "page": 1, "limit": 200})
+            return query_trace_page(provider, full, complete_window=True)
         return None
     ids = []
     for detail in details:

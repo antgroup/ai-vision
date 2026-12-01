@@ -12,6 +12,7 @@ from ..metrics_projection import VERSION as METRICS_VERSION, project_metrics
 from ..pricing_inventory import CONTRACT as PRICING_CONTRACT, project_pricing_groups
 from ..statistics_projection import VERSION as STATISTICS_VERSION, project_statistics, decline_statistics
 from ..semantics.observations import timestamp_ns
+from ..semantics.usage import ambiguous_call_ids
 from ..types import TraceDetailQuery, TraceQueryServiceError
 from ..memory_budget import query_memory_scope, positive_setting
 from .read_model import PATH, SEMANTICS_VERSION, projection_context
@@ -90,8 +91,10 @@ def build_projection(snapshot, *, space_id, prices):
             **{key: value[0] for key, value in values.items()},
             **{key + '_truncated': value[1] for key, value in values.items()},
         }
+    coverage = trace['usage']['costCoverage']
+    ambiguous = set() if coverage['additive'] else ambiguous_call_ids(trace['observations'])
     row.update(_traceTags=tags, _sceneValues=scenes, _metrics=project_metrics(trace),
-               _statistics=project_statistics(trace), _operation_previews=previews)
+               _statistics=project_statistics(trace, ambiguous=ambiguous), _operation_previews=previews)
     # Match NativeTraceWindow's existing literal, lower-normalized search bytes.
     text = lambda key: str(row.get(key) or "").lower()
     payload = {"space_id": str(space_id), "trace_id": trace_id, "source_revision": revision,
@@ -156,7 +159,7 @@ def build_projection(snapshot, *, space_id, prices):
                 raise ProjectionDeferred("document_outside_v1_bounds")
     except (TypeError, ValueError) as exc:
         raise ProjectionDeferred("unrepresentable_projection") from exc
-    groups = project_pricing_groups(trace['observations'])
+    groups = project_pricing_groups(trace['observations'], ambiguous=ambiguous, trace_coverage=coverage)
     # The ASCII JSON envelope gains one key in its existing nonempty row.
     available = 16 * 1024 * 1024 - 2048 - base_size - len(', "_pricingInventoryV1": ')
     row['_pricingInventoryV1'] = groups if groups is not None and _payload_size(groups) <= min(65536, available) else None

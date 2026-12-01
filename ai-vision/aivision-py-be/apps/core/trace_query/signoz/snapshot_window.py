@@ -79,7 +79,7 @@ def query_snapshot_window(provider, query, *, raw=False, physical_user=None, inc
         # followers too, even when only the owner performs a storage read.
         admit_query()
         key = scope_key(client, wire)
-        return read_once(('pricing-inventory', key) if pricing_inventory else key, read)
+        return read_once(('pricing-inventory', pricing_inventory, key) if pricing_inventory else key, read)
     return read()
 
 
@@ -90,7 +90,7 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
                                      include_metrics=include_metrics, _prices=prices, pricing_inventory=pricing_inventory)
 
     try:
-        options = {'pricing_inventory': True} if pricing_inventory else {}
+        options = {'pricing_inventory': pricing_inventory} if pricing_inventory else {}
         payload = client.get(PATH + ('/metrics-window' if compact else '/window'), params=wire, **options)
     except TraceQueryServiceError as exc:
         if exc.code == 3019:
@@ -104,8 +104,16 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
         if compact:
             return raw_snapshot()
         return None
-    if compact and pricing_inventory:
-        from ..pricing_inventory import CONTRACT as PRICING_CONTRACT, decode_pricing_inventory
+    if compact and pricing_inventory is True:
+        from ..pricing_inventory import CONTRACT as PRICING_CONTRACT, MIXED_CONTRACT, decode_pricing_inventory, read_mixed_pricing
+        if payload.get('contract') == MIXED_CONTRACT:
+            result = read_mixed_pricing(payload, wire, query, provider, prices)
+            if result is None:
+                # A residual amount exceeds the exact-integer contract. Let the
+                # original calculator see every individual call in one snapshot.
+                return query_snapshot_window(provider, query, physical_user=physical_user,
+                                             include_metrics=True, _prices=prices, pricing_inventory='observations')
+            return None, {'pricingInventory': result}
         if payload.get('contract') == PRICING_CONTRACT:
             return None, {'pricingInventory': decode_pricing_inventory(payload, wire)}
     meta, rows, details = payload.get("meta"), payload.get("rows"), payload.get("raw")

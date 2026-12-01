@@ -149,11 +149,19 @@ class _SigNozClient:
 
     def get(self, path: str, *, params: dict[str, Any] | None = None, pricing_inventory=False) -> dict[str, Any]:
         admit_query()
+        headers = self.headers
+        if pricing_inventory:
+            headers = {**headers, 'X-AIVision-Pricing-Inventory': '1'}
+            if pricing_inventory == 'observations':
+                headers['X-AIVision-Pricing-Inventory'] = 'observations'
+            else:
+                # Older data planes still recognize the original grouped contract.
+                headers['X-AIVision-Pricing-Representation'] = 'mixed-v1'
         with external_call_timer("signoz", path):
             response = requests.get(
                 f"{self.endpoint}{path}",
                 params=params,
-            headers={**self.headers, 'X-AIVision-Pricing-Inventory': '1'} if pricing_inventory else self.headers,
+                headers=headers,
                 timeout=30,
                 stream=True,
             )

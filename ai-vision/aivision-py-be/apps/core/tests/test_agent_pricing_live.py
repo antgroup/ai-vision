@@ -1,16 +1,21 @@
 """Cross-repo parity test driven by SigNoz TestAgentPricingInventoryLongWindows."""
+from contextlib import nullcontext
 import json
+import math
+import statistics
+import time
 import os
 from pathlib import Path
 from unittest import skipUnless
 from unittest.mock import patch
+from urllib.request import urlopen
 
 from django.test import TestCase, override_settings
 
 from apps.core.services import model_pricing as pricing
 from apps.core.tests import test_model_pricing as fixtures
 from apps.core.tests.helpers import create_test_agent
-from apps.core.trace_query.pricing_inventory import CONTRACT
+from apps.core.trace_query.pricing_inventory import CONTRACT, MIXED_CONTRACT
 from apps.core.trace_query.signoz.provider import _SigNozClient
 from apps.core.trace_query.signoz.read_model import PATH, projection_context
 from apps.core.trace_query.signoz.read_model_projection import _publish_chunk, _snapshot_chunk, build_projection
@@ -71,7 +76,8 @@ class AgentPricingLiveTests(TestCase):
                 self.assertIsNone(by_model[model]['costCoverage']['knownSubtotal'])
         transport = _SigNozClient(cfg)
         prices = pricing.get_space_model_prices(self.space)
-        for d in (1, 7):
+        samples = int(os.environ.get('AIVISION_PRICING_BENCH_SAMPLES') or '0')
+        for d in (() if samples else (1, 7)):
             with self.assertRaises(TraceQueryServiceError) as failure:
                 transport.get(PATH + '/metrics-window', params={
                     **{key: raw[d]['meta'][key] for key in ('from', 'to', 'space_id', 'agent_product', 'agent_uuid')},
@@ -96,10 +102,15 @@ class AgentPricingLiveTests(TestCase):
                         if stage == 'aggregate':
                             self.assertEqual(receipts[0]['contract'], CONTRACT)
                         else:
-                            self.assertEqual(receipts[0]['contract'], 'native-trace-metrics-window-v1')
-                            self.assertGreater(receipts[0]['meta']['rawTraceCount'], 0)
+                            self.assertEqual(receipts[0]['contract'], MIXED_CONTRACT)
+                            self.assertGreater(len(receipts[0]['raw']), 0)
                             if stage == 'hybrid':
-                                self.assertGreater(receipts[0]['meta']['projectedTraceCount'], 0)
+                                self.assertEqual(len(receipts[0]['raw']), 1)
+                                self.assertEqual(receipts[0]['projected']['meta']['traceCount'], len(raw[d]['raw']) - 1)
+
+            if samples:
+                for days in (1, 7):
+                    self.time_pair(stage, days, inventory, expected[days], original_get, samples)
 
         compare('raw')
         ids = [row['traceId'] for row in raw[7]['raw']]
@@ -137,3 +148,77 @@ class AgentPricingLiveTests(TestCase):
         publish([nested])
         self.assertFalse(needs_backfill())
         compare('aggregate')
+        # Exercise the reverse mix too: the overlapping pair is now projected
+        # while another model has calls on both sides of the merge.
+        publish([ids[0]], facts='declined')
+        for days in (1, 7):
+            self.assertEqual(inventory(days), expected[days])
+        publish([ids[0]])
+        if samples and os.environ.get('AIVISION_PRICING_CONCURRENT_WRITES') != '1':
+            # Publication of private pricing facts must not alter ordinary
+            # Trace responses. Compare the actual uncompressed HTTP bodies.
+            def ordinary(days):
+                import requests
+                params = {key: raw[days]['meta'][key] for key in ('from', 'to', 'space_id', 'agent_product', 'agent_uuid')}
+                params.update(projection_context=projection_context(prices), raw='false')
+                with requests.get(transport.endpoint + PATH + '/window', params=params, headers=transport.headers,
+                                  timeout=30) as response:
+                    response.raise_for_status()
+                    body = response.content
+                    data = response.json()
+                rows = data.get('data', data)['rows']
+                self.assertEqual(len(rows), {1: 208, 7: 220}[days])
+                self.assertTrue(all('_pricingInventoryV1' not in row for row in rows))
+                return body
+
+            with_facts = {d: ordinary(d) for d in (1, 7)}
+            all_ids = ids + [nested]
+            for start in range(0, len(all_ids), 16):
+                publish(all_ids[start:start + 16], facts='legacy')
+            for d, with_body in with_facts.items():
+                without_body = ordinary(d)
+                self.assertEqual(json.loads(with_body), json.loads(without_body))
+                self.assertEqual(len(with_body), len(without_body))
+                print(f'ordinary-window days={d} bytes={len(with_body)}', flush=True)
+            for start in range(0, len(all_ids), 16):
+                publish(all_ids[start:start + 16])
+
+    def control_calculator(self):
+        # The fixed-revision benchmark overrides this with the historical calculator.
+        return nullcontext()
+
+    def time_pair(self, stage, days, inventory, expected, original_get, samples):
+        """Alternate request order; every timed result still has to match the oracle."""
+        def legacy_get(client, path, **kwargs):
+            kwargs.pop('pricing_inventory', None)
+            return original_get(client, path, **kwargs)
+
+        def committed():
+            with urlopen(os.environ['PRICING_TEST_SIGNOZ'] + '/bench/write-count', timeout=5) as response:
+                return int(response.read())
+
+        times = {'legacy': [], 'candidate': []}
+        writes = committed()
+        for i in range(samples + 1):
+            for mode in (('legacy', 'candidate') if i % 2 == 0 else ('candidate', 'legacy')):
+                control = self.control_calculator() if mode == 'legacy' else nullcontext()
+                with control, patch.object(_SigNozClient, 'get', legacy_get if mode == 'legacy' else original_get):
+                    start = time.perf_counter_ns()
+                    result = inventory(days)
+                    elapsed = (time.perf_counter_ns() - start) / 1e6
+                self.assertEqual(result, expected)
+                if i:
+                    times[mode].append(elapsed)
+        writes = committed() - writes
+        if os.environ.get('AIVISION_PRICING_CONCURRENT_WRITES') == '1':
+            self.assertGreater(writes, 0)
+        summary = {}
+        for mode, values in times.items():
+            summary[mode] = (statistics.median(values), sorted(values)[math.ceil(samples * .95) - 1])
+            print('pricing-benchmark', json.dumps({
+                'stage': stage, 'days': days, 'mode': mode, 'pairs': samples, 'commitsInPairBlock': writes,
+                'medianMs': round(summary[mode][0], 3), 'p95Ms': round(summary[mode][1], 3),
+            }), flush=True)
+        if os.environ.get('AIVISION_PRICING_CHECK_LATENCY') == '1':
+            for candidate, baseline in zip(summary['candidate'], summary['legacy'], strict=True):
+                self.assertLessEqual(candidate, baseline, (stage, days, summary))
