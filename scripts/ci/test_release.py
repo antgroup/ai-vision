@@ -436,6 +436,7 @@ class PublicationTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as directory,
             mock_inline_acceptance(directory),
+            patch("release_publish.require_daily_dependency"),
             patch.dict(os.environ, GITHUB_SHA=SHA, GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2", GITHUB_REPOSITORY="antgroup/ai-vision"),
             patch("public_registry.verify_public_images"),
             patch("release_publish.validate_bundle", return_value=(product_plan, images)),
@@ -601,6 +602,7 @@ class PublicationTests(unittest.TestCase):
                 patch.dict(os.environ, GITHUB_SHA=SHA, GITHUB_RUN_ID="555", GITHUB_RUN_ATTEMPT="1",
                            GITHUB_REPOSITORY="antgroup/ai-vision"),
                 patch("release_candidate.verify_remote_candidate", return_value={}) as gate,
+                patch("release_publish.require_daily_dependency"),
                 patch("public_registry.verify_public_images"),
                 patch("release_publish.validate_bundle", return_value=(plan(), images)) as validate,
                 patch("release_publish.check_version_tags"),
@@ -663,6 +665,7 @@ class PublicationTests(unittest.TestCase):
             mock_inline_acceptance(root),
             patch.dict(os.environ, GITHUB_SHA=SHA, GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2",
                        GITHUB_REPOSITORY="antgroup/ai-vision"),
+            patch("release_publish.require_daily_dependency"),
             patch("public_registry.verify_public_images"),
                 patch("release_publish.validate_bundle", return_value=(plan(), images)),
             patch("release_publish.check_version_tags"),
@@ -814,6 +817,7 @@ class GeneratedRollingNotesTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as directory,
             mock_inline_acceptance(directory),
+            patch("release_publish.require_daily_dependency"),
             patch.dict(os.environ, GITHUB_SHA=SHA, GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2", GITHUB_REPOSITORY="antgroup/ai-vision"),
             patch("public_registry.verify_public_images"),
             patch("release_publish.validate_bundle", return_value=(product_plan, images)),
@@ -1214,6 +1218,9 @@ class DailyPublicationFixture(DevPublicationFixture):
 
     def __init__(self, directory, product_plan, previous):
         super().__init__(directory, product_plan)
+        self.lock = {"product_version": product_plan["product_version"].split("-", 1)[0],
+                     "signoz": {"image": f"{UPSTREAM_SIGNOZ}@{DIGEST}"}}
+
         self.default_branch = "main"
         self.scheduled_run_created_at = "2026-11-17T16:00:00Z"
         self.comparison_refs = []
@@ -1258,6 +1265,9 @@ class DailyPublicationFixture(DevPublicationFixture):
         return super().api(path, **kwargs)
 
     def run(self, *args, **kwargs):
+        if args == ("gh", "api", "-H", "Accept: application/vnd.github.raw+json",
+                    f"repos/{self.repository}/contents/deploy/config/release-dependencies.json?ref={self.plan['source_sha']}"):
+            return json.dumps(self.lock)
         if args[:4] == ("gh", "release", "create", self.plan["release_tag"]):
             self.events.append(("write", args))
             tag = args[3]
@@ -1418,6 +1428,14 @@ class DailyPublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no published rolling Release provenance"):
             self.check_scheduled_daily(old_source)
         self.assert_no_publication_writes()
+
+    def test_mismatched_frozen_daily_is_rejected_before_any_publication_write(self):
+        self.prepare()
+        self.remote.lock["signoz"]["image"] = f"{UPSTREAM_SIGNOZ}@sha256:" + "0" * 64
+        for recover in (False, True):
+            with self.subTest(recover=recover), self.assertRaisesRegex(ValueError, "reviewed SigNoz lock"):
+                self.publish(recover=recover)
+            self.assert_no_publication_writes()
 
     def test_failed_edit_after_daily_tag_move_is_repaired_with_frozen_assets(self):
         self.prepare(

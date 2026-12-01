@@ -97,6 +97,10 @@ def call_inputs(job, plan):
             if declarations[name]["type"] != "string" or inputs.get(name) != "full":
                 raise AssertionError("The SDK coverage fallback must be full")
             continue
+        if name == "sdk_candidate_images":
+            if expression != "${{ inputs.sdk_use_data_backend && inputs.public_deploy_images || '' }}":
+                raise AssertionError("Daily SDK acceptance must use the deployment image set")
+            continue
         if expression == "${{ inputs.public_platform_images }}":
             if name != "public_platform_images" or declarations[name]["type"] != "string":
                 raise AssertionError("Candidate fixture override must be a typed workflow input")
@@ -249,7 +253,7 @@ class WorkflowGateTests(unittest.TestCase):
         self.assertIn("deploy/config/release-dependencies.json", pin["run"])
         self.assertIn("AIVISION_SIGNOZ_IMAGE", pin["env"]["DEFAULT_SIGNOZ"])
 
-    def test_scheduled_daily_uses_the_version_matched_signoz_lock(self):
+    def test_scheduled_and_manual_rolling_daily_require_the_version_matched_signoz_lock(self):
         lock = json.loads((ROOT / "deploy/config/release-dependencies.json").read_text())
         pin = next(step for step in workflow("release-images.yml")["jobs"]["prepare"]["steps"]
                    if step.get("name") == "Pin SigNoz before building any product artifact")
@@ -266,7 +270,7 @@ class WorkflowGateTests(unittest.TestCase):
                               "    for a in ('amd64', 'arm64')]}))\n")
             docker.chmod(0o700)
             env = dict(os.environ, PATH=str(runtime) + os.pathsep + os.environ["PATH"],
-                       GITHUB_EVENT_NAME="schedule", RELEASE_CHANNEL="daily", RUNNER_TEMP=directory,
+                       GITHUB_EVENT_NAME="schedule", RELEASE_CHANNEL="daily", RELEASE_ALIAS="daily", RUNNER_TEMP=directory,
                        PRODUCT_VERSION=lock["product_version"] + "-daily.20261127", INPUT_SIGNOZ="",
                        DEFAULT_SIGNOZ="ghcr.io/ob-labs/signoz-ob@sha256:" + "b" * 64,
                        EXPECTED_SIGNOZ=lock["signoz"]["image"])
@@ -275,6 +279,26 @@ class WorkflowGateTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             output = runtime / "release-plan/signoz-image.txt"
             self.assertEqual(output.read_text().strip(), lock["signoz"]["image"])
+            output.unlink()
+
+            env["GITHUB_EVENT_NAME"] = "workflow_dispatch"
+            for override in ("", lock["signoz"]["image"]):
+                result = subprocess.run(command, cwd=ROOT, env={**env, "INPUT_SIGNOZ": override},
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output.read_text().strip(), lock["signoz"]["image"])
+                output.unlink()
+            result = subprocess.run(command, cwd=ROOT, env={**env, "INPUT_SIGNOZ": env["DEFAULT_SIGNOZ"]},
+                                    capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("requires the reviewed SigNoz lock", result.stdout)
+            self.assertFalse(output.exists())
+
+            # A unique, candidate-only trial can still qualify a different digest.
+            trial = {**env, "RELEASE_ALIAS": "trial-sdk", "EXPECTED_SIGNOZ": env["DEFAULT_SIGNOZ"]}
+            result = subprocess.run(command, cwd=ROOT, env=trial, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(output.read_text().strip(), env["DEFAULT_SIGNOZ"])
             output.unlink()
 
             env["PRODUCT_VERSION"] = "999.0.0-daily.20261127"
@@ -297,6 +321,14 @@ class WorkflowGateTests(unittest.TestCase):
         self.assertEqual(full["with"]["public_deploy_images"],
                          "${{ needs.public-registry.outputs.deployment_images }}")
         self.assertIn("verify", jobs["public-registry"]["steps"][-1]["run"])
+        self.assertEqual(full["with"]["sdk_use_data_backend"], "${{ needs.prepare.outputs.channel == 'daily' }}")
+        guard = next(s for s in workflow("ci.yml")["jobs"]["scope"]["steps"] if "sdk_use_data_backend" in s.get("if", ""))
+        self.assertEqual(guard["if"], "inputs.sdk_use_data_backend && !inputs.public_deploy_images")
+        self.assertIn("exit 1", guard["run"])
+        sdk_step = next(s for s in workflow("framework-e2e.yml")["jobs"]["docker-platform"]["steps"]
+                        if "docker_platform.py" in s.get("run", ""))
+        self.assertEqual(sdk_step["env"]["CANDIDATE_IMAGES"], "${{ inputs.sdk_candidate_images }}")
+        self.assertIn('--candidate-images "$CANDIDATE_IMAGES"', sdk_step["run"])
         projection = jobs["public-registry"]["steps"][-1]["run"]
         self.assertIn("source-fixtures --manifest release/release-manifest.json)", projection)
         self.assertIn("source-fixtures --manifest release/release-manifest.json --use-data-backend)", projection)
@@ -320,7 +352,10 @@ class WorkflowGateTests(unittest.TestCase):
             self.assertTrue(jobs_with_fixtures, filename)
             for job in jobs_with_fixtures:
                 self.assertEqual(job["env"]["AIVISION_E2E_PLATFORM_IMAGES_JSON"], expected_source)
-                self.assertEqual(job["steps"][0]["if"], "env.AIVISION_E2E_PLATFORM_IMAGES_JSON == ''")
+                required = "env.AIVISION_E2E_PLATFORM_IMAGES_JSON == ''"
+                if filename == "framework-e2e.yml" and job is jobs["docker-platform"]:
+                    required = "inputs.sdk_candidate_images == '' && " + required
+                self.assertEqual(job["steps"][0]["if"], required)
         seekdb = workflow("seekdb-deploy-smoke.yml")["jobs"]["deploy"]
         self.assertEqual(seekdb["env"]["AIVISION_E2E_DEPLOY_IMAGES_JSON"],
                          "${{ inputs.public_platform_images || vars.AIVISION_E2E_DEPLOY_IMAGES_JSON }}")
@@ -909,6 +944,7 @@ class CallerContractTests(unittest.TestCase):
                     if opt_in in inputs:
                         self.assertIs(inputs.pop(opt_in), False)
                 if "sdk_coverage" in inputs:
+                    self.assertEqual(inputs.pop("sdk_candidate_images"), "")
                     self.assertEqual(inputs.pop("sdk_coverage"), "full")
                     self.assertEqual(declarations["sdk_coverage"]["type"], "string")
                     self.assertEqual(declarations["sdk_coverage"]["default"], "full")

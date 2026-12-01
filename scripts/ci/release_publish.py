@@ -16,6 +16,7 @@ import windows_release_cli
 
 from product_registry import (
     PUBLIC_REPOSITORY,
+    UPSTREAM_SIGNOZ,
     product_image_repositories,
     require_product_repository,
     validate_data_backend_mirror,
@@ -443,6 +444,15 @@ def require_newer_daily(existing, plan, repository, *, rolling_source_sha=None):
     if daily_version_order(plan["product_version"]) < daily_version_order(tag[1:]):
         raise ValueError("refusing to replace a newer published Daily version")
     return tag, manifest["source_sha"]
+
+
+def require_daily_dependency(plan, image, repository):
+    # Recovery can run after develop advances. Read the lock at the frozen source.
+    path = f"repos/{repository}/contents/deploy/config/release-dependencies.json?ref={plan['source_sha']}"
+    lock = json.loads(run("gh", "api", "-H", "Accept: application/vnd.github.raw+json", path))
+    if (lock["product_version"] != plan["product_version"].split("-", 1)[0]
+            or lock["signoz"]["image"] != f"{UPSTREAM_SIGNOZ}@{image.split('@')[1]}"):
+        raise ValueError("Daily candidate differs from the reviewed SigNoz lock at its source commit")
 
 
 def check_scheduled_daily():
@@ -894,6 +904,8 @@ def main():
     if (not isinstance(live_repository, dict) or live_repository.get("full_name") != repository
             or live_repository.get("visibility") != "public"):
         raise ValueError("public publication requires the official repository to be public")
+    if plan["alias"] == "daily":
+        require_daily_dependency(plan, images["signoz-ob"], repository)
     public_registry.verify_public_images(images)
     if args.formal_journal:
         if (not stable or formal_release_channel(plan["product_version"]) != plan["channel"]

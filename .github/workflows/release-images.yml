@@ -31,7 +31,7 @@ on:
         type: boolean
         default: false
       signoz_image:
-        description: Daily or Dev SigNoz digest override; formal builds use the versioned lock
+        description: Optional SigNoz digest for Dev or trial aliases. Rolling Daily and formal builds require the versioned lock
         type: string
         required: false
       reuse_release:
@@ -188,10 +188,11 @@ jobs:
           INPUT_SIGNOZ: ${{ inputs.signoz_image }}
           DEFAULT_SIGNOZ: ${{ vars.AIVISION_SIGNOZ_IMAGE }}
           RELEASE_CHANNEL: ${{ steps.plan.outputs.channel }}
+          RELEASE_ALIAS: ${{ steps.plan.outputs.alias }}
           PRODUCT_VERSION: ${{ steps.plan.outputs.product_version }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == schedule || "$RELEASE_CHANNEL" == stable || "$RELEASE_CHANNEL" == rc ]]; then
+          if [[ "$RELEASE_ALIAS" == daily || "$RELEASE_CHANNEL" == stable || "$RELEASE_CHANNEL" == rc ]]; then
             lock=deploy/config/release-dependencies.json
             ref=$(jq -er --arg version "${PRODUCT_VERSION%%-*}" '
               select(.product_version == $version) | .signoz.image
@@ -480,6 +481,7 @@ jobs:
       sdk_coverage: ${{ needs.prepare.outputs.sdk_coverage || 'full' }}
       public_platform_images: ${{ needs.public-registry.outputs.platform_images }}
       public_deploy_images: ${{ needs.public-registry.outputs.deployment_images }}
+      sdk_use_data_backend: ${{ needs.prepare.outputs.channel == 'daily' }}
     permissions:
       contents: read
       packages: read
