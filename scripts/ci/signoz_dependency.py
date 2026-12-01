@@ -1,11 +1,13 @@
 """Propose the newest published SigNoz build using public Actions and GHCR data."""
 import argparse
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+from zipfile import ZipFile
 
 import public_registry as registry
 
@@ -16,6 +18,7 @@ RUN_URL = f"https://github.com/{REPOSITORY}/actions/runs"
 IMAGE = "ghcr.io/ob-labs/signoz-ob"
 SLSA = "https://slsa.dev/provenance/v1"
 LOCK = Path("deploy/config/release-dependencies.json")
+RECEIPT_LIMIT = 64 * 1024
 
 
 def upstream_api(path):
@@ -57,28 +60,78 @@ def newest_build(current_url, api):
     baseline = build_identity(current_url)
     page = 1
     while True:
-        rows = api(f"actions/workflows/release-ob-image.yaml/runs?status=success&per_page=100&page={page}")["workflow_runs"]
+        rows = api(f"actions/workflows/release-ob-image.yaml/runs?per_page=100&page={page}")["workflow_runs"]
         for run in rows:
-            identity = run["id"], run["run_attempt"]
-            if not all(type(n) is int and n > 0 for n in identity):
+            run_id, latest = run["id"], run["run_attempt"]
+            if not all(type(n) is int and n > 0 for n in (run_id, latest)):
                 raise ValueError("invalid upstream run identity")
-            if identity <= baseline:
+            if (run_id, latest) <= baseline:
                 return None
-            if published_image(run, api):
-                return run
+            floor = baseline[1] if run_id == baseline[0] else 0
+            for attempt in range(latest, floor, -1):
+                candidate = run if attempt == latest else api(f"actions/runs/{run_id}/attempts/{attempt}")
+                if (candidate["id"], candidate["run_attempt"]) != (run_id, attempt):
+                    raise ValueError("upstream attempt differs from the requested identity")
+                if candidate["status"] == "completed" and candidate["conclusion"] == "success":
+                    if published_image(candidate, api):
+                        return candidate
         if len(rows) < 100:
             return None
         page += 1
 
 
-def verified_pin(run, fetch, *, pinned_digest=None):
+def download_receipt(artifact_id):
+    result = subprocess.run(["gh", "api", f"repos/{REPOSITORY}/actions/artifacts/{artifact_id}/zip"],
+                            capture_output=True)
+    if result.returncode == 0:
+        return result.stdout
+    if not any(code in result.stderr for code in (b"HTTP 403", b"HTTP 404")):
+        raise RuntimeError(result.stderr.decode().strip())
+    # The product installation token can lack upstream Actions download access.
+    # The public relay receives no credentials. GitHub supplies the expected hash.
+    return registry._read(f"https://nightly.link/{REPOSITORY}/actions/artifacts/{artifact_id}.zip",
+                          accept="application/zip")
+
+
+def receipt_digest(run, api, download):
+    run_id, attempt, sha = run["id"], run["run_attempt"], run["head_sha"]
+    name = f"signoz-ob-build-receipt-{run_id}-{attempt}"
+    listing = api(f"actions/runs/{run_id}/artifacts?name={name}&per_page=2")
+    if listing["total_count"] != 1 or len(listing["artifacts"]) != 1:
+        raise ValueError(f"expected one upstream artifact named {name}")
+    artifact = listing["artifacts"][0]
+    if (artifact["name"] != name or artifact["expired"] is not False
+            or type(artifact["id"]) is not int or artifact["id"] <= 0
+            or not 0 < artifact["size_in_bytes"] <= RECEIPT_LIMIT
+            or artifact["workflow_run"]["id"] != run_id or artifact["workflow_run"]["head_sha"] != sha):
+        raise ValueError(f"invalid or expired upstream artifact {name}")
+    data = download(artifact["id"])
+    if (len(data) != artifact["size_in_bytes"]
+            or "sha256:" + hashlib.sha256(data).hexdigest() != artifact["digest"]):
+        raise ValueError("receipt archive differs from the GitHub artifact digest or size")
+    with ZipFile(BytesIO(data)) as archive:
+        entries = archive.infolist()
+        if (len(entries) != 1 or entries[0].filename != "signoz-ob-build-receipt.json"
+                or entries[0].file_size > RECEIPT_LIMIT):
+            raise ValueError("unexpected upstream receipt archive contents")
+        receipt = json.loads(archive.read(entries[0]))
+    source, build, image = receipt["source"], receipt["build"], receipt["image"]
+    digest = image["digest"]
+    if (receipt["schema_version"] != 1 or receipt["artifact_type"] != "signoz-ob-image-build"
+            or source["repository"] != REPOSITORY or source["sha"] != sha
+            or build["workflow_ref"] != f"{REPOSITORY}/{WORKFLOW}@{source['ref']}" or build["workflow_sha"] != sha
+            or (build["run_id"], build["run_attempt"]) != (run_id, attempt)
+            or build["run_url"] != f"{RUN_URL}/{run_id}/attempts/{attempt}"
+            or not re.fullmatch(r"sha256:[a-f0-9]{64}", digest)
+            or image["name"] != IMAGE or image["reference"] != f"{IMAGE}@{digest}"):
+        raise ValueError("SigNoz build receipt differs from the selected upstream attempt")
+    return digest
+
+
+def verified_pin(run, fetch, *, pinned_digest):
     sha = run["head_sha"]
     url = f"{RUN_URL}/{run['id']}/attempts/{run['run_attempt']}"
-    # The short SHA tag locates the index. Validate the immutable manifests and
-    # their per-platform build provenance before proposing its digest.
-    body = fetch("manifests", pinned_digest or "sha-" + sha[:7])
-    digest = "sha256:" + hashlib.sha256(body).hexdigest()
-    rows = registry._index(body, pinned_digest or digest)
+    rows = registry._index(fetch("manifests", pinned_digest), pinned_digest)
 
     def read(kind, descriptor):
         expected = registry._descriptor_digest(descriptor)
@@ -113,7 +166,7 @@ def verified_pin(run, fetch, *, pinned_digest=None):
                 params.get("github_workflow_ref") != f"{REPOSITORY}/{WORKFLOW}@{params['github_ref']}" or
                 params.get("github_workflow_sha") != sha or params.get("github_event_name") != run["event"]):
             raise ValueError("SigNoz provenance differs from the successful workflow attempt")
-    return {"image": f"{IMAGE}@{digest}", "source_sha": sha, "build_run": url}
+    return {"image": f"{IMAGE}@{pinned_digest}", "source_sha": sha, "build_run": url}
 
 
 def main():
@@ -139,7 +192,8 @@ def main():
     if not run:
         print("No newer published SigNoz build.")
         return
-    pin = verified_pin(run, registry._anonymous_reader(IMAGE))
+    digest = receipt_digest(run, upstream_api, download_receipt)
+    pin = verified_pin(run, registry._anonymous_reader(IMAGE), pinned_digest=digest)
     print(json.dumps(pin, indent=2))
     if args.write:
         lock["signoz"] = pin

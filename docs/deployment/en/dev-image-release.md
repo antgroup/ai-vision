@@ -74,9 +74,11 @@ gh workflow run release-images.yml -R antgroup/ai-vision \
 gh run list -R antgroup/ai-vision --workflow release-images.yml --limit 5
 ```
 
-This assumes the external dependency variable is configured. Otherwise also pass `-f signoz_image=IMAGE@sha256:DIGEST` with the approved reference. A newly added workflow is dispatchable by name after reaching the default branch.
+With `tag=daily`, the workflow reads the SigNoz digest from the dependency lock at the selected commit. Leave `signoz_image` empty. Only Dev and unique trial aliases need a digest from the repository variable or an explicit input. A newly added workflow is dispatchable by name after reaching the default branch.
 
-The [SigNoz lock workflow](../../../.github/workflows/signoz-dependency.yml) checks the upstream image workflow hourly at minute 37 and can also run manually on `develop`. It selects the newest successful image build newer than the lock, including a new attempt of the same run. It verifies both Linux images' source revisions and BuildKit provenance against the exact upstream run and attempt, then opens a lock-only PR against `develop`. An existing open, merged or declined PR for that attempt is left alone. A maintainer reviews the PR and approves the bot-triggered PR checks when GitHub requests approval. After merge, the next eligible Daily qualifies the pinned digest with both databases before publication.
+The [SigNoz lock workflow](../../../.github/workflows/signoz-dependency.yml) checks the upstream image workflow hourly at minute 37 and can also run manually on `develop`. It selects the newest successful image attempt newer than the lock, even if a later rerun failed. It reads the index digest from that attempt's build receipt and verifies both Linux images' source revision and BuildKit provenance before opening a lock-only PR against `develop`. If the repository token lacks cross-repository artifact access, the workflow downloads the public archive through nightly.link and checks its size and SHA-256 against GitHub's artifact metadata. A missing, expired or invalid receipt stops the proposal. An existing lock can still be verified by digest after the receipt expires.
+
+An existing open, merged or declined PR for an attempt is left alone. For the first upstream update after rollout, confirm the bot opened the PR against `develop` and approve its checks if GitHub requests it. After merge, check that the next eligible scheduled Daily qualifies that digest with both databases and that the published Daily manifest records it.
 
 The release plan records the SDK Docker coverage and selection reason.
 A Daily with a verified published baseline, an unchanged SigNoz digest and
@@ -271,6 +273,8 @@ For a draft, recovery verifies the reviewed title and notes and the exact bytes 
 An HTTP 502 during upload can leave a zero-byte attachment in the `starter` state. If the publisher reports one, wait for the publishing jobs to stop. Use `release.release_id` from the journal to read the Release by ID and verify it is still a draft for the original version tag. Check that the reported attachment is the only entry with that name and that the name appears in the original frozen assets. Re-read the attachment by ID and confirm its state is still `starter` and its size is zero. Delete just that placeholder by its numeric attachment ID, list the draft attachments again, then dispatch recovery with the original run ID and attempt. Leave `uploaded` attachments in place for the recovery job to verify. [GitHub release asset API](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset)
 
 ### Daily and Dev publication recovery
+
+Before rolling out the source-lock requirement, check that the rolling Release points to the newest published versioned Daily, that both Git tags match its manifest's source SHA, and that all five `:daily` image digests match the manifest. If a legacy manual Daily used a SigNoz override and only the rolling Release metadata is pending, complete the metadata recovery below on the existing `develop` workflow before merging the source-lock change.
 
 Advancing `daily` requires both a newer workflow attempt and a product version that does not move backward. The publisher verifies the current version through its published versioned Release, authenticated manifest/checksum and live tags, then compares the numeric base version, snapshot date and revision. A later run cannot replace a newer date or revision; unknown or inconsistent prior provenance stops publication.
 

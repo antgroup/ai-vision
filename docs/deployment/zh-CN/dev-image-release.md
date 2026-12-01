@@ -74,9 +74,11 @@ gh workflow run release-images.yml -R antgroup/ai-vision \
 gh run list -R antgroup/ai-vision --workflow release-images.yml --limit 5
 ```
 
-此命令假设外部依赖变量已配置；否则另加 `-f signoz_image=IMAGE@sha256:DIGEST`，填写已确认的引用。新增工作流到达默认分支后，才可按名称手动触发。
+使用 `tag=daily` 时，工作流从所选提交的依赖锁读取 SigNoz digest，`signoz_image` 留空即可。只有 Dev 和使用独立别名的试跑需要从仓库变量或手动参数取得 digest。新增工作流到达默认分支后，才可按名称手动触发。
 
-[SigNoz 依赖锁工作流](../../../.github/workflows/signoz-dependency.yml)计划在每小时第 37 分钟检查上游镜像构建，也可在 `develop` 手动运行。它选取比当前锁更新的最近一次成功镜像构建，包括同一运行的新 attempt，核对两个 Linux 架构的源码提交和 BuildKit 来源记录，然后向 `develop` 提交只改依赖锁的 PR。同一 attempt 已经提过 PR 时，即使 PR 已关闭也不会重新创建。维护者审阅 PR，并在 GitHub 提示时批准机器人触发的 PR 检查。合入后，下一次符合发布条件的 Daily 会用两种数据库验证新 digest，通过后再发布。
+[SigNoz 依赖锁工作流](../../../.github/workflows/signoz-dependency.yml)在每小时第 37 分钟检查上游镜像构建，也可在 `develop` 手动运行。它选取比当前锁更新的最近一次成功镜像构建，即使后续重跑失败，仍能找到先前成功的 attempt。工作流从该次构建的回执读取索引 digest，核对两个 Linux 架构的源码提交和 BuildKit 来源记录，再向 `develop` 提交只改依赖锁的 PR。如果仓库令牌缺少跨仓库下载权限，工作流通过 nightly.link 下载公开回执，并按 GitHub 记录的大小和 SHA-256 校验。回执缺失、过期或校验失败时，工作流会停止提议更新。已经合入的锁在回执过期后仍可按 digest 验证。
+
+同一 attempt 已经提过 PR 时，即使 PR 已关闭也不会重新创建。上线后首次更新上游镜像时，确认机器人已向 `develop` 提交 PR，并在 GitHub 提示时批准检查。合入后，核对下一次符合发布条件的定时 Daily 是否已用两种数据库验收该 digest，并将它写入发布清单。
 
 发布计划记录 SDK Docker 覆盖范围和选择原因。上一份已发布基线可核验、
 SigNoz 摘要相同且只修改允许范围内的文档或界面时，Daily 运行固定的 SDK
@@ -242,6 +244,8 @@ gh workflow run release-images.yml -R antgroup/ai-vision \
 上传返回 HTTP 502 时，GitHub 可能留下状态为 `starter`、大小为零的附件。发布器报告此情况后，先等发布作业停止。用日志中的 `release.release_id` 按 ID 读取 Release，确认它仍是原版本标签的草稿。确认该附件名称在原始冻结制品清单中，且草稿中只有一项同名附件。按附件 ID 重新读取，确认状态仍为 `starter`、大小仍为零。仅按数字 ID 删除这项占位附件，重新列出草稿附件，再用原 run ID 和 attempt 发起恢复。保留 `uploaded` 附件供恢复作业校验。 [GitHub Release 附件 API](https://docs.github.com/en/rest/releases/assets#upload-a-release-asset)
 
 ### Daily 和 Dev 发布恢复
+
+上线源码依赖锁校验前，确认滚动 Release 指向最新已发布的版本化 Daily，两个 Git 标签都指向清单中的源码提交，五个 `:daily` 镜像的 digest 也都与清单一致。如果旧版手动 Daily 曾覆盖 SigNoz digest，且仅剩滚动 Release 元数据未写入，请在合入新校验前，用当时 `develop` 上的工作流按下文步骤完成恢复。
 
 Dev alias 附件上传中断后，可以用原候选的 run／attempt 重试推进发布。直接 `publish=true` 的候选若仅在开发发布作业失败，需设置 `recover_dev_publication=true`；校验器要求同一 attempt 的两个 smoke 和冻结验收均已通过，其他失败或取消仍会被拒绝。恢复会验证冻结验收、已发布的带版本制品、原 Dev 构建／源码入口和当前 tag，再恢复同一组字节。原候选说明保留，恢复发布器单独记录。较新、变化或来源无法验证的 alias 状态需要先检查。新的 Dev 发布会先回读上传后的附件，再写入完成说明。
 
