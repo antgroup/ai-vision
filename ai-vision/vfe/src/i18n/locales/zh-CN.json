@@ -1,5 +1,6 @@
 {
   "traceDocuments": {
+    "unnamed": "文档 {{number}}",
     "html": "预览 HTML",
     "markdown": "预览 Markdown",
     "preview": "预览",
@@ -9,6 +10,7 @@
     "linkResponseHint": "此链接未返回可预览的 HTML。"
   },
   "traceMedia": {
+    "loadImage": "加载图片",
     "load": "加载",
     "preview": "预览",
     "zoomIn": "放大",

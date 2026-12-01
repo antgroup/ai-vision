@@ -312,6 +312,9 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
       "components/traces/shared/traceMediaOutput.ts",
     "./traceMediaProjection":
       "components/traces/shared/traceMediaProjection.ts",
+    "./TraceImageCard": "components/traces/shared/TraceImageCard.tsx",
+    "./tracePreviewFileName":
+      "components/traces/shared/tracePreviewFileName.ts",
     "./traceMediaText": "components/traces/shared/traceMediaText.ts",
     "./traceEnhancedVisibility":
       "components/traces/shared/traceEnhancedVisibility.ts",

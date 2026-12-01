@@ -560,6 +560,10 @@
   @apply border border-sky-300 bg-sky-50 font-semibold text-sky-900 dark:border-sky-700 dark:bg-sky-950 dark:text-sky-200;
 }
 
+.trace-output [data-trace-document-previews] {
+  @apply mb-3;
+}
+
 .trace-output .trace-inline-preview {
   @apply max-w-full rounded-md px-2 py-0.5 text-start text-xs no-underline focus-visible:outline-2 focus-visible:outline-ring;
 }

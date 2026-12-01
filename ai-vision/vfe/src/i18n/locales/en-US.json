@@ -1,5 +1,6 @@
 {
   "traceDocuments": {
+    "unnamed": "Document {{number}}",
     "html": "Preview HTML",
     "markdown": "Preview Markdown",
     "preview": "Preview",
@@ -9,6 +10,7 @@
     "linkResponseHint": "The link did not return HTML that Trace can preview."
   },
   "traceMedia": {
+    "loadImage": "Load image",
     "load": "Load",
     "preview": "Preview",
     "zoomIn": "Zoom in",

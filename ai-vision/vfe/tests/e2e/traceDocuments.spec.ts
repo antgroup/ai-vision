@@ -159,13 +159,12 @@ test("multiple HTML reports are distinguishable without numbering different form
 
   const htmlLabel = uiText("en-US", "traceDocuments.html")
   const markdownLabel = uiText("en-US", "traceDocuments.markdown")
-  await expect(
-    page.getByRole("button", { name: markdownLabel, exact: true })
-  ).toBeVisible()
   const output = page.locator("[data-trace-overview-output]")
-  await expect(
-    output.getByRole("button", { name: markdownLabel })
-  ).toBeVisible()
+  const notes = output.getByRole("button", {
+    name: `${markdownLabel} · notes`,
+    exact: true,
+  })
+  await expect(notes).toBeVisible()
   await output.screenshot({
     animations: "disabled",
     path: testInfo.outputPath("output-documents.png"),
@@ -178,14 +177,59 @@ test("multiple HTML reports are distinguishable without numbering different form
       name: `${htmlLabel} · ${field}`,
       exact: true,
     })
-    await trigger.click()
-    const dialog = page.getByRole("dialog", { name: "HTML", exact: true })
+    await trigger.focus()
+    await page.keyboard.press("Enter")
+    const dialog = page.getByRole("dialog", {
+      name: `${field} · HTML`,
+      exact: true,
+    })
     await expect(
       dialog.frameLocator("iframe").getByRole("heading", { name: heading })
     ).toBeVisible()
     await page.keyboard.press("Escape")
     await expect(trigger).toBeFocused()
   }
+
+  await page.setViewportSize({ width: 375, height: 812 })
+  const rows = output.locator("[data-trace-document-previews] button")
+  await expect
+    .poll(() =>
+      rows.first().evaluate((button) => button.getBoundingClientRect().x)
+    )
+    .toBeGreaterThanOrEqual(0)
+  const bounds = await rows.evaluateAll((buttons) =>
+    buttons.map((button) => {
+      const { x, y, bottom, right, height } = button.getBoundingClientRect()
+      return { x, y, bottom, right, height }
+    })
+  )
+  expect(bounds).toHaveLength(3)
+  bounds.forEach((row, index) => {
+    expect(row.x).toBeGreaterThanOrEqual(0)
+    expect(row.right).toBeLessThanOrEqual(375)
+    expect(row.height).toBeGreaterThanOrEqual(44)
+    if (index > 0)
+      expect(row.y).toBeGreaterThanOrEqual(bounds[index - 1].bottom)
+  })
+  await notes.click()
+  const dialog = page.getByRole("dialog", {
+    name: "notes · Markdown",
+    exact: true,
+  })
+  await expect(
+    dialog.getByRole("heading", { name: "Notes", exact: true })
+  ).toBeVisible()
+  await dialog
+    .getByRole("radio", { name: uiText("en-US", "traceDocuments.source") })
+    .click()
+  await expect(dialog.locator("pre")).toContainText("# Notes")
+  expect(
+    await dialog.evaluate(
+      (element) => element.scrollWidth <= element.clientWidth
+    )
+  ).toBe(true)
+  await page.keyboard.press("Escape")
+  await expect(notes).toBeFocused()
 })
 
 test("message fragments assemble within one call and later calls keep their own documents", async ({
@@ -295,7 +339,6 @@ test("message fragments assemble within one call and later calls keep their own 
   await panel
     .getByRole("button", {
       name: uiText("en-US", "traceDocuments.markdown"),
-      exact: true,
     })
     .click()
   await expect(
@@ -484,6 +527,12 @@ test("HTML and Markdown input files load independently in a static preview", asy
       exact: true,
     })
   await expect(files).toHaveCount(3)
+  await expect(
+    files.nth(0).getByText("report.html", { exact: true })
+  ).toBeVisible()
+  await expect(
+    files.nth(1).getByText("notes.md", { exact: true })
+  ).toBeVisible()
   await expect(page.locator("iframe[srcdoc]")).toHaveCount(0)
   expect(attachmentRequests).toEqual([])
   expect(resourceRequests).toEqual([])
@@ -522,7 +571,7 @@ test("HTML and Markdown input files load independently in a static preview", asy
     })
   ).toBeVisible()
   await expect(
-    expanded.getByRole("heading", { name: "HTML", exact: true })
+    expanded.getByRole("heading", { name: "report.html", exact: true })
   ).toBeFocused()
   await page.keyboard.press("Escape")
   await expect(expanded).toHaveCount(0)
@@ -1064,7 +1113,10 @@ test("HTML links beyond the preview limit keep an inert, copyable address", asyn
   })
 
   await previews.first().click()
-  const dialog = page.getByRole("dialog", { name: "HTML", exact: true })
+  const dialog = page.getByRole("dialog", {
+    name: "report-1.html · HTML",
+    exact: true,
+  })
   await expect(dialog.locator("iframe[srcdoc]")).toHaveAttribute("sandbox", "")
   await expect(
     dialog

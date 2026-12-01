@@ -1,5 +1,6 @@
 {
   "traceDocuments": {
+    "unnamed": "ドキュメント {{number}}",
     "html": "HTML をプレビュー",
     "markdown": "Markdown をプレビュー",
     "preview": "プレビュー",
@@ -9,6 +10,7 @@
     "linkResponseHint": "プレビューできる HTML が返されませんでした。"
   },
   "traceMedia": {
+    "loadImage": "画像を読み込む",
     "load": "読み込む",
     "preview": "プレビュー",
     "zoomIn": "拡大",
