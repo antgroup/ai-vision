@@ -1,0 +1,19 @@
+ai-vision/vfe/src/pages/diagnose/BadCasePage.tsx
+  s_a666501686550d::t_88e6c84aea24c8 250-252
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "afc3c181483746b4a6aaf0aed35c06bef7de1ba1",
+  "prompts": {},
+  "sessions": {
+    "s_a666501686550d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2315c-b064-7ac2-929d-aa79197480f4",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}
