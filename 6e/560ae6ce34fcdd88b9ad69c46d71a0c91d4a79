@@ -1,0 +1,23 @@
+.github/workflows/release-images.yml
+  s_3a9cad66530e89::t_16a8042c8cead8 80,84,92-93,102-105,115-116,924-929
+scripts/ci/test_ci_runtime_budget.py
+  s_3a9cad66530e89::t_16a8042c8cead8 47-50
+scripts/ci/test_workflow_contracts.py
+  s_3a9cad66530e89::t_16a8042c8cead8 133-141,431-437
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6e560ae6ce34fcdd88b9ad69c46d71a0c91d4a79",
+  "prompts": {},
+  "sessions": {
+    "s_3a9cad66530e89": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f8f-e178-79b3-8919-74d95ded242b",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}
