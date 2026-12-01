@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import test from "node:test"
+import { setTimeout as sleep } from "node:timers/promises"
 import ts from "typescript"
 import { QueryClient } from "@tanstack/react-query"
 
@@ -461,10 +462,10 @@ test("inventory retries one busy response after Retry-After and cancels outstand
   results.push(busy("1"))
   const canceled = fetchInventory("canceled")
   const assertion = assert.rejects(canceled)
-  await new Promise(resolve => setTimeout(resolve, 20))
+  await sleep(20)
   await client.cancelQueries({ queryKey: ["canceled"] })
   await assertion
-  await new Promise(resolve => setTimeout(resolve, 1050))
+  await sleep(1050)
   assert.equal(times.length, 8)
   assert.equal(results.length, 0)
   client.clear()
