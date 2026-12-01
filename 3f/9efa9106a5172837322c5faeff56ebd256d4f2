@@ -1,0 +1,95 @@
+ai-vision/vfe/tests/e2e/traceUserInput.spec.ts
+  s_a666501686550d::t_3bdf658695cdce 730,905,984,1123,1209,1280,1360,1416
+ai-vision/vfe/src/components/traces/shared/traceMediaProjection.ts
+  s_a666501686550d::t_4681dbcdcadd72 7-13
+  s_a666501686550d::t_9e9c8e641b935c 31-32,69,152
+  s_a666501686550d::t_24173152309359 3,87,99,138,151,153-154,165,205
+ai-vision/vfe/tests/e2e/traceMediaPdf.spec.ts
+  s_a666501686550d::t_5295e5049bea34 81-93
+ai-vision/vfe/src/components/traces/shared/TraceMedia.tsx
+  s_a666501686550d::t_5295e5049bea34 12-14,16,34-35,50,91-101,118-132,186,214,228-316,318-341,343-344,346-351,353-389,391-404,406,408-423,428-436,438-443,521,530-534,536,539,631-637
+ai-vision/vfe/tests/traceUserInputDom.test.ts
+  s_a666501686550d::t_da16f01f5d3e12 969
+  s_a666501686550d::t_3bdf658695cdce 927
+ai-vision/vfe/src/components/traces/shared/tracePreviewFileName.ts
+  s_a666501686550d::t_18131ab9bdbb5a 1
+  s_a666501686550d::t_48c32891d1ef7c 2,19-24,26-29
+  s_a666501686550d::t_2410747f995527 3-18,25
+ai-vision/vfe/tests/traceDocuments.test.ts
+  s_a666501686550d::t_18131ab9bdbb5a 8-11,15-29
+  s_a666501686550d::t_b3f2e0cdee4512 12-14
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_a666501686550d::t_4da7df638aa564 3
+  s_a666501686550d::t_3bdf658695cdce 13
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_a666501686550d::t_3bdf658695cdce 13
+  s_a666501686550d::t_4da7df638aa564 3
+ai-vision/vfe/tests/e2e/traceMediaRegression.spec.ts
+  s_a666501686550d::t_1dd7f0e4b7c976 255-258
+  s_a666501686550d::t_83c5e59e409bdf 74,91-98,106-108,112-113
+  s_a666501686550d::t_027d8907ca2364 109-111
+  s_a666501686550d::t_3bdf658695cdce 103,254
+  s_a666501686550d::t_5295e5049bea34 271-345
+ai-vision/vfe/tests/nativeUiHarness.ts
+  s_a666501686550d::t_0ded17707415c6 316-317
+  s_a666501686550d::t_68f49af296f53d 315
+ai-vision/vfe/src/components/traces/shared/TraceDocumentPreviewContent.tsx
+  s_a666501686550d::t_5fb7a4dad1d23e 267
+  s_a666501686550d::t_04f2efb93ad297 156,165,174
+  s_a666501686550d::t_888f7037a5a1ac 21-24,37-39
+  s_a666501686550d::t_4da7df638aa564 3,30-36,40-41,44,47,57-58,97-98,100-101,103,107-126,136-141,143-150,152-155,157-164,166-173,175-180,289,291,293-296,298-300,302-304,306-310,319
+  s_a666501686550d::t_83820c5029887e 99,297
+  s_a666501686550d::t_4503822287e04a 102
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_a666501686550d::t_4da7df638aa564 3
+  s_a666501686550d::t_3bdf658695cdce 13
+ai-vision/vfe/tests/frameworkLifecycleDom.test.ts
+  s_a666501686550d::t_12ebbc48cd6f4e 31-36
+ai-vision/vfe/tests/traceMediaProjection.test.ts
+  s_a666501686550d::t_c04880a0b75f64 6,27,33,57,60-61
+  s_a666501686550d::t_0e57e82be3e27a 34-56,58-59
+  s_a666501686550d::t_489b15371d7ce4 62
+ai-vision/vfe/src/components/traces/shared/MarkdownMedia.tsx
+  s_a666501686550d::t_12ebbc48cd6f4e 1,7,60,92,98-110,123,132,153-154,158-166,170-176,180-181,194,198-216,218-266,269-271,273,275-277
+ai-vision/vfe/tests/e2e/traceDocuments.spec.ts
+  s_a666501686550d::t_ec63a86c5dd27d 574
+  s_a666501686550d::t_522134aac9ecd4 195-199
+  s_a666501686550d::t_b3f2e0cdee4512 163-166,182-185,200-205,211-212,215-224,226-230,1116-1119
+  s_a666501686550d::t_18131ab9bdbb5a 167,180-181,192-194,206-210,213-214,225,231-232
+  s_a666501686550d::t_0656e638aa29d3 530-535
+ai-vision/vfe/tests/e2e/traceMediaCollections.spec.ts
+  s_a666501686550d::t_3bdf658695cdce 187,216,250,297,518,603
+  s_a666501686550d::t_55fc80714b069b 225-249,251-257,261-269,273-296,298-303,470
+  s_a666501686550d::t_27a05072eaf195 258-260,270-272
+  s_a666501686550d::t_f963a6237e9f1c 449-469
+ai-vision/vfe/src/components/traces/shared/TraceImageCard.tsx
+  s_a666501686550d::t_b51203082c56ea 1-2,10-48,52-75,77-97,106-110,116-148,152-162
+  s_a666501686550d::t_ff2d9bcd0bc386 3-9,99-102,112-115
+  s_a666501686550d::t_3bdf658695cdce 49
+  s_a666501686550d::t_27a05072eaf195 50,149-151
+  s_a666501686550d::t_d58eb1bbaf9d88 51
+  s_a666501686550d::t_e35c47fe3876b7 76
+  s_a666501686550d::t_868b925831dd81 98,103-105,111
+ai-vision/vfe/tests/traceProcessDom.test.ts
+  s_a666501686550d::t_3bdf658695cdce 674
+ai-vision/vfe/src/components/traces/shared/TracePdfPreview.tsx
+  s_a666501686550d::t_4887bb693d339d 11-13,17-19,24,27,29,72,84,91,103
+ai-vision/vfe/src/index.css
+  s_a666501686550d::t_30b9fecc65d594 563-566
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3f9efa9106a5172837322c5faeff56ebd256d4f2",
+  "prompts": {},
+  "sessions": {
+    "s_a666501686550d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2315c-b064-7ac2-929d-aa79197480f4",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}
