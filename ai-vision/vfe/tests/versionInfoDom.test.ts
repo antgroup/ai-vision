@@ -768,7 +768,6 @@ for (const fields of [
   { channel: "dev" },
   { channel: "daily" },
   { channel: "rc" },
-  { product_version: "0.0.1-rc.1", channel: "rc" },
 ]) {
   test(`preview installed releases do not claim a matching stable release: ${JSON.stringify(fields)}`, async () => {
     const f = await fixture({
@@ -800,9 +799,9 @@ test("an unknown frontend identity does not erase the installed release", async 
     assert.match(f.region("Browser frontend")?.textContent ?? "", /Unknown/)
     assert.match(
       f.region("Update status")?.textContent ?? "",
-      /could not be determined/
+      /matches the latest published release/
     )
-    assert.match(f.text(), /The installed release could not be verified/)
+    assert.match(f.text(), /Some component build details are missing/)
     assert.doesNotMatch(
       f.region("Update status")?.textContent ?? "",
       /Up to date/
@@ -1088,6 +1087,69 @@ function catalogResponse(...releases: ReturnType<typeof listedRelease>[]) {
     })
   )
 }
+
+test("a known Daily with partial history identifies what the update check could not determine", async () => {
+  const f = await fixture({
+    locale: "zh-CN",
+    fetch: async () =>
+      response(
+        backend,
+        undefined,
+        installedRelease({
+          product_version: firstDaily.version,
+          channel: "daily",
+        })
+      ),
+    releaseFetch: async () => {
+      const catalog = await catalogResponse(firstDaily).json()
+      catalog.data.truncated = true
+      return new Response(JSON.stringify(catalog))
+    },
+  })
+  try {
+    assert.match(
+      f.region("更新状态")?.textContent ?? "",
+      /已安装 0\.0\.2-daily\.20261130。当前发布记录不足，暂时无法判断是否有更新/
+    )
+    assert.doesNotMatch(f.text(), /暂时无法确定当前版本/)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a component mismatch accompanies the available update in the agent and manual instructions", async () => {
+  let copied = ""
+  const f = await fixture({
+    build: { ...frontend, build_id: "stale-browser-build" },
+    releaseFetch: async () => newerRelease(),
+    copy: async (text) => {
+      copied = text
+    },
+  })
+  try {
+    const warning = f
+      .region("Current version")!
+      .querySelector('[role="note"]')!.textContent!
+    assert.match(warning, /does not match the installed release/)
+    assert.match(
+      f.region("Update status")?.textContent ?? "",
+      /Update available/
+    )
+    await f.click("Open upgrade guide")
+    await f.click("Copy prompt")
+    assert.ok(copied.includes(warning))
+    const mode = f.element.querySelector<HTMLSelectElement>("select")!
+    await act(async () => {
+      mode.value = "docker"
+      mode.dispatchEvent(new window.Event("change", { bubbles: true }))
+    })
+    await f.click("Manual steps")
+    await f.click("Copy steps")
+    assert.ok(copied.includes(warning))
+  } finally {
+    await f.cleanup()
+  }
+})
 
 test("Daily history defaults to the installed channel and both notes actions open the right record on mobile", async () => {
   const f = await fixture({

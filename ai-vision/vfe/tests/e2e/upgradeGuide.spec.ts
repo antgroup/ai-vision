@@ -18,7 +18,10 @@ const assets = [
   "all-in-one-manifest.json",
   "aiv-all-in-one-linux-amd64.tar.gz",
 ]
-async function mockVersionUpdates(page: Page, notes = "Changes") {
+async function mockVersionUpdates(page: Page, notes = "Changes", rc = false) {
+  const target = rc ? "0.6.1-rc.1" : "0.6.1"
+  const installed = rc ? "0.6.1-beta.2" : "0.6.0"
+  const channel = rc ? "rc" : "stable"
   await prepare(page)
   const state: FixtureState = { runs: 0, unexpected: [], guidePending: false }
   const catalogRequests: string[] = []
@@ -27,12 +30,12 @@ async function mockVersionUpdates(page: Page, notes = "Changes") {
   const frontend = {
     schema_version: 1,
     component: "aivision-fe",
-    product_version: "0.6.0",
-    component_version: "0.6.0",
+    product_version: installed,
+    component_version: installed,
     source_sha: sha,
     build_id: "frontend-1",
     built_at: time,
-    target_channel: "stable",
+    target_channel: channel,
     dirty: false,
   }
   const backend = {
@@ -41,20 +44,21 @@ async function mockVersionUpdates(page: Page, notes = "Changes") {
     build_id: "backend-1",
   }
   const latest = {
-    version: "0.6.1",
-    tag_name: "v0.6.1",
-    name: "0.6.1",
+    version: target,
+    tag_name: "v" + target,
+    channel,
+    name: target,
     body: notes,
-    url: "https://github.com/antgroup/ai-vision/releases/tag/v0.6.1",
+    url: "https://github.com/antgroup/ai-vision/releases/tag/v" + target,
     published_at: time,
     assets,
   }
   const previous = {
     ...latest,
-    version: "0.6.0",
-    tag_name: "v0.6.0",
-    name: "0.6.0",
-    url: "https://github.com/antgroup/ai-vision/releases/tag/v0.6.0",
+    version: installed,
+    tag_name: "v" + installed,
+    name: installed,
+    url: "https://github.com/antgroup/ai-vision/releases/tag/v" + installed,
     published_at: "2026-10-15T08:00:00Z",
   }
   const observation = {
@@ -63,8 +67,8 @@ async function mockVersionUpdates(page: Page, notes = "Changes") {
     observed_at: time,
     scope: "responding_instance",
     expected: {
-      product_version: "0.6.0",
-      channel: "stable",
+      product_version: installed,
+      channel,
       source_sha: sha,
       build_id: "release-1",
       components: { "aivision-fe": frontend, "aivision-be": backend },
@@ -86,7 +90,7 @@ async function mockVersionUpdates(page: Page, notes = "Changes") {
           code: 0,
           data: {
             status: "available",
-            latest,
+            latest: rc ? null : latest,
             releases: [latest, previous],
             checked_at: time,
           },
@@ -100,8 +104,8 @@ async function mockVersionUpdates(page: Page, notes = "Changes") {
   return { catalogRequests, state }
 }
 
-async function openGuide(page: Page) {
-  await mockVersionUpdates(page)
+async function openGuide(page: Page, rc = false) {
+  await mockVersionUpdates(page, "Changes", rc)
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -113,7 +117,11 @@ async function openGuide(page: Page) {
     })
   })
   await page.goto("/about")
-  await page.getByText("Upgrade to 0.6.1", { exact: true }).click()
+  await page
+    .getByText(rc ? "Upgrade to 0.6.1-rc.1" : "Upgrade to 0.6.1", {
+      exact: true,
+    })
+    .click()
 }
 
 test("the workbench update hint opens the target release without checking again", async ({
@@ -162,67 +170,80 @@ test("selecting a desktop release opens its notes at the top", async ({
   ).toBeInViewport()
 })
 
-test("upgrade guide detects the existing deployment before offering commands", async ({
+test("the agent can prepare the fixed RC without relying on Skill channel discovery", async ({
   page,
 }) => {
-  await openGuide(page)
-  const mode = page.getByLabel("Existing deployment")
-  await expect(mode).toHaveValue("auto")
+  await openGuide(page, true)
+  await expect(page.getByLabel("Existing deployment")).toHaveValue("auto")
+  await expect(
+    page.getByText("Verify v0.6.1-rc.1 and apply it", { exact: false })
+  ).toBeVisible()
+  await page.getByText("View the prompt", { exact: true }).click()
   const prompt = page.getByRole("textbox", { name: "Use an agent" })
-  await expect(prompt).toHaveValue(
-    /aivision-deploy.*existing AI Vision installation/
-  )
   await page.getByRole("button", { name: "Copy prompt" }).click()
-  expect(await page.locator("html").getAttribute("data-copied")).toBe(
-    await prompt.inputValue()
+  const copied = await page.locator("html").getAttribute("data-copied")
+  expect(copied).toBe(await prompt.inputValue())
+  expect(copied).toContain("aiv release prepare --version v0.6.1-rc.1")
+  expect(copied).toContain(
+    "https://github.com/antgroup/ai-vision/releases/download/v0.6.1-rc.1"
   )
+  expect(copied).toContain("SHA256SUMS")
+  expect(copied).not.toContain("tar -xzf")
   await page.getByRole("button", { name: "Manual steps" }).click()
   await expect(
     page.getByText(
       "Select the existing deployment method to see its manual steps."
     )
   ).toBeVisible()
-  await expect(page.getByRole("button", { name: "Copy commands" })).toHaveCount(
-    0
-  )
+  await expect(page.getByRole("button", { name: "Copy steps" })).toHaveCount(0)
+})
 
+test("managed upgrades copy just the selected preparation and preserve the original configuration", async ({
+  page,
+}) => {
+  await openGuide(page)
+  const mode = page.getByLabel("Existing deployment")
   await mode.selectOption("docker")
-  await page.getByRole("button", { name: "Use an agent" }).click()
-  await page.getByRole("button", { name: "Copy prompt" }).click()
-  const copiedPrompt = await page.locator("html").getAttribute("data-copied")
-  expect(copiedPrompt).toContain('for f in SHA256SUMS "${files[@]}"')
-  expect(copiedPrompt).toContain('tar -xzf "$cli" aiv')
-
   await page.getByRole("button", { name: "Manual steps" }).click()
+  const config = page.getByLabel("Original installation")
   const prepare = page.locator("pre").filter({ hasText: "aiv release prepare" })
+  const command = page.locator("pre").filter({ hasText: "--target docker" })
   await expect(prepare).toContainText(
     "aiv release prepare --version 'v0.6.1' --database ce"
   )
-  const stage = page.locator("pre").filter({ hasText: "aiv-linux-x64.tar.gz" })
-  await expect(stage).toBeHidden()
-  await page
-    .getByText("Older or missing aiv: download and verify the files", {
-      exact: true,
-    })
-    .click()
-  await expect(stage).toBeVisible()
-  await page
-    .getByText("Install aiv for the first time (Linux / macOS)", {
-      exact: true,
-    })
-    .click()
-  const install = page.locator("pre").filter({ hasText: "install-aiv.sh" })
-  await install
-    .locator("..")
-    .getByRole("button", { name: "Copy commands" })
-    .click()
-  expect(await page.locator("html").getAttribute("data-copied")).toBe(
-    await install.textContent()
+  await expect(prepare).not.toContainText("--base-vars")
+  await expect(command).toContainText("upgrade.vars.yaml")
+  await expect(command).not.toContainText("AIV_PRIVATE_VARS")
+  await config.selectOption("file")
+  await expect(prepare).toContainText('--base-vars "${AIV_BASE_VARS:?}"')
+  await expect(
+    page.locator("pre").filter({ hasText: "install-prepared-cli.sh" })
+  ).toBeVisible()
+  await expect(
+    page.locator("pre").filter({ hasText: 'resolved="$(command -v aiv)"' })
+  ).toContainText(`test "$reported" = 'aiv 0.6.1'`)
+  await expect(
+    page.locator("pre").filter({ hasText: "/api/v1/version" })
+  ).toContainText("aivision-be")
+  await page.getByRole("button", { name: "Copy steps" }).click()
+  const modern = await page.locator("html").getAttribute("data-copied")
+  expect(modern).toContain("upgrade.vars.yaml")
+  expect(modern).not.toContain("tar -xzf")
+  await page.getByLabel("aiv on the deployment host").selectOption("legacy")
+  await expect(prepare).toHaveCount(0)
+  const stage = page
+    .locator("pre")
+    .filter({ hasText: "upgrade-pins.args" })
+    .first()
+  await expect(stage).toContainText("Linux/x86_64) cli=aiv-linux-x64.tar.gz")
+  await expect(stage).not.toContainText("cli=aiv-linux-arm64.tar.gz")
+  await expect(stage).toHaveAttribute("tabindex", "0")
+  await expect(command).toContainText(
+    'config=(--vars-file "${AIV_BASE_VARS:?}")'
   )
-  await expect(install).toContainText("--version 'v0.6.1'")
-  await expect(install).toContainText("sha256sum -c installer.sha256")
-  await expect(install).toContainText('export PATH="$HOME/.local/bin:$PATH"')
-  const command = page.locator("pre").filter({ hasText: "--target docker" })
+  await expect(command).toContainText('config+=(--var "$pin")')
+  await expect(command).toContainText("unset AIV_VAR_FRONTEND_IMAGE")
+  await expect(command).not.toContainText("unset AIV_VAR_OB_TENANT_PASSWORD")
   await command
     .locator("..")
     .getByRole("button", { name: "Copy commands" })
@@ -230,33 +251,29 @@ test("upgrade guide detects the existing deployment before offering commands", a
   expect(await page.locator("html").getAttribute("data-copied")).toBe(
     await command.textContent()
   )
-  await expect(stage).toContainText("Linux/x86_64) cli=aiv-linux-x64.tar.gz")
-  await expect(stage).not.toContainText("cli=aiv-linux-arm64.tar.gz")
-  await expect(stage).not.toContainText("cli=aiv-darwin")
-  await expect(stage).toHaveAttribute("tabindex", "0")
-  await expect(command).toContainText("AIV_BLUEPRINT")
-  await expect(command).toContainText("unset AIV_VAR_FRONTEND_IMAGE")
-  await expect(command).not.toContainText("unset AIV_VAR_OB_TENANT_PASSWORD")
-  await expect(
-    page.locator("pre").filter({ hasText: "compgen -e" })
-  ).toHaveText("compgen -e | awk '/^AIV_VAR_/'")
-  await expect(
-    page.getByText(/Merge the effective values of original --var/)
-  ).toContainText("IMAGE_PULL")
+  await config.selectOption("saved")
+  await expect(command).not.toContainText("--vars-file")
+  await page.getByRole("button", { name: "Copy steps" }).click()
+  const legacy = await page.locator("html").getAttribute("data-copied")
+  expect(legacy).toContain('tar -xzf "$cli" aiv')
+  expect(legacy).not.toContain("install-prepared-cli.sh")
+  await page
+    .getByText("Install aiv for the first time (Linux / macOS)", {
+      exact: true,
+    })
+    .click()
+  const install = page.locator("pre").filter({ hasText: "install-aiv.sh" })
+  await expect(install).toContainText("--version 'v0.6.1'")
+  await expect(install).toContainText("sha256sum -c installer.sha256")
   await page.getByLabel("Existing database").selectOption("seekdb")
   await expect(page.locator("pre")).toHaveCount(1)
   await expect(page.locator("pre")).toContainText("gh release view 'v0.6.1'")
-
   await mode.selectOption("kubernetes")
   const cluster = page.locator("pre").filter({ hasText: "--target kubernetes" })
   await expect(cluster).toContainText("--context")
-  await expect(cluster).not.toContainText("--workdir")
   await expect(cluster).not.toContainText("--file")
+  await expect(cluster).not.toContainText("--workdir")
   await expect(page.getByText(/OB Operator/)).toContainText(
-    "the original database image (OB_IMAGE)"
-  )
-  await page.getByRole("button", { name: "Copy steps" }).click()
-  expect(await page.locator("html").getAttribute("data-copied")).toContain(
     "the original database image (OB_IMAGE)"
   )
 })

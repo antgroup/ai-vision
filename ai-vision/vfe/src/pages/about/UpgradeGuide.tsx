@@ -5,6 +5,7 @@ import { ChevronDown, Copy, ExternalLink } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { writeClipboardText } from "@/lib/clipboard"
 import type { ReleaseInfo } from "@/features/version-updates/releaseInfo"
+import { verificationCommands } from "./upgradeVerification"
 
 const modes = [
   "auto",
@@ -15,7 +16,7 @@ const modes = [
   "custom",
 ] as const
 type Mode = (typeof modes)[number]
-type Step = { text: string; code?: string; fallback?: string }
+type Step = { text: string; code?: string }
 
 const refs =
   "https://github.com/ob-labs/ai-vision-skills/blob/main/skills/aivision-deploy/reference/"
@@ -112,7 +113,7 @@ function prepareLegacyRelease(release: ReleaseInfo, vars: string) {
     "    curl -fsSLO --proto '=https' --retry 2 \"$base/$f\"",
     "  done",
     `  python3 - '${release.tag_name}' '${release.version}' "\${files[@]}" <<'PY'`,
-    "import hashlib, json, pathlib, sys",
+    "import base64, hashlib, json, pathlib, re, sys",
     "tag, version, *files = sys.argv[1:]",
     'rows = [line.split() for line in pathlib.Path("SHA256SUMS").read_text().splitlines()]',
     "for name in files:",
@@ -122,6 +123,14 @@ function prepareLegacyRelease(release: ReleaseInfo, vars: string) {
     'm = json.loads(pathlib.Path("release-manifest.json").read_text())',
     'if (m.get("source_repository"), m.get("release_tag"), m.get("product_version")) != ("antgroup/ai-vision", tag, version):',
     '    raise SystemExit("release-manifest.json")',
+    'keys = {"FE_IMAGE": "aivision-fe", "BE_IMAGE": "aivision-be", "GATEWAY_IMAGE": "antcollector-gw", "AGENTLENS_IMAGE": "agentlens", "SIGNOZ_IMAGE": "signoz-ob"}',
+    'with pathlib.Path("upgrade-pins.args").open("x") as pins:',
+    "    for key, name in keys.items():",
+    '        image = m["images"][name]',
+    '        if not re.fullmatch(r"[^\\s@]+@sha256:[0-9a-f]{64}", image):',
+    '            raise SystemExit("Invalid image digest: " + name)',
+    '        print(key + "=" + image, file=pins)',
+    '    print("AIVISION_RELEASE_MANIFEST_BASE64=" + base64.b64encode(pathlib.Path("release-manifest.json").read_bytes()).decode(), file=pins)',
     "PY",
     '  tar -xzf "$cli" aiv',
     `  test "$(./aiv --version)" = 'aiv ${release.version}'`,
@@ -131,7 +140,9 @@ function prepareLegacyRelease(release: ReleaseInfo, vars: string) {
 
 function castCommands(
   mode: "docker" | "compose" | "kubernetes",
-  version: string
+  version: string,
+  legacy: boolean,
+  privateVars: boolean
 ) {
   const cluster = mode === "kubernetes"
   const selectors = cluster
@@ -141,11 +152,7 @@ function castCommands(
     "(",
     "set +x",
     "set -e",
-    ...[
-      cluster ? "AIV_CONTEXT" : "AIV_WORKDIR",
-      "AIV_NAMESPACE",
-      "AIV_PRIVATE_VARS",
-    ].map(askValue),
+    ...[cluster ? "AIV_CONTEXT" : "AIV_WORKDIR", "AIV_NAMESPACE"].map(askValue),
     `selectors=(--target ${mode} ${selectors})`,
   ]
   if (!cluster)
@@ -159,17 +166,73 @@ function castCommands(
     "unset AIV_VAR_INGEST_GATEWAY_IMAGE AIV_VAR_GATEWAY_IMAGE AIV_VAR_DIAGNOSIS_IMAGE AIV_VAR_AGENTLENS_IMAGE",
     "unset AIV_VAR_DATA_BACKEND_IMAGE AIV_VAR_SIGNOZ_IMAGE AIV_VAR_AIVISION_RELEASE_MANIFEST_BASE64",
     'cli="${AIV_RELEASE_DIR:?}/aiv"',
+    ...(legacy
+      ? [
+          ...(privateVars
+            ? [
+                askValue("AIV_BASE_VARS"),
+                'config=(--vars-file "${AIV_BASE_VARS:?}")',
+              ]
+            : ["config=()"]),
+          'pins="$AIV_RELEASE_DIR/upgrade-pins.args"',
+          '[[ -s "$pins" ]] || exit 1',
+          'while IFS= read -r pin; do config+=(--var "$pin"); done < "$pins"',
+        ]
+      : ['config=(--vars-file "$AIV_RELEASE_DIR/upgrade.vars.yaml")']),
     `test "$("$cli" --version)" = 'aiv ${version}' || exit 1`,
     '"$cli" status "${selectors[@]}" || exit 1',
     'printf "%s\\n" "Verify that the selected resources and persistent storage belong to the existing installation."',
     "if ! read -r -p 'AIV_CONFIRM_EXISTING_NAMESPACE (blank to stop): ' AIV_CONFIRM_EXISTING_NAMESPACE ||",
     '   [[ "$AIV_CONFIRM_EXISTING_NAMESPACE" != "$AIV_NAMESPACE" ]]; then',
     '  printf "%s\\n" "Upgrade stopped. Confirm the original deployment namespace before continuing." >&2',
-    '  exit 1',
-    'fi',
-    '"$cli" gauge "${selectors[@]}" --vars-file "${AIV_PRIVATE_VARS:?}" &&',
-    '"$cli" cast "${selectors[@]}" --vars-file "$AIV_PRIVATE_VARS" &&',
+    "  exit 1",
+    "fi",
+    '"$cli" gauge "${selectors[@]}" "${config[@]}" &&',
+    '"$cli" cast "${selectors[@]}" "${config[@]}" &&',
     '"$cli" status "${selectors[@]}"',
+    ")",
+  ].join("\n")
+}
+
+function installPreparedCLI(version: string, legacy: boolean) {
+  return [
+    "(",
+    "set -e",
+    askValue("AIV_INSTALL_PATH"),
+    '[[ "$AIV_INSTALL_PATH" == /*/aiv ]] || exit 1',
+    ...(legacy
+      ? [
+          '[[ ! -L "$AIV_INSTALL_PATH" ]] || exit 1',
+          'if [[ -e "$AIV_INSTALL_PATH" ]]; then',
+          '  [[ -f "$AIV_INSTALL_PATH" ]] || exit 1',
+          '  backup="$(mktemp "${AIV_RELEASE_DIR:?}/aiv.previous.XXXXXXXX")"',
+          '  cp -p "$AIV_INSTALL_PATH" "$backup"',
+          '  printf "Backup: %s\\n" "$backup"',
+          "fi",
+          'staged="$(mktemp "${AIV_INSTALL_PATH%/*}/.aiv.XXXXXXXX")"',
+          "trap 'rm -f \"$staged\"' EXIT",
+          'install -m 0755 "${AIV_RELEASE_DIR:?}/aiv" "$staged"',
+          `test "$("$staged" --version)" = 'aiv ${version}'`,
+          'mv -f "$staged" "$AIV_INSTALL_PATH"',
+        ]
+      : [
+          'sh "${AIV_RELEASE_DIR:?}/install-prepared-cli.sh" "$AIV_INSTALL_PATH"',
+        ]),
+    ")",
+  ].join("\n")
+}
+
+function verifyInstalledCLI(version: string) {
+  return [
+    "(",
+    "set -e",
+    askValue("AIV_INSTALL_PATH"),
+    'resolved="$(command -v aiv)"',
+    'printf "aiv: %s\\n" "$resolved"',
+    '[[ -f "$resolved" && "$resolved" -ef "${AIV_INSTALL_PATH:?}" ]] || exit 1',
+    'reported="$(aiv --version)"',
+    'printf "%s\\n" "$reported"',
+    `test "$reported" = 'aiv ${version}'`,
     ")",
   ].join("\n")
 }
@@ -239,18 +302,24 @@ export function UpgradeGuide({
   release,
   detailsRef,
   cached = false,
+  identityWarning,
 }: {
   release: ReleaseInfo
   detailsRef?: RefObject<HTMLDetailsElement | null>
   cached?: boolean
+  identityWarning?: string
 }) {
   const { t } = useTranslation(undefined, { keyPrefix: "upgradeGuide" })
   const id = useId()
   const [mode, setMode] = useState<Mode>("auto")
   const [db, setDb] = useState("ce")
+  const [privateVars, setPrivateVars] = useState(false)
+  const [legacy, setLegacy] = useState(false)
   const [method, setMethod] = useState<"agent" | "manual">("agent")
 
   const team = mode === "docker" || mode === "compose"
+  const managed = team || mode === "kubernetes"
+  const database = team && db === "seekdb" ? "seekdb" : "ce"
   const vars =
     team && db === "seekdb"
       ? "release-seekdb.vars.yaml"
@@ -272,15 +341,9 @@ export function UpgradeGuide({
     t("modes." + mode) +
     (team ? " · " + (db === "ce" ? "OceanBase CE" : "seekdb") : "")
   const steps: Step[] = []
-  if (mode === "auto") {
-    steps.push(
-      { text: t("autoRoute") },
-      { text: t("autoSafety") },
-      { text: t("verify") }
-    )
-  } else if (mode === "custom") {
+  if (mode === "custom") {
     steps.push({ text: t("customIdentity") }, { text: t("customPath") })
-  } else if (!supported) {
+  } else if (mode !== "auto" && !supported) {
     steps.push(
       { text: t("missingAssets") },
       {
@@ -305,16 +368,18 @@ export function UpgradeGuide({
       },
       { text: t("personalVerify") }
     )
-  } else {
+  } else if (managed) {
     steps.push(
       { text: t("backup") },
       {
-        text: t("prepareRelease", { vars }),
-        code: [
-          `aiv release prepare --version '${release.tag_name}' --database ${team && db === "seekdb" ? "seekdb" : "ce"} &&`,
-          `AIV_RELEASE_DIR="$PWD/aiv-release-v${release.version}"`,
-        ].join("\n"),
-        fallback: prepareLegacyRelease(release, vars),
+        text: t(legacy ? "legacyPrepare" : "prepareRelease", { vars }),
+        code: legacy
+          ? prepareLegacyRelease(release, vars)
+          : [
+              ...(privateVars ? [askValue("AIV_BASE_VARS") + " &&"] : []),
+              `aiv release prepare --version '${release.tag_name}' --database ${database}${privateVars ? ' --base-vars "${AIV_BASE_VARS:?}"' : ""} &&`,
+              `AIV_RELEASE_DIR="$PWD/aiv-release-v${release.version}"`,
+            ].join("\n"),
       },
       {
         text:
@@ -330,62 +395,81 @@ export function UpgradeGuide({
       {
         text:
           mode === "kubernetes" ? t("clusterSelectors") : t("teamSelectors"),
-        code: castCommands(mode, release.version),
+        code: castCommands(mode, release.version, legacy, privateVars),
       },
       { text: t("verify") }
     )
   }
   if (supported && mode !== "custom" && mode !== "auto") {
-    steps[steps.length - 1].code =
-      "(\n" +
-      askValue("AIV_BASE_URL") +
-      "\n" +
-      `set -o pipefail\n: "\${AIV_BASE_URL:?}"\ncurl -fsS "\${AIV_BASE_URL%/}/api/v1/version" | jq -e --arg target '${release.version}' '.code == 0 and .data.expected.product_version == $target'\n)`
+    steps[steps.length - 1].code = verificationCommands(release.version)
   }
-
-  if (supported && (team || mode === "kubernetes")) {
-    steps.push({
-      text: t("permanentCli"),
-      code: "command -v aiv && aiv --version",
-    })
+  if (supported && managed) {
+    steps.push(
+      {
+        text: t("permanentCli"),
+        code: installPreparedCLI(release.version, legacy),
+      },
+      { text: t("freshTerminal"), code: verifyInstalledCLI(release.version) }
+    )
   }
   const formattedSteps = steps
-    .map(({ text, code, fallback }, index) =>
-      [
-        `${index + 1}. ${text}`,
-        ...(code ? [code] : []),
-        ...(fallback ? [t("legacyPrepare"), fallback] : []),
-      ].join("\n")
+    .map(({ text, code }, index) =>
+      [`${index + 1}. ${text}`, ...(code ? [code] : [])].join("\n")
     )
     .join("\n\n")
-  const cachedNotice = cached
-    ? [t("cachedNotice", { version: release.version })]
-    : []
+  const notices = [
+    ...(identityWarning ? [identityWarning] : []),
+    ...(cached ? [t("cachedNotice", { version: release.version })] : []),
+  ]
+  const planOnly = mode === "custom" || (mode !== "auto" && !supported)
+  const handoff = [
+    t("summaryIdentify"),
+    t(
+      planOnly
+        ? "summaryPlan"
+        : mode === "personal"
+          ? "summaryTrial"
+          : "summaryPrepare",
+      { tag: release.tag_name }
+    ),
+    t("summaryVerify"),
+  ]
   const prompt = [
-    ...cachedNotice,
+    ...notices,
     mode === "auto"
       ? t("autoGoal", { tag: release.tag_name })
       : t("agentGoal", { tag: release.tag_name, mode: modeLabel }),
     release.url,
     t("agentScope"),
     guides[mode],
-    mode === "personal"
-      ? t("agentPersonal")
-      : mode === "custom" || (!supported && mode !== "auto")
-        ? t("agentUnsupported")
-        : t("agentExecute"),
-    formattedSteps,
+    ...(planOnly
+      ? [t("agentUnsupported")]
+      : mode === "personal"
+        ? [t("agentPersonal"), t("personalLimit")]
+        : [
+            mode === "auto"
+              ? t("autoRoute")
+              : t(privateVars ? "agentFile" : "agentSaved"),
+            t("agentPrepare", {
+              tag: release.tag_name,
+              database: mode === "auto" ? "$database" : database,
+              source:
+                "https://github.com/antgroup/ai-vision/releases/download/" +
+                release.tag_name,
+            }),
+            "https://github.com/antgroup/ai-vision/blob/develop/docs/version-info.md#upgrade-an-existing-installation",
+            ...(mode === "auto" ? [t("autoSafety")] : []),
+            t("agentExecute"),
+          ]),
+    t(mode === "personal" ? "personalVerify" : "verify"),
   ].join("\n\n")
   const content =
     method === "agent"
       ? prompt
       : [
-          ...cachedNotice,
+          ...notices,
           release.url,
           t("bashScope"),
-          ...(cliInstaller && supported && (team || mode === "kubernetes")
-            ? [t("installCLITitle"), t("installCLIText"), cliInstaller]
-            : []),
           formattedSteps,
           guides[mode],
         ].join("\n\n")
@@ -399,11 +483,15 @@ export function UpgradeGuide({
         />
       </summary>
       <div className="space-y-4 border-t p-4">
-        {cached && (
-          <p className="rounded-md bg-muted p-2.5 text-sm text-muted-foreground">
-            {cachedNotice[0]}
+        {notices.map((notice) => (
+          <p
+            key={notice}
+            role="note"
+            className="rounded-md bg-muted p-2.5 text-sm"
+          >
+            {notice}
           </p>
-        )}
+        ))}
         <div className="flex flex-wrap items-end gap-3">
           <label
             className="flex flex-col gap-1 text-xs text-muted-foreground"
@@ -440,6 +528,23 @@ export function UpgradeGuide({
               </select>
             </label>
           )}
+          {managed && (
+            <label
+              className="flex flex-col gap-1 text-xs text-muted-foreground"
+              htmlFor={id + "-config"}
+            >
+              {t("originalConfig")}
+              <select
+                id={id + "-config"}
+                className="rounded-md border bg-background px-2 py-1.5 text-sm text-foreground"
+                value={privateVars ? "file" : "saved"}
+                onChange={(e) => setPrivateVars(e.target.value === "file")}
+              >
+                <option value="saved">{t("savedConfig")}</option>
+                <option value="file">{t("privateConfig")}</option>
+              </select>
+            </label>
+          )}
         </div>
         <div
           className="flex flex-wrap gap-1"
@@ -460,16 +565,48 @@ export function UpgradeGuide({
           ))}
         </div>
         {method === "agent" ? (
-          <textarea
-            readOnly
-            aria-label={t("agent")}
-            className="max-h-80 min-h-40 w-full resize-y rounded-md border bg-muted/30 p-3 text-sm leading-relaxed"
-            value={prompt}
-          />
+          <div className="space-y-3">
+            <ol className="list-decimal space-y-1 ps-5 text-sm">
+              {handoff.map((text) => (
+                <li key={text}>{text}</li>
+              ))}
+            </ol>
+            <details>
+              <summary className="cursor-pointer text-sm font-medium">
+                {t("previewPrompt")}
+              </summary>
+              <textarea
+                readOnly
+                aria-label={t("agent")}
+                className="mt-2 max-h-80 min-h-40 w-full resize-y rounded-md border bg-muted/30 p-3 text-sm leading-relaxed"
+                value={prompt}
+              />
+            </details>
+          </div>
         ) : mode === "auto" ? (
           <p className="text-sm text-muted-foreground">{t("selectMode")}</p>
         ) : (
           <div className="space-y-3">
+            {managed && supported && (
+              <label
+                className="flex flex-col items-start gap-1 text-sm"
+                htmlFor={id + "-prepare"}
+              >
+                {t("hostCli")}
+                <select
+                  id={id + "-prepare"}
+                  className="max-w-full rounded-md border bg-background px-2 py-1.5 text-sm"
+                  value={legacy ? "legacy" : "prepare"}
+                  onChange={(e) => setLegacy(e.target.value === "legacy")}
+                >
+                  <option value="prepare">{t("capableCli")}</option>
+                  <option value="legacy">{t("legacyCli")}</option>
+                </select>
+                <span className="text-xs text-muted-foreground">
+                  {t("checkCapability")}
+                </span>
+              </label>
+            )}
             {cliInstaller && supported && (team || mode === "kubernetes") && (
               <details className="rounded-md border bg-muted/20 p-3">
                 <summary className="cursor-pointer text-sm font-medium">
@@ -491,7 +628,7 @@ export function UpgradeGuide({
               <p className="text-xs text-muted-foreground">{t("bashScope")}</p>
             )}
             <ol className="list-decimal space-y-3 ps-5 text-sm">
-              {steps.map(({ text, code, fallback }, index) => (
+              {steps.map(({ text, code }, index) => (
                 <li key={index} className="space-y-2 ps-1">
                   <p>{text}</p>
                   {code && (
@@ -499,19 +636,6 @@ export function UpgradeGuide({
                       code={code}
                       label={t("commandPreview", { step: index + 1 })}
                     />
-                  )}
-                  {fallback && (
-                    <details className="min-w-0 rounded-md border p-2.5">
-                      <summary className="cursor-pointer text-sm font-medium">
-                        {t("legacyPrepare")}
-                      </summary>
-                      <div className="mt-2">
-                        <CommandBlock
-                          code={fallback}
-                          label={t("legacyPrepare")}
-                        />
-                      </div>
-                    </details>
                   )}
                 </li>
               ))}

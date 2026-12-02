@@ -27,8 +27,8 @@ immutable product tag from `antgroup/ai-vision`. Get the matching CLI, manifest,
 checksums and pinned image variables from that same Release. Pass the verified
 `release-images.vars.yaml` (OceanBase CE) or `release-seekdb.vars.yaml` (seekdb)
 to `aiv cast --vars-file` to select the public digests. For an existing
-deployment, update the image overrides and release metadata in the original
-private vars file. The manifest binds
+deployment, follow the [existing installation upgrade steps](#upgrade-an-existing-installation)
+to preserve the original settings. The manifest binds
 `source_repository`, `release_tag` and `product_version` to the selected product tag.
 `daily` is a moving pointer to those versioned assets, not a product version or a
 CLI asset download tag.
@@ -46,11 +46,30 @@ release manifest and runtime image inspection cover the other components.
 
 ## Follow the upgrade guide
 
-Open the upgrade guide below the installed version or from the target release notes. If the catalog is offline, a previously verified target can still have a cached guide. Recheck the target and assets before acting on cached instructions. Select the existing deployment method and, for a distributed Docker or Compose deployment, the original datastore. The guide pins the immutable release tag and checks the release’s published asset names before offering commands.
+### Upgrade an existing installation
 
-- **With an agent**, copy the instructions into an agent with access to the deployment host. The instructions identify the target release, existing installation, backup requirements and post-upgrade checks. Keep credentials on that host.
-- **Manually**, copy the first-time installation command if you need an `aiv` binary on Linux or macOS. With a CLI that supports `aiv release prepare`, copy that short command to download and verify the target CLI, manifest and datastore variables. Expand the compatibility step for earlier CLI versions. Use the original deployment selectors and merge the required release overrides into the private configuration. After deployment, compare the version endpoint with the target and read back a previously recorded Trace.
-- The All-in-One installer binds its named volume to the existing release. To evaluate another release, create a separate instance with a new name, volume and unused ports. Cross-version migration of the existing volume requires a separately supported migration path. See the [Personal Edition guide](../deploy/all-in-one/README.md) and the [deployment Skill](https://github.com/ob-labs/ai-vision-skills/tree/main/skills/aivision-deploy).
+Start here from the target GitHub Release if the installed version has an older About page. On newer installations open **Help → Versions and updates → Upgrade to …**. Select the existing deployment method. Recheck the selected release on GitHub if the page shows a cached guide.
+
+1. **Identify the original instance.** Record its immutable target tag, current version, namespace, workdir or cluster context, datastore, persistent mounts and one readable Trace. Verify a recoverable backup for both application and telemetry data, including the SigNoz metastore. Resolve any mismatch shown under Diagnostics before changing the deployment.
+2. **Prepare that exact release.** For Docker or CLI-managed Compose, use the original datastore. For the supported Kubernetes flow, use OceanBase CE and the original cluster settings. Run `aiv release prepare --help` on the deployment host. If it lists `--base-vars`, use one of the following commands (replace the example tag):
+
+   ```bash
+   # A direct Docker cast using its saved configuration
+   aiv release prepare --version v0.6.1 --database seekdb
+
+   # An installation using a private variables file
+   aiv release prepare --version v0.6.1 --database ce --base-vars ./production.vars.yaml
+   ```
+
+   Both commands create a new directory such as `aiv-release-v0.6.1` containing the target CLI, verified manifest and `upgrade.vars.yaml`. The generated file selects the released service images and manifest. With `--base-vars` it also carries the original private values. Keep that file on the deployment host. Reconcile any higher-priority environment or command-line image overrides.
+
+   **Older or missing CLI.** Open the exact Stable, RC or Daily Release. Verify `install-aiv.sh` against its `SHA256SUMS` before running it on Linux or macOS, then check the installed binary's help. If it lacks `--base-vars`, use the page's older-CLI instructions, or prepare the host CLI archive, manifest, checksums and matching release vars from that tag using the [CLI release instructions](../aivision-cli/README.md#choosing-images-and-upgrading). Verify the selected files and manifest identity. Apply only the five service image digests and `AIVISION_RELEASE_MANIFEST_BASE64` to the original effective configuration. Preserve the database image, credentials, ports, volumes and trace history start. For a direct cast, keep the saved configuration and supply only these six release overrides. An RC tag identifies one candidate even when a different release is marked latest.
+3. **Upgrade the same instance.** Use the prepared CLI's `status` with the original selectors. Verify that the displayed resources and persistent mounts or PVCs belong to the installation. Run its `gauge` and `cast` with those same selectors and the prepared overrides during the maintenance window. The interactive guide supplies the commands for the chosen deployment.
+4. **Verify before switching the permanent CLI.** The version endpoint should report the target manifest and a responding backend whose component identity matches its own entry in that manifest. Open `/about` in the browser and check Diagnostics for the frontend too. Using the original account, read the recorded Trace, then send and read back a new Trace. For a manually installed CLI, the prepared kit includes `install-prepared-cli.sh` to back up and replace the original executable. For a package-managed installation follow its configured installation source. In a fresh terminal check the resolved path and exact target version.
+
+**With an agent**, copy the page's prompt to an agent running on the deployment host, or give it the target tag and this section. Ask it to inspect the installation, follow the matching path and report the manifest, component, CLI and Trace checks individually. Credentials stay on the host.
+
+**Personal All-in-One** supports a separate trial with a new instance name, volume and unused ports. The existing volume is bound to its release. Retaining its data across versions requires a separately validated migration and restore procedure. See the [Personal Edition guide](../deploy/all-in-one/README.md). For standalone Compose, source and private builds, use their original lifecycle and confirm compatibility with the maintainer.
 
 ## One Set of Product Release Notes
 

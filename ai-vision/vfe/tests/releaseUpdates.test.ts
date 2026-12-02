@@ -64,7 +64,7 @@ test("Daily compares date and numeric revision across records, independent of pu
   assert.equal(
     selectUpdate(install(n + ".10", "daily"), { ...history, truncated: true })
       .status,
-    "unknown"
+    "insufficientHistory"
   )
   assert.equal(selectUpdate(install(n, "stable"), history).target, null)
 })
@@ -105,7 +105,7 @@ test("Stable follows the designated latest, and unsupported or incomplete identi
   assert.equal(selectUpdate(install("0.6.1", "daily"), history).target, null)
   assert.equal(
     selectUpdate(install("0.6.1-rc.5", "rc"), history).status,
-    "unknown"
+    "insufficientHistory"
   )
 })
 
@@ -163,6 +163,6 @@ test("The stable-only response of an earlier server cannot advertise a Daily upg
   )
   assert.equal(
     selectUpdate(install("0.6.0-daily.20261123.2", "daily"), legacy).status,
-    "preview"
+    "insufficientHistory"
   )
 })

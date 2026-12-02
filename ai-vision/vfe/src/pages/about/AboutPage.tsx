@@ -85,16 +85,22 @@ export default function AboutPage() {
   const comparison = compareBuilds(frontend, backend)
   const installed = installedRelease(backend)
   const { status: suggestedStatus, target } = selectUpdate(installed, release)
+  const identityWarning =
+    installed &&
+    (comparison === "mixed" ||
+      comparison === "dirty" ||
+      comparison === "unknown")
+      ? t(`about.identityWarning.${comparison}`)
+      : undefined
   const status =
-    suggestedStatus === "current" && comparison !== "matched"
-      ? "unknown"
+    suggestedStatus === "current" && identityWarning
+      ? "manifestCurrent"
       : suggestedStatus
   const upgrade = status === "update" || status === "graduated" ? target : null
   const guideRef = useRef<HTMLDetailsElement | null>(null)
   // A saved catalog may identify a useful guide without confirming today's update status.
   const cachedGuide =
     ["idle", "disabled", "unavailable"].includes(release.status) &&
-    comparison === "matched" &&
     release.releases?.length
       ? selectUpdate(installed, { ...release, status: "available" }).target
       : null
@@ -248,31 +254,26 @@ export default function AboutPage() {
                     {t("about.installedNotesMissing")}
                   </p>
                 )}
-              {backend.status !== "loading" &&
-                (!installed ||
-                  comparison === "unknown" ||
-                  comparison === "dirty") && (
-                  <p className="text-xs text-muted-foreground">
-                    {t("about.installedUnknown")}{" "}
-                    {!installed && (
-                      <a
-                        href="https://github.com/antgroup/ai-vision/blob/develop/docs/version-info.md#verify-a-release-or-daily-deployment"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-primary hover:underline"
-                      >
-                        {t("about.manifestHelp")}
-                        <ExternalLink aria-hidden="true" className="size-3" />
-                      </a>
-                    )}
-                  </p>
-                )}
-              {comparison === "mixed" && (
+              {backend.status !== "loading" && !installed && (
+                <p className="text-xs text-muted-foreground">
+                  {t("about.installedUnknown")}{" "}
+                  <a
+                    href="https://github.com/antgroup/ai-vision/blob/develop/docs/version-info.md#verify-a-release-or-daily-deployment"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-primary hover:underline"
+                  >
+                    {t("about.manifestHelp")}
+                    <ExternalLink aria-hidden="true" className="size-3" />
+                  </a>
+                </p>
+              )}
+              {identityWarning && (
                 <p
                   role="note"
                   className="text-sm text-amber-700 dark:text-amber-400"
                 >
-                  {t("about.mixedHelp")}
+                  {identityWarning}
                 </p>
               )}
               <section
@@ -290,6 +291,7 @@ export default function AboutPage() {
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   {t(`about.updates.${status}`, {
                     version: target?.version,
+                    installed: installed?.product_version,
                     channel: installed
                       ? t(`about.channels.${installed.channel}`)
                       : "",
@@ -386,6 +388,7 @@ export default function AboutPage() {
               release={guide}
               detailsRef={guideRef}
               cached={Boolean(cachedGuide)}
+              identityWarning={identityWarning}
             />
           )}
           <ReleaseHistory

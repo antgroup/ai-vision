@@ -167,6 +167,7 @@ type UpdateStatus =
   | "current"
   | "ahead"
   | "preview"
+  | "insufficientHistory"
   | "unknown"
 export function selectUpdate(
   installed: InstalledRelease | null,
@@ -188,7 +189,7 @@ export function selectUpdate(
       ? result("update", release.latest)
       : result(delta < 0 ? "ahead" : "current")
   }
-  if (!release.releases) return result("preview")
+  if (!release.releases) return result("insufficientHistory")
   const base = current.split("-")[0]
   if (channel === "rc") {
     const stable = [release.latest, ...release.releases].find(
@@ -208,7 +209,7 @@ export function selectUpdate(
   )
   if (newest && compareVersions(newest.version, current) > 0)
     return result("update", newest)
-  if (release.truncated || !newest) return result("unknown")
+  if (release.truncated || !newest) return result("insufficientHistory")
   return result(
     compareVersions(current, newest.version) === 0 ? "current" : "ahead"
   )
