@@ -47,6 +47,23 @@ function catalogRevision(encoded: string | null | undefined): string | null {
   }
 }
 
+// Preserve the API's microseconds after normalizing any timezone offset.
+function catalogOrder(release: ReleaseState, requestId: string) {
+  let time = "0"
+  if (release.checked_at) {
+    const ms = Date.parse(release.checked_at)
+    const fraction = release.checked_at.match(/\.(\d+)/)?.[1] ?? ""
+    time =
+      "1" +
+      new Date(ms).toISOString().slice(0, -1) +
+      fraction.padEnd(6, "0").slice(3)
+  }
+  // If two responses describe the same instant, retain the complete catalog
+  // over a stable-only response, then prefer the more recently started check.
+  const detail = release.releases ? 2 : release.latest ? 1 : 0
+  return [time, detail, requestId].join("|")
+}
+
 function recordsOf(release: ReleaseState) {
   return release.releases ?? (release.latest ? [release.latest] : undefined)
 }
@@ -69,6 +86,7 @@ class UpdateStore {
   private state = initial
   private checkedOn = ""
   private cacheValue: string | null = null
+  private unsavedCatalog?: { encoded: string; order: string }
   private unsavedPreferences = new Map<string, string>()
   private pending: {
     controller: AbortController
@@ -116,10 +134,75 @@ class UpdateStore {
       this.set({ release: historyOnly(this.state.release) })
   }
 
-  private readCache() {
+  private latestCatalog() {
+    const legacy = stored(this.prefix + "result")
+    let encoded = legacy
+    let order: string | undefined
+    if (legacy) {
+      try {
+        const value = JSON.parse(legacy)
+        const result = parseReleaseResponse({ code: 0, data: value.release })
+        if (result.status === "available" || result.status === "no_release")
+          order = catalogOrder(result, "")
+      } catch {
+        encoded = null
+      }
+    }
+    const prefix = this.prefix + "catalog:"
+    try {
+      const keys = Object.keys(window.localStorage)
+        .filter((key) => key.startsWith(prefix))
+        .sort()
+        .reverse()
+      for (const key of keys) {
+        const candidateOrder = key.slice(prefix.length)
+        if (order !== undefined && order >= candidateOrder) break
+        const candidate = stored(key)
+        if (!candidate) continue
+        try {
+          const value = JSON.parse(candidate)
+          const result = parseReleaseResponse({ code: 0, data: value.release })
+          if (
+            typeof value.day !== "string" ||
+            typeof value.revision !== "string" ||
+            (result.status !== "available" && result.status !== "no_release") ||
+            catalogOrder(result, value.revision) !== candidateOrder
+          )
+            continue
+          encoded = candidate
+          order = candidateOrder
+          break
+        } catch {
+          /* Ignore malformed or obsolete entries independently. */
+        }
+      }
+    } catch {
+      /* A browser may block storage access. */
+    }
+    if (
+      this.unsavedCatalog &&
+      (order === undefined || this.unsavedCatalog.order > order)
+    )
+      return this.unsavedCatalog
+    return { encoded, order }
+  }
+
+  private discardOlderCatalogs(order: string) {
+    const prefix = this.prefix + "catalog:"
+    try {
+      for (const key of Object.keys(window.localStorage)) {
+        if (key.startsWith(prefix) && key.slice(prefix.length) < order)
+          window.localStorage.removeItem(key)
+      }
+    } catch {
+      /* Cleanup is optional when storage is read-only. */
+    }
+  }
+
+  private readCache(force = false) {
     try {
       if (this.pending) return
-      const catalog = stored(this.prefix + "result")
+      const catalog = this.latestCatalog().encoded
       const failure = stored(this.prefix + "failure")
       const previous = catalog ? JSON.parse(catalog) : null
       const failed = failure ? JSON.parse(failure) : null
@@ -127,7 +210,7 @@ class UpdateStore {
       // A success in another tab independently supersedes that failure.
       const useFailure = failed && failed.after === catalogRevision(catalog)
       const encoded = useFailure ? failure : catalog
-      if (!encoded || this.cacheValue === encoded) return
+      if (!encoded || (!force && this.cacheValue === encoded)) return
       const value = useFailure ? failed : previous
       if (!value || typeof value.day !== "string") return
       const release = parseReleaseResponse({ code: 0, data: value.release })
@@ -168,7 +251,8 @@ class UpdateStore {
     }
     if (
       event.key === this.prefix + "result" ||
-      event.key === this.prefix + "failure"
+      event.key === this.prefix + "failure" ||
+      event.key?.startsWith(this.prefix + "catalog:")
     )
       this.readCache()
   }
@@ -222,7 +306,9 @@ class UpdateStore {
   async check(automatic = false) {
     if (this.pending) return
     this.readCache()
-    const startingRevision = catalogRevision(stored(this.prefix + "result"))
+    const startingRevision = catalogRevision(this.latestCatalog().encoded)
+    const requestId =
+      Date.now().toString().padStart(16, "0") + Math.random().toString(36)
     const controller = new AbortController()
     const before = this.state.release
     this.pending = { controller, before, automatic }
@@ -264,15 +350,30 @@ class UpdateStore {
         : undefined
     const failed =
       release.status === "unavailable" || release.status === "disabled"
+    const order = catalogOrder(release, requestId)
+    const newest = this.latestCatalog()
+    if (!failed && newest.order !== undefined && newest.order > order) {
+      this.readCache(true)
+      return
+    }
     const encoded = JSON.stringify({
       day: this.checkedOn,
       release,
-      ...(failed
-        ? { after: startingRevision }
-        : { revision: Date.now().toString(36) + Math.random().toString(36) }),
+      ...(failed ? { after: startingRevision } : { revision: requestId }),
     })
-    if (save(this.prefix + (failed ? "failure" : "result"), encoded))
+    // Separate keys prevent a stale tab from clobbering a newer catalog even
+    // when both tabs observe the old cache before either writes.
+    const key = this.prefix + (failed ? "failure" : "catalog:" + order)
+    const persisted = save(key, encoded)
+    if (persisted) {
       this.cacheValue = encoded
+      if (!failed) {
+        this.unsavedCatalog = undefined
+        this.discardOlderCatalogs(this.latestCatalog().order ?? order)
+      }
+    } else if (!failed) {
+      this.unsavedCatalog = { encoded, order }
+    }
     this.set({
       release: history
         ? {
@@ -283,7 +384,7 @@ class UpdateStore {
           }
         : release,
     })
-    if (failed) this.readCache()
+    if (failed || persisted) this.readCache()
   }
 }
 

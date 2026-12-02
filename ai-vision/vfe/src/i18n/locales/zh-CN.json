@@ -38,9 +38,9 @@
     "installCLIText": "尚未安装 aiv 时，在部署主机上运行。官方安装器会安装到 ~/.local/bin 并为 Bash 或 zsh 配置 PATH。已安装的用户可以直接进入下方步骤。",
     "otherPlatforms": "Windows 远程客户端",
     "teamConfig": "沿用原数据库、卷、端口、命名空间、工作目录和 Trace 历史起点。核对备份与当前实例，已轮换的凭据和后来调整的设置以当前部署保存的值为准。",
-    "teamSelectors": "输入原工作目录的绝对路径、命名空间和原蓝图的绝对路径。原来使用内置蓝图时请留空。命令会核对保存的部署记录、现有容器归属及实际持久化挂载，通过后再要求确认。记录或挂载缺失时先恢复。",
+    "teamSelectors": "输入原工作目录的绝对路径、命名空间和原蓝图的绝对路径。原来使用内置蓝图时请留空。命令先把目标版本的 SigNoz 数据目录与运行中的容器核对，并锁定 CLI 托管数据库当前使用的镜像摘要。核对通过后才会要求确认升级。",
     "clusterConfig": "固定 Kubernetes 部署使用 OB Operator 管理的 OceanBase CE。保留原数据库镜像（OB_IMAGE）、Secrets、PVC、存储类和入口，并核对发布说明中的兼容要求。",
-    "clusterSelectors": "在原 CLI 主机执行。命令按集群 UID 和命名空间定位已保存的 config.json，比对集群实际公开地址、Ingress、数据库镜像和 PVC。校验失败时先恢复原设置，再继续升级。替换单副本会短暂中断服务。",
+    "clusterSelectors": "在原 CLI 主机执行。命令按集群 UID 和命名空间定位已保存的 config.json，比对集群实际公开地址、Ingress、托管入口的 HTTP/HTTPS NodePort、数据库镜像和 PVC。校验失败时先恢复原设置，再继续升级。替换单副本会短暂中断服务。",
     "verify": "输入原实例地址，核验发布清单和响应中的后端身份；在实际访问服务的浏览器打开 /about，确认前后端均匹配清单。核对运行镜像和挂载，用原账号读回升级前记录的 Trace，再写入并读回一条新 Trace。在部署主机验证长期使用的 CLI 路径和精确版本。",
     "modes": {
       "personal": "个人版 All-in-One · 独立试用",

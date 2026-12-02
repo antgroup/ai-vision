@@ -1316,6 +1316,14 @@ test("a saved opt-out survives opening the page and still permits manual checks"
 })
 
 const storagePrefix = "ai-vision:release-updates:v1:version-page-test:"
+function newestCatalogKey(storage: Storage) {
+  return (
+    Object.keys(storage)
+      .filter((key) => key.startsWith(storagePrefix + "catalog:"))
+      .sort()
+      .at(-1) ?? storagePrefix + "result"
+  )
+}
 
 test("yesterday's successful check remains readable but cannot declare the installation up to date", async () => {
   let calls = 0
@@ -1375,10 +1383,13 @@ test("returning to the page synchronizes opt-out from another tab before another
     await f.hide()
     window.localStorage.setItem(storagePrefix + "auto", "off")
     const saved = JSON.parse(
-      window.localStorage.getItem(storagePrefix + "result")!
+      window.localStorage.getItem(newestCatalogKey(window.localStorage))!
     )
     saved.day = new Date(2000, 0, 1).toDateString()
-    window.localStorage.setItem(storagePrefix + "result", JSON.stringify(saved))
+    window.localStorage.setItem(
+      newestCatalogKey(window.localStorage),
+      JSON.stringify(saved)
+    )
     await f.show()
     assert.equal(
       f.element.querySelector('[role="switch"]')?.getAttribute("aria-checked"),
@@ -1474,8 +1485,9 @@ test("a delayed check from a previous account session cannot overwrite the accou
     await act(async () => finish(releaseResponse()))
     assert.equal(calls, 2)
     assert.equal(
-      JSON.parse(window.localStorage.getItem(storagePrefix + "result")!).release
-        .latest.version,
+      JSON.parse(
+        window.localStorage.getItem(newestCatalogKey(window.localStorage))!
+      ).release.latest.version,
       "0.1.0"
     )
   } finally {
@@ -1605,6 +1617,91 @@ test("a verified cached Daily has both offline upgrade methods, while older rele
       f.region("Release notes")!.textContent ?? "",
       /Open upgrade guide/
     )
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a late successful check cannot roll back a newer API timestamp from another tab", async () => {
+  let finish!: (response: Response) => void
+  const newer = (await newerRelease().json()).data
+  newer.checked_at = "2026-12-02T13:00:00.000002Z"
+  const older = (await releaseResponse().json()).data
+  older.checked_at = "2026-12-02T14:00:00.000001+01:00"
+  const f = await fixture({
+    autoOff: true,
+    releaseFetch: () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve
+      }),
+  })
+  try {
+    await f.click("Check for updates")
+    window.localStorage.setItem(
+      storagePrefix + "result",
+      JSON.stringify({ day: new Date().toDateString(), release: newer })
+    )
+    await act(async () => {
+      finish(new Response(JSON.stringify({ code: 0, data: older })))
+    })
+    assert.match(f.region("Update status")!.textContent!, /Update available/)
+    await f.hide()
+    await f.show()
+    assert.match(f.region("Update status")!.textContent!, /Update available/)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("simultaneous writes converge when the newer success lands between a stale tab's read and write", async () => {
+  const instant = "2026-12-02T13:00:00Z"
+  const full = (await newerRelease().json()).data
+  full.releases = [full.latest]
+  full.checked_at = instant
+  const other = await fixture({
+    releaseFetch: async () =>
+      new Response(JSON.stringify({ code: 0, data: full })),
+  })
+  let concurrentKey: string
+  let concurrentValue: string
+  try {
+    concurrentKey = newestCatalogKey(window.localStorage)
+    concurrentValue = window.localStorage.getItem(concurrentKey)!
+  } finally {
+    await other.cleanup()
+  }
+
+  // Use the same instant with an offset, but a stable-only payload from an older backend.
+  const partial = (await releaseResponse().json()).data
+  partial.checked_at = "2026-12-02T14:00:00+01:00"
+  const f = await fixture({
+    autoOff: true,
+    releaseFetch: async () =>
+      new Response(JSON.stringify({ code: 0, data: partial })),
+  })
+  try {
+    const proto = Object.getPrototypeOf(window.localStorage)
+    const setItem = proto.setItem
+    let raced = false
+    proto.setItem = function (key: string, value: string) {
+      if (!raced && key.startsWith(storagePrefix + "catalog:")) {
+        raced = true
+        setItem.call(this, concurrentKey, concurrentValue)
+      }
+      return setItem.call(this, key, value)
+    }
+    await f.click("Check for updates")
+    assert.equal(raced, true)
+    assert.match(f.region("Update status")!.textContent!, /Update available/)
+    assert.deepEqual(
+      Object.keys(window.localStorage).filter((key) =>
+        key.startsWith(storagePrefix + "catalog:")
+      ),
+      [concurrentKey]
+    )
+    await f.hide()
+    await f.show()
+    assert.match(f.region("Update status")!.textContent!, /Update available/)
   } finally {
     await f.cleanup()
   }

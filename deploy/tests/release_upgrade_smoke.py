@@ -58,6 +58,17 @@ def run(baseline_dir, target_dir, runtime, summary, guide_dir=None):
     summary.update(namespace=namespace, backend='seekdb')
     baseline, target = str(baseline_dir / 'aiv'), str(target_dir / 'aiv')
     original = ['--namespace', namespace, '--workdir', str(runtime / 'work')]
+    if guide_dir:
+        # Exercise an original blueprint whose metastore is not a saved CLI override.
+        blueprint = runtime / 'original.yaml'
+        smoke.run('export-original-blueprint', [baseline, 'gen', '-o', str(blueprint)])
+        source = blueprint.read_text()
+        default_path = '${STATE_DIR}/signoz-metastore'
+        if source.count(default_path) != 1:
+            raise ValueError('published blueprint has an unexpected metastore default')
+        source = source.replace(default_path, '${STATE_DIR}/retained-metastore')
+        blueprint.write_text(source)
+        original.extend(['--file', str(blueprint)])
     upgrade = ['--target', 'docker', *original, '--vars-file', str(upgrade_vars)]
     server = smoke.run('docker-platform', ['docker', 'version', '--format', '{{.Server.Os}}/{{.Server.Arch}}'])
     summary['docker_platform'] = server.stdout.strip()
@@ -79,7 +90,7 @@ def run(baseline_dir, target_dir, runtime, summary, guide_dir=None):
     try:
         smoke.run('create-network', ['docker', 'network', 'create', '--label',
                   'aivision.deploy-smoke=' + namespace, values['DOCKER_NETWORK']])
-        for path in ('logs/be-runtime', 'logs/agentlens', 'state/signoz-metastore'):
+        for path in ('logs/be-runtime', 'logs/agentlens', 'state/retained-metastore' if guide_dir else 'state/signoz-metastore'):
             (runtime / 'work' / namespace / path).mkdir(parents=True)
         # First install uses environment and a flag with no private variables file.
         smoke.env.update(original_env)
@@ -97,7 +108,23 @@ def run(baseline_dir, target_dir, runtime, summary, guide_dir=None):
 
         if guide_dir:
             smoke.env['AIV_RELEASE_DIR'] = str(target_dir)
-            inputs = f"{runtime / 'work'}\n{namespace}\n\n{namespace}\n"
+            inputs = f"{runtime / 'work'}\n{namespace}\n{blueprint}\n{namespace}\n"
+            # Keep the namespace confirmation empty in the negative check: a
+            # regression must never change storage, even inside this fixture.
+            old_mount = 'source=${SIGNOZ_METASTORE_DIR},target=/var/lib/signoz'
+            if source.count(old_mount) != 1:
+                raise ValueError('published blueprint has an unexpected metastore mount')
+            other = runtime / 'different-metastore'
+            other.mkdir()
+            blueprint.write_text(source.replace(old_mount, f'source={other},target=/var/lib/signoz'))
+            try:
+                probe = smoke.run('version-page-reject-storage-drift', ['bash', str(guide_dir / 'cast.sh')],
+                                  stdin=f"{runtime / 'work'}\n{namespace}\n{blueprint}\n\n", check=False)
+                if probe.returncode == 0 or 'Upgrade stopped: target metastore bind differs from the running container' not in probe.stdout:
+                    raise AssertionError('guide did not detect the changed metastore before namespace confirmation')
+                summary['changed_metastore_rejected'] = True
+            finally:
+                blueprint.write_text(source)
             smoke.run('version-page-cast', ['bash', str(guide_dir / 'cast.sh')], stdin=inputs, timeout=1200)
         else:
             smoke.run('target-status', [target, 'status', *upgrade])
@@ -106,6 +133,8 @@ def run(baseline_dir, target_dir, runtime, summary, guide_dir=None):
         values.update(after)
         summary['target_health'] = smoke.healthy([target, 'status', '--target', 'docker', *original], 'upgraded-status')
         summary['target_images'] = smoke.images('target-images', require_pinned=True)
+        if summary['target_images']['platforms']['database'] != summary['initial_images']['platforms']['database']:
+            raise AssertionError('the running database image ID or platform changed across the upgrade')
         summary['target_version'] = trace.version()
         if guide_dir:
             result = smoke.run('version-page-verify', ['bash', str(guide_dir / 'verify.sh')], stdin=trace.origin + '\n')

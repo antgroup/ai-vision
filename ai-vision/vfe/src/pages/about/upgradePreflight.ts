@@ -1,8 +1,8 @@
 // Run on the original deployment host before invoking any CLI lifecycle command.
 // The probes inspect selected fields and never print saved vars or container env.
-const dockerPreflight = String.raw`import json, pathlib, subprocess, sys
+const dockerPreflight = String.raw`import json, os, pathlib, re, subprocess, sys, tempfile, textwrap
 
-mode, workdir, ns, database, blueprint = sys.argv[1:]
+mode, workdir, ns, database, blueprint, cli, *config = sys.argv[1:]
 backend = "seekdb" if database == "seekdb" else "oceanbase"
 
 def require(ok, message):
@@ -39,8 +39,6 @@ if mode == "docker":
         expected_managed = str(configured).strip().lower() not in ("false", "0", "no", "off")
         require(managed == expected_managed, "database ownership disagrees with saved settings")
     owner, service = "aivision.forge.namespace", "aivision.forge.component"
-    expected_meta = values.get("DATA_BACKEND_METASTORE_DIR", values.get("SIGNOZ_METASTORE_DIR", str(state / "signoz-metastore")))
-    expected_meta = expected_meta.replace("$" + "{STATE_DIR}", str(state))
 else:
     identity = saved(".compose-state.json")
     require(identity.get("namespace") == ns and pathlib.Path(identity["state_dir"]).resolve() == state and identity.get("backend") == backend, "restore the original Compose identity")
@@ -89,14 +87,140 @@ if not managed:
     require(values.get("OB_TENANT_PASSWORD") and values["OB_TENANT_PASSWORD"] == live.get("DB_PASSWORD"),
             "restore the current external database credential on this host")
 
+# Bind the override to the running image ID. Looking up the old tag could
+# select a newer image after a pull, including when IMAGE_PULL=always.
+db_pin = ""
+if managed:
+    db = resources["database"]
+    image_id, original = db["Image"], db["Config"]["Image"]
+    require(db["State"]["Running"] and re.fullmatch(r"sha256:[0-9a-f]{64}", image_id), "identify the running database image")
+
+    def repository(ref):
+        path, _, name = ref.split("@", 1)[0].rpartition("/")
+        repo = (path + "/" if path else "") + name.split(":")[0]
+        for prefix in ("docker.io/", "index.docker.io/"):
+            if repo.startswith(prefix):
+                repo = repo[len(prefix):]
+        return repo if "/" in repo else "library/" + repo
+
+    if "@" in original:
+        candidates = [original]
+    else:
+        image = inspect("image", image_id)
+        candidates = sorted({ref for ref in image.get("RepoDigests") or [] if repository(ref) == repository(original)})
+    require(len(candidates) == 1 and re.fullmatch(r"[a-z0-9][a-zA-Z0-9._/:-]*@sha256:[0-9a-f]{64}", candidates[0]),
+            "establish one immutable digest from the running database image's repository")
+    db_pin = candidates[0]
+    pinned = inspect("image", db_pin)
+    require(pinned.get("Id") == image_id, "the database digest does not resolve to the running image")
+    running_platform = pinned["Os"] + "/" + pinned["Architecture"]
+    if pinned.get("Variant"):
+        running_platform += "/" + pinned["Variant"]
+    default_platform = os.environ.get("DOCKER_DEFAULT_PLATFORM") or docker("version", "--format", "{{.Server.Os}}/{{.Server.Arch}}")
+    def platform(value):
+        return {"linux/arm64": "linux/arm64/v8", "linux/amd64": "linux/amd64/v1"}.get(value, value)
+    require(platform(default_platform) == platform(running_platform), "the target Docker platform differs from the running database image")
+
 def mount(role, destination):
     matches = [m for m in resources[role]["Mounts"] if m.get("Destination") == destination]
     require(len(matches) == 1, "missing persistent mount " + destination)
     return matches[0]
 
+def render_target(overrides):
+    # "generate" uses the target CLI's blueprint, saved namespace vars and final overrides.
+    # Files may contain credentials. Keep them private and discard them after reading.
+    with tempfile.TemporaryDirectory(prefix="aiv-upgrade-render-") as folder:
+        args = [cli, "generate", "--target", "compose", "--namespace", ns, "--workdir", workdir, "--output", folder]
+        if blueprint:
+            args.extend(["--file", blueprint])
+        run = subprocess.run(args + overrides, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        require(run.returncode == 0, "the target CLI could not render the selected blueprint and settings")
+        file = pathlib.Path(folder) / "compose.yaml"
+        # Compose config requires no daemon and resolves the generator's escaped literal dollars.
+        version = subprocess.run(["docker", "compose", "version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if version.returncode == 0:
+            compose = subprocess.run(["docker", "compose", "--env-file", os.devnull, "--file", str(file),
+                                      "--profile", "*", "config", "--format", "json"],
+                                     env={k:v for k,v in os.environ.items() if not k.startswith("COMPOSE_")},
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            require(compose.returncode == 0, "Docker Compose could not resolve the private target render")
+            return json.loads(compose.stdout)
+        # Standalone Docker hosts can read the same private product export using PyYAML.
+        try:
+            import yaml
+        except ImportError:
+            raise SystemExit("Upgrade stopped: reading the target render requires Docker Compose v2 or Python PyYAML")
+        model = yaml.safe_load(file.read_text())
+        require("x-aivision" in model, "use the original maintenance procedure for a non-product blueprint")
+        for entry in model["services"].values():
+            entry["image"] = entry.get("image", "").replace("$$", "$")
+        entry = model["services"]["data-backend"]
+        mounts = []
+        for spec in entry.get("volumes", []):
+            parts = spec.split(":")
+            require(len(parts) in (2, 3), "ambiguous data-backend mount in the target product render")
+            source, target = (v.replace("$$", "$") for v in parts[:2])
+            mounts.append({"source":source, "target":target, "type":"bind" if source.startswith("/") else "volume"})
+        entry["volumes"] = mounts
+        return model
+
+def read_blueprint(path):
+    source = pathlib.Path(path).read_text()
+    try:
+        import yaml
+    except ImportError:
+        # A Compose extension preserves the original YAML structure.
+        with tempfile.TemporaryDirectory(prefix="aiv-upgrade-blueprint-") as folder:
+            file = pathlib.Path(folder) / "compose.yaml"
+            file.write_text("name: aivprobe\nservices: {}\nx-blueprint:\n" + textwrap.indent(source, "  "))
+            run = subprocess.run(["docker", "compose", "--env-file", os.devnull, "--file", str(file), "config",
+                                  "--no-interpolate", "--format", "json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 env={k:v for k,v in os.environ.items() if not k.startswith("COMPOSE_")})
+            require(run.returncode == 0, "reading the original blueprint requires Docker Compose v2 or Python PyYAML")
+            return json.loads(run.stdout)["x-blueprint"]
+    try:
+        return yaml.safe_load(source)
+    except yaml.YAMLError:
+        raise SystemExit("Upgrade stopped: could not read the original deployment blueprint")
+
+original_bp = read_blueprint(blueprint) if mode == "docker" and blueprint else None
+if original_bp is not None:
+    # Docker expands component and host variables that the product Compose export omits.
+    common = set(original_bp.get("config", {}).get("vars", {})) | set(values) | {
+        "NAMESPACE", "SOURCE_ROOT", "WORKDIR", "STATE_DIR", "LOG_DIR", "ARTIFACT_DIR", "OB_IMAGE", "DATABASE_IMAGE"}
+    common -= {"COMPONENT", "COMPONENT_KIND", "COMPONENT_REPO", "COMPONENT_DIR", "CONTAINER_NAME"}
+    def require_global_template(value):
+        token = re.compile(r"\$\{([A-Za-z_][A-Za-z_0-9]*)\}")
+        require(isinstance(value, str) and "$" not in token.sub("", value) and set(token.findall(value)) <= common,
+                "use the original maintenance procedure for a component or environment-dependent Docker template")
+    signoz = [item for item in original_bp["components"] if item.get("name") == "signoz-ob"]
+    require(len(signoz) == 1, "identify the data-backend component in the original blueprint")
+    for spec in signoz[0].get("mounts", []) + signoz[0].get("volumes", []):
+        require_global_template(spec)
+
+    if managed:
+        entries = [c for c in original_bp["components"] if c.get("name") == "oceanbase"]
+        require(len(entries) == 1, "identify the original database blueprint component")
+        require_global_template(entries[0].get("image"))
+
+candidate = render_target(config + (["--var", "OB_IMAGE=" + db_pin] if db_pin else []))
+services = candidate["services"]
+require(("database" in services) == managed, "target database ownership differs from the running deployment")
+if managed:
+    for role in (["database", "database-initialize"] if database == "seekdb" else ["database"]):
+        service = services.get(role, {})
+        require(service.get("image") == db_pin and platform(service.get("platform") or default_platform) == platform(running_platform),
+                "the target " + role + " service will not use the running database image and platform")
+require("data-backend" in services, "could not identify the target data-backend service")
+target_mounts = [m for m in services["data-backend"].get("volumes", []) if m.get("target") == "/var/lib/signoz"]
+require(len(target_mounts) == 1 and target_mounts[0].get("type") == "bind", "target requires exactly one metastore bind")
+source = pathlib.Path(target_mounts[0]["source"])
 metastore = mount("data-backend", "/var/lib/signoz")
-require(metastore["Type"] == "bind" and pathlib.Path(expected_meta).is_absolute() and pathlib.Path(expected_meta).is_dir()
-        and pathlib.Path(metastore["Source"]).resolve() == pathlib.Path(expected_meta).resolve(), "metastore bind differs from original storage")
+require(source.is_absolute() and source.is_dir() and metastore["Type"] == "bind" and
+        pathlib.Path(metastore["Source"]).resolve() == source.resolve(), "target metastore bind differs from the running container")
+if mode == "compose":
+    require(pathlib.Path(expected_meta).resolve() == source.resolve(), "target metastore bind differs from the saved Compose project")
+
 if mode == "compose":
     runtime = mount("diagnosis", "/run/aivision")
     name = identity["volumes"]["runtime"]
@@ -111,7 +235,8 @@ if managed:
         expected_name = prefix + ns if mode == "docker" else identity["volumes"].get("database-data-" + str(index))
         require(name == expected_name, "unexpected database volume at " + destination)
         require(inspect("volume", name)["Name"] == name, "missing database volume")
-print("Verified existing " + ns + " containers and persistent storage.")`
+print("Verified existing " + ns + " containers and persistent storage.", file=sys.stderr)
+print(db_pin)`
 
 const kubernetesPreflight = String.raw`import hashlib, ipaddress, json, pathlib, subprocess, sys
 
@@ -147,6 +272,15 @@ ingress = get("ingress", "aivision")["spec"]
 tls = [(t.get("secretName"), t.get("hosts")) for t in ingress.get("tls") or []]
 require(ingress["ingressClassName"] == v["INGRESS_CLASS"] and ingress["rules"][0].get("host", "") == ingress_host
         and tls == ([(v["INGRESS_TLS_SECRET"], [ingress_host])] if v["PUBLIC_SCHEME"] == "https" else []), "ingress or TLS differs from saved settings")
+require(v["INGRESS_CONTROLLER"] in ("managed", "existing"), "unknown ingress controller mode")
+if v["INGRESS_CONTROLLER"] == "managed":
+    service = get("service", "aivision-ingress")["spec"]
+    expected = {"web": (80, int(v["INGRESS_HTTP_NODE_PORT"])), "websecure": (443, int(v["INGRESS_HTTPS_NODE_PORT"]))}
+    ports = service.get("ports") or []
+    require(service.get("type") == "NodePort" and len(ports) == len(expected)
+            and all(port.get("protocol", "TCP") == "TCP" for port in ports)
+            and {p["name"]: (p["port"], p.get("nodePort")) for p in ports} == expected,
+            "managed ingress NodePorts differ from saved settings; reconcile the live HTTP and HTTPS ports before upgrading")
 pvc = get("pvc", "signoz-metastore")
 require(pvc["status"]["phase"] == "Bound" and pvc["spec"]["volumeName"] and pvc["spec"]["storageClassName"] == v["STORAGE_CLASS"], "metastore PVC binding or storage class differs")
 require(get("obcluster", "oceanbase")["spec"]["observer"]["image"] == v["OB_IMAGE"], "database image differs")
@@ -234,9 +368,13 @@ export function castCommands(
           "PY",
         ]
       : [
-          `python3 - ${mode} "$AIV_WORKDIR" "$AIV_NAMESPACE" ${database} "$AIV_BLUEPRINT" <<'PY'`,
+          "check_existing_stack() {",
+          `python3 - ${mode} "$AIV_WORKDIR" "$AIV_NAMESPACE" ${database} "$AIV_BLUEPRINT" "$cli" "\${config[@]}" <<'PY'`,
           dockerPreflight,
           "PY",
+          "}",
+          'db_pin="$(check_existing_stack)"',
+          'if [[ -n "$db_pin" ]]; then config+=(--var "OB_IMAGE=$db_pin"); fi',
         ]),
     '"$cli" status "${selectors[@]}" || exit 1',
     'printf "%s\\n" "Verify that the selected resources and persistent storage belong to the existing installation."',

@@ -5,9 +5,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
+
+
+DB_PIN = "oceanbase/oceanbase-ce@sha256:" + "d" * 64
+DB_ID = "sha256:" + "b" * 64
 
 
 def recording_tool():
@@ -20,8 +25,22 @@ def recording_tool():
     if name == "aiv":
         if args == ["--version"]:
             print("aiv 0.6.1")
+        if args[0] == "generate":
+            if os.environ.get("TEST_RELEASE_AIV"):
+                sys.exit(subprocess.run([os.environ["TEST_RELEASE_AIV"], *args]).returncode)
+            output = Path(args[args.index("--output") + 1])
+            source = root / "meta"
+            if scenario.startswith("blueprint-"):
+                assert Path(args[args.index("--file") + 1]) == root / "original.yaml"
+            if scenario == "blueprint-new-source":
+                source = root / "NEW"
+            services = {"data-backend":{"volumes":[{"type":"bind", "source":str(source), "target":"/var/lib/signoz"}]}}
+            if not scenario.startswith("external"):
+                assert "OB_IMAGE=" + DB_PIN in args
+                services["database"] = {"image": "oceanbase/oceanbase-ce:latest" if scenario=="candidate-db-image-change" else DB_PIN}
+            (output / "compose.yaml").write_text(json.dumps({"services":services}))
         if args[0] == "cast":
-            if os.environ["TEST_MODE"] != "kubernetes":
+            if os.environ["TEST_MODE"] != "kubernetes" and "--file" not in args:
                 assert not Path("blueprint.yaml").exists()
             assert "AIV_VAR_PUBLIC_HOST" not in os.environ
         return
@@ -48,10 +67,30 @@ def recording_tool():
                 "status": {"phase": "Bound"},
             },
         }
+        if resource == "service":
+            assert scenario.startswith("managed-ingress-")
+            assert args[args.index("get") + 2] == "aivision-ingress"
+            assert args[args.index("--namespace") + 1] == os.environ["TEST_NS"]
+            if scenario == "managed-ingress-missing":
+                sys.exit(1)
+            objects["service"] = {"spec": {"type": "NodePort", "ports": [
+                {"name": "websecure", "port": 443, "nodePort": 31443 if scenario == "managed-ingress-https-drift" else 30443},
+                {"name": "web", "port": 80, "nodePort": 30180 if scenario == "managed-ingress-http-drift" else 30080},
+            ]}}
         print(json.dumps(objects[resource]))
         return
     mode = os.environ["TEST_MODE"]
     ns = os.environ["TEST_NS"]
+    if args[0] == "compose":
+        if os.environ.get("TEST_RELEASE_AIV"):
+            sys.exit(subprocess.run([os.environ["TEST_RELEASE_COMPOSE"], *args]).returncode)
+        if args != ["compose", "version"]:
+            source = Path(args[args.index("--file") + 1]).read_text()
+            if "--no-interpolate" in args:
+                print(json.dumps({"x-blueprint": json.loads(source.split("x-blueprint:\n", 1)[1])}))
+            else:
+                print(source)
+        return
     if args[0] == "ps":
         if scenario != "missing-containers":
             print(args[-1].split("=")[-1])
@@ -59,6 +98,18 @@ def recording_tool():
     if scenario == "missing-containers" or (args[0] == "volume" and scenario == "missing-volume"):
         sys.exit(1)
     key = args[-1]
+    if args[:2] == ["version", "--format"]:
+        print("linux/arm64" if scenario == "db-platform-change" else "linux/amd64")
+        return
+    if args[:2] == ["image", "inspect"]:
+        assert key in (DB_ID, DB_PIN), "a mutable database tag must not be resolved or pulled"
+        foreign = "mirror.example/other/oceanbase@sha256:" + "a" * 64
+        refs = [foreign] if scenario == "unresolved-db-image" else [foreign, DB_PIN]
+        if scenario == "ambiguous-db-image":
+            refs.append("oceanbase/oceanbase-ce@sha256:" + "f" * 64)
+        image_id = "sha256:" + "0" * 64 if key == DB_PIN and scenario == "different-db-image" else DB_ID
+        print(json.dumps([{"Id": image_id, "RepoDigests": refs, "Os": "linux", "Architecture": "amd64"}]))
+        return
     if args[0] == "volume":
         print(json.dumps([{"Name": key}]))
         return
@@ -90,7 +141,10 @@ def recording_tool():
             [
                 {
                     "Id": key,
-                    "Config": {"Labels": {owner: namespace, role: key}, "Env": db_env},
+                    "Image": DB_ID,
+                    "State": {"Running": True},
+                    "Config": {"Labels": {owner: namespace, role: key}, "Env": db_env,
+                               "Image": DB_PIN if scenario == "pinned-db-image" else "docker.io/oceanbase/oceanbase-ce:latest"},
                     "Mounts": mounts,
                 }
             ]
@@ -124,7 +178,10 @@ def run(command, mode, root, scenario, success):
             "containers": {k: k for k in keys},
         },
     )
-    write(state / "vars.json", {"SIGNOZ_METASTORE_DIR": str(root / "meta"), "OB_TENANT_PASSWORD": "current"})
+    values = {"SIGNOZ_METASTORE_DIR": str(root / "meta"), "OB_TENANT_PASSWORD": "current", "IMAGE_PULL": "always"}
+    if scenario == "pinned-db-image":
+        values["OB_IMAGE"] = DB_PIN
+    write(state / "vars.json", values)
     write(
         state / ".compose-state.json",
         {
@@ -203,7 +260,9 @@ def run(command, mode, root, scenario, success):
             "PUBLIC_HOST": "vision.example",
             "PUBLIC_PORT": "443",
             "INGRESS_CLASS": "edge",
-            "INGRESS_CONTROLLER": "existing",
+            "INGRESS_CONTROLLER": "managed" if scenario.startswith("managed-ingress-") else "existing",
+            "INGRESS_HTTP_NODE_PORT": "30080",
+            "INGRESS_HTTPS_NODE_PORT": "30443",
             "INGRESS_TLS_SECRET": "public-tls",
             "STORAGE_CLASS": "local",
             "OB_IMAGE": "existing/ob:custom",
@@ -220,6 +279,39 @@ def run(command, mode, root, scenario, success):
     (root / "blueprint.yaml").write_text("foreign local blueprint\n")
     (root / "calls").write_text("")
     inputs = [context, ns, ns] if mode == "kubernetes" else [str(wd), ns, "", ns]
+    if scenario.startswith("blueprint-"):
+        custom = root / "original.yaml"
+        mount = "type=bind,source=${SIGNOZ_METASTORE_DIR},target=/var/lib/signoz"
+        target_mount = mount
+        if scenario == "blueprint-new-source":
+            (root / "NEW").mkdir()
+            target_mount = mount.replace("${SIGNOZ_METASTORE_DIR}", str(root / "NEW"))
+        if scenario == "blueprint-ambient-source":
+            # The Compose product export drops this host key; Docker expands it.
+            target_mount = mount.replace("${SIGNOZ_METASTORE_DIR}", "${AIV_CHECK_PROBE}" + str(root / "meta"))
+        if os.environ.get("TEST_RELEASE_AIV"):
+            subprocess.run([os.environ["TEST_RELEASE_AIV"], "gen", "-o", str(custom)], check=True, capture_output=True)
+            source = custom.read_text().replace("SIGNOZ_METASTORE_DIR: ${STATE_DIR}/signoz-metastore", "SIGNOZ_METASTORE_DIR: " + str(root / "meta"))
+            custom.write_text(source.replace(mount, target_mount))
+        else:
+            write(custom, {"config": {"vars": {"SIGNOZ_METASTORE_DIR": str(root / "meta")}}, "components": [
+                {"name": "signoz-ob", "mounts": [target_mount]}, {"name": "oceanbase", "image": "${OB_IMAGE}"}]})
+        if scenario == "blueprint-db-component-image":
+            source = custom.read_text()
+            assert "${OB_IMAGE}" in source
+            custom.write_text(source.replace("${OB_IMAGE}", "${OB_IMAGE}${COMPONENT}", 1))
+        meta = json.loads((state / "meta.json").read_text())
+        meta["blueprint"] = str(custom)
+        write(state / "meta.json", meta)
+        if scenario == "blueprint-config-only":
+            values = json.loads((state / "vars.json").read_text())
+            del values["SIGNOZ_METASTORE_DIR"]
+            write(state / "vars.json", values)
+            # Exercise the supported no-PyYAML deployment-host path in every run.
+            wrapper = bin_dir / "python3"
+            wrapper.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + ' -S "$@"\n')
+            wrapper.chmod(0o755)
+        inputs[2] = str(custom)
     result = subprocess.run(
         ["bash", "-c", command],
         input="\n".join(inputs) + "\n",
@@ -231,21 +323,40 @@ def run(command, mode, root, scenario, success):
             "PATH": str(bin_dir) + ":" + os.environ["PATH"],
             "HOME": str(root),
             "TEST_HOST": str(root),
+            "AIV_CHECK_PROBE": "/different",
             "TEST_NS": ns,
             "TEST_MODE": mode,
             "TEST_CASE": scenario,
             "AIV_RELEASE_DIR": str(stage),
             "AIV_VAR_PUBLIC_HOST": "stale.example",
+            "DOCKER_DEFAULT_PLATFORM": "",
         },
     )
     assert (result.returncode == 0) == success, (mode, scenario, result.stdout, result.stderr)
     calls = [json.loads(line) for line in (root / "calls").read_text().splitlines()]
+    if scenario == "blueprint-db-component-image":
+        assert "original maintenance procedure" in result.stderr, (result.stdout, result.stderr)
+        assert not any(name == "aiv" and args[0] == "status" for name, args in calls)
+    if scenario == "blueprint-new-source":
+        assert "Upgrade stopped: target metastore bind differs from the running container" in result.stderr, (result.stdout,result.stderr)
+        assert not any(name == "aiv" and args[0] == "status" for name, args in calls)
+    if scenario == "blueprint-config-only":
+        assert any(name == "docker" and "--no-interpolate" in args for name, args in calls)
+    if scenario == "blueprint-ambient-source":
+        assert "component or environment-dependent Docker template" in result.stderr
+        assert not any(name == "aiv" and args[0] == "status" for name, args in calls)
+    for name, args in calls:
+        if name == "aiv" and args[0] == "generate":
+            assert not Path(args[args.index("--output") + 1]).exists(), "private render was retained"
     writes = [args for name, args in calls if name == "aiv" and args[0] in ("gauge", "cast")]
     assert [a[0] for a in writes] == (["gauge", "cast"] if success else []), (scenario, writes)
     if success:
         for args in writes:
+            managed_db = mode != "kubernetes" and not scenario.startswith("external")
+            overrides = [args[i + 1] for i, flag in enumerate(args) if flag == "--var"]
+            assert [v for v in overrides if v.startswith("OB_IMAGE=")] == (["OB_IMAGE=" + DB_PIN] if managed_db else [])
             if "upgrade-pins.args" in command:
-                assert args.count("--var") == 6 and "--vars-file" not in args
+                assert len(overrides) == 6 + int(managed_db) and "--vars-file" not in args
             else:
                 assert args[args.index("--vars-file") + 1] == str(stage / "upgrade.vars.yaml")
 
@@ -293,7 +404,8 @@ else:
     mode = sys.argv[1]
     command = sys.stdin.read()
     failures = (
-        ["missing-kube-state", "stale-origin", "wrong-tls-hosts"]
+        ["missing-kube-state", "stale-origin", "wrong-tls-hosts", "managed-ingress-healthy",
+         "managed-ingress-http-drift", "managed-ingress-https-drift", "managed-ingress-missing"]
         if mode == "kubernetes"
         else [
             "missing-state",
@@ -304,10 +416,15 @@ else:
             "swapped-volumes",
         ]
     )
+    if mode == "docker":
+        failures.extend(["blueprint-config-only", "blueprint-new-source", "blueprint-ambient-source"])
+    if mode == "docker":
+        failures.append("blueprint-db-component-image")
     if mode == "compose":
         failures.append("stale-state")
     if mode != "kubernetes":
-        failures.extend(["external-healthy", "external-stale"])
+        failures.extend(["external-healthy", "external-stale", "pinned-db-image", "unresolved-db-image",
+                         "ambiguous-db-image", "different-db-image", "db-platform-change", "candidate-db-image-change"])
     for name in ["healthy", "stale-overlay", "conflicting-alias", "missing-pin", "wrong-digest"] + failures:
         with tempfile.TemporaryDirectory() as tmp:
-            run(command, mode, Path(tmp).resolve(), name, name in ("healthy", "external-healthy"))
+            run(command, mode, Path(tmp).resolve(), name, name in ("healthy", "blueprint-config-only", "external-healthy", "managed-ingress-healthy", "pinned-db-image"))
