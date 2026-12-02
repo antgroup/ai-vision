@@ -28,6 +28,7 @@ export type SkillConfigSummary = Omit<SkillConfig, "raw">
 
 export interface SkillCallRef {
   name: string
+  version?: string
   derived: boolean
   traceId: string
   spanId: string

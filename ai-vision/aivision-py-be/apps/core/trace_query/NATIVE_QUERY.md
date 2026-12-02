@@ -183,6 +183,31 @@ An ordinary intermediate span is not recalled by this endpoint, so its missing
 ancestry cannot establish a Skill relation. The current Skill UI does not render
 a relation graph; this field must not be described as a complete dependency graph.
 
+Skill details read the optional runtime attributes `gen_ai.skill.description`,
+`agentic.skill.entry_path`, and `gen_ai.skill.version` (the Skill name is
+read from `agentic.tool.name`, then `gen_ai.skill.name`). The enhanced entry path
+must be a safe relative path. For an existing reader-gated entry-file match the
+UI can show the `skills/<name>/SKILL.md` suffix without the host prefix. A
+same-trace OTel span link can identify a related entry read or a file
+operation with `gen_ai.skill.resource.name` (already relative to the Skill
+directory) and `agentic.skill.file.action` (`read` or `execute`). The linked
+span supplies the operation result. Files whose source spans are missing, or
+whose correlation is not recorded, are omitted.
+
+Existing Agent plugins do not need an upgrade for this view. Imported
+configuration can supply a labelled configuration description, but never a
+runtime version. The card omits missing paths, versions, and files. A legacy
+derived load may link to a physical entry read; the derived span is not itself
+a file operation. Recognition evidence is shown for derived recognition or
+conflicting names, without changing which name the platform recognizes.
+
+Authenticated details can request `history_versions=true` together with
+`history_skill` on the existing Skill observations endpoint. In this mode
+the response pages the latest traceable call per explicitly reported version
+within the scoped Agent and time window, newest first. It exposes the
+original trace and span identifiers and does not infer a version from
+the imported configuration. Shared trace views do not query this endpoint.
+
 ## Storage trace pagination
 
 With a SigNoz version exposing `GET /api/v1/ai-vision/traces/page`, supported

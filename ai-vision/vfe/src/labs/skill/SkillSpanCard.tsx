@@ -1,5 +1,5 @@
-import { useQuery } from "@tanstack/react-query"
-import { Blocks, ChevronLeft } from "lucide-react"
+import { hashKey, useQuery } from "@tanstack/react-query"
+import { ArrowUpRight, Blocks, ChevronLeft } from "lucide-react"
 import {
   useCallback,
   useMemo,
@@ -11,9 +11,11 @@ import { useTranslation } from "react-i18next"
 import { useLocation } from "react-router-dom"
 
 import { LabsSection } from "@/components/labs/shared/LabsSection"
-import { TONE_TAG_CLASS } from "@/components/labs/shared/labsFormat"
 import { TraceTextContent } from "@/components/traces/shared/TraceTextContent"
-import { formatDurationMs } from "@/components/traces-otel/format"
+import {
+  formatDurationMs,
+  formatNanoTimestamp,
+} from "@/components/traces-otel/format"
 import { resolveToolSpanOutcome } from "@/components/traces-otel/spanContent"
 import { spanIO } from "@/components/traces-otel/spanIO"
 import { SpanTypedContent } from "@/components/traces-otel/SpanTypedContent"
@@ -34,16 +36,32 @@ import {
   listSkillCallHistory,
 } from "./skillApi"
 import {
+  conflictingSkillName,
   failedSkillReadName,
   resolveSkillDetailFields,
+  resolveSkillRelatedSpans,
   skillTraceHref,
+  type SkillRelatedFile,
 } from "./skillDisplay"
 
 const LINK_CLASS =
   "rounded-[6px] text-xs leading-5 text-[var(--color-labs)] underline decoration-[var(--color-border-labs)] underline-offset-4 hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-labs)]"
 
+const DISCLOSURE_CLASS =
+  "cursor-pointer rounded-md bg-[var(--color-bg-labs-tag)] px-2 py-1.5 text-[var(--color-labs)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-labs)]"
+
+/** Related-file chip: the whole row is the navigation target. */
+const FILE_CLASS =
+  "inline-flex max-w-full items-center gap-1 rounded-md border border-[var(--color-border-labs)] bg-[var(--color-bg-page)] px-2 py-1 text-left text-[var(--color-text-primary)]"
+
+const ROW_GRID_CLASS =
+  "grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 leading-5"
+
+type Translator = ReturnType<typeof useTranslation>["t"]
+
 export function SkillSpanCard({
   span,
+  traceSpans = [],
   spaceId,
   traceId,
   onSelectSpan,
@@ -53,10 +71,10 @@ export function SkillSpanCard({
   labsApi = true,
   children,
   detailHeader = false,
-  statusInContent = false,
   sourceInContent = false,
 }: {
   span: OTelSpan
+  traceSpans?: OTelSpan[]
   spaceId: string
   /** Current trace id; the drawer's call history uses it to tell in-trace
    * calls (locate) from other traces' (switch page). */
@@ -71,12 +89,12 @@ export function SkillSpanCard({
   overviewLinks?: boolean
   /** Gates the config / scan queries; public pages must pass false. */
   labsApi?: boolean
-  /** Shared tool IO owns the body when supplied by the span detail panel. */
+  /** Shared tool IO owns the arguments and output when supplied by the
+   * span detail panel. */
   children?: ReactNode
   /** The outer detail panel already presents span duration and errors. */
   detailHeader?: boolean
-  /** Hide the badge only when shared content actually presents the outcome. */
-  statusInContent?: boolean
+  /** The shared tool IO already lists the Skill source as a field. */
   sourceInContent?: boolean
 }) {
   const { t } = useTranslation()
@@ -112,39 +130,63 @@ export function SkillSpanCard({
   const outcomeOutput =
     callOutput !== undefined ? callOutput.value : reportedOutput
   const failedRead = failedSkillReadName(span, outcomeOutput)
+  const entryRead = fields.info.derived || Boolean(failedRead)
   const outcome = failedRead
     ? "error"
     : resolveToolSpanOutcome(span, outcomeOutput)
-  const failed = outcome === "error"
   const sharedContent =
     children !== undefined && children !== null && children !== false
   const rawArguments =
     !sharedContent && fields.rawArguments !== input ? fields.rawArguments : null
   const invocation =
     fields.invocation !== fields.rawName ? fields.invocation : null
-  const hasCallDetails = Boolean(
-    fields.info.id ||
-    invocation ||
-    fields.byteRange ||
-    fields.owner ||
-    fields.provider ||
-    fields.tags?.length ||
-    fields.phase ||
-    fields.tokens ||
-    fields.errorType ||
-    rawArguments ||
-    (detailHeader && durationMs !== null)
-  )
   const configs = labsApi ? (configQuery.data ?? []) : []
   const config = fields.info.name
     ? configs.find((item) => item.name === fields.info.name)
     : undefined
   const hasConfigDetails = Boolean(
-    config?.description ||
-    config?.allowedTools.length ||
-    config?.license ||
-    config?.compatibility
+    config?.allowedTools.length || config?.license || config?.compatibility
   )
+  const unreported = t("labs.skill.span.unreported")
+  const related = resolveSkillRelatedSpans(span, traceSpans)
+  const relatedCall = related.call
+  const relatedRead = related.read
+  // The other side of the explicit link: a native call without a reported
+  // entry path borrows the read's path, and a shape-derived read borrows the
+  // call's description.
+  const relatedDetail = resolveSkillDetailFields(
+    (relatedRead ?? relatedCall)?.attributes ?? {}
+  )
+  const entryPath = fields.entryPath ?? relatedDetail?.entryPath ?? null
+  // The imported config is the last resort and is labelled as such.
+  const configDescription = config?.description ?? null
+  const description =
+    fields.description ??
+    relatedDetail?.description ??
+    configDescription ??
+    unreported
+  const descriptionLabel =
+    !fields.description && !relatedDetail?.description && configDescription
+      ? "labs.skill.span.configDescription"
+      : "labs.skill.span.description"
+  const outcomeText = t(
+    outcome === "error"
+      ? entryRead
+        ? "labs.skill.span.readFailed"
+        : "labs.skill.span.failed"
+      : outcome === "ok"
+        ? entryRead
+          ? "labs.skill.span.readSucceeded"
+          : "labs.skill.span.completed"
+        : "labs.skill.span.unreported"
+  )
+  const conflictingName = conflictingSkillName(attrs, fields.info.name)
+  const versionAndFiles = {
+    version: fields.version,
+    entryRead,
+    files: related.files,
+    onSelectSpan,
+  }
 
   return (
     <LabsSection
@@ -154,28 +196,6 @@ export function SkillSpanCard({
       variant="detail"
       summary={
         <>
-          {!statusInContent && (
-            <span
-              className={cn(
-                "inline-flex h-5 items-center rounded-[6px] px-1 text-xs leading-5 font-normal",
-                failed
-                  ? TONE_TAG_CLASS.error
-                  : outcome === "ok"
-                    ? TONE_TAG_CLASS.success
-                    : TONE_TAG_CLASS.default
-              )}
-            >
-              {t(
-                failedRead
-                  ? "labs.skill.provenance.readError"
-                  : failed
-                    ? "labs.skill.span.failed"
-                    : outcome === "ok"
-                      ? "labs.skill.span.succeeded"
-                      : "spanContent.statusUnknown"
-              )}
-            </span>
-          )}
           {!detailHeader && durationMs !== null ? (
             <span className="text-[var(--color-text-description)]">
               {formatDurationMs(durationMs)}
@@ -207,85 +227,163 @@ export function SkillSpanCard({
         </>
       }
     >
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 rounded-md border border-[var(--color-border-labs)] bg-[var(--color-bg-page)] p-3 text-xs leading-5">
-        <Row label={t("labs.skill.span.skill")} value={fields.info.name} mono />
-        {!sourceInContent && (
-          <Row label={t("labs.skill.span.source")} value={fields.source} mono />
+      <dl
+        className={cn(
+          ROW_GRID_CLASS,
+          "rounded-md border border-[var(--color-border-labs)] bg-[var(--color-bg-page)] p-3 text-xs"
         )}
-        <Row label={t("labs.skill.span.rawName")} value={fields.rawName} mono />
+      >
+        <Row label={t("labs.skill.span.name")} value={fields.info.name} mono />
+        <Row label={t(descriptionLabel)} value={description} wrap />
+        <Row
+          label={t("labs.skill.span.entryPath")}
+          value={entryPath}
+          mono
+          wrap
+        />
+        <Row label={t("labs.skill.span.result")} value={outcomeText} />
       </dl>
 
-      {sharedContent ? (
-        children
-      ) : (
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs leading-5">
-          <FullTextRow label={t("labs.skill.span.input")} value={input} />
-          <FullTextRow label={t("labs.skill.span.output")} value={output} />
-        </dl>
-      )}
-
-      {hasCallDetails && (
-        <details className="text-xs" data-skill-call-details>
-          <summary className="cursor-pointer rounded-md bg-[var(--color-bg-labs-tag)] px-2 py-1.5 text-[var(--color-labs)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-labs)]">
-            {t("traceLabels.callInfo")}
-          </summary>
-          <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 leading-5">
+      <details className="text-xs" data-skill-call-details open>
+        <summary className="cursor-pointer rounded-md bg-[var(--color-bg-labs-tag)] px-2 py-1.5 text-[var(--color-labs)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-labs)]">
+          {t("traceLabels.callInfo")}
+        </summary>
+        <dl className={cn("mt-2", ROW_GRID_CLASS)}>
+          <Row
+            label={t("labs.skill.span.rawName")}
+            value={fields.rawName ?? span.name}
+            mono
+          />
+          <Row
+            label={t("labs.skill.span.callId")}
+            value={fields.callId ?? unreported}
+            mono
+          />
+          {fields.info.id !== fields.callId && (
             <Row
               label={t("labs.skill.span.toolId")}
               value={fields.info.id}
               mono
             />
+          )}
+          {!sourceInContent && (
             <Row
-              label={t("labs.skill.span.invocation")}
-              value={invocation}
+              label={t("labs.skill.span.source")}
+              value={fields.source}
               mono
             />
+          )}
+          <Row
+            label={t("labs.skill.span.invocation")}
+            value={invocation}
+            mono
+          />
+          <Row
+            label={t("labs.skill.span.byteRange")}
+            value={fields.byteRange}
+            mono
+          />
+          {detailHeader && durationMs !== null ? (
             <Row
-              label={t("labs.skill.span.byteRange")}
-              value={fields.byteRange}
-              mono
+              label={t("traceLabels.latency")}
+              value={formatDurationMs(durationMs)}
             />
-            {detailHeader && durationMs !== null ? (
-              <Row
-                label={t("traceLabels.latency")}
-                value={formatDurationMs(durationMs)}
-              />
-            ) : null}
-            <Row label={t("labs.skill.span.owner")} value={fields.owner} />
-            <Row
-              label={t("labs.skill.span.provider")}
-              value={fields.provider}
+          ) : null}
+          <Row label={t("labs.skill.span.owner")} value={fields.owner} />
+          <Row label={t("labs.skill.span.provider")} value={fields.provider} />
+          <Row
+            label={t("labs.skill.span.tags")}
+            value={fields.tags?.join(", ")}
+          />
+          <Row label={t("labs.skill.span.phase")} value={fields.phase} />
+          <TokenRow
+            label={t("labs.skill.span.inputTokens")}
+            value={fields.tokens?.input ?? null}
+          />
+          <TokenRow
+            label={t("labs.skill.span.outputTokens")}
+            value={fields.tokens?.output ?? null}
+          />
+          <TokenRow
+            label={t("labs.skill.span.totalTokens")}
+            value={fields.tokens?.total ?? null}
+          />
+          <Row
+            label={t("labs.skill.span.error")}
+            value={fields.errorType}
+            mono
+          />
+          {rawArguments !== null && (
+            <FullTextRow
+              label={t("labs.skill.span.rawArgs")}
+              value={rawArguments}
             />
-            <Row
-              label={t("labs.skill.span.tags")}
-              value={fields.tags?.join(", ")}
+          )}
+        </dl>
+        {sharedContent ? (
+          // Reuse the shared span viewer and its access controls.
+          children
+        ) : (
+          <dl className={cn("mt-2", ROW_GRID_CLASS, "gap-y-2")}>
+            <FullTextRow label={t("labs.skill.span.arguments")} value={input} />
+            <FullTextRow
+              label={t("labs.skill.span.outputText")}
+              value={output}
             />
-            <Row label={t("labs.skill.span.phase")} value={fields.phase} />
-            <TokenRow
-              label={t("labs.skill.span.inputTokens")}
-              value={fields.tokens?.input ?? null}
-            />
-            <TokenRow
-              label={t("labs.skill.span.outputTokens")}
-              value={fields.tokens?.output ?? null}
-            />
-            <TokenRow
-              label={t("labs.skill.span.totalTokens")}
-              value={fields.tokens?.total ?? null}
-            />
-            <Row
-              label={t("labs.skill.span.error")}
-              value={fields.errorType}
-              mono
-            />
-            {rawArguments !== null && (
-              <FullTextRow
-                label={t("labs.skill.span.rawArgs")}
-                value={rawArguments}
-              />
-            )}
           </dl>
+        )}
+      </details>
+
+      {entryRead || conflictingName ? (
+        <details className="text-xs" open>
+          <summary className={DISCLOSURE_CLASS}>
+            {t("labs.skill.span.evidence")}
+          </summary>
+          {entryRead ? (
+            <p className="py-2">
+              {t("labs.skill.span.pathEvidence", { result: outcomeText })}
+            </p>
+          ) : null}
+          {conflictingName ? (
+            <p className="py-2">
+              {t("labs.skill.span.nameConflict", {
+                name: fields.info.name,
+                conflictingName,
+              })}
+            </p>
+          ) : null}
+          {relatedCall && onSelectSpan && (
+            <button
+              type="button"
+              className={LINK_CLASS}
+              onClick={() => onSelectSpan(relatedCall.span_id)}
+            >
+              {t("labs.skill.span.relatedCall")}
+            </button>
+          )}
+          {relatedRead && onSelectSpan && (
+            <button
+              type="button"
+              className={LINK_CLASS}
+              onClick={() => onSelectSpan(relatedRead.span_id)}
+            >
+              {t("labs.skill.span.relatedRead")}
+            </button>
+          )}
         </details>
+      ) : null}
+
+      {labsApi && traceId && fields.info.name ? (
+        <SkillVersionAndFilesWithHistory
+          key={span.span_id}
+          spaceId={spaceId}
+          name={fields.info.name}
+          traceId={traceId}
+          onNavigateToTrace={onNavigateToTrace}
+          {...versionAndFiles}
+        />
+      ) : (
+        <SkillVersionAndFiles key={span.span_id} {...versionAndFiles} />
       )}
 
       {hasConfigDetails && (
@@ -293,14 +391,7 @@ export function SkillSpanCard({
           <summary className="cursor-pointer rounded-md bg-[var(--color-bg-labs-tag)] px-2 py-1.5 text-[var(--color-labs)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-labs)]">
             {t("labs.skill.drawer.metadata")}
           </summary>
-          <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 leading-5">
-            {config?.description ? (
-              <FullTextRow
-                label={t("labs.skill.span.description")}
-                value={config.description}
-                copy={false}
-              />
-            ) : null}
+          <dl className={cn("mt-2", ROW_GRID_CLASS)}>
             <Row
               label={t("labs.skill.span.allowedTools")}
               value={config?.allowedTools.join(", ")}
@@ -372,19 +463,7 @@ export function SkillSpanCard({
   )
 }
 
-// Same keys the overview page carries into trace deep links, so the drawer
-// fallback keeps the current space / window context.
-
-// Public trace pages do not provide private Agent/TimeFilter contexts.
-// Keep their consumers inside the Labs-only drawer branch.
-function SkillSpanConfigDrawer({
-  spaceId,
-  ...props
-}: Omit<ComponentProps<typeof SkillDrawer>, "stat"> & {
-  spaceId: string
-}) {
-  const { currentSpace } = useSpace()
-  const canManage = currentSpace?.role === 1
+function useSkillTraceScope(spaceId: string) {
   const { currentAgent } = useAgent()
   const {
     timeRange: globalTimeRange,
@@ -420,7 +499,6 @@ function SkillSpanConfigDrawer({
     timeRange,
     refreshTick,
   ])
-  const { skillName } = props
   const scanParams = {
     spaceId,
     agentProduct,
@@ -429,21 +507,6 @@ function SkillSpanConfigDrawer({
     to: window.to,
     agentUuid: searchParams.get("agent_uuid") || undefined,
   }
-  const statsQuery = useQuery({
-    queryKey: ["labs", "skill", "stats", scanParams, refreshTick],
-    queryFn: () => listSkillStats(scanParams),
-    enabled:
-      !!skillName &&
-      !!spaceId &&
-      !!agentProduct &&
-      (!!timeRange || (!!window.from && !!window.to)),
-  })
-  const data = statsQuery.data
-  // Open immediately with the stored config, then fill stats from the same
-  // observability window as the overview page.
-  const stat = skillName
-    ? (data?.skills.find((item) => item.name === skillName) ?? null)
-    : null
   // Fallback for hosts without in-page handlers: deep-link the called span.
   const traceHref = useCallback(
     (
@@ -463,6 +526,278 @@ function SkillSpanConfigDrawer({
     },
     [location.search, agentProduct, window]
   )
+  return { scanParams, refreshTick, traceHref }
+}
+
+type SkillVersionAndFilesProps = {
+  version: string | null
+  entryRead: boolean
+  files: SkillRelatedFile[]
+  onSelectSpan?: (spanId: string) => void
+}
+
+function SkillVersionAndFiles({
+  version,
+  entryRead,
+  files,
+  onSelectSpan,
+  history,
+  onToggle,
+}: SkillVersionAndFilesProps & {
+  history?: ReactNode
+  onToggle?: (open: boolean) => void
+}) {
+  const { t } = useTranslation()
+  if (!version && !history && !files.length) return null
+
+  return (
+    <details
+      className="text-xs"
+      open
+      onToggle={(event) => onToggle?.(event.currentTarget.open)}
+    >
+      <summary className={DISCLOSURE_CLASS}>
+        {t("labs.skill.span.versionsAndFiles")}
+      </summary>
+      {version ? (
+        <dl className={cn("py-2", ROW_GRID_CLASS)}>
+          <dt className="text-[var(--color-text-description)]">
+            {t("labs.skill.span.currentRunVersion")}
+          </dt>
+          <dd className="min-w-0 break-words whitespace-normal text-[var(--color-text-primary)]">
+            <span className="font-mono">{version}</span>
+            {" · "}
+            {t("labs.skill.span.runtimeReported")}
+          </dd>
+        </dl>
+      ) : null}
+      {history}
+      {files.length ? (
+        <>
+          <h4 className="font-medium">{t("labs.skill.span.relatedFiles")}</h4>
+          <ul className="space-y-1 py-1">
+            {files.map((file) => (
+              <li key={file.span.span_id}>
+                {onSelectSpan && !file.current ? (
+                  <button
+                    type="button"
+                    className={cn(
+                      FILE_CLASS,
+                      "hover:bg-[var(--color-bg-labs-tag)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-labs)]"
+                    )}
+                    onClick={() => onSelectSpan(file.span.span_id)}
+                    title={file.span.span_id}
+                  >
+                    {fileRow(file, t)}
+                    <ArrowUpRight
+                      className="size-3 shrink-0 text-[var(--color-labs)]"
+                      aria-hidden="true"
+                    />
+                  </button>
+                ) : (
+                  <span className={FILE_CLASS}>{fileRow(file, t)}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+          {entryRead && files.length === 1 ? (
+            <p className="py-1 text-muted-foreground">
+              {t("labs.skill.span.unverifiedFiles")}
+            </p>
+          ) : null}
+        </>
+      ) : null}
+    </details>
+  )
+}
+
+/** `<code>path</code> · <action outcome>`: `SKILL.md · 入口读取成功`. */
+function fileRow(file: SkillRelatedFile, t: Translator) {
+  const action = file.entry
+    ? "entryRead"
+    : file.action === "read"
+      ? "fileRead"
+      : "fileExecute"
+  const outcome =
+    file.result === "unknown"
+      ? "labs.skill.span.unreported"
+      : `labs.skill.span.${action}${file.result === "ok" ? "Succeeded" : "Failed"}`
+  return (
+    <>
+      <code className="break-all">{file.path}</code>
+      {" · "}
+      {t(outcome)}
+    </>
+  )
+}
+
+function SkillVersionAndFilesWithHistory({
+  spaceId,
+  name,
+  traceId,
+  onNavigateToTrace,
+  ...props
+}: SkillVersionAndFilesProps & {
+  spaceId: string
+  name: string
+  traceId: string
+  onNavigateToTrace?: (traceId: string, spanId?: string) => void
+}) {
+  const { t, i18n } = useTranslation()
+  const { scanParams, refreshTick, traceHref } = useSkillTraceScope(spaceId)
+  const [open, setOpen] = useState(true)
+  const [page, setPage] = useState(1)
+  const scopeKey = ["labs", "skill", "versions", scanParams, refreshTick, name]
+  const query = useQuery({
+    queryKey: [...scopeKey, page],
+    placeholderData: (previous, previousQuery) =>
+      previousQuery &&
+      hashKey(previousQuery.queryKey.slice(0, -1)) === hashKey(scopeKey)
+        ? previous
+        : undefined,
+    queryFn: () =>
+      listSkillCallHistory(
+        scanParams,
+        name,
+        {
+          page,
+          limit: 5,
+          status: "all",
+          provenance: "all",
+          sort: "recent",
+        },
+        true
+      ),
+    enabled: open && Boolean(spaceId && scanParams.agentProduct),
+  })
+  const unreported = t("labs.skill.span.unreported")
+  const { onSelectSpan } = props
+  const versions = query.data?.calls.filter((call) => call.version) ?? []
+  const history = versions.length ? (
+    <section className="space-y-1 py-2">
+      <h4 className="font-medium">{t("labs.skill.span.versionHistory")}</h4>
+      {query.isError && (
+        <button
+          type="button"
+          className={LINK_CLASS}
+          onClick={() => void query.refetch()}
+        >
+          {t("common.retry")}
+        </button>
+      )}
+      <ul className="space-y-1">
+        {versions.map((call) => {
+          const inCurrentTrace = call.traceId === traceId
+          const navigate =
+            inCurrentTrace && onSelectSpan
+              ? () => onSelectSpan(call.spanId)
+              : onNavigateToTrace
+                ? () => onNavigateToTrace(call.traceId, call.spanId)
+                : null
+          // `1.4.0 · 本次运行 · 11月30日 15:42`: the current run is called
+          // out by name instead of its trace id.
+          const label = [
+            call.version,
+            inCurrentTrace ? t("labs.skill.span.currentRun") : null,
+            call.timestamp
+              ? formatNanoTimestamp(call.timestamp, i18n.resolvedLanguage)
+              : unreported,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+          const content = (
+            <>
+              {label}
+              <ArrowUpRight
+                className="ml-0.5 inline size-3 align-text-bottom"
+                aria-hidden="true"
+              />
+            </>
+          )
+          return (
+            <li key={call.version} className="break-all">
+              {navigate ? (
+                <button
+                  type="button"
+                  className={LINK_CLASS}
+                  onClick={navigate}
+                  title={call.spanId}
+                >
+                  {content}
+                </button>
+              ) : (
+                <a
+                  className={LINK_CLASS}
+                  href={traceHref(call.traceId, call.spanId, call)}
+                >
+                  {content}
+                </a>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      <div className="flex gap-3">
+        {page > 1 && (
+          <button
+            type="button"
+            className={LINK_CLASS}
+            disabled={query.isPlaceholderData}
+            onClick={() => setPage(page - 1)}
+          >
+            {t("common.previous")}
+          </button>
+        )}
+        {query.data && page < query.data.totalPages && (
+          <button
+            type="button"
+            className={LINK_CLASS}
+            disabled={query.isPlaceholderData}
+            onClick={() => setPage(page + 1)}
+          >
+            {t("common.next")}
+          </button>
+        )}
+      </div>
+    </section>
+  ) : null
+
+  return (
+    <SkillVersionAndFiles {...props} history={history} onToggle={setOpen} />
+  )
+}
+
+// Same keys the overview page carries into trace deep links, so the drawer
+// fallback keeps the current space / window context.
+
+// Public trace pages do not provide private Agent/TimeFilter contexts.
+// Keep their consumers inside the Labs-only drawer branch.
+function SkillSpanConfigDrawer({
+  spaceId,
+  ...props
+}: Omit<ComponentProps<typeof SkillDrawer>, "stat"> & {
+  spaceId: string
+}) {
+  const { currentSpace } = useSpace()
+  const canManage = currentSpace?.role === 1
+  const { scanParams, refreshTick, traceHref } = useSkillTraceScope(spaceId)
+  const { agentProduct, timeRange, from, to } = scanParams
+  const { skillName } = props
+  const statsQuery = useQuery({
+    queryKey: ["labs", "skill", "stats", scanParams, refreshTick],
+    queryFn: () => listSkillStats(scanParams),
+    enabled:
+      !!skillName &&
+      !!spaceId &&
+      !!agentProduct &&
+      (!!timeRange || (!!from && !!to)),
+  })
+  const data = statsQuery.data
+  // Open immediately with the stored config, then fill stats from the same
+  // observability window as the overview page.
+  const stat = skillName
+    ? (data?.skills.find((item) => item.name === skillName) ?? null)
+    : null
   return (
     <SkillDrawer
       {...props}

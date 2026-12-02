@@ -46,6 +46,9 @@ const {
   nativeSkillName,
   resolveCountedSkillSpans,
   failedSkillReadName,
+  relativeSkillFilePath,
+  skillConfigVersion,
+  resolveSkillRelatedSpans,
   splitSkillFrontmatter,
   stripRepeatedTitleHeading,
 } = load<typeof import("../src/labs/skill/skillDisplay.ts")>(
@@ -79,6 +82,29 @@ test("native report falls back to agentic.skill.name for the title", () => {
   })
   assert.equal(info?.name, "code-review")
   assert.equal(info?.derived, false)
+})
+
+test("a native report reads gen_ai.skill.name before the legacy column", () => {
+  const attrs = {
+    ...TOOL,
+    "agentic.tool.type": "skill",
+    "gen_ai.skill.name": "code-review",
+    "agentic.skill.name": "legacy-name",
+  }
+  assert.equal(resolveSkillSpanInfo(attrs)?.name, "code-review")
+  assert.equal(nativeSkillName(attrs), "code-review")
+})
+
+test("a physical span attributed to a loaded Skill is a related file, not a call", () => {
+  // File-attribution spans carry gen_ai.skill.name with a builtin tool type.
+  const attrs = {
+    ...TOOL,
+    "gen_ai.skill.name": "data-retention",
+    "gen_ai.skill.resource.name": "references/retention-policy.md",
+    "agentic.skill.file.action": "read",
+  }
+  assert.equal(resolveSkillSpanInfo(attrs), null)
+  assert.equal(nativeSkillName(attrs), null)
 })
 
 test("aicoder storage columns report natively without tool type", () => {
@@ -463,6 +489,313 @@ test("input and output text surface from the observed columns", () => {
   })
   assert.equal(fields?.input, "---\nname: x\n---\nbody")
   assert.equal(fields?.output, "271")
+})
+
+// --- Detail card relations: entry read, call, and the files both anchor ----
+
+test("file paths are shown relative to the Skill directory", () => {
+  assert.equal(
+    relativeSkillFilePath("skills/deploy/references/x.md", "deploy"),
+    "references/x.md"
+  )
+  assert.equal(
+    relativeSkillFilePath("skills/deploy/SKILL.md", "deploy"),
+    "SKILL.md"
+  )
+  // A path outside the directory, or no Skill name, stays as reported.
+  assert.equal(
+    relativeSkillFilePath("docs/other/x.md", "deploy"),
+    "docs/other/x.md"
+  )
+  assert.equal(
+    relativeSkillFilePath("skills/deploy/SKILL.md", null),
+    "skills/deploy/SKILL.md"
+  )
+})
+
+test("an imported configuration version is read from the front matter or manifest entry", () => {
+  assert.equal(skillConfigVersion({ raw: { version: " 1.3.0 " } }), "1.3.0")
+  assert.equal(
+    skillConfigVersion({ raw: { entry: { version: "2.0.0" } } }),
+    "2.0.0"
+  )
+  assert.equal(skillConfigVersion({ raw: { version: 3 } }), null)
+  assert.equal(skillConfigVersion({ raw: { version: "   " } }), null)
+  assert.equal(skillConfigVersion({ raw: null }), null)
+  assert.equal(skillConfigVersion(null), null)
+})
+
+// The issue #77 mockup: a reported call, its entry-file read, a reference
+// read and a script run, all linked from the call.
+function linkedCallFixture() {
+  const call = {
+    trace_id: "trace-a",
+    span_id: "span-call-02",
+    name: "Skill",
+    status: { code: "OK", message: "" },
+    attributes: {
+      "agentic.tool.type": "skill",
+      "agentic.tool.name": "data-retention",
+      "gen_ai.skill.name": "data-retention",
+      "gen_ai.tool.call.id": "call-02",
+      "gen_ai.skill.description": "Apply the retention policy.",
+      "agentic.skill.entry_path": "skills/data-retention/SKILL.md",
+      "gen_ai.skill.version": "1.4.0",
+    },
+    links: [
+      { trace_id: "trace-a", span_id: "span-read-01" },
+      { trace_id: "trace-a", span_id: "span-ref-03" },
+      { trace_id: "trace-a", span_id: "span-run-04" },
+    ],
+  }
+  const read = {
+    trace_id: "trace-a",
+    span_id: "span-read-01",
+    name: "exec_command",
+    status: { code: "OK", message: "" },
+    attributes: {
+      ...TOOL,
+      "gen_ai.tool.name": "exec_command",
+      "gen_ai.tool.call.id": "call-02",
+      "gen_ai.tool.call.arguments": "cat skills/data-retention/SKILL.md",
+      "gen_ai.skill.name": "data-retention",
+      "gen_ai.skill.resource.name": "SKILL.md",
+      "agentic.skill.entry_path": "skills/data-retention/SKILL.md",
+      "agentic.skill.file.action": "read",
+    },
+    links: [{ trace_id: "trace-a", span_id: "span-call-02" }],
+  }
+  const reference = {
+    trace_id: "trace-a",
+    span_id: "span-ref-03",
+    name: "read_file",
+    status: { code: "OK", message: "" },
+    attributes: {
+      ...TOOL,
+      "gen_ai.tool.name": "read_file",
+      "gen_ai.skill.name": "data-retention",
+      "gen_ai.skill.resource.name": "references/retention-policy.md",
+      "agentic.skill.file.action": "read",
+    },
+  }
+  const script = {
+    trace_id: "trace-a",
+    span_id: "span-run-04",
+    name: "exec_command",
+    status: { code: "ERROR", message: "exit 1" },
+    attributes: {
+      ...TOOL,
+      "gen_ai.tool.name": "exec_command",
+      "gen_ai.skill.name": "data-retention",
+      "gen_ai.skill.resource.name": "scripts/check-capacity.py",
+      "agentic.skill.file.action": "execute",
+    },
+  }
+  const unlinked = {
+    trace_id: "trace-a",
+    span_id: "span-other-09",
+    name: "read_file",
+    status: { code: "OK", message: "" },
+    attributes: {
+      ...TOOL,
+      "gen_ai.skill.name": "data-retention",
+      "gen_ai.skill.resource.name": "references/encryption.md",
+      "agentic.skill.file.action": "read",
+    },
+  }
+  return { call, read, reference, script, unlinked }
+}
+
+test("detail rows read description, version and fingerprint from the gen_ai contract", () => {
+  const { call } = linkedCallFixture()
+  const fields = resolveSkillDetailFields(call.attributes)
+  assert.equal(fields?.description, "Apply the retention policy.")
+  assert.equal(fields?.version, "1.4.0")
+  assert.equal(fields?.entryPath, "skills/data-retention/SKILL.md")
+  assert.equal(fields?.fingerprint, null)
+  // The fingerprint is a file identity for Skills without a declared version.
+  const unversioned = resolveSkillDetailFields({
+    ...TOOL,
+    "agentic.tool.type": "skill",
+    "agentic.tool.name": "data-retention",
+    "agentic.skill.fingerprint": "sha256:9f2c1a7b4d6e",
+  })
+  assert.equal(unversioned?.version, null)
+  assert.equal(unversioned?.fingerprint, "sha256:9f2c1a7b4d6e")
+  // Malformed values are dropped rather than shown.
+  for (const value of ["sha256:xyz", "9f2c1a7b4d6e", "sha256:9f2c1a7b4d6e12345"]) {
+    assert.equal(
+      resolveSkillDetailFields({
+        ...TOOL,
+        "agentic.tool.type": "skill",
+        "agentic.tool.name": "data-retention",
+        "agentic.skill.fingerprint": value,
+      })?.fingerprint,
+      null,
+      value
+    )
+  }
+})
+
+test("a reported Skill call lists its linked entry read and files with relative paths and outcomes", () => {
+  const { call, read, reference, script, unlinked } = linkedCallFixture()
+  const related = resolveSkillRelatedSpans(call, [
+    call,
+    read,
+    reference,
+    script,
+    unlinked,
+  ])
+  assert.equal(related.call, null)
+  assert.equal(related.read, read)
+  assert.deepEqual(
+    related.files.map((file) => [
+      file.path,
+      file.action,
+      file.result,
+      file.entry,
+      file.current,
+    ]),
+    [
+      ["SKILL.md", "read", "ok", true, false],
+      ["references/retention-policy.md", "read", "ok", false, false],
+      ["scripts/check-capacity.py", "execute", "error", false, false],
+    ]
+  )
+})
+
+test("an entry-file read shows itself as the current file and borrows the linked call's files", () => {
+  const { call, read, reference, script, unlinked } = linkedCallFixture()
+  const related = resolveSkillRelatedSpans(read, [
+    call,
+    read,
+    reference,
+    script,
+    unlinked,
+  ])
+  assert.equal(related.call, call)
+  assert.equal(related.read, null)
+  assert.deepEqual(
+    related.files.map((file) => [
+      file.span.span_id,
+      file.path,
+      file.entry,
+      file.current,
+    ]),
+    [
+      ["span-read-01", "SKILL.md", true, true],
+      ["span-ref-03", "references/retention-policy.md", false, false],
+      ["span-run-04", "scripts/check-capacity.py", false, false],
+    ]
+  )
+})
+
+test("legacy derived Skill reports link to the physical read without fabricating a file operation", () => {
+  const fixture = linkedCallFixture()
+  const read = {
+    ...fixture.read,
+    name: "read",
+    links: [],
+    attributes: {
+      ...TOOL,
+      "agentic.tool.type": "builtin",
+      "gen_ai.tool.name": "read",
+      "gen_ai.tool.call.id": "call-02",
+      "gen_ai.tool.call.arguments": '{"path":"/home/user/.config/skills/data-retention/SKILL.md"}',
+    },
+  }
+  const call = {
+    ...fixture.call,
+    links: [{ trace_id: read.trace_id, span_id: read.span_id }],
+    attributes: {
+      ...TOOL,
+      "agentic.tool.type": "skill",
+      "agentic.tool.name": "data-retention",
+      "agentic.tool.derived": true,
+      "gen_ai.tool.call.id": "skill-load-call-02",
+      "agentic.tool.duration_ms": 0,
+    },
+  }
+  const related = resolveSkillRelatedSpans(call, [call, read, fixture.unlinked])
+  assert.equal(related.read, read)
+  assert.deepEqual(
+    related.files.map((file) => [file.span.span_id, file.path, file.current]),
+    [[read.span_id, "SKILL.md", false]]
+  )
+  assert.equal(resolveSkillRelatedSpans(read, [call, read]).call, call)
+  assert.deepEqual(
+    resolveSkillRelatedSpans(
+      {
+        ...call,
+        attributes: {
+          ...call.attributes,
+          "agentic.skill.entry_path": "skills/data-retention/SKILL.md",
+        },
+      },
+      []
+    ).files,
+    []
+  )
+})
+
+test("a file span without a reported or derivable path, or with an unsafe one, is not a related file", () => {
+  const { call } = linkedCallFixture()
+  const unpathed = {
+    trace_id: "trace-a",
+    span_id: "span-x",
+    name: "read_file",
+    attributes: { ...TOOL, "agentic.skill.file.action": "read" },
+  }
+  const absolute = {
+    ...unpathed,
+    span_id: "span-y",
+    attributes: {
+      ...TOOL,
+      "gen_ai.skill.resource.name": "/home/me/skills/data-retention/SKILL.md",
+      "agentic.skill.file.action": "read",
+    },
+  }
+  const actionless = {
+    ...unpathed,
+    span_id: "span-z",
+    attributes: {
+      ...TOOL,
+      "gen_ai.skill.resource.name": "skills/data-retention/SKILL.md",
+    },
+  }
+  const anchored = {
+    ...call,
+    links: [
+      { trace_id: "trace-a", span_id: "span-x" },
+      { trace_id: "trace-a", span_id: "span-y" },
+      { trace_id: "trace-a", span_id: "span-z" },
+    ],
+  }
+  const related = resolveSkillRelatedSpans(anchored, [
+    anchored,
+    unpathed,
+    absolute,
+    actionless,
+  ])
+  assert.deepEqual(related.files, [])
+})
+
+test("spans of another trace, or merely sharing the trace, never relate", () => {
+  const { call, read, reference } = linkedCallFixture()
+  // Same span id in another trace: link targets must match the trace too.
+  const foreignTrace = { ...read, trace_id: "trace-b", span_id: "span-foreign" }
+  const anchored = {
+    ...call,
+    links: [
+      { trace_id: "trace-b", span_id: "span-foreign" },
+      { trace_id: "trace-a", span_id: "span-absent" },
+    ],
+  }
+  // Present in the trace list but never linked: not evidence.
+  assert.deepEqual(
+    resolveSkillRelatedSpans(anchored, [anchored, foreignTrace, reference]),
+    { files: [], call: null, read: null }
+  )
 })
 
 // --- Usage merge: reads count, a covered native period does not ------------

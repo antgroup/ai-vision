@@ -578,8 +578,8 @@ export function SpanDetailPanel({
         />
         <SkillSpanCard
           detailHeader
-          statusInContent={statusInContent}
           sourceInContent={sourceInContent}
+          traceSpans={traceSpans}
           span={span}
           spaceId={spaceId}
           traceId={traceId}

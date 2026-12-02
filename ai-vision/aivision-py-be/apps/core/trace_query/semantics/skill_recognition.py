@@ -348,7 +348,9 @@ def _skill_span_info(span: dict) -> tuple[str, bool] | None:
 
     Native attributes are authoritative; the shape branch reads only this
     span's own arguments, never its result, and is gated to TOOL spans so
-    middleware narration never matches.
+    middleware narration never matches. Physical spans attributed to a loaded
+    Skill carry ``gen_ai.skill.name`` with a builtin tool type and never enter
+    the native branches: they are related files, not Skill calls.
     """
     attributes = span.get("attributes") if isinstance(span, dict) else None
     if not isinstance(attributes, dict):
@@ -358,9 +360,7 @@ def _skill_span_info(span: dict) -> tuple[str, bool] | None:
     if tool_type and tool_type.lower() == "skill":
         if _is_fallback_invocation(attributes):
             return None
-        name = _attribute_text(attributes, "agentic.tool.name") or _attribute_text(
-            attributes, "agentic.skill.name"
-        )
+        name = _reported_skill_name(attributes)
         derived = str(attributes.get("agentic.tool.derived", "")).strip().lower() in {
             "true",
             "1",
@@ -396,8 +396,10 @@ def _reported_skill_name(attributes: object) -> str | None:
         return None
     tool_type = _attribute_text(attributes, "agentic.tool.type")
     if tool_type and tool_type.lower() == "skill":
-        return _attribute_text(attributes, "agentic.tool.name") or _attribute_text(
-            attributes, "agentic.skill.name"
+        return (
+            _attribute_text(attributes, "agentic.tool.name")
+            or _attribute_text(attributes, "gen_ai.skill.name")
+            or _attribute_text(attributes, "agentic.skill.name")
         )
     return _attribute_text(attributes, "agentic.skill.name")
 

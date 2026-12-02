@@ -114,8 +114,11 @@ def _skill_call(
             pass
     if duration_ms is None and start_time is not None and end_time is not None and end_time >= start_time:
         duration_ms = (end_time - start_time).total_seconds() * 1000
+    reported_version = attributes.get("gen_ai.skill.version")
+    version = reported_version.strip() if isinstance(reported_version, str) else ""
     return {
         "name": name,
+        **({"version": version} if version and not failed_read else {}),
         "derived": derived or failed_read,
         "failedRead": failed_read,
         "traceId": str(span.get("trace_id") or trace_id or ""),
@@ -652,6 +655,14 @@ class SkillObservabilityView(APIView):
                 calls.sort(key=lambda call: _call_time_key(call, newest=False))
             elif order == "duration_desc":
                 calls.sort(key=lambda call: (call["durationMs"] is None, -(call["durationMs"] or 0), *_call_time_key(call)))
+            if request.query_params.get("history_versions") == "true":
+                by_version = {}
+                for call in sorted(calls, key=_call_time_key):
+                    version = call.get("version")
+                    if version and call["traceId"] and call["spanId"]:
+                        by_version.setdefault(version, call)
+                calls = list(by_version.values())
+                unfiltered_total = len(calls)
             total = len(calls)
             return success_response({"calls": calls[(page - 1) * limit:page * limit], "page": page, "limit": limit, "total": total, "unfilteredTotal": unfiltered_total, "totalPages": max(1, math.ceil(total / limit)), "complete": True, "spanCount": _span_total(scan), "from": from_ts, "to": to_ts, "agentProduct": agent_product})
         result["overview"]["availableTraces"] = _span_total(scan)

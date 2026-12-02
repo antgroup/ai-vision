@@ -16,6 +16,7 @@ from apps.core.tests.helpers import (
 from apps.core.trace_query.types import TraceQueryServiceError
 from apps.core.trace_query.langfuse.provider import LangfuseTraceProvider
 from apps.core.trace_query.service import TraceQueryService
+from apps.core.trace_query.semantics.skill_recognition import _native_skill_name
 from apps.core.views.labs_skill import (
     _sanitize_incoming,
     _scan_skill_window,
@@ -60,6 +61,30 @@ class SkillSpanInfoTests(SimpleTestCase):
     def test_aicoder_storage_columns_report_natively(self):
         span = {"attributes": {"agentic.skill.name": "deploy"}}
         self.assertEqual(_skill_span_info(span), ("deploy", False))
+
+    def test_native_report_reads_gen_ai_skill_name_before_the_legacy_column(self):
+        span = {
+            "attributes": {
+                **TOOL,
+                "agentic.tool.type": "skill",
+                "gen_ai.skill.name": "code-review",
+                "agentic.skill.name": "legacy-name",
+            }
+        }
+        self.assertEqual(_skill_span_info(span), ("code-review", False))
+        self.assertEqual(_native_skill_name(span["attributes"]), "code-review")
+
+    def test_file_attribution_span_is_not_a_skill_call(self):
+        # Physical spans under a loaded Skill carry gen_ai.skill.name with a
+        # builtin tool type: related files, never a second Skill call.
+        attributes = {
+            **TOOL,
+            "gen_ai.skill.name": "data-retention",
+            "gen_ai.skill.resource.name": "references/retention-policy.md",
+            "agentic.skill.file.action": "read",
+        }
+        self.assertIsNone(_skill_span_info({"attributes": attributes}))
+        self.assertIsNone(_native_skill_name(attributes))
 
     def test_plugin_reported_derived_boolean_is_preserved(self):
         span = {
@@ -1086,6 +1111,37 @@ class SkillConfigApiTests(SpaceKeyTestCase):
         self.assertEqual(response.json()["data"]["total"], 1)
         self.assertEqual(response.json()["data"]["calls"][0]["spanId"], "span-0")
         self.assertIs(response.json()["data"]["calls"][0].get("failedRead"), True)
+
+    def test_version_history_selects_latest_observed_call_per_version(self):
+        spans = [_skill_span(f"span-{index}", "root", "deploy", index) for index in range(4)]
+        for span, version in zip(spans, ["1.0", "1.0", "2.0"]):
+            span["attributes"]["gen_ai.skill.version"] = version
+        failed_read = _skill_span("failed-read", "root", "deploy", 5)
+        failed_read["status"] = {"code": "ERROR"}
+        failed_read["attributes"]["gen_ai.skill.version"] = "3.0"
+        spans.append(failed_read)
+
+        with patch("apps.core.views.labs_skill.get_default_trace_query_service") as factory:
+            factory.return_value.list_skill_spans.return_value = {
+                "spans": spans,
+                "spanMeta": {"totalItems": len(spans), "totalPages": 1, "page": 1, "limit": 500},
+            }
+            response = self.client.get(
+                f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations",
+                {
+                    "fromTimestamp": "2026-01-01T00:00:00Z",
+                    "toTimestamp": "2026-01-02T00:00:00Z",
+                    "history_skill": "deploy",
+                    "history_versions": "true",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        calls = response.json()["data"]["calls"]
+        self.assertEqual(
+            [(call["version"], call["spanId"]) for call in calls],
+            [("2.0", "span-2"), ("1.0", "span-1")],
+        )
 
     def test_history_orders_fractional_times_and_missing_measurements_last(self):
         spans = [_native_skill_span(name, "root", "deploy") for name in ["whole", "fractional", "unknown"]]

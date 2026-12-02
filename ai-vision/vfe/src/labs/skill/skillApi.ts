@@ -257,12 +257,14 @@ export async function fetchRegistrySkill(
 export async function listSkillCallHistory(
   params: SkillQueryParams,
   name: string,
-  filters: SkillHistoryFilters
+  filters: SkillHistoryFilters,
+  versionsOnly = false
 ): Promise<SkillHistoryPage> {
   const search = new URLSearchParams({
     agent_product: params.agentProduct,
     ...resolveScanWindow(params),
     history_skill: name,
+    ...(versionsOnly ? { history_versions: "true" } : {}),
     page: String(filters.page),
     limit: String(filters.limit),
     status: filters.status,
