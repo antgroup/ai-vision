@@ -1,0 +1,27 @@
+deploy/tests/seekdb_deploy_smoke.py
+  s_045c954dc08e15::t_1460ae49de7814 118-128,431-433,913
+aivision-cli/internal/cli/release.go
+  s_045c954dc08e15::t_2f6de71d17daef 93-96,98,144
+.github/workflows/seekdb-deploy-smoke.yml
+  s_045c954dc08e15::t_d71495c398173a 5-9,39,61,67-78
+  s_045c954dc08e15::t_17703b5fea6200 79
+deploy/tests/release_upgrade_smoke.py
+  s_045c954dc08e15::t_dccd3d419dbc59 30-31,43-48
+  s_045c954dc08e15::t_1460ae49de7814 1-29,32-42,49-158
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a317034873a781f599390eae33f5b27df21c1a35",
+  "prompts": {},
+  "sessions": {
+    "s_045c954dc08e15": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23493-869f-72e2-b2f4-ff8dcb900663",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}
