@@ -13,7 +13,7 @@ from zipfile import ZipFile
 
 COMPANION = "aivision-minimax-desktop"
 CORE = "aivision-minimax"
-TITLE = "AI Vision for MiniMax Code (Beta)"
+TITLE = "Ant AI Vision for MiniMax Code (Beta)"
 SIGN_IN_PROMPT = "Create an account or log in to continue"
 
 

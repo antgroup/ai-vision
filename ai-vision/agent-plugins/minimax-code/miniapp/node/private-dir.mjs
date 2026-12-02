@@ -63,6 +63,6 @@ export async function protectWindowsDir(path, credentialFiles = []) {
       { env: { ...process.env, AIVISION_MINIMAX_PRIVATE_DIR: path, AIVISION_MINIMAX_PRIVATE_FILES: credentialFiles.join(',') },
         windowsHide: true, timeout: 15000 });
   } catch {
-    throw new Error('AI Vision requires a private NTFS directory owned by the current Windows user.');
+    throw new Error('Ant AI Vision requires a private NTFS directory owned by the current Windows user.');
   }
 }

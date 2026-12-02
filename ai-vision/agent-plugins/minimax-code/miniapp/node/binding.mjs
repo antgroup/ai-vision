@@ -4,15 +4,20 @@ import { dirname, join, resolve } from 'node:path';
 
 import { protectWindowsDir } from './private-dir.mjs';
 
-export class BindingError extends Error {}
+export class BindingError extends Error {
+  constructor(message, code) {
+    super(message);
+    this.code = code;
+  }
+}
 
 function webUrl(value) {
   let url;
-  try { url = new URL(value); } catch { throw new BindingError('Invalid AI Vision URL.'); }
+  try { url = new URL(value); } catch { throw new BindingError('Invalid Ant AI Vision URL.'); }
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if (!(url.protocol === 'https:' || (loopback && url.protocol === 'http:')) ||
       url.username || url.password || url.search || url.hash) {
-    throw new BindingError('Use HTTPS for AI Vision, or HTTP on loopback, without credentials or query parameters.');
+    throw new BindingError('Use HTTPS for Ant AI Vision, or HTTP on loopback, without credentials or query parameters.');
   }
   return url.href.replace(/\/$/, '');
 }
@@ -43,9 +48,13 @@ async function post(base, path, bearer, body) {
     headers: { authorization: 'Bearer ' + bearer, 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
-  if (!response.ok) throw new BindingError('AI Vision rejected the request (HTTP ' + response.status + ').');
+  if (!response.ok) {
+    const invalidGrant = path === '/openapi/v1/agent-installations/exchange' && [401, 403].includes(response.status);
+    throw new BindingError('Ant AI Vision rejected the request (HTTP ' + response.status + ').',
+      invalidGrant ? 'invalid_installation_grant' : undefined);
+  }
   const reply = await response.json();
-  if (reply.code !== 0 || !reply.data) throw new BindingError('AI Vision rejected the request.');
+  if (reply.code !== 0 || !reply.data) throw new BindingError('Ant AI Vision rejected the request.');
   return reply.data;
 }
 
@@ -143,7 +152,7 @@ export function bindings({ profile, ingestConfig, dataDir }) {
       const result = await post(config.base_url, '/openapi/v1/agents/' + config.agent_uuid + '/installation-complete',
         config.agent_credential, {});
       if (result.space_id !== config.space_id || result.agent_uuid !== config.agent_uuid || result.status !== 1) {
-        throw new BindingError('AI Vision did not confirm this installation.');
+        throw new BindingError('Ant AI Vision did not confirm this installation.');
       }
     } catch (error) {
       // Preserve the exchanged credential for retry. Remove only our private

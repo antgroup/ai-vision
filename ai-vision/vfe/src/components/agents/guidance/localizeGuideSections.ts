@@ -86,6 +86,7 @@ const GUIDE_TEXT_KEYS = [
   "requirements.python",
   "requirements.node",
   "requirements.minimaxCli",
+  "requirements.minimaxNode",
   "requirements.hermes",
   "requirements.sourceLabel",
   "requirements.source",
@@ -158,7 +159,13 @@ export function localizeGuideSections(
           items: section.items.map((item) => ({
             ...item,
             label: translate(item.label),
-            value: translate(item.value),
+            value:
+              guide.plugin_key === "minimax-code" &&
+              item.label === "Node.js" &&
+              keysBySource.get(item.value) ===
+                "agentAccess.guide.requirements.node"
+                ? t("agentAccess.guide.requirements.minimaxNode")
+                : translate(item.value),
           })),
         }
       case "verification":

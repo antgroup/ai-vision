@@ -44,11 +44,29 @@ function messageText(message) {
     .map(part => part.text).join('\n').slice(0, maxAttributeBytes);
 }
 
-function messageAttribute(role, content, mode) {
-  if (mode === 'privacy') return boundedJson([{ role, content: '[REDACTED]' }]);
-  const payload = [{ role, content }];
-  return Buffer.byteLength(JSON.stringify(payload)) <= maxAttributeBytes
-    ? JSON.stringify(payload) : JSON.stringify([{ role, content: '[TRUNCATED]' }]);
+function messageAttribute(messages, mode) {
+  if (!messages?.length) return undefined;
+  const payload = messages.map(message => ({
+    role: message.role === 'toolResult' ? 'tool' : message.role,
+    tool_call_id: message.role === 'toolResult' ? textValue(message.toolCallId) : undefined,
+    content: mode === 'privacy' ? '[REDACTED]' : messageText(message),
+  }));
+  const encoded = JSON.stringify(payload);
+  if (Buffer.byteLength(encoded) <= maxAttributeBytes) return encoded;
+  // Keep the order and tool-call links even when result text exceeds the attribute limit.
+  const marker = '[TRUNCATED]';
+  const compact = payload.map(message => ({ ...message, content: marker }));
+  let available = maxAttributeBytes - Buffer.byteLength(JSON.stringify(compact));
+  if (available < 0) return JSON.stringify([{ role: payload[0].role, content: marker }]);
+  const markerBytes = Buffer.byteLength(JSON.stringify(marker));
+  for (const [index, message] of payload.entries()) {
+    const extra = Buffer.byteLength(JSON.stringify(message.content)) - markerBytes;
+    if (extra <= available) {
+      compact[index].content = message.content;
+      available -= extra;
+    }
+  }
+  return JSON.stringify(compact);
 }
 
 function toolName(value) {
@@ -223,8 +241,8 @@ function generationSpan(row, diagnostic, completion, input, defaultModel, ctx, p
       'gen_ai.response.finish_reasons': reason ? [reason] : undefined,
       'gen_ai.provider.name': provider,
       'agentic.llm.duration_ms': duration ?? (recordedStart !== undefined && completionTime >= start ? end - start : undefined),
-      'gen_ai.input.messages': input ? messageAttribute(input.role === 'toolResult' ? 'tool' : 'user', messageText(input), ctx.mode) : undefined,
-      'gen_ai.output.messages': phaseOnly ? undefined : messageAttribute('assistant', messageText(message), ctx.mode),
+      'gen_ai.input.messages': messageAttribute(input, ctx.mode),
+      'gen_ai.output.messages': phaseOnly ? undefined : messageAttribute([message], ctx.mode),
       ...usageAttributes(message.usage, reason),
     },
   });
@@ -290,11 +308,11 @@ export function buildTrace({
   const phaseFor = ({ timestamp, model }) => phases.filter(phase => (
     timestamp >= phase.start && timestamp <= (phase.end ?? ctx.end) && model === phase.model
   ));
-  let input;
+  let input = [];
   const modelRows = new Set();
   for (const row of current) {
     const { message } = row;
-    if (message.role === 'user' || message.role === 'toolResult') input = message;
+    if (message.role === 'user' || message.role === 'toolResult') input.push(message);
     if (message.role !== 'assistant' || modelRows.has(row.message_id)) continue;
     modelRows.add(row.message_id);
     // Stream display IDs and native history IDs use different namespaces.
@@ -304,7 +322,7 @@ export function buildTrace({
     if (phase) usedPhases.add(phase.key);
     const child = generationSpan(row, timing.get(row.message_id), byMessage.get(row.message_id), input, defaultModel, ctx, phase);
     if (child) children.push(child);
-    input = undefined;
+    input = [];
   }
   for (const phase of phases) {
     if (usedPhases.has(phase.key) || current.some(row => row.message.role === 'assistant' && phaseFor(row.message).includes(phase))) continue;
@@ -327,8 +345,8 @@ export function buildTrace({
       'gen_ai.operation.name': 'invoke_agent',
       'gen_ai.agent.name': product,
       'agentic.turn.trigger': trigger,
-      'gen_ai.input.messages': prompt ? messageAttribute('user', messageText(prompt), mode) : undefined,
-      'gen_ai.output.messages': lastMessage ? messageAttribute('assistant', messageText(lastMessage), mode) : undefined,
+      'gen_ai.input.messages': prompt ? messageAttribute([prompt], mode) : undefined,
+      'gen_ai.output.messages': lastMessage ? messageAttribute([lastMessage], mode) : undefined,
     },
   });
   for (const span of children) {
@@ -368,17 +386,19 @@ function scopedObservationSubject(authorization, config) {
   if (claims?.v !== 2 || claims.sp !== config.space_id ||
       claims.aid !== config.agent_uuid || claims.ap !== product ||
       typeof claims.u !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(claims.u)) {
-    throw new Error('Received an invalid AI Vision ingest identity; reinstall to reconnect');
+    throw new Error('Received an invalid Ant AI Vision ingest identity; reinstall to reconnect');
   }
   return claims.u;
 }
 
 /** The installer-provisioned credential is exchanged for scoped OTLP authorization. */
 export async function exportTrace(trace, ingestConfigPath, bindingCurrent) {
-  const config = JSON.parse(await readFile(ingestConfigPath, 'utf8'));
+  const source = await readFile(ingestConfigPath, 'utf8');
+  const config = JSON.parse(source);
+  if (bindingCurrent && !bindingCurrent(config)) throw new Error('Ant AI Vision installation changed before authorization');
   const endpoint = config.endpoint.replace(/\/$/, '').replace(/\/v1\/(traces|logs|metrics)$/, '') + '/v1/traces';
   const { ingestHeaders } = await sharedModule('ingest-auth.mjs');
-  const headers = await ingestHeaders(ingestConfigPath, endpoint)();
+  const headers = await ingestHeaders(ingestConfigPath, endpoint, {}, source)();
   const identity = scopedObservationSubject(headers.Authorization, config);
   const labels = attributes({ 'user.id': identity, 'ant.username': identity });
   const resourceSpans = trace.request.resourceSpans.map(resource => ({
@@ -388,15 +408,15 @@ export async function exportTrace(trace, ingestConfigPath, bindingCurrent) {
       spans: scope.spans.map(span => ({ ...span, attributes: [...span.attributes, ...labels] })),
     })),
   }));
-  if (bindingCurrent && !bindingCurrent()) throw new Error('AI Vision installation changed before export');
+  if (bindingCurrent && !bindingCurrent()) throw new Error('Ant AI Vision installation changed before export');
   const response = await fetch(endpoint, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
     headers: { ...headers, 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...trace.request, resourceSpans }),
   });
-  if (!response.ok) throw new Error('AI Vision trace ingestion failed (HTTP ' + response.status + ')');
+  if (!response.ok) throw new Error('Ant AI Vision trace ingestion failed (HTTP ' + response.status + ')');
   const result = await response.json();
   if (Number(result?.partialSuccess?.rejectedSpans ?? 0) > 0) {
-    throw new Error('AI Vision reported rejected spans');
+    throw new Error('Ant AI Vision reported rejected spans');
   }
 }

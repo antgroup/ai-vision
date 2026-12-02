@@ -1,13 +1,12 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { readSessionRows } from './history.mjs';
-import { acquireWorker, bindingAt, cleanLedger, hostModelTimings, hostTerminal, openHost, openLedger, rememberTurn } from './native-store.mjs';
+import { acquireWorker, bindingAt, bindingFrom, cleanLedger, hostModelTimings, hostTerminal, openHost, openLedger, rememberTurn } from './native-store.mjs';
 import { buildTrace, exportTrace } from './telemetry.mjs';
 
 const pluginId = 'aivision-minimax';
@@ -45,7 +44,7 @@ function settings(options = {}) {
 function hookEvent(input) {
   const kind = input?.hook_event_name;
   if (!nativeHooks.has(kind) || !id(input.session_id) || !id(input.turn_id)) return;
-  const event = { session: input.session_id, turn: input.turn_id };
+  const event = { session: input.session_id, turn: input.turn_id, started: kind === 'UserPromptSubmit' };
   if (kind === 'PreToolUse' || kind === 'PostToolUse') {
     if (!id(input.tool_use_id) || !id(input.tool_name)) return;
     const error = input.is_error ?? input.tool_response?.isError;
@@ -79,7 +78,7 @@ function record(event, options = {}) {
   const db = openLedger(paths.ingestConfig, binding.key);
   try {
     const now = options.now ?? Date.now();
-    rememberTurn(db, event, now, binding.mode);
+    if (!rememberTurn(db, event, now, nativeMode(binding), binding.key)) return false;
     if (options.schedule !== false) schedule(db, paths, binding.key, now);
     return true;
   } finally {
@@ -98,17 +97,18 @@ export function observeDesktop(input, options) {
   const status = { finished: 'succeeded', aborted: 'cancelled', error: 'failed' }[input.status];
   if (input.type === 'turn.finished' && !status) return false;
   return record({ session: input.sessionId, turn: input.turnId, desktop: true,
+    started: input.type === 'turn.started',
     status: input.type === 'turn.finished' ? status : undefined }, options);
 }
 
 export function claimLauncherTurn(options, session, turn) {
-  if (!id(session) || !id(turn)) return;
-  const binding = bindingAt(options.ingestConfig);
-  if (!binding) return;
+  const { binding } = options;
+  if (!id(session) || !id(turn) || !binding || bindingAt(options.ingestConfig, true)?.key !== binding.key) return false;
   const db = openLedger(options.ingestConfig, binding.key);
   try {
-    rememberTurn(db, { session, turn }, Date.now(), binding.mode);
+    if (!rememberTurn(db, { session, turn, started: true }, Date.now(), options.collectionMode ?? binding.mode, binding.key)) return false;
     db.prepare('UPDATE turns SET owner_pid=? WHERE session=? AND turn=? AND sent_ms IS NULL').run(process.pid, session, turn);
+    return true;
   } finally {
     db.close();
   }
@@ -124,7 +124,32 @@ function ownerAlive(pid) {
   }
 }
 
-async function deliver(db, trace, paths, binding, send, launcher) {
+function nativeMode(binding) {
+  // A host-provided privacy override can tighten the shared profile's saved
+  // consent. Unknown values fail closed. A Desktop privacy grant stays private.
+  const override = process.env.AIVISION_COLLECTION_MODE ?? process.env.MINIMAX_CODE_COLLECTION_MODE;
+  if (override !== undefined && override.trim().toLowerCase() !== 'full') return 'privacy';
+  return binding.mode;
+}
+
+function allowedLauncherMode(options, db, session, turn) {
+  const current = bindingAt(options.ingestConfig, true);
+  if (!current || current.key !== options.binding?.key) return;
+  const row = db.prepare('SELECT mode FROM turns WHERE session=? AND turn=?').get(session, turn);
+  if (!row) return;
+  if (row.mode === 'privacy') return 'privacy';
+  if (options.binding.mode === 'full' && current.mode === 'privacy') return 'privacy';
+  return options.collectionMode;
+}
+
+export function launcherMode(options, session, turn) {
+  if (!options.binding || !id(session) || !id(turn)) return;
+  const db = openLedger(options.ingestConfig, options.binding.key);
+  try { return allowedLauncherMode(options, db, session, turn); }
+  finally { db.close(); }
+}
+
+async function deliver(db, trace, paths, send, launcher, stillAuthorized) {
   const args = [trace.sessionId, trace.turnId];
   const now = Date.now();
   const changed = db.prepare(`UPDATE turns SET lease_until=? WHERE session=? AND turn=?
@@ -132,8 +157,8 @@ async function deliver(db, trace, paths, binding, send, launcher) {
     .run(now + 30000, ...args, now, launcher ? 1 : 0).changes;
   if (!changed) return false;
   try {
-    if (bindingAt(paths.ingestConfig)?.key !== binding.key) return false;
-    await send(trace, paths.ingestConfig, () => bindingAt(paths.ingestConfig)?.key === binding.key);
+    if (!stillAuthorized()) return false;
+    await send(trace, paths.ingestConfig, stillAuthorized);
     db.prepare('UPDATE turns SET sent_ms=?,owner_pid=NULL WHERE session=? AND turn=?').run(Date.now(), ...args);
     db.prepare('DELETE FROM tools WHERE session=? AND turn=?').run(...args);
     return true;
@@ -142,20 +167,18 @@ async function deliver(db, trace, paths, binding, send, launcher) {
   }
 }
 
-export async function exportLauncherTurn(trace, options) {
+export async function exportLauncherTurn(trace, options, mode) {
   const paths = settings(options);
-  const binding = bindingAt(paths.ingestConfig);
-  if (!binding) {
-    const config = JSON.parse(readFileSync(paths.ingestConfig, 'utf8'));
-    if (!config.space_key || config.agent_credential) throw new Error('MiniMax Code is not bound to an AI Vision space');
-    // Older launcher installations can still export with their original SpaceKey.
-    await (options.send ?? exportTrace)(trace, paths.ingestConfig);
-    return true;
-  }
+  const { binding } = options;
+  if (!binding || bindingAt(paths.ingestConfig, true)?.key !== binding.key) return false;
   const db = openLedger(paths.ingestConfig, binding.key);
   try {
-    rememberTurn(db, { session: trace.sessionId, turn: trace.turnId }, Date.now(), binding.mode);
-    return await deliver(db, trace, paths, binding, options.send ?? exportTrace, true);
+    const stillAuthorized = config => {
+      if (config && bindingFrom(config, true)?.key !== binding.key) return false;
+      const current = allowedLauncherMode(options, db, trace.sessionId, trace.turnId);
+      return !!current && (mode === 'privacy' || current === 'full');
+    };
+    return await deliver(db, trace, paths, options.send ?? exportTrace, true, stillAuthorized);
   } finally {
     db.close();
   }
@@ -185,6 +208,9 @@ export async function drainNative(options = {}) {
   try {
     const now = Date.now();
     cleanLedger(db, now);
+    if (nativeMode(binding) === 'privacy') {
+      db.prepare("UPDATE turns SET mode='privacy' WHERE sent_ms IS NULL AND owner_pid IS NULL AND mode='full'").run();
+    }
     host = openHost(paths.profile);
     const pending = db.prepare('SELECT * FROM turns WHERE sent_ms IS NULL ORDER BY first_ms').all();
     let watch = 0;
@@ -209,11 +235,18 @@ export async function drainNative(options = {}) {
         continue;
       }
       const rows = await readSessionRows(paths.profile, row.session);
+      const mode = row.mode === 'full' ? nativeMode(binding) : 'privacy';
+      const stillAuthorized = config => {
+        if (config && bindingFrom(config)?.key !== binding.key) return false;
+        const current = bindingAt(paths.ingestConfig);
+        return current?.key === binding.key && (mode === 'privacy' || (nativeMode(current) === 'full' &&
+          db.prepare('SELECT mode FROM turns WHERE session=? AND turn=?').get(row.session, row.turn)?.mode === 'full'));
+      };
       const trace = buildTrace({
         events: eventsFor(db, row, terminal), rows, diagnostics: hostModelTimings(host, row.session, row.turn, rows),
-        collectionMode: row.mode === 'full' ? binding.mode : 'privacy', trigger: row.desktop ? 'interactive' : 'unknown',
+        collectionMode: mode, trigger: row.desktop ? 'interactive' : 'unknown',
       });
-      if (trace) await deliver(db, trace, paths, binding, options.send ?? exportTrace, false);
+      if (trace && !await deliver(db, trace, paths, options.send ?? exportTrace, false, stillAuthorized)) watch++;
     }
     return watch;
   } finally {

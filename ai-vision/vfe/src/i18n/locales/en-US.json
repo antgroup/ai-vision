@@ -2628,7 +2628,7 @@
       "installTitle": "Install the observer",
       "packageDetails": "Requirements, folder names and checksum",
       "openTitle": "Open the Mini App",
-      "open": "Restart MiniMax Code and enable both AI Vision plugins. In a local session, follow this path.",
+      "open": "Restart MiniMax Code and enable both Ant AI Vision plugins. In a local session, follow this path.",
       "bindTitle": "Connect to {{space}}"
     },
     "guide": {
@@ -2641,6 +2641,7 @@
         "agent": "Installed and configured to call models and run tools",
         "python": "3.11 or later; the installer checks PATH or uv for an already installed compatible version",
         "minimaxCli": "Install mcode 0.7.2 and configure a model. Local terminal and desktop sessions using this profile share the space binding and collection mode.",
+        "minimaxNode": "MiniMax Code needs Node.js 22.13 or later on its PATH with the built-in node:sqlite module enabled.",
         "node": "Installed",
         "hermes": "Official hermes-agent 0.18.2 is installed and can call models and run tools",
         "sourceLabel": "Source code",

@@ -65,6 +65,35 @@ test('builds one turn with ordered sibling spans and source-specific per-request
   assert.doesNotMatch(JSON.stringify(trace.request), /sensitive/);
 });
 
+test('the next model request contains every parallel tool result with its own call ID', () => {
+  const turn = {
+    events: [event('turn.started', 0), event('turn.completed', 100)],
+    rows: [
+      row('prompt', { role: 'user', content: 'read both files' }),
+      assistant('m1', 10, {}, [read, { ...read, id: 'call-2' }]),
+      row('r2', { role: 'toolResult', toolCallId: 'call-2', content: 'second file', timestamp: epoch + 30 }),
+      row('r1', { role: 'toolResult', toolCallId: 'call-1', content: 'first file', timestamp: epoch + 40 }),
+      assistant('m2', 50, {}, [text('done')]),
+    ],
+  };
+  for (const collectionMode of ['full', 'privacy']) {
+    const models = otlpSpans(buildTrace({ ...turn, collectionMode }))
+      .map(attrs).filter(span => span['gen_ai.span.kind'] === 'LLM');
+    assert.deepEqual(JSON.parse(models[1]['gen_ai.input.messages']), [
+      { role: 'tool', tool_call_id: 'call-2', content: collectionMode === 'full' ? 'second file' : '[REDACTED]' },
+      { role: 'tool', tool_call_id: 'call-1', content: collectionMode === 'full' ? 'first file' : '[REDACTED]' },
+    ]);
+    assert.equal(JSON.parse(models[0]['gen_ai.input.messages']).length, 1);
+  }
+  turn.rows[2].message.content = '大'.repeat(16 * 1024);
+  const model = otlpSpans(buildTrace({ ...turn, collectionMode: 'full' }))
+    .map(attrs).find(span => span['gen_ai.response.id'] === 'm2-response');
+  assert.deepEqual(JSON.parse(model['gen_ai.input.messages']), [
+    { role: 'tool', tool_call_id: 'call-2', content: '[TRUNCATED]' },
+    { role: 'tool', tool_call_id: 'call-1', content: 'first file' },
+  ]);
+});
+
 test('closes a running tool on cancel and preserves known usage without inventing missing counts', () => {
   const trace = buildTrace({
     events: [
@@ -241,6 +270,6 @@ test('rejects an ingest token with a different claim scope before posting a trac
       space_id: 'space', agent_uuid: 'agent', endpoint: 'http://fake.collector' } });
   });
   const trace = buildTrace({ events: [event('turn.started', 20), event('turn.completed', 90)] });
-  await assert.rejects(exportTrace(trace, config), /invalid AI Vision ingest identity/);
+  await assert.rejects(exportTrace(trace, config), /invalid Ant AI Vision ingest identity/);
   assert.equal(requests, 1);
 });

@@ -650,7 +650,9 @@ for (const language of ["en-US", "ja-JP"]) {
           "requirements.cli",
           "requirements.agent",
           "requirements.python",
-          "requirements.node",
+          pluginKey === "minimax-code"
+            ? "requirements.minimaxNode"
+            : "requirements.node",
           "setup.installOnHost",
           "setup.nativeMode",
           "setup.runCommand",

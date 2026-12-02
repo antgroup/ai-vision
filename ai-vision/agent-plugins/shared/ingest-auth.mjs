@@ -2,8 +2,8 @@
 import { readFileSync } from "node:fs";
 const tokens = /* @__PURE__ */ new Map();
 const pending = /* @__PURE__ */ new Map();
-async function getToken(filename, endpoint) {
-  const source = readFileSync(filename, "utf8");
+async function getToken(filename, endpoint, configSource) {
+  const source = configSource ?? readFileSync(filename, "utf8");
   const config = JSON.parse(source);
   const baseEndpoint = config.endpoint.replace(/\/$/, "").replace(/\/v1\/(traces|logs|metrics)$/, "");
   if (!["traces", "logs", "metrics"].some((signal) => endpoint === `${baseEndpoint}/v1/${signal}`)) {
@@ -44,9 +44,9 @@ async function getToken(filename, endpoint) {
   pending.set(requestKey, request);
   return request;
 }
-function ingestHeaders(filename, endpoint, fallback = {}) {
+function ingestHeaders(filename, endpoint, fallback = {}, configSource) {
   if (!filename) return fallback;
-  return async () => ({ Authorization: `Bearer ${await getToken(filename, endpoint)}` });
+  return async () => ({ Authorization: `Bearer ${await getToken(filename, endpoint, configSource)}` });
 }
 export {
   ingestHeaders

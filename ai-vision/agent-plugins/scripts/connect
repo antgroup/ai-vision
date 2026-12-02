@@ -530,6 +530,17 @@ def minimax_launcher_path(managed):
     return managed / ('run.ps1' if platform.system() == 'Windows' else 'run')
 
 
+def require_minimax_hook_node(node, env):
+    if node:
+        try:
+            if run([node, '-p', "typeof require('node:sqlite').DatabaseSync"], env).strip() == 'function':
+                return
+        except ConnectError:
+            pass
+    raise ConnectError('MiniMax Code hooks require Node.js 22.13+ with node:sqlite enabled. '
+                       'Make that node available on PATH, then run the installation again.')
+
+
 def powershell_literal(value):
     return "'" + str(value).replace("'", "''") + "'"
 
@@ -730,7 +741,7 @@ def minimax_host_plugin(plugin, root):
                 return item
     except (TypeError, KeyError, ValueError):
         pass
-    raise ConnectError('MiniMax Code did not discover the native AI Vision plugin in this profile')
+    raise ConnectError('MiniMax Code did not discover the native Ant AI Vision plugin in this profile')
 
 
 @contextmanager
@@ -905,12 +916,12 @@ def preflight(args):
     # through an invalid launcher to a different installed host version.
     plugin = {**plugin, 'host': host}
     if minimax_windows:
-        node, host_entry = minimax_windows_command(host)
-        plugin = {**plugin, 'host': node, 'host_entry': host_entry}
+        host_node, host_entry = minimax_windows_command(host)
+        plugin = {**plugin, 'host': host_node, 'host_entry': host_entry}
+        # The host may bundle its own Node.js. Its hook manifest invokes node from PATH.
+        node = windows_program_on_path('node.exe')
     else:
         node = shutil.which('node') if not plugin.get('binary') else None
-    if not plugin.get('binary') and not node:
-        raise ConnectError("Node.js is required by this plugin")
     if agent == 'dsh' and any(not re.fullmatch(r'[a-zA-Z0-9_-]+', p) for p in args.profiles.split(',')):
         raise ConnectError('Invalid dsh profile name')
     if agent == 'minimax-code':
@@ -923,10 +934,14 @@ def preflight(args):
         command = [plugin['host']]
         if minimax_windows:
             command.append(plugin['host_entry'])
-        version = run([*command, '--version'], native_env(agent, root)).strip()
+        env = native_env(agent, root)
+        require_minimax_hook_node(node, env)
+        version = run([*command, '--version'], env).strip()
         if version != MINIMAX_CODE_HOST_VERSION:
             raise ConnectError(f'MiniMax Code Beta requires mcode {MINIMAX_CODE_HOST_VERSION}')
         plugin = {**plugin, 'host': os.path.abspath(plugin['host']), 'node': os.path.abspath(node), 'host_version': version}
+    elif not plugin.get('binary') and not node:
+        raise ConnectError("Node.js is required by this plugin")
     return agent, base, catalog, entry, plugin, root, item
 
 

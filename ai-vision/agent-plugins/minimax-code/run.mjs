@@ -7,7 +7,8 @@ import { promisify } from 'node:util';
 
 import { readRows, readSessionRows } from './history.mjs';
 import { buildTrace } from './telemetry.mjs';
-import { claimLauncherTurn, exportLauncherTurn } from './native.mjs';
+import { claimLauncherTurn, exportLauncherTurn, launcherMode } from './native.mjs';
+import { bindingFrom } from './native-store.mjs';
 
 const CANCELLATION_GRACE_MS = 65_000;
 const WINDOWS_DRAIN_GRACE_MS = 2_000;
@@ -68,7 +69,8 @@ function forceWindowsExit(child) {
   });
 }
 
-async function captureExec({ mcode, mcodeArgs, args, profile, ingestConfig }, diagnosticsPath) {
+async function captureExec(options, diagnosticsPath) {
+  const { mcode, mcodeArgs, args, profile } = options;
   const windows = process.platform === 'win32';
   const observedStartTimeMs = Date.now();
   const child = spawn(mcode, [
@@ -140,7 +142,7 @@ async function captureExec({ mcode, mcodeArgs, args, profile, ingestConfig }, di
   // A pending write can fail even after capture ends and while the trace exports.
   process.stdout.on('error', closeStdout);
   const events = [];
-  let claimed = false;
+  let claimed;
   const consume = async () => {
     for await (const line of lines) {
       const observedTimeMs = Date.now();
@@ -155,9 +157,8 @@ async function captureExec({ mcode, mcodeArgs, args, profile, ingestConfig }, di
         const event = JSON.parse(line);
         if (event?.schemaVersion === 1) {
           events.push({ ...event, observedTimeMs });
-          if (!claimed && typeof event.sessionId === 'string' && typeof event.turnId === 'string') {
-            await claimLauncherTurn({ profile, ingestConfig }, event.sessionId, event.turnId);
-            claimed = true;
+          if (claimed === undefined && typeof event.sessionId === 'string' && typeof event.turnId === 'string') {
+            claimed = claimLauncherTurn(options, event.sessionId, event.turnId);
           }
         }
       } catch (error) {
@@ -169,7 +170,7 @@ async function captureExec({ mcode, mcodeArgs, args, profile, ingestConfig }, di
   try {
     const [[code, signal]] = await Promise.all([once(child, 'close'), consume()]);
     return {
-      events, observedStartTimeMs, observedEndTimeMs: Date.now(),
+      events, claimed, observedStartTimeMs, observedEndTimeMs: Date.now(),
       termination: { code: forcedWindowsExit ? 130 : code, signal, requestedSignal },
     };
   } finally {
@@ -186,15 +187,18 @@ async function captureExec({ mcode, mcodeArgs, args, profile, ingestConfig }, di
 
 async function run() {
   const options = settings(process.argv.slice(2), process.env);
-  const { collection_mode: savedMode = 'privacy' } = JSON.parse(await readFile(options.ingestConfig, 'utf8'));
+  const config = JSON.parse(await readFile(options.ingestConfig, 'utf8'));
+  const savedMode = config.collection_mode ?? 'privacy';
+  options.binding = bindingFrom(config, true);
   const requestedMode = process.env.AIVISION_COLLECTION_MODE ?? process.env.MINIMAX_CODE_COLLECTION_MODE
     ?? options.collectionMode ?? savedMode;
   const collectionMode = typeof requestedMode === 'string' ? requestedMode.trim().toLowerCase() : undefined;
   if (!['full', 'privacy'].includes(collectionMode)) throw new Error('Invalid collection mode');
+  options.collectionMode = collectionMode;
 
   const version = await promisify(execFile)(options.mcode, [...options.mcodeArgs, '--version'], { timeout: 5_000 });
   if (version.stdout.trim() !== SUPPORTED_VERSION) {
-    throw new Error(`The AI Vision plugin requires MiniMax Code ${SUPPORTED_VERSION}`);
+    throw new Error(`The Ant AI Vision plugin requires MiniMax Code ${SUPPORTED_VERSION}`);
   }
 
   const instanceDir = join(options.profile, 'aivision', 'minimax-code');
@@ -205,16 +209,26 @@ async function run() {
     const { termination } = execution;
     const hostExitCode = termination.code ?? (termination.requestedSignal === 'SIGINT' ? 130 : 143);
     if (hostExitCode) process.exitCode = hostExitCode;
-    const sessionId = execution.events.find(event => typeof event.sessionId === 'string')?.sessionId;
+    const anchor = execution.events.find(event => typeof event.sessionId === 'string' && typeof event.turnId === 'string');
+    const sessionId = anchor?.sessionId;
+    if (sessionId && !options.binding) throw new Error('MiniMax Code is not bound to an Ant AI Vision space');
+    const mode = launcherMode(options, sessionId, anchor?.turnId);
+    if (sessionId && (!mode || !execution.claimed)) {
+      console.error('Ant AI Vision skipped the turn because its original installation is unavailable.');
+      return;
+    }
     const rows = sessionId ? await readSessionRows(options.profile, sessionId) : [];
     const diagnostics = (await readRows(join(diagnosticsPath, 'progress.jsonl')))
       .filter(event => modelDiagnostics.has(event.kind));
-    const trace = buildTrace({ ...execution, rows, diagnostics, collectionMode });
+    const trace = buildTrace({ ...execution, rows, diagnostics, collectionMode: mode });
     if (trace) {
-      await exportLauncherTurn(trace, options);
-      console.error(`AI Vision Trace ${trace.traceId} (${trace.status})`);
+      if (await exportLauncherTurn(trace, options, mode)) {
+        console.error(`Ant AI Vision Trace ${trace.traceId} (${trace.status})`);
+      } else {
+        console.error('Ant AI Vision skipped duplicate delivery or a change in authorization.');
+      }
     } else if (sessionId) {
-      console.error('AI Vision did not find a started MiniMax Code turn to export.');
+      console.error('Ant AI Vision did not find a started MiniMax Code turn to export.');
     }
   } finally {
     await rm(diagnosticsPath, { recursive: true, force: true });

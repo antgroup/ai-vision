@@ -99,7 +99,7 @@ class InstallerTests(unittest.TestCase):
                 '  echo \'{"installed":[{"pluginId":"aivision-minimax@local","installed":true,"enabled":true}]}\'\n'
                 'else\n  echo 0.7.2\nfi\n'
             )
-            node.write_text('#!/bin/sh\nprintf "%s\\n" "$MINIMAX_DATA_DIR" "$@"\n')
+            node.write_text('#!/bin/sh\nexit 1\n')
             model_host.chmod(0o700)
             node.chmod(0o700)
             archive = io.BytesIO()
@@ -157,6 +157,14 @@ class InstallerTests(unittest.TestCase):
             with (patch.object(installer, 'request_bytes', side_effect=request),
                   patch.object(installer.shutil, 'which', side_effect=which),
                   contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(diagnostics)):
+                with self.assertRaisesRegex(installer.ConnectError, 'node:sqlite'):
+                    installer.install(args)
+                self.assertEqual(requests, ['catalog.json'])
+                self.assertEqual(launcher.read_bytes(), b'old launcher')
+                node.write_text(
+                    '#!/bin/sh\nif [ "$1" = "-p" ]; then echo function; exit 0; fi\n'
+                    'printf "%s\\n" "$MINIMAX_DATA_DIR" "$@"\n'
+                )
                 with self.assertRaisesRegex(installer.ConnectError, 'Confirmation unavailable'):
                     installer.install(args)
                 self.assertEqual(launcher.read_bytes(), b'old launcher')

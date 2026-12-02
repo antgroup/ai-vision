@@ -1,11 +1,21 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const day = 24 * 60 * 60 * 1000;
 
-export function bindingAt(filename) {
+export function bindingFrom(config, allowLegacy = false) {
+  const legacy = !config.agent_credential && allowLegacy && !!config.space_key;
+  const scope = [config.base_url, config.endpoint, config.space_id, config.agent_uuid,
+    legacy ? config.space_key : config.agent_credential];
+  if (!scope.every(value => typeof value === 'string' && value.length)) return;
+  if (legacy) scope.push('legacy-space-key');
+  const key = createHash('sha256').update(JSON.stringify(scope)).digest('hex');
+  return { key, mode: config.collection_mode === 'full' ? 'full' : 'privacy', legacy };
+}
+
+export function bindingAt(filename, allowLegacy = false) {
   let config;
   try {
     config = JSON.parse(readFileSync(filename, 'utf8'));
@@ -13,10 +23,7 @@ export function bindingAt(filename) {
     if (error.code === 'ENOENT') return;
     throw error;
   }
-  const scope = [config.base_url, config.endpoint, config.space_id, config.agent_uuid, config.agent_credential];
-  if (!scope.every(value => typeof value === 'string' && value.length)) return;
-  const key = createHash('sha256').update(JSON.stringify(scope)).digest('hex');
-  return { key, mode: config.collection_mode === 'full' ? 'full' : 'privacy' };
+  return bindingFrom(config, allowLegacy);
 }
 
 // All mutable state belongs to this particular installation grant. No prompt,
@@ -42,18 +49,52 @@ export function openLedger(filename, key) {
     );
     CREATE TABLE IF NOT EXISTS worker (id INTEGER PRIMARY KEY CHECK(id=1), lease_until INTEGER NOT NULL, owner TEXT NOT NULL);
   `);
+  db.prepare('ATTACH DATABASE ? AS origins').run(join(dir, 'turn-origins.sqlite'));
+  if (!db.prepare("SELECT 1 FROM origins.sqlite_master WHERE type='table' AND name='turns'").get()) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec(`CREATE TABLE IF NOT EXISTS origins.turns (
+        session TEXT NOT NULL, turn TEXT NOT NULL, binding TEXT NOT NULL, seen_ms INTEGER NOT NULL,
+        PRIMARY KEY(session, turn)
+      )`);
+      // Adopt local pending and recently delivered turns from earlier Beta builds.
+      const insert = db.prepare('INSERT OR IGNORE INTO origins.turns VALUES (?, ?, ?, ?)');
+      for (const item of readdirSync(dir, { withFileTypes: true })) {
+        if (!item.isFile() || !/^[a-f0-9]{64}\.sqlite$/.test(item.name)) continue;
+        const ledger = new DatabaseSync(join(dir, item.name), { readOnly: true });
+        try {
+          for (const row of ledger.prepare('SELECT session,turn,seen_ms FROM turns').iterate()) {
+            insert.run(row.session, row.turn, item.name.slice(0, -7), row.seen_ms);
+          }
+        } finally { ledger.close(); }
+      }
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      db.close();
+      throw error;
+    }
+  }
   return db;
 }
 
-export function rememberTurn(db, event, now, mode) {
+export function rememberTurn(db, event, now, mode, binding) {
+  // A late hook, repeated start from the other client, or terminal-only Desktop
+  // callback must never open a new grant's ledger for a previous grant's turn.
+  if (event.started) {
+    db.prepare('INSERT OR IGNORE INTO origins.turns VALUES (?, ?, ?, ?)').run(event.session, event.turn, binding, now);
+  }
+  if (!db.prepare('UPDATE origins.turns SET seen_ms=MAX(seen_ms, ?) WHERE session=? AND turn=? AND binding=?')
+    .run(now, event.session, event.turn, binding).changes) return false;
   db.prepare(`INSERT INTO turns(session, turn, first_ms, desktop, status, end_ms, mode, seen_ms)
     VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session, turn) DO UPDATE SET
     seen_ms = MAX(turns.seen_ms, excluded.seen_ms),
     desktop = MAX(turns.desktop, excluded.desktop),
+    mode = CASE WHEN excluded.mode='privacy' THEN 'privacy' ELSE turns.mode END,
     status = COALESCE(turns.status, excluded.status),
     end_ms = COALESCE(turns.end_ms, excluded.end_ms) WHERE turns.sent_ms IS NULL`)
     .run(event.session, event.turn, now, event.desktop ? 1 : 0, event.status ?? null, event.status ? now : null, mode, now);
-  if (!event.tool) return;
+  if (!event.tool) return true;
   db.prepare(`INSERT INTO tools(session, turn, id, name, start_ms, end_ms, error)
     SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (
       SELECT 1 FROM turns WHERE session=? AND turn=? AND sent_ms IS NULL
@@ -62,6 +103,7 @@ export function rememberTurn(db, event, now, mode) {
     end_ms=COALESCE(tools.end_ms, excluded.end_ms), error=COALESCE(tools.error, excluded.error)`)
     .run(event.session, event.turn, event.tool.id, event.tool.name,
       event.tool.start ? now : null, event.tool.start ? null : now, event.tool.error ?? null, event.session, event.turn);
+  return true;
 }
 
 export function acquireWorker(db, now, owner) {
@@ -73,6 +115,7 @@ export function cleanLedger(db, now) {
   // Never infer success or cancellation from age. Forget abandoned observations.
   db.prepare('DELETE FROM turns WHERE (sent_ms IS NULL AND first_ms < ?) OR sent_ms < ?')
     .run(now - day, now - 7 * day);
+  db.prepare('DELETE FROM origins.turns WHERE seen_ms < ?').run(now - 7 * day);
 }
 
 // The host commits this row after its turn (including cancellation). Open only

@@ -27,7 +27,11 @@ def installation_guide(plugin):
         },
     ]
     if not plugin.get("binary"):
-        requirements.append({"label": "Node.js", "value": "已安装"})
+        node_requirement = (
+            "MiniMax Code 的 PATH 中需要 Node.js 22.13 或以上版本，并启用内置的 node:sqlite 模块。"
+            if plugin["key"] == "minimax-code" else "已安装"
+        )
+        requirements.append({"label": "Node.js", "value": node_requirement})
     # The browser fills in the command's placeholders after authorization.
     # The published Windows remote client does not support aiv connect.
     # --base-url is anchored to the SAME origin the onboarding catalog serves

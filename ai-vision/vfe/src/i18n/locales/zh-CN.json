@@ -2628,7 +2628,7 @@
       "installTitle": "安装观测插件",
       "packageDetails": "查看运行要求、目录名和校验值",
       "openTitle": "打开 Mini App",
-      "open": "重启 MiniMax Code，启用 AI Vision 的两个插件。在本地会话中打开以下入口。",
+      "open": "重启 MiniMax Code，启用 Ant AI Vision 的两个插件。在本地会话中打开以下入口。",
       "bindTitle": "连接到「{{space}}」"
     },
     "guide": {
@@ -2641,6 +2641,7 @@
         "agent": "已安装并配置好，能够调用模型和执行工具",
         "python": "3.11 或以上；安装器会查找 PATH 或 uv 中已安装的兼容版本",
         "minimaxCli": "安装 mcode 0.7.2 并配置模型。使用同一配置目录的终端和桌面会话将共用空间绑定和采集模式。",
+        "minimaxNode": "MiniMax Code 的 PATH 中需要 Node.js 22.13 或以上版本，并启用内置的 node:sqlite 模块。",
         "node": "已安装",
         "hermes": "已安装官方 hermes-agent 0.18.2，能够调用模型和执行工具",
         "sourceLabel": "源码",

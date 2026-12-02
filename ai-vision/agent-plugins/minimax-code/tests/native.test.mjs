@@ -5,7 +5,9 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
-import { claimLauncherTurn, drainNative, exportLauncherTurn, nativeConfigPath, nativeProfile, observeDesktop, observeHook } from '../native.mjs';
+import { claimLauncherTurn, drainNative, exportLauncherTurn, launcherMode, nativeConfigPath, nativeProfile, observeDesktop, observeHook } from '../native.mjs';
+import { bindingAt } from '../native-store.mjs';
+import { buildTrace } from '../telemetry.mjs';
 
 async function lab(t) {
   const profile = await mkdtemp(join(tmpdir(), 'aiv-mcode-hooks-'));
@@ -94,16 +96,17 @@ test('desktop can settle an observed turn without CLI or host database; failed i
 
 test('the launcher owns its observed turn even when MiniMax strips the launcher environment variable', async t => {
   const { opts, sid, tid, sent, hook, setHostState } = await lab(t);
+  const launcher = { ...opts, binding: bindingAt(opts.ingestConfig, true), collectionMode: 'privacy' };
   hook('UserPromptSubmit');
-  claimLauncherTurn(opts, sid, tid);
+  claimLauncherTurn(launcher, sid, tid);
   await setHostState('completed');
   assert.equal(await drainNative(opts), 1);
   assert.equal(sent.length, 0);
   const trace = { sessionId: sid, turnId: tid, traceId: 'launcher_trace' };
-  assert.equal(await exportLauncherTurn(trace, opts), true);
+  assert.equal(await exportLauncherTurn(trace, launcher, 'privacy'), true);
   hook('Stop');
   assert.equal(await drainNative(opts), 0);
-  assert.equal(await exportLauncherTurn(trace, opts), false);
+  assert.equal(await exportLauncherTurn(trace, launcher, 'privacy'), false);
   assert.deepEqual(sent, [trace]);
 });
 
@@ -118,6 +121,97 @@ test('rotating or removing a grant does not export the previous installation’s
   assert.deepEqual(sent, []);
 });
 
+test('a changed grant rejects a claimed launcher turn and late native and Desktop events', async t => {
+  const { opts, sid, tid, sent, event, hook, config } = await lab(t);
+  const launcher = { ...opts, binding: bindingAt(opts.ingestConfig, true), collectionMode: 'full' };
+  assert.equal(claimLauncherTurn(launcher, sid, tid), true);
+  await writeFile(opts.ingestConfig, JSON.stringify({ ...config, space_id: 'next-space', agent_credential: 'next-grant' }));
+  assert.equal(launcherMode(launcher, sid, tid), undefined);
+  assert.equal(await exportLauncherTurn({ sessionId: sid, turnId: tid }, launcher, 'full'), false);
+  assert.equal(event('turn.started'), false);
+  assert.equal(hook('Stop'), false);
+  assert.equal(event('turn.finished', 'finished'), false);
+  assert.equal(await drainNative(opts), 0);
+  assert.deepEqual(sent, []);
+  const next = { sessionId: sid, turnId: 'next' };
+  assert.equal(observeDesktop({ ...next, type: 'turn.started' }, opts), true);
+  assert.equal(observeDesktop({ ...next, type: 'turn.finished', status: 'finished' }, opts), true);
+  await drainNative(opts);
+  assert.deepEqual(sent.map(trace => trace.turnId), ['next']);
+});
+
+test('a saved privacy downgrade prevents an in-flight launcher from delivering a Full payload', async t => {
+  const { opts, sid, tid, sent, config } = await lab(t);
+  await writeFile(opts.ingestConfig, JSON.stringify({ ...config, collection_mode: 'full' }));
+  const launcher = { ...opts, binding: bindingAt(opts.ingestConfig, true), collectionMode: 'full' };
+  assert.equal(claimLauncherTurn(launcher, sid, tid), true);
+  await writeFile(opts.ingestConfig, JSON.stringify(config));
+  assert.equal(launcherMode(launcher, sid, tid), 'privacy');
+  const trace = { sessionId: sid, turnId: tid };
+  assert.equal(await exportLauncherTurn(trace, launcher, 'full'), false);
+  assert.deepEqual(sent, []);
+  assert.equal(await exportLauncherTurn(trace, launcher, 'privacy'), true);
+});
+
+test('a Privacy observation for a launcher-owned turn constrains its final delivery', async t => {
+  const { opts, sid, tid, sent, config, hook } = await lab(t);
+  await writeFile(opts.ingestConfig, JSON.stringify({ ...config, collection_mode: 'full' }));
+  const launcher = { ...opts, binding: bindingAt(opts.ingestConfig, true), collectionMode: 'full' };
+  assert.equal(claimLauncherTurn(launcher, sid, tid), true);
+  const saved = process.env.AIVISION_COLLECTION_MODE;
+  try {
+    process.env.AIVISION_COLLECTION_MODE = 'privacy';
+    hook('Stop');
+  } finally {
+    if (saved === undefined) delete process.env.AIVISION_COLLECTION_MODE;
+    else process.env.AIVISION_COLLECTION_MODE = saved;
+  }
+  assert.equal(launcherMode(launcher, sid, tid), 'privacy');
+  assert.equal(await exportLauncherTurn({ sessionId: sid, turnId: tid }, launcher, 'full'), false);
+  assert.deepEqual(sent, []);
+});
+
+test('the first post-upgrade observation preserves earlier Beta grant ownership', async t => {
+  const { opts, sid, tid, now, config, event, sent } = await lab(t);
+  const dir = join(dirname(opts.ingestConfig), 'native');
+  await mkdir(dir);
+  const binding = bindingAt(opts.ingestConfig);
+  const old = new DatabaseSync(join(dir, binding.key + '.sqlite'));
+  try {
+    old.exec('CREATE TABLE turns(session TEXT, turn TEXT, seen_ms INTEGER)');
+    old.prepare('INSERT INTO turns VALUES (?,?,?)').run(sid, tid, now);
+  } finally { old.close(); }
+  await writeFile(opts.ingestConfig, JSON.stringify({ ...config, agent_credential: 'fixture-rotated' }));
+  assert.equal(event('turn.started'), false);
+  assert.equal(event('turn.finished', 'finished'), false);
+  assert.equal(await drainNative(opts), 0);
+  assert.deepEqual(sent, []);
+});
+
+test('native Privacy overrides persist across callbacks and worker restarts', async t => {
+  const { opts, config, event, hook, history, tid, now, sent } = await lab(t);
+  await writeFile(opts.ingestConfig, JSON.stringify({ ...config, collection_mode: 'full' }));
+  await writeFile(history, JSON.stringify({ turn_id: tid, message_id: 'user', message: {
+    role: 'user', timestamp: now, content: 'private fixture prompt',
+  } }));
+  const saved = process.env.AIVISION_COLLECTION_MODE;
+  try {
+    process.env.AIVISION_COLLECTION_MODE = 'full';
+    assert.equal(event('turn.started'), true);
+    process.env.AIVISION_COLLECTION_MODE = ' Privacy ';
+    assert.equal(hook('Stop'), true);
+    process.env.AIVISION_COLLECTION_MODE = 'full';
+    event('turn.finished', 'finished');
+    await drainNative(opts);
+    const root = sent[0].request.resourceSpans[0].scopeSpans[0].spans[0];
+    assert.equal(attrs(root)['agentic.collection.mode'], 'privacy');
+    assert.ok(!JSON.stringify(sent).includes('private fixture prompt'));
+  } finally {
+    if (saved === undefined) delete process.env.AIVISION_COLLECTION_MODE;
+    else process.env.AIVISION_COLLECTION_MODE = saved;
+  }
+});
+
 test('resolves a non-default active profile from the host-owned Hook data directory', () => {
   const custom = join(tmpdir(), 'custom profile');
   const data = join(custom, 'v2', 'plugin-data', 'hooks', 'aivision-minimax');
@@ -126,19 +220,34 @@ test('resolves a non-default active profile from the host-owned Hook data direct
 });
 
 test('launcher keeps supporting legacy SpaceKey installs without authorizing native collection', async t => {
-  const { opts, config, sent, sid, tid, hook } = await lab(t);
-  const { agent_credential, ...legacy } = config;
-  await writeFile(opts.ingestConfig, JSON.stringify({ ...legacy, space_key: 'fixture-only' }));
-  hook('UserPromptSubmit');
+  const { opts, config, sid, tid, hook } = await lab(t);
+  const { base_url, endpoint, space_id, agent_uuid } = config;
+  await writeFile(opts.ingestConfig, JSON.stringify({ base_url, endpoint, space_id, agent_uuid, space_key: 'fixture-only' }));
+  const launcher = { profile: opts.profile, ingestConfig: opts.ingestConfig,
+    binding: bindingAt(opts.ingestConfig, true), collectionMode: 'privacy' };
+  assert.equal(hook('UserPromptSubmit'), false);
   assert.equal(await drainNative(opts), 0);
-  claimLauncherTurn(opts, sid, tid);
-  const trace = { sessionId: sid, turnId: tid, traceId: 'launcher-only' };
-  assert.equal(await exportLauncherTurn(trace, opts), true);
-  assert.deepEqual(sent, [trace]);
+  assert.equal(claimLauncherTurn(launcher, sid, tid), true);
+  const token = Buffer.from(JSON.stringify({ v: 2, sp: space_id, aid: agent_uuid, ap: 'MiniMaxCode', u: 'fixture-actor' })).toString('base64url') + '.fixture';
+  const targets = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    targets.push([url, options.headers.Authorization]);
+    if (url === base_url + '/openapi/v1/ingest-tokens') {
+      return Response.json({ code: 0, data: { token, space_id, agent_uuid, endpoint, expires_in: 120 } });
+    }
+    return Response.json({});
+  });
+  const events = ['turn.started', 'turn.completed'].map((type, timestampMs) => (
+    { type, timestampMs, schemaVersion: 1, sessionId: sid, turnId: tid }
+  ));
+  const trace = buildTrace({ events, collectionMode: 'privacy' });
+  assert.equal(await exportLauncherTurn(trace, launcher, 'privacy'), true);
+  assert.deepEqual(targets, [[base_url + '/openapi/v1/ingest-tokens', 'Bearer fixture-only'], [endpoint + '/v1/traces', 'Bearer ' + token]]);
 });
 
 test('unknown host schema leaves the turn pending and releases the worker without an inferred outcome', async t => {
   const { opts, sent, now } = await lab(t);
+  observeHook({ hook_event_name: 'UserPromptSubmit', session_id: 's', turn_id: 't' }, { ...opts, now: now - 31000 });
   observeHook({ hook_event_name: 'Stop', session_id: 's', turn_id: 't' }, { ...opts, now: now - 31000 });
   assert.equal(await drainNative(opts), 0);
   assert.deepEqual(sent, []);
@@ -150,6 +259,8 @@ test('unknown host schema leaves the turn pending and releases the worker withou
 test('a desktop terminal notification waits for a known active host transaction', async t => {
   const { opts, sent, event, setHostState } = await lab(t);
   await setHostState('accepted');
+  assert.equal(event('turn.finished', 'finished'), false);
+  event('turn.started');
   event('turn.finished', 'finished');
   assert.equal(await drainNative(opts), 1);
   assert.equal(sent.length, 0);

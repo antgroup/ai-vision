@@ -22,6 +22,31 @@ loader.exec_module(installer)
 
 
 class MiniMaxWindowsTests(unittest.TestCase):
+    def test_preflight_checks_the_hook_node_on_path_separately_from_the_host_runtime(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            host_node = str(root / "host-node.exe")
+            hook_node = root / "node.exe"
+            entry = str(root / "cli.js")
+            plugin = {"key": "minimax-code", "host": "mcode", "name": "MiniMax Code"}
+            catalog = {"agents": [{"key": plugin["key"], "plugin": plugin, "downloads": [
+                {"platform": "all", "arch": "all", "collection_modes": ["privacy"]}]}]}
+            args = SimpleNamespace(agent=plugin["key"], base_url="https://example.test", config_dir=str(root))
+            programs = {"mcode.cmd": root / "mcode.cmd", "node.exe": hook_node}
+            with (patch.object(installer.platform, "system", return_value="Windows"),
+                  patch.object(installer.platform, "machine", return_value="AMD64"),
+                  patch.object(installer, "request_data", return_value=catalog),
+                  patch.object(installer, "windows_program_on_path", side_effect=programs.get),
+                  patch.object(installer, "minimax_windows_command", return_value=(host_node, entry)),
+                  patch.object(installer, "run", side_effect=["function", "0.7.2"]) as run):
+                resolved = installer.preflight(args)[4]
+                self.assertEqual(run.call_args_list[0].args[0][0], hook_node)
+                self.assertEqual(run.call_args_list[1].args[0], [host_node, entry, "--version"])
+                self.assertEqual(resolved["node"], str(hook_node))
+                programs.pop("node.exe")
+                with self.assertRaisesRegex(installer.ConnectError, "node:sqlite"):
+                    installer.preflight(args)
+
     def test_acl_failure_does_not_redeem_the_installation_grant(self):
         args = SimpleNamespace(dry_run=False, agent_uuid="00000000-0000-0000-0000-000000000001")
         pin = ("minimax-code", "http://localhost", {}, {}, {"host_version": "0.7.2"}, Path.cwd(), {})

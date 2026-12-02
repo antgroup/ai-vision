@@ -244,7 +244,11 @@ test("MiniMax Desktop users download the plugin and copy a scoped grant without 
   await expect(
     dialog.getByRole("link", { name: /下载原生插件/ })
   ).toHaveAttribute("href", /aivision-minimax-0.1.0\.zip$/)
-  await expect(dialog.getByText(/Mini App › Installed .* › Use/)).toBeVisible()
+  await expect(
+    dialog.getByText(
+      "Mini App › Installed › Ant AI Vision for MiniMax Code (Beta) › Use"
+    )
+  ).toBeVisible()
   await expect(dialog.getByText(/将 JSON 粘贴到 Mini App/)).toBeVisible()
   await expect(dialog.getByText(/Get-Command aiv/)).toHaveCount(0)
   await expect(

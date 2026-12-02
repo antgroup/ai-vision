@@ -42,7 +42,7 @@ export function desktopObserver(agent, record) {
 async function jsonBody(request) {
   if (request.headers['content-type']?.split(';')[0] !== 'application/json' ||
       request.headers['x-aivision-miniapp'] !== '1' || request.headers['sec-fetch-site'] === 'cross-site') {
-    throw new BindingError('Use the AI Vision page in MiniMax Code.');
+    throw new BindingError('Use the Ant AI Vision page in MiniMax Code.');
   }
   const buffers = [];
   let length = 0;
@@ -105,6 +105,11 @@ export async function start(context) {
         reply(200, { ...await store.status(), observer: observer.state() });
         return;
       }
+      if (route === '/observer' && req.method === 'GET') {
+        // Checking a live subscription does not require reading credentials or validating Windows ACLs.
+        reply(200, { observer: observer.state() });
+        return;
+      }
       if (req.method !== 'POST' || !['/exchange', '/activate', '/discard', '/disconnect', '/observe'].includes(route)) {
         reply(404, { error: 'Not found.' });
         return;
@@ -122,14 +127,15 @@ export async function start(context) {
         }
         if (route === '/observe' || route === '/activate') {
           const { binding, pending } = await store.status();
-          if (!binding || pending) throw new BindingError('Complete the AI Vision binding first.');
+          if (!binding || pending) throw new BindingError('Complete the Ant AI Vision binding first.');
           observer.watch();
         }
         reply(200, { ...await store.status(), observer: observer.state() });
       } finally { busy = false; }
     } catch (error) {
       reply(error instanceof BindingError ? 400 : 500,
-        { error: error instanceof BindingError ? error.message : 'The operation failed. Check the connection and local file permissions, then retry.' });
+        { code: error instanceof BindingError ? error.code : undefined,
+          error: error instanceof BindingError ? error.message : 'The operation failed. Check the connection and local file permissions, then retry.' });
     }
   });
   await new Promise((resolve, reject) => {

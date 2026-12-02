@@ -87,7 +87,7 @@ export function MiniMaxDesktopGuide({
           className="rounded-md border-s-2 border-primary/50 bg-muted/60 px-3 py-2 font-medium text-foreground"
           dir="ltr"
         >
-          Mini App › Installed › AI Vision for MiniMax Code (Beta) › Use
+          Mini App › Installed › Ant AI Vision for MiniMax Code (Beta) › Use
         </p>
       </Step>
       <Step

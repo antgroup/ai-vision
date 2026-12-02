@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { bindings, parseGrant } from '../miniapp/node/binding.mjs';
 import { desktopObserver, desktopProfile } from '../miniapp/node/server.mjs';
 
@@ -20,6 +21,65 @@ async function fixture(t) {
   return { store: bindings({ profile, ingestConfig, dataDir }), ingestConfig };
 }
 const reply = data => Response.json({ code: 0, data });
+
+// Exercise the shipped, dependency-free client with only the host surfaces it uses.
+async function dashboard(fetch) {
+  const nodes = new Map();
+  function getElementById(id) {
+    if (!nodes.has(id)) nodes.set(id, { children: [], dataset: {}, focus() {} });
+    return nodes.get(id);
+  }
+  const document = { documentElement: {}, hidden: false, getElementById, querySelectorAll: () => [] };
+  let tick;
+  const window = { setInterval(callback) { tick = callback; }, addEventListener() {} };
+  const client = await readFile(new URL('../miniapp/client/app.js', import.meta.url), 'utf8');
+  runInNewContext(client, { document, window, fetch, navigator: { language: 'en' }, AbortSignal });
+  await new Promise(resolve => setImmediate(resolve));
+  return { node: getElementById, document, tick };
+}
+
+test('a visible connected panel follows the host observer and ignores a stale poll after disconnect', async () => {
+  const connected = { binding: { desktop: true }, pending: null, observer: 'observing' };
+  let observer = 'ended: reconnect to observe new turns';
+  let slow;
+  let reads = 0;
+  const page = await dashboard(async path => {
+    if (path === '/status') return Response.json(connected);
+    if (path === '/disconnect') return Response.json({ binding: null, pending: null, observer: 'off' });
+    assert.equal(path, '/observer');
+    reads++;
+    if (observer === 'delayed') return new Promise(resolve => { slow = resolve; });
+    return Response.json({ observer });
+  });
+  assert.equal(page.node('observer').textContent, 'Observer active');
+  page.document.hidden = true;
+  await page.tick();
+  assert.equal(reads, 0);
+  page.document.hidden = false;
+  await page.tick();
+  assert.equal(page.node('observer').textContent, 'Observer stopped');
+  assert.equal(page.node('observe').hidden, false);
+  observer = 'delayed';
+  const stale = page.tick();
+  await page.tick();
+  assert.equal(reads, 2);
+  await page.node('disconnect').onclick();
+  slow(Response.json({ observer: 'observing' }));
+  await stale;
+  assert.equal(page.node('new').hidden, false);
+  assert.equal(page.node('observer').textContent, 'Observer stopped');
+});
+
+test('successful status retry clears the previous error when showing the authorization form', async () => {
+  let attempts = 0;
+  const page = await dashboard(async () => ++attempts === 1
+    ? Response.json({ error: 'Temporary failure' }, { status: 503 })
+    : Response.json({ binding: null, pending: null, observer: 'off' }));
+  assert.equal(page.node('notice').textContent, 'Temporary failure');
+  await page.node('retry').onclick();
+  assert.equal(page.node('new').hidden, false);
+  assert.equal(page.node('notice').hidden, true);
+});
 
 test('desktop authorization rejects cleartext remote grants and malformed scope before exchange', () => {
   assert.throws(() => parseGrant({ ...grant, base_url: 'http://vision.example.test' }));
@@ -62,6 +122,16 @@ test('desktop keeps exchanged credentials private and confirms the shared bindin
   assert.equal(JSON.parse(file).agent_credential, credential);
   await store.disconnect();
   assert.equal((await store.status()).binding, null);
+});
+
+test('a rejected installation authorization can be replaced without leaving a pending binding', async t => {
+  const { store } = await fixture(t);
+  const exchange = t.mock.method(globalThis, 'fetch');
+  for (const status of [401, 403]) {
+    exchange.mock.mockImplementationOnce(async () => new Response('', { status }));
+    await assert.rejects(store.exchange(grant), { code: 'invalid_installation_grant' });
+    assert.deepEqual(await store.status(), { pending: null, binding: null });
+  }
 });
 
 test('desktop refuses to overwrite or disconnect an existing installer binding', async t => {
