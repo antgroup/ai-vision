@@ -95,6 +95,75 @@ for (const language of ["en-US", "zh-CN", "ja-JP"]) {
   }
 }
 
+test("Skill preview links to successful Codex and OpenCode entry reads", async ({
+  page,
+}, testInfo) => {
+  const source = trace.spans.find((span) => span.span_id === "plain")!
+  const spans = ["direct-read", "final-read", "opencode-read"].map((id) => {
+    const path = `skills/${id}/SKILL.md`
+    const diagnostic = `cat: ${path}: No such file or directory`
+    const isOpenCode = id === "opencode-read"
+    const tool = isOpenCode ? "read" : "exec_command"
+    const command =
+      id === "final-read"
+        ? `bash -c "cd '.' && cat ${path} # read entry"`
+        : `cat ${path}`
+    const result =
+      id === "direct-read"
+        ? JSON.stringify({
+            exit_code: 0,
+            output: JSON.stringify({ message: diagnostic }),
+          })
+        : `Exit code: 0\nOutput:\n# Troubleshooting\n${diagnostic}`
+    return {
+      ...source,
+      span_id: id,
+      name: tool,
+      status: { code: "OK", message: "" },
+      attributes: {
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.tool.call.name": tool,
+        "gen_ai.tool.call.arguments": JSON.stringify(
+          isOpenCode
+            ? { filePath: `/project/.agents/${path}` }
+            : { cmd: command }
+        ),
+        "gen_ai.tool.call.result": isOpenCode ? "# OpenCode Skill" : result,
+      },
+    }
+  })
+  await prepare(page)
+  const unexpected = await publicTrace(page, {
+    ...trace,
+    spans: [trace.spans[0], ...spans],
+  })
+  const summary = page.locator("[data-trace-panel=preview] section").filter({
+    has: page.getByRole("heading", {
+      name: uiText("en-US", "labs.skill.trace.title"),
+      exact: true,
+    }),
+  })
+  const detail = page.getByTestId("native-span-detail")
+  for (const { span_id: id } of spans) {
+    await summary.getByRole("cell", { name: id, exact: true }).click()
+    await expect(detail).toHaveAttribute("data-span-id", id)
+    await expect(
+      detail.getByText("Read succeeded", { exact: true })
+    ).toBeVisible()
+    await expect(
+      detail.getByText(`skills/${id}/SKILL.md`, { exact: true }).first()
+    ).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath(`skill-${id}.png`) })
+    await page
+      .getByRole("button", {
+        name: uiText("en-US", "labs.common.backToTrace"),
+        exact: true,
+      })
+      .click()
+  }
+  expect(unexpected).toEqual([])
+})
+
 test("a repeated Skill expands in the root preview and opens the selected occurrence directly", async ({
   page,
 }) => {

@@ -24,6 +24,7 @@ from ..trace_query.semantics.normalizers import coerce_datetime
 from ..trace_query.semantics.skill_recognition import (
     _conditional_skill_read,
     _failed_skill_read,
+    _is_codex_shell,
     _native_skill_name,
     _skill_span_info,
 )
@@ -100,7 +101,9 @@ def _skill_call(
     attributes = span.get("attributes") or {}
     span_status = span.get("status") if isinstance(span.get("status"), dict) else {}
     status_message = str(span_status.get("message") or "")
-    outcome = "error" if failed_read else tool_span_outcome(span)
+    outcome = "error" if failed_read else tool_span_outcome(
+        span, codex_shell=_is_codex_shell(span, attributes, agent_product)
+    )
 
     start_time = coerce_datetime(span.get("start_time_unix_nano"))
     end_time = coerce_datetime(span.get("end_time_unix_nano"))
@@ -157,7 +160,7 @@ def _skill_version_observations(spans: list, agent_product: str, name: str) -> l
         info = _skill_span_info(span)
         if not info or info[0] != name:
             continue
-        if _conditional_skill_read(attributes, name) or _failed_skill_read(
+        if _conditional_skill_read(span, name, agent_product) or _failed_skill_read(
             span,
             info,
             reported=_native_skill_name(attributes) is not None,
@@ -225,7 +228,7 @@ def _scan_skill_window(
             failed_read = _failed_skill_read(
                 span, info, reported=reported, agent_product=agent_product
             )
-            if not failed_read and _conditional_skill_read(span["attributes"], info[0]):
+            if not failed_read and _conditional_skill_read(span, info[0], agent_product):
                 continue
             recognized.append((span, info, reported, failed_read))
             if failed_read:

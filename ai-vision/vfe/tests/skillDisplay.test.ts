@@ -90,40 +90,138 @@ test("entry recognition uses complete reader operands, including argv payloads",
 
 test("the Codex static exec wrapper exposes a linked physical reader, not a logical load", () => {
   const { call, read } = linkedCallFixture()
-  const wrapped = {
-    ...read,
-    attributes: {
-      ...TOOL,
-      "agentic.tool.type": "skill",
-      "agentic.tool.name": "data-retention",
-      "agentic.tool.raw_name": "exec",
-      "agentic.tool.derived": true,
-      "gen_ai.tool.call.arguments": JSON.stringify(
-        `const r = await tools.exec_command({\n  cmd: "sed -n '1,220p' /Users/test/.agents/skills/data-retention/SKILL.md",\n  yield_time_ms: 10000\n}); text(r.output);`
-      ),
-    },
+  const command = `cmd: "sed -n '1,220p' /Users/test/.agents/skills/data-retention/SKILL.md"`
+  const options = 'yield_time_ms: 10000, "workdir": "/tmp/a,b", tty: false'
+  for (const fields of [`${command}, ${options}`, `${options}, ${command},`]) {
+    const wrapped = {
+      ...read,
+      attributes: {
+        ...TOOL,
+        "agentic.tool.type": "skill",
+        "agentic.tool.name": "data-retention",
+        "agentic.tool.raw_name": "exec",
+        "agentic.tool.derived": true,
+        "gen_ai.tool.call.arguments": JSON.stringify(
+          `const r = await tools.exec_command({\n${fields}\n}); text(r.output);`
+        ),
+      },
+    }
+    assert.equal(
+      resolveSkillDetailFields(wrapped.attributes)?.entryReadPath,
+      "skills/data-retention/SKILL.md"
+    )
+    assert.deepEqual(resolveSkillReadEvidence(wrapped), {
+      read: "ok",
+      call: "ok",
+    })
+    assert.equal(resolveSkillRelatedSpans(call, [call, wrapped]).read, wrapped)
+    assert.equal(resolveSkillRelatedSpans(wrapped, [call, wrapped]).call, call)
   }
-  assert.equal(
-    resolveSkillDetailFields(wrapped.attributes)?.entryReadPath,
-    "skills/data-retention/SKILL.md"
-  )
-  assert.deepEqual(resolveSkillReadEvidence(wrapped), {
-    read: "ok",
-    call: "ok",
-  })
-  assert.equal(resolveSkillRelatedSpans(call, [call, wrapped]).read, wrapped)
-  assert.equal(resolveSkillRelatedSpans(wrapped, [call, wrapped]).call, call)
   for (const source of [
     '// tools.exec_command({cmd: "cat skills/data-retention/SKILL.md"});',
     'tools.exec_command({cmd: "cat skills/data-retention/SKILL.md" + suffix});',
+    `tools.exec_command({yield_time_ms: timeout, ${command}});`,
+    `tools.exec_command({...options, ${command}});`,
+    `tools.exec_command({${command}, command: "true"});`,
+    String.raw`tools.exec_command({"c\u006dd": "true", ${command}});`,
   ]) {
     assert.equal(
       resolveSkillDetailFields({
-        ...wrapped.attributes,
+        ...TOOL,
+        "agentic.tool.raw_name": "exec",
         "gen_ai.tool.call.arguments": JSON.stringify(source),
-      })?.entryReadPath,
+      }),
       null
     )
+  }
+})
+
+test("OpenCode native read records the observed file and counts as usage", () => {
+  const span = {
+    ...skillRead("opencode-read", "data-retention", 0, 30),
+    name: "read",
+    resource: { "ant.agent.product": "OpenCode" },
+    attributes: {
+      ...TOOL,
+      "gen_ai.tool.call.name": "read",
+      "gen_ai.tool.call.arguments": JSON.stringify({
+        filePath: "/project/.agents/skills/data-retention/SKILL.md",
+      }),
+      "gen_ai.tool.call.result": "# Data retention",
+    },
+    status: { code: "OK", message: "" },
+  }
+  assert.equal(
+    resolveSkillDetailFields(span.attributes)?.entryReadPath,
+    "skills/data-retention/SKILL.md"
+  )
+  assert.deepEqual(resolveSkillReadEvidence(span), { call: "ok", read: "ok" })
+  assert.deepEqual(resolveCountedSkillSpans([span]).counted, [span])
+})
+
+test("an exit-zero standalone or final && reader does not mistake file content for stderr", () => {
+  const path = "skills/data-retention/SKILL.md"
+  const diagnostic = `cat: ${path}: No such file or directory`
+  const captured = `Chunk ID: test\nWall time: 0.01 seconds\nProcess exited with code 0\nFinal output:\n# Troubleshooting\n${diagnostic}`
+  const span = {
+    ...skillRead("read", "data-retention", 0, 30),
+    status: { code: "UNSET", message: "" },
+  }
+  for (const [command, output, call, read] of [
+    [`cat ${path}`, captured, "ok", "ok"],
+    [
+      `cat ${path}`,
+      { exit_code: 0, output: JSON.stringify({ message: diagnostic }) },
+      "ok",
+      "ok",
+    ],
+    [`cd . && cat ${path}`, captured, "ok", "ok"],
+    [`cd '.' && cat ${path}`, captured, "ok", "ok"],
+    [`cd "project with spaces" && cat ${path}`, captured, "ok", "ok"],
+    [`cd . && cat ${path} # read entry`, captured, "ok", "ok"],
+    [`bash -c 'cd . && cat ${path}'`, captured, "ok", "ok"],
+    [`bash -c "cd . && cat ${path}"`, captured, "ok", "ok"],
+    [`cd . && # read entry\n\ncat ${path}`, captured, "ok", "ok"],
+    [["/bin/zsh", "-lc", `cd . && cat ${path}`], captured, "ok", "ok"],
+    [`cd . && cat ${path}`, { exit_code: 0 }, "ok", "ok"],
+    [`cd . && cat ${path}`, { status: "completed" }, "ok", "unknown"],
+    [`cd . && cat ${path}`, { exit_code: 1 }, "error", "unknown"],
+    [`exit 0 && cat ${path}`, { exit_code: 0 }, "ok", "unknown"],
+    [`cd . && cat ${path} || true`, { exit_code: 0 }, "ok", "unknown"],
+    [`false && cat ${path}; true`, { exit_code: 0 }, "ok", "unknown"],
+    [`cd . && cat ${path} | true`, { exit_code: 0 }, "ok", "unknown"],
+    [`bash -c 'true || cat ${path}'`, { exit_code: 0 }, "ok", "unknown"],
+    [`bash -c "cd . && cat ${path} $extra"`, { exit_code: 0 }, "ok", "unknown"],
+    [
+      `cat ${path} || true`,
+      `Exit code: 0\nOutput:\n${diagnostic}`,
+      "ok",
+      "error",
+    ],
+    [
+      `cd . && cat ${path}`,
+      { exit_code: 0, stderr: diagnostic },
+      "ok",
+      "error",
+    ],
+  ] as const) {
+    const physicalRead = {
+      ...span,
+      attributes: {
+        ...TOOL,
+        "agentic.tool.raw_name": "exec_command",
+        "gen_ai.tool.call.arguments": JSON.stringify({ cmd: command }),
+        "gen_ai.tool.call.result": JSON.stringify(output),
+      },
+    }
+    assert.deepEqual(
+      resolveSkillReadEvidence(physicalRead),
+      { call, read },
+      JSON.stringify(command)
+    )
+    const usage = resolveCountedSkillSpans([physicalRead])
+    assert.deepEqual(usage.counted, read === "ok" ? [physicalRead] : [])
+    assert.deepEqual(usage.failedReads, read === "error" ? [physicalRead] : [])
   }
 })
 

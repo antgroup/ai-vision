@@ -160,7 +160,10 @@ function changes(input: unknown): {
 }
 
 /** Only explicit structured outcome fields are evidence; output text is not. */
-function structuredToolOutcome(result: unknown): "error" | "ok" | "unknown" {
+function structuredToolOutcome(
+  result: unknown,
+  requireExitForSuccess: boolean
+): "error" | "ok" | "unknown" {
   const exitCode = record(result) ? result.exit_code : undefined
   const failed =
     record(result) &&
@@ -176,17 +179,21 @@ function structuredToolOutcome(result: unknown): "error" | "ok" | "unknown" {
   const succeeded =
     record(result) &&
     (exitCode === 0 ||
-      result.status === "completed" ||
-      result.status === "success")
+      (!requireExitForSuccess &&
+        (result.status === "completed" || result.status === "success")))
   return failed ? "error" : succeeded ? "ok" : "unknown"
 }
 
 export function resolveToolOutcome(
-  output: unknown
+  output: unknown,
+  requireExitForSuccess = false
 ): "error" | "ok" | "unknown" {
   const result = decode(output)
-  const direct = structuredToolOutcome(result)
-  const message = structuredToolOutcome(relayToolMessageData(result))
+  const direct = structuredToolOutcome(result, requireExitForSuccess)
+  const message = structuredToolOutcome(
+    relayToolMessageData(result),
+    requireExitForSuccess
+  )
   return direct === "error" || message === "error"
     ? "error"
     : direct === "ok" || message === "ok"

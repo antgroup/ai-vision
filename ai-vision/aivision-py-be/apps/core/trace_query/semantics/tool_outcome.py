@@ -20,7 +20,9 @@ def _reject_json_constant(value: str):
     raise ValueError(f"Invalid JSON constant: {value}")
 
 
-def tool_span_outcome(span: dict, *, codex_shell: bool = False) -> str:
+def tool_span_outcome(
+    span: dict, *, codex_shell: bool = False, require_exit_for_success: bool = False
+) -> str:
     """Return the outcome asserted by the span, including a known shell header."""
     attributes = span.get("attributes") or {}
     status = span.get("status") if isinstance(span.get("status"), dict) else {}
@@ -60,8 +62,8 @@ def tool_span_outcome(span: dict, *, codex_shell: bool = False) -> str:
             or (finite_exit and exit_code != 0)
         ):
             return "error"
-        if (finite_exit and exit_code == 0) or output.get("status") in (
-            "completed", "success"
+        if (finite_exit and exit_code == 0) or (
+            not require_exit_for_success and output.get("status") in ("completed", "success")
         ):
             return "ok"
     elif codex_shell and isinstance(output, str):
@@ -70,4 +72,6 @@ def tool_span_outcome(span: dict, *, codex_shell: bool = False) -> str:
         match = _CODEX_EXIT_HEADER.match(output) or _CODEX_COMPACT_EXIT_HEADER.match(output)
         if match:
             return "error" if int(match[1]) else "ok"
-    return "ok" if code in {"1", "OK", "STATUS_CODE_OK"} else "unknown"
+    if not require_exit_for_success and code in {"1", "OK", "STATUS_CODE_OK"}:
+        return "ok"
+    return "unknown"

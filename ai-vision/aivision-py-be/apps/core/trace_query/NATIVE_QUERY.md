@@ -193,13 +193,17 @@ identify a related entry read or a file operation with
 `gen_ai.skill.resource.name` (already relative to the Skill directory) and
 `agentic.skill.file.action` (`read` or `execute`). The linked span supplies the
 operation result. Entry recognition matches a complete file operand, not a
-backup filename, search pattern, or output target. A shell's aggregate exit
-status is not proof of an entry read's outcome in a compound command. A
-file-specific error still counts as a failed read, even if the shell exits
-successfully. A conditionally reached reader without execution evidence does
-not count as usage. Files whose source spans are missing, whose correlation is
-not recorded, or whose reported Skill name disagrees with the linked call are
-omitted.
+backup filename, search pattern, or output target. Native reader arguments
+can name the path as `path`, `file_path`, or `filePath`. A shell's aggregate exit
+status is generally not proof of a compound command's entry read. Exit zero
+does confirm a single-file reader at the end of a simple `&&` chain with only
+literal setup commands such as `cd .`. Quoted directory paths, shell comments
+and a literal `bash -c` wrapper do not change that proof. A reader behind `||`
+can still be skipped. After a confirmed read, combined output can contain file
+content, including JSON, and does not establish a read error. File-specific
+stderr still counts as a failed read even if a later command masks the shell
+exit. Files whose source spans are missing, whose correlation is not recorded,
+or whose reported Skill name disagrees with the linked call are omitted.
 
 Existing Agent plugins do not need an upgrade for this view. Imported
 configuration can supply a labelled configuration description, but never a

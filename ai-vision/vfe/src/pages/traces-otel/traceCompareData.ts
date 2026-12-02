@@ -314,10 +314,7 @@ function recognizeSpan(
     }
     const skill = resolveSkillSpanInfo(attrs)
     if (skill) {
-      if (
-        failedSkillReadName(span) ||
-        isConditionalSkillRead(attrs, skill.name)
-      )
+      if (failedSkillReadName(span) || isConditionalSkillRead(span, skill.name))
         return null
       const skillDetails = resolveSkillDetailFields(attrs)
       let command = skillDetails?.rawArguments ?? base.arguments
