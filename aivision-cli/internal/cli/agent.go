@@ -166,7 +166,7 @@ func cmdAgent(args []string) error {
 			fmt.Printf("Current process environment override: %s (%s); the host environment may differ\n", override.Mode, override.Source)
 		}
 		if plugin == "minimax-code" {
-			fmt.Println("Runtime collection mode: unverified. Run a MiniMax task with the enabled native plugin or the installed launcher and inspect its trace.")
+			fmt.Println("Runtime collection mode: unverified. MiniMax Code v0.7.2 native hooks use the configured profile mode. The managed launcher accepts a per-run override for CLI-installed bindings. Run a task and inspect its trace.")
 		} else {
 			fmt.Println("Runtime collection mode: unverified. After changing mode, restart the host and start a new session; inspect that session's trace to verify.")
 		}

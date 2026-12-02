@@ -484,6 +484,9 @@ Existing installations retain their mode.
 Privacy removes content locally while retaining trace structure, timing and usage.
 Restart the host and start a new session after changing modes. Historical data is
 unchanged. AIVISION_COLLECTION_MODE in the host environment overrides saved mode.
+MiniMax Code v0.7.2 filters shell variables before invoking native hooks.
+For interactive or bare mcode exec runs, save the mode with --collection-mode.
+For a CLI-installed MiniMax binding, the managed launcher accepts a per-run override.
 
 Options:
   <agent>           claude-code|codex|kimi|opencode|openclaw|pi|dsh|minimax-code

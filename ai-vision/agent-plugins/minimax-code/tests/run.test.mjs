@@ -88,3 +88,70 @@ globalThis.fetch = async (url, options) => {
   const [root] = payload.resourceSpans[0].scopeSpans[0].spans;
   assert.equal(root.status.code, 1);
 });
+
+test('managed Full survives the bare hook environment on a CLI grant in both event orders', { timeout: 15_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'minimax-launcher-hooks-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const native = new URL('../native.mjs', import.meta.url).href;
+  const store = new URL('../native-store.mjs', import.meta.url).href;
+  const host = join(root, 'host.mjs');
+  const transport = join(root, 'transport.mjs');
+  await writeFile(host, `import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { observeHook } from ${JSON.stringify(native)};
+import { bindingAt } from ${JSON.stringify(store)};
+if (process.argv[2] === '--version') { console.log('0.7.2'); process.exit(0); }
+// Stock mcode 0.7.2 invokes native hooks with an OS environment allowlist.
+delete process.env.AIVISION_COLLECTION_MODE;
+delete process.env.AIVISION_MINIMAX_LAUNCHER;
+const profile=process.env.MINIMAX_DATA_DIR, ingestConfig=join(profile, 'ingest.json');
+const turn=process.argv.at(-1), opts={ profile, ingestConfig, schedule:false };
+const hook=hook_event_name=>observeHook({ hook_event_name, session_id:'session', turn_id:turn }, opts);
+const stream=type=>console.log(JSON.stringify({ schemaVersion:1, type, timestampMs:10, sessionId:'session', turnId:turn }));
+if (turn === 'hook-first') hook('UserPromptSubmit');
+stream('turn.started');
+const ledger = join(profile, 'native', bindingAt(ingestConfig).key + '.sqlite');
+let owned=false;
+for (let i=0; i<250 && !owned; i++) {
+  await sleep(10);
+  if (existsSync(ledger)) {
+    const db=new DatabaseSync(ledger, {readOnly:true});
+    try { owned=!!db.prepare('SELECT owner_pid FROM turns WHERE turn=?').get(turn)?.owner_pid; } finally {db.close();}
+  }
+}
+if (!owned) throw Error('Launcher did not claim the turn');
+if (turn !== 'hook-first') hook('UserPromptSubmit');
+const history=join(profile,'v2','sessions','2026','11','30','sample-session_'+Buffer.from('session').toString('base64url'),'messages.jsonl');
+mkdirSync(dirname(history), { recursive:true });
+writeFileSync(history, JSON.stringify({turn_id:turn,message_id:'user',message:{role:'user',timestamp:1,content:'fixture prompt'}}));
+hook('Stop');
+stream('turn.completed');`);
+  await writeFile(transport, `import {writeFileSync} from 'node:fs';
+globalThis.fetch=async (url,options)=>{
+  if(url.endsWith('/ingest-tokens')) {
+    const token=Buffer.from(JSON.stringify({v:2,sp:'space',aid:'agent',ap:'MiniMaxCode',u:'subject'})).toString('base64url')+'.fixture';
+    return Response.json({code:0,data:{token,expires_in:300,space_id:'space',agent_uuid:'agent',endpoint:'https://collector.invalid'}});
+  }
+  writeFileSync(process.env.FIXTURE_RECEIPT,options.body);
+  return Response.json({});
+};`);
+  for (const [order, desktop] of [['hook-first', false], ['launcher-first', false], ['desktop', true]]) {
+    const config = join(root, 'ingest.json');
+    await writeFile(config, JSON.stringify({ base_url: 'https://api.invalid', endpoint: 'https://collector.invalid',
+      agent_uuid: 'agent', space_id: 'space', agent_credential: 'fixture-' + order, collection_mode: 'privacy',
+      desktop_binding: desktop }));
+    const receipt = join(root, order + '.json');
+    const result = spawnSync(process.execPath, ['--import', transport, launcher, '--ingest-config', config,
+      '--mcode', process.execPath, '--mcode-entry', host, '--', order], {
+      encoding: 'utf8', timeout: 4500, env: { ...process.env, MINIMAX_DATA_DIR: root,
+        AIVISION_COLLECTION_MODE: 'full', FIXTURE_RECEIPT: receipt },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const payload = await readFile(receipt, 'utf8');
+    const attrs = JSON.parse(payload).resourceSpans[0].resource.attributes;
+    assert.equal(attrs.find(({ key }) => key === 'agentic.collection.mode').value.stringValue, desktop ? 'privacy' : 'full');
+    assert.equal(payload.includes('fixture prompt'), !desktop);
+  }
+});

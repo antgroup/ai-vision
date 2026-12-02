@@ -103,10 +103,15 @@ export function observeDesktop(input, options) {
 
 export function claimLauncherTurn(options, session, turn) {
   const { binding } = options;
-  if (!id(session) || !id(turn) || !binding || bindingAt(options.ingestConfig, true)?.key !== binding.key) return false;
+  const current = bindingAt(options.ingestConfig, true);
+  if (!id(session) || !id(turn) || !binding || current?.key !== binding.key) return false;
   const db = openLedger(options.ingestConfig, binding.key);
   try {
-    if (!rememberTurn(db, { session, turn, started: true }, Date.now(), options.collectionMode ?? binding.mode, binding.key)) return false;
+    let mode = options.collectionMode ?? binding.mode;
+    if (current.mode === 'privacy' && mode === 'full') {
+      mode = binding.mode === 'full' || current.desktop ? 'privacy' : 'launcher_full';
+    }
+    if (!rememberTurn(db, { session, turn, started: true }, Date.now(), mode, binding.key)) return false;
     db.prepare('UPDATE turns SET owner_pid=? WHERE session=? AND turn=? AND sent_ms IS NULL').run(process.pid, session, turn);
     return true;
   } finally {
@@ -125,11 +130,13 @@ function ownerAlive(pid) {
 }
 
 function nativeMode(binding) {
-  // A host-provided privacy override can tighten the shared profile's saved
-  // consent. Unknown values fail closed. A Desktop privacy grant stays private.
+  // The CLI strips collection environment variables before launching a hook.
+  // Preserve the distinction between its implicit profile default and explicit
+  // Privacy so a managed launcher can honor its per-run opt-in on a CLI grant.
   const override = process.env.AIVISION_COLLECTION_MODE ?? process.env.MINIMAX_CODE_COLLECTION_MODE;
   if (override !== undefined && override.trim().toLowerCase() !== 'full') return 'privacy';
-  return binding.mode;
+  if (binding.mode === 'full') return 'full';
+  return binding.desktop ? 'privacy' : 'profile_privacy';
 }
 
 function allowedLauncherMode(options, db, session, turn) {
@@ -137,8 +144,8 @@ function allowedLauncherMode(options, db, session, turn) {
   if (!current || current.key !== options.binding?.key) return;
   const row = db.prepare('SELECT mode FROM turns WHERE session=? AND turn=?').get(session, turn);
   if (!row) return;
-  if (row.mode === 'privacy') return 'privacy';
-  if (options.binding.mode === 'full' && current.mode === 'privacy') return 'privacy';
+  if (row.mode !== 'full' && row.mode !== 'launcher_full') return 'privacy';
+  if ((options.binding.mode === 'full' || current.desktop) && current.mode === 'privacy') return 'privacy';
   return options.collectionMode;
 }
 
@@ -208,7 +215,10 @@ export async function drainNative(options = {}) {
   try {
     const now = Date.now();
     cleanLedger(db, now);
-    if (nativeMode(binding) === 'privacy') {
+    const consent = nativeMode(binding);
+    if (consent === 'privacy') {
+      db.prepare("UPDATE turns SET mode='privacy' WHERE sent_ms IS NULL AND owner_pid IS NULL AND mode!='privacy'").run();
+    } else if (consent === 'profile_privacy') {
       db.prepare("UPDATE turns SET mode='privacy' WHERE sent_ms IS NULL AND owner_pid IS NULL AND mode='full'").run();
     }
     host = openHost(paths.profile);
@@ -235,7 +245,7 @@ export async function drainNative(options = {}) {
         continue;
       }
       const rows = await readSessionRows(paths.profile, row.session);
-      const mode = row.mode === 'full' ? nativeMode(binding) : 'privacy';
+      const mode = row.mode === 'full' && consent === 'full' ? 'full' : 'privacy';
       const stillAuthorized = config => {
         if (config && bindingFrom(config)?.key !== binding.key) return false;
         const current = bindingAt(paths.ingestConfig);

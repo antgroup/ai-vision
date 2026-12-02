@@ -21,6 +21,8 @@ For an existing deployment, rebuild the plugin artifacts and run the same config
 
 Use the installation command in Agent Market with MiniMax Code CLI v0.7.2 and a configured model. In a new session, check that **Ant AI Vision Observer Hooks (Beta)** is enabled under `/plugins`. The native plugin observes ordinary interactive and bare `mcode exec` turns in the bound profile.
 
+For interactive sessions and bare `mcode exec`, choose the profile's collection mode with `aiv connect minimax-code --collection-mode privacy` or `--collection-mode full`. MiniMax Code v0.7.2 filters shell environment variables before invoking hooks. The managed launcher accepts `AIVISION_COLLECTION_MODE` for an individual run on a CLI-installed binding. Rebinding the profile stops delivery of unfinished tasks from the previous binding.
+
 The terminal installer also prints a launcher for headless work. It uses the host's structured stream, model phase diagnostics and committed responses. For example:
 
 ```sh

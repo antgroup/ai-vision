@@ -12,7 +12,7 @@ export function bindingFrom(config, allowLegacy = false) {
   if (!scope.every(value => typeof value === 'string' && value.length)) return;
   if (legacy) scope.push('legacy-space-key');
   const key = createHash('sha256').update(JSON.stringify(scope)).digest('hex');
-  return { key, mode: config.collection_mode === 'full' ? 'full' : 'privacy', legacy };
+  return { key, mode: config.collection_mode === 'full' ? 'full' : 'privacy', desktop: config.desktop_binding === true };
 }
 
 export function bindingAt(filename, allowLegacy = false) {
@@ -90,7 +90,12 @@ export function rememberTurn(db, event, now, mode, binding) {
     VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session, turn) DO UPDATE SET
     seen_ms = MAX(turns.seen_ms, excluded.seen_ms),
     desktop = MAX(turns.desktop, excluded.desktop),
-    mode = CASE WHEN excluded.mode='privacy' THEN 'privacy' ELSE turns.mode END,
+    mode = CASE
+      WHEN turns.mode='privacy' OR excluded.mode='privacy' THEN 'privacy'
+      WHEN turns.mode='full' AND excluded.mode='profile_privacy' THEN 'privacy'
+      WHEN turns.mode='profile_privacy' AND excluded.mode='launcher_full' THEN 'launcher_full'
+      WHEN turns.mode='launcher_full' AND excluded.mode='full' THEN 'full'
+      ELSE turns.mode END,
     status = COALESCE(turns.status, excluded.status),
     end_ms = COALESCE(turns.end_ms, excluded.end_ms) WHERE turns.sent_ms IS NULL`)
     .run(event.session, event.turn, now, event.desktop ? 1 : 0, event.status ?? null, event.status ? now : null, mode, now);
