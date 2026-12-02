@@ -4368,6 +4368,7 @@
     "scores": "スコア",
     "lastActivity": "最終アクティビティ",
     "sessionId": "セッション ID",
+    "viewSession": "セッションを表示",
     "traceCount": "トレース数",
     "spanCount": "スパン数",
     "scene": "シーン",

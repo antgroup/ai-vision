@@ -4365,6 +4365,7 @@
     "scores": "评分",
     "lastActivity": "最近活动",
     "sessionId": "会话 ID",
+    "viewSession": "查看会话",
     "traceCount": "轨迹数",
     "spanCount": "调用节点数",
     "scene": "场景",

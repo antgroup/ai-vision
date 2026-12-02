@@ -4368,6 +4368,7 @@
     "scores": "Scores",
     "lastActivity": "Last Activity",
     "sessionId": "Session ID",
+    "viewSession": "View Session",
     "traceCount": "Trace Count",
     "spanCount": "Spans",
     "scene": "Scene",
