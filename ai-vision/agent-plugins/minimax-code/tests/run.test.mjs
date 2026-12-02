@@ -117,8 +117,16 @@ let owned=false;
 for (let i=0; i<250 && !owned; i++) {
   await sleep(10);
   if (existsSync(ledger)) {
-    const db=new DatabaseSync(ledger, {readOnly:true});
-    try { owned=!!db.prepare('SELECT owner_pid FROM turns WHERE turn=?').get(turn)?.owner_pid; } finally {db.close();}
+    const db = new DatabaseSync(ledger, { readOnly: true });
+    try {
+      // The file exists before the launcher has committed the first schema.
+      db.exec('PRAGMA busy_timeout=2500');
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='turns'").get()) {
+        owned = !!db.prepare('SELECT owner_pid FROM turns WHERE turn=?').get(turn)?.owner_pid;
+      }
+    } finally {
+      db.close();
+    }
   }
 }
 if (!owned) throw Error('Launcher did not claim the turn');
