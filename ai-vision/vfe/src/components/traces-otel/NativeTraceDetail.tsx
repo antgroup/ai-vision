@@ -1433,6 +1433,7 @@ export function NativeTraceDetail({
                 viewMode={viewMode}
                 callListOpen={callListOpen}
                 filtersExpanded={filtersExpanded}
+                hasContentIndex={contentIndex.groups.size > 0}
                 navigation={
                   <div
                     className={cn(
