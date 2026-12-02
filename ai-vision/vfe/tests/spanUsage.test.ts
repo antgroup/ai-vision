@@ -338,10 +338,20 @@ test("model attribution prefers actual response model and trims blank request fi
 test("compact token counts cover zero and magnitude transitions", () => {
   for (const [value, expected] of [
     [0, "0"],
-    [289, "289"],
-    [161300, "161.3K"],
-    [2400000, "2.4M"],
-    [1000000000, "1B"],
+    [999, "999"],
+    [1_000, "1K"],
+    [123_542, "123.5K"],
+    [999_949, "999.9K"],
+    [999_950, "1M"],
+    [10_425_903, "10.4M"],
+    [999_949_999, "999.9M"],
+    [999_950_000, "1B"],
+    [1_500_000_000, "1.5B"],
+    [null, "-"],
+    [undefined, "-"],
+    [-1, "-"],
+    [NaN, "-"],
+    [Infinity, "-"],
   ] as const) {
     assert.equal(formatTokenCount(value), expected)
   }

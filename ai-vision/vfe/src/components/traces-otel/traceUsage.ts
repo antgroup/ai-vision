@@ -1,6 +1,17 @@
 import type { TFunction } from "i18next"
-import type { ReportedSpanUsage } from "./spanUsage"
-import type { NativeTraceUsageEvidence } from "./types"
+import {
+  computeTraceUsage,
+  extractReportedSpanUsage,
+  formatTokenCount,
+  measurementNumber,
+  type ReportedSpanUsage,
+} from "./spanUsage.ts"
+import type {
+  NativeSessionListItem,
+  NativeTraceListItem,
+  NativeTraceUsageEvidence,
+  OTelSpan,
+} from "./types"
 
 export type TraceUsageSummary = ReportedSpanUsage & {
   hasUsage: boolean
@@ -16,55 +27,160 @@ export function getCanonicalTraceUsageSummary(
 ): TraceUsageSummary | null {
   const canonical = evidence?.usage
   if (!canonical) return null
-  const reported = evidence.reportedUsage?.total
+  return canonicalUsageSummary(
+    canonical,
+    evidence.coverage?.billableCalls,
+    evidence.reportedUsage?.total
+  )
+}
+
+function canonicalUsageSummary(
+  canonical: NonNullable<NativeTraceUsageEvidence["usage"]>,
+  modelCalls: number | undefined,
+  reported?: NonNullable<NativeTraceUsageEvidence["reportedUsage"]>["total"]
+): TraceUsageSummary {
+  const usage = {
+    inputTokens: measurementNumber(canonical.input),
+    outputTokens: measurementNumber(canonical.output),
+    totalTokens: measurementNumber(canonical.total),
+    cacheReadTokens: measurementNumber(canonical.cacheReadInput),
+    cacheCreationTokens: measurementNumber(canonical.cacheWriteInput),
+  }
   return {
-    inputTokens: canonical.input ?? null,
-    outputTokens: canonical.output ?? null,
-    totalTokens: canonical.total,
-    cacheReadTokens: canonical.cacheReadInput ?? null,
-    cacheCreationTokens: canonical.cacheWriteInput ?? null,
+    ...usage,
     hasUsage:
-      (evidence.coverage?.billableCalls ?? canonical.observationCount) !== 0 ||
-      [
-        canonical.input,
-        canonical.output,
-        canonical.total,
-        canonical.cacheReadInput,
-        canonical.cacheWriteInput,
-      ].some((value) => value !== null && value !== undefined),
+      (modelCalls ?? canonical.observationCount) !== 0 ||
+      Object.values(usage).some((value) => value !== null),
     knownSubtotal:
-      canonical.total === null && reported && reported.reportedCalls > 0
-        ? reported.value
+      usage.totalTokens === null && reported && reported.reportedCalls > 0
+        ? measurementNumber(reported.value)
         : null,
     reportedCalls: reported?.reportedCalls,
-    modelCalls: evidence.coverage?.billableCalls,
+    modelCalls,
     unknownReason: canonical.unknownReason,
   }
 }
 
-/** Shared list/detail wording: reported calls are independent of trace completeness. */
+/** Keep the legacy rollup while distinguishing its empty buckets from measured zero. */
+export function getLegacyTraceDetailUsageSummary(
+  spans: OTelSpan[]
+): TraceUsageSummary {
+  const totals = computeTraceUsage(spans)
+  const reported = spans.map((span) =>
+    extractReportedSpanUsage(span.attributes)
+  )
+  const count = (key: keyof ReportedSpanUsage) =>
+    totals[key] > 0 || reported.some((usage) => usage[key] === 0)
+      ? totals[key]
+      : null
+  return legacyUsageSummary({
+    totalTokens: count("totalTokens"),
+    inputTokens: count("inputTokens"),
+    outputTokens: count("outputTokens"),
+    cacheReadTokens: count("cacheReadTokens"),
+    cacheCreationTokens: count("cacheCreationTokens"),
+  })
+}
+
+export function getTraceListUsageSummary(
+  trace: NativeTraceListItem
+): TraceUsageSummary {
+  const canonical = getCanonicalTraceUsageSummary(trace)
+  if (canonical) return canonical
+
+  return legacyUsageSummary({
+    totalTokens: measurementNumber(
+      trace["attributes.gen_ai.usage.total_tokens"]
+    ),
+    inputTokens: measurementNumber(
+      trace["attributes.gen_ai.usage.input_tokens"]
+    ),
+    outputTokens: measurementNumber(
+      trace["attributes.gen_ai.usage.output_tokens"]
+    ),
+    cacheReadTokens: null,
+    cacheCreationTokens: null,
+  })
+}
+
+export function getSessionListUsageSummary(
+  session: NativeSessionListItem
+): TraceUsageSummary {
+  const { usage, coverage } = session
+  if (usage) {
+    return canonicalUsageSummary(
+      usage,
+      coverage?.billableCalls,
+      coverage
+        ? {
+            value: coverage.knownTokens,
+            reportedCalls: coverage.knownUsageCalls,
+          }
+        : undefined
+    )
+  }
+
+  return legacyUsageSummary({
+    totalTokens: measurementNumber(session.total_tokens),
+    inputTokens: measurementNumber(session.input_tokens),
+    outputTokens: measurementNumber(session.output_tokens),
+    cacheReadTokens: null,
+    cacheCreationTokens: null,
+  })
+}
+
+function legacyUsageSummary(usage: ReportedSpanUsage): TraceUsageSummary {
+  return {
+    ...usage,
+    hasUsage: Object.values(usage).some((value) => value !== null),
+    knownSubtotal: null,
+  }
+}
+
+function reportingCounts({ modelCalls, reportedCalls }: TraceUsageSummary) {
+  return modelCalls !== undefined &&
+    modelCalls > 0 &&
+    reportedCalls !== undefined
+    ? { count: modelCalls, reported: reportedCalls, total: modelCalls }
+    : null
+}
+
+export function traceUsageNotes(usage: TraceUsageSummary, t: TFunction) {
+  const reporting = reportingCounts(usage)
+  const notes = reporting ? [t("nativeSpanUsage.reportedCalls", reporting)] : []
+  if (usage.unknownReason === "ambiguous_nested_generations")
+    notes.push(t("nativeSpanUsage.overlappingReportedUsage"))
+  return notes
+}
+
+/** Compact usage for list rows and headers. Reporting is independent of completeness. */
+export function compactTraceUsage(usage: TraceUsageSummary, t: TFunction) {
+  const count = usage.totalTokens ?? usage.knownSubtotal
+  const amount =
+    count === null
+      ? t("traceLabels.unknown")
+      : t("nativeSpanUsage.count", { count, tokens: formatTokenCount(count) })
+  const reporting = reportingCounts(usage)
+  const indicators: string[] = []
+  if (usage.totalTokens === null && usage.knownSubtotal !== null)
+    indicators.push(t("metrics.framework.knownSubtotalLabel"))
+  if (reporting && reporting.reported < reporting.total)
+    indicators.push(t("nativeSpanUsage.partialCoverage", reporting))
+  if (usage.unknownReason === "ambiguous_nested_generations")
+    indicators.push(t("nativeSpanUsage.overlapCompact"))
+  return { amount, indicators }
+}
+
+/** Expanded text for the onboarding verification report. */
 export function traceUsageText(usage: TraceUsageSummary, t: TFunction): string {
   const value =
     usage.totalTokens !== null
       ? t("traceLabels.tokenCountValue", { count: usage.totalTokens })
       : usage.knownSubtotal !== null
         ? t("metrics.framework.knownSubtotal", {
+            count: usage.knownSubtotal,
             tokens: usage.knownSubtotal.toLocaleString(),
           })
         : t("metrics.framework.totalUnknown")
-  const coverage =
-    usage.modelCalls !== undefined &&
-    usage.modelCalls > 0 &&
-    usage.reportedCalls !== undefined
-      ? t("nativeSpanUsage.reportedCalls", {
-          count: usage.modelCalls,
-          reported: usage.reportedCalls,
-          total: usage.modelCalls,
-        })
-      : null
-  const ambiguity =
-    usage.unknownReason === "ambiguous_nested_generations"
-      ? t("nativeSpanUsage.overlappingReportedUsage")
-      : null
-  return [value, coverage, ambiguity].filter(Boolean).join(" · ")
+  return [value, ...traceUsageNotes(usage, t)].join(" · ")
 }
