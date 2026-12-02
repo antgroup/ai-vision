@@ -36,6 +36,16 @@ For example, a release rule may recommend updating a privacy-mode installation o
 
 ![Tooltip showing the deployment collector moving from 0.3.18 to 0.3.19](https://raw.githubusercontent.com/zclonely/ai-vision/0a7e87ccf8447dfd82730bce1437905db3c2d202/collector-update/offer-hover.png)
 
+### How the deployment learns about a managed update
+
+When a user upgrades the collector through `aiv connect codex`, the installer already has a point at which it contacts the deployment. On the current `main` branch, it writes the collector version, SHA-256 and detected host version to the local installation record. Once the hooks are registered, it sends an authenticated `POST /openapi/v1/agents/{agent_uuid}/installation-complete` with an empty body. The backend confirms the Agent's connection status. [Installer](https://github.com/antgroup/ai-vision/blob/faf1080e3780296879a42aba827121f3ce2c717d/ai-vision/agent-plugins/scripts/connect#L662-L675) · [Backend](https://github.com/antgroup/ai-vision/blob/faf1080e3780296879a42aba827121f3ce2c717d/ai-vision/aivision-py-be/apps/core/views/ingest_tokens.py#L226-L253)
+
+We propose carrying the collector version, its verified artifact digest and platform in that same confirmation. The backend would record the installer-reported version and its own receipt time for the authorized installation when it accepts the call. This gives the deployment an observation during installation, even on an idle host. Existing callers can keep sending an empty body. An empty confirmation supplies no new version evidence. A repeated acknowledgment of the same update should be safe.
+
+One Space can contain multiple installations of the same Agent. Keep observations scoped to the authenticated installation. An authorization can change on reinstall, and some callers use a shared Space key. Where identity continuity cannot be established, leave the host association unknown. Using the latest confirmation as the version for the whole Agent would misidentify other installations. The shared card continues to describe the version offered by the deployment.
+
+The receipt identifies what the installer registered. A fresh Trace carrying the version separately shows when that version ran and delivered telemetry. Record those times separately. If the user updates the Codex CLI itself through an external package manager, that action does not invoke this installer. A later hook invocation or explicit host check could observe the host version. Updating the AI Vision CLI executable alone also does not establish a collector update.
+
 ## Alternatives and tradeoffs
 
 | Approach | What the user can learn | Limitation or cost |
@@ -61,6 +71,7 @@ Phase 1 covers update discovery in AI Vision and an on-demand check for an AI Vi
 | First connection and later release | Establish a baseline with a verified collector. When a newer collector becomes available in the same deployment, opening the Agent page shows the notice beside “Connected,” even if the host has been idle. Hover or keyboard focus reveals the two deployment versions. Escape dismisses the tooltip. |
 | Restart, rollback and missing history | Restarting with the same artifact preserves the recorded transition. A platform-only release creates no new transition. A rollback, a same-version replacement, or unverifiable history produces no upgrade notice. |
 | Two installations in one Space | Both installations see the shared deployment notice. Given a rule that recommends updating a particular source version in privacy mode, the local check returns `recommended` for that installation and `unaffected` for the same version in full mode. A matching required-update rule returns `required` with its reason. |
+| Install confirmation before the first Trace | Run a managed update on an idle host. When the confirmation succeeds, the backend can read the version reported for that installation. Its last successful Trace time and another installation's version remain unchanged. Repeat the confirmation and verify that a legacy empty request still succeeds. |
 | Matching or incomplete installation evidence | An installed version and digest that match the offered artifact yield `on_target`. An unreadable collection mode or a binary that conflicts with its installation record yields `unknown` with a reason. The check preserves the installation and its settings. |
 
 Desktop-only onboarding, updates through host-managed plugin channels, recovery, and support for other platforms need separate validation. For future installation or recovery work, validate each supported path with a fresh test Trace in the intended Space.
