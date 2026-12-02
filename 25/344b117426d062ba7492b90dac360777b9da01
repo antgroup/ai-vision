@@ -4,6 +4,7 @@ ai-vision/vfe/tests/skillDisplay.test.ts
   s_6107b336ed3431::t_4e137601939307 800
 ai-vision/aivision-py-be/apps/core/views/labs_skill.py
   s_6107b336ed3431::t_2a6fe874a1599a 117-118,658-665
+  s_6107b336ed3431::t_0aec4fb41c08e6 121
 ai-vision/vfe/src/labs/skill/skillApi.ts
   s_6107b336ed3431::t_2a6fe874a1599a 260-261,267
 ai-vision/vfe/src/i18n/locales/ja-JP.json
@@ -12,14 +13,19 @@ ai-vision/vfe/tests/skillUiCompliance.test.ts
   s_6107b336ed3431::t_2a6fe874a1599a 527-738
 ai-vision/vfe/tests/e2e/skillTrace.spec.ts
   s_6107b336ed3431::t_2a6fe874a1599a 2-8,69-80,141-207,210-381
+  s_6107b336ed3431::t_548c071db05f39 208-209
 ai-vision/vfe/src/labs/skill/skillDisplay.ts
   s_6107b336ed3431::t_c1f737bd1ba86f 1008-1022
   s_6107b336ed3431::t_9057b7984139e6 967,1001,1031-1033,1040
   s_6107b336ed3431::t_2a6fe874a1599a 3-5,559-561,566-568,588-590,592-602,604-616,657-660,774-819,824-829,887-893,924-933,935-936,952-966,968-1000,1002-1007,1023-1030,1034-1039,1041-1044,1046-1086,1091-1094
   s_6107b336ed3431::t_69cf2318f2b2f3 1095
+  s_6107b336ed3431::t_cc8ca3a6c929c3 934
+  s_6107b336ed3431::t_0aec4fb41c08e6 603,1045,1096-1101
+  s_6107b336ed3431::t_0fe2c4f7467333 1087-1090
 ai-vision/aivision-py-be/apps/core/tests/test_labs_skill.py
   s_6107b336ed3431::t_2a6fe874a1599a 19,65-88,1115-1118,1123-1126,1128-1144
   s_6107b336ed3431::t_abc551d411538a 1145
+  s_6107b336ed3431::t_548c071db05f39 1119-1122,1127
 ai-vision/vfe/src/components/traces-otel/SpanDetailPanel.tsx
   s_6107b336ed3431::t_2a6fe874a1599a 582
 ai-vision/vfe/src/i18n/locales/en-US.json
@@ -31,10 +37,13 @@ ai-vision/vfe/tests/enhancedCallEvidenceDom.test.ts
   s_6107b336ed3431::t_2a6fe874a1599a 1178-1189,1192,1196
 ai-vision/aivision-py-be/apps/core/trace_query/semantics/skill_recognition.py
   s_6107b336ed3431::t_2a6fe874a1599a 351-353
+  s_6107b336ed3431::t_0aec4fb41c08e6 363,399-402
 ai-vision/vfe/src/i18n/locales/zh-CN.json
   s_6107b336ed3431::t_2a6fe874a1599a 3354-3355,3364-3366,3382-3415
 ai-vision/vfe/src/labs/skill/SkillSpanCard.tsx
   s_6107b336ed3431::t_2a6fe874a1599a 1-2,15-18,38-39,41-45,50-61,64,77,92-93,97,148-181,183-189,230-233,235-244,247-262,268-269,271-272,275-286,288-289,291-319,321-331,334-372,374-386,394,466,529-800
+  s_6107b336ed3431::t_6ae73400b70649 182
+  s_6107b336ed3431::t_0aec4fb41c08e6 133
 ai-vision/vfe/src/labs/skill/types.ts
   s_6107b336ed3431::t_2a6fe874a1599a 31
 ai-vision/vfe/tests/nativeUiHarness.ts
