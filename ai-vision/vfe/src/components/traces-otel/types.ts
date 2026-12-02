@@ -149,6 +149,7 @@ export interface NativeTraceListResponse {
 import type { TraceFacets } from "@/agents/types/langfuse"
 
 export interface NativeTraceDetailResponse {
+  view?: "outline"
   traceId: string
   sofaTraceId?: string | null
   sessionId?: string | null

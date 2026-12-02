@@ -403,19 +403,30 @@ export function NativeTraceDetail({
   }, [])
 
   const queryClient = useQueryClient()
+  const traceDetailKey = [
+    "nativeTraceDetail",
+    spaceId,
+    userUuid,
+    traceId,
+    agentProduct,
+    agentUuid,
+    sourceSystem,
+    fromTimestamp,
+    toTimestamp,
+  ]
+  // An outline has no content-mode-dependent bodies. Keep it mounted while
+  // the selected node loads its Original or Enhanced representation.
+  const cachedTrace = (mode: TraceContentMode) =>
+    queryClient.getQueryData<
+      Awaited<ReturnType<typeof fetchNativeTraceDetail>>
+    >([...traceDetailKey, mode])?.data
+  const traceMode = cachedTrace(contentMode)
+    ? contentMode
+    : ((["enhanced", "raw"] as const).find(
+        (mode) => cachedTrace(mode)?.view === "outline"
+      ) ?? contentMode)
   const { data, isLoading, error, isError } = useQuery({
-    queryKey: [
-      "nativeTraceDetail",
-      spaceId,
-      userUuid,
-      traceId,
-      agentProduct,
-      agentUuid,
-      sourceSystem,
-      fromTimestamp,
-      toTimestamp,
-      contentMode,
-    ],
+    queryKey: [...traceDetailKey, traceMode],
     queryFn: () =>
       fetchNativeTraceDetail(spaceId, traceId!, {
         agentProduct,
@@ -423,7 +434,8 @@ export function NativeTraceDetail({
         from: fromTimestamp,
         to: toTimestamp,
         sourceSystem,
-        mediaView: contentMode !== "raw",
+        mediaView: traceMode !== "raw",
+        allowOutline: sourceSystem === "signoz",
       }),
     enabled: !externalTraceData && !!spaceId && !!traceId,
     refetchOnWindowFocus: false,
@@ -442,6 +454,7 @@ export function NativeTraceDetail({
 
   const traceDetail =
     externalTraceData ?? (!isError && data?.code === 0 ? data.data : null)
+  const outline = !externalTraceData && traceDetail?.view === "outline"
   const spans = useMemo(() => traceDetail?.spans ?? [], [traceDetail])
   const sourceUnavailable =
     !externalTraceData &&
@@ -875,7 +888,8 @@ export function NativeTraceDetail({
                 contentMode={contentMode}
                 // Signed/public pages already receive span rows with the trace.
                 // Reuse them instead of calling the protected span-detail API.
-                spanData={selectedSpan}
+                spanData={outline ? undefined : selectedSpan}
+                direct={outline}
                 rootSpan={selectedSpanId === rootSpan?.span_id}
                 focusIO={selectedIO}
                 labsApi={labsEnabled}
@@ -963,6 +977,11 @@ export function NativeTraceDetail({
                 {t("diagnose.quick.sourceStepUnavailable")}
               </p>
             ) : null}
+            {outline && (
+              <p className="mb-3 text-sm text-muted-foreground" role="status">
+                {t("traceLabels.outlineLoaded")}
+              </p>
+            )}
             <TracePreview
               key={JSON.stringify([spaceId, sourceSystem, traceId])}
               userInputSources={userInputSources}

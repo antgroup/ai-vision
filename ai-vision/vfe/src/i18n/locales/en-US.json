@@ -4381,6 +4381,8 @@
     "spanLoadFailed": "Unable to load span data. The session may still be running or collection may be disabled.",
     "rootSpanMissing": "Root span not found",
     "traceLoadFailed": "Unable to load trace data",
+    "outlineLoaded": "The call tree is available. Select a node to load its input and output.",
+    "spanTooLarge": "This node’s content exceeds the loading limit. Other nodes are still available.",
     "sessionLoadFailed": "Unable to load session data",
     "loadFailureHelp": "The session may still be running, collection may be disabled or misconfigured, or the network may be unavailable.",
     "emptySession": "No traces collected for this session",

@@ -77,6 +77,7 @@ interface SpanDetailPanelProps {
   contentMode?: "enhanced" | "raw"
   formatMode?: "formatted" | "json"
   spanData?: OTelSpan | null
+  direct?: boolean
   rootSpan?: boolean
   focusIO?: "input" | "output"
   /** Labs MCP/decision APIs are reachable; public trace links must pass false. */
@@ -103,6 +104,7 @@ export function SpanDetailPanel({
   formatMode = "formatted",
   contentMode,
   spanData,
+  direct = false,
   rootSpan = false,
   focusIO,
   labsApi = true,
@@ -130,7 +132,7 @@ export function SpanDetailPanel({
     eventCollapse?.spanId === spanId
       ? eventCollapse.collapsed
       : selectedEventIndex === undefined
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error } = useQuery({
     queryKey: [
       "nativeSpanDetail",
       spaceId,
@@ -141,11 +143,15 @@ export function SpanDetailPanel({
       contentMode,
       formatMode,
       sourceSystem,
+      fromTimestamp,
+      toTimestamp,
+      direct,
     ],
     queryFn: () =>
       fetchNativeSpanDetail(spaceId, traceId, spanId, {
         agentProduct,
         agentUuid,
+        direct,
         mediaView: contentMode
           ? contentMode === "enhanced"
           : formatMode !== "json",
@@ -155,6 +161,7 @@ export function SpanDetailPanel({
       }),
     enabled: !spanData && !!spaceId && !!traceId && !!spanId,
     refetchOnWindowFocus: false,
+    retry: direct ? false : undefined,
   })
   useEffect(() => {
     if (eventsCollapsed || selectedEventIndex === undefined) return
@@ -180,7 +187,11 @@ export function SpanDetailPanel({
   if (!span) {
     return (
       <div className="p-6 text-center text-sm text-muted-foreground">
-        {t("traceLabels.spanLoadFailed")}
+        {t(
+          error && "statusCode" in error && error.statusCode === 413
+            ? "traceLabels.spanTooLarge"
+            : "traceLabels.spanLoadFailed"
+        )}
       </div>
     )
   }

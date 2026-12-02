@@ -3,7 +3,7 @@ from threading import BoundedSemaphore, Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 
 from apps.core.trace_query.signoz.provider import SignozTraceProvider
 from apps.core.trace_query.types import (
@@ -39,6 +39,103 @@ class SigNozTraceProviderTests(SimpleTestCase):
         response.iter_content.return_value = [json.dumps(response.json.return_value).encode()]
         response.raise_for_status.side_effect = None
         return response
+
+    @override_settings(AIVISION_TRACE_RESPONSE_MAX_BYTES=32 * 1024 * 1024)
+    @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[])
+    @patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config")
+    @patch("apps.core.trace_query.signoz.provider.requests.get")
+    def test_large_detail_recovers_complete_outline_only_when_requested(
+        self, get, resolve_config, _prices
+    ):
+        resolve_config.return_value = self.config
+        spans = [{
+            "trace_id": "trace-1", "span_id": f"span-{i}", "name": f"step-{i}",
+            "parent_span_id": "span-0" if i else "",
+            "start_time_unix_nano": str(1_000_000_000 + i * 1_000_000),
+            "end_time_unix_nano": str(1_001_000_000 + i * 1_000_000),
+            "resource": {"aivision.space.id": "space-1", "aivision.agent.id": "agent-1"},
+        } for i in range(152)]
+        attributes = {"langfuse.observation.input": "x" * (116 * 1024)}
+        large = self._response({"traceId": "trace-1", "spans": [
+            {**span, "attributes": attributes, "payload": {"attributes": attributes}}
+            for span in spans
+        ]})
+        rejected = TraceDetailQuery(self.space, self.user, {"agent_uuid": "agent-1"}, "trace-1")
+        get.return_value = large
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.provider.get_trace_detail(rejected)
+        self.assertEqual(error.exception.code, 3036)
+        get.assert_called_once()
+
+        get.reset_mock()
+        get.side_effect = [
+            large,
+            self._response({"traceId": "trace-1", "view": "outline", "spans": spans}),
+            self._response({"data": [{"trace_id": "trace-1", "span_count": len(spans)}]}),
+        ]
+        query = TraceDetailQuery(self.space, self.user, {"agent_uuid": "agent-1", "allow_outline": "1"}, "trace-1")
+        result = self.provider.get_trace_detail(query)
+
+        self.assertEqual(result["view"], "outline")
+        self.assertEqual(result["meta"]["expectedSpanCount"], 152)
+        self.assertEqual(result["semantics"]["rootObservationId"], "span-0")
+        self.assertEqual(len(result["spans"]), 152)
+        self.assertNotIn("payload", result["spans"][0])
+        full, outline, count = (call.kwargs["params"] for call in get.call_args_list)
+        self.assertEqual(outline, {**full, "view": "outline"})
+        self.assertNotIn("view", count)
+        self.assertEqual(count["trace_id"], "trace-1")
+
+    @patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config")
+    @patch("apps.core.trace_query.signoz.provider.requests.get")
+    def test_empty_outline_cannot_bypass_completeness_check(self, get, resolve_config):
+        resolve_config.return_value = self.config
+        get.side_effect = [
+            self._response({}, status_code=413),
+            self._response({"view": "outline", "traceId": "trace-1", "spans": []}),
+            self._response({"data": [{"trace_id": "trace-1", "span_count": 0}]}),
+        ]
+        query = TraceDetailQuery(self.space, self.user, {"allow_outline": "1"}, "trace-1")
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.provider.get_trace_detail(query)
+        self.assertEqual(error.exception.code, 3035)
+        self.assertEqual(get.call_count, 3)
+
+    @patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config")
+    @patch("apps.core.trace_query.signoz.provider.requests.post")
+    @patch("apps.core.trace_query.signoz.provider.requests.get")
+    def test_direct_span_only_reads_the_requested_identity(self, get, post, resolve_config):
+        resolve_config.return_value = self.config
+        span = {"span_id": "span-1", "trace_id": "trace-1", "attributes": {"key": "detail"},
+                "resource": {"aivision.space.id": "space-1", "aivision.agent.id": "agent-1"}}
+        post.return_value = self._response({"spans": [span]})
+        query = ObservationDetailQuery(self.space, self.user, {
+            "lookup": "direct", "media_view": "1", "from": 1000, "to": 2000, "agent_uuid": "agent-1",
+            "filters": [{"field": "env", "op": "=", "value": "prod"}],
+        }, "span-1", "trace-1")
+        self.assertEqual(self.provider.get_observation_detail(query), span)
+        get.assert_not_called()
+        self.assertTrue(post.call_args.args[0].endswith("/spans/batch?media_view=1"))
+        self.assertEqual(post.call_args.kwargs["json"], {
+            "from": 1000, "to": 2000, "user": "10001", "space_id": "space-1",
+            "agent_product": "Codex", "trace_id": "trace-1", "span_ids": ["span-1"],
+            "filters": [
+                {"field": "env", "op": "=", "value": "prod"},
+                {"field": "resource.attributes.aivision.agent.id", "op": "=", "value": "agent-1"},
+            ],
+        })
+        span["resource"]["aivision.agent.id"] = "other-agent"
+        post.return_value = self._response({"spans": [span]})
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.provider.get_observation_detail(query)
+        self.assertEqual(error.exception.code, 3019)
+        post.reset_mock()
+        query = ObservationDetailQuery(self.space, self.user, {**query.query_params, "env": "prod"},
+                                       "span-1", "trace-1")
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.provider.get_observation_detail(query)
+        self.assertEqual(error.exception.code, 3027)
+        post.assert_not_called()
 
     @patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config")
     @patch("apps.core.trace_query.signoz.provider.requests.get")

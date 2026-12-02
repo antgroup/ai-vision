@@ -590,20 +590,40 @@ class SignozTraceProvider:
         count_params = {key: value for key, value in params.items()
                         if key not in ("fields", "orderBy", "traceId")}
         count_params.update(trace_id=query.trace_id, page=1, limit=1)
+        path = f"/api/v1/ai-vision/traces/{query.trace_id}"
         previous = {}
         minimum_count = 0
+        outline = False
         # Detail and count are separate storage snapshots. A flush between them
         # may add spans; reconcile only a growing, unchanged subset, at most
         # three times. Never retry transport errors, identity/content changes,
         # duplicate IDs, malformed counts or a shrinking trace.
         for attempt in range(3):
-            result = client.get(f"/api/v1/ai-vision/traces/{query.trace_id}", params=params)
-            spans = result.get("spans", [])
+            try:
+                result = client.get(path, params=params)
+            except TraceQueryServiceError as exc:
+                if exc.code != 3036 or outline or query.get_param("allow_outline") != "1":
+                    raise
+                # Preserve the full response for small traces and existing API
+                # clients. The data plane projects the tree before reading I/O.
+                params = {**params, "view": "outline"}
+                result = client.get(path, params=params)
+                if result.get("view") != "outline":
+                    raise exc
+                outline = True
+                previous = {}
+            spans = result.get("spans") if outline else result.get("spans", [])
+            if outline and (
+                result.get("view") != "outline" or result.get("traceId") != query.trace_id
+                or not isinstance(spans, list)
+                or any(not isinstance(span, dict) or span.get("trace_id") != query.trace_id for span in spans)
+            ):
+                raise TraceQueryServiceError("Invalid trace outline", 3035)
             self._verify_scope(query, spans, verify_agent=_agent_filter)
             current = {span.get("span_id"): span for span in spans}
             if previous and any(current.get(sid) != span for sid, span in previous.items()):
                 raise TraceQueryServiceError("Trace changed during detail read; retry", 3035)
-            if not spans:
+            if not spans and not outline:
                 return result
             listing = client.get("/api/v1/ai-vision/traces", params=count_params)
             matching = [row for row in listing.get("data", []) if row.get("trace_id") == query.trace_id]
@@ -614,6 +634,8 @@ class SignozTraceProvider:
             if type(count) is not int or count < minimum_count:
                 raise TraceQueryServiceError("Invalid or shrinking trace count during detail read", 3035)
             if count == len(ids):
+                if outline and not ids:
+                    raise TraceQueryServiceError("Empty trace outline; retry", 3035)
                 break
             if count > len(ids) and attempt < 2:
                 logger.info("Native trace detail snapshot advanced: spans=%d count=%d read=%d",
@@ -990,6 +1012,37 @@ class SignozTraceProvider:
         span_ids = list(dict.fromkeys(query.span_ids))
         if not span_ids:
             return {"spans": []}
+        if query.get_param("lookup") == "direct":
+            client, config = self._context(query)
+            params = self._params(query, config)
+            scope_keys = ("from", "to", "space_id", "user", "agent_product")
+            if params.keys() - {*scope_keys, "filters"}:
+                raise TraceQueryServiceError(
+                    "Direct span lookup supports only time, agent scope and a filters array", 3027
+                )
+            payload = {key: params[key] for key in scope_keys if key in params}
+            if "filters" in params:
+                try:
+                    filters = json.loads(params["filters"])
+                except (TypeError, ValueError) as exc:
+                    raise TraceQueryServiceError("Invalid trace filters", 3027) from exc
+                if not isinstance(filters, list):
+                    raise TraceQueryServiceError("filters must be an array", 3027)
+                payload["filters"] = filters
+            path = "/api/v1/ai-vision/spans/batch"
+            if query.get_param("media_view") == "1":
+                path += "?media_view=1"
+            result = client.post(path, payload={
+                **payload, "trace_id": query.trace_id, "span_ids": span_ids,
+            })
+            spans = result.get("spans")
+            if not isinstance(spans, list) or any(
+                not isinstance(span, dict) or span.get("trace_id") != query.trace_id
+                or span.get("span_id") not in span_ids for span in spans
+            ):
+                raise TraceQueryServiceError("Invalid span batch response", 3035)
+            self._verify_scope(query, spans)
+            return {"spans": spans}
         detail = self.get_trace_detail(TraceDetailQuery(query.space, query.user, query.query_params, query.trace_id))
         return {"spans": [span for span in detail["spans"] if span.get("span_id") in span_ids]}
 
