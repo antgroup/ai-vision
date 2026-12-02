@@ -139,6 +139,34 @@ def _call_time_key(call: dict, *, newest: bool = True) -> tuple:
     return (timestamp is None, -value if newest else value, call["traceId"], call["spanId"])
 
 
+def _skill_version_observations(spans: list, agent_product: str, name: str) -> list[dict]:
+    """Collect explicit version reports independently of the usage merge."""
+    calls = []
+    for span in spans:
+        if not isinstance(span, dict):
+            continue
+        attributes = span.get("attributes")
+        if not isinstance(attributes, dict):
+            continue
+        version = attributes.get("gen_ai.skill.version")
+        if not isinstance(version, str) or not version.strip():
+            continue
+        if not span.get("trace_id") or not span.get("span_id"):
+            continue
+        info = _skill_span_info(span)
+        if not info or info[0] != name:
+            continue
+        if _failed_skill_read(
+            span,
+            info,
+            reported=_native_skill_name(attributes) is not None,
+            agent_product=agent_product,
+        ):
+            continue
+        calls.append(_skill_call(span, agent_product, "", info))
+    return calls
+
+
 def _percentile(values: list[int], percentile: float) -> int | None:
     if not values:
         return None
@@ -639,30 +667,36 @@ class SkillObservabilityView(APIView):
             return error_response("Failed to scan skill traces", 3111)
 
         spans = scan["spans"]
-        result = _scan_skill_window(
-            _group_spans_by_trace(spans),
-            agent_product,
-            recent_limit=None if history_options else 200,
-            summary=not history_options and request.query_params.get("view") == "summary",
+        versions_only = (
+            history_options is not None
+            and request.query_params.get("history_versions") == "true"
         )
+        if versions_only:
+            calls = _skill_version_observations(spans, agent_product, history_skill)
+        else:
+            result = _scan_skill_window(
+                _group_spans_by_trace(spans),
+                agent_product,
+                recent_limit=None if history_options else 200,
+                summary=not history_options and request.query_params.get("view") == "summary",
+            )
         if history_options:
             page, limit, status, provenance, order = history_options
-            skill = next((skill for skill in result["skills"] if skill["name"] == history_skill), None)
-            calls = skill["recentCalls"] if skill else []
+            if not versions_only:
+                skill = next((skill for skill in result["skills"] if skill["name"] == history_skill), None)
+                calls = skill["recentCalls"] if skill else []
             unfiltered_total = len(calls)
             calls = [call for call in calls if (status == "all" or call["status"] == status) and (provenance == "all" or call["derived"] == (provenance == "inferred"))]
-            if order == "oldest":
+            if versions_only:
+                by_version = {}
+                for call in sorted(calls, key=_call_time_key):
+                    by_version.setdefault(call["version"], call)
+                calls = list(by_version.values())
+                unfiltered_total = len(calls)
+            elif order == "oldest":
                 calls.sort(key=lambda call: _call_time_key(call, newest=False))
             elif order == "duration_desc":
                 calls.sort(key=lambda call: (call["durationMs"] is None, -(call["durationMs"] or 0), *_call_time_key(call)))
-            if request.query_params.get("history_versions") == "true":
-                by_version = {}
-                for call in sorted(calls, key=_call_time_key):
-                    version = call.get("version")
-                    if version and call["traceId"] and call["spanId"]:
-                        by_version.setdefault(version, call)
-                calls = list(by_version.values())
-                unfiltered_total = len(calls)
             total = len(calls)
             return success_response({"calls": calls[(page - 1) * limit:page * limit], "page": page, "limit": limit, "total": total, "unfilteredTotal": unfiltered_total, "totalPages": max(1, math.ceil(total / limit)), "complete": True, "spanCount": _span_total(scan), "from": from_ts, "to": to_ts, "agentProduct": agent_product})
         result["overview"]["availableTraces"] = _span_total(scan)

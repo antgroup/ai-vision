@@ -568,7 +568,11 @@ test("Skill span card follows the issue #77 layout for a call and an entry-file 
       "gen_ai.span.kind": "TOOL",
       "gen_ai.tool.call.name": "exec_command",
       "gen_ai.tool.call.id": "call-02",
-      "gen_ai.tool.call.arguments": "cat skills/data-retention/SKILL.md",
+      "gen_ai.tool.call.arguments":
+        "cat /Users/dev/.codex/skills/.system/data-retention/SKILL.md",
+      "agentic.tool.type": "skill",
+      "agentic.tool.name": "data-retention",
+      "agentic.tool.derived": true,
     },
     links: [{ trace_id: "trace-a", span_id: "span-call-02" }],
   }
@@ -645,7 +649,7 @@ test("Skill span card follows the issue #77 layout for a call and an entry-file 
     assert.deepEqual(detailRows(ui.document.querySelector("dl")!), {
       "labs.skill.span.name": "data-retention",
       "labs.skill.span.description": "Apply the retention policy.",
-      "labs.skill.span.entryPath": "skills/data-retention/SKILL.md",
+      "labs.skill.span.entryPath": "skills/.system/data-retention/SKILL.md",
       "labs.skill.span.result": "labs.skill.span.readSucceeded",
     })
     const [, readEvidence, readVersions] = sections()
@@ -681,6 +685,65 @@ test("Skill span card follows the issue #77 layout for a call and an entry-file 
         .querySelector("p.text-muted-foreground")
         ?.textContent?.includes("labs.skill.span.unverifiedFiles")
     )
+
+    const compound = {
+      ...read,
+      status: { code: "ERROR", message: "exit 1" },
+      attributes: {
+        ...read.attributes,
+        "gen_ai.tool.call.arguments":
+          "cat /skills/data-retention/SKILL.md; false",
+        "gen_ai.tool.call.result": "---\nname: data-retention\n---\nFile body",
+      },
+    }
+    await render(compound, [call, compound])
+    const [compoundInfo, compoundEvidence, compoundFiles] = sections()
+    assert.equal(
+      detailRows(ui.document.querySelector("dl")!)["labs.skill.span.result"],
+      "labs.skill.span.unreported"
+    )
+    assert.equal(
+      detailRows(compoundInfo)["labs.skill.span.toolCallResult"],
+      "labs.skill.span.failed"
+    )
+    assert.match(
+      compoundEvidence.textContent ?? "",
+      /labs\.skill\.span\.pathEvidence/
+    )
+    assert.deepEqual(fileRows(compoundFiles), [
+      "SKILL.md · labs.skill.span.unreported",
+    ])
+
+    const load = {
+      ...call,
+      attributes: {
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.tool.name": "Skill",
+        "gen_ai.tool.call.id": "skill-load-call-02",
+        "gen_ai.tool.call.arguments": '{"skill":"data-retention"}',
+        "agentic.tool.type": "skill",
+        "agentic.tool.name": "data-retention",
+        "agentic.tool.raw_name": "read",
+        "agentic.tool.derived": true,
+      },
+    }
+    await render(load, [load, read])
+    const [, loadEvidence, loadFiles] = sections()
+    assert.equal(
+      detailRows(ui.document.querySelector("dl")!)["labs.skill.span.result"],
+      "labs.skill.span.completed"
+    )
+    assert.equal(
+      loadEvidence.querySelector("p")?.textContent,
+      "labs.skill.span.derivedLoadEvidence"
+    )
+    assert.deepEqual(fileRows(loadFiles), [
+      "SKILL.md · labs.skill.span.entryReadSucceeded",
+    ])
+    await act(async () =>
+      loadEvidence.querySelector<HTMLButtonElement>("button")!.click()
+    )
+    assert.deepEqual(selected, ["span-read-01", "span-read-01"])
 
     await render(
       {

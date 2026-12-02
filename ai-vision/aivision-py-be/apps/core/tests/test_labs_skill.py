@@ -1143,6 +1143,33 @@ class SkillConfigApiTests(SpaceKeyTestCase):
             [("2.0", "span-2"), ("1.0", "span-1")],
         )
 
+    def test_version_history_keeps_reporting_span_when_usage_merges_into_read(self):
+        report = _native_skill_span("report", "root", "deploy")
+        report["attributes"]["gen_ai.skill.version"] = "1.4.0"
+        read = _skill_span("read", "report", "deploy", start_offset_ms=50)
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        params = {
+            "fromTimestamp": "2026-10-16T00:00:00Z",
+            "toTimestamp": "2026-10-17T00:00:00Z",
+            "history_skill": "deploy",
+        }
+        with patch("apps.core.views.labs_skill.get_default_trace_query_service") as factory:
+            factory.return_value.list_skill_spans.return_value = {
+                "spans": [report, read],
+                "spanMeta": {"totalItems": 2, "totalPages": 1, "page": 1, "limit": 500},
+            }
+            usage = self.client.get(url, params)
+            versions = self.client.get(url, {**params, "history_versions": "true"})
+
+        self.assertEqual(usage.status_code, 200, usage.data)
+        self.assertEqual(versions.status_code, 200, versions.data)
+        self.assertEqual(usage.data["data"]["total"], 1)
+        self.assertEqual([call["spanId"] for call in usage.data["data"]["calls"]], ["read"])
+        self.assertEqual(
+            [(call["version"], call["traceId"], call["spanId"]) for call in versions.data["data"]["calls"]],
+            [("1.4.0", "t", "report")],
+        )
+
     def test_history_orders_fractional_times_and_missing_measurements_last(self):
         spans = [_native_skill_span(name, "root", "deploy") for name in ["whole", "fractional", "unknown"]]
         spans[0]["start_time_unix_nano"] = "2026-10-27T00:00:00Z"

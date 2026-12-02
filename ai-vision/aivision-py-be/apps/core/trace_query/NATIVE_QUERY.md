@@ -187,12 +187,14 @@ Skill details read the optional runtime attributes `gen_ai.skill.description`,
 `agentic.skill.entry_path`, and `gen_ai.skill.version` (the Skill name is
 read from `agentic.tool.name`, then `gen_ai.skill.name`). The enhanced entry path
 must be a safe relative path. For an existing reader-gated entry-file match the
-UI can show the `skills/<name>/SKILL.md` suffix without the host prefix. A
-same-trace OTel span link can identify a related entry read or a file
-operation with `gen_ai.skill.resource.name` (already relative to the Skill
-directory) and `agentic.skill.file.action` (`read` or `execute`). The linked
-span supplies the operation result. Files whose source spans are missing, or
-whose correlation is not recorded, are omitted.
+UI can show the observed suffix starting at `skills/`, including `.system/`
+when present, without the host prefix. A same-trace OTel span link can
+identify a related entry read or a file operation with
+`gen_ai.skill.resource.name` (already relative to the Skill directory) and
+`agentic.skill.file.action` (`read` or `execute`). The linked span supplies the
+operation result. A compound shell failure is not attributed to the entry read
+without read-specific evidence. Files whose source spans are missing, or whose
+correlation is not recorded, are omitted.
 
 Existing Agent plugins do not need an upgrade for this view. Imported
 configuration can supply a labelled configuration description, but never a
@@ -203,10 +205,11 @@ conflicting names, without changing which name the platform recognizes.
 
 Authenticated details can request `history_versions=true` together with
 `history_skill` on the existing Skill observations endpoint. In this mode
-the response pages the latest traceable call per explicitly reported version
-within the scoped Agent and time window, newest first. It exposes the
-original trace and span identifiers and does not infer a version from
-the imported configuration. Shared trace views do not query this endpoint.
+the response pages the latest traceable observation per explicitly reported
+version within the scoped Agent and time window, newest first. It uses the
+original reporting span even when that span overlaps a read and is merged
+away for usage counting. It does not infer a version from the imported
+configuration. Shared trace views do not query this endpoint.
 
 ## Storage trace pagination
 

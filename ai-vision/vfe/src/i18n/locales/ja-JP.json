@@ -3396,6 +3396,8 @@
         "evidence": "識別の根拠",
         "nameConflict": "Skill 名が一致しません。この呼び出しは {{name}} と識別されましたが、別の根拠では {{conflictingName}} が示されています。",
         "pathEvidence": "エントリーパスの一致：読み取りツールとエントリーパスが両方ルールに一致し、結果は{{result}}でした。",
+        "derivedLoadEvidence": "エージェントは推定された Skill の読み込みを報告しました。",
+        "toolCallResult": "ツール呼び出しの結果",
         "relatedCall": "関連する Skill の呼び出しへ移動",
         "relatedRead": "エントリーファイルの読み取りへ移動",
         "callId": "呼び出し ID",
@@ -3415,6 +3417,7 @@
         "fileExecuteFailed": "実行失敗",
         "unverifiedFiles": "今回のエントリーファイルの読み取りのみが観測され、他のファイルの関連付けは未検証です",
         "versionHistory": "観測されたバージョン",
+        "versionHistoryFailed": "観測されたバージョンを読み込めませんでした。",
         "noVersions": "この期間に観測されたバージョンはありません"
       },
       "adminOnly": "Skill 設定のインポートと削除はスペース管理者のみ可能です。",

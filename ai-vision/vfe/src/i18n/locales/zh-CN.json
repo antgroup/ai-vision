@@ -3393,6 +3393,8 @@
         "evidence": "识别依据",
         "nameConflict": "Skill 名称不一致：当前识别为 {{name}}，另一项依据指向 {{conflictingName}}。",
         "pathEvidence": "入口路径匹配：读取工具和入口路径均命中规则，且结果为{{result}}。",
+        "derivedLoadEvidence": "Agent 上报了推断出的 Skill 加载事件。",
+        "toolCallResult": "工具调用结果",
         "relatedCall": "定位关联的 Skill 调用",
         "relatedRead": "定位入口文件读取",
         "callId": "调用 ID",
@@ -3412,6 +3414,7 @@
         "fileExecuteFailed": "执行失败",
         "unverifiedFiles": "仅观测到本次入口读取，其他文件关联未验证",
         "versionHistory": "已观测版本",
+        "versionHistoryFailed": "无法加载已观测版本。",
         "noVersions": "当前时间范围内暂无已观测版本"
       },
       "adminOnly": "仅空间管理员可以导入或删除 Skill 配置。",

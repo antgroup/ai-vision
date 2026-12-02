@@ -186,6 +186,107 @@ test("an empty version history stays hidden without suppressing conflicting Skil
   ).toBeVisible()
 })
 
+test("observed versions recover from failed requests and reopen page one after a window change", async ({
+  page,
+}, testInfo) => {
+  await prepare(page)
+  await mcpPage(page, { traceDetail: true, navigate: false })
+  await page.route(/\/signoz\/trace\/labs-trace\/detail(?:\?|$)/, (route) =>
+    route.fulfill({ json: { code: 0, data: skillTrace } })
+  )
+  const requestedPages: string[] = []
+  let failFirstPage = true
+  let failSecondPage = true
+  await page.route(
+    "**/labs/skill/observations?*history_versions=true*",
+    (route) => {
+      const params = new URL(route.request().url()).searchParams
+      const pageNumber = params.get("page")!
+      const windowMs =
+        Date.parse(params.get("toTimestamp")!) -
+        Date.parse(params.get("fromTimestamp")!)
+      const narrowWindow = windowMs <= 24 * 60 * 60 * 1000
+      if (narrowWindow) requestedPages.push(pageNumber)
+      if (
+        !narrowWindow &&
+        (pageNumber === "1" ? failFirstPage : failSecondPage)
+      ) {
+        return route.fulfill({
+          status: 503,
+          json: { code: 3111, message: "Scan failed" },
+        })
+      }
+      const allVersions = narrowWindow
+        ? ["2.0.0"]
+        : ["1.6.0", "1.5.0", "1.4.0", "1.3.0", "1.2.0", "1.1.0"]
+      const start = (Number(pageNumber) - 1) * 5
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            totalPages: narrowWindow ? 1 : 2,
+            calls: allVersions.slice(start, start + 5).map((version) => ({
+              version,
+              traceId: "labs-trace",
+              spanId: "plain",
+              timestamp: "2026-10-16T00:00:02.500Z",
+            })),
+          },
+        },
+      })
+    }
+  )
+  await page.goto(
+    "/trace?spaceId=space-a&agent=Codex&traceId=labs-trace&range=7d"
+  )
+  await page.getByRole("cell", { name, exact: true }).click()
+  const detail = page.getByTestId("native-span-detail")
+  const error = detail.getByText("Could not load observed versions.", {
+    exact: true,
+  })
+  const retry = detail.getByRole("button", { name: "Retry", exact: true })
+  const next = detail.getByRole("button", { name: "Next", exact: true })
+  const previous = detail.getByRole("button", { name: "Previous", exact: true })
+  const firstVersion = detail.getByRole("button", { name: /^1\.6\.0 · / })
+  await expect(error).toBeVisible()
+  await page.screenshot({
+    path: testInfo.outputPath("skill-history-initial-request-failed.png"),
+  })
+  failFirstPage = false
+  await retry.click()
+  await expect(firstVersion).toBeVisible()
+
+  await next.click()
+  await expect(error).toBeVisible()
+  await expect(retry).toBeEnabled()
+  await expect(previous).toBeEnabled()
+  await page.screenshot({
+    path: testInfo.outputPath("skill-history-request-failed.png"),
+  })
+  await previous.click()
+  await expect(firstVersion).toBeVisible()
+  await expect(error).toBeHidden()
+
+  failSecondPage = false
+  await next.click()
+  await expect(
+    detail.getByRole("button", { name: /^1\.1\.0 · / })
+  ).toBeVisible()
+  await page.evaluate(() => {
+    const url = new URL(window.location.href)
+    url.searchParams.set("range", "24h")
+    window.history.replaceState(window.history.state, "", url)
+    window.dispatchEvent(
+      new PopStateEvent("popstate", { state: window.history.state })
+    )
+  })
+  await expect(
+    detail.getByRole("button", { name: /^2\.0\.0 · / })
+  ).toBeVisible()
+  await expect(previous).toBeHidden()
+  expect(requestedPages).toEqual(["1"])
+})
+
 test("Skill details expose linked file evidence and preserve failed read status", async ({
   page,
 }, testInfo) => {

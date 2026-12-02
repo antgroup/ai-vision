@@ -20,6 +20,13 @@ export interface SkillSpanInfo {
 // Codex keeps its bundled skills below an intermediate .system/ directory,
 // which the collector strips before naming the skill.
 const SKILL_MD_PATH = /skills\/(?:\.system\/)?([A-Za-z0-9._-]+)\/SKILL\.md/
+
+type SkillEntryMatch = { name: string; path: string }
+
+function matchSkillEntryPath(value: string): SkillEntryMatch | null {
+  const match = SKILL_MD_PATH.exec(value)
+  return match ? { name: match[1], path: match[0] } : null
+}
 // head/tail count options: -n N / -c N / --lines N / --bytes N split, and
 // -20 / -n20 / -c20 / --lines=20 / --bytes=20 attached to the count.
 const HEAD_TAIL_OPTIONS = new Set(["-n", "-c", "--lines", "--bytes"])
@@ -221,7 +228,7 @@ function editsInPlace(tokens: string[]): boolean {
   return false
 }
 
-function segmentSkillName(segment: string, depth = 0): string | null {
+function segmentSkillEntry(segment: string, depth = 0): SkillEntryMatch | null {
   // A segment passes when its first program is a reader, or when it wraps a
   // reader command inside sh/bash/zsh -c|-lc "<inner>".
   const trimmed = segment.trim()
@@ -238,7 +245,7 @@ function segmentSkillName(segment: string, depth = 0): string | null {
     ) {
       return null
     }
-    return SKILL_MD_PATH.exec(segment.replace(/\\\//g, "/"))?.[1] ?? null
+    return matchSkillEntryPath(segment.replace(/\\\//g, "/"))
   }
   if (!SKILL_WRAPPER_PROGRAMS.has(program)) return null
   for (let position = 1; position < tokens.length; position += 1) {
@@ -250,15 +257,15 @@ function segmentSkillName(segment: string, depth = 0): string | null {
     if (position + 1 >= tokens.length) return null
     const inner = tokens[position + 1]
     if (inner.startsWith("-")) return null
-    return shellSkillName(unquote(inner), depth + 1)
+    return shellSkillEntry(unquote(inner), depth + 1)
   }
   return null
 }
 
-function shellSkillName(text: string, depth = 0): string | null {
+function shellSkillEntry(text: string, depth = 0): SkillEntryMatch | null {
   for (const segment of splitUnquotedOperators(text)) {
-    const name = segmentSkillName(segment, depth)
-    if (name) return name
+    const entry = segmentSkillEntry(segment, depth)
+    if (entry) return entry
   }
   return null
 }
@@ -329,19 +336,19 @@ function isPurePathArgument(value: string): boolean {
   return !/\s/.test(trimmed) && !/[;|&]/.test(trimmed)
 }
 
-function readSkillName(rawText: string): string | null {
+function readSkillEntry(rawText: string): SkillEntryMatch | null {
   // Bind the matched path to its reader command; a path mentioned by an
   // echo beside a separate reader is not evidence that the file was read.
-  const commandName = shellSkillName(rawText)
-  if (commandName) return commandName
+  const commandEntry = shellSkillEntry(rawText)
+  if (commandEntry) return commandEntry
   if (!rawText.trimStart().startsWith("{")) return null
   for (const literal of stringLiterals(rawText)) {
     const value = unescapeJsonString(literal)
-    const name = shellSkillName(value)
-    if (name) return name
+    const entry = shellSkillEntry(value)
+    if (entry) return entry
     if (isPurePathArgument(value)) {
-      const pathName = SKILL_MD_PATH.exec(value)?.[1]
-      if (pathName) return pathName
+      const pathEntry = matchSkillEntryPath(value)
+      if (pathEntry) return pathEntry
     }
   }
   return null
@@ -585,11 +592,13 @@ export function resolveSkillSpanInfo(
   // to TOOL spans so middleware narration text never matches, and by the
   // reader gate so printf/echo strings, comments, and script paths never
   // count as usage.
-  const name = inferredSkillName(attrs)
+  const name = inferredSkillEntry(attrs)?.name
   return name ? { name, id: null, derived: true } : null
 }
 
-function inferredSkillName(attrs: Record<string, unknown>): string | null {
+function inferredSkillEntry(
+  attrs: Record<string, unknown>
+): SkillEntryMatch | null {
   if (text(attrs, "gen_ai.span.kind")?.toUpperCase() !== "TOOL") return null
   const toolName = (
     text(attrs, "gen_ai.tool.call.name") ??
@@ -600,7 +609,7 @@ function inferredSkillName(attrs: Record<string, unknown>): string | null {
   ).toLowerCase()
   return SKILL_WRITER_TOOL_NAMES.has(toolName)
     ? null
-    : readSkillName(readArgumentValues(attrs).join("\n"))
+    : readSkillEntry(readArgumentValues(attrs).join("\n"))
 }
 
 export function conflictingSkillName(
@@ -612,7 +621,7 @@ export function conflictingSkillName(
     const reportedName = text(attrs, key)
     if (reportedName && reportedName !== name) return reportedName
   }
-  const inferredName = inferredSkillName(attrs)
+  const inferredName = inferredSkillEntry(attrs)?.name ?? null
   return inferredName !== name ? inferredName : null
 }
 
@@ -764,6 +773,23 @@ export function failedSkillReadName(
     : null
 }
 
+export function resolveSkillReadEvidence(span: SkillOutcomeSpan) {
+  const attrs = span.attributes ?? {}
+  const output = spanIO(attrs, "output")
+  const value =
+    output === undefined ? attrs["agentic.skill.output"] : output.value
+  const call =
+    isCodexShell(span, attrs) && codexShellFailed(value)
+      ? "error"
+      : resolveToolSpanOutcome(span, value)
+  const read = failedSkillReadName(span, value)
+    ? "error"
+    : call === "ok"
+      ? "ok"
+      : "unknown"
+  return { call, read } as const
+}
+
 /** Parsed numeric token usage (aicoder columns); null when nothing is set. */
 export interface SkillTokenUsage {
   input: number | null
@@ -783,20 +809,6 @@ function safeSkillFilePath(path: string | null): string | null {
     return null
   }
   return normalized
-}
-
-/** Path relative to the Skill directory: `.../<name>/references/x.md`
- * becomes `references/x.md`. A path outside the directory is kept as is. */
-export function relativeSkillFilePath(
-  path: string,
-  name: string | null
-): string {
-  if (!name) return path
-  const segments = path.split("/")
-  for (let index = segments.length - 2; index >= 0; index -= 1) {
-    if (segments[index] === name) return segments.slice(index + 1).join("/")
-  }
-  return path
 }
 
 /** Imported SKILL.md front matter `version`, when the import carried one.
@@ -825,6 +837,7 @@ export interface SkillDetailFields {
   description: string | null
   version: string | null
   entryPath: string | null
+  entryReadPath: string | null
   /** `sha256:` prefix plus 12 hex digits; a file identity, never a version. */
   fingerprint: string | null
   invocation: string | null
@@ -898,6 +911,11 @@ export function resolveSkillDetailFields(
 ): SkillDetailFields | null {
   const info = resolveSkillSpanInfo(attrs)
   if (!info) return null
+  const matchedEntry = info.derived ? inferredSkillEntry(attrs) : null
+  const entryReadPath =
+    matchedEntry && matchedEntry.name === info.name
+      ? safeSkillFilePath(matchedEntry.path)
+      : null
   const rawArguments = joinArguments(attrs) || null
   let invocation: string | null = null
   let source: string | null = null
@@ -931,9 +949,8 @@ export function resolveSkillDetailFields(
     fingerprint: skillFingerprint(attrs),
     entryPath:
       safeSkillFilePath(text(attrs, "agentic.skill.entry_path")) ??
-      (info.derived && info.name && inferredSkillName(attrs) === info.name
-        ? safeSkillFilePath(`skills/${info.name}/SKILL.md`)
-        : null),
+      entryReadPath,
+    entryReadPath,
     invocation,
     source,
     byteRange,
@@ -998,7 +1015,7 @@ export function resolveSkillRelatedSpans(
     ? resolveSkillDetailFields(span.attributes)
     : null
   const name = fields?.info.name ?? null
-  const isEntryRead = fields?.info.derived && !nativeSkillName(span.attributes)
+  const isEntryRead = Boolean(fields?.entryReadPath)
   const linked = traceSpans.filter(
     (candidate) =>
       candidate.trace_id === span.trace_id &&
@@ -1008,16 +1025,16 @@ export function resolveSkillRelatedSpans(
   const call =
     isEntryRead && name
       ? (linked.find(
-          (candidate) => nativeSkillName(candidate.attributes) === name
+          (candidate) =>
+            nativeSkillName(candidate.attributes) === name &&
+            !resolveSkillDetailFields(candidate.attributes ?? {})?.entryReadPath
         ) ?? null)
       : null
   const read =
     !isEntryRead && name
       ? (linked.find((candidate) => {
-          const attrs = candidate.attributes ?? {}
-          if (nativeSkillName(attrs)) return false
-          const info = resolveSkillSpanInfo(attrs)
-          return info?.derived && info.name === name
+          const detail = resolveSkillDetailFields(candidate.attributes ?? {})
+          return detail?.entryReadPath && detail.info.name === name
         }) ?? null)
       : null
   const files = new Map<string, SkillRelatedFile>()
@@ -1029,20 +1046,19 @@ export function resolveSkillRelatedSpans(
       files.has(candidate.span_id) ||
       candidate === call ||
       (!linkedIds.has(candidate.span_id) &&
-        !(call && spansLinked(call, candidate))) ||
-      nativeSkillName(candidate.attributes)
+        !(call && spansLinked(call, candidate)))
     ) {
       continue
     }
     const file = skillFileCandidate(candidate, name)
     if (file) files.set(candidate.span_id, file)
   }
-  if (isEntryRead && fields.entryPath) {
+  if (isEntryRead) {
     files.set(span.span_id, {
       span,
-      path: relativeSkillFilePath(fields.entryPath, name),
+      path: "SKILL.md",
       action: "read",
-      result: skillFileOutcome(span, true),
+      result: resolveSkillReadEvidence(span).read,
       entry: true,
       current: true,
     })
@@ -1065,39 +1081,35 @@ function skillFileCandidate(
   const reportedAction = attrs["agentic.skill.file.action"]
   const detail = resolveSkillDetailFields(attrs)
   // A shape-derived entry read carries its own path; no report is needed.
-  const derivedEntryPath =
-    detail?.info.derived && detail.info.name === name ? detail.entryPath : null
-  const safePath =
+  const isEntryRead = Boolean(
+    detail?.entryReadPath && detail.info.name === name
+  )
+  const path =
     typeof reportedPath === "string"
       ? safeSkillFilePath(reportedPath)
-      : derivedEntryPath
-  if (!safePath) return null
+      : isEntryRead
+        ? "SKILL.md"
+        : null
+  if (!path) return null
   const action =
     reportedAction === "read" || reportedAction === "execute"
       ? reportedAction
-      : derivedEntryPath
+      : isEntryRead
         ? "read"
         : null
   if (!action) return null
-  const path = relativeSkillFilePath(safePath, name)
+  const evidence = resolveSkillReadEvidence(candidate)
   return {
     span: candidate,
     path,
     action,
-    result: skillFileOutcome(
-      candidate,
-      path === "SKILL.md" && action === "read"
-    ),
+    result:
+      isEntryRead && path === "SKILL.md" && action === "read"
+        ? evidence.read
+        : evidence.call,
     entry: path === "SKILL.md",
     current: false,
   }
-}
-
-function skillFileOutcome(span: OTelSpan, entryRead: boolean) {
-  const output = spanIO(span.attributes ?? {}, "output")?.value
-  return entryRead && failedSkillReadName(span, output)
-    ? "error"
-    : resolveToolSpanOutcome(span, output)
 }
 
 export interface CountedSkillSpans<T> {

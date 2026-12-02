@@ -16,7 +16,6 @@ import {
   formatDurationMs,
   formatNanoTimestamp,
 } from "@/components/traces-otel/format"
-import { resolveToolSpanOutcome } from "@/components/traces-otel/spanContent"
 import { spanIO } from "@/components/traces-otel/spanIO"
 import { SpanTypedContent } from "@/components/traces-otel/SpanTypedContent"
 import { formatTokenCount } from "@/components/traces-otel/spanUsage"
@@ -37,8 +36,8 @@ import {
 } from "./skillApi"
 import {
   conflictingSkillName,
-  failedSkillReadName,
   resolveSkillDetailFields,
+  resolveSkillReadEvidence,
   resolveSkillRelatedSpans,
   skillTraceHref,
   type SkillRelatedFile,
@@ -127,13 +126,11 @@ export function SkillSpanCard({
     : callOutput !== undefined
       ? callOutput.value
       : (fields.output ?? undefined)
-  const outcomeOutput =
-    callOutput !== undefined ? callOutput.value : reportedOutput
-  const failedRead = failedSkillReadName(span, outcomeOutput)
-  const entryRead = fields.info.derived || Boolean(failedRead)
-  const outcome = failedRead
-    ? "error"
-    : resolveToolSpanOutcome(span, outcomeOutput)
+  const { call: callOutcome, read: readOutcome } =
+    resolveSkillReadEvidence(span)
+  const entryRead = Boolean(fields.entryReadPath) || readOutcome === "error"
+  const derivedLoad = fields.info.derived && !entryRead
+  const outcome = entryRead ? readOutcome : callOutcome
   const sharedContent =
     children !== undefined && children !== null && children !== false
   const rawArguments =
@@ -313,6 +310,12 @@ export function SkillSpanCard({
             value={fields.errorType}
             mono
           />
+          {entryRead && readOutcome !== "error" && callOutcome === "error" ? (
+            <Row
+              label={t("labs.skill.span.toolCallResult")}
+              value={t("labs.skill.span.failed")}
+            />
+          ) : null}
           {rawArguments !== null && (
             <FullTextRow
               label={t("labs.skill.span.rawArgs")}
@@ -334,15 +337,18 @@ export function SkillSpanCard({
         )}
       </details>
 
-      {entryRead || conflictingName ? (
+      {fields.entryReadPath || derivedLoad || conflictingName ? (
         <details className="text-xs" open>
           <summary className={DISCLOSURE_CLASS}>
             {t("labs.skill.span.evidence")}
           </summary>
-          {entryRead ? (
+          {fields.entryReadPath ? (
             <p className="py-2">
               {t("labs.skill.span.pathEvidence", { result: outcomeText })}
             </p>
+          ) : null}
+          {derivedLoad ? (
+            <p className="py-2">{t("labs.skill.span.derivedLoadEvidence")}</p>
           ) : null}
           {conflictingName ? (
             <p className="py-2">
@@ -646,13 +652,15 @@ function SkillVersionAndFilesWithHistory({
   const { t, i18n } = useTranslation()
   const { scanParams, refreshTick, traceHref } = useSkillTraceScope(spaceId)
   const [open, setOpen] = useState(true)
-  const [page, setPage] = useState(1)
   const scopeKey = ["labs", "skill", "versions", scanParams, refreshTick, name]
+  const scope = hashKey(scopeKey)
+  const [pagination, setPagination] = useState({ scope, page: 1 })
+  const page = pagination.scope === scope ? pagination.page : 1
+  if (pagination.scope !== scope) setPagination({ scope, page })
   const query = useQuery({
     queryKey: [...scopeKey, page],
     placeholderData: (previous, previousQuery) =>
-      previousQuery &&
-      hashKey(previousQuery.queryKey.slice(0, -1)) === hashKey(scopeKey)
+      previousQuery && hashKey(previousQuery.queryKey.slice(0, -1)) === scope
         ? previous
         : undefined,
     queryFn: () =>
@@ -673,17 +681,22 @@ function SkillVersionAndFilesWithHistory({
   const unreported = t("labs.skill.span.unreported")
   const { onSelectSpan } = props
   const versions = query.data?.calls.filter((call) => call.version) ?? []
-  const history = versions.length ? (
+  const showHistory = versions.length > 0 || query.isError || page > 1
+  const history = showHistory ? (
     <section className="space-y-1 py-2">
       <h4 className="font-medium">{t("labs.skill.span.versionHistory")}</h4>
       {query.isError && (
-        <button
-          type="button"
-          className={LINK_CLASS}
-          onClick={() => void query.refetch()}
-        >
-          {t("common.retry")}
-        </button>
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <p role="status">{t("labs.skill.span.versionHistoryFailed")}</p>
+          <button
+            type="button"
+            className={LINK_CLASS}
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            {t("common.retry")}
+          </button>
+        </div>
       )}
       <ul className="space-y-1">
         {versions.map((call) => {
@@ -742,10 +755,9 @@ function SkillVersionAndFilesWithHistory({
           <button
             type="button"
             className={LINK_CLASS}
-            disabled={query.isPlaceholderData}
-            onClick={() => setPage(page - 1)}
+            onClick={() => setPagination({ scope, page: page - 1 })}
           >
-            {t("common.previous")}
+            {t("common.prev")}
           </button>
         )}
         {query.data && page < query.data.totalPages && (
@@ -753,7 +765,7 @@ function SkillVersionAndFilesWithHistory({
             type="button"
             className={LINK_CLASS}
             disabled={query.isPlaceholderData}
-            onClick={() => setPage(page + 1)}
+            onClick={() => setPagination({ scope, page: page + 1 })}
           >
             {t("common.next")}
           </button>

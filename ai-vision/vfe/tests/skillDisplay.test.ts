@@ -46,7 +46,6 @@ const {
   nativeSkillName,
   resolveCountedSkillSpans,
   failedSkillReadName,
-  relativeSkillFilePath,
   skillConfigVersion,
   resolveSkillRelatedSpans,
   splitSkillFrontmatter,
@@ -493,26 +492,6 @@ test("input and output text surface from the observed columns", () => {
 
 // --- Detail card relations: entry read, call, and the files both anchor ----
 
-test("file paths are shown relative to the Skill directory", () => {
-  assert.equal(
-    relativeSkillFilePath("skills/deploy/references/x.md", "deploy"),
-    "references/x.md"
-  )
-  assert.equal(
-    relativeSkillFilePath("skills/deploy/SKILL.md", "deploy"),
-    "SKILL.md"
-  )
-  // A path outside the directory, or no Skill name, stays as reported.
-  assert.equal(
-    relativeSkillFilePath("docs/other/x.md", "deploy"),
-    "docs/other/x.md"
-  )
-  assert.equal(
-    relativeSkillFilePath("skills/deploy/SKILL.md", null),
-    "skills/deploy/SKILL.md"
-  )
-})
-
 test("an imported configuration version is read from the front matter or manifest entry", () => {
   assert.equal(skillConfigVersion({ raw: { version: " 1.3.0 " } }), "1.3.0")
   assert.equal(
@@ -661,6 +640,22 @@ test("a reported Skill call lists its linked entry read and files with relative 
       ["references/retention-policy.md", "read", "ok", false, false],
       ["scripts/check-capacity.py", "execute", "error", false, false],
     ]
+  )
+})
+
+test("a reported relative resource path keeps nested directories named like the Skill", () => {
+  const { call, reference } = linkedCallFixture()
+  reference.attributes["gen_ai.skill.resource.name"] =
+    "references/data-retention/SKILL.md"
+  const { files } = resolveSkillRelatedSpans(call, [call, reference])
+  assert.deepEqual(
+    files.map(({ path, action, entry, result }) => [
+      path,
+      action,
+      entry,
+      result,
+    ]),
+    [["references/data-retention/SKILL.md", "read", false, "ok"]]
   )
 })
 

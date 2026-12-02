@@ -4,6 +4,7 @@ import { createRequire } from "node:module"
 import { dirname, resolve } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
+import { hashKey } from "@tanstack/react-query"
 import { act, createElement, type ComponentType } from "react"
 import { createRoot } from "react-dom/client"
 import { JSDOM } from "jsdom"
@@ -50,6 +51,7 @@ function components() {
       }),
     },
     "@tanstack/react-query": {
+      hashKey,
       useQuery: (options: { queryKey: unknown[]; enabled?: boolean }) => {
         queries.push(options)
         const key = options.queryKey.join("/")
