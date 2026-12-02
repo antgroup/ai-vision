@@ -304,27 +304,39 @@ test("Skill details expose linked file evidence and preserve failed read status"
       "gen_ai.span.kind": "TOOL",
       "gen_ai.tool.call.name": "exec_command",
       "gen_ai.tool.call.arguments": JSON.stringify({
-        cmd: "cat /home/example/.codex/skills/deployment-helper/SKILL.md",
+        cmd: "cat /home/example/.codex/skills/deployment-helper/SKILL.md || true",
       }),
-      "gen_ai.tool.call.result":
-        "Chunk ID: example\nWall time: 0.01 seconds\nProcess exited with code 1\nOutput:\n",
+      "gen_ai.tool.call.result": JSON.stringify({
+        exit_code: 0,
+        stderr:
+          "cat: /home/example/.codex/skills/deployment-helper/SKILL.md: No such file or directory",
+      }),
     },
   }
   const fileSpans = [
     { id: "doc-read", path: "references/retention-policy.md", action: "read" },
     { id: "script-run", path: "scripts/check-capacity.py", action: "execute" },
     { id: "unrelated", path: "references/unrelated.md", action: "read" },
+    { id: "other-skill", path: "references/calendar.md", action: "read" },
+    { id: "entry-exec", path: "SKILL.md", action: "execute" },
+    { id: "unknown-read", path: "references/pending.md", action: "read" },
+    { id: "unknown-exec", path: "scripts/pending.sh", action: "execute" },
   ].map(({ id, path, action }) => ({
     ...call,
     span_id: id,
     name: id,
     links: id === "unrelated" ? [] : read.links,
+    status: id.startsWith("unknown-")
+      ? { code: "UNSET", message: "" }
+      : call.status,
     attributes: {
       "gen_ai.span.kind": "TOOL",
-      "gen_ai.skill.name": name,
+      "gen_ai.skill.name": id === "other-skill" ? "calendar" : name,
       "gen_ai.skill.resource.name": path,
       "agentic.skill.file.action": action,
-      "gen_ai.tool.call.result": JSON.stringify({ exit_code: 0 }),
+      ...(id.startsWith("unknown-")
+        ? {}
+        : { "gen_ai.tool.call.result": JSON.stringify({ exit_code: 0 }) }),
     },
   }))
   const current = {
@@ -352,31 +364,57 @@ test("Skill details expose linked file evidence and preserve failed read status"
       ...fileSpans,
     ],
   }
+  const historyStart = "2026-10-15T00:00:00.000Z"
+  const historyObservation = "2026-10-15T01:20:00.000Z"
+  const historyTraceId = `${Date.parse(historyStart).toString(16).padStart(12, "0")}70008000000000000000`
   const historical = {
     ...skillTrace,
-    traceId: "history-trace",
+    traceId: historyTraceId,
     spans: skillTrace.spans.map((span) => ({
       ...span,
-      trace_id: "history-trace",
+      trace_id: historyTraceId,
+      ...(span.span_id === "plain"
+        ? {
+            span_id: "historical-report",
+            start_time_unix_nano: historyObservation,
+            end_time_unix_nano: historyObservation,
+          }
+        : {}),
     })),
   }
   await mcpPage(page, { traceDetail: true, navigate: false })
   await page.route(
-    /\/signoz\/trace\/(labs-trace|history-trace)\/detail(?:\?|$)/,
-    (route) =>
-      route.fulfill({
+    new RegExp(`/signoz/trace/(labs-trace|${historyTraceId})/detail(?:\\?|$)`),
+    (route) => {
+      const url = new URL(route.request().url())
+      const isHistory = url.pathname.includes(`/${historyTraceId}/`)
+      const coversObservation =
+        Date.parse(url.searchParams.get("from") ?? "") <=
+          Date.parse(historyStart) &&
+        Date.parse(url.searchParams.get("to") ?? "") >
+          Date.parse(historyObservation)
+      return route.fulfill({
         json: {
           code: 0,
-          data: route.request().url().includes("/history-trace/")
-            ? historical
+          data: isHistory
+            ? coversObservation
+              ? historical
+              : {
+                  ...historical,
+                  spans: historical.spans.filter(
+                    (span) => span.span_id !== "historical-report"
+                  ),
+                }
             : current,
         },
       })
+    }
   )
   await page.route("**/labs/skill/observations?*", (route) => {
     const params = new URL(route.request().url()).searchParams
     expect(params.get("history_skill")).toBe(name)
     expect(params.get("history_versions")).toBe("true")
+    expect(params.get("source_system")).toBe("signoz")
     return route.fulfill({
       json: {
         code: 0,
@@ -391,16 +429,24 @@ test("Skill details expose linked file evidence and preserve failed read status"
             },
             {
               version: "1.3.0",
-              traceId: "history-trace",
-              spanId: "plain",
-              timestamp: "2026-10-15T00:00:00.000Z",
+              traceId: historyTraceId,
+              spanId: "historical-report",
+              timestamp: historyObservation,
             },
           ],
         },
       },
     })
   })
-  await page.goto("/trace?spaceId=space-a&agent=Codex&traceId=labs-trace")
+  const search = new URLSearchParams({
+    spaceId: "space-a",
+    agent: "Codex",
+    traceId: "labs-trace",
+    range: "custom",
+    from: "2026-10-15T01:00:00.000Z",
+    to: "2026-10-16T06:00:00.000Z",
+  })
+  await page.goto(`/trace?${search}`)
   const summary = page.locator("[data-trace-panel=preview] section").filter({
     has: page.getByRole("heading", {
       name: uiText("zh-CN", "labs.skill.trace.title"),
@@ -428,8 +474,22 @@ test("Skill details expose linked file evidence and preserve failed read status"
     detail.getByRole("button", { name: "scripts/check-capacity.py" })
   ).toBeVisible()
   await expect(detail.getByText("references/unrelated.md")).toHaveCount(0)
+  await expect(detail.getByText("references/calendar.md")).toHaveCount(0)
+  await expect(
+    detail.getByRole("button", { name: "SKILL.md · 执行成功" })
+  ).toBeVisible()
+  await expect(
+    detail.getByRole("button", {
+      name: "references/pending.md · 读取结果未上报",
+    })
+  ).toBeVisible()
+  await expect(
+    detail.getByRole("button", { name: "scripts/pending.sh · 执行结果未上报" })
+  ).toBeVisible()
   // The entry read is listed relative to the Skill directory with its outcome.
-  const readLink = detail.getByRole("button", { name: /^SKILL\.md · / })
+  const readLink = detail.getByRole("button", {
+    name: "SKILL.md · 入口读取失败",
+  })
   await expect(readLink).toHaveText("SKILL.md · 入口读取失败")
   await expect(detail.getByText("staging", { exact: true })).toBeVisible()
   await detail.getByText(/其它结果字段/).click()
@@ -472,11 +532,14 @@ test("Skill details expose linked file evidence and preserve failed read status"
     .locator('[data-testid="native-chain-span"][data-span-id="plain"]')
     .click()
   await detail.getByRole("button", { name: /^1\.3\.0 · / }).click()
-  await expect(page).toHaveURL(/traceId=history-trace/)
-  await expect(detail).toHaveAttribute("data-span-id", "plain")
+  await expect(page).toHaveURL(new RegExp(`traceId=${historyTraceId}`))
+  await expect(page).toHaveURL(/focus_span=historical-report/)
+  await expect(detail).toHaveAttribute("data-span-id", "historical-report")
   await expect(detail.getByText("本次运行版本", { exact: true })).toHaveCount(0)
   await expect(detail.getByText("本次关联文件", { exact: true })).toHaveCount(0)
   await expect(
     detail.getByRole("button", { name: /^1\.3\.0 · 本次运行 · / })
   ).toBeVisible()
+  await page.reload()
+  await expect(detail).toHaveAttribute("data-span-id", "historical-report")
 })

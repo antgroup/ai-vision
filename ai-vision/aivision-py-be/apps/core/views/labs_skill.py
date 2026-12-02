@@ -22,6 +22,7 @@ from ..services.trace_query_service import (
 )
 from ..trace_query.semantics.normalizers import coerce_datetime
 from ..trace_query.semantics.skill_recognition import (
+    _conditional_skill_read,
     _failed_skill_read,
     _native_skill_name,
     _skill_span_info,
@@ -156,7 +157,7 @@ def _skill_version_observations(spans: list, agent_product: str, name: str) -> l
         info = _skill_span_info(span)
         if not info or info[0] != name:
             continue
-        if _failed_skill_read(
+        if _conditional_skill_read(attributes, name) or _failed_skill_read(
             span,
             info,
             reported=_native_skill_name(attributes) is not None,
@@ -224,6 +225,8 @@ def _scan_skill_window(
             failed_read = _failed_skill_read(
                 span, info, reported=reported, agent_product=agent_product
             )
+            if not failed_read and _conditional_skill_read(span["attributes"], info[0]):
+                continue
             recognized.append((span, info, reported, failed_read))
             if failed_read:
                 continue
@@ -378,10 +381,15 @@ def _span_total(scan: object) -> int:
     return 0
 
 
-def _collect_skill_spans(service, *, space, user, query_params: dict) -> dict:
+def _collect_skill_spans(service, *, space, user, query_params: dict, source_system: str | None = None) -> dict:
     """Read a complete bounded candidate window, refusing inconsistent pages."""
+    def fetch_page(**kwargs):
+        if source_system:
+            kwargs["source_system_override"] = source_system
+        return service.list_skill_spans(**kwargs)
+
     return collect_span_window(
-        service.list_skill_spans,
+        fetch_page,
         space=space,
         user=user,
         query_params=query_params,
@@ -629,6 +637,9 @@ class SkillObservabilityView(APIView):
         if not from_ts or not to_ts:
             return error_response("fromTimestamp and toTimestamp are required", 3101)
         agent_product = str(request.query_params.get("agent_product", "")).strip()
+        source_system = request.query_params.get("source_system")
+        if source_system and source_system not in {"signoz", "langfuse"}:
+            return error_response("Invalid source_system", 3101)
 
         history_skill = request.query_params.get("history_skill")
         history_options = None
@@ -650,6 +661,7 @@ class SkillObservabilityView(APIView):
                 get_default_trace_query_service(),
                 space=space,
                 user=request.user,
+                source_system=source_system,
                 query_params={
                     "from": from_ts,
                     "to": to_ts,

@@ -48,6 +48,8 @@ const {
   failedSkillReadName,
   skillConfigVersion,
   resolveSkillRelatedSpans,
+  resolveSkillReadEvidence,
+  resolveSkillSpanDetail,
   splitSkillFrontmatter,
   stripRepeatedTitleHeading,
 } = load<typeof import("../src/labs/skill/skillDisplay.ts")>(
@@ -55,6 +57,152 @@ const {
 )
 
 const TOOL = { "gen_ai.span.kind": "TOOL" }
+
+test("entry recognition uses complete reader operands, including argv payloads", () => {
+  const path = "skills/.system/deploy/SKILL.md"
+  for (const command of [
+    `cat ${path}.bak`,
+    `cat /tmp/not-${path}`,
+    `cat /tmp/notes # ignored; cat ${path}`,
+    `cat /tmp/notes >${path}`,
+    `grep -F ${path} /tmp/notes`,
+    `grep -e ${path} /tmp/notes`,
+    `sed '${path}' /tmp/notes`,
+    ["grep", "-F", path, "/tmp/notes"],
+  ]) {
+    assert.equal(
+      resolveSkillSpanInfo({
+        ...TOOL,
+        "gen_ai.tool.call.arguments": JSON.stringify({ command }),
+      }),
+      null,
+      JSON.stringify(command)
+    )
+  }
+  for (const command of [`grep -F needle ${path}`, ["cat", path]]) {
+    const fields = resolveSkillDetailFields({
+      ...TOOL,
+      "gen_ai.tool.call.arguments": JSON.stringify({ command }),
+    })
+    assert.equal(fields?.entryReadPath, path)
+  }
+})
+
+test("the Codex static exec wrapper exposes a linked physical reader, not a logical load", () => {
+  const { call, read } = linkedCallFixture()
+  const wrapped = {
+    ...read,
+    attributes: {
+      ...TOOL,
+      "agentic.tool.type": "skill",
+      "agentic.tool.name": "data-retention",
+      "agentic.tool.raw_name": "exec",
+      "agentic.tool.derived": true,
+      "gen_ai.tool.call.arguments": JSON.stringify(
+        `const r = await tools.exec_command({\n  cmd: "sed -n '1,220p' /Users/test/.agents/skills/data-retention/SKILL.md",\n  yield_time_ms: 10000\n}); text(r.output);`
+      ),
+    },
+  }
+  assert.equal(
+    resolveSkillDetailFields(wrapped.attributes)?.entryReadPath,
+    "skills/data-retention/SKILL.md"
+  )
+  assert.deepEqual(resolveSkillReadEvidence(wrapped), {
+    read: "ok",
+    call: "ok",
+  })
+  assert.equal(resolveSkillRelatedSpans(call, [call, wrapped]).read, wrapped)
+  assert.equal(resolveSkillRelatedSpans(wrapped, [call, wrapped]).call, call)
+  for (const source of [
+    '// tools.exec_command({cmd: "cat skills/data-retention/SKILL.md"});',
+    'tools.exec_command({cmd: "cat skills/data-retention/SKILL.md" + suffix});',
+  ]) {
+    assert.equal(
+      resolveSkillDetailFields({
+        ...wrapped.attributes,
+        "gen_ai.tool.call.arguments": JSON.stringify(source),
+      })?.entryReadPath,
+      null
+    )
+  }
+})
+
+test("a shell's successful exit cannot mask a file error or imply a conditional read ran", () => {
+  const path = "/skills/deploy/SKILL.md"
+  for (const [command, stderr, result] of [
+    [`cat ${path} || true`, `cat: ${path}: No such file or directory`, "error"],
+    [`cat ${path}; true`, `cat: ${path}: No such file or directory`, "error"],
+    [`true || cat ${path}`, "", "unknown"],
+    [`bash -lc 'false &&\ncat ${path}'`, "", "unknown"],
+  ]) {
+    const span = {
+      ...skillRead("conditional", "deploy", 0, 30),
+      status: { code: "OK", message: "" },
+      attributes: {
+        ...TOOL,
+        "agentic.tool.raw_name": "exec_command",
+        "gen_ai.tool.call.arguments": JSON.stringify({ cmd: command }),
+        "gen_ai.tool.call.result": JSON.stringify({ exit_code: 0, stderr }),
+      },
+    }
+    assert.deepEqual(
+      resolveSkillReadEvidence(span),
+      { call: "ok", read: result },
+      command
+    )
+    const usage = resolveCountedSkillSpans([span])
+    assert.equal(usage.counted.length, 0, command)
+    assert.equal(usage.failedReads.length, result === "error" ? 1 : 0, command)
+  }
+})
+
+test("linked entry reads survive redaction and custom roots without creating another call", () => {
+  const { call, read, reference } = linkedCallFixture()
+  reference.attributes["gen_ai.skill.name"] = "calendar"
+  const reported = {
+    ...read,
+    attributes: {
+      ...read.attributes,
+      "gen_ai.tool.call.arguments": "[REDACTED]",
+    },
+  }
+  const syntheticCall = {
+    ...call,
+    attributes: {
+      ...call.attributes,
+      "agentic.tool.derived": true,
+      "gen_ai.tool.call.id": "skill-load-call-02",
+    },
+  }
+  const customRoot = {
+    ...read,
+    name: "read",
+    attributes: {
+      ...TOOL,
+      "gen_ai.tool.name": "read",
+      "gen_ai.tool.call.id": "call-02",
+      "gen_ai.tool.call.arguments":
+        '{"path":"/opt/team/automation/data-retention/SKILL.md"}',
+    },
+  }
+  for (const [anchor, entry] of [
+    [call, reported],
+    [syntheticCall, customRoot],
+  ] as const) {
+    const spans = [anchor, entry, reference]
+    assert.equal(
+      resolveSkillSpanDetail(entry, spans)?.info.name,
+      "data-retention"
+    )
+    assert.equal(resolveSkillRelatedSpans(entry, spans).call, anchor)
+    assert.equal(resolveSkillRelatedSpans(anchor, spans).read, entry)
+    assert.deepEqual(
+      resolveSkillRelatedSpans(anchor, spans).files.map((file) => file.path),
+      ["SKILL.md"]
+    )
+    assert.deepEqual(resolveCountedSkillSpans(spans).counted, [anchor])
+  }
+})
 
 // --- Recognition: native, shape-derived and the negative space ------------
 
@@ -602,7 +750,11 @@ test("detail rows read description, version and fingerprint from the gen_ai cont
   assert.equal(unversioned?.version, null)
   assert.equal(unversioned?.fingerprint, "sha256:9f2c1a7b4d6e")
   // Malformed values are dropped rather than shown.
-  for (const value of ["sha256:xyz", "9f2c1a7b4d6e", "sha256:9f2c1a7b4d6e12345"]) {
+  for (const value of [
+    "sha256:xyz",
+    "9f2c1a7b4d6e",
+    "sha256:9f2c1a7b4d6e12345",
+  ]) {
     assert.equal(
       resolveSkillDetailFields({
         ...TOOL,
@@ -696,7 +848,8 @@ test("legacy derived Skill reports link to the physical read without fabricating
       "agentic.tool.type": "builtin",
       "gen_ai.tool.name": "read",
       "gen_ai.tool.call.id": "call-02",
-      "gen_ai.tool.call.arguments": '{"path":"/home/user/.config/skills/data-retention/SKILL.md"}',
+      "gen_ai.tool.call.arguments":
+        '{"path":"/home/user/.config/skills/data-retention/SKILL.md"}',
     },
   }
   const call = {

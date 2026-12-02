@@ -10,6 +10,7 @@ import {
 import { useTranslation } from "react-i18next"
 import { useLocation } from "react-router-dom"
 
+import type { NavigateToTraceSpan } from "@/agents/types/trace"
 import { LabsSection } from "@/components/labs/shared/LabsSection"
 import { TraceTextContent } from "@/components/traces/shared/TraceTextContent"
 import {
@@ -39,9 +40,11 @@ import {
   resolveSkillDetailFields,
   resolveSkillReadEvidence,
   resolveSkillRelatedSpans,
+  resolveSkillSpanDetail,
   skillTraceHref,
   type SkillRelatedFile,
 } from "./skillDisplay"
+import type { SkillQueryParams } from "./types"
 
 const LINK_CLASS =
   "rounded-[6px] text-xs leading-5 text-[var(--color-labs)] underline decoration-[var(--color-border-labs)] underline-offset-4 hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-labs)]"
@@ -65,6 +68,7 @@ export function SkillSpanCard({
   traceId,
   onSelectSpan,
   onNavigateToTrace,
+  sourceSystem,
   onBackToTrace,
   overviewLinks = true,
   labsApi = true,
@@ -82,7 +86,8 @@ export function SkillSpanCard({
   onSelectSpan?: (spanId: string) => void
   /** Lets the drawer's call history switch the page to another trace (and
    * focus the called span there) instead of rendering a dead same-URL link. */
-  onNavigateToTrace?: (traceId: string, spanId?: string) => void
+  onNavigateToTrace?: NavigateToTraceSpan
+  sourceSystem?: SkillQueryParams["sourceSystem"]
   onBackToTrace?: () => void
   /** Off on shared trace pages, where the overview links are not reachable. */
   overviewLinks?: boolean
@@ -101,7 +106,7 @@ export function SkillSpanCard({
   // because the page never navigated away.
   const [configOpen, setConfigOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
-  const fields = resolveSkillDetailFields(span.attributes ?? {})
+  const fields = resolveSkillSpanDetail(span, traceSpans)
   const configQuery = useQuery({
     queryKey: ["labs", "skill", "configs", spaceId],
     queryFn: ({ signal }) => listSkillConfigs(spaceId, signal),
@@ -126,8 +131,11 @@ export function SkillSpanCard({
     : callOutput !== undefined
       ? callOutput.value
       : (fields.output ?? undefined)
-  const { call: callOutcome, read: readOutcome } =
-    resolveSkillReadEvidence(span)
+  const related = resolveSkillRelatedSpans(span, traceSpans)
+  const { call: callOutcome, read: readOutcome } = resolveSkillReadEvidence(
+    span,
+    Boolean(related.call && fields.entryReadPath)
+  )
   const entryRead = Boolean(fields.entryReadPath) || readOutcome === "error"
   const derivedLoad = fields.info.derived && !entryRead
   const outcome = entryRead ? readOutcome : callOutcome
@@ -145,7 +153,6 @@ export function SkillSpanCard({
     config?.allowedTools.length || config?.license || config?.compatibility
   )
   const unreported = t("labs.skill.span.unreported")
-  const related = resolveSkillRelatedSpans(span, traceSpans)
   const relatedCall = related.call
   const relatedRead = related.read
   // The other side of the explicit link: a native call without a reported
@@ -310,10 +317,16 @@ export function SkillSpanCard({
             value={fields.errorType}
             mono
           />
-          {entryRead && readOutcome !== "error" && callOutcome === "error" ? (
+          {entryRead &&
+          readOutcome !== callOutcome &&
+          callOutcome !== "unknown" ? (
             <Row
               label={t("labs.skill.span.toolCallResult")}
-              value={t("labs.skill.span.failed")}
+              value={t(
+                callOutcome === "error"
+                  ? "labs.skill.span.failed"
+                  : "labs.skill.span.completed"
+              )}
             />
           ) : null}
           {rawArguments !== null && (
@@ -344,7 +357,12 @@ export function SkillSpanCard({
           </summary>
           {fields.entryReadPath ? (
             <p className="py-2">
-              {t("labs.skill.span.pathEvidence", { result: outcomeText })}
+              {t(
+                fields.entryReadPath === "SKILL.md"
+                  ? "labs.skill.span.linkedReadEvidence"
+                  : "labs.skill.span.pathEvidence",
+                { result: outcomeText }
+              )}
             </p>
           ) : null}
           {derivedLoad ? (
@@ -385,6 +403,8 @@ export function SkillSpanCard({
           spaceId={spaceId}
           name={fields.info.name}
           traceId={traceId}
+          traceSpans={traceSpans}
+          sourceSystem={sourceSystem}
           onNavigateToTrace={onNavigateToTrace}
           {...versionAndFiles}
         />
@@ -424,6 +444,7 @@ export function SkillSpanCard({
         <>
           <SkillSpanConfigDrawer
             spaceId={spaceId}
+            sourceSystem={sourceSystem}
             skillName={configOpen ? (fields.info.name ?? null) : null}
             config={config}
             configState={
@@ -450,9 +471,9 @@ export function SkillSpanCard({
             }
             onNavigateToTrace={
               onNavigateToTrace
-                ? (traceId, spanId) => {
+                ? (traceId, spanId, _, window) => {
                     setConfigOpen(false)
-                    onNavigateToTrace(traceId, spanId)
+                    onNavigateToTrace(traceId, spanId, undefined, window)
                   }
                 : undefined
             }
@@ -469,7 +490,10 @@ export function SkillSpanCard({
   )
 }
 
-function useSkillTraceScope(spaceId: string) {
+function useSkillTraceScope(
+  spaceId: string,
+  sourceSystem?: SkillQueryParams["sourceSystem"]
+) {
   const { currentAgent } = useAgent()
   const {
     timeRange: globalTimeRange,
@@ -512,6 +536,7 @@ function useSkillTraceScope(spaceId: string) {
     from: window.from,
     to: window.to,
     agentUuid: searchParams.get("agent_uuid") || undefined,
+    sourceSystem,
   }
   // Fallback for hosts without in-page handlers: deep-link the called span.
   const traceHref = useCallback(
@@ -532,7 +557,7 @@ function useSkillTraceScope(spaceId: string) {
     },
     [location.search, agentProduct, window]
   )
-  return { scanParams, refreshTick, traceHref }
+  return { scanParams, refreshTick, traceHref, window }
 }
 
 type SkillVersionAndFilesProps = {
@@ -619,14 +644,15 @@ function SkillVersionAndFiles({
 
 /** `<code>path</code> · <action outcome>`: `SKILL.md · 入口读取成功`. */
 function fileRow(file: SkillRelatedFile, t: Translator) {
-  const action = file.entry
-    ? "entryRead"
-    : file.action === "read"
-      ? "fileRead"
-      : "fileExecute"
+  const action =
+    file.action === "execute"
+      ? "fileExecute"
+      : file.entry
+        ? "entryRead"
+        : "fileRead"
   const outcome =
     file.result === "unknown"
-      ? "labs.skill.span.unreported"
+      ? `labs.skill.span.${action}Unknown`
       : `labs.skill.span.${action}${file.result === "ok" ? "Succeeded" : "Failed"}`
   return (
     <>
@@ -641,16 +667,23 @@ function SkillVersionAndFilesWithHistory({
   spaceId,
   name,
   traceId,
+  traceSpans,
+  sourceSystem,
   onNavigateToTrace,
   ...props
 }: SkillVersionAndFilesProps & {
   spaceId: string
   name: string
   traceId: string
-  onNavigateToTrace?: (traceId: string, spanId?: string) => void
+  traceSpans: OTelSpan[]
+  sourceSystem?: SkillQueryParams["sourceSystem"]
+  onNavigateToTrace?: NavigateToTraceSpan
 }) {
   const { t, i18n } = useTranslation()
-  const { scanParams, refreshTick, traceHref } = useSkillTraceScope(spaceId)
+  const { scanParams, refreshTick, traceHref, window } = useSkillTraceScope(
+    spaceId,
+    sourceSystem
+  )
   const [open, setOpen] = useState(true)
   const scopeKey = ["labs", "skill", "versions", scanParams, refreshTick, name]
   const scope = hashKey(scopeKey)
@@ -702,10 +735,19 @@ function SkillVersionAndFilesWithHistory({
         {versions.map((call) => {
           const inCurrentTrace = call.traceId === traceId
           const navigate =
-            inCurrentTrace && onSelectSpan
+            inCurrentTrace &&
+            onSelectSpan &&
+            (!traceSpans.length ||
+              traceSpans.some((item) => item.span_id === call.spanId))
               ? () => onSelectSpan(call.spanId)
               : onNavigateToTrace
-                ? () => onNavigateToTrace(call.traceId, call.spanId)
+                ? () =>
+                    onNavigateToTrace(
+                      call.traceId,
+                      call.spanId,
+                      undefined,
+                      window
+                    )
                 : null
           // `1.4.0 · 本次运行 · 11月30日 15:42`: the current run is called
           // out by name instead of its trace id.
@@ -786,13 +828,20 @@ function SkillVersionAndFilesWithHistory({
 // Keep their consumers inside the Labs-only drawer branch.
 function SkillSpanConfigDrawer({
   spaceId,
+  sourceSystem,
+  onNavigateToTrace,
   ...props
-}: Omit<ComponentProps<typeof SkillDrawer>, "stat"> & {
+}: Omit<ComponentProps<typeof SkillDrawer>, "stat" | "onNavigateToTrace"> & {
   spaceId: string
+  sourceSystem?: SkillQueryParams["sourceSystem"]
+  onNavigateToTrace?: NavigateToTraceSpan
 }) {
   const { currentSpace } = useSpace()
   const canManage = currentSpace?.role === 1
-  const { scanParams, refreshTick, traceHref } = useSkillTraceScope(spaceId)
+  const { scanParams, refreshTick, traceHref, window } = useSkillTraceScope(
+    spaceId,
+    sourceSystem
+  )
   const { agentProduct, timeRange, from, to } = scanParams
   const { skillName } = props
   const statsQuery = useQuery({
@@ -813,6 +862,12 @@ function SkillSpanConfigDrawer({
   return (
     <SkillDrawer
       {...props}
+      onNavigateToTrace={
+        onNavigateToTrace
+          ? (traceId, spanId) =>
+              onNavigateToTrace(traceId, spanId, undefined, window)
+          : undefined
+      }
       stat={stat}
       statState={
         data

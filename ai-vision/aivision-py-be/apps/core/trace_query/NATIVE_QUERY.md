@@ -192,15 +192,22 @@ when present, without the host prefix. A same-trace OTel span link can
 identify a related entry read or a file operation with
 `gen_ai.skill.resource.name` (already relative to the Skill directory) and
 `agentic.skill.file.action` (`read` or `execute`). The linked span supplies the
-operation result. A compound shell failure is not attributed to the entry read
-without read-specific evidence. Files whose source spans are missing, or whose
-correlation is not recorded, are omitted.
+operation result. Entry recognition matches a complete file operand, not a
+backup filename, search pattern, or output target. A shell's aggregate exit
+status is not proof of an entry read's outcome in a compound command. A
+file-specific error still counts as a failed read, even if the shell exits
+successfully. A conditionally reached reader without execution evidence does
+not count as usage. Files whose source spans are missing, whose correlation is
+not recorded, or whose reported Skill name disagrees with the linked call are
+omitted.
 
 Existing Agent plugins do not need an upgrade for this view. Imported
 configuration can supply a labelled configuration description, but never a
 runtime version. The card omits missing paths, versions, and files. A legacy
 derived load may link to a physical entry read; the derived span is not itself
-a file operation. Recognition evidence is shown for derived recognition or
+a file operation. Explicit entry-file metadata and linked Pi/OpenClaw reads
+can provide reverse navigation without a conventional `skills/` path or an
+additional usage record. Recognition evidence is shown for derived recognition or
 conflicting names, without changing which name the platform recognizes.
 
 Authenticated details can request `history_versions=true` together with
@@ -209,7 +216,11 @@ the response pages the latest traceable observation per explicitly reported
 version within the scoped Agent and time window, newest first. It uses the
 original reporting span even when that span overlaps a read and is merged
 away for usage counting. It does not infer a version from the imported
-configuration. Shared trace views do not query this endpoint.
+configuration. Native trace details pass their selected `source_system` to
+the observations endpoint. Without the selector the endpoint uses the existing
+Space/Agent routing; unsupported providers return an error. The trace link
+preserves the reporting span and scan time bounds. Shared trace views do not
+query this endpoint.
 
 ## Storage trace pagination
 

@@ -19,17 +19,29 @@ export interface SkillSpanInfo {
  */
 // Codex keeps its bundled skills below an intermediate .system/ directory,
 // which the collector strips before naming the skill.
-const SKILL_MD_PATH = /skills\/(?:\.system\/)?([A-Za-z0-9._-]+)\/SKILL\.md/
+const SKILL_MD_PATH =
+  /(?:^|\/)(skills\/(?:\.system\/)?([A-Za-z0-9._-]+)\/SKILL\.md)$(?![\s\S])/
 
-type SkillEntryMatch = { name: string; path: string }
+type SkillEntryMatch = { name: string; path: string; conditional?: boolean }
 
 function matchSkillEntryPath(value: string): SkillEntryMatch | null {
-  const match = SKILL_MD_PATH.exec(value)
-  return match ? { name: match[1], path: match[0] } : null
+  const match = SKILL_MD_PATH.exec(value.replace(/\\\//g, "/"))
+  return match ? { name: match[2], path: match[1] } : null
 }
 // head/tail count options: -n N / -c N / --lines N / --bytes N split, and
 // -20 / -n20 / -c20 / --lines=20 / --bytes=20 attached to the count.
 const HEAD_TAIL_OPTIONS = new Set(["-n", "-c", "--lines", "--bytes"])
+const SEARCH_OPTIONS = new Set([
+  "-A",
+  "-B",
+  "-C",
+  "-m",
+  "-g",
+  "--glob",
+  "--include",
+  "--exclude",
+  "--exclude-dir",
+])
 const ATTACHED_COUNT = /^-(?:n|c)?[+-]?[0-9]+$|^--(?:lines|bytes)=[0-9]+$/
 
 /** Detail rows read the codex SkillInvocation shape out of the arguments JSON. */
@@ -96,11 +108,12 @@ function readArgumentValues(attrs: Record<string, unknown>): string[] {
   )
 }
 
-function splitUnquotedOperators(text: string): string[] {
+function splitUnquotedOperators(text: string) {
   // Split on ; | & and newlines outside quotes, so a reader named inside an
   // echo "..." string cannot pass the gate.
-  const segments: string[] = []
+  const segments: Array<{ segment: string; conditional: boolean }> = []
   let start = 0
+  let conditional = false
   let quote: string | null = null
   let escaped = false
   for (let index = 0; index < text.length; index += 1) {
@@ -122,16 +135,34 @@ function splitUnquotedOperators(text: string): string[] {
       quote = ch
       continue
     }
-    if (ch === ";" || ch === "|" || ch === "&" || ch === "\n") {
-      segments.push(text.slice(start, index))
+    if (ch === "#" && (index === start || /\s/.test(text[index - 1]))) {
+      const segment = text.slice(start, index)
+      segments.push({ segment, conditional })
+      const newline = text.indexOf("\n", index)
+      if (newline === -1) return segments
+      index = newline
+      start = index + 1
+      if (segment.trim()) conditional = false
+    } else if (ch === ";" || ch === "|" || ch === "&" || ch === "\n") {
+      const segment = text.slice(start, index)
+      segments.push({ segment, conditional })
+      const shortCircuit = (ch === "|" || ch === "&") && text[index + 1] === ch
+      if (shortCircuit) index += 1
+      if (shortCircuit || segment.trim() || ch !== "\n") {
+        conditional = shortCircuit || (ch === "|" && conditional)
+      }
       start = index + 1
     }
   }
-  segments.push(text.slice(start))
+  segments.push({ segment: text.slice(start), conditional })
   return segments
 }
 
-function shellTokens(segment: string, requireComplete = false): string[] {
+function shellTokens(
+  segment: string,
+  requireComplete = false,
+  splitRedirects = false
+): string[] {
   // Whitespace tokens that respect quoting, so "cat a; b" stays one token.
   const tokens: string[] = []
   let start: number | null = null
@@ -156,6 +187,15 @@ function shellTokens(segment: string, requireComplete = false): string[] {
     if (ch === '"' || ch === "'") {
       quote = ch
       if (start === null) start = index
+      continue
+    }
+    if (splitRedirects && (ch === "<" || ch === ">")) {
+      if (start !== null && !/^\d+$/.test(segment.slice(start, index))) {
+        tokens.push(segment.slice(start, index))
+      }
+      tokens.push(ch)
+      while (segment[index + 1] === ch) index += 1
+      start = null
       continue
     }
     if (/\s/.test(ch)) {
@@ -184,35 +224,6 @@ function unquote(token: string): string {
   return trimmed
 }
 
-function redirectsOntoSkillMd(tokens: string[]): boolean {
-  // True when a redirection inside the segment targets the SKILL.md path
-  // itself (cat > x/SKILL.md) — maintaining the file, not reading it.
-  // Handles attached forms (>>file, 2>file) via the quoted token stream, so
-  // a > inside an echo string never matches.
-  for (let position = 0; position < tokens.length; position += 1) {
-    let bare = unquote(tokens[position])
-    if (bare === ">" || bare === ">>") {
-      if (
-        position + 1 < tokens.length &&
-        SKILL_MD_PATH.test(unquote(tokens[position + 1]))
-      ) {
-        return true
-      }
-      continue
-    }
-    while (/^\d/.test(bare)) bare = bare.slice(1)
-    for (const operator of [">>", ">"]) {
-      if (bare.startsWith(operator) && bare.length > operator.length) {
-        if (SKILL_MD_PATH.test(unquote(bare.slice(operator.length)))) {
-          return true
-        }
-        break
-      }
-    }
-  }
-  return false
-}
-
 function editsInPlace(tokens: string[]): boolean {
   // True for sed -i / sed --in-place / sed -i.bak shapes.
   for (let position = 1; position < tokens.length; position += 1) {
@@ -228,141 +239,102 @@ function editsInPlace(tokens: string[]): boolean {
   return false
 }
 
-function segmentSkillEntry(segment: string, depth = 0): SkillEntryMatch | null {
-  // A segment passes when its first program is a reader, or when it wraps a
-  // reader command inside sh/bash/zsh -c|-lc "<inner>".
-  const trimmed = segment.trim()
-  if (!trimmed || trimmed.startsWith("#") || depth >= 3) return null
-  const tokens = shellTokens(trimmed)
-  if (tokens.length === 0) return null
-  const program = tokens[0].split("/").pop() ?? tokens[0]
+function argvSkillEntry(argv: string[], depth: number): SkillEntryMatch | null {
+  const [executable, ...operands] = argv
+  if (!executable || depth >= 3) return null
+  const program = executable.split("/").at(-1) ?? ""
   if (SKILL_READER_PROGRAMS.has(program)) {
-    // A reader can also maintain the file: redirection onto the path
-    // itself or an in-place edit is not usage.
-    if (
-      redirectsOntoSkillMd(tokens) ||
-      (program === "sed" && editsInPlace(tokens))
-    ) {
-      return null
+    if (program === "sed" && editsInPlace(argv)) return null
+    const needsExpression = ["sed", "awk", "grep", "rg"].includes(program)
+    let expression = !needsExpression
+    let options = true
+    for (let index = 0; index < operands.length; index += 1) {
+      const operand = operands[index]
+      if (options && operand === "--") {
+        options = false
+      } else if (options && operand.startsWith("-") && operand !== "-") {
+        if (operand === "--help" || operand === "--version") return null
+        if (
+          needsExpression &&
+          /^(?:-[ef]|--(?:regexp|expression|file))(?:=|$)/.test(operand)
+        ) {
+          expression = true
+          if (!operand.includes("=")) index += 1
+        } else if (needsExpression && /^-[ef].+/.test(operand)) {
+          expression = true
+        } else if (
+          (HEAD_TAIL_OPTIONS.has(operand) &&
+            ["head", "tail"].includes(program)) ||
+          (SEARCH_OPTIONS.has(operand) && ["grep", "rg"].includes(program)) ||
+          (program === "awk" && ["-v", "-F"].includes(operand))
+        ) {
+          index += 1
+        }
+      } else if (!expression) {
+        expression = true
+      } else {
+        const entry = matchSkillEntryPath(operand)
+        if (entry) return entry
+      }
     }
-    return matchSkillEntryPath(segment.replace(/\\\//g, "/"))
+    return null
   }
   if (!SKILL_WRAPPER_PROGRAMS.has(program)) return null
-  for (let position = 1; position < tokens.length; position += 1) {
-    if (
-      unquote(tokens[position]) !== "-c" &&
-      unquote(tokens[position]) !== "-lc"
-    )
-      continue
-    if (position + 1 >= tokens.length) return null
-    const inner = tokens[position + 1]
-    if (inner.startsWith("-")) return null
-    return shellSkillEntry(unquote(inner), depth + 1)
-  }
-  return null
+  const commandIndex = operands.findIndex(
+    (arg) => arg === "-c" || arg === "-lc"
+  )
+  const inner = operands[commandIndex + 1]
+  return commandIndex >= 0 && inner ? shellSkillEntry(inner, depth + 1) : null
 }
 
 function shellSkillEntry(text: string, depth = 0): SkillEntryMatch | null {
-  for (const segment of splitUnquotedOperators(text)) {
-    const entry = segmentSkillEntry(segment, depth)
-    if (entry) return entry
-  }
-  return null
-}
-
-const JSON_STRING_ESCAPES: Record<string, string> = {
-  '"': '"',
-  "\\": "\\",
-  "/": "/",
-  n: "\n",
-  t: "\t",
-  r: "\r",
-  "'": "'",
-  b: "\b",
-  f: "\f",
-}
-
-function unescapeJsonString(text: string): string {
-  let out = ""
-  for (let index = 0; index < text.length; index += 1) {
-    const ch = text[index]
-    if (ch === "\\" && index + 1 < text.length) {
-      const next = text[index + 1]
-      out += JSON_STRING_ESCAPES[next] ?? `\\${next}`
-      index += 1
-      continue
-    }
-    out += ch
-  }
-  return out
-}
-
-function stringLiterals(text: string): string[] {
-  // Quoted string contents, escape-aware, so a JSON envelope's values can be
-  // re-judged after one unescape round.
-  const literals: string[] = []
-  let index = 0
-  while (index < text.length) {
-    const ch = text[index]
-    if (ch === "\\") {
-      index += 2
-      continue
-    }
-    if (ch === '"' || ch === "'") {
-      const quote = ch
-      index += 1
-      const start = index
-      while (index < text.length) {
-        const inner = text[index]
-        if (inner === "\\") {
-          index += 2
-          continue
+  let possible: SkillEntryMatch | null = null
+  for (const { segment, conditional } of splitUnquotedOperators(text)) {
+    const tokens = shellTokens(segment, false, true)
+    const argv: string[] = []
+    let writesEntry = false
+    for (let index = 0; index < tokens.length; index += 1) {
+      const token = tokens[index]
+      if (token === "<" || token === ">") {
+        if (
+          token === ">" &&
+          matchSkillEntryPath(unquote(tokens[index + 1] ?? ""))
+        ) {
+          writesEntry = true
         }
-        if (inner === quote) break
         index += 1
+      } else {
+        argv.push(unquote(token))
       }
-      literals.push(text.slice(start, index))
-      index += 1
-      continue
     }
-    index += 1
+    if (writesEntry) continue
+    const entry = argvSkillEntry(argv, depth)
+    if (!entry) continue
+    if (!conditional && !entry.conditional) return entry
+    possible ??= { ...entry, conditional: true }
   }
-  return literals
+  return possible
 }
 
-function isPurePathArgument(value: string): boolean {
-  const trimmed = value.trim()
-  if (!trimmed) return false
-  return !/\s/.test(trimmed) && !/[;|&]/.test(trimmed)
+function filePathArgument(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload))
+    return null
+  const { path, file_path: filePath } = payload as Record<string, unknown>
+  const value = path ?? filePath
+  return typeof value === "string" && value ? value : null
 }
 
-function readSkillEntry(rawText: string): SkillEntryMatch | null {
-  // Bind the matched path to its reader command; a path mentioned by an
-  // echo beside a separate reader is not evidence that the file was read.
-  const commandEntry = shellSkillEntry(rawText)
-  if (commandEntry) return commandEntry
-  if (!rawText.trimStart().startsWith("{")) return null
-  for (const literal of stringLiterals(rawText)) {
-    const value = unescapeJsonString(literal)
-    const entry = shellSkillEntry(value)
-    if (entry) return entry
-    if (isPurePathArgument(value)) {
-      const pathEntry = matchSkillEntryPath(value)
-      if (pathEntry) return pathEntry
-    }
+const STATIC_EXEC =
+  /^(?:(?:const|let)\s+([\w$]+)\s*=\s*)?(?:await\s+)?tools\.exec_command\s*\(\s*\{\s*(?:cmd|command|"cmd"|"command")\s*:\s*("(?:[^"\\\r\n]|\\.)*")\s*(?:,\s*\w+\s*:\s*(?:"(?:[^"\\\r\n]|\\.)*"|\d+|true|false)\s*)*,?\s*\}\s*\)\s*;?\s*(?:text\(\1\.output\)\s*;?)?$/
+
+function staticExecCommand(source: string): string | null {
+  const literal = STATIC_EXEC.exec(source.trim())?.[2]
+  if (!literal) return null
+  try {
+    return JSON.parse(literal)
+  } catch {
+    return null
   }
-  return null
-}
-
-function skillPathName(text: string): string | null {
-  // The skill a pure SKILL.md path argument refers to, if that is all it is.
-  const trimmed = text.trim()
-  const match = SKILL_MD_PATH.exec(trimmed)
-  return match &&
-    match.index + match[0].length === trimmed.length &&
-    isPurePathArgument(trimmed)
-    ? match[1]
-    : null
 }
 
 function singleReadArgv(
@@ -401,6 +373,18 @@ function singleReadArgv(
     if (paths[0] === "--") paths = paths.slice(1)
   } else if (program === "cat") {
     const optionEnd = operands.indexOf("--")
+    if (
+      operands.some(
+        (operand, index) =>
+          (optionEnd === -1 || index < optionEnd) &&
+          operand.startsWith("-") &&
+          operand !== "-" &&
+          !/^-[AbEnstTuv]+$|^--(?:show-all|number-nonblank|show-ends|number|squeeze-blank|show-tabs|show-nonprinting)$/.test(
+            operand
+          )
+      )
+    )
+      return null
     paths = operands.filter(
       (operand, index) =>
         operand === "-" ||
@@ -412,11 +396,7 @@ function singleReadArgv(
   }
   const path = paths[0]
   if (paths.length !== 1 || !path || path.startsWith("#")) return null
-  return (
-    /(?:^|\/)skills\/(?:\.system\/)?([A-Za-z0-9._-]+)\/SKILL\.md$/.exec(
-      path
-    )?.[1] ?? null
-  )
+  return matchSkillEntryPath(path)?.name ?? null
 }
 
 function singleReadCommand(
@@ -436,7 +416,10 @@ function argumentValues(attrs: Record<string, unknown>): unknown[] {
   return readArgumentValues(attrs).map((value) => {
     let payload: unknown = value
     for (let depth = 0; depth < 2; depth += 1) {
-      if (typeof payload !== "string" || !/^[{["]/.test(payload.trimStart()))
+      if (
+        typeof payload !== "string" ||
+        !/^(?:\{|\[|")/.test(payload.trimStart())
+      )
         break
       try {
         payload = JSON.parse(payload)
@@ -449,8 +432,14 @@ function argumentValues(attrs: Record<string, unknown>): unknown[] {
 }
 
 /** The shell command text an argument payload carries, if any. */
-function shellCommand(payload: unknown): unknown {
+function shellCommand(
+  payload: unknown,
+  attrs: Record<string, unknown>
+): unknown {
   if (Array.isArray(payload)) return payload
+  if (typeof payload === "string" && rawToolName(attrs) === "exec") {
+    return staticExecCommand(payload)
+  }
   if (!payload || typeof payload !== "object") return payload
   const fields = payload as Record<string, unknown>
   if ("command" in fields || "cmd" in fields)
@@ -458,13 +447,22 @@ function shellCommand(payload: unknown): unknown {
   return null
 }
 
+function rawToolName(attrs: Record<string, unknown>): string | undefined {
+  return (
+    text(attrs, "agentic.tool.raw_name") ??
+    text(attrs, "gen_ai.tool.call.name") ??
+    text(attrs, "gen_ai.tool.name")
+  )?.toLowerCase()
+}
+
 function carriesShellCommand(attrs: Record<string, unknown>): boolean {
   // The arguments are a shell command rather than a reader tool's path; a
   // native Skill call never carries one.
   for (const payload of argumentValues(attrs)) {
-    const command = shellCommand(payload)
+    const command = shellCommand(payload, attrs)
     if (Array.isArray(command)) return true
     if (typeof command !== "string") continue
+    if (rawToolName(attrs) === "exec" || command !== payload) return true
     const tokens = shellTokens(command.trim())
     const program = tokens[0]?.split("/").at(-1)
     if (
@@ -477,19 +475,15 @@ function carriesShellCommand(attrs: Record<string, unknown>): boolean {
   return false
 }
 
-function singleReadPayload(payload: unknown): string | null {
+function singleReadPayload(
+  payload: unknown,
+  attrs: Record<string, unknown>
+): string | null {
   // The skill read alone: a single direct SKILL.md operand of a shell reader,
   // or a reader tool's pure SKILL.md path argument.
-  const command = shellCommand(payload)
+  const command = shellCommand(payload, attrs)
   if (command === null) {
-    if (payload && typeof payload === "object" && !Array.isArray(payload)) {
-      const paths = Object.values(payload as Record<string, unknown>)
-        .filter((item): item is string => typeof item === "string")
-        .map(skillPathName)
-        .filter((name): name is string => name !== null)
-      if (paths.length === 1) return paths[0]
-    }
-    return null
+    return matchSkillEntryPath(filePathArgument(payload) ?? "")?.name ?? null
   }
   if (typeof command === "string") return singleReadCommand(command)
   if (
@@ -505,9 +499,9 @@ function readErrorPattern(name: string): RegExp {
   // open: `cat: /skills/<name>/SKILL.md: No such file or directory`, `head:
   // cannot open '<path>' for reading: ...`, `bash: line 1: <path>: ...`.
   return new RegExp(
-    `^[^\\n:]{1,64}:(?: \\d+:| line \\d+:)? (?:cannot open |can't read |can't open )?['"]?[^\\n'"]*?skills/(?:\\.system/)?${escapeRegExp(
+    `^[^\\n:]{1,64}:(?: \\d+:| line \\d+:)? (?:cannot open |can't read |can't open (?:file )?)?['"]?(?:[^\\n'"]*/)?skills/(?:\\.system/)?${escapeRegExp(
       name
-    )}/SKILL\\.md['"]?(?: for reading)?: `,
+    )}/SKILL\\.md['"]?(?: for reading)?: (?:No such file or directory|Permission denied|Operation not permitted|Not a directory|Is a directory|Input/output error|Too many levels of symbolic links)`,
     "m"
   )
 }
@@ -517,21 +511,25 @@ function escapeRegExp(text: string): string {
 }
 
 function errorTexts(value: unknown, depth = 0): string[] {
+  if (depth >= 4) return []
   if (typeof value === "string") {
-    const texts = [value]
     if (depth < 2 && /^[{["]/.test(value.trimStart())) {
       try {
-        texts.push(...errorTexts(JSON.parse(value), depth + 1))
+        return errorTexts(JSON.parse(value), depth + 1)
       } catch {
         // Plain text
       }
     }
-    return texts
+    return [value]
   }
-  if (!value || typeof value !== "object" || depth >= 4) return []
-  return Object.values(value as Record<string, unknown>).flatMap((item) =>
-    errorTexts(item, depth + 1)
-  )
+  if (!value || typeof value !== "object") return []
+  if (Array.isArray(value))
+    return value.flatMap((item) => errorTexts(item, depth + 1))
+  const fields = value as Record<string, unknown>
+  const keys = Object.hasOwn(fields, "stderr")
+    ? ["stderr", "error", "message"]
+    : ["error", "message", "output", "result"]
+  return keys.flatMap((key) => errorTexts(fields[key], depth + 1))
 }
 
 function errorNamesSkillRead(
@@ -600,6 +598,7 @@ function inferredSkillEntry(
   attrs: Record<string, unknown>
 ): SkillEntryMatch | null {
   if (text(attrs, "gen_ai.span.kind")?.toUpperCase() !== "TOOL") return null
+  if (typeof attrs["agentic.skill.file.action"] === "string") return null
   const toolName = (
     text(attrs, "gen_ai.tool.call.name") ??
     text(attrs, "agentic.tool.raw_name") ??
@@ -607,9 +606,33 @@ function inferredSkillEntry(
     text(attrs, "gen_ai.tool.name") ??
     ""
   ).toLowerCase()
-  return SKILL_WRITER_TOOL_NAMES.has(toolName)
-    ? null
-    : readSkillEntry(readArgumentValues(attrs).join("\n"))
+  if (
+    SKILL_WRITER_TOOL_NAMES.has(toolName) ||
+    SKILL_WRITER_TOOL_NAMES.has(rawToolName(attrs) ?? "")
+  )
+    return null
+  let possible: SkillEntryMatch | null = null
+  for (const payload of argumentValues(attrs)) {
+    const command = shellCommand(payload, attrs)
+    const entry =
+      typeof command === "string"
+        ? shellSkillEntry(command)
+        : Array.isArray(command) &&
+            command.every((arg): arg is string => typeof arg === "string")
+          ? argvSkillEntry(command, 0)
+          : matchSkillEntryPath(filePathArgument(payload) ?? "")
+    if (entry && !entry.conditional) return entry
+    possible ??= entry
+  }
+  return possible
+}
+
+export function isConditionalSkillRead(
+  attrs: Record<string, unknown>,
+  name: string | null
+) {
+  const entry = inferredSkillEntry(attrs)
+  return entry?.name === name && entry.conditional === true
 }
 
 export function conflictingSkillName(
@@ -677,12 +700,9 @@ export function nativeSkillName(
 type SkillOutcomeSpan = Pick<OTelSpan, "attributes" | "resource" | "status">
 
 function isCodexShell(span: SkillOutcomeSpan, attrs: Record<string, unknown>) {
-  const tool = (
-    text(attrs, "agentic.tool.raw_name") ??
-    text(attrs, "gen_ai.tool.call.name") ??
-    text(attrs, "gen_ai.tool.name")
-  )?.toLowerCase()
+  const tool = rawToolName(attrs)
   if (tool === "exec_command") return true
+  if (tool === "exec") return carriesShellCommand(attrs)
   if (tool !== "bash" && tool !== "shell_command") return false
 
   const resource = span.resource ?? {}
@@ -734,23 +754,23 @@ export function failedSkillReadName(
     return null
   const codexShell = isCodexShell(span, attrs)
   const shell = codexShell || carriesShellCommand(attrs)
+  const reported = nativeSkillName(attrs)
+  const name = reported ?? inferredSkillEntry(attrs)?.name
+  if (!name) return null
+  if (reported && !shell) return null
+  if (errorNamesSkillRead(span, output, name)) return name
+
   const outcome = resolveToolSpanOutcome(span, output)
   if (outcome !== "error" && !(codexShell && codexShellFailed(output)))
     return null
-
-  const reported = nativeSkillName(attrs)
-  const name = reported ?? resolveSkillSpanInfo(attrs)?.name
-  if (!name) return null
-  if (reported && !shell) return null
 
   // A shell exit applies to the whole command, whichever agent ran it. It is
   // evidence for the read only when the command reads that file alone or the
   // error output names the file; a reader tool fails as a whole read.
   if (
     argumentValues(attrs).some(
-      (payload) => singleReadPayload(payload) === name
-    ) ||
-    errorNamesSkillRead(span, output, name)
+      (payload) => singleReadPayload(payload, attrs) === name
+    )
   )
     return name
   return shell &&
@@ -773,7 +793,10 @@ export function failedSkillReadName(
     : null
 }
 
-export function resolveSkillReadEvidence(span: SkillOutcomeSpan) {
+export function resolveSkillReadEvidence(
+  span: SkillOutcomeSpan,
+  linkedEntryRead = false
+) {
   const attrs = span.attributes ?? {}
   const output = spanIO(attrs, "output")
   const value =
@@ -782,11 +805,19 @@ export function resolveSkillReadEvidence(span: SkillOutcomeSpan) {
     isCodexShell(span, attrs) && codexShellFailed(value)
       ? "error"
       : resolveToolSpanOutcome(span, value)
+  const entry = inferredSkillEntry(attrs)
   const read = failedSkillReadName(span, value)
     ? "error"
-    : call === "ok"
-      ? "ok"
-      : "unknown"
+    : linkedEntryRead && !entry
+      ? call
+      : call === "ok" &&
+          entry &&
+          !entry.conditional &&
+          argumentValues(attrs).some(
+            (payload) => singleReadPayload(payload, attrs) === entry.name
+          )
+        ? "ok"
+        : "unknown"
   return { call, read } as const
 }
 
@@ -907,15 +938,22 @@ function skillFingerprint(attrs: Record<string, unknown>): string | null {
 /** Per-call detail rows for the span card; keys stay null when absent so the
  * card can hide missing rows instead of showing placeholder dashes. */
 export function resolveSkillDetailFields(
-  attrs: Record<string, unknown>
+  attrs: Record<string, unknown>,
+  linkedSkillName?: string
 ): SkillDetailFields | null {
-  const info = resolveSkillSpanInfo(attrs)
+  const info =
+    resolveSkillSpanInfo(attrs) ??
+    (linkedSkillName
+      ? { name: linkedSkillName, id: null, derived: true }
+      : null)
   if (!info) return null
   const matchedEntry = info.derived ? inferredSkillEntry(attrs) : null
   const entryReadPath =
     matchedEntry && matchedEntry.name === info.name
       ? safeSkillFilePath(matchedEntry.path)
-      : null
+      : linkedSkillName
+        ? "SKILL.md"
+        : null
   const rawArguments = joinArguments(attrs) || null
   let invocation: string | null = null
   let source: string | null = null
@@ -1000,6 +1038,77 @@ function spansLinked(first: OTelSpan, second: OTelSpan): boolean {
   return Boolean(targets(first, second) || targets(second, first))
 }
 
+function linkedSkillSpans(span: OTelSpan, traceSpans: OTelSpan[]) {
+  return traceSpans.filter(
+    (candidate) =>
+      candidate.trace_id === span.trace_id &&
+      candidate.span_id !== span.span_id &&
+      spansLinked(span, candidate)
+  )
+}
+
+function reportedFileOwner(attrs: Record<string, unknown>) {
+  return text(attrs, "gen_ai.skill.name") ?? text(attrs, "agentic.skill.name")
+}
+
+function linkedEntryRead(span: OTelSpan, call: OTelSpan, name: string) {
+  const attrs = span.attributes ?? {}
+  const owner = reportedFileOwner(attrs)
+  const action = attrs["agentic.skill.file.action"]
+  const resource = attrs["gen_ai.skill.resource.name"]
+  if (
+    text(attrs, "gen_ai.span.kind")?.toUpperCase() !== "TOOL" ||
+    (owner && owner !== name) ||
+    (action !== undefined && action !== "read") ||
+    (resource !== undefined && resource !== "SKILL.md")
+  )
+    return false
+  const inferred = inferredSkillEntry(attrs)
+  if (inferred) return inferred.name === name
+  if (action === "read" && resource === "SKILL.md" && !nativeSkillName(attrs))
+    return true
+
+  const callAttrs = call.attributes ?? {}
+  const loadId = text(callAttrs, "gen_ai.tool.call.id")
+  const sourceId = text(attrs, "gen_ai.tool.call.id")
+  return (
+    isTrue(callAttrs["agentic.tool.derived"]) &&
+    Boolean(
+      loadId?.startsWith("skill-load-") &&
+      (!sourceId || loadId === `skill-load-${sourceId}`)
+    ) &&
+    ["read", "read_file", "readfile"].includes(
+      rawToolName(attrs) ?? span.name.toLowerCase()
+    ) &&
+    argumentValues(attrs).some((payload) =>
+      /(?:^|\/)SKILL\.md$/.test(filePathArgument(payload) ?? "")
+    )
+  )
+}
+
+export function resolveSkillSpanDetail(
+  span: OTelSpan,
+  traceSpans: OTelSpan[] = []
+) {
+  const attrs = span.attributes ?? {}
+  const own = resolveSkillDetailFields(attrs)
+  if (own) return own
+  const names = new Set<string>()
+  for (const call of linkedSkillSpans(span, traceSpans)) {
+    const name = nativeSkillName(call.attributes)
+    if (
+      name &&
+      !resolveSkillDetailFields(call.attributes ?? {})?.entryReadPath &&
+      linkedEntryRead(span, call, name)
+    ) {
+      names.add(name)
+    }
+  }
+  return names.size === 1
+    ? resolveSkillDetailFields(attrs, [...names][0])
+    : null
+}
+
 /**
  * Evidence-based relations for the detail card. A file needs a direct span
  * link to the Skill call (or to the entry read shown) plus a reported or
@@ -1011,31 +1120,27 @@ export function resolveSkillRelatedSpans(
   span: OTelSpan,
   traceSpans: OTelSpan[]
 ): SkillRelatedSpans {
-  const fields = span.attributes
-    ? resolveSkillDetailFields(span.attributes)
-    : null
+  const fields = resolveSkillSpanDetail(span, traceSpans)
   const name = fields?.info.name ?? null
   const isEntryRead = Boolean(fields?.entryReadPath)
-  const linked = traceSpans.filter(
-    (candidate) =>
-      candidate.trace_id === span.trace_id &&
-      candidate.span_id !== span.span_id &&
-      spansLinked(span, candidate)
-  )
+  const linked = linkedSkillSpans(span, traceSpans)
   const call =
     isEntryRead && name
       ? (linked.find(
           (candidate) =>
             nativeSkillName(candidate.attributes) === name &&
-            !resolveSkillDetailFields(candidate.attributes ?? {})?.entryReadPath
+            !resolveSkillDetailFields(candidate.attributes ?? {})
+              ?.entryReadPath &&
+            linkedEntryRead(span, candidate, name)
         ) ?? null)
       : null
   const read =
     !isEntryRead && name
-      ? (linked.find((candidate) => {
-          const detail = resolveSkillDetailFields(candidate.attributes ?? {})
-          return detail?.entryReadPath && detail.info.name === name
-        }) ?? null)
+      ? (linked.find(
+          (candidate) =>
+            linkedEntryRead(candidate, span, name) &&
+            resolveSkillSpanDetail(candidate, traceSpans)?.info.name === name
+        ) ?? null)
       : null
   const files = new Map<string, SkillRelatedFile>()
   const linkedIds = new Set(linked.map((candidate) => candidate.span_id))
@@ -1050,7 +1155,7 @@ export function resolveSkillRelatedSpans(
     ) {
       continue
     }
-    const file = skillFileCandidate(candidate, name)
+    const file = skillFileCandidate(candidate, name, candidate === read)
     if (file) files.set(candidate.span_id, file)
   }
   if (isEntryRead) {
@@ -1058,7 +1163,7 @@ export function resolveSkillRelatedSpans(
       span,
       path: "SKILL.md",
       action: "read",
-      result: resolveSkillReadEvidence(span).read,
+      result: resolveSkillReadEvidence(span, Boolean(call)).read,
       entry: true,
       current: true,
     })
@@ -1073,17 +1178,19 @@ export function resolveSkillRelatedSpans(
 
 function skillFileCandidate(
   candidate: OTelSpan,
-  name: string | null
+  name: string | null,
+  linkedRead: boolean
 ): SkillRelatedFile | null {
   const attrs = candidate.attributes ?? {}
+  const owner = reportedFileOwner(attrs)
+  if (owner && owner !== name) return null
   // gen_ai.skill.resource.name is already relative to the Skill directory.
   const reportedPath = attrs["gen_ai.skill.resource.name"]
   const reportedAction = attrs["agentic.skill.file.action"]
   const detail = resolveSkillDetailFields(attrs)
   // A shape-derived entry read carries its own path; no report is needed.
-  const isEntryRead = Boolean(
-    detail?.entryReadPath && detail.info.name === name
-  )
+  const isEntryRead =
+    linkedRead || Boolean(detail?.entryReadPath && detail.info.name === name)
   const path =
     typeof reportedPath === "string"
       ? safeSkillFilePath(reportedPath)
@@ -1098,7 +1205,7 @@ function skillFileCandidate(
         ? "read"
         : null
   if (!action) return null
-  const evidence = resolveSkillReadEvidence(candidate)
+  const evidence = resolveSkillReadEvidence(candidate, linkedRead)
   return {
     span: candidate,
     path,
@@ -1177,6 +1284,7 @@ export function resolveCountedSkillSpans<
       failedReads.push(span)
       continue
     }
+    if (attrs && isConditionalSkillRead(attrs, info.name)) continue
     const native = Boolean(nativeSkillName(attrs))
     recognized.push({ span, name: info.name, derived: info.derived, native })
     if (native) continue

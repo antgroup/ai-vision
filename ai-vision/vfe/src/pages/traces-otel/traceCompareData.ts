@@ -57,6 +57,7 @@ import {
 } from "@/labs/mcp/mcpDisplay"
 import {
   failedSkillReadName,
+  isConditionalSkillRead,
   resolveSkillDetailFields,
   resolveSkillSpanInfo,
 } from "@/labs/skill/skillDisplay"
@@ -313,7 +314,11 @@ function recognizeSpan(
     }
     const skill = resolveSkillSpanInfo(attrs)
     if (skill) {
-      if (failedSkillReadName(span)) return null
+      if (
+        failedSkillReadName(span) ||
+        isConditionalSkillRead(attrs, skill.name)
+      )
+        return null
       const skillDetails = resolveSkillDetailFields(attrs)
       let command = skillDetails?.rawArguments ?? base.arguments
       if (command) {

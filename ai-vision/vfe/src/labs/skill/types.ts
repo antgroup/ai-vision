@@ -99,6 +99,7 @@ export interface SkillQueryParams {
   from?: string
   to?: string
   agentUuid?: string
+  sourceSystem?: "signoz"
 }
 
 export type SkillLoadState = "loading" | "error" | "ready"

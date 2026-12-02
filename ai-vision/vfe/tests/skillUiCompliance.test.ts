@@ -711,7 +711,7 @@ test("Skill span card follows the issue #77 layout for a call and an entry-file 
       /labs\.skill\.span\.pathEvidence/
     )
     assert.deepEqual(fileRows(compoundFiles), [
-      "SKILL.md · labs.skill.span.unreported",
+      "SKILL.md · labs.skill.span.entryReadUnknown",
     ])
 
     const load = {
