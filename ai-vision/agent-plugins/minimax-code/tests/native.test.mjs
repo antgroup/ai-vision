@@ -95,10 +95,12 @@ test('a rejected native turn backs off across drains while later Desktop turns s
   clock++;
   complete('second', 'finished');
   const filename = join(dirname(opts.ingestConfig), 'native', bindingAt(opts.ingestConfig).key + '.sqlite');
-  const db = new DatabaseSync(filename);
-  t.after(() => db.close());
+  const withLedger = operation => {
+    const db = new DatabaseSync(filename);
+    try { return operation(db); } finally { db.close(); }
+  };
   // An upgraded Beta ledger can already contain pending turns.
-  db.exec('DROP TABLE IF EXISTS delivery_retries');
+  withLedger(db => db.exec('DROP TABLE IF EXISTS delivery_retries'));
   const attempts = [];
   let rejecting = true;
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -122,7 +124,8 @@ test('a rejected native turn backs off across drains while later Desktop turns s
   assert.ok(await drain() > 0);
   assert.deepEqual(attempts, ['first', 'second']);
 
-  const retry = () => db.prepare('SELECT attempts,next_ms FROM delivery_retries WHERE session=? AND turn=?').get(sid, 'first');
+  const retry = () => withLedger(db =>
+    db.prepare('SELECT attempts,next_ms FROM delivery_retries WHERE session=? AND turn=?').get(sid, 'first'));
   const firstDelay = retry().next_ms - clock;
   assert.ok(firstDelay > 0);
   assert.equal(retry().attempts, 1);
@@ -185,10 +188,10 @@ test('a worker that lost its turn lease cannot post or postpone a replacement de
   } });
   await replacement.promise;
   resume.resolve();
-  assert.ok(await previous > 0);
-  assert.equal(oldAuthorized, false);
-  finish.resolve();
+  const previousResult = await previous.finally(() => finish.resolve());
   assert.equal(await current, 0);
+  assert.ok(previousResult > 0);
+  assert.equal(oldAuthorized, false);
   assert.equal(await drainNative(opts), 0);
 });
 
