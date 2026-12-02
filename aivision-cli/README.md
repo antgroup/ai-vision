@@ -964,13 +964,12 @@ kept; backend and AgentLens run migrations on boot). For backups and rollback
 after schema changes, see
 [database maintenance](../ai-vision/database-design.md#升级与回滚).
 
-After login, open **Help → About** or `/about` to see the installed product
+After login, open **Help → Versions and updates** or `/about` to see the installed product
 version and compare each actual frontend/backend build with its own expected
 identity from the selected manifest. Different historical component commits are
 valid when their expected identities match. Missing release metadata leaves the
-installed product version unknown while build details remain available. Daily
-builds show their full derived version; the update reference and release notes concern the latest stable
-Release. Unknown identity or a failed update check is not proof of currency.
+installed product version unknown while build details remain available. The [version page](../docs/version-info.md) shows channel-specific updates and release history.
+Open an available update to copy instructions for an agent or manual commands for your existing deployment.
 
 The [release workflow](../.github/workflows/release-images.yml) runs source checks,
 builds standard source-compatible candidate images and CLI/plugin assets, and

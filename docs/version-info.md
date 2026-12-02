@@ -5,11 +5,14 @@ Open `/about` from the global help menu to see **the current version, available 
 ## Page Behavior and Update Checks
 
 - The current product version comes from the installed release manifest supplied by the matching deployment variables. `GET /api/v1/version` returns this release record separately from the backend's actual embedded build identity. The frontend checks its own bundle and the responding backend against their respective expected component builds. Legitimately reused components can have different source SHAs and original build versions. Missing release metadata is shown as unknown; a mismatch is reported without inventing a version. Build details remain collapsed under **Diagnostics** and can be copied.
-- Opening the page automatically calls `GET /api/v1/releases` to retrieve the latest stable release and its notes from `antgroup/ai-vision` on GitHub. Users can retry manually. The backend sends an unauthenticated request without deployment identity. If the backend returns update metadata from a retired release source, the page reports that updates could not be checked and links to the public release history.
-- Stable versions are compared using the three numeric Pride Versioning components. Development, daily, and RC builds retain their identity and are never called the latest stable release merely because their base version matches.
-- When offline, rate-limited, using a private repository, or awaiting the first stable release, the page keeps the current version visible and explains the check status. A failed check never means "up to date." The page does not perform upgrades.
+- The workbench checks on first use each local calendar day. A dot on **Help** opens the matching release, and **Dismiss this version** hides its reminder. In **Versions and updates**, turning off **Automatically check for updates** still allows manual checks. The browser stores these choices per signed-in account and site.
+- The history filters show published Stable, RC and Daily records. Selecting another channel changes the list being browsed. Stable installations follow GitHub’s designated latest stable version. Daily installations compare the numeric base version, snapshot date and revision. RC installations follow higher RC numbers on the same release line and can move to the matching final release.
+- The backend fetches public GitHub metadata anonymously. `GET /api/v1/releases?view=history` reads a bounded window of versioned releases and omits rolling pointers, drafts and Dev builds. A partial window is identified in the UI. Existing clients can continue to call `GET /api/v1/releases` for the stable-only response.
+- If a check fails or the administrator disables checks, the local version remains visible. A previously fetched catalog may still be available for reading. Use the permanent **GitHub Releases** link for the full public history.
 
-GitHub's [latest release API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) excludes drafts and prereleases. The page uses the project's designated latest stable release as its reference. The backend caches results for five minutes and failures for one minute. Set `AIVISION_UPDATE_CHECK_ENABLED=false` to disable checks in isolated environments; local version and diagnostic information remain available.
+The backend caches successful checks for five minutes and ordinary failures for one minute. When GitHub rate-limits a request, the stable and history views share a cooldown in each backend process. The backend follows `Retry-After` or `X-RateLimit-Reset` for up to one hour and waits one minute when neither gives a future retry time. A view can still return its own fresh result during the cooldown. [GitHub rate limit guidance](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#handle-rate-limit-errors-appropriately)
+
+Set `AIVISION_UPDATE_CHECK_ENABLED=false` to turn off outbound checks across the deployment. The local version endpoint exposes this setting as `data.update_check_enabled`.
 
 The switch must be set in the **backend process environment**. For Docker deployments, export the current built-in configuration with `aiv gen -o blueprint.yaml`, add `AIVISION_UPDATE_CHECK_ENABLED: "false"` under `env` for the component named `be`, and recreate the backend container using that file with the original namespace and deployment arguments. If already using a custom blueprint, edit that file. For Kubernetes, set the variable on the `be` container in the `aivision-be` Deployment, complete the rollout, and retain it in subsequent deployment configuration. Exporting it only on the host or passing a same-named `--var` to the current built-in blueprint does not automatically forward it to the container. Verify that `/api/v1/releases` returns `data.status: disabled`.
 
@@ -19,7 +22,7 @@ The page displays the GitHub Release body, including both language sections and 
 
 ## Verify a Release or Daily Deployment
 
-For a stable public Release or qualified Daily preview, select a published
+For a Stable, RC or Daily deployment, select a published
 immutable product tag from `antgroup/ai-vision`. Get the matching CLI, manifest,
 checksums and pinned image variables from that same Release. Pass the verified
 `release-images.vars.yaml` (OceanBase CE) or `release-seekdb.vars.yaml` (seekdb)
@@ -30,9 +33,9 @@ private vars file. The manifest binds
 `daily` is a moving pointer to those versioned assets, not a product version or a
 CLI asset download tag.
 
-After deploying and logging in, open **Help → About** or `/about` on the actual
+After deploying and logging in, open **Help → Versions and updates** or `/about` on the actual
 Web endpoint. Compare the displayed version with `product_version` in the
-verified `release-manifest.json`; a Daily shows its full
+verified `release-manifest.json`. An RC shows its numbered `X.Y.Z-rc.N` version, and a Daily shows its full
 `X.Y.Z-daily.YYYYMMDD[.REVISION]` identity. The first snapshot for a date has no
 revision suffix; the next accepted snapshot uses `.2`. Expand Diagnostics to compare frontend
 and backend build identities against their own entries in that release record,
@@ -41,11 +44,13 @@ when the manifest explicitly reuses those builds. A requested image tag alone
 does not establish what is actually running. The page observes only frontend and backend identity; the
 release manifest and runtime image inspection cover the other components.
 
-Daily installations still check for the latest **stable** Release. The page
-does not discover newer Daily builds; use the Daily Release's versioned-asset
-link to select an upgrade, preserving the deployment's credentials, history
-start and target configuration. Until a stable Release exists, the current
-Daily remains visible with an explicit no-release or unavailable check status.
+## Follow the upgrade guide
+
+Open the upgrade guide below the installed version or from the target release notes. If the catalog is offline, a previously verified target can still have a cached guide. Recheck the target and assets before acting on cached instructions. Select the existing deployment method and, for a distributed Docker or Compose deployment, the original datastore. The guide pins the immutable release tag and checks the release’s published asset names before offering commands.
+
+- **With an agent**, copy the instructions into an agent with access to the deployment host. The instructions identify the target release, existing installation, backup requirements and post-upgrade checks. Keep credentials on that host.
+- **Manually**, copy the first-time installation command if you need an `aiv` binary on Linux or macOS. With a CLI that supports `aiv release prepare`, copy that short command to download and verify the target CLI, manifest and datastore variables. Expand the compatibility step for earlier CLI versions. Use the original deployment selectors and merge the required release overrides into the private configuration. After deployment, compare the version endpoint with the target and read back a previously recorded Trace.
+- The All-in-One installer binds its named volume to the existing release. To evaluate another release, create a separate instance with a new name, volume and unused ports. Cross-version migration of the existing volume requires a separately supported migration path. See the [Personal Edition guide](../deploy/all-in-one/README.md) and the [deployment Skill](https://github.com/ob-labs/ai-vision-skills/tree/main/skills/aivision-deploy).
 
 ## One Set of Product Release Notes
 

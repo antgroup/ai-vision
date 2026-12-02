@@ -107,7 +107,9 @@ function newerRelease(body = "## Improvements\n\n- Faster trace search") {
 function load(
   file: string,
   build: unknown,
-  cache = new Map<string, unknown>()
+  cache = new Map<string, unknown>(),
+  currentUser: () => string = () => "version-page-test",
+  retryUser?: () => Promise<void>
 ) {
   const path = resolve(sourceRoot, file)
   if (cache.has(path)) return cache.get(path) as Record<string, unknown>
@@ -123,6 +125,15 @@ function load(
   }).outputText
   new Function("require", "exports", "__AIVISION_BUILD_INFO__", code)(
     (name: string) => {
+      if (name === "@/contexts/UserContext") {
+        return {
+          useUser: () => ({
+            user: currentUser() ? { user_uuid: currentUser() } : null,
+            loading: false,
+            refreshUser: retryUser,
+          }),
+        }
+      }
       if (name.startsWith("@/") || name.startsWith(".")) {
         const candidate = name.startsWith("@/")
           ? resolve(sourceRoot, name.slice(2))
@@ -131,7 +142,7 @@ function load(
           (p) => existsSync(p)
         )
         if (!actual) throw Error(`Missing source module: ${name}`)
-        return load(actual, build, cache)
+        return load(actual, build, cache, currentUser, retryUser)
       }
       return require(name)
     },
@@ -146,13 +157,32 @@ async function fixture(
     build?: unknown
     fetch?: typeof fetch
     releaseFetch?: typeof fetch
+    retryUser?: () => Promise<void>
     locale?: string
+    seedStorage?: (storage: Storage) => void
+    autoOff?: boolean
+    width?: number
+    search?: string
     copy?: (text: string) => Promise<void>
   } = {}
 ) {
   const dom = new JSDOM("<div id='root'></div>", {
     url: "https://aivision.example/about",
   })
+  Object.defineProperty(dom.window, "innerWidth", {
+    value: options.width ?? 1024,
+  })
+  dom.window.matchMedia = ((query: string) => ({
+    matches: query.includes("max-width") && dom.window.innerWidth < 768,
+    addEventListener() {},
+    removeEventListener() {},
+  })) as typeof dom.window.matchMedia
+  if (options.autoOff)
+    dom.window.localStorage.setItem(
+      "ai-vision:release-updates:v1:version-page-test:auto",
+      "off"
+    )
+  options.seedStorage?.(dom.window.localStorage)
   const originals = new Map<string, PropertyDescriptor | undefined>()
   for (const [name, value] of Object.entries({
     window: dom.window,
@@ -161,7 +191,7 @@ async function fixture(
     HTMLElement: dom.window.HTMLElement,
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch: (input: RequestInfo | URL, init?: RequestInit) =>
-      String(input) === "/api/v1/releases"
+      String(input) === "/api/v1/releases?view=history"
         ? (options.releaseFetch ?? (async () => releaseResponse()))(input, init)
         : (options.fetch ?? (async () => response()))(input, init),
   })) {
@@ -193,21 +223,42 @@ async function fixture(
     },
     interpolation: { escapeValue: false },
   })
-  const page = load("pages/about/AboutPage.tsx", options.build ?? frontend)
-    .default as ComponentType
+  let user = "version-page-test"
+  const page = load(
+    "pages/about/AboutPage.tsx",
+    options.build ?? frontend,
+    new Map(),
+    () => user,
+    options.retryUser
+  ).default as ComponentType
   const element = dom.window.document.getElementById("root")!
   const root = createRoot(element)
-  await act(async () => {
-    root.render(
-      createElement(
-        I18nextProvider,
-        { i18n },
-        createElement(MemoryRouter, null, createElement(page))
+  async function renderPage() {
+    await act(async () =>
+      root.render(
+        createElement(
+          I18nextProvider,
+          { i18n },
+          createElement(
+            MemoryRouter,
+            { initialEntries: ["/about" + (options.search ?? "")] },
+            createElement(page)
+          )
+        )
       )
     )
-  })
+  }
+  await renderPage()
   return {
     element,
+    hide: async () => {
+      await act(async () => root.render(null))
+    },
+    show: renderPage,
+    async setUser(id: string) {
+      user = id
+      await renderPage()
+    },
     text: () => element.textContent ?? "",
     region: (label: string) => element.querySelector(`[aria-label="${label}"]`),
     async click(label: string) {
@@ -596,11 +647,8 @@ test("clipboard rejection is surfaced without a false success message", async ()
 test("the page renders Chinese status and actions", async () => {
   const f = await fixture({ locale: "zh-CN" })
   try {
-    assert.match(
-      f.element.querySelector("h1")?.textContent ?? "",
-      /关于 AI Vision/
-    )
-    assert.match(f.text(), /当前版本/)
+    assert.match(f.element.querySelector("h1")?.textContent ?? "", /版本与更新/)
+    assert.match(f.text(), /当前安装版本/)
     await f.click("检查更新")
     await f.click("复制版本报告")
     assert.match(
@@ -612,28 +660,30 @@ test("the page renders Chinese status and actions", async () => {
   }
 })
 
-test("opening the page checks releases independently of a pending backend", async () => {
-  const requests: { url: string; options?: RequestInit }[] = []
+test("opening the page waits for deployment policy before checking the release history", async () => {
+  const requests: string[] = []
+  let finish: (data: Response) => void = () => {
+    throw Error("Missing version request")
+  }
   const f = await fixture({
-    fetch: () => new Promise<Response>(() => {}),
-    releaseFetch: async (input, options) => {
-      requests.push({ url: String(input), options })
+    fetch: () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve
+      }),
+    releaseFetch: async (input) => {
+      requests.push(String(input))
       return newerRelease()
     },
   })
   try {
     assert.match(f.region("Current version")?.textContent ?? "", /Unknown/)
-    assert.match(
-      f.region("Update status")?.textContent ?? "",
-      /could not be determined/
-    )
+    assert.deepEqual(requests, [])
+    await act(async () => finish(response()))
+    assert.deepEqual(requests, ["/api/v1/releases?view=history"])
     assert.match(
       f.region("Release notes")?.textContent ?? "",
       /Faster trace search/
     )
-    assert.equal(requests[0].url, "/api/v1/releases")
-    assert.equal(requests[0].options?.credentials, "same-origin")
-    assert.equal(requests[0].options?.cache, "no-store")
   } finally {
     await f.cleanup()
   }
@@ -788,7 +838,7 @@ test("a failed release check can recover through Check for updates", async () =>
 })
 
 for (const [status, message] of [
-  ["no_release", /No stable release information is available yet/],
+  ["no_release", /No release information is available for this channel yet/],
   ["disabled", /Update checks are disabled/],
   ["unavailable", /Unable to check for updates/],
 ] as const) {
@@ -1006,6 +1056,577 @@ test("unversioned independent components can match their recorded build identiti
       /Sampled builds match the installed release/
     )
     assert.match(f.region("Update status")?.textContent ?? "", /Up to date/)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+function listedRelease(version: string, channel: "daily" | "rc" | "stable") {
+  return {
+    ...stableRelease,
+    version,
+    channel,
+    tag_name: "v" + version,
+    name: version,
+    body: "Notes for " + version,
+    url: "https://github.com/antgroup/ai-vision/releases/tag/v" + version,
+  }
+}
+const firstDaily = listedRelease("0.0.2-daily.20261130", "daily")
+const nextDaily = listedRelease("0.0.2-daily.20261201", "daily")
+function catalogResponse(...releases: ReturnType<typeof listedRelease>[]) {
+  return new Response(
+    JSON.stringify({
+      code: 0,
+      data: {
+        status: "available",
+        checked_at: stableRelease.published_at,
+        latest: stableRelease,
+        releases,
+        truncated: false,
+      },
+    })
+  )
+}
+
+test("Daily history defaults to the installed channel and both notes actions open the right record on mobile", async () => {
+  const f = await fixture({
+    width: 390,
+    fetch: async () =>
+      response(
+        backend,
+        undefined,
+        installedRelease({
+          product_version: firstDaily.version,
+          channel: "daily",
+        })
+      ),
+    releaseFetch: async () => catalogResponse(nextDaily, firstDaily),
+  })
+  try {
+    const tab = (name: string) =>
+      [
+        ...f.region("Filter by release channel")!.querySelectorAll("button"),
+      ].find((button) => button.textContent === name)
+    assert.equal(tab("Daily")?.getAttribute("aria-pressed"), "true")
+    assert.match(f.region("Update status")?.textContent ?? "", /20261201/)
+    await f.click("Notes for this version")
+    const notes = () => f.region("Release notes")!
+    assert.match(notes().textContent ?? "", /Notes for 0\.0\.2-daily\.20261130/)
+    assert.equal(
+      notes().previousElementSibling?.getAttribute("aria-pressed"),
+      "true"
+    )
+    assert.equal(notes().ownerDocument.activeElement, notes())
+    await f.click("View update notes")
+    assert.match(notes().textContent ?? "", /Notes for 0\.0\.2-daily\.20261201/)
+    await f.click("RC")
+    assert.equal(notes(), null)
+    assert.match(f.text(), /No published RC releases/)
+    await f.click("All")
+    assert.equal(
+      f.region("Versions")?.querySelectorAll(":scope > button").length,
+      3
+    )
+    assert.ok(
+      f.element.querySelector(
+        'a[href="https://github.com/antgroup/ai-vision/releases"]'
+      )
+    )
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("RC graduation opens the stable release notes even when the list omitted the designated latest", async () => {
+  const rc = listedRelease("0.0.1-rc.1", "rc")
+  const f = await fixture({
+    fetch: async () =>
+      response(
+        backend,
+        undefined,
+        installedRelease({ product_version: rc.version, channel: "rc" })
+      ),
+    releaseFetch: async () => catalogResponse(rc),
+  })
+  try {
+    assert.match(
+      f.region("Update status")?.textContent ?? "",
+      /Stable 0\.0\.1 is available/
+    )
+    await f.click("View update notes")
+    assert.match(
+      f.region("Release notes")?.textContent ?? "",
+      /Faster trace search/
+    )
+    assert.equal(
+      f
+        .region("Filter by release channel")
+        ?.querySelector('[aria-pressed="true"]')?.textContent,
+      "Stable"
+    )
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("the help link can open a specific release across channels for a stable installation", async () => {
+  const f = await fixture({
+    search: "?release=" + firstDaily.version,
+    releaseFetch: async () => catalogResponse(nextDaily, firstDaily),
+  })
+  try {
+    assert.match(
+      f.region("Release notes")?.textContent ?? "",
+      /Notes for 0\.0\.2-daily\.20261130/
+    )
+    assert.equal(
+      f
+        .region("Filter by release channel")
+        ?.querySelector('[aria-pressed="true"]')?.textContent,
+      "Daily"
+    )
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("administrator policy blocks automatic and manual requests while the installed version stays visible", async () => {
+  let count = 0
+  const f = await fixture({
+    fetch: async () => {
+      const payload = await response().json()
+      payload.data.update_check_enabled = false
+      return new Response(JSON.stringify(payload))
+    },
+    releaseFetch: async () => {
+      count++
+      return releaseResponse()
+    },
+  })
+  try {
+    assert.equal(count, 0)
+    const toggle =
+      f.element.querySelector<HTMLButtonElement>('[role="switch"]')!
+    assert.equal(toggle.disabled, true)
+    assert.equal(toggle.getAttribute("aria-checked"), "false")
+    assert.match(f.region("Current version")?.textContent ?? "", /0\.0\.1/)
+    await f.click("Check for updates")
+    assert.equal(count, 0)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a saved opt-out survives opening the page and still permits manual checks", async () => {
+  let count = 0
+  const f = await fixture({
+    autoOff: true,
+    releaseFetch: async () => {
+      count++
+      return newerRelease()
+    },
+  })
+  try {
+    const toggle =
+      f.element.querySelector<HTMLButtonElement>('[role="switch"]')!
+    assert.equal(toggle.getAttribute("aria-checked"), "false")
+    assert.equal(count, 0)
+    await f.click("Check for updates")
+    assert.equal(count, 1)
+    assert.match(
+      f.region("Update status")?.textContent ?? "",
+      /Update available/
+    )
+    await act(async () => toggle.click())
+    assert.equal(toggle.getAttribute("aria-checked"), "true")
+    assert.equal(count, 1)
+    await act(async () => {
+      window.dispatchEvent(new window.Event("focus"))
+      document.dispatchEvent(new window.Event("visibilitychange"))
+    })
+    assert.equal(count, 1)
+    await f.click("Check for updates")
+    assert.equal(count, 2)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+const storagePrefix = "ai-vision:release-updates:v1:version-page-test:"
+
+test("yesterday's successful check remains readable but cannot declare the installation up to date", async () => {
+  let calls = 0
+  const day = new Date()
+  day.setDate(day.getDate() - 1)
+  const f = await fixture({
+    autoOff: true,
+    seedStorage: (storage) => {
+      storage.setItem(
+        storagePrefix + "result",
+        JSON.stringify({
+          day: day.toDateString(),
+          release: {
+            status: "available",
+            latest: stableRelease,
+            checked_at: stableRelease.published_at,
+          },
+        })
+      )
+    },
+    releaseFetch: async () => {
+      calls++
+      return newerRelease()
+    },
+  })
+  try {
+    assert.equal(calls, 0)
+    assert.doesNotMatch(
+      f.region("Update status")?.textContent ?? "",
+      /Up to date|Update available/
+    )
+    assert.match(
+      f.region("Release notes")?.textContent ?? "",
+      /Faster trace search/
+    )
+    assert.match(f.text(), /last available release history/)
+    await f.click("Check for updates")
+    assert.equal(calls, 1)
+    assert.match(
+      f.region("Update status")?.textContent ?? "",
+      /Update available/
+    )
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("returning to the page synchronizes opt-out from another tab before another automatic check", async () => {
+  let calls = 0
+  const f = await fixture({
+    releaseFetch: async () => {
+      calls++
+      return releaseResponse()
+    },
+  })
+  try {
+    await f.hide()
+    window.localStorage.setItem(storagePrefix + "auto", "off")
+    const saved = JSON.parse(
+      window.localStorage.getItem(storagePrefix + "result")!
+    )
+    saved.day = new Date(2000, 0, 1).toDateString()
+    window.localStorage.setItem(storagePrefix + "result", JSON.stringify(saved))
+    await f.show()
+    assert.equal(
+      f.element.querySelector('[role="switch"]')?.getAttribute("aria-checked"),
+      "false"
+    )
+    assert.equal(calls, 1)
+    assert.doesNotMatch(
+      f.region("Update status")?.textContent ?? "",
+      /Up to date/
+    )
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("readable storage which rejects preference writes preserves the in-memory opt-out on resubscription", async () => {
+  const f = await fixture({
+    seedStorage: (storage) => storage.setItem(storagePrefix + "auto", "on"),
+  })
+  try {
+    const storageProto = Object.getPrototypeOf(window.localStorage)
+    storageProto.setItem = () => {
+      throw Error("Storage quota exceeded")
+    }
+    const toggle = () =>
+      f.element.querySelector<HTMLButtonElement>('[role="switch"]')!
+    await act(async () => toggle().click())
+    await f.hide()
+    await f.show()
+    assert.equal(toggle().getAttribute("aria-checked"), "false")
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a previous disabled response from a legacy backend allows a manual policy recheck", async () => {
+  let calls = 0
+  const f = await fixture({
+    autoOff: true,
+    releaseFetch: async () => {
+      calls++
+      return calls === 1 ? releaseResponse(null, "disabled") : newerRelease()
+    },
+  })
+  try {
+    await f.click("Check for updates")
+    assert.match(f.region("Update status")?.textContent ?? "", /disabled/)
+    await f.hide()
+    await f.show()
+    await f.click("Check for updates")
+    assert.equal(calls, 2)
+    assert.match(
+      f.region("Update status")?.textContent ?? "",
+      /Update available/
+    )
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a delayed check from a previous account session cannot overwrite the account's newer result", async () => {
+  let calls = 0
+  let finish: (value: Response) => void = () => {
+    throw Error("No pending request")
+  }
+  let signal: AbortSignal | null | undefined
+  const f = await fixture({
+    seedStorage: (storage) =>
+      storage.setItem("ai-vision:release-updates:v1:other-account:auto", "off"),
+    releaseFetch: async (_input, init) => {
+      calls++
+      if (calls === 1) {
+        signal = init?.signal
+        return new Promise<Response>((resolve) => {
+          finish = resolve
+        })
+      }
+      return newerRelease()
+    },
+  })
+  try {
+    await f.setUser("other-account")
+    assert.equal(signal?.aborted, true)
+    assert.equal(
+      f.element.querySelector('[role="switch"]')?.getAttribute("aria-checked"),
+      "false"
+    )
+    await f.setUser("version-page-test")
+    assert.match(
+      f.region("Update status")?.textContent ?? "",
+      /Update available/
+    )
+    await act(async () => finish(releaseResponse()))
+    assert.equal(calls, 2)
+    assert.equal(
+      JSON.parse(window.localStorage.getItem(storagePrefix + "result")!).release
+        .latest.version,
+      "0.1.0"
+    )
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("returning to a visible tab on the next day expires a result even with automatic checks off", async (context) => {
+  context.mock.timers.enable({
+    apis: ["Date"],
+    now: new Date(2026, 11, 2, 12).getTime(),
+  })
+  let calls = 0
+  const f = await fixture({
+    releaseFetch: async () => {
+      calls++
+      return releaseResponse()
+    },
+  })
+  try {
+    Object.defineProperty(document, "visibilityState", {
+      value: "visible",
+      configurable: true,
+    })
+    const toggle =
+      f.element.querySelector<HTMLButtonElement>('[role="switch"]')!
+    await act(async () => toggle.click())
+    assert.match(f.region("Update status")?.textContent ?? "", /Up to date/)
+    context.mock.timers.tick(86400000)
+    await act(async () => window.dispatchEvent(new window.Event("focus")))
+    assert.equal(calls, 1)
+    assert.doesNotMatch(
+      f.region("Update status")?.textContent ?? "",
+      /Up to date/
+    )
+    assert.match(
+      f.region("Release notes")?.textContent ?? "",
+      /Faster trace search/
+    )
+    await act(async () => toggle.click())
+    assert.equal(calls, 2)
+    assert.match(f.region("Update status")?.textContent ?? "", /Up to date/)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a failed account lookup offers an explicit retry without losing the installed version", async () => {
+  let retries = 0
+  const f = await fixture({
+    retryUser: async () => {
+      retries++
+    },
+  })
+  try {
+    await f.setUser("")
+    assert.equal(
+      f.element.querySelector<HTMLButtonElement>('[role="switch"]')?.disabled,
+      true
+    )
+    assert.match(f.region("Current version")?.textContent ?? "", /0\.0\.1/)
+    await f.click("Retry account lookup")
+    assert.equal(retries, 1)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a verified cached Daily has both offline upgrade methods, while older releases link to their own deployment docs", async () => {
+  const f = await fixture({
+    autoOff: true,
+    seedStorage: (storage) =>
+      storage.setItem(
+        storagePrefix + "result",
+        JSON.stringify({
+          day: "Tue Jan 01 2000",
+          release: {
+            status: "available",
+            latest: stableRelease,
+            releases: [nextDaily, firstDaily],
+            checked_at: firstDaily.published_at,
+          },
+        })
+      ),
+    fetch: async () =>
+      response(
+        backend,
+        undefined,
+        installedRelease({
+          channel: "daily",
+          product_version: firstDaily.version,
+        })
+      ),
+    releaseFetch: async () => {
+      throw Error("Offline")
+    },
+  })
+  try {
+    await f.click("Check for updates")
+    assert.match(
+      f.region("Update status")?.textContent ?? "",
+      /Unable to check for updates/
+    )
+    await f.click("Open upgrade guide")
+    const summary = [...f.element.querySelectorAll("summary")].find((s) =>
+      s.textContent?.includes("Saved guide for " + nextDaily.version)
+    )!
+    assert.equal(summary.parentElement!.hasAttribute("open"), true)
+    assert.equal(summary.ownerDocument.activeElement, summary)
+    assert.match(
+      f.element.querySelector("textarea")!.value,
+      /Confirm the intended version/
+    )
+    await f.click("Manual steps")
+    assert.match(f.text(), /Select the existing deployment method/)
+    await f.click("Notes for this version")
+    const link = [...f.region("Release notes")!.querySelectorAll("a")].find(
+      (a) => a.textContent === "Deployment docs for this version"
+    )
+    assert.equal(
+      link?.getAttribute("href"),
+      "https://github.com/antgroup/ai-vision/blob/" +
+        firstDaily.tag_name +
+        "/docs/deployment/README.md"
+    )
+    assert.doesNotMatch(
+      f.region("Release notes")!.textContent ?? "",
+      /Open upgrade guide/
+    )
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a cached Stable guide uses the designated latest release after a failed check and reload", async () => {
+  const designated = listedRelease("0.0.2", "stable")
+  const other = listedRelease("0.1.0", "stable")
+  const f = await fixture({
+    autoOff: true,
+    seedStorage: (storage) =>
+      storage.setItem(
+        storagePrefix + "result",
+        JSON.stringify({
+          day: new Date().toDateString(),
+          release: {
+            status: "unavailable",
+            latest: null,
+            checked_at: stableRelease.published_at,
+          },
+          history: {
+            status: "available",
+            latest: designated,
+            releases: [other, designated],
+            checked_at: stableRelease.published_at,
+          },
+        })
+      ),
+  })
+  try {
+    assert.match(f.text(), /Saved guide for 0\.0\.2/)
+    assert.doesNotMatch(f.text(), /Saved guide for 0\.1\.0/)
+    assert.match(
+      f.region("Update status")?.textContent ?? "",
+      /Unable to check for updates/
+    )
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("release notes compact bare project links while retaining each original target, descriptive label and change", async () => {
+  const repo = "https://github.com/antgroup/ai-vision"
+  const first = "v0.6.1-daily.20261130"
+  const last = "v0.6.1-daily.20261201"
+  const tagged = repo + "/pull/122#discussion_r100"
+  const external = "https://github.com/example/another-project/pull/122"
+  const body = [
+    "* fix(vfe): Preserve custom schedules when editing diagnosis jobs by @knqiufan in " +
+      repo +
+      "/pull/122",
+    "* [Original PR description](" + repo + '/pull/123 "Review notes")',
+    "* [**Keep this label**](" + repo + "/pull/124)",
+    "* " + tagged,
+    "* " + external,
+    "",
+    "**Full Changelog**: " + repo + "/compare/" + first + "..." + last,
+    "",
+    "`" + repo + "/pull/122`",
+  ].join("\n")
+  const f = await fixture({ releaseFetch: async () => newerRelease(body) })
+  try {
+    const notes = f.region("Release notes")!
+    const readLink = (href: string) =>
+      notes.querySelector<HTMLAnchorElement>('a[href="' + href + '"]')!
+    assert.equal(notes.querySelectorAll("li").length, 5)
+    assert.equal(readLink(repo + "/pull/122").textContent, "#122")
+    assert.equal(readLink(repo + "/pull/122").target, "_blank")
+    assert.equal(
+      readLink(repo + "/pull/123").textContent,
+      "Original PR description"
+    )
+    assert.equal(readLink(repo + "/pull/123").title, "Review notes")
+    assert.equal(
+      readLink(repo + "/pull/124").querySelector("strong")?.textContent,
+      "Keep this label"
+    )
+    assert.equal(readLink(tagged).textContent, tagged)
+    assert.equal(readLink(external).textContent, external)
+    assert.equal(
+      readLink(repo + "/compare/" + first + "..." + last).textContent,
+      first + " → " + last
+    )
+    assert.equal(notes.querySelector("code")?.textContent, repo + "/pull/122")
   } finally {
     await f.cleanup()
   }

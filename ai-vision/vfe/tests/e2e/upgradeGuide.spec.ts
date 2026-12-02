@@ -1,0 +1,199 @@
+import { expect, test, type Page } from "@playwright/test"
+
+import { prepare } from "./traceLabs.fixtures"
+
+// The local API fixture intentionally has only Linux amd64 CLI and Personal assets.
+const assets = [
+  "SHA256SUMS",
+  "release-manifest.json",
+  "release-images.vars.yaml",
+  "aiv-linux-x64.tar.gz",
+  "install-aiv.sh",
+  "install-all-in-one.py",
+  "all-in-one-manifest.json",
+  "aiv-all-in-one-linux-amd64.tar.gz",
+]
+async function openGuide(page: Page) {
+  await prepare(page)
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (value: string) => {
+          document.documentElement.dataset.copied = value
+        },
+      },
+    })
+  })
+  const sha = "a".repeat(40)
+  const time = "2026-10-16T08:00:00Z"
+  const frontend = {
+    schema_version: 1,
+    component: "aivision-fe",
+    product_version: "0.6.0",
+    component_version: "0.6.0",
+    source_sha: sha,
+    build_id: "frontend-1",
+    built_at: time,
+    target_channel: "stable",
+    dirty: false,
+  }
+  const backend = {
+    ...frontend,
+    component: "aivision-be",
+    build_id: "backend-1",
+  }
+  const latest = {
+    version: "0.6.1",
+    tag_name: "v0.6.1",
+    name: "0.6.1",
+    body: "Changes",
+    url: "https://github.com/antgroup/ai-vision/releases/tag/v0.6.1",
+    published_at: time,
+    assets,
+  }
+  const observation = {
+    update_check_enabled: true,
+    backend,
+    observed_at: time,
+    scope: "responding_instance",
+    expected: {
+      product_version: "0.6.0",
+      channel: "stable",
+      source_sha: sha,
+      build_id: "release-1",
+      components: { "aivision-fe": frontend, "aivision-be": backend },
+    },
+  }
+  await page.route("**/api/**", async (route) => {
+    const pathname = new URL(route.request().url()).pathname
+    if (route.request().method() !== "GET")
+      throw new Error("Unexpected write: " + pathname)
+    const data = {
+      "/api/v1/auth/me": { user_uuid: "fixture" },
+      "/api/v1/user/me": {
+        user_uuid: "fixture",
+        name: "Guest",
+        email: "guest@example.invalid",
+      },
+      "/api/v1/version": observation,
+      "/api/v1/releases": {
+        status: "available",
+        latest,
+        releases: [latest],
+        checked_at: time,
+      },
+    }[pathname]
+    if (!data) throw new Error("Unexpected API: " + pathname)
+    await route.fulfill({ json: { code: 0, message: "success", data } })
+  })
+  await page.goto("/about")
+  await page.getByText("Upgrade to 0.6.1", { exact: true }).click()
+}
+test("upgrade guide detects the existing deployment before offering commands", async ({
+  page,
+}) => {
+  await openGuide(page)
+  const mode = page.getByLabel("Existing deployment")
+  await expect(mode).toHaveValue("auto")
+  const prompt = page.getByRole("textbox", { name: "Use an agent" })
+  await expect(prompt).toHaveValue(
+    /aivision-deploy.*existing AI Vision installation/
+  )
+  await page.getByRole("button", { name: "Copy prompt" }).click()
+  expect(await page.locator("html").getAttribute("data-copied")).toBe(
+    await prompt.inputValue()
+  )
+  await page.getByRole("button", { name: "Manual steps" }).click()
+  await expect(
+    page.getByText(
+      "Select the existing deployment method to see its manual steps."
+    )
+  ).toBeVisible()
+  await expect(page.getByRole("button", { name: "Copy commands" })).toHaveCount(
+    0
+  )
+
+  await mode.selectOption("docker")
+  const prepare = page.locator("pre").filter({ hasText: "aiv release prepare" })
+  await expect(prepare).toContainText(
+    "aiv release prepare --version 'v0.6.1' --database ce"
+  )
+  const stage = page.locator("pre").filter({ hasText: "aiv-linux-x64.tar.gz" })
+  await expect(stage).toBeHidden()
+  await page
+    .getByText("Older or missing aiv: download and verify the files", {
+      exact: true,
+    })
+    .click()
+  await expect(stage).toBeVisible()
+  await page
+    .getByText("Install aiv for the first time (Linux / macOS)", {
+      exact: true,
+    })
+    .click()
+  const install = page.locator("pre").filter({ hasText: "install-aiv.sh" })
+  await install
+    .locator("..")
+    .getByRole("button", { name: "Copy commands" })
+    .click()
+  expect(await page.locator("html").getAttribute("data-copied")).toBe(
+    await install.textContent()
+  )
+  await expect(install).toContainText("--version 'v0.6.1'")
+  await expect(install).toContainText("sha256sum -c installer.sha256")
+  await expect(install).toContainText('export PATH="$HOME/.local/bin:$PATH"')
+  const command = page.locator("pre").filter({ hasText: "--target docker" })
+  await command
+    .locator("..")
+    .getByRole("button", { name: "Copy commands" })
+    .click()
+  expect(await page.locator("html").getAttribute("data-copied")).toBe(
+    await command.textContent()
+  )
+  await expect(stage).toContainText("Linux/x86_64) cli=aiv-linux-x64.tar.gz")
+  await expect(stage).not.toContainText("cli=aiv-linux-arm64.tar.gz")
+  await expect(stage).not.toContainText("cli=aiv-darwin")
+  await expect(stage).toHaveAttribute("tabindex", "0")
+  await expect(command).toContainText("AIV_BLUEPRINT")
+  await expect(command).toContainText("unset AIV_VAR_FRONTEND_IMAGE")
+  await expect(command).not.toContainText("unset AIV_VAR_OB_TENANT_PASSWORD")
+  await expect(
+    page.locator("pre").filter({ hasText: "compgen -e" })
+  ).toHaveText("compgen -e | awk '/^AIV_VAR_/'")
+  await expect(
+    page.getByText(/Merge the effective values of original --var/)
+  ).toContainText("IMAGE_PULL")
+  await page.getByLabel("Existing database").selectOption("seekdb")
+  await expect(page.locator("pre")).toHaveCount(1)
+  await expect(page.locator("pre")).toContainText("gh release view 'v0.6.1'")
+
+  await mode.selectOption("kubernetes")
+  const cluster = page.locator("pre").filter({ hasText: "--target kubernetes" })
+  await expect(cluster).toContainText("--context")
+  await expect(cluster).not.toContainText("--workdir")
+  await expect(cluster).not.toContainText("--file")
+  await page.getByRole("button", { name: "Copy steps" }).click()
+  expect(await page.locator("html").getAttribute("data-copied")).toContain(
+    "OB Operator"
+  )
+})
+test("personal guides keep the live volume and offer only a separate supported trial", async ({
+  page,
+}) => {
+  await openGuide(page)
+  await page.getByLabel("Existing deployment").selectOption("personal")
+  await page.getByRole("button", { name: "Manual steps" }).click()
+  const installer = page
+    .locator("pre")
+    .filter({ hasText: "install-all-in-one.py" })
+  await expect(installer).toContainText("Linux/x86_64)")
+  await expect(installer).not.toContainText("Linux/arm64)")
+  await expect(installer).toContainText("AIV_NEW_NAME")
+  await expect(installer).toContainText("AIV_NEW_WEB_PORT")
+  await expect(installer).toContainText("AIV_NEW_OTLP_PORT")
+  await expect(installer).not.toContainText("docker rm")
+  await expect(
+    page.getByText(/For a cross-version migration with existing data/)
+  ).toBeVisible()
+})
