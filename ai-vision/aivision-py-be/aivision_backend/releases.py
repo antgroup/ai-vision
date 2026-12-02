@@ -27,7 +27,7 @@ COOLDOWN_CACHE_KEY = f"aivision:release-cooldown:{PRODUCT_REPOSITORY}:v1"
 # Both views read the same public REST API quota from this backend process.
 CHECK_LOCK = threading.Lock()
 MAX_COOLDOWN_SECONDS = 3600
-MAX_RESPONSE_BYTES = 256 * 1024
+MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_NOTES_BYTES = 64 * 1024
 # Public releases include roughly 40 KiB of GitHub metadata apiece with 20 assets.
 PAGE_SIZE = 20
@@ -91,21 +91,19 @@ def _published_release(value, history):
     datetime.fromisoformat(published_at.replace("Z", "+00:00"))
     name = value.get("name") or tag
     body = value.get("body") if value.get("body") is not None else ""
-    if (
-        not isinstance(name, str)
-        or len(name) > 256
-        or not isinstance(body, str)
-        or len(body.encode("utf-8")) > MAX_NOTES_BYTES
-    ):
+    if not isinstance(name, str) or len(name) > 256 or not isinstance(body, str):
         raise ValueError("Invalid release notes")
+    notes = body.encode("utf-8")
     release = {
         "version": version,
         "tag_name": tag,
         "name": name,
-        "body": body,
+        "body": notes[:MAX_NOTES_BYTES].decode("utf-8", errors="ignore"),
         "url": RELEASES_URL + tag,
         "published_at": published_at,
     }
+    if len(notes) > MAX_NOTES_BYTES:
+        release["body_truncated"] = True
     if history:
         release["channel"] = channel
         assets = value.get("assets", [])

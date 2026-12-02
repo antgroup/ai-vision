@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
+import { execFileSync } from "node:child_process"
+import { resolve } from "node:path"
 
 import {
   guideFixture,
@@ -205,7 +207,7 @@ test("managed upgrades copy just the selected preparation and preserve the origi
   const mode = page.getByLabel("Existing deployment")
   await mode.selectOption("docker")
   await page.getByRole("button", { name: "Manual steps" }).click()
-  const config = page.getByLabel("Original installation")
+  const config = page.getByLabel("Configuration source")
   const prepare = page.locator("pre").filter({ hasText: "aiv release prepare" })
   const command = page.locator("pre").filter({ hasText: "--target docker" })
   await expect(prepare).toContainText(
@@ -238,12 +240,10 @@ test("managed upgrades copy just the selected preparation and preserve the origi
   await expect(stage).toContainText("Linux/x86_64) cli=aiv-linux-x64.tar.gz")
   await expect(stage).not.toContainText("cli=aiv-linux-arm64.tar.gz")
   await expect(stage).toHaveAttribute("tabindex", "0")
-  await expect(command).toContainText(
-    'config=(--vars-file "${AIV_BASE_VARS:?}")'
-  )
+  await expect(command).not.toContainText("AIV_BASE_VARS")
+  await expect(command).not.toContainText("--vars-file")
   await expect(command).toContainText('config+=(--var "$pin")')
-  await expect(command).toContainText("unset AIV_VAR_FRONTEND_IMAGE")
-  await expect(command).not.toContainText("unset AIV_VAR_OB_TENANT_PASSWORD")
+  await expect(command).toContainText('unset "$key"')
   await command
     .locator("..")
     .getByRole("button", { name: "Copy commands" })
@@ -257,6 +257,18 @@ test("managed upgrades copy just the selected preparation and preserve the origi
   const legacy = await page.locator("html").getAttribute("data-copied")
   expect(legacy).toContain('tar -xzf "$cli" aiv')
   expect(legacy).not.toContain("install-prepared-cli.sh")
+  const legacyInstall = page.locator("pre").filter({ hasText: "aiv.previous." })
+  await legacyInstall
+    .locator("..")
+    .getByRole("button", { name: "Copy commands" })
+    .click()
+  const copiedInstall = await page.locator("html").getAttribute("data-copied")
+  expect(copiedInstall).toBe(await legacyInstall.textContent())
+  execFileSync(
+    "python3",
+    [resolve("tests/fixtures/upgrade-host.py"), "install"],
+    { input: copiedInstall! }
+  )
   await page
     .getByText("Install aiv for the first time (Linux / macOS)", {
       exact: true,
@@ -272,6 +284,7 @@ test("managed upgrades copy just the selected preparation and preserve the origi
   const cluster = page.locator("pre").filter({ hasText: "--target kubernetes" })
   await expect(cluster).toContainText("--context")
   await expect(cluster).not.toContainText("--file")
+  await expect(cluster).toContainText("kube-system")
   await expect(cluster).not.toContainText("--workdir")
   await expect(page.getByText(/OB Operator/)).toContainText(
     "the original database image (OB_IMAGE)"
@@ -289,6 +302,8 @@ test("personal guides keep the live volume and offer only a separate supported t
   await expect(installer).toContainText("Linux/x86_64)")
   await expect(installer).not.toContainText("Linux/arm64)")
   await expect(installer).toContainText("AIV_NEW_NAME")
+  await expect(installer).toContainText('setup_dir="$AIV_RELEASE_DIR"')
+  await expect(installer).toContainText("manifest.sha256")
   await expect(installer).toContainText("AIV_NEW_WEB_PORT")
   await expect(installer).toContainText("AIV_NEW_OTLP_PORT")
   await expect(installer).not.toContainText("docker rm")
@@ -296,3 +311,29 @@ test("personal guides keep the live volume and offer only a separate supported t
     page.getByText(/For a cross-version migration with existing data/)
   ).toBeVisible()
 })
+
+for (const mode of ["docker", "compose", "kubernetes"]) {
+  test(`copied ${mode} upgrade requires original settings and persistent resources`, async ({
+    page,
+  }) => {
+    test.setTimeout(90_000)
+    await openGuide(page)
+    await page.getByLabel("Existing deployment").selectOption(mode)
+    await page.getByRole("button", { name: "Manual steps" }).click()
+    const command = page.locator("pre").filter({ hasText: "--target " + mode })
+    for (const cli of ["prepare", "legacy"]) {
+      await page.getByLabel("aiv on the deployment host").selectOption(cli)
+      await command
+        .locator("..")
+        .getByRole("button", { name: "Copy commands" })
+        .click()
+      const copied = await page.locator("html").getAttribute("data-copied")
+      expect(copied).toBe(await command.textContent())
+      execFileSync(
+        "python3",
+        [resolve("tests/fixtures/upgrade-host.py"), mode],
+        { input: copied!, timeout: 40_000 }
+      )
+    }
+  })
+}

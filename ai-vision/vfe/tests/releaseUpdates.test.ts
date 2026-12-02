@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  isNewerInInstalledChannel,
   parseReleaseResponse,
   selectUpdate,
   RELEASES_URL,
@@ -42,6 +43,27 @@ function catalog(
     },
   })
 }
+
+test("historical guides only apply to newer installs on the same channel and RC line", () => {
+  const rc = install("0.6.1-rc.2", "rc")
+  assert.equal(isNewerInInstalledChannel(rc, entry("0.6.1-rc.10", "rc")), true)
+  for (const target of [
+    entry("0.6.1-rc.1", "rc"),
+    entry("0.6.1-rc.2", "rc"),
+    entry("0.6.2-rc.3", "rc"),
+    entry("0.6.1", "stable"),
+    entry("0.6.1-daily.20261201", "daily"),
+  ])
+    assert.equal(isNewerInInstalledChannel(rc, target), false)
+  assert.equal(isNewerInInstalledChannel(null, entry("0.6.1", "stable")), false)
+  assert.equal(
+    isNewerInInstalledChannel(
+      install("0.6.2", "stable"),
+      entry("0.6.1", "stable")
+    ),
+    false
+  )
+})
 
 test("Daily compares date and numeric revision across records, independent of publication order or Stable", () => {
   const n = "0.6.1-daily.20261201"

@@ -5,6 +5,8 @@ import { ChevronDown, Copy, ExternalLink } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { writeClipboardText } from "@/lib/clipboard"
 import type { ReleaseInfo } from "@/features/version-updates/releaseInfo"
+import { cliPlatforms, personalPlatforms } from "./upgradeAssets"
+import { askValue, castCommands } from "./upgradePreflight"
 import { verificationCommands } from "./upgradeVerification"
 
 const modes = [
@@ -29,30 +31,6 @@ const guides: Record<Mode, string> = {
   custom:
     "https://github.com/antgroup/ai-vision/blob/develop/docs/deployment/README.md",
 }
-const cliPlatforms = [
-  ["Linux/x86_64", "aiv-linux-x64.tar.gz"],
-  ["Linux/aarch64|Linux/arm64", "aiv-linux-arm64.tar.gz"],
-  ["Darwin/x86_64", "aiv-darwin-x64.tar.gz"],
-  ["Darwin/arm64", "aiv-darwin-arm64.tar.gz"],
-] as const
-
-function personalPlatforms(assets: Set<string>) {
-  return ["amd64", "arm64"].filter((arch) =>
-    [
-      "install-all-in-one.py",
-      arch === "amd64"
-        ? "all-in-one-manifest.json"
-        : "all-in-one-manifest-arm64.json",
-      arch === "amd64" ? "aiv-linux-x64.tar.gz" : "aiv-linux-arm64.tar.gz",
-      `aiv-all-in-one-linux-${arch}.tar.gz`,
-    ].every((name) => assets.has(name))
-  )
-}
-
-function askValue(variable: string) {
-  return `read -r -p '${variable}: ' ${variable}`
-}
-
 function installerDownloads(release: ReleaseInfo, asset: string) {
   return [
     '  cd "$setup_dir" &&',
@@ -76,8 +54,7 @@ function installCLI(release: ReleaseInfo) {
 
 function personalTrialCommands(release: ReleaseInfo, platforms: string[]) {
   return [
-    '( setup_dir="$(mktemp -d)" &&',
-    "  trap 'rm -rf \"$setup_dir\"' EXIT &&",
+    'AIV_RELEASE_DIR="$(mktemp -d)" && ( setup_dir="$AIV_RELEASE_DIR" &&',
     '  case "$(uname -s)/$(uname -m)" in',
     ...platforms.map((arch) =>
       arch === "amd64"
@@ -87,6 +64,9 @@ function personalTrialCommands(release: ReleaseInfo, platforms: string[]) {
     '    *) echo "No published All-in-One package for this host" >&2; exit 1 ;;',
     "  esac &&",
     ...installerDownloads(release, "install-all-in-one.py"),
+    `  curl -fsSLO --proto '=https' "$base/release-manifest.json" &&`,
+    `  awk '$2=="release-manifest.json" {print; n++} END{exit(n!=1)}' SHA256SUMS > manifest.sha256 &&`,
+    "  if command -v sha256sum >/dev/null; then sha256sum -c manifest.sha256; else shasum -a 256 -c manifest.sha256; fi &&",
     ...["AIV_NEW_NAME", "AIV_NEW_WEB_PORT", "AIV_NEW_OTLP_PORT"].map(
       (variable) => "  " + askValue(variable) + " &&"
     ),
@@ -138,62 +118,6 @@ function prepareLegacyRelease(release: ReleaseInfo, vars: string) {
   ].join("\n")
 }
 
-function castCommands(
-  mode: "docker" | "compose" | "kubernetes",
-  version: string,
-  legacy: boolean,
-  privateVars: boolean
-) {
-  const cluster = mode === "kubernetes"
-  const selectors = cluster
-    ? '--context "${AIV_CONTEXT:?}" --namespace "${AIV_NAMESPACE:?}"'
-    : '--namespace "${AIV_NAMESPACE:?}" --workdir "${AIV_WORKDIR:?}"'
-  const setup = [
-    "(",
-    "set +x",
-    "set -e",
-    ...[cluster ? "AIV_CONTEXT" : "AIV_WORKDIR", "AIV_NAMESPACE"].map(askValue),
-    `selectors=(--target ${mode} ${selectors})`,
-  ]
-  if (!cluster)
-    setup.push(
-      askValue("AIV_BLUEPRINT"),
-      'if [[ -n ${AIV_BLUEPRINT:-} ]]; then selectors+=(--file "$AIV_BLUEPRINT"); fi'
-    )
-  return [
-    ...setup,
-    "unset AIV_VAR_FRONTEND_IMAGE AIV_VAR_FE_IMAGE AIV_VAR_BACKEND_IMAGE AIV_VAR_BE_IMAGE",
-    "unset AIV_VAR_INGEST_GATEWAY_IMAGE AIV_VAR_GATEWAY_IMAGE AIV_VAR_DIAGNOSIS_IMAGE AIV_VAR_AGENTLENS_IMAGE",
-    "unset AIV_VAR_DATA_BACKEND_IMAGE AIV_VAR_SIGNOZ_IMAGE AIV_VAR_AIVISION_RELEASE_MANIFEST_BASE64",
-    'cli="${AIV_RELEASE_DIR:?}/aiv"',
-    ...(legacy
-      ? [
-          ...(privateVars
-            ? [
-                askValue("AIV_BASE_VARS"),
-                'config=(--vars-file "${AIV_BASE_VARS:?}")',
-              ]
-            : ["config=()"]),
-          'pins="$AIV_RELEASE_DIR/upgrade-pins.args"',
-          '[[ -s "$pins" ]] || exit 1',
-          'while IFS= read -r pin; do config+=(--var "$pin"); done < "$pins"',
-        ]
-      : ['config=(--vars-file "$AIV_RELEASE_DIR/upgrade.vars.yaml")']),
-    `test "$("$cli" --version)" = 'aiv ${version}' || exit 1`,
-    '"$cli" status "${selectors[@]}" || exit 1',
-    'printf "%s\\n" "Verify that the selected resources and persistent storage belong to the existing installation."',
-    "if ! read -r -p 'AIV_CONFIRM_EXISTING_NAMESPACE (blank to stop): ' AIV_CONFIRM_EXISTING_NAMESPACE ||",
-    '   [[ "$AIV_CONFIRM_EXISTING_NAMESPACE" != "$AIV_NAMESPACE" ]]; then',
-    '  printf "%s\\n" "Upgrade stopped. Confirm the original deployment namespace before continuing." >&2',
-    "  exit 1",
-    "fi",
-    '"$cli" gauge "${selectors[@]}" "${config[@]}" &&',
-    '"$cli" cast "${selectors[@]}" "${config[@]}" &&',
-    '"$cli" status "${selectors[@]}"',
-    ")",
-  ].join("\n")
-}
-
 function installPreparedCLI(version: string, legacy: boolean) {
   return [
     "(",
@@ -203,6 +127,10 @@ function installPreparedCLI(version: string, legacy: boolean) {
     ...(legacy
       ? [
           '[[ ! -L "$AIV_INSTALL_PATH" ]] || exit 1',
+          'resolved="$(command -v aiv || true)"',
+          'if [[ -n "$resolved" && ! "$resolved" -ef "$AIV_INSTALL_PATH" ]]; then',
+          '  echo "Locate the current standalone CLI on PATH before replacing it." >&2; exit 1',
+          "fi",
           'if [[ -e "$AIV_INSTALL_PATH" ]]; then',
           '  [[ -f "$AIV_INSTALL_PATH" ]] || exit 1',
           '  backup="$(mktemp "${AIV_RELEASE_DIR:?}/aiv.previous.XXXXXXXX")"',
@@ -213,7 +141,9 @@ function installPreparedCLI(version: string, legacy: boolean) {
           "trap 'rm -f \"$staged\"' EXIT",
           'install -m 0755 "${AIV_RELEASE_DIR:?}/aiv" "$staged"',
           `test "$("$staged" --version)" = 'aiv ${version}'`,
-          'mv -f "$staged" "$AIV_INSTALL_PATH"',
+          `python3 -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$staged" "$AIV_INSTALL_PATH"`,
+          'cmp -s "${AIV_RELEASE_DIR:?}/aiv" "$AIV_INSTALL_PATH"',
+          `test "$("$AIV_INSTALL_PATH" --version)" = 'aiv ${version}'`,
         ]
       : [
           'sh "${AIV_RELEASE_DIR:?}/install-prepared-cli.sh" "$AIV_INSTALL_PATH"',
@@ -376,7 +306,12 @@ export function UpgradeGuide({
         code: legacy
           ? prepareLegacyRelease(release, vars)
           : [
-              ...(privateVars ? [askValue("AIV_BASE_VARS") + " &&"] : []),
+              ...(privateVars
+                ? [
+                    `aiv release prepare --help 2>&1 | grep -F 'original.vars.yaml' >/dev/null &&`,
+                    askValue("AIV_BASE_VARS") + " &&",
+                  ]
+                : []),
               `aiv release prepare --version '${release.tag_name}' --database ${database}${privateVars ? ' --base-vars "${AIV_BASE_VARS:?}"' : ""} &&`,
               `AIV_RELEASE_DIR="$PWD/aiv-release-v${release.version}"`,
             ].join("\n"),
@@ -395,13 +330,22 @@ export function UpgradeGuide({
       {
         text:
           mode === "kubernetes" ? t("clusterSelectors") : t("teamSelectors"),
-        code: castCommands(mode, release.version, legacy, privateVars),
+        code: castCommands(
+          mode,
+          release.version,
+          legacy,
+          database,
+          release.tag_name
+        ),
       },
       { text: t("verify") }
     )
   }
   if (supported && mode !== "custom" && mode !== "auto") {
-    steps[steps.length - 1].code = verificationCommands(release.version)
+    steps[steps.length - 1].code = verificationCommands(
+      release.version,
+      release.tag_name
+    )
   }
   if (supported && managed) {
     steps.push(

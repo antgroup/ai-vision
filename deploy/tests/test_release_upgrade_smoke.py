@@ -17,7 +17,7 @@ class ReleaseUpgradeCancellationTest(unittest.TestCase):
 import time
 import release_upgrade_smoke as smoke
 
-def run(baseline, target, runtime, summary):
+def run(baseline, target, runtime, summary, guide_dir=None):
     try:
         (baseline / 'started').write_text(str(runtime))
         time.sleep(60)

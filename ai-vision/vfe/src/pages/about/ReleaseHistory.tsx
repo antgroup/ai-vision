@@ -33,6 +33,7 @@ type Props = {
   onChannelChange: (value: HistoryChannel) => void
   selected?: ReleaseInfo
   installedVersion?: string
+  selectedGuide?: ReactNode
   openGuide?: () => void
   onSelect: (release: ReleaseInfo, focus: boolean) => void
   notesRef: RefObject<HTMLElement | null>
@@ -46,6 +47,7 @@ export function ReleaseHistory({
   selected,
   installedVersion,
   openGuide,
+  selectedGuide,
   onSelect,
   notesRef,
 }: Props) {
@@ -134,6 +136,12 @@ export function ReleaseHistory({
           <ExternalLink aria-hidden="true" className="size-3.5" />
         </a>
       </div>
+      {selectedGuide}
+      {selected.body_truncated && (
+        <p className="text-xs text-muted-foreground">
+          {t("about.notesPreview")}
+        </p>
+      )}
       <div className="prose prose-sm dark:prose-invert prose-headings:font-medium prose-a:text-primary max-w-full min-w-0 text-sm leading-relaxed [overflow-wrap:anywhere] whitespace-normal [&_:not(pre)>code]:whitespace-normal [&_a]:[overflow-wrap:anywhere] [&_li]:min-w-0">
         {selected.body.trim() ? (
           <ReactMarkdown

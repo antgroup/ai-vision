@@ -29,6 +29,24 @@ function save(key: string, value: string): boolean {
   }
 }
 
+function catalogRevision(encoded: string | null | undefined): string | null {
+  if (!encoded) return null
+  try {
+    const value = JSON.parse(encoded)
+    return (
+      value.revision ??
+      JSON.stringify([
+        value.day,
+        value.release?.checked_at,
+        value.release?.status,
+        value.release?.latest?.version,
+      ])
+    )
+  } catch {
+    return null
+  }
+}
+
 function recordsOf(release: ReleaseState) {
   return release.releases ?? (release.latest ? [release.latest] : undefined)
 }
@@ -100,16 +118,28 @@ class UpdateStore {
 
   private readCache() {
     try {
-      const encoded = stored(this.prefix + "result")
-      if (!encoded || this.cacheValue === encoded || this.pending) return
-      const value = JSON.parse(encoded)
+      if (this.pending) return
+      const catalog = stored(this.prefix + "result")
+      const failure = stored(this.prefix + "failure")
+      const previous = catalog ? JSON.parse(catalog) : null
+      const failed = failure ? JSON.parse(failure) : null
+      // A failure describes the catalog visible when its request started.
+      // A success in another tab independently supersedes that failure.
+      const useFailure = failed && failed.after === catalogRevision(catalog)
+      const encoded = useFailure ? failure : catalog
+      if (!encoded || this.cacheValue === encoded) return
+      const value = useFailure ? failed : previous
       if (!value || typeof value.day !== "string") return
       const release = parseReleaseResponse({ code: 0, data: value.release })
+      const savedHistory =
+        useFailure && previous?.release?.status === "available"
+          ? previous.release
+          : (value.history ?? previous?.history)
       if (
         (release.status === "unavailable" || release.status === "disabled") &&
-        value.history
+        savedHistory
       ) {
-        const history = parseReleaseResponse({ code: 0, data: value.history })
+        const history = parseReleaseResponse({ code: 0, data: savedHistory })
         release.latest = history.latest
         release.releases = history.releases
         release.truncated = history.truncated
@@ -136,7 +166,11 @@ class UpdateStore {
       this.unsavedPreferences.delete("ignored")
       this.set({ ignoredVersion: event.newValue })
     }
-    if (event.key === this.prefix + "result") this.readCache()
+    if (
+      event.key === this.prefix + "result" ||
+      event.key === this.prefix + "failure"
+    )
+      this.readCache()
   }
 
   subscribe = (listener: () => void) => {
@@ -160,6 +194,7 @@ class UpdateStore {
     this.pending = null
     controller.abort()
     this.set({ release: before })
+    this.readCache()
     this.expireResult()
   }
 
@@ -186,6 +221,8 @@ class UpdateStore {
 
   async check(automatic = false) {
     if (this.pending) return
+    this.readCache()
+    const startingRevision = catalogRevision(stored(this.prefix + "result"))
     const controller = new AbortController()
     const before = this.state.release
     this.pending = { controller, before, automatic }
@@ -225,8 +262,17 @@ class UpdateStore {
             truncated: before.truncated,
           }
         : undefined
-    const encoded = JSON.stringify({ day: this.checkedOn, release, history })
-    if (save(this.prefix + "result", encoded)) this.cacheValue = encoded
+    const failed =
+      release.status === "unavailable" || release.status === "disabled"
+    const encoded = JSON.stringify({
+      day: this.checkedOn,
+      release,
+      ...(failed
+        ? { after: startingRevision }
+        : { revision: Date.now().toString(36) + Math.random().toString(36) }),
+    })
+    if (save(this.prefix + (failed ? "failure" : "result"), encoded))
+      this.cacheValue = encoded
     this.set({
       release: history
         ? {
@@ -237,6 +283,7 @@ class UpdateStore {
           }
         : release,
     })
+    if (failed) this.readCache()
   }
 }
 

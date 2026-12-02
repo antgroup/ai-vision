@@ -12,6 +12,7 @@ export interface ReleaseInfo {
   tag_name: string
   name: string
   body: string
+  body_truncated?: boolean
   url: string
   published_at: string
   channel?: ReleaseChannel
@@ -76,6 +77,8 @@ function parseEntry(value: unknown, stableOnly: boolean): ReleaseInfo {
     item.name.length > 512 ||
     typeof item.body !== "string" ||
     item.body.length > 131_072 ||
+    (item.body_truncated !== undefined &&
+      typeof item.body_truncated !== "boolean") ||
     !isBuildTimestamp(item.published_at) ||
     (item.assets !== undefined &&
       (!Array.isArray(item.assets) ||
@@ -92,6 +95,7 @@ function parseEntry(value: unknown, stableOnly: boolean): ReleaseInfo {
     tag_name: item.tag_name as string,
     name: item.name,
     body: item.body,
+    ...(item.body_truncated === true ? { body_truncated: true } : {}),
     url: item.url as string,
     published_at: item.published_at,
     channel,
@@ -158,6 +162,21 @@ function compareVersions(a: string, b: string): number {
     if (delta !== 0n) return delta < 0n ? -1 : 1
   }
   return left.length - right.length
+}
+
+export function isNewerInInstalledChannel(
+  installed: InstalledRelease | null,
+  release: ReleaseInfo
+) {
+  if (!installed) return false
+  const current = installed.product_version
+  return (
+    versionChannel(current) === installed.channel &&
+    releaseChannel(release) === installed.channel &&
+    (installed.channel !== "rc" ||
+      release.version.split("-")[0] === current.split("-")[0]) &&
+    compareVersions(release.version, current) > 0
+  )
 }
 
 type UpdateStatus =

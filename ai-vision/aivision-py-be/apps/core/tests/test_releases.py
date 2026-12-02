@@ -351,13 +351,29 @@ class ReleaseHTTPTests(SimpleTestCase):
             b"\xff\xfe",
             b"[]",
             b"null",
-            b"x" * (256 * 1024 + 1),
-            json.dumps({**PUBLISHED_RELEASE, "body": "x" * (64 * 1024 + 1)}).encode(),
+            b"x" * (releases.MAX_RESPONSE_BYTES + 1),
         ):
             with self.subTest(length=len(raw)):
                 cache.clear()
                 self.reply(raw=raw)
                 self.assertEqual(self.get_data()["status"], "unavailable")
+
+    def test_large_release_notes_keep_the_catalog_and_mark_a_utf8_safe_preview(self):
+        first = {**PUBLISHED_RELEASE, "body": "a" + "版" * 70000}
+        older = {**PUBLISHED_RELEASE, "tag_name": "v0.0.9", "body": "Older release notes"}
+        self.open.side_effect = [self.make_response(first), self.make_response([first, older])]
+        data = self.get_data("?view=history")
+        self.assertEqual(data["status"], "available")
+        self.assertEqual(len(data["releases"]), 2)
+        preview = data["latest"]
+        self.assertTrue(preview["body_truncated"])
+        self.assertTrue(first["body"].startswith(preview["body"]))
+        self.assertLessEqual(len(preview["body"].encode()), releases.MAX_NOTES_BYTES)
+        self.assertGreater(len(preview["body"]), 0)
+        rows = {item["tag_name"]: item for item in data["releases"]}
+        self.assertEqual(rows[first["tag_name"]], preview)
+        self.assertEqual(rows[older["tag_name"]]["body"], older["body"])
+        self.assertNotIn("body_truncated", rows[older["tag_name"]])
 
     def test_redirect_is_not_followed_even_to_another_github_host(self):
         self.open_patch.stop()

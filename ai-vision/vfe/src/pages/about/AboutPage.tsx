@@ -26,11 +26,13 @@ import {
   type BuildInfo,
 } from "@/features/version-updates/versionInfo"
 import {
+  isNewerInInstalledChannel,
   releaseChannel,
   selectUpdate,
   type ReleaseInfo,
 } from "@/features/version-updates/releaseInfo"
 import { ReleaseHistory, type HistoryChannel } from "./ReleaseHistory"
+import { hasUpgradeAssets } from "./upgradeAssets"
 import { UpgradeGuide } from "./UpgradeGuide"
 import { useReleaseUpdates } from "@/features/version-updates/useReleaseUpdates"
 import { useVersionObservation } from "@/features/version-updates/useVersionObservation"
@@ -402,6 +404,20 @@ export default function AboutPage() {
               guide && selected?.version === guide.version
                 ? openGuide
                 : undefined
+            }
+            selectedGuide={
+              selected &&
+              selected.version !== guide?.version &&
+              Boolean(selection || linkedRecord) &&
+              isNewerInInstalledChannel(installed, selected) &&
+              hasUpgradeAssets(selected) ? (
+                <UpgradeGuide
+                  key={selected.version}
+                  release={selected}
+                  cached={release.status !== "available"}
+                  identityWarning={identityWarning}
+                />
+              ) : undefined
             }
             onSelect={showNotes}
             notesRef={notesRef}

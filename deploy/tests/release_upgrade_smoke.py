@@ -35,7 +35,7 @@ def seekdb_release(kit, version):
     return values
 
 
-def run(baseline_dir, target_dir, runtime, summary):
+def run(baseline_dir, target_dir, runtime, summary, guide_dir=None):
     before = seekdb_release(baseline_dir, '0.6.0')
     after = seekdb_release(target_dir, '0.6.1')
     if before['OB_IMAGE'] != after['OB_IMAGE']:
@@ -95,13 +95,21 @@ def run(baseline_dir, target_dir, runtime, summary):
         summary['initial_version'] = trace.version()
         summary['initial_identity'] = smoke.database_identity('initial')
 
-        smoke.run('target-status', [target, 'status', *upgrade])
-        smoke.run('target-gauge', [target, 'gauge', *upgrade], timeout=300)
-        smoke.run('cast-target', [target, 'cast', *upgrade], timeout=1200)
+        if guide_dir:
+            smoke.env['AIV_RELEASE_DIR'] = str(target_dir)
+            inputs = f"{runtime / 'work'}\n{namespace}\n\n{namespace}\n"
+            smoke.run('version-page-cast', ['bash', str(guide_dir / 'cast.sh')], stdin=inputs, timeout=1200)
+        else:
+            smoke.run('target-status', [target, 'status', *upgrade])
+            smoke.run('target-gauge', [target, 'gauge', *upgrade], timeout=300)
+            smoke.run('cast-target', [target, 'cast', *upgrade], timeout=1200)
         values.update(after)
         summary['target_health'] = smoke.healthy([target, 'status', '--target', 'docker', *original], 'upgraded-status')
         summary['target_images'] = smoke.images('target-images', require_pinned=True)
         summary['target_version'] = trace.version()
+        if guide_dir:
+            result = smoke.run('version-page-verify', ['bash', str(guide_dir / 'verify.sh')], stdin=trace.origin + '\n')
+            summary['version_page_verification'] = result.stdout.strip().splitlines()
         summary['target_identity'] = smoke.database_identity('target')
         summary['retained_trace'] = trace.read()
         if summary['initial_identity'] != summary['target_identity'] or summary['initial_trace'] != summary['retained_trace']:
@@ -135,13 +143,14 @@ def main():
     parser.add_argument('--baseline-dir', type=Path, required=True)
     parser.add_argument('--target-dir', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--guide-dir', type=Path, help='directory with the version page’s generated cast.sh and verify.sh')
     args = parser.parse_args()
     handle_termination()
     args.out.mkdir(parents=True, exist_ok=True)
     summary = {'status': 'failed'}
     runtime = Path(tempfile.mkdtemp(prefix='aiv-release-upgrade-'))
     try:
-        run(args.baseline_dir.resolve(), args.target_dir.resolve(), runtime, summary)
+        run(args.baseline_dir.resolve(), args.target_dir.resolve(), runtime, summary, args.guide_dir.resolve() if args.guide_dir else None)
         summary['status'] = 'passed'
     except Exception as error:
         summary['error'] = str(error)

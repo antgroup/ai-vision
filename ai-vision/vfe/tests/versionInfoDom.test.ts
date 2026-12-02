@@ -1610,6 +1610,79 @@ test("a verified cached Daily has both offline upgrade methods, while older rele
   }
 })
 
+test("a delayed failure keeps a successful release catalog written by another tab", async () => {
+  let finish!: (response: Response) => void
+  const f = await fixture({
+    autoOff: true,
+    releaseFetch: () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve
+      }),
+  })
+  try {
+    await f.click("Check for updates")
+    const catalog = (await newerRelease().json()).data
+    const encoded = JSON.stringify({
+      day: new Date().toDateString(),
+      release: catalog,
+    })
+    window.localStorage.setItem(storagePrefix + "result", encoded)
+    await act(async () => {
+      window.dispatchEvent(
+        new window.StorageEvent("storage", { key: storagePrefix + "result" })
+      )
+      finish(new Response(null, { status: 503 }))
+    })
+    assert.match(f.region("Update status")!.textContent!, /Update available/)
+    assert.equal(window.localStorage.getItem(storagePrefix + "result"), encoded)
+    await f.hide()
+    await f.show()
+    assert.match(f.region("Update status")!.textContent!, /Update available/)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("selected upgradeable history has its own copyable guide without changing the recommendation", async () => {
+  let copied = ""
+  const middle = {
+    ...listedRelease("0.0.3", "stable"),
+    assets: [
+      "SHA256SUMS",
+      "release-manifest.json",
+      "release-seekdb.vars.yaml",
+      "aiv-linux-x64.tar.gz",
+    ],
+  }
+  const newest = listedRelease("0.0.4", "stable")
+  const f = await fixture({
+    search: "?release=" + middle.version,
+    copy: async (text) => {
+      copied = text
+    },
+    releaseFetch: async () => {
+      const catalog = await catalogResponse(newest, middle).json()
+      catalog.data.latest = newest
+      return new Response(JSON.stringify(catalog))
+    },
+  })
+  try {
+    assert.match(f.region("Update status")!.textContent!, /0\.0\.4/)
+    const notes = f.region("Release notes")!
+    const guide = notes.querySelector("details")!
+    assert.ok(guide, "copyable guide for the selected historical release")
+    assert.match(guide.querySelector("summary")!.textContent!, /0\.0\.3/)
+    const copyButton = [...guide.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Copy prompt"
+    )!
+    await act(async () => copyButton.click())
+    assert.match(copied, /0\.0\.3/)
+    assert.doesNotMatch(copied, /0\.0\.4/)
+  } finally {
+    await f.cleanup()
+  }
+})
+
 test("a cached Stable guide uses the designated latest release after a failed check and reload", async () => {
   const designated = listedRelease("0.0.2", "stable")
   const other = listedRelease("0.1.0", "stable")
