@@ -32,6 +32,104 @@ const detail = {
   ],
 }
 
+test("content shortcuts locate sources without a list filter and respect local node filters", async ({
+  page,
+}, testInfo) => {
+  const htmlOutput = {
+    type: "file",
+    filename: "report.html",
+    mime_type: "text/html",
+    url: "https://media.example/report.html",
+  }
+  const contentTrace = {
+    ...trace,
+    spans: [
+      { ...trace.spans[0], name: "Quarterly report export" },
+      { ...trace.spans[3], status: { code: "OK", message: "" } },
+      { ...trace.spans[4], span_id: "branch", name: "Report steps" },
+      ...["report-first", "report-second"].map((id, index) => ({
+        ...trace.spans[4],
+        span_id: id,
+        name: id,
+        parent_span_id: "branch",
+        attributes: {
+          ...trace.spans[4].attributes,
+          ...(index === 0
+            ? { "input.value": [htmlOutput] }
+            : { "output.value": [htmlOutput, htmlOutput] }),
+        },
+      })),
+    ],
+  }
+  await prepare(page)
+  await mcpPage(page, { traceDetail: true, navigate: false })
+  await page.route(/\/signoz\/trace\/labs-trace\/detail(?:\?|$)/, (route) =>
+    route.fulfill({ json: { code: 0, data: contentTrace } })
+  )
+  const url = "/trace?spaceId=space-a&agent=Codex&traceId=labs-trace"
+  await page.goto(url)
+
+  const index = page.getByTestId("trace-content-index")
+  const html = index.getByRole("button", { name: "Jump to HTML (2 spans)" })
+  const mcp = index.getByRole("button", { name: "Jump to MCP (1 span)" })
+  const row = (id: string) =>
+    page.locator(`[data-testid="native-chain-span"][data-span-id="${id}"]`)
+  const panel = page.getByTestId("native-span-detail")
+  await expect(html).toBeVisible({ timeout: 15_000 })
+  await expect(mcp).toBeVisible()
+  await expect(html).not.toHaveAttribute("data-list-content-match", "true")
+  await page.screenshot({
+    path: testInfo.outputPath("content-index-default.png"),
+  })
+  await row("branch").getByRole("button").click()
+  await expect(row("report-first")).toHaveCount(0)
+  await html.click()
+  await expect(row("report-first")).toBeVisible()
+  await expect(panel).toHaveAttribute("data-span-id", "report-first")
+  await page.screenshot({
+    path: testInfo.outputPath("content-index-html-source.png"),
+  })
+  await html.click()
+  await expect(panel).toHaveAttribute("data-span-id", "report-second")
+
+  const filterButton = page.getByRole("button", {
+    name: uiText("en-US", "nativeSpanFilters.title"),
+  })
+  await filterButton.click()
+  const nodeType = page.getByRole("checkbox", {
+    name: uiText("en-US", "nativeSpanFilters.kinds.mcp"),
+    exact: true,
+  })
+  await nodeType.check()
+  await filterButton.click()
+  await mcp.click()
+  await expect(panel).toHaveAttribute("data-span-id", "mcp")
+  await html.click()
+  await expect(index.getByRole("status")).toContainText(
+    uiText("en-US", "traceContent.indexHidden")
+  )
+  await expect(panel).toHaveAttribute("data-span-id", "mcp")
+  await index
+    .getByRole("button", {
+      name: uiText("en-US", "nativeSpanFilters.revealSelected"),
+    })
+    .click()
+  await expect(panel).toHaveAttribute("data-span-id", "report-first")
+  await expect(row("report-first")).toBeVisible()
+
+  await page.goto(url + "&content_types=html%2Cmcp&content_direction=output")
+  await expect(html).toHaveAttribute("data-list-content-match", "true")
+  await expect(mcp).toHaveAttribute("data-list-content-match", "true")
+  await expect(row("report-second")).toContainText("HTML")
+  await expect(row("report-first")).not.toContainText("HTML")
+  await expect(row("mcp")).toContainText("MCP")
+  await html.click()
+  await expect(panel).toHaveAttribute("data-span-id", "report-second")
+  await expect(html).toHaveAttribute("aria-pressed", "true")
+  await page.locator("[data-return-trace]").click()
+  await expect(html).toHaveAttribute("aria-pressed", "false")
+})
+
 test("the optional tool failure filter keeps other errors visible and can be removed", async ({
   page,
 }) => {

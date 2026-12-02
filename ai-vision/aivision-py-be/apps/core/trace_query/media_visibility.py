@@ -9,6 +9,7 @@ from apps.core.models import User
 from apps.core.permissions import SpaceAuthorizationError, require_space_permission
 from apps.core.permissions.constants import TELEMETRY_TRACE_READ_SENSITIVE
 
+from .content import ATTACHMENT_ENVELOPES, file_block_type
 
 _MEDIA_TYPES = {
     "image", "audio", "video", "document", "file", "media", "base64",
@@ -55,7 +56,7 @@ def media_redaction_required(space: Any, reader: Any) -> bool:
         return True
 
 
-def redact_trace_media(value: Any, depth: int = 0) -> Any:
+def redact_trace_media(value: Any, depth: int = 0, *, recorded_attachment: bool = False) -> Any:
     """Keep text and metadata while removing typed bytes, links and raw copies.
 
     Raw OTLP attributes and legacy providers may contain JSON inside strings.
@@ -68,14 +69,18 @@ def redact_trace_media(value: Any, depth: int = 0) -> Any:
         kind = value.get("type")
         mime = next((value.get(key) for key in ("mimeType", "mime_type", "media_type", "mimetype", "mime")
                      if isinstance(value.get(key), str)), "")
-        if (kind == "aivision_attachment" and isinstance(value.get("id"), str)) or (
+        if file_block_type(value, recorded_attachment=recorded_attachment) or (
+            kind == "aivision_attachment" and isinstance(value.get("id"), str)
+        ) or (
             ((isinstance(kind, str) and kind in _MEDIA_TYPES) or _MIME.match(mime))
             and _has_media_payload(value)
         ):
             return {"type": "aivision_media_error", "reason": "filtered"}
-        return {key: redact_trace_media(item, depth + 1) for key, item in value.items()}
+        return {key: redact_trace_media(item, depth + 1, recorded_attachment=key in ATTACHMENT_ENVELOPES)
+                for key, item in value.items()}
     if isinstance(value, list):
-        return [redact_trace_media(item, depth + 1) for item in value]
+        return [redact_trace_media(item, depth + 1, recorded_attachment=recorded_attachment)
+                for item in value]
     if isinstance(value, str):
         if value.lstrip().startswith(("{", "[", '"')):
             try:
@@ -83,7 +88,7 @@ def redact_trace_media(value: Any, depth: int = 0) -> Any:
             except (ValueError, RecursionError):
                 pass
             else:
-                filtered = redact_trace_media(decoded, depth + 1)
+                filtered = redact_trace_media(decoded, depth + 1, recorded_attachment=recorded_attachment)
                 if filtered != decoded:
                     return json.dumps(filtered, ensure_ascii=False, separators=(",", ":"))
         filtered = _INLINE_IMAGE.sub("[REDACTED]", value)

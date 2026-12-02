@@ -27,7 +27,10 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
   const modules: Record<string, unknown> = {
     react: { ...react, default: react },
     "react/jsx-runtime": require("react/jsx-runtime"),
-    "react-router-dom": { Link: "Link" },
+    "react-router-dom": {
+      Link: "Link",
+      useSearchParams: () => [new URLSearchParams()],
+    },
     "react-i18next": {
       useTranslation: () => ({
         t: (key: string) => key,
@@ -95,6 +98,17 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
   modules["./TraceDocumentPreviews"] =
     modules["@/components/traces/shared/TraceDocumentPreviews"]
   const actualModules: Record<string, string> = {
+    "@/agents/traces/traceContentFilter": "agents/traces/traceContentFilter.ts",
+    "./traceContentFilter": "agents/traces/traceContentFilter.ts",
+    "./traceContentFilter.ts": "agents/traces/traceContentFilter.ts",
+    "./TraceContentPicker": "agents/traces/TraceContentPicker.tsx",
+    "@/agents/traces/TraceContentPicker":
+      "agents/traces/TraceContentPicker.tsx",
+    "./traceContent": "components/traces-otel/traceContent.ts",
+    "./TraceContentIndex": "components/traces-otel/TraceContentIndex.tsx",
+    "./traceContentIndexData":
+      "components/traces-otel/traceContentIndexData.ts",
+    "@/labs/mcp/mcpSpanInfo": "labs/mcp/mcpSpanInfo.ts",
     "@/agents/traces/useTraceListRefresh":
       "agents/traces/useTraceListRefresh.ts",
     "./DshSpanDetails": "components/traces-otel/DshSpanDetails.tsx",

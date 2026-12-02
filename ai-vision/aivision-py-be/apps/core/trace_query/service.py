@@ -15,8 +15,9 @@ from apps.core.services.agent_routing import (
 )
 from apps.core.services.observation_subject_service import require_agent_subject
 from apps.core.services.personal_diagnosis import sync_personal_diagnosis_after_commit
-from apps.core.trace_query.registry import TraceProviderRegistry
+from apps.core.trace_query.content import CONTENT_PARAMS
 from apps.core.trace_query.media_visibility import media_redaction_required, redact_trace_media
+from apps.core.trace_query.registry import TraceProviderRegistry
 from apps.core.trace_query.routing import resolve_trace_source_system
 from apps.core.trace_query.semantics.tree_linking import (
     normalize_trace_detail_tree_links,
@@ -114,6 +115,8 @@ class TraceQueryService:
         redact_media = media_redaction_required(query.space, query.user)
         if redact_media and method == "get_trace_detail":
             query = replace(query, query_params={**dict(query.query_params.items()), "media_view": "1"})
+        if redact_media and method == "list_traces":
+            query = replace(query, allow_sensitive_media=False)
         if source_system_override:
             provider_name, provider = self._resolve_provider_by_source_system(
                 source_system_override
@@ -246,7 +249,11 @@ class TraceQueryService:
 
         provider 不支持聚合时返回空 data（langfuse 走本地聚合）。
         """
-        query = TraceListQuery(space=space, user=user, query_params=query_params)
+        query = TraceListQuery(
+            space=space, user=user, query_params=query_params,
+            allow_sensitive_media=not (CONTENT_PARAMS.intersection(query_params)
+                                       and media_redaction_required(space, user)),
+        )
         provider_name, provider = (
             self._resolve_provider_by_source_system(source_system_override)
             if source_system_override

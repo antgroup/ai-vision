@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from datetime import UTC, datetime
+from time import monotonic
 from typing import Any
+from urllib.parse import quote
 
 import requests as http_requests
 
@@ -11,6 +16,13 @@ from apps.core.services.observation_subject_service import (
     require_default_subject,
     subject_name_map,
 )
+from apps.core.trace_query.content import (
+    FILE_TYPES,
+    ContentFilter,
+    parse_content_filter,
+    trace_content_types,
+)
+from apps.core.trace_query.memory_budget import admit_query, consume_bytes
 from apps.core.trace_query.routing import resolve_langfuse_runtime_config
 from apps.core.trace_query.types import (
     BaseTraceQuery,
@@ -235,6 +247,109 @@ class LangfuseTraceProvider:
             ),
         }
 
+    def _list_traces_by_content(
+        self, lf_config, params, *, content: ContentFilter, allow_media: bool,
+        page: int, limit: int, keyword: str, tags: list[str], trace_id: str | None,
+    ) -> dict[str, Any]:
+        """Finish the scoped scan before pagination or return an explicit error."""
+        from apps.core.views import get_langfuse_auth_header
+
+        params = dict(params)
+        params.setdefault("toTimestamp", datetime.now(UTC).isoformat())
+        endpoint = f"{lf_config['host']}/api/public/traces"
+        headers = get_langfuse_auth_header(lf_config)
+        deadline = monotonic() + 30
+        admit_query()
+        possible_types = set(content.types) if allow_media else set(content.types) - FILE_TYPES
+
+        def fetch(url, **kwargs):
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise TraceQueryServiceError("Trace content scan timed out; narrow the time range", 3036)
+            try:
+                with external_call_timer("langfuse", "trace_content"), http_requests.get(
+                    url, headers=headers, timeout=remaining, stream=True, **kwargs,
+                ) as response:
+                    if response.status_code == 404:
+                        raise TraceQueryServiceError("Trace window changed during content filtering; retry", 3035)
+                    response.raise_for_status()
+                    payload = bytearray()
+                    for chunk in response.iter_content(chunk_size=64 * 1024):
+                        consume_bytes(len(chunk))
+                        if deadline <= monotonic():
+                            raise TraceQueryServiceError(
+                                "Trace content scan timed out; narrow the time range", 3036,
+                            )
+                        payload.extend(chunk)
+                    return json.loads(payload)
+            except http_requests.Timeout as exc:
+                raise TraceQueryServiceError("Trace content scan timed out; narrow the time range", 3036) from exc
+            except (ValueError, RecursionError) as exc:
+                raise TraceQueryServiceError("Invalid trace content response; retry", 3035) from exc
+
+        def inspect_trace(trace):
+            raw_types = trace_content_types(trace, content, allow_media=allow_media)
+            if not content.types or not possible_types.issubset(raw_types):
+                detail = fetch(f"{endpoint}/{quote(trace['id'], safe='')}")
+                observations = detail.get("observations") if isinstance(detail, dict) else None
+                if (not isinstance(observations, list) or not isinstance(detail, dict)
+                        or detail.get("id") != trace["id"]
+                        or any(not isinstance(item, dict) for item in observations)):
+                    raise TraceQueryServiceError("Incomplete observations for trace content filtering; retry", 3035)
+                raw_types.update(trace_content_types(detail, content, allow_media=allow_media))
+            matches = content.matching_types(raw_types)
+            return {**trace, "matchedContentTypes": matches} if matches else None
+
+        hits = []
+        if allow_media or (possible_types and (content.mode == "any" or len(possible_types) == len(content.types))):
+            seen = set()
+            expected_total = None
+            upstream_limit = 100
+            max_traces = 500
+            with ThreadPoolExecutor(max_workers=6) as executor:
+                for upstream_page in range(1, max_traces // upstream_limit + 1):
+                    payload = fetch(endpoint, params={**params, "page": upstream_page, "limit": upstream_limit})
+                    if not isinstance(payload, dict) or not isinstance(payload.get("meta"), dict):
+                        raise TraceQueryServiceError("Incomplete trace content pagination; retry", 3035)
+                    rows = payload.get("data")
+                    meta = payload["meta"]
+                    total = meta.get("totalItems")
+                    if type(total) is not int or total < 0 or not isinstance(rows, list):
+                        raise TraceQueryServiceError("Incomplete trace content pagination; retry", 3035)
+                    if total > max_traces:
+                        raise TraceQueryServiceError(
+                            "Trace content scan limit is 500; narrow the time range", 3036,
+                        )
+                    if expected_total is None:
+                        expected_total = total
+                    if total != expected_total or len(rows) != min(upstream_limit, total - len(seen)):
+                        raise TraceQueryServiceError("Trace window changed during content filtering; retry", 3035)
+                    candidates = []
+                    for row in rows:
+                        identifier = row.get("id") if isinstance(row, dict) else None
+                        if not isinstance(identifier, str) or not identifier or identifier in seen:
+                            raise TraceQueryServiceError("Incomplete trace content pagination; retry", 3035)
+                        seen.add(identifier)
+                        if trace_id and identifier != trace_id:
+                            continue
+                        current_tags = row.get("tags")
+                        if tags and (not isinstance(current_tags, list) or not any(tag in tags for tag in current_tags)):
+                            continue
+                        if keyword and keyword.lower() not in json.dumps(row.get("input"), ensure_ascii=False).lower():
+                            continue
+                        candidates.append(row)
+                    pending = [executor.submit(copy_context().run, inspect_trace, row) for row in candidates]
+                    hits.extend(item for job in pending if (item := job.result()) is not None)
+                    if len(seen) == total:
+                        break
+        total = len(hits)
+        return {
+            "data": hits[(page - 1) * limit : page * limit],
+            "meta": {"page": page, "limit": limit, "totalItems": total,
+                     "totalPages": max(1, (total + limit - 1) // limit), "complete": True,
+                     "hasNext": total > page * limit},
+        }
+
     def list_traces(self, query: TraceListQuery) -> dict[str, Any]:
         from apps.core.views import (
             build_langfuse_trace_filter,
@@ -243,9 +358,10 @@ class LangfuseTraceProvider:
 
         username = _get_username(query)
         lf_config = self._get_runtime_config(query.space, query.agent_product)
+        content = parse_content_filter(query.query_params)
 
         trace_id = self._get_trace_id_param(query)
-        if trace_id:
+        if trace_id and not content.active:
             return self._list_traces_by_id(query, trace_id, lf_config)
 
         page = int(query.get_param("page", 1))
@@ -305,7 +421,14 @@ class LangfuseTraceProvider:
         legacy_tag = str(query.get_param("tag", "")).strip()
         if legacy_tag and not selected_tags:
             selected_tags = [legacy_tag]
-        if input_keyword or selected_tags:
+        if content.active:
+            if page < 1 or not 1 <= limit <= 200:
+                raise TraceQueryServiceError("page must be positive and limit between 1 and 200", 3027)
+            data = self._list_traces_by_content(
+                lf_config, params, content=content, allow_media=query.allow_sensitive_media, page=page, limit=limit,
+                keyword=input_keyword, tags=selected_tags, trace_id=trace_id,
+            )
+        elif input_keyword or selected_tags:
             data = self._filter_traces(
                 lf_config,
                 params,

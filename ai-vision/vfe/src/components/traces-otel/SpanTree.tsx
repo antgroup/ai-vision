@@ -38,6 +38,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import type { SpanTreeNode, OTelSpan } from "./types"
+import type { TraceContentTopic } from "./traceContent"
 import {
   nanoDurationMs,
   formatDurationMs,
@@ -368,6 +369,8 @@ interface SpanTreeProps {
   globalCollapsed?: boolean
   searchMatches?: NativeSpanSearchMatch[]
   activeSearchSpanId?: string | null
+  contentNavigationSpanId?: string | null
+  contentBadges?: ReadonlyMap<string, ReadonlySet<TraceContentTopic>>
   forcedExpandedSpanIds?: ReadonlySet<string>
   showTimingBars?: boolean
   wrapLabels?: boolean
@@ -385,6 +388,8 @@ export function SpanTree({
   globalCollapsed = false,
   searchMatches = [],
   activeSearchSpanId = null,
+  contentNavigationSpanId = null,
+  contentBadges,
   forcedExpandedSpanIds,
   showTimingBars = false,
   wrapLabels = true,
@@ -497,19 +502,20 @@ export function SpanTree({
     [compactRepeats, sourceTree, spanMap]
   )
   const [expandedRepeats, setExpandedRepeats] = useState<Set<string>>(new Set())
+  const navigationSpanId =
+    contentNavigationSpanId ?? activeSearchSpanId ?? selectedSpanId
   // External source navigation reveals an original row. A later explicit
   // collapse still leaves its selected detail intact.
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
-    const targetId = activeSearchSpanId ?? selectedSpanId
     const group = repeatGroups.find(
-      (item) => targetId && item.spanIds.includes(targetId)
+      (item) => navigationSpanId && item.spanIds.includes(navigationSpanId)
     )
     if (group)
       setExpandedRepeats((current) =>
         current.has(group.id) ? current : new Set(current).add(group.id)
       )
-  }, [activeSearchSpanId, selectedSpanId, repeatGroups])
+  }, [navigationSpanId, repeatGroups])
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const displayRows = useMemo(() => {
@@ -542,16 +548,15 @@ export function SpanTree({
   }, [rows, repeatGroups, expandedRepeats, matchingSpanIds])
 
   useEffect(() => {
-    const targetId = activeSearchSpanId ?? selectedSpanId
-    if (!targetId) return
+    if (!navigationSpanId) return
     const frame = requestAnimationFrame(() => {
-      rowRefs.current.get(targetId)?.scrollIntoView({
+      rowRefs.current.get(navigationSpanId)?.scrollIntoView({
         behavior: "smooth",
         block: "center",
       })
     })
     return () => cancelAnimationFrame(frame)
-  }, [activeSearchSpanId, selectedSpanId, displayRows])
+  }, [navigationSpanId, displayRows])
 
   const toggleCollapse = (e: React.MouseEvent, id: string) => {
     e.stopPropagation()
@@ -649,6 +654,7 @@ export function SpanTree({
             !!matchingSpanIds && !matchingSpanIds.has(spanId)
           const isSelected = spanId === selectedSpanId
           const searchMatch = searchMatchMap.get(spanId)
+          const spanContentBadges = contentBadges?.get(spanId)
           const isSearchMatch = !!searchMatch
           const isActiveSearchMatch = spanId === activeSearchSpanId
           const scene = searchMatch?.fields.includes("scene")
@@ -963,6 +969,19 @@ export function SpanTree({
                     </div>
 
                     {wrapLabels && metadata}
+
+                    {!!spanContentBadges?.size && (
+                      <div className="flex flex-wrap gap-1 pl-5.5">
+                        {[...spanContentBadges].map((topic) => (
+                          <TraceBadge
+                            key={topic}
+                            className="border-[var(--color-border-labs)] bg-[var(--color-bg-labs-tag)] text-[var(--color-labs)]"
+                          >
+                            {t(`traceContent.topics.${topic}`)}
+                          </TraceBadge>
+                        ))}
+                      </div>
+                    )}
 
                     {showTimingBars &&
                       traceWindow.spanMs > 0 &&

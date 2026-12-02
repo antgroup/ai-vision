@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next"
-import React, { useState, useMemo, useEffect } from "react"
+import React, { useState, useMemo, useEffect, useRef } from "react"
 import { ChevronRight, ChevronDown } from "lucide-react"
 
 import {
@@ -11,14 +11,18 @@ import { Button } from "@/components/ui/button"
 import type { LangfuseObservation } from "@/agents/types/langfuse"
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty"
 import { getModelSpanPresentation } from "@/components/traces/shared/modelSpanPresentation"
-import { ModelBadge } from "@/components/traces-otel/shared/TraceBadge"
+import {
+  ModelBadge,
+  TraceBadge,
+} from "@/components/traces-otel/shared/TraceBadge"
+import type { TraceContentTopic } from "@/components/traces-otel/traceContent"
 import {
   formatLatency,
   formatObservationName,
   getObsTypeColor,
   getObsTypeIcon,
   HighlightText,
-  matchesSearch,
+  matchesObservationChainSearch,
 } from "../../shared/utils"
 import {
   buildObsTree,
@@ -119,14 +123,19 @@ export function TraceChainDiagram({
   onSelect,
   globalCollapsed = false,
   searchTerm,
+  contentNavigationObsId,
+  contentBadges,
 }: {
   observations: LangfuseObservation[]
   selectedObsId: string | null
   onSelect: (id: string) => void
   globalCollapsed?: boolean
   searchTerm?: string
+  contentNavigationObsId?: string
+  contentBadges?: ReadonlyMap<string, ReadonlySet<TraceContentTopic>>
 }) {
   const { t } = useTranslation()
+  const rowRefs = useRef(new Map<string, HTMLDivElement>())
   const tree = useMemo(() => buildObsTree(observations), [observations])
   const flat = useMemo(() => flattenTree(tree), [tree])
 
@@ -154,25 +163,36 @@ export function TraceChainDiagram({
   }, [globalCollapsed])
 
   const collapsed = useMemo(() => {
-    if (globalCollapsed) {
-      return { ...allCollapsedMap, ...manualOverrides }
+    const result = globalCollapsed
+      ? { ...allCollapsedMap, ...manualOverrides }
+      : { ...manualOverrides }
+    if (contentNavigationObsId) {
+      const parents = new Map(
+        flat.map(({ obs }) => [obs.id, obs.parentObservationId])
+      )
+      const seen = new Set<string>()
+      let parent = parents.get(contentNavigationObsId)
+      while (parent && !seen.has(parent)) {
+        seen.add(parent)
+        result[parent] = false
+        parent = parents.get(parent)
+      }
     }
-    return { ...manualOverrides }
-  }, [globalCollapsed, allCollapsedMap, manualOverrides])
+    return result
+  }, [
+    globalCollapsed,
+    allCollapsedMap,
+    manualOverrides,
+    contentNavigationObsId,
+    flat,
+  ])
 
   const isSearching = !!searchTerm
 
   const searchResults: ChainRow[] = useMemo(() => {
     if (!searchTerm) return []
     return flat
-      .filter((node) => {
-        if (matchesSearch(node.obs, searchTerm)) return true
-        const { labelKey, model } = getModelSpanPresentation(node.obs)
-        const query = searchTerm.trim().toLowerCase()
-        return [labelKey ? t(labelKey) : "", model].some((value) =>
-          value?.toLowerCase().includes(query)
-        )
-      })
+      .filter(({ obs }) => matchesObservationChainSearch(obs, searchTerm, t))
       .map((node) => ({
         obs: node.obs,
         depth: 0,
@@ -190,6 +210,15 @@ export function TraceChainDiagram({
   )
 
   const displayRows = isSearching ? searchResults : rows
+  useEffect(() => {
+    if (!contentNavigationObsId) return
+    const frame = requestAnimationFrame(() => {
+      rowRefs.current.get(contentNavigationObsId)?.scrollIntoView({
+        block: "nearest",
+      })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [contentNavigationObsId, displayRows])
 
   const toggleCollapse = (e: React.MouseEvent, id: string) => {
     e.stopPropagation()
@@ -230,6 +259,7 @@ export function TraceChainDiagram({
             hiddenCount,
           } = row
           const isSelected = selectedObsId === obs.id
+          const spanContentBadges = contentBadges?.get(obs.id)
           const TypeIcon = getObsTypeIcon(obs.type)
           const typeColor = getObsTypeColor(obs.type)
           const presentation = getModelSpanPresentation({
@@ -257,6 +287,11 @@ export function TraceChainDiagram({
           return (
             <div
               key={obs.id}
+              data-observation-id={obs.id}
+              ref={(element) => {
+                if (element) rowRefs.current.set(obs.id, element)
+                else rowRefs.current.delete(obs.id)
+              }}
               onClick={() => onSelect(obs.id)}
               className={`relative flex cursor-pointer rounded-lg transition-colors ${
                 isSelected ? "bg-accent" : "hover:bg-accent"
@@ -390,6 +425,19 @@ export function TraceChainDiagram({
                     <div className="size-6 shrink-0" />
                   )}
                 </div>
+
+                {!!spanContentBadges?.size && (
+                  <div className="flex flex-wrap gap-1 pr-2 pl-8">
+                    {[...spanContentBadges].map((topic) => (
+                      <TraceBadge
+                        key={topic}
+                        className="border-[var(--color-border-labs)] bg-[var(--color-bg-labs-tag)] text-[var(--color-labs)]"
+                      >
+                        {t(`traceContent.topics.${topic}`)}
+                      </TraceBadge>
+                    ))}
+                  </div>
+                )}
 
                 {/* Row 2: latency */}
                 {latencyText && (

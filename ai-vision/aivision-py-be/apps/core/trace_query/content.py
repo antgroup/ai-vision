@@ -1,0 +1,291 @@
+"""Match visible trace content without fetching attachment bodies."""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import Any
+
+from .types import TraceQueryServiceError
+
+FILE_TYPES = frozenset({"image", "audio", "video", "pdf", "markdown", "html", "powerpoint"})
+CONTENT_TYPES = FILE_TYPES | {"conversation", "mcp", "skill", "memory"}
+CONTENT_PARAMS = frozenset({"content_types", "content_mode", "content_direction"})
+
+_MIMES = {
+    "application/pdf": "pdf",
+    "text/markdown": "markdown",
+    "text/x-markdown": "markdown",
+    "text/html": "html",
+    "application/vnd.ms-powerpoint": "powerpoint",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "powerpoint",
+}
+_EXTENSIONS = {
+    "image": {".avif", ".bmp", ".gif", ".heic", ".jpeg", ".jpg", ".png", ".svg", ".tiff", ".webp"},
+    "audio": {".aac", ".flac", ".m4a", ".mp3", ".oga", ".ogg", ".opus", ".wav"},
+    "video": {".avi", ".m4v", ".mov", ".mp4", ".mpeg", ".ogv", ".webm"},
+    "pdf": {".pdf"},
+    "markdown": {".md", ".markdown"},
+    "html": {".htm", ".html"},
+    "powerpoint": {".ppt", ".pptx"},
+}
+_MEDIA_KINDS = {
+    "image": "image", "image_url": "image", "input_image": "image",
+    "audio": "audio", "audio_url": "audio", "input_audio": "audio",
+    "video": "video", "video_url": "video", "input_video": "video",
+    "pdf": "pdf", "markdown": "markdown", "html": "html", "powerpoint": "powerpoint",
+}
+_ATTACHMENT_KINDS = {"attachment", "artifact", "file", "input_file", "output_file", "document",
+                     "aivision_attachment"}
+_DESCRIPTOR_KINDS = {*_MEDIA_KINDS, *_ATTACHMENT_KINDS, "base64", "media"}
+_DESCRIPTOR_FIELDS = (
+    "source", "file", "resource", "image_url", "audio_url", "video_url", "input_audio", "input_file",
+)
+_POINTER_FIELDS = (
+    "url", "imageUrl", "audioUrl", "videoUrl", "fileUrl", "file_url", "download_url",
+    "downloadUrl", "file_id", "file_data", "path", "data", "blob", *_DESCRIPTOR_FIELDS,
+)
+_MIME_FIELDS = ("mimeType", "mime_type", "media_type", "mimetype", "mime", "contentType", "content_type")
+_NAME_FIELDS = ("fileName", "filename", "file_name", "name", "path")
+_ENVELOPES = ("messages", "content", "parts", "args", "input", "output", "result", "message")
+ATTACHMENT_ENVELOPES = ("attachments", "artifacts", "files")
+_DATA_MIME = re.compile(r"^data:([^;,]{1,200});base64,", re.IGNORECASE)
+_MEDIA_MIME = re.compile(r"^(image|audio|video)/[a-z0-9.+-]+$")
+_BASE64 = re.compile(r"[A-Za-z\d+/]*={0,2}", re.ASCII)
+_REF_ID = re.compile(r"^(?:[\da-f]{64}|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$", re.IGNORECASE)
+_PRIVATE_SOURCE = re.compile(r"\[(?:REDACTED|FILTERED|MASKED)[^\]]*\]", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class ContentFilter:
+    types: tuple[str, ...]
+    mode: str = "all"
+    direction: str = "any"
+
+    @property
+    def active(self) -> bool:
+        return bool(self.types) or self.direction != "any"
+
+    def matching_types(self, observed: set[str]) -> list[str] | None:
+        """Return the matching labels, or None if a trace misses the predicate."""
+        if not self.types:
+            return sorted(observed & FILE_TYPES) or None
+        matching = [name for name in self.types if name in observed]
+        if not matching or self.mode == "all" and len(matching) != len(self.types):
+            return None
+        return matching
+
+
+def parse_content_filter(params) -> ContentFilter:
+    raw = params.get("content_types", "")
+    if not isinstance(raw, str):
+        raise TraceQueryServiceError("content_types must be a comma-separated string", 3027)
+    types = tuple(dict.fromkeys(part.strip() for part in raw.split(",") if part.strip()))
+    if any(value not in CONTENT_TYPES for value in types):
+        raise TraceQueryServiceError("Unknown trace content type", 3027)
+    mode = params.get("content_mode", "all")
+    direction = params.get("content_direction", "any")
+    if mode not in ("all", "any"):
+        raise TraceQueryServiceError("content_mode must be all or any", 3027)
+    if direction not in ("any", "input", "output"):
+        raise TraceQueryServiceError("content_direction must be any, input or output", 3027)
+    return ContentFilter(types=types, mode=mode, direction=direction)
+
+
+def _mime_content_type(mime: str) -> str | None:
+    mime = mime.split(";", 1)[0].strip().lower()
+    family = _MEDIA_MIME.fullmatch(mime)
+    return family.group(1) if family is not None else _MIMES.get(mime)
+
+
+def _decode_envelope(value: Any) -> Any:
+    if isinstance(value, str) and len(value) <= 4 * 1024 * 1024 and value.lstrip().startswith(("{", "[")):
+        try:
+            return json.loads(value)
+        except (ValueError, RecursionError):
+            pass
+    return value
+
+
+def _text_field(source: dict, keys) -> str:
+    return next((source[key] for key in keys if isinstance(source.get(key), str) and source[key]), "")
+
+
+def _data_mime(value: str) -> str:
+    match = _DATA_MIME.match(value)
+    if match and 0 < len(value) - match.end() <= 4 * 1024 * 1024:
+        size = len(value) - match.end()
+        if size % 4 == 0 and _BASE64.fullmatch(value, match.end()):
+            return match.group(1)
+    return ""
+
+
+def file_block_type(block: dict, *, recorded_attachment: bool = False) -> str | None:
+    kind = block.get("type")
+    if not isinstance(kind, str):
+        kind = ""
+    if kind in {"aivision_media_error", "input_text", "output_text"} or kind == "text" and "source" not in block:
+        return None
+    sources = [block, *(block[key] for key in _DESCRIPTOR_FIELDS if isinstance(block.get(key), dict))]
+    mime = next((value for item in sources if (value := _text_field(item, _MIME_FIELDS))), "")
+    name = next((value for item in sources if (value := _text_field(item, _NAME_FIELDS))), "")
+    attachment = recorded_attachment or kind in _ATTACHMENT_KINDS
+    if kind not in _DESCRIPTOR_KINDS and not mime and not recorded_attachment:
+        return None
+    if any(_PRIVATE_SOURCE.search(value[:128]) for value in (name, mime)):
+        return None
+    if kind == "aivision_attachment":
+        pointer = _text_field(block, ("id",))
+        if not _REF_ID.fullmatch(pointer):
+            return None
+    else:
+        candidates = [item[key] for item in sources for key in _POINTER_FIELDS
+                      if isinstance(item.get(key), str) and item[key].strip()]
+        if attachment and isinstance(block.get("id"), str) and block["id"].strip():
+            candidates.append(block["id"])
+        if kind in {"html", "markdown"}:
+            text = _text_field(block, ("text", "content"))
+            if text:
+                candidates.append(text)
+        if (not candidates and not (attachment and name)) or any(
+            value.startswith("@@@langfuseMedia:") or _PRIVATE_SOURCE.search(value[:128])
+            or value[:5].lower() == "data:" and not _data_mime(value)
+            for value in candidates
+        ):
+            return None
+        if kind in {"image_url", "input_image"} and not any(
+            source.lower().startswith(("http://", "https://", "data:")) for source in candidates
+        ):
+            return None
+        data_mime = next((value for source in candidates if (value := _data_mime(source))), "")
+        mime = data_mime or mime
+    if mime and mime.split(";", 1)[0].strip().lower() not in {"application/octet-stream", "binary/octet-stream"}:
+        return _mime_content_type(mime)
+    if kind in _MEDIA_KINDS:
+        return _MEDIA_KINDS[kind]
+    if not attachment:
+        return None
+    if not name:
+        name = next((value for item in sources if (value := _text_field(item, ("url", "file_url", "fileUrl", "download_url", "downloadUrl")))), "")
+    ext = PurePosixPath(re.split(r"[?#]", name, maxsplit=1)[0]).suffix.lower()
+    return next((key for key, extensions in _EXTENSIONS.items() if ext in extensions), None)
+
+
+def _media_types(value: Any) -> set[str]:
+    # Descend through documented message/tool envelopes with bounded work.
+    result = set()
+    remaining = 2000
+
+    def visit(part, depth, recorded_attachment=False):
+        nonlocal remaining
+        if part is None or remaining <= 0 or depth > 12 or len(result) == len(FILE_TYPES):
+            return
+        remaining -= 1
+        if isinstance(part, str):
+            decoded = _decode_envelope(part)
+            if isinstance(decoded, (dict, list)):
+                visit(decoded, depth + 1, recorded_attachment)
+            elif category := _mime_content_type(_data_mime(part)):
+                result.add(category)
+        elif isinstance(part, list):
+            for item in part:
+                if remaining <= 0:
+                    break
+                visit(item, depth + 1, recorded_attachment)
+        elif isinstance(part, dict):
+            if media := file_block_type(part, recorded_attachment=recorded_attachment):
+                result.add(media)
+            if part.get("type") in ("text", "input_text", "output_text", "aivision_media_error"):
+                return
+            for key in ATTACHMENT_ENVELOPES:
+                visit(part.get(key), depth + 1, True)
+            for key in _ENVELOPES:
+                visit(part.get(key), depth + 1)
+            if part.get("lc") == 1 and part.get("type") == "constructor" and isinstance(part.get("kwargs"), dict):
+                visit(part["kwargs"].get("content"), depth + 1)
+            if isinstance(part.get("__nv_pydantic__"), str) and isinstance(part.get("data"), dict):
+                visit(part["data"].get("content"), depth + 1)
+
+    visit(value, 0)
+    return result
+
+
+def _operation_types(observation: dict) -> set[str]:
+    from .semantics.skill_recognition import _skill_span_info
+
+    attributes = observation.get("attributes")
+    metadata = _decode_envelope(observation.get("metadata"))
+    attrs = dict(metadata) if isinstance(metadata, dict) else {}
+    attrs.update({key.removeprefix("attributes."): value for key, value in attrs.items()
+                  if key.startswith("attributes.")})
+    wrapped_attributes = _decode_envelope(attrs.get("attributes"))
+    if isinstance(wrapped_attributes, dict):
+        attrs.update(wrapped_attributes)
+    if isinstance(attributes, dict):
+        attrs.update(attributes)
+    kinds = {str(value).upper() for value in (
+        observation.get("type"), attrs.get("gen_ai.span.kind"), attrs.get("openinference.span.kind"),
+        attrs.get("langfuse.observation.type"),
+    )}
+    operation = attrs.get("gen_ai.operation.name")
+    tool = str(attrs.get("agentic.tool.type", "")).lower()
+    result = set()
+    if (kinds & {"GENERATION", "LLM", "CHAT", "MESSAGE"} or operation in ("chat", "text_completion")
+            or any(_contains_chat_message(_decode_envelope(observation.get(key))) for key in ("input", "output"))):
+        result.add("conversation")
+    raw_tool = _text_field(attrs, ("agentic.tool.raw_name", "gen_ai.tool.name"))
+    if "MCP" in kinds or tool == "mcp" or raw_tool.strip().startswith("mcp__"):
+        result.add("mcp")
+    if "SKILL" in kinds or operation in ("skill", "invoke_skill") or _skill_span_info({"attributes": attrs}):
+        result.add("skill")
+    scope = attrs.get("aivision.otlp.scope.name")
+    operation_name = attrs.get("powercontext.operation.name")
+    layer = attrs.get("powercontext.operation.unit")
+    service_operations = ("prepare_context", "capture_content_source")
+    native_memory = (
+        scope == "powercontext.langchain" and attrs.get("gen_ai.provider.name") == "powercontext"
+        and operation == "retrieval" and operation_name is None and layer is None
+        or operation_name in service_operations and (
+            scope == "powercontext.client" and layer == "dependency"
+            or scope == "powercontext.server" and (
+                layer == "application" or layer == "transport" and attrs.get("powercontext.transport") == "http"
+            )
+        )
+    )
+    if ("MEMORY" in kinds or native_memory and "mcp" not in result
+            or "mcp" in result and str(attrs.get("agentic.tool.category")).strip().lower() == "memory"):
+        result.add("memory")
+    return result
+
+
+def _contains_chat_message(value, *, depth=0):
+    if depth >= 4:
+        return False
+    if isinstance(value, list):
+        return any(_contains_chat_message(item, depth=depth + 1) for item in value)
+    if not isinstance(value, dict):
+        return False
+    return (value.get("role") in ("user", "assistant", "human", "ai")
+            and (value.get("content") is not None or value.get("parts") is not None)
+            or _contains_chat_message(value.get("messages"), depth=depth + 1))
+
+
+def trace_content_types(trace: dict, content: ContentFilter, *, allow_media: bool) -> set[str]:
+    """Classify a provider trace over its root and unobscured observations."""
+    observations = trace.get("observations")
+    records = [trace, *(item for item in observations if isinstance(item, dict))] if isinstance(observations, list) else [trace]
+    directions = ("input", "output") if content.direction == "any" else (content.direction,)
+    accepts_media = allow_media and (not content.types or FILE_TYPES.intersection(content.types))
+    accepts_operations = not FILE_TYPES.issuperset(content.types)
+    detected = set()
+    for record in records:
+        if accepts_operations:
+            detected.update(_operation_types(record))
+        if accepts_media:
+            attrs = record.get("attributes")
+            for direction in directions:
+                detected.update(_media_types(_decode_envelope(record.get(direction))))
+                if isinstance(attrs, dict):
+                    detected.update(_media_types(_decode_envelope(attrs.get(f"langfuse.trace.{direction}"))))
+    return detected

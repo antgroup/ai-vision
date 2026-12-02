@@ -56,6 +56,9 @@ class LfTraceListView(APIView):
             "scene",
             "username",
             "tags",
+            "content_types",
+            "content_mode",
+            "content_direction",
         ):
             value = payload.get(key)
             if value is not None:

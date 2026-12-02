@@ -3,6 +3,7 @@ import test from "node:test"
 import {
   parseTraceListFilters,
   syncTraceViewSearchParams,
+  traceViewUrlKeys,
 } from "../src/agents/traces/sofaTraceTime.ts"
 import {
   restoreTraceListThresholdInputs,
@@ -65,6 +66,7 @@ test("trace URL synchronization round trips content and filters without touching
       minSpanCount: 30,
       tags: ["a,b", "c"],
       scene: "legacy",
+      content: { types: ["html", "mcp"], direction: "output", mode: "any" },
     },
   })
   assert.equal(params.get("query_search_type"), "output")
@@ -73,13 +75,18 @@ test("trace URL synchronization round trips content and filters without touching
   assert.equal(params.get("traceId"), "detail")
   assert.equal(params.get("focus_span"), "span")
   assert.equal(params.get("custom"), "keep")
+  assert.equal(params.get("content_types"), "html,mcp")
+  assert.equal(params.get("content_direction"), "output")
+  assert.equal(params.get("content_mode"), "any")
   assert.deepEqual(parseTraceListFilters(params), {
     scene: "legacy",
     tags: ["a,b", "c"],
     status: "error",
     minDurationMs: 0,
     minSpanCount: 30,
+    content: { types: ["html", "mcp"], direction: "output", mode: "any" },
   })
+  const withContent = traceViewUrlKeys(params).list
   syncTraceViewSearchParams(params, {
     view: "trace",
     fromTimestamp: "",
@@ -89,7 +96,31 @@ test("trace URL synchronization round trips content and filters without touching
   assert.equal(params.get("query_search_keyword"), null)
   assert.equal(params.get("status"), null)
   assert.equal(params.get("min_duration_ms"), null)
+  assert.equal(params.get("content_types"), null)
+  assert.equal(params.get("content_direction"), null)
+  assert.equal(params.get("content_mode"), null)
+  assert.notEqual(traceViewUrlKeys(params).list, withContent)
   assert.equal(params.get("custom"), "keep")
+})
+
+test("trace URL restores only supported content values and keeps direction-only searches", () => {
+  assert.deepEqual(
+    parseTraceListFilters(
+      new URLSearchParams(
+        "content_types=mcp,invalid,html,mcp&content_mode=invalid&content_direction=invalid"
+      )
+    ).content,
+    { types: ["html", "mcp"], mode: "all", direction: "any" }
+  )
+  assert.deepEqual(
+    parseTraceListFilters(new URLSearchParams("content_direction=input"))
+      .content,
+    { types: [], mode: "all", direction: "input" }
+  )
+  assert.equal(
+    parseTraceListFilters(new URLSearchParams("content_types=invalid")).content,
+    undefined
+  )
 })
 
 test("malformed old tag escapes do not crash URL restoration", () => {

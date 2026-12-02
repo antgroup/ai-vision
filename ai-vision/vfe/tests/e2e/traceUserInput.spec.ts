@@ -143,7 +143,11 @@ const lfDetail: LangfuseTraceDetail = {
   htmlPath: "",
 }
 
-async function sharedLangfuseTrace(page: Page, detail = lfDetail) {
+async function sharedLangfuseTrace(
+  page: Page,
+  detail = lfDetail,
+  contentQuery = ""
+) {
   const unexpected: string[] = []
   const observationRequests: string[] = []
   await page.route("**/api/**", async (route) => {
@@ -177,9 +181,106 @@ async function sharedLangfuseTrace(page: Page, detail = lfDetail) {
     unexpected.push(path)
     return route.fulfill({ status: 500, json: { code: 500 } })
   })
-  await page.goto("/share/trace?payload=fixture&sig=fixture")
+  await page.goto(`/share/trace?payload=fixture&sig=fixture${contentQuery}`)
   return { unexpected, observationRequests }
 }
+
+test("Langfuse content shortcuts reveal an observation or open trace-level IO", async ({
+  page,
+}) => {
+  const root = {
+    ...lfDetail.observations[0],
+    metadata: JSON.stringify({
+      attributes: { "agentic.tool.type": "mcp" },
+    }),
+    attributes: { "agentic.tool.category": "memory" },
+  }
+  const media = (filename: string, mimeType: string) => ({
+    type: "file",
+    filename,
+    mime_type: mimeType,
+    url: `https://media.example/${filename}`,
+  })
+  await prepare(page)
+  const { unexpected, observationRequests } = await sharedLangfuseTrace(page, {
+    ...lfDetail,
+    output: media("overview.pdf", "application/pdf"),
+    observations: [
+      root,
+      {
+        ...root,
+        id: "report-source",
+        name: "Render report",
+        parentObservationId: root.id,
+        input: null,
+        output: media("report.html", "text/html"),
+        metadata: { "attributes.gen_ai.operation.name": "invoke_skill" },
+      },
+    ],
+  })
+  const index = page.getByTestId("trace-content-index")
+  const html = index.getByRole("button", { name: "Jump to HTML (1 span)" })
+  const pdf = index.getByRole("button", { name: "Open trace-level PDF" })
+  const source = page.locator('[data-observation-id="report-source"]')
+  const rootRow = page.locator('[data-observation-id="root"]')
+  await expect(html).toBeVisible()
+  await expect(pdf).toBeVisible()
+  for (const label of ["MCP", "Memory", "Skill"]) {
+    await expect(
+      index.getByRole("button", { name: `Jump to ${label} (1 span)` })
+    ).toBeVisible()
+  }
+  await rootRow.getByRole("button").click()
+  await expect(source).toHaveCount(0)
+  await html.click()
+  await expect(source).toBeVisible()
+  const back = page.getByRole("button", { name: "Back to trace", exact: true })
+  await expect(back).toBeVisible()
+  await expect
+    .poll(() => observationRequests)
+    .toEqual(["/api/v1/share/observations/report-source"])
+  await pdf.click()
+  await expect(back).toHaveCount(0)
+  await expect(page.getByText("overview.pdf", { exact: true })).toBeVisible()
+  expect(unexpected).toEqual([])
+})
+
+test("Langfuse content shortcuts prefer a trace-level match in the selected direction", async ({
+  page,
+}) => {
+  const pdf = (filename: string) => ({
+    type: "file",
+    filename,
+    mime_type: "application/pdf",
+    url: `https://media.example/${filename}`,
+  })
+  await prepare(page)
+  await sharedLangfuseTrace(
+    page,
+    {
+      ...lfDetail,
+      output: pdf("overview.pdf"),
+      observations: [
+        { ...lfDetail.observations[0], input: pdf("observation.pdf") },
+      ],
+    },
+    "&content_types=pdf&content_direction=output"
+  )
+  const shortcut = page
+    .getByTestId("trace-content-index")
+    .getByRole("button", { name: "Jump to PDF (1 span)" })
+  await expect(shortcut).toHaveAttribute("data-list-content-match", "true")
+  const back = page.getByRole("button", { name: "Back to trace", exact: true })
+  await shortcut.click()
+  await expect(back).toHaveCount(0)
+  await expect(page.getByText("overview.pdf", { exact: true })).toBeVisible()
+  await shortcut.click()
+  await expect(back).toBeVisible()
+  await expect(page.getByText("observation.pdf", { exact: true })).toBeVisible()
+  await expect(shortcut).toHaveAttribute("aria-pressed", "true")
+  await back.click()
+  await expect(shortcut).toHaveAttribute("aria-pressed", "false")
+})
 
 async function selectSource(summary: Locator, language: string, value: string) {
   const picker = summary.getByRole("combobox", {

@@ -36,6 +36,8 @@ import type {
   TraceFacetValue,
   TraceListFilters as TraceListFilterValues,
 } from "@/agents/types/langfuse"
+import { TraceContentPicker } from "./TraceContentPicker"
+import type { TraceContentFilter } from "./traceContentFilter"
 import {
   traceToolbarActiveClassName,
   traceToolbarControlClassName,
@@ -70,6 +72,7 @@ interface TraceListFiltersProps {
   onFilterChange: (filters: TraceListFilterValues) => void
   enabledDims: ("env" | "username" | "scene" | "tags")[]
   nativeMetrics?: boolean
+  contentFilters?: boolean
   sessionMetrics?: boolean
   tokenMetrics?: boolean
   usernameSemantics?: "task" | "collector"
@@ -110,17 +113,25 @@ function FilterChip({
   onClear,
 }: {
   label: string
-  value: string
+  value?: string
   onClear: () => void
 }) {
   const { t } = useTranslation()
   return (
     <div className={traceToolbarActiveClassName}>
       <span className="flex min-w-0 items-center gap-1.5 px-2.5">
-        <span className="shrink-0 text-muted-foreground">{label}:</span>
-        <span className="max-w-40 truncate" title={value}>
-          {value}
-        </span>
+        {value !== undefined ? (
+          <>
+            <span className="shrink-0 text-muted-foreground">{label}:</span>
+            <span className="max-w-40 truncate" title={value}>
+              {value}
+            </span>
+          </>
+        ) : (
+          <span className="max-w-40 truncate" title={label}>
+            {label}
+          </span>
+        )}
       </span>
       <button
         type="button"
@@ -609,6 +620,7 @@ export function TraceListFilters({
   environmentOptions,
   usernameOptions,
   nativeMetrics = false,
+  contentFilters = false,
   sessionMetrics = false,
   tokenMetrics = false,
   usernameSemantics = "task",
@@ -616,6 +628,7 @@ export function TraceListFilters({
   onClearAll,
 }: TraceListFiltersProps) {
   const { t } = useTranslation()
+  const content = contentFilters ? filters.content : undefined
   const active =
     hasExternalSearch ||
     !!(
@@ -623,6 +636,7 @@ export function TraceListFilters({
       filters.scene ||
       filters.username ||
       filters.tags?.length ||
+      content ||
       filters.status ||
       filters.minDurationMs !== undefined ||
       filters.minSpanCount !== undefined ||
@@ -634,6 +648,14 @@ export function TraceListFilters({
     if (onClearAll) onClearAll()
     else onFilterChange({})
   }, [onClearAll, onFilterChange])
+  const changeContent = (next?: TraceContentFilter) =>
+    onFilterChange({
+      ...filters,
+      content:
+        next?.types.length || (next && next.direction !== "any")
+          ? next
+          : undefined,
+    })
   const changeThreshold = (
     field: TraceListThresholdField,
     value: number | undefined
@@ -837,6 +859,45 @@ export function TraceListFilters({
             )}
           </PopoverContent>
         </Popover>
+      )}
+      {contentFilters && (
+        <TraceContentPicker filter={content} onChange={changeContent} />
+      )}
+      {content && (
+        <div
+          role="group"
+          aria-label={t("traceContentFilter.selected")}
+          className="flex min-w-0 flex-wrap items-center gap-1"
+        >
+          {content.types.length > 1 && (
+            <span className="text-xs text-muted-foreground">
+              {t(
+                content.mode === "any"
+                  ? "traceContentFilter.any"
+                  : "traceContentFilter.all"
+              )}
+            </span>
+          )}
+          {content.types.map((type) => (
+            <FilterChip
+              key={type}
+              label={t(`traceContent.topics.${type}`)}
+              onClear={() =>
+                changeContent({
+                  ...content,
+                  types: content.types.filter((value) => value !== type),
+                })
+              }
+            />
+          ))}
+          {content.direction !== "any" && (
+            <FilterChip
+              label={t("traceContentFilter.direction")}
+              value={t(`traceContentFilter.directions.${content.direction}`)}
+              onClear={() => changeContent({ ...content, direction: "any" })}
+            />
+          )}
+        </div>
       )}
       {sessionMetrics && filters.minTraceCount !== undefined && (
         <FilterChip

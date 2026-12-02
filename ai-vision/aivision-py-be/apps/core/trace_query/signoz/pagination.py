@@ -9,7 +9,15 @@ import math
 
 from apps.core.services.model_pricing import get_space_model_prices
 
-from ..native_query import ENVIRONMENT_SEMANTICS, USER_IDENTITY_SEMANTICS, FIELDS, NativeTraceWindow, _decode, validate_params
+from ..content import parse_content_filter
+from ..native_query import (
+    ENVIRONMENT_SEMANTICS,
+    FIELDS,
+    USER_IDENTITY_SEMANTICS,
+    NativeTraceWindow,
+    _decode,
+    validate_params,
+)
 from ..types import TraceListQuery, TraceQueryServiceError
 
 CONTRACT = "native-trace-page-v1"
@@ -35,6 +43,9 @@ def page_params(query):
     """Return a normalized supported request, or None for compatibility reads."""
     params = dict(query.query_params)
     validate_params(params)
+    if parse_content_filter(params).active:
+        # This storage contract cannot filter across authorized observation content.
+        return None
     # Native predicates ignore falsey optional scalars. Drop them before the
     # GET mapper turns False/0 into strings or lets them shadow active aliases.
     for key in ("keyword", "input_keyword", "trace_id", "traceId",

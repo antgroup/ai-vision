@@ -4820,6 +4820,45 @@
     "documentMetadata": "文書メタデータ",
     "blockMetadata": "コンテンツブロックのフィールド（{{count}} 件）"
   },
+  "traceContent": {
+    "topics": {
+      "image": "画像",
+      "audio": "音声",
+      "video": "動画",
+      "pdf": "PDF",
+      "markdown": "Markdown",
+      "html": "HTML",
+      "powerpoint": "PowerPoint",
+      "conversation": "会話",
+      "mcp": "MCP",
+      "skill": "Skill",
+      "memory": "メモリ"
+    },
+    "indexTitle": "このトレースのコンテンツ",
+    "indexHint": "タグを選択すると、対応するスパンに移動します。",
+    "indexTraceAction": "トレースの{{topic}}を開く",
+    "indexAction_one": "{{topic}}に移動（{{count}} 件のスパン）",
+    "indexAction_other": "{{topic}}に移動（{{count}} 件のスパン）",
+    "indexHidden": "現在のスパンフィルターでこのスパンは非表示です。フィルターを解除して表示できます。"
+  },
+  "traceContentFilter": {
+    "label": "コンテンツ",
+    "picker": "トレース内のコンテンツを検索",
+    "direction": "ファイルの方向",
+    "directions": {
+      "any": "すべて",
+      "input": "入力",
+      "output": "出力"
+    },
+    "combine": "選択したコンテンツの一致条件",
+    "all": "選択したすべてを含む",
+    "any": "選択したいずれかを含む",
+    "hint": "同じトレース内の異なるスパンにあるコンテンツも一致します。",
+    "clear": "コンテンツフィルターを解除",
+    "selected": "選択したコンテンツ",
+    "matched": "一致したコンテンツ",
+    "empty": "選択したコンテンツを含むトレースはありません"
+  },
   "nativeSpanFilters": {
     "costMinimum": "費用の下限",
     "costAmount": "費用のしきい値",

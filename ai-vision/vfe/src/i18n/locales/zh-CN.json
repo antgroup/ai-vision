@@ -1104,9 +1104,7 @@
           }
         },
         "stuck_loop": {
-          "logic": [
-            "三次相邻等价调用且无结果变化为重复线索。"
-          ],
+          "logic": ["三次相邻等价调用且无结果变化为重复线索。"],
           "scoringText": "三次相邻等价调用且无结果变化为重复线索。",
           "materials": {
             "steps": "工具调用序列，包含工具名称、参数和执行状态。"
@@ -1130,9 +1128,7 @@
           }
         },
         "high_risk_command": {
-          "logic": [
-            "已确认执行的风险操作记为异常线索（bad）；授权状态未知。"
-          ],
+          "logic": ["已确认执行的风险操作记为异常线索（bad）；授权状态未知。"],
           "scoringText": "已确认执行的风险操作记为异常线索（bad）；授权状态未知。",
           "materials": {
             "steps": "Shell 工具调用及其参数和执行状态。"
@@ -1142,9 +1138,7 @@
           }
         },
         "total_latency": {
-          "logic": [
-            "缺少有效耗时时跳过（SKIP）；仅比较明确设置的有限预算。"
-          ],
+          "logic": ["缺少有效耗时时跳过（SKIP）；仅比较明确设置的有限预算。"],
           "scoringText": "缺少有效耗时时跳过（SKIP）；仅比较明确设置的有限预算。",
           "materials": {
             "outcome.total_latency_ms": "Agent 从接收请求到给出最终输出的耗时，单位为毫秒。"
@@ -1178,9 +1172,7 @@
           }
         },
         "rewrite_overlap": {
-          "logic": [
-            "三个重叠配对记为异常线索（bad）；不判断是否取得进展。"
-          ],
+          "logic": ["三个重叠配对记为异常线索（bad）；不判断是否取得进展。"],
           "scoringText": "三个重叠配对记为异常线索（bad）；不判断是否取得进展。",
           "materials": {
             "steps": "编辑操作，包含文件路径以及修改前后的内容。"
@@ -4816,6 +4808,45 @@
     "additionalEvidence": "其它上报材料",
     "documentMetadata": "文档元数据",
     "blockMetadata": "内容块属性（{{count}} 项）"
+  },
+  "traceContent": {
+    "topics": {
+      "image": "图像",
+      "audio": "音频",
+      "video": "视频",
+      "pdf": "PDF",
+      "markdown": "Markdown",
+      "html": "HTML",
+      "powerpoint": "PowerPoint",
+      "conversation": "对话",
+      "mcp": "MCP",
+      "skill": "Skill",
+      "memory": "记忆"
+    },
+    "indexTitle": "本条 Trace 的内容",
+    "indexHint": "点标签定位到对应的 Span。",
+    "indexTraceAction": "查看 Trace 级的{{topic}}",
+    "indexAction_one": "定位{{topic}}（{{count}} 个 Span）",
+    "indexAction_other": "定位{{topic}}（{{count}} 个 Span）",
+    "indexHidden": "当前 Span 筛选隐藏了来源节点。清除筛选后即可查看。"
+  },
+  "traceContentFilter": {
+    "label": "内容",
+    "picker": "查找 Trace 中包含的内容",
+    "direction": "文件方向",
+    "directions": {
+      "any": "全部",
+      "input": "输入",
+      "output": "输出"
+    },
+    "combine": "多选规则",
+    "all": "包含全部所选",
+    "any": "包含任一所选",
+    "hint": "所选内容可出现在同一条 Trace 的不同 Span。",
+    "clear": "清除内容筛选",
+    "selected": "已选内容",
+    "matched": "匹配内容",
+    "empty": "没有包含所选内容的 Trace"
   },
   "nativeSpanFilters": {
     "costMinimum": "费用不低于",
