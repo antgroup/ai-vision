@@ -82,6 +82,7 @@ export function ReleaseHistory({
   }
   const notes = selected && (
     <article
+      key={selected.version}
       ref={notesRef}
       tabIndex={mobile ? -1 : 0}
       aria-label={t("about.releaseNotes")}

@@ -417,6 +417,25 @@ class ReleaseHTTPTests(SimpleTestCase):
         self.assertNotIn("releases", self.get_data())
         self.assertEqual(self.open.call_count, 4)
 
+    def test_history_includes_other_formal_prerelease_suffixes_as_rc(self):
+        beta = {**PUBLISHED_RELEASE, "tag_name": "v0.2.0-beta.2", "prerelease": True}
+        preview = {**beta, "tag_name": "v0.2.0-preview-2.1"}
+        self.open.side_effect = [
+            self.make_response(PUBLISHED_RELEASE),
+            self.make_response([
+                beta,
+                preview,
+                {**beta, "tag_name": "v0.2.0-dev-2"},
+                {**beta, "tag_name": "v0.2.0-daily.20261201.1"},
+            ]),
+        ]
+        data = self.get_data("?view=history")
+        self.assertEqual(data["latest"]["channel"], "stable")
+        self.assertEqual(
+            {(release["version"], release["channel"]) for release in data["releases"]},
+            {("0.1.0", "stable"), ("0.2.0-beta.2", "rc"), ("0.2.0-preview-2.1", "rc")},
+        )
+
     def test_no_designated_stable_still_discovers_published_previews(self):
         for values, status in [
             ([], "no_release"),

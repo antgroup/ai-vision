@@ -44,7 +44,9 @@ function versionChannel(version: string): ReleaseChannel | null {
   const separator = version.indexOf("-")
   if (separator === -1) return "stable"
   const suffix = version.slice(separator + 1)
-  if (/^rc\.[1-9]\d*$/.test(suffix)) return "rc"
+  const family = suffix.split(/[.-]/, 1)[0]
+  if (family === "dev") return null
+  if (family !== "daily") return "rc"
   const daily = suffix.match(
     /^daily\.(\d{4})(\d{2})(\d{2})(?:\.(?:[2-9]|[1-9]\d+))?$/
   )
@@ -138,18 +140,24 @@ export function parseReleaseResponse(value: unknown): ReleaseState {
   }
 }
 
-// Call only for published versions of the same channel. The first Daily of a
-// date has implicit revision 1. RC and Daily suffixes compare numerically.
+// Only versions of the same channel reach this comparison. The base and
+// numeric prerelease identifiers sort numerically, including Daily revisions.
 function compareVersions(a: string, b: string): number {
-  const parts = (v: string) => v.split(/-daily\.|-rc\.|\./).map(BigInt)
+  const parts = (v: string) => v.replace("-", ".").split(".")
   const left = parts(a)
   const right = parts(b)
-  for (let i = 0; i < Math.max(left.length, right.length); i++) {
-    const x = left[i] ?? 1n
-    const y = right[i] ?? 1n
-    if (x !== y) return x > y ? 1 : -1
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const x = left[i]
+    const y = right[i]
+    if (x === y) continue
+    const xNumeric = /^\d+$/.test(x)
+    const yNumeric = /^\d+$/.test(y)
+    if (xNumeric !== yNumeric) return xNumeric ? -1 : 1
+    if (!xNumeric) return x < y ? -1 : 1
+    const delta = BigInt(x) - BigInt(y)
+    if (delta !== 0n) return delta < 0n ? -1 : 1
   }
-  return 0
+  return left.length - right.length
 }
 
 type UpdateStatus =

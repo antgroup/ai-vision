@@ -18,7 +18,7 @@ const assets = [
   "all-in-one-manifest.json",
   "aiv-all-in-one-linux-amd64.tar.gz",
 ]
-async function mockVersionUpdates(page: Page) {
+async function mockVersionUpdates(page: Page, notes = "Changes") {
   await prepare(page)
   const state: FixtureState = { runs: 0, unexpected: [], guidePending: false }
   const catalogRequests: string[] = []
@@ -44,10 +44,18 @@ async function mockVersionUpdates(page: Page) {
     version: "0.6.1",
     tag_name: "v0.6.1",
     name: "0.6.1",
-    body: "Changes",
+    body: notes,
     url: "https://github.com/antgroup/ai-vision/releases/tag/v0.6.1",
     published_at: time,
     assets,
+  }
+  const previous = {
+    ...latest,
+    version: "0.6.0",
+    tag_name: "v0.6.0",
+    name: "0.6.0",
+    url: "https://github.com/antgroup/ai-vision/releases/tag/v0.6.0",
+    published_at: "2026-10-15T08:00:00Z",
   }
   const observation = {
     update_check_enabled: true,
@@ -79,7 +87,7 @@ async function mockVersionUpdates(page: Page) {
           data: {
             status: "available",
             latest,
-            releases: [latest],
+            releases: [latest, previous],
             checked_at: time,
           },
         },
@@ -127,6 +135,33 @@ test("the workbench update hint opens the target release without checking again"
   expect(state.unexpected).toEqual([])
 })
 
+test("selecting a desktop release opens its notes at the top", async ({
+  page,
+}) => {
+  const notesBody = Array.from(
+    { length: 60 },
+    (_, index) => `Release note paragraph ${index + 1}`
+  ).join("\n\n")
+  await mockVersionUpdates(page, notesBody)
+  await page.goto("/about")
+  const notes = page.getByRole("article", { name: "Release notes" })
+  await expect(notes.getByRole("heading", { name: "0.6.1" })).toBeVisible()
+  await notes.hover()
+  await page.mouse.wheel(0, 1000)
+  const scrollTop = () => notes.evaluate((panel) => panel.scrollTop)
+  await expect.poll(scrollTop).toBeGreaterThan(500)
+
+  await page
+    .getByRole("group", { name: "Versions" })
+    .getByRole("button", { name: /^0\.6\.0/ })
+    .click()
+  await expect(notes.getByRole("heading", { name: "0.6.0" })).toBeInViewport()
+  await expect.poll(scrollTop).toBe(0)
+  await expect(
+    notes.getByRole("link", { name: "Deployment docs for this version" })
+  ).toBeInViewport()
+})
+
 test("upgrade guide detects the existing deployment before offering commands", async ({
   page,
 }) => {
@@ -152,6 +187,13 @@ test("upgrade guide detects the existing deployment before offering commands", a
   )
 
   await mode.selectOption("docker")
+  await page.getByRole("button", { name: "Use an agent" }).click()
+  await page.getByRole("button", { name: "Copy prompt" }).click()
+  const copiedPrompt = await page.locator("html").getAttribute("data-copied")
+  expect(copiedPrompt).toContain('for f in SHA256SUMS "${files[@]}"')
+  expect(copiedPrompt).toContain('tar -xzf "$cli" aiv')
+
+  await page.getByRole("button", { name: "Manual steps" }).click()
   const prepare = page.locator("pre").filter({ hasText: "aiv release prepare" })
   await expect(prepare).toContainText(
     "aiv release prepare --version 'v0.6.1' --database ce"
@@ -210,9 +252,12 @@ test("upgrade guide detects the existing deployment before offering commands", a
   await expect(cluster).toContainText("--context")
   await expect(cluster).not.toContainText("--workdir")
   await expect(cluster).not.toContainText("--file")
+  await expect(page.getByText(/OB Operator/)).toContainText(
+    "the original database image (OB_IMAGE)"
+  )
   await page.getByRole("button", { name: "Copy steps" }).click()
   expect(await page.locator("html").getAttribute("data-copied")).toContain(
-    "OB Operator"
+    "the original database image (OB_IMAGE)"
   )
 })
 test("personal guides keep the live volume and offer only a separate supported trial", async ({

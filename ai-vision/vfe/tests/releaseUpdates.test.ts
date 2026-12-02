@@ -109,13 +109,40 @@ test("Stable follows the designated latest, and unsupported or incomplete identi
   )
 })
 
+test("published previews follow prerelease precedence on the installed release line", () => {
+  const beta = install("0.6.2-beta.2", "rc")
+  const beta10 = entry("0.6.2-beta.10", "rc")
+  const rc0 = entry("0.6.2-rc.0", "rc")
+  const history = [entry("0.7.0-rc.1", "rc"), beta10]
+  assert.equal(
+    selectUpdate(beta, catalog(history)).target?.version,
+    beta10.version
+  )
+  assert.equal(
+    selectUpdate(beta, catalog([rc0, ...history])).target?.version,
+    rc0.version
+  )
+  assert.equal(
+    selectUpdate(beta, catalog([entry("0.6.2", "stable")])).status,
+    "graduated"
+  )
+  assert.equal(
+    selectUpdate(
+      install("0.6.2-rc.2", "rc"),
+      catalog([entry("0.6.2-rc.2-other", "rc")])
+    ).status,
+    "update"
+  )
+})
+
 test("History rejects malformed release metadata before exposing links or building commands", () => {
   const original = entry("0.6.1-daily.20261201", "daily")
   for (const value of [
     { ...original, version: "0.6.1-daily.20261201\n" },
     entry("0.6.1-daily.20260230", "daily"),
     entry("0.6.1-daily.20261201.1", "daily"),
-    entry("0.6.1-rc.2-other", "rc"),
+    entry("0.6.1-dev.20261201.2", "rc"),
+    entry("0.6.1-rc..2", "rc"),
     { ...original, channel: "rc" as const },
     { ...original, url: RELEASES_URL + "/latest" },
     { ...original, tag_name: "v0.6.1;exit" },

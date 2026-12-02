@@ -34,10 +34,12 @@ PAGE_SIZE = 20
 MAX_PAGES = 3
 MAX_PAGE_BYTES = 2 * 1024 * 1024
 NUMBER = r"(?:0|[1-9][0-9]*)"
+# Match the formal version syntax in scripts/ci/release_plan.py.
 RELEASE_TAG = re.compile(
     rf"v?(?P<version>{NUMBER}\.{NUMBER}\.{NUMBER}"
-    r"(?:-rc\.[1-9][0-9]*|-daily\.(?P<date>[0-9]{8})(?:\.(?:[2-9]|[1-9][0-9]+))?)?)"
+    r"(?:-(?P<suffix>[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*))?)"
 )
+DAILY_SUFFIX = re.compile(r"daily\.(?P<date>[0-9]{8})(?:\.(?:[2-9]|[1-9][0-9]+))?")
 ASSET_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}")
 PUBLISHED_AT = re.compile(
     r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?"
@@ -65,12 +67,20 @@ def _published_release(value, history):
     if not match:
         return None
     version = match["version"]
-    channel = version.partition("-")[2].partition(".")[0] or "stable"
-    prerelease = channel != "stable"
+    suffix = match["suffix"] or ""
+    prerelease = bool(suffix)
     if (not history and prerelease) or value.get("prerelease") is not prerelease:
         return None
-    if match["date"]:
-        datetime.strptime(match["date"], "%Y%m%d")
+    channel = "rc" if prerelease else "stable"
+    family = suffix.partition(".")[0].partition("-")[0]
+    if family == "dev":
+        return None
+    if family == "daily":
+        daily = DAILY_SUFFIX.fullmatch(suffix)
+        if not daily:
+            return None
+        datetime.strptime(daily["date"], "%Y%m%d")
+        channel = "daily"
     published_at = value.get("published_at")
     if (
         value.get("draft") is not False

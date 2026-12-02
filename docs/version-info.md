@@ -6,7 +6,7 @@ Open `/about` from the global help menu to see **the current version, available 
 
 - The current product version comes from the installed release manifest supplied by the matching deployment variables. `GET /api/v1/version` returns this release record separately from the backend's actual embedded build identity. The frontend checks its own bundle and the responding backend against their respective expected component builds. Legitimately reused components can have different source SHAs and original build versions. Missing release metadata is shown as unknown; a mismatch is reported without inventing a version. Build details remain collapsed under **Diagnostics** and can be copied.
 - The workbench checks on first use each local calendar day. A dot on **Help** opens the matching release, and **Dismiss this version** hides its reminder. In **Versions and updates**, turning off **Automatically check for updates** still allows manual checks. The browser stores these choices per signed-in account and site.
-- The history filters show published Stable, RC and Daily records. Selecting another channel changes the list being browsed. Stable installations follow GitHub’s designated latest stable version. Daily installations compare the numeric base version, snapshot date and revision. RC installations follow higher RC numbers on the same release line and can move to the matching final release.
+- The history filters show published Stable, RC and Daily records. Selecting another channel changes the list being browsed. Stable installations follow GitHub’s designated latest stable version. Daily installations compare the numeric base version, snapshot date and revision. The RC channel includes formal prereleases such as `beta.2` and `rc.1`. It recommends newer prereleases on the same release line (for example, `beta.2` → `beta.10` → `rc.1`) and the matching final release when available.
 - The backend fetches public GitHub metadata anonymously. `GET /api/v1/releases?view=history` reads a bounded window of versioned releases and omits rolling pointers, drafts and Dev builds. A partial window is identified in the UI. Existing clients can continue to call `GET /api/v1/releases` for the stable-only response.
 - If a check fails or the administrator disables checks, the local version remains visible. A previously fetched catalog may still be available for reading. Use the permanent **GitHub Releases** link for the full public history.
 
@@ -35,7 +35,7 @@ CLI asset download tag.
 
 After deploying and logging in, open **Help → Versions and updates** or `/about` on the actual
 Web endpoint. Compare the displayed version with `product_version` in the
-verified `release-manifest.json`. An RC shows its numbered `X.Y.Z-rc.N` version, and a Daily shows its full
+verified `release-manifest.json`. The RC channel shows the full prerelease version, such as `X.Y.Z-rc.N`, and a Daily shows its full
 `X.Y.Z-daily.YYYYMMDD[.REVISION]` identity. The first snapshot for a date has no
 revision suffix; the next accepted snapshot uses `.2`. Expand Diagnostics to compare frontend
 and backend build identities against their own entries in that release record,

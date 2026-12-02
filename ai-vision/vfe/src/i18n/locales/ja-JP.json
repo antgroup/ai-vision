@@ -38,9 +38,9 @@
     "installCLIText": "aiv が未インストールの場合にデプロイ先で実行します。公式インストーラーは ~/.local/bin に配置し、Bash または zsh の PATH を設定します。導入済みであれば下の手順に進めます。",
     "otherPlatforms": "Windows リモートクライアント",
     "teamConfig": "{{vars}} の 5 サービスのイメージダイジェストと AIVISION_RELEASE_MANIFEST_BASE64 を元の非公開 vars に統合します。イメージ別名、AIV_VAR_*、--var の優先順位を確認し、DB 種別、管理方式、認証情報、ボリューム、ポート、固定の AIVISION_NATIVE_TRACE_HISTORY_START を維持します。外部 DB は元の接続・イメージ方針を保ちます。",
-    "teamSelectors": "元のデプロイディレクトリで、元の名前空間、作業ディレクトリ、統合済みの非公開 vars のパスを入力します。--file を使っていた場合は AIV_BLUEPRINT に元のパスを指定し、組み込みの場合のみ空欄にします。取得方針と上書き値を保持し、作業時間帯に実行します。",
-    "clusterConfig": "固定の Kubernetes 手順は OB Operator 管理の OceanBase CE に対応します。{{vars}} 内の 5 サービスのダイジェストと AIVISION_RELEASE_MANIFEST_BASE64 を元の非公開クラスタ vars に統合します。Secret、PVC、StorageClass、Ingress、DB イメージを維持し、Docker 専用の OB_BACKEND、OB_IMAGE、history-start 等は含めません。",
-    "clusterSelectors": "元の kubeconfig を使用し、Bash で AIV_CONTEXT、AIV_NAMESPACE、AIV_PRIVATE_VARS に元のコンテキスト、名前空間、非公開クラスタ vars を設定します。リリースノートで互換性を確認し元の上書き値を保持します。単一レプリカの再作成でサービスが中断することがあり、失敗したリソースは残ります。",
+    "teamSelectors": "元のデプロイディレクトリで、元の名前空間、作業ディレクトリ、統合済みの非公開 vars のパスを入力します。--file を使っていた場合は AIV_BLUEPRINT に元のパスを指定し、組み込みの場合のみ空欄にします。取得方針と上書き値を保持し、作業時間帯に実行します。表示されたステータスをもとに、ホストで元のコンテナと永続ストレージのマウントを確認します。確認できたら AIV_CONFIRM_EXISTING_NAMESPACE に元の名前空間を再入力します。空欄のまま進むと中止します。",
+    "clusterConfig": "固定の Kubernetes 手順は OB Operator 管理の OceanBase CE に対応します。{{vars}} 内の 5 サービスのダイジェストと AIVISION_RELEASE_MANIFEST_BASE64 を元の非公開クラスタ vars に統合します。既存の Secret、PVC、StorageClass、Ingress と元のデータベースイメージ（OB_IMAGE）を維持します。Docker 専用の OB_BACKEND や history-start などは含めません。",
+    "clusterSelectors": "元の kubeconfig を使用し、Bash で AIV_CONTEXT、AIV_NAMESPACE、AIV_PRIVATE_VARS に元のコンテキスト、名前空間、非公開クラスタ vars を設定します。リリースノートで互換性を確認し元の上書き値を保持します。表示されたステータスをもとに、クラスタで元のワークロードと PVC のバインドを確認します。確認できたら AIV_CONFIRM_EXISTING_NAMESPACE に元の名前空間を再入力します。空欄のまま進むと中止します。単一レプリカの再作成でサービスが中断することがあり、失敗したリソースは残ります。",
     "verify": "AIV_BASE_URL に元の環境の URL を設定します。バージョン API、/about のコンポーネント情報、稼働イメージのダイジェスト、永続ボリュームを照合します。元のアカウントで以前の Trace を確認し、新しい Trace を取り込んで読み戻します。",
     "modes": {
       "personal": "個人版 All-in-One",

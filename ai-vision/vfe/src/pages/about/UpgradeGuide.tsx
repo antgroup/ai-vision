@@ -159,8 +159,14 @@ function castCommands(
     "unset AIV_VAR_INGEST_GATEWAY_IMAGE AIV_VAR_GATEWAY_IMAGE AIV_VAR_DIAGNOSIS_IMAGE AIV_VAR_AGENTLENS_IMAGE",
     "unset AIV_VAR_DATA_BACKEND_IMAGE AIV_VAR_SIGNOZ_IMAGE AIV_VAR_AIVISION_RELEASE_MANIFEST_BASE64",
     'cli="${AIV_RELEASE_DIR:?}/aiv"',
-    `test "$("$cli" --version)" = 'aiv ${version}' &&`,
-    '"$cli" status "${selectors[@]}" &&',
+    `test "$("$cli" --version)" = 'aiv ${version}' || exit 1`,
+    '"$cli" status "${selectors[@]}" || exit 1',
+    'printf "%s\\n" "Verify that the selected resources and persistent storage belong to the existing installation."',
+    "if ! read -r -p 'AIV_CONFIRM_EXISTING_NAMESPACE (blank to stop): ' AIV_CONFIRM_EXISTING_NAMESPACE ||",
+    '   [[ "$AIV_CONFIRM_EXISTING_NAMESPACE" != "$AIV_NAMESPACE" ]]; then',
+    '  printf "%s\\n" "Upgrade stopped. Confirm the original deployment namespace before continuing." >&2',
+    '  exit 1',
+    'fi',
     '"$cli" gauge "${selectors[@]}" --vars-file "${AIV_PRIVATE_VARS:?}" &&',
     '"$cli" cast "${selectors[@]}" --vars-file "$AIV_PRIVATE_VARS" &&',
     '"$cli" status "${selectors[@]}"',
@@ -343,19 +349,15 @@ export function UpgradeGuide({
       code: "command -v aiv && aiv --version",
     })
   }
-  function formatSteps(includeFallback: boolean) {
-    return steps
-      .map(({ text, code, fallback }, index) =>
-        [
-          `${index + 1}. ${text}`,
-          ...(code ? [code] : []),
-          ...(includeFallback && fallback
-            ? [t("legacyPrepare"), fallback]
-            : []),
-        ].join("\n")
-      )
-      .join("\n\n")
-  }
+  const formattedSteps = steps
+    .map(({ text, code, fallback }, index) =>
+      [
+        `${index + 1}. ${text}`,
+        ...(code ? [code] : []),
+        ...(fallback ? [t("legacyPrepare"), fallback] : []),
+      ].join("\n")
+    )
+    .join("\n\n")
   const cachedNotice = cached
     ? [t("cachedNotice", { version: release.version })]
     : []
@@ -372,7 +374,7 @@ export function UpgradeGuide({
       : mode === "custom" || (!supported && mode !== "auto")
         ? t("agentUnsupported")
         : t("agentExecute"),
-    formatSteps(false),
+    formattedSteps,
   ].join("\n\n")
   const content =
     method === "agent"
@@ -384,7 +386,7 @@ export function UpgradeGuide({
           ...(cliInstaller && supported && (team || mode === "kubernetes")
             ? [t("installCLITitle"), t("installCLIText"), cliInstaller]
             : []),
-          formatSteps(true),
+          formattedSteps,
           guides[mode],
         ].join("\n\n")
   return (

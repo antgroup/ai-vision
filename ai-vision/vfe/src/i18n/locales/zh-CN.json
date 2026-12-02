@@ -38,9 +38,9 @@
     "installCLIText": "尚未安装 aiv 时，在部署主机上运行。官方安装器会安装到 ~/.local/bin 并为 Bash 或 zsh 配置 PATH。已安装的用户可以直接进入下方步骤。",
     "otherPlatforms": "Windows 远程客户端",
     "teamConfig": "将 {{vars}} 中的五个服务镜像摘要和 AIVISION_RELEASE_MANIFEST_BASE64 合并进原私有 vars。核对镜像键别名、AIV_VAR_* 及 --var 的覆盖优先级。保留数据库类型、托管方式、凭据、卷、端口和固定的 AIVISION_NATIVE_TRACE_HISTORY_START；外部数据库沿用原连接和镜像策略。",
-    "teamSelectors": "在原部署目录输入原 namespace、workdir 和已合并的私有 vars 路径。若原来使用 --file，请在 AIV_BLUEPRINT 输入同一蓝图路径；仅使用内置蓝图时留空。保留原拉取策略及覆盖项，核对配置后在维护窗口执行。",
-    "clusterConfig": "固定 Kubernetes 路径支持 OB Operator 管理的 OceanBase CE。将 {{vars}} 中五个服务镜像摘要和 AIVISION_RELEASE_MANIFEST_BASE64 合并到原集群私有 vars。保留原 Secrets、PVC、存储类、入口及数据库镜像；跳过 Docker 专用的 OB_BACKEND、OB_IMAGE 和 history-start 等字段。",
-    "clusterSelectors": "使用原 kubeconfig，在 Bash 中将 AIV_CONTEXT、AIV_NAMESPACE、AIV_PRIVATE_VARS 分别设为原集群上下文、命名空间和私有集群 vars。核对发布说明与集群兼容性，保留原覆盖参数。单副本重建可能中断服务，失败资源会保留。",
+    "teamSelectors": "在原部署目录输入原 namespace、workdir 和已合并的私有 vars 路径。若原来使用 --file，请在 AIV_BLUEPRINT 输入同一蓝图路径；仅使用内置蓝图时留空。保留原拉取策略及覆盖项，并在维护窗口执行。查看状态输出，在部署主机核对原容器和持久化挂载。确认无误后，在 AIV_CONFIRM_EXISTING_NAMESPACE 再输入原命名空间。留空可停止。",
+    "clusterConfig": "固定 Kubernetes 路径支持 OB Operator 管理的 OceanBase CE。将 {{vars}} 中五个服务镜像摘要和 AIVISION_RELEASE_MANIFEST_BASE64 合并到原集群私有 vars。保留原有的 Secrets、PVC、存储类和入口配置，并保留原数据库镜像（OB_IMAGE）。跳过 Docker 专用的 OB_BACKEND 和 history-start 等字段。",
+    "clusterSelectors": "使用原 kubeconfig，在 Bash 中将 AIV_CONTEXT、AIV_NAMESPACE、AIV_PRIVATE_VARS 分别设为原集群上下文、命名空间和私有集群 vars。核对发布说明与集群兼容性，保留原覆盖参数。查看状态输出，在集群中核对原工作负载及 PVC 绑定。确认无误后，在 AIV_CONFIRM_EXISTING_NAMESPACE 再输入原命名空间。留空可停止。单副本重建可能中断服务，失败资源会保留。",
     "verify": "将 AIV_BASE_URL 设为原部署的公开访问地址。核对版本接口和 /about 的组件身份、运行镜像摘要及持久卷。用原账号打开升级前记录的 Trace，再写入并读回一条新 Trace。",
     "modes": {
       "personal": "个人版 All-in-One",
