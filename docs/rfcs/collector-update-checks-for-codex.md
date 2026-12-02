@@ -12,9 +12,11 @@ decision_record: null
 
 ## Problem and goals
 
-A macOS user upgraded an AI Vision-managed Codex collector from `0.3.18` to a test build of `0.3.19`. A local check confirmed the installed binary matched the deployment artifact, and the intended Space received a fresh Trace reporting `0.3.19`. The prototype card still displayed “New version available.” Its two version numbers described the deployment's history. A user reading the card could reasonably think their Mac needed another upgrade.
+Once a user has connected Codex to a Space, the Agent card shows “Connected.” If that deployment later starts offering a newer collector, how does the user find out? AI Vision and the collector have independent release cycles. Users need to see when the collector available to them has changed and which versions are involved.
 
-Consider a second Mac in the same Space that still runs `0.3.18`. Both users see the same card, yet each has a different local installation. **Can Phase 1 tell users what their deployment offers on the card and answer “Should I update this Mac?” through a read-only host check?** The decision determines whether Phase 1 needs per-installation reporting. Codex on macOS ARM64 is the first proposed target.
+Phase 1 proposes showing an update on the connected Codex card as soon as the deployment can verify the version change. For example, when the deployment moves from `0.3.18` to `0.3.19`, the user sees “New version available” beside “Connected” and can inspect the version pair on hover or keyboard focus. This display needs no fresh Trace from the user. A user who wants to know whether the update applies to a particular Mac can run a read-only local check. Several Macs can share a Space and use different versions or collection modes.
+
+This proposal covers update visibility for AI Vision-managed Codex collectors, starting with macOS ARM64. Desktop-only onboarding and update or recovery through a host plugin channel are separate workstreams in [issue #79](https://github.com/antgroup/ai-vision/issues/79).
 
 ## Proposal
 
@@ -64,7 +66,7 @@ Before broadening support, test the desktop app on a machine without the Codex C
 
 ## Open questions and related records
 
-1. Is a deployment-level badge plus local self-check sufficient for Phase 1? Would a label such as “Deployment collector updated” better communicate why the badge persists after a host upgrades?
+1. For Phase 1, does an update notice on the connected card, with the previous and current deployment versions on hover or focus, give users enough information to discover a new collector? Is a local check sufficient for users who also need an installation-specific recommendation?
 2. If Phase 1 must show installation source, update owner, observed version and last successful report in AI Vision, how should users select an installation within a shared Space and interpret an old observation?
 3. Can release maintainers supply and verify the applicability rules above for the AI Vision-managed channel? Which evidence would they require before declaring a host version compatible or an update required?
 
