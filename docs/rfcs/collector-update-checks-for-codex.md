@@ -30,7 +30,7 @@ This proposal covers update visibility for AI Vision-managed Codex collectors, s
 
 For example, a release rule may recommend updating a privacy-mode installation of `0.3.18`. The same source version in full mode can be `unaffected` by that rule. Matching the target version and digest yields `on_target`. A matching rule yields `recommended` or `required` according to its urgency. Missing evidence or a conflicting digest yields `unknown` and a reason to verify the installation. These outcomes describe the selected deployment's offer. Compatibility with a particular Codex host release needs its own evidence.
 
-**Prototype on the test deployment.** The badge is visible without opening connection details. The second screenshot shows the version pair on hover.
+**Proposed card interaction.** The first image illustrates what a user sees when opening the Agent page. The second illustrates the detail available on hover or keyboard focus.
 
 ![Connected Codex card with a new-version badge](https://raw.githubusercontent.com/zclonely/ai-vision/0a7e87ccf8447dfd82730bce1437905db3c2d202/collector-update/offer-card.png)
 
@@ -54,15 +54,16 @@ An eventual AI Vision-managed update should preserve Space and collection settin
 
 ## Validation and implementation scope
 
-The fork prototype ran on a Linux amd64 test deployment with one macOS ARM64 host. The following observations concern a locally built test artifact. The upstream design decision and release are pending.
+Phase 1 covers update discovery in AI Vision and an on-demand check for an AI Vision-managed Codex installation on macOS ARM64. Use the following scenarios to evaluate an implementation.
 
-| Scenario | Observed result |
+| Scenario | Acceptance criterion |
 | --- | --- |
-| Baseline, promotion and restart | The first verified `0.3.18` offer showed no badge. Promotion to test `0.3.19` showed the version pair on hover and keyboard focus. Restarting with the same artifact preserved the pair. |
-| Read-only policy checks | The original privacy-mode installation returned `recommended`. An isolated full-mode configuration returned `unaffected`. Missing mode or a modified binary returned `unknown`. |
-| Upgrade on the actual Mac | After installing the test build, the local check returned `on_target`. After the user trusted the updated hooks, two interactive CLI sessions produced Traces reporting `0.3.19` in privacy mode. The deployment badge persisted after the local upgrade. A separate non-interactive run completed without a matching Trace in the verification window. |
+| First connection and later release | Establish a baseline with a verified collector. When a newer collector becomes available in the same deployment, opening the Agent page shows the notice beside “Connected,” even if the host has been idle. Hover or keyboard focus reveals the two deployment versions. Escape dismisses the tooltip. |
+| Restart, rollback and missing history | Restarting with the same artifact preserves the recorded transition. A platform-only release creates no new transition. A rollback, a same-version replacement, or unverifiable history produces no upgrade notice. |
+| Two installations in one Space | Both installations see the shared deployment notice. Given a rule that recommends updating a particular source version in privacy mode, the local check returns `recommended` for that installation and `unaffected` for the same version in full mode. A matching required-update rule returns `required` with its reason. |
+| Matching or incomplete installation evidence | An installed version and digest that match the offered artifact yield `on_target`. An unreadable collection mode or a binary that conflicts with its installation record yields `unknown` with a reason. The check preserves the installation and its settings. |
 
-Before broadening support, test the desktop app on a machine without the Codex CLI, CLI-only and mixed installations, host-managed plugin updates, rollback and other OS/architecture combinations. Each installation or recovery path needs a fresh test Trace in the intended Space. The interactive CLI observations cover one execution path on the test Mac.
+Desktop-only onboarding, updates through host-managed plugin channels, recovery, and support for other platforms need separate validation. For future installation or recovery work, validate each supported path with a fresh test Trace in the intended Space.
 
 ## Open questions and related records
 
@@ -70,4 +71,4 @@ Before broadening support, test the desktop app on a machine without the Codex C
 2. If Phase 1 must show installation source, update owner, observed version and last successful report in AI Vision, how should users select an installation within a shared Space and interpret an old observation?
 3. Can release maintainers supply and verify the applicability rules above for the AI Vision-managed channel? Which evidence would they require before declaring a host version compatible or an update required?
 
-The onboarding, update guidance and recovery workstreams originated in [upstream issue #79](https://github.com/antgroup/ai-vision/issues/79). The [fork prototype and test deployment observations](https://github.com/zclonely/ai-vision/pull/1#issuecomment-7306592872) provide evidence for the update-guidance discussion. The [prototype tracking issue](https://github.com/zclonely/ai-vision/issues/2) records the fork work.
+[Issue #79](https://github.com/antgroup/ai-vision/issues/79) describes the broader goals for desktop onboarding, collector updates and recovery.
