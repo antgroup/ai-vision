@@ -82,16 +82,65 @@ test('uses host-authoritative settlement, retains per-response usage and dedupli
   assert.equal(sent.length, 1);
 });
 
-test('desktop can settle an observed turn without CLI or host database; failed ingest can retry', async t => {
-  const { opts, sent, event } = await lab(t);
-  event('turn.started');
-  event('turn.finished', 'aborted');
-  await assert.rejects(drainNative({ ...opts, send: async () => { throw Error('offline'); } }), /offline/);
-  assert.equal(await drainNative(opts), 0);
-  assert.equal(sent[0].status, 'cancelled');
-  assert.equal(sent[0].request.resourceSpans[0].scopeSpans[0].spans.length, 1);
-  assert.equal(await drainNative(opts), 0);
-  assert.equal(sent.length, 1);
+test('a rejected native turn backs off across drains while later Desktop turns still export', async t => {
+  const { opts, sid, now, config } = await lab(t);
+  let clock = now;
+  t.mock.method(Date, 'now', () => clock);
+  const complete = (turnId, status) => {
+    for (const type of ['turn.started', 'turn.finished']) {
+      assert.equal(observeDesktop({ sessionId: sid, turnId, type, status }, { ...opts, now: clock }), true);
+    }
+  };
+  complete('first', 'aborted');
+  clock++;
+  complete('second', 'finished');
+  const filename = join(dirname(opts.ingestConfig), 'native', bindingAt(opts.ingestConfig).key + '.sqlite');
+  const db = new DatabaseSync(filename);
+  t.after(() => db.close());
+  // An upgraded Beta ledger can already contain pending turns.
+  db.exec('DROP TABLE IF EXISTS delivery_retries');
+  const attempts = [];
+  let rejecting = true;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === config.base_url + '/openapi/v1/ingest-tokens') {
+      const claims = { v: 2, sp: config.space_id, aid: config.agent_uuid, ap: 'MiniMaxCode', u: 'fixture-user' };
+      const token = Buffer.from(JSON.stringify(claims)).toString('base64url') + '.fixture';
+      return Response.json({ code: 0, data: { ...config, token, expires_in: 120 } });
+    }
+    assert.equal(url, config.endpoint + '/v1/traces');
+    const spans = JSON.parse(options.body).resourceSpans[0].scopeSpans[0].spans;
+    const root = attrs(spans[0]);
+    attempts.push(root['agentic.turn.id']);
+    if (root['agentic.turn.id'] === 'first') {
+      if (rejecting) return new Response(null, { status: 413 });
+      assert.equal(root['error.type'], 'cancelled');
+      assert.equal(spans.length, 1);
+    }
+    return Response.json({});
+  });
+  const drain = () => drainNative({ ...opts, send: undefined });
+  assert.ok(await drain() > 0);
+  assert.deepEqual(attempts, ['first', 'second']);
+
+  const retry = () => db.prepare('SELECT attempts,next_ms FROM delivery_retries WHERE session=? AND turn=?').get(sid, 'first');
+  const firstDelay = retry().next_ms - clock;
+  assert.ok(firstDelay > 0);
+  assert.equal(retry().attempts, 1);
+  complete('third', 'finished');
+  await drain();
+  assert.deepEqual(attempts, ['first', 'second', 'third']);
+  clock = retry().next_ms;
+  await Promise.all([drain(), drain()]);
+  assert.deepEqual(attempts, ['first', 'second', 'third', 'first']);
+  assert.equal(retry().attempts, 2);
+  assert.ok(retry().next_ms - clock > firstDelay);
+
+  rejecting = false;
+  clock = retry().next_ms;
+  await Promise.all([drain(), drain()]);
+  assert.equal(await drain(), 0);
+  assert.deepEqual(attempts, ['first', 'second', 'third', 'first', 'first']);
+  assert.equal(retry(), undefined);
 });
 
 test('the launcher owns its observed turn even when MiniMax strips the launcher environment variable', async t => {
@@ -108,6 +157,49 @@ test('the launcher owns its observed turn even when MiniMax strips the launcher 
   assert.equal(await drainNative(opts), 0);
   assert.equal(await exportLauncherTurn(trace, launcher, 'privacy'), false);
   assert.deepEqual(sent, [trace]);
+});
+
+test('a worker that lost its turn lease cannot post or postpone a replacement delivery', async t => {
+  const { opts, now, event } = await lab(t);
+  let clock = now;
+  t.mock.method(Date, 'now', () => clock);
+  event('turn.started');
+  event('turn.finished', 'finished');
+  const first = Promise.withResolvers();
+  const replacement = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  let oldAuthorized;
+  const previous = drainNative({ ...opts, send: async (_trace, _path, authorized) => {
+    first.resolve();
+    await resume.promise;
+    oldAuthorized = authorized();
+    throw new Error('Stale worker');
+  } });
+  await first.promise;
+  clock += 31000;
+  const current = drainNative({ ...opts, send: async (_trace, _path, authorized) => {
+    replacement.resolve();
+    await finish.promise;
+    assert.equal(authorized(), true);
+  } });
+  await replacement.promise;
+  resume.resolve();
+  assert.ok(await previous > 0);
+  assert.equal(oldAuthorized, false);
+  finish.resolve();
+  assert.equal(await current, 0);
+  assert.equal(await drainNative(opts), 0);
+});
+
+test('a terminal ledger row without a usable trace does not keep a worker polling', async t => {
+  const { opts, event, sent } = await lab(t);
+  event('turn.started');
+  event('turn.finished', 'finished');
+  const db = new DatabaseSync(join(dirname(opts.ingestConfig), 'native', bindingAt(opts.ingestConfig).key + '.sqlite'));
+  try { db.exec("UPDATE turns SET first_ms='unknown'"); } finally { db.close(); }
+  assert.equal(await drainNative(opts), 0);
+  assert.deepEqual(sent, []);
 });
 
 test('rotating or removing a grant does not export the previous installation’s pending turn', async t => {

@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { readSessionRows } from './history.mjs';
-import { acquireWorker, bindingAt, bindingFrom, cleanLedger, hostModelTimings, hostTerminal, openHost, openLedger, rememberTurn } from './native-store.mjs';
+import { acquireWorker, bindingAt, bindingFrom, cleanLedger, deferDelivery, hostModelTimings, hostTerminal, openHost, openLedger, rememberTurn } from './native-store.mjs';
 import { buildTrace, exportTrace } from './telemetry.mjs';
 
 const pluginId = 'aivision-minimax';
@@ -156,21 +156,40 @@ export function launcherMode(options, session, turn) {
   finally { db.close(); }
 }
 
-async function deliver(db, trace, paths, send, launcher, stillAuthorized) {
-  const args = [trace.sessionId, trace.turnId];
+async function deliver(db, paths, { session, turn, getTrace, send, launcher = false, stillAuthorized }) {
   const now = Date.now();
+  let lease = now + 30000;
   const changed = db.prepare(`UPDATE turns SET lease_until=? WHERE session=? AND turn=?
-      AND sent_ms IS NULL AND lease_until < ? AND (? OR owner_pid IS NULL)`)
-    .run(now + 30000, ...args, now, launcher ? 1 : 0).changes;
+      AND sent_ms IS NULL AND lease_until < ? AND (? OR (owner_pid IS NULL AND NOT EXISTS (
+        SELECT 1 FROM delivery_retries r WHERE r.session=turns.session AND r.turn=turns.turn AND r.next_ms > ?
+      )))`).run(lease, session, turn, now, launcher ? 1 : 0, now).changes;
   if (!changed) return false;
   try {
     if (!stillAuthorized()) return false;
-    await send(trace, paths.ingestConfig, stillAuthorized);
-    db.prepare('UPDATE turns SET sent_ms=?,owner_pid=NULL WHERE session=? AND turn=?').run(Date.now(), ...args);
-    db.prepare('DELETE FROM tools WHERE session=? AND turn=?').run(...args);
+    const trace = await getTrace();
+    if (!trace) return;
+    // Reading a long host history can outlive the original lease. Only its
+    // current owner may renew it for the bounded token exchange and OTLP POST.
+    const renewed = Date.now() + 30000;
+    if (!db.prepare('UPDATE turns SET lease_until=? WHERE session=? AND turn=? AND lease_until=? AND sent_ms IS NULL')
+      .run(renewed, session, turn, lease).changes) return false;
+    lease = renewed;
+    const canSend = config => stillAuthorized(config) && !!db.prepare(
+      'SELECT 1 FROM turns WHERE session=? AND turn=? AND lease_until=? AND sent_ms IS NULL'
+    ).get(session, turn, lease);
+    await send(trace, paths.ingestConfig, canSend);
+    const marked = db.prepare('UPDATE turns SET sent_ms=?,owner_pid=NULL WHERE session=? AND turn=? AND lease_until=?')
+      .run(Date.now(), session, turn, lease).changes;
+    if (!marked) return false;
+    db.prepare('DELETE FROM delivery_retries WHERE session=? AND turn=?').run(session, turn);
+    db.prepare('DELETE FROM tools WHERE session=? AND turn=?').run(session, turn);
     return true;
+  } catch (error) {
+    if (launcher) throw error;
+    deferDelivery(db, session, turn, lease, Date.now());
+    return false;
   } finally {
-    db.prepare('UPDATE turns SET lease_until=0 WHERE session=? AND turn=?').run(...args);
+    db.prepare('UPDATE turns SET lease_until=0 WHERE session=? AND turn=? AND lease_until=?').run(session, turn, lease);
   }
 }
 
@@ -185,7 +204,8 @@ export async function exportLauncherTurn(trace, options, mode) {
       const current = allowedLauncherMode(options, db, trace.sessionId, trace.turnId);
       return !!current && (mode === 'privacy' || current === 'full');
     };
-    return await deliver(db, trace, paths, options.send ?? exportTrace, true, stillAuthorized);
+    return await deliver(db, paths, { session: trace.sessionId, turn: trace.turnId, launcher: true,
+      getTrace: () => trace, send: options.send ?? exportTrace, stillAuthorized });
   } finally {
     db.close();
   }
@@ -222,9 +242,14 @@ export async function drainNative(options = {}) {
       db.prepare("UPDATE turns SET mode='privacy' WHERE sent_ms IS NULL AND owner_pid IS NULL AND mode='full'").run();
     }
     host = openHost(paths.profile);
-    const pending = db.prepare('SELECT * FROM turns WHERE sent_ms IS NULL ORDER BY first_ms').all();
+    const pending = db.prepare(`SELECT turns.*, r.next_ms FROM turns
+      LEFT JOIN delivery_retries r USING(session, turn) WHERE sent_ms IS NULL ORDER BY first_ms`).all();
     let watch = 0;
     for (const row of pending) {
+      if (row.lease_until >= now || row.next_ms > now) {
+        watch++;
+        continue;
+      }
       if (ownerAlive(row.owner_pid)) {
         watch++;
         continue;
@@ -244,7 +269,6 @@ export async function drainNative(options = {}) {
         if (now - row.seen_ms < 30000) watch++;
         continue;
       }
-      const rows = await readSessionRows(paths.profile, row.session);
       const mode = row.mode === 'full' && consent === 'full' ? 'full' : 'privacy';
       const stillAuthorized = config => {
         if (config && bindingFrom(config)?.key !== binding.key) return false;
@@ -252,11 +276,16 @@ export async function drainNative(options = {}) {
         return current?.key === binding.key && (mode === 'privacy' || (nativeMode(current) === 'full' &&
           db.prepare('SELECT mode FROM turns WHERE session=? AND turn=?').get(row.session, row.turn)?.mode === 'full'));
       };
-      const trace = buildTrace({
-        events: eventsFor(db, row, terminal), rows, diagnostics: hostModelTimings(host, row.session, row.turn, rows),
-        collectionMode: mode, trigger: row.desktop ? 'interactive' : 'unknown',
-      });
-      if (trace && !await deliver(db, trace, paths, options.send ?? exportTrace, false, stillAuthorized)) watch++;
+      const getTrace = async () => {
+        const rows = await readSessionRows(paths.profile, row.session);
+        return buildTrace({
+          events: eventsFor(db, row, terminal), rows, diagnostics: hostModelTimings(host, row.session, row.turn, rows),
+          collectionMode: mode, trigger: row.desktop ? 'interactive' : 'unknown',
+        });
+      };
+      const sent = await deliver(db, paths, { session: row.session, turn: row.turn, getTrace,
+        send: options.send ?? exportTrace, stillAuthorized });
+      if (sent === false) watch++;
     }
     return watch;
   } finally {

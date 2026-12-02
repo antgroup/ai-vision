@@ -42,6 +42,7 @@ export interface ConfigGuideV2 {
   preview?: boolean
   plugin_key?: string
   host?: string
+  windows_cli_install?: boolean
   minimax_desktop?: { url: string; sha256: string }
   native_relay_onboarding?: {
     enabled: boolean

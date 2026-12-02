@@ -21,25 +21,31 @@ function installPlatforms(guide: ConfigGuideV2, section: SetupStepsSection) {
   const platforms = Object.entries(section.platforms)
   if (!BUILTIN_PLUGIN_KEYS.has(guide.plugin_key ?? "")) return platforms
 
+  const windowsCli =
+    guide.plugin_key === "minimax-code" &&
+    (guide.windows_cli_install ?? Boolean(section.platforms.Windows))
+  const isPluginConnect = ({ command }: { command: string }) => {
+    const [cli, action, plugin] = command.trimStart().split(/\s+/, 3)
+    return cli === "aiv" && action === "connect" && plugin === guide.plugin_key
+  }
+  // Older MiniMax guides were seeded with only the macOS/Linux command.
+  // The aiv connect invocation also works in PowerShell. Keep Unix-only steps out.
+  if (windowsCli && !section.platforms.Windows) {
+    const cli = section.platforms["macOS/Linux"]?.modes.cli
+    const steps = cli?.steps.filter(isPluginConnect)
+    if (cli && steps?.length) {
+      platforms.push(["Windows", { modes: { cli: { ...cli, steps } } }])
+    }
+  }
   return platforms.flatMap(([name, config]) => {
-    if (
-      name !== "Windows" ||
-      (guide.plugin_key === "minimax-code" && guide.minimax_desktop)
-    ) {
+    if (name !== "Windows" || windowsCli) {
       return [[name, config] as const]
     }
 
     // Remove unsupported CLI steps without discarding other saved instructions.
     const modes = Object.entries(config.modes)
       .map(([key, mode]) => {
-        const steps = mode.steps.filter(({ command }) => {
-          const [cli, action, plugin] = command.trimStart().split(/\s+/, 3)
-          return !(
-            cli === "aiv" &&
-            action === "connect" &&
-            plugin === guide.plugin_key
-          )
-        })
+        const steps = mode.steps.filter((step) => !isPluginConnect(step))
         return [key, { ...mode, steps }] as const
       })
       .filter(([, mode]) => mode.steps.length > 0)

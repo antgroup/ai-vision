@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { bindings, parseGrant } from '../miniapp/node/binding.mjs';
 import { desktopObserver, desktopProfile } from '../miniapp/node/server.mjs';
+import { exportTrace } from '../telemetry.mjs';
 
 const grant = {
   base_url: 'https://vision.example.test', agent_uuid: '126f2806-2211-4b2d-8067-8041139efe72',
@@ -132,6 +133,42 @@ test('a rejected installation authorization can be replaced without leaving a pe
     await assert.rejects(store.exchange(grant), { code: 'invalid_installation_grant' });
     assert.deepEqual(await store.status(), { pending: null, binding: null });
   }
+});
+
+test('a desktop binding exports to the consented endpoint with an explicit default HTTPS port', async t => {
+  const { store, ingestConfig } = await fixture(t);
+  const endpoint = 'https://collector.example.test:443/ingest/';
+  const claims = { v: 2, sp: grant.space_id, aid: grant.agent_uuid, ap: 'MiniMaxCode', u: 'fixture-user' };
+  const token = Buffer.from(JSON.stringify(claims)).toString('base64url') + '.fixture';
+  let refreshEndpoint;
+  const exported = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.endsWith('/exchange')) {
+      return reply({ ...grant, agent_credential: credential, agent_product: 'MiniMaxCode', endpoint });
+    }
+    if (url.endsWith('/installation-complete')) {
+      return reply({ ...grant, status: 1 });
+    }
+    if (url.endsWith('/ingest-tokens')) {
+      assert.equal(options.headers.Authorization, 'Bearer ' + credential);
+      return reply({ ...grant, endpoint: refreshEndpoint, token, expires_in: 300 });
+    }
+    exported.push(url);
+    assert.equal(options.headers.Authorization, 'Bearer ' + token);
+    return Response.json({});
+  });
+  await store.exchange(grant);
+  await store.activate();
+  const trace = { request: { resourceSpans: [{ scopeSpans: [{ spans: [{ attributes: [] }] }] }] } };
+  for (const changed of ['https://elsewhere.example.test/ingest', 'https://collector.example.test:8443/ingest',
+    'https://collector.example.test/other']) {
+    refreshEndpoint = changed;
+    await assert.rejects(exportTrace(trace, ingestConfig), /authentication unavailable/);
+  }
+  assert.deepEqual(exported, []);
+  refreshEndpoint = endpoint;
+  await exportTrace(trace, ingestConfig);
+  assert.deepEqual(exported, ['https://collector.example.test/ingest/v1/traces']);
 });
 
 test('desktop refuses to overwrite or disconnect an existing installer binding', async t => {

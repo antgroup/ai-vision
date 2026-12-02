@@ -5,7 +5,12 @@ const agentUuid = "33333333-3333-4333-8333-333333333333"
 const spaceUuid = "44444444-4444-4444-8444-444444444444"
 const publicUrl = "https://vision.example.test"
 const appName = "DeepSeek Harness"
-type SavedGuide = "linux-only" | "windows-and-unix" | "minimax-native"
+type SavedGuide =
+  | "linux-only"
+  | "windows-and-unix"
+  | "minimax-native"
+  | "minimax-cli-only"
+  | "minimax-legacy-windows"
 
 async function mockFleet(
   page: Page,
@@ -16,7 +21,7 @@ async function mockFleet(
   } = {}
 ) {
   const linuxOnly = options.savedGuide === "linux-only"
-  const minimax = options.savedGuide === "minimax-native"
+  const minimax = options.savedGuide?.startsWith("minimax") === true
   const name = minimax
     ? "MiniMax Code"
     : options.hermes
@@ -107,7 +112,9 @@ async function mockFleet(
             steps: [
               {
                 title: "安装",
-                command: `aiv connect ${plugin} --installation-token '{installationToken}'`,
+                command: minimax
+                  ? "aiv connect minimax-code --base-url '{baseUrl}' --space-id '{spaceId}' --agent-uuid '{agentUuid}' --installation-token '{installationToken}'"
+                  : `aiv connect ${plugin} --installation-token '{installationToken}'`,
               },
             ],
           },
@@ -131,13 +138,23 @@ async function mockFleet(
           ...(minimax
             ? {
                 preview: true,
-                minimax_desktop: {
-                  url: "/api/public/onboarding/plugins/minimax-code/0.1.0/aivision-minimax-0.1.0.zip",
-                  sha256: "a".repeat(64),
-                },
+                ...(options.savedGuide === "minimax-legacy-windows"
+                  ? {}
+                  : {
+                      windows_cli_install:
+                        options.savedGuide === "minimax-cli-only",
+                    }),
+                ...(options.savedGuide === "minimax-native"
+                  ? {
+                      minimax_desktop: {
+                        url: "/api/public/onboarding/plugins/minimax-code/0.1.0/aivision-minimax-0.1.0.zip",
+                        sha256: "a".repeat(64),
+                      },
+                    }
+                  : {}),
               }
             : {}),
-          ...(linuxOnly ? {} : { host: plugin }),
+          ...(linuxOnly ? {} : { host: minimax ? "mcode" : plugin }),
           sections: [
             {
               type: "prerequisites",
@@ -149,7 +166,9 @@ async function mockFleet(
               title: "在 Agent 所在机器安装",
               platforms: {
                 [linuxOnly ? "Linux" : "macOS/Linux"]: install,
-                ...(options.savedGuide === "windows-and-unix"
+                ...(options.savedGuide === "windows-and-unix" ||
+                options.savedGuide === "minimax-native" ||
+                options.savedGuide === "minimax-legacy-windows"
                   ? { Windows: install }
                   : {}),
               },
@@ -240,6 +259,10 @@ test("MiniMax Desktop users download the plugin and copy a scoped grant without 
     "minimax-native",
     "Windows"
   )
+  await expect(dialog.getByText(/不能安装此采集插件/)).toBeVisible()
+  await expect(
+    dialog.getByRole("button", { name: "生成安装命令" })
+  ).toHaveCount(0)
   await dialog.getByRole("tab", { name: "桌面客户端" }).click()
   await expect(
     dialog.getByRole("link", { name: /下载原生插件/ })
@@ -271,6 +294,32 @@ test("MiniMax Desktop users download the plugin and copy a scoped grant without 
     path: testInfo.outputPath("minimax-desktop-market.png"),
   })
 })
+
+for (const guide of ["minimax-cli-only", "minimax-legacy-windows"] as const) {
+  test(`Windows MiniMax CLI can mint its install command without a Desktop ZIP (${guide})`, async ({
+    page,
+  }) => {
+    const { paths, dialog } = await openSavedGuide(page, guide, "Windows")
+    await expect(
+      dialog.getByRole("tab", { name: "Windows", exact: true })
+    ).toHaveAttribute("aria-selected", "true")
+    await expect(dialog.getByRole("tab", { name: "桌面客户端" })).toHaveCount(0)
+    await expect(dialog.locator("code")).toContainText("Get-Command mcode")
+    await expect(dialog.getByText(/不能安装此采集插件/)).toHaveCount(0)
+    await dialog.getByRole("button", { name: "生成安装命令" }).click()
+    await expect(
+      dialog.getByText(
+        `aiv connect minimax-code --base-url '${publicUrl}' --space-id '${spaceUuid}' --agent-uuid '${agentUuid}' --installation-token 'fixture-install-token'`,
+        {
+          exact: true,
+        }
+      )
+    ).toBeVisible()
+    expect(
+      paths.filter((path) => path.endsWith("/installation-tokens"))
+    ).toHaveLength(1)
+  })
+}
 
 test("a Windows browser can only generate a command for a supported Agent host", async ({
   page,

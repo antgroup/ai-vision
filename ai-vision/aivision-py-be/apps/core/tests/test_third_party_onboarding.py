@@ -312,7 +312,8 @@ class ThirdPartyOnboardingTests(SpaceKeyTestCase):
             setup = next(
                 section for section in guide["sections"] if section["type"] == "setup_steps"
             )
-            self.assertNotIn("Windows", setup["platforms"])
+            self.assertTrue(guide["windows_cli_install"])
+            self.assertEqual(setup["platforms"]["Windows"], setup["platforms"]["macOS/Linux"])
             verification = next(
                 section for section in guide["sections"] if section["type"] == "verification"
             )
@@ -384,12 +385,27 @@ class ThirdPartyOnboardingTests(SpaceKeyTestCase):
             self.assertEqual(market_scope_v2(), "ALL")
             self.assertEqual(market_scope_v1(), "ALL")
 
+            # A native-only deployment offers a Desktop ZIP, but no Windows
+            # source-compatible connect script, even for a saved source guide.
+            with patch("apps.core.services.plugin_artifacts.native_onboarding_enabled", return_value=True):
+                entries = browser.get(space_catalog).data["data"]["agent_types"]
+                live = next(row["config_guide"] for row in entries if row["agent_product"] == "MiniMaxCode")
+                self.assertFalse(live["windows_cli_install"])
+                self.assertIn("minimax_desktop", live)
+
             (plugin / version / zip_name).unlink()
             for entries in (browser.get(space_catalog).data["data"]["agent_types"],
                             browser.get("/api/v1/agent-types").data["data"]):
                 item = next(row for row in entries if row["agent_product"] == "MiniMaxCode")
                 self.assertEqual(item["display_scope"], "ALL")
                 self.assertNotIn("minimax_desktop", item["config_guide"])
+                self.assertTrue(item["config_guide"]["windows_cli_install"])
+            darwin_only = {**manifest["downloads"][0], "platform": "darwin", "arch": "arm64"}
+            manifest_path.write_text(json.dumps({**manifest, "downloads": [darwin_only]}))
+            entries = browser.get(space_catalog).data["data"]["agent_types"]
+            live = next(row["config_guide"] for row in entries if row["agent_product"] == "MiniMaxCode")
+            self.assertFalse(live["windows_cli_install"])
+            manifest_path.write_text(json.dumps(manifest))
             artifact.unlink()
             withdrawn = browser.get(space_catalog).data["data"]
             self.assertEqual(market_scope(withdrawn["agent_types"]), "HIDDEN")

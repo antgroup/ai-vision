@@ -47,6 +47,11 @@ export function openLedger(filename, key) {
       PRIMARY KEY(session, turn, id),
       FOREIGN KEY(session, turn) REFERENCES turns(session, turn) ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS delivery_retries (
+      session TEXT NOT NULL, turn TEXT NOT NULL, attempts INTEGER NOT NULL, next_ms INTEGER NOT NULL,
+      PRIMARY KEY(session, turn),
+      FOREIGN KEY(session, turn) REFERENCES turns(session, turn) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS worker (id INTEGER PRIMARY KEY CHECK(id=1), lease_until INTEGER NOT NULL, owner TEXT NOT NULL);
   `);
   db.prepare('ATTACH DATABASE ? AS origins').run(join(dir, 'turn-origins.sqlite'));
@@ -121,6 +126,18 @@ export function cleanLedger(db, now) {
   db.prepare('DELETE FROM turns WHERE (sent_ms IS NULL AND first_ms < ?) OR sent_ms < ?')
     .run(now - day, now - 7 * day);
   db.prepare('DELETE FROM origins.turns WHERE seen_ms < ?').run(now - 7 * day);
+}
+
+// Start at one second and cap the per-turn delay at five minutes. Persist only
+// the schedule, never the failed payload, headers or receiver's error message.
+export function deferDelivery(db, session, turn, lease, now) {
+  db.prepare(`INSERT INTO delivery_retries(session, turn, attempts, next_ms)
+    SELECT ?, ?, 1, ? + 1000 WHERE EXISTS (
+      SELECT 1 FROM turns WHERE session=? AND turn=? AND lease_until=? AND sent_ms IS NULL
+    ) ON CONFLICT(session, turn) DO UPDATE SET
+      next_ms = ? + MIN(300000, 1000 * (1 << MIN(delivery_retries.attempts, 9))),
+      attempts = MIN(delivery_retries.attempts + 1, 10)`)
+    .run(session, turn, now, session, turn, lease, now);
 }
 
 // The host commits this row after its turn (including cancellation). Open only

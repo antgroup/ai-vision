@@ -10,7 +10,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from apps.core.models import AgentTypeConfig
-from apps.core.services.plugin_artifacts import latest_plugin, native_onboarding_enabled, plugins_root, plugin_catalog
+from apps.core.services.plugin_artifacts import latest_plugin, minimax_windows_cli_available, plugins_root, plugin_catalog
 from apps.core.management.commands.configure_signoz_datasource import _validate_endpoint
 
 
@@ -97,12 +97,13 @@ def installation_guide(plugin):
     if plugin.get("host"):
         guide["host"] = plugin["host"]
     if plugin["key"] == "minimax-code":
-        desktop = latest_plugin(plugin, "").get("desktop_download")
-        if desktop:
-            guide["minimax_desktop"] = desktop
+        artifact = latest_plugin(plugin, "")
+        guide["windows_cli_install"] = minimax_windows_cli_available(artifact)
+        if guide["windows_cli_install"]:
             setup = guide["sections"][1]["platforms"]
-            if not native_onboarding_enabled():
-                setup["Windows"] = setup["macOS/Linux"]
+            setup["Windows"] = setup["macOS/Linux"]
+        if desktop := artifact.get("desktop_download"):
+            guide["minimax_desktop"] = desktop
             guide["sections"][2]["steps"][0] = "在 /plugins 中刷新并启用 aivision-minimax，运行含工具调用的任务；也可以使用安装器显示的 mcode exec 启动命令"
     return guide
 

@@ -2,6 +2,11 @@
 import { readFileSync } from "node:fs";
 const tokens = /* @__PURE__ */ new Map();
 const pending = /* @__PURE__ */ new Map();
+function canonicalEndpoint(value) {
+  // Match the URL the HTTP client will use, including its origin and full path.
+  const url = new URL(value);
+  return url.href.replace(/\/$/, "");
+}
 async function getToken(filename, endpoint, configSource) {
   const source = configSource ?? readFileSync(filename, "utf8");
   const config = JSON.parse(source);
@@ -29,7 +34,8 @@ async function getToken(filename, endpoint, configSource) {
       if (!response.ok) throw new Error("AI Vision ingest authentication failed");
       const payload = await response.json();
       const data = payload.data;
-      if (payload.code !== 0 || !data?.token || data.space_id !== config.space_id || data.agent_uuid !== config.agent_uuid || data.endpoint.replace(/\/$/, "") !== config.endpoint.replace(/\/$/, "")) {
+      if (payload.code !== 0 || !data?.token || data.space_id !== config.space_id ||
+          data.agent_uuid !== config.agent_uuid || canonicalEndpoint(data.endpoint) !== canonicalEndpoint(config.endpoint)) {
         throw new Error("AI Vision ingest configuration changed; reinstall to reconnect");
       }
       tokens.set(filename, { token: data.token, expiresAt: Date.now() + data.expires_in * 1e3, config: source });

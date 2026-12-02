@@ -164,15 +164,26 @@ def preview_plugin_available(guide) -> bool:
     return bool(_preview_artifact(guide).get("downloads"))
 
 
+def minimax_windows_cli_available(artifact: dict) -> bool:
+    # Windows x64 aiv uses the source-compatible connect script. Native
+    # installer bundles target macOS and Linux only.
+    if not artifact.get("install_url") or not (plugins_root() / "scripts" / "connect").is_file():
+        return False
+    return any(
+        (item["platform"], item["arch"]) in {("all", "all"), ("windows", "x64")}
+        for item in artifact.get("downloads", [])
+    )
+
+
 def market_display_fields(display_scope, guide):
     # Existing Agent bindings survive withdrawal of one or both preview artifacts.
     if isinstance(guide, dict) and guide.get("preview") is True:
         available = _preview_artifact(guide)
         if not available.get("downloads"):
             display_scope = "HIDDEN"
-        if "minimax_desktop" in guide:
-            guide = dict(guide)
-            guide.pop("minimax_desktop")
+        if guide.get("plugin_key") == "minimax-code":
+            guide = {**guide, "windows_cli_install": minimax_windows_cli_available(available)}
+            guide.pop("minimax_desktop", None)
             if desktop := available.get("desktop_download"):
                 guide["minimax_desktop"] = desktop
     return {"display_scope": display_scope, "config_guide": guide}
