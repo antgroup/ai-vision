@@ -44,10 +44,13 @@ import {
   fetchNativeTraceIOBatch,
   fetchNativeTraceDetail,
   fetchNativeSessionUsageBatch,
-  type NativeUsageItem,
   type NativeTraceSourceSystem,
 } from "./api"
-import type { NativeTraceListItem, NativeIOItem } from "./types"
+import type {
+  NativeSessionDetailResponse,
+  NativeTraceListItem,
+  NativeIOItem,
+} from "./types"
 import { TRACE_LIST_FIELDS } from "./types"
 import { reportedTotal } from "./usage"
 import {
@@ -360,15 +363,12 @@ export interface NativeSessionDetailPanelProps {
     endMs?: number | null
   ) => void
   showHeaderActions?: boolean
-  sessionData?: {
-    sessionId: string
-    traceCount: number
-    traceIds: string[]
-    traces?: NativeTraceListItem[]
-    io?: NativeIOItem[]
-    timeRange?: { from: string; to: string }
-    usage?: NativeUsageItem
-  } | null
+  sessionData?:
+    | (NativeSessionDetailResponse & {
+        traces?: NativeTraceListItem[]
+        io?: NativeIOItem[]
+      })
+    | null
 }
 
 /* ------------------------------------------------------------------ */
@@ -415,6 +415,7 @@ export function NativeSessionDetailPanel({
   const {
     data: sessionResp,
     isLoading: sessionLoading,
+    isFetching: sessionFetching,
     isError,
     error: sessionError,
     refetch,
@@ -473,11 +474,15 @@ export function NativeSessionDetailPanel({
         from: fromTimestamp,
         to: toTimestamp,
       }),
-    enabled: !externalSessionData && Boolean(sessionId && spaceId),
+    enabled:
+      !externalSessionData &&
+      !sessionFetching &&
+      !isError &&
+      Boolean(session && !session.usage && sessionId && spaceId),
     refetchOnWindowFocus: false,
   })
   const usage =
-    externalSessionData?.usage ??
+    session?.usage ??
     usageQuery.data?.data.data.find((item) => item.id === sessionId)
   // 使用 session 真实起止时间查 trace 列表和 IO，避免全局时间过滤器窗口过大
   const detailTimeRange = useMemo(
@@ -661,6 +666,12 @@ export function NativeSessionDetailPanel({
   ])
 
   const totalTokens = reportedTotal(usage)
+  let usageLabel =
+    totalTokens === null
+      ? t("traceLabels.unknown")
+      : Intl.NumberFormat().format(totalTokens)
+  if (!usage && usageQuery.isLoading) usageLabel = t("common.loading")
+  if (!usage && usageQuery.isError) usageLabel = t("traceLabels.unavailable")
 
   const totalDurationMs = useMemo(() => {
     if (traces.length === 0) return null
@@ -940,12 +951,7 @@ export function NativeSessionDetailPanel({
           </Badge>
         )}
         <Badge variant="secondary" className="gap-1 text-xs font-normal">
-          {t("traceLabels.usage")}:{" "}
-          {usageQuery.isError
-            ? t("traceLabels.unavailable")
-            : totalTokens === null
-              ? t("traceLabels.unknown")
-              : Intl.NumberFormat().format(totalTokens)}
+          {t("traceLabels.usage")}: {usageLabel}
         </Badge>
         {usage?.usage && (
           <>
