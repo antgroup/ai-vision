@@ -1,5 +1,10 @@
 import { expect, test, type Page } from "@playwright/test"
 
+import {
+  guideFixture,
+  guideStart,
+  type FixtureState,
+} from "./productGuide.fixtures"
 import { prepare } from "./traceLabs.fixtures"
 
 // The local API fixture intentionally has only Linux amd64 CLI and Personal assets.
@@ -13,18 +18,10 @@ const assets = [
   "all-in-one-manifest.json",
   "aiv-all-in-one-linux-amd64.tar.gz",
 ]
-async function openGuide(page: Page) {
+async function mockVersionUpdates(page: Page) {
   await prepare(page)
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: {
-        writeText: async (value: string) => {
-          document.documentElement.dataset.copied = value
-        },
-      },
-    })
-  })
+  const state: FixtureState = { runs: 0, unexpected: [], guidePending: false }
+  const catalogRequests: string[] = []
   const sha = "a".repeat(40)
   const time = "2026-10-16T08:00:00Z"
   const frontend = {
@@ -66,30 +63,70 @@ async function openGuide(page: Page) {
     },
   }
   await page.route("**/api/**", async (route) => {
-    const pathname = new URL(route.request().url()).pathname
-    if (route.request().method() !== "GET")
+    const request = route.request()
+    const { pathname, search, searchParams } = new URL(request.url())
+    if (request.method() !== "GET")
       throw new Error("Unexpected write: " + pathname)
-    const data = {
-      "/api/v1/auth/me": { user_uuid: "fixture" },
-      "/api/v1/user/me": {
-        user_uuid: "fixture",
-        name: "Guest",
-        email: "guest@example.invalid",
+    if (pathname === "/api/v1/version") {
+      await route.fulfill({ json: { code: 0, data: observation } })
+      return
+    }
+    if (pathname === "/api/v1/releases") {
+      catalogRequests.push(search)
+      await route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            status: "available",
+            latest,
+            releases: [latest],
+            checked_at: time,
+          },
+        },
+      })
+      return
+    }
+    const result = guideFixture(pathname, "GET", null, state, searchParams)
+    await route.fulfill({ status: result.status, json: result.body })
+  })
+  return { catalogRequests, state }
+}
+
+async function openGuide(page: Page) {
+  await mockVersionUpdates(page)
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (value: string) => {
+          document.documentElement.dataset.copied = value
+        },
       },
-      "/api/v1/version": observation,
-      "/api/v1/releases": {
-        status: "available",
-        latest,
-        releases: [latest],
-        checked_at: time,
-      },
-    }[pathname]
-    if (!data) throw new Error("Unexpected API: " + pathname)
-    await route.fulfill({ json: { code: 0, message: "success", data } })
+    })
   })
   await page.goto("/about")
   await page.getByText("Upgrade to 0.6.1", { exact: true }).click()
 }
+
+test("the workbench update hint opens the target release without checking again", async ({
+  page,
+}) => {
+  const { catalogRequests, state } = await mockVersionUpdates(page)
+  await page.goto(guideStart)
+  await page
+    .getByRole("button", { name: "Help, version 0.6.1 is available" })
+    .click()
+  await page
+    .getByRole("menuitem", { name: /Versions and updates.*0\.6\.1/ })
+    .click()
+  await expect(page).toHaveURL(/\/about\?release=0\.6\.1$/)
+  await expect(
+    page.getByText("Upgrade to 0.6.1", { exact: true })
+  ).toBeVisible()
+  expect(catalogRequests).toEqual(["?view=history"])
+  expect(state.unexpected).toEqual([])
+})
+
 test("upgrade guide detects the existing deployment before offering commands", async ({
   page,
 }) => {
