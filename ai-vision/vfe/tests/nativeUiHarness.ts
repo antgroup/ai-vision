@@ -224,6 +224,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
       "components/traces/shared/traceUserInput.ts",
     "./spanContent": "components/traces-otel/spanContent.ts",
     "./spanContent.ts": "components/traces-otel/spanContent.ts",
+    "@/components/traces-otel/spanContent":
+      "components/traces-otel/spanContent.ts",
     "./spanFilters": "components/traces-otel/spanFilters.ts",
     "./spanCostFilter": "components/traces-otel/spanCostFilter.ts",
     "../../features/model-pricing/currency":
@@ -310,6 +312,9 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
       "components/traces/shared/traceMediaOutput.ts",
     "./traceMediaProjection":
       "components/traces/shared/traceMediaProjection.ts",
+    "./TraceImageCard": "components/traces/shared/TraceImageCard.tsx",
+    "./tracePreviewFileName":
+      "components/traces/shared/tracePreviewFileName.ts",
     "./traceMediaText": "components/traces/shared/traceMediaText.ts",
     "./traceEnhancedVisibility":
       "components/traces/shared/traceEnhancedVisibility.ts",
@@ -332,6 +337,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
   }
   const shells = new Set([
     "lucide-react",
+    "@/components/diagnose/TraceDiagnosisHistory",
     "@/components/product-guide/DemoControls",
     "./DashboardCost",
     "@/components/traces/shared/TraceUserInputSummary",

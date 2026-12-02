@@ -11,7 +11,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react"
-import { useSearchParams } from "react-router-dom"
+import { useLocation, useSearchParams } from "react-router-dom"
 import { useQuery, useQueries } from "@tanstack/react-query"
 import {
   ArrowUp,
@@ -367,6 +367,7 @@ export default function TracePage({
   )
 
   // URL params for session/trace linking
+  const { pathname, search } = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const initialView = traceViewFromUrl(searchParams)
   const initialSession = sessionDetailFromUrl(searchParams, {
@@ -497,43 +498,48 @@ export default function TracePage({
 
   // Sync view mode, session, and search keyword to URL params
   useEffect(() => {
-    // Router renders can lag a history write. Use one browser URL snapshot for
-    // restoring and comparing, so an immediate close cannot restore the old session.
-    const next = createLatestSearchParams(searchParams)
-    const currentUrl = next.toString()
-    const urlKeys = traceViewUrlKeys(next)
+    // A drawer can close before React Router delivers the location from opening it.
+    // Wait for that location before interpreting the old URL as history navigation.
+    if (
+      window.location.pathname !== pathname ||
+      window.location.search !== search
+    )
+      return
+
+    const currentUrl = searchParams.toString()
+    const urlKeys = traceViewUrlKeys(searchParams)
     const restoreList = urlKeys.list !== lastSyncedUrlRef.current.list
     const restoreSession = urlKeys.session !== lastSyncedUrlRef.current.session
     if (restoreList || restoreSession) {
       lastSyncedUrlRef.current = urlKeys
       if (restoreList) {
-        const restoredView = traceViewFromUrl(next)
-        const restoredSearch = parseTraceSearch(next)
+        const restoredView = traceViewFromUrl(searchParams)
+        const restoredSearch = parseTraceSearch(searchParams)
         const restoredInput =
           restoredView === "trace" && restoredSearch.type === "input"
             ? restoredSearch.keyword
             : ""
-        const restoredId = next.get("query_traceid") ?? ""
+        const restoredId = searchParams.get("query_traceid") ?? ""
         setInputKeyword(restoredInput)
         setInputKeywordDraft(restoredInput)
         setTraceIdKeyword(restoredId)
         setTraceIdKeywordDraft(restoredId)
-        const sessionKeyword = next.get("query_sessionid") ?? ""
+        const sessionKeyword = searchParams.get("query_sessionid") ?? ""
         setSessionIdKeyword(sessionKeyword)
         setSessionIdKeywordDraft(sessionKeyword)
-        const restoredFilters = parseTraceListFilters(next)
+        const restoredFilters = parseTraceListFilters(searchParams)
         const supported = supportedListFilters(restoredFilters, restoredView)
         setListFilters(supported)
         if (
           JSON.stringify(supported) !== JSON.stringify(restoredFilters) ||
-          hasUnsupportedContentSearch(next, restoredView)
+          hasUnsupportedContentSearch(searchParams, restoredView)
         )
           toast.info(t("traceSearch.traceOnlyFiltersCleared"))
         setView(restoredView)
         setPage(1)
       }
       if (restoreSession) {
-        const target = sessionDetailFromUrl(next, {
+        const target = sessionDetailFromUrl(searchParams, {
           from: fromTimestamp,
           to: toTimestamp,
         })
@@ -542,6 +548,7 @@ export default function TracePage({
       }
       return
     }
+    const next = createLatestSearchParams(searchParams)
     syncTraceViewSearchParams(next, {
       view,
       selectedSessionId,
@@ -560,6 +567,8 @@ export default function TracePage({
     lastSyncedUrlRef.current = traceViewUrlKeys(next)
     setSearchParams(next, { replace: true })
   }, [
+    pathname,
+    search,
     searchParams,
     view,
     selectedSessionId,

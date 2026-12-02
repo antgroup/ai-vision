@@ -20,6 +20,7 @@ import {
   getAgentUuidFromDashboardPath,
   getAgentUuidFromSearch,
   setAgentProductInSearch,
+  shouldSyncAgentUrl,
 } from "@/agents/lib/agentDashboardRoute"
 
 export interface Agent {
@@ -27,6 +28,8 @@ export interface Agent {
   uuid?: string
   agent_name: string
   agent_product: string
+  name?: string
+  custom_name?: string | null
   agent_type_id?: number | null
   runtime_type?: string
   display_name?: string | null
@@ -109,21 +112,6 @@ function clearWorkspaceAgent(workspaceId: string): void {
   } catch {
     // silent
   }
-}
-
-function shouldSyncAgentUrl(pathname: string): boolean {
-  return (
-    pathname === "/" ||
-    pathname === "/dashboard" ||
-    pathname === "/trace" ||
-    pathname === "/trace/compare" ||
-    pathname === "/labs/mcp" ||
-    pathname === "/labs/skill" ||
-    pathname === "/labs/memory" ||
-    pathname === "/badcase" ||
-    pathname === "/diagnosers" ||
-    pathname === "/diagnose-jobs"
-  )
 }
 
 function getAgentValue(agent: Agent): string {
