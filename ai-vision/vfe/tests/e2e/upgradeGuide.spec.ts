@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test"
 
 import {
   guideFixture,
-  guideStart,
+  guideSpace,
   type FixtureState,
 } from "./productGuide.fixtures"
 import { prepare } from "./traceLabs.fixtures"
@@ -112,7 +112,7 @@ test("the workbench update hint opens the target release without checking again"
   page,
 }) => {
   const { catalogRequests, state } = await mockVersionUpdates(page)
-  await page.goto(guideStart)
+  await page.goto(`/access?spaceId=${guideSpace}`)
   await page
     .getByRole("button", { name: "Help, version 0.6.1 is available" })
     .click()
