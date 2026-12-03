@@ -70,8 +70,15 @@ for role, key in roles.items():
     require(obj.get("Id") and labels.get(owner) == ns and labels.get(service) == key, "wrong owner for " + role)
     resources[role] = obj
 
+db_fields = ("DB_ENGINE", "DB_NAME", "DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD")
 if not managed:
-    live = dict(row.split("=", 1) for row in resources["backend"]["Config"]["Env"] if "=" in row)
+    live = {}
+    for row in resources["backend"]["Config"]["Env"]:
+        key, sep, value = row.partition("=")
+        if key in db_fields:
+            require(sep and value and key not in live, "verify the running backend database environment")
+            live[key] = value
+    require(all(key in live for key in db_fields), "verify the running backend database environment")
     if mode == "compose":
         db = identity["database"]
         expected_db = (db["OB_HOST"], db["OB_HOST_PORT"], db["OB_USER"])
@@ -136,7 +143,16 @@ def render_target(overrides):
         run = subprocess.run(args + overrides, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         require(run.returncode == 0, "the target CLI could not render the selected blueprint and settings")
         file = pathlib.Path(folder) / "compose.yaml"
-        # Compose config requires no daemon and resolves the generator's escaped literal dollars.
+        if not managed:
+            # The release CLI escapes each literal dollar for Compose. Read its
+            # private YAML before interpolation; compare locally without logging credentials.
+            target_env = read_blueprint(file).get("services", {}).get("backend", {}).get("environment", {})
+            require(isinstance(target_env, dict), "verify the target backend database environment")
+            for key in db_fields:
+                value = target_env.get(key)
+                require(isinstance(value, str) and "$" not in value.replace("$$", "") and value.replace("$$", "$") == live[key],
+                        "the target backend external database connection differs from the running one (" + key + ")")
+        # Compose config normalizes the target service model without a running daemon.
         version = subprocess.run(["docker", "compose", "version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if version.returncode == 0:
             compose = subprocess.run(["docker", "compose", "--env-file", os.devnull, "--file", str(file),
@@ -154,14 +170,22 @@ def render_target(overrides):
         require("x-aivision" in model, "use the original maintenance procedure for a non-product blueprint")
         for entry in model["services"].values():
             entry["image"] = entry.get("image", "").replace("$$", "$")
-        entry = model["services"]["data-backend"]
-        mounts = []
-        for spec in entry.get("volumes", []):
-            parts = spec.split(":")
-            require(len(parts) in (2, 3), "ambiguous data-backend mount in the target product render")
-            source, target = (v.replace("$$", "$") for v in parts[:2])
-            mounts.append({"source":source, "target":target, "type":"bind" if source.startswith("/") else "volume"})
-        entry["volumes"] = mounts
+        for volume in model.get("volumes", {}).values():
+            if volume and "name" in volume:
+                volume["name"] = volume["name"].replace("$$", "$")
+        for role in ("data-backend", "database", "database-initialize"):
+            if role not in model["services"]:
+                continue
+            entry = model["services"][role]
+            mounts = []
+            for spec in entry.get("volumes", []):
+                parts = spec.split(":") if isinstance(spec, str) else []
+                require(len(parts) in (2, 3) and (len(parts) == 2 or parts[2] in ("ro", "rw")),
+                        "ambiguous mount in the target product render")
+                source, target = (v.replace("$$", "$") for v in parts[:2])
+                mounts.append({"source":source, "target":target, "type":"volume" if source in model.get("volumes", {}) else "bind",
+                               "read_only":len(parts) == 3 and parts[2] == "ro"})
+            entry["volumes"] = mounts
         return model
 
 def read_blueprint(path):
@@ -195,13 +219,30 @@ if original_bp is not None:
                 "use the original maintenance procedure for a component or environment-dependent Docker template")
     signoz = [item for item in original_bp["components"] if item.get("name") == "signoz-ob"]
     require(len(signoz) == 1, "identify the data-backend component in the original blueprint")
-    for spec in signoz[0].get("mounts", []) + signoz[0].get("volumes", []):
-        require_global_template(spec)
+    def check_storage_templates(component):
+        for spec in component.get("volumes", []) + component.get("mounts", []):
+            require_global_template(spec)
+        # The product export projects source, destination and readonly. Docker also
+        # accepts options such as ro and volume-subpath that it cannot represent.
+        for spec in component.get("mounts", []):
+            require(all(field.partition("=")[0] in ("type", "src", "source", "dst", "target", "destination", "readonly")
+                        for field in spec.split(",")), "use the original maintenance procedure for custom Docker mount options")
+    check_storage_templates(signoz[0])
 
     if managed:
         entries = [c for c in original_bp["components"] if c.get("name") == "oceanbase"]
         require(len(entries) == 1, "identify the original database blueprint component")
         require_global_template(entries[0].get("image"))
+        check_storage_templates(entries[0])
+    else:
+        entries = [c for c in original_bp["components"] if c.get("name") == "be"]
+        require(len(entries) == 1, "identify the original backend blueprint component")
+        declared = entries[0].get("env", {})
+        require(isinstance(declared, dict) and all(isinstance(k, str) and "$" not in k for k in declared),
+                "use the original maintenance procedure for dynamically named Docker environment keys")
+        for key in db_fields:
+            require(key in declared, "use the original maintenance procedure for database settings inherited from an env file or image")
+            require_global_template(str(declared[key]))
 
 candidate = render_target(config + (["--var", "OB_IMAGE=" + db_pin] if db_pin else []))
 services = candidate["services"]
@@ -212,10 +253,15 @@ if managed:
         require(service.get("image") == db_pin and platform(service.get("platform") or default_platform) == platform(running_platform),
                 "the target " + role + " service will not use the running database image and platform")
 require("data-backend" in services, "could not identify the target data-backend service")
-target_mounts = [m for m in services["data-backend"].get("volumes", []) if m.get("target") == "/var/lib/signoz"]
-require(len(target_mounts) == 1 and target_mounts[0].get("type") == "bind", "target requires exactly one metastore bind")
-source = pathlib.Path(target_mounts[0]["source"])
+def target_mount(role, destination, kind):
+    matches = [m for m in services[role].get("volumes", []) if m.get("target") == destination]
+    require(len(matches) == 1 and matches[0].get("type") == kind, "target " + role + " requires one " + kind + " at " + destination)
+    require(matches[0].get("read_only", False) is False, "target " + role + " mount must be writable at " + destination)
+    return matches[0]
+
+source = pathlib.Path(target_mount("data-backend", "/var/lib/signoz", "bind")["source"])
 metastore = mount("data-backend", "/var/lib/signoz")
+require(metastore.get("RW") is True, "running metastore mount must be writable")
 require(source.is_absolute() and source.is_dir() and metastore["Type"] == "bind" and
         pathlib.Path(metastore["Source"]).resolve() == source.resolve(), "target metastore bind differs from the running container")
 if mode == "compose":
@@ -231,9 +277,15 @@ if managed:
     for index, (destination, prefix) in enumerate(expected):
         actual = mount("database", destination)
         name = actual.get("Name")
-        require(actual["Type"] == "volume" and name, "database mount is not a named volume")
-        expected_name = prefix + ns if mode == "docker" else identity["volumes"].get("database-data-" + str(index))
-        require(name == expected_name, "unexpected database volume at " + destination)
+        require(actual["Type"] == "volume" and name and actual.get("RW") is True, "running database requires a writable named volume at " + destination)
+        if mode == "compose" or not blueprint:
+            expected_name = prefix + ns if mode == "docker" else identity["volumes"].get("database-data-" + str(index))
+            require(name == expected_name, "unexpected database volume at " + destination)
+        for role in (["database", "database-initialize"] if database == "seekdb" else ["database"]):
+            planned = target_mount(role, destination, "volume")
+            resource = candidate.get("volumes", {}).get(planned.get("source")) or {}
+            require(resource.get("name") == name and not (planned.get("volume") or {}).get("subpath"),
+                    "target " + role + " volume differs from the running database at " + destination)
         require(inspect("volume", name)["Name"] == name, "missing database volume")
 print("Verified existing " + ns + " containers and persistent storage.", file=sys.stderr)
 print(db_pin)`

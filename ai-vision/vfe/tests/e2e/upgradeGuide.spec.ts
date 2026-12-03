@@ -20,7 +20,12 @@ const assets = [
   "all-in-one-manifest.json",
   "aiv-all-in-one-linux-amd64.tar.gz",
 ]
-async function mockVersionUpdates(page: Page, notes = "Changes", rc = false) {
+async function mockVersionUpdates(
+  page: Page,
+  notes = "Changes",
+  rc = false,
+  includeSeekdb = false
+) {
   const target = rc ? "0.6.1-rc.1" : "0.6.1"
   const installed = rc ? "0.6.1-beta.2" : "0.6.0"
   const channel = rc ? "rc" : "stable"
@@ -53,7 +58,7 @@ async function mockVersionUpdates(page: Page, notes = "Changes", rc = false) {
     body: notes,
     url: "https://github.com/antgroup/ai-vision/releases/tag/v" + target,
     published_at: time,
-    assets,
+    assets: includeSeekdb ? [...assets, "release-seekdb.vars.yaml"] : assets,
   }
   const previous = {
     ...latest,
@@ -106,8 +111,8 @@ async function mockVersionUpdates(page: Page, notes = "Changes", rc = false) {
   return { catalogRequests, state }
 }
 
-async function openGuide(page: Page, rc = false) {
-  await mockVersionUpdates(page, "Changes", rc)
+async function openGuide(page: Page, rc = false, includeSeekdb = false) {
+  await mockVersionUpdates(page, "Changes", rc, includeSeekdb)
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -191,6 +196,21 @@ test("the agent can prepare the fixed RC without relying on Skill channel discov
   )
   expect(copied).toContain("SHA256SUMS")
   expect(copied).not.toContain("tar -xzf")
+  const databasePin = "--var OB_IMAGE=<repository@sha256:digest>"
+  expect(copied).toContain(databasePin)
+  for (const mode of ["docker", "compose", "kubernetes"]) {
+    await page.getByLabel("Existing deployment").selectOption(mode)
+    await page.getByRole("button", { name: "Copy prompt" }).click()
+    const selected = await page.locator("html").getAttribute("data-copied")
+    if (mode === "kubernetes") {
+      expect(selected).not.toContain(databasePin)
+    } else {
+      expect(selected).toContain(databasePin)
+      expect(selected).toContain("both gauge and cast")
+      expect(selected).toContain("target image ID and platform")
+    }
+  }
+  await page.getByLabel("Existing deployment").selectOption("auto")
   await page.getByRole("button", { name: "Manual steps" }).click()
   await expect(
     page.getByText(
@@ -316,24 +336,28 @@ for (const mode of ["docker", "compose", "kubernetes"]) {
   test(`copied ${mode} upgrade requires original settings and persistent resources`, async ({
     page,
   }) => {
-    test.setTimeout(90_000)
-    await openGuide(page)
+    test.setTimeout(150_000)
+    await openGuide(page, false, mode !== "kubernetes")
     await page.getByLabel("Existing deployment").selectOption(mode)
     await page.getByRole("button", { name: "Manual steps" }).click()
     const command = page.locator("pre").filter({ hasText: "--target " + mode })
     for (const cli of ["prepare", "legacy"]) {
       await page.getByLabel("aiv on the deployment host").selectOption(cli)
-      await command
-        .locator("..")
-        .getByRole("button", { name: "Copy commands" })
-        .click()
-      const copied = await page.locator("html").getAttribute("data-copied")
-      expect(copied).toBe(await command.textContent())
-      execFileSync(
-        "python3",
-        [resolve("tests/fixtures/upgrade-host.py"), mode],
-        { input: copied!, timeout: 40_000 }
-      )
+      for (const db of mode === "kubernetes" ? ["ce"] : ["ce", "seekdb"]) {
+        if (mode !== "kubernetes")
+          await page.getByLabel("Existing database").selectOption(db)
+        await command
+          .locator("..")
+          .getByRole("button", { name: "Copy commands" })
+          .click()
+        const copied = await page.locator("html").getAttribute("data-copied")
+        expect(copied).toBe(await command.textContent())
+        execFileSync(
+          "python3",
+          [resolve("tests/fixtures/upgrade-host.py"), mode, db],
+          { input: copied!, timeout: 65_000 }
+        )
+      }
     }
   })
 }

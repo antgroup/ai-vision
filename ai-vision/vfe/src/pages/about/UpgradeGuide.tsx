@@ -401,6 +401,7 @@ export function UpgradeGuide({
                 "https://github.com/antgroup/ai-vision/releases/download/" +
                 release.tag_name,
             }),
+            ...(team || mode === "auto" ? [t("agentDockerPreflight")] : []),
             "https://github.com/antgroup/ai-vision/blob/develop/docs/version-info.md#upgrade-an-existing-installation",
             ...(mode === "auto" ? [t("autoSafety")] : []),
             t("agentExecute"),

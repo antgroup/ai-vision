@@ -71,7 +71,8 @@
     "previewPrompt": "查看完整提示词",
     "agentFile": "使用当前部署已保存的有效设置。收到私有 vars 文件时，在主机上比对差异。只有 CLI 明确支持保存参考副本时才归档。",
     "agentSaved": "使用原命名空间最近一次成功部署保存的有效设置。",
-    "agentPrepare": "团队 Docker、Compose 或 Kubernetes 应沿用现有数据库（ce 或 seekdb）。CLI 支持时执行 aiv release prepare --version {{tag}} --database {{database}}，在现有有效配置上仅应用 upgrade.vars.yaml 中的五个镜像和发布清单。勿将早期私有 vars 文件重新应用到运行实例。旧 CLI 或未安装 CLI 时，从 {{source}} 获取 SHA256SUMS、CLI、release-manifest.json 和对应数据库 vars，校验 SHA-256、仓库、精确标签及 CLI 版本，然后用六个 --var 应用固定值。Stable、RC 和 Daily 均按选定标签执行。",
+    "agentPrepare": "按现有数据库（ce 或 seekdb）准备所选版本。CLI 支持时运行 aiv release prepare --version {{tag}} --database {{database}}，用 upgrade.vars.yaml 保存五个服务镜像摘要和发布清单。旧 CLI 从 {{source}} 获取 SHA256SUMS、CLI、release-manifest.json 和对应的数据库 vars，核对哈希、仓库、标签和 CLI 版本，再通过六个 --var 传入这些发布值。保留当前部署设置。",
+    "agentDockerPreflight": "Docker 或 CLI 托管的 Compose 请使用本页该版本、该部署方式的「手动步骤」完成升级前检查。用目标 CLI 渲染原蓝图，核对 SigNoz 数据目录和数据库卷仍使用原来的可写存储。对于托管数据库，根据运行中容器的镜像 ID 找到同仓库的不可变摘要，核对目标镜像 ID 和平台；除六个发布值外，给 gauge 和 cast 都传入 --var OB_IMAGE=<repository@sha256:digest>。对于外部数据库，在主机上核对目标连接与运行中的后端一致。任一项不符或无法核实，均须在执行这两个命令前停下。",
     "freshTerminal": "打开新的 Bash 终端，输入刚才的 CLI 长期安装路径。检查 PATH 命中了该文件，且版本与目标完全一致。"
   },
   "traceDocuments": {

@@ -11,8 +11,28 @@ import sys
 import tempfile
 
 
-DB_PIN = "oceanbase/oceanbase-ce@sha256:" + "d" * 64
 DB_ID = "sha256:" + "b" * 64
+EXT_DB = {
+    "DB_ENGINE": "aivision_backend.db_backends.mysql_connector_oceanbase", "DB_NAME": "aivision",
+    "DB_HOST": "db.example", "DB_PORT": "2881", "DB_USER": "root@aivision", "DB_PASSWORD": "synthetic:$cash$$token",
+}
+EXT_DRIFT = {
+    "external-target-host": ("DB_HOST", "changed.example"),
+    "external-target-password": ("DB_PASSWORD", "changed-secret"),
+    "external-target-name": ("DB_NAME", "other_db"),
+}
+
+
+def database_pin(scenario):
+    image = "seekdb" if scenario.startswith("seekdb-") else "oceanbase-ce"
+    return "oceanbase/" + image + "@sha256:" + "d" * 64
+
+
+def db_storage(scenario, ns):
+    if scenario.startswith("seekdb-"):
+        return [("aivforge-seekdb-data-" + ns, "/var/lib/seekdb")]
+    name = "retained-private-data" if scenario == "blueprint-retained-volume" else "aivforge-ob-data-" + ns
+    return [(name, "/root/ob"), ("aivforge-ob-config-" + ns, "/root/.obd/cluster")]
 
 
 def recording_tool():
@@ -36,9 +56,31 @@ def recording_tool():
                 source = root / "NEW"
             services = {"data-backend":{"volumes":[{"type":"bind", "source":str(source), "target":"/var/lib/signoz"}]}}
             if not scenario.startswith("external"):
-                assert "OB_IMAGE=" + DB_PIN in args
-                services["database"] = {"image": "oceanbase/oceanbase-ce:latest" if scenario=="candidate-db-image-change" else DB_PIN}
-            (output / "compose.yaml").write_text(json.dumps({"services":services}))
+                assert "OB_IMAGE=" + database_pin(scenario) in args
+                services["database"] = {"image": "oceanbase/oceanbase-ce:latest" if scenario=="candidate-db-image-change" else database_pin(scenario)}
+            if scenario.startswith("external"):
+                connection = dict(EXT_DB)
+                if scenario in EXT_DRIFT:
+                    field, value = EXT_DRIFT[scenario]
+                    connection[field] = value
+                services["backend"] = {"environment": {k:v.replace("$", "$$") for k,v in connection.items()}}
+            volumes = {}
+            if "database" in services:
+                mounts = []
+                for i, (name, target) in enumerate(db_storage(scenario, os.environ["TEST_NS"])):
+                    alias = "retained-" + str(i)
+                    volumes[alias] = {"name":"fresh-empty-volume" if scenario == "blueprint-new-db-volume" and i == 0 else name}
+                    mounts.append({"type":"volume", "source":alias, "target":target})
+                services["database"]["volumes"] = mounts
+                if scenario.startswith("seekdb-"):
+                    sources = [dict(m) for m in mounts]
+                    if scenario == "seekdb-new-initializer-volume":
+                        volumes["fresh"] = {"name":"empty-initializer-data"}
+                        sources[0]["source"] = "fresh"
+                    services["database-initialize"] = {**services["database"], "volumes":sources}
+            if scenario == "blueprint-readonly-meta":
+                services["data-backend"]["volumes"][0]["read_only"] = True
+            (output / "compose.yaml").write_text(json.dumps({"services":services, "volumes":volumes}))
         if args[0] == "cast":
             if os.environ["TEST_MODE"] != "kubernetes" and "--file" not in args:
                 assert not Path("blueprint.yaml").exists()
@@ -102,12 +144,12 @@ def recording_tool():
         print("linux/arm64" if scenario == "db-platform-change" else "linux/amd64")
         return
     if args[:2] == ["image", "inspect"]:
-        assert key in (DB_ID, DB_PIN), "a mutable database tag must not be resolved or pulled"
+        assert key in (DB_ID, database_pin(scenario)), "a mutable database tag must not be resolved or pulled"
         foreign = "mirror.example/other/oceanbase@sha256:" + "a" * 64
-        refs = [foreign] if scenario == "unresolved-db-image" else [foreign, DB_PIN]
+        refs = [foreign] if scenario == "unresolved-db-image" else [foreign, database_pin(scenario)]
         if scenario == "ambiguous-db-image":
             refs.append("oceanbase/oceanbase-ce@sha256:" + "f" * 64)
-        image_id = "sha256:" + "0" * 64 if key == DB_PIN and scenario == "different-db-image" else DB_ID
+        image_id = "sha256:" + "0" * 64 if key == database_pin(scenario) and scenario == "different-db-image" else DB_ID
         print(json.dumps([{"Id": image_id, "RepoDigests": refs, "Os": "linux", "Architecture": "amd64"}]))
         return
     if args[0] == "volume":
@@ -122,20 +164,17 @@ def recording_tool():
     mounts = []
     if key in ("signoz-ob", "data-backend"):
         source = root / ("wrong" if scenario == "wrong-bind" else "meta")
-        mounts.append({"Type": "bind", "Source": str(source), "Destination": "/var/lib/signoz"})
+        mounts.append({"Type": "bind", "Source": str(source), "Destination": "/var/lib/signoz", "RW": True})
     if mode == "compose" and key == "diagnosis":
         mounts.append({"Type": "volume", "Name": "aivforge-runtime-" + ns, "Destination": "/run/aivision"})
     if key in ("oceanbase", "database"):
         mounts = [
-            {"Type": "volume", "Name": prefix + ns, "Destination": dest}
-            for prefix, dest in [
-                ("aivforge-ob-data-", "/root/ob"),
-                ("aivforge-ob-config-", "/root/.obd/cluster"),
-            ]
+            {"Type": "volume", "Name": name, "Destination": dest, "RW": True}
+            for name, dest in db_storage(scenario, ns)
         ]
     if scenario == "swapped-volumes" and key in ("oceanbase", "database"):
         mounts[0]["Name"], mounts[1]["Name"] = mounts[1]["Name"], mounts[0]["Name"]
-    db_env = ["DB_HOST=db.example", "DB_PORT=2881", "DB_USER=root@aivision", "DB_PASSWORD=current"]
+    db_env = [key + "=" + value for key, value in EXT_DB.items()]
     print(
         json.dumps(
             [
@@ -144,7 +183,7 @@ def recording_tool():
                     "Image": DB_ID,
                     "State": {"Running": True},
                     "Config": {"Labels": {owner: namespace, role: key}, "Env": db_env,
-                               "Image": DB_PIN if scenario == "pinned-db-image" else "docker.io/oceanbase/oceanbase-ce:latest"},
+                               "Image": database_pin(scenario) if scenario == "pinned-db-image" or scenario.startswith("seekdb-") else "docker.io/oceanbase/oceanbase-ce:latest"},
                     "Mounts": mounts,
                 }
             ]
@@ -173,14 +212,16 @@ def run(command, mode, root, scenario, success):
         state / "meta.json",
         {
             "namespace": ns,
-            "datastoreBackend": "oceanbase",
+            "datastoreBackend": "seekdb" if scenario.startswith("seekdb-") else "oceanbase",
             "blueprint": "(built-in)",
             "containers": {k: k for k in keys},
         },
     )
     values = {"SIGNOZ_METASTORE_DIR": str(root / "meta"), "OB_TENANT_PASSWORD": "current", "IMAGE_PULL": "always"}
+    if scenario.startswith("seekdb-"):
+        values.update(OB_BACKEND="seekdb", OB_USER="root")
     if scenario == "pinned-db-image":
-        values["OB_IMAGE"] = DB_PIN
+        values["OB_IMAGE"] = database_pin(scenario)
     write(state / "vars.json", values)
     write(
         state / ".compose-state.json",
@@ -188,12 +229,11 @@ def run(command, mode, root, scenario, success):
             "namespace": ns,
             "state_dir": str(state),
             "managed": True,
-            "backend": "oceanbase",
+            "backend": values.get("OB_BACKEND", "oceanbase"),
             "metadata_mounts": {"data-backend": str(root / "meta")},
             "volumes": {
                 "runtime": "aivforge-runtime-" + ns,
-                "database-data-0": "aivforge-ob-data-" + ns,
-                "database-data-1": "aivforge-ob-config-" + ns,
+                **{"database-data-" + str(i): name for i, (name, _) in enumerate(db_storage(scenario, ns))},
             },
         },
     )
@@ -207,7 +247,8 @@ def run(command, mode, root, scenario, success):
         write(state / "meta.json", meta)
         current = json.loads((state / "vars.json").read_text())
         current.update(
-            OB_MANAGED="off", OB_HOST="wrong.example" if scenario == "external-stale" else "db.example"
+            OB_MANAGED="off", OB_HOST="wrong.example" if scenario == "external-stale" else "db.example",
+            OB_HOST_PORT=EXT_DB["DB_PORT"], OB_USER=EXT_DB["DB_USER"], OB_TENANT_PASSWORD=EXT_DB["DB_PASSWORD"],
         )
         write(state / "vars.json", current)
         identity = json.loads((state / ".compose-state.json").read_text())
@@ -283,6 +324,10 @@ def run(command, mode, root, scenario, success):
         custom = root / "original.yaml"
         mount = "type=bind,source=${SIGNOZ_METASTORE_DIR},target=/var/lib/signoz"
         target_mount = mount
+        if scenario == "blueprint-readonly-meta":
+            target_mount += ",readonly"
+        if scenario == "blueprint-ro-alias":
+            target_mount += ",ro"
         if scenario == "blueprint-new-source":
             (root / "NEW").mkdir()
             target_mount = mount.replace("${SIGNOZ_METASTORE_DIR}", str(root / "NEW"))
@@ -292,7 +337,11 @@ def run(command, mode, root, scenario, success):
         if os.environ.get("TEST_RELEASE_AIV"):
             subprocess.run([os.environ["TEST_RELEASE_AIV"], "gen", "-o", str(custom)], check=True, capture_output=True)
             source = custom.read_text().replace("SIGNOZ_METASTORE_DIR: ${STATE_DIR}/signoz-metastore", "SIGNOZ_METASTORE_DIR: " + str(root / "meta"))
-            custom.write_text(source.replace(mount, target_mount))
+            source = source.replace(mount, target_mount)
+            if scenario in ("blueprint-new-db-volume", "blueprint-retained-volume"):
+                name = "fresh-empty-volume" if scenario == "blueprint-new-db-volume" else "retained-private-data"
+                source = source.replace("aivforge-ob-data-${NAMESPACE}:/root/ob", name + ":/root/ob")
+            custom.write_text(source)
         else:
             write(custom, {"config": {"vars": {"SIGNOZ_METASTORE_DIR": str(root / "meta")}}, "components": [
                 {"name": "signoz-ob", "mounts": [target_mount]}, {"name": "oceanbase", "image": "${OB_IMAGE}"}]})
@@ -307,11 +356,36 @@ def run(command, mode, root, scenario, success):
             values = json.loads((state / "vars.json").read_text())
             del values["SIGNOZ_METASTORE_DIR"]
             write(state / "vars.json", values)
-            # Exercise the supported no-PyYAML deployment-host path in every run.
-            wrapper = bin_dir / "python3"
-            wrapper.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + ' -S "$@"\n')
-            wrapper.chmod(0o755)
         inputs[2] = str(custom)
+    if scenario in EXT_DRIFT or scenario in ("external-custom-healthy", "external-component-host"):
+        custom = root / "external.yaml"
+        declared = dict(EXT_DB, DB_HOST="${OB_HOST}", DB_PASSWORD="${OB_TENANT_PASSWORD}")
+        if scenario in EXT_DRIFT:
+            field, value = EXT_DRIFT[scenario]
+            declared[field] = value
+        if scenario == "external-component-host":
+            declared["DB_HOST"] = "${OB_HOST}${COMPONENT}"
+        if os.environ.get("TEST_RELEASE_AIV"):
+            subprocess.run([os.environ["TEST_RELEASE_AIV"], "gen", "-o", str(custom)], check=True, capture_output=True)
+            source = custom.read_text()
+            if scenario in EXT_DRIFT or scenario == "external-component-host":
+                field = EXT_DRIFT[scenario][0] if scenario in EXT_DRIFT else "DB_HOST"
+                line = next(line for line in source.splitlines() if line.startswith("      " + field + ": "))
+                source = source.replace(line, "      " + field + ": " + json.dumps(declared[field]), 1)
+            custom.write_text(source)
+        else:
+            write(custom, {"config": {"vars": {"SIGNOZ_METASTORE_DIR": str(root / "meta")}}, "components": [
+                {"name": "signoz-ob", "mounts": ["type=bind,source=${SIGNOZ_METASTORE_DIR},target=/var/lib/signoz"]},
+                {"name": "be", "env": declared}]})
+        meta = json.loads((state / "meta.json").read_text())
+        meta["blueprint"] = str(custom)
+        write(state / "meta.json", meta)
+        inputs[2] = str(custom)
+    if scenario in ("blueprint-config-only", "external-custom-healthy"):
+        # Exercise the Compose-only path on hosts without PyYAML.
+        wrapper = bin_dir / "python3"
+        wrapper.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + ' -S "$@"\n')
+        wrapper.chmod(0o755)
     result = subprocess.run(
         ["bash", "-c", command],
         input="\n".join(inputs) + "\n",
@@ -334,16 +408,31 @@ def run(command, mode, root, scenario, success):
     )
     assert (result.returncode == 0) == success, (mode, scenario, result.stdout, result.stderr)
     calls = [json.loads(line) for line in (root / "calls").read_text().splitlines()]
+    if scenario.startswith("external"):
+        for secret in (EXT_DB["DB_PASSWORD"], EXT_DRIFT["external-target-password"][1]):
+            assert secret not in result.stdout + result.stderr
+        if scenario in EXT_DRIFT or scenario == "external-component-host":
+            message = "original maintenance procedure" if scenario == "external-component-host" else "target backend external database connection"
+            assert message in result.stderr, result.stderr
+            assert not any(name == "aiv" and args[0] == "status" for name, args in calls)
+
     if scenario == "blueprint-db-component-image":
         assert "original maintenance procedure" in result.stderr, (result.stdout, result.stderr)
         assert not any(name == "aiv" and args[0] == "status" for name, args in calls)
     if scenario == "blueprint-new-source":
         assert "Upgrade stopped: target metastore bind differs from the running container" in result.stderr, (result.stdout,result.stderr)
         assert not any(name == "aiv" and args[0] == "status" for name, args in calls)
-    if scenario == "blueprint-config-only":
+    if scenario in ("blueprint-config-only", "external-custom-healthy"):
         assert any(name == "docker" and "--no-interpolate" in args for name, args in calls)
     if scenario == "blueprint-ambient-source":
         assert "component or environment-dependent Docker template" in result.stderr
+        assert not any(name == "aiv" and args[0] == "status" for name, args in calls)
+    expected_error = {"blueprint-new-db-volume":"target database volume differs from the running database at /root/ob",
+                      "seekdb-new-initializer-volume":"target database-initialize volume differs from the running database at /var/lib/seekdb",
+                      "blueprint-readonly-meta":"target data-backend mount must be writable at /var/lib/signoz",
+                      "blueprint-ro-alias":"custom Docker mount options"}.get(scenario)
+    if expected_error:
+        assert expected_error in result.stderr, (result.stdout, result.stderr)
         assert not any(name == "aiv" and args[0] == "status" for name, args in calls)
     for name, args in calls:
         if name == "aiv" and args[0] == "generate":
@@ -354,7 +443,7 @@ def run(command, mode, root, scenario, success):
         for args in writes:
             managed_db = mode != "kubernetes" and not scenario.startswith("external")
             overrides = [args[i + 1] for i, flag in enumerate(args) if flag == "--var"]
-            assert [v for v in overrides if v.startswith("OB_IMAGE=")] == (["OB_IMAGE=" + DB_PIN] if managed_db else [])
+            assert [v for v in overrides if v.startswith("OB_IMAGE=")] == (["OB_IMAGE=" + database_pin(scenario)] if managed_db else [])
             if "upgrade-pins.args" in command:
                 assert len(overrides) == 6 + int(managed_db) and "--vars-file" not in args
             else:
@@ -417,14 +506,23 @@ else:
         ]
     )
     if mode == "docker":
-        failures.extend(["blueprint-config-only", "blueprint-new-source", "blueprint-ambient-source"])
+        failures.extend(["blueprint-config-only", "blueprint-new-source", "blueprint-ambient-source",
+                         "blueprint-readonly-meta", "blueprint-ro-alias", "blueprint-new-db-volume", "blueprint-retained-volume"])
     if mode == "docker":
         failures.append("blueprint-db-component-image")
     if mode == "compose":
         failures.append("stale-state")
     if mode != "kubernetes":
+        failures.extend(["external-custom-healthy", *EXT_DRIFT])
+        if mode == "docker":
+            failures.append("external-component-host")
         failures.extend(["external-healthy", "external-stale", "pinned-db-image", "unresolved-db-image",
                          "ambiguous-db-image", "different-db-image", "db-platform-change", "candidate-db-image-change"])
-    for name in ["healthy", "stale-overlay", "conflicting-alias", "missing-pin", "wrong-digest"] + failures:
+    cases = ["healthy", "stale-overlay", "conflicting-alias", "missing-pin", "wrong-digest"] + failures
+    if sys.argv[2:] == ["seekdb"]:
+        cases = ["seekdb-healthy", "seekdb-new-initializer-volume"]
+    for name in cases:
         with tempfile.TemporaryDirectory() as tmp:
-            run(command, mode, Path(tmp).resolve(), name, name in ("healthy", "blueprint-config-only", "external-healthy", "managed-ingress-healthy", "pinned-db-image"))
+            run(command, mode, Path(tmp).resolve(), name, name in ("healthy", "blueprint-config-only", "blueprint-retained-volume",
+                                                                 "seekdb-healthy", "external-healthy", "external-custom-healthy",
+                                                                 "managed-ingress-healthy", "pinned-db-image"))

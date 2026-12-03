@@ -71,7 +71,8 @@
     "previewPrompt": "プロンプト全文を表示",
     "agentFile": "現在の保存済み設定を使い、非公開 vars があればホスト内で照合してください。参照コピーに対応した CLI でのみ保管してください。",
     "agentSaved": "元の名前空間で最後に成功した cast の有効な設定を使ってください。",
-    "agentPrepare": "管理対象の Docker、Compose、Kubernetes では既存のデータベース（ce または seekdb）を選びます。対応 CLI では aiv release prepare --version {{tag}} --database {{database}} を実行し、保存済み設定に upgrade.vars.yaml の 5 つのイメージとマニフェストだけを適用します。古い非公開 vars で現在の設定を上書きしないでください。古い CLI または未導入の場合は {{source}} から SHA256SUMS、CLI、release-manifest.json、対応する vars を取得し、SHA-256、リポジトリ、正確なタグと CLI バージョンを検証して 6 個の --var を適用します。Stable、RC、Daily とも選択されたタグに固定してください。",
+    "agentPrepare": "既存のデータベース（ce または seekdb）に合わせて対象リリースを準備してください。対応 CLI では aiv release prepare --version {{tag}} --database {{database}} を実行し、5 つのサービスイメージのダイジェストとリリースマニフェストを upgrade.vars.yaml にまとめます。古い CLI では {{source}} から SHA256SUMS、CLI、release-manifest.json、データベース用 vars を取得し、ハッシュ、リポジトリ、タグ、CLI バージョンを確認してから 6 個の --var で渡してください。現在のデプロイ設定を引き継ぎます。",
+    "agentDockerPreflight": "Docker または CLI 管理の Compose では、対象リリースとデプロイ方式に対応する「手動手順」で事前確認を行ってください。対象 CLI で元のブループリントを展開し、SigNoz のデータディレクトリとデータベースボリュームが従来どおり書き込み可能であることを照合します。管理対象データベースでは、稼働中のイメージ ID から同じリポジトリの不変ダイジェストを特定し、対象のイメージ ID とプラットフォームを確認してください。6 個のリリース値に加え、gauge と cast の両方に --var OB_IMAGE=<repository@sha256:digest> を渡します。外部データベースでは展開後の接続設定を稼働中のバックエンドとホスト上で照合します。不一致や確認できない項目があれば、どちらのコマンドも実行する前に停止してください。",
     "freshTerminal": "新しい Bash 端末を開き、先ほどの CLI の絶対パスを入力します。PATH がそのファイルを選び、バージョンも対象と一致することを確認します。"
   },
   "traceDocuments": {

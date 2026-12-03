@@ -160,6 +160,8 @@ async function fixture(
     retryUser?: () => Promise<void>
     locale?: string
     seedStorage?: (storage: Storage) => void
+    storageQuota?: number
+    catalogLock?: (update: () => void) => Promise<void>
     autoOff?: boolean
     width?: number
     search?: string
@@ -168,7 +170,15 @@ async function fixture(
 ) {
   const dom = new JSDOM("<div id='root'></div>", {
     url: "https://aivision.example/about",
+    storageQuota: options.storageQuota,
   })
+  if (options.catalogLock)
+    Object.defineProperty(dom.window.navigator, "locks", {
+      value: {
+        request: (_name: string, update: () => void) =>
+          options.catalogLock!(update),
+      },
+    })
   Object.defineProperty(dom.window, "innerWidth", {
     value: options.width ?? 1024,
   })
@@ -1701,6 +1711,103 @@ test("simultaneous writes converge when the newer success lands between a stale 
     )
     await f.hide()
     await f.show()
+    assert.match(f.region("Update status")!.textContent!, /Update available/)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a one-catalog quota persists refreshed full history and keeps it when a larger replacement cannot fit", async () => {
+  const quota = 5 * 1024 * 1024
+  const filler = "f".repeat(2 * 1024 * 1024)
+  const full = async (revision: number, count: number) => {
+    const rows = Array.from({ length: count }, (_, index) => ({
+      ...listedRelease(`0.${revision}.${index}`, "stable"),
+      body: "Notes " + revision + "-" + index + " " + "x".repeat(110_000),
+    }))
+    const catalog = (await catalogResponse(...rows).json()).data
+    catalog.latest = { ...rows.at(-1), body: "Newest " + revision }
+    catalog.checked_at = `2026-12-02T13:00:0${revision}Z`
+    return new Response(JSON.stringify({ code: 0, data: catalog }))
+  }
+  let calls = 0
+  const first = await fixture({
+    autoOff: true,
+    storageQuota: quota,
+    catalogLock: async (update) => {
+      // Start with a revision-keyed catalog from a tab without a writer lock.
+      if (calls === 1) throw Error("Locks unavailable")
+      update()
+    },
+    seedStorage: (storage) => storage.setItem("unrelated", filler),
+    releaseFetch: () => full(++calls, calls === 3 ? 32 : 17),
+  })
+  let snapshot: [string, string][]
+  try {
+    await first.click("Check for updates")
+    await first.click("Check for updates")
+    assert.match(first.region("Update status")!.textContent!, /0\.2\.16/)
+    await first.click("Check for updates")
+    assert.match(first.region("Update status")!.textContent!, /0\.3\.31/)
+    snapshot = Object.entries(window.localStorage)
+    assert.equal(
+      window.localStorage.getItem("unrelated")?.length,
+      filler.length
+    )
+  } finally {
+    await first.cleanup()
+  }
+  const reopened = await fixture({
+    storageQuota: quota,
+    seedStorage: (storage) => {
+      for (const [key, value] of snapshot) storage.setItem(key, value)
+    },
+    releaseFetch: () => {
+      throw Error("offline")
+    },
+    search: "?release=0.2.5",
+  })
+  try {
+    assert.match(reopened.region("Update status")!.textContent!, /0\.2\.16/)
+    assert.equal(
+      reopened
+        .region("Release notes")!
+        .textContent!.includes("Notes 2-5 " + "x".repeat(110_000)),
+      true
+    )
+  } finally {
+    await reopened.cleanup()
+  }
+})
+
+test("a writer waiting for the catalog lock rechecks the winning timestamp before replacing a single slot", async () => {
+  let enter!: () => void
+  const older = (await releaseResponse().json()).data
+  const newer = (await newerRelease().json()).data
+  newer.checked_at = "2026-12-02T13:00:01Z"
+  const f = await fixture({
+    autoOff: true,
+    catalogLock: (write) =>
+      new Promise<void>((resolve) => {
+        enter = () => {
+          write()
+          resolve()
+        }
+      }),
+    releaseFetch: async () =>
+      new Response(JSON.stringify({ code: 0, data: older })),
+  })
+  try {
+    await f.click("Check for updates")
+    const key = storagePrefix + "result"
+    const encoded = JSON.stringify({
+      day: new Date().toDateString(),
+      revision: "other-tab",
+      release: newer,
+    })
+    window.localStorage.setItem(key, encoded)
+    await act(async () => enter())
+    assert.equal(window.localStorage.getItem(key), encoded)
     assert.match(f.region("Update status")!.textContent!, /Update available/)
   } finally {
     await f.cleanup()

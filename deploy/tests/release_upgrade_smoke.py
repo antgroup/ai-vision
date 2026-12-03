@@ -116,13 +116,20 @@ def run(baseline_dir, target_dir, runtime, summary, guide_dir=None):
                 raise ValueError('published blueprint has an unexpected metastore mount')
             other = runtime / 'different-metastore'
             other.mkdir()
-            blueprint.write_text(source.replace(old_mount, f'source={other},target=/var/lib/signoz'))
+            cases = [
+                ('changed_metastore', f'source={other},target=/var/lib/signoz',
+                 'target metastore bind differs from the running container'),
+                ('readonly_metastore', old_mount + ',readonly',
+                 'target data-backend mount must be writable at /var/lib/signoz'),
+            ]
             try:
-                probe = smoke.run('version-page-reject-storage-drift', ['bash', str(guide_dir / 'cast.sh')],
-                                  stdin=f"{runtime / 'work'}\n{namespace}\n{blueprint}\n\n", check=False)
-                if probe.returncode == 0 or 'Upgrade stopped: target metastore bind differs from the running container' not in probe.stdout:
-                    raise AssertionError('guide did not detect the changed metastore before namespace confirmation')
-                summary['changed_metastore_rejected'] = True
+                for case, mount, reason in cases:
+                    blueprint.write_text(source.replace(old_mount, mount))
+                    probe = smoke.run('version-page-reject-' + case, ['bash', str(guide_dir / 'cast.sh')],
+                                      stdin=f"{runtime / 'work'}\n{namespace}\n{blueprint}\n\n", check=False)
+                    if probe.returncode == 0 or 'Upgrade stopped: ' + reason not in probe.stdout:
+                        raise AssertionError(f'guide did not reject {case} before namespace confirmation')
+                    summary[case + '_rejected'] = True
             finally:
                 blueprint.write_text(source)
             smoke.run('version-page-cast', ['bash', str(guide_dir / 'cast.sh')], stdin=inputs, timeout=1200)
