@@ -16,6 +16,29 @@ from verify_plugin_dist import verify
 
 
 class StatusTests(unittest.TestCase):
+    def test_minimax_status_distinguishes_native_authorization_from_an_enabled_hook(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            ingest = root / 'aivision/minimax-code/ingest.json'
+            ingest.parent.mkdir(parents=True)
+            scope = {'agent': 'minimax-code', 'product': 'MiniMaxCode', 'space_id': 'space',
+                     'agent_uuid': 'agent', 'base_url': 'https://vision.test', 'endpoint': 'https://otlp.test'}
+            args = SimpleNamespace(agent='minimax-code', config_dir=str(root), base_url=scope['base_url'],
+                                   space_id=scope['space_id'], agent_uuid=scope['agent_uuid'])
+            token = {**scope, 'agent_product': scope['product']}
+            with patch.object(installer, 'minimax_hook_status', return_value='enabled'), \
+                 patch.object(installer, 'request_data', return_value=token) as mint:
+                for key, auth in [('space_key', 'requires_agent_grant'), ('agent_credential', 'authorized')]:
+                    with self.subTest(credential=key):
+                        ingest.write_text(json.dumps({**scope, key: 'test-credential'}))
+                        status = installer.installation_status(args)
+                        self.assertEqual(status['credential'], 'valid')
+                        self.assertEqual(status['native_hook_status'], 'enabled')
+                        self.assertEqual(status['native_collection_authorization'], auth)
+                        self.assertEqual(installer.MINIMAX_SPACE_KEY_GUIDANCE in status['issues'], key == 'space_key')
+                mint.side_effect = installer.ConnectError('revoked')
+                self.assertEqual(installer.installation_status(args)['native_collection_authorization'], 'unverified')
+
     def test_minimax_status_leaves_an_uninitialized_profile_untouched(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -398,8 +398,20 @@ for (const [scenario, baseUrl, fields] of [
     const desktop = dialog.getByRole("tab", { name: "桌面客户端" })
     await desktop.click()
     await expect(
-      dialog.getByRole("heading", { name: "桌面授权暂不可用" })
+      dialog.getByRole("heading", { name: "暂时无法生成新的桌面授权" })
     ).toBeVisible()
+    const download = dialog.getByRole("link", { name: /下载原生插件/ })
+    await expect(download).toHaveAttribute(
+      "href",
+      /aivision-minimax-0.1.0\.zip$/
+    )
+    await expect(
+      dialog.getByText(/开启桌面观测」即可，无需新授权/)
+    ).toBeVisible()
+    await expect(
+      dialog.getByText(/SpaceKey 接入仅适用于 CLI 启动器/)
+    ).toBeVisible()
+    await expect(dialog.getByText(/Mini App › Installed.*› Use/)).toBeVisible()
     for (const [field, label] of [
       ["base_url", "AIVISION_PUBLIC_BASE_URL"],
       ["endpoint", "AIVISION_OTLP_INGEST_ENDPOINT"],
@@ -419,10 +431,22 @@ for (const [scenario, baseUrl, fields] of [
       )
     ).toEqual([])
     if (scenario === "Docker HTTP") {
+      await dialog.getByText("查看运行要求、目录名和校验值").click()
+      await expect(
+        dialog.getByText("a".repeat(64), { exact: true })
+      ).toBeVisible()
+      await expect(
+        dialog.getByText("aivision-minimax-desktop/", { exact: true })
+      ).toBeVisible()
+      await expect(download).toHaveAttribute("download", "")
+      await dialog.getByText("查看运行要求、目录名和校验值").click()
       await dialog.screenshot({
         path: testInfo.outputPath("minimax-desktop-https-required.png"),
       })
       await page.setViewportSize({ width: 390, height: 720 })
+      await dialog
+        .getByRole("button", { name: "查看终端接入说明" })
+        .scrollIntoViewIfNeeded()
       await expect(
         dialog.getByRole("button", { name: "查看终端接入说明" })
       ).toBeInViewport()
@@ -468,6 +492,7 @@ test("MiniMax Desktop reports a destination changed after the guide opened", asy
   await expect(
     dialog.getByText("AIVISION_OTLP_INGEST_ENDPOINT", { exact: true })
   ).toBeVisible()
+  await expect(dialog.getByRole("link", { name: /下载原生插件/ })).toBeVisible()
   await expect(
     dialog.getByText("AIVISION_PUBLIC_BASE_URL", { exact: true })
   ).toHaveCount(0)

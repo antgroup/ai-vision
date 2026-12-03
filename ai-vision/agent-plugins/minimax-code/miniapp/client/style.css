@@ -81,7 +81,7 @@ h3 { font-size: .98rem; }
 .steps [aria-current]::before { color: var(--accent-text); background: var(--accent); border-color: var(--accent); }
 
 .surface { background: var(--surface); border: 1px solid var(--line); border-radius: .85rem; padding: clamp(1.1rem, 4vw, 1.8rem); }
-#startup { margin-top: 1.25rem; }
+#startup, #launcher-only { margin-top: 1.25rem; }
 #startup button { margin-top: .85rem; }
 .source { padding: .85rem 1rem; background: var(--background); border-radius: .5rem; margin: 1rem 0; }
 .source h3 { font-size: .875rem; }

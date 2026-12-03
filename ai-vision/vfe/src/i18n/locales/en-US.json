@@ -2679,7 +2679,7 @@
   },
   "agentAccess": {
     "minimaxDesktop": {
-      "unavailable": "Desktop authorization is unavailable",
+      "unavailable": "New desktop authorization is unavailable",
       "configureHttps": "Ask an administrator to configure HTTPS for the addresses below and remove any credentials, query strings or fragments from the URLs. Then reopen this guide. HTTP works only for loopback addresses on the device running MiniMax Code.",
       "publicAddress": "Public AI Vision URL",
       "ingestAddress": "OTLP ingest endpoint",
@@ -2691,7 +2691,9 @@
       "requirements": "Use MiniMax Code Desktop 3.1.6 or newer on macOS or Windows, with Node.js 22.13 or later (including node:sqlite) available to its plugin hooks.",
       "download": "Download native plugin (.zip)",
       "install": "Copy both folders from the ZIP into your MiniMax profile’s plugins folder. The defaults are ~/.minimax/plugins on macOS and %USERPROFILE%\\.minimax\\plugins on Windows.",
-      "bind": "Generate and copy a one-time authorization here. Paste the JSON in the Mini App, review the space and collection mode, then enable collection. If you connected this profile from the terminal, review the existing connection instead.",
+      "reuseBinding": "If you already bound this MiniMax profile with the CLI command from Agent Market, check the space and select “Start desktop observer” each time you open the Mini App. This reuses your existing authorization.",
+      "spaceKey": "A SpaceKey authorizes only the CLI launcher. To enable the desktop observer, bind the same profile with the terminal command from Agent Market.",
+      "bind": "For a new binding, generate and copy a one-time authorization. Paste the JSON into the Mini App, review the space and collection mode, then enable collection.",
       "copy": "Copy installation authorization",
       "expires": "Authorization expires at {{time}}.",
       "generate": "Generate installation authorization",
@@ -2700,7 +2702,7 @@
       "packageDetails": "Requirements, folder names and checksum",
       "openTitle": "Open the Mini App",
       "open": "Restart MiniMax Code and enable both Ant AI Vision plugins. In a local session, follow this path.",
-      "bindTitle": "Connect to {{space}}"
+      "bindTitle": "Create a new binding to {{space}}"
     },
     "guide": {
       "prerequisitesTitle": "Prerequisites",

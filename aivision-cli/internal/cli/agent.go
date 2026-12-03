@@ -22,6 +22,7 @@ type installationStatus struct {
 	Installed                 bool     `json:"installed"`
 	Registration              string   `json:"registration"`
 	NativeHookStatus          string   `json:"native_hook_status,omitempty"`
+	NativeAuthorization       string   `json:"native_collection_authorization,omitempty"`
 	Credential                string   `json:"credential"`
 	SpaceID                   string   `json:"space_id"`
 	AgentUUID                 string   `json:"agent_uuid"`
@@ -157,8 +158,13 @@ func cmdAgent(args []string) error {
 		return fmt.Errorf("installer returned an invalid status response")
 	}
 	result.RuntimeCollectionMode = "unverified"
-	if plugin == "minimax-code" && result.NativeHookStatus == "" {
-		result.NativeHookStatus = "unverified"
+	if plugin == "minimax-code" {
+		if result.NativeHookStatus == "" {
+			result.NativeHookStatus = "unverified"
+		}
+		if result.NativeAuthorization == "" {
+			result.NativeAuthorization = "unverified"
+		}
 	}
 	checkAgentData(ctx, p, &result)
 	if *format == "json" {
@@ -168,6 +174,11 @@ func cmdAgent(args []string) error {
 		fmt.Printf("Agent: %s\nConfig directory: %s\nInstalled locally: %v (version %s)\n", result.Agent, result.ConfigDir, result.Installed, valueOrDash(result.Version))
 		if plugin == "minimax-code" {
 			fmt.Printf("Installation files: %s\nNative hook: %s\n", result.Registration, result.NativeHookStatus)
+			if result.NativeAuthorization == "requires_agent_grant" {
+				fmt.Println("Native collection: unavailable with a SpaceKey")
+			} else {
+				fmt.Printf("Native collection authorization: %s\n", result.NativeAuthorization)
+			}
 		} else {
 			fmt.Printf("Native registration: %s\n", result.Registration)
 		}
@@ -176,7 +187,9 @@ func cmdAgent(args []string) error {
 		if override := result.CollectionModeEnvironment; override != nil {
 			fmt.Printf("Current process environment override: %s (%s); the host environment may differ\n", override.Mode, override.Source)
 		}
-		if plugin == "minimax-code" {
+		if plugin == "minimax-code" && result.NativeAuthorization == "requires_agent_grant" {
+			fmt.Println("Runtime collection mode: unverified. The managed launcher uses the configured mode or a per-run override. Run a task and inspect its trace.")
+		} else if plugin == "minimax-code" {
 			fmt.Println("Runtime collection mode: unverified. MiniMax Code v0.7.2 native hooks use the configured profile mode. The managed launcher accepts a per-run override for CLI-installed bindings. Run a task and inspect its trace.")
 		} else {
 			fmt.Println("Runtime collection mode: unverified. After changing mode, restart the host and start a new session; inspect that session's trace to verify.")

@@ -396,6 +396,8 @@ class ThirdPartyOnboardingTests(SpaceKeyTestCase):
                 ("https://vision.test", "http://gateway.test:4318", ["endpoint"]),
                 ("", "https://ingest.test", []),
                 ("https://xn--bcher-kva.test", "https://gateway.test/collect", []),
+                ("https://xn--fa-hia.test", "https://faß.test/collect", []),
+                ("https://vision.test", "https://gate\u200dway.test", ["endpoint"]),
                 ("http://[::1]:8080", "http://127.0.0.1:4318", []),
             ):
                 with self.subTest(base=base, endpoint=endpoint), self.settings(

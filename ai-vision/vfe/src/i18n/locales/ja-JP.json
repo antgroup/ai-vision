@@ -2662,7 +2662,7 @@
   },
   "agentAccess": {
     "minimaxDesktop": {
-      "unavailable": "デスクトップの認可を利用できません",
+      "unavailable": "新しいデスクトップ認可を生成できません",
       "configureHttps": "管理者に次のアドレスの HTTPS 設定と、URL 内の認証情報・クエリ・フラグメントの削除を依頼してから、ガイドを開き直してください。HTTP を使用できるのは MiniMax Code を実行する端末のループバックアドレスのみです。",
       "publicAddress": "AI Vision の公開 URL",
       "ingestAddress": "OTLP データの受信先",
@@ -2674,7 +2674,9 @@
       "requirements": "macOS または Windows 版の MiniMax Code Desktop 3.1.6 以降を使用し、プラグインの Hooks から node:sqlite を含む Node.js 22.13 以降を実行できるようにしてください。",
       "download": "ネイティブプラグインをダウンロード（.zip）",
       "install": "ZIP 内の 2 つのフォルダーを MiniMax プロファイルの plugins にコピーします。既定の場所は macOS では ~/.minimax/plugins、Windows では %USERPROFILE%\\.minimax\\plugins です。",
-      "bind": "ここで使い切りの認証情報を生成してコピーします。Mini App に JSON を貼り付け、スペースと収集モードを確認してから収集を開始します。ターミナルで同じプロファイルを接続済みの場合は既存の接続を確認します。",
+      "reuseBinding": "Agent マーケットの CLI コマンドで同じ MiniMax プロファイルを接続済みの場合は、Mini App を開くたびにスペースを確認して「Start desktop observer」を選択します。既存の認可をそのまま利用できます。",
+      "spaceKey": "SpaceKey だけでインストールした CLI ランチャーはターミナルのタスクのみを収集します。デスクトップでも収集するには、Agent マーケットのターミナル用コマンドで同じプロファイルを接続してください。",
+      "bind": "初めて接続するときは、ここで使い切りの認可情報を生成してコピーします。Mini App に JSON を貼り付け、スペースと収集モードを確認してから収集を開始します。",
       "copy": "インストール認証情報をコピー",
       "expires": "認証の有効期限は {{time}} です。",
       "generate": "インストール認証情報を生成",
@@ -2683,7 +2685,7 @@
       "packageDetails": "動作要件、フォルダー名、チェックサム",
       "openTitle": "Mini App を開く",
       "open": "MiniMax Code を再起動し、Ant AI Vision の両方のプラグインを有効にします。ローカルセッションで次の順に開きます。",
-      "bindTitle": "「{{space}}」に接続"
+      "bindTitle": "「{{space}}」への接続を新規作成"
     },
     "guide": {
       "prerequisitesTitle": "接続の前提条件",

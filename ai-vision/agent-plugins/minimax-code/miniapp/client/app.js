@@ -33,6 +33,7 @@ const english = {
   start: 'Start desktop observer',
   discarded: 'Authorization discarded. Generate a new Desktop authorization in Agent Market.',
   requestFailed: 'Could not complete this action. Try again.',
+  launcherRequired: 'Desktop observation requires an Agent Market installation authorization for this profile.',
 };
 const simplified = {
   title: '接入 Ant AI Vision', intro: '在你的 Ant AI Vision 空间查看 MiniMax Code 的模型调用、工具执行和 Token 用量。',
@@ -49,6 +50,10 @@ const simplified = {
   fixDestinations: '请管理员为以下配置项设置 HTTPS 地址。本机部署也可使用回环地址。请在授权过期前重试。',
   fileTooLarge: '授权文件过大，请使用 Agent 市场提供的 JSON。',
   fileFailed: '无法读取该文件。请重新导入，或直接粘贴授权信息。',
+  launcherTitle: '仅托管启动器已接入',
+  launcherReason: '此配置使用 SpaceKey。通过安装器显示的启动命令运行任务，即可采集轨迹。',
+  launcherUpgrade: '要采集原生终端和桌面会话，请打开 Ant AI Vision Agent 市场 › MiniMax Code › 终端。对同一配置目录运行安装命令，然后重新打开 Mini App。',
+  launcherRequired: '桌面观测需要为此配置目录获取 Agent 市场的安装授权。',
   exchangeWith: '授权信息将发送到',
   reviewTitle: '确认 Trace 上报位置', reviewGuide: '开启采集前，请核对空间和上报端点。',
   vision: 'Ant AI Vision', space: '空间 ID', endpoint: '上报端点', mode: '采集模式',
@@ -124,13 +129,19 @@ function renderObserver(state) {
 
 function render(data, focus = false) {
   const config = data.pending || data.binding;
-  const next = data.pending ? 'review' : data.binding ? 'connect' : 'authorize';
+  const launcherOnly = !data.pending && data.binding?.launcher_only === true;
+  const next = launcherOnly ? 'launcher-only' : data.pending ? 'review' : data.binding ? 'connect' : 'authorize';
   const changed = next !== phase;
   phase = next;
   get('startup').hidden = true;
-  get('steps').hidden = false;
+  get('steps').hidden = launcherOnly;
+  get('launcher-only').hidden = !launcherOnly;
   get('new').hidden = Boolean(config);
-  get('config').hidden = !config;
+  get('config').hidden = !config || launcherOnly;
+  if (launcherOnly) {
+    if (changed && focus) get('launcher-title').focus();
+    return;
+  }
   for (const step of get('steps').children) {
     if (step.id === 'step-' + phase) step.setAttribute('aria-current', 'step');
     else step.removeAttribute('aria-current');
@@ -162,6 +173,7 @@ async function request(path, body) {
   }, body: JSON.stringify(body) });
   const data = await response.json();
   if (!response.ok) {
+    if (data.code === 'launcher_only') throw new Error(copy.launcherRequired);
     if (data.code === 'invalid_installation_grant') throw new Error(copy.rejectedGrant);
     if (data.code === 'desktop_exchange_unavailable') throw new Error(copy.updateServer);
     if (data.code === 'desktop_destinations_unavailable') {
@@ -263,7 +275,7 @@ async function refresh(resume) {
     render(data);
     if (get('notice').dataset.source === 'status') notice('');
     // A desktop-issued binding records the user's explicit consent.
-    if (resume && data.binding?.desktop && !data.pending && data.observer === 'off') await act('observe');
+    if (resume && phase === 'connect' && data.binding.desktop && data.observer === 'off') await act('observe');
   } catch (error) {
     if (current !== revision) return;
     if (phase === 'startup') {

@@ -2679,7 +2679,7 @@
   },
   "agentAccess": {
     "minimaxDesktop": {
-      "unavailable": "桌面授权暂不可用",
+      "unavailable": "暂时无法生成新的桌面授权",
       "configureHttps": "请管理员为以下地址配置 HTTPS，移除 URL 中的凭据、查询参数和片段，然后重新打开接入说明。HTTP 仅适用于 MiniMax Code 所在设备的本机回环地址。",
       "publicAddress": "AI Vision 公开访问地址",
       "ingestAddress": "OTLP 数据接收地址",
@@ -2691,7 +2691,9 @@
       "requirements": "使用 macOS 或 Windows 版 MiniMax Code Desktop 3.1.6 或以上版本，确保插件 Hooks 可以运行 Node.js 22.13 或更高版本（含 node:sqlite）。",
       "download": "下载原生插件（.zip）",
       "install": "将 ZIP 中的两个目录一起复制到 MiniMax 配置的 plugins 文件夹。macOS 默认是 ~/.minimax/plugins，Windows 默认是 %USERPROFILE%\\.minimax\\plugins。",
-      "bind": "在这里生成并复制一次性授权。将 JSON 粘贴到 Mini App，核对空间和采集模式，再开启采集。已用终端接入同一配置的用户可直接核对现有连接。",
+      "reuseBinding": "如果已用 Agent 市场的 CLI 命令绑定同一 MiniMax 配置目录，每次打开 Mini App 时核对现有空间，点击「开启桌面观测」即可，无需新授权。",
+      "spaceKey": "SpaceKey 接入仅适用于 CLI 启动器。要开启桌面观测，请用 Agent 市场的终端命令绑定同一配置目录。",
+      "bind": "首次接入时，在这里生成并复制一次性授权。将 JSON 粘贴到 Mini App，核对空间和采集模式，再开启采集。",
       "copy": "复制安装授权",
       "expires": "授权有效期至 {{time}}。",
       "generate": "生成安装授权",
@@ -2700,7 +2702,7 @@
       "packageDetails": "查看运行要求、目录名和校验值",
       "openTitle": "打开 Mini App",
       "open": "重启 MiniMax Code，启用 Ant AI Vision 的两个插件。在本地会话中打开以下入口。",
-      "bindTitle": "连接到「{{space}}」"
+      "bindTitle": "为「{{space}}」创建新绑定"
     },
     "guide": {
       "prerequisitesTitle": "接入前提",

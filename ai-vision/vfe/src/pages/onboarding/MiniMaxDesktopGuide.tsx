@@ -57,6 +57,7 @@ export function MiniMaxDesktopGuide({
     /^\/api\/public\/onboarding\/plugins\/minimax-code\/[\w.-]+\/aivision-minimax-[\w.-]+\.zip$/.test(
       download.url
     )
+  let authorizationNotice: ReactNode
   if (unavailableFields) {
     const settings = [
       {
@@ -70,11 +71,11 @@ export function MiniMaxDesktopGuide({
         setting: "AIVISION_OTLP_INGEST_ENDPOINT",
       },
     ].filter(({ field }) => unavailableFields.includes(field))
-    return (
+    authorizationNotice = (
       <section className="space-y-3 rounded-lg border bg-muted/25 p-4 text-sm">
-        <h3 className="font-semibold">
+        <h4 className="font-semibold text-foreground">
           {t("agentAccess.minimaxDesktop.unavailable")}
-        </h3>
+        </h4>
         <p className="leading-relaxed text-muted-foreground">
           {t(
             settings.length
@@ -141,47 +142,60 @@ export function MiniMaxDesktopGuide({
         >
           Mini App › Installed › Ant AI Vision for MiniMax Code (Beta) › Use
         </p>
+        <p>{t("agentAccess.minimaxDesktop.reuseBinding")}</p>
+        <p className="text-xs">{t("agentAccess.minimaxDesktop.spaceKey")}</p>
       </Step>
       <Step
         title={t("agentAccess.minimaxDesktop.bindTitle", { space: spaceName })}
       >
-        <p>{t("agentAccess.minimaxDesktop.bind")}</p>
-        {canManage ? (
-          <div className="flex flex-wrap items-center gap-2">
-            {grant && (
-              <Button type="button" size="sm" onClick={copy} disabled={pending}>
-                {copied ? <Check /> : <Copy />}
-                <span aria-live="polite">
+        {authorizationNotice || (
+          <>
+            <p>{t("agentAccess.minimaxDesktop.bind")}</p>
+            {canManage ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {grant && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={copy}
+                    disabled={pending}
+                  >
+                    {copied ? <Check /> : <Copy />}
+                    <span aria-live="polite">
+                      {t(
+                        copied
+                          ? "common.copied"
+                          : "agentAccess.minimaxDesktop.copy"
+                      )}
+                    </span>
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={grant ? "ghost" : "default"}
+                  disabled={pending}
+                  onClick={onGenerate}
+                >
+                  {pending && <Loader2 className="animate-spin" />}
                   {t(
-                    copied ? "common.copied" : "agentAccess.minimaxDesktop.copy"
+                    grant
+                      ? "agentAccess.minimaxDesktop.regenerate"
+                      : "agentAccess.minimaxDesktop.generate"
                   )}
-                </span>
-              </Button>
+                </Button>
+              </div>
+            ) : (
+              <p>{t("agentAccess.contactAdmin")}</p>
             )}
-            <Button
-              type="button"
-              size="sm"
-              variant={grant ? "ghost" : "default"}
-              disabled={pending}
-              onClick={onGenerate}
-            >
-              {pending && <Loader2 className="animate-spin" />}
-              {t(
-                grant
-                  ? "agentAccess.minimaxDesktop.regenerate"
-                  : "agentAccess.minimaxDesktop.generate"
-              )}
-            </Button>
-          </div>
-        ) : (
-          <p>{t("agentAccess.contactAdmin")}</p>
-        )}
-        {grant && expiresAt && (
-          <p className="text-xs">
-            {t("agentAccess.minimaxDesktop.expires", {
-              time: new Date(expiresAt).toLocaleTimeString(),
-            })}
-          </p>
+            {grant && expiresAt && (
+              <p className="text-xs">
+                {t("agentAccess.minimaxDesktop.expires", {
+                  time: new Date(expiresAt).toLocaleTimeString(),
+                })}
+              </p>
+            )}
+          </>
         )}
       </Step>
     </ol>

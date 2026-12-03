@@ -8,6 +8,7 @@ from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from ada_url import idna_to_ascii, idna_to_unicode
 from django.conf import settings
 
 SUPPORT_FILES = {
@@ -81,10 +82,12 @@ def _minimax_desktop_url(value) -> bool:
                 return False
             host = str(IPv6Address(host))
         else:
-            ascii_host = host.encode("idna")
-            # Encoding an already ASCII label leaves even malformed xn-- names intact.
-            ascii_host.decode("idna")
-            host = ascii_host.decode("ascii")
+            # Use the same non-transitional UTS #46 mapping as the Mini App's URL parser.
+            host = idna_to_ascii(host).decode("ascii")
+            # ToASCII can pass ASCII straight through. ToUnicode leaves an invalid
+            # A-label unchanged; a valid A-label decodes to its Unicode label.
+            if any(label.startswith("xn--") and idna_to_unicode(label).isascii() for label in host.split(".")):
+                return False
             if not re.fullmatch(r"[A-Za-z0-9._-]+", host):
                 return False
             if re.fullmatch(r"(?:[0-9]+|0[xX][0-9a-fA-F]*)", host.rstrip(".").split(".")[-1]):

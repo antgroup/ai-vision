@@ -35,6 +35,8 @@ DEFAULT_AGENT = "__AIVISION_AGENT__"
 NATIVE_BUILD = "__compiled__" in globals()
 MINIMAX_CODE_HOST_VERSION = '0.7.2'
 MINIMAX_NATIVE_ID = 'aivision-minimax'
+MINIMAX_SPACE_KEY_GUIDANCE = ('This SpaceKey supports managed launcher runs only. For native collection, '
+                              'rerun the installation command from Agent Market > MiniMax Code > Terminal for this profile.')
 INSTALLABLE_AGENTS = ('claude-code', 'codex', 'kimi', 'opencode', 'openclaw', 'pi', 'dsh', 'minimax-code')
 
 ALIASES = {"cc": "claude-code", "claude": "claude-code", "cdx": "codex", "km": "kimi", "kimi-cli": "kimi", "ocd": "opencode", "ocw": "openclaw", "ds": "dsh", "deepseek": "dsh"}
@@ -1146,7 +1148,10 @@ def install(args):
     print(f"{plugin['name']} telemetry plugin installed. Config directory: {root}")
     if agent == 'minimax-code':
         print(f'Saved collection mode: {args.collection_mode}.')
-        if (root / 'plugins' / MINIMAX_NATIVE_ID / '.minimax-plugin/plugin.json').is_file():
+        if not authorization.get('agent_credential'):
+            print(MINIMAX_SPACE_KEY_GUIDANCE)
+        elif (root / 'plugins' / MINIMAX_NATIVE_ID / '.minimax-plugin/plugin.json').is_file():
+            print('Native collection is authorized by the scoped Agent Market grant.')
             print(f'Open /plugins, refresh local plugins and enable {MINIMAX_NATIVE_ID} for ordinary terminal sessions.')
             print('Local MiniMax sessions using this profile share the binding and collection mode.')
         launcher = minimax_launcher_path(managed)
@@ -1301,6 +1306,7 @@ def installation_status(args):
               'collection_mode_source': 'unknown', 'collection_mode_environment': None}
     if agent == 'minimax-code':
         result['native_hook_status'] = minimax_hook_status(root)
+        result['native_collection_authorization'] = 'unverified'
     try:
         result['collection_mode'], result['collection_mode_source'] = saved_collection_mode(agent, root, args)
         result['collection_mode_environment'] = collection_mode_environment(agent)
@@ -1358,6 +1364,9 @@ def installation_status(args):
         result['registration'] = 'unverified'
     try:
         saved = read_json(managed / 'ingest.json')
+        if agent == 'minimax-code' and saved.get('space_key') and not saved.get('agent_credential'):
+            result['native_collection_authorization'] = 'requires_agent_grant'
+            result['issues'].append(MINIMAX_SPACE_KEY_GUIDANCE)
         result.update({key: saved.get(key, '') for key in ('space_id', 'agent_uuid', 'base_url')})
         result['agent_product'] = saved.get('product', '')
         base = validate_url(saved['base_url'])
@@ -1379,6 +1388,8 @@ def installation_status(args):
                     result['credential'] = 'scope_mismatch'
                 else:
                     result['credential'] = 'valid'
+                    if agent == 'minimax-code' and saved.get('agent_credential'):
+                        result['native_collection_authorization'] = 'authorized'
     except ConnectError as exc:
         result['credential'] = 'invalid' if exc.status in (401, 403) else 'unverified'
         result['issues'].append(str(exc))

@@ -102,7 +102,9 @@ export async function start(context) {
         return;
       }
       if (route === '/status' && req.method === 'GET') {
-        reply(200, { ...await store.status(), observer: observer.state() });
+        const status = await store.status();
+        if (status.binding?.launcher_only) observer.stop();
+        reply(200, { ...status, observer: observer.state() });
         return;
       }
       if (route === '/observer' && req.method === 'GET') {
@@ -128,6 +130,10 @@ export async function start(context) {
         if (route === '/observe' || route === '/activate') {
           const { binding, pending } = await store.status();
           if (!binding || pending) throw new BindingError('Complete the Ant AI Vision binding first.');
+          if (binding.launcher_only) {
+            observer.stop();
+            throw new BindingError('Desktop observation requires an Agent Market installation authorization.', 'launcher_only');
+          }
           observer.watch();
         }
         reply(200, { ...await store.status(), observer: observer.state() });

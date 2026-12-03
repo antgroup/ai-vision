@@ -234,6 +234,35 @@ test('desktop refuses to overwrite or disconnect an existing installer binding',
   assert.equal(await readFile(ingestConfig, 'utf8'), existing);
 });
 
+test('a SpaceKey profile shows launcher-only guidance until it is rebound with an Agent credential', async t => {
+  const { store, ingestConfig } = await fixture(t);
+  await mkdir(join(ingestConfig, '..'), { recursive: true });
+  const config = { base_url: grant.base_url, space_id: grant.space_id, agent_uuid: grant.agent_uuid,
+    endpoint: 'http://gateway.example.test/v1/traces', collection_mode: 'full' };
+  await writeFile(ingestConfig, JSON.stringify({ ...config, space_key: 'fixture-private-space-key' }), { mode: 0o600 });
+  const requests = [];
+  async function open() {
+    const data = await store.status();
+    assert.doesNotMatch(JSON.stringify(data), /fixture-private-space-key|aiv-agent-fixture/);
+    return dashboard(async path => {
+      requests.push(path);
+      return Response.json({ ...data, observer: 'off' });
+    });
+  }
+  assert.equal((await store.status()).binding.launcher_only, true);
+  const legacy = await open();
+  assert.equal(legacy.node('launcher-only').hidden, false);
+  assert.equal(legacy.node('config').hidden, true);
+  assert.equal(legacy.node('new').hidden, true);
+  await legacy.tick();
+  await writeFile(ingestConfig, JSON.stringify({ ...config, agent_credential: credential }));
+  assert.equal((await store.status()).binding.launcher_only, false);
+  const scoped = await open();
+  assert.equal(scoped.node('launcher-only').hidden, true);
+  assert.equal(scoped.node('observe').hidden, false);
+  assert.deepEqual(requests, ['/status', '/status']);
+});
+
 test('discarding a pending desktop authorization keeps a concurrently installed CLI binding', async t => {
   const { store, ingestConfig } = await fixture(t);
   t.mock.method(globalThis, 'fetch', async () => reply({

@@ -192,6 +192,7 @@ def check_status(aiv, host_command, env, task, server):
                "spaces": {server.space_id: {"agents": {"minimax-code": context}}}}
     (config_dir / "config.json").write_text(json.dumps({"activeProfile": "fixture", "profiles": {"fixture": profile}}))
     expected = {"installed": True, "registration": "verified", "credential": "valid",
+                "native_collection_authorization": "authorized",
                 "collection_mode": "privacy", "data_status": "unverified"}
     status_command = [str(aiv), "agent", "status", "minimax-code"]
     for hook_status in ("enabled", "disabled"):
@@ -203,7 +204,8 @@ def check_status(aiv, host_command, env, task, server):
         if any(status.get(key) != value for key, value in expected.items()):
             raise RuntimeError(f"Incorrect aiv status with the MiniMax native hook {hook_status}")
     output = run(status_command, env=env, cwd=task).stdout.splitlines()
-    if "Installation files: verified" not in output or "Native hook: disabled" not in output:
+    if ("Installation files: verified" not in output or "Native hook: disabled" not in output
+            or "Native collection authorization: authorized" not in output):
         raise RuntimeError("The CLI did not distinguish installed files from a disabled MiniMax hook")
     return expected
 

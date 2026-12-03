@@ -80,6 +80,7 @@ function publicBinding(config) {
     base_url: config.base_url, endpoint: config.endpoint, agent_uuid: config.agent_uuid,
     space_id: config.space_id, collection_mode: config.collection_mode,
     desktop: config.desktop_binding === true,
+    launcher_only: !config.agent_credential && Boolean(config.space_key),
   };
 }
 

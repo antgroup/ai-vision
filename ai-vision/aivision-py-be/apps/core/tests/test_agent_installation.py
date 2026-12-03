@@ -114,6 +114,8 @@ class BrowserAgentInstallationTests(SpaceKeyTestCase):
             (secure_base, "https://user:pass@gateway.test", ["endpoint"]),
             (secure_base, "https://gateway.test:65536", ["endpoint"]),
             ("https://xn--zzzzzzzz.test", secure_ingest, ["base_url"]),
+            ("https://\u0301vision.test", secure_ingest, ["base_url"]),
+            (secure_base, "https://gate\u200dway.test:4318", ["endpoint"]),
             (secure_base, "https://gateway.test/?", ["endpoint"]),
         ):
             with self.subTest(fields=fields), self.settings(AIVISION_PUBLIC_BASE_URL=base, AIVISION_OTLP_INGEST_ENDPOINT=endpoint):
@@ -129,6 +131,22 @@ class BrowserAgentInstallationTests(SpaceKeyTestCase):
         with self.settings(AIVISION_PUBLIC_BASE_URL="http://localhost:8000", AIVISION_OTLP_INGEST_ENDPOINT="http://[::1]:4318"):
             self.assertEqual(self.exchange(ticket, desktop_route=True).status_code, 200)
             self.assertEqual(self.exchange(ticket).status_code, 401)
+
+    def test_desktop_supports_internationalized_destinations_in_both_forms(self):
+        self.agent.agent_product = "MiniMaxCode"
+        self.agent.save(update_fields=["agent_product"])
+        for base, endpoint in (
+            ("https://xn--fa-hia.test", "https://faß.test:4318"),
+            ("https://faß.test", "https://xn--fa-hia.test:4318"),
+            ("https://☕.test", "https://xn--53h.test"),
+        ):
+            with self.subTest(base=base), self.settings(
+                AIVISION_PUBLIC_BASE_URL=base, AIVISION_OTLP_INGEST_ENDPOINT=endpoint
+            ):
+                ticket = self.issue(installation_surface="desktop")
+                result = self.exchange(ticket, desktop_route=True)
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.data["data"]["endpoint"], endpoint)
 
     def test_old_minimax_grants_use_the_redeeming_client_surface(self):
         self.agent.agent_product = "MiniMaxCode"
