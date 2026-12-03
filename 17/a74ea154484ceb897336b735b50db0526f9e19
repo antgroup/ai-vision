@@ -1,0 +1,51 @@
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_8ee806b515191f::t_1ad6bb849a8f15 428,446-457,1162-1184
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_8ee806b515191f::t_3cc9b8b0ce2a20 69-70,642-644,674-675,678,680,690
+  s_8ee806b515191f::t_45bff74d2758f9 646-654,1095,1126,1128-1130
+  s_8ee806b515191f::t_c2c497304387fa 345
+  s_8ee806b515191f::t_e824dbef245d80 601-602,1059
+  s_8ee806b515191f::t_9d60a81cdb5ee7 640,660,668,671-673,676,685-688,1119-1121
+  s_8ee806b515191f::t_b81c30cc0e07fd 76
+  s_8ee806b515191f::t_b159a8418ced63 1131
+  s_8ee806b515191f::t_cc202bdd8b9073 66-68,71-75,77-79,606-608,610,613,615-616,641,657-659,661-667,669,683,694
+  s_8ee806b515191f::t_828198bd504f43 1088,1093-1094,1096-1118,1122-1125,1127
+ai-vision/aivision-py-be/apps/core/views/trace_handlers.py
+  s_8ee806b515191f::t_9d60a81cdb5ee7 103
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_8ee806b515191f::t_a7a9b3f544fe45 4385-4388
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_8ee806b515191f::t_a7a9b3f544fe45 4385-4388
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_8ee806b515191f::t_a7a9b3f544fe45 4382-4385
+ai-vision/docs/observability/model-pricing.md
+  s_8ee806b515191f::t_11ec18eaec2a96 180-182
+ai-vision/aivision-py-be/apps/core/tests/test_signoz_trace_provider.py
+  s_8ee806b515191f::t_87d94408dc7173 75,90-91,100,110-116,119-120,123-126,130-140,142-161,165-190,615
+  s_8ee806b515191f::t_dd02fb7fcc4f27 77-79
+  s_8ee806b515191f::t_024df614bf4448 628,631-637
+  s_8ee806b515191f::t_c2c497304387fa 6,102-104,162-164
+  s_8ee806b515191f::t_43bb21ab314fbe 88,141
+  s_8ee806b515191f::t_3cc9b8b0ce2a20 117-118,121-122,127-129,593,612-614
+  s_8ee806b515191f::t_63ae1d9af7b365 197
+ai-vision/vfe/tests/e2e/largeTraceOutline.spec.ts
+  s_8ee806b515191f::t_a405b2b5fa256a 24-38,83-108,134-137,148,182-274
+ai-vision/aivision-py-be/apps/core/trace_query/types.py
+  s_8ee806b515191f::t_9d60a81cdb5ee7 17,21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "17a74ea154484ceb897336b735b50db0526f9e19",
+  "prompts": {},
+  "sessions": {
+    "s_8ee806b515191f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a57f-fb18-7542-b1e4-399633467ad0",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": null
+    }
+  }
+}
