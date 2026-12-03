@@ -124,6 +124,8 @@ def run(baseline_dir, target_dir, runtime, summary, guide_dir=None):
                  'SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN: ${OB_USER}:${OB_TENANT_PASSWORD}'
                  '@tcp(other.invalid:${OB_HOST_PORT})/signoz?charset=utf8mb4',
                  'target SigNoz telemetry-store connection differs from the running one'),
+                ('changed_application_connection', 'DB_HOST: ${OB_HOST}', 'DB_HOST: other.invalid',
+                 'target application database connection differs from the running one (DB_HOST)'),
             ]
             try:
                 for case, original_setting, changed_setting, reason in cases:
@@ -137,7 +139,26 @@ def run(baseline_dir, target_dir, runtime, summary, guide_dir=None):
                     summary[case + '_rejected'] = True
             finally:
                 blueprint.write_text(source)
-            smoke.run('version-page-cast', ['bash', str(guide_dir / 'cast.sh')], stdin=inputs, timeout=1200)
+            # Edit the original file at the operator confirmation prompt. An
+            # upgrade that reopens it after preflight cannot parse the new YAML.
+            change_at_confirmation = """
+original_fixture_blueprint=$2
+read() {
+    if [[ "${!#}" == AIV_CONFIRM_EXISTING_NAMESPACE ]]; then
+        printf 'incomplete: [' > "$original_fixture_blueprint"
+    fi
+    builtin read "$@"
+}
+source "$1"
+"""
+            try:
+                smoke.run('version-page-cast', ['bash', '-c', change_at_confirmation, 'fixture',
+                          str(guide_dir / 'cast.sh'), str(blueprint)], stdin=inputs, timeout=1200)
+                if blueprint.read_text() != 'incomplete: [':
+                    raise AssertionError('the original blueprint was not changed at confirmation')
+                summary['verified_blueprint_retained_at_confirmation'] = True
+            finally:
+                blueprint.write_text(source)
         else:
             smoke.run('target-status', [target, 'status', *upgrade])
             smoke.run('target-gauge', [target, 'gauge', *upgrade], timeout=300)

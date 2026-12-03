@@ -198,14 +198,19 @@ test("the agent can prepare the fixed RC without relying on Skill channel discov
   expect(copied).not.toContain("tar -xzf")
   const databasePin = "--var OB_IMAGE=<repository@sha256:digest>"
   expect(copied).toContain(databasePin)
+  expect(copied).toContain("managed Ingress controller image")
   for (const mode of ["docker", "compose", "kubernetes"]) {
     await page.getByLabel("Existing deployment").selectOption(mode)
     await page.getByRole("button", { name: "Copy prompt" }).click()
     const selected = await page.locator("html").getAttribute("data-copied")
     if (mode === "kubernetes") {
       expect(selected).not.toContain(databasePin)
+      expect(selected).toContain("live SigNoz connection")
     } else {
       expect(selected).toContain(databasePin)
+      expect(selected).toContain(
+        "both application and Trace database connections"
+      )
       expect(selected).toContain("both gauge and cast")
       expect(selected).toContain("target image ID and platform")
     }
@@ -268,7 +273,9 @@ test("managed upgrades copy just the selected preparation and preserve the origi
   await expect(stage).not.toContainText("cli=aiv-linux-arm64.tar.gz")
   await expect(stage).toHaveAttribute("tabindex", "0")
   await expect(command).not.toContainText("AIV_BASE_VARS")
-  await expect(command).not.toContainText("--vars-file")
+  await expect(command).toContainText(
+    '--reset-vars --vars-file "$plan/saved.json"'
+  )
   await expect(command).toContainText('config+=(--var "$pin")')
   await expect(command).toContainText('unset "$key"')
   await command
@@ -279,7 +286,9 @@ test("managed upgrades copy just the selected preparation and preserve the origi
     await command.textContent()
   )
   await config.selectOption("saved")
-  await expect(command).not.toContainText("--vars-file")
+  await expect(command).toContainText(
+    '--reset-vars --vars-file "$plan/saved.json"'
+  )
   await page.getByRole("button", { name: "Copy steps" }).click()
   const legacy = await page.locator("html").getAttribute("data-copied")
   expect(legacy).toContain('tar -xzf "$cli" aiv')
@@ -343,7 +352,7 @@ for (const mode of ["docker", "compose", "kubernetes"]) {
   test(`copied ${mode} upgrade requires original settings and persistent resources`, async ({
     page,
   }) => {
-    test.setTimeout(150_000)
+    test.setTimeout(240_000)
     await openGuide(page, false, mode !== "kubernetes")
     await page.getByLabel("Existing deployment").selectOption(mode)
     await page.getByRole("button", { name: "Manual steps" }).click()
@@ -362,8 +371,18 @@ for (const mode of ["docker", "compose", "kubernetes"]) {
         execFileSync(
           "python3",
           [resolve("tests/fixtures/upgrade-host.py"), mode, db],
-          { input: copied!, timeout: 65_000 }
+          { input: copied!, timeout: 90_000 }
         )
+        if (mode === "docker" && db === "ce") {
+          execFileSync(
+            "python3",
+            [resolve("tests/fixtures/upgrade-host.py"), mode, "inputs"],
+            {
+              input: copied!,
+              timeout: 45_000,
+            }
+          )
+        }
       }
     }
   })

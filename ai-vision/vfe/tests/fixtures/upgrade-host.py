@@ -16,7 +16,11 @@ EXT_DB = {
     "DB_ENGINE": "aivision_backend.db_backends.mysql_connector_oceanbase", "DB_NAME": "aivision",
     "DB_HOST": "db.example", "DB_PORT": "2881", "DB_USER": "root@aivision", "DB_PASSWORD": "synthetic:$cash$$token",
 }
-EXT_DRIFT = {
+APP_DRIFT = {
+    "managed-target-host": ("DB_HOST", "changed.example"),
+    "managed-target-password": ("DB_PASSWORD", "changed-secret"),
+    "managed-target-name": ("DB_NAME", "other_db"),
+    "seekdb-target-host": ("DB_HOST", "changed.example"),
     "external-target-host": ("DB_HOST", "changed.example"),
     "external-target-password": ("DB_PASSWORD", "changed-secret"),
     "external-target-name": ("DB_NAME", "other_db"),
@@ -26,8 +30,21 @@ EXT_DRIFT = {
 STORE_PROVIDER = "SIGNOZ_TELEMETRYSTORE_PROVIDER"
 STORE_DSN = "SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN"
 STORE_PREFIX = "SIGNOZ_TELEMETRYSTORE_OCEANBASE_TABLE__PREFIX"
+KUBE_PASSWORD = "fake-private-tenant-password"
 OTHER_STORE = "reader:fixture-only-secret@tcp(other.example:2881)/signoz"
+APP_IMAGE = "registry.example/aivision-be@sha256:" + "a" * 64
 STORE_IMAGE = "registry.example/signoz-ob@sha256:" + "a" * 64
+
+def application_environment(scenario, target=False):
+    values = dict(EXT_DB)
+    if not scenario.startswith("external"):
+        values.update(DB_HOST="oceanbase", DB_PASSWORD="current",
+                      DB_USER="root" if scenario.startswith("seekdb-") else "root@aivision")
+    if target and scenario in APP_DRIFT:
+        key, value = APP_DRIFT[scenario]
+        values[key] = value
+    return values
+
 
 def telemetry_environment(scenario, target=False):
     user = "root" if scenario.startswith("seekdb-") else "root@aivision"
@@ -61,6 +78,57 @@ def db_storage(scenario, ns):
     return [(name, "/root/ob"), ("aivforge-ob-config-" + ns, "/root/.obd/cluster")]
 
 
+def exercise_frozen_inputs(root, args):
+    # Change the original input files when status returns to the confirmation
+    # prompt, then again after gauge. Both lifecycle commands must see the
+    # initial inputs, including when the selected path is a retained snapshot.
+    source = Path(os.environ["TEST_SOURCE"])
+    state = root / "work" / os.environ["TEST_NS"] / "state"
+    kit = root / "release"
+    saved = state / "vars.json"
+    checked, initial = root / "checked-blueprint", root / "checked-vars"
+    if args[0] == "status" and not checked.exists():
+        checked.write_bytes(source.read_bytes())
+        initial.write_bytes(saved.read_bytes())
+        source.chmod(0o600)
+        source.write_text("changed after preflight: [\n")
+        saved.write_text('{"AIV_FIXTURE_CHANGE":"after confirmation"}')
+        (kit / "upgrade.vars.yaml").write_text("different settings\n")
+        (kit / "upgrade-pins.args").write_text("different settings\n")
+        (kit / "aiv").write_text("#!/bin/sh\nexit 88\n")
+    if args[0] not in ("gauge", "cast"):
+        return
+    assert "--reset-vars" in args
+    bp = Path(args[args.index("--file") + 1])
+    config = Path(args[args.index("--vars-file") + 1])
+    assert bp != source and bp.read_bytes() == checked.read_bytes()
+    assert json.loads(config.read_text()) == json.loads(initial.read_text())
+    assert sum(pin.startswith("FE_IMAGE=registry.example/") for pin in args) == 1
+    assert Path.cwd() == root and config.parent.stat().st_mode & 0o777 == 0o700
+    assert bp.stat().st_mode & 0o777 == 0o400
+    if os.environ.get("TEST_RELEASE_AIV"):
+        # Re-render the exact --file/--workdir/vars supplied to the recorded
+        # lifecycle operations with the released executable after each edit.
+        with tempfile.TemporaryDirectory() as directory:
+            flags = args[1:].copy()
+            flags[flags.index("--target")+1] = "compose"
+            subprocess.run([os.environ["TEST_RELEASE_AIV"], "generate", *flags, "--output", directory], check=True, capture_output=True)
+            model = subprocess.check_output([os.environ["TEST_RELEASE_COMPOSE"], "compose", "--file",
+                    str(Path(directory)/"compose.yaml"), "--profile", "*", "config", "--format", "json"])
+            mounts = json.loads(model)["services"]["data-backend"]["volumes"]
+            assert any(m["target"] == "/var/lib/signoz" and m["source"] == str(root/"meta") for m in mounts)
+    if args[0] == "gauge":
+        if os.environ.get("TEST_FAIL_GAUGE"):
+            sys.exit(47)
+        source.write_text("changed between gauge and cast: [\n")
+        saved.write_text('{"AIV_FIXTURE_CHANGE":"after gauge"}')
+    else:
+        meta = state / "meta.json"
+        identity = json.loads(meta.read_text())
+        identity["blueprint"] = str(bp)
+        meta.write_text(json.dumps(identity))
+
+
 def recording_tool():
     name = Path(sys.argv[0]).name
     args = sys.argv[1:]
@@ -68,16 +136,57 @@ def recording_tool():
     scenario = os.environ["TEST_CASE"]
     with (root / "calls").open("a") as log:
         print(json.dumps([name, args]), file=log)
+    if name == "docker" and args == ["context", "show"]:
+        print("other" if (root / "default-changed").exists() else "default")
+        return
+    if name == "docker" and args == ["info", "--format", "{{.ID}}"]:
+        if scenario == "docker-context-host":
+            print("fixture-private-endpoint: access denied", file=sys.stderr)
+            sys.exit(1)
+        print("engine-b" if (root / "engine-changed").exists() else "engine-a")
+        return
+    if scenario.startswith("docker-context-"):
+        context, host = os.getenv("DOCKER_CONTEXT"), os.getenv("DOCKER_HOST")
+        if scenario == "docker-context-host":
+            assert not context and host == "unix:///fixture-private-endpoint"
+        elif scenario == "docker-context-explicit":
+            assert context == "default" and host == "unix:///fixture-private-endpoint"
+        else:
+            effective = context or ("other" if (root / "default-changed").exists() else "default")
+            assert effective == "default"
+        if name == "aiv" and args[0] == "status":
+            (root / "default-changed").touch()
+        if name == "aiv" and args[0] == "gauge" and scenario == "docker-context-engine-drift":
+            (root / "engine-changed").touch()
     if name == "aiv":
+        if scenario == "blueprint-frozen-inputs":
+            exercise_frozen_inputs(root, args)
+        if scenario == "healthy" and os.environ["TEST_MODE"] in ("compose", "kubernetes"):
+            stamp = root / "checked-settings"
+            source = (next((root/".aivision/deploy/kubernetes").glob("*/*/config.json")) if os.environ["TEST_MODE"] == "kubernetes"
+                      else root/"work"/os.environ["TEST_NS"]/"state/vars.json")
+            if args[0] == "status" and not stamp.exists():
+                stamp.write_bytes(source.read_bytes())
+                source.write_text('{"changed":"after confirmation"}')
+            if args[0] in ("gauge", "cast"):
+                assert "--reset-vars" in args
+                assert json.loads(Path(args[args.index("--vars-file")+1]).read_text()) == json.loads(stamp.read_text())
+                if args[0] == "gauge":
+                    source.write_text('{"changed":"after gauge"}')
         if args == ["--version"]:
             print("aiv 0.6.1")
+        if args[0] == "gen":
+            if os.environ.get("TEST_RELEASE_AIV"):
+                sys.exit(subprocess.run([os.environ["TEST_RELEASE_AIV"], *args]).returncode)
+            Path(args[args.index("-o") + 1]).write_text(json.dumps({
+                "components": [{"name":name} for name in ("signoz-ob", "oceanbase", "be")]}))
         if args[0] == "generate":
             if os.environ.get("TEST_RELEASE_AIV"):
                 sys.exit(subprocess.run([os.environ["TEST_RELEASE_AIV"], *args]).returncode)
             output = Path(args[args.index("--output") + 1])
             source = root / "meta"
             if scenario.startswith("blueprint-"):
-                assert Path(args[args.index("--file") + 1]) == root / "original.yaml"
+                assert Path(args[args.index("--file") + 1]) != root / "original.yaml"
             if scenario == "blueprint-new-source":
                 source = root / "NEW"
             services = {"data-backend":{"volumes":[{"type":"bind", "source":str(source), "target":"/var/lib/signoz"}]}}
@@ -86,12 +195,8 @@ def recording_tool():
             if not scenario.startswith("external"):
                 assert "OB_IMAGE=" + database_pin(scenario) in args
                 services["database"] = {"image": "oceanbase/oceanbase-ce:latest" if scenario=="candidate-db-image-change" else database_pin(scenario)}
-            if scenario.startswith("external"):
-                connection = dict(EXT_DB)
-                if scenario in EXT_DRIFT:
-                    field, value = EXT_DRIFT[scenario]
-                    connection[field] = value
-                services["backend"] = {"environment": {k:v.replace("$", "$$") for k,v in connection.items()}}
+            connection = application_environment(scenario, target=True)
+            services["backend"] = {"image":APP_IMAGE, "environment": {k:v.replace("$", "$$") for k,v in connection.items()}}
             volumes = {}
             if "database" in services:
                 mounts = []
@@ -115,6 +220,23 @@ def recording_tool():
             assert "AIV_VAR_PUBLIC_HOST" not in os.environ
         return
     if name == "kubectl":
+        if "config" in args:
+            assert "--minify" in args and "--flatten" in args and "--raw" in args
+            ctx = args[args.index("--context") + 1]
+            auth = {"auth-provider":{"name":"oidc"}} if scenario == "managed-ingress-healthy" else {"exec":{"command":"cloud-login"}}
+            if scenario == "healthy":
+                auth = {"exec":{"command":"./plugins/cloud-login"}}
+            print(json.dumps({"kind":"Config", "current-context":ctx, "contexts":[{"name":ctx,"context":{"cluster":"cluster","user":"user"}}],
+                              "clusters":[{"name":"cluster","cluster":{"server":"https://cluster.example"}}],
+                              "users":[{"name":"user","user":auth}]}))
+            return
+        frozen_auth = json.loads(Path(os.environ["KUBECONFIG"]).read_text())["users"][0]["user"]
+        if scenario == "healthy":
+            assert frozen_auth["exec"]["command"] == str(root/"credentials/plugins/cloud-login")
+        elif scenario == "managed-ingress-healthy":
+            assert frozen_auth["auth-provider"]["name"] == "oidc"
+        else:
+            assert frozen_auth["exec"]["command"] == "cloud-login"
         resource = args[args.index("get") + 1]
         objects = {
             "namespace": {"metadata": {"uid": "existing-cluster"}},
@@ -137,6 +259,41 @@ def recording_tool():
                 "status": {"phase": "Bound"},
             },
         }
+        if resource == "deployment":
+            target = args[args.index("get") + 2]
+            if target == "aivision-ingress":
+                assert scenario.startswith("managed-ingress-")
+                containers = [{"name":"traefik","image":"live/ingress:working"}]
+            else:
+                assert target == "signoz-ob"
+                env = [{"name":STORE_PROVIDER,"value":"oceanbase"}]
+                if scenario == "kube-telemetry-env-override":
+                    env.append({"name":STORE_DSN,"value":OTHER_STORE})
+                source = "redirected" if scenario == "kube-telemetry-source" else "aivision-signoz"
+                old_image = STORE_IMAGE.replace("a" * 64, "b" * 64)
+                current_image = old_image if scenario in ("kube-image-history-healthy", "kube-image-unrecorded") else STORE_IMAGE
+                if scenario == "kube-image-custom":
+                    current_image = "private.example/redirected:custom"
+                containers = [{"name":"signoz-ob","image":current_image,"env":env,"envFrom":[{"secretRef":{"name":source}}]}]
+            objects[resource] = {"spec":{"template":{"spec":{"containers":containers}}}}
+        if resource == "configmap" and scenario in ("kube-image-history-healthy", "kube-image-mirror-healthy", "kube-image-record-drift"):
+            old_image = (STORE_IMAGE.replace("registry.example/", "mirror.example/") if scenario == "kube-image-mirror-healthy"
+                         else STORE_IMAGE.replace("a" * 64, "b" * 64))
+            manifest = {"source_repository":"antgroup/ai-vision","images":{"signoz-ob":old_image}}
+            objects[resource]["data"]["AIVISION_RELEASE_MANIFEST_BASE64"] = base64.b64encode(json.dumps(manifest).encode()).decode()
+        if resource == "secret":
+            target = args[args.index("get") + 2]
+            assert target in ("aivision-signoz","aivision-secrets")
+            dsn = "root@aivision:" + KUBE_PASSWORD + "@tcp(oceanbase:2881)/signoz?charset=utf8mb4"
+            fields = {"OB_TENANT_PASSWORD":KUBE_PASSWORD} if target == "aivision-secrets" else {
+                STORE_DSN: OTHER_STORE if scenario == "kube-telemetry-dsn" else dsn,
+                "SIGNOZ_INGEST_INTERNAL_KEY":"synthetic-key",
+            }
+            if target == "aivision-signoz" and scenario == "kube-telemetry-prefix":
+                fields[STORE_PREFIX] = "alternate_tables"
+            if target == "aivision-signoz" and scenario == "kube-telemetry-secret-denied":
+                sys.exit(1)
+            objects[resource] = {"data":{k:base64.b64encode(v.encode()).decode() for k,v in fields.items()}}
         if resource == "service":
             assert scenario.startswith("managed-ingress-")
             assert args[args.index("get") + 2] == "aivision-ingress"
@@ -172,9 +329,16 @@ def recording_tool():
         print("linux/arm64" if scenario == "db-platform-change" else "linux/amd64")
         return
     if args[0] == "pull":
-        assert args == ["pull", "--platform", "linux/amd64", STORE_IMAGE]
+        assert args[:3] == ["pull", "--platform", "linux/amd64"] and key in (STORE_IMAGE, APP_IMAGE)
         assert scenario == "telemetry-image-cache"
-        (root / "cached-image").touch()
+        (root / ("cached-backend" if key == APP_IMAGE else "cached-image")).touch()
+        return
+    if args[:2] == ["image", "inspect"] and key == APP_IMAGE:
+        if scenario == "telemetry-image-cache" and not (root / "cached-backend").exists():
+            sys.exit(1)
+        env = ["DJANGO_SETTINGS_MODULE=private.settings"] if scenario == "managed-settings-module" else []
+        print(json.dumps([{"Os":"linux", "Architecture":"amd64",
+                           "Config":{"Entrypoint":["/usr/local/bin/docker-entrypoint.sh"], "Env":env}}]))
         return
     if args[:2] == ["image", "inspect"] and key == STORE_IMAGE:
         if scenario == "telemetry-image-cache" and not (root / "cached-image").exists():
@@ -216,7 +380,8 @@ def recording_tool():
         ]
     if scenario == "swapped-volumes" and key in ("oceanbase", "database"):
         mounts[0]["Name"], mounts[1]["Name"] = mounts[1]["Name"], mounts[0]["Name"]
-    environment = telemetry_environment(scenario) if key in ("signoz-ob", "data-backend") else EXT_DB
+    signoz = key in ("signoz-ob", "data-backend")
+    environment = telemetry_environment(scenario) if signoz else application_environment(scenario)
     db_env = [k + "=" + value for k, value in environment.items()]
     print(
         json.dumps(
@@ -225,7 +390,7 @@ def recording_tool():
                     "Id": key,
                     "Image": DB_ID,
                     "State": {"Running": True},
-                    "Config": {"Labels": {owner: namespace, role: key}, "Env": db_env, "Entrypoint":["/app/signoz"], "Cmd":["server"],
+                    "Config": {"Labels": {owner: namespace, role: key}, "Env": db_env, "Entrypoint":["/app/signoz" if signoz else "/usr/local/bin/docker-entrypoint.sh"], "Cmd":["server"] if signoz else None,
                                "Image": database_pin(scenario) if scenario == "pinned-db-image" or scenario.startswith("seekdb-") else "docker.io/oceanbase/oceanbase-ce:latest"},
                     "Mounts": mounts,
                 }
@@ -345,6 +510,7 @@ def run(command, mode, root, scenario, success):
             "PUBLIC_PORT": "443",
             "INGRESS_CLASS": "edge",
             "INGRESS_CONTROLLER": "managed" if scenario.startswith("managed-ingress-") else "existing",
+            "INGRESS_IMAGE": "saved/ingress:stale" if scenario == "managed-ingress-image-drift" else "live/ingress:working",
             "INGRESS_HTTP_NODE_PORT": "30080",
             "INGRESS_HTTPS_NODE_PORT": "30443",
             "INGRESS_TLS_SECRET": "public-tls",
@@ -386,12 +552,20 @@ def run(command, mode, root, scenario, success):
                 source = source.replace("aivforge-ob-data-${NAMESPACE}:/root/ob", name + ":/root/ob")
             custom.write_text(source)
         else:
-            write(custom, {"config": {"vars": {"SIGNOZ_METASTORE_DIR": str(root / "meta"), "OCEANBASE_DSN": "", "SIGNOZ_IMAGE": ""}}, "components": [
-                signoz_blueprint(target_mount), {"name": "oceanbase", "image": "${OB_IMAGE}"}]})
+            write(custom, {"config": {"vars": {"SIGNOZ_METASTORE_DIR": str(root / "meta"), "OCEANBASE_DSN": "", "SIGNOZ_IMAGE": "", "BE_IMAGE": ""}}, "components": [
+                signoz_blueprint(target_mount), {"name": "oceanbase", "image": "${OB_IMAGE}"},
+                {"name":"be", "image":"${BE_IMAGE}", "env":application_environment(scenario)}]})
         if scenario == "blueprint-db-component-image":
             source = custom.read_text()
             assert "${OB_IMAGE}" in source
             custom.write_text(source.replace("${OB_IMAGE}", "${OB_IMAGE}${COMPONENT}", 1))
+        if scenario == "blueprint-external-hook":
+            if os.environ.get("TEST_RELEASE_AIV"):
+                custom.write_text(custom.read_text().replace("    preStart:", "    envFile: deployment.env\n    preStart:", 1))
+            else:
+                model = json.loads(custom.read_text())
+                model["components"][-1]["envFile"] = "deployment.env"
+                write(custom, model)
         meta = json.loads((state / "meta.json").read_text())
         meta["blueprint"] = str(custom)
         write(state / "meta.json", meta)
@@ -400,26 +574,27 @@ def run(command, mode, root, scenario, success):
             del values["SIGNOZ_METASTORE_DIR"]
             write(state / "vars.json", values)
         inputs[2] = str(custom)
-    if scenario in EXT_DRIFT or scenario in ("external-custom-healthy", "external-component-host", "external-telemetry-dsn"):
-        custom = root / "external.yaml"
-        declared = dict(EXT_DB, DB_HOST="${OB_HOST}", DB_PASSWORD="${OB_TENANT_PASSWORD}")
-        if scenario in EXT_DRIFT:
-            field, value = EXT_DRIFT[scenario]
+    if scenario in APP_DRIFT or scenario in ("external-custom-healthy", "external-component-host", "external-telemetry-dsn"):
+        custom = root / "application.yaml"
+        declared = application_environment(scenario)
+        declared["DB_PASSWORD"] = "${OB_TENANT_PASSWORD}"
+        if scenario in APP_DRIFT:
+            field, value = APP_DRIFT[scenario]
             declared[field] = value
         if scenario == "external-component-host":
             declared["DB_HOST"] = "${OB_HOST}${COMPONENT}"
         if os.environ.get("TEST_RELEASE_AIV"):
             subprocess.run([os.environ["TEST_RELEASE_AIV"], "gen", "-o", str(custom)], check=True, capture_output=True)
             source = custom.read_text()
-            if scenario in EXT_DRIFT or scenario == "external-component-host":
-                field = EXT_DRIFT[scenario][0] if scenario in EXT_DRIFT else "DB_HOST"
+            if scenario in APP_DRIFT or scenario == "external-component-host":
+                field = APP_DRIFT[scenario][0] if scenario in APP_DRIFT else "DB_HOST"
                 line = next(line for line in source.splitlines() if line.startswith("      " + field + ": "))
                 source = source.replace(line, "      " + field + ": " + json.dumps(declared[field]), 1)
             custom.write_text(source)
         else:
-            write(custom, {"config": {"vars": {"SIGNOZ_METASTORE_DIR": str(root / "meta"), "OCEANBASE_DSN": "", "SIGNOZ_IMAGE": ""}}, "components": [
+            write(custom, {"config": {"vars": {"SIGNOZ_METASTORE_DIR": str(root / "meta"), "OCEANBASE_DSN": "", "SIGNOZ_IMAGE": "", "BE_IMAGE": ""}}, "components": [
                 signoz_blueprint("type=bind,source=${SIGNOZ_METASTORE_DIR},target=/var/lib/signoz"),
-                {"name": "be", "env": declared}]})
+                {"name": "be", "image":"${BE_IMAGE}", "env": declared}, {"name":"oceanbase", "image":"${OB_IMAGE}"}]})
         meta = json.loads((state / "meta.json").read_text())
         meta["blueprint"] = str(custom)
         write(state / "meta.json", meta)
@@ -461,13 +636,7 @@ def run(command, mode, root, scenario, success):
         wrapper = bin_dir / "python3"
         wrapper.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + ' -S "$@"\n')
         wrapper.chmod(0o755)
-    result = subprocess.run(
-        ["bash", "-c", command],
-        input="\n".join(inputs) + "\n",
-        text=True,
-        cwd=root,
-        capture_output=True,
-        env={
+    env = {
             **os.environ,
             "PATH": str(bin_dir) + ":" + os.environ["PATH"],
             "HOME": str(root),
@@ -476,14 +645,69 @@ def run(command, mode, root, scenario, success):
             "TEST_NS": ns,
             "TEST_MODE": mode,
             "TEST_CASE": scenario,
-            "AIV_RELEASE_DIR": str(stage),
+            "AIV_RELEASE_DIR": "release",
             "AIV_VAR_PUBLIC_HOST": "stale.example",
             "DOCKER_DEFAULT_PLATFORM": "",
-        },
-    )
+        }
+    if scenario.startswith("docker-context-"):
+        env.pop("DOCKER_CONTEXT", None)
+        env.pop("DOCKER_HOST", None)
+        if scenario in ("docker-context-explicit", "docker-context-host"):
+            env["DOCKER_HOST"] = "unix:///fixture-private-endpoint"
+        if scenario == "docker-context-explicit":
+            env["DOCKER_CONTEXT"] = "default"
+    if mode == "kubernetes":
+        kube_source = root / "credentials/config"
+        kube_source.parent.mkdir()
+        kube_source.touch()
+        env["KUBECONFIG"] = str(kube_source)
+    def invoke(lines):
+        return subprocess.run(["bash", "-c", command], input="\n".join(lines) + "\n",
+                              text=True, cwd=root, capture_output=True, env=env)
+    if scenario == "blueprint-frozen-inputs":
+        original = root / "original.yaml"
+        files = [original, state / "vars.json", stage / "aiv", stage / "upgrade.vars.yaml", stage / "upgrade-pins.args"]
+        pristine = {p:p.read_bytes() for p in files}
+        # A relative release directory must be resolved before cwd changes.
+        env["AIV_RELEASE_DIR"] = "release"
+        successes = []
+        for use in ("fail", "resume", "original", "original", "snapshot"):
+            source = failed_snapshot if use == "resume" else successes[-1] if use == "snapshot" else original
+            env["TEST_SOURCE"] = str(source)
+            env["TEST_FAIL_GAUGE"] = "yes" if use == "fail" else ""
+            inputs[2] = str(source)
+            if use == "resume":
+                assert not original.exists()
+            result = invoke(inputs)
+            identity = Path(json.loads((state / "meta.json").read_text())["blueprint"])
+            printed = next(row.split(": ",1)[1] for row in result.stdout.splitlines()
+                           if row.startswith("Verified deployment blueprint for this and future upgrades: "))
+            target = Path(printed)
+            assert target != source and target.read_bytes() == pristine[original]
+            if use == "fail":
+                assert result.returncode != 0 and identity == original
+                failed_snapshot = target
+            else:
+                assert result.returncode == 0 and identity == target, result.stderr
+                successes.append(target)
+            # Simulate an independently edited or missing original before retry.
+            for file,content in pristine.items():
+                if file == original and use == "fail":
+                    original.unlink()
+                else:
+                    file.write_bytes(content)
+            if source != original:
+                source.write_bytes(pristine[original])
+                source.chmod(0o400)
+            (root / "checked-blueprint").unlink()
+        assert successes[1] == successes[2] == failed_snapshot and successes[3] == successes[0]
+        assert len(list((state / "upgrade-blueprints").glob("*/blueprint.yaml"))) == 2
+        assert len([1 for name,args in map(json.loads,(root/"calls").read_text().splitlines()) if name == "aiv" and args[0] == "cast"]) == 4
+        return
+    result = invoke(inputs)
     assert (result.returncode == 0) == success, (mode, scenario, result.stdout, result.stderr)
     calls = [json.loads(line) for line in (root / "calls").read_text().splitlines()]
-    if "telemetry" in scenario:
+    if "telemetry" in scenario and mode != "kubernetes":
         assert "fixture-only-secret" not in result.stdout + result.stderr
         for field, value in telemetry_environment(scenario).items():
             if field.upper() == STORE_DSN:
@@ -498,14 +722,19 @@ def run(command, mode, root, scenario, success):
             assert expected in result.stderr, (scenario, result.stderr)
             assert not any(name == "aiv" and args[0] == "status" for name, args in calls)
     pulls = [args for name, args in calls if name == "docker" and args[0] == "pull"]
-    assert pulls == ([["pull", "--platform", "linux/amd64", STORE_IMAGE]] if scenario == "telemetry-image-cache" else [])
-    if scenario.startswith("external"):
-        for secret in (EXT_DB["DB_PASSWORD"], EXT_DRIFT["external-target-password"][1]):
+    expected_images = [STORE_IMAGE, APP_IMAGE] if scenario == "telemetry-image-cache" else []
+    assert pulls == [["pull", "--platform", "linux/amd64", image] for image in expected_images]
+    if scenario.startswith("external") or scenario in APP_DRIFT:
+        for secret in (EXT_DB["DB_PASSWORD"], APP_DRIFT["managed-target-password"][1]):
             assert secret not in result.stdout + result.stderr
-        if scenario in EXT_DRIFT or scenario == "external-component-host":
-            message = "original maintenance procedure" if scenario == "external-component-host" else "target backend external database connection"
-            assert message in result.stderr, result.stderr
+        if scenario in APP_DRIFT or scenario == "external-component-host":
+            message = ("original maintenance procedure" if scenario == "external-component-host" else
+                       "target application database connection differs from the running one (" + APP_DRIFT[scenario][0] + ")")
+            assert message in result.stderr, (scenario, result.stderr)
             assert not any(name == "aiv" and args[0] == "status" for name, args in calls)
+    if scenario == "managed-settings-module":
+        assert "custom Django settings module" in result.stderr
+        assert not any(name == "aiv" and args[0] == "status" for name, args in calls)
 
     if scenario == "blueprint-db-component-image":
         assert "original maintenance procedure" in result.stderr, (result.stdout, result.stderr)
@@ -529,16 +758,33 @@ def run(command, mode, root, scenario, success):
         if name == "aiv" and args[0] == "generate":
             assert not Path(args[args.index("--output") + 1]).exists(), "private render was retained"
     writes = [args for name, args in calls if name == "aiv" and args[0] in ("gauge", "cast")]
-    assert [a[0] for a in writes] == (["gauge", "cast"] if success else []), (scenario, writes)
+    if mode == "kubernetes":
+        for private_value in (KUBE_PASSWORD, OTHER_STORE):
+            assert private_value not in result.stdout + result.stderr
+            assert base64.b64encode(private_value.encode()).decode() not in result.stdout + result.stderr
+        assert all("get" in args or ("config" in args and "view" in args) for name, args in calls if name == "kubectl")
+        if not success and (scenario.startswith(("kube-telemetry-", "kube-image-")) or scenario == "managed-ingress-image-drift"):
+            assert not any(name == "aiv" and args[0] == "status" for name,args in calls)
+        if scenario.startswith("kube-image-") and not success:
+            assert "verify the running Kubernetes SigNoz image against its original release" in result.stderr
+    expected_writes = ["gauge", "cast"] if success else []
+    if scenario.startswith("docker-context-"):
+        captures = sum(name == "docker" and args == ["context", "show"] for name, args in calls)
+        assert captures == int(scenario not in ("docker-context-explicit", "docker-context-host"))
+        assert "fixture-private-endpoint" not in result.stdout + result.stderr
+        if scenario == "docker-context-engine-drift":
+            assert "reconnect to the original Docker engine" in result.stderr
+            expected_writes = ["gauge"]
+    assert [a[0] for a in writes] == expected_writes, (scenario, writes)
     if success:
         for args in writes:
             managed_db = mode != "kubernetes" and not scenario.startswith("external")
             overrides = [args[i + 1] for i, flag in enumerate(args) if flag == "--var"]
             assert [v for v in overrides if v.startswith("OB_IMAGE=")] == (["OB_IMAGE=" + database_pin(scenario)] if managed_db else [])
-            if "upgrade-pins.args" in command:
-                assert len(overrides) == 6 + int(managed_db) and "--vars-file" not in args
-            else:
-                assert args[args.index("--vars-file") + 1] == str(stage / "upgrade.vars.yaml")
+            assert "--reset-vars" in args and len(overrides) == 6 + int(managed_db)
+            saved = Path(args[args.index("--vars-file") + 1])
+            assert saved.name == "saved.json" and not saved.parent.exists()
+
 
 
 def check_install(commands):
@@ -633,7 +879,9 @@ else:
     command = sys.stdin.read()
     failures = (
         ["missing-kube-state", "stale-origin", "wrong-tls-hosts", "managed-ingress-healthy",
-         "managed-ingress-http-drift", "managed-ingress-https-drift", "managed-ingress-missing"]
+         "managed-ingress-http-drift", "managed-ingress-https-drift", "managed-ingress-missing", "managed-ingress-image-drift",
+         "kube-telemetry-dsn", "kube-telemetry-env-override", "kube-telemetry-source", "kube-telemetry-prefix", "kube-telemetry-secret-denied",
+         "kube-image-history-healthy", "kube-image-mirror-healthy", "kube-image-unrecorded", "kube-image-record-drift", "kube-image-custom"]
         if mode == "kubernetes"
         else [
             "missing-state",
@@ -646,13 +894,15 @@ else:
     )
     if mode == "docker":
         failures.extend(["blueprint-config-only", "blueprint-new-source", "blueprint-ambient-source",
-                         "blueprint-readonly-meta", "blueprint-ro-alias", "blueprint-new-db-volume", "blueprint-retained-volume"])
+                         "blueprint-readonly-meta", "blueprint-ro-alias", "blueprint-new-db-volume", "blueprint-retained-volume",
+                         "blueprint-external-hook"])
     if mode == "docker":
         failures.extend(["blueprint-db-component-image", "blueprint-telemetry-envfile", "blueprint-telemetry-template"])
     if mode == "compose":
         failures.append("stale-state")
     if mode != "kubernetes":
-        failures.extend(["external-custom-healthy", *EXT_DRIFT, "external-telemetry-dsn", "blueprint-telemetry-dsn",
+        failures.extend(["docker-context-switch", "docker-context-host", "docker-context-explicit", "docker-context-engine-drift"])
+        failures.extend(["external-custom-healthy", "managed-settings-module", *(k for k in APP_DRIFT if not k.startswith("seekdb-")), "external-telemetry-dsn", "blueprint-telemetry-dsn",
                          "telemetry-alias-healthy", "blueprint-telemetry-alias-drift", "blueprint-telemetry-prefix-drift",
                          "telemetry-image-cache", "telemetry-image-provider", "telemetry-image-command"])
         if mode == "docker":
@@ -660,10 +910,13 @@ else:
         failures.extend(["external-healthy", "external-stale", "pinned-db-image", "unresolved-db-image",
                          "ambiguous-db-image", "different-db-image", "db-platform-change", "candidate-db-image-change"])
     cases = ["healthy", "stale-overlay", "conflicting-alias", "missing-pin", "wrong-digest"] + failures
+    if sys.argv[2:] == ["inputs"]:
+        cases = ["blueprint-frozen-inputs"]
     if sys.argv[2:] == ["seekdb"]:
-        cases = ["seekdb-healthy", "seekdb-new-initializer-volume"]
+        cases = ["seekdb-healthy", "seekdb-target-host", "seekdb-new-initializer-volume"]
     for name in cases:
         with tempfile.TemporaryDirectory() as tmp:
-            run(command, mode, Path(tmp).resolve(), name, name in ("healthy", "blueprint-config-only", "blueprint-retained-volume",
+            run(command, mode, Path(tmp).resolve(), name, name in ("docker-context-switch", "docker-context-host", "docker-context-explicit",
+                                                                 "healthy", "blueprint-config-only", "blueprint-retained-volume",
                                                                  "seekdb-healthy", "external-healthy", "external-custom-healthy",
-                                                                 "managed-ingress-healthy", "pinned-db-image", "telemetry-alias-healthy", "telemetry-image-cache"))
+                                                                 "managed-ingress-healthy", "kube-image-history-healthy", "kube-image-mirror-healthy", "pinned-db-image", "telemetry-alias-healthy", "telemetry-image-cache"))

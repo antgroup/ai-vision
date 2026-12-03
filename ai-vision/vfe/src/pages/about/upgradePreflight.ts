@@ -1,8 +1,15 @@
+import {
+  bindKubeCredentials,
+  captureBlueprint,
+  retainBlueprint,
+} from "./upgradeInputs.ts"
+
 // Run on the original deployment host before invoking any CLI lifecycle command.
 // The probes inspect selected fields and never print saved vars or container env.
 const dockerPreflight = String.raw`import json, os, pathlib, re, subprocess, sys, tempfile, textwrap
 
-mode, workdir, ns, database, blueprint, cli, *config = sys.argv[1:]
+mode, workdir, ns, database, blueprint, cli, plan, *config = sys.argv[1:]
+plan = pathlib.Path(plan)
 backend = "seekdb" if database == "seekdb" else "oceanbase"
 
 def require(ok, message):
@@ -25,12 +32,12 @@ state = (pathlib.Path(workdir) / ns / "state").resolve()
 require((state / "vars.json").is_file(), "restore the original CLI settings in " + str(state))
 values = saved("vars.json")
 require(isinstance(values, dict), "restore the saved CLI settings")
+(plan / "saved.json").write_text(json.dumps(values))
 if mode == "docker":
     meta = saved("meta.json")
     require(meta.get("namespace") == ns and meta.get("datastoreBackend") == backend, "namespace or datastore differs")
     original = meta.get("blueprint", "")
-    require((original == "(built-in)" and not blueprint) or (blueprint and pathlib.Path(original).is_absolute()
-            and pathlib.Path(original).resolve() == pathlib.Path(blueprint).resolve()), "use the original blueprint")
+    require(blueprint or original == "(built-in)", "use the original blueprint")
     names = meta["containers"]
     roles = {"frontend":"fe", "backend":"be", "diagnosis":"agentlens", "ingest-gateway":"antcollector-gw", "data-backend":"signoz-ob"}
     managed = "oceanbase" in names
@@ -118,9 +125,24 @@ require(resources["data-backend"]["State"]["Running"], "start or verify the orig
 current_signoz = resources["data-backend"]["Config"]
 verify_signoz_command(current_signoz.get("Entrypoint"), current_signoz.get("Cmd"))
 live_store = telemetry_store(connection_env(container_env(current_signoz), store_fields))
+require(resources["backend"]["State"]["Running"], "verify the running application backend")
+application_fields = db_fields + ("DJANGO_SETTINGS_MODULE",)
+def verify_application_startup(entrypoint, command):
+    require(entrypoint in (["/usr/local/bin/docker-entrypoint.sh"], ["/app/docker-entrypoint.sh"]) and not command,
+            "use the original maintenance procedure for a custom application startup")
+
+def verify_application_settings(env):
+    require(env.get("DJANGO_SETTINGS_MODULE", "aivision_backend.settings") == "aivision_backend.settings",
+            "use the original maintenance procedure for a custom Django settings module")
+    require(all(env.get(key) for key in db_fields), "verify the application database settings on this host")
+    require(not any(env[key].startswith("$") for key in db_fields),
+            "use the original maintenance procedure for indirect Django database settings")
+
+current_app = resources["backend"]["Config"]
+verify_application_startup(current_app.get("Entrypoint"), current_app.get("Cmd"))
+live = connection_env(container_env(current_app), application_fields)
+verify_application_settings(live)
 if not managed:
-    live = connection_env(container_env(resources["backend"]["Config"]), db_fields)
-    require(all(live.get(key) for key in db_fields), "verify the running backend database environment")
     if mode == "compose":
         db = identity["database"]
         expected_db = (db["OB_HOST"], db["OB_HOST_PORT"], db["OB_USER"])
@@ -177,9 +199,9 @@ def mount(role, destination):
     require(len(matches) == 1, "missing persistent mount " + destination)
     return matches[0]
 
-def release_image_config(image, target_platform):
+def release_image_config(image, target_platform, role):
     require(isinstance(target_platform, str) and re.fullmatch(r"[a-z0-9_.-]+/[a-z0-9_.-]+(?:/[a-z0-9_.-]+)?", target_platform),
-            "verify the target data-backend platform")
+            "verify the target " + role + " platform")
     def cached():
         # The first form works on older Engines. An index can contain multiple
         # local variants on newer Engines, so request the specific one if needed.
@@ -193,12 +215,12 @@ def release_image_config(image, target_platform):
                 return images[0].get("Config")
     config = cached()
     if config is None:
-        print("Caching the verified data-backend image to inspect its telemetry-store settings.", file=sys.stderr)
+        print("Caching the verified " + role + " image to inspect its database settings.", file=sys.stderr)
         run = subprocess.run(["docker", "pull", "--platform", target_platform, image],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        require(run.returncode == 0, "cache the prepared data-backend image on this host and retry: docker pull --platform " + target_platform + " " + image)
+        require(run.returncode == 0, "cache the prepared " + role + " image on this host and retry: docker pull --platform " + target_platform + " " + image)
         config = cached()
-    require(isinstance(config, dict), "verify the prepared data-backend image for the deployment platform")
+    require(isinstance(config, dict), "verify the prepared " + role + " image for the deployment platform")
     return config
 
 def render_target(overrides):
@@ -220,21 +242,28 @@ def render_target(overrides):
             return connection_env(env.items(), fields, rendered=True, defaults=defaults)
 
         signoz = services.get("data-backend", {})
-        image = json.loads((pathlib.Path(cli).parent / "release-manifest.json").read_bytes())["images"]["signoz-ob"]
+        images = json.loads((pathlib.Path(cli).parent / "release-manifest.json").read_bytes())["images"]
+        image = images["signoz-ob"]
         require(signoz.get("image") == image, "verify the target data-backend image against the prepared release")
         require(not signoz.get("env_file"), "use the original maintenance procedure for a SigNoz environment file")
-        defaults = release_image_config(image, signoz.get("platform") or default_platform)
+        defaults = release_image_config(image, signoz.get("platform") or default_platform, "data-backend")
         # Overriding an entrypoint also clears the image command unless one is supplied.
         entrypoint = signoz.get("entrypoint", defaults.get("Entrypoint"))
         command = signoz.get("command", None if "entrypoint" in signoz else defaults.get("Cmd"))
         verify_signoz_command(entrypoint, command)
         require(telemetry_store(target_environment("data-backend", store_fields, container_env(defaults))) == live_store,
                 "target SigNoz telemetry-store connection differs from the running one")
-        if not managed:
-            target = target_environment("backend", db_fields)
-            for key in db_fields:
-                require(target.get(key) == live[key],
-                        "the target backend external database connection differs from the running one (" + key + ")")
+        app = services.get("backend", {})
+        require(not app.get("env_file"), "use the original maintenance procedure for an application environment file")
+        image = images["aivision-be"]
+        require(app.get("image") == image, "verify the target backend image against the prepared release")
+        defaults = release_image_config(image, app.get("platform") or default_platform, "backend")
+        verify_application_startup(app.get("entrypoint", defaults.get("Entrypoint")),
+                                   app.get("command", None if "entrypoint" in app else defaults.get("Cmd")))
+        target = target_environment("backend", application_fields, container_env(defaults))
+        verify_application_settings(target)
+        for key in db_fields:
+            require(target[key] == live[key], "target application database connection differs from the running one (" + key + ")")
         # Compose config normalizes the target service model without a running daemon.
         version = subprocess.run(["docker", "compose", "version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if version.returncode == 0:
@@ -330,12 +359,47 @@ if original_bp is not None:
         require(len(entries) == 1, "identify the original database blueprint component")
         require_global_template(entries[0].get("image"))
         check_storage_templates(entries[0])
-    else:
-        entries = [c for c in original_bp["components"] if c.get("name") == "be"]
-        require(len(entries) == 1, "identify the original backend blueprint component")
-        declared = environment_templates(entries[0], db_fields)
-        require(all(key in declared for key in db_fields),
-                "use the original maintenance procedure for database settings inherited from an env file or image")
+
+    entries = [c for c in original_bp["components"] if c.get("name") == "be"]
+    require(len(entries) == 1, "identify the original backend blueprint component")
+    app = entries[0]
+    require(not app.get("envFile"), "use the original maintenance procedure for an application environment file")
+    require_global_template(app.get("image"))
+    if app.get("entrypoint") or app.get("command"):
+        verify_application_startup(app.get("entrypoint"), app.get("command"))
+    declared = environment_templates(app, application_fields)
+    require(all(key in declared for key in db_fields),
+            "use the original maintenance procedure for application database settings inherited from an env file or image")
+
+if blueprint:
+    # aiv loads a standalone YAML document. Host-side hooks, environment files
+    # and additional config mounts cannot be captured by copying that document.
+    custom = original_bp if original_bp is not None else read_blueprint(blueprint)
+    builtin_file = plan / "builtin.yaml"
+    result = subprocess.run([cli, "gen", "-o", str(builtin_file)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    require(result.returncode == 0, "could not establish the target product blueprint")
+    builtin = read_blueprint(builtin_file)
+    stock = {item["name"]:item for item in builtin["components"]}
+    reason = "use the original maintenance procedure for a blueprint with external configuration or custom lifecycle hooks"
+    require(custom.get("config", {}).get("tools") == builtin.get("config", {}).get("tools"), reason)
+    require("BLUEPRINT_PATH" not in json.dumps([custom, values]), reason)
+    for item in custom["components"]:
+        name = item["name"]
+        original = stock.get(name)
+        require(original is not None, reason)
+        flexible = {"name", "title", "ports", "enabled", "env", "image", "memoryLimit", "network", "containerName"}
+        if name in ("signoz-ob", "oceanbase"):
+            flexible |= {"mounts", "volumes"}
+            destinations = {"/var/lib/signoz"} if name == "signoz-ob" else {"/root/ob", "/root/.obd/cluster", "/var/lib/seekdb"}
+            for mount_spec in item.get("mounts", []):
+                targets = [pair.split("=", 1)[1] for pair in mount_spec.split(",") if pair.partition("=")[0] in ("dst", "target", "destination")]
+                require(len(targets) == 1 and targets[0] in destinations, reason)
+            for volume in item.get("volumes", []):
+                require(len(volume.split(":")) >= 2 and volume.split(":")[1] in destinations, reason)
+        require(all(item.get(key) == original.get(key) for key in (set(item) | set(original)) - flexible), reason)
+    defaults = builtin.get("config", {}).get("vars", {})
+    settings = {**custom.get("config", {}).get("vars", {}), **values}
+    require(all(value == defaults.get(key) for key,value in settings.items() if key.endswith(("_CMD", "_SCRIPT", "_FILE"))), reason)
 
 candidate = render_target(config + (["--var", "OB_IMAGE=" + db_pin] if db_pin else []))
 services = candidate["services"]
@@ -383,9 +447,9 @@ if managed:
 print("Verified existing " + ns + " containers and persistent storage.", file=sys.stderr)
 print(db_pin)`
 
-const kubernetesPreflight = String.raw`import hashlib, ipaddress, json, pathlib, subprocess, sys
+const kubernetesPreflight = String.raw`import base64, hashlib, ipaddress, json, pathlib, re, subprocess, sys
 
-context, ns = sys.argv[1:]
+context, ns, plan = sys.argv[1:]
 def require(ok, reason):
     if not ok:
         raise SystemExit("Upgrade stopped: " + reason)
@@ -394,7 +458,26 @@ def get(kind, name, cluster=False):
     args = ["kubectl", "--context", context]
     if not cluster:
         args += ["--namespace", ns]
-    return json.loads(subprocess.check_output(args + ["get", kind, name, "-o", "json"]))
+    result = subprocess.run(args + ["get", kind, name, "-o", "json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    require(result.returncode == 0, "cannot read " + kind + "/" + name + " in the selected cluster")
+    try:
+        return json.loads(result.stdout)
+    except ValueError:
+        raise SystemExit("Upgrade stopped: cannot verify " + kind + "/" + name)
+
+def container(deployment, name):
+    containers = get("deployment", deployment)["spec"]["template"]["spec"].get("containers", [])
+    found = [c for c in containers if c.get("name") == name]
+    require(len(found) == 1, "cannot identify the expected container in Deployment/" + deployment)
+    return found[0]
+
+def secret_value(data, key):
+    try:
+        value = base64.b64decode(data.get(key, ""), validate=True)
+    except (ValueError, TypeError):
+        value = b""
+    require(value, "restore the original Kubernetes trace-store credentials before upgrading")
+    return value
 
 uid = get("namespace", "kube-system", True)["metadata"]["uid"]
 require(uid and "/" not in ns and ns not in ("", ".", ".."), "invalid cluster or namespace")
@@ -402,6 +485,7 @@ cluster_key = hashlib.sha256(uid.encode()).hexdigest()[:32]
 path = pathlib.Path.home() / ".aivision/deploy/kubernetes" / cluster_key / ns / "config.json"
 require(path.is_file(), "restore the original cluster and namespace config.json on this host")
 v = json.loads(path.read_text())
+(pathlib.Path(plan) / "saved.json").write_text(json.dumps(v))
 fields = ("PUBLIC_SCHEME", "PUBLIC_HOST", "PUBLIC_PORT", "INGRESS_CLASS", "INGRESS_CONTROLLER", "INGRESS_TLS_SECRET", "OB_IMAGE", "STORAGE_CLASS")
 require(isinstance(v, dict) and all(k in v for k in fields), "incomplete saved Kubernetes settings")
 host = v["PUBLIC_HOST"]
@@ -412,13 +496,17 @@ try:
 except ValueError:
     origin_host = ingress_host = host
 origin = v["PUBLIC_SCHEME"] + "://" + origin_host + ":" + v["PUBLIC_PORT"]
-require(get("configmap", "aivision-backend")["data"]["SITE_URL"] == origin, "public origin differs from saved settings")
+backend_config = get("configmap", "aivision-backend")["data"]
+require(backend_config["SITE_URL"] == origin, "public origin differs from saved settings")
 ingress = get("ingress", "aivision")["spec"]
 tls = [(t.get("secretName"), t.get("hosts")) for t in ingress.get("tls") or []]
 require(ingress["ingressClassName"] == v["INGRESS_CLASS"] and ingress["rules"][0].get("host", "") == ingress_host
         and tls == ([(v["INGRESS_TLS_SECRET"], [ingress_host])] if v["PUBLIC_SCHEME"] == "https" else []), "ingress or TLS differs from saved settings")
 require(v["INGRESS_CONTROLLER"] in ("managed", "existing"), "unknown ingress controller mode")
 if v["INGRESS_CONTROLLER"] == "managed":
+    image = container("aivision-ingress", "traefik").get("image")
+    require(isinstance(image, str) and image and image == v.get("INGRESS_IMAGE"),
+            "managed ingress controller image differs from the saved configuration; reconcile it before upgrading")
     service = get("service", "aivision-ingress")["spec"]
     expected = {"web": (80, int(v["INGRESS_HTTP_NODE_PORT"])), "websecure": (443, int(v["INGRESS_HTTPS_NODE_PORT"]))}
     ports = service.get("ports") or []
@@ -429,12 +517,56 @@ if v["INGRESS_CONTROLLER"] == "managed":
 pvc = get("pvc", "signoz-metastore")
 require(pvc["status"]["phase"] == "Bound" and pvc["spec"]["volumeName"] and pvc["spec"]["storageClassName"] == v["STORAGE_CLASS"], "metastore PVC binding or storage class differs")
 require(get("obcluster", "oceanbase")["spec"]["observer"]["image"] == v["OB_IMAGE"], "database image differs")
-print("Verified original local configuration, public origin, ingress, database image and bound metastore PVC.")`
+# The fixed Kubernetes CLI regenerates the SigNoz Secret from the original
+# tenant password. Compare privately; never print a Secret or a DSN.
+signoz = container("signoz-ob", "signoz-ob")
+# PodSpec does not expose image ENV defaults. Accept the published data-backend
+# image recorded for this installation, or the verified target when it is reused.
+image_reason = "verify the running Kubernetes SigNoz image against its original release before upgrading"
+def pinned_image(ref):
+    m = re.fullmatch(r"([^@\s]+)@(sha256:[0-9a-f]{64})", ref) if isinstance(ref, str) else None
+    require(m is not None, image_reason)
+    return m.groups()
+target = json.loads((pathlib.Path(plan) / "release-manifest.json").read_bytes())
+repository, digest = pinned_image(target["images"]["signoz-ob"])
+recorded = backend_config.get("AIVISION_RELEASE_MANIFEST_BASE64")
+if recorded:
+    try:
+        installed = json.loads(base64.b64decode(recorded, validate=True))
+    except (ValueError, TypeError):
+        raise SystemExit("Upgrade stopped: " + image_reason)
+    require(isinstance(installed, dict) and installed.get("source_repository") == "antgroup/ai-vision"
+            and isinstance(installed.get("images"), dict), image_reason)
+    original_repository, recorded_digest = pinned_image(installed["images"].get("signoz-ob"))
+    require(original_repository == repository or recorded_digest == digest, image_reason)
+    digest = recorded_digest
+require(pinned_image(signoz.get("image"))[1] == digest, image_reason)
+refs = signoz.get("envFrom") or []
+reason = "use the original maintenance procedure for custom Kubernetes SigNoz configuration"
+require(not signoz.get("command") and not signoz.get("args") and len(refs) == 1 and
+        not refs[0].get("prefix") and refs[0].get("secretRef", {}).get("name") == "aivision-signoz" and
+        not refs[0]["secretRef"].get("optional"), reason)
+provider = "SIGNOZ_TELEMETRYSTORE_PROVIDER"
+dsn = "SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN"
+def routing_key(name):
+    if name.startswith("SIGNOZ_"):
+        name = name.upper()
+    return name in (provider, dsn, "SIGNOZ_TELEMETRYSTORE_OCEANBASE_TABLE__PREFIX", "STORAGE")
+explicit = [e for e in signoz.get("env", []) if routing_key(e["name"])]
+require(len(explicit) == 1 and explicit[0].get("name") == provider and explicit[0].get("value") == "oceanbase", reason)
+live = get("secret", "aivision-signoz").get("data", {})
+require([key for key in live if routing_key(key)] == [dsn], reason)
+password = secret_value(get("secret", "aivision-secrets").get("data", {}), "OB_TENANT_PASSWORD")
+require(not any(c in password for c in b"""@:/?#%\\"' \r\n"""), "restore the CLI-supported Kubernetes tenant credential")
+expected_dsn = b"root@aivision:" + password + b"@tcp(oceanbase:2881)/signoz?charset=utf8mb4"
+require(secret_value(live, dsn) == expected_dsn,
+        "the Kubernetes SigNoz trace-store connection differs from the one the release CLI will apply; use the original maintenance procedure")
+print("Verified saved configuration, ingress, database image, bound metastore PVC and Kubernetes trace-store connection.")`
 
 // Validate the actual override file before giving it to either generation of CLI.
 // Prepared YAML is a flat six-line scalar map emitted by aiv, not arbitrary user YAML.
 const releasePinsCheck = String.raw`import base64, json, pathlib, re, sys
-root, tag, version, filename, separator = sys.argv[1:]
+root, plan, tag, version, filename, separator = sys.argv[1:]
 root = pathlib.Path(root)
 manifest = json.loads((root / "release-manifest.json").read_bytes())
 if (manifest.get("source_repository"), manifest.get("release_tag"), manifest.get("product_version")) != ("antgroup/ai-vision", tag, version):
@@ -453,7 +585,9 @@ for key, image in keys.items():
     if pins[key] != manifest["images"][image] or not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", pins[key]):
         raise SystemExit("Upgrade stopped: image differs from verified manifest")
 if json.loads(base64.b64decode(pins[ident], validate=True)) != manifest:
-    raise SystemExit("Upgrade stopped: embedded manifest differs from verified manifest")`
+    raise SystemExit("Upgrade stopped: embedded manifest differs from verified manifest")
+(pathlib.Path(plan) / "release-manifest.json").write_text(json.dumps(manifest))
+(pathlib.Path(plan) / "release-pins").write_text("".join(k + "=" + v + "\n" for k,v in pins.items()))`
 
 export function askValue(variable: string) {
   return `read -r -p '${variable}: ' ${variable}`
@@ -474,53 +608,80 @@ export function castCommands(
     "(",
     "set +x",
     "set -e",
+    "umask 077",
+    'kit="$(cd -- "${AIV_RELEASE_DIR:?}" && pwd -P)"',
+    'plan="$(mktemp -d)"',
+    'plan="$(cd -- "$plan" && pwd -P)"',
+    `trap 'rm -rf -- "$plan"' EXIT`,
+    "trap 'exit 1' HUP INT TERM",
+    'cli="$plan/aiv"',
+    'cp "$kit/aiv" "$cli"',
     ...[cluster ? "AIV_CONTEXT" : "AIV_WORKDIR", "AIV_NAMESPACE"].map(askValue),
-    `selectors=(--target ${mode} ${selectors})`,
   ]
   if (!cluster)
     setup.push(
-      askValue("AIV_BLUEPRINT"),
       '[[ "$AIV_WORKDIR" == /* && -d "$AIV_WORKDIR" ]] || { echo "Use the absolute original workdir." >&2; exit 1; }',
+      'AIV_WORKDIR="$(cd -- "$AIV_WORKDIR" && pwd -P)"'
+    )
+  setup.push(`selectors=(--target ${mode} ${selectors})`)
+  if (cluster)
+    setup.push(
+      'kubectl --context "${AIV_CONTEXT:?}" config view --raw --minify --flatten -o json > "$plan/kubeconfig" 2>/dev/null || { echo "Could not capture the selected Kubernetes context." >&2; exit 1; }',
+      `python3 - "$plan/kubeconfig" "$AIV_CONTEXT" <<'PY'`,
+      bindKubeCredentials,
+      "PY",
+      'export KUBECONFIG="$plan/kubeconfig"'
+    )
+  else
+    setup.push(
+      'if [[ -z "${DOCKER_CONTEXT:-}" && -z "${DOCKER_HOST:-}" ]]; then',
+      '  DOCKER_CONTEXT="$(docker context show 2>/dev/null)" && [[ -n "$DOCKER_CONTEXT" ]] || { echo "Could not identify the active Docker context." >&2; exit 1; }',
+      "  export DOCKER_CONTEXT",
+      "fi",
+      "docker_engine_id() { docker info --format '{{.ID}}' 2>/dev/null; }",
+      'engine_id="$(docker_engine_id)" || engine_id=',
+      "verify_engine() {",
+      '  [[ -z "$engine_id" || "$engine_id" == "<no value>" ]] && return 0',
+      "  local current_id",
+      '  current_id="$(docker_engine_id)" && [[ "$current_id" == "$engine_id" ]] || { echo "Upgrade stopped: reconnect to the original Docker engine." >&2; return 1; }',
+      "}",
+      askValue("AIV_BLUEPRINT"),
       'if [[ -n "$AIV_BLUEPRINT" ]]; then',
       '  [[ "$AIV_BLUEPRINT" == /* && -f "$AIV_BLUEPRINT" ]] || { echo "Use the absolute original blueprint path." >&2; exit 1; }',
+      `  python3 - "$plan" "$AIV_WORKDIR" "$AIV_NAMESPACE" ${mode} "$AIV_BLUEPRINT" <<'PY'`,
+      captureBlueprint,
+      "PY",
+      '  AIV_BLUEPRINT="$plan/blueprint.yaml"',
       '  selectors+=(--file "$AIV_BLUEPRINT")',
       "else",
-      '  clean_dir="$(mktemp -d)"',
-      `  trap 'rmdir "$clean_dir"' EXIT`,
-      '  cd "$clean_dir"',
+      '  mkdir "$plan/empty"; cd "$plan/empty"',
       "fi"
     )
   return [
     ...setup,
     `while IFS= read -r key; do unset "$key"; done < <(compgen -e | awk '/^AIV_VAR_/')`,
-    'cli="${AIV_RELEASE_DIR:?}/aiv"',
-    `python3 - "$AIV_RELEASE_DIR" '${tag}' '${version}' ${legacy ? "upgrade-pins.args '='" : "upgrade.vars.yaml ':'"} <<'PY'`,
+    `python3 - "$kit" "$plan" '${tag}' '${version}' ${legacy ? "upgrade-pins.args '='" : "upgrade.vars.yaml ':'"} <<'PY'`,
     releasePinsCheck,
     "PY",
-    ...(legacy
-      ? [
-          "config=()",
-          'pins="$AIV_RELEASE_DIR/upgrade-pins.args"',
-          '[[ -s "$pins" ]] || exit 1',
-          'while IFS= read -r pin; do config+=(--var "$pin"); done < "$pins"',
-        ]
-      : ['config=(--vars-file "$AIV_RELEASE_DIR/upgrade.vars.yaml")']),
+    'config=(--reset-vars --vars-file "$plan/saved.json")',
+    'while IFS= read -r pin; do config+=(--var "$pin"); done < "$plan/release-pins"',
     `test "$("$cli" --version)" = 'aiv ${version}' || exit 1`,
     ...(cluster
       ? [
-          `python3 - "$AIV_CONTEXT" "$AIV_NAMESPACE" <<'PY'`,
+          `python3 - "$AIV_CONTEXT" "$AIV_NAMESPACE" "$plan" <<'PY'`,
           kubernetesPreflight,
           "PY",
         ]
       : [
           "check_existing_stack() {",
-          `python3 - ${mode} "$AIV_WORKDIR" "$AIV_NAMESPACE" ${database} "$AIV_BLUEPRINT" "$cli" "\${config[@]}" <<'PY'`,
+          `python3 - ${mode} "$AIV_WORKDIR" "$AIV_NAMESPACE" ${database} "$AIV_BLUEPRINT" "$cli" "$plan" "\${config[@]}" <<'PY'`,
           dockerPreflight,
           "PY",
           "}",
           'db_pin="$(check_existing_stack)"',
           'if [[ -n "$db_pin" ]]; then config+=(--var "OB_IMAGE=$db_pin"); fi',
         ]),
+    ...(!cluster ? ["verify_engine || exit 1"] : []),
     '"$cli" status "${selectors[@]}" || exit 1',
     'printf "%s\\n" "Verify that the selected resources and persistent storage belong to the existing installation."',
     "if ! read -r -p 'AIV_CONFIRM_EXISTING_NAMESPACE (blank to stop): ' AIV_CONFIRM_EXISTING_NAMESPACE ||",
@@ -528,8 +689,23 @@ export function castCommands(
     '  printf "%s\\n" "Upgrade stopped. Confirm the original deployment namespace before continuing." >&2',
     "  exit 1",
     "fi",
+    ...(mode === "docker"
+      ? [
+          'if [[ -n "$AIV_BLUEPRINT" ]]; then',
+          `  retained="$(python3 - "$plan" <<'PY'`,
+          retainBlueprint,
+          "PY",
+          '  )"',
+          `  selectors=(--target ${mode} --namespace "$AIV_NAMESPACE" --workdir "$AIV_WORKDIR" --file "$retained")`,
+          '  printf "Verified deployment blueprint for this and future upgrades: %s\\n" "$retained"',
+          "fi",
+        ]
+      : []),
+    ...(!cluster ? ["verify_engine || exit 1"] : []),
     '"$cli" gauge "${selectors[@]}" "${config[@]}" &&',
+    ...(!cluster ? ["verify_engine &&"] : []),
     '"$cli" cast "${selectors[@]}" "${config[@]}" &&',
+    ...(!cluster ? ["verify_engine &&"] : []),
     '"$cli" status "${selectors[@]}"',
     ")",
   ].join("\n")

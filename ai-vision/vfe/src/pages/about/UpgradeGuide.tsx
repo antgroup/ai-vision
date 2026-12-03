@@ -432,6 +432,9 @@ export function UpgradeGuide({
                 release.tag_name,
             }),
             ...(team || mode === "auto" ? [t("agentDockerPreflight")] : []),
+            ...(mode === "kubernetes" || mode === "auto"
+              ? [t("clusterSelectors")]
+              : []),
             "https://github.com/antgroup/ai-vision/blob/develop/docs/version-info.md#upgrade-an-existing-installation",
             ...(mode === "auto" ? [t("autoSafety")] : []),
             t("agentExecute"),
