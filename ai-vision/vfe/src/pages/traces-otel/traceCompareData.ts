@@ -56,10 +56,10 @@ import {
   summarizeToolCallArguments,
 } from "@/labs/mcp/mcpDisplay"
 import {
-  failedSkillReadName,
-  isConditionalSkillRead,
   resolveSkillDetailFields,
+  resolveSkillReadEvidence,
   resolveSkillSpanInfo,
+  resolveSkillUsage,
 } from "@/labs/skill/skillDisplay"
 
 export type CompareGroup =
@@ -314,7 +314,7 @@ function recognizeSpan(
     }
     const skill = resolveSkillSpanInfo(attrs)
     if (skill) {
-      if (failedSkillReadName(span) || isConditionalSkillRead(span, skill.name))
+      if (skill.name && resolveSkillUsage(span, skill.name) !== "counted")
         return null
       const skillDetails = resolveSkillDetailFields(attrs)
       let command = skillDetails?.rawArguments ?? base.arguments
@@ -340,6 +340,7 @@ function recognizeSpan(
       return {
         ...base,
         group: "skill",
+        status: resolveSkillReadEvidence(span).call,
         tool: skill.name ?? span.name,
         argsSummary: summarizeToolCallArguments(attrs) ?? "",
         description:

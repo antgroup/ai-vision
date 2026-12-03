@@ -162,13 +162,16 @@ changed totals, and incomplete pages fail the scan. Narrow the time range when
 the candidate limit is exceeded. These checks do not provide a storage snapshot
 across page requests; concurrent replacement with unchanged counts remains a
 limitation. Explicit `agentic.tool.derived` values remain distinct from direct
-Skill reports.
+Skill reports. A path argument is evidence only for a known file reader
+(`read`, `read_file`, or `readfile`). The standard `execute_tool` operation
+identifies tool spans when the legacy `gen_ai.span.kind` attribute is absent.
 
 Confirmed failures of inferred `SKILL.md` reads increment `failedReads` and
 appear in Skill history with `failedRead: true` and the original Trace and
 Span IDs. Skill call counts, status rates, duration statistics, relations and
 Trace Skill tags use the counted calls. Native Skill calls retain their
-reported outcomes.
+reported outcomes. An inferred path alone never contributes a call or a tag.
+The original span stays inspectable when its read outcome is unknown.
 
 A shell exit code belongs to the whole command, whichever agent ran it. It
 marks the read as failed only when the command reads that `SKILL.md` alone
@@ -176,7 +179,20 @@ marks the read as failed only when the command reads that `SKILL.md` alone
 bundled-skill directory), when the tool's error output names the file
 (`cat: <path>/SKILL.md: No such file or directory`), or when the collector
 marked the span `agentic.tool.derived` and redacted the arguments. A reader tool
-with a single path argument fails as a whole read.
+with a single path argument fails as a whole read; on explicit success, returned
+file text is not treated as stderr. A read is confirmed by explicit success from
+a direct reader tool, or by exit zero for a supported single-file shell reader
+running alone or as the final step after literal `&&` setup. A final semicolon,
+standalone comments, and discarding stderr to `/dev/null` do not change that
+proof. Success of a subsequent command, background process, pipeline, or
+zero-line/zero-byte reader does not establish the file was read. OpenCode
+preserves the runtime's `code.tool.exit_code`, including zero. A collector-marked
+physical read with missing or redacted arguments retains its explicit outcome.
+Codex also keeps the `agentic.skill.invocation.source` classification outside
+the redacted payload. A known `command_path_fallback` alone cannot establish
+usage or retain a collector-generated Skill tag. Older redacted synthetic
+invocations without a source marker cannot be distinguished from native reports.
+Existing Trace read models with the previous tag semantics must be reprojected.
 
 `relations` contains only ancestor links established by the recalled candidates.
 An ordinary intermediate span is not recalled by this endpoint, so its missing
@@ -191,8 +207,9 @@ UI can show the observed suffix starting at `skills/`, including `.system/`
 when present, without the host prefix. A same-trace OTel span link can
 identify a related entry read or a file operation with
 `gen_ai.skill.resource.name` (already relative to the Skill directory) and
-`agentic.skill.file.action` (`read` or `execute`). The linked span supplies the
-operation result. Entry recognition matches a complete file operand, not a
+`agentic.skill.file.action` (`read` or `execute`). A link locates the source span;
+it does not make shell command success evidence that the entry read succeeded.
+Entry recognition matches a complete file operand, not a
 backup filename, search pattern, or output target. Native reader arguments
 can name the path as `path`, `file_path`, or `filePath`. A shell's aggregate exit
 status is generally not proof of a compound command's entry read. Exit zero

@@ -134,7 +134,7 @@ export function SkillSpanCard({
   const related = resolveSkillRelatedSpans(span, traceSpans)
   const { call: callOutcome, read: readOutcome } = resolveSkillReadEvidence(
     span,
-    Boolean(related.call && fields.entryReadPath)
+    related.call && fields.entryReadPath ? fields.info.name : null
   )
   const entryRead = Boolean(fields.entryReadPath) || readOutcome === "error"
   const derivedLoad = fields.info.derived && !entryRead

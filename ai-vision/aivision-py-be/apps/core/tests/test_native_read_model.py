@@ -348,6 +348,35 @@ class ReadModelTests(SimpleTestCase):
         self.assertEqual(sent['limit'], 7)
         self.assertEqual(sent['projection_context'], projection_context([]))
 
+    def test_skill_evidence_upgrade_rejects_and_reprojects_old_tags(self):
+        import hashlib
+        old_context = hashlib.sha256(
+            b'{"prices":[],"semantics":"native-trace-summary-v17-failed-skill-read-tags"}'
+        ).hexdigest()
+        self.payload['meta']['projection_context'] = old_context
+        with self.assertRaises(TraceQueryServiceError) as error:
+            query_read_model(self.provider, self.query)
+        self.assertEqual(error.exception.code, 3035)
+
+        snapshot = self.snapshot()
+        root = snapshot['spans'][0]
+        child = {**root, 'span_id': 'entry', 'parent_span_id': root['span_id'],
+                 'status': {'code': 'OK'}, 'attributes': {
+                     'gen_ai.span.kind': 'TOOL', 'gen_ai.tool.call.name': 'exec_command',
+                     'gen_ai.tool.call.arguments': '{"cmd":"cat skills/deploy/SKILL.md"}',
+                     'gen_ai.tool.call.result': '[REDACTED]',
+                 }}
+        snapshot.update(spans=[root, child], span_count=2)
+        client = Mock()
+        client.get.return_value = {'supported': True, 'data': []}
+        project_batch(client, space_id='space', prices=[])
+        updated = build_projection(snapshot, space_id='space', prices=[])
+        self.assertNotEqual(updated['projection_context'], old_context)
+        self.assertEqual(client.get.call_args.kwargs['params']['projection_context'], updated['projection_context'])
+        self.assertEqual(updated['tags'], [])
+        child['attributes']['gen_ai.tool.call.result'] = '{"exit_code":0}'
+        self.assertEqual(build_projection(snapshot, space_id='space', prices=[])['tags'], ['skill:deploy'])
+
     def test_caption_projection_preserves_original_io_and_full_search_body(self):
         import json
         snapshot = self.snapshot()

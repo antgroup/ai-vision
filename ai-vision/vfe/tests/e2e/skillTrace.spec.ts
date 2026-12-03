@@ -95,47 +95,108 @@ for (const language of ["en-US", "zh-CN", "ja-JP"]) {
   }
 }
 
-test("Skill preview links to successful Codex and OpenCode entry reads", async ({
+test("Skill preview links to successful Codex, OpenCode and framework entry reads", async ({
   page,
 }, testInfo) => {
   const source = trace.spans.find((span) => span.span_id === "plain")!
-  const spans = ["direct-read", "final-read", "opencode-read"].map((id) => {
+  const spans = [
+    "direct-read",
+    "final-read",
+    "opencode-read",
+    "opencode-bash",
+    "framework-read",
+    "wrapped-read",
+  ].map((id) => {
     const path = `skills/${id}/SKILL.md`
+    const command = `cat ${path}`
     const diagnostic = `cat: ${path}: No such file or directory`
-    const isOpenCode = id === "opencode-read"
-    const tool = isOpenCode ? "read" : "exec_command"
-    const command =
-      id === "final-read"
-        ? `bash -c "cd '.' && cat ${path} # read entry"`
-        : `cat ${path}`
-    const result =
-      id === "direct-read"
-        ? JSON.stringify({
-            exit_code: 0,
-            output: JSON.stringify({ message: diagnostic }),
-          })
-        : `Exit code: 0\nOutput:\n# Troubleshooting\n${diagnostic}`
+    const shellOutput = `Exit code: 0\nOutput:\n# Troubleshooting\n${diagnostic}`
+    const outputs: Record<string, [string, unknown, string]> = {
+      "direct-read": [
+        "exec_command",
+        { cmd: command },
+        JSON.stringify({
+          exit_code: 0,
+          output: JSON.stringify({ message: diagnostic }),
+        }),
+      ],
+      "final-read": [
+        "exec_command",
+        { cmd: `# prepare\ncd . && ${command} 2>/dev/null;\n# done` },
+        shellOutput,
+      ],
+      "opencode-read": [
+        "read",
+        { filePath: `/project/.agents/${path}` },
+        `# Troubleshooting\n3: cat: /project/.agents/${path}: No such file or directory`,
+      ],
+      "opencode-bash": ["bash", { command }, "# OpenCode Skill"],
+      "framework-read": ["read_file", { file_path: path }, "# Framework Skill"],
+      "wrapped-read": [
+        "exec",
+        `// Read the entry.\nasync function main() {\n  return await tools.exec_command({cmd: "${command}"});\n}`,
+        JSON.stringify([{ type: "input_text", text: shellOutput }]),
+      ],
+    }
+    const [tool, args, output] = outputs[id]
     return {
       ...source,
       span_id: id,
       name: tool,
       status: { code: "OK", message: "" },
       attributes: {
-        "gen_ai.span.kind": "TOOL",
+        ...(tool === "read_file"
+          ? { "gen_ai.operation.name": "execute_tool" }
+          : { "gen_ai.span.kind": "TOOL" }),
         "gen_ai.tool.call.name": tool,
-        "gen_ai.tool.call.arguments": JSON.stringify(
-          isOpenCode
-            ? { filePath: `/project/.agents/${path}` }
-            : { cmd: command }
-        ),
-        "gen_ai.tool.call.result": isOpenCode ? "# OpenCode Skill" : result,
+        "gen_ai.tool.call.arguments": JSON.stringify(args),
+        "gen_ai.tool.call.result": output,
+        ...(tool === "bash" ? { "code.tool.exit_code": 0 } : {}),
       },
     }
   })
   await prepare(page)
+  const unconfirmed = {
+    ...source,
+    span_id: "unconfirmed-read",
+    name: "exec_command",
+    attributes: {
+      "gen_ai.span.kind": "TOOL",
+      "gen_ai.tool.call.name": "exec_command",
+      "gen_ai.tool.call.arguments": JSON.stringify({
+        cmd: "cat skills/unconfirmed-read/SKILL.md 2>/dev/null; true",
+      }),
+      "gen_ai.tool.call.result": JSON.stringify({ exit_code: 0, stderr: "" }),
+    },
+  }
   const unexpected = await publicTrace(page, {
     ...trace,
-    spans: [trace.spans[0], ...spans],
+    spans: [
+      trace.spans[0],
+      ...spans,
+      unconfirmed,
+      {
+        ...unconfirmed,
+        span_id: "zero-read",
+        attributes: {
+          ...unconfirmed.attributes,
+          "gen_ai.tool.call.arguments":
+            '{"cmd":"tail -n 0 skills/zero-read/SKILL.md"}',
+        },
+      },
+      {
+        ...source,
+        span_id: "redacted-fallback",
+        attributes: {
+          "gen_ai.span.kind": "TOOL",
+          "agentic.tool.type": "skill",
+          "agentic.tool.name": "redacted-fallback",
+          "agentic.skill.invocation.source": "command_path_fallback",
+          "gen_ai.tool.call.arguments": "[REDACTED]",
+          "gen_ai.tool.call.result": "[REDACTED]",
+        },
+      },
+    ],
   })
   const summary = page.locator("[data-trace-panel=preview] section").filter({
     has: page.getByRole("heading", {
@@ -143,8 +204,18 @@ test("Skill preview links to successful Codex and OpenCode entry reads", async (
       exact: true,
     }),
   })
+  await expect(summary).toBeVisible()
+  const showAll = summary.getByRole("button", { name: "Show all", exact: true })
+  await showAll.click()
+  for (const name of ["unconfirmed-read", "zero-read", "redacted-fallback"]) {
+    await expect(summary.getByRole("cell", { name, exact: true })).toHaveCount(
+      0
+    )
+  }
   const detail = page.getByTestId("native-span-detail")
   for (const { span_id: id } of spans) {
+    await expect(summary).toBeVisible()
+    if (await showAll.isVisible()) await showAll.click()
     await summary.getByRole("cell", { name: id, exact: true }).click()
     await expect(detail).toHaveAttribute("data-span-id", id)
     await expect(
@@ -430,6 +501,19 @@ test("Skill details expose linked file evidence and preserve failed read status"
             }
       ),
       read,
+      {
+        ...read,
+        span_id: "entry-skipped",
+        attributes: {
+          ...read.attributes,
+          "gen_ai.skill.name": name,
+          "gen_ai.skill.resource.name": "SKILL.md",
+          "agentic.skill.file.action": "read",
+          "gen_ai.tool.call.arguments":
+            '{"cmd":"true || cat skills/deployment-helper/SKILL.md"}',
+          "gen_ai.tool.call.result": '{"exit_code":0}',
+        },
+      },
       ...fileSpans,
     ],
   }
@@ -560,6 +644,13 @@ test("Skill details expose linked file evidence and preserve failed read status"
     name: "SKILL.md · 入口读取失败",
   })
   await expect(readLink).toHaveText("SKILL.md · 入口读取失败")
+  await detail
+    .getByRole("button", { name: "SKILL.md · 入口读取结果未上报" })
+    .click()
+  await expect(detail).toHaveAttribute("data-span-id", "entry-skipped")
+  await expect(detail.getByText("读取成功", { exact: true })).toHaveCount(0)
+  await detail.getByRole("button", { name: "定位关联的 Skill 调用" }).click()
+  await expect(detail).toHaveAttribute("data-span-id", "plain")
   await expect(detail.getByText("staging", { exact: true })).toBeVisible()
   await detail.getByText(/其它结果字段/).click()
   await expect(detail.getByText("pass", { exact: true })).toBeVisible()

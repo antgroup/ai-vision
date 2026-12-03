@@ -570,6 +570,7 @@ test("Skill span card follows the issue #77 layout for a call and an entry-file 
       "gen_ai.tool.call.id": "call-02",
       "gen_ai.tool.call.arguments":
         "cat /Users/dev/.codex/skills/.system/data-retention/SKILL.md",
+      "gen_ai.tool.call.result": "Exit code: 0\nOutput:\n# Retention",
       "agentic.tool.type": "skill",
       "agentic.tool.name": "data-retention",
       "agentic.tool.derived": true,

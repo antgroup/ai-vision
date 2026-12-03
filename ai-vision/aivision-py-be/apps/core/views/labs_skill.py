@@ -22,10 +22,9 @@ from ..services.trace_query_service import (
 )
 from ..trace_query.semantics.normalizers import coerce_datetime
 from ..trace_query.semantics.skill_recognition import (
-    _conditional_skill_read,
-    _failed_skill_read,
     _is_codex_shell,
     _native_skill_name,
+    _skill_read_outcome,
     _skill_span_info,
 )
 from .common import check_space_access_or_error, error_response, success_response
@@ -160,12 +159,12 @@ def _skill_version_observations(spans: list, agent_product: str, name: str) -> l
         info = _skill_span_info(span)
         if not info or info[0] != name:
             continue
-        if _conditional_skill_read(span, name, agent_product) or _failed_skill_read(
+        if _skill_read_outcome(
             span,
             info,
             reported=_native_skill_name(attributes) is not None,
             agent_product=agent_product,
-        ):
+        ) in {"error", "unknown"}:
             continue
         calls.append(_skill_call(span, agent_product, "", info))
     return calls
@@ -225,11 +224,12 @@ def _scan_skill_window(
             if not info or not info[0]:
                 continue
             reported = _native_skill_name(span["attributes"]) is not None
-            failed_read = _failed_skill_read(
+            read = _skill_read_outcome(
                 span, info, reported=reported, agent_product=agent_product
             )
-            if not failed_read and _conditional_skill_read(span, info[0], agent_product):
+            if read == "unknown":
                 continue
+            failed_read = read == "error"
             recognized.append((span, info, reported, failed_read))
             if failed_read:
                 continue

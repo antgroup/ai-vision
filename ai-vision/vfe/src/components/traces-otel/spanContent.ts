@@ -201,10 +201,38 @@ export function resolveToolOutcome(
       : "unknown"
 }
 
+export function resolveSdkToolMessageOutcome(
+  attrs: Record<string, unknown>,
+  requireExitForSuccess = false
+): "error" | "ok" | "unknown" {
+  const outcomes = ["langfuse.observation.output", "output.value"].map(
+    (key) => {
+      const raw = decode(attrs[key])
+      const legacy =
+        record(raw) &&
+        raw.type === "tool" &&
+        record(raw.data) &&
+        Object.hasOwn(raw.data, "content")
+          ? raw.data
+          : null
+      return structuredToolOutcome(
+        relayToolMessageData(raw) ?? legacy,
+        requireExitForSuccess
+      )
+    }
+  )
+  return outcomes.includes("error")
+    ? "error"
+    : outcomes.includes("ok")
+      ? "ok"
+      : "unknown"
+}
+
 /** A missing error is not evidence of success; preserve explicit failures. */
 export function resolveToolSpanOutcome(
   span: Pick<OTelSpan, "attributes" | "status">,
-  output: unknown
+  output: unknown,
+  requireExitForSuccess = false
 ): "error" | "ok" | "unknown" {
   const code = String(span.status?.code ?? "").toUpperCase()
   if (
@@ -212,9 +240,25 @@ export function resolveToolSpanOutcome(
     span.attributes?.["langfuse.observation.level"] === "ERROR"
   )
     return "error"
-  const outcome = resolveToolOutcome(output)
-  if (outcome !== "unknown") return outcome
-  return ["1", "OK", "STATUS_CODE_OK"].includes(code) ? "ok" : "unknown"
+  const reportedExit = span.attributes?.["code.tool.exit_code"]
+  const exitCode =
+    typeof reportedExit === "string" &&
+    /^-?[0-9]{1,20}$(?![\s\S])/.test(reportedExit)
+      ? Number(reportedExit)
+      : reportedExit
+  const outcome = resolveToolOutcome(output, requireExitForSuccess)
+  if (
+    outcome === "error" ||
+    (typeof exitCode === "number" &&
+      Number.isInteger(exitCode) &&
+      exitCode !== 0)
+  )
+    return "error"
+  return exitCode === 0 ||
+    outcome === "ok" ||
+    (!requireExitForSuccess && ["1", "OK", "STATUS_CODE_OK"].includes(code))
+    ? "ok"
+    : "unknown"
 }
 
 /** Compare decoded transport values, without rewriting source strings. */
