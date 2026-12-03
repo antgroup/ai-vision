@@ -56,6 +56,9 @@ class LfTraceListView(APIView):
             "scene",
             "username",
             "tags",
+            "content_types",
+            "content_mode",
+            "content_direction",
         ):
             value = payload.get(key)
             if value is not None:
@@ -78,17 +81,18 @@ class LfTraceListView(APIView):
             return error_response("Failed to query traces", 3012)
 
         # 合并 facets 候选聚合到 trace list 响应，前端不再单独请求
-        try:
-            facets_result = svc.list_facets(
-                space=space,
-                user=request.user,
-                query_params=query_params,
-                source_system_override="langfuse",
-            )
-            data["facets"] = facets_result.get("data", {})
-        except Exception:
-            logger.warning("LF trace list facets aggregation failed", exc_info=True)
-            data["facets"] = None
+        if "facets" not in data:
+            try:
+                facets_result = svc.list_facets(
+                    space=space,
+                    user=request.user,
+                    query_params=query_params,
+                    source_system_override="langfuse",
+                )
+                data["facets"] = facets_result.get("data", {})
+            except Exception:
+                logger.warning("LF trace list facets aggregation failed", exc_info=True)
+                data["facets"] = None
 
         return success_response(data)
 

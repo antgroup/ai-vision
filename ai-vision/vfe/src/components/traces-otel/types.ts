@@ -1,6 +1,7 @@
 /** OTel-native span and trace types returned by the signoz provider. */
 
 import type { CostCoverage } from "@/features/model-pricing/types"
+import type { TraceContentType } from "@/agents/traces/traceContentFilter"
 
 import type { TraceFacetValue } from "@/agents/types/langfuse"
 import type {
@@ -71,6 +72,7 @@ export interface NativeTraceUsageEvidence {
 }
 
 export interface NativeTraceListItem extends NativeTraceUsageEvidence {
+  matchedContentTypes?: TraceContentType[]
   io?: NativeIOItem
   ioPreview?: NativeTraceIOPreview | null
   environment?: string | null

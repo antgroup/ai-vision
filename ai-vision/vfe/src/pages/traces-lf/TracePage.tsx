@@ -25,7 +25,7 @@ import {
   X,
 } from "lucide-react"
 
-import { api, throwOnApiError } from "@/lib/api"
+import { api, ApiBusinessError, throwOnApiError } from "@/lib/api"
 import { EmptyDataBanner } from "@/agents/shared/EmptyDataBanner"
 import { useSpace } from "@/contexts/SpaceContext"
 import { useUser } from "@/contexts/UserContext"
@@ -83,6 +83,8 @@ import {
 import { UsageBadge } from "@/components/traces-lf"
 import { TraceTagsCell } from "./TraceTagsCell"
 import { TraceListFilters as TraceListFiltersBar } from "@/agents/traces/TraceListFilters"
+import { TraceContentMatchBadges } from "@/agents/traces/TraceContentPicker"
+import { traceContentQuery } from "@/agents/traces/traceContentFilter"
 import { parseTraceListFilters } from "@/agents/traces/sofaTraceTime"
 import { useDetailNavigation } from "@/agents/traces/useDetailNavigation"
 import {
@@ -105,6 +107,7 @@ function supportedListFilters(filters: TraceListFilters, view: TraceViewMode) {
   if (view === "session") {
     delete supported.scene
     delete supported.tags
+    delete supported.content
   }
   return supported
 }
@@ -605,6 +608,7 @@ export default function TracePage({
     listFilters.scene,
     listFilters.username,
     listFilters.tags ?? [],
+    listFilters.content,
     listWindow,
   ] as const
 
@@ -613,6 +617,7 @@ export default function TracePage({
     data: tracesData,
     isLoading: tracesLoading,
     isError: tracesError,
+    error: tracesQueryError,
     refetch: refetchTraces,
     fetchStatus: traceFetchStatus,
   } = useQuery<
@@ -627,6 +632,7 @@ export default function TracePage({
         limit: limit,
         from: fromTimestamp,
         orderBy: serverOrderBy,
+        ...traceContentQuery(listFilters.content),
       }
       if (toTimestamp) body.to = toTimestamp
       if (agentProduct) body.agent_product = agentProduct
@@ -653,6 +659,11 @@ export default function TracePage({
   })
 
   const tracesResp = tracesData?.data as TraceListResponse | undefined
+  const contentQueryCapacityExceeded =
+    view === "trace" &&
+    !!listFilters.content &&
+    tracesQueryError instanceof ApiBusinessError &&
+    Number(tracesQueryError.code) === 3036
   const facets: TraceFacets | undefined = tracesResp?.facets ?? undefined
 
   const sessionQueryKey = [
@@ -1253,6 +1264,7 @@ export default function TracePage({
                     onRetry={() => void refetchTraces()}
                     filters={listFilters}
                     usernameSemantics="collector"
+                    contentFilters
                     hasExternalSearch={hasExternalSearch}
                     onClearAll={clearAll}
                     onFilterChange={(next) => {
@@ -1420,17 +1432,25 @@ export default function TracePage({
             <div className="flex flex-col items-center gap-2 py-16 text-center">
               <OctagonAlert className="size-5 text-destructive" />
               <p className="text-sm text-muted-foreground">
-                {t("traceLabels.dataLoadFailed")}
+                {t(
+                  contentQueryCapacityExceeded
+                    ? "traceFilters.queryCapacity"
+                    : "traceLabels.dataLoadFailed"
+                )}
               </p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  void (view === "trace" ? refetchTraces() : refetchSessions())
-                }
-              >
-                {t("common.retry")}
-              </Button>
+              {!contentQueryCapacityExceeded && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    void (view === "trace"
+                      ? refetchTraces()
+                      : refetchSessions())
+                  }
+                >
+                  {t("common.retry")}
+                </Button>
+              )}
               {previousTracePage}
             </div>
           ) : isLoading ? (
@@ -1445,7 +1465,9 @@ export default function TracePage({
                 {t(
                   totalIncomplete || page > 1
                     ? "traceSearch.incompleteEmptyTitle"
-                    : "traceSearch.emptyRangeTitle"
+                    : listFilters.content
+                      ? "traceContentFilter.empty"
+                      : "traceSearch.emptyRangeTitle"
                 )}
               </p>
               {!totalIncomplete && page === 1 && (
@@ -1561,6 +1583,11 @@ export default function TracePage({
                               lines={densityConfig.textLines}
                               value={trace.name || "-"}
                             />
+                            {!desensitized && (
+                              <TraceContentMatchBadges
+                                types={trace.matchedContentTypes}
+                              />
+                            )}
                           </td>
                           <td
                             className={`max-w-[200px] px-3 align-top text-muted-foreground ${densityConfig.cellPaddingClassName}`}

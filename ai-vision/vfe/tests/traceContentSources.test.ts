@@ -1,0 +1,198 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { nativeUiHarness } from "./nativeUiHarness.ts"
+import type { OTelSpan } from "../src/components/traces-otel/types.ts"
+import type { traceContentSources as classify } from "../src/components/traces-otel/traceContent.ts"
+
+const { traceContentSources } = nativeUiHarness().load<{
+  traceContentSources: typeof classify
+}>("components/traces-otel/traceContent.ts")
+
+const span = (id: string, attributes: Record<string, unknown>): OTelSpan => ({
+  trace_id: "fixture",
+  span_id: id,
+  parent_span_id: "",
+  name: "An ordinary operation",
+  kind: "SPAN_KIND_INTERNAL",
+  start_time_unix_nano: "1792740000000000000",
+  end_time_unix_nano: "1792740002000000000",
+  attributes,
+})
+
+test("locates all visible file topics at their owning input or output span", () => {
+  assert.deepEqual(
+    traceContentSources([
+      span("input", {
+        "gen_ai.input.messages": JSON.stringify([
+          {
+            role: "user",
+            parts: [
+              { type: "image_url", image_url: "https://example.test/photo" },
+              { type: "video_url", video_url: "https://example.test/video" },
+            ],
+          },
+        ]),
+      }),
+      span("output", {
+        "langfuse.observation.output": {
+          content: [{ type: "base64", media_type: "audio/wav", data: "AAAA" }],
+          artifacts: [
+            { name: "report.pdf", path: "/generated/report.pdf" },
+            { name: "report.pdf", path: "/generated/report.pdf" },
+            { name: "notes.md", mimeType: "application/octet-stream" },
+            {
+              name: "report.html",
+              mimeType: "text/html",
+              path: "/generated/report.html",
+            },
+            { name: "deck.pptx", mimeType: "application/octet-stream" },
+          ],
+        },
+      }),
+    ]),
+    [
+      { topic: "image", spanId: "input", direction: "input" },
+      { topic: "video", spanId: "input", direction: "input" },
+      { topic: "conversation", spanId: "input" },
+      { topic: "pdf", spanId: "output", direction: "output" },
+      { topic: "markdown", spanId: "output", direction: "output" },
+      { topic: "html", spanId: "output", direction: "output" },
+      { topic: "powerpoint", spanId: "output", direction: "output" },
+      { topic: "audio", spanId: "output", direction: "output" },
+    ]
+  )
+})
+
+test("ignores prose, non-owning raw copies, redacted references and conflicting extensions", () => {
+  assert.deepEqual(
+    traceContentSources([
+      span("raw", {
+        "gen_ai.output.messages":
+          "Compare https://example.test/report.html and report.pdf",
+        "langfuse.observation.output": { artifacts: [{ name: "source.pptx" }] },
+      }),
+      span("filtered", {
+        "output.value": [
+          { type: "aivision_media_error", reason: "filtered" },
+          { type: "file", name: "report.pdf", url: "[REDACTED]" },
+          { type: "file", name: "report.pdf", mimeType: "text/plain" },
+          { type: "html", text: "Plain text", mimeType: "text/plain" },
+        ],
+      }),
+    ]),
+    []
+  )
+})
+
+test("locates attachments at the end of a long transcript", () => {
+  const attachment = { type: "file", filename: "report.pdf" }
+  for (const length of [167, 1100, 2000]) {
+    const messages = Array.from({ length }, () => ({
+      role: "user",
+      content: "A short message",
+    }))
+    for (const content of [
+      [attachment, ...messages],
+      [...messages, attachment],
+    ]) {
+      assert.deepEqual(
+        traceContentSources([
+          span("long", { "gen_ai.input.messages": content }),
+        ]),
+        [
+          { topic: "pdf", spanId: "long", direction: "input" },
+          { topic: "conversation", spanId: "long" },
+        ]
+      )
+    }
+  }
+})
+
+test("checks both recorded output sources and counts a repeated topic once", () => {
+  const output = JSON.stringify({
+    artifacts: [{ type: "file", name: "report.html" }],
+  })
+  assert.deepEqual(
+    traceContentSources([
+      span("trace-output", {
+        "langfuse.observation.output": "ok",
+        "langfuse.trace.output": output,
+      }),
+      span("both-outputs", {
+        "langfuse.observation.output": output,
+        "langfuse.trace.output": output,
+      }),
+    ]),
+    [
+      { topic: "html", spanId: "trace-output", direction: "output" },
+      { topic: "html", spanId: "both-outputs", direction: "output" },
+    ]
+  )
+})
+
+test("uses the download URL for the media format when the file ID is opaque", () => {
+  assert.deepEqual(
+    traceContentSources([
+      span("download", {
+        "langfuse.observation.output": {
+          artifacts: [
+            { id: "f1", download_url: "https://example.test/report.pdf?t=1" },
+            { id: "f2", download_url: "[REDACTED]" },
+          ],
+        },
+      }),
+    ]),
+    [{ topic: "pdf", spanId: "download", direction: "output" }]
+  )
+})
+
+test("distinguishes message JSON text from a serialized provider envelope", () => {
+  const artifact = { artifacts: [{ name: "report.html" }] }
+  const example = JSON.stringify(artifact)
+  assert.deepEqual(
+    traceContentSources([
+      span("example", {
+        "gen_ai.input.messages": [
+          { role: "user", content: example },
+          { role: "assistant", content: [example] },
+        ],
+      }),
+      span("recording", {
+        "langfuse.observation.output": JSON.stringify({ result: example }),
+      }),
+      span("structured", {
+        "gen_ai.input.messages": [
+          { role: "user", content: [{ type: "file", name: "report.html" }] },
+        ],
+      }),
+    ]),
+    [
+      { topic: "conversation", spanId: "example" },
+      { topic: "html", spanId: "recording", direction: "output" },
+      { topic: "html", spanId: "structured", direction: "input" },
+      { topic: "conversation", spanId: "structured" },
+    ]
+  )
+})
+
+test("uses reported operation evidence independently from whether a span has an attachment", () => {
+  assert.deepEqual(
+    traceContentSources([
+      span("chat", { "gen_ai.operation.name": "chat" }),
+      span("mcp", { "agentic.tool.type": "mcp" }),
+      span("skill", { "agentic.tool.type": "skill" }),
+      span("memory", {
+        "aivision.otlp.scope.name": "powercontext.client",
+        "powercontext.operation.name": "prepare_context",
+        "powercontext.operation.unit": "dependency",
+      }),
+      { ...span("name-only", {}), name: "MCP Skill Memory chat" },
+    ]),
+    [
+      { topic: "conversation", spanId: "chat" },
+      { topic: "mcp", spanId: "mcp" },
+      { topic: "skill", spanId: "skill" },
+      { topic: "memory", spanId: "memory" },
+    ]
+  )
+})

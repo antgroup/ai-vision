@@ -131,6 +131,32 @@ selected trace/span provenance and completion state. The versioned JSON export
 retains nanosecond timestamps as strings and records query scope and
 completeness; it is a native-span representation, not an OTLP wire payload.
 
+## Trace list content filter
+
+The native and Langfuse trace-list APIs accept comma-separated `content_types`
+values `image`, `audio`, `video`, `pdf`, `markdown`, `html`, `powerpoint`,
+`conversation`, `mcp`, `skill`, and `memory`. The default
+`content_mode=all` lets different spans satisfy different selections.
+`content_mode=any` matches traces with at least one selected value.
+`content_direction` is `any`, `input`, or `output` and applies only to
+files. Sending a direction without types selects files in that direction.
+Matching occurs before pagination. Filtered rows return the actual values
+they matched in `matchedContentTypes`.
+
+The query reads recorded descriptors and existing invocation semantics
+without opening attachments. A Viewer without sensitive-read permission can
+match conversation and operation types. File content contributes only when
+the viewer can read it. Explicitly filtered or unavailable media contributes
+no information to matches or counts.
+
+Native queries use the verified bounded raw snapshot or compatibility window
+because the storage-page contract does not expose complete observation
+content. Langfuse requests use the scoped list and fetch trace details only
+when the list row does not already prove every possible selected value. The
+compatibility scan permits up to 500 candidates and 30 seconds and shares the
+standard query byte budget with the existing read path. Incomplete or oversized
+windows return an error and can be retried with a narrower time range.
+
 ## Skill observability window
 
 MCP and memory scans request `/api/v1/ai-vision/mcp/tools` with

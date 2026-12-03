@@ -1,10 +1,11 @@
 import json
+from io import BytesIO
 from time import sleep
 from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import resolve
-from requests import Timeout
+from requests import Response, Timeout
 from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
 from apps.core.models import (
@@ -441,6 +442,106 @@ class SpaceTraceApiTests(TestCase):
                         ([1] if page == 1 else [1, 2]) + [1, 2],
                     )
                     self.assertIn({"value": "alpha", "count": 13}, data["facets"]["tags"])
+
+    @patch("apps.core.trace_query.langfuse.provider.http_requests.get")
+    def test_langfuse_content_facets_use_all_matches_even_on_an_empty_page(self, mock_get):
+        traces = [
+            {"id": f"trace-{index}", "environment": "dev", "tags": ["other"]}
+            for index in range(499)
+        ]
+        traces.append({
+            "id": "trace-499",
+            "environment": "prod",
+            "userId": "matching-user",
+            "metadata": {"resourceAttributes": {"ant.agent.scene": "matching-scene"}},
+            "tags": ["matching-tag"],
+        })
+
+        def upstream(url, *, params=None, **_kwargs):
+            if url.endswith("/traces"):
+                start = (params["page"] - 1) * params["limit"]
+                data = {
+                    "data": traces[start : start + params["limit"]],
+                    "meta": {"totalPages": 5, "totalItems": 500},
+                }
+            else:
+                trace_id = url.rsplit("/", 1)[-1]
+                observations = []
+                if trace_id == "trace-499":
+                    observations.append({"type": "TOOL", "metadata": {"agentic.tool.type": "mcp"}})
+                data = {"id": trace_id, "observations": observations}
+            return self._trace_upstream_response(data)
+
+        mock_get.side_effect = upstream
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        matched_facets = {
+            "env": [{"value": "prod", "count": 1}],
+            "scene": [{"value": "matching-scene", "count": 1}],
+            "username": [{"value": "matching-user", "count": 1}],
+            "tags": [{"value": "matching-tag", "count": 1}],
+        }
+        empty_facets = {name: [] for name in matched_facets}
+        cases = [
+            ("lf/traces/list", "mcp", 1, ["trace-499"], matched_facets),
+            ("lf/traces/list", "mcp", 2, [], matched_facets),
+            ("lf/traces/list", "skill", 1, [], empty_facets),
+            ("lftraces/list", "mcp", 1, ["trace-499"], matched_facets),
+        ]
+        for route, content_type, page, expected_ids, expected_facets in cases:
+            with self.subTest(route=route, content_type=content_type, page=page):
+                mock_get.reset_mock()
+                response = client.post(
+                    f"/api/v1/spaces/{self.space.uuid}/{route}",
+                    {"content_types": content_type, "page": page, "limit": 1},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, 200)
+                result = response.json()["data"]
+                self.assertEqual([item["id"] for item in result["data"]], expected_ids)
+                self.assertEqual(result["meta"]["totalItems"], len(expected_facets["env"]))
+                self.assertTrue(result["meta"]["complete"])
+                self.assertEqual(result["facets"], expected_facets)
+                list_calls = [call for call in mock_get.call_args_list if call.args[0].endswith("/traces")]
+                self.assertEqual([call.kwargs["params"]["page"] for call in list_calls], [1, 2, 3, 4, 5])
+                self.assertEqual(mock_get.call_count - len(list_calls), 500)
+
+    @patch("apps.core.trace_query.langfuse.provider.http_requests.get")
+    def test_langfuse_content_scan_stops_scheduling_after_missing_detail(self, mock_get):
+        def upstream(url, **_kwargs):
+            if url.endswith("/traces"):
+                return self._trace_upstream_response({
+                    "data": [{"id": f"trace-{index}"} for index in range(100)],
+                    "meta": {"totalPages": 1, "totalItems": 100},
+                })
+            trace_id = url.rsplit("/", 1)[-1]
+            if trace_id == "trace-0":
+                return self._trace_upstream_response({}, status=404)
+            # A missing first detail completes before the remaining in-flight reads.
+            sleep(0.08)
+            return self._trace_upstream_response({"id": trace_id, "observations": []})
+
+        mock_get.side_effect = upstream
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        response = client.post(
+            f"/api/v1/spaces/{self.space.uuid}/lf/traces/list",
+            {"content_types": "mcp"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["code"], 3035)
+        detail_calls = [call for call in mock_get.call_args_list if not call.args[0].endswith("/traces")]
+        self.assertGreaterEqual(len(detail_calls), 1)
+        self.assertLessEqual(len(detail_calls), 6)
+        self.assertEqual(mock_get.call_count - len(detail_calls), 1)
+
+    @staticmethod
+    def _trace_upstream_response(data, *, status=200):
+        response = Response()
+        response.status_code = status
+        response.raw = BytesIO(json.dumps(data).encode())
+        return response
 
     @patch("apps.core.trace_query.langfuse.provider.http_requests.get")
     def test_langfuse_post_filter_preserves_required_read_timeouts(self, mock_get):

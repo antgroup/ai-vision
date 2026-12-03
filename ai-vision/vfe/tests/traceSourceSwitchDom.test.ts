@@ -155,7 +155,7 @@ async function setup(source: "signoz" | "langfuse", search: string) {
 test("switching Native to Langfuse clears task identity and unsupported metric predicates while preserving shared queries", async () => {
   const h = await setup(
     "signoz",
-    "range=3d&username=sdk-user&status=unset&min_duration_ms=0&min_span_count=30&env=prod&scene=legacy&tags=a%252Cb,c&query_search_type=input&query_search_keyword=hello&query_traceid=trace&custom=keep"
+    "range=3d&username=sdk-user&status=unset&min_duration_ms=0&min_span_count=30&env=prod&scene=legacy&tags=a%252Cb,c&query_search_type=input&query_search_keyword=hello&query_traceid=trace&custom=keep&content_types=html,mcp&content_mode=any&content_direction=output"
   )
   try {
     await h.click("Langfuse")
@@ -179,6 +179,9 @@ test("switching Native to Langfuse clears task identity and unsupported metric p
       query_search_type: "input",
       query_search_keyword: "hello",
       query_traceid: "trace",
+      content_types: "html,mcp",
+      content_mode: "any",
+      content_direction: "output",
       custom: "keep",
     }))
       assert.equal(h.params().get(key), value)
@@ -191,7 +194,7 @@ test("switching Native to Langfuse clears task identity and unsupported metric p
 test("switching Langfuse to Native clears collector identity instead of treating it as an SDK user", async () => {
   const h = await setup(
     "langfuse",
-    "range=3d&username=collector&env=prod&scene=legacy&custom=keep"
+    "range=3d&username=collector&env=prod&scene=legacy&custom=keep&content_types=pdf,skill&content_direction=input"
   )
   try {
     await h.click("SigNoz")
@@ -200,6 +203,8 @@ test("switching Langfuse to Native clears collector identity instead of treating
     assert.equal(h.params().get("env"), "prod")
     assert.equal(h.params().get("scene"), "legacy")
     assert.equal(h.params().get("custom"), "keep")
+    assert.equal(h.params().get("content_types"), "pdf,skill")
+    assert.equal(h.params().get("content_direction"), "input")
     assert.deepEqual(h.notices, ["traceSearch.traceOnlyFiltersCleared"])
   } finally {
     await h.close()

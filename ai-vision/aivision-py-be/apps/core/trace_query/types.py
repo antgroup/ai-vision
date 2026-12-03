@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Mapping, Protocol
 
 
@@ -69,6 +69,7 @@ class BaseTraceQuery:
     space: Any
     user: Any
     query_params: Mapping[str, Any]
+    allow_sensitive_media: bool = field(default=True, kw_only=True)
 
     def get_param(self, key: str, default: Any = None) -> Any:
         getter = getattr(self.query_params, "get", None)

@@ -1,0 +1,196 @@
+"""Trace content is matched across visible observations before pagination."""
+
+import json
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from django.test import SimpleTestCase
+
+from apps.core.tests.test_native_query import trace
+from apps.core.trace_query.content import parse_content_filter, trace_content_types
+from apps.core.trace_query.langfuse.provider import LangfuseTraceProvider
+from apps.core.trace_query.media_visibility import redact_trace_media
+from apps.core.trace_query.native_query import NativeTraceWindow
+from apps.core.trace_query.service import TraceQueryService
+from apps.core.trace_query.signoz.provider import SignozTraceProvider
+from apps.core.trace_query.types import TraceQueryServiceError
+
+
+class TraceContentMatchingTests(SimpleTestCase):
+    def test_classifies_recorded_formats_and_operations(self):
+        content = parse_content_filter({"content_types": (
+            "image,audio,video,pdf,markdown,html,powerpoint,conversation,mcp,skill,memory"
+        )})
+        report = {"observations": [
+            {"input": [{"role": "user", "content": [
+                {"type": "image_url", "image_url": {"url": "https://example.test/photo"}},
+            ]}]},
+            {"output": {"files": [
+                {"filename": "recording.wav"},
+                {"filename": "picture.mp4", "mime_type": "video/mp4"},
+                {"filename": "export.pdf", "mime_type": "application/pdf"},
+                {"filename": "report.pptx", "mime_type": "application/octet-stream"},
+            ]}},
+            {"output": [
+                {"type": "markdown", "text": "# Summary"},
+                {"type": "html", "text": "<p>Summary</p>"},
+            ]},
+            {"attributes": {"agentic.tool.type": "mcp"}},
+            {"attributes": {"agentic.skill.name": "review"}},
+            {"attributes": {"aivision.otlp.scope.name": "powercontext.client",
+                            "powercontext.operation.name": "prepare_context",
+                            "powercontext.operation.unit": "dependency"}},
+        ]}
+        self.assertEqual(trace_content_types(report, content, allow_media=True), set(content.types))
+        self.assertEqual(trace_content_types(report, content, allow_media=False),
+                         {"conversation", "mcp", "skill", "memory"})
+
+    def test_mentions_redactions_and_conflicting_mime_do_not_match(self):
+        content = parse_content_filter({"content_types": "pdf,html,powerpoint"})
+        report = {"output": [
+            {"type": "text", "text": "Files report.pdf, [report.html](https://example.test/report.html)"},
+            {"type": "aivision_media_error", "reason": "filtered"},
+            {"type": "file", "filename": "hidden.pdf", "url": "[REDACTED]"},
+            {"type": "file", "filename": "slide.pptx", "mime_type": "text/plain"},
+        ]}
+        self.assertEqual(trace_content_types(report, content, allow_media=True), set())
+        value = {"output": {"artifacts": [{"filename": "board.pptx"}]}}
+        filtered = redact_trace_media(value)
+        self.assertEqual(filtered["output"]["artifacts"], [{"type": "aivision_media_error", "reason": "filtered"}])
+        self.assertEqual(trace_content_types(filtered, content, allow_media=True), set())
+
+    def test_native_window_all_any_direction_and_facets(self):
+        first, second = trace(1), trace(2)
+        for item in (first, second):
+            item["spans"][0]["attributes"]["gen_ai.output.messages"] = {
+                "files": [{"filename": "report.html"}],
+            }
+        second["spans"][-1]["attributes"]["agentic.tool.type"] = "mcp"
+        window = NativeTraceWindow([first, second], project_id="space")
+        params = {"page": 1, "limit": 1, "fields": ["trace_id"], "content_types": "html,mcp"}
+        found = window.list(params)
+        self.assertEqual(found["meta"]["totalItems"], 1)
+        self.assertEqual(found["data"], [{"trace_id": second["traceId"], "matchedContentTypes": ["html", "mcp"]}])
+        self.assertEqual(window.list({**params, "content_direction": "input"})["data"], [])
+        self.assertEqual(window.list(params, allow_media=False)["data"], [])
+        any_result = window.list({**params, "content_mode": "any", "content_direction": "input"})
+        self.assertEqual(any_result["data"], [{"trace_id": second["traceId"], "matchedContentTypes": ["mcp"]}])
+        self.assertEqual(window.list({**params, "content_mode": "any"})["meta"]["totalItems"], 2)
+
+    def test_native_filter_matches_attachment_before_or_after_long_message_history(self):
+        messages = [{"role": "user", "content": "Hello"}] * 1100
+        attachment = {"type": "file", "filename": "report.html"}
+        params = {"fields": ["trace_id"], "content_types": "html", "content_direction": "output"}
+        for output in ([attachment, *messages], [*messages, attachment]):
+            with self.subTest(attachment_index=output.index(attachment)):
+                sample = trace(1)
+                sample["spans"][0]["attributes"]["gen_ai.output.messages"] = json.dumps(output)
+                window = NativeTraceWindow([sample], project_id="space")
+                result = window.list(params)
+                self.assertEqual(result["meta"]["totalItems"], 1)
+                self.assertEqual(result["data"], [{
+                    "trace_id": sample["traceId"], "matchedContentTypes": ["html"],
+                }])
+
+    def test_native_filter_distinguishes_message_text_from_provider_attachment(self):
+        example = json.dumps({"artifacts": [{"name": "report.html"}]})
+        samples = [trace(index) for index in range(1, 6)]
+        for sample, output in zip(samples, (
+            [{"role": "user", "content": example}],
+            [{"role": "assistant", "parts": [example]}],
+            {"lc": 1, "type": "constructor", "kwargs": {"content": example}},
+            {"result": example},
+            [{"role": "assistant", "content": [{"type": "file", "filename": "report.html"}]}],
+        ), strict=True):
+            sample["spans"][0]["attributes"]["gen_ai.output.messages"] = json.dumps(output)
+        window = NativeTraceWindow(samples, project_id="space")
+        result = window.list({"fields": ["trace_id"], "content_types": "html"})
+        self.assertEqual(result["meta"]["totalItems"], 2)
+        self.assertEqual({row["trace_id"] for row in result["data"]}, {
+            sample["traceId"] for sample in samples[-2:]
+        })
+
+    def test_media_scan_limits_raise_instead_of_reporting_no_match(self):
+        content = parse_content_filter({"content_types": "html"})
+        attachment = {"type": "file", "filename": "report.html"}
+        with patch("apps.core.trace_query.content._MAX_MEDIA_SCAN_NODES", 2):
+            with self.assertRaises(TraceQueryServiceError) as error:
+                trace_content_types({"output": [{}, {}, attachment]}, content, allow_media=True)
+        self.assertEqual(error.exception.code, 3036)
+        with patch("apps.core.trace_query.content._MAX_MEDIA_SCAN_DEPTH", 1):
+            with self.assertRaises(TraceQueryServiceError) as error:
+                trace_content_types({"output": [[attachment]]}, content, allow_media=True)
+        self.assertEqual(error.exception.code, 3036)
+        with patch("apps.core.trace_query.content._MAX_ENVELOPE_CHARS", 2):
+            with self.assertRaises(TraceQueryServiceError) as error:
+                trace_content_types({"output": json.dumps(attachment)}, content, allow_media=True)
+        self.assertEqual(error.exception.code, 3036)
+
+    def test_authorized_raw_sig_noz_window_is_used(self):
+        provider = SignozTraceProvider()
+        service = TraceQueryService()
+        service.register_provider("signoz", provider, source_systems=("signoz",))
+        sample = trace(1)
+        sample["spans"][0]["attributes"]["gen_ai.output.messages"] = {"files": [{"filename": "report.html"}]}
+        window = NativeTraceWindow([sample], project_id="space")
+        params = {"content_types": "html", "fields": ["trace_id"]}
+        with patch("apps.core.trace_query.service.media_redaction_required", return_value=True), patch(
+            "apps.core.trace_query.signoz.snapshot_window.query_snapshot_window",
+            return_value=(window, {"complete": True}),
+        ) as snapshot, patch.object(provider, "_context") as context:
+            reply = service.list_traces(
+                space=SimpleNamespace(uuid="space"), user=SimpleNamespace(uuid="viewer"),
+                query_params=params, source_system_override="signoz",
+            )
+        self.assertEqual(reply["meta"]["totalItems"], 0)
+        self.assertTrue(snapshot.call_args.kwargs["raw"])
+        context.assert_not_called()
+
+
+class LangfuseContentPaginationTests(SimpleTestCase):
+    @staticmethod
+    def response(payload):
+        mock = MagicMock(status_code=200)
+        mock.iter_content.return_value = (json.dumps(payload).encode(),)
+        mock.__enter__.return_value = mock
+        return mock
+
+    def test_complete_scan_finds_a_match_on_second_provider_page(self):
+        provider = LangfuseTraceProvider()
+        previous = [{"id": f"earlier-{i}", "input": "other"} for i in range(100)]
+        source = {"id": "match", "input": "report"}
+        responses = [
+            {"data": previous, "meta": {"totalItems": 101}},
+            {"data": [source], "meta": {"totalItems": 101}},
+            {"id": "match", "observations": [
+                {"type": "TOOL", "metadata": {"attributes": {"agentic.tool.type": "mcp"}}},
+                {"type": "TOOL", "output": {"artifacts": [{"filename": "report.html"}]}},
+            ]},
+        ]
+        payloads = [self.response(payload) for payload in responses]
+        with patch("apps.core.views.get_langfuse_auth_header", return_value={}), patch(
+            "apps.core.trace_query.langfuse.provider.http_requests.get", side_effect=payloads
+        ) as get:
+            result = provider._list_traces_by_content(
+                {"host": "https://langfuse.test"}, {"filter": "scoped"},
+                content=parse_content_filter({"content_types": "html,mcp"}), allow_media=True,
+                page=1, limit=1, keyword="report", tags=[], trace_id=None,
+            )
+        self.assertEqual(result["meta"]["totalItems"], 1)
+        self.assertEqual(result["data"], [{**source, "matchedContentTypes": ["html", "mcp"]}])
+        self.assertEqual(get.call_args_list[1].kwargs["params"]["filter"], "scoped")
+        self.assertEqual(get.call_args_list[1].kwargs["params"]["page"], 2)
+
+    def test_scan_limits_fail_instead_of_showing_partial_counts(self):
+        provider = LangfuseTraceProvider()
+        response = self.response({"data": [], "meta": {"totalItems": 501}})
+        with patch("apps.core.views.get_langfuse_auth_header", return_value={}), patch(
+            "apps.core.trace_query.langfuse.provider.http_requests.get", return_value=response
+        ):
+            with self.assertRaises(TraceQueryServiceError) as error:
+                provider._list_traces_by_content(
+                    {"host": "https://langfuse.test"}, {},
+                    content=parse_content_filter({"content_types": "mcp"}), allow_media=True,
+                    page=1, limit=1, keyword="", tags=[], trace_id=None,
+                )
+        self.assertEqual(error.exception.code, 3036)

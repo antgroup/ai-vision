@@ -10,6 +10,8 @@ import { usePricingCurrency } from "@/features/model-pricing/PricingCurrency"
 import { useState, useMemo, useEffect, useRef, useCallback } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
+import { useSearchParams } from "react-router-dom"
+import { parseTraceContentFilter } from "@/agents/traces/traceContentFilter"
 import {
   Search,
   ChevronsDownUp,
@@ -66,6 +68,13 @@ import { fetchNativeTraceDetail, type NativeTraceSourceSystem } from "./api"
 import { SpanTree } from "./SpanTree"
 import { TraceDetailLayout } from "./TraceDetailLayout"
 import { SpanFilterBar } from "./SpanFilterBar"
+import { TraceContentIndex } from "./TraceContentIndex"
+import { buildTraceContentIndex } from "./traceContentIndexData"
+import {
+  traceContentSources,
+  type TraceContentSource,
+  type TraceContentTopic,
+} from "./traceContent"
 import {
   createSpanFilters,
   filterSpans,
@@ -302,6 +311,7 @@ export function NativeTraceDetail({
   shareBanner,
 }: NativeTraceDetailProps) {
   const { t, i18n } = useTranslation()
+  const [searchParams] = useSearchParams()
   const pricingCurrency = usePricingCurrency()
   const sheetRef = useRef<HTMLDivElement>(null)
   const [viewMode, setViewMode] = useState<ViewMode>("tree")
@@ -313,6 +323,9 @@ export function NativeTraceDetail({
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [tab, setTab] = useState<"preview" | "process">("preview")
   const [selectedIO, setSelectedIO] = useState<"input" | "output">()
+  const [contentSource, setContentSource] = useState<TraceContentSource | null>(
+    null
+  )
   const [processVisited, setProcessVisited] = useState(false)
   const [processLocation, setProcessLocation] = useState<TraceProcessLocation>()
   const returnFocus = useRef<HTMLElement | null>(null)
@@ -372,6 +385,7 @@ export function NativeTraceDetail({
     setBranchSpanId(null)
     setTab("preview")
     setSelectedIO(undefined)
+    setContentSource(null)
     setProcessVisited(false)
     setProcessLocation(undefined)
     returnFocus.current = null
@@ -387,6 +401,7 @@ export function NativeTraceDetail({
 
   const handleSearchChange = useCallback((value: string) => {
     setSearchTerm(value)
+    setContentSource(null)
     setSearchMatchIndex(0)
     if (debounceRef.current) clearTimeout(debounceRef.current)
     if (!value.trim()) {
@@ -453,6 +468,14 @@ export function NativeTraceDetail({
       ? statusCode === 404 ||
         (error instanceof ApiBusinessError && Number(error.code) === 3019)
       : Number(data?.code) === 3019 || (!!traceDetail && spans.length === 0))
+  const listContentFilter = useMemo(
+    () => parseTraceContentFilter(searchParams),
+    [searchParams]
+  )
+  const contentIndex = useMemo(
+    () => buildTraceContentIndex(traceContentSources(spans), listContentFilter),
+    [spans, listContentFilter]
+  )
   const tree = useMemo(() => buildSpanTree(spans), [spans])
   const rawSpanSearchMatches = useMemo(
     () =>
@@ -579,12 +602,56 @@ export function NativeTraceDetail({
       if (!selectedSpanId && document.activeElement instanceof HTMLElement)
         returnFocus.current = document.activeElement
       setSelectedIO(undefined)
+      setContentSource(null)
       setSelectedEventSource(null)
       setSelectedSpanId(spanId)
       setCallListOpen(false)
     },
     [spanById, selectedSpanId]
   )
+
+  const contentSourceHidden =
+    contentSource !== null && !visibleSpanIds.has(contentSource.spanId)
+  const focusedContentSpanId =
+    contentSource?.spanId === selectedSpanId && !contentSourceHidden
+      ? selectedSpanId
+      : null
+  const traceContentBadges = useMemo(() => {
+    const badges = new Map(contentIndex.listBadges)
+    if (contentSource && focusedContentSpanId) {
+      const labels = new Set(badges.get(focusedContentSpanId))
+      labels.add(contentSource.topic)
+      badges.set(focusedContentSpanId, labels)
+    }
+    return badges
+  }, [contentIndex.listBadges, contentSource, focusedContentSpanId])
+
+  const chooseContentTopic = (topic: TraceContentTopic) => {
+    const group = contentIndex.sources.get(topic)
+    if (!group?.size) return
+    const sources = [...group.values()]
+    const last =
+      contentSource?.topic === topic
+        ? sources.findIndex((source) => source.spanId === contentSource.spanId)
+        : -1
+    const source = sources[(last + 1) % sources.length]
+    if (visibleSpanIds.has(source.spanId)) {
+      setViewMode("tree")
+      setTab("preview")
+      selectVisibleSpan(source.spanId)
+      setSelectedIO(source.direction)
+    }
+    setContentSource(source)
+  }
+
+  const revealContentSource = () => {
+    if (!contentSource) return
+    setViewMode("tree")
+    setTab("preview")
+    revealSpan(contentSource.spanId)
+    setSelectedIO(contentSource.direction)
+    setContentSource(contentSource)
+  }
 
   const activeSearchIndex =
     spanSearchMatches.length > 0
@@ -599,15 +666,26 @@ export function NativeTraceDetail({
       new Set(
         findNativeSpanAncestors(
           tree,
-          activeSearchSpanId ?? selectedSpanId ?? focusSpanId ?? null
+          focusedContentSpanId ??
+            activeSearchSpanId ??
+            selectedSpanId ??
+            focusSpanId ??
+            null
         )
       ),
-    [tree, activeSearchSpanId, selectedSpanId, focusSpanId]
+    [
+      tree,
+      focusedContentSpanId,
+      activeSearchSpanId,
+      selectedSpanId,
+      focusSpanId,
+    ]
   )
 
   const moveSearchMatch = useCallback(
     (delta: number) => {
       if (spanSearchMatches.length === 0) return
+      setContentSource(null)
       setSearchMatchIndex((current) => {
         const clamped = Math.min(current, spanSearchMatches.length - 1)
         return (
@@ -753,6 +831,7 @@ export function NativeTraceDetail({
   }
 
   const returnToTrace = () => {
+    setContentSource(null)
     setSelectedSpanId(null)
     requestAnimationFrame(() => {
       const source = returnFocus.current
@@ -764,6 +843,7 @@ export function NativeTraceDetail({
     })
   }
   const openTraceTab = (target: "preview" | "process") => {
+    setContentSource(null)
     setSelectedSpanId(null)
     if (target === "process") setProcessVisited(true)
     setTab(target)
@@ -789,6 +869,7 @@ export function NativeTraceDetail({
       entryId: entry.id,
       request: (previous?.request ?? 0) + 1,
     }))
+    setContentSource(null)
     setSelectedSpanId(null)
     setProcessVisited(true)
     setTab("process")
@@ -1352,6 +1433,7 @@ export function NativeTraceDetail({
                 viewMode={viewMode}
                 callListOpen={callListOpen}
                 filtersExpanded={filtersExpanded}
+                hasContentIndex={contentIndex.groups.size > 0}
                 navigation={
                   <div
                     className={cn(
@@ -1623,8 +1705,17 @@ export function NativeTraceDetail({
                           onChange: handleBranchScopeChange,
                         }}
                       />
+                      <TraceContentIndex
+                        groups={contentIndex.groups}
+                        listMatches={contentIndex.listMatches}
+                        selectedTopic={contentSource?.topic}
+                        sourceHidden={contentSourceHidden}
+                        onChoose={chooseContentTopic}
+                        onReveal={revealContentSource}
+                      />
                       {selectedSpanId &&
                         filterActive &&
+                        !contentSourceHidden &&
                         !visibleSpanIds.has(selectedSpanId) && (
                           <div
                             className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2 text-xs text-muted-foreground"
@@ -1662,6 +1753,8 @@ export function NativeTraceDetail({
                           globalCollapsed={globalCollapsed}
                           searchMatches={spanSearchMatches}
                           activeSearchSpanId={activeSearchSpanId}
+                          contentNavigationSpanId={focusedContentSpanId}
+                          contentBadges={traceContentBadges}
                           forcedExpandedSpanIds={forcedExpandedSpanIds}
                           showTimingBars={showTimingBars}
                           wrapLabels={wrapLabels}

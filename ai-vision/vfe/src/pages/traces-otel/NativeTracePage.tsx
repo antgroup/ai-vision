@@ -85,13 +85,16 @@ type ContentSearchErrorKind = "configuration" | "request"
 const TRACE_TEXT_SEARCH_NOT_CONFIGURED_CODE = 3034
 
 function hasTraceOnlyFilters(filters: TraceListFilters) {
-  return filters.minSpanCount !== undefined || !!filters.scene
+  return (
+    filters.minSpanCount !== undefined || !!filters.scene || !!filters.content
+  )
 }
 
 function sessionListFilters(filters: TraceListFilters): TraceListFilters {
   const supported = { ...filters }
   delete supported.minSpanCount
   delete supported.scene
+  delete supported.content
   if (supported.thresholdInputs) {
     supported.thresholdInputs = { ...supported.thresholdInputs }
     delete supported.thresholdInputs.minSpanCount
@@ -134,6 +137,8 @@ import {
 } from "@/agents/traces/sofaTraceTime"
 import type { TraceListFilters, TraceFacets } from "@/agents/types/langfuse"
 import { TraceListFilters as TraceListFiltersBar } from "@/agents/traces/TraceListFilters"
+import { TraceContentMatchBadges } from "@/agents/traces/TraceContentPicker"
+import { traceContentQuery } from "@/agents/traces/traceContentFilter"
 import {
   restoreTraceListThresholdInputs,
   traceListThresholdErrors,
@@ -563,6 +568,7 @@ export default function NativeTracePage({
       listFilters.minDurationMs,
       listFilters.minSpanCount,
       listFilters.minTotalTokens,
+      listFilters.content,
       listWindow,
     ] as const
 
@@ -692,6 +698,7 @@ export default function NativeTracePage({
           limit,
           orderBy: serverOrderBy,
           ...traceQueryScope,
+          ...traceContentQuery(listFilters.content),
         },
         signal
       )
@@ -1099,7 +1106,9 @@ export default function NativeTracePage({
   ] as const
   const traceCapacityExceeded = isTraceCapacityError(tracesQueryError)
   const tokenSortCapacityExceeded =
-    traceCapacityExceeded && sortField === "total_tokens"
+    traceCapacityExceeded &&
+    sortField === "total_tokens" &&
+    !listFilters.content
 
   const columns = [
     "Timestamp",
@@ -1375,6 +1384,7 @@ export default function NativeTracePage({
                     onRetry={() => void refetchTraces()}
                     filters={listFilters}
                     nativeMetrics
+                    contentFilters
                     tokenMetrics
                     hasExternalSearch={hasExternalSearch}
                     onClearAll={clearAll}
@@ -1670,7 +1680,13 @@ export default function NativeTracePage({
                     className="size-6 text-muted-foreground"
                     aria-hidden="true"
                   />
-                  <p className="text-sm">{t("traceSearch.emptyRangeTitle")}</p>
+                  <p className="text-sm">
+                    {t(
+                      listFilters.content
+                        ? "traceContentFilter.empty"
+                        : "traceSearch.emptyRangeTitle"
+                    )}
+                  </p>
                   <p className="max-w-xl text-sm text-muted-foreground">
                     {t("traceSearch.emptyRangeDescription")}
                   </p>
@@ -2229,6 +2245,9 @@ function TraceRow({
             </span>
           )}
         </div>
+        {!desensitized && (
+          <TraceContentMatchBadges types={trace.matchedContentTypes} />
+        )}
         {(sortField === "total_tokens" || sortField === "duration_ms") && (
           <div className="mt-1 text-xs text-muted-foreground tabular-nums md:hidden">
             {sortField === "total_tokens"
