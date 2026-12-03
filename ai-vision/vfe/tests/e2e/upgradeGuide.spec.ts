@@ -206,10 +206,11 @@ test("the agent can prepare the fixed RC without relying on Skill channel discov
     if (mode === "kubernetes") {
       expect(selected).not.toContain(databasePin)
       expect(selected).toContain("live SigNoz connection")
+      expect(selected).toContain("PVC mounted by SigNoz")
     } else {
       expect(selected).toContain(databasePin)
       expect(selected).toContain(
-        "both application and Trace database connections"
+        "application, Trace and diagnosis database connections"
       )
       expect(selected).toContain("both gauge and cast")
       expect(selected).toContain("target image ID and platform")
@@ -349,15 +350,17 @@ test("personal guides keep the live volume and offer only a separate supported t
 })
 
 for (const mode of ["docker", "compose", "kubernetes"]) {
-  test(`copied ${mode} upgrade requires original settings and persistent resources`, async ({
-    page,
-  }) => {
-    test.setTimeout(240_000)
-    await openGuide(page, false, mode !== "kubernetes")
-    await page.getByLabel("Existing deployment").selectOption(mode)
-    await page.getByRole("button", { name: "Manual steps" }).click()
-    const command = page.locator("pre").filter({ hasText: "--target " + mode })
-    for (const cli of ["prepare", "legacy"]) {
+  for (const cli of ["prepare", "legacy"]) {
+    test(`copied ${mode} upgrade using ${cli} requires original settings and persistent resources`, async ({
+      page,
+    }) => {
+      test.setTimeout(240_000)
+      await openGuide(page, false, mode !== "kubernetes")
+      await page.getByLabel("Existing deployment").selectOption(mode)
+      await page.getByRole("button", { name: "Manual steps" }).click()
+      const command = page
+        .locator("pre")
+        .filter({ hasText: "--target " + mode })
       await page.getByLabel("aiv on the deployment host").selectOption(cli)
       for (const db of mode === "kubernetes" ? ["ce"] : ["ce", "seekdb"]) {
         if (mode !== "kubernetes")
@@ -368,11 +371,15 @@ for (const mode of ["docker", "compose", "kubernetes"]) {
           .click()
         const copied = await page.locator("html").getAttribute("data-copied")
         expect(copied).toBe(await command.textContent())
-        execFileSync(
-          "python3",
-          [resolve("tests/fixtures/upgrade-host.py"), mode, db],
-          { input: copied!, timeout: 90_000 }
-        )
+        const batches =
+          mode !== "kubernetes" && db === "ce" ? [["1/2"], ["2/2"]] : [[]]
+        for (const batch of batches) {
+          execFileSync(
+            "python3",
+            [resolve("tests/fixtures/upgrade-host.py"), mode, db, ...batch],
+            { input: copied!, timeout: 90_000 }
+          )
+        }
         if (mode === "docker" && db === "ce") {
           execFileSync(
             "python3",
@@ -384,6 +391,6 @@ for (const mode of ["docker", "compose", "kubernetes"]) {
           )
         }
       }
-    }
-  })
+    })
+  }
 }

@@ -15,6 +15,31 @@ from seekdb_deploy_smoke import (
 )
 
 
+def diagnosis_record(smoke, write=False):
+    # Resolve the connection inside the service so its URL stays private.
+    probe = """
+import json, sys
+from sqlalchemy import create_engine, text
+from agentlens.config import Settings
+options = json.load(sys.stdin)
+try:
+    with create_engine(Settings().ob_url, hide_parameters=True).begin() as db:
+        if db.execute(text('SELECT DATABASE()')).scalar_one() != 'agentlens':
+            raise ValueError('unexpected diagnosis database')
+        if options['write']:
+            db.execute(text('CREATE TABLE aiv_upgrade_probe (id VARCHAR(64) PRIMARY KEY)'))
+            db.execute(text('INSERT INTO aiv_upgrade_probe (id) VALUES (:id)'), {'id': options['id']})
+        record = db.execute(text('SELECT id FROM aiv_upgrade_probe WHERE id = :id'), {'id': options['id']})
+        if record.scalar_one() != options['id']:
+            raise ValueError('missing diagnosis record')
+except Exception:
+    raise SystemExit('could not verify the record through the diagnosis database configuration')
+"""
+    smoke.run('diagnosis-record-' + ('write' if write else 'read'),
+              ['docker', 'exec', '-i', smoke.values['AGENTLENS_CONTAINER'], 'python', '-c', probe],
+              stdin=json.dumps({'id': smoke.values['NAMESPACE'], 'write': write}))
+
+
 def seekdb_release(kit, version):
     manifest = json.loads((kit / 'release-manifest.json').read_text())
     if (manifest['source_repository'], manifest['channel'], manifest['release_tag'], manifest['product_version']) != (
@@ -107,12 +132,18 @@ def run(baseline_dir, target_dir, runtime, summary, guide_dir=None):
         summary['initial_identity'] = smoke.database_identity('initial')
 
         if guide_dir:
+            diagnosis_record(smoke, write=True)
             smoke.env['AIV_RELEASE_DIR'] = str(target_dir)
             inputs = f"{runtime / 'work'}\n{namespace}\n{blueprint}\n{namespace}\n"
             # Keep the namespace confirmation empty in the negative check: a
             # regression must never change storage, even inside this fixture.
             old_mount = 'source=${SIGNOZ_METASTORE_DIR},target=/var/lib/signoz'
             old_telemetry = 'SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN: ${OCEANBASE_DSN}'
+            old_network = 'containerName: ${BE_CONTAINER}\n    network: ${DOCKER_NETWORK}'
+            old_port = '${BIND_ADDR}:${FE_PORT}:${FE_PORT}'
+            other_port = '15174' if str(values['FE_PORT']) != '15174' else '15175'
+            old_diagnosis = ('AGENTLENS_OB_URL: mysql+pymysql://${OB_USER_URL}:${OB_TENANT_PASSWORD}'
+                             '@${OB_HOST}:${OB_HOST_PORT}/agentlens?charset=utf8mb4')
             other = runtime / 'different-metastore'
             other.mkdir()
             cases = [
@@ -126,6 +157,12 @@ def run(baseline_dir, target_dir, runtime, summary, guide_dir=None):
                  'target SigNoz telemetry-store connection differs from the running one'),
                 ('changed_application_connection', 'DB_HOST: ${OB_HOST}', 'DB_HOST: other.invalid',
                  'target application database connection differs from the running one (DB_HOST)'),
+                ('changed_backend_network', old_network, old_network.replace('${DOCKER_NETWORK}', 'bridge'),
+                 'target backend network differs from the running container'),
+                ('changed_frontend_binding', old_port, '${BIND_ADDR}:' + other_port + ':${FE_PORT}',
+                 'target frontend published ports differ from the running container'),
+                ('changed_diagnosis_schema', old_diagnosis, old_diagnosis.replace('/agentlens?', '/other?'),
+                 'target diagnosis database connection differs from the running one'),
             ]
             try:
                 for case, original_setting, changed_setting, reason in cases:
@@ -170,6 +207,8 @@ source "$1"
             raise AssertionError('the running database image ID or platform changed across the upgrade')
         summary['target_version'] = trace.version()
         if guide_dir:
+            diagnosis_record(smoke)
+            summary['diagnosis_record_retained'] = True
             result = smoke.run('version-page-verify', ['bash', str(guide_dir / 'verify.sh')], stdin=trace.origin + '\n')
             summary['version_page_verification'] = result.stdout.strip().splitlines()
         summary['target_identity'] = smoke.database_identity('target')

@@ -6,7 +6,7 @@ import {
 
 // Run on the original deployment host before invoking any CLI lifecycle command.
 // The probes inspect selected fields and never print saved vars or container env.
-const dockerPreflight = String.raw`import json, os, pathlib, re, subprocess, sys, tempfile, textwrap
+const dockerPreflight = String.raw`import ipaddress, json, os, pathlib, re, subprocess, sys, tempfile, textwrap
 
 mode, workdir, ns, database, blueprint, cli, plan, *config = sys.argv[1:]
 plan = pathlib.Path(plan)
@@ -82,13 +82,15 @@ provider_key = "SIGNOZ_TELEMETRYSTORE_PROVIDER"
 dsn_key = "SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN"
 prefix_key = "SIGNOZ_TELEMETRYSTORE_OCEANBASE_TABLE__PREFIX"
 store_fields = (provider_key, dsn_key, prefix_key, "STORAGE")
+diagnosis_urls = ("AGENTLENS_OB_URL", "SIGNOZ_OB_URL")
+diagnosis_fields = diagnosis_urls + ("SIGNOZ_SPANS_TABLE",)
 
-def connection_env(rows, fields, rendered=False, defaults=()):
+def connection_env(rows, fields, rendered=False, defaults=(), case_insensitive=False):
     # Docker overrides image env by exact name. SigNoz then folds the suffix of
     # SIGNOZ_ keys to lowercase, making differently cased duplicates ambiguous.
     selected = {}
     def key(name):
-        return name.upper() if name.startswith("SIGNOZ_") else name
+        return name.upper() if case_insensitive or name.startswith("SIGNOZ_") else name
     for source, unescape in ((defaults, False), (rows, rendered)):
         seen = set()
         for name, value in source:
@@ -142,6 +144,21 @@ current_app = resources["backend"]["Config"]
 verify_application_startup(current_app.get("Entrypoint"), current_app.get("Cmd"))
 live = connection_env(container_env(current_app), application_fields)
 verify_application_settings(live)
+def diagnosis_database(env):
+    # Settings and Alembic use the same explicit business URL. If it is
+    # absent, image dotenv files and DB_* determine the effective connection.
+    require(all(re.fullmatch(r"mysql\+pymysql://[^\s/?#]+@[^\s/?#]+/[^\s/?#]+(?:\?[^\s#]*)?", env.get(key, "")) for key in diagnosis_urls),
+            "use the original maintenance procedure to verify the diagnosis database URLs")
+    return tuple(env[key] for key in diagnosis_urls) + (env.get("SIGNOZ_SPANS_TABLE", "signoz_traces"),)
+
+def verify_diagnosis_startup(entrypoint, command):
+    require(entrypoint in (["/app/agentlens-entrypoint"], ["/usr/local/bin/agentlens-entrypoint"]) and not command,
+            "use the original maintenance procedure for a custom diagnosis startup")
+
+require(resources["diagnosis"]["State"]["Running"], "verify the running diagnosis service")
+current_diagnosis = resources["diagnosis"]["Config"]
+verify_diagnosis_startup(current_diagnosis.get("Entrypoint"), current_diagnosis.get("Cmd"))
+live_diagnosis = diagnosis_database(connection_env(container_env(current_diagnosis), diagnosis_fields, case_insensitive=True))
 if not managed:
     if mode == "compose":
         db = identity["database"]
@@ -223,6 +240,70 @@ def release_image_config(image, target_platform, role):
     require(isinstance(config, dict), "verify the prepared " + role + " image for the deployment platform")
     return config
 
+def verify_connectivity(model):
+    # Product Compose always attaches services to its named stack. Native Docker
+    # passes component.network and each component port to docker run directly.
+    components = {item["name"]: item for item in original_bp["components"]} if original_bp else {}
+    for role, key in roles.items():
+        target = model.get("services", {}).get(role)
+        require(isinstance(target, dict), "identify the target " + role + " service")
+        network_reason = "target " + role + " network differs from the running container"
+        declared = target.get("networks")
+        require(isinstance(declared, (list, dict)) and declared, network_reason)
+        networks = {model.get("networks", {}).get(name, {}).get("name") for name in declared}
+        if original_bp:
+            require(key in components, "identify the original " + role + " component")
+            component = components[key]
+            network = component.get("network")
+            if network and network != "$" + "{DOCKER_NETWORK}":
+                require(isinstance(network, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", network),
+                        "use the original maintenance procedure for a custom Docker network template")
+                networks = {network}
+            for spec in component.get("ports", []):
+                require_global_template(spec)
+        container = resources[role]
+        active = container.get("NetworkSettings") or {}
+        require(None not in networks and networks == set(active.get("Networks") or {}), network_reason)
+
+        reason = "target " + role + " published ports differ from the running container"
+        def binding(ip, published, target_port, protocol):
+            require(protocol in ("tcp", "udp", "sctp") and
+                    all(str(p).isdigit() and 0 < int(p) <= 65535 for p in (published, target_port)), reason)
+            try:
+                address = str(ipaddress.ip_address(ip)) if ip else ""
+            except ValueError:
+                raise SystemExit("Upgrade stopped: " + reason)
+            return (address, int(published), int(target_port), protocol)
+
+        expected = set()
+        for spec in target.get("ports", []):
+            # A private product export contains Docker short syntax. A range or
+            # ephemeral host port cannot guarantee the same published endpoint.
+            require(isinstance(spec, str), reason)
+            ports, _, protocol = spec.partition("/")
+            parts = ports.rsplit(":", 2)
+            require(len(parts) >= 2, "use the original maintenance procedure for dynamically published ports")
+            ip = parts[0] if len(parts) == 3 else ""
+            if ip.startswith("[") and ip.endswith("]"):
+                ip = ip[1:-1]
+            expected.add(binding(ip, parts[-2], parts[-1], protocol or "tcp"))
+
+        def inspected(rows):
+            require(isinstance(rows, dict) or (not expected and rows is None), reason)
+            result = set()
+            for endpoint, mappings in (rows or {}).items():
+                port, _, protocol = endpoint.partition("/")
+                for mapping in mappings or []:
+                    result.add(binding(mapping["HostIp"], mapping["HostPort"], port, protocol))
+            return result
+
+        configured = inspected((container.get("HostConfig") or {}).get("PortBindings"))
+        published = inspected(active.get("Ports"))
+        # An unspecified host IP can resolve to both IPv4 and IPv6 wildcards.
+        # Explicit IPs (especially loopback) must remain bound to that exact IP.
+        effective = {("", *b[1:]) if b[0] in ("0.0.0.0", "::") and ("", *b[1:]) in expected else b for b in published}
+        require(configured == expected and effective == expected, reason)
+
 def render_target(overrides):
     # "generate" uses the target CLI's blueprint, saved namespace vars and final overrides.
     # Files may contain credentials. Keep them private and discard them after reading.
@@ -235,11 +316,12 @@ def render_target(overrides):
         file = pathlib.Path(folder) / "compose.yaml"
         # Compare the literal private export before Compose interpolation or re-escaping.
         model = read_blueprint(file)
+        verify_connectivity(model)
         services = model.get("services", {})
-        def target_environment(role, fields, defaults=()):
+        def target_environment(role, fields, defaults=(), case_insensitive=False):
             env = services.get(role, {}).get("environment", {})
             require(isinstance(env, dict), "verify the target database environment")
-            return connection_env(env.items(), fields, rendered=True, defaults=defaults)
+            return connection_env(env.items(), fields, rendered=True, defaults=defaults, case_insensitive=case_insensitive)
 
         signoz = services.get("data-backend", {})
         images = json.loads((pathlib.Path(cli).parent / "release-manifest.json").read_bytes())["images"]
@@ -264,6 +346,15 @@ def render_target(overrides):
         verify_application_settings(target)
         for key in db_fields:
             require(target[key] == live[key], "target application database connection differs from the running one (" + key + ")")
+        diagnosis = services.get("diagnosis", {})
+        image = images["agentlens"]
+        require(diagnosis.get("image") == image and not diagnosis.get("env_file"),
+                "verify the target diagnosis image and environment against the prepared release")
+        defaults = release_image_config(image, diagnosis.get("platform") or default_platform, "diagnosis")
+        verify_diagnosis_startup(diagnosis.get("entrypoint", defaults.get("Entrypoint")),
+                                 diagnosis.get("command", None if "entrypoint" in diagnosis else defaults.get("Cmd")))
+        target = target_environment("diagnosis", diagnosis_fields, container_env(defaults), case_insensitive=True)
+        require(diagnosis_database(target) == live_diagnosis, "target diagnosis database connection differs from the running one")
         # Compose config normalizes the target service model without a running daemon.
         version = subprocess.run(["docker", "compose", "version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if version.returncode == 0:
@@ -336,11 +427,11 @@ if original_bp is not None:
                         for field in spec.split(",")), "use the original maintenance procedure for custom Docker mount options")
     check_storage_templates(signoz[0])
 
-    def environment_templates(component, fields):
+    def environment_templates(component, fields, case_insensitive=False):
         declared = component.get("env", {})
         require(isinstance(declared, dict) and all(isinstance(k, str) and "$" not in k for k in declared),
                 "use the original maintenance procedure for dynamically named Docker environment keys")
-        selected = connection_env(((k, str(v)) for k, v in declared.items()), fields)
+        selected = connection_env(((k, str(v)) for k, v in declared.items()), fields, case_insensitive=case_insensitive)
         for value in selected.values():
             require_global_template(value)
         return selected
@@ -370,6 +461,16 @@ if original_bp is not None:
     declared = environment_templates(app, application_fields)
     require(all(key in declared for key in db_fields),
             "use the original maintenance procedure for application database settings inherited from an env file or image")
+    entries = [c for c in original_bp["components"] if c.get("name") == "agentlens"]
+    require(len(entries) == 1 and not entries[0].get("envFile"), "verify the original diagnosis component and environment")
+    diagnosis = entries[0]
+    require_global_template(diagnosis.get("image"))
+    # The CLI derives OB_USER_URL from the final OB_USER for product blueprints.
+    if "OB_BACKEND" in original_bp.get("config", {}).get("vars", {}):
+        common.add("OB_USER_URL")
+    declared = environment_templates(diagnosis, diagnosis_fields, case_insensitive=True)
+    require(all(key in declared for key in diagnosis_urls),
+            "use the original maintenance procedure for diagnosis database settings inherited from a file or image")
 
 if blueprint:
     # aiv loads a standalone YAML document. Host-side hooks, environment files
@@ -465,18 +566,22 @@ def get(kind, name, cluster=False):
     except ValueError:
         raise SystemExit("Upgrade stopped: cannot verify " + kind + "/" + name)
 
-def container(deployment, name):
-    containers = get("deployment", deployment)["spec"]["template"]["spec"].get("containers", [])
-    found = [c for c in containers if c.get("name") == name]
+def pod_spec(deployment):
+    return get("deployment", deployment)["spec"]["template"]["spec"]
+
+def container(deployment, name, pod=None):
+    if pod is None:
+        pod = pod_spec(deployment)
+    found = [c for c in pod.get("containers", []) if c.get("name") == name]
     require(len(found) == 1, "cannot identify the expected container in Deployment/" + deployment)
     return found[0]
 
-def secret_value(data, key):
+def secret_value(data, key, reason="restore the original Kubernetes trace-store credentials before upgrading"):
     try:
         value = base64.b64decode(data.get(key, ""), validate=True)
     except (ValueError, TypeError):
         value = b""
-    require(value, "restore the original Kubernetes trace-store credentials before upgrading")
+    require(value, reason)
     return value
 
 uid = get("namespace", "kube-system", True)["metadata"]["uid"]
@@ -515,32 +620,58 @@ if v["INGRESS_CONTROLLER"] == "managed":
             and {p["name"]: (p["port"], p.get("nodePort")) for p in ports} == expected,
             "managed ingress NodePorts differ from saved settings; reconcile the live HTTP and HTTPS ports before upgrading")
 pvc = get("pvc", "signoz-metastore")
-require(pvc["status"]["phase"] == "Bound" and pvc["spec"]["volumeName"] and pvc["spec"]["storageClassName"] == v["STORAGE_CLASS"], "metastore PVC binding or storage class differs")
+require(not pvc.get("metadata", {}).get("deletionTimestamp") and pvc["status"]["phase"] == "Bound"
+        and pvc["spec"].get("volumeName") and pvc["spec"].get("storageClassName") == v["STORAGE_CLASS"]
+        and pvc["spec"].get("volumeMode", "Filesystem") == "Filesystem", "metastore PVC binding or storage class differs")
+signoz_pod = pod_spec("signoz-ob")
+signoz = container("signoz-ob", "signoz-ob", signoz_pod)
+mount_reason = "verify that /var/lib/signoz mounts the whole writable signoz-metastore PVC before upgrading"
+destination = pathlib.PurePosixPath("/var/lib/signoz")
+overlap = []
+for mount in signoz.get("volumeMounts", []):
+    path = pathlib.PurePosixPath(mount.get("mountPath", ""))
+    require(path.is_absolute() and ".." not in path.parts, mount_reason)
+    if path == destination or destination in path.parents or path in destination.parents:
+        overlap.append(mount)
+require(len(overlap) == 1, mount_reason)
+mount = overlap[0]
+require(pathlib.PurePosixPath(mount["mountPath"]) == destination and not mount.get("readOnly")
+        and not mount.get("subPath") and not mount.get("subPathExpr")
+        and mount.get("mountPropagation", "None") == "None", mount_reason)
+volumes = [vol for vol in signoz_pod.get("volumes", []) if vol.get("name") == mount.get("name")]
+require(len(volumes) == 1, mount_reason)
+claim = volumes[0].get("persistentVolumeClaim") or {}
+require(claim.get("claimName") == "signoz-metastore" and not claim.get("readOnly"), mount_reason)
 require(get("obcluster", "oceanbase")["spec"]["observer"]["image"] == v["OB_IMAGE"], "database image differs")
-# The fixed Kubernetes CLI regenerates the SigNoz Secret from the original
-# tenant password. Compare privately; never print a Secret or a DSN.
-signoz = container("signoz-ob", "signoz-ob")
-# PodSpec does not expose image ENV defaults. Accept the published data-backend
-# image recorded for this installation, or the verified target when it is reused.
-image_reason = "verify the running Kubernetes SigNoz image against its original release before upgrading"
-def pinned_image(ref):
+# PodSpec does not expose image defaults. Use the recorded release digest
+# for each service, or the prepared digest if the installation reused it.
+def pinned_image(ref, reason):
     m = re.fullmatch(r"([^@\s]+)@(sha256:[0-9a-f]{64})", ref) if isinstance(ref, str) else None
-    require(m is not None, image_reason)
+    require(m is not None, reason)
     return m.groups()
 target = json.loads((pathlib.Path(plan) / "release-manifest.json").read_bytes())
-repository, digest = pinned_image(target["images"]["signoz-ob"])
 recorded = backend_config.get("AIVISION_RELEASE_MANIFEST_BASE64")
+installed = {}
 if recorded:
     try:
         installed = json.loads(base64.b64decode(recorded, validate=True))
     except (ValueError, TypeError):
-        raise SystemExit("Upgrade stopped: " + image_reason)
+        raise SystemExit("Upgrade stopped: verify the original Kubernetes release manifest")
     require(isinstance(installed, dict) and installed.get("source_repository") == "antgroup/ai-vision"
-            and isinstance(installed.get("images"), dict), image_reason)
-    original_repository, recorded_digest = pinned_image(installed["images"].get("signoz-ob"))
-    require(original_repository == repository or recorded_digest == digest, image_reason)
-    digest = recorded_digest
-require(pinned_image(signoz.get("image"))[1] == digest, image_reason)
+            and isinstance(installed.get("images"), dict), "verify the original Kubernetes release manifest")
+def verify_image(component, ref):
+    label = {"aivision-be":"backend", "signoz-ob":"SigNoz", "agentlens":"diagnosis"}[component]
+    reason = "verify the running Kubernetes " + label + " image against its original release before upgrading"
+    repository, digest = pinned_image(target["images"].get(component), reason)
+    if installed:
+        original_repo, recorded_digest = pinned_image(installed["images"].get(component), reason)
+        require(original_repo == repository or recorded_digest == digest, reason)
+        digest = recorded_digest
+    require(pinned_image(ref, reason)[1] == digest, reason)
+
+verify_image("signoz-ob", signoz.get("image"))
+# The fixed Kubernetes CLI regenerates the SigNoz Secret from the original
+# tenant password. Compare privately; never print a Secret or a DSN.
 refs = signoz.get("envFrom") or []
 reason = "use the original maintenance procedure for custom Kubernetes SigNoz configuration"
 require(not signoz.get("command") and not signoz.get("args") and len(refs) == 1 and
@@ -561,7 +692,45 @@ require(not any(c in password for c in b"""@:/?#%\\"' \r\n"""), "restore the CLI
 expected_dsn = b"root@aivision:" + password + b"@tcp(oceanbase:2881)/signoz?charset=utf8mb4"
 require(secret_value(live, dsn) == expected_dsn,
         "the Kubernetes SigNoz trace-store connection differs from the one the release CLI will apply; use the original maintenance procedure")
-print("Verified saved configuration, ingress, database image, bound metastore PVC and Kubernetes trace-store connection.")`
+
+# The fixed backend reads the five public DB fields from ConfigMap/envFrom
+# and DB_PASSWORD from the derived Secret. Kubelet gives the later source
+# precedence for duplicate keys. Compare credentials without displaying them.
+be = container("aivision-be", "be")
+verify_image("aivision-be", be.get("image"))
+db_reason = "use the original maintenance procedure to verify the Kubernetes application database connection"
+expected_db = {"DB_ENGINE":b"aivision_backend.db_backends.mysql_connector_oceanbase", "DB_NAME":b"aivision",
+               "DB_HOST":b"oceanbase", "DB_PORT":b"2881", "DB_USER":b"root@aivision", "DB_PASSWORD":password}
+db_settings = set(expected_db) | {"DJANGO_SETTINGS_MODULE", "PYTHONPATH"}
+require(not be.get("command") and not be.get("args") and not be.get("volumeMounts")
+        and not any(e.get("name") in db_settings for e in be.get("env", [])), db_reason)
+refs = be.get("envFrom") or []
+require(len(refs) == 2, db_reason)
+for ref, kind in zip(refs, ("configMapRef", "secretRef")):
+    source = ref.get(kind) or {}
+    require(not ref.get("prefix") and source.get("name") == "aivision-backend" and not source.get("optional"), db_reason)
+effective = {k: v.encode() for k, v in backend_config.items() if k in db_settings}
+secret = get("secret", "aivision-backend").get("data", {})
+effective.update({k: secret_value(secret, k, db_reason) for k in secret if k in db_settings})
+require(effective.get("DJANGO_SETTINGS_MODULE", b"aivision_backend.settings") == b"aivision_backend.settings"
+        and "PYTHONPATH" not in effective and not password.startswith(b"$"), db_reason)
+for key, value in expected_db.items():
+    require(effective.get(key) == value, "Kubernetes application database " + key + " differs from the release CLI; use the original maintenance procedure")
+diagnosis = container("agentlens", "agentlens")
+verify_image("agentlens", diagnosis.get("image"))
+reason = "use the original maintenance procedure for custom Kubernetes diagnosis database settings"
+sources = diagnosis.get("envFrom") or []
+keys = ("AGENTLENS_OB_URL", "SIGNOZ_OB_URL", "SIGNOZ_SPANS_TABLE")
+require(not diagnosis.get("command") and not diagnosis.get("args") and not diagnosis.get("volumeMounts") and len(sources) == 1 and
+        not sources[0].get("prefix") and sources[0].get("secretRef", {}).get("name") == "aivision-agentlens" and
+        not sources[0]["secretRef"].get("optional") and
+        not any(e["name"].upper() in keys for e in diagnosis.get("env", [])), reason)
+data = get("secret", "aivision-agentlens").get("data", {})
+require({key for key in data if key.upper() in keys} == set(keys[:2]), reason)
+for key, schema in ((keys[0], b"agentlens"), (keys[1], b"signoz")):
+    expected = b"mysql+pymysql://root%40aivision:" + password + b"@oceanbase:2881/" + schema + b"?charset=utf8mb4"
+    require(secret_value(data, key, reason) == expected, "Kubernetes diagnosis database connection differs from the one the release CLI will apply")
+print("Verified saved settings, ingress, database image, mounted metastore PVC, and application, diagnosis and Trace database connections.")`
 
 // Validate the actual override file before giving it to either generation of CLI.
 // Prepared YAML is a flat six-line scalar map emitted by aiv, not arbitrary user YAML.
