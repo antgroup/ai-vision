@@ -3,6 +3,7 @@ from threading import BoundedSemaphore, Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from django.http import QueryDict
 from django.test import SimpleTestCase, override_settings
 
 from apps.core.trace_query.signoz.provider import SignozTraceProvider
@@ -71,9 +72,11 @@ class SigNozTraceProviderTests(SimpleTestCase):
         get.side_effect = [
             large,
             self._response({"traceId": "trace-1", "view": "outline", "spans": spans}),
-            self._response({"data": [{"trace_id": "trace-1", "span_count": len(spans)}]}),
+            self._response({"traceId": "trace-1", "view": "count", "spanCount": len(spans)}),
         ]
-        query = TraceDetailQuery(self.space, self.user, {"agent_uuid": "agent-1", "allow_outline": "1"}, "trace-1")
+        query = TraceDetailQuery(
+            self.space, self.user, QueryDict("agent_uuid=agent-1&allow_outline=1"), "trace-1"
+        )
         result = self.provider.get_trace_detail(query)
 
         self.assertEqual(result["view"], "outline")
@@ -82,9 +85,10 @@ class SigNozTraceProviderTests(SimpleTestCase):
         self.assertEqual(len(result["spans"]), 152)
         self.assertNotIn("payload", result["spans"][0])
         full, outline, count = (call.kwargs["params"] for call in get.call_args_list)
+        self.assertEqual(full["to"] - full["from"], 86_400_000)
         self.assertEqual(outline, {**full, "view": "outline"})
-        self.assertNotIn("view", count)
-        self.assertEqual(count["trace_id"], "trace-1")
+        self.assertEqual(count, {**full, "view": "count"})
+        self.assertEqual(get.call_args.args[0], "http://signoz-query:8080/api/v1/ai-vision/traces/trace-1")
 
     @patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config")
     @patch("apps.core.trace_query.signoz.provider.requests.get")
@@ -93,13 +97,96 @@ class SigNozTraceProviderTests(SimpleTestCase):
         get.side_effect = [
             self._response({}, status_code=413),
             self._response({"view": "outline", "traceId": "trace-1", "spans": []}),
-            self._response({"data": [{"trace_id": "trace-1", "span_count": 0}]}),
+            self._response({"view": "count", "traceId": "trace-1", "spanCount": 0}),
         ]
-        query = TraceDetailQuery(self.space, self.user, {"allow_outline": "1"}, "trace-1")
+        query = TraceDetailQuery(
+            self.space, self.user, QueryDict("allow_outline=1&from=1000&to=2000"), "trace-1"
+        )
         with self.assertRaises(TraceQueryServiceError) as error:
             self.provider.get_trace_detail(query)
         self.assertEqual(error.exception.code, 3035)
         self.assertEqual(get.call_count, 3)
+
+    @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[])
+    @patch.object(SignozTraceProvider, "_context")
+    def test_outline_retry_requires_the_existing_spans_to_survive_the_transition(self, context, _prices):
+        span = {
+            "trace_id": "trace-1", "span_id": "a", "name": "root", "parent_span_id": "",
+            "start_time_unix_nano": "1788930000000000000",
+            "resource": {"aivision.space.id": "space-1"},
+            "status": {"code": 1},
+            "attributes": {"langfuse.observation.level": "ERROR"},
+        }
+        query = TraceDetailQuery(self.space, self.user, {"allow_outline": "1"}, "trace-1")
+        for replacement in ({}, {"span_id": "b"}, {"parent_span_id": "c"},
+                            {"attributes": {"langfuse.observation.level": "DEFAULT"}}):
+            with self.subTest(replacement=replacement):
+                client = Mock()
+                context.return_value = client, {}
+                client.get.side_effect = [
+                    {"traceId": "trace-1", "spans": [
+                        {**span, "attributes": {**span["attributes"], "body": "full only"}},
+                    ]},
+                    {"data": [{"trace_id": "trace-1", "span_count": 2}]},
+                    TraceQueryServiceError("response too large", 3036),
+                    {"view": "outline", "traceId": "trace-1", "spans": [
+                        {**span, **replacement}, {**span, "span_id": "c", "parent_span_id": "a"},
+                    ]},
+                    {"view": "count", "traceId": "trace-1", "spanCount": 2},
+                ]
+                if replacement:
+                    with self.assertRaisesRegex(TraceQueryServiceError, "Trace changed") as error:
+                        self.provider.get_trace_detail(query)
+                    self.assertEqual(error.exception.code, 3035)
+                    self.assertEqual(error.exception.reason, "snapshot_changed")
+                    self.assertEqual(client.get.call_count, 4)
+                else:
+                    result = self.provider.get_trace_detail(query)
+                    self.assertTrue(result["meta"]["complete"])
+                    self.assertEqual(client.get.call_count, 5)
+
+    @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[])
+    @patch.object(SignozTraceProvider, "_context")
+    def test_direct_call_retains_reported_cost_and_complete_trace_ownership(self, context, _prices):
+        root = {
+            "trace_id": "trace-1", "span_id": "root", "name": "root", "parent_span_id": "",
+            "start_time_unix_nano": "1788930000000000000",
+            "resource": {"aivision.space.id": "space-1"},
+        }
+        attrs = {
+            "langfuse.observation.type": "GENERATION",
+            "langfuse.observation.usage_details": {"total": 120},
+            "langfuse.observation.cost_details": {"total": "0.25"},
+        }
+        child = {**root, "span_id": "child", "name": "model", "parent_span_id": "root", "attributes": attrs}
+        query = ObservationDetailQuery(
+            self.space, self.user, QueryDict("lookup=direct&from=1000&to=2000"), "child", "trace-1"
+        )
+        for nested in (False, True):
+            with self.subTest(nested=nested):
+                client = Mock()
+                context.return_value = client, {}
+                client.post.return_value = {"spans": [
+                    {**child, "attributes": {**attrs, "langfuse.observation.output": "original output"}},
+                ]}
+                client.get.side_effect = [
+                    {"view": "outline", "traceId": "trace-1", "spans": [
+                        {**root, "attributes": dict(attrs) if nested else {}},
+                        {**child, "attributes": dict(attrs)},
+                    ]},
+                    {"view": "count", "traceId": "trace-1", "spanCount": 2},
+                ]
+                result = self.provider.get_observation_detail(query)
+                self.assertEqual(result["attributes"]["langfuse.observation.output"], "original output")
+                self.assertEqual(result["usage"]["total"], 120)
+                self.assertEqual(result["usage"]["cost"]["total"], "0.25")
+                self.assertEqual(result["costCoverage"]["additive"], not nested)
+                self.assertEqual(result["costCoverage"]["knownSubtotal"], None if nested else "0.25")
+                for read, view in zip(client.get.call_args_list, ("outline", "count"), strict=True):
+                    self.assertEqual(read.args[0], "/api/v1/ai-vision/traces/trace-1")
+                    self.assertEqual(read.kwargs["params"], {
+                        "view": view, "space_id": "space-1", "user": "10001", "from": 1000, "to": 2000,
+                    })
 
     @patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config")
     @patch("apps.core.trace_query.signoz.provider.requests.post")
@@ -107,6 +194,7 @@ class SigNozTraceProviderTests(SimpleTestCase):
     def test_direct_span_only_reads_the_requested_identity(self, get, post, resolve_config):
         resolve_config.return_value = self.config
         span = {"span_id": "span-1", "trace_id": "trace-1", "attributes": {"key": "detail"},
+                "start_time_unix_nano": "1788930000000000000",
                 "resource": {"aivision.space.id": "space-1", "aivision.agent.id": "agent-1"}}
         post.return_value = self._response({"spans": [span]})
         query = ObservationDetailQuery(self.space, self.user, {
@@ -502,7 +590,7 @@ class SigNozTraceProviderTests(SimpleTestCase):
         count = lambda n: {"data": [{"trace_id": "abc", "span_count": n}]}
         query = TraceDetailQuery(self.space, self.user, {}, "abc")
         for mutation in ('never_complete', 'changed_content', 'foreign_space', 'lost_span',
-                         'duplicate_id', 'bad_count', 'shrinking_count', 'shrinking_after_growth', 'transport'):
+                         'duplicate_id', 'bad_id', 'bad_count', 'shrinking_count', 'shrinking_after_growth', 'transport'):
             with self.subTest(mutation=mutation):
                 client = Mock()
                 context.return_value = client, {}
@@ -521,7 +609,10 @@ class SigNozTraceProviderTests(SimpleTestCase):
                     later['spans'].pop(0)
                 elif mutation == 'duplicate_id':
                     responses = [{'spans': [root, root]}, count(3)]
-                    expected_calls = 2
+                    expected_calls = 1
+                elif mutation == 'bad_id':
+                    responses = [{"spans": [{**root, "span_id": []}]}]
+                    expected_calls = 1
                 elif mutation == 'bad_count':
                     responses = [detail, count(True)]
                     expected_calls = 2
@@ -534,9 +625,16 @@ class SigNozTraceProviderTests(SimpleTestCase):
                 elif mutation == 'transport':
                     responses[2] = RuntimeError('upstream unavailable')
                 client.get.side_effect = responses
-                with self.assertRaises((TraceQueryServiceError, RuntimeError)):
+                with self.assertRaises((TraceQueryServiceError, RuntimeError)) as failure:
                     self.provider.get_trace_detail(query)
                 self.assertEqual(client.get.call_count, expected_calls)
+                if mutation == "never_complete":
+                    from apps.core.views.trace_handlers import handle_query_error
+
+                    response = handle_query_error(failure.exception, "get trace detail")
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(response.data["code"], 3035)
+                    self.assertEqual(response.data["data"], {"reason": "span_count_mismatch"})
 
 
 class MemoryCapabilityTests(SimpleTestCase):

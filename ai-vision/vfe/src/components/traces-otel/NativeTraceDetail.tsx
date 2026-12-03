@@ -425,7 +425,7 @@ export function NativeTraceDetail({
     : ((["enhanced", "raw"] as const).find(
         (mode) => cachedTrace(mode)?.view === "outline"
       ) ?? contentMode)
-  const { data, isLoading, error, isError } = useQuery({
+  const { data, isLoading, error, isError, refetch } = useQuery({
     queryKey: [...traceDetailKey, traceMode],
     queryFn: () =>
       fetchNativeTraceDetail(spaceId, traceId!, {
@@ -443,6 +443,18 @@ export function NativeTraceDetail({
   })
   const statusCode =
     error && "statusCode" in error ? error.statusCode : undefined
+  const failure = error instanceof ApiBusinessError ? error : data
+  const incompleteTrace = Number(failure?.code) === 3035
+  const recoveryReason =
+    failure?.data &&
+    typeof failure.data === "object" &&
+    "reason" in failure.data
+      ? failure.data.reason
+      : undefined
+  const narrowIncompleteTrace =
+    recoveryReason === "span_count_mismatch" ||
+    (recoveryReason === undefined &&
+      failure?.message?.includes("narrow the time range"))
   const permissionLost = statusCode === 403
   useEffect(() => {
     if (!permissionLost) return
@@ -1145,6 +1157,29 @@ export function NativeTraceDetail({
             </p>
             <Button variant="outline" size="sm" onClick={onClose}>
               {t("common.close")}
+            </Button>
+          </div>
+        ) : incompleteTrace ? (
+          <div
+            className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-sm"
+            role="status"
+          >
+            <p className="font-medium">{t("traceLabels.incompleteTrace")}</p>
+            <p className="text-muted-foreground">
+              {t(
+                narrowIncompleteTrace
+                  ? "traceLabels.incompleteTraceNarrow"
+                  : recoveryReason === "snapshot_changed"
+                    ? "traceLabels.incompleteTraceChanged"
+                    : "traceLabels.incompleteTraceRetry"
+              )}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={narrowIncompleteTrace ? onClose : () => void refetch()}
+            >
+              {t(narrowIncompleteTrace ? "common.close" : "common.retry")}
             </Button>
           </div>
         ) : isError ? (

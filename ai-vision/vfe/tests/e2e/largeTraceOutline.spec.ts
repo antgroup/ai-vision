@@ -21,7 +21,21 @@ test("large trace loads its complete outline and reads only the selected node", 
         ...trace.spans[4],
         span_id: `node-${index + 1}`,
         name: `Outline node ${index + 1}`,
-        attributes: { "gen_ai.span.kind": "SPAN" },
+        status:
+          index === 2
+            ? { code: "STATUS_CODE_ERROR", message: "Native fixture error" }
+            : trace.spans[4].status,
+        attributes:
+          index === 0
+            ? { ...trace.spans[2].attributes }
+            : {
+                "gen_ai.span.kind": "SPAN",
+                ...(index === 3 && {
+                  "langfuse.observation.level": "ERROR",
+                  "langfuse.observation.status_message":
+                    "Langfuse fixture error",
+                }),
+              },
       })),
     ],
   }
@@ -66,6 +80,32 @@ test("large trace loads its complete outline and reads only the selected node", 
                 ? "Enhanced synthetic output"
                 : "Original synthetic output",
             },
+            usage: {
+              cost: {
+                total: "0.25",
+                source: "reported",
+                currency: "USD",
+                pricingSource: "reported",
+              },
+            },
+            costCoverage: {
+              billableCalls: 1,
+              knownCostCalls: 1,
+              reportedCalls: 1,
+              manualCalls: 0,
+              aliasCalls: 0,
+              catalogCalls: 0,
+              referenceCalls: 0,
+              subscriptionCalls: 0,
+              listPriceEquivalentCalls: 0,
+              unknownCalls: 0,
+              knownSubtotal: "0.25",
+              referenceSubtotal: null,
+              listPriceEquivalentSubtotal: null,
+              currency: "USD",
+              unknownReasons: {},
+              additive: true,
+            },
           },
         },
       })
@@ -91,6 +131,10 @@ test("large trace loads its complete outline and reads only the selected node", 
   ).toBeVisible()
   await expect(tree.getByTestId("native-chain-span")).toHaveCount(152)
   await expect(node(151)).toHaveText(/Outline node 151/)
+  const errorBadge = uiText(language, "traceLabels.error")
+  await expect(node(3).getByText(errorBadge, { exact: true })).toBeVisible()
+  await expect(node(4).getByText(errorBadge, { exact: true })).toBeVisible()
+  await expect(node(1).getByText(errorBadge, { exact: true })).toHaveCount(0)
   expect(traceReads).toHaveLength(1)
   expect(traceReads[0].searchParams.get("allow_outline")).toBe("1")
   assertScope(traceReads[0].searchParams)
@@ -101,6 +145,7 @@ test("large trace loads its complete outline and reads only the selected node", 
   await expect(panel.getByTestId("trace-io-output")).toContainText(
     "Enhanced synthetic output"
   )
+  await expect(panel.locator("[data-cost-summary]")).toContainText("0.25")
   expect(spanReads).toHaveLength(1)
   expect(spanReads[0].pathname).toBe(`${endpoint}/span/node-1/detail`)
   expect(spanReads[0].searchParams.get("lookup")).toBe("direct")
@@ -134,3 +179,96 @@ test("large trace loads its complete outline and reads only the selected node", 
   expect(traceReads).toHaveLength(1)
   expect(fixture.unexpected).toEqual([])
 })
+
+for (const recovery of [
+  {
+    label: "span-count mismatch",
+    reason: "span_count_mismatch",
+    message: "Fixture storage message",
+    hint: "incompleteTraceNarrow",
+    retry: false,
+  },
+  {
+    label: "legacy span-count mismatch",
+    reason: null,
+    message:
+      "Incomplete trace spans or storage row limit; narrow the time range",
+    hint: "incompleteTraceNarrow",
+    retry: false,
+  },
+  {
+    label: "changed snapshot",
+    reason: "snapshot_changed",
+    message: "Fixture storage message",
+    hint: "incompleteTraceChanged",
+    retry: true,
+  },
+  {
+    label: "invalid snapshot",
+    reason: "invalid_snapshot",
+    message: "Fixture storage message",
+    hint: "incompleteTraceRetry",
+    retry: true,
+  },
+]) {
+  test(`incomplete trace offers recovery for ${recovery.label}`, async ({
+    page,
+  }) => {
+    const language = "en-US"
+    const endpoint = `/api/v1/spaces/space-a/signoz/trace/${trace.traceId}/detail`
+    const reads: string[] = []
+    await prepare(page, language)
+    const fixture = await mcpPage(page, { traceDetail: true, navigate: false })
+    await page.route(
+      (url) => url.pathname === endpoint,
+      (route) => {
+        reads.push(route.request().url())
+        if (reads.length === 1) {
+          return route.fulfill({
+            status: 400,
+            json: {
+              code: 3035,
+              message: recovery.message,
+              data: recovery.reason ? { reason: recovery.reason } : null,
+            },
+          })
+        }
+        return route.fulfill({ json: { code: 0, data: trace } })
+      }
+    )
+    await page.goto(
+      `/trace?spaceId=space-a&agent=Codex&traceId=${trace.traceId}`
+    )
+
+    const drawer = page.getByTestId("native-trace-detail")
+    const tree = drawer.getByTestId("trace-tree-results")
+    await expect(
+      drawer.getByText(uiText(language, "traceLabels.incompleteTrace"))
+    ).toBeVisible()
+    await expect(
+      drawer.getByText(uiText(language, `traceLabels.${recovery.hint}`))
+    ).toBeVisible()
+    await expect(drawer.getByText(recovery.message)).toHaveCount(0)
+    await expect(tree).toHaveCount(0)
+    expect(reads).toHaveLength(1)
+    await drawer
+      .getByRole("button", {
+        name: uiText(
+          language,
+          recovery.retry ? "common.retry" : "common.close"
+        ),
+        exact: true,
+      })
+      .click()
+    if (recovery.retry) {
+      await expect(tree.getByTestId("native-chain-span")).toHaveCount(
+        trace.spans.length
+      )
+      expect(reads).toEqual([reads[0], reads[0]])
+    } else {
+      await expect(drawer).toBeHidden()
+      expect(reads).toHaveLength(1)
+    }
+    expect(fixture.unexpected).toEqual([])
+  })
+}
