@@ -1,0 +1,19 @@
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_68f3f4759d36d1::t_efe0ba63fe5b2e 905-906,916
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0cdba2c8ffea9c5a5c5f1eb01a7f351348196208",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}
