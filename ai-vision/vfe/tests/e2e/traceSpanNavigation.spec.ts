@@ -130,6 +130,77 @@ test("content shortcuts locate sources without a list filter and respect local n
   await expect(html).toHaveAttribute("aria-pressed", "false")
 })
 
+test("attachment shortcuts locate sources after chat text and across recorded output fields", async ({
+  page,
+}, testInfo) => {
+  const message = {
+    role: "user",
+    content: '{"artifacts":[{"name":"quoted-example.html"}]}',
+  }
+  const contentSpans = [
+    {
+      span_id: "long-transcript",
+      attributes: {
+        "gen_ai.input.messages": [
+          ...Array.from({ length: 1100 }, () => message),
+          { type: "file", filename: "transcript.pdf" },
+        ],
+      },
+    },
+    {
+      span_id: "recorded-output",
+      attributes: {
+        "langfuse.observation.output": "ok",
+        "langfuse.trace.output": JSON.stringify({
+          artifacts: [{ name: "recorded.html" }],
+        }),
+      },
+    },
+    {
+      span_id: "download-link",
+      attributes: {
+        "langfuse.observation.output": {
+          artifacts: [
+            { id: "f1", download_url: "https://media.example/linked.pdf" },
+          ],
+        },
+      },
+    },
+  ].map((span) => ({
+    ...trace.spans[4],
+    ...span,
+    name: span.span_id,
+  }))
+  await prepare(page)
+  await mcpPage(page, { traceDetail: true, navigate: false })
+  await page.route(/\/signoz\/trace\/labs-trace\/detail(?:\?|$)/, (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: { ...trace, spans: [trace.spans[0], ...contentSpans] },
+      },
+    })
+  )
+  await page.goto("/trace?spaceId=space-a&agent=Codex&traceId=labs-trace")
+
+  const index = page.getByTestId("trace-content-index")
+  const html = index.getByRole("button", { name: "Jump to HTML (1 span)" })
+  const pdf = index.getByRole("button", { name: "Jump to PDF (2 spans)" })
+  const panel = page.getByTestId("native-span-detail")
+  await html.click()
+  await expect(panel).toHaveAttribute("data-span-id", "recorded-output")
+  await page.screenshot({
+    path: testInfo.outputPath("review-html-shortcut.png"),
+  })
+  await pdf.click()
+  await expect(panel).toHaveAttribute("data-span-id", "long-transcript")
+  await pdf.click()
+  await expect(panel).toHaveAttribute("data-span-id", "download-link")
+  await page.screenshot({
+    path: testInfo.outputPath("review-pdf-shortcut.png"),
+  })
+})
+
 test("the optional tool failure filter keeps other errors visible and can be removed", async ({
   page,
 }) => {

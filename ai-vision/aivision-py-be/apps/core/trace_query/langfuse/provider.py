@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextvars import copy_context
 from datetime import UTC, datetime
+from itertools import islice
 from time import monotonic
 from typing import Any
 from urllib.parse import quote
@@ -261,6 +262,7 @@ class LangfuseTraceProvider:
         deadline = monotonic() + 30
         admit_query()
         possible_types = set(content.types) if allow_media else set(content.types) - FILE_TYPES
+        parallelism = 6
 
         def fetch(url, **kwargs):
             remaining = deadline - monotonic()
@@ -300,13 +302,35 @@ class LangfuseTraceProvider:
             matches = content.matching_types(raw_types)
             return {**trace, "matchedContentTypes": matches} if matches else None
 
+        def inspect_page(executor, candidates):
+            # Keep only one worker-sized batch in flight. Read every completed
+            # result before filling its slot so an error stops new submissions.
+            queued = iter(enumerate(candidates))
+            pending = {}
+            results = [None] * len(candidates)
+            available = parallelism
+            try:
+                while True:
+                    for index, row in islice(queued, available):
+                        job = executor.submit(copy_context().run, inspect_trace, row)
+                        pending[job] = index
+                    if not pending:
+                        return [row for row in results if row is not None]
+                    completed, _ = wait(pending, return_when=FIRST_COMPLETED)
+                    for job in completed:
+                        results[pending.pop(job)] = job.result()
+                    available = len(completed)
+            finally:
+                for job in pending:
+                    job.cancel()
+
         hits = []
         if allow_media or (possible_types and (content.mode == "any" or len(possible_types) == len(content.types))):
             seen = set()
             expected_total = None
             upstream_limit = 100
             max_traces = 500
-            with ThreadPoolExecutor(max_workers=6) as executor:
+            with ThreadPoolExecutor(max_workers=parallelism) as executor:
                 for upstream_page in range(1, max_traces // upstream_limit + 1):
                     payload = fetch(endpoint, params={**params, "page": upstream_page, "limit": upstream_limit})
                     if not isinstance(payload, dict) or not isinstance(payload.get("meta"), dict):
@@ -338,8 +362,7 @@ class LangfuseTraceProvider:
                         if keyword and keyword.lower() not in json.dumps(row.get("input"), ensure_ascii=False).lower():
                             continue
                         candidates.append(row)
-                    pending = [executor.submit(copy_context().run, inspect_trace, row) for row in candidates]
-                    hits.extend(item for job in pending if (item := job.result()) is not None)
+                    hits.extend(inspect_page(executor, candidates))
                     if len(seen) == total:
                         break
         total = len(hits)
@@ -348,6 +371,7 @@ class LangfuseTraceProvider:
             "meta": {"page": page, "limit": limit, "totalItems": total,
                      "totalPages": max(1, (total + limit - 1) // limit), "complete": True,
                      "hasNext": total > page * limit},
+            "facets": self._aggregate_facets(hits),
         }
 
     def list_traces(self, query: TraceListQuery) -> dict[str, Any]:
@@ -584,6 +608,28 @@ class LangfuseTraceProvider:
             result[name] = items
         return result
 
+    def _aggregate_facets(self, traces: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+        extractors = [
+            ("env", self._extract_env),
+            ("username", self._extract_username),
+            ("scene", self._extract_scene),
+        ]
+        result = self._count_values(extractors, traces)
+
+        tag_counts: dict[str, int] = {}
+        for trace in traces:
+            tags = trace.get("tags")
+            if not isinstance(tags, list):
+                continue
+            for tag in tags:
+                if isinstance(tag, str) and tag.strip():
+                    tag = tag.strip()
+                    tag_counts[tag] = tag_counts.get(tag, 0) + 1
+        tag_items = [{"value": v, "count": c} for v, c in tag_counts.items() if c > 0]
+        tag_items.sort(key=lambda x: x["count"], reverse=True)
+        result["tags"] = tag_items[: self.FACETS_TAG_TOP]
+        return result
+
     def list_facets(self, query: TraceListQuery) -> dict[str, Any]:
         """返回多维筛选候选 {env, username, scene, tags}，每个维度 [{value, count}]。
 
@@ -640,29 +686,8 @@ class LangfuseTraceProvider:
                 and (selected_set & set(t.get("tags") or []))
             ]
 
-        extractors = [
-            ("env", self._extract_env),
-            ("username", self._extract_username),
-            ("scene", self._extract_scene),
-        ]
-        result = self._count_values(extractors, traces)
-
-        # tags：扁平化所有 trace.tags，聚合 Top N，count>0，按 count 降序
-        tag_counts: dict[str, int] = {}
-        for trace in traces:
-            tags = trace.get("tags")
-            if not isinstance(tags, list):
-                continue
-            for tag in tags:
-                if isinstance(tag, str) and tag.strip():
-                    tag = tag.strip()
-                    tag_counts[tag] = tag_counts.get(tag, 0) + 1
-        tag_items = [{"value": v, "count": c} for v, c in tag_counts.items() if c > 0]
-        tag_items.sort(key=lambda x: x["count"], reverse=True)
-        result["tags"] = tag_items[: self.FACETS_TAG_TOP]
-
         return {
-            "data": result,
+            "data": self._aggregate_facets(traces),
             "meta": {"scanned": len(traces), "max_scan": self.FACETS_MAX_SCAN},
         }
 

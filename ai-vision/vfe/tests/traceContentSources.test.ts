@@ -84,6 +84,97 @@ test("ignores prose, non-owning raw copies, redacted references and conflicting 
   )
 })
 
+test("locates attachments at the end of a long transcript", () => {
+  const attachment = { type: "file", filename: "report.pdf" }
+  for (const length of [167, 1100, 2000]) {
+    const messages = Array.from({ length }, () => ({
+      role: "user",
+      content: "A short message",
+    }))
+    for (const content of [
+      [attachment, ...messages],
+      [...messages, attachment],
+    ]) {
+      assert.deepEqual(
+        traceContentSources([
+          span("long", { "gen_ai.input.messages": content }),
+        ]),
+        [
+          { topic: "pdf", spanId: "long", direction: "input" },
+          { topic: "conversation", spanId: "long" },
+        ]
+      )
+    }
+  }
+})
+
+test("checks both recorded output sources and counts a repeated topic once", () => {
+  const output = JSON.stringify({
+    artifacts: [{ type: "file", name: "report.html" }],
+  })
+  assert.deepEqual(
+    traceContentSources([
+      span("trace-output", {
+        "langfuse.observation.output": "ok",
+        "langfuse.trace.output": output,
+      }),
+      span("both-outputs", {
+        "langfuse.observation.output": output,
+        "langfuse.trace.output": output,
+      }),
+    ]),
+    [
+      { topic: "html", spanId: "trace-output", direction: "output" },
+      { topic: "html", spanId: "both-outputs", direction: "output" },
+    ]
+  )
+})
+
+test("uses the download URL for the media format when the file ID is opaque", () => {
+  assert.deepEqual(
+    traceContentSources([
+      span("download", {
+        "langfuse.observation.output": {
+          artifacts: [
+            { id: "f1", download_url: "https://example.test/report.pdf?t=1" },
+            { id: "f2", download_url: "[REDACTED]" },
+          ],
+        },
+      }),
+    ]),
+    [{ topic: "pdf", spanId: "download", direction: "output" }]
+  )
+})
+
+test("distinguishes message JSON text from a serialized provider envelope", () => {
+  const artifact = { artifacts: [{ name: "report.html" }] }
+  const example = JSON.stringify(artifact)
+  assert.deepEqual(
+    traceContentSources([
+      span("example", {
+        "gen_ai.input.messages": [
+          { role: "user", content: example },
+          { role: "assistant", content: [example] },
+        ],
+      }),
+      span("recording", {
+        "langfuse.observation.output": JSON.stringify({ result: example }),
+      }),
+      span("structured", {
+        "gen_ai.input.messages": [
+          { role: "user", content: [{ type: "file", name: "report.html" }] },
+        ],
+      }),
+    ]),
+    [
+      { topic: "conversation", spanId: "example" },
+      { topic: "html", spanId: "recording", direction: "output" },
+      { topic: "html", spanId: "structured", direction: "input" },
+      { topic: "conversation", spanId: "structured" },
+    ]
+  )
+})
+
 test("uses reported operation evidence independently from whether a span has an attachment", () => {
   assert.deepEqual(
     traceContentSources([

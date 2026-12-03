@@ -77,6 +77,55 @@ class TraceContentMatchingTests(SimpleTestCase):
         self.assertEqual(any_result["data"], [{"trace_id": second["traceId"], "matchedContentTypes": ["mcp"]}])
         self.assertEqual(window.list({**params, "content_mode": "any"})["meta"]["totalItems"], 2)
 
+    def test_native_filter_matches_attachment_before_or_after_long_message_history(self):
+        messages = [{"role": "user", "content": "Hello"}] * 1100
+        attachment = {"type": "file", "filename": "report.html"}
+        params = {"fields": ["trace_id"], "content_types": "html", "content_direction": "output"}
+        for output in ([attachment, *messages], [*messages, attachment]):
+            with self.subTest(attachment_index=output.index(attachment)):
+                sample = trace(1)
+                sample["spans"][0]["attributes"]["gen_ai.output.messages"] = json.dumps(output)
+                window = NativeTraceWindow([sample], project_id="space")
+                result = window.list(params)
+                self.assertEqual(result["meta"]["totalItems"], 1)
+                self.assertEqual(result["data"], [{
+                    "trace_id": sample["traceId"], "matchedContentTypes": ["html"],
+                }])
+
+    def test_native_filter_distinguishes_message_text_from_provider_attachment(self):
+        example = json.dumps({"artifacts": [{"name": "report.html"}]})
+        samples = [trace(index) for index in range(1, 6)]
+        for sample, output in zip(samples, (
+            [{"role": "user", "content": example}],
+            [{"role": "assistant", "parts": [example]}],
+            {"lc": 1, "type": "constructor", "kwargs": {"content": example}},
+            {"result": example},
+            [{"role": "assistant", "content": [{"type": "file", "filename": "report.html"}]}],
+        ), strict=True):
+            sample["spans"][0]["attributes"]["gen_ai.output.messages"] = json.dumps(output)
+        window = NativeTraceWindow(samples, project_id="space")
+        result = window.list({"fields": ["trace_id"], "content_types": "html"})
+        self.assertEqual(result["meta"]["totalItems"], 2)
+        self.assertEqual({row["trace_id"] for row in result["data"]}, {
+            sample["traceId"] for sample in samples[-2:]
+        })
+
+    def test_media_scan_limits_raise_instead_of_reporting_no_match(self):
+        content = parse_content_filter({"content_types": "html"})
+        attachment = {"type": "file", "filename": "report.html"}
+        with patch("apps.core.trace_query.content._MAX_MEDIA_SCAN_NODES", 2):
+            with self.assertRaises(TraceQueryServiceError) as error:
+                trace_content_types({"output": [{}, {}, attachment]}, content, allow_media=True)
+        self.assertEqual(error.exception.code, 3036)
+        with patch("apps.core.trace_query.content._MAX_MEDIA_SCAN_DEPTH", 1):
+            with self.assertRaises(TraceQueryServiceError) as error:
+                trace_content_types({"output": [[attachment]]}, content, allow_media=True)
+        self.assertEqual(error.exception.code, 3036)
+        with patch("apps.core.trace_query.content._MAX_ENVELOPE_CHARS", 2):
+            with self.assertRaises(TraceQueryServiceError) as error:
+                trace_content_types({"output": json.dumps(attachment)}, content, allow_media=True)
+        self.assertEqual(error.exception.code, 3036)
+
     def test_authorized_raw_sig_noz_window_is_used(self):
         provider = SignozTraceProvider()
         service = TraceQueryService()

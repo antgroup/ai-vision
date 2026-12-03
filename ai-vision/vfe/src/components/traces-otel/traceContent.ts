@@ -69,6 +69,8 @@ const attachmentTypes = new Set([
   "output_file",
   "document",
 ])
+const chatRoles = new Set(["user", "assistant", "human", "ai"])
+const messageTextRoles = new Set([...chatRoles, "system", "developer"])
 const artifactFields = ["artifacts", "attachments", "files"] as const
 const contentFields = [
   "content",
@@ -112,9 +114,18 @@ const recordedNameFields = [
   "name",
   "path",
 ] as const
+const recordedUrlFields = [
+  "url",
+  "file_url",
+  "fileUrl",
+  "download_url",
+  "downloadUrl",
+] as const
 const attachmentId =
   /^(?:[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i
 const jsonSizeLimit = 4 * 1024 * 1024
+const mediaWalkNodeLimit = 20_000
+const mediaWalkDepthLimit = 64
 const inlineMime = /^data:([^;,]{1,200});base64,/i
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -172,7 +183,9 @@ function attachmentTopic(
   const mime = firstString(value, mimeFields)
   const name = firstString(value, recordedNameFields)
   const ref = firstString(value, referenceFields)
-  if ([name, ref, mime].some((item) => item && isHidden(item))) return undefined
+  const url = firstString(value, recordedUrlFields)
+  if ([name, ref, mime, url].some((item) => item && isHidden(item)))
+    return undefined
   // A named entry in an attachment collection is a recorded descriptor. A
   // suffix in an ordinary message or an arbitrary object field is not.
   const attachment = fromArtifactField || attachmentTypes.has(type ?? "")
@@ -185,25 +198,44 @@ function attachmentTopic(
   ) {
     return mimeTopic(reportedMime)
   }
-  const ext = /\.([a-z0-9]+)$/i.exec((name ?? ref ?? "").split(/[?#]/, 1)[0])
+  const ext = /\.([a-z0-9]+)$/i.exec(
+    (name ?? url ?? ref ?? "").split(/[?#]/, 1)[0]
+  )
   return extensionTypes.get(ext?.[1].toLowerCase() ?? "")
 }
 
 function fileTopics(value: unknown): Set<FileTopic> {
   const topics = new Set<FileTopic>()
-  let remaining = 2000
-  function visit(part: unknown, depth: number, artifact = false) {
-    if (depth > 12 || remaining-- <= 0 || topics.size === 7) return
+  let remaining = mediaWalkNodeLimit
+  function visit(
+    part: unknown,
+    depth: number,
+    artifact = false,
+    messageText = false
+  ) {
+    if (
+      depth > mediaWalkDepthLimit ||
+      remaining <= 0 ||
+      topics.size === 7 ||
+      part === null ||
+      (typeof part !== "object" && typeof part !== "string")
+    )
+      return
+    remaining--
     if (Array.isArray(part)) {
       for (const item of part) {
         if (remaining <= 0) break
-        visit(item, depth + 1, artifact)
+        visit(item, depth + 1, artifact, messageText)
       }
       return
     }
     if (typeof part === "string") {
       const trimmed = part.trimStart()
-      if (trimmed.length <= jsonSizeLimit && /^[{[]/.test(trimmed)) {
+      if (
+        !messageText &&
+        trimmed.length <= jsonSizeLimit &&
+        /^[{[]/.test(trimmed)
+      ) {
         try {
           visit(JSON.parse(trimmed) as unknown, depth + 1, artifact)
         } catch {
@@ -242,13 +274,21 @@ function fileTopics(value: unknown): Set<FileTopic> {
     }
     if (type === "text" || type === "input_text" || type === "output_text")
       return
+    const message = messageTextRoles.has(stringValue(part.role) ?? "")
     for (const key of artifactFields) visit(part[key], depth + 1, true)
-    for (const key of contentFields) visit(part[key], depth + 1)
+    for (const key of contentFields) {
+      visit(
+        part[key],
+        depth + 1,
+        false,
+        message && (key === "content" || key === "parts")
+      )
+    }
     if (part.lc === 1 && part.type === "constructor" && record(part.kwargs)) {
-      visit(part.kwargs.content, depth + 1)
+      visit(part.kwargs.content, depth + 1, false, true)
     }
     if (typeof part.__nv_pydantic__ === "string" && record(part.data)) {
-      visit(part.data.content, depth + 1)
+      visit(part.data.content, depth + 1, false, true)
     }
   }
   visit(value, 0)
@@ -261,12 +301,8 @@ function includesConversationMessage(value: unknown, depth = 0): boolean {
     return value.some((item) => includesConversationMessage(item, depth + 1))
   }
   if (!record(value)) return false
-  const role = stringValue(value.role)
   return (
-    ((role === "user" ||
-      role === "assistant" ||
-      role === "human" ||
-      role === "ai") &&
+    (chatRoles.has(stringValue(value.role) ?? "") &&
       (typeof value.content === "string" ||
         record(value.content) ||
         Array.isArray(value.content) ||
@@ -282,16 +318,18 @@ export function traceContentSources(
   const sources: TraceContentSource[] = []
   for (const span of spans) {
     const attrs = span.attributes ?? {}
-    const input = spanIO(attrs, "input")?.value ?? attrs["langfuse.trace.input"]
-    const output =
-      spanIO(attrs, "output")?.value ?? attrs["langfuse.trace.output"]
-    for (const [direction, value] of [
-      ["input", input],
-      ["output", output],
-    ] as const) {
-      for (const topic of fileTopics(value)) {
+    let hasConversation = false
+    for (const direction of ["input", "output"] as const) {
+      const value = spanIO(attrs, direction)?.value
+      const traceValue = attrs[`langfuse.trace.${direction}`]
+      const topics = fileTopics(value)
+      if (traceValue !== value) {
+        for (const topic of fileTopics(traceValue)) topics.add(topic)
+      }
+      for (const topic of topics) {
         sources.push({ topic, spanId: span.span_id, direction })
       }
+      hasConversation ||= includesConversationMessage(value ?? traceValue)
     }
 
     const add = (topic: TraceContentTopic) =>
@@ -301,8 +339,7 @@ export function traceContentSources(
     if (
       ["LLM", "GENERATION", "CHAT", "MESSAGE"].includes(kind ?? "") ||
       operation === "text_completion" ||
-      includesConversationMessage(input) ||
-      includesConversationMessage(output)
+      hasConversation
     )
       add("conversation")
 

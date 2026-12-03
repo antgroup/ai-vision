@@ -49,7 +49,11 @@ _POINTER_FIELDS = (
 _MIME_FIELDS = ("mimeType", "mime_type", "media_type", "mimetype", "mime", "contentType", "content_type")
 _NAME_FIELDS = ("fileName", "filename", "file_name", "name", "path")
 _ENVELOPES = ("messages", "content", "parts", "args", "input", "output", "result", "message")
+_TEXT_MESSAGE_ROLES = ("user", "assistant", "human", "ai", "system", "developer")
 ATTACHMENT_ENVELOPES = ("attachments", "artifacts", "files")
+_MAX_ENVELOPE_CHARS = 4 * 1024 * 1024
+_MAX_MEDIA_SCAN_NODES = 20_000
+_MAX_MEDIA_SCAN_DEPTH = 64
 _DATA_MIME = re.compile(r"^data:([^;,]{1,200});base64,", re.IGNORECASE)
 _MEDIA_MIME = re.compile(r"^(image|audio|video)/[a-z0-9.+-]+$")
 _BASE64 = re.compile(r"[A-Za-z\d+/]*={0,2}", re.ASCII)
@@ -99,11 +103,24 @@ def _mime_content_type(mime: str) -> str | None:
     return family.group(1) if family is not None else _MIMES.get(mime)
 
 
-def _decode_envelope(value: Any) -> Any:
-    if isinstance(value, str) and len(value) <= 4 * 1024 * 1024 and value.lstrip().startswith(("{", "[")):
+def _media_scan_limit() -> TraceQueryServiceError:
+    return TraceQueryServiceError("Trace content exceeds the inspection limit; narrow the time range", 3036)
+
+
+def _decode_envelope(value: Any, *, require_complete: bool = False) -> Any:
+    if not isinstance(value, str):
+        return value
+    if len(value) > _MAX_ENVELOPE_CHARS:
+        if require_complete and value.lstrip().startswith(("{", "[")):
+            raise _media_scan_limit()
+        return value
+    if value.lstrip().startswith(("{", "[")):
         try:
             return json.loads(value)
-        except (ValueError, RecursionError):
+        except RecursionError as exc:
+            if require_complete:
+                raise _media_scan_limit() from exc
+        except ValueError:
             pass
     return value
 
@@ -172,40 +189,48 @@ def file_block_type(block: dict, *, recorded_attachment: bool = False) -> str | 
     return next((key for key, extensions in _EXTENSIONS.items() if ext in extensions), None)
 
 
-def _media_types(value: Any) -> set[str]:
-    # Descend through documented message/tool envelopes with bounded work.
+def _media_types(value: Any, wanted: set[str]) -> set[str]:
     result = set()
-    remaining = 2000
+    if value is None or not wanted:
+        return result
+    remaining = _MAX_MEDIA_SCAN_NODES
 
-    def visit(part, depth, recorded_attachment=False):
+    def visit(part, depth, recorded_attachment=False, *, decode_strings=True):
         nonlocal remaining
-        if part is None or remaining <= 0 or depth > 12 or len(result) == len(FILE_TYPES):
+        if len(result) == len(wanted):
             return
+        if remaining <= 0 or depth > _MAX_MEDIA_SCAN_DEPTH:
+            raise _media_scan_limit()
         remaining -= 1
         if isinstance(part, str):
-            decoded = _decode_envelope(part)
+            decoded = _decode_envelope(part, require_complete=True) if decode_strings else part
             if isinstance(decoded, (dict, list)):
                 visit(decoded, depth + 1, recorded_attachment)
-            elif category := _mime_content_type(_data_mime(part)):
+            elif (category := _mime_content_type(_data_mime(part))) in wanted:
                 result.add(category)
         elif isinstance(part, list):
             for item in part:
-                if remaining <= 0:
+                visit(item, depth + 1, recorded_attachment, decode_strings=decode_strings)
+                if len(result) == len(wanted):
                     break
-                visit(item, depth + 1, recorded_attachment)
         elif isinstance(part, dict):
-            if media := file_block_type(part, recorded_attachment=recorded_attachment):
+            if (media := file_block_type(part, recorded_attachment=recorded_attachment)) in wanted:
                 result.add(media)
             if part.get("type") in ("text", "input_text", "output_text", "aivision_media_error"):
                 return
             for key in ATTACHMENT_ENVELOPES:
-                visit(part.get(key), depth + 1, True)
+                if key in part:
+                    visit(part[key], depth + 1, True)
+            message_text = part.get("role") in _TEXT_MESSAGE_ROLES
             for key in _ENVELOPES:
-                visit(part.get(key), depth + 1)
+                if key in part:
+                    visit(part[key], depth + 1, decode_strings=not (message_text and key in ("content", "parts")))
             if part.get("lc") == 1 and part.get("type") == "constructor" and isinstance(part.get("kwargs"), dict):
-                visit(part["kwargs"].get("content"), depth + 1)
+                if "content" in part["kwargs"]:
+                    visit(part["kwargs"]["content"], depth + 1, decode_strings=False)
             if isinstance(part.get("__nv_pydantic__"), str) and isinstance(part.get("data"), dict):
-                visit(part["data"].get("content"), depth + 1)
+                if "content" in part["data"]:
+                    visit(part["data"]["content"], depth + 1, decode_strings=False)
 
     visit(value, 0)
     return result
@@ -276,16 +301,18 @@ def trace_content_types(trace: dict, content: ContentFilter, *, allow_media: boo
     observations = trace.get("observations")
     records = [trace, *(item for item in observations if isinstance(item, dict))] if isinstance(observations, list) else [trace]
     directions = ("input", "output") if content.direction == "any" else (content.direction,)
-    accepts_media = allow_media and (not content.types or FILE_TYPES.intersection(content.types))
+    wanted_media = set(FILE_TYPES.intersection(content.types) if content.types else FILE_TYPES) if allow_media else set()
     accepts_operations = not FILE_TYPES.issuperset(content.types)
     detected = set()
     for record in records:
         if accepts_operations:
             detected.update(_operation_types(record))
-        if accepts_media:
+        if wanted_media:
             attrs = record.get("attributes")
+            attrs = attrs if isinstance(attrs, dict) else {}
             for direction in directions:
-                detected.update(_media_types(_decode_envelope(record.get(direction))))
-                if isinstance(attrs, dict):
-                    detected.update(_media_types(_decode_envelope(attrs.get(f"langfuse.trace.{direction}"))))
+                for value in (record.get(direction), attrs.get(f"langfuse.trace.{direction}")):
+                    matched = _media_types(value, wanted_media)
+                    detected.update(matched)
+                    wanted_media.difference_update(matched)
     return detected
