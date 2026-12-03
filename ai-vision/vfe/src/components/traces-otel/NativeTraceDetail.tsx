@@ -1,4 +1,8 @@
-import { ApiBusinessError } from "@/lib/api"
+import {
+  ApiBusinessError,
+  isSpaceAccessDenied,
+  throwOnApiError,
+} from "@/lib/api"
 import { writeClipboardText } from "@/lib/clipboard"
 import { parseStructuredTraceJson } from "@/components/traces/shared/traceJson"
 import {
@@ -7,7 +11,14 @@ import {
 } from "@/components/product-guide/DemoControls"
 import { CostSummary } from "@/features/model-pricing/CostSummary"
 import { usePricingCurrency } from "@/features/model-pricing/PricingCurrency"
-import { useState, useMemo, useEffect, useRef, useCallback } from "react"
+import {
+  useState,
+  useMemo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useCallback,
+} from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import {
@@ -237,6 +248,42 @@ function extractRootSpan(spans: OTelSpan[]): OTelSpan | null {
   return earliest
 }
 
+// A source revision also detects updates confined to span bodies.
+// Storage may return equal-timestamp rows in a different order between the reads.
+function previewSnapshot(trace: NativeTraceDetailResponse): string | null {
+  if (
+    !trace.meta?.complete ||
+    trace.meta.expectedSpanCount !== trace.spans.length ||
+    !trace.spans.length ||
+    trace.spans.some(
+      (span) =>
+        typeof span.source_row_revision !== "string" ||
+        !span.source_row_revision.trim()
+    )
+  )
+    return null
+  const rows = trace.spans.map(
+    (span) =>
+      [
+        span.span_id,
+        span.source_row_revision,
+        span.trace_id,
+        span.parent_span_id,
+        span.name,
+        span.kind,
+        span.start_time_unix_nano,
+        span.end_time_unix_nano,
+        span.duration_nano,
+        span.status?.code ?? span.status_code,
+        String(
+          span.attributes?.["langfuse.observation.level"] ?? ""
+        ).toUpperCase() === "ERROR",
+      ] as const
+  )
+  rows.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+  return JSON.stringify([trace.traceId, trace.meta.from, trace.meta.to, rows])
+}
+
 function parseJsonString(value: unknown): unknown {
   if (typeof value !== "string") return value ?? null
   return parseStructuredTraceJson(value) ?? value
@@ -414,6 +461,13 @@ export function NativeTraceDetail({
     fromTimestamp,
     toTimestamp,
   ]
+  const downloadScope = JSON.stringify(traceDetailKey)
+  const downloadController = useRef<AbortController | null>(null)
+  useLayoutEffect(() => {
+    const controller = new AbortController()
+    downloadController.current = controller
+    return () => controller.abort()
+  }, [downloadScope])
   // An outline has no content-mode-dependent bodies. Keep it mounted while
   // the selected node loads its Original or Enhanced representation.
   const cachedTrace = (mode: TraceContentMode) =>
@@ -425,7 +479,15 @@ export function NativeTraceDetail({
     : ((["enhanced", "raw"] as const).find(
         (mode) => cachedTrace(mode)?.view === "outline"
       ) ?? contentMode)
-  const { data, isLoading, error, isError, refetch } = useQuery({
+  const {
+    data,
+    dataUpdatedAt,
+    isLoading,
+    isFetching,
+    error,
+    isError,
+    refetch,
+  } = useQuery({
     queryKey: [...traceDetailKey, traceMode],
     queryFn: () =>
       fetchNativeTraceDetail(spaceId, traceId!, {
@@ -436,8 +498,58 @@ export function NativeTraceDetail({
         sourceSystem,
         mediaView: traceMode !== "raw",
         allowOutline: sourceSystem === "signoz",
-      }),
+      }).then(throwOnApiError),
     enabled: !externalTraceData && !!spaceId && !!traceId,
+    refetchOnWindowFocus: false,
+    retry: false,
+  })
+  const firstDetail = !isError && data?.code === 0 ? data.data : null
+  const outlineDetail =
+    !externalTraceData && firstDetail?.view === "outline" ? firstDetail : null
+  const snapshot = useMemo(
+    () =>
+      outlineDetail?.meta?.fullPreviewAvailable === true
+        ? previewSnapshot(outlineDetail)
+        : null,
+    [outlineDetail]
+  )
+  const detailFrom = fromTimestamp ?? outlineDetail?.meta?.from?.toString()
+  const detailTo = toTimestamp ?? outlineDetail?.meta?.to?.toString()
+  const preview = useQuery({
+    queryKey: [
+      ...traceDetailKey,
+      "small-preview",
+      dataUpdatedAt,
+      snapshot,
+      contentMode,
+    ],
+    enabled:
+      !!snapshot &&
+      !isFetching &&
+      !!spaceId &&
+      !!traceId &&
+      sourceSystem === "signoz",
+    queryFn: async ({ signal }) => {
+      const response = await fetchNativeTraceDetail(spaceId, traceId!, {
+        agentProduct,
+        agentUuid,
+        sourceSystem,
+        from: detailFrom,
+        to: detailTo,
+        mediaView: contentMode !== "raw",
+        smallPreview: true,
+        signal,
+      }).then(throwOnApiError)
+      const full = response.data
+      if (
+        full?.view !== "preview" ||
+        full.spans.length !== outlineDetail?.spans.length ||
+        previewSnapshot(full) !== snapshot
+      )
+        return null
+      return full
+    },
+    staleTime: Infinity,
     refetchOnWindowFocus: false,
     retry: false,
   })
@@ -455,17 +567,26 @@ export function NativeTraceDetail({
     recoveryReason === "span_count_mismatch" ||
     (recoveryReason === undefined &&
       failure?.message?.includes("narrow the time range"))
-  const permissionLost = statusCode === 403
-  useEffect(() => {
-    if (!permissionLost) return
+  const permissionLost =
+    !externalTraceData &&
+    ((error && isSpaceAccessDenied(error)) ||
+      (snapshot && preview.error && isSpaceAccessDenied(preview.error)))
+  const closeDeniedTrace = useCallback(() => {
     queryClient.removeQueries({
       queryKey: ["nativeTraceDetail", spaceId, userUuid, traceId],
     })
+    queryClient.removeQueries({
+      queryKey: ["nativeSpanDetail", spaceId, userUuid, traceId],
+    })
     onClose()
-  }, [permissionLost, queryClient, spaceId, userUuid, traceId, onClose])
+  }, [queryClient, spaceId, userUuid, traceId, onClose])
+  useEffect(() => {
+    if (permissionLost) closeDeniedTrace()
+  }, [permissionLost, closeDeniedTrace])
 
   const traceDetail =
-    externalTraceData ?? (!isError && data?.code === 0 ? data.data : null)
+    externalTraceData ??
+    (snapshot && !preview.isError && preview.data ? preview.data : firstDetail)
   const outline = !externalTraceData && traceDetail?.view === "outline"
   const spans = useMemo(() => traceDetail?.spans ?? [], [traceDetail])
   const sourceUnavailable =
@@ -757,7 +878,8 @@ export function NativeTraceDetail({
   }
 
   const handleDownload = async () => {
-    if (!traceId || !traceDetail) return
+    const signal = downloadController.current?.signal
+    if (!traceId || !traceDetail || !signal || signal.aborted) return
     try {
       const raw = externalTraceData
         ? traceDetail
@@ -768,11 +890,18 @@ export function NativeTraceDetail({
               from: fromTimestamp,
               to: toTimestamp,
               sourceSystem,
-            })
+              signal,
+            }).then(throwOnApiError)
           ).data
+      if (signal.aborted) return
       const payload = buildNativeTraceExport(raw)
       downloadJson(`trace-${sanitizeTraceFilename(traceId)}.json`, payload)
-    } catch {
+    } catch (error) {
+      if (signal.aborted) return
+      if (error instanceof Error && isSpaceAccessDenied(error)) {
+        closeDeniedTrace()
+        return
+      }
       toast.error(t("traceLabels.downloadFailed"))
     }
   }
@@ -888,14 +1017,16 @@ export function NativeTraceDetail({
               )}
               <SpanDetailPanel
                 spaceId={spaceId}
+                userUuid={userUuid}
+                onAccessDenied={closeDeniedTrace}
                 traceId={traceId!}
                 spanId={selectedSpanId}
                 agentProduct={agentProduct}
                 agentUuid={agentUuid}
                 demoCost={demoCost}
                 sourceSystem={sourceSystem}
-                fromTimestamp={fromTimestamp}
-                toTimestamp={toTimestamp}
+                fromTimestamp={detailFrom}
+                toTimestamp={detailTo}
                 formatMode={effectiveFormat}
                 contentMode={contentMode}
                 // Signed/public pages already receive span rows with the trace.

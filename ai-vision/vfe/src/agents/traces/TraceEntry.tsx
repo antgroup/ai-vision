@@ -191,18 +191,20 @@ function TraceContent() {
   const onTraceSelect = useCallback(
     (
       traceId: string,
-      startMs?: number,
+      startOrWindow?: number | Required<TraceQueryTimeRange>,
       endMs?: number | null,
       sourceWindow?: TraceQueryTimeRange | null
     ) => {
       const timeRange =
-        startMs !== undefined && Number.isFinite(startMs)
-          ? computeTraceDetailTimeWindow(startMs, endMs)
-          : computeTraceTimeWindow(
-              traceId,
-              sourceWindow?.from ?? fromTimestamp,
-              sourceWindow?.to ?? toTimestamp
-            )
+        typeof startOrWindow === "object"
+          ? startOrWindow
+          : startOrWindow !== undefined && Number.isFinite(startOrWindow)
+            ? computeTraceDetailTimeWindow(startOrWindow, endMs)
+            : computeTraceTimeWindow(
+                traceId,
+                sourceWindow?.from ?? fromTimestamp,
+                sourceWindow?.to ?? toTimestamp
+              )
       setSelection({ id: traceId, timeRange, locationKey: location.key })
       setSearchParams(
         (prev) => {
@@ -326,10 +328,11 @@ function TraceContent() {
     toTimestamp,
   ])
 
-  const hasFixedListWindow =
+  const hasFixedListWindow = Boolean(
     (urlFromTimestamp && urlToTimestamp) ||
     (!urlTimeRange && initialSearchTraceId) ||
     (isCustom && customFrom && customTo)
+  )
   const timeSelectionKey = JSON.stringify(
     hasFixedListWindow
       ? [
@@ -579,6 +582,7 @@ function TraceContent() {
           <NativeTracePage
             key={`${spaceId}:${agentProduct}:${currentAgent?.uuid ?? ""}:${source}`}
             {...tracePageProps}
+            hasFixedListWindow={hasFixedListWindow}
             sourceSystem="signoz"
             demoCost={isOnboardingDemoAgent(currentAgent)}
             sourceToggle={sourceToggle}

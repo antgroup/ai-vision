@@ -160,6 +160,7 @@ export function fetchNativeTraceDetail(
     detail?: "0" | "1"
     mediaView?: boolean
     allowOutline?: boolean
+    smallPreview?: boolean
     sourceSystem?: NativeTraceSourceSystem
     signal?: AbortSignal
   }
@@ -174,6 +175,7 @@ export function fetchNativeTraceDetail(
   if (params?.detail) searchParams.set("detail", params.detail)
   if (params?.mediaView) searchParams.set("media_view", "1")
   if (params?.allowOutline) searchParams.set("allow_outline", "1")
+  if (params?.smallPreview) searchParams.set("small_preview", "1")
   const qs = searchParams.toString() ? `?${searchParams.toString()}` : ""
   return api.get<ApiResponse<NativeTraceDetailResponse>>(
     `/spaces/${spaceId}/${prefix}/trace/${traceId}/detail${qs}`,

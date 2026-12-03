@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next"
+import { isSpaceAccessDenied, throwOnApiError } from "@/lib/api"
 import { useEffect, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -66,6 +67,8 @@ const IO_KEYS = new Set([
 
 interface SpanDetailPanelProps {
   spaceId: string
+  userUuid?: string
+  onAccessDenied?: () => void
   traceId: string
   spanId: string
   agentProduct?: string
@@ -93,6 +96,8 @@ interface SpanDetailPanelProps {
 
 export function SpanDetailPanel({
   spaceId,
+  userUuid,
+  onAccessDenied,
   traceId,
   spanId,
   agentProduct,
@@ -136,6 +141,7 @@ export function SpanDetailPanel({
     queryKey: [
       "nativeSpanDetail",
       spaceId,
+      userUuid,
       traceId,
       spanId,
       agentProduct,
@@ -158,11 +164,15 @@ export function SpanDetailPanel({
         from: fromTimestamp,
         to: toTimestamp,
         sourceSystem,
-      }),
+      }).then(throwOnApiError),
     enabled: !spanData && !!spaceId && !!traceId && !!spanId,
     refetchOnWindowFocus: false,
     retry: direct ? false : undefined,
   })
+  const accessDenied = !spanData && error && isSpaceAccessDenied(error)
+  useEffect(() => {
+    if (accessDenied) onAccessDenied?.()
+  }, [accessDenied, onAccessDenied])
   useEffect(() => {
     if (eventsCollapsed || selectedEventIndex === undefined) return
     const event = eventContainer.current?.querySelector<HTMLElement>(
@@ -172,6 +182,7 @@ export function SpanDetailPanel({
     event?.focus({ preventScroll: true })
   }, [spanId, selectedEventIndex, eventsCollapsed, data, spanData])
 
+  if (accessDenied) return null
   if (isLoading) {
     return (
       <div className="flex flex-col gap-3 p-4">

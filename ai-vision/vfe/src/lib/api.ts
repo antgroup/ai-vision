@@ -53,6 +53,13 @@ export class ApiBusinessError extends Error {
   }
 }
 
+export function isSpaceAccessDenied(error: Error): boolean {
+  return (
+    ("statusCode" in error && error.statusCode === 403) ||
+    (error instanceof ApiBusinessError && Number(error.code) === 3002)
+  )
+}
+
 export function throwOnApiError<
   T extends { code: number | string; message?: string; data?: unknown },
 >(resp: T): T {

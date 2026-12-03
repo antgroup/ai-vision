@@ -296,6 +296,13 @@ def project_trace(detail, *, project_id, prices=None):
         )
         for item in detail.get("spans", [])
     ]
+    if detail.get("view") == "outline":
+        for span, item in zip(detail["spans"], observations):
+            if span.get("outline_pricing_evidence") == "clipped":
+                # A clipped provenance or cost object can change which of the
+                # remaining values are authoritative. Retain only raw attributes.
+                item["pricingEvidenceClipped"] = True
+                item["usage"] = normalize_usage({})
     unique = {item["id"]: item for item in observations}
     observations = sorted(
         unique.values(), key=lambda item: (item["startTime"], item["id"])
@@ -441,10 +448,11 @@ def project_native_trace(detail, *, project_id, prices=None):
                 break
         observation.update(environment=environment, environmentSource=source)
     root = next(item for item in trace["observations"] if item["id"] == trace["rootObservationId"])
+    clipped = trace["usage"]["unknownReason"] == "outline_pricing_evidence_clipped"
     trace.update(
         environment=root["environment"], environmentSource=root["environmentSource"],
-        reportedUsage=reported_usage(trace["observations"]),
-        coverage=usage_coverage(trace["observations"]),
+        reportedUsage=None if clipped else reported_usage(trace["observations"]),
+        coverage=None if clipped else usage_coverage(trace["observations"]),
         costCoverage=trace["usage"]["costCoverage"],
     )
     return trace

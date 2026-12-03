@@ -123,6 +123,8 @@ interface ContentSearchRequest {
 }
 
 import {
+  computeTraceDetailTimeWindow,
+  computeTraceTimeWindow,
   createLatestSearchParams,
   parseNanoToMs,
   parseTraceListFilters,
@@ -146,8 +148,6 @@ import {
   type TraceListRefresh,
   type TraceListWindow,
 } from "@/agents/traces/useTraceListRefresh"
-
-const DETAIL_PADDING_MS = 10 * 60 * 1000
 
 const TRACE_ROW_DENSITY_CONFIG: Record<
   TraceRowDensity,
@@ -176,6 +176,7 @@ type NativeTracePageProps = TracePageContext & {
   sourceSystem: NativeTraceSourceSystem
   demoCost?: boolean
   listRefresh?: TraceListRefresh
+  hasFixedListWindow: boolean
 }
 
 export default function NativeTracePage({
@@ -185,6 +186,7 @@ export default function NativeTracePage({
   timeRange: timeRangeProp,
   refreshTick,
   listRefresh,
+  hasFixedListWindow,
   sourceToggle,
   initialSearchTraceId = "",
   selectedTraceId: selectedTraceIdProp = null,
@@ -900,7 +902,8 @@ export default function NativeTracePage({
     [rawTraces, previewMap]
   )
 
-  const traceIoWindow = data?.listWindow ?? listWindow
+  const traceRowWindow = data?.listWindow ?? listWindow
+  const [rowWindowFrom, rowWindowTo] = traceRowWindow
   // Keep hydrated cells in the window of the rows currently displayed.
   const { data: ioData, isFetching: traceIoLoading } = useTraceListDetailsQuery(
     {
@@ -910,13 +913,13 @@ export default function NativeTracePage({
         ...traceQueryKey.slice(0, -1),
         desensitized,
       ],
-      request: [traceIds, traceIoWindow],
+      request: [traceIds, traceRowWindow],
       queryFn: () =>
         fetchNativeTraceIOBatch(spaceId, {
           traceIds,
           preview_only: "1",
-          from: traceIoWindow[0],
-          to: traceIoWindow[1],
+          from: rowWindowFrom,
+          to: rowWindowTo,
           agent_product: agentProduct || undefined,
           agent_uuid: agentUuid || undefined,
           sourceSystem,
@@ -1045,6 +1048,29 @@ export default function NativeTracePage({
     return sorted
   }, [traces, sortField, sortOrder])
 
+  const openListTrace = (trace: NativeTraceListItem) => {
+    // Keep detail padding inside the interval explicitly selected in the list.
+    const bounds = hasFixedListWindow
+      ? { from: rowWindowFrom, to: rowWindowTo }
+      : undefined
+    const start = parseNanoToMs(trace.start_time_unix_nano)
+    const timeRange =
+      start === null
+        ? (bounds ??
+          computeTraceTimeWindow(trace.trace_id, rowWindowFrom, rowWindowTo))
+        : computeTraceDetailTimeWindow(
+            start,
+            parseNanoToMs(trace.end_time_unix_nano),
+            bounds
+          )
+    detailNavigation.openFromList({
+      kind: "trace",
+      id: trace.trace_id,
+      timeRange,
+    })
+    onTraceSelect?.(trace.trace_id, timeRange)
+  }
+
   const detailTimeRange = useMemo<{
     from: string | undefined
     to: string | undefined
@@ -1057,25 +1083,31 @@ export default function NativeTracePage({
         to: selectedTraceTimeRange.to,
       }
 
-    const item = traces.find((t) => t.trace_id === selectedTraceId)
-    if (!item?.start_time_unix_nano) {
+    if (currentDetail?.timeRange) {
       return {
-        from: selectedTraceTimeRange?.from,
-        to: selectedTraceTimeRange?.to,
+        from: currentDetail.timeRange.from,
+        to: currentDetail.timeRange.to,
       }
     }
-    const startMs = parseNanoToMs(item.start_time_unix_nano)
-    if (startMs === null || isNaN(startMs))
-      return { from: undefined, to: undefined }
-    const endMs = item.end_time_unix_nano
-      ? parseNanoToMs(item.end_time_unix_nano)
-      : null
-    const effectiveEnd = endMs !== null && !isNaN(endMs) ? endMs : startMs
+
+    const item = traces.find((t) => t.trace_id === selectedTraceId)
+    const start = parseNanoToMs(item?.start_time_unix_nano)
+    if (start !== null)
+      return computeTraceDetailTimeWindow(
+        start,
+        parseNanoToMs(item?.end_time_unix_nano)
+      )
     return {
-      from: new Date(startMs - DETAIL_PADDING_MS).toISOString(),
-      to: new Date(effectiveEnd + DETAIL_PADDING_MS).toISOString(),
+      from: selectedTraceTimeRange?.from,
+      to: selectedTraceTimeRange?.to,
     }
-  }, [selectedTraceId, selectedTraceIdProp, selectedTraceTimeRange, traces])
+  }, [
+    currentDetail,
+    selectedTraceId,
+    selectedTraceIdProp,
+    selectedTraceTimeRange,
+    traces,
+  ])
 
   const handleSort = (field: SortField) => {
     if (sortField === field) {
@@ -1775,23 +1807,7 @@ export default function NativeTracePage({
                                   }
                                 : undefined
                             }
-                            onClick={() => {
-                              const startMs = parseNanoToMs(
-                                trace.start_time_unix_nano
-                              )
-                              const endMs = trace.end_time_unix_nano
-                                ? parseNanoToMs(trace.end_time_unix_nano)
-                                : null
-                              detailNavigation.openFromList({
-                                kind: "trace",
-                                id: traceId,
-                              })
-                              onTraceSelect?.(
-                                traceId,
-                                startMs ?? undefined,
-                                endMs
-                              )
-                            }}
+                            onClick={() => openListTrace(trace)}
                             cellPadding={densityConfig.cellPaddingClassName}
                             textLines={densityConfig.textLines}
                             desensitized={desensitized}

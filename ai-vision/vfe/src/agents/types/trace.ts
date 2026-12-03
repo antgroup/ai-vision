@@ -38,7 +38,7 @@ export interface TracePageContext {
   focusSpanId?: string | null
   onTraceSelect?: (
     traceId: string,
-    startMs?: number,
+    startOrWindow?: number | Required<TraceQueryTimeRange>,
     endMs?: number | null,
     sourceWindow?: TraceQueryTimeRange | null
   ) => void

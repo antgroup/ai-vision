@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page, type Route } from "@playwright/test"
 import type { NativeTraceDetailResponse } from "../../src/components/traces-otel/types"
 import { mcpPage, prepare, trace, uiText } from "./traceLabs.fixtures"
 
@@ -272,3 +272,662 @@ for (const recovery of [
     expect(fixture.unexpected).toEqual([])
   })
 }
+
+test("narrowing the list excludes the later mismatch from the outline and selected node", async ({
+  page,
+}) => {
+  const language = "en-US"
+  const endpoint = `/api/v1/spaces/space-a/signoz/trace/${trace.traceId}`
+  const base = Date.UTC(2026, 9, 16)
+  const at = (seconds: number) => new Date(base + seconds * 1000).toISOString()
+  const badRecord = Date.parse(at(130))
+  const detailReads: URL[] = []
+  const spanReads: URL[] = []
+  const listReads: { from: string; to: string }[] = []
+  await prepare(page, language)
+  const fixture = await mcpPage(page, { traceDetail: true, navigate: false })
+  await page.route("**/signoz/traces/list", (route) => {
+    const { from, to } = route.request().postDataJSON()
+    listReads.push({ from, to })
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          data: [
+            {
+              trace_id: trace.traceId,
+              name: "Trace with a later mismatching record",
+              start_time_unix_nano: at(0),
+              end_time_unix_nano: at(37.999),
+              span_count: trace.spans.length,
+            },
+          ],
+          meta: { page: 1, limit: 20, totalItems: 1, totalPages: 1 },
+        },
+      },
+    })
+  })
+  await page.route("**/signoz/traces/io", (route) =>
+    route.fulfill({ json: { code: 0, data: { data: [] } } })
+  )
+  await page.route(
+    (url) => url.pathname === `${endpoint}/detail`,
+    (route) => {
+      const url = new URL(route.request().url())
+      detailReads.push(url)
+      const from = url.searchParams.get("from")!
+      const to = url.searchParams.get("to")!
+      if (Date.parse(from) <= badRecord && badRecord <= Date.parse(to)) {
+        return route.fulfill({
+          status: 400,
+          json: {
+            code: 3035,
+            message: "Storage mismatch",
+            data: { reason: "span_count_mismatch" },
+          },
+        })
+      }
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            ...trace,
+            view: "outline",
+            meta: {
+              complete: true,
+              expectedSpanCount: trace.spans.length,
+              from,
+              to,
+            },
+          },
+        },
+      })
+    }
+  )
+  await page.route(
+    (url) => url.pathname.startsWith(`${endpoint}/span/`),
+    (route) => {
+      const url = new URL(route.request().url())
+      spanReads.push(url)
+      const span = trace.spans.find(
+        (s) => url.pathname === `${endpoint}/span/${s.span_id}/detail`
+      )!
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            ...span,
+            attributes: {
+              ...span.attributes,
+              "output.value": "Selected node in the first 38 seconds",
+            },
+          },
+        },
+      })
+    }
+  )
+
+  const openFromList = async (
+    start: number,
+    end: number,
+    viaPlugins = false
+  ) => {
+    const bounds = { from: at(start), to: at(end) }
+    const search = new URLSearchParams({
+      spaceId: "space-a",
+      agent: "Codex",
+      agent_uuid: "agent",
+      ...bounds,
+    })
+    await page.goto(`/trace?${search}`)
+    if (viaPlugins) {
+      await page.route("**/spaces/space-a/settings", (route) =>
+        route.fulfill({ json: { code: 0, data: { permissions: [] } } })
+      )
+      await page
+        .getByRole("link", {
+          name: uiText(language, "nav.plugins"),
+          exact: true,
+        })
+        .click()
+      await expect(page).toHaveURL((url) => url.pathname === "/plugins")
+      await page
+        .getByRole("link", { name: uiText(language, "nav.trace"), exact: true })
+        .click()
+      await expect(page).toHaveURL(
+        (url) =>
+          url.pathname === "/trace" &&
+          !url.searchParams.has("from") &&
+          !url.searchParams.has("to")
+      )
+    }
+    await page
+      .getByRole("row")
+      .filter({ hasText: "Trace with a later mismatching record" })
+      .click()
+    expect(listReads.at(-1)).toEqual(bounds)
+  }
+  const drawer = page.getByTestId("native-trace-detail")
+  const assertWindow = (url: URL, start: number, end: number) => {
+    expect(url.searchParams.get("from")).toBe(at(start))
+    expect(url.searchParams.get("to")).toBe(at(end))
+  }
+  for (const [start, end] of [
+    [-900, 1000],
+    [0, 152],
+  ]) {
+    await openFromList(start, end)
+    await expect(
+      drawer.getByText(uiText(language, "traceLabels.incompleteTraceNarrow"))
+    ).toBeVisible()
+    await drawer
+      .getByRole("button", {
+        name: uiText(language, "common.close"),
+        exact: true,
+      })
+      .click()
+    await expect(drawer).toBeHidden()
+  }
+
+  await openFromList(0, 38, true)
+  await expect.poll(() => detailReads.length).toBe(3)
+  assertWindow(detailReads[2], 0, 38)
+  assertWindow(detailReads[1], 0, 152)
+  assertWindow(detailReads[0], -600, 637.999)
+  const tree = drawer.getByTestId("trace-tree-results")
+  await expect(tree.getByTestId("native-chain-span")).toHaveCount(
+    trace.spans.length
+  )
+  const search = new URL(page.url()).searchParams
+  expect(search.get("trace_from")).toBe(at(0))
+  expect(search.get("trace_to")).toBe(at(38))
+  await tree.locator('[data-span-id="model"]').click()
+  await expect(drawer.getByTestId("trace-io-output")).toContainText(
+    "Selected node in the first 38 seconds"
+  )
+  expect(spanReads.at(-1)!.pathname).toBe(`${endpoint}/span/model/detail`)
+  for (const url of spanReads) {
+    assertWindow(url, 0, 38)
+    expect(url.searchParams.get("lookup")).toBe("direct")
+    expect(url.searchParams.get("agent_product")).toBe("Codex")
+    expect(url.searchParams.get("agent_uuid")).toBe("agent")
+  }
+  expect(detailReads).toHaveLength(3)
+  expect(fixture.unexpected).toEqual([])
+})
+
+const previewWindow = {
+  from: "2026-10-15T23:59:00.000Z",
+  to: "2026-10-16T00:01:00.000Z",
+}
+const previewMeta = {
+  complete: true,
+  expectedSpanCount: trace.spans.length,
+  ...previewWindow,
+}
+const versionedSpans = trace.spans.map((span) => ({
+  ...span,
+  source_row_revision: `fixture-revision-${span.span_id}`,
+}))
+const fullPreview = (mode: string): NativeTraceDetailResponse => ({
+  ...trace,
+  view: "preview",
+  meta: previewMeta,
+  semantics: { ...trace.semantics!, output: `${mode} trace answer` },
+  spans: versionedSpans
+    .map((span) => ({
+      ...span,
+      attributes: {
+        ...span.attributes,
+        ...(span.span_id === "model" && {
+          "gen_ai.input.messages": [
+            { role: "user", content: `${mode} process question` },
+          ],
+        }),
+        "output.value": `${mode} body of ${span.name}`,
+      },
+    }))
+    .reverse(),
+})
+
+async function openSmallOutline(
+  page: Page,
+  fullPreviewAvailable: boolean,
+  servePreview: (route: Route) => Promise<void>
+) {
+  const language = "en-US"
+  const endpoint = `/api/v1/spaces/space-a/signoz/trace/${trace.traceId}`
+  const reads: URL[] = []
+  const selectedReads: URL[] = []
+  await prepare(page, language)
+  const fixture = await mcpPage(page, { traceDetail: true, navigate: false })
+  await page.route(
+    (url) => url.pathname === `${endpoint}/detail`,
+    (route) => {
+      const url = new URL(route.request().url())
+      reads.push(url)
+      if (url.searchParams.has("allow_outline")) {
+        return route.fulfill({
+          json: {
+            code: 0,
+            data: {
+              traceId: trace.traceId,
+              view: "outline",
+              meta: { ...previewMeta, fullPreviewAvailable },
+              spans: versionedSpans.map((span) => ({
+                ...span,
+                attributes: {},
+              })),
+            },
+          },
+        })
+      }
+      return servePreview(route)
+    }
+  )
+  await page.route(
+    (url) => url.pathname === `${endpoint}/span/plain/detail`,
+    (route) => {
+      selectedReads.push(new URL(route.request().url()))
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            ...trace.spans[4],
+            attributes: { "output.value": "Direct node body" },
+          },
+        },
+      })
+    }
+  )
+  await page.route("**/signoz/traces/list", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          data: [
+            {
+              trace_id: trace.traceId,
+              name: "Small trace row",
+              start_time_unix_nano: trace.spans[0].start_time_unix_nano,
+              end_time_unix_nano: trace.spans[0].end_time_unix_nano,
+              ioPreview: {
+                input: null,
+                output: null,
+                inputTruncated: false,
+                outputTruncated: false,
+                rootObservationId: "root",
+                complete: true,
+                version: "native-trace-preview-v1",
+              },
+            },
+          ],
+          meta: { page: 1, limit: 20, totalItems: 1, totalPages: 1 },
+        },
+      },
+    })
+  )
+  const search = new URLSearchParams({
+    spaceId: "space-a",
+    agent: "Codex",
+    agent_uuid: "agent",
+    ...previewWindow,
+    traceId: trace.traceId,
+    trace_from: previewWindow.from,
+    trace_to: previewWindow.to,
+  })
+  await page.goto(`/trace?${search}`)
+  const drawer = page.getByTestId("native-trace-detail")
+  const tree = drawer.getByTestId("trace-tree-results")
+  await expect(tree.getByTestId("native-chain-span")).toHaveCount(
+    trace.spans.length
+  )
+  return { drawer, tree, reads, selectedReads, fixture }
+}
+
+test("a certified small trace keeps nodes usable while loading complete mode-specific content", async ({
+  page,
+}) => {
+  const gate = Promise.withResolvers<void>()
+  const { drawer, tree, reads, selectedReads, fixture } =
+    await openSmallOutline(page, true, async (route) => {
+      await gate.promise
+      const mode = new URL(route.request().url()).searchParams.has("media_view")
+        ? "Enhanced"
+        : "Original"
+      await route.fulfill({ json: { code: 0, data: fullPreview(mode) } })
+    })
+  await expect.poll(() => reads.length).toBe(2)
+  const root = drawer.getByTestId("native-trace-root")
+  await expect(root).not.toContainText("Enhanced trace answer")
+  await tree.locator('[data-span-id="plain"]').click()
+  await expect(drawer.getByTestId("trace-io-output")).toContainText(
+    "Direct node body"
+  )
+  await drawer.locator("[data-return-trace]").click()
+  gate.resolve()
+  await expect(root).toContainText("Enhanced trace answer")
+  await expect(
+    drawer.getByText(uiText("en-US", "traceLabels.outlineLoaded"))
+  ).toHaveCount(0)
+  const search = drawer.getByPlaceholder(
+    uiText("en-US", "nativeSpanSearch.placeholder")
+  )
+  await search.fill("gpt-6-sol")
+  await expect(tree.locator('[data-span-id="plain"]')).toHaveCount(0)
+  await expect(tree.locator('[data-span-id="model"]')).toBeVisible()
+  await search.fill("")
+  await drawer
+    .getByRole("button", {
+      name: uiText("en-US", "traceProcess.tab"),
+      exact: true,
+    })
+    .click()
+  await expect(drawer.locator("[data-trace-process]")).toContainText(
+    "Enhanced process question"
+  )
+  await drawer
+    .getByRole("button", {
+      name: uiText("en-US", "traceLabels.preview"),
+      exact: true,
+    })
+    .click()
+  await tree.locator('[data-span-id="model"]').click()
+  await expect(drawer.getByTestId("native-span-detail")).toContainText(
+    "Enhanced body of chat-model"
+  )
+  await drawer.locator("[data-return-trace]").click()
+  await drawer
+    .getByRole("button", {
+      name: uiText("en-US", "traceView.raw"),
+      exact: true,
+    })
+    .click()
+  await expect(root).toContainText("Original trace answer")
+  await expect(root).not.toContainText("Enhanced trace answer")
+  await drawer
+    .getByRole("button", {
+      name: uiText("en-US", "traceView.enhanced"),
+      exact: true,
+    })
+    .click()
+  await expect(root).toContainText("Enhanced trace answer")
+  expect(reads).toHaveLength(3)
+  expect(
+    reads.map((url) => [
+      url.searchParams.get("allow_outline"),
+      url.searchParams.get("small_preview"),
+      url.searchParams.get("media_view"),
+    ])
+  ).toEqual([
+    ["1", null, "1"],
+    [null, "1", "1"],
+    [null, "1", null],
+  ])
+  expect(selectedReads).toHaveLength(1)
+  for (const url of [...reads, ...selectedReads]) {
+    expect(url.searchParams.get("from")).toBe(previewWindow.from)
+    expect(url.searchParams.get("to")).toBe(previewWindow.to)
+    expect(url.searchParams.get("agent_product")).toBe("Codex")
+    expect(url.searchParams.get("agent_uuid")).toBe("agent")
+  }
+  expect(fixture.unexpected).toEqual([])
+})
+
+for (const outcome of [
+  "too large",
+  "grew",
+  "replaced",
+  "body updated",
+  "missing revision",
+  "capacity",
+] as const) {
+  test(`a small-count trace retains its outline when the preview cannot be used (${outcome})`, async ({
+    page,
+  }) => {
+    const { drawer, tree, reads, fixture } = await openSmallOutline(
+      page,
+      outcome !== "too large",
+      async (route) => {
+        if (outcome === "capacity") {
+          await route.fulfill({
+            status: 413,
+            json: { code: 3036, message: "Fixture exceeds preview budget" },
+          })
+          return
+        }
+        const full = fullPreview("Changed")
+        if (outcome === "grew") {
+          full.spans.push({ ...trace.spans[4], span_id: "later" })
+          full.meta = { ...previewMeta, expectedSpanCount: full.spans.length }
+        }
+        if (outcome === "replaced")
+          full.spans[0].start_time_unix_nano = "2026-10-16T00:00:02.500000001Z"
+        if (outcome === "body updated")
+          full.spans[0].source_row_revision =
+            "fixture-revision-after-body-update"
+        if (outcome === "missing revision")
+          delete full.spans[0].source_row_revision
+        await route.fulfill({ json: { code: 0, data: full } })
+      }
+    )
+    await tree.locator('[data-span-id="plain"]').click()
+    await expect(drawer.getByTestId("trace-io-output")).toContainText(
+      "Direct node body"
+    )
+    await drawer.locator("[data-return-trace]").click()
+    await expect(
+      drawer.getByText(uiText("en-US", "traceLabels.outlineLoaded"))
+    ).toBeVisible()
+    await expect(drawer.getByTestId("native-trace-root")).not.toContainText(
+      "Changed trace answer"
+    )
+    expect(reads).toHaveLength(outcome === "too large" ? 1 : 2)
+    expect(fixture.unexpected).toEqual([])
+  })
+}
+
+test("a denied background preview closes the protected outline", async ({
+  page,
+}) => {
+  const gate = Promise.withResolvers<void>()
+  const { drawer, reads } = await openSmallOutline(
+    page,
+    true,
+    async (route) => {
+      await gate.promise
+      await route.fulfill({
+        status: 403,
+        contentType: "text/plain",
+        body: "Access revoked",
+      })
+    }
+  )
+  await expect.poll(() => reads.length).toBe(2)
+  await expect(drawer).toBeVisible()
+  gate.resolve()
+  await expect(drawer).toBeHidden()
+  await expect(page).toHaveURL((url) => !url.searchParams.has("traceId"))
+})
+
+const denySpaceAccess = (route: Route) =>
+  route.fulfill({
+    status: 400,
+    json: {
+      code: 3002,
+      message: "You don't have access to this space",
+      data: null,
+    },
+  })
+
+for (const deniedRead of ["preview", "selected span"] as const) {
+  test(`a denied Original ${deniedRead} evicts cached Enhanced content and closes the trace`, async ({
+    page,
+  }) => {
+    const { drawer, tree, reads, selectedReads } = await openSmallOutline(
+      page,
+      deniedRead === "preview",
+      (route) =>
+        new URL(route.request().url()).searchParams.has("media_view")
+          ? route.fulfill({ json: { code: 0, data: fullPreview("Enhanced") } })
+          : denySpaceAccess(route)
+    )
+    if (deniedRead === "preview") {
+      await expect(drawer.getByTestId("native-trace-root")).toContainText(
+        "Enhanced trace answer"
+      )
+    } else {
+      await tree.locator('[data-span-id="plain"]').click()
+      await expect(drawer.getByTestId("trace-io-output")).toContainText(
+        "Direct node body"
+      )
+      await page.route(
+        (url) =>
+          url.pathname.endsWith("/span/plain/detail") &&
+          !url.searchParams.has("media_view"),
+        denySpaceAccess
+      )
+    }
+    await drawer
+      .getByRole("button", {
+        name: uiText("en-US", "traceView.raw"),
+        exact: true,
+      })
+      .click()
+    await expect(drawer).toBeHidden()
+    await expect(page).toHaveURL((url) => !url.searchParams.has("traceId"))
+
+    // Reopening the same trace and window must reauthorize the outline and node.
+    const priorReads = reads.length
+    await page.getByRole("row").filter({ hasText: "Small trace row" }).click()
+    await expect
+      .poll(
+        () =>
+          reads.filter((url) => url.searchParams.has("allow_outline")).length
+      )
+      .toBe(2)
+    expect(reads[priorReads].searchParams.get("from")).toBe(previewWindow.from)
+    expect(reads[priorReads].searchParams.get("to")).toBe(previewWindow.to)
+    if (deniedRead === "selected span") {
+      await drawer
+        .getByRole("button", {
+          name: uiText("en-US", "traceView.enhanced"),
+          exact: true,
+        })
+        .click()
+      await tree.locator('[data-span-id="plain"]').click()
+      await expect(drawer.getByTestId("trace-io-output")).toContainText(
+        "Direct node body"
+      )
+      expect(selectedReads).toHaveLength(2)
+    } else {
+      await expect(drawer).toBeHidden()
+    }
+  })
+}
+
+test("space access denied on the initial detail read closes the trace", async ({
+  page,
+}) => {
+  await prepare(page, "en-US")
+  await mcpPage(page, { traceDetail: true, navigate: false })
+  const path = `/api/v1/spaces/space-a/signoz/trace/${trace.traceId}/detail`
+  await page.route((url) => url.pathname === path, denySpaceAccess)
+  const denial = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === path && response.status() === 400
+  )
+  await page.goto(
+    `/trace?spaceId=space-a&agent=Codex&agent_uuid=agent&traceId=${trace.traceId}`
+  )
+  await denial
+  await expect(page).toHaveURL((url) => !url.searchParams.has("traceId"))
+  await expect(page.getByTestId("native-trace-detail")).toBeHidden()
+})
+
+async function downloadEnhancedTrace(
+  page: Page,
+  serveDownload: (route: Route) => Promise<void>
+) {
+  const result = await openSmallOutline(page, true, (route) =>
+    new URL(route.request().url()).searchParams.has("small_preview")
+      ? route.fulfill({ json: { code: 0, data: fullPreview("Enhanced") } })
+      : serveDownload(route)
+  )
+  await expect(result.drawer.getByTestId("native-trace-root")).toContainText(
+    "Enhanced trace answer"
+  )
+  await result.drawer
+    .getByRole("button", { name: uiText("en-US", "traceDetail.downloadJson") })
+    .click()
+  return result
+}
+
+for (const status of [400, 200, 403]) {
+  test(`denied Download JSON evicts the cached Enhanced trace (HTTP ${status})`, async ({
+    page,
+  }) => {
+    const { drawer, reads } = await downloadEnhancedTrace(page, (route) =>
+      status === 403
+        ? route.fulfill({
+            status,
+            contentType: "text/plain",
+            body: "Forbidden",
+          })
+        : route.fulfill({
+            status,
+            json: {
+              code: 3002,
+              message: "You don't have access to this space",
+              data: null,
+            },
+          })
+    )
+    await expect(drawer).toBeHidden()
+    await expect(page).toHaveURL((url) => !url.searchParams.has("traceId"))
+    await page.getByRole("row").filter({ hasText: "Small trace row" }).click()
+    await expect(drawer.getByTestId("native-trace-root")).toContainText(
+      "Enhanced trace answer"
+    )
+    expect(
+      reads.filter((url) => url.searchParams.has("allow_outline"))
+    ).toHaveLength(2)
+    expect(
+      reads.filter((url) => url.searchParams.has("small_preview"))
+    ).toHaveLength(2)
+  })
+}
+
+test("a late denied download cannot close the reopened trace", async ({
+  page,
+}) => {
+  const release = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  const { drawer, reads } = await downloadEnhancedTrace(page, async (route) => {
+    started.resolve()
+    await release.promise
+    await denySpaceAccess(route)
+  })
+  await started.promise
+  await drawer
+    .getByRole("button", { name: uiText("en-US", "common.close"), exact: true })
+    .click()
+  await expect(drawer).toBeHidden()
+  await page.getByRole("row").filter({ hasText: "Small trace row" }).click()
+  await expect(drawer.getByTestId("native-trace-root")).toContainText(
+    "Enhanced trace answer"
+  )
+  const denied = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname.endsWith(
+        `/trace/${trace.traceId}/detail`
+      ) && response.status() === 400
+  )
+  release.resolve()
+  await (await denied).finished()
+  await drawer.locator('[data-span-id="plain"]').click()
+  await expect(drawer.getByTestId("native-span-detail")).toContainText(
+    "Enhanced body of ordinary-tool"
+  )
+  expect(reads).toHaveLength(3)
+})

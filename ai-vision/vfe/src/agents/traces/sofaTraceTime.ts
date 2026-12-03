@@ -341,11 +341,20 @@ export const TRACE_DETAIL_PADDING_MS = 10 * 60 * 1000
 
 export function computeTraceDetailTimeWindow(
   startMs: number,
-  endMs: number | null | undefined
+  endMs: number | null | undefined,
+  bounds?: Required<TraceQueryTimeRange>
 ): { from: string; to: string } {
   const effectiveEnd = endMs && Number.isFinite(endMs) ? endMs : startMs
-  return {
-    from: new Date(startMs - TRACE_DETAIL_PADDING_MS).toISOString(),
-    to: new Date(effectiveEnd + TRACE_DETAIL_PADDING_MS).toISOString(),
+  let from = startMs - TRACE_DETAIL_PADDING_MS
+  let to = effectiveEnd + TRACE_DETAIL_PADDING_MS
+  if (bounds) {
+    const lower = parseNanoToMs(bounds.from)
+    const upper = parseNanoToMs(bounds.to)
+    if (lower !== null && upper !== null && lower < upper) {
+      from = Math.max(from, lower)
+      to = Math.min(to, upper)
+      if (from >= to) return bounds
+    }
   }
+  return { from: new Date(from).toISOString(), to: new Date(to).toISOString() }
 }
