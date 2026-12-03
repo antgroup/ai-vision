@@ -143,6 +143,60 @@ test("Session ID column toggles and opens the Session without opening Trace deta
   expect(query.get("from")).toBe(from)
   expect(query.get("to")).toBe(to)
   expect(query.get("agent_uuid")).toBe("agent")
+  await expect(page).toHaveURL((url) => {
+    const params = url.searchParams
+    return (
+      params.get("view") === "trace" &&
+      params.get("sessionId") === sessionId &&
+      params.get("session_from") === from &&
+      params.get("session_to") === to
+    )
+  })
+  const copiedSessionUrl = page.url()
+
+  // Reloading restores the Session drawer and its window while keeping the originating Trace list behind it.
+  await page.reload()
+  await expect(session.getByTestId("native-session-turn")).toContainText(
+    "Review checkout"
+  )
+  await expect(session.getByText(sessionId, { exact: true })).toBeVisible()
+  expect(fixture.sessionRequests).toHaveLength(2)
+  const reloadQuery = fixture.sessionRequests[1].searchParams
+  expect(reloadQuery.get("from")).toBe(from)
+  expect(reloadQuery.get("to")).toBe(to)
+
+  // Closing the reloaded drawer returns to the originating Trace list and clears session URL params.
+  await page.keyboard.press("Escape")
+  await expect(session).toBeHidden()
+  await expect(
+    page.getByRole("cell", { name: "Review checkout" })
+  ).toBeVisible()
+  await expect(page).toHaveURL((url) => {
+    const params = url.searchParams
+    return (
+      !params.has("view") &&
+      !params.has("sessionId") &&
+      !params.has("session_from") &&
+      !params.has("session_to")
+    )
+  })
+
+  // Opening the copied URL directly restores the Session drawer and returns to the Trace list on close.
+  await page.goto(copiedSessionUrl)
+  await expect(session.getByTestId("native-session-turn")).toContainText(
+    "Review checkout"
+  )
+  await expect(session.getByText(sessionId, { exact: true })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(session).toBeHidden()
+  await expect(
+    page.getByRole("cell", { name: "Review checkout" })
+  ).toBeVisible()
+  await expect(toggle).toHaveAttribute("aria-pressed", "false")
+  await toggle.click()
+  await expect(sessionLink).toBeVisible()
+  await sessionLink.click()
+  await expect(session).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(session).toBeHidden()
   await expect(sessionLink).toBeVisible()
