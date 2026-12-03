@@ -23,6 +23,32 @@ EXT_DRIFT = {
 }
 
 
+STORE_PROVIDER = "SIGNOZ_TELEMETRYSTORE_PROVIDER"
+STORE_DSN = "SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN"
+STORE_PREFIX = "SIGNOZ_TELEMETRYSTORE_OCEANBASE_TABLE__PREFIX"
+OTHER_STORE = "reader:fixture-only-secret@tcp(other.example:2881)/signoz"
+STORE_IMAGE = "registry.example/signoz-ob@sha256:" + "a" * 64
+
+def telemetry_environment(scenario, target=False):
+    user = "root" if scenario.startswith("seekdb-") else "root@aivision"
+    host, password = ("db.example", EXT_DB["DB_PASSWORD"]) if scenario.startswith("external") else ("oceanbase", "current")
+    env = {STORE_PROVIDER: "oceanbase", STORE_DSN: f"{user}:{password}@tcp({host}:2881)/signoz?charset=utf8mb4"}
+    if target and scenario.endswith("telemetry-dsn"):
+        env[STORE_DSN] = OTHER_STORE
+    if target and scenario == "blueprint-telemetry-alias-drift":
+        env["STORAGE"] = "clickhouse"
+    if target and scenario == "blueprint-telemetry-prefix-drift":
+        env[STORE_PREFIX] = "newstore"
+    if not target and scenario == "telemetry-alias-healthy":
+        env["STORAGE"] = env.pop(STORE_PROVIDER)
+        env["SIGNOZ_telemetrystore_oceanbase_dsn"] = env.pop(STORE_DSN)
+    return env
+
+def signoz_blueprint(mount):
+    return {"name":"signoz-ob", "mounts":[mount], "image":"${SIGNOZ_IMAGE}",
+            "env":{STORE_PROVIDER:"oceanbase", STORE_DSN:"${OCEANBASE_DSN}"}}
+
+
 def database_pin(scenario):
     image = "seekdb" if scenario.startswith("seekdb-") else "oceanbase-ce"
     return "oceanbase/" + image + "@sha256:" + "d" * 64
@@ -55,6 +81,8 @@ def recording_tool():
             if scenario == "blueprint-new-source":
                 source = root / "NEW"
             services = {"data-backend":{"volumes":[{"type":"bind", "source":str(source), "target":"/var/lib/signoz"}]}}
+            telemetry = telemetry_environment(scenario, target=True)
+            services["data-backend"].update(image=STORE_IMAGE, environment={k:v.replace("$", "$$") for k,v in telemetry.items()})
             if not scenario.startswith("external"):
                 assert "OB_IMAGE=" + database_pin(scenario) in args
                 services["database"] = {"image": "oceanbase/oceanbase-ce:latest" if scenario=="candidate-db-image-change" else database_pin(scenario)}
@@ -143,6 +171,20 @@ def recording_tool():
     if args[:2] == ["version", "--format"]:
         print("linux/arm64" if scenario == "db-platform-change" else "linux/amd64")
         return
+    if args[0] == "pull":
+        assert args == ["pull", "--platform", "linux/amd64", STORE_IMAGE]
+        assert scenario == "telemetry-image-cache"
+        (root / "cached-image").touch()
+        return
+    if args[:2] == ["image", "inspect"] and key == STORE_IMAGE:
+        if scenario == "telemetry-image-cache" and not (root / "cached-image").exists():
+            sys.exit(1)
+        env = ["STORAGE=clickhouse"] if scenario == "telemetry-image-provider" else []
+        cmd = ["server", "--config", "/private.yaml"] if scenario == "telemetry-image-command" else ["server"]
+        # On an image index the default inspect can still select a different local variant.
+        arch = "arm64" if scenario == "telemetry-image-cache" and "--platform" not in args else "amd64"
+        print(json.dumps([{"Os":"linux", "Architecture":arch, "Config":{"Entrypoint":["/app/signoz"], "Cmd":cmd, "Env":env}}]))
+        return
     if args[:2] == ["image", "inspect"]:
         assert key in (DB_ID, database_pin(scenario)), "a mutable database tag must not be resolved or pulled"
         foreign = "mirror.example/other/oceanbase@sha256:" + "a" * 64
@@ -174,7 +216,8 @@ def recording_tool():
         ]
     if scenario == "swapped-volumes" and key in ("oceanbase", "database"):
         mounts[0]["Name"], mounts[1]["Name"] = mounts[1]["Name"], mounts[0]["Name"]
-    db_env = [key + "=" + value for key, value in EXT_DB.items()]
+    environment = telemetry_environment(scenario) if key in ("signoz-ob", "data-backend") else EXT_DB
+    db_env = [k + "=" + value for k, value in environment.items()]
     print(
         json.dumps(
             [
@@ -182,7 +225,7 @@ def recording_tool():
                     "Id": key,
                     "Image": DB_ID,
                     "State": {"Running": True},
-                    "Config": {"Labels": {owner: namespace, role: key}, "Env": db_env,
+                    "Config": {"Labels": {owner: namespace, role: key}, "Env": db_env, "Entrypoint":["/app/signoz"], "Cmd":["server"],
                                "Image": database_pin(scenario) if scenario == "pinned-db-image" or scenario.startswith("seekdb-") else "docker.io/oceanbase/oceanbase-ce:latest"},
                     "Mounts": mounts,
                 }
@@ -343,8 +386,8 @@ def run(command, mode, root, scenario, success):
                 source = source.replace("aivforge-ob-data-${NAMESPACE}:/root/ob", name + ":/root/ob")
             custom.write_text(source)
         else:
-            write(custom, {"config": {"vars": {"SIGNOZ_METASTORE_DIR": str(root / "meta")}}, "components": [
-                {"name": "signoz-ob", "mounts": [target_mount]}, {"name": "oceanbase", "image": "${OB_IMAGE}"}]})
+            write(custom, {"config": {"vars": {"SIGNOZ_METASTORE_DIR": str(root / "meta"), "OCEANBASE_DSN": "", "SIGNOZ_IMAGE": ""}}, "components": [
+                signoz_blueprint(target_mount), {"name": "oceanbase", "image": "${OB_IMAGE}"}]})
         if scenario == "blueprint-db-component-image":
             source = custom.read_text()
             assert "${OB_IMAGE}" in source
@@ -357,7 +400,7 @@ def run(command, mode, root, scenario, success):
             del values["SIGNOZ_METASTORE_DIR"]
             write(state / "vars.json", values)
         inputs[2] = str(custom)
-    if scenario in EXT_DRIFT or scenario in ("external-custom-healthy", "external-component-host"):
+    if scenario in EXT_DRIFT or scenario in ("external-custom-healthy", "external-component-host", "external-telemetry-dsn"):
         custom = root / "external.yaml"
         declared = dict(EXT_DB, DB_HOST="${OB_HOST}", DB_PASSWORD="${OB_TENANT_PASSWORD}")
         if scenario in EXT_DRIFT:
@@ -374,13 +417,45 @@ def run(command, mode, root, scenario, success):
                 source = source.replace(line, "      " + field + ": " + json.dumps(declared[field]), 1)
             custom.write_text(source)
         else:
-            write(custom, {"config": {"vars": {"SIGNOZ_METASTORE_DIR": str(root / "meta")}}, "components": [
-                {"name": "signoz-ob", "mounts": ["type=bind,source=${SIGNOZ_METASTORE_DIR},target=/var/lib/signoz"]},
+            write(custom, {"config": {"vars": {"SIGNOZ_METASTORE_DIR": str(root / "meta"), "OCEANBASE_DSN": "", "SIGNOZ_IMAGE": ""}}, "components": [
+                signoz_blueprint("type=bind,source=${SIGNOZ_METASTORE_DIR},target=/var/lib/signoz"),
                 {"name": "be", "env": declared}]})
         meta = json.loads((state / "meta.json").read_text())
         meta["blueprint"] = str(custom)
         write(state / "meta.json", meta)
         inputs[2] = str(custom)
+    if scenario.startswith("blueprint-telemetry-") or scenario == "external-telemetry-dsn":
+        if os.environ.get("TEST_RELEASE_AIV"):
+            source = custom.read_text()
+            line = "      " + STORE_DSN + ": ${OCEANBASE_DSN}"
+            assert source.count(line) == 1
+            replacement = line
+            if scenario.endswith("telemetry-dsn"):
+                replacement = "      " + STORE_DSN + ": " + OTHER_STORE
+            elif scenario in ("blueprint-telemetry-alias-drift", "blueprint-telemetry-prefix-drift"):
+                key = "STORAGE" if scenario == "blueprint-telemetry-alias-drift" else STORE_PREFIX
+                replacement += "\n      " + key + ": " + telemetry_environment(scenario, target=True)[key]
+            elif scenario == "blueprint-telemetry-template":
+                replacement += "${COMPONENT}"
+            else:
+                # The Docker runtime would read this alias; the product exporter omits envFile.
+                env_file = root / "signoz.env"
+                env_file.write_text("STORAGE=clickhouse\n")
+                source = source.replace("  - name: signoz-ob\n", "  - name: signoz-ob\n    envFile: " + str(env_file) + "\n")
+            custom.write_text(source.replace(line, replacement))
+        else:
+            bp = json.loads(custom.read_text())
+            component = next(c for c in bp["components"] if c["name"] == "signoz-ob")
+            if scenario.endswith("telemetry-dsn"):
+                component["env"][STORE_DSN] = OTHER_STORE
+            elif scenario in ("blueprint-telemetry-alias-drift", "blueprint-telemetry-prefix-drift"):
+                key = "STORAGE" if scenario == "blueprint-telemetry-alias-drift" else STORE_PREFIX
+                component["env"][key] = telemetry_environment(scenario, target=True)[key]
+            elif scenario == "blueprint-telemetry-template":
+                component["env"][STORE_DSN] += "${COMPONENT}"
+            else:
+                component["envFile"] = "signoz.env"
+            write(custom, bp)
     if scenario in ("blueprint-config-only", "external-custom-healthy"):
         # Exercise the Compose-only path on hosts without PyYAML.
         wrapper = bin_dir / "python3"
@@ -408,6 +483,22 @@ def run(command, mode, root, scenario, success):
     )
     assert (result.returncode == 0) == success, (mode, scenario, result.stdout, result.stderr)
     calls = [json.loads(line) for line in (root / "calls").read_text().splitlines()]
+    if "telemetry" in scenario:
+        assert "fixture-only-secret" not in result.stdout + result.stderr
+        for field, value in telemetry_environment(scenario).items():
+            if field.upper() == STORE_DSN:
+                assert value not in result.stdout + result.stderr
+        if not success:
+            expected = {"telemetry-image-provider": "SigNoz telemetry-store provider and connection",
+                        "telemetry-image-command": "custom SigNoz entrypoint, command or configuration file",
+                        "blueprint-telemetry-envfile": "SigNoz environment file",
+                        "blueprint-telemetry-template": "environment-dependent Docker template",
+                        "blueprint-telemetry-alias-drift": "SigNoz telemetry-store provider and connection"}.get(
+                           scenario, "target SigNoz telemetry-store connection differs from the running one")
+            assert expected in result.stderr, (scenario, result.stderr)
+            assert not any(name == "aiv" and args[0] == "status" for name, args in calls)
+    pulls = [args for name, args in calls if name == "docker" and args[0] == "pull"]
+    assert pulls == ([["pull", "--platform", "linux/amd64", STORE_IMAGE]] if scenario == "telemetry-image-cache" else [])
     if scenario.startswith("external"):
         for secret in (EXT_DB["DB_PASSWORD"], EXT_DRIFT["external-target-password"][1]):
             assert secret not in result.stdout + result.stderr
@@ -450,45 +541,93 @@ def run(command, mode, root, scenario, success):
                 assert args[args.index("--vars-file") + 1] == str(stage / "upgrade.vars.yaml")
 
 
-def check_install(command):
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        stage, permanent, shadow = root / "stage", root / "bin", root / "shadow"
-        for folder in (stage, permanent, shadow):
-            folder.mkdir()
-        for folder, version in [(stage, "0.6.1"), (permanent, "0.6.0"), (shadow, "0.5.0")]:
-            cli = folder / "aiv"
-            cli.write_text("#!/bin/sh\necho 'aiv " + version + "'\n")
-            cli.chmod(0o755)
-        destination = permanent / "aiv"
-        old = destination.read_bytes()
+def check_install(commands):
+    helper = (Path(__file__).resolve().parents[4] / "aivision-cli/internal/cli/install-prepared-cli.sh").read_text()
+    for flow in ("legacy", "prepared"):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage, permanent, shadow = root / "stage", root / "bin", root / "shadow"
+            for folder in (stage, permanent, shadow):
+                folder.mkdir()
+            destination, other = permanent / "aiv", shadow / "aiv"
+            old = b"#!/bin/sh\necho 'aiv 0.6.0'\n"
+            new = b"#!/bin/sh\necho 'aiv 0.6.1'\n"
 
-        def install(search):
-            return subprocess.run(
-                ["bash", "-c", command],
-                input=str(destination) + "\n",
-                text=True,
-                capture_output=True,
-                env={
-                    **os.environ,
-                    "AIV_RELEASE_DIR": str(stage),
-                    "PATH": str(search) + ":" + os.environ["PATH"],
-                },
-            )
+            def binary(path, code):
+                path.write_bytes(code)
+                path.chmod(0o755)
 
-        assert install(shadow).returncode != 0 and destination.read_bytes() == old
-        assert install(permanent).returncode == 0
-        assert destination.read_bytes() == (stage / "aiv").read_bytes()
-        assert any(p.read_bytes() == old for p in stage.glob("aiv.previous.*"))
-        destination.unlink()
-        destination.symlink_to(shadow / "aiv")
-        assert install(permanent).returncode != 0 and destination.is_symlink()
+            def kit(code):
+                binary(stage / "aiv", code)
+                (stage / "install-prepared-cli.sh").write_text(
+                    helper.replace("@SHA256@", hashlib.sha256(code).hexdigest()).replace("@VERSION@", "0.6.1")
+                )
+
+            def run(block, dirs, target=destination, prelude="", **variables):
+                return subprocess.run(
+                    ["bash", "-c", prelude + "\n" + commands[block]], input=str(target) + "\n", text=True,
+                    cwd=permanent, capture_output=True, env={**os.environ, **variables, "AIV_RELEASE_DIR": str(stage),
+                    "PATH": os.pathsep.join([*(str(d) for d in dirs), os.environ["PATH"]])},
+                )
+
+            def backups():
+                return [*stage.glob("aiv.previous.*"), *permanent.glob(".aiv-install.*/previous-aiv")]
+
+            kit(new)
+            binary(destination, old)
+            os.link(destination, other)
+            assert run(flow, [shadow, permanent]).returncode != 0
+            assert other.samefile(destination) and destination.read_bytes() == old and not backups()
+            assert run(flow, [stage], stage / "aiv").returncode != 0
+            other.unlink()
+            assert run(flow, [shadow]).returncode != 0 and destination.read_bytes() == old
+            function = "function aiv() { echo 'aiv 0.6.1'; }"
+            alias = "shopt -s expand_aliases\nalias aiv='echo aiv 0.6.1'"
+            for override in (function, alias):
+                assert run(flow, [permanent], prelude=override).returncode != 0
+                assert run("fresh", [permanent], prelude=override).returncode != 0
+                assert destination.read_bytes() == old and not backups()
+
+            via = root / "bin-alias"
+            via.symlink_to(permanent, target_is_directory=True)
+            os.link(destination, other)
+            assert run(flow, [via, shadow], prelude="hash -p " + shlex.quote(str(other)) + " aiv").returncode == 0
+            assert destination.read_bytes() == new and any(p.read_bytes() == old for p in backups())
+            assert other.read_bytes() == old
+            assert run("fresh", [via]).returncode == 0
+            assert run("fresh", [Path(".")]).returncode == 0
+            other.unlink()
+            os.link(destination, other)
+            assert run("fresh", [shadow, via]).returncode != 0  # Same version and inode, different winning entry.
+            destination.unlink()
+            destination.symlink_to(other)
+            assert run(flow, [permanent]).returncode != 0 and destination.is_symlink()
+            destination.unlink()
+            assert run(flow, [permanent, shadow]).returncode == 0  # New preferred entry ahead of the old command.
+            assert run("fresh", [permanent, shadow]).returncode == 0
+            other.unlink()
+
+            # A different command takes precedence after staging; restore the old executable.
+            binary(destination, old)
+            kit(b'#!/bin/sh\nif [ ! -e "$TEST_SHADOW" ]; then ln -s /usr/bin/false "$TEST_SHADOW"; fi\necho "aiv 0.6.1"\n')
+            failure = run(flow, [shadow, permanent], TEST_SHADOW=str(other))
+            assert failure.returncode != 0 and "reverted" in failure.stderr.lower(), (flow, failure.stderr)
+            assert other.exists() and destination.read_bytes() == old
+            destination.unlink()
+            other.unlink()
+            failure = run(flow, [shadow, permanent], TEST_SHADOW=str(other))
+            assert failure.returncode != 0 and not destination.exists()
+
+            binary(destination, old)
+            kit(b'#!/bin/sh\nif [ "$0" = "$TEST_TARGET" ]; then kill -TERM "$PPID"; fi\necho "aiv 0.6.1"\n')
+            interrupted = run(flow, [permanent], TEST_TARGET=str(destination))
+            assert interrupted.returncode != 0 and destination.read_bytes() == old, (flow, interrupted.stderr)
 
 
 if Path(sys.argv[0]).name in ("docker", "kubectl", "aiv"):
     recording_tool()
 elif sys.argv[1] == "install":
-    check_install(sys.stdin.read())
+    check_install(json.load(sys.stdin))
 else:
     mode = sys.argv[1]
     command = sys.stdin.read()
@@ -509,11 +648,13 @@ else:
         failures.extend(["blueprint-config-only", "blueprint-new-source", "blueprint-ambient-source",
                          "blueprint-readonly-meta", "blueprint-ro-alias", "blueprint-new-db-volume", "blueprint-retained-volume"])
     if mode == "docker":
-        failures.append("blueprint-db-component-image")
+        failures.extend(["blueprint-db-component-image", "blueprint-telemetry-envfile", "blueprint-telemetry-template"])
     if mode == "compose":
         failures.append("stale-state")
     if mode != "kubernetes":
-        failures.extend(["external-custom-healthy", *EXT_DRIFT])
+        failures.extend(["external-custom-healthy", *EXT_DRIFT, "external-telemetry-dsn", "blueprint-telemetry-dsn",
+                         "telemetry-alias-healthy", "blueprint-telemetry-alias-drift", "blueprint-telemetry-prefix-drift",
+                         "telemetry-image-cache", "telemetry-image-provider", "telemetry-image-command"])
         if mode == "docker":
             failures.append("external-component-host")
         failures.extend(["external-healthy", "external-stale", "pinned-db-image", "unresolved-db-image",
@@ -525,4 +666,4 @@ else:
         with tempfile.TemporaryDirectory() as tmp:
             run(command, mode, Path(tmp).resolve(), name, name in ("healthy", "blueprint-config-only", "blueprint-retained-volume",
                                                                  "seekdb-healthy", "external-healthy", "external-custom-healthy",
-                                                                 "managed-ingress-healthy", "pinned-db-image"))
+                                                                 "managed-ingress-healthy", "pinned-db-image", "telemetry-alias-healthy", "telemetry-image-cache"))

@@ -112,19 +112,24 @@ def run(baseline_dir, target_dir, runtime, summary, guide_dir=None):
             # Keep the namespace confirmation empty in the negative check: a
             # regression must never change storage, even inside this fixture.
             old_mount = 'source=${SIGNOZ_METASTORE_DIR},target=/var/lib/signoz'
-            if source.count(old_mount) != 1:
-                raise ValueError('published blueprint has an unexpected metastore mount')
+            old_telemetry = 'SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN: ${OCEANBASE_DSN}'
             other = runtime / 'different-metastore'
             other.mkdir()
             cases = [
-                ('changed_metastore', f'source={other},target=/var/lib/signoz',
+                ('changed_metastore', old_mount, f'source={other},target=/var/lib/signoz',
                  'target metastore bind differs from the running container'),
-                ('readonly_metastore', old_mount + ',readonly',
+                ('readonly_metastore', old_mount, old_mount + ',readonly',
                  'target data-backend mount must be writable at /var/lib/signoz'),
+                ('changed_telemetry_connection', old_telemetry,
+                 'SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN: ${OB_USER}:${OB_TENANT_PASSWORD}'
+                 '@tcp(other.invalid:${OB_HOST_PORT})/signoz?charset=utf8mb4',
+                 'target SigNoz telemetry-store connection differs from the running one'),
             ]
             try:
-                for case, mount, reason in cases:
-                    blueprint.write_text(source.replace(old_mount, mount))
+                for case, original_setting, changed_setting, reason in cases:
+                    if source.count(original_setting) != 1:
+                        raise ValueError(f'published blueprint has unexpected settings for {case}')
+                    blueprint.write_text(source.replace(original_setting, changed_setting))
                     probe = smoke.run('version-page-reject-' + case, ['bash', str(guide_dir / 'cast.sh')],
                                       stdin=f"{runtime / 'work'}\n{namespace}\n{blueprint}\n\n", check=False)
                     if probe.returncode == 0 or 'Upgrade stopped: ' + reason not in probe.stdout:

@@ -71,14 +71,56 @@ for role, key in roles.items():
     resources[role] = obj
 
 db_fields = ("DB_ENGINE", "DB_NAME", "DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD")
+provider_key = "SIGNOZ_TELEMETRYSTORE_PROVIDER"
+dsn_key = "SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN"
+prefix_key = "SIGNOZ_TELEMETRYSTORE_OCEANBASE_TABLE__PREFIX"
+store_fields = (provider_key, dsn_key, prefix_key, "STORAGE")
+
+def connection_env(rows, fields, rendered=False, defaults=()):
+    # Docker overrides image env by exact name. SigNoz then folds the suffix of
+    # SIGNOZ_ keys to lowercase, making differently cased duplicates ambiguous.
+    selected = {}
+    def key(name):
+        return name.upper() if name.startswith("SIGNOZ_") else name
+    for source, unescape in ((defaults, False), (rows, rendered)):
+        seen = set()
+        for name, value in source:
+            if key(name) not in fields:
+                continue
+            require(name not in seen and isinstance(value, str), "verify the ambiguous database connection settings")
+            seen.add(name)
+            if unescape:
+                require("$" not in value.replace("$$", ""), "use the original maintenance procedure for an unresolved connection setting")
+                value = value.replace("$$", "$")
+            selected[name] = value
+    result = {key(name): value for name, value in selected.items()}
+    require(len(result) == len(selected), "verify the ambiguous database connection settings")
+    return result
+
+def container_env(config):
+    for row in config.get("Env") or []:
+        name, sep, value = row.partition("=")
+        if sep:
+            yield name, value
+
+def telemetry_store(env):
+    # The published SigNoz gives the historical STORAGE variable precedence.
+    provider = env.get("STORAGE") or env.get(provider_key)
+    require(provider == "oceanbase" and env.get(dsn_key),
+            "use the original maintenance procedure to verify the SigNoz telemetry-store provider and connection")
+    return provider, env[dsn_key], env.get(prefix_key, "signoz")
+
+def verify_signoz_command(entrypoint, command):
+    require(entrypoint == ["/app/signoz"] and command == ["server"],
+            "use the original maintenance procedure for a custom SigNoz entrypoint, command or configuration file")
+
+require(resources["data-backend"]["State"]["Running"], "start or verify the original running SigNoz container")
+current_signoz = resources["data-backend"]["Config"]
+verify_signoz_command(current_signoz.get("Entrypoint"), current_signoz.get("Cmd"))
+live_store = telemetry_store(connection_env(container_env(current_signoz), store_fields))
 if not managed:
-    live = {}
-    for row in resources["backend"]["Config"]["Env"]:
-        key, sep, value = row.partition("=")
-        if key in db_fields:
-            require(sep and value and key not in live, "verify the running backend database environment")
-            live[key] = value
-    require(all(key in live for key in db_fields), "verify the running backend database environment")
+    live = connection_env(container_env(resources["backend"]["Config"]), db_fields)
+    require(all(live.get(key) for key in db_fields), "verify the running backend database environment")
     if mode == "compose":
         db = identity["database"]
         expected_db = (db["OB_HOST"], db["OB_HOST_PORT"], db["OB_USER"])
@@ -96,6 +138,13 @@ if not managed:
 
 # Bind the override to the running image ID. Looking up the old tag could
 # select a newer image after a pull, including when IMAGE_PULL=always.
+def platform(value):
+    return {"linux/arm64": "linux/arm64/v8", "linux/amd64": "linux/amd64/v1"}.get(value, value)
+
+def image_platform(image):
+    return image["Os"] + "/" + image["Architecture"] + ("/" + image["Variant"] if image.get("Variant") else "")
+
+default_platform = os.environ.get("DOCKER_DEFAULT_PLATFORM") or docker("version", "--format", "{{.Server.Os}}/{{.Server.Arch}}")
 db_pin = ""
 if managed:
     db = resources["database"]
@@ -120,18 +169,37 @@ if managed:
     db_pin = candidates[0]
     pinned = inspect("image", db_pin)
     require(pinned.get("Id") == image_id, "the database digest does not resolve to the running image")
-    running_platform = pinned["Os"] + "/" + pinned["Architecture"]
-    if pinned.get("Variant"):
-        running_platform += "/" + pinned["Variant"]
-    default_platform = os.environ.get("DOCKER_DEFAULT_PLATFORM") or docker("version", "--format", "{{.Server.Os}}/{{.Server.Arch}}")
-    def platform(value):
-        return {"linux/arm64": "linux/arm64/v8", "linux/amd64": "linux/amd64/v1"}.get(value, value)
+    running_platform = image_platform(pinned)
     require(platform(default_platform) == platform(running_platform), "the target Docker platform differs from the running database image")
 
 def mount(role, destination):
     matches = [m for m in resources[role]["Mounts"] if m.get("Destination") == destination]
     require(len(matches) == 1, "missing persistent mount " + destination)
     return matches[0]
+
+def release_image_config(image, target_platform):
+    require(isinstance(target_platform, str) and re.fullmatch(r"[a-z0-9_.-]+/[a-z0-9_.-]+(?:/[a-z0-9_.-]+)?", target_platform),
+            "verify the target data-backend platform")
+    def cached():
+        # The first form works on older Engines. An index can contain multiple
+        # local variants on newer Engines, so request the specific one if needed.
+        for selection in ([], ["--platform", target_platform]):
+            run = subprocess.run(["docker", "image", "inspect", *selection, image],
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            if run.returncode:
+                return None
+            images = json.loads(run.stdout)
+            if len(images) == 1 and platform(image_platform(images[0])) == platform(target_platform):
+                return images[0].get("Config")
+    config = cached()
+    if config is None:
+        print("Caching the verified data-backend image to inspect its telemetry-store settings.", file=sys.stderr)
+        run = subprocess.run(["docker", "pull", "--platform", target_platform, image],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        require(run.returncode == 0, "cache the prepared data-backend image on this host and retry: docker pull --platform " + target_platform + " " + image)
+        config = cached()
+    require(isinstance(config, dict), "verify the prepared data-backend image for the deployment platform")
+    return config
 
 def render_target(overrides):
     # "generate" uses the target CLI's blueprint, saved namespace vars and final overrides.
@@ -143,14 +211,29 @@ def render_target(overrides):
         run = subprocess.run(args + overrides, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         require(run.returncode == 0, "the target CLI could not render the selected blueprint and settings")
         file = pathlib.Path(folder) / "compose.yaml"
+        # Compare the literal private export before Compose interpolation or re-escaping.
+        model = read_blueprint(file)
+        services = model.get("services", {})
+        def target_environment(role, fields, defaults=()):
+            env = services.get(role, {}).get("environment", {})
+            require(isinstance(env, dict), "verify the target database environment")
+            return connection_env(env.items(), fields, rendered=True, defaults=defaults)
+
+        signoz = services.get("data-backend", {})
+        image = json.loads((pathlib.Path(cli).parent / "release-manifest.json").read_bytes())["images"]["signoz-ob"]
+        require(signoz.get("image") == image, "verify the target data-backend image against the prepared release")
+        require(not signoz.get("env_file"), "use the original maintenance procedure for a SigNoz environment file")
+        defaults = release_image_config(image, signoz.get("platform") or default_platform)
+        # Overriding an entrypoint also clears the image command unless one is supplied.
+        entrypoint = signoz.get("entrypoint", defaults.get("Entrypoint"))
+        command = signoz.get("command", None if "entrypoint" in signoz else defaults.get("Cmd"))
+        verify_signoz_command(entrypoint, command)
+        require(telemetry_store(target_environment("data-backend", store_fields, container_env(defaults))) == live_store,
+                "target SigNoz telemetry-store connection differs from the running one")
         if not managed:
-            # The release CLI escapes each literal dollar for Compose. Read its
-            # private YAML before interpolation; compare locally without logging credentials.
-            target_env = read_blueprint(file).get("services", {}).get("backend", {}).get("environment", {})
-            require(isinstance(target_env, dict), "verify the target backend database environment")
+            target = target_environment("backend", db_fields)
             for key in db_fields:
-                value = target_env.get(key)
-                require(isinstance(value, str) and "$" not in value.replace("$$", "") and value.replace("$$", "$") == live[key],
+                require(target.get(key) == live[key],
                         "the target backend external database connection differs from the running one (" + key + ")")
         # Compose config normalizes the target service model without a running daemon.
         version = subprocess.run(["docker", "compose", "version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -162,11 +245,6 @@ def render_target(overrides):
             require(compose.returncode == 0, "Docker Compose could not resolve the private target render")
             return json.loads(compose.stdout)
         # Standalone Docker hosts can read the same private product export using PyYAML.
-        try:
-            import yaml
-        except ImportError:
-            raise SystemExit("Upgrade stopped: reading the target render requires Docker Compose v2 or Python PyYAML")
-        model = yaml.safe_load(file.read_text())
         require("x-aivision" in model, "use the original maintenance procedure for a non-product blueprint")
         for entry in model["services"].values():
             entry["image"] = entry.get("image", "").replace("$$", "$")
@@ -229,6 +307,24 @@ if original_bp is not None:
                         for field in spec.split(",")), "use the original maintenance procedure for custom Docker mount options")
     check_storage_templates(signoz[0])
 
+    def environment_templates(component, fields):
+        declared = component.get("env", {})
+        require(isinstance(declared, dict) and all(isinstance(k, str) and "$" not in k for k in declared),
+                "use the original maintenance procedure for dynamically named Docker environment keys")
+        selected = connection_env(((k, str(v)) for k, v in declared.items()), fields)
+        for value in selected.values():
+            require_global_template(value)
+        return selected
+
+    # The Docker runtime reads envFile and component-local expansions. Product
+    # Compose omits envFile and expands values with global variables alone.
+    require(not signoz[0].get("envFile"), "use the original maintenance procedure for a SigNoz environment file")
+    require_global_template(signoz[0].get("image"))
+    verify_signoz_command(signoz[0].get("entrypoint") or ["/app/signoz"], signoz[0].get("command") or ["server"])
+    declared_store = environment_templates(signoz[0], store_fields)
+    require(dsn_key in declared_store and (provider_key in declared_store or "STORAGE" in declared_store),
+            "use the original maintenance procedure for telemetry-store settings inherited from an image")
+
     if managed:
         entries = [c for c in original_bp["components"] if c.get("name") == "oceanbase"]
         require(len(entries) == 1, "identify the original database blueprint component")
@@ -237,12 +333,9 @@ if original_bp is not None:
     else:
         entries = [c for c in original_bp["components"] if c.get("name") == "be"]
         require(len(entries) == 1, "identify the original backend blueprint component")
-        declared = entries[0].get("env", {})
-        require(isinstance(declared, dict) and all(isinstance(k, str) and "$" not in k for k in declared),
-                "use the original maintenance procedure for dynamically named Docker environment keys")
-        for key in db_fields:
-            require(key in declared, "use the original maintenance procedure for database settings inherited from an env file or image")
-            require_global_template(str(declared[key]))
+        declared = environment_templates(entries[0], db_fields)
+        require(all(key in declared for key in db_fields),
+                "use the original maintenance procedure for database settings inherited from an env file or image")
 
 candidate = render_target(config + (["--var", "OB_IMAGE=" + db_pin] if db_pin else []))
 services = candidate["services"]

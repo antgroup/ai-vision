@@ -238,12 +238,19 @@ test("managed upgrades copy just the selected preparation and preserve the origi
   await expect(command).not.toContainText("AIV_PRIVATE_VARS")
   await config.selectOption("file")
   await expect(prepare).toContainText('--base-vars "${AIV_BASE_VARS:?}"')
-  await expect(
-    page.locator("pre").filter({ hasText: "install-prepared-cli.sh" })
-  ).toBeVisible()
-  await expect(
-    page.locator("pre").filter({ hasText: 'resolved="$(command -v aiv)"' })
-  ).toContainText(`test "$reported" = 'aiv 0.6.1'`)
+  async function copyBlock(marker: string) {
+    const block = page.locator("pre").filter({ hasText: marker })
+    await block
+      .locator("..")
+      .getByRole("button", { name: "Copy commands" })
+      .click()
+    const copied = await page.locator("html").getAttribute("data-copied")
+    expect(copied).toBe(await block.textContent())
+    return copied
+  }
+  const preparedInstall = await copyBlock("install-prepared-cli.sh")
+  const freshCheck = await copyBlock('resolved="$(command -v aiv)"')
+  expect(freshCheck).toContain(`test "$reported" = 'aiv 0.6.1'`)
   await expect(
     page.locator("pre").filter({ hasText: "/api/v1/version" })
   ).toContainText("aivision-be")
@@ -277,17 +284,17 @@ test("managed upgrades copy just the selected preparation and preserve the origi
   const legacy = await page.locator("html").getAttribute("data-copied")
   expect(legacy).toContain('tar -xzf "$cli" aiv')
   expect(legacy).not.toContain("install-prepared-cli.sh")
-  const legacyInstall = page.locator("pre").filter({ hasText: "aiv.previous." })
-  await legacyInstall
-    .locator("..")
-    .getByRole("button", { name: "Copy commands" })
-    .click()
-  const copiedInstall = await page.locator("html").getAttribute("data-copied")
-  expect(copiedInstall).toBe(await legacyInstall.textContent())
+  const legacyInstall = await copyBlock("aiv.previous.")
   execFileSync(
     "python3",
     [resolve("tests/fixtures/upgrade-host.py"), "install"],
-    { input: copiedInstall! }
+    {
+      input: JSON.stringify({
+        prepared: preparedInstall,
+        legacy: legacyInstall,
+        fresh: freshCheck,
+      }),
+    }
   )
   await page
     .getByText("Install aiv for the first time (Linux / macOS)", {
