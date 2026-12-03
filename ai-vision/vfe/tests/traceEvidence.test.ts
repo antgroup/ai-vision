@@ -15,6 +15,8 @@ import {
 import { reportedTotal } from "../src/components/traces-otel/usage.ts"
 import {
   formatDurationMs,
+  formatNanoDuration,
+  formatWholeSecondNanoDuration,
   nanoDurationMs,
   formatUsage,
 } from "../src/components/traces-otel/format.ts"
@@ -56,6 +58,71 @@ test("native trace duration carries rounded seconds into the next minute", () =>
   assert.equal(formatDurationMs(419960), "7m")
   assert.equal(formatDurationMs(419400), "6m 59s")
   assert.equal(formatDurationMs(420510), "7m 1s")
+})
+
+test("native trace durations preserve short units and compact long spans", () => {
+  const cases: [number | null, string][] = [
+    [null, "-"],
+    [Number.NaN, "-"],
+    [Infinity, "-"],
+    [-Infinity, "-"],
+    [-1, "-"],
+    [0, "<1ms"],
+    [0.5, "<1ms"],
+    [500, "500ms"],
+    [999.6, "1000ms"],
+    [1000, "1.00s"],
+    [1234, "1.23s"],
+    [59_999, "60.00s"],
+    [60_000, "1m"],
+    [125_000, "2m 5s"],
+    [3_599_499, "59m 59s"],
+    [3_599_600, "1h"],
+    [3_600_000, "1h"],
+    [3_659_999, "1h"],
+    [3_660_000, "1h 1m"],
+    [79_795_000, "22h 9m"],
+    [86_399_000, "23h 59m"],
+    [86_399_999, "23h 59m"],
+    [86_400_000, "1d"],
+    [93_600_000, "1d 2h"],
+    [172_800_000, "2d"],
+    [194_400_000, "2d 6h"],
+  ]
+  for (const [ms, expected] of cases) {
+    assert.equal(formatDurationMs(ms), expected, String(ms))
+  }
+})
+
+test("native timestamp pairs format compact and whole-second durations", () => {
+  const start = "2026-10-16T00:00:00.123456789Z"
+  const numericStart = "1792108800123456789"
+  const cases: [string | undefined, string, string][] = [
+    [undefined, "-", "-"],
+    ["invalid", "-", "-"],
+    ["2026-10-15T23:59:59Z", "-", "-"],
+    [start, "<1ms", "0s"],
+    ["2026-10-16T00:00:00.123456790Z", "<1ms", "<1s"],
+    ["2026-10-16T00:59:59.723456789Z", "1h", "59m 59s"],
+    ["2026-10-16T22:09:55.321456789Z", "22h 9m", "22h 9m 55s"],
+    ["2026-10-17T08:15:10.123456789+06:00", "1d 2h", "1d 2h 15m 10s"],
+    ["1792281600123456790", "2d", "2d"],
+  ]
+  assert.equal(
+    formatWholeSecondNanoDuration(
+      "2026-10-16T00:00:00.9Z",
+      "2026-10-16T00:00:01.1Z"
+    ),
+    "<1s"
+  )
+  assert.equal(formatNanoDuration(undefined, start), "-")
+  assert.equal(formatWholeSecondNanoDuration(undefined, start), "-")
+  for (const [end, compact, precise] of cases) {
+    for (const from of [start, numericStart]) {
+      assert.equal(formatNanoDuration(from, end), compact, end)
+      assert.equal(formatWholeSecondNanoDuration(from, end), precise, end)
+    }
+  }
 })
 
 test("native span durations preserve fractional ISO and nanosecond timestamp precision", () => {
@@ -626,7 +693,7 @@ test("trace usage preserves zero and refuses ambiguous or unproven subtotals", (
 })
 
 test("trace usage retains the legacy numeric path when backend usage semantics are absent", () => {
-  const ui = usageUi()
+  const ui = usageUi(undefined, measuredSpans.slice(0, 2))
   assert.match(ui.header, /23 tokens/)
   assert.match(
     ui.breakdown,
@@ -654,7 +721,7 @@ test("legacy trace detail preserves an unknown total when only input is reported
       attributes: { "gen_ai.usage.input_tokens": 12 },
     },
   ])
-  assert.equal(ui.header, "Unknown")
+  assert.equal(ui.header, "Unknown0/1 reported")
   assert.match(ui.breakdown, /Input12OutputUnknownTotal tokensUnknown/)
   assert.doesNotMatch(ui.breakdown, /%/)
 })
@@ -678,6 +745,61 @@ test("legacy trace detail preserves reported zero and rejects collector-derived 
   assert.equal(ui.header, "0 tokens")
   assert.match(ui.breakdown, /InputUnknownOutputUnknownTotal tokens0/)
   assert.doesNotMatch(ui.breakdown, /%/)
+})
+
+test("legacy sibling calls preserve field completeness and known subtotals", () => {
+  const full = {
+    ...measuredSpans[1],
+    attributes: {
+      "gen_ai.operation.name": "chat",
+      "gen_ai.usage.input_tokens": 6,
+      "gen_ai.usage.output_tokens": 4,
+      "gen_ai.usage.total_tokens": 10,
+    },
+  }
+  for (const partial of [{ "gen_ai.usage.input_tokens": 12 }, {}]) {
+    const ui = usageUi(undefined, [
+      measuredSpans[0], // Empty Agent wrappers are not missing model calls.
+      full,
+      {
+        ...measuredSpans[2],
+        attributes: { "gen_ai.operation.name": "chat", ...partial },
+      },
+    ])
+    assert.equal(ui.header, "10 tokensKnown subtotal1/2 reported")
+    assert.equal(ui.preview, ui.header)
+    assert.match(ui.breakdown, /OutputUnknownTotal tokensUnknown/)
+    assert.match(
+      ui.breakdown,
+      /Known subtotal: 10 tokens; complete total unknown/
+    )
+    assert.match(ui.breakdown, /1 \/ 2 calls reported total tokens/)
+    assert.match(
+      ui.breakdown,
+      "gen_ai.usage.input_tokens" in partial ? /Input18/ : /InputUnknown/
+    )
+    assert.doesNotMatch(ui.breakdown, /%/)
+  }
+  const fullControl = usageUi(undefined, [
+    measuredSpans[0],
+    full,
+    {
+      ...full,
+      span_id: "second",
+      attributes: {
+        ...full.attributes,
+        "gen_ai.usage.input_tokens": 12,
+        "gen_ai.usage.output_tokens": 8,
+        "gen_ai.usage.total_tokens": 20,
+      },
+    },
+  ])
+  assert.equal(fullControl.header, "30 tokens")
+  assert.match(
+    fullControl.breakdown,
+    /Input60\.00%18Output40\.00%12Total tokens100\.00%30/
+  )
+  assert.doesNotMatch(fullControl.breakdown, /Known subtotal/)
 })
 
 test("trace usage stays hidden when the backend confirms there are no model calls or measurements", () => {

@@ -1,4 +1,5 @@
 import type { TFunction } from "i18next"
+import { getModelSpanPresentation } from "../traces/shared/modelSpanPresentation.ts"
 import {
   extractReportedSpanUsage,
   formatTokenCount,
@@ -64,21 +65,40 @@ function canonicalUsageSummary(
 export function getLegacyTraceDetailUsageSummary(
   spans: OTelSpan[]
 ): TraceUsageSummary {
-  const reported = spans.map((span) =>
-    extractReportedSpanUsage(span.attributes)
-  )
+  // Model calls with no measurements still belong in the denominator. Retain
+  // measured legacy spans without model metadata, but ignore empty wrappers.
+  const reported = spans
+    .map((span) => ({ span, usage: extractReportedSpanUsage(span.attributes) }))
+    .filter(
+      ({ span, usage }) =>
+        getModelSpanPresentation(span).operation !== null ||
+        Object.values(usage).some((value) => value !== null)
+    )
+    .map(({ usage }) => usage)
   const count = (key: keyof ReportedSpanUsage) =>
-    reported.reduce<number | null>((total, usage) => {
-      const value = usage[key]
-      return value === null ? total : (total ?? 0) + value
-    }, null)
-  return legacyUsageSummary({
-    totalTokens: count("totalTokens"),
-    inputTokens: count("inputTokens"),
-    outputTokens: count("outputTokens"),
-    cacheReadTokens: count("cacheReadTokens"),
-    cacheCreationTokens: count("cacheCreationTokens"),
-  })
+    reported.length > 0 && reported.every((usage) => usage[key] !== null)
+      ? reported.reduce((total, usage) => total + usage[key]!, 0)
+      : null
+  const totalTokens = count("totalTokens")
+  const totals = reported.flatMap((usage) =>
+    usage.totalTokens === null ? [] : [usage.totalTokens]
+  )
+  return {
+    ...legacyUsageSummary({
+      totalTokens,
+      inputTokens: count("inputTokens"),
+      outputTokens: count("outputTokens"),
+      cacheReadTokens: count("cacheReadTokens"),
+      cacheCreationTokens: count("cacheCreationTokens"),
+    }),
+    hasUsage: reported.length > 0,
+    knownSubtotal:
+      totalTokens === null && totals.length > 0
+        ? totals.reduce((total, value) => total + value, 0)
+        : null,
+    reportedCalls: totals.length,
+    modelCalls: reported.length,
+  }
 }
 
 export function getTraceListUsageSummary(

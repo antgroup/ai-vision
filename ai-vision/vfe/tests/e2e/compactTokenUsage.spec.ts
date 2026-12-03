@@ -379,3 +379,107 @@ for (const sample of [
     }
   })
 }
+
+for (const fullyReported of [false, true]) {
+  test(`legacy sibling calls preserve coverage: ${fullyReported ? "complete" : "mixed"}`, async ({
+    page,
+  }, testInfo) => {
+    const query = await setup(page, "en-US", "light")
+    await page.route(`${endpoint}/trace/${trace.traceId}/detail?*`, (route) =>
+      route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            ...trace,
+            semantics: undefined,
+            spans: [
+              {
+                ...trace.spans[0],
+                attributes: { "gen_ai.operation.name": "invoke_agent" },
+              },
+              ...[
+                {
+                  "gen_ai.usage.input_tokens": 6,
+                  "gen_ai.usage.output_tokens": 4,
+                  "gen_ai.usage.total_tokens": 10,
+                },
+                {
+                  "gen_ai.usage.input_tokens": 12,
+                  ...(fullyReported
+                    ? {
+                        "gen_ai.usage.output_tokens": 8,
+                        "gen_ai.usage.total_tokens": 20,
+                      }
+                    : {}),
+                },
+              ].map((attributes, index) => ({
+                ...trace.spans[0],
+                span_id: `legacy-call-${index}`,
+                parent_span_id: trace.spans[0].span_id,
+                attributes: {
+                  ...attributes,
+                  "gen_ai.operation.name": "chat",
+                  "gen_ai.request.model": "fixture-model",
+                },
+              })),
+            ],
+          },
+        },
+      })
+    )
+    await page.goto(`/trace?${query}`)
+    await page.getByText("Fully reported usage", { exact: true }).click()
+    const dialog = page.getByRole("dialog", {
+      name: uiText("en-US", "traceLabels.traceDetail"),
+      exact: true,
+    })
+    const details = dialog.getByRole("button", {
+      name: uiText("en-US", "nativeSpanUsage.breakdown"),
+      exact: true,
+    })
+    const header = details.locator("..").locator("..")
+    await expect(header).toContainText(
+      fullyReported ? "30 tokens" : "10 tokens"
+    )
+    if (fullyReported) {
+      await expect(header).not.toContainText("Known subtotal")
+      await expect(header).not.toContainText("1/2 reported")
+    } else {
+      await expect(header).toContainText("Known subtotal")
+      await expect(header).toContainText("1/2 reported")
+    }
+    await header
+      .getByRole("button", {
+        name: uiText("en-US", "nativeSpanUsage.breakdown"),
+        exact: true,
+      })
+      .focus()
+    const tooltip = page.locator('[data-slot="tooltip-content"]')
+    await expect(tooltip).toBeVisible()
+    for (const [field, value] of Object.entries({
+      total: fullyReported ? "30" : "Unknown",
+      input: "18",
+      output: fullyReported ? "12" : "Unknown",
+    })) {
+      const label = tooltip
+        .locator("dl")
+        .first()
+        .getByText(uiText("en-US", `nativeSpanUsage.${field}`), { exact: true })
+      await expect(label.locator("+ dd")).toHaveText(value)
+    }
+    await expect(tooltip).toContainText(
+      fullyReported
+        ? "2 / 2 calls reported total tokens"
+        : "1 / 2 calls reported total tokens"
+    )
+    if (!fullyReported)
+      await expect(tooltip).toContainText(
+        "Known subtotal: 10 tokens; complete total unknown"
+      )
+    await page.screenshot({
+      path: testInfo.outputPath(
+        `legacy-${fullyReported ? "complete" : "mixed"}.png`
+      ),
+    })
+  })
+}
