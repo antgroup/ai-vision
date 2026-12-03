@@ -371,8 +371,7 @@ for (const mode of ["docker", "compose", "kubernetes"]) {
           .click()
         const copied = await page.locator("html").getAttribute("data-copied")
         expect(copied).toBe(await command.textContent())
-        const batches =
-          mode !== "kubernetes" && db === "ce" ? [["1/2"], ["2/2"]] : [[]]
+        const batches = db === "ce" ? [["1/2"], ["2/2"]] : [[]]
         for (const batch of batches) {
           execFileSync(
             "python3",
