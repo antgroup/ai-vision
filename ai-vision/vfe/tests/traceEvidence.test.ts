@@ -802,6 +802,119 @@ test("legacy sibling calls preserve field completeness and known subtotals", () 
   assert.doesNotMatch(fullControl.breakdown, /Known subtotal/)
 })
 
+test("legacy coverage counts unmeasured model-call signals and excludes non-model wrappers", () => {
+  const measuredChat = {
+    ...measuredSpans[1],
+    attributes: {
+      "gen_ai.operation.name": "chat",
+      "gen_ai.usage.input_tokens": 6,
+      "gen_ai.usage.output_tokens": 4,
+      "gen_ai.usage.total_tokens": 10,
+    },
+  }
+  for (const unmeasuredSiblingAttrs of [
+    { "gen_ai.operation.name": "text_completion" },
+    { "openinference.span.kind": "LLM" },
+  ]) {
+    const ui = usageUi(undefined, [
+      measuredSpans[0],
+      measuredChat,
+      {
+        ...measuredSpans[2],
+        name: "unmeasured-sibling",
+        attributes: unmeasuredSiblingAttrs,
+      },
+    ])
+    assert.equal(ui.header, "10 tokensKnown subtotal1/2 reported")
+    assert.equal(ui.preview, ui.header)
+    assert.match(ui.breakdown, /InputUnknownOutputUnknownTotal tokensUnknown/)
+    assert.match(
+      ui.breakdown,
+      /Known subtotal: 10 tokens; complete total unknown/
+    )
+    assert.match(ui.breakdown, /1 \/ 2 calls reported total tokens/)
+    assert.doesNotMatch(ui.breakdown, /%/)
+  }
+
+  for (const wrapperAttrs of [
+    {
+      "gen_ai.operation.name": "invoke_agent",
+      "gen_ai.usage.input_tokens": 6,
+      "gen_ai.usage.output_tokens": 4,
+      "gen_ai.usage.total_tokens": 10,
+    },
+    {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.usage.input_tokens": 6,
+      "gen_ai.usage.output_tokens": 4,
+      "gen_ai.usage.total_tokens": 10,
+    },
+  ]) {
+    const ui = usageUi(undefined, [
+      { ...measuredSpans[0], attributes: wrapperAttrs },
+      measuredChat,
+    ])
+    assert.equal(ui.header, "10 tokens")
+    assert.equal(ui.preview, ui.header)
+    assert.match(
+      ui.breakdown,
+      /Input60\.00%6Output40\.00%4Total tokens100\.00%10/
+    )
+    assert.match(ui.breakdown, /1 \/ 1 call reported total tokens/)
+    assert.doesNotMatch(ui.breakdown, /Known subtotal|Possible overlap|20/)
+  }
+})
+
+test("legacy nested model spans preserve possible overlap instead of summing an exact total", () => {
+  const parentChat = {
+    ...measuredSpans[1],
+    span_id: "parent-chat",
+    parent_span_id: "root",
+    attributes: {
+      "gen_ai.operation.name": "chat",
+      "gen_ai.usage.input_tokens": 6,
+      "gen_ai.usage.output_tokens": 4,
+      "gen_ai.usage.total_tokens": 10,
+    },
+  }
+  const directNested = usageUi(undefined, [
+    measuredSpans[0],
+    parentChat,
+    {
+      ...parentChat,
+      span_id: "child-chat",
+      parent_span_id: "parent-chat",
+    },
+  ])
+  const indirectNested = usageUi(undefined, [
+    measuredSpans[0],
+    parentChat,
+    {
+      ...measuredSpans[0],
+      span_id: "middle-tool",
+      parent_span_id: "parent-chat",
+      attributes: { "gen_ai.operation.name": "execute_tool" },
+    },
+    {
+      ...parentChat,
+      span_id: "grandchild-chat",
+      parent_span_id: "middle-tool",
+    },
+  ])
+  for (const ui of [directNested, indirectNested]) {
+    assert.equal(ui.header, "20 tokensKnown subtotalPossible overlap")
+    assert.equal(ui.preview, ui.header)
+    assert.match(ui.breakdown, /InputUnknownOutputUnknownTotal tokensUnknown/)
+    assert.match(
+      ui.breakdown,
+      /Known subtotal: 20 tokens; complete total unknown/
+    )
+    assert.match(ui.breakdown, /2 \/ 2 calls reported total tokens/)
+    assert.match(ui.breakdown, /Reported values may overlap/)
+    assert.doesNotMatch(ui.breakdown, /%/)
+  }
+})
+
 test("trace usage stays hidden when the backend confirms there are no model calls or measurements", () => {
   const ui = usageUi(
     { input: null, output: null, total: null, observationCount: 0 },

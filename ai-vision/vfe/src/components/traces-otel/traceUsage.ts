@@ -61,22 +61,169 @@ function canonicalUsageSummary(
   }
 }
 
+const LEGACY_OPERATIONS: Record<string, string> = {
+  chat: "GENERATION",
+  text_completion: "GENERATION",
+  embeddings: "EMBEDDING",
+  embedding: "EMBEDDING",
+  embed: "EMBEDDING",
+  create_embedding: "EMBEDDING",
+  execute_tool: "TOOL",
+  invoke_agent: "AGENT",
+  retrieval: "RETRIEVER",
+}
+
+const MODEL_OBSERVATION_KINDS = new Set(["GENERATION", "EMBEDDING"])
+const NATIVE_DECISION_TYPES = new Set(["model_routing", "tool_approval"])
+const DECISION_MODEL_KEYS = [
+  "gen_ai.request.model",
+  "gen_ai.response.model",
+  "langfuse.observation.model.name",
+  "llm.model_name",
+  "agentic.decision.model",
+]
+
+function attrText(value: unknown): string {
+  return typeof value === "string" ? value.trim() : ""
+}
+
+function attrObject(rawValue: unknown): Record<string, unknown> {
+  let value = rawValue
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      return {}
+    }
+  }
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+function legacyOperationKind(value: unknown): string | null {
+  const key = attrText(value).toLowerCase()
+  return key && Object.hasOwn(LEGACY_OPERATIONS, key)
+    ? LEGACY_OPERATIONS[key]
+    : null
+}
+
+function normalizeParentSpanId(value: unknown): string | null {
+  const parent = attrText(value)
+  return parent && !/^0+$/.test(parent) ? parent : null
+}
+
+function isLegacyModelCallSpan(
+  span: OTelSpan,
+  usage: ReportedSpanUsage
+): boolean {
+  const attrs = span.attributes ?? {}
+  const sources = attrObject(attrs["aivision.normalization.sources"])
+  const hasExplicitOperation = !Object.hasOwn(sources, "gen_ai.operation.name")
+  const explicitOperationKind = hasExplicitOperation
+    ? legacyOperationKind(attrs["gen_ai.operation.name"])
+    : null
+  const rawKind =
+    attrText(attrs["langfuse.observation.type"]) ||
+    attrText(attrs["gen_ai.span.kind"]) ||
+    attrText(attrs["openinference.span.kind"])
+  let kind =
+    explicitOperationKind ??
+    (rawKind
+      ? rawKind.toUpperCase()
+      : (legacyOperationKind(attrs["gen_ai.operation.name"]) ?? "SPAN"))
+  if (kind === "LLM") kind = "GENERATION"
+  else if (kind === "CHAT") kind = "AGENT"
+
+  if (MODEL_OBSERVATION_KINDS.has(kind)) return true
+
+  // Match backend observations.py: explicit model-backed decisions are calls.
+  if (
+    (kind === "SPAN" || kind === "DECISION") &&
+    NATIVE_DECISION_TYPES.has(attrText(attrs["agentic.decision.type"])) &&
+    (usage.inputTokens !== null ||
+      usage.outputTokens !== null ||
+      usage.totalTokens !== null) &&
+    DECISION_MODEL_KEYS.some((key) => attrText(attrs[key]) !== "")
+  )
+    return true
+
+  // Identified non-model wrappers (invoke_agent, execute_tool, AGENT, TOOL,
+  // RETRIEVER, CHAIN, etc.) must not count as model calls even if they repeat
+  // descendant token usage.
+  if (kind !== "SPAN") return false
+
+  return (
+    getModelSpanPresentation(span).operation !== null ||
+    Object.values(usage).some((value) => value !== null)
+  )
+}
+
 /** Aggregate legacy measurements field by field, preserving missing values and provenance. */
 export function getLegacyTraceDetailUsageSummary(
   spans: OTelSpan[]
 ): TraceUsageSummary {
-  // Model calls with no measurements still belong in the denominator. Retain
-  // measured legacy spans without model metadata, but ignore empty wrappers.
-  const reported = spans
-    .map((span) => ({ span, usage: extractReportedSpanUsage(span.attributes) }))
-    .filter(
-      ({ span, usage }) =>
-        getModelSpanPresentation(span).operation !== null ||
-        Object.values(usage).some((value) => value !== null)
+  const uniqueSpans: OTelSpan[] = []
+  const spanIndexByKey = new Map<string, number>()
+  const spanKey = (span: OTelSpan) =>
+    span.span_id ? `${span.trace_id ?? ""}\0${span.span_id}` : ""
+
+  for (const span of spans) {
+    const key = spanKey(span)
+    if (key) {
+      const existing = spanIndexByKey.get(key)
+      if (existing !== undefined) {
+        uniqueSpans[existing] = span
+        continue
+      }
+      spanIndexByKey.set(key, uniqueSpans.length)
+    }
+    uniqueSpans.push(span)
+  }
+
+  const parentKeyByKey = new Map<string, string | null>()
+  for (const span of uniqueSpans) {
+    const key = spanKey(span)
+    if (!key) continue
+    const parentId = normalizeParentSpanId(span.parent_span_id)
+    parentKeyByKey.set(
+      key,
+      parentId ? `${span.trace_id ?? ""}\0${parentId}` : null
     )
-    .map(({ usage }) => usage)
+  }
+
+  // Model calls with no measurements still belong in the denominator. Retain
+  // measured legacy spans without explicit non-model metadata, but exclude
+  // identified non-model wrappers and empty spans.
+  const eligible = uniqueSpans
+    .map((span) => ({ span, usage: extractReportedSpanUsage(span.attributes) }))
+    .filter(({ span, usage }) => isLegacyModelCallSpan(span, usage))
+
+  const eligibleKeys = new Set(
+    eligible.map(({ span }) => spanKey(span)).filter(Boolean)
+  )
+  let hasNestedCalls = false
+  for (const { span } of eligible) {
+    const key = spanKey(span)
+    if (!key) continue
+    const visited = new Set<string>([key])
+    let parentKey = parentKeyByKey.get(key) ?? null
+    while (parentKey && !visited.has(parentKey)) {
+      if (eligibleKeys.has(parentKey)) {
+        hasNestedCalls = true
+        break
+      }
+      visited.add(parentKey)
+      parentKey = parentKeyByKey.get(parentKey) ?? null
+    }
+    if (hasNestedCalls) break
+  }
+
+  const reported = eligible.map(({ usage }) => usage)
   const count = (key: keyof ReportedSpanUsage) =>
-    reported.length > 0 && reported.every((usage) => usage[key] !== null)
+    !hasNestedCalls &&
+    reported.length > 0 &&
+    reported.every((usage) => usage[key] !== null)
       ? reported.reduce((total, usage) => total + usage[key]!, 0)
       : null
   const totalTokens = count("totalTokens")
@@ -98,6 +245,7 @@ export function getLegacyTraceDetailUsageSummary(
         : null,
     reportedCalls: totals.length,
     modelCalls: reported.length,
+    unknownReason: hasNestedCalls ? "ambiguous_nested_generations" : null,
   }
 }
 

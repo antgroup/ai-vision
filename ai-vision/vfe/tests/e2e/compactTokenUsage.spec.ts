@@ -483,3 +483,200 @@ for (const fullyReported of [false, true]) {
     })
   })
 }
+
+for (const scenario of [
+  {
+    name: "unmeasured text_completion sibling",
+    spans: [
+      {
+        span_id: "root",
+        attributes: { "gen_ai.operation.name": "invoke_agent" },
+      },
+      {
+        span_id: "chat-1",
+        parent_span_id: "root",
+        attributes: {
+          "gen_ai.operation.name": "chat",
+          "gen_ai.request.model": "fixture-model",
+          "gen_ai.usage.input_tokens": 6,
+          "gen_ai.usage.output_tokens": 4,
+          "gen_ai.usage.total_tokens": 10,
+        },
+      },
+      {
+        span_id: "completion-2",
+        parent_span_id: "root",
+        attributes: { "gen_ai.operation.name": "text_completion" },
+      },
+    ],
+    headerAmount: "10 tokens",
+    headerBadges: ["Known subtotal", "1/2 reported"],
+    forbiddenHeader: ["Possible overlap"],
+    fields: { total: "Unknown", input: "Unknown", output: "Unknown" },
+    notes: [
+      "Known subtotal: 10 tokens; complete total unknown",
+      "1 / 2 calls reported total tokens",
+    ],
+  },
+  {
+    name: "unmeasured openinference LLM sibling",
+    spans: [
+      {
+        span_id: "root",
+        attributes: { "gen_ai.operation.name": "invoke_agent" },
+      },
+      {
+        span_id: "chat-1",
+        parent_span_id: "root",
+        attributes: {
+          "gen_ai.operation.name": "chat",
+          "gen_ai.request.model": "fixture-model",
+          "gen_ai.usage.input_tokens": 6,
+          "gen_ai.usage.output_tokens": 4,
+          "gen_ai.usage.total_tokens": 10,
+        },
+      },
+      {
+        span_id: "openinference-2",
+        parent_span_id: "root",
+        attributes: { "openinference.span.kind": "LLM" },
+      },
+    ],
+    headerAmount: "10 tokens",
+    headerBadges: ["Known subtotal", "1/2 reported"],
+    forbiddenHeader: ["Possible overlap"],
+    fields: { total: "Unknown", input: "Unknown", output: "Unknown" },
+    notes: [
+      "Known subtotal: 10 tokens; complete total unknown",
+      "1 / 2 calls reported total tokens",
+    ],
+  },
+  {
+    name: "non-model invoke_agent wrapper repeating child usage",
+    spans: [
+      {
+        span_id: "root",
+        attributes: {
+          "gen_ai.operation.name": "invoke_agent",
+          "gen_ai.usage.input_tokens": 6,
+          "gen_ai.usage.output_tokens": 4,
+          "gen_ai.usage.total_tokens": 10,
+        },
+      },
+      {
+        span_id: "tool-wrapper",
+        parent_span_id: "root",
+        attributes: {
+          "gen_ai.operation.name": "execute_tool",
+          "gen_ai.usage.input_tokens": 6,
+          "gen_ai.usage.output_tokens": 4,
+          "gen_ai.usage.total_tokens": 10,
+        },
+      },
+      {
+        span_id: "chat-1",
+        parent_span_id: "tool-wrapper",
+        attributes: {
+          "gen_ai.operation.name": "chat",
+          "gen_ai.request.model": "fixture-model",
+          "gen_ai.usage.input_tokens": 6,
+          "gen_ai.usage.output_tokens": 4,
+          "gen_ai.usage.total_tokens": 10,
+        },
+      },
+    ],
+    headerAmount: "10 tokens",
+    headerBadges: [],
+    forbiddenHeader: ["Known subtotal", "Possible overlap", "20 tokens"],
+    fields: { total: "10", input: "6", output: "4" },
+    notes: ["1 / 1 call reported total tokens"],
+  },
+  {
+    name: "nested chat spans preserve possible overlap",
+    spans: [
+      {
+        span_id: "root",
+        attributes: { "gen_ai.operation.name": "invoke_agent" },
+      },
+      {
+        span_id: "parent-chat",
+        parent_span_id: "root",
+        attributes: {
+          "gen_ai.operation.name": "chat",
+          "gen_ai.request.model": "fixture-model",
+          "gen_ai.usage.input_tokens": 6,
+          "gen_ai.usage.output_tokens": 4,
+          "gen_ai.usage.total_tokens": 10,
+        },
+      },
+      {
+        span_id: "child-chat",
+        parent_span_id: "parent-chat",
+        attributes: {
+          "gen_ai.operation.name": "chat",
+          "gen_ai.request.model": "fixture-model",
+          "gen_ai.usage.input_tokens": 6,
+          "gen_ai.usage.output_tokens": 4,
+          "gen_ai.usage.total_tokens": 10,
+        },
+      },
+    ],
+    headerAmount: "20 tokens",
+    headerBadges: ["Known subtotal", "Possible overlap"],
+    forbiddenHeader: ["1/2 reported"],
+    fields: { total: "Unknown", input: "Unknown", output: "Unknown" },
+    notes: [
+      "Known subtotal: 20 tokens; complete total unknown",
+      "2 / 2 calls reported total tokens",
+      uiText("en-US", "nativeSpanUsage.overlappingReportedUsage"),
+    ],
+  },
+]) {
+  test(`legacy coverage and nesting: ${scenario.name}`, async ({ page }) => {
+    const query = await setup(page, "en-US", "light")
+    await page.route(`${endpoint}/trace/${trace.traceId}/detail?*`, (route) =>
+      route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            ...trace,
+            semantics: undefined,
+            spans: scenario.spans.map((span) => ({
+              ...trace.spans[0],
+              parent_span_id: undefined,
+              ...span,
+            })),
+          },
+        },
+      })
+    )
+    await page.goto(`/trace?${query}`)
+    await page.getByText("Fully reported usage", { exact: true }).click()
+    const dialog = page.getByRole("dialog", {
+      name: uiText("en-US", "traceLabels.traceDetail"),
+      exact: true,
+    })
+    const details = dialog.getByRole("button", {
+      name: uiText("en-US", "nativeSpanUsage.breakdown"),
+      exact: true,
+    })
+    const header = details.locator("..").locator("..")
+    await expect(header).toContainText(scenario.headerAmount)
+    for (const badge of scenario.headerBadges)
+      await expect(header).toContainText(badge)
+    for (const forbidden of scenario.forbiddenHeader)
+      await expect(header).not.toContainText(forbidden)
+
+    await details.focus()
+    const tooltip = page.locator('[data-slot="tooltip-content"]')
+    await expect(tooltip).toBeVisible()
+    for (const [field, value] of Object.entries(scenario.fields)) {
+      const label = tooltip
+        .locator("dl")
+        .first()
+        .getByText(uiText("en-US", `nativeSpanUsage.${field}`), { exact: true })
+      await expect(label.locator("+ dd")).toHaveText(value)
+    }
+    for (const note of scenario.notes) await expect(tooltip).toContainText(note)
+  })
+}
