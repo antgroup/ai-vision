@@ -406,6 +406,10 @@ _STATIC_EXEC = re.compile(
 _INLINE_STATIC_EXEC = re.compile(
     rf'text\s*\(\s*\(\s*await\s+{_STATIC_EXEC_CALL}\s*\)\s*\.output\s*\)\s*;?'
 )
+_DESTRUCTURED_STATIC_EXEC = re.compile(
+    rf'(?:const|let)\s+\{{\s*output\s*\}}\s*=\s*await\s+{_STATIC_EXEC_CALL}'
+    r'\s*[;\r\n\u2028\u2029]\s*text\s*\(\s*output\s*\)\s*;?'
+)
 _MAIN_STATIC_EXEC = re.compile(
     rf'async\s+function\s+main\s*\(\s*\)\s*\{{\s*return[^\S\r\n\u2028\u2029]+'
     rf'await\s+{_STATIC_EXEC_CALL}\s*;?\s*\}}'
@@ -479,6 +483,7 @@ def _shell_command(value: object, attributes: dict) -> object:
         match = (
             _STATIC_EXEC.fullmatch(source)
             or _INLINE_STATIC_EXEC.fullmatch(source)
+            or _DESTRUCTURED_STATIC_EXEC.fullmatch(source)
             or _MAIN_STATIC_EXEC.fullmatch(source)
         )
         if match is not None:
@@ -558,8 +563,12 @@ def _is_single_read_shell_wrapper(argv: list[str]) -> bool:
     )
 
 
-def _is_literal_read_setup(segment: str) -> bool:
+def _is_literal_read_setup(segment: str, operator: str) -> bool:
     tokens = _shell_tokens(segment, require_complete=True)
+    if tokens == ["set", "-e"]:
+        return operator in {"&&", ";", "\n"}
+    if operator != "&&":
+        return False
     return tokens in (["true"], [":"]) or (
         len(tokens) == 2
         and tokens[0] == "cd"
@@ -568,11 +577,11 @@ def _is_literal_read_setup(segment: str) -> bool:
 
 
 def _single_read_argv(
-    argv: list[str], *, allow_shell_wrapper: bool = True, after_and: bool = False
+    argv: list[str], *, allow_shell_wrapper: bool = True, after_setup: bool = False
 ) -> str | None:
     if allow_shell_wrapper and _is_single_read_shell_wrapper(argv):
-        return _single_read_command(argv[2], allow_shell_wrapper=False, after_and=after_and)
-    if after_and or not argv:
+        return _single_read_command(argv[2], allow_shell_wrapper=False, after_setup=after_setup)
+    if after_setup or not argv:
         return None
     program, *paths = argv
     operands = _reader_operands(program.rsplit("/", 1)[-1], paths)
@@ -580,7 +589,7 @@ def _single_read_argv(
 
 
 def _single_read_command(
-    command: str, *, allow_shell_wrapper: bool = True, after_and: bool = False
+    command: str, *, allow_shell_wrapper: bool = True, after_setup: bool = False
 ) -> str | None:
     segments = [
         (segment, operator)
@@ -593,11 +602,7 @@ def _single_read_command(
     if not reader.strip() or operator not in {"", ";", "\n"}:
         return None
     if segments and (
-        not after_and
-        or not all(
-            operator == "&&" and _is_literal_read_setup(segment)
-            for segment, operator in segments
-        )
+        not after_setup or not all(_is_literal_read_setup(segment, operator) for segment, operator in segments)
     ):
         return None
     reader = re.sub(r"\s+2>[ \t]*/dev/null\s*\Z", "", reader)
@@ -609,19 +614,19 @@ def _single_read_command(
     elif re.search(r"[;|&<>\r\n`]|\$\(", reader):
         return None
     return _single_read_argv(
-        argv, allow_shell_wrapper=allow_shell_wrapper, after_and=after_and and not segments
+        argv, allow_shell_wrapper=allow_shell_wrapper, after_setup=after_setup and not segments
     )
 
 
-def _has_single_read(attributes: dict, name: str, *, after_and: bool = False) -> bool:
-    """A single-file Skill reader, optionally required to follow literal && setup."""
+def _has_single_read(attributes: dict, name: str, *, after_setup: bool = False) -> bool:
+    """A single-file Skill reader, optionally required to follow literal shell setup."""
     for value in _argument_values(attributes):
         command = _shell_command(value, attributes)
         if isinstance(command, str):
-            reader = _single_read_command(command, after_and=after_and)
+            reader = _single_read_command(command, after_setup=after_setup)
         elif isinstance(command, list) and all(isinstance(token, str) for token in command):
-            reader = _single_read_argv(command, after_and=after_and)
-        elif command is None and not after_and:
+            reader = _single_read_argv(command, after_setup=after_setup)
+        elif command is None and not after_setup:
             reader = _path_reader_name(value, attributes)
         else:
             continue
@@ -710,7 +715,7 @@ def _skill_read_outcome(
     single_read = _has_single_read(attributes, name)
     result = tool_span_outcome(span, codex_shell=codex_shell, require_exit_for_success=shell)
     confirmed = result == "ok" and (
-        single_read or _has_single_read(attributes, name, after_and=True)
+        single_read or _has_single_read(attributes, name, after_setup=True)
     )
     if _error_names_read(span, name, allow_combined=not confirmed, codex_shell=codex_shell):
         return "error"

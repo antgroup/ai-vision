@@ -182,12 +182,16 @@ marked the span `agentic.tool.derived` and redacted the arguments. A reader tool
 with a single path argument fails as a whole read; on explicit success, returned
 file text is not treated as stderr. A read is confirmed by explicit success from
 a direct reader tool, or by exit zero for a supported single-file shell reader
-running alone or as the final step after literal `&&` setup. A final semicolon,
-standalone comments, and discarding stderr to `/dev/null` do not change that
-proof. Success of a subsequent command, background process, pipeline, or
+running alone or as the final step after literal setup. Supported setup includes
+`cd . &&` and `set -e` followed by `&&`, a semicolon, or a newline. A final
+semicolon, standalone comments, and discarding stderr to `/dev/null` do not
+change that proof. Success of a subsequent command, background process, pipeline, or
 zero-line/zero-byte reader does not establish the file was read. OpenCode
 preserves the runtime's `code.tool.exit_code`, including zero. A collector-marked
 physical read with missing or redacted arguments retains its explicit outcome.
+The Codex static `exec` wrapper can pass the wrapped call's output to `text`
+through direct access or the single `{output}` destructuring form. The command
+must still be literal, with no additional tool calls in the wrapper.
 Codex also keeps the `agentic.skill.invocation.source` classification outside
 the redacted payload. A known `command_path_fallback` alone cannot establish
 usage or retain a collector-generated Skill tag. Older redacted synthetic

@@ -535,6 +535,13 @@ class ScanSkillWindowTests(SimpleTestCase):
             (command, False, "OK", 0, 0),
             (command, -1, "OK", 0, 1),
             (command, 0, "ERROR", 0, 1),
+            (f"set -e; {command}", 0, "OK", 1, 0),
+            (f"set -e\n{command}", 0, "OK", 1, 0),
+            (f"set -e; {command}", None, "OK", 0, 0),
+            (f"set -e; {command} || true", 0, "OK", 0, 0),
+            (f"set -e; true || {command}", 0, "OK", 0, 0),
+            (f"set -e; {command}; true", 0, "OK", 0, 0),
+            (f"set --; {command}", 0, "OK", 0, 0),
             (f"true || {command}", 0, "OK", 0, 0),
         ):
             with self.subTest(args=args, exit_code=exit_code, status=status):
@@ -547,8 +554,11 @@ class ScanSkillWindowTests(SimpleTestCase):
                     "gen_ai.tool.call.result": "# Deploy",
                     "code.tool.exit_code": exit_code,
                 }
-                overview = _scan_skill_window([_trace("t", [span])], "OpenCode")["overview"]
-                self.assertEqual((overview["calls"], overview["failedReads"]), (calls, failures))
+                result = _scan_skill_window([_trace("t", [span])], "OpenCode")
+                self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (calls, failures))
+                if calls:
+                    [history] = result["skills"][0]["recentCalls"]
+                    self.assertEqual((history["spanId"], history["status"]), ("bash", "ok"))
                 self.assertEqual(trace_skill_tag_changes([span]), (["skill:deploy"] if calls else [], set()))
 
     def test_exit_zero_proves_only_a_standalone_or_guaranteed_final_read(self):
@@ -641,6 +651,8 @@ class ScanSkillWindowTests(SimpleTestCase):
             f"const result = await tools.exec_command({{{options}, {command},}}); text(result.output);",
             f"text((await tools.exec_command({{{command}}})).output);",
             f"async function main() {{\n  return await tools.exec_command({{{command}}});\n}}",
+            f"const {{output}} = await tools.exec_command({{{command}}}); text(output);",
+            f"let {{ output }} = await tools.exec_command({{{options}, {command},}})\ntext(output)",
         ):
             with self.subTest(source=source):
                 span = _native_skill_span("read", "root", "deploy")
@@ -660,8 +672,26 @@ class ScanSkillWindowTests(SimpleTestCase):
                     ])
                     result = _scan_skill_window([_trace("t", [span])], "Codex")
                     self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (1 - code, code))
+                    [history] = result["skills"][0]["recentCalls"]
+                    self.assertEqual((history["spanId"], history["status"]), ("read", "ok" if code == 0 else "error"))
                     tags = (["skill:deploy"], set()) if code == 0 else ([], {"skill:deploy"})
                     self.assertEqual(trace_skill_tag_changes([span]), tags)
+
+        for source in (
+            f"const {{output}} = await tools.exec_command({{{command} + suffix}}); text(output);",
+            f"const {{output}} = await tools.exec_command({{{command}}}); await tools.exec_command({{cmd: 'true'}}); text(output);",
+        ):
+            with self.subTest(source=source):
+                span = _native_skill_span("read", "root", "deploy")
+                span["attributes"].update({
+                    "agentic.tool.raw_name": "exec",
+                    "agentic.tool.derived": True,
+                    "gen_ai.tool.call.arguments": json.dumps(source),
+                    "gen_ai.tool.call.result": "Exit code: 0\nOutput:\n",
+                })
+                result = _scan_skill_window([_trace("t", [span])], "Codex")
+                self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (0, 0))
+                self.assertEqual(trace_skill_tag_changes([span]), ([], {"skill:deploy"}))
 
         for fields in (
             f"yield_time_ms: timeout, {command}",

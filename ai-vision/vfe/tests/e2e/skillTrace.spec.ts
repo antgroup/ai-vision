@@ -106,6 +106,7 @@ test("Skill preview links to successful Codex, OpenCode and framework entry read
     "opencode-bash",
     "framework-read",
     "wrapped-read",
+    "destructured-read",
   ].map((id) => {
     const path = `skills/${id}/SKILL.md`
     const command = `cat ${path}`
@@ -130,12 +131,21 @@ test("Skill preview links to successful Codex, OpenCode and framework entry read
         { filePath: `/project/.agents/${path}` },
         `# Troubleshooting\n3: cat: /project/.agents/${path}: No such file or directory`,
       ],
-      "opencode-bash": ["bash", { command }, "# OpenCode Skill"],
+      "opencode-bash": [
+        "bash",
+        { command: `set -e; ${command}` },
+        "# OpenCode Skill",
+      ],
       "framework-read": ["read_file", { file_path: path }, "# Framework Skill"],
       "wrapped-read": [
         "exec",
         `// Read the entry.\nasync function main() {\n  return await tools.exec_command({cmd: "${command}"});\n}`,
         JSON.stringify([{ type: "input_text", text: shellOutput }]),
+      ],
+      "destructured-read": [
+        "exec",
+        `const {output} = await tools.exec_command({cmd: "${command}"}); text(output);`,
+        shellOutput,
       ],
     }
     const [tool, args, output] = outputs[id]
@@ -152,6 +162,13 @@ test("Skill preview links to successful Codex, OpenCode and framework entry read
         "gen_ai.tool.call.arguments": JSON.stringify(args),
         "gen_ai.tool.call.result": output,
         ...(tool === "bash" ? { "code.tool.exit_code": 0 } : {}),
+        ...(id === "destructured-read"
+          ? {
+              "agentic.tool.type": "skill",
+              "agentic.tool.derived": true,
+              "agentic.tool.name": id,
+            }
+          : {}),
       },
     }
   })
@@ -175,6 +192,19 @@ test("Skill preview links to successful Codex, OpenCode and framework entry read
       trace.spans[0],
       ...spans,
       unconfirmed,
+      {
+        ...source,
+        span_id: "skipped-bash",
+        name: "bash",
+        status: { code: "OK", message: "" },
+        attributes: {
+          "gen_ai.span.kind": "TOOL",
+          "gen_ai.tool.call.name": "bash",
+          "gen_ai.tool.call.arguments":
+            '{"command":"set -e; true || cat skills/skipped-bash/SKILL.md"}',
+          "code.tool.exit_code": 0,
+        },
+      },
       {
         ...unconfirmed,
         span_id: "zero-read",
@@ -207,7 +237,12 @@ test("Skill preview links to successful Codex, OpenCode and framework entry read
   await expect(summary).toBeVisible()
   const showAll = summary.getByRole("button", { name: "Show all", exact: true })
   await showAll.click()
-  for (const name of ["unconfirmed-read", "zero-read", "redacted-fallback"]) {
+  for (const name of [
+    "unconfirmed-read",
+    "skipped-bash",
+    "zero-read",
+    "redacted-fallback",
+  ]) {
     await expect(summary.getByRole("cell", { name, exact: true })).toHaveCount(
       0
     )

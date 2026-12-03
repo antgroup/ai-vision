@@ -97,6 +97,8 @@ test("the Codex static exec wrapper exposes a linked physical reader, not a logi
     `// Read the skill instructions.\n/* Load entry. */\nconst result = await tools.exec_command({${options}, ${command},}); text(result.output);`,
     `text((await tools.exec_command({${command}})).output);`,
     `async function main() {\n  return await tools.exec_command({${command}});\n}`,
+    `const {output} = await tools.exec_command({${command}}); text(output);`,
+    `let { output } = await tools.exec_command({${options}, ${command},})\ntext(output)`,
   ]) {
     const wrapped = {
       ...read,
@@ -120,6 +122,7 @@ test("the Codex static exec wrapper exposes a linked physical reader, not a logi
     })
     assert.equal(resolveSkillRelatedSpans(call, [call, wrapped]).read, wrapped)
     assert.equal(resolveSkillRelatedSpans(wrapped, [call, wrapped]).call, call)
+    assert.deepEqual(resolveCountedSkillSpans([wrapped]).counted, [wrapped])
     const failed = {
       ...wrapped,
       attributes: {
@@ -141,6 +144,8 @@ test("the Codex static exec wrapper exposes a linked physical reader, not a logi
     `text((await tools.exec_command({${command} + suffix})).output);`,
     `async function main() { return await tools.exec_command({${command} + suffix}); }`,
     `async function main() { return\nawait tools.exec_command({${command}}); }`,
+    `const {output} = await tools.exec_command({${command} + suffix}); text(output);`,
+    `const {output} = await tools.exec_command({${command}}); await tools.exec_command({cmd: 'true'}); text(output);`,
     'tools.exec_command({cmd: "cat skills/data-retention/SKILL.md" + suffix});',
     `tools.exec_command({yield_time_ms: timeout, ${command}});`,
     `tools.exec_command({...options, ${command}});`,
@@ -193,6 +198,13 @@ test("OpenCode Bash uses the reported exit code without trusting aggregate succe
     [command, false, "OK", "unknown"],
     [command, -1, "OK", "error"],
     [command, 0, "ERROR", "error"],
+    [`set -e; ${command}`, 0, "OK", "ok"],
+    [`set -e\n${command}`, 0, "OK", "ok"],
+    [`set -e; ${command}`, undefined, "OK", "unknown"],
+    [`set -e; ${command} || true`, 0, "OK", "unknown"],
+    [`set -e; true || ${command}`, 0, "OK", "unknown"],
+    [`set -e; ${command}; true`, 0, "OK", "unknown"],
+    [`set --; ${command}`, 0, "OK", "unknown"],
     [`true || ${command}`, 0, "OK", "unknown"],
   ] as const) {
     const span = {

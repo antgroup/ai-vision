@@ -355,6 +355,9 @@ const STATIC_EXEC = new RegExp(
 const INLINE_STATIC_EXEC = new RegExp(
   String.raw`^text\s*\(\s*\(\s*await\s+${STATIC_EXEC_CALL}\s*\)\s*\.output\s*\)\s*;?$`
 )
+const DESTRUCTURED_STATIC_EXEC = new RegExp(
+  String.raw`^(?:const|let)\s+\{\s*output\s*\}\s*=\s*await\s+${STATIC_EXEC_CALL}\s*[;\r\n\u2028\u2029]\s*text\s*\(\s*output\s*\)\s*;?$`
+)
 const MAIN_STATIC_EXEC = new RegExp(
   String.raw`^async\s+function\s+main\s*\(\s*\)\s*\{\s*return[^\S\r\n\u2028\u2029]+await\s+${STATIC_EXEC_CALL}\s*;?\s*\}$`
 )
@@ -367,6 +370,7 @@ function staticExecCommand(source: string): string | null {
   const literal = (
     STATIC_EXEC.exec(code) ??
     INLINE_STATIC_EXEC.exec(code) ??
+    DESTRUCTURED_STATIC_EXEC.exec(code) ??
     MAIN_STATIC_EXEC.exec(code)
   )?.groups?.command
   if (!literal) return null
@@ -385,8 +389,11 @@ function isSingleReadShellWrapper(argv: string[]): boolean {
   )
 }
 
-function isLiteralReadSetup(segment: string): boolean {
+function isLiteralReadSetup(segment: string, operator: string): boolean {
   const [command, ...args] = shellTokens(segment, true)
+  if (command === "set" && args.length === 1 && args[0] === "-e")
+    return operator === "&&" || operator === ";" || operator === "\n"
+  if (operator !== "&&") return false
   return command === "cd"
     ? args.length === 1 && LITERAL_SHELL_WORD.test(args[0])
     : (command === "true" || command === ":") && args.length === 0
@@ -395,14 +402,14 @@ function isLiteralReadSetup(segment: string): boolean {
 function singleReadArgv(
   argv: string[],
   allowShellWrapper = true,
-  afterAnd = false
+  afterSetup = false
 ): string | null {
   const [executable, ...operands] = argv
   const program = executable?.split("/").at(-1) ?? ""
   if (allowShellWrapper && isSingleReadShellWrapper(argv)) {
-    return singleReadCommand(operands[1], false, afterAnd)
+    return singleReadCommand(operands[1], false, afterSetup)
   }
-  if (afterAnd) return null
+  if (afterSetup) return null
 
   let paths = operands
   if (program === "head" || program === "tail") {
@@ -457,7 +464,7 @@ function singleReadArgv(
 function singleReadCommand(
   command: string,
   allowShellWrapper = true,
-  afterAnd = false
+  afterSetup = false
 ): string | null {
   const segments = splitUnquotedOperators(command.trim()).filter(
     ({ segment, operator }) =>
@@ -468,10 +475,9 @@ function singleReadCommand(
     return null
   if (
     segments.length &&
-    (!afterAnd ||
-      !segments.every(
-        ({ segment, operator }) =>
-          operator === "&&" && isLiteralReadSetup(segment)
+    (!afterSetup ||
+      !segments.every(({ segment, operator }) =>
+        isLiteralReadSetup(segment, operator)
       ))
   )
     return null
@@ -483,7 +489,7 @@ function singleReadCommand(
   } else if (/[;|&<>\r\n`]|\$\(/.test(reader)) {
     return null
   }
-  return singleReadArgv(argv, allowShellWrapper, afterAnd && !segments.length)
+  return singleReadArgv(argv, allowShellWrapper, afterSetup && !segments.length)
 }
 
 /** Decoded argument payloads: an envelope object, argv, or raw text. */
@@ -571,31 +577,31 @@ function carriesShellCommand(attrs: Record<string, unknown>): boolean {
 function singleReadPayload(
   payload: unknown,
   attrs: Record<string, unknown>,
-  afterAnd = false
+  afterSetup = false
 ): string | null {
   // The skill read alone: a single direct SKILL.md operand of a shell reader,
   // or a reader tool's pure SKILL.md path argument.
   const command = shellCommand(payload, attrs)
-  if (command === null && !afterAnd) {
+  if (command === null && !afterSetup) {
     return pathReaderEntry(payload, attrs)?.name ?? null
   }
   if (typeof command === "string")
-    return singleReadCommand(command, true, afterAnd)
+    return singleReadCommand(command, true, afterSetup)
   if (
     Array.isArray(command) &&
     command.every((arg): arg is string => typeof arg === "string")
   )
-    return singleReadArgv(command, true, afterAnd)
+    return singleReadArgv(command, true, afterSetup)
   return null
 }
 
 function hasSingleRead(
   attrs: Record<string, unknown>,
   name: string,
-  afterAnd = false
+  afterSetup = false
 ): boolean {
   return argumentValues(attrs).some(
-    (payload) => singleReadPayload(payload, attrs, afterAnd) === name
+    (payload) => singleReadPayload(payload, attrs, afterSetup) === name
   )
 }
 
