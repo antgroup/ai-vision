@@ -557,6 +557,7 @@ export function NativeSessionDetailPanel({
   const {
     data: ioData,
     isLoading: ioLoading,
+    isFetching: ioFetching,
     error: ioError,
     refetch: refetchIO,
   } = useQuery({
@@ -739,9 +740,8 @@ export function NativeSessionDetailPanel({
     }
   }, [scrollToTurn, traces, focusTraceId])
 
-  const queryError = sessionError || tracesError || ioError
-  const isLoading =
-    sessionLoading || (traceIds.length > 0 && (tracesLoading || ioLoading))
+  const queryError = sessionError || tracesError
+  const isLoading = sessionLoading || (traceIds.length > 0 && tracesLoading)
 
   if (isLoading && !queryError) return <SessionLoadingSkeleton />
 
@@ -767,8 +767,7 @@ export function NativeSessionDetailPanel({
               size="sm"
               onClick={() => {
                 if (tracesError) void refetchTraces()
-                if (ioError) void refetchIO()
-                if (!tracesError && !ioError) void refetch()
+                if (!tracesError) void refetch()
               }}
             >
               {t("common.retry")}
@@ -1034,6 +1033,31 @@ export function NativeSessionDetailPanel({
             matched: matchedTraceIds.length,
             total: session.traceCount,
           })}
+        </div>
+      )}
+
+      {(ioLoading || ioError) && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-6 py-3 text-sm text-muted-foreground"
+        >
+          <span>
+            {t(
+              ioError
+                ? "traceLabels.sessionIOUnavailable"
+                : "traceLabels.sessionIOLoading"
+            )}
+          </span>
+          {ioError && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={ioFetching}
+              onClick={() => void refetchIO()}
+            >
+              {t("common.retry")}
+            </Button>
+          )}
         </div>
       )}
 

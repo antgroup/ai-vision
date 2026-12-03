@@ -215,21 +215,31 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
         },
       })
     )
-    await page.route("**/api/v1/spaces/space-a/signoz/traces/io", (route) =>
-      route.fulfill({
-        json: {
-          code: 0,
-          data: {
-            data: [
-              {
-                id: "detail-trace",
-                input: "Question",
-                output: "Answer",
-              },
-            ],
+    const pendingIO = Promise.withResolvers<void>()
+    let ioAvailable = false
+    await page.route(
+      "**/api/v1/spaces/space-a/signoz/traces/io",
+      async (route) => {
+        await pendingIO.promise
+        if (!ioAvailable)
+          return route.fulfill({
+            json: { code: 3036, message: "Trace IO exceeds response capacity" },
+          })
+        return route.fulfill({
+          json: {
+            code: 0,
+            data: {
+              data: [
+                {
+                  id: "detail-trace",
+                  input: "Question",
+                  output: "Answer",
+                },
+              ],
+            },
           },
-        },
-      })
+        })
+      }
     )
     await page.route(
       "**/api/v1/spaces/space-a/signoz/sessions/usage",
@@ -274,6 +284,40 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
       const summary = drawer.locator("[data-cost-summary]")
       await expect(summary).toBeVisible()
       await expect(summary).toContainText(scenario.amount)
+      if (scenario.name === "reported zero") {
+        // Summary and turns remain usable before a slow IO response arrives.
+        await expect(drawer.getByTestId("native-session-turn")).toContainText(
+          "Cost detail source"
+        )
+        await expect(drawer).toContainText(
+          uiText(language, "traceLabels.sessionIOLoading")
+        )
+        pendingIO.resolve()
+        const unavailable = uiText(language, "traceLabels.sessionIOUnavailable")
+        await expect(drawer).toContainText(unavailable, { timeout: 15000 })
+        await expect(summary).toBeVisible()
+        await expect(drawer.getByTestId("native-session-turn")).toBeVisible()
+        await expect(drawer).not.toContainText(
+          uiText(language, "traceLabels.sessionLoadFailed")
+        )
+        expect(usageRequests).toEqual([])
+        await page.screenshot({
+          path: info.outputPath(`session-io-unavailable-${language}.png`),
+          animations: "disabled",
+        })
+        ioAvailable = true
+        await drawer
+          .getByRole("button", {
+            name: uiText(language, "common.retry"),
+            exact: true,
+          })
+          .click()
+        await expect(drawer).not.toContainText(unavailable)
+        await expect(drawer.getByTestId("native-session-turn")).toContainText(
+          "Answer"
+        )
+        await expect(summary).toBeVisible()
+      }
       const trigger = summary.locator("[data-cost-details-trigger]")
       await trigger.focus()
       await page.keyboard.press("Enter")

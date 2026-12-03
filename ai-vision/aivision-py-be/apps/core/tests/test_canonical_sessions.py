@@ -259,6 +259,34 @@ class CanonicalSessionReadModelTests(SimpleTestCase):
                 self.assertNotIn("projection_context", result["meta"])
 
     @override_settings(AIVISION_QUERY_MODE="auto")
+    def test_detail_and_batch_reject_overlapping_known_and_unknown_cost_calls(self):
+        self.payload["meta"]["limit"] = 1
+        coverage = self.payload["data"][0]["traces"][0]["usage"]["costCoverage"]
+        self.assertEqual(coverage["unknownCalls"], 1)
+        coverage.update(knownCostCalls=1, knownSubtotal="12.34")
+        operations = (
+            lambda: self.provider.get_session_detail(SessionDetailQuery(self.space, None, self.params, "session")),
+            lambda: self.provider.get_session_usage_batch(SessionUsageBatchQuery(self.space, None, self.params, ["session"])),
+        )
+        for operation in operations:
+            with self.subTest(operation=operation), self.assertRaises(TraceQueryServiceError) as error:
+                operation()
+            self.assertEqual(error.exception.code, 3035)
+
+    @override_settings(AIVISION_QUERY_MODE="auto")
+    def test_unknown_cost_calls_can_retain_a_legitimate_partial_subtotal(self):
+        self.payload["meta"]["limit"] = 1
+        coverage = self.payload["data"][0]["traces"][0]["usage"]["costCoverage"]
+        coverage.update(knownSubtotal="12.34", partialCostSources={"manual": 1})
+        result = self.provider.get_session_detail(SessionDetailQuery(self.space, None, self.params, "session"))
+        item, = self.provider.get_session_usage_batch(SessionUsageBatchQuery(self.space, None, self.params, ["session"]))["data"]
+        self.assertEqual(result["usage"], item)
+        self.assertEqual(item["costCoverage"]["knownCostCalls"], 0)
+        self.assertEqual(item["costCoverage"]["unknownCalls"], 2)
+        self.assertEqual(item["costCoverage"]["knownSubtotal"], "12.34")
+        self.assertIsNone(item["usage"]["cost"]["total"])
+
+    @override_settings(AIVISION_QUERY_MODE="auto")
     def test_exact_lookup_rejects_substrings_extra_pages_and_incomplete_scope(self):
         mutations = {
             "substring": lambda p: [row.update(session_id="session-suffix") for row in [p["data"][0], *p["data"][0]["traces"]]],

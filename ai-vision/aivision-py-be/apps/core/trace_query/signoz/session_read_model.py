@@ -50,6 +50,8 @@ def _validate_cost_coverage(trace):
                 invalid("invalid canonical cost coverage count")
         elif default is None:
             _validate_amount(coverage.get(key))
+    if coverage.get("knownCostCalls", 0) + coverage.get("unknownCalls", 0) != calls:
+        invalid("inconsistent canonical cost coverage counts")
     for key in ("unknownReasons", "partialCostSources", "listPriceEquivalentSources", "listPriceEquivalentUnknownReasons"):
         counts = coverage.get(key, {})
         if not isinstance(counts, dict) or any(type(value) is not int or not 0 < value <= calls for value in counts.values()):
