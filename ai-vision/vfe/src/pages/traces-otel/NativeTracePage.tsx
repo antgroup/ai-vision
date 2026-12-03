@@ -64,7 +64,7 @@ import {
 import {
   formatNanoTimestamp,
   formatNanoDuration,
-  formatPreciseNanoDuration,
+  formatWholeSecondNanoDuration,
   formatUsage,
   extractMessageContent,
   parseTags,
@@ -2601,14 +2601,15 @@ function SessionTimeSpanDetails({
     <div className="space-y-1 tabular-nums">
       <div>
         {t("timeFilter.startTime")}:{" "}
-        {formatNanoTimestamp(start, language, "source")}
+        {formatNanoTimestamp(start, language, "seconds-offset")}
       </div>
       <div>
         {t("timeFilter.endTime")}:{" "}
-        {formatNanoTimestamp(end, language, "source")}
+        {formatNanoTimestamp(end, language, "seconds-offset")}
       </div>
       <div>
-        {t("sessionFilters.duration")}: {formatPreciseNanoDuration(start, end)}
+        {t("sessionFilters.duration")}:{" "}
+        {formatWholeSecondNanoDuration(start, end)}
       </div>
     </div>
   )

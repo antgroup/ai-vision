@@ -10,34 +10,32 @@ export function parseTimestampMs(value: string): number | null {
 export function formatNanoTimestamp(
   value: string | undefined,
   locale?: string,
-  precision: "seconds" | "source" = "seconds"
+  precision: "seconds" | "seconds-offset" = "seconds"
 ): string {
   if (!value) return "-"
-  if (precision === "source") {
+  if (precision === "seconds-offset") {
     const nanos = parseTimestampNs(value)
     if (nanos === null) return "-"
-    const fraction =
-      ((nanos % 1_000_000_000n) + 1_000_000_000n) % 1_000_000_000n
-    const date = new Date(Number((nanos - fraction) / 1_000_000n))
-    const formatter = new Intl.DateTimeFormat(locale, {
+    const date = new Date(Number(nanos / 1_000_000n))
+    const timestamp = new Intl.DateTimeFormat(locale, {
       year: "numeric",
       month: "numeric",
       day: "numeric",
-      hour: "numeric",
-      minute: "numeric",
-      second: "numeric",
-      fractionalSecondDigits: fraction ? 3 : undefined,
-      timeZoneName: "short",
-    })
-    // Intl supports at most three fractional digits. Keep the source precision.
-    return formatter
-      .formatToParts(date)
-      .map((part) =>
-        part.type === "fractionalSecond"
-          ? fraction.toString().padStart(9, "0").replace(/0+$/, "")
-          : part.value
-      )
-      .join("")
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    }).format(date)
+    // The time filter uses the browser's local zone. Locale controls wording,
+    // never the zone; compute its offset at this instant (including DST).
+    const offset = -date.getTimezoneOffset()
+    const hours = Math.floor(Math.abs(offset) / 60)
+    const minutes = Math.abs(offset) % 60
+    const zone =
+      offset === 0
+        ? "UTC"
+        : `UTC${offset < 0 ? "-" : "+"}${hours}${minutes ? `:${String(minutes).padStart(2, "0")}` : ""}`
+    return `${timestamp} ${zone}`
   }
   const ms = parseTimestampMs(value)
   if (ms === null) return "-"
@@ -106,37 +104,26 @@ export function formatNanoDuration(
   return formatDurationMs(nanoDurationMs(startNano, endNano))
 }
 
-export function formatPreciseNanoDuration(
+export function formatWholeSecondNanoDuration(
   start: string | undefined,
   end: string | undefined
 ): string {
   const nanos = nanoDuration(start, end)
   if (nanos === null) return "-"
   const totalSeconds = nanos / 1_000_000_000n
-  if (totalSeconds === 0n) {
-    return `${formatDecimal(nanos, 6)}ms`
-  }
+  if (totalSeconds === 0n) return nanos === 0n ? "0s" : "<1s"
   const days = totalSeconds / 86400n
   const hours = (totalSeconds / 3600n) % 24n
   const minutes = (totalSeconds / 60n) % 60n
-  const nanosWithinMinute = nanos % 60_000_000_000n
+  const seconds = totalSeconds % 60n
   return [
     days && `${days}d`,
     hours && `${hours}h`,
     minutes && `${minutes}m`,
-    nanosWithinMinute && `${formatDecimal(nanosWithinMinute, 9)}s`,
+    seconds && `${seconds}s`,
   ]
     .filter(Boolean)
     .join(" ")
-}
-
-function formatDecimal(nanos: bigint, fractionDigits: number): string {
-  const divisor = 10n ** BigInt(fractionDigits)
-  const fraction = nanos % divisor
-  const whole = nanos / divisor
-  return fraction
-    ? `${whole}.${fraction.toString().padStart(fractionDigits, "0").replace(/0+$/, "")}`
-    : whole.toString()
 }
 
 export function formatTokens(value: unknown): string {

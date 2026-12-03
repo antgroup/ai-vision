@@ -16,7 +16,7 @@ import { reportedTotal } from "../src/components/traces-otel/usage.ts"
 import {
   formatDurationMs,
   formatNanoDuration,
-  formatPreciseNanoDuration,
+  formatWholeSecondNanoDuration,
   nanoDurationMs,
   formatUsage,
 } from "../src/components/traces-otel/format.ts"
@@ -91,26 +91,33 @@ test("native trace durations preserve short units and compact long spans", () =>
   }
 })
 
-test("native timestamp pairs format compact and precise durations", () => {
+test("native timestamp pairs format compact and whole-second durations", () => {
   const start = "2026-10-16T00:00:00.123456789Z"
   const numericStart = "1792108800123456789"
   const cases: [string | undefined, string, string][] = [
     [undefined, "-", "-"],
     ["invalid", "-", "-"],
     ["2026-10-15T23:59:59Z", "-", "-"],
-    [start, "<1ms", "0ms"],
-    ["2026-10-16T00:00:00.123456790Z", "<1ms", "0.000001ms"],
-    ["2026-10-16T00:59:59.723456789Z", "1h", "59m 59.6s"],
-    ["2026-10-16T22:09:55.321456789Z", "22h 9m", "22h 9m 55.198s"],
+    [start, "<1ms", "0s"],
+    ["2026-10-16T00:00:00.123456790Z", "<1ms", "<1s"],
+    ["2026-10-16T00:59:59.723456789Z", "1h", "59m 59s"],
+    ["2026-10-16T22:09:55.321456789Z", "22h 9m", "22h 9m 55s"],
     ["2026-10-17T08:15:10.123456789+06:00", "1d 2h", "1d 2h 15m 10s"],
-    ["1792281600123456790", "2d", "2d 0.000000001s"],
+    ["1792281600123456790", "2d", "2d"],
   ]
+  assert.equal(
+    formatWholeSecondNanoDuration(
+      "2026-10-16T00:00:00.9Z",
+      "2026-10-16T00:00:01.1Z"
+    ),
+    "<1s"
+  )
   assert.equal(formatNanoDuration(undefined, start), "-")
-  assert.equal(formatPreciseNanoDuration(undefined, start), "-")
+  assert.equal(formatWholeSecondNanoDuration(undefined, start), "-")
   for (const [end, compact, precise] of cases) {
     for (const from of [start, numericStart]) {
       assert.equal(formatNanoDuration(from, end), compact, end)
-      assert.equal(formatPreciseNanoDuration(from, end), precise, end)
+      assert.equal(formatWholeSecondNanoDuration(from, end), precise, end)
     }
   }
 })
