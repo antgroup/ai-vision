@@ -350,8 +350,9 @@ class ReadModelTests(SimpleTestCase):
 
     def test_skill_evidence_upgrade_rejects_and_reprojects_old_tags(self):
         import hashlib
+        import json
         old_context = hashlib.sha256(
-            b'{"prices":[],"semantics":"native-trace-summary-v18-confirmed-skill-read-tags"}'
+            b'{"prices":[],"semantics":"native-trace-summary-v19-final-and-wrapped-skill-read-tags"}'
         ).hexdigest()
         self.payload['meta']['projection_context'] = old_context
         with self.assertRaises(TraceQueryServiceError) as error:
@@ -363,7 +364,9 @@ class ReadModelTests(SimpleTestCase):
         child = {**root, 'span_id': 'entry', 'parent_span_id': root['span_id'],
                  'status': {'code': 'OK'}, 'attributes': {
                      'gen_ai.span.kind': 'TOOL', 'gen_ai.tool.call.name': 'bash',
-                     'gen_ai.tool.call.arguments': '{"command":"set -e; cat skills/deploy/SKILL.md"}',
+                     'gen_ai.tool.call.arguments': json.dumps({
+                         'command': "set -e; sh -c 'set -e; cat skills/deploy/SKILL.md'",
+                     }),
                      'gen_ai.tool.call.result': '[REDACTED]',
                  }}
         snapshot.update(spans=[root, child], span_count=2)

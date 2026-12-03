@@ -8,6 +8,7 @@ Kept free of Django imports so the trace projection can use it on hot paths.
 
 import json
 import re
+from typing import Literal
 
 from .tool_outcome import codex_shell_text, tool_span_outcome
 
@@ -563,34 +564,40 @@ def _is_single_read_shell_wrapper(argv: list[str]) -> bool:
     )
 
 
-def _is_literal_read_setup(segment: str, operator: str) -> bool:
+_ReadAttribution = Literal["both", "success-only", "unattributed"]
+
+
+def _read_setup_attribution(segment: str, operator: str) -> _ReadAttribution:
     tokens = _shell_tokens(segment, require_complete=True)
-    if tokens == ["set", "-e"]:
-        return operator in {"&&", ";", "\n"}
-    if operator != "&&":
-        return False
-    return tokens in (["true"], [":"]) or (
+    if tokens == ["set", "-e"] and operator in {"&&", ";", "\n"}:
+        return "both"
+    literal_cd = (
         len(tokens) == 2
         and tokens[0] == "cd"
         and bool(_LITERAL_SHELL_WORD.fullmatch(tokens[1]))
     )
+    if operator == "&&" and (literal_cd or tokens in (["true"], [":"])):
+        return "success-only"
+    return "unattributed"
 
 
 def _single_read_argv(
-    argv: list[str], *, allow_shell_wrapper: bool = True, after_setup: bool = False
-) -> str | None:
+    argv: list[str], *, allow_shell_wrapper: bool = True
+) -> tuple[str, _ReadAttribution] | None:
     if allow_shell_wrapper and _is_single_read_shell_wrapper(argv):
-        return _single_read_command(argv[2], allow_shell_wrapper=False, after_setup=after_setup)
-    if after_setup or not argv:
+        return _single_read_command(argv[2], allow_shell_wrapper=False)
+    if not argv:
         return None
     program, *paths = argv
     operands = _reader_operands(program.rsplit("/", 1)[-1], paths)
-    return _skill_path_name(operands[0]) if operands and len(operands) == 1 else None
+    if operands and len(operands) == 1 and (name := _skill_path_name(operands[0])):
+        return name, "both"
+    return None
 
 
 def _single_read_command(
-    command: str, *, allow_shell_wrapper: bool = True, after_setup: bool = False
-) -> str | None:
+    command: str, *, allow_shell_wrapper: bool = True
+) -> tuple[str, _ReadAttribution] | None:
     segments = [
         (segment, operator)
         for segment, _conditional, operator in _split_unquoted_operators(command.strip())
@@ -601,10 +608,13 @@ def _single_read_command(
     reader, operator = segments.pop()
     if not reader.strip() or operator not in {"", ";", "\n"}:
         return None
-    if segments and (
-        not after_setup or not all(_is_literal_read_setup(segment, operator) for segment, operator in segments)
-    ):
-        return None
+    attribution = "both"
+    for segment, operator in segments:
+        setup = _read_setup_attribution(segment, operator)
+        if setup == "unattributed":
+            return None
+        if setup == "success-only":
+            attribution = setup
     reader = re.sub(r"\s+2>[ \t]*/dev/null\s*\Z", "", reader)
     tokens = _shell_tokens(reader, require_complete=True)
     argv = [_unquote(token) for token in tokens]
@@ -613,26 +623,30 @@ def _single_read_command(
             return None
     elif re.search(r"[;|&<>\r\n`]|\$\(", reader):
         return None
-    return _single_read_argv(
-        argv, allow_shell_wrapper=allow_shell_wrapper, after_setup=after_setup and not segments
-    )
+    read = _single_read_argv(argv, allow_shell_wrapper=allow_shell_wrapper)
+    if read is None:
+        return None
+    return (read[0], "success-only") if attribution == "success-only" else read
 
 
-def _has_single_read(attributes: dict, name: str, *, after_setup: bool = False) -> bool:
-    """A single-file Skill reader, optionally required to follow literal shell setup."""
+def _read_outcome_attribution(attributes: dict, name: str) -> _ReadAttribution:
+    """Which aggregate outcomes can be attributed to this entry reader."""
+    attribution = "unattributed"
     for value in _argument_values(attributes):
         command = _shell_command(value, attributes)
         if isinstance(command, str):
-            reader = _single_read_command(command, after_setup=after_setup)
+            reader = _single_read_command(command)
         elif isinstance(command, list) and all(isinstance(token, str) for token in command):
-            reader = _single_read_argv(command, after_setup=after_setup)
-        elif command is None and not after_setup:
-            reader = _path_reader_name(value, attributes)
+            reader = _single_read_argv(command)
+        elif command is None and _path_reader_name(value, attributes) == name:
+            return "both"
         else:
             continue
-        if reader == name:
-            return True
-    return False
+        if reader and reader[0] == name:
+            if reader[1] == "both":
+                return "both"
+            attribution = reader[1]
+    return attribution
 
 
 def _read_error_pattern(name: str) -> re.Pattern[str]:
@@ -712,16 +726,14 @@ def _skill_read_outcome(
     entry = _inferred_skill_read(attributes)
     if reported and (not entry or entry[0] != name) and not shell:
         return None
-    single_read = _has_single_read(attributes, name)
+    attribution = _read_outcome_attribution(attributes, name)
     result = tool_span_outcome(span, codex_shell=codex_shell, require_exit_for_success=shell)
-    confirmed = result == "ok" and (
-        single_read or _has_single_read(attributes, name, after_setup=True)
-    )
+    confirmed = result == "ok" and attribution != "unattributed"
     if _error_names_read(span, name, allow_combined=not confirmed, codex_shell=codex_shell):
         return "error"
     if confirmed:
         return "ok"
-    if result == "error" and single_read:
+    if result == "error" and attribution == "both":
         return "error"
     # Older hooks can label the physical Bash span as a Skill. Its reader
     # arguments must match that Skill name. When arguments are unavailable,

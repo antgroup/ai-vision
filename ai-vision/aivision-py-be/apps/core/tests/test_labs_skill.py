@@ -561,6 +561,42 @@ class ScanSkillWindowTests(SimpleTestCase):
                     self.assertEqual((history["spanId"], history["status"]), ("bash", "ok"))
                 self.assertEqual(trace_skill_tag_changes([span]), (["skill:deploy"] if calls else [], set()))
 
+    def test_opencode_redacted_failure_requires_attribution_to_the_entry_reader(self):
+        reader = "cat skills/deploy/SKILL.md 2>/dev/null"
+        for command, expected in (
+            (reader, 1),
+            (f"set -e; {reader}", 1),
+            (f"set -e\n{reader}", 1),
+            (f"set -e && {reader}", 1),
+            (f"sh -c 'set -e; {reader}'", 1),
+            (f"set -e; sh -c 'set -e; {reader}'", 1),
+            (f"set -e; false; {reader}", 0),
+            (f"cd /missing && {reader}", 0),
+            (f"set -e; cd /missing && {reader}", 0),
+            (f"cd /missing && sh -c 'set -e; {reader}'", 0),
+            (f"set -e; {reader} || false", 0),
+            (f"set -e; {reader}; false", 0),
+        ):
+            with self.subTest(command=command):
+                span = _skill_span("physical-read", "root", "deploy")
+                span["status"] = {"code": "ERROR"}
+                span["attributes"] = {
+                    **TOOL,
+                    "gen_ai.tool.name": "bash",
+                    "gen_ai.tool.call.arguments": json.dumps({"command": command}),
+                    "gen_ai.tool.call.result": "[REDACTED]",
+                    "code.tool.exit_code": 1,
+                }
+                result = _scan_skill_window([_trace("t", [span])], "OpenCode")
+                self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (0, expected))
+                if expected:
+                    [history] = result["skills"][0]["recentCalls"]
+                    self.assertEqual((history["traceId"], history["spanId"], history["status"]), ("t", "physical-read", "error"))
+                    self.assertTrue(history["failedRead"])
+                else:
+                    self.assertEqual(result["skills"], [])
+                self.assertEqual(trace_skill_tag_changes([span]), ([], set()))
+
     def test_exit_zero_proves_only_a_standalone_or_guaranteed_final_read(self):
         path = "skills/deploy/SKILL.md"
         diagnostic = f"cat: {path}: No such file or directory"
@@ -1459,6 +1495,42 @@ class SkillConfigApiTests(SpaceKeyTestCase):
             [(call["version"], call["traceId"], call["spanId"]) for call in versions.data["data"]["calls"]],
             [("1.4.0", "t", "report")],
         )
+
+    def test_opencode_history_keeps_only_failures_attributed_to_the_reader(self):
+        reader = "cat skills/deploy/SKILL.md 2>/dev/null"
+        spans = []
+        for span_id, command in (("read", f"set -e; {reader}"), ("skipped", f"set -e; false; {reader}")):
+            span = _skill_span(span_id, "root", "deploy")
+            span["status"] = {"code": "ERROR"}
+            span["attributes"] = {
+                **TOOL,
+                "gen_ai.tool.name": "bash",
+                "gen_ai.tool.call.arguments": json.dumps({"command": command}),
+                "gen_ai.tool.call.result": "[REDACTED]",
+                "code.tool.exit_code": 1,
+            }
+            spans.append(span)
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        params = {
+            "fromTimestamp": "2026-10-16T00:00:00Z",
+            "toTimestamp": "2026-10-17T00:00:00Z",
+            "agent_product": "OpenCode",
+        }
+        with patch("apps.core.views.labs_skill.get_default_trace_query_service") as factory:
+            factory.return_value.list_skill_spans.return_value = {
+                "spans": spans,
+                "spanMeta": {"totalItems": 2, "totalPages": 1, "page": 1, "limit": 500},
+            }
+            overview = self.client.get(url, params)
+            history = self.client.get(url, {**params, "history_skill": "deploy"})
+
+        self.assertEqual(overview.status_code, 200, overview.data)
+        self.assertEqual(history.status_code, 200, history.data)
+        totals = overview.data["data"]["overview"]
+        self.assertEqual((totals["calls"], totals["failedReads"]), (0, 1))
+        self.assertEqual(history.data["data"]["total"], 1)
+        [call] = history.data["data"]["calls"]
+        self.assertEqual((call["traceId"], call["spanId"], call["status"], call["failedRead"]), ("t", "read", "error", True))
 
     def test_history_orders_fractional_times_and_missing_measurements_last(self):
         spans = [_native_skill_span(name, "root", "deploy") for name in ["whole", "fractional", "unknown"]]

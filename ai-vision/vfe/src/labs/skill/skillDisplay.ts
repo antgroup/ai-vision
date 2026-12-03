@@ -389,27 +389,38 @@ function isSingleReadShellWrapper(argv: string[]): boolean {
   )
 }
 
-function isLiteralReadSetup(segment: string, operator: string): boolean {
+type ReadAttribution = "both" | "success-only" | "unattributed"
+type AttributedRead = { name: string; attribution: ReadAttribution }
+
+function readSetupAttribution(
+  segment: string,
+  operator: string
+): ReadAttribution {
   const [command, ...args] = shellTokens(segment, true)
-  if (command === "set" && args.length === 1 && args[0] === "-e")
-    return operator === "&&" || operator === ";" || operator === "\n"
-  if (operator !== "&&") return false
-  return command === "cd"
-    ? args.length === 1 && LITERAL_SHELL_WORD.test(args[0])
-    : (command === "true" || command === ":") && args.length === 0
+  if (
+    command === "set" &&
+    args.length === 1 &&
+    args[0] === "-e" &&
+    (operator === "&&" || operator === ";" || operator === "\n")
+  )
+    return "both"
+  if (operator !== "&&") return "unattributed"
+  const knownSetup =
+    command === "cd"
+      ? args.length === 1 && LITERAL_SHELL_WORD.test(args[0])
+      : (command === "true" || command === ":") && args.length === 0
+  return knownSetup ? "success-only" : "unattributed"
 }
 
 function singleReadArgv(
   argv: string[],
-  allowShellWrapper = true,
-  afterSetup = false
-): string | null {
+  allowShellWrapper = true
+): AttributedRead | null {
   const [executable, ...operands] = argv
   const program = executable?.split("/").at(-1) ?? ""
   if (allowShellWrapper && isSingleReadShellWrapper(argv)) {
-    return singleReadCommand(operands[1], false, afterSetup)
+    return singleReadCommand(operands[1], false)
   }
-  if (afterSetup) return null
 
   let paths = operands
   if (program === "head" || program === "tail") {
@@ -458,14 +469,14 @@ function singleReadArgv(
   }
   const path = paths[0]
   if (paths.length !== 1 || !path || path.startsWith("#")) return null
-  return matchSkillEntryPath(path)?.name ?? null
+  const name = matchSkillEntryPath(path)?.name
+  return name ? { name, attribution: "both" } : null
 }
 
 function singleReadCommand(
   command: string,
-  allowShellWrapper = true,
-  afterSetup = false
-): string | null {
+  allowShellWrapper = true
+): AttributedRead | null {
   const segments = splitUnquotedOperators(command.trim()).filter(
     ({ segment, operator }) =>
       segment.trim() || (operator !== "\n" && operator !== "")
@@ -473,14 +484,12 @@ function singleReadCommand(
   const last = segments.pop()
   if (!last?.segment.trim() || !["", ";", "\n"].includes(last.operator))
     return null
-  if (
-    segments.length &&
-    (!afterSetup ||
-      !segments.every(({ segment, operator }) =>
-        isLiteralReadSetup(segment, operator)
-      ))
-  )
-    return null
+  let attribution: ReadAttribution = "both"
+  for (const { segment, operator } of segments) {
+    const setup = readSetupAttribution(segment, operator)
+    if (setup === "unattributed") return null
+    if (setup === "success-only") attribution = setup
+  }
   const reader = last.segment.replace(/\s+2>[ \t]*\/dev\/null\s*$/, "")
   const tokens = shellTokens(reader, true)
   const argv = tokens.map(unquote)
@@ -489,7 +498,10 @@ function singleReadCommand(
   } else if (/[;|&<>\r\n`]|\$\(/.test(reader)) {
     return null
   }
-  return singleReadArgv(argv, allowShellWrapper, afterSetup && !segments.length)
+  const read = singleReadArgv(argv, allowShellWrapper)
+  return read && attribution === "success-only"
+    ? { ...read, attribution }
+    : read
 }
 
 /** Decoded argument payloads: an envelope object, argv, or raw text. */
@@ -576,33 +588,36 @@ function carriesShellCommand(attrs: Record<string, unknown>): boolean {
 
 function singleReadPayload(
   payload: unknown,
-  attrs: Record<string, unknown>,
-  afterSetup = false
-): string | null {
+  attrs: Record<string, unknown>
+): AttributedRead | null {
   // The skill read alone: a single direct SKILL.md operand of a shell reader,
   // or a reader tool's pure SKILL.md path argument.
   const command = shellCommand(payload, attrs)
-  if (command === null && !afterSetup) {
-    return pathReaderEntry(payload, attrs)?.name ?? null
+  if (command === null) {
+    const name = pathReaderEntry(payload, attrs)?.name
+    return name ? { name, attribution: "both" } : null
   }
-  if (typeof command === "string")
-    return singleReadCommand(command, true, afterSetup)
+  if (typeof command === "string") return singleReadCommand(command)
   if (
     Array.isArray(command) &&
     command.every((arg): arg is string => typeof arg === "string")
   )
-    return singleReadArgv(command, true, afterSetup)
+    return singleReadArgv(command)
   return null
 }
 
-function hasSingleRead(
+function readOutcomeAttribution(
   attrs: Record<string, unknown>,
-  name: string,
-  afterSetup = false
-): boolean {
-  return argumentValues(attrs).some(
-    (payload) => singleReadPayload(payload, attrs, afterSetup) === name
-  )
+  name: string
+): ReadAttribution {
+  let attribution: ReadAttribution = "unattributed"
+  for (const payload of argumentValues(attrs)) {
+    const read = singleReadPayload(payload, attrs)
+    if (!read || read.name !== name) continue
+    if (read.attribution === "both") return "both"
+    attribution = read.attribution
+  }
+  return attribution
 }
 
 function readErrorPattern(name: string): RegExp {
@@ -917,14 +932,13 @@ function skillReadOutcome(
   const entry = inferredSkillEntry(attrs)
   const derived = isTrue(attrs["agentic.tool.derived"])
   if (reported && entry?.name !== name && !shell) return null
-  const singleRead = hasSingleRead(attrs, name)
+  const attribution = readOutcomeAttribution(attrs, name)
   const outcome = skillToolOutcome(span, output, shell)
-  const confirmed =
-    outcome === "ok" && (singleRead || hasSingleRead(attrs, name, true))
+  const confirmed = outcome === "ok" && attribution !== "unattributed"
   if (errorNamesSkillRead(span, output, name, !confirmed, codexShell))
     return "error"
   if (confirmed) return "ok"
-  if (outcome === "error" && singleRead) return "error"
+  if (outcome === "error" && attribution === "both") return "error"
   const reportedWithoutArguments =
     shell &&
     reported &&

@@ -176,7 +176,8 @@ The original span stays inspectable when its read outcome is unknown.
 A shell exit code belongs to the whole command, whichever agent ran it. It
 marks the read as failed only when the command reads that `SKILL.md` alone
 (single-file `cat`, `head`, `tail` and `sed` forms, including the `.system/`
-bundled-skill directory), when the tool's error output names the file
+bundled-skill directory) or after only literal `set -e` setup, when the tool's
+error output names the file
 (`cat: <path>/SKILL.md: No such file or directory`), or when the collector
 marked the span `agentic.tool.derived` and redacted the arguments. A reader tool
 with a single path argument fails as a whole read; on explicit success, returned
@@ -185,7 +186,10 @@ a direct reader tool, or by exit zero for a supported single-file shell reader
 running alone or as the final step after literal setup. Supported setup includes
 `cd . &&` and `set -e` followed by `&&`, a semicolon, or a newline. A final
 semicolon, standalone comments, and discarding stderr to `/dev/null` do not
-change that proof. Success of a subsequent command, background process, pipeline, or
+change that proof. A nonzero exit after `cd … &&` does not establish that the
+reader ran: the setup may have failed first. Likewise, the aggregate exit of
+`set -e; false; cat …` does not identify a failed read.
+Success of a subsequent command, background process, pipeline, or
 zero-line/zero-byte reader does not establish the file was read. OpenCode
 preserves the runtime's `code.tool.exit_code`, including zero. A collector-marked
 physical read with missing or redacted arguments retains its explicit outcome.

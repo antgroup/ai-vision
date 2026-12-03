@@ -225,6 +225,40 @@ test("OpenCode Bash uses the reported exit code without trusting aggregate succe
   }
 })
 
+test("OpenCode keeps redacted failures only when the result belongs to the entry reader", () => {
+  const reader = "cat skills/data-retention/SKILL.md 2>/dev/null"
+  for (const [command, read] of [
+    [reader, "error"],
+    [`set -e; ${reader}`, "error"],
+    [`set -e\n${reader}`, "error"],
+    [`set -e && ${reader}`, "error"],
+    [`sh -c 'set -e; ${reader}'`, "error"],
+    [`set -e; sh -c 'set -e; ${reader}'`, "error"],
+    [`set -e; false; ${reader}`, "unknown"],
+    [`cd /missing && ${reader}`, "unknown"],
+    [`set -e; cd /missing && ${reader}`, "unknown"],
+    [`cd /missing && sh -c 'set -e; ${reader}'`, "unknown"],
+    [`set -e; ${reader} || false`, "unknown"],
+    [`set -e; ${reader}; false`, "unknown"],
+  ] as const) {
+    const span = {
+      ...skillRead("physical-read", "data-retention", 0, 30),
+      status: { code: "ERROR", message: "" },
+      attributes: {
+        ...TOOL,
+        "gen_ai.tool.name": "bash",
+        "gen_ai.tool.call.arguments": JSON.stringify({ command }),
+        "gen_ai.tool.call.result": "[REDACTED]",
+        "code.tool.exit_code": 1,
+      },
+    }
+    assert.equal(resolveSkillReadEvidence(span).read, read, command)
+    const { counted, failedReads } = resolveCountedSkillSpans([span])
+    assert.deepEqual(counted, [])
+    assert.deepEqual(failedReads, read === "error" ? [span] : [])
+  }
+})
+
 test("zero-line or zero-byte readers do not establish entry use", () => {
   const path = "skills/data-retention/SKILL.md"
   for (const [command, read] of [
