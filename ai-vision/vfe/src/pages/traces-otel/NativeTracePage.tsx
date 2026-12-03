@@ -902,8 +902,8 @@ export default function NativeTracePage({
     [rawTraces, previewMap]
   )
 
-  const traceRowWindow = data?.listWindow ?? listWindow
-  const [rowWindowFrom, rowWindowTo] = traceRowWindow
+  const traceIoWindow = data?.listWindow ?? listWindow
+  const [rowWindowFrom, rowWindowTo] = traceIoWindow
   // Keep hydrated cells in the window of the rows currently displayed.
   const { data: ioData, isFetching: traceIoLoading } = useTraceListDetailsQuery(
     {
@@ -913,7 +913,7 @@ export default function NativeTracePage({
         ...traceQueryKey.slice(0, -1),
         desensitized,
       ],
-      request: [traceIds, traceRowWindow],
+      request: [traceIds, traceIoWindow],
       queryFn: () =>
         fetchNativeTraceIOBatch(spaceId, {
           traceIds,
