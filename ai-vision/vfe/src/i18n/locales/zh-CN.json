@@ -2679,6 +2679,13 @@
   },
   "agentAccess": {
     "minimaxDesktop": {
+      "unavailable": "桌面授权暂不可用",
+      "configureHttps": "请管理员为以下地址配置 HTTPS，移除 URL 中的凭据、查询参数和片段，然后重新打开接入说明。HTTP 仅适用于 MiniMax Code 所在设备的本机回环地址。",
+      "publicAddress": "AI Vision 公开访问地址",
+      "ingestAddress": "OTLP 数据接收地址",
+      "unverified": "当前后端未提供桌面授权所需的地址校验结果。请管理员更新 Ant AI Vision，然后重新打开接入说明。",
+      "useTerminal": "查看终端接入说明",
+      "grantFailed": "生成桌面授权失败，请重试。",
       "terminal": "终端",
       "desktop": "桌面客户端",
       "requirements": "使用 macOS 或 Windows 版 MiniMax Code Desktop 3.1.6 或以上版本，确保插件 Hooks 可以运行 Node.js 22.13 或更高版本（含 node:sqlite）。",

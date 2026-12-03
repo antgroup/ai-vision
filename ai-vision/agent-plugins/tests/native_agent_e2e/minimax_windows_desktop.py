@@ -204,6 +204,7 @@ def main():
         from minimax_candidate import MiniMaxOnboardingServer
 
         with MiniMaxOnboardingServer(args.plugins, args.dist) as server:
+            server.exchange_path = '/openapi/v1/agent-installations/desktop/exchange'
             verify_binding(window, profile, server)
         report.update(miniapp_binding="passed", loopback_market_exchange_and_confirmation=True,
                       desktop_observer_admitted=True)

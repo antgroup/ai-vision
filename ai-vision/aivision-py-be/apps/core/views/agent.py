@@ -129,7 +129,7 @@ class AgentTypeListView(APIView):
                 {
                     **agent_type,
                     **market_display_fields(
-                        agent_type["display_scope"], agent_type["config_guide"]
+                        agent_type["display_scope"], agent_type["config_guide"], request
                     ),
                 }
                 for agent_type in serializer.data

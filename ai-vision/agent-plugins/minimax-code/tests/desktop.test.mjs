@@ -35,7 +35,7 @@ async function dashboard(fetch) {
   let tick;
   const window = { setInterval(callback) { tick = callback; }, addEventListener() {} };
   const client = await readFile(new URL('../miniapp/client/app.js', import.meta.url), 'utf8');
-  runInNewContext(client, { document, window, fetch, navigator: { language: 'en' }, AbortSignal });
+  runInNewContext(client, { document, window, fetch, navigator: { language: 'en' }, AbortSignal, URL });
   await new Promise(resolve => setImmediate(resolve));
   return { node: getElementById, document, tick };
 }
@@ -70,6 +70,27 @@ test('a visible connected panel follows the host observer and ignores a stale po
   await stale;
   assert.equal(page.node('new').hidden, false);
   assert.equal(page.node('observer').textContent, 'Observer stopped');
+});
+
+test('reopening the panel requires an explicit observer start only for a CLI-created binding', async () => {
+  const starts = [];
+  async function open(desktop) {
+    return dashboard(async path => {
+      if (path === '/observe') starts.push(desktop);
+      return Response.json({ binding: { desktop }, pending: null, observer: path === '/observe' ? 'observing' : 'off' });
+    });
+  }
+  for (let launch = 0; launch < 2; launch++) {
+    const page = await open(false);
+    assert.equal(page.node('observer').textContent, 'Observer off');
+    assert.match(page.node('observer-help').textContent, /each time you open/);
+    assert.equal(starts.length, launch);
+    await page.node('observe').onclick();
+    assert.equal(page.node('observer').textContent, 'Observer active');
+  }
+  const page = await open(true);
+  assert.equal(page.node('observer').textContent, 'Observer active');
+  assert.deepEqual(starts, [false, false, true]);
 });
 
 test('successful status retry clears the previous error when showing the authorization form', async () => {
@@ -134,6 +155,37 @@ test('a rejected installation authorization can be replaced without leaving a pe
     await assert.rejects(store.exchange(grant), { code: 'invalid_installation_grant' });
     assert.deepEqual(await store.status(), { pending: null, binding: null });
   }
+});
+
+test('the Mini App retries the same grant after its desktop destination is corrected', async t => {
+  const { store } = await fixture(t);
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, grant.base_url + '/openapi/v1/agent-installations/desktop/exchange');
+    assert.equal(options.headers.authorization, 'Bearer ' + grant.installation_token);
+    if (++calls === 1) return new Response('', { status: 404 });
+    if (calls === 2) return Response.json({ message: 'MINIMAX_DESKTOP_DESTINATIONS_UNAVAILABLE',
+      data: { invalid_fields: ['endpoint'] } }, { status: 409 });
+    return reply({ ...grant, agent_product: 'MiniMaxCode', agent_credential: credential, endpoint: 'https://collector.example.test' });
+  });
+  await assert.rejects(store.exchange(grant), { code: 'desktop_exchange_unavailable' });
+  await assert.rejects(store.exchange(grant), { code: 'desktop_destinations_unavailable', settings: ['AIVISION_OTLP_INGEST_ENDPOINT'] });
+  assert.deepEqual(await store.status(), { pending: null, binding: null });
+  assert.equal((await store.exchange(grant)).pending.endpoint, 'https://collector.example.test');
+  assert.equal(calls, 3);
+});
+
+test('the panel names the changed destination and keeps the authorization available for retry', async () => {
+  const page = await dashboard(async path => path === '/status'
+    ? Response.json({ binding: null, pending: null, observer: 'off' })
+    : Response.json({ code: 'desktop_destinations_unavailable', settings: ['AIVISION_OTLP_INGEST_ENDPOINT'] }, { status: 400 }));
+  page.node('grant').value = JSON.stringify(grant);
+  page.node('grant').oninput();
+  page.node('grant-form').onsubmit({ preventDefault() {} });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(page.node('notice').textContent, /AIVISION_OTLP_INGEST_ENDPOINT/);
+  assert.equal(page.node('grant').value, JSON.stringify(grant));
+  assert.equal(page.node('exchange').disabled, false);
 });
 
 test('a desktop binding exports to the consented endpoint with an explicit default HTTPS port', async t => {

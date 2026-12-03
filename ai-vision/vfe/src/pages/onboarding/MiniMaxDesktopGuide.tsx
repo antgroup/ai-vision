@@ -29,6 +29,8 @@ export function MiniMaxDesktopGuide({
   canManage,
   pending,
   onGenerate,
+  unavailableFields,
+  onUseTerminal,
 }: {
   download: { url: string; sha256: string }
   grant?: MiniMaxDesktopGrant
@@ -37,6 +39,8 @@ export function MiniMaxDesktopGuide({
   canManage: boolean
   pending: boolean
   onGenerate: () => void
+  unavailableFields?: string[]
+  onUseTerminal: () => void
 }) {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
@@ -53,6 +57,54 @@ export function MiniMaxDesktopGuide({
     /^\/api\/public\/onboarding\/plugins\/minimax-code\/[\w.-]+\/aivision-minimax-[\w.-]+\.zip$/.test(
       download.url
     )
+  if (unavailableFields) {
+    const settings = [
+      {
+        field: "base_url",
+        label: "publicAddress",
+        setting: "AIVISION_PUBLIC_BASE_URL",
+      },
+      {
+        field: "endpoint",
+        label: "ingestAddress",
+        setting: "AIVISION_OTLP_INGEST_ENDPOINT",
+      },
+    ].filter(({ field }) => unavailableFields.includes(field))
+    return (
+      <section className="space-y-3 rounded-lg border bg-muted/25 p-4 text-sm">
+        <h3 className="font-semibold">
+          {t("agentAccess.minimaxDesktop.unavailable")}
+        </h3>
+        <p className="leading-relaxed text-muted-foreground">
+          {t(
+            settings.length
+              ? "agentAccess.minimaxDesktop.configureHttps"
+              : "agentAccess.minimaxDesktop.unverified"
+          )}
+        </p>
+        {settings.length > 0 && (
+          <dl className="space-y-2">
+            {settings.map(({ field, label, setting }) => (
+              <div key={field}>
+                <dt>{t(`agentAccess.minimaxDesktop.${label}`)}</dt>
+                <dd className="font-mono text-xs break-all text-muted-foreground">
+                  {setting}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={onUseTerminal}
+        >
+          {t("agentAccess.minimaxDesktop.useTerminal")}
+        </Button>
+      </section>
+    )
+  }
   return (
     <ol className="list-decimal space-y-5 ps-6 text-sm leading-relaxed">
       <Step title={t("agentAccess.minimaxDesktop.installTitle")}>

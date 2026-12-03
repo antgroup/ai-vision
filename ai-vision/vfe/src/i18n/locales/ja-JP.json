@@ -2662,6 +2662,13 @@
   },
   "agentAccess": {
     "minimaxDesktop": {
+      "unavailable": "デスクトップの認可を利用できません",
+      "configureHttps": "管理者に次のアドレスの HTTPS 設定と、URL 内の認証情報・クエリ・フラグメントの削除を依頼してから、ガイドを開き直してください。HTTP を使用できるのは MiniMax Code を実行する端末のループバックアドレスのみです。",
+      "publicAddress": "AI Vision の公開 URL",
+      "ingestAddress": "OTLP データの受信先",
+      "unverified": "現在のバックエンドからデスクトップ認可に必要なアドレスの検証結果を取得できません。管理者に Ant AI Vision の更新を依頼してから、ガイドを開き直してください。",
+      "useTerminal": "ターミナルでの接続手順を見る",
+      "grantFailed": "デスクトップの認可を生成できませんでした。もう一度お試しください。",
       "terminal": "ターミナル",
       "desktop": "デスクトップアプリ",
       "requirements": "macOS または Windows 版の MiniMax Code Desktop 3.1.6 以降を使用し、プラグインの Hooks から node:sqlite を含む Node.js 22.13 以降を実行できるようにしてください。",

@@ -12,6 +12,12 @@ type SavedGuide =
   | "minimax-cli-only"
   | "minimax-legacy-windows"
 
+interface DesktopDeployment {
+  deploymentUrl?: string
+  desktopCheck?: { available: boolean; invalid_fields: string[] } | null
+  rejectedFields?: string[]
+}
+
 async function mockFleet(
   page: Page,
   options: {
@@ -19,7 +25,7 @@ async function mockFleet(
     hermes?: boolean
     savedGuide?: SavedGuide
     connected?: boolean
-  } = {}
+  } & DesktopDeployment = {}
 ) {
   const linuxOnly = options.savedGuide === "linux-only"
   const minimax = options.savedGuide?.startsWith("minimax") === true
@@ -40,6 +46,7 @@ async function mockFleet(
   const plugin = linuxOnly ? "codex" : minimax ? "minimax-code" : "dsh"
   const state = { runs: 0, unexpected: [] }
   const paths: string[] = []
+  const baseUrl = options.deploymentUrl ?? publicUrl
   await page.addInitScript(() => localStorage.setItem("language", "zh-CN"))
   await page.route("**/api/**", async (route) => {
     const request = route.request()
@@ -50,7 +57,7 @@ async function mockFleet(
       await route.fulfill(
         options.catalogUnavailable
           ? { status: 503, json: { code: 503 } }
-          : { json: { code: 0, data: { cdn_base: publicUrl } } }
+          : { json: { code: 0, data: { cdn_base: baseUrl } } }
       )
       return
     }
@@ -65,12 +72,29 @@ async function mockFleet(
         path ===
         `/api/v1/spaces/${spaceUuid}/agents/${agentUuid}/installation-tokens`
       ) {
+        if (
+          request.postDataJSON().installation_surface === "desktop" &&
+          options.rejectedFields
+        ) {
+          await route.fulfill({
+            status: 409,
+            json: {
+              code: 4090,
+              message: "MINIMAX_DESKTOP_DESTINATIONS_UNAVAILABLE",
+              data: {
+                available: false,
+                invalid_fields: options.rejectedFields,
+              },
+            },
+          })
+          return
+        }
         await route.fulfill({
           json: {
             code: 0,
             data: {
               installation_token: "fixture-install-token",
-              base_url: publicUrl,
+              base_url: baseUrl,
               expires_at: new Date(Date.now() + 60_000).toISOString(),
             },
           },
@@ -155,6 +179,14 @@ async function mockFleet(
                       minimax_desktop: {
                         url: "/api/public/onboarding/plugins/minimax-code/0.1.0/aivision-minimax-0.1.0.zip",
                         sha256: "a".repeat(64),
+                        ...(options.desktopCheck === null
+                          ? {}
+                          : {
+                              authorization: options.desktopCheck ?? {
+                                available: true,
+                                invalid_fields: [],
+                              },
+                            }),
                       },
                     }
                   : {}),
@@ -235,12 +267,13 @@ async function openFleet(
 async function openSavedGuide(
   page: Page,
   savedGuide: SavedGuide,
-  userAgent: string
+  userAgent: string,
+  deployment: DesktopDeployment = {}
 ) {
   await page.addInitScript((value) => {
     Object.defineProperty(navigator, "userAgent", { value })
   }, userAgent)
-  const { name, paths } = await mockFleet(page, { savedGuide })
+  const { name, paths } = await mockFleet(page, { savedGuide, ...deployment })
   await page.locator('[data-product-guide="agent-market-tab"]').click()
   const card = page
     .locator('[data-product-guide="agent-market"] .rounded-xl')
@@ -318,7 +351,13 @@ test("MiniMax Desktop users download the plugin and copy a scoped grant without 
   await expect(
     dialog.getByRole("button", { name: "复制安装授权" })
   ).toHaveCount(0)
+  const issue = page.waitForRequest((request) =>
+    request.url().endsWith("/installation-tokens")
+  )
   await dialog.getByRole("button", { name: "生成安装授权" }).click()
+  expect((await issue).postDataJSON()).toEqual({
+    installation_surface: "desktop",
+  })
   await dialog.getByRole("button", { name: "复制安装授权" }).click()
   expect(
     JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
@@ -334,6 +373,140 @@ test("MiniMax Desktop users download the plugin and copy a scoped grant without 
   await dialog.screenshot({
     path: testInfo.outputPath("minimax-desktop-market.png"),
   })
+})
+
+for (const [scenario, baseUrl, fields] of [
+  ["Docker HTTP", "http://docker.example.test:9556", ["base_url", "endpoint"]],
+  ["HTTPS with HTTP ingest", publicUrl, ["endpoint"]],
+  ["old backend", publicUrl, null],
+] as const) {
+  test(`MiniMax Desktop explains unavailable destinations before issuing authorization (${scenario})`, async ({
+    page,
+  }, testInfo) => {
+    const { dialog, paths } = await openSavedGuide(
+      page,
+      "minimax-native",
+      "Linux",
+      {
+        deploymentUrl: baseUrl,
+        desktopCheck: fields && {
+          available: false,
+          invalid_fields: [...fields],
+        },
+      }
+    )
+    const desktop = dialog.getByRole("tab", { name: "桌面客户端" })
+    await desktop.click()
+    await expect(
+      dialog.getByRole("heading", { name: "桌面授权暂不可用" })
+    ).toBeVisible()
+    for (const [field, label] of [
+      ["base_url", "AIVISION_PUBLIC_BASE_URL"],
+      ["endpoint", "AIVISION_OTLP_INGEST_ENDPOINT"],
+    ]) {
+      await expect(dialog.getByText(label, { exact: true })).toHaveCount(
+        fields?.some((value) => value === field) ? 1 : 0
+      )
+    }
+    if (fields) await expect(dialog.getByText(/本机回环/)).toBeVisible()
+    else await expect(dialog.getByText(/更新 Ant AI Vision/)).toBeVisible()
+    await expect(
+      dialog.getByRole("button", { name: /生成安装授权|复制安装授权/ })
+    ).toHaveCount(0)
+    expect(
+      paths.filter((path) =>
+        /\/(agents\/create|installation-tokens)$/.test(path)
+      )
+    ).toEqual([])
+    if (scenario === "Docker HTTP") {
+      await dialog.screenshot({
+        path: testInfo.outputPath("minimax-desktop-https-required.png"),
+      })
+      await page.setViewportSize({ width: 390, height: 720 })
+      await expect(
+        dialog.getByRole("button", { name: "查看终端接入说明" })
+      ).toBeInViewport()
+      await expect(dialog).toHaveJSProperty(
+        "scrollWidth",
+        await dialog.evaluate((node) => node.clientWidth)
+      )
+      await dialog.screenshot({
+        path: testInfo.outputPath("minimax-desktop-https-required-mobile.png"),
+      })
+    }
+    await dialog.getByRole("button", { name: "查看终端接入说明" }).click()
+    await expect(
+      dialog.getByRole("tab", { name: "终端", exact: true })
+    ).toBeFocused()
+    const issue = page.waitForRequest((request) =>
+      request.url().endsWith("/installation-tokens")
+    )
+    await dialog.getByRole("button", { name: "生成安装命令" }).click()
+    expect((await issue).postDataJSON()).toEqual({})
+    await expect(
+      dialog.getByText(/aiv connect minimax-code.*fixture-install-token/)
+    ).toBeVisible()
+    await desktop.click()
+    await expect(dialog.getByText(/fixture-install-token/)).toHaveCount(0)
+    await expect(
+      dialog.getByRole("button", { name: /复制安装授权/ })
+    ).toHaveCount(0)
+  })
+}
+
+test("MiniMax Desktop reports a destination changed after the guide opened", async ({
+  page,
+}) => {
+  const { dialog, paths } = await openSavedGuide(
+    page,
+    "minimax-native",
+    "Linux",
+    { rejectedFields: ["endpoint"] }
+  )
+  await dialog.getByRole("tab", { name: "桌面客户端" }).click()
+  await dialog.getByRole("button", { name: "生成安装授权" }).click()
+  await expect(
+    dialog.getByText("AIVISION_OTLP_INGEST_ENDPOINT", { exact: true })
+  ).toBeVisible()
+  await expect(
+    dialog.getByText("AIVISION_PUBLIC_BASE_URL", { exact: true })
+  ).toHaveCount(0)
+  await expect(
+    dialog.getByText(/MINIMAX_DESKTOP_DESTINATIONS_UNAVAILABLE/)
+  ).toHaveCount(0)
+  await expect(
+    dialog.getByRole("button", { name: /生成安装授权|复制安装授权/ })
+  ).toHaveCount(0)
+  expect(
+    paths.filter((path) => path.endsWith("/installation-tokens"))
+  ).toHaveLength(1)
+})
+
+test("MiniMax Desktop copies a verified loopback HTTP grant separately from the CLI", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  const baseUrl = "http://127.0.0.1:9556"
+  const { dialog } = await openSavedGuide(page, "minimax-native", "Linux", {
+    deploymentUrl: baseUrl,
+  })
+  await dialog.getByRole("button", { name: "生成安装命令" }).click()
+  await expect(
+    dialog.getByText(/aiv connect minimax-code.*fixture-install-token/)
+  ).toBeVisible()
+  await dialog.getByRole("tab", { name: "桌面客户端" }).click()
+  await expect(
+    dialog.getByRole("button", { name: "复制安装授权" })
+  ).toHaveCount(0)
+  await dialog.getByRole("button", { name: "生成安装授权" }).click()
+  await dialog.getByRole("button", { name: "复制安装授权" }).click()
+  expect(
+    JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
+      .base_url
+  ).toBe(baseUrl)
+  await dialog.getByRole("tab", { name: "终端", exact: true }).click()
+  await expect(dialog.getByText(/fixture-install-token/)).toHaveCount(0)
 })
 
 for (const guide of ["minimax-cli-only", "minimax-legacy-windows"] as const) {

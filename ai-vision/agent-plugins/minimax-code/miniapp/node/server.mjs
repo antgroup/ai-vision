@@ -135,6 +135,7 @@ export async function start(context) {
     } catch (error) {
       reply(error instanceof BindingError ? 400 : 500,
         { code: error instanceof BindingError ? error.code : undefined,
+          settings: error instanceof BindingError ? error.settings : undefined,
           error: error instanceof BindingError ? error.message : 'The operation failed. Check the connection and local file permissions, then retry.' });
     }
   });

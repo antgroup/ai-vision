@@ -726,10 +726,12 @@ def native_bundle_root():
 
 
 def minimax_package_files(directory):
+    if directory.is_symlink() or getattr(directory.lstat(), 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise ConnectError('MiniMax plugin directories must not be links')
     files = {}
     for path in directory.rglob('*'):
         if path.is_symlink() or getattr(path.lstat(), 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-            raise ConnectError('MiniMax native plugin files must not be links')
+            raise ConnectError('MiniMax plugin files must not be links')
         if path.is_file():
             files[path.relative_to(directory).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
     return files
@@ -755,9 +757,8 @@ def minimax_hook_status(root):
     try:
         # Even "plugin list" initializes MiniMax's profile. Imported packages may
         # predate both the host database and the aiv installer receipt.
-        if not (root / 'v2/sqlite/runtime-state.sqlite').is_file() and not any(
-                (root / 'plugins').glob('*/.minimax-plugin/plugin.json')):
-            return 'not_installed'
+        if not (root / 'v2/sqlite/runtime-state.sqlite').is_file():
+            return 'unverified' if any((root / 'plugins').glob('*/.minimax-plugin/plugin.json')) else 'not_installed'
         if platform.system() == 'Windows':
             shim = windows_program_on_path('mcode.cmd')
             command = minimax_windows_command(shim) if shim else None
@@ -1051,7 +1052,8 @@ def install(args):
                 config = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(config)
             artifact = download(item, support / 'artifact', base)
-            if created:
+            managed_package_files = None
+            if created or agent == 'minimax-code':
                 version_dir.parent.mkdir(parents=True, exist_ok=True)
                 with tempfile.TemporaryDirectory(dir=version_dir.parent) as staged:
                     staged = Path(staged)
@@ -1062,7 +1064,15 @@ def install(args):
                         os.chmod(extracted / item['target_filename'], 0o755)
                     else:
                         extracted = unpack_package(artifact, staged)
-                    os.replace(extracted, version_dir)
+                    if agent == 'minimax-code':
+                        # Take the baseline from the checksum-verified download,
+                        # including when an existing version directory is reused.
+                        managed_package_files = minimax_package_files(extracted)
+                        if not created and minimax_package_files(version_dir) != managed_package_files:
+                            raise ConnectError(f'Existing MiniMax Code package differs from the verified download; '
+                                               f'move {version_dir} aside and run connect again')
+                    if created:
+                        os.replace(extracted, version_dir)
             installed = version_dir / item['target_filename'] if plugin.get('binary') else version_dir
             if plugin.get('binary'):
                 if hashlib.sha256(installed.read_bytes()).hexdigest() != item['sha256']:
@@ -1108,6 +1118,7 @@ def install(args):
                 tx.json(managed / 'installation.json', {'agent':agent, 'version':entry['version'], 'sha256':item['sha256'],
                         'host_version': version[0], 'installed_path': str(installed), 'profiles': getattr(args, 'profiles', 'tui,web'),
                         'registration_files': registration_files,
+                        **({'managed_package_files': managed_package_files} if managed_package_files is not None else {}),
                         **({'native_plugin_files': native_files} if native_files else {}),
                         **({'runtime_format': 'native-tar-v1', 'runtime_path': str(native_runtime), 'runtime_sha256': native_runtime.parent.name} if native_runtime else {})})
                 # A mint/refresh only authorizes ingestion. Confirm installation
@@ -1305,6 +1316,8 @@ def installation_status(args):
                 artifact_ok = hashlib.sha256(installed.read_bytes()).hexdigest() == installation['sha256']
         else:
             artifact_ok = (installed / 'package.json').is_file() and (installed / 'dist/index.js').is_file()
+            if agent == 'minimax-code' and artifact_ok and 'managed_package_files' in installation:
+                artifact_ok = minimax_package_files(installed) == installation['managed_package_files']
         result['installed'] = artifact_ok and installation.get('agent') == agent
         if not result['installed']:
             result['issues'].append('Installed plugin artifact is missing or damaged')
@@ -1326,6 +1339,12 @@ def installation_status(args):
                 registration_record = None
         registration = (native_registered(agent, root, installed, managed, args, registration_record)
                         if registration_record is not None else None)
+        if agent == 'minimax-code' and registration is True:
+            if not artifact_ok:
+                registration = None
+            elif 'managed_package_files' not in installation:
+                registration = None
+                result['issues'].append('This installation predates managed package checksums; run connect again to verify its files')
         result['registration'] = 'verified' if registration else 'missing' if registration is False else 'unverified'
         if agent == 'openclaw' and registration is False:
             path = Path(os.environ.get('OPENCLAW_CONFIG_PATH', str(root / 'openclaw.json'))).expanduser() if not args.config_dir else root / 'openclaw.json'

@@ -2679,6 +2679,13 @@
   },
   "agentAccess": {
     "minimaxDesktop": {
+      "unavailable": "Desktop authorization is unavailable",
+      "configureHttps": "Ask an administrator to configure HTTPS for the addresses below and remove any credentials, query strings or fragments from the URLs. Then reopen this guide. HTTP works only for loopback addresses on the device running MiniMax Code.",
+      "publicAddress": "Public AI Vision URL",
+      "ingestAddress": "OTLP ingest endpoint",
+      "unverified": "This backend does not report whether the desktop addresses are ready. Ask an administrator to update Ant AI Vision, then reopen this guide.",
+      "useTerminal": "View terminal setup",
+      "grantFailed": "Could not generate desktop authorization. Please try again.",
       "terminal": "Terminal",
       "desktop": "Desktop app",
       "requirements": "Use MiniMax Code Desktop 3.1.6 or newer on macOS or Windows, with Node.js 22.13 or later (including node:sqlite) available to its plugin hooks.",

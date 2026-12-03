@@ -25,6 +25,12 @@ class StatusTests(unittest.TestCase):
                  patch.object(installer, 'run') as invoke:
                 self.assertEqual(installer.installation_status(args)['native_hook_status'], 'not_installed')
                 self.assertEqual(list(root.iterdir()), [])
+                manifest = root / 'plugins/aivision-minimax/.minimax-plugin/plugin.json'
+                manifest.parent.mkdir(parents=True)
+                manifest.write_text('{"name":"aivision-minimax"}')
+                files = set(root.rglob('*'))
+                self.assertEqual(installer.installation_status(args)['native_hook_status'], 'unverified')
+                self.assertEqual(set(root.rglob('*')), files)
                 invoke.assert_not_called()
 
     def test_minimax_reads_native_host_json_in_utf8_with_a_windows_code_page(self):
@@ -46,6 +52,9 @@ class StatusTests(unittest.TestCase):
             manifest = root / 'plugins/imported-observer/.minimax-plugin/plugin.json'
             manifest.parent.mkdir(parents=True)
             manifest.write_text('{"name":"aivision-minimax"}')
+            database = root / 'v2/sqlite/runtime-state.sqlite'
+            database.parent.mkdir(parents=True)
+            database.touch()
             with patch.object(installer.platform, 'system', return_value='Windows'), \
                  patch.object(installer, 'windows_program_on_path', return_value='mcode.cmd'), \
                  patch.object(installer, 'minimax_windows_command', return_value=command), \

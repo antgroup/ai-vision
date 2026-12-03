@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react"
 
-import { api, throwOnApiError } from "@/lib/api"
+import { api, ApiBusinessError, throwOnApiError } from "@/lib/api"
 import { useSpace } from "@/contexts/SpaceContext"
 import { useUser } from "@/contexts/UserContext"
 import { Button } from "@/components/ui/button"
@@ -863,12 +863,12 @@ function OnboardingDialog({
     detectPlatform(onboardingPlatforms(v2Guide))
   )
   const [agentUuid, setAgentUuid] = useState(modalAgent.agentUuid)
-  const [installationAuthorization, setInstallationAuthorization] = useState<{
+  const [issuedAuthorization, setIssuedAuthorization] = useState<{
+    surface: "desktop" | "cli"
     installation_token: string
     expires_at: string
     base_url?: string
   } | null>(null)
-  const hasInstallationCommand = Boolean(installationAuthorization)
   const isPlugin = Boolean(v2Guide?.plugin_key)
   const desktopDownload =
     v2Guide?.plugin_key === "minimax-code" ? v2Guide.minimax_desktop : undefined
@@ -876,6 +876,20 @@ function OnboardingDialog({
   const desktopSelected = Boolean(
     desktopDownload && installSurface === "desktop"
   )
+  const terminalTab = useRef<HTMLButtonElement>(null)
+  const [rejectedDesktopFields, setRejectedDesktopFields] = useState<string[]>()
+  const desktopCheck = desktopDownload?.authorization
+  const unavailableFields =
+    rejectedDesktopFields ??
+    (desktopCheck?.available === true &&
+    desktopCheck.invalid_fields?.length === 0
+      ? undefined
+      : (desktopCheck?.invalid_fields ?? []))
+  const installationAuthorization =
+    issuedAuthorization?.surface === (desktopSelected ? "desktop" : "cli")
+      ? issuedAuthorization
+      : null
+  const hasInstallationCommand = Boolean(installationAuthorization)
   const canInstallPlugin =
     isPlugin &&
     v2Guide &&
@@ -916,7 +930,7 @@ function OnboardingDialog({
   )
 
   const enableMutation = useMutation({
-    mutationFn: async (agentProduct: string) => {
+    mutationFn: async (surface: "desktop" | "cli") => {
       if (!spaceId) throw new Error("Space not initialized")
       const response = throwOnApiError(
         await api.post<{
@@ -930,7 +944,7 @@ function OnboardingDialog({
             base_url?: string
           }
         }>(`/spaces/${spaceId}/agents/create`, {
-          agent_product: agentProduct,
+          agent_product: modalAgent.product,
         })
       )
       if (!response.data.agent_uuid)
@@ -947,17 +961,33 @@ function OnboardingDialog({
             }
           }>(
             `/spaces/${spaceId}/agents/${response.data.agent_uuid}/installation-tokens`,
-            {}
+            surface === "desktop" ? { installation_surface: "desktop" } : {}
           )
         )
+        if (surface === "desktop" && !authorization.data.base_url) {
+          throw new Error("Missing desktop authorization base URL")
+        }
         return { ...response.data, ...authorization.data }
       }
       return response.data
     },
-    onSuccess: async (agent) => {
+    onError: (error, surface) => {
+      if (
+        surface === "desktop" &&
+        error instanceof ApiBusinessError &&
+        error.message === "MINIMAX_DESKTOP_DESTINATIONS_UNAVAILABLE"
+      ) {
+        const data = error.data as { invalid_fields?: unknown } | undefined
+        setRejectedDesktopFields(
+          Array.isArray(data?.invalid_fields) ? data.invalid_fields : []
+        )
+      }
+    },
+    onSuccess: async (agent, surface) => {
       setAgentUuid(agent.agent_uuid)
       if (agent.installation_token && agent.expires_at) {
-        setInstallationAuthorization({
+        setIssuedAuthorization({
+          surface,
           installation_token: agent.installation_token,
           expires_at: agent.expires_at,
           base_url: agent.base_url,
@@ -992,7 +1022,8 @@ function OnboardingDialog({
   }
 
   const handleEnable = () => {
-    enableMutation.mutate(modalAgent.product)
+    if (desktopSelected && unavailableFields) return
+    enableMutation.mutate(desktopSelected ? "desktop" : "cli")
   }
 
   const handleClose = () => {
@@ -1027,6 +1058,16 @@ function OnboardingDialog({
     modalAgent.configGuide,
     t
   )
+  let actionError = enableBackMutation.error?.message
+  if (enableMutation.error) {
+    if (enableMutation.variables === "desktop") {
+      if (desktopSelected && !unavailableFields) {
+        actionError = t("agentAccess.minimaxDesktop.grantFailed")
+      }
+    } else if (!desktopSelected) {
+      actionError = enableMutation.error.message
+    }
+  }
 
   const DialogIcon = modalAgent.readOnly ? Info : Terminal
   const dialogTitle = t(
@@ -1094,9 +1135,9 @@ function OnboardingDialog({
           data-product-guide="plugin-setup"
           className="flex min-h-0 flex-col gap-4 overflow-y-auto"
         >
-          {(enableMutation.error || enableBackMutation.error) && (
+          {actionError && (
             <p role="alert" className="text-sm text-destructive">
-              {(enableMutation.error || enableBackMutation.error)?.message}
+              {actionError}
             </p>
           )}
           {modalAgent.readOnly ? (
@@ -1200,7 +1241,7 @@ function OnboardingDialog({
                     onValueChange={setInstallSurface}
                   >
                     <TabsList>
-                      <TabsTrigger value="cli">
+                      <TabsTrigger value="cli" ref={terminalTab}>
                         {t("agentAccess.minimaxDesktop.terminal")}
                       </TabsTrigger>
                       <TabsTrigger value="desktop">
@@ -1217,13 +1258,16 @@ function OnboardingDialog({
                     expiresAt={installationAuthorization?.expires_at}
                     canManage={canManage}
                     pending={enableMutation.isPending}
+                    unavailableFields={unavailableFields}
+                    onUseTerminal={() => {
+                      setInstallSurface("cli")
+                      terminalTab.current?.focus()
+                    }}
                     onGenerate={handleEnable}
                     grant={
-                      installationAuthorization && agentUuid
+                      installationAuthorization?.base_url && agentUuid
                         ? {
-                            base_url:
-                              installationAuthorization.base_url ||
-                              window.location.origin,
+                            base_url: installationAuthorization.base_url,
                             space_id: spaceId,
                             agent_uuid: agentUuid,
                             installation_token:

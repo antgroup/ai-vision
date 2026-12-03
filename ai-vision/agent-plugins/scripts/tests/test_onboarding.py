@@ -96,6 +96,7 @@ class InstallerTests(unittest.TestCase):
             node = Path(temp) / 'node'
             model_host.write_text(
                 '#!/bin/sh\nif [ "$1" = "plugin" ]; then\n'
+                '  mkdir -p "$MINIMAX_DATA_DIR/v2/sqlite"; touch "$MINIMAX_DATA_DIR/v2/sqlite/runtime-state.sqlite"\n'
                 '  echo \'{"installed":[{"pluginId":"aivision-minimax@local","installed":true,"enabled":true}]}\'\n'
                 'else\n  echo 0.7.2\nfi\n'
             )
@@ -180,10 +181,30 @@ class InstallerTests(unittest.TestCase):
                 disabled = installer.installation_status(args)
                 self.assertEqual(disabled['native_hook_status'], 'disabled')
                 self.assertEqual(disabled['registration'], 'verified')
+                receipt_path = managed / 'installation.json'
+                receipt = json.loads(receipt_path.read_text())
+                collector = Path(receipt['installed_path']) / 'dist/index.js'
+                original = collector.read_bytes()
+                collector.write_bytes(b'invalid collector (')
+                damaged = installer.installation_status(args)
+                self.assertFalse(damaged['installed'])
+                self.assertEqual(damaged['registration'], 'unverified')
+                with self.assertRaisesRegex(installer.ConnectError, 'differs from the verified download'):
+                    installer.install(args)
+                collector.write_bytes(original)
+                legacy = dict(receipt)
+                del legacy['managed_package_files']
+                receipt_path.write_text(json.dumps(legacy))
+                old = installer.installation_status(args)
+                self.assertTrue(old['installed'])
+                self.assertEqual(old['registration'], 'unverified')
+                self.assertTrue(any('predates managed package checksums' in issue for issue in old['issues']))
+                installer.install(args)
+                self.assertEqual(installer.installation_status(args)['registration'], 'verified')
                 model_host.unlink()
                 self.assertEqual(installer.installation_status(args)['native_hook_status'], 'unverified')
             self.assertEqual(requests.count('exchange'), 1)
-            self.assertEqual(requests.count('installation-complete'), 2)
+            self.assertEqual(requests.count('installation-complete'), 3)
             self.assertTrue(status['installed'])
             self.assertEqual(status['registration'], 'verified')
             native_hook = root/'plugins/aivision-minimax/hooks/capture.mjs'

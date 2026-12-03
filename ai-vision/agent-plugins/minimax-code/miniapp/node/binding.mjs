@@ -4,10 +4,13 @@ import { dirname, join, resolve } from 'node:path';
 
 import { protectWindowsDir } from './private-dir.mjs';
 
+const desktopExchange = '/openapi/v1/agent-installations/desktop/exchange';
+
 export class BindingError extends Error {
-  constructor(message, code) {
+  constructor(message, code, settings) {
     super(message);
     this.code = code;
+    this.settings = settings;
   }
 }
 
@@ -49,7 +52,20 @@ async function post(base, path, bearer, body) {
     body: JSON.stringify(body),
   });
   if (!response.ok) {
-    const invalidGrant = path === '/openapi/v1/agent-installations/exchange' && [401, 403].includes(response.status);
+    if (path === desktopExchange && response.status === 404) {
+      throw new BindingError('Update Ant AI Vision to enable Desktop authorization.', 'desktop_exchange_unavailable');
+    }
+    if (path === desktopExchange && response.status === 409) {
+      const reply = await response.json().catch(() => null);
+      if (reply?.message === 'MINIMAX_DESKTOP_DESTINATIONS_UNAVAILABLE') {
+        const fields = reply.data?.invalid_fields;
+        const settings = [];
+        if (Array.isArray(fields) && fields.includes('base_url')) settings.push('AIVISION_PUBLIC_BASE_URL');
+        if (Array.isArray(fields) && fields.includes('endpoint')) settings.push('AIVISION_OTLP_INGEST_ENDPOINT');
+        throw new BindingError('Check the Desktop authorization destinations.', 'desktop_destinations_unavailable', settings);
+      }
+    }
+    const invalidGrant = path === desktopExchange && [401, 403].includes(response.status);
     throw new BindingError('Ant AI Vision rejected the request (HTTP ' + response.status + ').',
       invalidGrant ? 'invalid_installation_grant' : undefined);
   }
@@ -115,7 +131,7 @@ export function bindings({ profile, ingestConfig, dataDir }) {
       throw new BindingError('A binding already exists. Review it before connecting another space.');
     }
     await prepare();
-    const result = await post(grant.base_url, '/openapi/v1/agent-installations/exchange', grant.installation_token,
+    const result = await post(grant.base_url, desktopExchange, grant.installation_token,
       { space_id: grant.space_id, agent_uuid: grant.agent_uuid });
     if (result.agent_product !== 'MiniMaxCode' || result.space_id !== grant.space_id ||
         result.agent_uuid !== grant.agent_uuid || !/^aiv-agent-[A-Za-z0-9_-]+$/.test(result.agent_credential ?? '')) {

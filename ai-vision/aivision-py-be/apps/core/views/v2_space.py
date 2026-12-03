@@ -114,7 +114,7 @@ class V2SpaceAgentsView(APIView):
                 "agent_product": atc.agent_product,
                 "runtime_type": atc.runtime_type,
                 "display_name": atc.display_name,
-                **market_display_fields(atc.display_scope, atc.config_guide),
+                **market_display_fields(atc.display_scope, atc.config_guide, request),
                 "category": atc.category,
                 "description": atc.description,
                 "icon": atc.icon,

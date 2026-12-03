@@ -4,7 +4,9 @@ from __future__ import annotations
 import json
 import hashlib
 import re
+from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from django.conf import settings
 
@@ -61,6 +63,41 @@ def plugin_catalog() -> list[dict]:
 
 def public_base_url(request) -> str:
     return (settings.AIVISION_PUBLIC_BASE_URL or request.build_absolute_uri("/")).rstrip("/")
+
+
+def _minimax_desktop_url(value) -> bool:
+    """Desktop accepts HTTPS or HTTP on its three loopback hosts."""
+    if not isinstance(value, str) or re.search(r"[\x00-\x20\x7f\\?#]", value):
+        return False
+    try:
+        parsed = urlsplit(value)
+        host = parsed.hostname
+        if not host or parsed.username is not None or parsed.password is not None:
+            return False
+        # Accessing port also rejects malformed and out-of-range values.
+        _ = parsed.port
+        if parsed.netloc.startswith("["):
+            if not re.fullmatch(r"\[[0-9a-fA-F:.]+\](?::[0-9]*)?", parsed.netloc):
+                return False
+            host = str(IPv6Address(host))
+        else:
+            ascii_host = host.encode("idna")
+            # Encoding an already ASCII label leaves even malformed xn-- names intact.
+            ascii_host.decode("idna")
+            host = ascii_host.decode("ascii")
+            if not re.fullmatch(r"[A-Za-z0-9._-]+", host):
+                return False
+            if re.fullmatch(r"(?:[0-9]+|0[xX][0-9a-fA-F]*)", host.rstrip(".").split(".")[-1]):
+                host = str(IPv4Address(host.rstrip(".")))
+        return parsed.scheme == "https" or (parsed.scheme == "http" and host in {"localhost", "127.0.0.1", "::1"})
+    except (ValueError, UnicodeError):
+        return False
+
+
+def minimax_desktop_authorization(request) -> dict:
+    destinations = {"base_url": public_base_url(request), "endpoint": settings.AIVISION_OTLP_INGEST_ENDPOINT}
+    invalid = [field for field, url in destinations.items() if not _minimax_desktop_url(url)]
+    return {"available": not invalid, "invalid_fields": invalid}
 
 
 def safe_component(value: str) -> bool:
@@ -175,7 +212,7 @@ def minimax_windows_cli_available(artifact: dict) -> bool:
     )
 
 
-def market_display_fields(display_scope, guide):
+def market_display_fields(display_scope, guide, request):
     # Existing Agent bindings survive withdrawal of one or both preview artifacts.
     if isinstance(guide, dict) and guide.get("preview") is True:
         available = _preview_artifact(guide)
@@ -185,5 +222,5 @@ def market_display_fields(display_scope, guide):
             guide = {**guide, "windows_cli_install": minimax_windows_cli_available(available)}
             guide.pop("minimax_desktop", None)
             if desktop := available.get("desktop_download"):
-                guide["minimax_desktop"] = desktop
+                guide["minimax_desktop"] = {**desktop, "authorization": minimax_desktop_authorization(request)}
     return {"display_scope": display_scope, "config_guide": guide}

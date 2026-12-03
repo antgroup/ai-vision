@@ -389,6 +389,25 @@ class ThirdPartyOnboardingTests(SpaceKeyTestCase):
             self.assertEqual(market_scope_v2(), "ALL")
             self.assertEqual(market_scope_v1(), "ALL")
 
+            # The public API and OTLP gateway are configured independently. Resolve
+            # the capability per request, including behind a TLS-terminating proxy.
+            for base, endpoint, fields in (
+                ("http://docker.test:8080", "https://ingest.test", ["base_url"]),
+                ("https://vision.test", "http://gateway.test:4318", ["endpoint"]),
+                ("", "https://ingest.test", []),
+                ("https://xn--bcher-kva.test", "https://gateway.test/collect", []),
+                ("http://[::1]:8080", "http://127.0.0.1:4318", []),
+            ):
+                with self.subTest(base=base, endpoint=endpoint), self.settings(
+                    AIVISION_PUBLIC_BASE_URL=base, AIVISION_OTLP_INGEST_ENDPOINT=endpoint
+                ):
+                    for entries in (browser.get(space_catalog, secure=True).data["data"]["agent_types"],
+                                    browser.get("/api/v1/agent-types", secure=True).data["data"]):
+                        item = next(row for row in entries if row["agent_product"] == "MiniMaxCode")
+                        capability = item["config_guide"]["minimax_desktop"]["authorization"]
+                        self.assertEqual(capability, {"available": not fields, "invalid_fields": fields})
+                        self.assertEqual(item["display_scope"], "ALL")
+
             # A native-only deployment offers a Desktop ZIP, but no Windows
             # source-compatible connect script, even for a saved source guide.
             with patch("apps.core.services.plugin_artifacts.native_onboarding_enabled", return_value=True):

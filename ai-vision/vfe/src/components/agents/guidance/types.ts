@@ -43,7 +43,14 @@ export interface ConfigGuideV2 {
   plugin_key?: string
   host?: string
   windows_cli_install?: boolean
-  minimax_desktop?: { url: string; sha256: string }
+  minimax_desktop?: {
+    url: string
+    sha256: string
+    authorization?: {
+      available: boolean
+      invalid_fields: ("base_url" | "endpoint")[]
+    }
+  }
   native_relay_onboarding?: {
     enabled: boolean
     hermes_version?: string

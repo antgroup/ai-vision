@@ -40,10 +40,14 @@ Use Ctrl-C for headless tasks and the host's **Esc stop** control in the interac
 
 ## Desktop
 
+For a remote deployment, configure HTTPS for both the Agent Market address (`AIVISION_PUBLIC_BASE_URL`) and the telemetry destination (`AIVISION_OTLP_INGEST_ENDPOINT`). The Mini App also accepts HTTP on a loopback address for a local deployment. The Desktop tab identifies which setting needs attention before it offers an authorization.
+
 1. In Agent Market, open **MiniMax Code** and choose **Desktop app**. Download the plugin ZIP and check its SHA-256. Extract **both** folders, `aivision-minimax` and `aivision-minimax-desktop`, into the active MiniMax profile's `plugins/` directory (normally `~/.minimax/plugins/` or `%USERPROFILE%\.minimax\plugins\`).
 2. Restart MiniMax Code Desktop and enable both plugins. Open **Mini App → Installed**, then select **Ant AI Vision for MiniMax Code (Beta)** and choose **Use**. The desktop observer uses the host's `session.read` permission, available in Desktop 3.1.6 and later. The hooks require a `node` executable with the built-in `node:sqlite` module on the desktop application's PATH (Node.js 22.13+).
 3. On the Agent Market **Desktop app** tab, select **Generate installation authorization**, then **Copy installation authorization**. Paste the copied JSON in the Mini App, select **Review destination**, check the space, ingest endpoint and collection mode, then select **Enable collection**. If the terminal installer already bound the same profile, the Mini App shows that binding. A shared binding covers enabled clients using that profile.
-4. Run a local conversation in MiniMax Code. In Ant AI Vision, open **MiniMax Code** and select **Agent traces**. Keep the Mini App running to receive live desktop Stop events. If the observer stops, the panel shows its status and offers **Restart desktop observer**. The hooks also work with the Mini App closed. Reopening the Mini App restores its observer when authorized. Use the client's Stop control to cancel a desktop turn.
+4. Run a local conversation in MiniMax Code. In Ant AI Vision, open **MiniMax Code** and select **Agent traces**. To see a desktop cancellation, keep the Mini App running and use the client's **Stop** control.
+
+A binding created in the Mini App resumes its desktop observer when you reopen the panel. With a binding created by the CLI, select **Start desktop observer** each time you open the Mini App to receive live Stop events. If an active observer stops, select **Restart desktop observer**. The native hooks continue to work with the Mini App closed.
 
 The [authorization screen](docs/desktop-authorization.png) and [connected screen](docs/desktop-connected.png) show the packaged Mini App in Chromium with a local test grant and a simulated MiniMax observer.
 
@@ -69,7 +73,9 @@ MiniMax Code Desktop 3.1.19 on macOS was tested with the native Mini App and too
 
 ## Verification
 
-`aiv agent status minimax-code` reports the installed files and the native hook separately. It queries MiniMax Code's local plugin list for the selected profile. Disabling `aivision-minimax@local` changes **Native hook** to **disabled** while the installed files can remain verified and the managed launcher can still collect its own runs. When the host cannot report its state, the command shows **unverified**. JSON output exposes this state as `native_hook_status`.
+`aiv agent status minimax-code` checks the managed collector against the downloaded package and verifies the launcher and registered native plugin files. Older receipts without managed package checksums show **Installation files: unverified**. Run the installation command again to verify those files.
+
+For an initialized profile, status queries MiniMax Code's local plugin list. Disabling `aivision-minimax@local` changes **Native hook** to **disabled** and the managed launcher can still collect its own runs. If a plugin ZIP has been extracted into an unused profile or the host cannot report its state, the native hook shows **unverified**. JSON output exposes this value as `native_hook_status`.
 
 Run `npm test` in this directory. The candidate workflow builds both artifacts, verifies their common collector files, and exercises a packaged CLI against a loopback provider. The deployed acceptance harness supports `--native-hooks` for direct `mcode exec` and performs a scoped Ant AI Vision readback after two tool turns and two interruption scenarios. On native Windows, `npm run build` and `python tests/test_windows_minimax_console.py` exercise console cancellation with a synthetic host. Desktop Mini App contract tests emulate the host. See [PR #61](https://github.com/antgroup/ai-vision/pull/61) for separate real-client and real-model results.
 

@@ -6,6 +6,8 @@ const english = {
   unavailable: 'Could not check this profile.',
   invalidGrant: 'Copy the Desktop authorization again from Agent Market, or import its JSON file.',
   rejectedGrant: 'This authorization is no longer valid for this space. Generate a new Desktop authorization in Agent Market, then copy and paste it here.',
+  updateServer: 'Ask your administrator to update Ant AI Vision for Desktop authorization, then retry.',
+  fixDestinations: 'Ask your administrator to configure HTTPS for the settings below, or use a loopback address for a local installation. Retry this authorization before it expires.',
   fileTooLarge: 'The authorization file is too large. Use the JSON from Agent Market.',
   fileFailed: 'Could not read this file. Try importing it again or paste the authorization instead.',
   exchangeWith: 'The authorization will be sent to',
@@ -24,7 +26,7 @@ const english = {
   unknown: 'Observer status unavailable',
   recheck: 'Checking the desktop observer again shortly.',
   activeHelp: 'Keep this Mini App running to receive live desktop Stop events.',
-  offHelp: 'Start the desktop observer to receive live Stop events.',
+  offHelp: 'Start the observer to receive live Stop events. If you connected through the CLI, do this each time you open the Mini App.',
   retryHelp: 'Check that this Mini App has session.read permission, then restart the observer.',
   endedHelp: 'Restart the observer to receive live desktop Stop events again.',
   restart: 'Restart desktop observer',
@@ -43,6 +45,8 @@ const simplified = {
   unavailable: '无法检查当前配置。',
   invalidGrant: '请从 Agent 市场重新复制桌面授权，或导入对应的 JSON 文件。',
   rejectedGrant: '这份授权无法用于当前空间。请在 Agent 市场重新生成桌面安装授权，复制后粘贴到这里。',
+  updateServer: '请管理员更新 Ant AI Vision 以支持桌面授权，然后重试。',
+  fixDestinations: '请管理员为以下配置项设置 HTTPS 地址。本机部署也可使用回环地址。请在授权过期前重试。',
   fileTooLarge: '授权文件过大，请使用 Agent 市场提供的 JSON。',
   fileFailed: '无法读取该文件。请重新导入，或直接粘贴授权信息。',
   exchangeWith: '授权信息将发送到',
@@ -56,7 +60,7 @@ const simplified = {
   observing: '正在观测', stopped: '观测未开启', permission: '需检查权限', paused: '观测已停止',
   unknown: '无法确认观测状态', recheck: '稍后会自动重新检查桌面观测状态。',
   activeHelp: '保持 Mini App 运行即可收到桌面端实时停止事件。',
-  offHelp: '开启桌面观测后，即可收到实时停止事件。',
+  offHelp: '开启桌面观测即可收到实时停止事件。通过 CLI 接入的用户，每次打开 Mini App 都需要手动开启。',
   retryHelp: '请检查 Mini App 的 session.read 权限，然后重启桌面观测。',
   endedHelp: '请重启桌面观测，以重新接收实时停止事件。',
   nextTitle: '查看第一条 Trace', nextGuide: '请 MiniMax Code 读取一个项目文件，再到 Ant AI Vision 的 MiniMax Code → Agent 轨迹，查看这次工具调用和模型的 Token 用量。',
@@ -157,7 +161,14 @@ async function request(path, body) {
     'content-type': 'application/json', 'x-aivision-miniapp': '1',
   }, body: JSON.stringify(body) });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.code === 'invalid_installation_grant' ? copy.rejectedGrant : data.error || copy.requestFailed);
+  if (!response.ok) {
+    if (data.code === 'invalid_installation_grant') throw new Error(copy.rejectedGrant);
+    if (data.code === 'desktop_exchange_unavailable') throw new Error(copy.updateServer);
+    if (data.code === 'desktop_destinations_unavailable') {
+      throw new Error([copy.fixDestinations, ...(data.settings ?? [])].join(' '));
+    }
+    throw new Error(data.error || copy.requestFailed);
+  }
   return data;
 }
 
