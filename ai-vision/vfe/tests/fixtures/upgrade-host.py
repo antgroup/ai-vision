@@ -51,6 +51,14 @@ LIVE_POD_ERRORS = {
     "kube-live-empty":"completed SigNoz rollout",
     "kube-live-service-selector":"completed SigNoz rollout",
     "kube-live-denied":"cannot read",
+    "kube-live-dsn":"custom Kubernetes SigNoz configuration",
+    "kube-live-second-dsn":"custom Kubernetes SigNoz configuration",
+    "kube-live-command":"custom Kubernetes SigNoz configuration",
+    "kube-live-args":"custom Kubernetes SigNoz configuration",
+    "kube-live-storage":"custom Kubernetes SigNoz configuration",
+    "kube-live-source":"custom Kubernetes SigNoz configuration",
+    "kube-live-executable-mount":"custom Kubernetes SigNoz configuration",
+    "kube-live-image":"verify the running Kubernetes SigNoz image against its original release",
 }
 OTHER_STORE = "reader:fixture-only-secret@tcp(other.example:2881)/signoz"
 APP_IMAGE = "registry.example/aivision-be@sha256:" + "a" * 64
@@ -191,8 +199,17 @@ def exercise_frozen_inputs(root, args):
         meta.write_text(json.dumps(identity))
 
 
+def kube_signoz_container(scenario, mounts):
+    image = STORE_IMAGE
+    if scenario in ("kube-image-history-healthy", "kube-image-unrecorded"):
+        image = image.replace("a" * 64, "b" * 64)
+    return {"name":"signoz-ob", "image":image, "volumeMounts":mounts,
+            "env":[{"name":STORE_PROVIDER,"value":"oceanbase"}],
+            "envFrom":[{"secretRef":{"name":"aivision-signoz"}}]}
+
+
 def signoz_replicas(scenario, namespace):
-    count = 2 if scenario in ("kube-live-multiple", "kube-live-second-claim") else 1
+    count = 2 if scenario in ("kube-live-multiple", "kube-live-second-claim", "kube-live-second-dsn") else 1
     status = {"observedGeneration":3, "replicas":count, "updatedReplicas":count,
               "readyReplicas":count, "availableReplicas":count}
     if scenario == "kube-live-rollout":
@@ -212,11 +229,32 @@ def signoz_replicas(scenario, namespace):
         mount = {"name":"pod-local-volume", "mountPath":"/var/lib/signoz"}
         if scenario == "kube-live-subpath":
             mount["subPath"] = "restored"
+        container = kube_signoz_container(scenario, [mount])
+        volumes = [{"name":"pod-local-volume","persistentVolumeClaim":{"claimName":claim}}]
+        if scenario == "kube-live-dsn":
+            container["env"].append({"name":STORE_DSN, "value":OTHER_STORE})
+        if scenario == "kube-live-second-dsn" and idx == 1:
+            container["env"].append({"name":"SIGNOZ_telemetrystore::oceanbase::dsn", "value":OTHER_STORE})
+        if scenario == "kube-live-command":
+            container["command"] = ["/app/custom-signoz"]
+        if scenario == "kube-live-args":
+            container["args"] = ["server", "--config=/retained/config.yaml"]
+        if scenario == "kube-live-storage":
+            container["env"].append({"name":"STORAGE", "value":"clickhouse"})
+        if scenario == "kube-live-source":
+            container["envFrom"] = [{"secretRef":{"name":"retained-signoz"}}]
+        if scenario == "kube-live-image":
+            container["image"] = STORE_IMAGE.replace("a" * 64, "c" * 64)
+        if scenario in ("kube-live-executable-mount", "kube-live-multiple"):
+            path = "/app" if scenario == "kube-live-executable-mount" else "/scratch"
+            volumes.append({"name":"extra","emptyDir":{}})
+            container["volumeMounts"].append({"name":"extra","mountPath":path})
+        if scenario == "kube-live-multiple":
+            container["env"].append({"name":"INJECTED_LOG_LABEL", "value":"retained"})
         ready = scenario != "kube-live-unready"
         name = "signoz-" + str(idx)
         pod = {"metadata":{"name":name, "namespace":namespace, "uid":name, "labels":selector, "ownerReferences":[owner]},
-               "spec":{"containers":[{"name":"signoz-ob","volumeMounts":[mount]}],
-                       "volumes":[{"name":"pod-local-volume","persistentVolumeClaim":{"claimName":claim}}]},
+               "spec":{"containers":[container], "volumes":volumes},
                "status":{"phase":"Running","conditions":[{"type":"Ready","status":"True" if ready else "False"}],
                          "containerStatuses":[{"name":"signoz-ob","ready":ready}]}}
         if scenario == "kube-live-terminating":
@@ -418,14 +456,6 @@ def recording_tool():
                 containers = [be]
             else:
                 assert target == "signoz-ob"
-                env = [{"name":STORE_PROVIDER,"value":"oceanbase"}]
-                if scenario == "kube-telemetry-env-override":
-                    env.append({"name":STORE_DSN,"value":OTHER_STORE})
-                source = "redirected" if scenario == "kube-telemetry-source" else "aivision-signoz"
-                old_image = STORE_IMAGE.replace("a" * 64, "b" * 64)
-                current_image = old_image if scenario in ("kube-image-history-healthy", "kube-image-unrecorded") else STORE_IMAGE
-                if scenario == "kube-image-custom":
-                    current_image = "private.example/redirected:custom"
                 claim = {"claimName":"restored-metastore" if scenario == "kube-metastore-claim" else "signoz-metastore"}
                 mount = {"name":"retained", "mountPath":"/var/lib/signoz"}
                 mounts = [mount]
@@ -436,7 +466,14 @@ def recording_tool():
                 if scenario == "kube-metastore-shadow":
                     mounts.append({"name":"shadow","mountPath":"/var/lib/signoz/signoz.db"})
                 volumes = [{"name":"retained","persistentVolumeClaim":claim}]
-                containers = [{"name":"signoz-ob","image":current_image,"env":env,"envFrom":[{"secretRef":{"name":source}}],"volumeMounts":mounts}]
+                signoz = kube_signoz_container(scenario, mounts)
+                if scenario == "kube-telemetry-env-override":
+                    signoz["env"].append({"name":STORE_DSN, "value":OTHER_STORE})
+                if scenario == "kube-telemetry-source":
+                    signoz["envFrom"] = [{"secretRef":{"name":"redirected"}}]
+                if scenario == "kube-image-custom":
+                    signoz["image"] = "private.example/redirected:custom"
+                containers = [signoz]
             objects[resource] = {"spec":{"template":{"spec":{"containers":containers,"volumes":volumes}}}}
             if target == "signoz-ob":
                 dep, _, _ = signoz_replicas(scenario, os.environ["TEST_NS"])
@@ -1050,7 +1087,7 @@ def run(command, mode, root, scenario, success):
             assert not Path(args[args.index("--output") + 1]).exists(), "private render was retained"
     writes = [args for name, args in calls if name == "aiv" and args[0] in ("gauge", "cast")]
     if mode == "kubernetes":
-        for private_value in (KUBE_PASSWORD, OTHER_STORE, "changed-secret"):
+        for private_value in (KUBE_PASSWORD, OTHER_STORE, "fixture-only-secret", "changed-secret"):
             assert private_value not in result.stdout + result.stderr
             assert base64.b64encode(private_value.encode()).decode() not in result.stdout + result.stderr
         assert all("get" in args or ("config" in args and "view" in args) for name, args in calls if name == "kubectl")

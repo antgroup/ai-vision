@@ -682,7 +682,7 @@ def controller(meta, kind):
 
 deployment = get("deployment", "signoz-ob")
 meta, spec, status = deployment["metadata"], deployment["spec"], deployment.get("status", {})
-signoz = verify_metastore(spec["template"]["spec"])
+signoz_containers = [verify_metastore(spec["template"]["spec"])]
 desired = spec.get("replicas", 1)
 require(meta.get("uid") and not meta.get("deletionTimestamp") and not spec.get("paused")
         and meta.get("generation", 0) > 0 and status.get("observedGeneration") == meta["generation"]
@@ -707,7 +707,7 @@ for pod in active:
     ready = [c.get("status") for c in pod_status.get("conditions", []) if c.get("type") == "Ready"]
     require(not pod_meta.get("deletionTimestamp") and pod_status.get("phase") == "Running" and ready == ["True"], rollout_reason)
     owners.add(controller(pod_meta, "ReplicaSet"))
-    verify_metastore(pod["spec"])
+    signoz_containers.append(verify_metastore(pod["spec"]))
 require(len(owners) == 1, rollout_reason)
 rs_name, rs_uid = owners.pop()
 rs = get("replicaset", rs_name)["metadata"]
@@ -740,22 +740,30 @@ def verify_image(component, ref):
         digest = recorded_digest
     require(pinned_image(ref, reason)[1] == digest, reason)
 
-verify_image("signoz-ob", signoz.get("image"))
-# The fixed Kubernetes CLI regenerates the SigNoz Secret from the original
-# tenant password. Compare privately; never print a Secret or a DSN.
-refs = signoz.get("envFrom") or []
-reason = "use the original maintenance procedure for custom Kubernetes SigNoz configuration"
-require(not signoz.get("command") and not signoz.get("args") and len(refs) == 1 and
-        not refs[0].get("prefix") and refs[0].get("secretRef", {}).get("name") == "aivision-signoz" and
-        not refs[0]["secretRef"].get("optional"), reason)
 provider = "SIGNOZ_TELEMETRYSTORE_PROVIDER"
 dsn = "SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN"
 def routing_key(name):
     if name.startswith("SIGNOZ_"):
-        name = name.upper()
+        # SigNoz accepts both single underscores and its native :: path delimiter.
+        name = name.upper().replace("::", "_")
     return name in (provider, dsn, "SIGNOZ_TELEMETRYSTORE_OCEANBASE_TABLE__PREFIX", "STORAGE")
-explicit = [e for e in signoz.get("env", []) if routing_key(e["name"])]
-require(len(explicit) == 1 and explicit[0].get("name") == provider and explicit[0].get("value") == "oceanbase", reason)
+reason = "use the original maintenance procedure for custom Kubernetes SigNoz configuration"
+entrypoint = pathlib.PurePosixPath("/app/signoz")
+for signoz in signoz_containers:
+    # Pod admission can change a container after the Deployment template was saved.
+    verify_image("signoz-ob", signoz.get("image"))
+    require(not signoz.get("command") and not signoz.get("args"), reason)
+    for mount in signoz.get("volumeMounts", []):
+        path = pathlib.PurePosixPath("/", mount["mountPath"].lstrip("/"))
+        require(path != entrypoint and path not in entrypoint.parents, reason)
+    refs = signoz.get("envFrom") or []
+    require(len(refs) == 1 and not refs[0].get("prefix") and
+            refs[0].get("secretRef", {}).get("name") == "aivision-signoz" and not refs[0]["secretRef"].get("optional"), reason)
+    explicit = [e for e in signoz.get("env", []) if routing_key(e["name"])]
+    require(len(explicit) == 1 and explicit[0].get("name") == provider and explicit[0].get("value") == "oceanbase"
+            and not explicit[0].get("valueFrom"), reason)
+# All containers use that same Secret. The fixed CLI derives its value from
+# the original tenant password; compare it privately without printing the DSN.
 live = get("secret", "aivision-signoz").get("data", {})
 require([key for key in live if routing_key(key)] == [dsn], reason)
 password = secret_value(get("secret", "aivision-secrets").get("data", {}), "OB_TENANT_PASSWORD")
