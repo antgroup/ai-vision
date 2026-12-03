@@ -575,7 +575,7 @@ if managed:
 print("Verified existing " + ns + " containers and persistent storage.", file=sys.stderr)
 print(db_pin)`
 
-const kubernetesPreflight = String.raw`import base64, hashlib, ipaddress, json, pathlib, re, subprocess, sys
+const kubernetesPreflight = String.raw`import base64, hashlib, ipaddress, json, os, pathlib, re, secrets, subprocess, sys
 
 context, ns, plan = sys.argv[1:]
 def require(ok, reason):
@@ -773,10 +773,11 @@ expected_dsn = b"root@aivision:" + password + b"@tcp(oceanbase:2881)/signoz?char
 require(secret_value(live, dsn) == expected_dsn,
         "the Kubernetes SigNoz trace-store connection differs from the one the release CLI will apply; use the original maintenance procedure")
 
-# Secret/envFrom updates do not change an already-running process. Read only
-# through the original container's own reader, keeping its output in memory.
-read_reason = ("cannot verify the running SigNoz trace-store connection; the probe needs pods/exec and an image-provided "
-               "/bin/cat with access to /proc/1/environ. Use the original maintenance procedure.")
+# Secret/envFrom updates do not change an already-running process. The stock
+# scratch image has no reader; attest the serving container's OCI launch on its node.
+read_reason = ("cannot verify the running SigNoz trace-store connection. Use the serving node's authorized crictl, "
+               "or select its Docker kind node with AIV_K8S_KIND_NODE. Otherwise use the original maintenance procedure.")
+mismatch = "the running SigNoz trace-store connection differs from the release CLI; use the original maintenance procedure"
 def instance(pod):
     meta = pod.get("metadata", {})
     status = pod.get("status", {})
@@ -786,6 +787,74 @@ def instance(pod):
             and status.get("phase") == "Running" and any(c.get("type") == "Ready" and c.get("status") == "True" for c in status.get("conditions", []))
             and len(statuses) == 1 and statuses[0].get("ready") is True and statuses[0].get("containerID"), read_reason)
     return name, meta["uid"], statuses[0]["containerID"]
+
+# Only the outcome leaves the node. A fresh challenge binds the comparison to
+# this invocation without putting the DSN or a reusable digest on the command line.
+node_probe = r"""
+set +x
+for tool in crictl jq sha256sum; do command -v "$tool" >/dev/null || exit 69; done
+IFS= read -r challenge && IFS= read -r expected || exit 65
+[[ "$challenge" =~ ^[0-9a-f]{64}$ && "$expected" =~ ^[0-9a-f]{64}$ ]] || exit 65
+id=$1; pod=$2; uid=$3; ns=$4
+if [[ "$5" = 1 ]]; then set -- sudo -n crictl; else set -- crictl; fi
+actual=$(
+  "$@" inspect --output json "$id" | jq -jesr --arg id "$id" --arg pod "$pod" --arg uid "$uid" --arg ns "$ns" --arg challenge "$challenge" '
+    def reject: "" | halt_error(65);
+    def drift: "" | halt_error(44);
+    def route: if startswith("SIGNOZ_") then ascii_upcase | gsub("::"; "_") else . end;
+    if length != 1 then reject else .[0] end
+    | .status as $s | $s.labels as $l | .info.runtimeSpec.process as $p
+    | if $s.id != $id or $s.state != "CONTAINER_RUNNING" or $s.metadata.name != "signoz-ob"
+         or $l["io.kubernetes.pod.uid"] != $uid or $l["io.kubernetes.pod.name"] != $pod
+         or $l["io.kubernetes.pod.namespace"] != $ns or $l["io.kubernetes.container.name"] != "signoz-ob"
+         or $p.args != ["/app/signoz","server"] or ($p.env | type) != "array" or ($p.env | length) == 0
+      then reject else $p.env end
+    | reduce .[] as $row ({}; if ($row | type) != "string" then reject else . end
+        | ($row | index("=")) as $pos
+        | if $pos == null or $pos == 0 or ($row | index("\u0000")) != null then reject else . end
+        | ($row[0:$pos] | route) as $k
+        | if ($k | startswith("LD_")) then reject
+          elif (["SIGNOZ_TELEMETRYSTORE_PROVIDER","SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN",
+                  "SIGNOZ_TELEMETRYSTORE_OCEANBASE_TABLE__PREFIX","STORAGE"] | index($k)) != null
+          then if has($k) then reject else .[$k] = $row[$pos+1:] end else . end)
+    | if .SIGNOZ_TELEMETRYSTORE_PROVIDER == "oceanbase" and (.SIGNOZ_TELEMETRYSTORE_OCEANBASE_TABLE__PREFIX // "signoz") == "signoz"
+         and ((.STORAGE // "") == "" or .STORAGE == "oceanbase") and (.SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN | type) == "string"
+      then $challenge + .SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN else drift end
+  ' | sha256sum
+  (( cri_status=PIPESTATUS[0], jq_status=PIPESTATUS[1], hash_status=PIPESTATUS[2], 1 ))
+  (( cri_status == 0 )) || exit 69
+  (( jq_status != 44 )) || exit 44
+  (( jq_status == 0 && hash_status == 0 )) || exit 65
+) || exit $?
+[[ "$actual" = "$expected  -" ]] || exit 44
+printf '%s\n' 'verified'
+"""
+kind_node = os.environ.get("AIV_K8S_KIND_NODE", "")
+node_sudo = os.environ.get("AIV_K8S_NODE_SUDO", "") or "0"
+require(node_sudo in ("0", "1") and (not kind_node or
+        (node_sudo == "0" and re.fullmatch(r"[a-z0-9][a-z0-9.-]*", kind_node))), read_reason)
+nodes = {p["spec"].get("nodeName") for p in active}
+require(len(nodes) == 1 and all(nodes) and (not kind_node or kind_node in nodes), read_reason)
+
+def attest_on_node(pod):
+    name, uid, ref = instance(pod)
+    match = re.fullmatch(r"(?:containerd|cri-o)://([0-9a-f]{64})", ref)
+    if not match:
+        return False
+    args = ["docker", "exec", "-i", kind_node] if kind_node else []
+    args += ["bash", "-p", "-c", node_probe, "aiv-signoz-probe", match[1], name, uid, ns, node_sudo]
+    challenge = secrets.token_hex(32)
+    expected = hashlib.sha256(challenge.encode() + expected_dsn).hexdigest()
+    try:
+        result = subprocess.run(args, input=(challenge + "\n" + expected + "\n").encode(), stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if result.returncode in (69, 126, 127) or (kind_node and result.returncode == 1):
+        return False
+    require(result.returncode != 44, mismatch)
+    require(result.returncode == 0 and result.stdout == b"verified\n", read_reason)
+    return True
 
 def verify_process(pod):
     spec = pod["spec"]
@@ -798,6 +867,8 @@ def verify_process(pod):
         path = pathlib.PurePosixPath("/", mount["mountPath"].lstrip("/"))
         require(len(path.parts) > 1 and path.parts[1] not in ("bin", "usr", "lib", "lib64", "proc")
                 and path != pathlib.PurePosixPath("/etc") and not str(path).startswith("/etc/ld.so"), read_reason)
+    if attest_on_node(pod):
+        return
     name, _, _ = instance(pod)
     try:
         result = subprocess.run(["kubectl", "--context", context, "--namespace", ns, "exec", name, "-c", "signoz-ob",
@@ -818,7 +889,7 @@ def verify_process(pod):
             routes[key] = value
     require(routes.get(provider) == b"oceanbase" and routes.get("STORAGE", b"") in (b"", b"oceanbase")
             and routes.get(dsn) == expected_dsn and routes.get(table_prefix, b"signoz") == b"signoz",
-            "the running SigNoz trace-store connection differs from the release CLI; use the original maintenance procedure")
+            mismatch)
 
 # The fixed backend reads the five public DB fields from ConfigMap/envFrom
 # and DB_PASSWORD from the derived Secret. Kubelet gives the later source

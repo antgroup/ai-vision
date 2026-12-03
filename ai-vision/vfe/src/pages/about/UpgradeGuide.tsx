@@ -27,7 +27,8 @@ const guides: Record<Mode, string> = {
   personal: refs + "all-in-one.md#stop-restart-or-recreate",
   docker: refs + "upgrade.md",
   compose: refs + "upgrade.md",
-  kubernetes: refs + "kubernetes.md",
+  kubernetes:
+    "https://github.com/antgroup/ai-vision/blob/develop/docs/version-info.md#kubernetes-node-runtime-access",
   custom:
     "https://github.com/antgroup/ai-vision/blob/develop/docs/deployment/README.md",
 }

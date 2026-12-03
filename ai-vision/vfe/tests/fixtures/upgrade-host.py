@@ -67,6 +67,11 @@ LIVE_POD_ERRORS = {
     "kube-runtime-no-reader":"cannot verify the running SigNoz trace-store connection",
     "kube-runtime-truncated":"cannot verify the running SigNoz trace-store connection",
     "kube-runtime-restarted":"cannot verify the running SigNoz trace-store connection",
+    "kube-cri-dsn":"running SigNoz trace-store connection differs",
+    "kube-cri-id":"cannot verify the running SigNoz trace-store connection",
+    "kube-cri-uid":"cannot verify the running SigNoz trace-store connection",
+    "kube-cri-command":"cannot verify the running SigNoz trace-store connection",
+    "kube-cri-wrong-node":"cannot verify the running SigNoz trace-store connection",
 }
 OTHER_STORE = "reader:fixture-only-secret@tcp(other.example:2881)/signoz"
 APP_IMAGE = "registry.example/aivision-be@sha256:" + "a" * 64
@@ -216,6 +221,15 @@ def kube_signoz_container(scenario, mounts):
             "envFrom":[{"secretRef":{"name":"aivision-signoz"}}]}
 
 
+def kube_process(scenario, pod, root):
+    stale = scenario == "kube-cri-dsn" or (scenario == "kube-runtime-second-dsn" and pod == "signoz-1")
+    env = {STORE_PROVIDER:"oceanbase", STORE_DSN:OTHER_STORE if stale else KUBE_DSN,
+           "SYNTHETIC_UNRELATED_ENV":root.name+KUBE_PRIVATE_ENV}
+    if scenario == "kube-runtime-storage":
+        env["STORAGE"] = "clickhouse"
+    return [k+"="+v for k,v in env.items()]
+
+
 def signoz_replicas(scenario, namespace):
     count = 2 if scenario in ("kube-live-multiple", "kube-live-second-claim", "kube-live-second-dsn", "kube-runtime-second-dsn") else 1
     status = {"observedGeneration":3, "replicas":count, "updatedReplicas":count,
@@ -262,7 +276,7 @@ def signoz_replicas(scenario, namespace):
         ready = scenario != "kube-live-unready"
         name = "signoz-" + str(idx)
         pod = {"metadata":{"name":name, "namespace":namespace, "uid":name, "labels":selector, "ownerReferences":[owner]},
-               "spec":{"containers":[container], "volumes":volumes},
+               "spec":{"nodeName":"worker-a", "containers":[container], "volumes":volumes},
                "status":{"phase":"Running","conditions":[{"type":"Ready","status":"True" if ready else "False"}],
                          "containerStatuses":[{"name":"signoz-ob","ready":ready,"containerID":"containerd://"+hashlib.sha256(name.encode()).hexdigest()}]}}
         if scenario == "kube-live-terminating":
@@ -284,6 +298,45 @@ def recording_tool():
     scenario = os.environ["TEST_CASE"]
     with (root / "calls").open("a") as log:
         print(json.dumps([name, args]), file=log)
+    if name == "docker" and os.environ["TEST_MODE"] == "kubernetes":
+        assert scenario == "kube-cri-kind" and args[:6] == ["exec","-i","worker-a","bash","-p","-c"]
+        assert args[7:] == ["aiv-signoz-probe",hashlib.sha256(b"signoz-0").hexdigest(),
+                            "signoz-0","signoz-0",os.environ["TEST_NS"],"0"]
+        # Execute the same comparison inside the simulated node using only
+        # the isolated CRI fixture. Only the comparison result may leave it.
+        checked = subprocess.run(args[3:], input=sys.stdin.buffer.read(), capture_output=True)
+        for private in (KUBE_DSN, OTHER_STORE, KUBE_PRIVATE_ENV.split("=")[0]):
+            assert private.encode() not in checked.stdout + checked.stderr
+        sys.stdout.buffer.write(checked.stdout)
+        sys.stderr.buffer.write(checked.stderr)
+        sys.exit(checked.returncode)
+    if name in ("crictl", "sudo"):
+        ns = os.environ["TEST_NS"]
+        _, _, pods = signoz_replicas(scenario, ns)
+        ref = args[-1]
+        active = [pod for pod in pods if pod["status"]["phase"] == "Running" and
+                  pod["status"]["containerStatuses"][0]["containerID"] == "containerd://"+ref]
+        assert len(active) == 1
+        pod = active[0]["metadata"]
+        command = ["inspect","--output","json",ref]
+        if name == "sudo":
+            assert scenario == "kube-cri-sudo" and args == ["-n","crictl",*command]
+            os.execv(str(root/"bin/crictl"), ["crictl",*command])
+        assert args == command
+        if scenario.startswith("kube-runtime-"):
+            print(KUBE_PRIVATE_ENV, file=sys.stderr)
+            sys.exit(1)
+        labels = {"io.kubernetes.container.name":"signoz-ob", "io.kubernetes.pod.name":pod["name"],
+                  "io.kubernetes.pod.namespace":ns, "io.kubernetes.pod.uid":pod["uid"]}
+        if scenario == "kube-cri-uid":
+            labels["io.kubernetes.pod.uid"] = "replaced-pod"
+        status = {"id":"b"*64 if scenario == "kube-cri-id" else ref, "state":"CONTAINER_RUNNING",
+                  "metadata":{"name":"signoz-ob"}, "labels":labels}
+        process = {"args":["/app/signoz", "server"], "env":kube_process(scenario, pod["name"], root)}
+        if scenario == "kube-cri-command":
+            process["args"].append("--config=/retained/config.yaml")
+        print(json.dumps({"status":status,"info":{"runtimeSpec":{"process":process}}}))
+        return
     if name == "docker" and args == ["context", "show"]:
         print("other" if (root / "default-changed").exists() else "default")
         return
@@ -410,17 +463,12 @@ def recording_tool():
             assert pod in [p["metadata"]["name"] for p in pods if p["status"]["phase"] == "Running"]
             assert args == ["--context","test-context","--namespace",ns,"exec",pod,"-c","signoz-ob",
                             "--","/bin/cat","/proc/1/environ"]
-            # The reader-enabled fixture can inspect its own process. The stock
-            # scratch image and an RBAC denial are distinct failure paths.
-            if scenario in ("kube-runtime-no-reader", "kube-runtime-denied"):
+            # Only the reader-enabled fixtures have an in-container fallback.
+            if not scenario.startswith("kube-runtime-") or scenario in ("kube-runtime-no-reader", "kube-runtime-denied"):
                 print(KUBE_PRIVATE_ENV, file=sys.stderr)
                 sys.stdout.buffer.write(OTHER_STORE.encode())
-                sys.exit(127 if scenario == "kube-runtime-no-reader" else 1)
-            dsn = OTHER_STORE if scenario == "kube-runtime-second-dsn" and pod == "signoz-1" else KUBE_DSN
-            process = {STORE_PROVIDER:"oceanbase", STORE_DSN:dsn, "SYNTHETIC_UNRELATED_ENV":KUBE_PRIVATE_ENV}
-            if scenario == "kube-runtime-storage":
-                process["STORAGE"] = "clickhouse"
-            raw = b"".join((k+"="+v).encode()+b"\0" for k,v in process.items())
+                sys.exit(1 if scenario == "kube-runtime-denied" else 127)
+            raw = b"".join(value.encode()+b"\0" for value in kube_process(scenario, pod, root))
             sys.stdout.buffer.write(raw[:-1] if scenario == "kube-runtime-truncated" else raw)
             return
         resource = args[args.index("get") + 1]
@@ -689,7 +737,8 @@ def run(command, mode, root, scenario, success):
     # isolated host instead of parsing the entire matrix on every inspection.
     recorder = bin_dir / "upgrade-recorder.pyc"
     py_compile.compile(__file__, cfile=str(recorder), doraise=True)
-    for name in ("docker", "kubectl", "aiv"):
+    tools = ["docker", "kubectl", "aiv"] + (["crictl","sudo"] if mode == "kubernetes" else [])
+    for name in tools:
         path = (stage if name == "aiv" else bin_dir) / name
         path.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + " -S " +
                         shlex.quote(str(recorder)) + " record " + name + ' "$@"\n')
@@ -1003,6 +1052,14 @@ def run(command, mode, root, scenario, success):
         kube_source.parent.mkdir()
         kube_source.touch()
         env["KUBECONFIG"] = str(kube_source)
+        (root/"private-tmp").mkdir()
+        env["TMPDIR"] = str(root/"private-tmp")
+        env.pop("AIV_K8S_KIND_NODE", None)
+        env.pop("AIV_K8S_NODE_SUDO", None)
+        if scenario in ("kube-cri-kind","kube-cri-wrong-node"):
+            env["AIV_K8S_KIND_NODE"] = "wrong-node" if scenario == "kube-cri-wrong-node" else "worker-a"
+        if scenario == "kube-cri-sudo":
+            env["AIV_K8S_NODE_SUDO"] = "1"
     def invoke(lines):
         return subprocess.run(["bash", "-c", command], input="\n".join(lines) + "\n",
                               text=True, cwd=root, capture_output=True, env=env)
@@ -1127,9 +1184,17 @@ def run(command, mode, root, scenario, success):
         probes = [args for args in kube_calls if "exec" in args]
         assert all("get" in args or ("config" in args and "view" in args) or
                    args[args.index("--"):] == ["--","/bin/cat","/proc/1/environ"] for args in kube_calls)
-        if success or scenario.startswith("kube-runtime-"):
+        runtime_reads = [args[-1] for name,args in calls if name == "crictl"]
+        if success or scenario.startswith(("kube-runtime-", "kube-cri-")):
             replicas = 2 if scenario in ("kube-live-multiple", "kube-runtime-second-dsn") else 1
-            assert [args[args.index("exec") + 1] for args in probes] == ["signoz-" + str(i) for i in range(replicas)]
+            names = ["signoz-" + str(i) for i in range(replicas)]
+            expected_ids = [] if scenario == "kube-cri-wrong-node" else [hashlib.sha256(n.encode()).hexdigest() for n in names]
+            assert runtime_reads == expected_ids, scenario
+            assert sum(name == "docker" for name,_ in calls) == int(scenario == "kube-cri-kind")
+            assert sum(name == "sudo" for name,_ in calls) == int(scenario == "kube-cri-sudo")
+            assert [args[args.index("exec") + 1] for args in probes] == (names if scenario.startswith("kube-runtime-") else []), scenario
+            marker = (root.name+KUBE_PRIVATE_ENV).encode()
+            assert all(marker not in path.read_bytes() for path in root.rglob("*") if path.is_file())
         if scenario in LIVE_POD_ERRORS and not success:
             assert LIVE_POD_ERRORS[scenario] in result.stderr, (scenario, result.stderr)
             assert not any(name == "aiv" and args[0] in ("status", "gauge", "cast") for name,args in calls)
@@ -1259,7 +1324,7 @@ else:
          "managed-ingress-http-drift", "managed-ingress-https-drift", "managed-ingress-missing", "managed-ingress-image-drift",
          "kube-telemetry-dsn", "kube-telemetry-env-override", "kube-telemetry-source", "kube-telemetry-prefix", "kube-telemetry-secret-denied",
          "kube-metastore-claim", "kube-metastore-subpath", "kube-metastore-readonly", "kube-metastore-shadow",
-         *LIVE_POD_ERRORS, "kube-live-multiple",
+         *LIVE_POD_ERRORS, "kube-live-multiple", "kube-cri-kind", "kube-cri-sudo", "kube-runtime-reader",
          *KUBE_DB_DRIFT, "kube-db-password", "kube-db-source", "kube-db-env", "kube-db-settings", "kube-db-secret-override",
          "kube-image-history-healthy", "kube-image-mirror-healthy", "kube-image-unrecorded", "kube-image-record-drift", "kube-image-custom"]
         if mode == "kubernetes"
@@ -1308,7 +1373,7 @@ else:
     for name in cases:
         with tempfile.TemporaryDirectory() as tmp:
             run(command, mode, Path(tmp).resolve(), name, name in ("docker-context-switch", "docker-context-host", "docker-context-explicit",
-                                                                 "healthy", "kube-live-multiple", "blueprint-config-only", "blueprint-retained-volume", "blueprint-connectivity-retained",
+                                                                 "healthy", "kube-live-multiple", "kube-cri-kind", "kube-cri-sudo", "kube-runtime-reader", "blueprint-config-only", "blueprint-retained-volume", "blueprint-connectivity-retained",
                                                                  "blueprint-name-retained", "blueprint-name-fallback",
                                                                  "seekdb-healthy", "external-healthy", "external-custom-healthy",
                                                                  "managed-ingress-healthy", "kube-image-history-healthy", "kube-image-mirror-healthy", "pinned-db-image", "telemetry-alias-healthy", "telemetry-image-cache"))
