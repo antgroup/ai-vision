@@ -582,16 +582,18 @@ def require(ok, reason):
     if not ok:
         raise SystemExit("Upgrade stopped: " + reason)
 
-def get(kind, name, cluster=False):
+def get(kind, name=None, cluster=False, selector=None):
     args = ["kubectl", "--context", context]
     if not cluster:
         args += ["--namespace", ns]
-    result = subprocess.run(args + ["get", kind, name, "-o", "json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    require(result.returncode == 0, "cannot read " + kind + "/" + name + " in the selected cluster")
+    selection = ["-l", selector] if selector else [name]
+    resource = kind + ("/" + name if name else "")
+    result = subprocess.run(args + ["get", kind] + selection + ["-o", "json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    require(result.returncode == 0, "cannot read " + resource + " in the selected cluster")
     try:
         return json.loads(result.stdout)
     except ValueError:
-        raise SystemExit("Upgrade stopped: cannot verify " + kind + "/" + name)
+        raise SystemExit("Upgrade stopped: cannot verify " + resource)
 
 def pod_spec(deployment):
     return get("deployment", deployment)["spec"]["template"]["spec"]
@@ -650,25 +652,67 @@ pvc = get("pvc", "signoz-metastore")
 require(not pvc.get("metadata", {}).get("deletionTimestamp") and pvc["status"]["phase"] == "Bound"
         and pvc["spec"].get("volumeName") and pvc["spec"].get("storageClassName") == v["STORAGE_CLASS"]
         and pvc["spec"].get("volumeMode", "Filesystem") == "Filesystem", "metastore PVC binding or storage class differs")
-signoz_pod = pod_spec("signoz-ob")
-signoz = container("signoz-ob", "signoz-ob", signoz_pod)
-mount_reason = "verify that /var/lib/signoz mounts the whole writable signoz-metastore PVC before upgrading"
-destination = pathlib.PurePosixPath("/var/lib/signoz")
-overlap = []
-for mount in signoz.get("volumeMounts", []):
-    path = pathlib.PurePosixPath(mount.get("mountPath", ""))
-    require(path.is_absolute() and ".." not in path.parts, mount_reason)
-    if path == destination or destination in path.parents or path in destination.parents:
-        overlap.append(mount)
-require(len(overlap) == 1, mount_reason)
-mount = overlap[0]
-require(pathlib.PurePosixPath(mount["mountPath"]) == destination and not mount.get("readOnly")
-        and not mount.get("subPath") and not mount.get("subPathExpr")
-        and mount.get("mountPropagation", "None") == "None", mount_reason)
-volumes = [vol for vol in signoz_pod.get("volumes", []) if vol.get("name") == mount.get("name")]
-require(len(volumes) == 1, mount_reason)
-claim = volumes[0].get("persistentVolumeClaim") or {}
-require(claim.get("claimName") == "signoz-metastore" and not claim.get("readOnly"), mount_reason)
+def verify_metastore(spec):
+    signoz = container("signoz-ob", "signoz-ob", spec)
+    reason = "verify that /var/lib/signoz mounts the whole writable signoz-metastore PVC before upgrading"
+    destination = pathlib.PurePosixPath("/var/lib/signoz")
+    overlap = []
+    for mount in signoz.get("volumeMounts", []):
+        path = pathlib.PurePosixPath(mount.get("mountPath", ""))
+        require(path.is_absolute() and ".." not in path.parts, reason)
+        if path == destination or destination in path.parents or path in destination.parents:
+            overlap.append(mount)
+    require(len(overlap) == 1, reason)
+    mount = overlap[0]
+    require(pathlib.PurePosixPath(mount["mountPath"]) == destination and not mount.get("readOnly")
+            and not mount.get("subPath") and not mount.get("subPathExpr")
+            and mount.get("mountPropagation", "None") == "None", reason)
+    volumes = [v for v in spec.get("volumes", []) if v.get("name") == mount.get("name")]
+    require(len(volumes) == 1, reason)
+    claim = volumes[0].get("persistentVolumeClaim") or {}
+    require(claim.get("claimName") == "signoz-metastore" and not claim.get("readOnly"), reason)
+    return signoz
+
+rollout_reason = "verify a completed SigNoz rollout and the Pods serving the original metastore before upgrading"
+def controller(meta, kind):
+    owners = [ref for ref in meta.get("ownerReferences", []) if ref.get("controller") is True]
+    require(len(owners) == 1 and owners[0].get("kind") == kind and owners[0].get("uid")
+            and re.fullmatch(r"[a-z0-9][a-z0-9.-]*", owners[0].get("name", "")), rollout_reason)
+    return owners[0]["name"], owners[0]["uid"]
+
+deployment = get("deployment", "signoz-ob")
+meta, spec, status = deployment["metadata"], deployment["spec"], deployment.get("status", {})
+signoz = verify_metastore(spec["template"]["spec"])
+desired = spec.get("replicas", 1)
+require(meta.get("uid") and not meta.get("deletionTimestamp") and not spec.get("paused")
+        and meta.get("generation", 0) > 0 and status.get("observedGeneration") == meta["generation"]
+        and desired > 0 and all(status.get(k) == desired for k in ("replicas", "updatedReplicas", "readyReplicas", "availableReplicas"))
+        and not status.get("unavailableReplicas") and not status.get("terminatingReplicas"), rollout_reason)
+for condition in status.get("conditions", []):
+    if condition.get("type") in ("Available", "Progressing"):
+        require(condition.get("status") == "True", rollout_reason)
+selector = {"app":"signoz-ob"}
+service = get("service", "signoz-ob")["spec"]
+require(spec.get("selector", {}).get("matchLabels") == selector and not spec["selector"].get("matchExpressions")
+        and service.get("selector") == selector and service.get("type") != "ExternalName"
+        and not service.get("publishNotReadyAddresses"), rollout_reason)
+# The template can already point to the target claim while an old ReplicaSet
+# serves traffic. Inspect the Service's active Pods, then verify their controller UIDs.
+pods = get("pods", selector="app=signoz-ob").get("items", [])
+active = [p for p in pods if p.get("status", {}).get("phase") not in ("Succeeded", "Failed")]
+require(len(active) == desired, rollout_reason)
+owners = set()
+for pod in active:
+    pod_meta, pod_status = pod.get("metadata", {}), pod.get("status", {})
+    ready = [c.get("status") for c in pod_status.get("conditions", []) if c.get("type") == "Ready"]
+    require(not pod_meta.get("deletionTimestamp") and pod_status.get("phase") == "Running" and ready == ["True"], rollout_reason)
+    owners.add(controller(pod_meta, "ReplicaSet"))
+    verify_metastore(pod["spec"])
+require(len(owners) == 1, rollout_reason)
+rs_name, rs_uid = owners.pop()
+rs = get("replicaset", rs_name)["metadata"]
+require(rs.get("uid") == rs_uid and not rs.get("deletionTimestamp")
+        and controller(rs, "Deployment") == ("signoz-ob", meta["uid"]), rollout_reason)
 require(get("obcluster", "oceanbase")["spec"]["observer"]["image"] == v["OB_IMAGE"], "database image differs")
 # PodSpec does not expose image defaults. Use the recorded release digest
 # for each service, or the prepared digest if the installation reused it.

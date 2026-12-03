@@ -1,6 +1,7 @@
 """Run the browser's copied Bash block on an isolated host with recording tools."""
 
 import base64
+import copy
 import hashlib
 import json
 import os
@@ -37,6 +38,19 @@ KUBE_DB_DRIFT = {
     "kube-db-host": ("DB_HOST", "other.example"),
     "kube-db-port": ("DB_PORT", "3306"),
     "kube-db-user": ("DB_USER", "other_tenant"),
+}
+LIVE_POD_ERRORS = {
+    "kube-live-claim":"whole writable signoz-metastore PVC",
+    "kube-live-subpath":"whole writable signoz-metastore PVC",
+    "kube-live-second-claim":"whole writable signoz-metastore PVC",
+    "kube-live-rollout":"completed SigNoz rollout",
+    "kube-live-pod-uid":"completed SigNoz rollout",
+    "kube-live-rs-uid":"completed SigNoz rollout",
+    "kube-live-terminating":"completed SigNoz rollout",
+    "kube-live-unready":"completed SigNoz rollout",
+    "kube-live-empty":"completed SigNoz rollout",
+    "kube-live-service-selector":"completed SigNoz rollout",
+    "kube-live-denied":"cannot read",
 }
 OTHER_STORE = "reader:fixture-only-secret@tcp(other.example:2881)/signoz"
 APP_IMAGE = "registry.example/aivision-be@sha256:" + "a" * 64
@@ -177,6 +191,46 @@ def exercise_frozen_inputs(root, args):
         meta.write_text(json.dumps(identity))
 
 
+def signoz_replicas(scenario, namespace):
+    count = 2 if scenario in ("kube-live-multiple", "kube-live-second-claim") else 1
+    status = {"observedGeneration":3, "replicas":count, "updatedReplicas":count,
+              "readyReplicas":count, "availableReplicas":count}
+    if scenario == "kube-live-rollout":
+        status["updatedReplicas"] = 0
+    selector = {"app":"signoz-ob"}
+    deployment = {"metadata":{"name":"signoz-ob", "namespace":namespace, "uid":"deployment-uid", "generation":3},
+                  "spec":{"replicas":count, "selector":{"matchLabels":selector}}, "status":status}
+    parent = {"controller":True, "apiVersion":"apps/v1", "kind":"Deployment", "name":"signoz-ob",
+              "uid":"replaced-deployment" if scenario == "kube-live-rs-uid" else "deployment-uid"}
+    rs = {"metadata":{"name":"signoz-rs", "namespace":namespace, "uid":"rs-uid", "ownerReferences":[parent]}}
+    owner = {"controller":True, "apiVersion":"apps/v1", "kind":"ReplicaSet", "name":"signoz-rs",
+             "uid":"replaced-rs" if scenario == "kube-live-pod-uid" else "rs-uid"}
+    pods = []
+    for idx in range(count):
+        claim = "restored-metastore" if scenario in ("kube-live-claim", "kube-live-rollout") or (
+            scenario == "kube-live-second-claim" and idx == 1) else "signoz-metastore"
+        mount = {"name":"pod-local-volume", "mountPath":"/var/lib/signoz"}
+        if scenario == "kube-live-subpath":
+            mount["subPath"] = "restored"
+        ready = scenario != "kube-live-unready"
+        name = "signoz-" + str(idx)
+        pod = {"metadata":{"name":name, "namespace":namespace, "uid":name, "labels":selector, "ownerReferences":[owner]},
+               "spec":{"containers":[{"name":"signoz-ob","volumeMounts":[mount]}],
+                       "volumes":[{"name":"pod-local-volume","persistentVolumeClaim":{"claimName":claim}}]},
+               "status":{"phase":"Running","conditions":[{"type":"Ready","status":"True" if ready else "False"}],
+                         "containerStatuses":[{"name":"signoz-ob","ready":ready}]}}
+        if scenario == "kube-live-terminating":
+            pod["metadata"]["deletionTimestamp"] = "2026-12-03T06:00:00Z"
+        pods.append(pod)
+    if scenario == "kube-live-multiple":
+        historical = copy.deepcopy(pods[0])
+        historical["metadata"].update(name="historical", uid="historical")
+        historical["status"]["phase"] = "Succeeded"
+        historical["spec"]["volumes"][0]["persistentVolumeClaim"]["claimName"] = "old-claim"
+        pods.append(historical)
+    return deployment, rs, [] if scenario == "kube-live-empty" else pods
+
+
 def recording_tool():
     name = Path(sys.argv[0]).name
     args = sys.argv[1:]
@@ -304,6 +358,20 @@ def recording_tool():
         else:
             assert frozen_auth["exec"]["command"] == "cloud-login"
         resource = args[args.index("get") + 1]
+        if resource in ("pods", "replicaset"):
+            assert args[args.index("--context") + 1] == "test-context"
+            ns = os.environ["TEST_NS"]
+            assert args[args.index("--namespace") + 1] == ns
+            _, rs, pods = signoz_replicas(scenario, ns)
+            if resource == "pods":
+                assert args[args.index("-l") + 1] == "app=signoz-ob"
+                if scenario == "kube-live-denied":
+                    sys.exit(1)
+                print(json.dumps({"items":pods}))
+            else:
+                assert args[args.index("get") + 2] == rs["metadata"]["name"]
+                print(json.dumps(rs))
+            return
         backend_config = {**EXT_DB, "DB_HOST":"oceanbase", "SITE_URL":"https://vision.example:443"}
         del backend_config["DB_PASSWORD"]
         if scenario in KUBE_DB_DRIFT:
@@ -370,6 +438,10 @@ def recording_tool():
                 volumes = [{"name":"retained","persistentVolumeClaim":claim}]
                 containers = [{"name":"signoz-ob","image":current_image,"env":env,"envFrom":[{"secretRef":{"name":source}}],"volumeMounts":mounts}]
             objects[resource] = {"spec":{"template":{"spec":{"containers":containers,"volumes":volumes}}}}
+            if target == "signoz-ob":
+                dep, _, _ = signoz_replicas(scenario, os.environ["TEST_NS"])
+                dep["spec"].update(objects[resource]["spec"])
+                objects[resource] = dep
         if resource == "configmap" and scenario in ("kube-image-history-healthy", "kube-image-mirror-healthy", "kube-image-record-drift"):
             old_image = (STORE_IMAGE.replace("registry.example/", "mirror.example/") if scenario == "kube-image-mirror-healthy"
                          else STORE_IMAGE.replace("a" * 64, "b" * 64))
@@ -399,6 +471,10 @@ def recording_tool():
                     fields["AGENTLENS_OB_URL"] = fields["AGENTLENS_OB_URL"].replace("/agentlens?", "/other_schema?")
             objects[resource] = {"data":{k:base64.b64encode(v.encode()).decode() for k,v in fields.items()}}
         if resource == "service":
+            if args[args.index("get") + 2] == "signoz-ob":
+                app = "other" if scenario == "kube-live-service-selector" else "signoz-ob"
+                print(json.dumps({"spec":{"selector":{"app":app}}}))
+                return
             assert scenario.startswith("managed-ingress-")
             assert args[args.index("get") + 2] == "aivision-ingress"
             assert args[args.index("--namespace") + 1] == os.environ["TEST_NS"]
@@ -978,6 +1054,9 @@ def run(command, mode, root, scenario, success):
             assert private_value not in result.stdout + result.stderr
             assert base64.b64encode(private_value.encode()).decode() not in result.stdout + result.stderr
         assert all("get" in args or ("config" in args and "view" in args) for name, args in calls if name == "kubectl")
+        if scenario in LIVE_POD_ERRORS and not success:
+            assert LIVE_POD_ERRORS[scenario] in result.stderr, (scenario, result.stderr)
+            assert not any(name == "aiv" and args[0] in ("status", "gauge", "cast") for name,args in calls)
         if not success and (scenario.startswith(("kube-telemetry-", "kube-image-", "kube-metastore-", "kube-db-")) or scenario == "managed-ingress-image-drift"):
             assert not any(name == "aiv" and args[0] == "status" for name,args in calls)
         if scenario.startswith("kube-metastore-"):
@@ -1104,6 +1183,7 @@ else:
          "managed-ingress-http-drift", "managed-ingress-https-drift", "managed-ingress-missing", "managed-ingress-image-drift",
          "kube-telemetry-dsn", "kube-telemetry-env-override", "kube-telemetry-source", "kube-telemetry-prefix", "kube-telemetry-secret-denied",
          "kube-metastore-claim", "kube-metastore-subpath", "kube-metastore-readonly", "kube-metastore-shadow",
+         *LIVE_POD_ERRORS, "kube-live-multiple",
          *KUBE_DB_DRIFT, "kube-db-password", "kube-db-source", "kube-db-env", "kube-db-settings", "kube-db-secret-override",
          "kube-image-history-healthy", "kube-image-mirror-healthy", "kube-image-unrecorded", "kube-image-record-drift", "kube-image-custom"]
         if mode == "kubernetes"
@@ -1152,7 +1232,7 @@ else:
     for name in cases:
         with tempfile.TemporaryDirectory() as tmp:
             run(command, mode, Path(tmp).resolve(), name, name in ("docker-context-switch", "docker-context-host", "docker-context-explicit",
-                                                                 "healthy", "blueprint-config-only", "blueprint-retained-volume", "blueprint-connectivity-retained",
+                                                                 "healthy", "kube-live-multiple", "blueprint-config-only", "blueprint-retained-volume", "blueprint-connectivity-retained",
                                                                  "blueprint-name-retained", "blueprint-name-fallback",
                                                                  "seekdb-healthy", "external-healthy", "external-custom-healthy",
                                                                  "managed-ingress-healthy", "kube-image-history-healthy", "kube-image-mirror-healthy", "pinned-db-image", "telemetry-alias-healthy", "telemetry-image-cache"))
