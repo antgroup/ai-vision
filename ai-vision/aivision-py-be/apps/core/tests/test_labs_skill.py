@@ -15,6 +15,7 @@ from apps.core.tests.helpers import (
 )
 from apps.core.trace_query.types import TraceQueryServiceError
 from apps.core.trace_query.langfuse.provider import LangfuseTraceProvider
+from apps.core.trace_query.semantics.skill_recognition import trace_skill_tag_changes
 from apps.core.trace_query.service import TraceQueryService
 from apps.core.views.labs_skill import (
     _sanitize_incoming,
@@ -390,6 +391,43 @@ def _native_skill_span(
 
 
 class ScanSkillWindowTests(SimpleTestCase):
+    def test_opencode_loader_history_uses_original_span_and_keeps_independent_command(self):
+        loader = _native_skill_span("loader", "root", "weather")
+        loader["attributes"].update({
+            "gen_ai.tool.name": "sKiLl",
+            "gen_ai.tool.call.id": "call-loader",
+            "gen_ai.tool.call.arguments": "[REDACTED]",
+            "gen_ai.tool.call.result": "[REDACTED]",
+            "agentic.tool.raw_name": "sKiLl",
+            "agentic.tool.id": "call-loader",
+        })
+        failed = _native_skill_span("denied", "root", "skill")
+        failed["attributes"].update({
+            "gen_ai.tool.name": "skill",
+            "agentic.tool.type": "builtin",
+            "gen_ai.tool.call.arguments": '{"name":"weather"}',
+        })
+        failed["status"] = {"code": "ERROR", "message": "Permission denied"}
+        command = _native_skill_span("command", "root", "weather")
+        command["attributes"].update({
+            "gen_ai.tool.name": "skill weather",
+            "gen_ai.tool.call.id": "skill__command-message",
+            "agentic.tool.id": "skill__weather",
+        })
+
+        for spans, expected_ids in (
+            ([loader, loader, failed], {"loader"}),
+            ([command], {"command"}),
+            ([loader, command, failed], {"loader", "command"}),
+        ):
+            with self.subTest(expected_ids=expected_ids):
+                result = _scan_skill_window([_trace("t", spans)], "OpenCode")
+                self.assertEqual(result["overview"]["calls"], len(expected_ids))
+                [skill] = result["skills"]
+                self.assertEqual(skill["name"], "weather")
+                self.assertEqual({call["spanId"] for call in skill["recentCalls"]}, expected_ids)
+                self.assertEqual(trace_skill_tag_changes(spans), (["skill:weather"], set()))
+
     def test_codex_shell_failure_must_belong_to_a_single_skill_file_read(self):
         path = "/private/skills/deploy/SKILL.md"
         for command, expected in (

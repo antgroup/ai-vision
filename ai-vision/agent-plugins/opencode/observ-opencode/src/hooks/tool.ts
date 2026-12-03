@@ -13,6 +13,7 @@ import {
   emitEventAgentToolCallEvent,
   emitEventAgentToolResultEvent,
   classifyTool,
+  isSkillLoaderName,
   toolDisplayName,
   classifyAgenticErrorCategory,
 } from '../semconv.js';
@@ -243,7 +244,7 @@ export async function handleToolExecuteAfter(
         }
       }
     }
-    const toolClass = classifyTool(toolName);
+    let toolClass = classifyTool(toolName);
     let toolSpan = subagentInvocation?.agentSpan ?? turn.toolSpans.get(callID);
     if (!toolSpan) {
       if (toolClass['agentic.tool.type'] === 'subagent') {
@@ -304,6 +305,20 @@ export async function handleToolExecuteAfter(
       }
     } else {
       toolSpan.setStatus({ code: SpanStatusCode.OK });
+      const metadata = output.metadata;
+      const skillName = isSkillLoaderName(toolName) && metadata && typeof metadata === 'object'
+        && 'name' in metadata && typeof metadata.name === 'string' ? metadata.name : '';
+      if (skillName.trim() && skillName !== REDACTED) {
+        const loadedSkill = {
+          'agentic.tool.type': 'skill',
+          'agentic.tool.name': skillName,
+          'agentic.tool.id': callID,
+        } as const;
+        toolClass = { ...toolClass, ...loadedSkill };
+        toolSpan.setAttributes(loadedSkill);
+        toolSpan.updateName(toolDisplayName(toolClass));
+        addToolTraceTag(turn, 'skill', skillName);
+      }
     }
 
     // gen_ai.tool.call.result — required by tool_span.rego (always set; redact when not opted-in)
