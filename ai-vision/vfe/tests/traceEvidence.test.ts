@@ -647,6 +647,39 @@ test("legacy trace usage keeps reported zero without showing missing cache count
   assert.doesNotMatch(ui.breakdown, /cached|written to cache|%/)
 })
 
+test("legacy trace detail preserves an unknown total when only input is reported", () => {
+  const ui = usageUi(undefined, [
+    {
+      ...measuredSpans[1],
+      attributes: { "gen_ai.usage.input_tokens": 12 },
+    },
+  ])
+  assert.equal(ui.header, "Unknown")
+  assert.match(ui.breakdown, /Input12OutputUnknownTotal tokensUnknown/)
+  assert.doesNotMatch(ui.breakdown, /%/)
+})
+
+test("legacy trace detail preserves reported zero and rejects collector-derived buckets", () => {
+  const ui = usageUi(undefined, [
+    {
+      ...measuredSpans[1],
+      attributes: {
+        "gen_ai.usage.total_tokens": 0,
+        "gen_ai.usage.input_tokens": 4,
+        "gen_ai.usage.output_tokens": 6,
+        "aivision.normalization.sources": JSON.stringify({
+          "gen_ai.usage.input_tokens": "langfuse.exclusive_input_plus_cache",
+          "gen_ai.usage.output_tokens":
+            "langfuse.exclusive_output_plus_reasoning",
+        }),
+      },
+    },
+  ])
+  assert.equal(ui.header, "0 tokens")
+  assert.match(ui.breakdown, /InputUnknownOutputUnknownTotal tokens0/)
+  assert.doesNotMatch(ui.breakdown, /%/)
+})
+
 test("trace usage stays hidden when the backend confirms there are no model calls or measurements", () => {
   const ui = usageUi(
     { input: null, output: null, total: null, observationCount: 0 },

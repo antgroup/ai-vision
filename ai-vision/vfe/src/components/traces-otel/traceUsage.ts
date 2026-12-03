@@ -1,6 +1,5 @@
 import type { TFunction } from "i18next"
 import {
-  computeTraceUsage,
   extractReportedSpanUsage,
   formatTokenCount,
   measurementNumber,
@@ -61,18 +60,18 @@ function canonicalUsageSummary(
   }
 }
 
-/** Keep the legacy rollup while distinguishing its empty buckets from measured zero. */
+/** Aggregate legacy measurements field by field, preserving missing values and provenance. */
 export function getLegacyTraceDetailUsageSummary(
   spans: OTelSpan[]
 ): TraceUsageSummary {
-  const totals = computeTraceUsage(spans)
   const reported = spans.map((span) =>
     extractReportedSpanUsage(span.attributes)
   )
   const count = (key: keyof ReportedSpanUsage) =>
-    totals[key] > 0 || reported.some((usage) => usage[key] === 0)
-      ? totals[key]
-      : null
+    reported.reduce<number | null>((total, usage) => {
+      const value = usage[key]
+      return value === null ? total : (total ?? 0) + value
+    }, null)
   return legacyUsageSummary({
     totalTokens: count("totalTokens"),
     inputTokens: count("inputTokens"),

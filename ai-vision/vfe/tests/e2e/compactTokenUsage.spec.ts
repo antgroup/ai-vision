@@ -247,6 +247,21 @@ for (const language of ["en-US", "zh-CN", "ja-JP"]) {
       await page.keyboard.press("Escape")
       await expect(traceTooltip).toBeHidden()
 
+      if (width === 390) {
+        const partialRow = row("Partial usage fixture")
+        await partialRow
+          .getByRole("button", { name: label, exact: true })
+          .focus()
+        const partialTooltip = page.locator('[data-slot="tooltip-content"]')
+        await expect(partialTooltip).toBeVisible()
+        await expect(partialRow).toContainText(partial)
+        await expect(partialTooltip).toContainText("12,345")
+        await expect(partialTooltip).toBeInViewport({ ratio: 1 })
+        await screenshot("partial-trace-narrow")
+        await page.keyboard.press("Escape")
+        await expect(partialTooltip).toBeHidden()
+      }
+
       await full.getByText("Fully reported usage", { exact: true }).click()
       const details = dialog.getByRole("button", { name: label, exact: true })
       const header = details.locator("..").locator("..")
@@ -291,4 +306,76 @@ for (const language of ["en-US", "zh-CN", "ja-JP"]) {
       await expect(page.locator("#native-session-detail-sheet")).toHaveCount(0)
     })
   }
+}
+
+for (const sample of [
+  {
+    name: "input only",
+    attrs: { "gen_ai.usage.input_tokens": 12 },
+    total: "Unknown",
+    input: "12",
+    output: "Unknown",
+  },
+  {
+    name: "reported zero with derived buckets",
+    attrs: {
+      "gen_ai.usage.total_tokens": 0,
+      "gen_ai.usage.input_tokens": 4,
+      "gen_ai.usage.output_tokens": 6,
+      "aivision.normalization.sources": JSON.stringify({
+        "gen_ai.usage.input_tokens": "langfuse.exclusive_input_plus_cache",
+        "gen_ai.usage.output_tokens":
+          "langfuse.exclusive_output_plus_reasoning",
+      }),
+    },
+    total: "0",
+    input: "Unknown",
+    output: "Unknown",
+  },
+]) {
+  test(`legacy Trace exact breakdown: ${sample.name}`, async ({ page }) => {
+    const query = await setup(page, "en-US", "light")
+    await page.route(`${endpoint}/trace/${trace.traceId}/detail?*`, (route) =>
+      route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            ...trace,
+            semantics: undefined,
+            spans: [
+              {
+                ...trace.spans[0],
+                attributes: {
+                  ...sample.attrs,
+                  "gen_ai.operation.name": "chat",
+                  "gen_ai.request.model": "fixture-model",
+                },
+              },
+            ],
+          },
+        },
+      })
+    )
+    await page.goto(`/trace?${query}`)
+    await page.getByText("Fully reported usage", { exact: true }).click()
+    const dialog = page.getByRole("dialog", {
+      name: uiText("en-US", "traceLabels.traceDetail"),
+      exact: true,
+    })
+    await dialog
+      .getByRole("button", {
+        name: uiText("en-US", "nativeSpanUsage.breakdown"),
+        exact: true,
+      })
+      .focus()
+    const tooltip = page.locator('[data-slot="tooltip-content"]')
+    await expect(tooltip).toBeVisible()
+    for (const field of ["total", "input", "output"] as const) {
+      const label = tooltip
+        .locator("dl")
+        .first()
+        .getByText(uiText("en-US", `nativeSpanUsage.${field}`), { exact: true })
+      await expect(label.locator("+ dd")).toHaveText(sample[field])
+    }
+  })
 }
