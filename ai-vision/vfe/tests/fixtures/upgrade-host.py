@@ -46,6 +46,10 @@ DIAG_ENTRY = ["/app/agentlens-entrypoint"]
 
 COMPONENT_ROLES = {"fe":"frontend", "be":"backend", "agentlens":"diagnosis", "antcollector-gw":"ingest-gateway",
                    "signoz-ob":"data-backend", "oceanbase":"database"}
+CONTAINER_NAMES = {"frontend":"aivision-fe", "backend":"aivision-be", "diagnosis":"agentlens",
+                   "ingest-gateway":"antcollector-gw", "data-backend":"signoz-ob", "database":"oceanbase"}
+CONTAINER_VARS = {"fe":"FE_CONTAINER", "be":"BE_CONTAINER", "agentlens":"AGENTLENS_CONTAINER",
+                  "antcollector-gw":"GATEWAY_CONTAINER", "signoz-ob":"SIGNOZ_CONTAINER", "oceanbase":"OB_CONTAINER"}
 PORTS = {"frontend":[(5174,5174)], "backend":[(8001,8001)], "diagnosis":[(8081,8081)],
          "ingest-gateway":[(4317,4317),(4318,4318),(13133,13133)], "data-backend":[(18091,8080)],
          "database":[(2881,2881)]}
@@ -53,6 +57,15 @@ CONNECTIVITY_ERRORS = {"blueprint-backend-network":"target backend network diffe
                        "blueprint-frontend-port":"target frontend published ports differ from the running container",
                        "gateway-live-bind":"target ingest-gateway published ports differ from the running container",
                        "database-extra-network":"target database network differs from the running container"}
+
+
+def live_container_name(role, scenario):
+    if role == "backend":
+        if scenario == "blueprint-name-retained":
+            return "retained-backend"
+        if scenario == "blueprint-name-fallback":
+            return "original-be"
+    return CONTAINER_NAMES[role]
 
 
 def diagnosis_environment(scenario, target=False):
@@ -214,7 +227,8 @@ def recording_tool():
             if os.environ.get("TEST_RELEASE_AIV"):
                 sys.exit(subprocess.run([os.environ["TEST_RELEASE_AIV"], *args]).returncode)
             Path(args[args.index("-o") + 1]).write_text(json.dumps({
-                "components": [{"name":name} for name in COMPONENT_ROLES]}))
+                "config":{"vars":{var:CONTAINER_NAMES[COMPONENT_ROLES[k]] for k,var in CONTAINER_VARS.items()}},
+                "components":[{"name":k, "containerName":"${" + var + "}"} for k,var in CONTAINER_VARS.items()]}))
         if args[0] == "generate":
             if os.environ.get("TEST_RELEASE_AIV"):
                 sys.exit(subprocess.run([os.environ["TEST_RELEASE_AIV"], *args]).returncode)
@@ -253,6 +267,11 @@ def recording_tool():
                 if role == "database" and role not in services:
                     continue
                 entry = services.setdefault(role, {})
+                entry["container_name"] = CONTAINER_NAMES[role]
+                if role == "backend" and scenario.startswith("blueprint-name-"):
+                    source = json.loads(Path(args[args.index("--file") + 1]).read_text())
+                    raw = next(c for c in source["components"] if c["name"] == "be").get("containerName", "")
+                    entry["container_name"] = raw.replace("${BE_CONTAINER}", source["config"]["vars"].get("BE_CONTAINER", ""))
                 entry["networks"] = {"stack":{}}
                 entry["ports"] = ["127.0.0.1:" + str(host) + ":" + str(target) for host, target in ports]
                 if role == "frontend" and scenario == "blueprint-frontend-port":
@@ -450,6 +469,8 @@ def recording_tool():
         print(json.dumps([{"Name": key}]))
         return
     namespace = "somewhere-else" if scenario == "foreign-container" else ns
+    if mode == "docker":
+        key = next(component for component, role in COMPONENT_ROLES.items() if live_container_name(role, scenario) == key)
     owner, role = (
         ("aivision.forge.namespace", "aivision.forge.component")
         if mode == "docker"
@@ -492,6 +513,7 @@ def recording_tool():
             [
                 {
                     "Id": key,
+                    "Name": "/" + live_container_name(canonical, scenario),
                     "Image": DB_ID,
                     "State": {"Running": True},
                     "Config": {"Labels": {owner: namespace, role: key}, "Env": db_env, "Entrypoint":DIAG_ENTRY if diagnosis else ["/app/signoz" if signoz else "/usr/local/bin/docker-entrypoint.sh"], "Cmd":["server"] if signoz else None,
@@ -534,7 +556,7 @@ def run(command, mode, root, scenario, success):
             "namespace": ns,
             "datastoreBackend": "seekdb" if scenario.startswith("seekdb-") else "oceanbase",
             "blueprint": "(built-in)",
-            "containers": {k: k for k in keys},
+            "containers": {k: live_container_name(COMPONENT_ROLES[k], scenario) for k in keys},
         },
     )
     values = {"SIGNOZ_METASTORE_DIR": str(root / "meta"), "OB_TENANT_PASSWORD": "current", "IMAGE_PULL": "always"}
@@ -659,6 +681,20 @@ def run(command, mode, root, scenario, success):
             subprocess.run([os.environ["TEST_RELEASE_AIV"], "gen", "-o", str(custom)], check=True, capture_output=True)
             source = custom.read_text().replace("SIGNOZ_METASTORE_DIR: ${STATE_DIR}/signoz-metastore", "SIGNOZ_METASTORE_DIR: " + str(root / "meta"))
             source = source.replace(mount, target_mount)
+            if scenario.startswith("blueprint-name-"):
+                marker = "    containerName: ${BE_CONTAINER}\n"
+                assert source.count(marker) == 1
+                if scenario == "blueprint-name-changed":
+                    source = source.replace(marker, "    containerName: renamed-backend\n")
+                elif scenario == "blueprint-name-fallback":
+                    source = source.replace(marker, "").replace("BE_CONTAINER: aivision-be", "BE_CONTAINER: original-be")
+                elif scenario == "blueprint-name-hook":
+                    source = source.replace(marker, "    containerName: aivision-be\n").replace("BE_CONTAINER: aivision-be", "BE_CONTAINER: elsewhere")
+                elif scenario == "blueprint-name-db-hook":
+                    source = source.replace("containerName: ${OB_CONTAINER}", "containerName: oceanbase").replace(
+                        "OB_CONTAINER: oceanbase", "OB_CONTAINER: elsewhere").replace("OB_HOST: ${OB_CONTAINER}", "OB_HOST: oceanbase")
+                else:
+                    source = source.replace("BE_CONTAINER: aivision-be", "BE_CONTAINER: retained-backend")
             if scenario in ("blueprint-backend-network", "blueprint-connectivity-retained"):
                 marker = "containerName: ${BE_CONTAINER}\n    network: ${DOCKER_NETWORK}"
                 assert source.count(marker) == 1
@@ -764,6 +800,26 @@ def run(command, mode, root, scenario, success):
         bp["config"]["vars"]["AGENTLENS_IMAGE"] = ""
         bp["components"].append(diagnosis_blueprint(scenario))
         bp["components"].extend([{"name":"fe"}, {"name":"antcollector-gw"}])
+        for component in bp["components"]:
+            key = CONTAINER_VARS[component["name"]]
+            bp["config"]["vars"][key] = CONTAINER_NAMES[COMPONENT_ROLES[component["name"]]]
+            component["containerName"] = "${" + key + "}"
+        if scenario.startswith("blueprint-name-"):
+            backend = next(c for c in bp["components"] if c["name"] == "be")
+            if scenario == "blueprint-name-changed":
+                backend["containerName"] = "renamed-backend"
+            elif scenario == "blueprint-name-fallback":
+                del backend["containerName"]
+                bp["config"]["vars"]["BE_CONTAINER"] = "original-be"
+            elif scenario == "blueprint-name-hook":
+                backend["containerName"] = "aivision-be"
+                bp["config"]["vars"]["BE_CONTAINER"] = "elsewhere"
+            elif scenario == "blueprint-name-db-hook":
+                next(c for c in bp["components"] if c["name"] == "oceanbase")["containerName"] = "oceanbase"
+                bp["config"]["vars"]["OB_CONTAINER"] = "elsewhere"
+            else:
+                bp["config"]["vars"]["BE_CONTAINER"] = "retained-backend"
+                backend["containerName"] = "${BE_CONTAINER}"
         if scenario == "blueprint-backend-network":
             next(c for c in bp["components"] if c["name"] == "be")["network"] = "bridge"
         if scenario == "blueprint-frontend-port":
@@ -885,6 +941,13 @@ def run(command, mode, root, scenario, success):
         assert "custom Django settings module" in result.stderr
         assert not any(name == "aiv" and args[0] == "status" for name, args in calls)
 
+    name_errors = {"blueprint-name-changed":"target backend container name differs from the running container",
+                   "blueprint-name-hook":"target backend lifecycle container name differs from the running container",
+                   "blueprint-name-db-hook":"target database lifecycle container name differs from the running container"}
+    if scenario in name_errors and not success:
+        message = name_errors[scenario]
+        assert message in result.stderr
+        assert not any(name == "aiv" and args[0] in ("status", "gauge", "cast") for name, args in calls)
     if scenario in CONNECTIVITY_ERRORS:
         assert CONNECTIVITY_ERRORS[scenario] in result.stderr, (result.stdout, result.stderr)
         assert not any(name == "aiv" and args[0] == "status" for name, args in calls)
@@ -1054,7 +1117,8 @@ else:
         ]
     )
     if mode == "docker":
-        failures.extend(["blueprint-config-only", "blueprint-new-source", "blueprint-ambient-source",
+        failures.extend(["blueprint-name-changed", "blueprint-name-hook", "blueprint-name-db-hook", "blueprint-name-retained", "blueprint-name-fallback",
+                         "blueprint-config-only", "blueprint-new-source", "blueprint-ambient-source",
                          "blueprint-readonly-meta", "blueprint-ro-alias", "blueprint-new-db-volume", "blueprint-retained-volume",
                          "blueprint-external-hook"])
     if mode == "docker":
@@ -1089,5 +1153,6 @@ else:
         with tempfile.TemporaryDirectory() as tmp:
             run(command, mode, Path(tmp).resolve(), name, name in ("docker-context-switch", "docker-context-host", "docker-context-explicit",
                                                                  "healthy", "blueprint-config-only", "blueprint-retained-volume", "blueprint-connectivity-retained",
+                                                                 "blueprint-name-retained", "blueprint-name-fallback",
                                                                  "seekdb-healthy", "external-healthy", "external-custom-healthy",
                                                                  "managed-ingress-healthy", "kube-image-history-healthy", "kube-image-mirror-healthy", "pinned-db-image", "telemetry-alias-healthy", "telemetry-image-cache"))

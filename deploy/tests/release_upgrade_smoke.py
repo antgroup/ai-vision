@@ -146,6 +146,9 @@ def run(baseline_dir, target_dir, runtime, summary, guide_dir=None):
                              '@${OB_HOST}:${OB_HOST_PORT}/agentlens?charset=utf8mb4')
             other = runtime / 'different-metastore'
             other.mkdir()
+            backend_identity = ['docker', 'container', 'inspect', '--format',
+                                '{{.Id}} {{.State.Running}} {{.State.StartedAt}}', values['BE_CONTAINER']]
+            original_backend = smoke.run('backend-before-preflight', backend_identity).stdout.strip()
             cases = [
                 ('changed_metastore', old_mount, f'source={other},target=/var/lib/signoz',
                  'target metastore bind differs from the running container'),
@@ -159,6 +162,9 @@ def run(baseline_dir, target_dir, runtime, summary, guide_dir=None):
                  'target application database connection differs from the running one (DB_HOST)'),
                 ('changed_backend_network', old_network, old_network.replace('${DOCKER_NETWORK}', 'bridge'),
                  'target backend network differs from the running container'),
+                ('changed_backend_container_name', 'containerName: ${BE_CONTAINER}',
+                 'containerName: ' + namespace + '-renamed-backend',
+                 'target backend container name differs from the running container'),
                 ('changed_frontend_binding', old_port, '${BIND_ADDR}:' + other_port + ':${FE_PORT}',
                  'target frontend published ports differ from the running container'),
                 ('changed_diagnosis_schema', old_diagnosis, old_diagnosis.replace('/agentlens?', '/other?'),
@@ -174,6 +180,10 @@ def run(baseline_dir, target_dir, runtime, summary, guide_dir=None):
                     if probe.returncode == 0 or 'Upgrade stopped: ' + reason not in probe.stdout:
                         raise AssertionError(f'guide did not reject {case} before namespace confirmation')
                     summary[case + '_rejected'] = True
+                current_backend = smoke.run('backend-after-preflight', backend_identity).stdout.strip()
+                if ' true ' not in current_backend or current_backend != original_backend:
+                    raise AssertionError('a rejected upgrade replaced or restarted the running backend')
+                summary['backend_unchanged_after_rejected_upgrades'] = True
             finally:
                 blueprint.write_text(source)
             # Edit the original file at the operator confirmation prompt. An

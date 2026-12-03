@@ -240,10 +240,11 @@ def release_image_config(image, target_platform, role):
     require(isinstance(config, dict), "verify the prepared " + role + " image for the deployment platform")
     return config
 
-def verify_connectivity(model):
+def verify_container_targets(model):
     # Product Compose always attaches services to its named stack. Native Docker
     # passes component.network and each component port to docker run directly.
-    components = {item["name"]: item for item in original_bp["components"]} if original_bp else {}
+    components = {item["name"]: item for item in native_bp["components"]} if mode == "docker" else {}
+    normalized_names = False
     for role, key in roles.items():
         target = model.get("services", {}).get(role)
         require(isinstance(target, dict), "identify the target " + role + " service")
@@ -251,9 +252,29 @@ def verify_connectivity(model):
         declared = target.get("networks")
         require(isinstance(declared, (list, dict)) and declared, network_reason)
         networks = {model.get("networks", {}).get(name, {}).get("name") for name in declared}
-        if original_bp:
+        container = resources[role]
+        if mode == "docker":
             require(key in components, "identify the original " + role + " component")
             component = components[key]
+            declared_name = component.get("containerName")
+            if declared_name is None or declared_name == "":
+                # Native ContainerName supplies this fallback; product Compose emits an empty name.
+                name = ns + "-" + key
+                target["container_name"] = name
+                normalized_names = True
+            else:
+                require_global_template(declared_name)
+                name = target.get("container_name")
+            require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name)
+                    and container.get("Name") == "/" + name, "target " + role + " container name differs from the running container")
+            # Native bootstrap/initialization also addresses the backend/database through its global name.
+            hooks = {"backend": ("BE_CONTAINER", "BACKEND_CONTAINER"), "database": ("OB_CONTAINER", "DATABASE_CONTAINER")}
+            if role in hooks and declared_name != "$" + "{" + hooks[role][0] + "}":
+                keys = hooks[role]
+                hook_names = [values[k] for k in keys if k in values] or [native_vars[k] for k in keys if k in native_vars]
+                require(hook_names and all(v == name for v in hook_names),
+                        "target " + role + " lifecycle container name differs from the running container")
+        if original_bp:
             network = component.get("network")
             if network and network != "$" + "{DOCKER_NETWORK}":
                 require(isinstance(network, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", network),
@@ -261,7 +282,6 @@ def verify_connectivity(model):
                 networks = {network}
             for spec in component.get("ports", []):
                 require_global_template(spec)
-        container = resources[role]
         active = container.get("NetworkSettings") or {}
         require(None not in networks and networks == set(active.get("Networks") or {}), network_reason)
 
@@ -303,6 +323,7 @@ def verify_connectivity(model):
         # Explicit IPs (especially loopback) must remain bound to that exact IP.
         effective = {("", *b[1:]) if b[0] in ("0.0.0.0", "::") and ("", *b[1:]) in expected else b for b in published}
         require(configured == expected and effective == expected, reason)
+    return normalized_names
 
 def render_target(overrides):
     # "generate" uses the target CLI's blueprint, saved namespace vars and final overrides.
@@ -316,7 +337,9 @@ def render_target(overrides):
         file = pathlib.Path(folder) / "compose.yaml"
         # Compare the literal private export before Compose interpolation or re-escaping.
         model = read_blueprint(file)
-        verify_connectivity(model)
+        if verify_container_targets(model):
+            # Compose rejects the empty names emitted for native Docker fallbacks.
+            file.write_text(json.dumps(model))
         services = model.get("services", {})
         def target_environment(role, fields, defaults=(), case_insensitive=False):
             env = services.get(role, {}).get("environment", {})
@@ -406,15 +429,23 @@ def read_blueprint(path):
         raise SystemExit("Upgrade stopped: could not read the original deployment blueprint")
 
 original_bp = read_blueprint(blueprint) if mode == "docker" and blueprint else None
-if original_bp is not None:
+if blueprint or mode == "docker":
+    builtin_file = plan / "builtin.yaml"
+    result = subprocess.run([cli, "gen", "-o", str(builtin_file)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    require(result.returncode == 0, "could not establish the target product blueprint")
+    builtin = read_blueprint(builtin_file)
+if mode == "docker":
+    native_bp = original_bp or builtin
+    native_vars = native_bp.get("config", {}).get("vars", {})
     # Docker expands component and host variables that the product Compose export omits.
-    common = set(original_bp.get("config", {}).get("vars", {})) | set(values) | {
+    common = set(native_vars) | set(values) | {
         "NAMESPACE", "SOURCE_ROOT", "WORKDIR", "STATE_DIR", "LOG_DIR", "ARTIFACT_DIR", "OB_IMAGE", "DATABASE_IMAGE"}
     common -= {"COMPONENT", "COMPONENT_KIND", "COMPONENT_REPO", "COMPONENT_DIR", "CONTAINER_NAME"}
     def require_global_template(value):
         token = re.compile(r"\$\{([A-Za-z_][A-Za-z_0-9]*)\}")
         require(isinstance(value, str) and "$" not in token.sub("", value) and set(token.findall(value)) <= common,
                 "use the original maintenance procedure for a component or environment-dependent Docker template")
+if original_bp is not None:
     signoz = [item for item in original_bp["components"] if item.get("name") == "signoz-ob"]
     require(len(signoz) == 1, "identify the data-backend component in the original blueprint")
     def check_storage_templates(component):
@@ -476,10 +507,6 @@ if blueprint:
     # aiv loads a standalone YAML document. Host-side hooks, environment files
     # and additional config mounts cannot be captured by copying that document.
     custom = original_bp if original_bp is not None else read_blueprint(blueprint)
-    builtin_file = plan / "builtin.yaml"
-    result = subprocess.run([cli, "gen", "-o", str(builtin_file)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    require(result.returncode == 0, "could not establish the target product blueprint")
-    builtin = read_blueprint(builtin_file)
     stock = {item["name"]:item for item in builtin["components"]}
     reason = "use the original maintenance procedure for a blueprint with external configuration or custom lifecycle hooks"
     require(custom.get("config", {}).get("tools") == builtin.get("config", {}).get("tools"), reason)
