@@ -307,8 +307,12 @@ export async function handleToolExecuteAfter(
       toolSpan.setStatus({ code: SpanStatusCode.OK });
       const metadata = output.metadata;
       const skillName = isSkillLoaderName(toolName) && metadata && typeof metadata === 'object'
-        && 'name' in metadata && typeof metadata.name === 'string' ? metadata.name : '';
-      if (skillName.trim() && skillName !== REDACTED) {
+        && 'name' in metadata && typeof metadata.name === 'string'
+        && 'dir' in metadata && typeof metadata.dir === 'string' && metadata.dir.trim()
+        ? metadata.name : '';
+      if (skillName.trim() && skillName !== REDACTED
+        && output.title === `Loaded skill: ${skillName}`
+        && output.output?.startsWith(`<skill_content name="${skillName}">\n`)) {
         const loadedSkill = {
           'agentic.tool.type': 'skill',
           'agentic.tool.name': skillName,

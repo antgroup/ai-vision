@@ -109,7 +109,7 @@ Turn root 不写 aggregate token，避免与单次 LLM 调用 token 双计数。
 | `agentic.subagent.mode` / `.depth` / `.parent_thread_id` / `.call_id` / `.status` / `.duration_ms` / `.name` | string/int/number | `task` subagent | 同步子 agent 元数据 | 名称/状态可能暴露任务语义 |
 | `agentic.compaction.trigger` / `.sequence` | string/int | compaction close | compaction 触发与序号 | 低风险 |
 
-Tool 分类规则来自 `classifyTool()`：`task` -> `subagent`，已知 OpenCode builtin（包括不区分大小写的 `skill` 加载器）-> `builtin`，`mcp__server__tool` 或未知 OpenCode tool -> `mcp`。当原生加载器成功返回非空的 `metadata.name`，插件将原 span 更新为 `skill`，使用加载的 Skill 名，并保留原始工具名和调用 ID；无需采集结果正文。如果离线回放的 `metadata.name` 已被脱敏，则不归因到任何 Skill。
+Tool 分类规则来自 `classifyTool()`：`task` -> `subagent`，已知 OpenCode builtin（包括不区分大小写的 `skill` 加载器）-> `builtin`，`mcp__server__tool` 或未知 OpenCode tool -> `mcp`。仅当成功回调中的 `metadata.name`、`metadata.dir`、加载标题和 `<skill_content>` 首行符合原生加载器格式时，才将原 span 更新为 `skill`，保留原始工具名和调用 ID。识别在结果正文的采集开关生效之前完成，不要求上报正文。只有 OpenCode 解析为 `source=skill` 的 slash command 才单独计作 Skill；普通同名命令触发的原生工具加载只计原始 span。缺少来源的旧回放不会将 slash command 推断成 Skill。
 
 ## CLIENT api_error
 

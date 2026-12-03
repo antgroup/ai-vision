@@ -41,6 +41,7 @@ import {
   resolveVcsProbeDirectory,
 } from './vcs.js';
 import { createFileTurnCounterStore } from './turn-counter-store.js';
+import { isOpenCodeSkillCommand } from '../../command-source.mjs';
 
 /**
  * Load config from standalone JSON file when no inline options are provided.
@@ -157,6 +158,7 @@ async function initializeObservOpencodePlugin(
     runtime = bindRuntimeProfileLease(initObservabilityTelemetry(effectiveConfig), runtimeProfileLease);
     const hooks = createHooks(runtime, config, {
       turnCounterStore: createFileTurnCounterStore(),
+      isSkillCommand: command => isOpenCodeSkillCommand(input?.client, input?.directory, command),
     });
 
     log('Hooks created:', Object.keys(hooks));

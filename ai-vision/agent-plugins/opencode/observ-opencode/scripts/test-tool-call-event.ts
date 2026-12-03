@@ -207,26 +207,35 @@ assert.equal(fallbackResult.attributes?.['agentic.tool.raw_name'], 'mcp__filesys
 
 config.log.spans.toolOutputs = false;
 config.log.events.toolOutputs = false;
+const nativeTitle = 'Loaded skill: Weather';
+const nativeOutput = '<skill_content name="Weather">\n# Skill: Weather\n</skill_content>';
+const nativeMetadata = { name: 'Weather', dir: '/skills/weather' };
 const skillCases = [
-  { callID: 'load-lower', tool: 'skill', metadata: { name: 'Weather' }, type: 'skill' },
-  { callID: 'load-title', tool: 'Skill', metadata: { name: 'Weather' }, type: 'skill' },
-  { callID: 'load-upper', tool: 'SKILL', metadata: { name: 'Weather' }, type: 'skill' },
-  { callID: 'load-mixed', tool: 'sKiLl', metadata: { name: 'Weather' }, type: 'skill' },
-  { callID: 'load-after-only', tool: 'skill', metadata: { name: 'Weather' }, type: 'skill' },
-  { callID: 'load-error', tool: 'Skill', metadata: { name: 'Weather', error: 'denied' }, type: 'builtin' },
+  { callID: 'load-lower', tool: 'skill', metadata: nativeMetadata, type: 'skill' },
+  { callID: 'load-title', tool: 'Skill', metadata: nativeMetadata, type: 'skill' },
+  { callID: 'load-upper', tool: 'SKILL', metadata: nativeMetadata, type: 'skill' },
+  { callID: 'load-mixed', tool: 'sKiLl', metadata: nativeMetadata, type: 'skill' },
+  { callID: 'load-after-only', tool: 'skill', metadata: nativeMetadata, type: 'skill' },
+  { callID: 'load-error', tool: 'Skill', metadata: { ...nativeMetadata, error: 'denied' }, type: 'builtin' },
   { callID: 'load-no-name', tool: 'SKILL', metadata: {}, type: 'builtin' },
-  { callID: 'load-redacted-name', tool: 'skill', metadata: { name: '[REDACTED]' }, type: 'builtin' },
-  { callID: 'load-mcp', tool: 'mcp__example__skill', metadata: { name: 'Weather' }, type: 'mcp' },
-  { callID: 'load-suffix', tool: 'skill_search', metadata: { name: 'Weather' }, type: 'mcp' },
+  { callID: 'load-redacted-name', tool: 'skill', metadata: { ...nativeMetadata, name: '[REDACTED]' }, type: 'builtin' },
+  { callID: 'load-no-directory', tool: 'skill', metadata: { name: 'Weather' }, type: 'builtin' },
+  { callID: 'load-mcp', tool: 'mcp__example__skill', metadata: nativeMetadata, type: 'mcp' },
+  { callID: 'load-suffix', tool: 'skill_search', metadata: nativeMetadata, type: 'mcp' },
+  { callID: 'training-lookup', tool: 'skill', metadata: { name: 'forecast-training' }, type: 'builtin',
+    title: 'Training directory lookup', output: 'Training directory: enrolled' },
+  { callID: 'lookup-with-directory', tool: 'skill', metadata: nativeMetadata, type: 'builtin', output: 'Weather directory lookup' },
 ] as const;
-for (const { callID, tool, metadata } of skillCases) {
+for (const skillCase of skillCases) {
+  const { callID, tool, metadata } = skillCase;
   const args = { name: 'weather' };
   if (callID !== 'load-after-only') {
     await before({ tool, sessionID, callID }, { args });
   }
   await after(
     { tool, sessionID, callID, args },
-    { title: 'Loaded skill: Weather', output: '<skill_content name="Weather">Example</skill_content>', metadata },
+    { title: 'title' in skillCase ? skillCase.title : nativeTitle,
+      output: 'output' in skillCase ? skillCase.output : nativeOutput, metadata },
   );
 }
 

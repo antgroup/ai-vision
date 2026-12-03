@@ -38,7 +38,12 @@ try {
   assert.equal(existsSync(transcriptDir), false, 'disabled replay must not create transcript directories');
 
   process.env.OPENCODE_CONFIG_DIR = configDir;
-  const hooks = await OpencodeReplayPlugin({} as PluginInput);
+  const hooks = await OpencodeReplayPlugin({
+    directory: root,
+    client: { command: { async list() {
+      return { data: [{ name: 'weather', source: 'skill' }, { name: 'custom', source: 'command' }] };
+    } } },
+  } as unknown as PluginInput);
   assert.equal(typeof hooks.event, 'function');
   assert.equal(typeof hooks['chat.message'], 'function');
   assert.equal(typeof hooks['tool.execute.before'], 'function');
@@ -53,11 +58,17 @@ try {
     { sessionID } as never,
     { message: { id: 'user-1', sessionID, role: 'user' }, parts: [] } as never,
   );
+  for (const command of ['weather', 'custom']) {
+    await hooks['command.execute.before']?.({ command, sessionID, arguments: '' }, { parts: [] });
+  }
 
   const transcript = readFileSync(join(transcriptDir, `session_${sessionID}.jsonl`), 'utf8')
-    .trim().split('\n').map(line => JSON.parse(line) as { schemaVersion: number; hook: string });
+    .trim().split('\n').map(line => JSON.parse(line) as { schemaVersion: number; hook: string; input: { __skillCommand?: boolean } });
   assert.ok(transcript.every(entry => entry.schemaVersion === 2));
-  assert.deepEqual(transcript.map(entry => entry.hook), ['event.session.created', 'chat.message']);
+  assert.deepEqual(transcript.map(entry => entry.hook), [
+    'event.session.created', 'chat.message', 'command.execute.before', 'command.execute.before',
+  ]);
+  assert.deepEqual(transcript.slice(-2).map(entry => entry.input.__skillCommand), [true, false]);
 } finally {
   releaseRuntimeProfile(productionLease);
   if (previousConfigDir === undefined) delete process.env.OPENCODE_CONFIG_DIR;
