@@ -296,13 +296,17 @@ test("optional session column opens only the session for the clicked trace", asy
   })
   try {
     const toggle = () => {
-      const button = [...h.document.querySelectorAll("button")].find(
-        (button) => button.textContent === "traceLabels.sessionId"
+      const button = [
+        ...h.document.querySelectorAll<HTMLButtonElement>(
+          'button[role="switch"]'
+        ),
+      ].find(
+        (button) => button.textContent === "traceLabels.showSessionIdColumn"
       )
       assert.ok(button)
       return button
     }
-    assert.equal(toggle().getAttribute("aria-pressed"), "false")
+    assert.equal(toggle().getAttribute("aria-checked"), "false")
     const sessionHeader = () =>
       [...h.document.querySelectorAll("th")].find(
         (cell) => cell.textContent === "traceLabels.sessionId"
@@ -310,7 +314,7 @@ test("optional session column opens only the session for the clicked trace", asy
     assert.equal(sessionHeader(), undefined)
 
     await act(async () => toggle().click())
-    assert.equal(toggle().getAttribute("aria-pressed"), "true")
+    assert.equal(toggle().getAttribute("aria-checked"), "true")
     assert.ok(sessionHeader())
     assert.equal(h.rows()[1][2], "-")
     const link = h.document.querySelector<HTMLButtonElement>(
@@ -332,7 +336,7 @@ test("optional session column opens only the session for the clicked trace", asy
     )
 
     await act(async () => toggle().click())
-    assert.equal(toggle().getAttribute("aria-pressed"), "false")
+    assert.equal(toggle().getAttribute("aria-checked"), "false")
     assert.equal(sessionHeader(), undefined)
     assert.equal(link.isConnected, false)
   } finally {

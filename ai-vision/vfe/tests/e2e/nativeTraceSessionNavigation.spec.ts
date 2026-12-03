@@ -100,7 +100,9 @@ test("Session ID column toggles and opens the Session without opening Trace deta
   const fixture = await traceListFixture(page)
   await page.goto(listUrl)
   const columnName = label("traceLabels.sessionId")
-  const toggle = page.getByRole("button", { name: columnName, exact: true })
+  const toggle = page.getByRole("switch", {
+    name: label("traceLabels.showSessionIdColumn"),
+  })
   const column = page.getByRole("columnheader", {
     name: columnName,
     exact: true,
@@ -108,12 +110,14 @@ test("Session ID column toggles and opens the Session without opening Trace deta
   await expect(
     page.getByRole("cell", { name: "Review checkout" })
   ).toBeVisible()
-  await expect(toggle).toHaveAttribute("aria-pressed", "false")
+  await expect(toggle).not.toBeChecked()
   await expect(column).toHaveCount(0)
 
+  const listRequestsBeforeToggle = fixture.listFields.length
   await toggle.press("Space")
-  await expect(toggle).toHaveAttribute("aria-pressed", "true")
+  await expect(toggle).toBeChecked()
   await expect(column).toBeVisible()
+  expect(fixture.listFields).toHaveLength(listRequestsBeforeToggle)
   expect(fixture.listFields[0]).toContain("session_id")
   const sessionLink = page.getByRole("button", { name: sessionId, exact: true })
   await expect(sessionLink).toHaveAttribute("title", sessionId)
@@ -192,19 +196,21 @@ test("Session ID column toggles and opens the Session without opening Trace deta
   await expect(
     page.getByRole("cell", { name: "Review checkout" })
   ).toBeVisible()
-  await expect(toggle).toHaveAttribute("aria-pressed", "false")
-  await toggle.click()
+  await expect(toggle).toBeChecked()
   await expect(sessionLink).toBeVisible()
-  await sessionLink.click()
+  await sessionLink.press("Enter")
   await expect(session).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(session).toBeHidden()
   await expect(sessionLink).toBeVisible()
 
   await toggle.click()
-  await expect(toggle).toHaveAttribute("aria-pressed", "false")
+  await expect(toggle).not.toBeChecked()
   await expect(column).toHaveCount(0)
   await expect(sessionLink).toHaveCount(0)
+  await page.reload()
+  await expect(toggle).not.toBeChecked()
+  await expect(column).toHaveCount(0)
 
   await missingRow.getByText("isolated-call", { exact: true }).click()
   const header = page.getByTestId("native-trace-header")
@@ -216,6 +222,86 @@ test("Session ID column toggles and opens the Session without opening Trace deta
     })
   ).toHaveCount(0)
   expect(fixture.unexpected).toEqual([])
+})
+
+test("the preview switch respects a saved hidden preference independently of the Session column", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("trace-desensitized"))
+      localStorage.setItem("trace-desensitized", "1")
+  })
+  await traceListFixture(page)
+  const ioRequests: string[] = []
+  page.on("request", (req) => {
+    if (new URL(req.url()).pathname.endsWith("/traces/io"))
+      ioRequests.push(req.url())
+  })
+  await page.goto(listUrl)
+  const previews = page.getByRole("switch", {
+    name: label("traceLabels.showIOPreview"),
+  })
+  const sessionColumn = page.getByRole("switch", {
+    name: label("traceLabels.showSessionIdColumn"),
+  })
+  const row = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell", { name: "chat", exact: true }) })
+  await expect(previews).not.toBeChecked()
+  await expect(row.getByRole("cell", { name: "***", exact: true })).toHaveCount(
+    2
+  )
+  await sessionColumn.click()
+  await expect(row.getByRole("button", { name: sessionId })).toBeVisible()
+  expect(ioRequests).toHaveLength(0)
+  await previews.press("Space")
+  await expect(previews).toBeChecked()
+  await expect(
+    row.getByRole("cell", { name: "Review checkout", exact: true })
+  ).toBeVisible()
+  await expect(
+    row.getByRole("cell", { name: "Done", exact: true })
+  ).toBeVisible()
+  await page.reload()
+  await expect(previews).toBeChecked()
+  await expect(sessionColumn).toBeChecked()
+  await previews.click()
+  await page.goto("about:blank")
+  await page.goto(listUrl)
+  await expect(previews).not.toBeChecked()
+  await expect(sessionColumn).toBeChecked()
+  await expect(row.getByRole("cell", { name: "***", exact: true })).toHaveCount(
+    2
+  )
+  await expect(row.getByRole("button", { name: sessionId })).toBeVisible()
+})
+
+test("enabling the Session column on a small screen brings it into view", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 })
+  await traceListFixture(page)
+  await page.goto(listUrl)
+  await expect(
+    page.getByRole("cell", { name: "Review checkout" })
+  ).toBeVisible()
+  const toggle = page.getByRole("switch", {
+    name: label("traceLabels.showSessionIdColumn"),
+  })
+  await toggle.focus()
+  const pageY = await page.evaluate(() => window.scrollY)
+  await toggle.press("Space")
+  await expect(toggle).toBeFocused()
+  await expect(
+    page.getByRole("columnheader", {
+      name: label("traceLabels.sessionId"),
+      exact: true,
+    })
+  ).toBeInViewport({ ratio: 1 })
+  await expect(
+    page.getByRole("button", { name: sessionId, exact: true })
+  ).toBeInViewport({ ratio: 1 })
+  expect(await page.evaluate(() => window.scrollY)).toBe(pageY)
 })
 
 for (const colorScheme of ["light", "dark"] as const) {
