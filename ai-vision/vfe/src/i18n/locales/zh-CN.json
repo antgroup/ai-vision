@@ -40,7 +40,7 @@
     "teamConfig": "沿用原数据库、卷、端口、命名空间、工作目录和 Trace 历史起点。核对备份与当前实例，已轮换的凭据和后来调整的设置以当前部署保存的值为准。",
     "teamSelectors": "填写原工作目录的绝对路径、命名空间和蓝图的绝对路径。使用内置蓝图时请留空。命令会核对服务网络、主机端口、可写存储，以及应用、Trace 和诊断服务各自的数据库连接。必要时会按发布摘要下载镜像，检查默认配置。",
     "clusterConfig": "固定 Kubernetes 部署使用 OB Operator 管理的 OceanBase CE。保留原数据库镜像（OB_IMAGE）、Secrets、PVC、存储类和入口，并核对发布说明中的兼容要求。",
-    "clusterSelectors": "在原 CLI 主机上核对 Kubernetes 的公开地址、TLS、托管 Ingress 控制器镜像和 NodePort、数据库镜像，以及 SigNoz 实际挂载的 PVC。命令会在本机比对应用、诊断服务和 SigNoz 的数据库连接。发现差异请停止。升级单副本服务时可能短暂中断。",
+    "clusterSelectors": "在原 CLI 主机上核对 Kubernetes 的公开地址、TLS、托管 Ingress 控制器镜像和 NodePort、数据库镜像，以及 SigNoz 实际挂载的 PVC。命令会在本机比对应用、诊断服务和 SigNoz 的数据库连接。发现差异请停止。升级单副本服务时可能短暂中断。 如果无法核实 SigNoz 进程实际使用的连接，命令会停止。正式版 v0.6.1 的精简镜像无法读取这项配置，请由集群管理员核实原连接，并按原维护流程升级。",
     "verify": "输入原实例地址，核验发布清单和响应中的后端身份；在实际访问服务的浏览器打开 /about，确认前后端均匹配清单。核对运行镜像和挂载，用原账号读回升级前记录的 Trace，再写入并读回一条新 Trace。在部署主机验证长期使用的 CLI 路径和精确版本。",
     "modes": {
       "personal": "个人版 All-in-One · 独立试用",

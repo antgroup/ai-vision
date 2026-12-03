@@ -32,6 +32,8 @@ STORE_PROVIDER = "SIGNOZ_TELEMETRYSTORE_PROVIDER"
 STORE_DSN = "SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN"
 STORE_PREFIX = "SIGNOZ_TELEMETRYSTORE_OCEANBASE_TABLE__PREFIX"
 KUBE_PASSWORD = "fake-private-tenant-password"
+KUBE_DSN = "root@aivision:" + KUBE_PASSWORD + "@tcp(oceanbase:2881)/signoz?charset=utf8mb4"
+KUBE_PRIVATE_ENV = "unrelated-fixture-value=with\nmultiple-lines"
 KUBE_DB_DRIFT = {
     "kube-db-engine": ("DB_ENGINE", "django.db.backends.postgresql"),
     "kube-db-name": ("DB_NAME", "restored_app"),
@@ -59,6 +61,12 @@ LIVE_POD_ERRORS = {
     "kube-live-source":"custom Kubernetes SigNoz configuration",
     "kube-live-executable-mount":"custom Kubernetes SigNoz configuration",
     "kube-live-image":"verify the running Kubernetes SigNoz image against its original release",
+    "kube-runtime-second-dsn":"running SigNoz trace-store connection differs",
+    "kube-runtime-storage":"running SigNoz trace-store connection differs",
+    "kube-runtime-denied":"cannot verify the running SigNoz trace-store connection",
+    "kube-runtime-no-reader":"cannot verify the running SigNoz trace-store connection",
+    "kube-runtime-truncated":"cannot verify the running SigNoz trace-store connection",
+    "kube-runtime-restarted":"cannot verify the running SigNoz trace-store connection",
 }
 OTHER_STORE = "reader:fixture-only-secret@tcp(other.example:2881)/signoz"
 APP_IMAGE = "registry.example/aivision-be@sha256:" + "a" * 64
@@ -209,7 +217,7 @@ def kube_signoz_container(scenario, mounts):
 
 
 def signoz_replicas(scenario, namespace):
-    count = 2 if scenario in ("kube-live-multiple", "kube-live-second-claim", "kube-live-second-dsn") else 1
+    count = 2 if scenario in ("kube-live-multiple", "kube-live-second-claim", "kube-live-second-dsn", "kube-runtime-second-dsn") else 1
     status = {"observedGeneration":3, "replicas":count, "updatedReplicas":count,
               "readyReplicas":count, "availableReplicas":count}
     if scenario == "kube-live-rollout":
@@ -256,7 +264,7 @@ def signoz_replicas(scenario, namespace):
         pod = {"metadata":{"name":name, "namespace":namespace, "uid":name, "labels":selector, "ownerReferences":[owner]},
                "spec":{"containers":[container], "volumes":volumes},
                "status":{"phase":"Running","conditions":[{"type":"Ready","status":"True" if ready else "False"}],
-                         "containerStatuses":[{"name":"signoz-ob","ready":ready}]}}
+                         "containerStatuses":[{"name":"signoz-ob","ready":ready,"containerID":"containerd://"+hashlib.sha256(name.encode()).hexdigest()}]}}
         if scenario == "kube-live-terminating":
             pod["metadata"]["deletionTimestamp"] = "2026-12-03T06:00:00Z"
         pods.append(pod)
@@ -395,6 +403,26 @@ def recording_tool():
             assert frozen_auth["auth-provider"]["name"] == "oidc"
         else:
             assert frozen_auth["exec"]["command"] == "cloud-login"
+        if "exec" in args:
+            ns = os.environ["TEST_NS"]
+            pod = args[args.index("exec") + 1]
+            _, _, pods = signoz_replicas(scenario, ns)
+            assert pod in [p["metadata"]["name"] for p in pods if p["status"]["phase"] == "Running"]
+            assert args == ["--context","test-context","--namespace",ns,"exec",pod,"-c","signoz-ob",
+                            "--","/bin/cat","/proc/1/environ"]
+            # The reader-enabled fixture can inspect its own process. The stock
+            # scratch image and an RBAC denial are distinct failure paths.
+            if scenario in ("kube-runtime-no-reader", "kube-runtime-denied"):
+                print(KUBE_PRIVATE_ENV, file=sys.stderr)
+                sys.stdout.buffer.write(OTHER_STORE.encode())
+                sys.exit(127 if scenario == "kube-runtime-no-reader" else 1)
+            dsn = OTHER_STORE if scenario == "kube-runtime-second-dsn" and pod == "signoz-1" else KUBE_DSN
+            process = {STORE_PROVIDER:"oceanbase", STORE_DSN:dsn, "SYNTHETIC_UNRELATED_ENV":KUBE_PRIVATE_ENV}
+            if scenario == "kube-runtime-storage":
+                process["STORAGE"] = "clickhouse"
+            raw = b"".join((k+"="+v).encode()+b"\0" for k,v in process.items())
+            sys.stdout.buffer.write(raw[:-1] if scenario == "kube-runtime-truncated" else raw)
+            return
         resource = args[args.index("get") + 1]
         if resource in ("pods", "replicaset"):
             assert args[args.index("--context") + 1] == "test-context"
@@ -405,6 +433,11 @@ def recording_tool():
                 assert args[args.index("-l") + 1] == "app=signoz-ob"
                 if scenario == "kube-live-denied":
                     sys.exit(1)
+                if scenario == "kube-runtime-restarted":
+                    initial_read = root/"original-pod-read"
+                    if initial_read.exists():
+                        pods[0]["status"]["containerStatuses"][0]["containerID"] = "containerd://"+"c"*64
+                    initial_read.touch()
                 print(json.dumps({"items":pods}))
             else:
                 assert args[args.index("get") + 2] == rs["metadata"]["name"]
@@ -487,9 +520,8 @@ def recording_tool():
         if resource == "secret":
             target = args[args.index("get") + 2]
             assert target in ("aivision-signoz","aivision-secrets","aivision-agentlens","aivision-backend")
-            dsn = "root@aivision:" + KUBE_PASSWORD + "@tcp(oceanbase:2881)/signoz?charset=utf8mb4"
             fields = {"OB_TENANT_PASSWORD":KUBE_PASSWORD} if target == "aivision-secrets" else {
-                STORE_DSN: OTHER_STORE if scenario == "kube-telemetry-dsn" else dsn,
+                STORE_DSN: OTHER_STORE if scenario == "kube-telemetry-dsn" else KUBE_DSN,
                 "SIGNOZ_INGEST_INTERNAL_KEY":"synthetic-key",
             }
             if target == "aivision-signoz" and scenario == "kube-telemetry-prefix":
@@ -1087,10 +1119,17 @@ def run(command, mode, root, scenario, success):
             assert not Path(args[args.index("--output") + 1]).exists(), "private render was retained"
     writes = [args for name, args in calls if name == "aiv" and args[0] in ("gauge", "cast")]
     if mode == "kubernetes":
-        for private_value in (KUBE_PASSWORD, OTHER_STORE, "fixture-only-secret", "changed-secret"):
+        for private_value in (KUBE_PASSWORD, KUBE_DSN, OTHER_STORE, "fixture-only-secret", "changed-secret",
+                              KUBE_PRIVATE_ENV, KUBE_PRIVATE_ENV.split("=")[0]):
             assert private_value not in result.stdout + result.stderr
             assert base64.b64encode(private_value.encode()).decode() not in result.stdout + result.stderr
-        assert all("get" in args or ("config" in args and "view" in args) for name, args in calls if name == "kubectl")
+        kube_calls = [args for name,args in calls if name == "kubectl"]
+        probes = [args for args in kube_calls if "exec" in args]
+        assert all("get" in args or ("config" in args and "view" in args) or
+                   args[args.index("--"):] == ["--","/bin/cat","/proc/1/environ"] for args in kube_calls)
+        if success or scenario.startswith("kube-runtime-"):
+            replicas = 2 if scenario in ("kube-live-multiple", "kube-runtime-second-dsn") else 1
+            assert [args[args.index("exec") + 1] for args in probes] == ["signoz-" + str(i) for i in range(replicas)]
         if scenario in LIVE_POD_ERRORS and not success:
             assert LIVE_POD_ERRORS[scenario] in result.stderr, (scenario, result.stderr)
             assert not any(name == "aiv" and args[0] in ("status", "gauge", "cast") for name,args in calls)

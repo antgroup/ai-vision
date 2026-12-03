@@ -742,11 +742,12 @@ def verify_image(component, ref):
 
 provider = "SIGNOZ_TELEMETRYSTORE_PROVIDER"
 dsn = "SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN"
+table_prefix = "SIGNOZ_TELEMETRYSTORE_OCEANBASE_TABLE__PREFIX"
 def routing_key(name):
     if name.startswith("SIGNOZ_"):
         # SigNoz accepts both single underscores and its native :: path delimiter.
         name = name.upper().replace("::", "_")
-    return name in (provider, dsn, "SIGNOZ_TELEMETRYSTORE_OCEANBASE_TABLE__PREFIX", "STORAGE")
+    return name if name in (provider, dsn, table_prefix, "STORAGE") else None
 reason = "use the original maintenance procedure for custom Kubernetes SigNoz configuration"
 entrypoint = pathlib.PurePosixPath("/app/signoz")
 for signoz in signoz_containers:
@@ -771,6 +772,53 @@ require(not any(c in password for c in b"""@:/?#%\\"' \r\n"""), "restore the CLI
 expected_dsn = b"root@aivision:" + password + b"@tcp(oceanbase:2881)/signoz?charset=utf8mb4"
 require(secret_value(live, dsn) == expected_dsn,
         "the Kubernetes SigNoz trace-store connection differs from the one the release CLI will apply; use the original maintenance procedure")
+
+# Secret/envFrom updates do not change an already-running process. Read only
+# through the original container's own reader, keeping its output in memory.
+read_reason = ("cannot verify the running SigNoz trace-store connection; the probe needs pods/exec and an image-provided "
+               "/bin/cat with access to /proc/1/environ. Use the original maintenance procedure.")
+def instance(pod):
+    meta = pod.get("metadata", {})
+    status = pod.get("status", {})
+    statuses = [s for s in status.get("containerStatuses", []) if s.get("name") == "signoz-ob"]
+    name = meta.get("name", "")
+    require(re.fullmatch(r"[a-z0-9][a-z0-9.-]*", name) and meta.get("uid") and not meta.get("deletionTimestamp")
+            and status.get("phase") == "Running" and any(c.get("type") == "Ready" and c.get("status") == "True" for c in status.get("conditions", []))
+            and len(statuses) == 1 and statuses[0].get("ready") is True and statuses[0].get("containerID"), read_reason)
+    return name, meta["uid"], statuses[0]["containerID"]
+
+def verify_process(pod):
+    spec = pod["spec"]
+    signoz = container("signoz-ob", "signoz-ob", spec)
+    require(not spec.get("hostPID") and not spec.get("shareProcessNamespace") and not spec.get("runtimeClassName") and not spec.get("ephemeralContainers")
+            and not signoz.get("lifecycle") and not signoz.get("volumeDevices")
+            and not any(e["name"].startswith("LD_") for e in signoz.get("env", []))
+            and not any(key.startswith("LD_") for key in live), read_reason)
+    for mount in signoz.get("volumeMounts", []):
+        path = pathlib.PurePosixPath("/", mount["mountPath"].lstrip("/"))
+        require(len(path.parts) > 1 and path.parts[1] not in ("bin", "usr", "lib", "lib64", "proc")
+                and path != pathlib.PurePosixPath("/etc") and not str(path).startswith("/etc/ld.so"), read_reason)
+    name, _, _ = instance(pod)
+    try:
+        result = subprocess.run(["kubectl", "--context", context, "--namespace", ns, "exec", name, "-c", "signoz-ob",
+                                 "--", "/bin/cat", "/proc/1/environ"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        raise SystemExit("Upgrade stopped: " + read_reason) from None
+    require(result.returncode == 0 and result.stdout.endswith(b"\0"), read_reason)
+    routes = {}
+    for row in result.stdout[:-1].split(b"\0"):
+        key, sep, value = row.partition(b"=")
+        require(key and sep and not key.startswith(b"LD_"), read_reason)
+        if not key.isascii():
+            continue
+        key = routing_key(key.decode("ascii"))
+        if key:
+            require(key not in routes, read_reason)
+            routes[key] = value
+    require(routes.get(provider) == b"oceanbase" and routes.get("STORAGE", b"") in (b"", b"oceanbase")
+            and routes.get(dsn) == expected_dsn and routes.get(table_prefix, b"signoz") == b"signoz",
+            "the running SigNoz trace-store connection differs from the release CLI; use the original maintenance procedure")
 
 # The fixed backend reads the five public DB fields from ConfigMap/envFrom
 # and DB_PASSWORD from the derived Secret. Kubelet gives the later source
@@ -809,6 +857,12 @@ require({key for key in data if key.upper() in keys} == set(keys[:2]), reason)
 for key, schema in ((keys[0], b"agentlens"), (keys[1], b"signoz")):
     expected = b"mysql+pymysql://root%40aivision:" + password + b"@oceanbase:2881/" + schema + b"?charset=utf8mb4"
     require(secret_value(data, key, reason) == expected, "Kubernetes diagnosis database connection differs from the one the release CLI will apply")
+for pod in active:
+    verify_process(pod)
+# Exec addresses a Pod by name. Check UID and container ID again so evidence
+# from a replacement Pod or a restarted container cannot confirm this rollout.
+after = get("pods", selector="app=signoz-ob").get("items", [])
+require({instance(p) for p in active} == {instance(p) for p in after if p.get("status", {}).get("phase") not in ("Succeeded", "Failed")}, read_reason)
 print("Verified saved settings, ingress, database image, mounted metastore PVC, and application, diagnosis and Trace database connections.")`
 
 // Validate the actual override file before giving it to either generation of CLI.
