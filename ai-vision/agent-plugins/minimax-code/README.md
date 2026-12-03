@@ -30,7 +30,13 @@ The terminal installer also prints a launcher for headless work. It uses the hos
 ~/.minimax/aivision/minimax-code/run --cwd /path/to/project --session SESSION_ID "Read a second file."
 ```
 
-On Windows x64 use `& "$env:USERPROFILE\.minimax\aivision\minimax-code\run.ps1" --cwd "C:\path\to\project" "Read README.md."` directly in the console. Use Ctrl-C for headless tasks and the host's **Esc stop** control in the interactive terminal. Native hooks and the launcher coordinate delivery when both observe a turn.
+On Windows x64, use the `node.exe` command printed by the installer. It works in PowerShell with the default Restricted execution policy. For the default profile, run:
+
+```powershell
+node.exe "$env:USERPROFILE\.minimax\aivision\minimax-code\run.mjs" --cwd "C:\path\to\project" "Read README.md."
+```
+
+Use Ctrl-C for headless tasks and the host's **Esc stop** control in the interactive terminal. Native hooks and the launcher coordinate delivery when both observe a turn.
 
 ## Desktop
 
@@ -62,6 +68,8 @@ Desktop 3.1.19 can persist an aborted assistant response during streaming. Ant A
 MiniMax Code Desktop 3.1.19 on macOS was tested with the native Mini App and tool hooks. The read-only session permission requires MiniMax Code 3.1.6 or later. On Windows x64 the signed 3.1.19 client was tested through startup; binding in an authenticated native session is still pending. The terminal qualification uses the official CLI v0.7.2.
 
 ## Verification
+
+`aiv agent status minimax-code` reports the installed files and the native hook separately. It queries MiniMax Code's local plugin list for the selected profile. Disabling `aivision-minimax@local` changes **Native hook** to **disabled** while the installed files can remain verified and the managed launcher can still collect its own runs. When the host cannot report its state, the command shows **unverified**. JSON output exposes this state as `native_hook_status`.
 
 Run `npm test` in this directory. The candidate workflow builds both artifacts, verifies their common collector files, and exercises a packaged CLI against a loopback provider. The deployed acceptance harness supports `--native-hooks` for direct `mcode exec` and performs a scoped Ant AI Vision readback after two tool turns and two interruption scenarios. On native Windows, `npm run build` and `python tests/test_windows_minimax_console.py` exercise console cancellation with a synthetic host. Desktop Mini App contract tests emulate the host. See [PR #61](https://github.com/antgroup/ai-vision/pull/61) for separate real-client and real-model results.
 

@@ -99,6 +99,7 @@ const GUIDE_TEXT_KEYS = [
   "verification.restart",
   "verification.restartCodex",
   "verification.checkData",
+  "verification.minimaxTraces",
   "verification.configDir",
   "verification.restartHermes",
   "verification.checkHermes",
@@ -150,6 +151,12 @@ export function localizeGuideSections(
   )
   for (const [source, key] of PUBLISHED_SOURCE_ALIASES) {
     keysBySource.set(source.replace("{{name}}", agentName ?? ""), key)
+  }
+  if (guide.plugin_key === "minimax-code") {
+    keysBySource.set(
+      t("agentAccess.guide.verification.checkData", { lng: "zh-CN" }),
+      "agentAccess.guide.verification.minimaxTraces"
+    )
   }
   const translate = (text: string) => {
     const key = keysBySource.get(text)

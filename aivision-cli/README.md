@@ -92,8 +92,9 @@ MiniMax Code CLI onboarding uses `aiv connect minimax-code` and
 `mcode`, compatible Node.js, Python 3.11+ and a deployment serving the
 source-compatible installer and MiniMax Code telemetry artifact. For the native
 plugin candidate, refresh local plugins in `/plugins`, enable `aivision-minimax`
-and start a new terminal session. The PowerShell launcher printed by the installer
-continues to support `mcode exec`. Desktop-only users can download the same
+and start a new terminal session. For headless `mcode exec` tasks, run the
+`node.exe` command the installer prints. It works under PowerShell's Restricted
+execution policy. Desktop-only users can download the same
 native plugin and bind their space in the Mini App from the Agent Market.
 The build-tagged Windows Codex experiment is separate from the standard client.
 Use Linux or macOS for local server deployment and other supported Agents.

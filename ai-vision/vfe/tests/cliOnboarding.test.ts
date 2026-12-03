@@ -657,7 +657,9 @@ for (const language of ["en-US", "ja-JP"]) {
           "setup.nativeMode",
           "setup.runCommand",
           "verificationTitle",
-          "verification.checkData",
+          pluginKey === "minimax-code"
+            ? "verification.minimaxTraces"
+            : "verification.checkData",
           "verification.configDir",
           `verification.${pluginKey === "codex" ? "restartCodex" : "restart"}`,
         ]) {

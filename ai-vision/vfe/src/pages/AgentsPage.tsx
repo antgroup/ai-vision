@@ -76,6 +76,7 @@ import {
 } from "@/agents/lib/agentProducts"
 import { cn } from "@/lib/utils"
 import { resolveAgentDisplayName } from "@/agents/lib/agent-display"
+import { supportsAgentDashboard } from "@/agents/registry/capabilities"
 import { buildAgentDashboardUrl } from "@/agents/lib/agentDashboardRoute"
 import {
   detectPlatform,
@@ -1126,7 +1127,10 @@ function OnboardingDialog({
                     <WarningsBar warnings={configGuide.warnings} />
                   )}
               </div>
-              <CapabilityBadges capabilities={modalAgent.capabilities} />
+              <CapabilityBadges
+                agentProduct={modalAgent.product}
+                capabilities={modalAgent.capabilities}
+              />
               <div className="flex shrink-0 justify-end border-t pt-4">
                 <Button
                   variant="outline"
@@ -1283,7 +1287,10 @@ function OnboardingDialog({
               </div>
 
               {modalAgent.product !== "Hermes" && (
-                <CapabilityBadges capabilities={modalAgent.capabilities} />
+                <CapabilityBadges
+                  agentProduct={modalAgent.product}
+                  capabilities={modalAgent.capabilities}
+                />
               )}
 
               <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t pt-4">
@@ -1403,7 +1410,10 @@ function OnboardingDialog({
                 </>
               )}
 
-              <CapabilityBadges capabilities={modalAgent.capabilities} />
+              <CapabilityBadges
+                agentProduct={modalAgent.product}
+                capabilities={modalAgent.capabilities}
+              />
 
               <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
                 <Button
@@ -1467,30 +1477,23 @@ function OnboardingDialog({
 
 function CapabilityBadges({
   capabilities,
+  agentProduct,
 }: {
   capabilities: Record<string, unknown> | null
+  agentProduct: string
 }) {
   const { t } = useTranslation()
-  const dashboardSupported = getCapability(capabilities, "supports_dashboard")
+  const dashboardSupported = supportsAgentDashboard(agentProduct, capabilities)
   const traceSupported = getCapability(capabilities, "supports_trace")
 
   return (
     <div className="flex flex-wrap gap-2">
-      <div
-        className={cn(
-          "flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-normal",
-          dashboardSupported
-            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-            : "bg-muted text-muted-foreground"
-        )}
-      >
-        {dashboardSupported ? (
+      {dashboardSupported && (
+        <div className="flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-normal text-emerald-600 dark:text-emerald-400">
           <CircleCheck className="size-3.5" />
-        ) : (
-          <CircleMinus className="size-3.5" />
-        )}
-        {t("agentAccess.dashboard")}
-      </div>
+          {t("agentAccess.dashboard")}
+        </div>
+      )}
       <div
         className={cn(
           "flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-normal",

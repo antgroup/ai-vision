@@ -21,6 +21,7 @@ type installationStatus struct {
 	ConfigDir                 string   `json:"config_dir"`
 	Installed                 bool     `json:"installed"`
 	Registration              string   `json:"registration"`
+	NativeHookStatus          string   `json:"native_hook_status,omitempty"`
 	Credential                string   `json:"credential"`
 	SpaceID                   string   `json:"space_id"`
 	AgentUUID                 string   `json:"agent_uuid"`
@@ -48,6 +49,7 @@ Checks:
   Mode          Show the saved local collection mode and current process override.
                 This does not verify the host environment or a running session.
   Installation  Inspect local plugin files and native hook/plugin registration.
+                MiniMax Code reports native hook enablement separately from its managed launcher.
   Credentials   Check the installed reporting credential with the ingest-token API.
   Data          With a query SpaceKey, query real traces for this Agent product in
                 the current space over the last hour. No key means unverified.
@@ -155,12 +157,21 @@ func cmdAgent(args []string) error {
 		return fmt.Errorf("installer returned an invalid status response")
 	}
 	result.RuntimeCollectionMode = "unverified"
+	if plugin == "minimax-code" && result.NativeHookStatus == "" {
+		result.NativeHookStatus = "unverified"
+	}
 	checkAgentData(ctx, p, &result)
 	if *format == "json" {
 		b, _ := json.MarshalIndent(result, "", "  ")
 		fmt.Println(string(b))
 	} else {
-		fmt.Printf("Agent: %s\nConfig directory: %s\nInstalled locally: %v (version %s)\nNative registration: %s\nIngest credential: %s\n", result.Agent, result.ConfigDir, result.Installed, valueOrDash(result.Version), result.Registration, result.Credential)
+		fmt.Printf("Agent: %s\nConfig directory: %s\nInstalled locally: %v (version %s)\n", result.Agent, result.ConfigDir, result.Installed, valueOrDash(result.Version))
+		if plugin == "minimax-code" {
+			fmt.Printf("Installation files: %s\nNative hook: %s\n", result.Registration, result.NativeHookStatus)
+		} else {
+			fmt.Printf("Native registration: %s\n", result.Registration)
+		}
+		fmt.Printf("Ingest credential: %s\n", result.Credential)
 		fmt.Printf("Configured collection mode: %s (source: %s)\n", valueOrDash(result.CollectionMode), valueOrDash(result.CollectionModeSource))
 		if override := result.CollectionModeEnvironment; override != nil {
 			fmt.Printf("Current process environment override: %s (%s); the host environment may differ\n", override.Mode, override.Source)

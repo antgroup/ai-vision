@@ -98,6 +98,7 @@
     "source": "minimax-code",
     "package": "observ-minimax-code",
     "host": "mcode",
+    "capabilities": { "supports_dashboard": false },
     "preview": true
   },
   {

@@ -32,28 +32,23 @@ test('applies the same collection mode normalization and precedence as the insta
   assert.match(invalidOverride.stderr, /Invalid collection mode/);
 });
 
-test('exports a complete trace when a stdout consumer closes after the first event', { timeout: 5_000 }, async t => {
+async function pipedLauncher(t, hostScript) {
   const profile = await mkdtemp(join(tmpdir(), 'minimax-launcher-pipe-'));
   t.after(() => rm(profile, { recursive: true, force: true }));
   const configuration = join(profile, 'ingest.json');
   const host = join(profile, 'mcode.mjs');
   const transport = join(profile, 'transport.mjs');
   const received = join(profile, 'received.json');
-  const consumerClosed = join(profile, 'consumer-closed');
   await writeFile(configuration, JSON.stringify({
     collection_mode: 'privacy', agent_uuid: 'agent', space_id: 'space', agent_credential: 'fixture-credential',
     endpoint: 'http://fake.collector', base_url: 'http://fake.aiv',
   }), { mode: 0o600 });
-  await writeFile(host, `import { existsSync } from 'node:fs';
-import { setTimeout } from 'node:timers/promises';
-if (process.argv[2] === '--version') {
+  await writeFile(host, `if (process.argv[2] === '--version') {
   console.log('0.7.2');
   process.exit(0);
 }
 console.log('{"schemaVersion":1,"type":"turn.started","sessionId":"session","turnId":"turn"}');
-while (!existsSync(process.env.TEST_CONSUMER_CLOSED)) await setTimeout(10);
-console.log('{"schemaVersion":1,"type":"turn.completed","sessionId":"session","turnId":"turn"}');
-`);
+${hostScript}`);
   await writeFile(transport, `import { writeFileSync } from 'node:fs';
 globalThis.fetch = async (url, options) => {
   if (url === 'http://fake.aiv/openapi/v1/ingest-tokens') {
@@ -68,25 +63,62 @@ globalThis.fetch = async (url, options) => {
 };
 `);
 
-  const env = { ...process.env, MINIMAX_DATA_DIR: profile, AIVISION_COLLECTION_MODE: 'privacy',
-    TEST_CONSUMER_CLOSED: consumerClosed };
+  const env = { ...process.env, MINIMAX_DATA_DIR: profile, AIVISION_COLLECTION_MODE: 'privacy' };
   const child = spawn(process.execPath, ['--import', transport, launcher,
     '--ingest-config', configuration, '--mcode', process.execPath, '--mcode-entry', host, '--', 'test'], { env });
-  t.after(() => child.kill());
+  t.after(() => child.kill('SIGKILL'));
   let stderr = '';
   child.stderr.on('data', chunk => { stderr += chunk; });
   const exited = once(child, 'close');
+  async function verifyExport() {
+    const [code] = await exited;
+    assert.equal(code, 0, stderr);
+    assert.match(stderr, /AI Vision Trace \w+ \(succeeded\)/);
+    const payload = JSON.parse(await readFile(received, 'utf8'));
+    const [root] = payload.resourceSpans[0].scopeSpans[0].spans;
+    assert.equal(root.status.code, 1);
+  }
+  return { child, profile, verifyExport };
+}
+
+test('exports a complete trace when a stdout consumer closes after the first event', { timeout: 5_000 }, async t => {
+  const { child, profile, verifyExport } = await pipedLauncher(t, `import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
+while (!existsSync(join(process.env.MINIMAX_DATA_DIR, 'consumer-closed'))) await setTimeout(10);
+console.log('{"schemaVersion":1,"type":"turn.completed","sessionId":"session","turnId":"turn"}');`);
   const [first] = await once(child.stdout, 'data');
   assert.match(first.toString(), /turn\.started/);
   child.stdout.destroy();
-  await writeFile(consumerClosed, '');
-  const [code] = await exited;
+  await writeFile(join(profile, 'consumer-closed'), '');
+  await verifyExport();
+});
 
-  assert.equal(code, 0, stderr);
-  assert.match(stderr, /AI Vision Trace \w+ \(succeeded\)/);
-  const payload = JSON.parse(await readFile(received, 'utf8'));
-  const [root] = payload.resourceSpans[0].scopeSpans[0].spans;
-  assert.equal(root.status.code, 1);
+test('drains the terminal event and exports while a POSIX descendant holds host stdout', {
+  skip: process.platform === 'win32', timeout: 15_000,
+}, async t => {
+  const descendant = `const { existsSync } = require('node:fs');
+const { setTimeout: wait } = require('node:timers/promises');
+(async () => {
+  while (process.ppid === Number(process.argv[1])) await wait(10);
+  console.log('{"schemaVersion":1,"type":"turn.completed","sessionId":"session","turnId":"turn"}');
+  const deadline = Date.now() + 7000;
+  while (existsSync(process.env.MINIMAX_DATA_DIR)) {
+    if (Date.now() >= deadline) { console.log('pipe expired'); break; }
+    await wait(50);
+  }
+})();`;
+  const { child, verifyExport } = await pipedLauncher(t, `import { spawn } from 'node:child_process';
+spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}, String(process.pid)],
+  { stdio: ['ignore', 'inherit', 'ignore'] }).unref();`);
+  let output = '';
+  child.stdout.on('data', chunk => {
+    output += chunk;
+    if (chunk.toString().includes('turn.completed')) child.kill('SIGINT');
+  });
+  await verifyExport();
+  assert.match(output, /turn\.completed/);
+  assert.doesNotMatch(output, /pipe expired/);
 });
 
 test('managed Full survives the bare hook environment on a CLI grant in both event orders', { timeout: 15_000 }, async t => {

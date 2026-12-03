@@ -52,10 +52,12 @@ def installation_guide(plugin):
     if plugin["key"] == "codex":
         restart += "，输入 /hooks 检查并信任新增的 AI Vision hooks"
     run_task = restart + "，执行一次包含模型调用和工具调用的任务"
+    check_data = "打开当前空间的数据看板和任务轨迹，确认数据已上报"
     custom_config = '使用自定义配置目录时，安装命令追加 --config-dir "目录路径"，Agent 启动时也使用该目录'
     if plugin["key"] == "minimax-code":
         requirements[1] = {"label": "MiniMax Code CLI", "value": "安装 mcode 0.7.2 并配置模型。使用同一配置目录的终端和桌面会话将共用空间绑定和采集模式。"}
         run_task = "执行安装完成时显示的启动命令，运行一次包含模型调用和工具调用的 mcode exec 任务"
+        check_data = "在当前空间打开「Agent 轨迹」，核对 MiniMax Code 的模型调用、工具执行和 Token 用量"
         custom_config = '使用自定义配置目录时，安装命令追加 --config-dir "目录路径"，再运行安装器显示的启动命令'
     guide = {
         "schema": "v2",
@@ -87,7 +89,7 @@ def installation_guide(plugin):
                 "title": "查看采集结果",
                 "steps": [
                     run_task,
-                    "打开当前空间的数据看板和任务轨迹，确认数据已上报",
+                    check_data,
                     custom_config,
                 ],
             },
@@ -97,6 +99,7 @@ def installation_guide(plugin):
     if plugin.get("host"):
         guide["host"] = plugin["host"]
     if plugin["key"] == "minimax-code":
+        guide["success_message"] = check_data
         artifact = latest_plugin(plugin, "")
         guide["windows_cli_install"] = minimax_windows_cli_available(artifact)
         if guide["windows_cli_install"]:
@@ -215,6 +218,8 @@ class Command(BaseCommand):
                     "在 Agent 所在机器安装采集插件，任务数据上报到当前 AI Vision 空间"
                 )
             config.config_guide = plugin_config_guide(plugin)
+            if "capabilities" in plugin:
+                config.capabilities = {**(config.capabilities or {}), **plugin["capabilities"]}
             config.cli_command = ""
             config.save()
             call_command(

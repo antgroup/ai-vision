@@ -11,7 +11,7 @@ import { claimLauncherTurn, exportLauncherTurn, launcherMode } from './native.mj
 import { bindingFrom } from './native-store.mjs';
 
 const CANCELLATION_GRACE_MS = 65_000;
-const WINDOWS_DRAIN_GRACE_MS = 2_000;
+const POST_EXIT_DRAIN_MS = 2_000;
 const SUPPORTED_VERSION = '0.7.2';
 const signals = ['SIGINT', 'SIGTERM'];
 const modelDiagnostics = new Set([
@@ -97,16 +97,14 @@ async function captureExec(options, diagnosticsPath) {
   let killTimer;
   let drainTimer;
   let forcedWindowsExit = false;
-  if (windows) {
-    child.once('exit', () => {
-      // A descendant that kept the write handle cannot prolong trace export.
-      drainTimer = setTimeout(() => {
-        lines.close();
-        child.stdout.destroy();
-      }, WINDOWS_DRAIN_GRACE_MS);
-      drainTimer.unref();
-    });
-  }
+  child.once('exit', () => {
+    // Drain trailing events, even when a descendant keeps the pipe open.
+    drainTimer = setTimeout(() => {
+      lines.close();
+      child.stdout.destroy();
+    }, POST_EXIT_DRAIN_MS);
+    drainTimer.unref();
+  });
   function forwardSignal(signal) {
     if (requestedSignal || child.exitCode !== null || child.signalCode || !child.pid) return;
     requestedSignal = signal;

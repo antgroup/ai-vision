@@ -463,9 +463,9 @@ def native_env(agent, directory):
     return env
 
 
-def run(command, env):
+def run(command, env, *, timeout=120, text=True):
     try:
-        result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=120)
+        result = subprocess.run(command, env=env, capture_output=True, text=text, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         raise ConnectError(f"Could not run {Path(command[0]).name}; check the host and its runtime") from None
     if result.returncode:
@@ -527,7 +527,7 @@ def minimax_windows_command(shim):
 
 
 def minimax_launcher_path(managed):
-    return managed / ('run.ps1' if platform.system() == 'Windows' else 'run')
+    return managed / ('run.mjs' if platform.system() == 'Windows' else 'run')
 
 
 def require_minimax_hook_node(node, env):
@@ -543,6 +543,12 @@ def require_minimax_hook_node(node, env):
 
 def powershell_literal(value):
     return "'" + str(value).replace("'", "''") + "'"
+
+
+def minimax_launcher_command(launcher):
+    if platform.system() == 'Windows':
+        return 'node.exe ' + powershell_literal(launcher)
+    return shlex.quote(str(launcher))
 
 
 def platform_download(downloads):
@@ -729,19 +735,44 @@ def minimax_package_files(directory):
     return files
 
 
-def minimax_host_plugin(plugin, root):
-    command = [plugin['host']]
-    if plugin.get('host_entry'):
-        command.append(plugin['host_entry'])
-    raw = run([*command, 'plugin', 'list', '--marketplace', 'local', '--json'], native_env('minimax-code', root))
+def minimax_host_plugin(command, root, *, timeout=120):
+    # Parse the host's UTF-8 JSON bytes independently of the Windows console code page.
+    raw = run([*command, 'plugin', 'list', '--marketplace', 'local', '--json'],
+              native_env('minimax-code', root), timeout=timeout, text=False)
     try:
         entries = json.loads(raw)['installed']
+        if not isinstance(entries, list):
+            raise ValueError
         for item in entries:
             if item['pluginId'] == f'{MINIMAX_NATIVE_ID}@local' and item.get('installed') is True:
                 return item
     except (TypeError, KeyError, ValueError):
+        raise ConnectError('Could not read the MiniMax Code local plugin list') from None
+    return None
+
+
+def minimax_hook_status(root):
+    try:
+        # Even "plugin list" initializes MiniMax's profile. Imported packages may
+        # predate both the host database and the aiv installer receipt.
+        if not (root / 'v2/sqlite/runtime-state.sqlite').is_file() and not any(
+                (root / 'plugins').glob('*/.minimax-plugin/plugin.json')):
+            return 'not_installed'
+        if platform.system() == 'Windows':
+            shim = windows_program_on_path('mcode.cmd')
+            command = minimax_windows_command(shim) if shim else None
+        else:
+            host = shutil.which('mcode')
+            command = [host] if host else None
+        if command:
+            item = minimax_host_plugin(command, root, timeout=10)
+            if item is None:
+                return 'not_installed'
+            if isinstance(item.get('enabled'), bool):
+                return 'enabled' if item['enabled'] else 'disabled'
+    except (ConnectError, OSError, ValueError):
         pass
-    raise ConnectError('MiniMax Code did not discover the native Ant AI Vision plugin in this profile')
+    return 'unverified'
 
 
 @contextmanager
@@ -868,22 +899,29 @@ def register_native(args, plugin, root, installed, managed, support, token, tx, 
                  "--config-src", str(settings), "--config-file", str(settings), "--state-dir", str(root)], env)
     elif agent == 'minimax-code':
         launcher = minimax_launcher_path(managed)
-        if launcher.is_symlink():
-            raise ConnectError('Remove the symbolic link at the managed MiniMax Code launcher before installing')
         command = [plugin['node'], str(installed / 'dist/index.js'),
                    '--ingest-config', str(ingest), '--mcode', plugin['host']]
         if platform.system() == 'Windows':
             command += ['--mcode-entry', plugin['host_entry'], '--profile-dir', str(root), '--']
-            invocation = ' '.join(map(powershell_literal, command))
-            content = f'& {invocation} @args\r\nexit $LASTEXITCODE\r\n'
-            script = content.encode('utf-8-sig')
+            # Import the collector into this Node process so it receives console
+            # events itself, forwards the original argv, and owns the exit code.
+            content = ("import { pathToFileURL } from 'node:url';\n"
+                       f"process.argv.splice(1, 1, ...{json.dumps(command[1:])});\n"
+                       "await import(pathToFileURL(process.argv[1]).href);\n")
+            # Older installations advertised the .ps1 entry point.
+            invocation = ' '.join(map(powershell_literal, [plugin['node'], launcher]))
+            legacy = f'& {invocation} @args\r\nexit $LASTEXITCODE\r\n'
+            scripts = {launcher: content.encode('utf-8'), managed / 'run.ps1': legacy.encode('utf-8-sig')}
         else:
             command += ['--']
             profile = shlex.quote(str(root))
             content = f'#!/bin/sh\nexport MINIMAX_DATA_DIR={profile} MAVIS_DATA_DIR={profile}\nexec {shlex.join(command)} "$@"\n'
-            script = content.encode('utf-8')
-        tx.watch(launcher)
-        config.atomic_write(launcher, script, mode=0o700)
+            scripts = {launcher: content.encode('utf-8')}
+        for path, script in scripts.items():
+            if path.is_symlink():
+                raise ConnectError('Remove the symbolic link at the managed MiniMax Code launcher before installing')
+            tx.watch(path)
+            config.atomic_write(path, script, mode=0o700)
 
 
 def preflight(args):
@@ -1039,7 +1077,11 @@ def install(args):
                 native_install = install_minimax_package(root, native_package, managed)
             with transaction as tx, native_install as native_files:
                 if native_files:
-                    minimax_host_plugin(plugin, root)
+                    command = [plugin['host']]
+                    if plugin.get('host_entry'):
+                        command.append(plugin['host_entry'])
+                    if minimax_host_plugin(command, root) is None:
+                        raise ConnectError('MiniMax Code did not discover the native Ant AI Vision plugin in this profile')
                 tx.json(managed / 'ingest.json', ingest_config, private=True)
                 token['valid_until'] = time.time() + token['expires_in']
                 tx.json(managed / 'ingest-token.json', token, private=True)
@@ -1058,8 +1100,11 @@ def install(args):
                             if path.is_file():
                                 registration_files[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
                 elif agent == 'minimax-code':
-                    launcher = minimax_launcher_path(managed)
-                    registration_files[str(launcher)] = hashlib.sha256(launcher.read_bytes()).hexdigest()
+                    launchers = [minimax_launcher_path(managed)]
+                    if platform.system() == 'Windows':
+                        launchers.append(managed / 'run.ps1')
+                    for launcher in launchers:
+                        registration_files[str(launcher)] = hashlib.sha256(launcher.read_bytes()).hexdigest()
                 tx.json(managed / 'installation.json', {'agent':agent, 'version':entry['version'], 'sha256':item['sha256'],
                         'host_version': version[0], 'installed_path': str(installed), 'profiles': getattr(args, 'profiles', 'tui,web'),
                         'registration_files': registration_files,
@@ -1094,7 +1139,7 @@ def install(args):
             print(f'Open /plugins, refresh local plugins and enable {MINIMAX_NATIVE_ID} for ordinary terminal sessions.')
             print('Local MiniMax sessions using this profile share the binding and collection mode.')
         launcher = minimax_launcher_path(managed)
-        command = f'& {powershell_literal(launcher)}' if platform.system() == 'Windows' else shlex.quote(str(launcher))
+        command = minimax_launcher_command(launcher)
         print(f'Run a monitored mcode exec task with: {command} "Your prompt"')
     else:
         print(f'Saved collection mode: {args.collection_mode}. Restart the host and start a new session to apply it; existing sessions and historical data are unchanged.')
@@ -1212,12 +1257,18 @@ def native_registered(agent, root, installed, managed, args, installation):
         return True
     if agent == 'minimax-code':
         launcher = minimax_launcher_path(managed)
-        if (launcher.is_symlink() or not launcher.is_file()
-                or (platform.system() != 'Windows' and not os.access(launcher, os.X_OK))):
-            return False
-        digest = installation.get('registration_files', {}).get(str(launcher))
-        if hashlib.sha256(launcher.read_bytes()).hexdigest() != digest:
-            return None
+        registered = installation.get('registration_files', {})
+        legacy = managed / 'run.ps1'
+        launchers = [launcher]
+        if platform.system() == 'Windows' and str(legacy) in registered:
+            # Receipts created before the Node entry point contain only run.ps1.
+            launchers = [launcher, legacy] if str(launcher) in registered else [legacy]
+        for path in launchers:
+            if (path.is_symlink() or not path.is_file()
+                    or (platform.system() != 'Windows' and not os.access(path, os.X_OK))):
+                return False
+            if hashlib.sha256(path.read_bytes()).hexdigest() != registered.get(str(path)):
+                return None
         if 'native_plugin_files' in installation:
             native_path = root / 'plugins' / MINIMAX_NATIVE_ID
             if native_path.is_symlink() or not native_path.is_dir():
@@ -1237,6 +1288,8 @@ def installation_status(args):
     result = {'agent': agent, 'config_dir': str(root), 'installed': False, 'registration': 'missing',
               'credential': 'missing', 'issues': [], 'collection_mode': 'unknown',
               'collection_mode_source': 'unknown', 'collection_mode_environment': None}
+    if agent == 'minimax-code':
+        result['native_hook_status'] = minimax_hook_status(root)
     try:
         result['collection_mode'], result['collection_mode_source'] = saved_collection_mode(agent, root, args)
         result['collection_mode_environment'] = collection_mode_environment(agent)

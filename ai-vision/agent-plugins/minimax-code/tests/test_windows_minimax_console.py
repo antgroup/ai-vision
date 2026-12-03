@@ -103,7 +103,8 @@ def install_script(profile, managed):
     with native_config.ConfigTransaction() as transaction:
         installer.register_native(SimpleNamespace(agent="minimax-code"), plugin, profile, installed,
                                   managed, managed, None, transaction, native_config)
-    return installer.minimax_launcher_path(managed)
+    launcher = installer.minimax_launcher_path(managed)
+    return launcher, installer.minimax_launcher_command(launcher)
 
 
 def read_events(path):
@@ -114,7 +115,7 @@ def read_events(path):
 
 @unittest.skipUnless(os.name == "nt" and NODE, "native Windows console and Node.js required")
 class WindowsMiniMaxConsoleTests(unittest.TestCase):
-    def capture(self, scenario, via_powershell=False):
+    def capture(self, scenario):
         with tempfile.TemporaryDirectory(prefix="aiv-mcode-console-") as directory, ingest_fixture() as (origin, requests):
             root = Path(directory)
             profile = root / "profile with spaces and an apostrophe '"
@@ -129,12 +130,8 @@ class WindowsMiniMaxConsoleTests(unittest.TestCase):
                          "MINIMAX_DATA_DIR", "MAVIS_DATA_DIR"):
                 env.pop(name, None)
             env["AIVISION_MINIMAX_FIXTURE_EVENTS"] = str(events_path)
-            if via_powershell:
-                script = install_script(profile, managed)
-                command = [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), scenario]
-            else:
-                command = [NODE, str(LAUNCHER), "--ingest-config", str(config), "--mcode", NODE,
-                           "--mcode-entry", str(HOST), "--profile-dir", str(profile), "--", scenario]
+            launcher, _ = install_script(profile, managed)
+            command = ["node.exe", str(launcher), scenario]
             process = subprocess.Popen(
                 command, creationflags=subprocess.CREATE_NEW_CONSOLE, cwd=root, env=env,
             )
@@ -154,8 +151,7 @@ class WindowsMiniMaxConsoleTests(unittest.TestCase):
                                creationflags=subprocess.DETACHED_PROCESS, check=True,
                                timeout=10, capture_output=True)
                 code = process.wait(timeout=12)
-                # pwsh -File can return 0 when its own console run is interrupted.
-                self.assertIn(code, {0, 130} if via_powershell else {130})
+                self.assertEqual(code, 130)
                 report = requests.get(timeout=5)
                 _, _, turn, execution = read_events(events_path)
                 self.assertEqual(turn["status"], "cancelled")
@@ -193,12 +189,24 @@ class WindowsMiniMaxConsoleTests(unittest.TestCase):
         self.assertEqual(tool["gen_ai.tool.name"], "bash")
         self.assertEqual(tool["error.type"], "cancelled")
 
-    @unittest.skipUnless(POWERSHELL, "PowerShell 7 is required for the managed launcher test")
-    def test_cancel_through_managed_powershell_launcher(self):
-        root, model, tool = self.capture("tool", via_powershell=True)
-        self.assertEqual(root["error.type"], "cancelled")
-        self.assertEqual(model["gen_ai.usage.input_tokens"], "51")
-        self.assertEqual(tool["error.type"], "cancelled")
+    @unittest.skipUnless(POWERSHELL, "PowerShell 7 is required for the execution policy test")
+    def test_printed_command_forwards_arguments_and_exit_code_under_restricted_policy(self):
+        with tempfile.TemporaryDirectory(prefix="aiv mcode O'Brien ") as directory:
+            profile = Path(directory)
+            managed = profile / "aivision" / "minimax-code"
+            managed.mkdir(parents=True)
+            _, command = install_script(profile, managed)
+            entry = managed / "installed" / "dist" / "index.js"
+            entry.write_text("console.log(JSON.stringify(process.argv.slice(2))); process.exitCode = 23;", encoding="utf8")
+            result = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Restricted",
+                "-Command", "if ((Get-ExecutionPolicy) -ne 'Restricted') { exit 90 }; "
+                + command + """ --cwd 'a b' 'O''Brien; $HOME & 25%' ''; exit $LASTEXITCODE"""],
+                capture_output=True, text=True, encoding="utf8", timeout=15)
+            self.assertEqual(result.returncode, 23, result.stderr)
+            self.assertEqual(json.loads(result.stdout),
+                             ["--ingest-config", str(managed / "ingest.json"), "--mcode", NODE,
+                              "--mcode-entry", str(HOST), "--profile-dir", str(profile), "--",
+                              "--cwd", "a b", "O'Brien; $HOME & 25%", ""])
 
 
 if __name__ == "__main__":

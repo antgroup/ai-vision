@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { resolveAgentDisplayName } from "@/agents/lib/agent-display"
+import { supportsAgentDashboard } from "@/agents/registry/capabilities"
 import {
   buildAgentDashboardUrl,
   buildAgentScopedUrl,
@@ -202,20 +203,22 @@ export function AgentCard({
               )}
             </Button>
           )}
-          <Button
-            variant="outline"
-            size="sm"
-            className="flex-1 bg-background font-normal"
-            onClick={() =>
-              navigate(
-                buildAgentDashboardUrl(agentProduct, {
-                  agentUuid: agentUuid || null,
-                })
-              )
-            }
-          >
-            {t("agentAccess.dashboard")}
-          </Button>
+          {supportsAgentDashboard(agentProduct, capabilities) && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="flex-1 bg-background font-normal"
+              onClick={() =>
+                navigate(
+                  buildAgentDashboardUrl(agentProduct, {
+                    agentUuid: agentUuid || null,
+                  })
+                )
+              }
+            >
+              {t("agentAccess.dashboard")}
+            </Button>
+          )}
           {traceSupported ? (
             <Button
               variant="outline"

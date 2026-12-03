@@ -132,6 +132,17 @@ export function bindings({ profile, ingestConfig, dataDir }) {
     return status();
   }
 
+  async function unlinkPendingActivation() {
+    // Activation links the pending credential into the shared profile. Another
+    // installer can write the same contents in an independently owned file.
+    try {
+      const [ours, current] = await Promise.all([lstat(pending, { bigint: true }), lstat(ingestConfig, { bigint: true })]);
+      if (ours.isFile() && ours.ino === current.ino && ours.dev === current.dev) await unlink(ingestConfig);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+
   async function activate() {
     await protectExisting();
     const config = await load(pending);
@@ -155,10 +166,7 @@ export function bindings({ profile, ingestConfig, dataDir }) {
         throw new BindingError('Ant AI Vision did not confirm this installation.');
       }
     } catch (error) {
-      // Preserve the exchanged credential for retry. Remove only our private
-      // file if another installer concurrently replaced this profile's binding.
-      const [ours, current] = await Promise.all([lstat(pending, { bigint: true }), lstat(ingestConfig, { bigint: true })]);
-      if (ours.ino === current.ino && ours.dev === current.dev) await unlink(ingestConfig);
+      await unlinkPendingActivation();
       throw error;
     }
     await unlink(pending);
@@ -176,6 +184,7 @@ export function bindings({ profile, ingestConfig, dataDir }) {
 
   async function discard() {
     await protectExisting();
+    await unlinkPendingActivation();
     await unlink(pending).catch(error => { if (error.code !== 'ENOENT') throw error; });
     return status();
   }

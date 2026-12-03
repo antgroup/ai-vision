@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, link, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
@@ -19,7 +19,8 @@ async function fixture(t) {
   const dataDir = join(profile, 'miniapp-data');
   await mkdir(dataDir, { mode: 0o700 });
   const ingestConfig = join(profile, 'aivision', 'minimax-code', 'ingest.json');
-  return { store: bindings({ profile, ingestConfig, dataDir }), ingestConfig };
+  const reopen = () => bindings({ profile, ingestConfig, dataDir });
+  return { store: reopen(), reopen, ingestConfig, pending: join(dataDir, 'aivision-binding', 'pending-binding.json') };
 }
 const reply = data => Response.json({ code: 0, data });
 
@@ -193,6 +194,25 @@ test('discarding a pending desktop authorization keeps a concurrently installed 
   assert.equal(status.pending, null);
   assert.equal(status.binding.collection_mode, 'full');
   assert.equal(await readFile(ingestConfig, 'utf8'), existing);
+});
+
+test('discard after restart rolls back only the hard link left by an interrupted activation', async t => {
+  const { store, reopen, ingestConfig, pending } = await fixture(t);
+  t.mock.method(globalThis, 'fetch', async () => reply({
+    ...grant, agent_product: 'MiniMaxCode', agent_credential: credential, endpoint: 'https://collector.example.test',
+  }));
+  await store.exchange(grant);
+  // An activation that exits before installation-complete has created these two names.
+  await link(pending, ingestConfig);
+  const recovered = reopen();
+  assert.deepEqual(await recovered.discard(), { binding: null, pending: null });
+  assert.deepEqual(await recovered.discard(), { binding: null, pending: null });
+
+  await recovered.exchange(grant);
+  // A separate installation can have exactly the same serialized credential.
+  await copyFile(pending, ingestConfig);
+  const previous = await recovered.status();
+  assert.deepEqual(await reopen().discard(), { binding: previous.binding, pending: null });
 });
 
 test('all-session desktop observer delivers only correlated lifecycle, including user stop', async () => {

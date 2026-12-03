@@ -97,7 +97,7 @@ class MiniMaxWindowsTests(unittest.TestCase):
             with self.assertRaises(installer.ConnectError):
                 installer.minimax_windows_command(shim)
 
-    def test_registers_and_verifies_managed_windows_powershell_launcher(self):
+    def test_managed_node_launcher_preserves_argv_and_supports_previous_receipts(self):
         with tempfile.TemporaryDirectory(prefix="aiv-中文 O'Brien-") as folder:
             root = Path(folder)
             managed = root / "aivision" / "minimax-code"
@@ -107,17 +107,36 @@ class MiniMaxWindowsTests(unittest.TestCase):
                       "host_entry": str(root / "cli.js")}
             args = SimpleNamespace(agent="minimax-code")
             with patch.object(installer.platform, "system", return_value="Windows"):
+                legacy = managed / "run.ps1"
+                legacy.write_text("& node.exe 'previous/dist/index.js' @args\nexit $LASTEXITCODE\n",
+                                  encoding="utf-8-sig")
+                old_receipt = {"registration_files": {str(legacy): hashlib.sha256(legacy.read_bytes()).hexdigest()}}
+                self.assertTrue(installer.native_registered("minimax-code", root, installed, managed, args, old_receipt))
                 with config.ConfigTransaction() as tx:
                     installer.register_native(args, plugin, root, installed, managed, managed,
                                               None, tx, config)
-                launcher = managed / "run.ps1"
-                content = launcher.read_text(encoding="utf-8-sig")
-                self.assertIn("--profile-dir", content)
-                self.assertIn("O''Brien", content)
-                self.assertIn("--mcode-entry", content)
-                self.assertIn("@args", content)
-                receipt = {"registration_files": {str(launcher): hashlib.sha256(launcher.read_bytes()).hexdigest()}}
+                launcher = managed / "run.mjs"
+                self.assertIn("O''Brien", installer.minimax_launcher_command(launcher))
+                self.assertIn("run.mjs", legacy.read_text(encoding="utf-8-sig"))
+                self.assertIn("@args", legacy.read_text(encoding="utf-8-sig"))
+                receipt = {"registration_files": {str(p): hashlib.sha256(p.read_bytes()).hexdigest()
+                                                  for p in (launcher, legacy)}}
                 self.assertTrue(installer.native_registered("minimax-code", root, installed, managed, args, receipt))
+                if shutil.which("node"):
+                    entry = installed / "dist" / "index.js"
+                    entry.parent.mkdir(parents=True)
+                    entry.write_text("console.log(JSON.stringify(process.argv.slice(2))); process.exitCode = 23;", encoding="utf8")
+                    user_args = ["--cwd", "folder with spaces", "O'Brien; $HOME & 25%", ""]
+                    result = subprocess.run([shutil.which("node"), str(launcher), *user_args], capture_output=True,
+                                            encoding="utf8", timeout=10)
+                    self.assertEqual(result.returncode, 23, result.stderr)
+                    self.assertEqual(json.loads(result.stdout),
+                                     ["--ingest-config", str(managed / "ingest.json"), "--mcode", plugin["host"],
+                                      "--mcode-entry", plugin["host_entry"], "--profile-dir", str(root), "--", *user_args])
+                legacy_bytes = legacy.read_bytes()
+                legacy.write_text("changed", encoding="utf8")
+                self.assertIsNone(installer.native_registered("minimax-code", root, installed, managed, args, receipt))
+                legacy.write_bytes(legacy_bytes)
                 launcher.write_text("changed", encoding="utf8")
                 self.assertIsNone(installer.native_registered("minimax-code", root, installed, managed, args, receipt))
 

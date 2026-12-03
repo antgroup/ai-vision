@@ -183,7 +183,7 @@ def check_windows_cancellation(host_command, env, task, provider, server, consol
     return {"status": "cancelled", "exit_code": code, "model_usage": "missing", "spans": len(spans)}
 
 
-def check_status(aiv, env, task, server):
+def check_status(aiv, host_command, env, task, server):
     # The explicit Market grant route does not sign this fixture into an account.
     config_dir = Path(env["AIVISION_CONFIG_DIR"])
     config_dir.mkdir(mode=0o700)
@@ -191,12 +191,20 @@ def check_status(aiv, env, task, server):
     profile = {"endpoint": server.endpoint, "spaceId": server.space_id,
                "spaces": {server.space_id: {"agents": {"minimax-code": context}}}}
     (config_dir / "config.json").write_text(json.dumps({"activeProfile": "fixture", "profiles": {"fixture": profile}}))
-    result = run([str(aiv), "agent", "status", "minimax-code", "--format", "json"], env=env, cwd=task)
-    status = json.loads(result.stdout)
     expected = {"installed": True, "registration": "verified", "credential": "valid",
                 "collection_mode": "privacy", "data_status": "unverified"}
-    if any(status.get(key) != value for key, value in expected.items()):
-        raise RuntimeError("Installed MiniMax Code status did not match the fixture scope")
+    status_command = [str(aiv), "agent", "status", "minimax-code"]
+    for hook_status in ("enabled", "disabled"):
+        if hook_status == "disabled":
+            run([*host_command, "plugin", "disable", "aivision-minimax@local"], env=env, cwd=task)
+        expected["native_hook_status"] = hook_status
+        result = run([*status_command, "--format", "json"], env=env, cwd=task)
+        status = json.loads(result.stdout)
+        if any(status.get(key) != value for key, value in expected.items()):
+            raise RuntimeError(f"Incorrect aiv status with the MiniMax native hook {hook_status}")
+    output = run(status_command, env=env, cwd=task).stdout.splitlines()
+    if "Installation files: verified" not in output or "Native hook: disabled" not in output:
+        raise RuntimeError("The CLI did not distinguish installed files from a disabled MiniMax hook")
     return expected
 
 
@@ -232,15 +240,13 @@ def main():
             env.update(USERPROFILE=str(root), APPDATA=str(root / "AppData/Roaming"),
                        LOCALAPPDATA=str(root / "AppData/Local"), TEMP=str(root), TMP=str(root), PYTHONUTF8="1")
             node = shutil.which("node.exe", path=env["PATH"])
-            pwsh = shutil.which("pwsh.exe", path=env["PATH"])
             entry = args.mcode.parent / "node_modules/@minimax-ai/code/cli.js"
-            if not node or not pwsh or not entry.is_file():
-                raise RuntimeError("The Windows fixture requires the npm MiniMax Code installation, Node.js and PowerShell")
+            if not node or not entry.is_file():
+                raise RuntimeError("The Windows fixture requires the npm MiniMax Code installation and Node.js")
             # Configure the pinned npm entry directly. Installation still discovers
             # the original npm shim and verifies it through the production resolver.
             host_command = [node, str(entry)]
-            launcher = [pwsh, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
-                        str(launcher_path / "run.ps1")]
+            launcher = ["node.exe", str(launcher_path / "run.mjs")]
         with FakeProvider(receipt, scenario="cache-usage") as provider, MiniMaxOnboardingServer(
             args.repo / "ai-vision/agent-plugins", args.dist,
         ) as server:
@@ -249,10 +255,14 @@ def main():
                  "--base-url", provider.url, "--api-format", "openai-completions",
                  "--model", "native-e2e-chat", "--api-key-env", "MINIMAX_FIXTURE_API_KEY"],
                 env=env, cwd=task)
-            run([str(args.aiv), "connect", "minimax-code", "--base-url", server.endpoint,
+            connected = run([str(args.aiv), "connect", "minimax-code", "--base-url", server.endpoint,
                  "--space-id", server.space_id, "--agent-uuid", server.agent_uuid,
                  "--installation-token", server.installation_token, "--config-dir", env["MINIMAX_DATA_DIR"]],
                 env=env, cwd=task)
+            if windows:
+                printed = "node.exe '" + launcher[1].replace("'", "''") + "'"
+                if f'Run a monitored mcode exec task with: {printed} "Your prompt"' not in connected.stdout:
+                    raise RuntimeError("The installer did not advertise the Windows launcher used in the candidate test")
             run([*host_command, "plugin", "enable", "aivision-minimax@local"], env=env, cwd=task)
             session, full = check_turn(launcher, env, task, provider, server, mode="full")
             receipt.write_text(f"receipt: {uuid4().hex}\n", encoding="utf-8")
@@ -265,9 +275,9 @@ def main():
                 console_test = args.repo / "ai-vision/agent-plugins/minimax-code/tests/test_windows_minimax_console.py"
                 cancellation["native_model_cancellation"] = check_windows_cancellation(
                     host_command, env, task, provider, server, console_test)
-            status = check_status(args.aiv, env, task, server)
+            status = check_status(args.aiv, host_command, env, task, server)
             reports = 4 + len(cancellation)
-            if server.counts != {"exchanges": 1, "refreshes": reports + 1, "confirmations": 1, "reports": reports}:
+            if server.counts != {"exchanges": 1, "refreshes": reports + 3, "confirmations": 1, "reports": reports}:
                 raise RuntimeError("Unexpected installation or collector request counts")
             print(json.dumps({"status": "passed", "host": host, "agent": "mcode 0.7.2",
                               "artifact_sha256": server.download["sha256"],

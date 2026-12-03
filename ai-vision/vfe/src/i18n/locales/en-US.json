@@ -2716,6 +2716,7 @@
         "restartCodex": "Restart {{name}}, enter /hooks to review and trust the newly added AI Vision hooks, then run a task that includes model calls and tool calls",
         "minimaxLauncher": "Use the launcher printed by the installer for an mcode exec task that calls a model and a tool.",
         "checkData": "Open the dashboard and task traces in the current space to confirm that data has been reported",
+        "minimaxTraces": "Open Agent traces in this space to check MiniMax Code model calls, tool executions, and token usage",
         "configDir": "When using a custom configuration directory, add --config-dir \"directory-path\" to the installation command and use the same directory when starting the Agent",
         "minimaxTask": "Refresh local plugins in /plugins, enable aivision-minimax and run a task that uses tools. You can also run mcode exec with the launcher printed by the installer.",
         "restartHermes": "Restart Hermes and run a task that includes model calls and a read_file tool call",

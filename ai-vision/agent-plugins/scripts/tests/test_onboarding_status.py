@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -15,6 +16,43 @@ from verify_plugin_dist import verify
 
 
 class StatusTests(unittest.TestCase):
+    def test_minimax_status_leaves_an_uninitialized_profile_untouched(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            args = SimpleNamespace(agent='minimax-code', config_dir=str(root))
+            with patch.object(installer.platform, 'system', return_value='Linux'), \
+                 patch.object(installer.shutil, 'which', return_value='mcode'), \
+                 patch.object(installer, 'run') as invoke:
+                self.assertEqual(installer.installation_status(args)['native_hook_status'], 'not_installed')
+                self.assertEqual(list(root.iterdir()), [])
+                invoke.assert_not_called()
+
+    def test_minimax_reads_native_host_json_in_utf8_with_a_windows_code_page(self):
+        # Node emits JSON as UTF-8; unrelated local plugins may have localized titles.
+        entries = [{'pluginId': 'helper@local', 'installed': True, 'displayName': '代码助手', 'description': '代码助手，让你写代码。'},
+                   {'pluginId': 'aivision-minimax@local', 'installed': True, 'enabled': True}]
+        encoded = json.dumps({'installed': entries}, ensure_ascii=False).encode('utf-8')
+        command = [sys.executable, '-c', f'import sys;sys.stdout.buffer.write({encoded!r})']
+        run = subprocess.run
+
+        def windows_locale(argv, **kwargs):
+            if kwargs.get('text') and not kwargs.get('encoding'):
+                kwargs['encoding'] = 'cp936'
+            return run(argv, **kwargs)
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            # A locally imported plugin may exist without any aiv installer receipt.
+            manifest = root / 'plugins/imported-observer/.minimax-plugin/plugin.json'
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text('{"name":"aivision-minimax"}')
+            with patch.object(installer.platform, 'system', return_value='Windows'), \
+                 patch.object(installer, 'windows_program_on_path', return_value='mcode.cmd'), \
+                 patch.object(installer, 'minimax_windows_command', return_value=command), \
+                 patch.object(installer.subprocess, 'run', side_effect=windows_locale):
+                self.assertEqual(installer.minimax_hook_status(root), 'enabled')
+                self.assertEqual(installer.minimax_host_plugin(command, root), entries[1])
+
     def test_status_checks_scoped_credentials_and_registration_without_writes(self):
         with tempfile.TemporaryDirectory() as temp:
             # Match the installer's canonical paths, including macOS temp-dir symlinks.

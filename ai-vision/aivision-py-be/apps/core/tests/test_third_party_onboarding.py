@@ -309,6 +309,8 @@ class ThirdPartyOnboardingTests(SpaceKeyTestCase):
             guide = kind.config_guide
             self.assertTrue(guide["preview"])
             self.assertEqual(guide["host"], "mcode")
+            self.assertIs(kind.capabilities["supports_dashboard"], False)
+            self.assertIn("Agent 轨迹", guide["success_message"])
             setup = next(
                 section for section in guide["sections"] if section["type"] == "setup_steps"
             )
@@ -318,6 +320,8 @@ class ThirdPartyOnboardingTests(SpaceKeyTestCase):
                 section for section in guide["sections"] if section["type"] == "verification"
             )
             self.assertIn("mcode exec", verification["steps"][0])
+            self.assertIn("Agent 轨迹", verification["steps"][1])
+            self.assertNotIn("数据看板", str(guide))
             steps = setup["platforms"]["macOS/Linux"]["modes"]["cli"]["steps"]
             command = steps[0]["command"]
             self.assertIn("aiv connect minimax-code", command)

@@ -2716,6 +2716,7 @@
         "restartCodex": "重启 {{name}}，输入 /hooks 检查并信任新增的 AI Vision 钩子，执行一次包含模型调用和工具调用的任务",
         "minimaxLauncher": "执行安装完成时显示的启动命令，运行一次包含模型调用和工具调用的 mcode exec 任务",
         "checkData": "打开当前空间的数据看板和任务轨迹，确认数据已上报",
+        "minimaxTraces": "在当前空间打开「Agent 轨迹」，核对 MiniMax Code 的模型调用、工具执行和 Token 用量",
         "configDir": "使用自定义配置目录时，安装命令追加 --config-dir \"目录路径\"，Agent 启动时也使用该目录",
         "minimaxTask": "在 /plugins 中刷新并启用 aivision-minimax，运行含工具调用的任务；也可以使用安装器显示的 mcode exec 启动命令",
         "restartHermes": "重启 Hermes，执行包含模型调用和 read_file 工具调用的任务",

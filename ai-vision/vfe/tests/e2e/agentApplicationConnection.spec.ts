@@ -18,6 +18,7 @@ async function mockFleet(
     catalogUnavailable?: boolean
     hermes?: boolean
     savedGuide?: SavedGuide
+    connected?: boolean
   } = {}
 ) {
   const linuxOnly = options.savedGuide === "linux-only"
@@ -96,7 +97,7 @@ async function mockFleet(
         agents: Record<string, unknown>[]
         agent_types: Record<string, unknown>[]
       }
-      if (!options.savedGuide) {
+      if (!options.savedGuide || options.connected) {
         data.agents.push({
           id: 2,
           uuid: agentUuid,
@@ -130,7 +131,12 @@ async function mockFleet(
         icon: minimax
           ? "/assets/agents/minimax-code.png"
           : `/assets/agents/${plugin}.svg`,
-        capabilities: { supports_trace: true },
+        capabilities: {
+          supports_trace: true,
+          ...(minimax && options.savedGuide !== "minimax-legacy-windows"
+            ? { supports_dashboard: false }
+            : {}),
+        },
         setup_mode: "CLI",
         config_guide: {
           schema: "v2",
@@ -249,6 +255,39 @@ async function openSavedGuide(
   return { paths, dialog: page.getByRole("dialog") }
 }
 
+for (const savedGuide of [
+  "minimax-native",
+  "minimax-legacy-windows",
+] as const) {
+  test(`MiniMax Fleet opens Agent traces for its bound space and Agent (${savedGuide})`, async ({
+    page,
+  }) => {
+    const { name } = await mockFleet(page, { savedGuide, connected: true })
+    const card = page
+      .locator(".group")
+      .filter({ has: page.getByRole("heading", { name, exact: true }) })
+    await expect(card.getByRole("button", { name: "数据看板" })).toHaveCount(0)
+    const request = page.waitForRequest(
+      (request) =>
+        request.method() === "POST" &&
+        request.url().includes(`/spaces/${spaceUuid}/`) &&
+        request.url().endsWith("/traces/list")
+    )
+    await card.getByRole("button", { name: "Agent 轨迹" }).click()
+    expect((await request).postDataJSON()).toMatchObject({
+      agent_product: "MiniMaxCode",
+      agent_uuid: agentUuid,
+    })
+    const url = new URL(page.url())
+    expect(url.pathname).toBe("/trace")
+    expect(url.searchParams.get("agent")).toBe("MiniMaxCode")
+    expect(url.searchParams.get("agent_uuid")).toBe(agentUuid)
+    await expect(
+      page.getByText("EZsell · 客户资料整理", { exact: true }).first()
+    ).toBeVisible()
+  })
+}
+
 test("MiniMax Desktop users download the plugin and copy a scoped grant without a CLI", async ({
   page,
   context,
@@ -264,6 +303,8 @@ test("MiniMax Desktop users download the plugin and copy a scoped grant without 
     dialog.getByRole("button", { name: "生成安装命令" })
   ).toHaveCount(0)
   await dialog.getByRole("tab", { name: "桌面客户端" }).click()
+  await expect(dialog.getByText("数据看板", { exact: true })).toHaveCount(0)
+  await expect(dialog.getByText("Agent 轨迹", { exact: true })).toBeVisible()
   await expect(
     dialog.getByRole("link", { name: /下载原生插件/ })
   ).toHaveAttribute("href", /aivision-minimax-0.1.0\.zip$/)
