@@ -164,6 +164,13 @@ across page requests; concurrent replacement with unchanged counts remains a
 limitation. Explicit `agentic.tool.derived` values remain distinct from direct
 Skill reports.
 
+A derived Skill load with span links counts as one use with its linked,
+successful `SKILL.md` read of the same Skill in the same Trace, even if their
+times do not overlap. History and duration statistics use the read, while both
+source spans remain available in Trace detail. Linked loads do not fall back
+to merging with unrelated overlapping reads; legacy periods without links
+retain the time-overlap rule.
+
 Confirmed failures of inferred `SKILL.md` reads increment `failedReads` and
 appear in Skill history with `failedRead: true` and the original Trace and
 Span IDs. Skill call counts, status rates, duration statistics, relations and

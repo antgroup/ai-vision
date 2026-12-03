@@ -389,7 +389,59 @@ def _native_skill_span(
     }
 
 
+def _linked_skill_load(read: dict, *, gap_ms: int = 2) -> dict:
+    marker = _native_skill_span("load", "root", "weather", duration_ms=0)
+    marker["attributes"]["agentic.tool.derived"] = True
+    start = read["end_time_unix_nano"] + gap_ms * 1_000_000
+    marker.update(
+        start_time_unix_nano=start,
+        end_time_unix_nano=start,
+        links=[{"trace_id": read["trace_id"], "span_id": read["span_id"]}],
+    )
+    return marker
+
+
 class ScanSkillWindowTests(SimpleTestCase):
+    def test_linked_skill_load_merges_with_only_its_source_read(self):
+        read = _skill_span("read", "root", "weather")
+        independent = _skill_span("independent", "root", "weather", 1000)
+        for gap_ms in (0, 2):
+            with self.subTest(gap_ms=gap_ms):
+                marker = _linked_skill_load(read, gap_ms=gap_ms)
+                marker["links"] = [{"traceId": "t", "spanId": "read"}]
+                result = _scan_skill_window(
+                    [_trace("t", [marker, read, independent])], "OpenClaw"
+                )
+                skill = result["skills"][0]
+                self.assertEqual(skill["calls"], 2)
+                self.assertEqual(
+                    [call["spanId"] for call in skill["recentCalls"]],
+                    ["independent", "read"],
+                )
+
+    def test_linked_skill_load_does_not_merge_with_an_unrelated_overlapping_read(self):
+        read = _skill_span("read", "root", "weather")
+        for link in (
+            {"trace_id": "other", "span_id": "read"},
+            {"trace_id": "t", "span_id": "missing"},
+        ):
+            with self.subTest(link=link):
+                marker = _linked_skill_load(read, gap_ms=-1)
+                marker["links"] = [link]
+                result = _scan_skill_window([_trace("t", [read, marker])], "OpenClaw")
+                self.assertEqual(result["overview"]["calls"], 2)
+
+    def test_linked_skill_load_does_not_replace_failed_or_different_skill_reads(self):
+        failed = _skill_span("failed", "root", "weather")
+        failed["status"] = {"code": "ERROR"}
+        other = _skill_span("other", "root", "another-skill")
+        for read, calls, failures in ((failed, 1, 1), (other, 2, 0)):
+            with self.subTest(read=read["span_id"]):
+                marker = _linked_skill_load(read)
+                result = _scan_skill_window([_trace("t", [read, marker])], "OpenClaw")
+                self.assertEqual(result["overview"]["calls"], calls)
+                self.assertEqual(result["overview"]["failedReads"], failures)
+
     def test_codex_shell_failure_must_belong_to_a_single_skill_file_read(self):
         path = "/private/skills/deploy/SKILL.md"
         for command, expected in (
@@ -1005,6 +1057,37 @@ class SkillConfigApiTests(SpaceKeyTestCase):
             },
         )
         self.assertEqual(projected_history, history)
+
+    def test_observations_and_history_count_a_linked_skill_load_once(self):
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        params = {
+            "fromTimestamp": "2026-10-16T00:00:00Z",
+            "toTimestamp": "2026-10-17T00:00:00Z",
+            "agent_product": "OpenClaw",
+        }
+        read = _skill_span("read", "root", "weather")
+        marker = _linked_skill_load(read)
+        with patch(
+            "apps.core.views.labs_skill.get_default_trace_query_service"
+        ) as factory:
+            factory.return_value.list_skill_spans.return_value = {
+                "spans": [marker, read],
+                "spanMeta": {"totalItems": 2, "totalPages": 1},
+            }
+            overview = self.client.get(url, {**params, "view": "summary"})
+            history = self.client.get(url, {**params, "history_skill": "weather"})
+
+        self.assertEqual(overview.status_code, 200)
+        self.assertEqual(history.status_code, 200)
+        summary = overview.json()["data"]
+        self.assertEqual(summary["overview"]["calls"], 1)
+        self.assertEqual(summary["skills"][0]["calls"], 1)
+        data = history.json()["data"]
+        self.assertEqual((data["total"], data["spanCount"]), (1, 2))
+        self.assertEqual(
+            [(call["spanId"], call["status"]) for call in data["calls"]],
+            [("read", "ok")],
+        )
 
     def test_config_roundtrip(self):
         payload = {

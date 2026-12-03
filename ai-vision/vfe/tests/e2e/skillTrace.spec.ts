@@ -120,3 +120,55 @@ test("a repeated Skill expands in the root preview and opens the selected occurr
   await expect(page.locator('[data-trace-panel="process"]')).toBeHidden()
   expect(unexpected).toEqual([])
 })
+
+test("a linked Skill load counts once and keeps both spans inspectable", async ({
+  page,
+}, testInfo) => {
+  const read = {
+    ...trace.spans.find((span) => span.span_id === "plain")!,
+    name: "builtin read",
+    attributes: {
+      "gen_ai.span.kind": "TOOL",
+      "gen_ai.tool.name": "read",
+      "gen_ai.tool.call.arguments":
+        '{"path":"/fixture/skills/weather/SKILL.md"}',
+    },
+  }
+  const marker = {
+    ...read,
+    span_id: "skill-load",
+    name: "skill weather",
+    start_time_unix_nano: "2026-10-16T00:00:02.602Z",
+    end_time_unix_nano: "2026-10-16T00:00:02.602Z",
+    attributes: {
+      "gen_ai.span.kind": "TOOL",
+      "agentic.tool.type": "skill",
+      "agentic.tool.name": "weather",
+      "agentic.tool.derived": true,
+    },
+    links: [{ trace_id: read.trace_id, span_id: read.span_id }],
+  }
+  await prepare(page)
+  const unexpected = await publicTrace(
+    page,
+    { ...trace, spans: [trace.spans[0], read, marker] },
+    "OpenClaw"
+  )
+  const summary = page.locator("[data-trace-panel=preview] section").filter({
+    has: page.getByRole("heading", {
+      name: uiText("en-US", "labs.skill.trace.title"),
+      exact: true,
+    }),
+  })
+  const row = summary.getByRole("row").filter({ hasText: "weather" })
+  await expect(row.getByRole("cell", { name: "1", exact: true })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath("linked-skill-load.png") })
+  await row.getByRole("cell", { name: "weather", exact: true }).click()
+  const detail = page.getByTestId("native-span-detail")
+  await expect(detail).toHaveAttribute("data-span-id", read.span_id)
+  await page
+    .locator(`[data-testid=native-chain-span][data-span-id=${marker.span_id}]`)
+    .click()
+  await expect(detail).toHaveAttribute("data-span-id", marker.span_id)
+  expect(unexpected).toEqual([])
+})

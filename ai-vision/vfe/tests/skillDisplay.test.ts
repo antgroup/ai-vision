@@ -545,6 +545,68 @@ test("a native period overlapping its reads merges into them", () => {
   assert.deepEqual(nativeSeen, new Set(["typesafe-ai"]))
 })
 
+test("a derived Skill load merges with its linked read without time overlap", () => {
+  const read = {
+    ...skillRead("read", "weather", 0, 10),
+    trace_id: "trace",
+    status: { code: "OK", message: "" },
+  }
+  const independent = {
+    ...read,
+    ...skillRead("independent", "weather", 50, 10),
+  }
+  for (const [startMs, link] of [
+    [12, { trace_id: "trace", span_id: "read" }],
+    [10, { traceId: "trace", spanId: "read" }],
+  ] as const) {
+    const period = nativePeriod("load", "weather", 0, startMs)
+    const marker = {
+      ...period,
+      trace_id: "trace",
+      attributes: { ...period.attributes, "agentic.tool.derived": true },
+      links: [link],
+    }
+    assert.deepEqual(
+      resolveCountedSkillSpans([marker, read, independent]).counted,
+      [read, independent]
+    )
+  }
+})
+
+test("a linked Skill load stays separate from unrelated or failed reads", () => {
+  const read = {
+    ...skillRead("read", "weather", 0, 10),
+    trace_id: "trace",
+    status: { code: "OK", message: "" },
+  }
+  const period = nativePeriod("load", "weather", 0, 9)
+  const marker = {
+    ...period,
+    trace_id: "trace",
+    attributes: { ...period.attributes, "agentic.tool.derived": true },
+  }
+  for (const link of [
+    { trace_id: "other", span_id: "read" },
+    { trace_id: "trace", span_id: "missing" },
+  ]) {
+    const load = { ...marker, links: [link] }
+    assert.deepEqual(resolveCountedSkillSpans([read, load]).counted, [
+      read,
+      load,
+    ])
+  }
+  const load = { ...marker, links: [{ trace_id: "trace", span_id: "read" }] }
+  const other = { ...read, ...skillRead("read", "another-skill", 0, 10) }
+  assert.deepEqual(resolveCountedSkillSpans([other, load]).counted, [
+    other,
+    load,
+  ])
+  const failed = { ...read, status: { code: "ERROR", message: "read failed" } }
+  const result = resolveCountedSkillSpans([failed, load])
+  assert.deepEqual(result.counted, [load])
+  assert.deepEqual(result.failedReads, [failed])
+})
+
 test("a native period without reads of its own counts once", () => {
   // openai-docs shape: the plugin reports the period but nothing read the
   // SKILL.md through a tool call.

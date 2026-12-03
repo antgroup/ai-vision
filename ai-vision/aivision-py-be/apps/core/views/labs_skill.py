@@ -177,12 +177,10 @@ def _scan_skill_window(
             if isinstance(span, dict):
                 span_by_id[str(span.get("span_id") or "")] = span
 
-        # First pass: recognize skill spans and record native/derived usage
-        # intervals per skill, so a native period overlapping its own reads
-        # merges into them instead of counting the same usage twice.
         recognized: list[tuple[dict, tuple[str, bool], bool, bool]] = []
         info_by_id: dict[str, tuple[str, bool]] = {}
         derived_intervals: dict[str, list[tuple[float, float] | None]] = {}
+        successful_reads: dict[tuple[str, str], str] = {}
         for span in spans:
             if not isinstance(span, dict):
                 continue
@@ -204,18 +202,34 @@ def _scan_skill_window(
                 derived_intervals.setdefault(info[0], []).append(
                     _span_interval_ms(span)
                 )
+                read_trace_id = str(span.get("trace_id") or trace_id)
+                read_span_id = str(span.get("span_id") or "")
+                if read_trace_id and read_span_id and tool_span_outcome(span) == "ok":
+                    successful_reads[(read_trace_id, read_span_id)] = info[0]
 
         for span, info, reported, failed_read in recognized:
-            name, _derived = info
-            # A native period covered by reads is the same usage (the plugin
-            # derives it from the first read); the reads carry the count.
+            name, derived = info
             if reported and not failed_read:
-                interval = _span_interval_ms(span)
-                if any(
-                    _intervals_overlap(interval, derived)
-                    for derived in derived_intervals.get(name, [])
-                ):
-                    continue
+                links = span.get("links")
+                if derived and isinstance(links, list) and links:
+                    marker_trace_id = str(span.get("trace_id") or trace_id)
+                    if marker_trace_id and any(
+                        isinstance(link, dict)
+                        and (link.get("trace_id") or link.get("traceId")) == marker_trace_id
+                        and isinstance(
+                            link_span_id := link.get("span_id") or link.get("spanId"), str
+                        )
+                        and successful_reads.get((marker_trace_id, link_span_id)) == name
+                        for link in links
+                    ):
+                        continue
+                else:
+                    interval = _span_interval_ms(span)
+                    if any(
+                        _intervals_overlap(interval, read_interval)
+                        for read_interval in derived_intervals.get(name, [])
+                    ):
+                        continue
             call = _skill_call(span, agent_product, trace_id, info, failed_read=failed_read)
             identity = (call["traceId"], call["spanId"])
             if all(identity) and identity in seen_calls:

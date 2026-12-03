@@ -899,25 +899,25 @@ function intervalsOverlap(
 }
 
 /**
- * Usage merge over one window (mirrors the backend scan): each read without a
- * reported failure counts as one use, and a native period overlapping those reads
- * is the same usage (the plugin derives that period from the first read),
- * so it merges into the reads instead of counting twice. A native period
- * with no reads of its own still counts once. Recognition itself — tree
- * chips — is unaffected; only the counted list changes.
+ * Usage merge over one window (mirrors the backend scan): a derived load with
+ * links merges only into a linked successful read of the same skill and trace.
+ * Legacy periods still use time overlap. Only the counted list changes.
  */
 export function resolveCountedSkillSpans<
-  T extends SkillOutcomeSpan & {
-    start_time_unix_nano?: string | null
-    end_time_unix_nano?: string | null
-  },
+  T extends SkillOutcomeSpan &
+    Partial<Pick<OTelSpan, "trace_id" | "span_id" | "links">> & {
+      start_time_unix_nano?: string | null
+      end_time_unix_nano?: string | null
+    },
 >(spans: T[]): CountedSkillSpans<T> {
   const failedReads: T[] = []
   const derivedIntervals = new Map<string, [number, number][]>()
+  const successfulReads = new Map<string, Map<string, string>>()
   const recognized = []
   for (const span of spans) {
     const attrs = span.attributes
-    const info = attrs ? resolveSkillSpanInfo(attrs) : null
+    if (!attrs) continue
+    const info = resolveSkillSpanInfo(attrs)
     if (!info?.name) continue
     if (failedSkillReadName(span)) {
       failedReads.push(span)
@@ -929,19 +929,51 @@ export function resolveCountedSkillSpans<
     const intervals = derivedIntervals.get(info.name) ?? []
     intervals.push(spanIntervalMs(span))
     derivedIntervals.set(info.name, intervals)
+    if (
+      span.trace_id &&
+      span.span_id &&
+      resolveToolSpanOutcome(
+        span,
+        attrs["gen_ai.tool.call.result"] ?? attrs["langfuse.observation.output"]
+      ) === "ok"
+    ) {
+      const reads =
+        successfulReads.get(span.trace_id) ?? new Map<string, string>()
+      reads.set(span.span_id, info.name)
+      successfulReads.set(span.trace_id, reads)
+    }
   }
   const counted: T[] = []
   const nativeSeen = new Set<string>()
   for (const { span, name, derived, native } of recognized) {
     if (native) {
       if (!derived) nativeSeen.add(name)
-      // Covered by a read of the same skill → same usage, drop the period.
-      if (
-        (derivedIntervals.get(name) ?? []).some((interval) =>
-          intervalsOverlap(spanIntervalMs(span), interval)
+      if (derived && Array.isArray(span.links) && span.links.length) {
+        const reads = span.trace_id ? successfulReads.get(span.trace_id) : null
+        if (
+          reads &&
+          span.links.some((link: unknown) => {
+            if (!link || typeof link !== "object") return false
+            const value = link as Record<string, unknown>
+            const targetTraceId = value.trace_id || value.traceId
+            const targetSpanId = value.span_id || value.spanId
+            return (
+              targetTraceId === span.trace_id &&
+              typeof targetSpanId === "string" &&
+              reads.get(targetSpanId) === name
+            )
+          })
         )
-      )
-        continue
+          continue
+      } else {
+        const interval = spanIntervalMs(span)
+        if (
+          (derivedIntervals.get(name) ?? []).some((readInterval) =>
+            intervalsOverlap(interval, readInterval)
+          )
+        )
+          continue
+      }
     }
     counted.push(span)
   }
