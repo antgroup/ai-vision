@@ -299,14 +299,16 @@ def recording_tool():
     with (root / "calls").open("a") as log:
         print(json.dumps([name, args]), file=log)
     if name == "docker" and os.environ["TEST_MODE"] == "kubernetes":
-        assert scenario == "kube-cri-kind" and args[:6] == ["exec","-i","worker-a","bash","-p","-c"]
+        assert scenario in ("kube-cri-kind","kube-runtime-no-reader") and args[:6] == ["exec","-i","worker-a","bash","-p","-c"]
         assert args[7:] == ["aiv-signoz-probe",hashlib.sha256(b"signoz-0").hexdigest(),
                             "signoz-0","signoz-0",os.environ["TEST_NS"],"0"]
         # Execute the same comparison inside the simulated node using only
         # the isolated CRI fixture. Only the comparison result may leave it.
         checked = subprocess.run(args[3:], input=sys.stdin.buffer.read(), capture_output=True)
         for private in (KUBE_DSN, OTHER_STORE, KUBE_PRIVATE_ENV.split("=")[0]):
-            assert private.encode() not in checked.stdout + checked.stderr
+            if private.encode() in checked.stdout + checked.stderr:
+                (root/"kind-private-output").touch()
+                sys.exit(1)
         sys.stdout.buffer.write(checked.stdout)
         sys.stderr.buffer.write(checked.stderr)
         sys.exit(checked.returncode)
@@ -1056,7 +1058,7 @@ def run(command, mode, root, scenario, success):
         env["TMPDIR"] = str(root/"private-tmp")
         env.pop("AIV_K8S_KIND_NODE", None)
         env.pop("AIV_K8S_NODE_SUDO", None)
-        if scenario in ("kube-cri-kind","kube-cri-wrong-node"):
+        if scenario in ("kube-cri-kind","kube-cri-wrong-node","kube-runtime-no-reader"):
             env["AIV_K8S_KIND_NODE"] = "wrong-node" if scenario == "kube-cri-wrong-node" else "worker-a"
         if scenario == "kube-cri-sudo":
             env["AIV_K8S_NODE_SUDO"] = "1"
@@ -1190,7 +1192,8 @@ def run(command, mode, root, scenario, success):
             names = ["signoz-" + str(i) for i in range(replicas)]
             expected_ids = [] if scenario == "kube-cri-wrong-node" else [hashlib.sha256(n.encode()).hexdigest() for n in names]
             assert runtime_reads == expected_ids, scenario
-            assert sum(name == "docker" for name,_ in calls) == int(scenario == "kube-cri-kind")
+            assert sum(name == "docker" for name,_ in calls) == int(scenario in ("kube-cri-kind", "kube-runtime-no-reader"))
+            assert not (root/"kind-private-output").exists(), "private diagnostic crossed the kind node boundary"
             assert sum(name == "sudo" for name,_ in calls) == int(scenario == "kube-cri-sudo")
             assert [args[args.index("exec") + 1] for args in probes] == (names if scenario.startswith("kube-runtime-") else []), scenario
             marker = (root.name+KUBE_PRIVATE_ENV).encode()

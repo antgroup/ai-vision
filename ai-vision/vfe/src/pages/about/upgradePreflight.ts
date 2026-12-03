@@ -791,6 +791,7 @@ def instance(pod):
 # Only the outcome leaves the node. A fresh challenge binds the comparison to
 # this invocation without putting the DSN or a reusable digest on the command line.
 node_probe = r"""
+exec 2>/dev/null
 set +x
 for tool in crictl jq sha256sum; do command -v "$tool" >/dev/null || exit 69; done
 IFS= read -r challenge && IFS= read -r expected || exit 65
