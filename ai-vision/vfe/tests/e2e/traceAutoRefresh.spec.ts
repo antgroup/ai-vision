@@ -1002,6 +1002,13 @@ test("SigNoz content search finishes its watched list request across a timer tic
     keyword: "fixture input",
     page: 1,
   })
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("query_search_keyword") === "fixture input"
+  )
+  const refreshNavigations: string[] = []
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) refreshNavigations.push(frame.url())
+  })
 
   await page.clock.fastForward(refreshInterval)
   await expect(dialog).toBeVisible()
@@ -1017,6 +1024,7 @@ test("SigNoz content search finishes its watched list request across a timer tic
     keyword: "fixture input",
     page: 1,
   })
+  expect(refreshNavigations).toEqual([])
 })
 
 test("SigNoz rolling refresh preserves diagnosis choices until the time range changes", async ({
