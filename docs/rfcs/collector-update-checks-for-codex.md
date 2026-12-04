@@ -10,76 +10,69 @@ decision_record: null
 
 # Collector update checks for Codex
 
-## Problem and goals
+## What users need to know
 
-Once a user has connected Codex to a Space, the Agent card shows “Connected.” If that deployment later starts offering a newer collector, how does the user find out? AI Vision and the collector have independent release cycles. Users need to see when the collector available to them has changed and which versions are involved.
+Several Codex installations can share a Space. When the deployment offers a newer collector, the connected Agent card should tell everyone who uses that Space. A read-only command should tell each user whether their own installation needs the update. Phase 1 covers AI Vision-managed Codex on macOS ARM64. Both checks use only the selected deployment, including in offline environments. Collector and platform versions advance independently. [Version guide](../version-info.md)
 
-Phase 1 proposes showing an update on the connected Codex card as soon as the deployment can verify the version change. For example, when the deployment moves from `0.3.18` to `0.3.19`, the user sees “New version available” beside “Connected” and can inspect the version pair on hover or keyboard focus. This display needs no fresh Trace from the user. A user who wants to know whether the update applies to a particular Mac can run a read-only local check. Several Macs can share a Space and use different versions or collection modes.
+## Phase 1 · Connected card
 
-This proposal covers update visibility for AI Vision-managed Codex collectors, starting with macOS ARM64. Desktop-only onboarding and update or recovery through a host plugin channel are separate workstreams in [issue #79](https://github.com/antgroup/ai-vision/issues/79).
+Show **“This deployment offers a newer collector”** / **“采集器有新版本”** beside **Connected** when at least one verified transition is visible to this user. Click the badge or focus it and press Enter or Space to open a popover. Show just the previous → current versions when the visible targets share one pair. If pairs differ, group by pair and label each with the affected platforms and architectures. Omit targets without a transition. The browser need not know which machine runs Codex.
 
-## Proposal
+The hint reads “Run this command on the machine where Codex is installed to check whether you need to upgrade.” / “在安装 Codex 的机器上运行以下命令，检查是否需要升级。” **Copy command** copies `aiv agent check-update codex` and shows **Copied** on success. Escape or clicking outside closes the popover. Only **Dismiss notice** / **关闭提示** acknowledges the displayed target versions and hides the badge. Save one `localStorage` acknowledgment per signed-in user, Space, collector key and offered version on this origin. Reloading restores it. If browser storage is unavailable, remember dismissal for the page session. No acknowledgment API is needed.
 
-| Owner | Proposed responsibility |
-| --- | --- |
-| Collector release maintainers and release pipeline | Publish the collector version and SHA-256 for each supported OS and architecture. Bind optional update guidance to the target artifact and channel. Record affected source versions and collection modes, the urgency (recommended or required), and the reason. Validate the metadata against the packaged artifact. A platform release alone supplies no evidence of a collector update. |
-| Deployment backend | At startup, verify the collector the deployment actually serves. Persist the previous and current comparable versions per target. Expose an optional version pair in the public onboarding catalog after a verified forward transition. The first observation establishes a baseline. An identical restart preserves the previous transition. Rollback, a same-version replacement or a gap in verified history suppresses the badge until another comparable advance. |
-| Agent card | On a connected Codex card, show “New version available” next to “Connected” when the catalog supplies a verified transition. Hover or keyboard focus shows only “Deployment collector: 0.3.18 → 0.3.19.” Escape dismisses the tooltip. Connection details keep their existing purpose. |
-| AI Vision CLI | On demand, `aiv agent check-update codex` reads the selected deployment's catalog and the local managed installation. Check the installation record against the binary's digest and architecture, verify the deployment and Space context, then apply the policy to the installed version and saved collection mode. Return a reason the user can act on. |
-| Installation channel | AI Vision owns updates and recovery for installations it manages. A host-managed plugin delegates those operations to the host's plugin channel. A recommendation requires evidence for that channel. |
+Fetch the catalog independently of the Agent list. A failed fetch or absent transition leaves the connected card usable without a badge. Localize the interaction with `react-i18next`. [PR #172](https://github.com/antgroup/ai-vision/pull/172) shows an interactive prototype using synthetic data. [Agent page](../../ai-vision/vfe/src/pages/AgentsPage.tsx)
 
-For example, a release rule may recommend updating a privacy-mode installation of `0.3.18`. The same source version in full mode can be `unaffected` by that rule. Matching the target version and digest yields `on_target`. A matching rule yields `recommended` or `required` according to its urgency. Missing evidence or a conflicting digest yields `unknown` and a reason to verify the installation. These outcomes describe the selected deployment's offer. Compatibility with a particular Codex host release needs its own evidence.
+## Release and catalog contracts
 
-**Proposed card interaction.** The first image illustrates what a user sees when opening the Agent page. The second illustrates the detail available on hover or keyboard focus.
+Release maintainers may supply rules at the proposed path `ai-vision/agent-plugins/update-guidance/<plugin_key>/<version>/<platform>-<arch>.json`. For example, `codex/0.3.19/darwin-arm64.json` could contain:
 
-![Connected Codex card with a new-version badge](https://raw.githubusercontent.com/zclonely/ai-vision/0a7e87ccf8447dfd82730bce1437905db3c2d202/collector-update/offer-card.png)
+```json
+{"channel":"managed","rules":[{"from":["0.3.18"],"modes":["privacy"],"urgency":"recommended","reason":"Fixes an export issue in privacy mode."}]}
+```
 
-![Tooltip showing the deployment collector moving from 0.3.18 to 0.3.19](https://raw.githubusercontent.com/zclonely/ai-vision/0a7e87ccf8447dfd82730bce1437905db3c2d202/collector-update/offer-hover.png)
+`from` lists exact earlier stable versions in SemVer `MAJOR.MINOR.PATCH` form. `modes` lists supported `full` or `privacy` values. Each rule needs a nonempty reason and urgency of `recommended` or `required`. The builder copies this object into the matching `dist/<plugin_key>/latest.json` download as `update_guidance`. Merge preserves target entries. Verification rejects conflicting rules for the same version/mode, malformed rules, target mismatches and incorrect artifact hashes before packaging the merged dist in `aivision-be`. [Release workflow](../../.github/workflows/release-plugins.yml) · [Build, merge and verification scripts](../../ai-vision/agent-plugins/scripts/)
 
-### How the deployment learns about a managed update
+In `GET /api/public/onboarding/catalog.json`, each `data.agents[].downloads[]` entry may add `update_guidance` as above and `update_transition: {"from":"0.3.18","to":"0.3.19"}`. Existing `data.agents[].version` and download `platform`, `arch` and `sha256` identify the offer. Return `Cache-Control: no-cache`. Older clients can ignore both additions. [Catalog view](../../ai-vision/aivision-py-be/apps/core/views/download.py) · [Artifact lookup](../../ai-vision/aivision-py-be/apps/core/services/plugin_artifacts.py)
 
-When a user upgrades the collector through `aiv connect codex`, the installer already has a point at which it contacts the deployment. On the current `main` branch, it writes the collector version, SHA-256 and detected host version to the local installation record. Once the hooks are registered, it sends an authenticated `POST /openapi/v1/agents/{agent_uuid}/installation-complete` with an empty body. The backend confirms the Agent's connection status. [Installer](https://github.com/antgroup/ai-vision/blob/faf1080e3780296879a42aba827121f3ce2c717d/ai-vision/agent-plugins/scripts/connect#L662-L675) · [Backend](https://github.com/antgroup/ai-vision/blob/faf1080e3780296879a42aba827121f3ce2c717d/ai-vision/aivision-py-be/apps/core/views/ingest_tokens.py#L226-L253)
+Example catalog excerpt with optional guidance omitted:
 
-We propose carrying the collector version, its verified artifact digest and platform in that same confirmation. The backend would record the installer-reported version and its own receipt time for the authorized installation when it accepts the call. This gives the deployment an observation during installation, even on an idle host. Existing callers can keep sending an empty body. An empty confirmation supplies no new version evidence. A repeated acknowledgment of the same update should be safe.
+```json
+{"data":{"agents":[{"key":"codex","version":"0.3.19","downloads":[{
+  "platform":"darwin","arch":"arm64","update_transition":{"from":"0.3.18","to":"0.3.19"}
+}]}]}}
+```
 
-One Space can contain multiple installations of the same Agent. Keep observations scoped to the authenticated installation. An authorization can change on reinstall, and some callers use a shared Space key. Where identity continuity cannot be established, leave the host association unknown. Using the latest confirmation as the version for the whole Agent would misidentify other installations. The shared card continues to describe the version offered by the deployment.
+Persist history in the deployment database under a unique (plugin key, platform, architecture) key. Reconcile on catalog reads so live-mounted source rebuilds take effect without restarting. Serialize reconciliation per plugin in a database transaction with a unique plugin lock row. After acquiring it, reread the manifest, verify served bytes against SHA-256, and retry if the manifest changes during verification. On the first verified observation, store the baseline version and digest. An identical observation preserves the pair. Each forward stable SemVer step replaces it with the immediately preceding and current versions. Rollback or a same-version digest change resets the baseline and clears the pair. A missing, unreadable or unverifiable target breaks continuity. Its next verified observation establishes a fresh baseline. [Source deployment mount](../../aivision-cli/blueprints/aivision-source.yaml)
 
-The receipt identifies what the installer registered. A fresh Trace carrying the version separately shows when that version ran and delivered telemetry. Record those times separately. If the user updates the Codex CLI itself through an external package manager, that action does not invoke this installer. A later hook invocation or explicit host check could observe the host version. Updating the AI Vision CLI executable alone also does not establish a collector update.
+## Read-only local check
 
-## Alternatives and tradeoffs
+`aiv agent check-update <plugin_key>` accepts `--profile NAME`, `--config-dir DIR`, `--python PATH` (source installer) and `--format text|json` (default text). Reuse the status command’s profile, Space and directory resolution and `fetchConnectScript`. Delegate to the deployment’s Python installer or verified `native-tar-v1` bundle with `--check-update --format json` and the selected agent, base URL, Space, directory and known Agent UUID. Keep inspection in the installer. If an older installer rejects the flag, the CLI returns `unknown` with upgrade guidance. A native-only client retains its native bundle requirement. The check reads local files and the catalog without installing, minting credentials or emitting telemetry. [CLI status](../../aivision-cli/internal/cli/agent.go) · [Installer selection](../../aivision-cli/internal/cli/connect.go) · [Managed installer](../../ai-vision/agent-plugins/scripts/connect)
 
-| Approach | What the user can learn | Limitation or cost |
-| --- | --- | --- |
-| Deployment card and local check (proposed) | The card identifies a newer deployment offer. The command checks this installation immediately, even before its next Trace. | Users must run the check on the relevant machine. The shared card keeps its badge after an individual upgrade. |
-| Show the last version observed on a Trace | A Trace can establish which version ran at a particular time and reached the intended Space. | Idle or broken collectors stop providing evidence. A per-host display requires a way to distinguish installations sharing a Space and to label stale observations. |
-| Add a periodic heartbeat | An idle installation could periodically report its version and last contact. | This adds background network traffic and requires installation identity, a reporting interval and a stale-data policy. A heartbeat alone cannot verify that a real task produces a Trace. |
+Verify the saved deployment and Space, hash the binary at `installation.json`’s recorded path, compare the digest with the receipt, and verify that the Mach-O CPU type agrees with the host and catalog target. Report saved mode and the invoking environment’s override. Evaluate rules for a new session in this environment using `AIVISION_COLLECTION_MODE`, then `CDXHOOKS_COLLECTION_MODE`, then saved mode (default `full`). Running sessions can retain a pinned mode. [Hook launcher](../../ai-vision/agent-plugins/scripts/hook_runtime.py)
 
-Phase 1 proposes the first approach. Users who work only inside Codex may miss a card in AI Vision. In-session notifications and fleet-wide installation visibility remain separate product decisions.
+Example JSON result (unavailable values are null):
 
-## Impact and compatibility
+```json
+{"plugin_key":"codex","platform":"darwin","arch":"arm64",
+ "installed_version":"0.3.19","target_version":"0.3.19",
+ "saved_mode":"privacy","effective_mode":"privacy","mode_source":"managed_config",
+ "status":"on_target","reason":"Installed version and digest match the deployment artifact."}
+```
 
-The catalog additions are optional. Existing clients can continue using artifact downloads. A deployment with insufficient version history omits the transition. An installation missing the evidence needed for a recommendation gets an explanation from the local check. Reading the catalog or running the check leaves hook configuration, credentials, Space selection and collection mode intact.
+After successful checks, matching version and digest yields `on_target`. For an older verified installation, a matching rule yields its urgency. A valid rule set with no match yields `unaffected`. Missing guidance for an older installation, a newer local version, an unreadable mode, conflicting evidence, an unsupported channel or a failed check yields `unknown` with a reason. Exit 0 for a completed determination (including `required`), 1 for `unknown`, 2 for invalid arguments.
 
-An eventual AI Vision-managed update should preserve Space and collection settings, support restoring the previous working artifact, and verify operation with a fresh Trace in the intended Space. Changing the collector executable path can prompt Codex to request trust for the updated hook command. The local file check can succeed before Codex has run that hook.
+## Phase 1 acceptance
 
-## Validation and implementation scope
+- On an idle managed Mac, advance the catalog from `0.3.18` to `0.3.19`, open the badge by pointer and keyboard, and copy the command. Verify that copying, Escape and outside clicks preserve the badge.
+- Upgrade that Mac. The command returns `on_target` at `0.3.19`. The card retains the badge before **and after** the next Trace. Dismiss it, reload, then advance to `0.3.20`. The badge returns with `0.3.19 → 0.3.20`. Verify dismissal is isolated by user and Space.
+- Exercise concurrent reads, restart, live rebuild, rollback, partial targets and catalog failure against the transition rules. In one Space, check privacy and full installations against the sample rule. Expect `recommended` and `unaffected`, respectively. Also check required urgency, environment overrides, wrong architecture/digest and older source/native installers.
 
-Phase 1 covers update discovery in AI Vision and an on-demand check for an AI Vision-managed Codex installation on macOS ARM64. Use the following scenarios to evaluate an implementation.
+## Phase 2 · Installation evidence
 
-| Scenario | Acceptance criterion |
-| --- | --- |
-| First connection and later release | Establish a baseline with a verified collector. When a newer collector becomes available in the same deployment, opening the Agent page shows the notice beside “Connected,” even if the host has been idle. Hover or keyboard focus reveals the two deployment versions. Escape dismisses the tooltip. |
-| Restart, rollback and missing history | Restarting with the same artifact preserves the recorded transition. A platform-only release creates no new transition. A rollback, a same-version replacement, or unverifiable history produces no upgrade notice. |
-| Two installations in one Space | Both installations see the shared deployment notice. Given a rule that recommends updating a particular source version in privacy mode, the local check returns `recommended` for that installation and `unaffected` for the same version in full mode. A matching required-update rule returns `required` with its reason. |
-| Install confirmation before the first Trace | Run a managed update on an idle host. When the confirmation succeeds, the backend can read the version reported for that installation. Its last successful Trace time and another installation's version remain unchanged. Repeat the confirmation and verify that a legacy empty request still succeeds. |
-| Matching or incomplete installation evidence | An installed version and digest that match the offered artifact yield `on_target`. An unreadable collection mode or a binary that conflicts with its installation record yields `unknown` with a reason. The check preserves the installation and its settings. |
+Defer version reporting through `installation-complete` and automatic clearing based on installation or Trace evidence. Reconnecting can create a fresh installation record, shared SpaceKey callers lack one, and Trace times live in SigNoz. The current confirmation runs inside the installer’s rollback transaction. Phase 2 must establish identity continuity, shared-key attribution and failure handling before consuming reports. Acceptance should verify that an idle host can report its installed version independently of its last Trace, retries and legacy empty requests succeed, reporting failures preserve a working install, and evidence from one host never clears another’s notice. Desktop onboarding, host-managed updates and recovery have separate scope. [Installation grants](../../ai-vision/aivision-py-be/apps/core/views/agent_installation.py) · [Installation confirmation](../../ai-vision/aivision-py-be/apps/core/views/ingest_tokens.py) · [Issue #79](https://github.com/antgroup/ai-vision/issues/79)
 
-Desktop-only onboarding, updates through host-managed plugin channels, recovery, and support for other platforms need separate validation. For future installation or recovery work, validate each supported path with a fresh test Trace in the intended Space.
+## Alternatives and maintainer review
 
-## Open questions and related records
+Keeping only **Connected** gives users no release signal. A last-seen Trace can identify a running version but leaves idle hosts unobserved. A heartbeat would cover idle hosts at the cost of background traffic and durable installation identity. The proposed card works while hosts are idle and leaves the machine-specific decision to an explicit check.
 
-1. For Phase 1, does an update notice on the connected card, with the previous and current deployment versions on hover or focus, give users enough information to discover a new collector? Is a local check sufficient for users who also need an installation-specific recommendation?
-2. If Phase 1 must show installation source, update owner, observed version and last successful report in AI Vision, how should users select an installation within a shared Space and interpret an old observation?
-3. Can release maintainers supply and verify the applicability rules above for the AI Vision-managed channel? Which evidence would they require before declaring a host version compatible or an update required?
-
-[Issue #79](https://github.com/antgroup/ai-vision/issues/79) describes the broader goals for desktop onboarding, collector updates and recovery.
+Before acceptance, release maintainers should confirm what evidence warrants a `required` rule. Backend maintainers should confirm the cost of verifying live artifacts on catalog reads for their deployment sizes.
