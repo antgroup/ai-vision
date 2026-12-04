@@ -1152,15 +1152,14 @@ export function resolveSkillDetailFields(
   attrs: Record<string, unknown>,
   linkedSkillName?: string
 ): SkillDetailFields | null {
-  const info =
-    resolveSkillSpanInfo(attrs) ??
-    (linkedSkillName
-      ? { name: linkedSkillName, id: null, derived: true }
-      : null)
+  const own = resolveSkillSpanInfo(attrs)
+  const info = linkedSkillName
+    ? { name: linkedSkillName, id: own?.id ?? null, derived: true }
+    : own
   if (!info) return null
   const matchedEntry = info.derived ? inferredSkillEntry(attrs) : null
   const entryReadPath =
-    matchedEntry && matchedEntry.name === info.name
+    matchedEntry && (linkedSkillName || matchedEntry.name === info.name)
       ? safeSkillFilePath(matchedEntry.path)
       : linkedSkillName
         ? "SKILL.md"
@@ -1262,7 +1261,34 @@ function reportedFileOwner(attrs: Record<string, unknown>) {
   return text(attrs, "gen_ai.skill.name") ?? text(attrs, "agentic.skill.name")
 }
 
-function linkedEntryRead(span: OTelSpan, call: OTelSpan, name: string) {
+function producerLinksRead(
+  span: OTelSpan,
+  call: OTelSpan,
+  traceSpans: OTelSpan[],
+  sourceCallId: string
+) {
+  return (
+    span.trace_id === call.trace_id &&
+    resolveProducerRead(call, sourceCallId, (id) =>
+      id === span.span_id
+        ? span
+        : traceSpans.find(
+            (candidate) =>
+              candidate.span_id === id && candidate.trace_id === call.trace_id
+          )
+    ) === span
+  )
+}
+
+function linkedEntryRead(
+  span: OTelSpan,
+  call: OTelSpan,
+  name: string,
+  traceSpans: OTelSpan[]
+) {
+  const sourceCallId = producerReadCallId(call.attributes ?? {})
+  if (sourceCallId && producerLinksRead(span, call, traceSpans, sourceCallId))
+    return true
   const attrs = span.attributes ?? {}
   const owner = reportedFileOwner(attrs)
   const action = attrs["agentic.skill.file.action"]
@@ -1278,6 +1304,7 @@ function linkedEntryRead(span: OTelSpan, call: OTelSpan, name: string) {
   if (inferred) return inferred.name === name
   if (action === "read" && resource === "SKILL.md" && !nativeSkillName(attrs))
     return true
+  if (sourceCallId) return false
 
   const callAttrs = call.attributes ?? {}
   const loadId = text(callAttrs, "gen_ai.tool.call.id")
@@ -1303,6 +1330,22 @@ export function resolveSkillSpanDetail(
 ) {
   const attrs = span.attributes ?? {}
   const own = resolveSkillDetailFields(attrs)
+  const sourceCallId = text(attrs, "gen_ai.tool.call.id")
+  if (sourceCallId && isProducerRead(span, sourceCallId)) {
+    const catalogNames = new Set<string>()
+    for (const call of linkedSkillSpans(span, traceSpans)) {
+      const name = nativeSkillName(call.attributes)
+      if (
+        name &&
+        producerReadCallId(call.attributes ?? {}) === sourceCallId &&
+        producerLinksRead(span, call, traceSpans, sourceCallId)
+      ) {
+        catalogNames.add(name)
+      }
+    }
+    if (catalogNames.size === 1)
+      return resolveSkillDetailFields(attrs, [...catalogNames][0])
+  }
   if (own) return own
   const names = new Set<string>()
   for (const call of linkedSkillSpans(span, traceSpans)) {
@@ -1310,7 +1353,7 @@ export function resolveSkillSpanDetail(
     if (
       name &&
       !resolveSkillDetailFields(call.attributes ?? {})?.entryReadPath &&
-      linkedEntryRead(span, call, name)
+      linkedEntryRead(span, call, name, traceSpans)
     ) {
       names.add(name)
     }
@@ -1342,14 +1385,14 @@ export function resolveSkillRelatedSpans(
             nativeSkillName(candidate.attributes) === name &&
             !resolveSkillDetailFields(candidate.attributes ?? {})
               ?.entryReadPath &&
-            linkedEntryRead(span, candidate, name)
+            linkedEntryRead(span, candidate, name, traceSpans)
         ) ?? null)
       : null
   const read =
     !isEntryRead && name
       ? (linked.find(
           (candidate) =>
-            linkedEntryRead(candidate, span, name) &&
+            linkedEntryRead(candidate, span, name, traceSpans) &&
             resolveSkillSpanDetail(candidate, traceSpans)?.info.name === name
         ) ?? null)
       : null
@@ -1500,15 +1543,56 @@ function isProducerRead(span: SkillOutcomeSpan, sourceCallId: string) {
   )
 }
 
+type SkillLinkedSpan = SkillOutcomeSpan &
+  Partial<Pick<OTelSpan, "trace_id" | "span_id" | "links">>
+
+function skillLinkTargetIds(marker: SkillLinkedSpan): Set<string> {
+  const targets = new Set<string>()
+  if (!marker.trace_id || !Array.isArray(marker.links)) return targets
+  for (const link of marker.links) {
+    if (!link || typeof link !== "object") continue
+    const value = link as Record<string, unknown>
+    const id = value.span_id || value.spanId
+    if (
+      (value.trace_id || value.traceId) === marker.trace_id &&
+      typeof id === "string" &&
+      id &&
+      id !== marker.span_id
+    ) {
+      targets.add(id)
+    }
+  }
+  return targets
+}
+
+function resolveProducerRead<T extends SkillLinkedSpan>(
+  marker: T,
+  sourceCallId: string,
+  find: (id: string) => T | undefined
+): T | null {
+  if (
+    !isTrue(marker.attributes?.["agentic.tool.derived"]) ||
+    !hasSuccessfulOutcome(marker)
+  )
+    return null
+  let read: T | null = null
+  for (const id of skillLinkTargetIds(marker)) {
+    const candidate = find(id)
+    if (!candidate || !isProducerRead(candidate, sourceCallId)) continue
+    if (read) return null
+    read = candidate
+  }
+  return read
+}
+
 /**
  * Usage merge mirrors the backend scan without modifying either source span.
  */
 export function resolveCountedSkillSpans<
-  T extends SkillOutcomeSpan &
-    Partial<Pick<OTelSpan, "trace_id" | "span_id" | "links">> & {
-      start_time_unix_nano?: string | null
-      end_time_unix_nano?: string | null
-    },
+  T extends SkillLinkedSpan & {
+    start_time_unix_nano?: string | null
+    end_time_unix_nano?: string | null
+  },
 >(spans: T[]): CountedSkillSpans<T> {
   const failedReads: T[] = []
   const derivedIntervals = new Map<string, [number, number][]>()
@@ -1544,35 +1628,30 @@ export function resolveCountedSkillSpans<
       continue
     const byId = spansByTrace.get(marker.trace_id)
     const sourceCallId = producerReadCallId(marker.attributes ?? {})
-    const matches = new Set<T>()
-    for (const link of marker.links) {
-      if (!link || typeof link !== "object") continue
-      const value = link as Record<string, unknown>
-      const targetSpanId = value.span_id || value.spanId
-      if (
-        (value.trace_id || value.traceId) !== marker.trace_id ||
-        typeof targetSpanId !== "string" ||
-        targetSpanId === marker.span_id
+    if (sourceCallId) {
+      const read = resolveProducerRead(marker, sourceCallId, (id) =>
+        byId?.get(id)
       )
-        continue
-      const read = byId?.get(targetSpanId)
+      if (read) {
+        mergedMarkers.add(marker)
+        linkedNames.set(read, name)
+      }
+      continue
+    }
+    const matches = new Set<T>()
+    for (const id of skillLinkTargetIds(marker)) {
+      const read = byId?.get(id)
       if (!read) continue
       const info = recognized.get(read)
       if (
-        sourceCallId
-          ? hasSuccessfulOutcome(marker) && isProducerRead(read, sourceCallId)
-          : info &&
-            !info.native &&
-            info.name === name &&
-            hasSuccessfulOutcome(read)
+        info &&
+        !info.native &&
+        info.name === name &&
+        hasSuccessfulOutcome(read)
       )
         matches.add(read)
     }
-    if (matches.size !== 1) continue
-    mergedMarkers.add(marker)
-    if (sourceCallId) {
-      for (const read of matches) linkedNames.set(read, name)
-    }
+    if (matches.size === 1) mergedMarkers.add(marker)
   }
 
   for (const [read, name] of linkedNames) {

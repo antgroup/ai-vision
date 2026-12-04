@@ -180,13 +180,21 @@ overlap. OpenClaw markers with a matching producer call ID supply the catalog
 name even when the directory differs or the path is redacted. The original
 read supplies history, duration, and the `[from, to)` window timestamp; both
 source spans remain available in Trace detail without changing stored payloads.
+The read detail and its config drawer use the verified catalog name without
+changing the entry path inferred from the arguments.
 If only the OpenClaw marker is recalled, the scan looks up the exact source
 via native span batch with the same Space, user and product predicates. Each
 returned span is checked against the requested Space and Agent before use;
 the batch does not load the whole Trace or restore media payloads. The 24-hour
-range ends at the end of the marker hour, with up to 200 missing sources per
-scan. Missing sources retain the marker. A window with neither the marker nor
-an inferable read cannot infer the catalog Skill from that read alone. Other
+lookup range ends at the end of the marker hour. Each request handles up to
+200 span IDs, with up to 200 requests per scan. Near a window boundary, the scan
+also checks up to six minutes past `to` (the OpenClaw turn expiry plus one
+cleanup interval, bounded by the current time) for markers linked to reads
+inside the window. Only the verified in-window
+read is counted; out-of-window markers never count on their own. Missing
+sources retain the marker in its own window. If the marker is delayed beyond
+this boundary reconciliation and its read cannot be recognized independently,
+the original marker remains the fallback rather than losing the call. Other
 linked loads still require a matching inferred Skill name; legacy periods
 without links retain the time-overlap rule.
 

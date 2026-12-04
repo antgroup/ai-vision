@@ -15,6 +15,7 @@ from apps.core.tests.helpers import (
     create_test_space_member,
 )
 from apps.core.trace_query.langfuse.provider import LangfuseTraceProvider
+from apps.core.trace_query.semantics.observations import timestamp_ns
 from apps.core.trace_query.semantics.skill_recognition import (
     _native_skill_name,
     trace_skill_tag_changes,
@@ -1634,6 +1635,121 @@ class SkillConfigApiTests(SpaceKeyTestCase):
                         self.assertEqual(data["calls"][0]["durationMs"], 12)
                         self.assertEqual(data["calls"][0]["timestamp"], "2026-10-16T19:42:12.796000Z")
 
+    def test_redacted_skill_read_counts_on_its_own_day_not_the_marker_day(self):
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        read, marker = _openclaw_skill_pair("[REDACTED]")
+        read["start_time_unix_nano"] = "2026-10-16T23:59:59.979636Z"
+        marker["start_time_unix_nano"] = "2026-10-17T00:00:00.000100Z"
+        unrelated = {
+            **marker, "span_id": "unrelated-load",
+            "links": [{"trace_id": "t", "span_id": "unrelated-read"}],
+        }
+        recalled = [marker]
+
+        def in_window(span, params):
+            return timestamp_ns(params["from"]) <= timestamp_ns(span["start_time_unix_nano"]) < timestamp_ns(params["to"])
+
+        def candidates(**kwargs):
+            spans = [span for span in recalled if in_window(span, kwargs["query_params"])]
+            return {"spans": spans, "spanMeta": {"totalItems": len(spans), "totalPages": 1}}
+
+        def lookup(**kwargs):
+            self.assertEqual(kwargs["space"], self.space)
+            self.assertEqual(kwargs["query_params"]["agent_uuid"], "agent-1")
+            self.assertEqual(kwargs["source_system_override"], "signoz")
+            return {"spans": [read] if "read" in kwargs["span_ids"] and in_window(read, kwargs["query_params"]) else []}
+
+        morning, split, next_day = (
+            "2026-10-16T00:00:00Z", "2026-10-17T00:00:00Z", "2026-10-18T00:00:00Z",
+        )
+        scope = {"source_system": "signoz", "agent_product": "OpenClaw", "agent_uuid": "agent-1"}
+        with patch("apps.core.views.labs_skill.get_default_trace_query_service") as factory:
+            service = factory.return_value
+            service.list_skill_spans.side_effect = candidates
+            service.get_skill_source_spans.side_effect = lookup
+            for start, end, expected_ids in (
+                (morning, next_day, {"read"}),
+                (morning, split, {"read"}),
+                (split, next_day, set()),
+            ):
+                with self.subTest(start=start, end=end):
+                    params = {**scope, "fromTimestamp": start, "toTimestamp": end}
+                    overview = self.client.get(url, {**params, "view": "summary"})
+                    history = self.client.get(url, {**params, "history_skill": "weather"})
+                    self.assertEqual(overview.status_code, 200, overview.data)
+                    self.assertEqual(history.status_code, 200, history.data)
+                    self.assertEqual(overview.data["data"]["overview"]["calls"], len(expected_ids))
+                    calls = history.data["data"]["calls"]
+                    self.assertEqual({call["spanId"] for call in calls}, expected_ids)
+                    if "read" in expected_ids:
+                        source = next(call for call in calls if call["spanId"] == "read")
+                        self.assertEqual(source["durationMs"], 12)
+                        self.assertEqual(source["timestamp"], read["start_time_unix_nano"])
+            before = {**scope, "fromTimestamp": morning, "toTimestamp": split}
+            after = {**scope, "fromTimestamp": split, "toTimestamp": next_day}
+            recalled.append(unrelated)
+            earlier = self.client.get(url, before)
+            self.assertEqual(earlier.data["data"]["overview"]["calls"], 1)
+            recalled.pop()
+
+            read["start_time_unix_nano"] = "2026-10-16T23:53:00Z"
+            earlier = self.client.get(url, before)
+            later = self.client.get(url, {**after, "history_skill": "weather"})
+            self.assertEqual(earlier.data["data"]["overview"]["calls"], 0)
+            self.assertEqual([call["spanId"] for call in later.data["data"]["calls"]], ["load"])
+
+    def test_skill_source_limit_applies_to_batches_not_total_ids(self):
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        params = {
+            "fromTimestamp": "2026-10-16T00:00:00Z", "toTimestamp": "2026-10-17T00:00:00Z",
+            "agent_product": "OpenClaw",
+        }
+        for trace_count, expected_sizes in ((3, [67, 67, 67]), (1, [1, 200])):
+            with self.subTest(trace_count=trace_count), patch(
+                "apps.core.views.labs_skill.get_default_trace_query_service"
+            ) as factory:
+                service = factory.return_value
+                reads, markers = {}, []
+                for index in range(201):
+                    read, marker = _openclaw_skill_pair("[REDACTED]")
+                    trace_id = f"trace-{index % trace_count}"
+                    read.update(span_id=f"read-{index}", trace_id=trace_id)
+                    read["attributes"]["gen_ai.tool.call.id"] = f"call-{index}"
+                    marker.update(span_id=f"load-{index}", trace_id=trace_id, links=[{
+                        "trace_id": trace_id, "span_id": read["span_id"],
+                    }])
+                    marker["attributes"]["gen_ai.tool.call.id"] = f"skill-load-call-{index}"
+                    reads[(trace_id, read["span_id"])] = read
+                    markers.append(marker)
+
+                def candidates(*, source_markers=markers, **kwargs):
+                    items = source_markers if kwargs["query_params"]["from"] == params["fromTimestamp"] else []
+                    return {"spans": items, "spanMeta": {"totalItems": len(items), "totalPages": 1}}
+
+                def lookup(*, source_reads=reads, trace_id, span_ids, **kwargs):
+                    return {"spans": [source_reads[(trace_id, span_id)] for span_id in span_ids]}
+
+                service.list_skill_spans.side_effect = candidates
+                service.get_skill_source_spans.side_effect = lookup
+                for options in ({"view": "summary"}, {"history_skill": "weather", "limit": 100}):
+                    service.get_skill_source_spans.reset_mock()
+                    response = self.client.get(url, {**params, **options})
+                    self.assertEqual(response.status_code, 200, response.data)
+                    data = response.data["data"]
+                    if "history_skill" in options:
+                        self.assertEqual(data["total"], 201)
+                        self.assertTrue(all(call["spanId"].startswith("read-") for call in data["calls"]))
+                    else:
+                        self.assertEqual(data["overview"]["calls"], 201)
+                    self.assertEqual(sorted(
+                        len(call.kwargs["span_ids"]) for call in service.get_skill_source_spans.call_args_list
+                    ), expected_sizes)
+                with patch("apps.core.views.labs_skill.MAX_SKILL_SOURCE_BATCHES", 1):
+                    service.get_skill_source_spans.reset_mock()
+                    response = self.client.get(url, params)
+                    self.assertEqual(response.data["code"], 3027)
+                    self.assertEqual(service.get_skill_source_spans.call_count, 1)
+
     def test_config_roundtrip(self):
         payload = {
             "skills": [
@@ -1991,6 +2107,7 @@ class SkillConfigApiTests(SpaceKeyTestCase):
                     "limit": 500,
                 },
             },
+            {"spans": [], "spanMeta": {"totalItems": 0, "totalPages": 0}},
         ]
         with patch(
             "apps.core.views.labs_skill.get_default_trace_query_service"

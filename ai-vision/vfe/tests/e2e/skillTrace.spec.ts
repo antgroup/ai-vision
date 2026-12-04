@@ -403,11 +403,44 @@ for (const { name, args } of [
       links: [{ trace_id: read.trace_id, span_id: read.span_id }],
     }
     await prepare(page)
-    const unexpected = await publicTrace(
-      page,
-      { ...trace, spans: [trace.spans[0], read, marker] },
-      "OpenClaw"
-    )
+    const linkedTrace = { ...trace, spans: [trace.spans[0], read, marker] }
+    let unexpected: string[]
+    if (name === "atc") {
+      const fixture = await mcpPage(page, {
+        traceDetail: true,
+        navigate: false,
+      })
+      unexpected = fixture.unexpected
+      await page.route(/\/signoz\/trace\/labs-trace\/detail(?:\?|$)/, (route) =>
+        route.fulfill({ json: { code: 0, data: linkedTrace } })
+      )
+      await page.route("**/labs/skill/configs", (route) =>
+        route.fulfill({
+          json: {
+            code: 0,
+            data: [
+              {
+                name: "atc",
+                description: "Imported ATC catalog description",
+                path: "skills/atc-cli/SKILL.md",
+                source: "skillmd",
+                raw: {},
+                allowedTools: [],
+                license: "",
+                compatibility: "",
+                importedAt: "2026-10-16T00:00:00.000Z",
+              },
+            ],
+          },
+        })
+      )
+      await page.route("**/labs/skill/observations?*", (route) =>
+        route.fulfill({ json: { code: 0, data: { calls: [], skills: [] } } })
+      )
+      await page.goto("/trace?spaceId=space-a&agent=Codex&traceId=labs-trace")
+    } else {
+      unexpected = await publicTrace(page, linkedTrace, "OpenClaw")
+    }
     const summary = page.locator("[data-trace-panel=preview] section").filter({
       has: page.getByRole("heading", {
         name: uiText("en-US", "labs.skill.trace.title"),
@@ -423,10 +456,20 @@ for (const { name, args } of [
       row.getByRole("cell", { name: "12ms", exact: true })
     ).toBeVisible()
     await row.getByRole("cell", { name, exact: true }).click()
-    await expect(page.getByTestId("native-span-detail")).toHaveAttribute(
-      "data-span-id",
-      read.span_id
-    )
+    const detail = page.getByTestId("native-span-detail")
+    await expect(detail).toHaveAttribute("data-span-id", read.span_id)
+    if (name === "atc") {
+      await expect(
+        detail.getByText("skills/atc-cli/SKILL.md").first()
+      ).toBeVisible()
+      await detail
+        .getByRole("button", { name: "View config", exact: true })
+        .click()
+      const config = page.getByRole("dialog", { name: "atc", exact: true })
+      await expect(
+        config.getByText("Imported ATC catalog description", { exact: true })
+      ).toBeVisible()
+    }
     expect(unexpected).toEqual([])
   })
 }

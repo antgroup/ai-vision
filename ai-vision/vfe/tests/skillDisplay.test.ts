@@ -1534,6 +1534,12 @@ test("an OpenClaw marker supplies the catalog name only for its verified source 
     assert.deepEqual(result.counted, [read])
     assert.equal(result.linkedNames.get(read), "atc")
     assert.equal(read.attributes["gen_ai.tool.call.arguments"], args)
+    const detail = resolveSkillSpanDetail(read, [marker, read])
+    assert.equal(detail?.info.name, "atc")
+    assert.equal(
+      detail?.entryReadPath,
+      args.includes("atc-cli") ? "skills/atc-cli/SKILL.md" : "SKILL.md"
+    )
 
     for (const unrelated of [
       { ...read, trace_id: "other" },
@@ -1546,6 +1552,10 @@ test("an OpenClaw marker supplies the catalog name only for its verified source 
       const separate = resolveCountedSkillSpans([marker, unrelated])
       assert.ok(separate.counted.includes(marker))
       assert.equal(separate.linkedNames.size, 0)
+      assert.notEqual(
+        resolveSkillSpanDetail(unrelated, [marker, unrelated])?.info.name,
+        "atc"
+      )
     }
   }
 })
