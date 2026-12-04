@@ -1245,17 +1245,28 @@ interface SkillRelatedSpans {
   read: OTelSpan | null
 }
 
+type SkillSpanLinks = Partial<Pick<OTelSpan, "links" | "trace_id" | "span_id">>
+
+function sameTraceLinkIds(span: SkillSpanLinks): string[] {
+  if (!span.trace_id || !Array.isArray(span.links)) return []
+  return span.links.flatMap((link) => {
+    if (!link || typeof link !== "object") return []
+    const value = link as Record<string, unknown>
+    const targetId = value.span_id ?? value.spanId
+    return (value.trace_id ?? value.traceId) === span.trace_id &&
+      typeof targetId === "string" &&
+      targetId
+      ? [targetId]
+      : []
+  })
+}
+
 function spansLinked(first: OTelSpan, second: OTelSpan): boolean {
-  const targets = (source: OTelSpan, target: OTelSpan) =>
-    source.links?.some((link) => {
-      if (!link || typeof link !== "object") return false
-      const value = link as Record<string, unknown>
-      return (
-        (value.trace_id ?? value.traceId) === target.trace_id &&
-        (value.span_id ?? value.spanId) === target.span_id
-      )
-    })
-  return Boolean(targets(first, second) || targets(second, first))
+  return (
+    first.trace_id === second.trace_id &&
+    (sameTraceLinkIds(first).includes(second.span_id) ||
+      sameTraceLinkIds(second).includes(first.span_id))
+  )
 }
 
 function linkedSkillSpans(span: OTelSpan, traceSpans: OTelSpan[]) {
@@ -1486,13 +1497,18 @@ function intervalsOverlap(
  * chips — is unaffected; only the counted list changes.
  */
 export function resolveCountedSkillSpans<
-  T extends SkillOutcomeSpan & {
-    start_time_unix_nano?: string | null
-    end_time_unix_nano?: string | null
-  },
+  T extends SkillOutcomeSpan &
+    SkillSpanLinks & {
+      start_time_unix_nano?: string | null
+      end_time_unix_nano?: string | null
+    },
 >(spans: T[]): CountedSkillSpans<T> {
   const failedReads: T[] = []
   const derivedIntervals = new Map<string, [number, number][]>()
+  const namedLoads = new Set<string>()
+  const linkedEntries = new Set<string>()
+  const spanKey = (traceId: string, spanId: string, name: string) =>
+    JSON.stringify([traceId, spanId, name])
   const recognized = []
   for (const span of spans) {
     const attrs = span.attributes
@@ -1506,7 +1522,20 @@ export function resolveCountedSkillSpans<
     if (usage === "unconfirmed") continue
     const native = Boolean(nativeSkillName(attrs))
     recognized.push({ span, name: info.name, derived: info.derived, native })
-    if (native) continue
+    if (native) {
+      if (
+        attrs &&
+        otelSkillLoadName(attrs) === info.name &&
+        span.trace_id &&
+        span.span_id
+      ) {
+        namedLoads.add(spanKey(span.trace_id, span.span_id, info.name))
+        for (const targetId of sameTraceLinkIds(span)) {
+          linkedEntries.add(spanKey(span.trace_id, targetId, info.name))
+        }
+      }
+      continue
+    }
     const intervals = derivedIntervals.get(info.name) ?? []
     intervals.push(spanIntervalMs(span))
     derivedIntervals.set(info.name, intervals)
@@ -1522,6 +1551,15 @@ export function resolveCountedSkillSpans<
         !otelSkillLoadName(span.attributes) &&
         (derivedIntervals.get(name) ?? []).some((interval) =>
           intervalsOverlap(spanIntervalMs(span), interval)
+        )
+      )
+        continue
+    } else if (namedLoads.size && span.trace_id && span.span_id) {
+      const traceId = span.trace_id
+      if (
+        linkedEntries.has(spanKey(traceId, span.span_id, name)) ||
+        sameTraceLinkIds(span).some((targetId) =>
+          namedLoads.has(spanKey(traceId, targetId, name))
         )
       )
         continue

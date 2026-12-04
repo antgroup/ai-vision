@@ -117,6 +117,55 @@ test("named OpenTelemetry loads are reported without an entry path or arguments"
   )
 })
 
+test("a named OpenTelemetry load counts once and keeps its linked entry as evidence", () => {
+  const load = {
+    trace_id: "trace",
+    span_id: "load",
+    name: "load_skill",
+    attributes: {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "load_skill",
+      "gen_ai.skill.name": "code-review",
+    },
+  }
+  const entry = {
+    trace_id: "trace",
+    span_id: "entry",
+    parent_span_id: "load",
+    name: "read_file",
+    attributes: {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "read_file",
+      "gen_ai.tool.call.arguments": '{"path":"/skills/code-review/SKILL.md"}',
+    },
+    status: { code: "OK", message: "" },
+  }
+  const linkedRead = {
+    ...entry,
+    links: [{ trace_id: "trace", span_id: "load" }],
+  }
+  const linkedLoad = { ...load, links: [{ traceId: "trace", spanId: "entry" }] }
+  for (const [call, read] of [
+    [load, linkedRead],
+    [linkedLoad, entry],
+  ] as const) {
+    const spans = [read, call]
+    assert.deepEqual(resolveCountedSkillSpans(spans).counted, [call])
+    const related = resolveSkillRelatedSpans(call, spans)
+    assert.equal(related.read, read)
+    assert.equal(related.files[0]?.span, read)
+  }
+  const foreign = { ...linkedRead, trace_id: "other-trace" }
+  assert.deepEqual(resolveCountedSkillSpans([load, foreign]).counted, [
+    load,
+    foreign,
+  ])
+  assert.deepEqual(resolveCountedSkillSpans([load, entry]).counted, [
+    load,
+    entry,
+  ])
+})
+
 test("entry recognition uses complete reader operands, including argv payloads", () => {
   const path = "skills/.system/deploy/SKILL.md"
   for (const command of [

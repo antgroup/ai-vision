@@ -58,6 +58,24 @@ def _span_parent_id(span: dict) -> str:
     return ""
 
 
+def _same_trace_link_ids(span: dict, trace_id: str) -> list[str]:
+    links = span.get("links")
+    if not trace_id or not isinstance(links, list):
+        return []
+    targets = []
+    for link in links:
+        if not isinstance(link, dict):
+            continue
+        target_id = link.get("span_id", link.get("spanId"))
+        if (
+            isinstance(target_id, str)
+            and target_id
+            and link.get("trace_id", link.get("traceId")) == trace_id
+        ):
+            targets.append(target_id)
+    return targets
+
+
 def _span_time_ms(value: object) -> float:
     timestamp = coerce_datetime(value)
     return timestamp.timestamp() * 1_000 if timestamp else 0.0
@@ -218,6 +236,8 @@ def _scan_skill_window(
         recognized: list[tuple[dict, tuple[str, bool], bool, bool]] = []
         info_by_id: dict[str, tuple[str, bool]] = {}
         derived_intervals: dict[str, list[tuple[float, float] | None]] = {}
+        named_loads: dict[str, str] = {}
+        linked_entries: set[tuple[str, str]] = set()
         for span in spans:
             if not isinstance(span, dict):
                 continue
@@ -234,10 +254,16 @@ def _scan_skill_window(
             recognized.append((span, info, reported, failed_read))
             if failed_read:
                 continue
-            info_by_id[str(span.get("span_id") or "")] = info
+            span_id = str(span.get("span_id") or "")
+            info_by_id[span_id] = info
             if reported:
                 if not info[1]:
                     native_seen.add(info[0])
+                if span_id and _otel_skill_load_name(span["attributes"]) == info[0]:
+                    named_loads[span_id] = info[0]
+                    linked_entries.update(
+                        (target_id, info[0]) for target_id in _same_trace_link_ids(span, trace_id)
+                    )
             else:
                 derived_intervals.setdefault(info[0], []).append(
                     _span_interval_ms(span)
@@ -245,6 +271,19 @@ def _scan_skill_window(
 
         for span, info, reported, failed_read in recognized:
             name, _derived = info
+            if (
+                not reported
+                and not failed_read
+                and named_loads
+                and (
+                    (str(span.get("span_id") or ""), name) in linked_entries
+                    or any(
+                        named_loads.get(target_id) == name
+                        for target_id in _same_trace_link_ids(span, trace_id)
+                    )
+                )
+            ):
+                continue
             # A native period covered by reads is the same usage (the plugin
             # derives it from the first read); the reads carry the count.
             if reported and not failed_read and not _otel_skill_load_name(span["attributes"]):

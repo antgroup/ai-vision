@@ -177,7 +177,9 @@ identifies tool spans when the legacy `gen_ai.span.kind` attribute is absent.
 For an explicit OpenTelemetry GenAI load by name, emit `gen_ai.operation.name=execute_tool`,
 `gen_ai.tool.name=load_skill`, and a non-blank `gen_ai.skill.name` on the same span.
 No arguments, `SKILL.md` path, or AI Vision-specific classification are required.
-Explicit loads are not merged into a same-name entry read on time overlap alone.
+An explicitly linked, inferred entry read for the same Skill in the same Trace
+is evidence, not another usage; the named load carries the count and history.
+Time overlap alone does not merge independent loads or reads.
 Only the dedicated `load_skill` tool is recognized by this contract; the Skill name
 on resource reads, script executions, or other tools is context, not a load.
 Skill overview and history require a SigNoz build that recalls these spans;

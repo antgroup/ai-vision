@@ -1396,6 +1396,36 @@ class SkillConfigApiTests(SpaceKeyTestCase):
         )
         self.assertEqual(trace_skill_tag_changes(spans), (["skill:code-review"], set()))
 
+    def test_named_otel_load_counts_its_linked_entry_only_once(self):
+        load = _skill_span("load", "root", "code-review")
+        load["attributes"] = {
+            "gen_ai.operation.name": "execute_tool",
+            "gen_ai.tool.name": "load_skill",
+            "gen_ai.skill.name": "code-review",
+        }
+        entry = _skill_span("entry", "load", "code-review", start_offset_ms=10)
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        window = {
+            "fromTimestamp": "2026-10-01T00:00:00Z",
+            "toTimestamp": "2026-10-31T00:00:00Z",
+        }
+        for load_links, entry_links, expected in (
+            ([], [{"trace_id": "t", "span_id": "load"}], ["load"]),
+            ([{"traceId": "t", "spanId": "entry"}], [], ["load"]),
+            ([], [{"trace_id": "other-trace", "span_id": "load"}], ["entry", "load"]),
+        ):
+            with self.subTest(load_links=load_links, entry_links=entry_links):
+                with patch("apps.core.views.labs_skill.get_default_trace_query_service") as factory:
+                    factory.return_value.list_skill_spans.return_value = {
+                        "spans": [{**entry, "links": entry_links}, {**load, "links": load_links}],
+                        "spanMeta": {"totalItems": 2, "totalPages": 1},
+                    }
+                    overview = self.client.get(url, {**window, "view": "summary"}).json()["data"]
+                    history = self.client.get(url, {**window, "history_skill": "code-review"}).json()["data"]
+                self.assertEqual(overview["overview"]["calls"], len(expected))
+                self.assertEqual(history["total"], len(expected))
+                self.assertEqual([call["spanId"] for call in history["calls"]], expected)
+
     def test_named_otel_load_arguments_do_not_override_the_report(self):
         load = _skill_span("named-arguments", "root", "code-review")
         load["attributes"] = {
