@@ -1,0 +1,32 @@
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_68f3f4759d36d1::t_9894097adf5fe2 28-31
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_68f3f4759d36d1::t_f93109740f798f 5,49-57,719,722,739
+ai-vision/vfe/tests/traceEvidence.test.ts
+  s_68f3f4759d36d1::t_bdc1e6f1842d58 1115-1120,1125-1142
+  s_68f3f4759d36d1::t_72ecb1c3effd23 1121-1124
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/observations.py
+  s_68f3f4759d36d1::t_f93109740f798f 82-93,285,353,384,400
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_68f3f4759d36d1::t_9894097adf5fe2 2045-2056,2112-2114,2118,2324
+  s_68f3f4759d36d1::t_72ecb1c3effd23 2115-2117
+ai-vision/aivision-py-be/apps/core/tests/test_signoz_trace_provider.py
+  s_68f3f4759d36d1::t_3a4e4f8f1312ec 247-251,282-309
+  s_68f3f4759d36d1::t_94ce50fa3a8976 310
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0e68890beba3c65dc0f24a383d87e42a07e86d3d",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}
