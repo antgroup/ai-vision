@@ -30,6 +30,10 @@
   <strong><a href="#quick-start">Quick start</a></strong> · <a href="#capabilities">What you can do</a> · <a href="#compare-langfuse">Compare with Langfuse</a> · <a href="https://aivision.mintlify.site/en/introduction">Docs</a>
 </p>
 
+<p align="center">
+  <strong><a href="https://github.com/antgroup/ai-vision/releases/tag/v0.6.1">Stable v0.6.1</a></strong> · <a href="https://github.com/antgroup/ai-vision/milestone/1">0.7 stability plan</a> · <a href="https://github.com/antgroup/ai-vision/milestone/2">0.8 feature plan</a>
+</p>
+
 Two runs of the same task both succeeded. Why did one take so much longer? Pull up the traces side by side to see what retried and where token usage went up. Once you've made a change, run the same checks on new traces to see if the problem comes back.
 
 > Jointly developed by Ant Group’s observability team and OceanBase.
@@ -162,3 +166,7 @@ Privacy mode applies to new data collected after you enable it. Handle previousl
 > **When did you last get stuck debugging an agent?** [Open an issue](https://github.com/antgroup/ai-vision/issues) and tell us what you were looking for and where you got stuck. One concrete example is enough. If you can share the agent version, the steps you took, or a redacted trace, that helps us reproduce it.
 
 Have an idea you’d like to try? Start a discussion or open a [pull request](https://github.com/antgroup/ai-vision/pulls) to improve integrations, views, diagnostic rules, or docs. The [contribution guide](CONTRIBUTING.md) explains how to get involved. The [source and developer index](docs/README.md) points to the implementation, and the [governance guide](GOVERNANCE.md) explains how the project is maintained. Thanks to everyone who [contributes](https://github.com/antgroup/ai-vision/graphs/contributors).
+
+### Release cadence
+
+Ant AI Vision follows a tick-tock cadence inspired by Intel. Even-numbered minor versions are **Tick** releases that introduce major features. Each following odd-numbered minor version is a **Tock** release that refines the preceding even-numbered version through bug fixes, stability improvements, and a few small features. Each milestone lists the planned scope and target date. See the [release governance](GOVERNANCE.md#tick-tock-release-cadence) for details.

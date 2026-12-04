@@ -30,6 +30,10 @@
   <strong><a href="#quick-start">クイックスタート</a></strong> · <a href="#capabilities">主な機能</a> · <a href="#compare-langfuse">Langfuse との比較</a> · <a href="https://aivision.mintlify.site/ja/introduction">ドキュメント</a>
 </p>
 
+<p align="center">
+  <strong><a href="https://github.com/antgroup/ai-vision/releases/tag/v0.6.1">安定版 v0.6.1</a></strong> · <a href="https://github.com/antgroup/ai-vision/milestone/1">0.7 安定化計画</a> · <a href="https://github.com/antgroup/ai-vision/milestone/2">0.8 新機能計画</a>
+</p>
+
 同じタスクを 2 回実行して、どちらも成功した。なのに、片方だけずいぶん時間がかかったのはなぜでしょう。トレースを並べると、どの呼び出しを再試行したか、どこでトークンの消費が増えたかが分かります。修正したら、新しいトレースに同じルールを適用して再発していないか確かめられます。
 
 > Ant Group の可観測性チームと OceanBase が共同で開発しています。
@@ -162,3 +166,7 @@ Ant AI Vision は、実際の実行から問題を調べ、修正後に似たタ
 > **エージェントの調査で、最近どこで手が止まりましたか？** 何を知りたかったのか、どの手順で困ったのかを [Issue](https://github.com/antgroup/ai-vision/issues) で教えてください。具体的なケースが一つあるだけでも、手がかりになります。エージェントのバージョン、再現手順、機密情報を除いたトレースなどを共有できれば、こちらでも確認しやすくなります。
 
 試したいアイデアがあれば、ぜひご相談ください。[Pull Request](https://github.com/antgroup/ai-vision/pulls) で連携方法、ビュー、診断ルール、ドキュメントを改善する提案も歓迎します。参加の手順は[コントリビューションガイド](CONTRIBUTING.md)、実装の入口は[開発ドキュメント](docs/README.md)、運営方針は[ガバナンスガイド](GOVERNANCE.md)にあります。[コントリビューター](https://github.com/antgroup/ai-vision/graphs/contributors)の皆さん、ありがとうございます。
+
+### リリースサイクル
+
+Ant AI Vision は、Intel に着想を得た Tick-Tock のリリースサイクルを採用しています。バージョン番号の中央の数字が偶数のリリース（**Tick**）では、主要な新機能を追加します。続く奇数のリリース（**Tock**）では、直前の偶数版をベースに、不具合の修正と安定性向上を中心に進め、小規模な機能も追加します。対象範囲と目標日は各マイルストーンで確認できます。詳しくは[リリース方針](GOVERNANCE.md#tick-tock-release-cadence)をご覧ください。
