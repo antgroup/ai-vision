@@ -71,14 +71,14 @@ export function TraceDetailLayout({
   const detailId = `${id}-detail`
   const group = useRef<GroupImperativeHandle>(null)
   const element = useRef<HTMLDivElement>(null)
-  const interaction = useRef<ViewMode | null>(null)
+  const interaction = useRef<"pointer" | "keyboard" | null>(null)
   const [initialLayout] = useState(() =>
     readLayout(viewMode, navigationId, detailId)
   )
 
   useLayoutEffect(() => {
+    interaction.current = null
     const restore = () => {
-      interaction.current = null
       const left = callListOpen ? (filtersExpanded ? 45 : 35) : 0
       group.current?.setLayout(
         narrow
@@ -90,22 +90,42 @@ export function TraceDetailLayout({
     // The panel group's ResizeObserver refreshes its pixel constraints during
     // this same delivery. Apply the preference after both observers have run.
     let frame = 0
-    const observer = new ResizeObserver(() => {
+    let pending = false
+    const schedule = () => {
+      pending = true
       cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(restore)
-    })
+      frame = requestAnimationFrame(() => {
+        if (interaction.current) return
+        pending = false
+        restore()
+      })
+    }
+    const finish = (event: Event) => {
+      const kind = event.type === "keydown" ? "keyboard" : "pointer"
+      if (interaction.current !== kind) return
+      interaction.current = null
+      if (pending) schedule()
+    }
+    const observer = new ResizeObserver(schedule)
     if (element.current) observer.observe(element.current)
+    // The panel library commits pointer/keyboard changes before these bubble
+    // listeners. A click, cancelled pointer, or clamped key may commit nothing.
+    window.addEventListener("pointerup", finish)
+    window.addEventListener("pointercancel", finish)
+    window.addEventListener("keydown", finish)
     return () => {
       observer.disconnect()
       cancelAnimationFrame(frame)
+      window.removeEventListener("pointerup", finish)
+      window.removeEventListener("pointercancel", finish)
+      window.removeEventListener("keydown", finish)
     }
   }, [viewMode, narrow, callListOpen, filtersExpanded, navigationId, detailId])
 
   function remember(layout: Layout) {
     // Ignore automatic constraint adjustments (fullscreen, viewport or orientation).
     // Only deliberate pointer/keyboard resizing should replace the desktop preference.
-    if (narrow || interaction.current !== viewMode) return
-    interaction.current = null
+    if (narrow || !interaction.current) return
     try {
       localStorage.setItem(storageKey(viewMode), String(layout[navigationId]))
     } catch {
@@ -153,7 +173,7 @@ export function TraceDetailLayout({
         withHandle
         disableDoubleClick
         onPointerDownCapture={() => {
-          interaction.current = viewMode
+          interaction.current = "pointer"
         }}
         onKeyDownCapture={(event) => {
           if (
@@ -161,7 +181,7 @@ export function TraceDetailLayout({
               event.key
             )
           ) {
-            interaction.current = viewMode
+            interaction.current = "keyboard"
           }
         }}
         onDoubleClick={() => {
