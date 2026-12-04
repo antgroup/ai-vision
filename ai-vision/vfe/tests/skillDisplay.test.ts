@@ -1110,6 +1110,96 @@ function linkedCallFixture() {
   return { call, read, reference, script, unlinked }
 }
 
+test("Hermes links explicitly owned companion reads without counting them as loads", () => {
+  const attributes = {
+    ...TOOL,
+    "agentic.skill.invocation.source": "hermes_relay_skill_view",
+    "gen_ai.tool.name": "skill_view",
+    "gen_ai.tool.call.result": '{"status":"success"}',
+    "output.value": "Plain text exported by Relay",
+  }
+  const load = {
+    trace_id: "trace-hermes",
+    span_id: "load",
+    parent_span_id: "turn",
+    name: "skill_view",
+    attributes: {
+      ...attributes,
+      "agentic.tool.type": "skill",
+      "agentic.tool.name": "weather",
+    },
+  }
+  const file = {
+    ...load,
+    span_id: "file",
+    attributes: {
+      ...attributes,
+      "gen_ai.skill.name": "weather",
+      "gen_ai.skill.resource.name": "references/weather.md",
+      "agentic.skill.file.action": "read",
+    },
+  }
+  const missing = {
+    ...load,
+    span_id: "missing",
+    status: { code: "OK", message: "" },
+    attributes: {
+      ...load.attributes,
+      "agentic.tool.name": "missing",
+      "gen_ai.tool.call.result": '{"status":"error","error":"Skill not found"}',
+    },
+  }
+  const otherTurn = { ...file, span_id: "other", parent_span_id: "other" }
+  const noOwner = {
+    ...file,
+    span_id: "no-owner",
+    attributes: { ...file.attributes, "gen_ai.skill.name": null },
+  }
+  const spans = [load, file, missing, otherTurn, noOwner]
+  assert.deepEqual(resolveCountedSkillSpans(spans).counted, [load])
+  assert.deepEqual(resolveCountedSkillSpans(spans).failedReads, [missing])
+  assert.deepEqual(
+    resolveSkillRelatedSpans(load, spans).files.map(
+      ({ span, path, result }) => [span.span_id, path, result]
+    ),
+    [["file", "references/weather.md", "ok"]]
+  )
+  assert.deepEqual(
+    resolveSkillRelatedSpans(load, [
+      ...spans,
+      { ...load, span_id: "duplicate" },
+    ]).files,
+    []
+  )
+  const aliasLoad = {
+    ...load,
+    attributes: {
+      ...load.attributes,
+      "agentic.skill.requested_name": "category/weather",
+    },
+  }
+  const aliasFile = {
+    ...file,
+    attributes: { ...file.attributes, "gen_ai.skill.name": "category/weather" },
+  }
+  assert.deepEqual(
+    resolveSkillRelatedSpans(aliasLoad, [aliasLoad, aliasFile]).files.map(
+      ({ span }) => span.span_id
+    ),
+    ["file"]
+  )
+  const conflictingLoad = {
+    ...aliasLoad,
+    span_id: "ambiguous-alias",
+    attributes: { ...aliasLoad.attributes, "agentic.tool.name": "other" },
+  }
+  assert.deepEqual(
+    resolveSkillRelatedSpans(aliasLoad, [aliasLoad, aliasFile, conflictingLoad])
+      .files,
+    []
+  )
+})
+
 test("detail rows read description, version and fingerprint from the gen_ai contract", () => {
   const { call } = linkedCallFixture()
   const fields = resolveSkillDetailFields(call.attributes)

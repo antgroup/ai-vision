@@ -252,6 +252,17 @@ stderr still counts as a failed read even if a later command masks the shell
 exit. Files whose source spans are missing, whose correlation is not recorded,
 or whose reported Skill name disagrees with the linked call are omitted.
 
+The official Hermes Relay adapter recognizes OpenInference `skill_view` on
+the original tool span using the structured Hermes outcome. Only a successful
+main document load contributes a use; a failed main load stays in history as
+a failed read. A `file_path` request never counts as a load, and `skills_list`
+remains discovery. A companion read with a reported owner and relative file
+can appear on the Skill card when the reported owner matches exactly one
+successful Hermes load under the same parent in the trace. It can match the
+reported Skill name or the load's requested alias, such as a category path.
+This does not assert an OTel link or pair an ambiguous read with a particular
+load. The mapping applies at ingestion; it does not backfill stored traces.
+
 Existing Agent plugins do not need an upgrade for this view. Imported
 configuration can supply a labelled configuration description, but never a
 runtime version. The card omits missing paths, versions, and files. A legacy
