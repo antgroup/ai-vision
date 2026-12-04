@@ -165,10 +165,19 @@ limitation. Explicit `agentic.tool.derived` values remain distinct from direct
 Skill reports.
 
 A derived Skill load with span links counts as one use with its linked,
-successful `SKILL.md` read of the same Skill in the same Trace, even if their
-times do not overlap. History and duration statistics use the read, while both
-source spans remain available in Trace detail. Linked loads do not fall back
-to merging with unrelated overlapping reads; legacy periods without links
+successful `SKILL.md` read in the same Trace, even if their times do not
+overlap. OpenClaw markers with a matching producer call ID supply the catalog
+name even when the directory differs or the path is redacted. The original
+read supplies history, duration, and the `[from, to)` window timestamp; both
+source spans remain available in Trace detail without changing stored payloads.
+If only the OpenClaw marker is recalled, the scan looks up the exact source
+via native span batch with the same Space, user and product predicates. Each
+returned span is checked against the requested Space and Agent before use;
+the batch does not load the whole Trace or restore media payloads. The 24-hour
+range ends at the end of the marker hour, with up to 200 missing sources per scan. Missing
+sources retain the marker. A window with neither the marker nor an inferable
+read cannot infer the catalog Skill from that read alone. Other linked loads
+still require a matching inferred Skill name; legacy periods without links
 retain the time-overlap rule.
 
 Confirmed failures of inferred `SKILL.md` reads increment `failedReads` and

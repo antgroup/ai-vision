@@ -607,6 +607,59 @@ test("a linked Skill load stays separate from unrelated or failed reads", () => 
   assert.deepEqual(result.failedReads, [failed])
 })
 
+test("an OpenClaw marker supplies the catalog name only for its verified source call", () => {
+  for (const args of [
+    '{"path":"/skills/atc-cli/SKILL.md"}',
+    '{"path":"/workspace/playbooks/atc/SKILL.md"}',
+    "[REDACTED]",
+  ]) {
+    const read = {
+      ...skillRead("read", "atc-cli", 0, 12),
+      trace_id: "trace",
+      status: { code: "OK", message: "" },
+      attributes: {
+        ...TOOL,
+        "gen_ai.tool.name": "read",
+        "gen_ai.tool.call.id": "call-1",
+        "gen_ai.tool.call.arguments": args,
+        "agentic.tool.type": "builtin",
+      },
+    }
+    const marker = {
+      ...nativePeriod("load", "atc", 0, 12),
+      trace_id: "trace",
+      status: read.status,
+      attributes: {
+        ...TOOL,
+        "agentic.tool.type": "skill",
+        "agentic.tool.name": "atc",
+        "agentic.tool.derived": true,
+        "agentic.tool.raw_name": "read",
+        "gen_ai.tool.name": "Skill",
+        "gen_ai.tool.call.id": "skill-load-call-1",
+      },
+      links: [{ trace_id: "trace", span_id: "read" }],
+    }
+    const result = resolveCountedSkillSpans([marker, read])
+    assert.deepEqual(result.counted, [read])
+    assert.equal(result.linkedNames.get(read), "atc")
+    assert.equal(read.attributes["gen_ai.tool.call.arguments"], args)
+
+    for (const unrelated of [
+      { ...read, trace_id: "other" },
+      { ...read, status: { code: "ERROR", message: "read failed" } },
+      {
+        ...read,
+        attributes: { ...read.attributes, "gen_ai.tool.call.id": "other" },
+      },
+    ]) {
+      const separate = resolveCountedSkillSpans([marker, unrelated])
+      assert.ok(separate.counted.includes(marker))
+      assert.equal(separate.linkedNames.size, 0)
+    }
+  }
+})
+
 test("a native period without reads of its own counts once", () => {
   // openai-docs shape: the plugin reports the period but nothing read the
   // SKILL.md through a tool call.

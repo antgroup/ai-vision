@@ -172,3 +172,68 @@ test("a linked Skill load counts once and keeps both spans inspectable", async (
   await expect(detail).toHaveAttribute("data-span-id", marker.span_id)
   expect(unexpected).toEqual([])
 })
+
+for (const { name, args } of [
+  { name: "atc", args: '{"path":"/fixture/skills/atc-cli/SKILL.md"}' },
+  { name: "weather", args: "[REDACTED]" },
+]) {
+  test(`the ${name} catalog name opens its original OpenClaw read`, async ({
+    page,
+  }) => {
+    const read = {
+      ...trace.spans.find((span) => span.span_id === "plain")!,
+      name: "builtin read",
+      status: { code: "OK", message: "" },
+      attributes: {
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.tool.name": "read",
+        "gen_ai.tool.call.id": "call-1",
+        "gen_ai.tool.call.arguments": args,
+        "agentic.tool.type": "builtin",
+        "agentic.tool.duration_ms": 12,
+      },
+    }
+    const marker = {
+      ...read,
+      span_id: "skill-load",
+      name: `skill ${name}`,
+      attributes: {
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.tool.name": "Skill",
+        "gen_ai.tool.call.id": "skill-load-call-1",
+        "agentic.tool.type": "skill",
+        "agentic.tool.name": name,
+        "agentic.tool.raw_name": "read",
+        "agentic.tool.derived": true,
+        "agentic.tool.duration_ms": 0,
+      },
+      links: [{ trace_id: read.trace_id, span_id: read.span_id }],
+    }
+    await prepare(page)
+    const unexpected = await publicTrace(
+      page,
+      { ...trace, spans: [trace.spans[0], read, marker] },
+      "OpenClaw"
+    )
+    const summary = page.locator("[data-trace-panel=preview] section").filter({
+      has: page.getByRole("heading", {
+        name: uiText("en-US", "labs.skill.trace.title"),
+        exact: true,
+      }),
+    })
+    await expect(summary.getByRole("row")).toHaveCount(2)
+    const row = summary.getByRole("row").filter({ hasText: name })
+    await expect(
+      row.getByRole("cell", { name: "1", exact: true })
+    ).toBeVisible()
+    await expect(
+      row.getByRole("cell", { name: "12ms", exact: true })
+    ).toBeVisible()
+    await row.getByRole("cell", { name, exact: true }).click()
+    await expect(page.getByTestId("native-span-detail")).toHaveAttribute(
+      "data-span-id",
+      read.span_id
+    )
+    expect(unexpected).toEqual([])
+  })
+}

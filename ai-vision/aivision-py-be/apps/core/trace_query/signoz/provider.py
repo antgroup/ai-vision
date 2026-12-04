@@ -708,6 +708,25 @@ class SignozTraceProvider:
             params=self._params(query, config),
         )
 
+    def get_skill_source_spans(self, query: SpanBatchQuery) -> dict[str, Any]:
+        span_ids = set(query.span_ids)
+        if not span_ids:
+            return {"spans": []}
+        client, config = self._context(query)
+        result = client.post(
+            "/api/v1/ai-vision/spans/batch?media_view=1",
+            payload=self._batch_payload(query, config, trace_id=query.trace_id, span_ids=sorted(span_ids)),
+        )
+        spans = result.get("spans")
+        if not isinstance(spans, list) or any(
+            not isinstance(span, dict) or not isinstance(span.get("span_id"), str)
+            or span["span_id"] not in span_ids
+            or span.get("trace_id") != query.trace_id for span in spans
+        ) or len({span["span_id"] for span in spans}) != len(spans):
+            raise TraceQueryServiceError("Invalid Skill source span response", 3035)
+        self._verify_scope(query, spans)
+        return {"spans": spans}
+
     def list_sessions(self, query: SessionListQuery) -> dict[str, Any]:
         if query.get_param("session_semantics") is not None:
             return self._list_canonical_sessions(query)

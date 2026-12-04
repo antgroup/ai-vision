@@ -1,5 +1,6 @@
 import json
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from django.db import connection
 from django.test import SimpleTestCase
@@ -13,9 +14,10 @@ from apps.core.tests.helpers import (
     create_local_user,
     create_test_space_member,
 )
-from apps.core.trace_query.types import TraceQueryServiceError
 from apps.core.trace_query.langfuse.provider import LangfuseTraceProvider
 from apps.core.trace_query.service import TraceQueryService
+from apps.core.trace_query.signoz.provider import SignozTraceProvider
+from apps.core.trace_query.types import SpanBatchQuery, TraceQueryServiceError
 from apps.core.views.labs_skill import (
     _sanitize_incoming,
     _scan_skill_window,
@@ -401,7 +403,80 @@ def _linked_skill_load(read: dict, *, gap_ms: int = 2) -> dict:
     return marker
 
 
+def _openclaw_skill_pair(arguments: str, *, name: str = "weather") -> tuple[dict, dict]:
+    read = _skill_span("read", "root", name)
+    read["attributes"] = {
+        **TOOL,
+        "gen_ai.tool.name": "read",
+        "gen_ai.tool.call.id": "call-1",
+        "gen_ai.tool.call.arguments": arguments,
+        "agentic.tool.type": "builtin",
+        "agentic.tool.duration_ms": 12,
+    }
+    marker = _linked_skill_load(read)
+    marker["attributes"].update({
+        "gen_ai.tool.name": "Skill",
+        "gen_ai.tool.call.id": "skill-load-call-1",
+        "agentic.tool.raw_name": "read",
+        "agentic.tool.name": name,
+    })
+    return read, marker
+
+
 class ScanSkillWindowTests(SimpleTestCase):
+    def test_openclaw_uses_catalog_name_and_keeps_the_physical_read(self):
+        for arguments in (
+            '{"path":"/workspace/skills/atc-cli/SKILL.md"}',
+            '{"path":"/workspace/playbooks/atc/SKILL.md"}',
+            "[REDACTED]",
+        ):
+            with self.subTest(arguments=arguments):
+                read, marker = _openclaw_skill_pair(arguments, name="atc")
+                result = _scan_skill_window([_trace("t", [marker, read])], "OpenClaw")
+                self.assertEqual([skill["name"] for skill in result["skills"]], ["atc"])
+                call, = result["skills"][0]["recentCalls"]
+                self.assertEqual((call["spanId"], call["durationMs"]), ("read", 12))
+                self.assertEqual(read["attributes"]["gen_ai.tool.call.arguments"], arguments)
+
+    def test_openclaw_requires_the_matching_source_call_and_successful_read(self):
+        for invalid_read in ("id", "tool", "status"):
+            with self.subTest(invalid_read=invalid_read):
+                read, marker = _openclaw_skill_pair("[REDACTED]")
+                if invalid_read == "id":
+                    read["attributes"]["gen_ai.tool.call.id"] = "other"
+                elif invalid_read == "tool":
+                    read["attributes"]["gen_ai.tool.name"] = "edit"
+                else:
+                    read["status"]["code"] = "ERROR"
+                result = _scan_skill_window([_trace("t", [read, marker])], "OpenClaw")
+                self.assertEqual([call["spanId"] for call in result["skills"][0]["recentCalls"]], ["load"])
+
+    def test_signoz_source_lookup_fetches_only_requested_spans_in_scope(self):
+        read, _ = _openclaw_skill_pair("[REDACTED]")
+        read["resource"] = {"aivision.space.id": "space", "aivision.agent.id": "agent"}
+        query = SpanBatchQuery(
+            SimpleNamespace(uuid="space", type=2), None,
+            {"agent_uuid": "agent", "from": 1792177200000, "to": 1792180800000}, "t", ["read"],
+        )
+        provider = SignozTraceProvider()
+        client = Mock()
+        with patch.object(provider, "_context", return_value=(client, {"agent_product_filter": "openclaw"})):
+            client.post.return_value = {"spans": [read]}
+            self.assertEqual(provider.get_skill_source_spans(query), {"spans": [read]})
+            client.post.assert_called_once_with("/api/v1/ai-vision/spans/batch?media_view=1", payload={
+                "space_id": "space", "agent_product": "openclaw", "from": 1792177200000,
+                "to": 1792180800000, "trace_id": "t", "span_ids": ["read"],
+            })
+            for resource in (
+                {"aivision.space.id": "other", "aivision.agent.id": "agent"},
+                {"aivision.space.id": "space", "aivision.agent.id": "other"},
+            ):
+                with self.subTest(resource=resource):
+                    client.post.return_value = {"spans": [{**read, "resource": resource}]}
+                    with self.assertRaises(TraceQueryServiceError) as raised:
+                        provider.get_skill_source_spans(query)
+                    self.assertEqual(raised.exception.code, 3019)
+
     def test_linked_skill_load_merges_with_only_its_source_read(self):
         read = _skill_span("read", "root", "weather")
         independent = _skill_span("independent", "root", "weather", 1000)
@@ -1088,6 +1163,79 @@ class SkillConfigApiTests(SpaceKeyTestCase):
             [(call["spanId"], call["status"]) for call in data["calls"]],
             [("read", "ok")],
         )
+
+    def test_linked_openclaw_read_is_attributed_to_its_half_open_window(self):
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        read, marker = _openclaw_skill_pair('{"path":"/skills/weather/SKILL.md"}')
+        starts = {
+            "read": "2026-10-16T19:42:12.796Z",
+            "load": "2026-10-16T19:42:12.797Z",
+        }
+        for span in (read, marker):
+            span["start_time_unix_nano"] = starts[span["span_id"]]
+            span["end_time_unix_nano"] = starts[span["span_id"]]
+
+        def window(**kwargs):
+            params = kwargs["query_params"]
+            spans = [span for span in (read, marker) if params["from"] <= starts[span["span_id"]] < params["to"]]
+            return {"spans": spans, "spanMeta": {"totalItems": len(spans), "totalPages": 1}}
+
+        with patch("apps.core.views.labs_skill.get_default_trace_query_service") as factory:
+            service = factory.return_value
+            service.list_skill_spans.side_effect = window
+            service.get_skill_source_spans.return_value = {"spans": [read]}
+            for start, end, expected in (
+                ("2026-10-16T19:42:12.795Z", "2026-10-16T19:42:12.798Z", 1),
+                ("2026-10-16T19:42:12.795Z", starts["load"], 1),
+                (starts["load"], "2026-10-16T19:42:12.798Z", 0),
+            ):
+                with self.subTest(start=start, end=end):
+                    params = {
+                        "fromTimestamp": start, "toTimestamp": end,
+                        "agent_product": "OpenClaw", "agent_uuid": "agent-1",
+                    }
+                    overview = self.client.get(url, {**params, "view": "summary"}).json()
+                    self.assertEqual(overview["code"], 0)
+                    self.assertEqual(overview["data"]["overview"]["calls"], expected)
+                    response = self.client.get(url, {**params, "history_skill": "weather"})
+                    self.assertEqual(response.json()["code"], 0)
+                    data = response.json()["data"]
+                    self.assertEqual(data["total"], expected)
+                    if expected:
+                        self.assertEqual(data["calls"][0]["spanId"], "read")
+            self.assertEqual(service.get_skill_source_spans.call_count, 2)
+            for lookup_call in service.get_skill_source_spans.call_args_list:
+                lookup = lookup_call.kwargs
+                self.assertEqual(lookup["space"], self.space)
+                self.assertEqual((lookup["trace_id"], lookup["span_ids"]), ("t", ["read"]))
+                self.assertEqual(lookup["query_params"]["agent_product"], "OpenClaw")
+                self.assertEqual(lookup["query_params"]["agent_uuid"], "agent-1")
+
+    def test_marker_only_candidate_uses_an_authorized_in_window_source(self):
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        read, marker = _openclaw_skill_pair("[REDACTED]")
+        read["start_time_unix_nano"] = "2026-10-16T19:42:12.796Z"
+        marker["start_time_unix_nano"] = "2026-10-16T19:42:12.797Z"
+        with patch("apps.core.views.labs_skill.get_default_trace_query_service") as factory:
+            service = factory.return_value
+            service.list_skill_spans.return_value = {
+                "spans": [marker], "spanMeta": {"totalItems": 1, "totalPages": 1},
+            }
+            for returned, expected in (([read], "read"), ([], "load"), ([{**read, "trace_id": "other"}], "load")):
+                with self.subTest(expected=expected):
+                    service.get_skill_source_spans.return_value = {"spans": returned}
+                    response = self.client.get(url, {
+                        "fromTimestamp": "2026-10-16T19:42:12.796Z",
+                        "toTimestamp": "2026-10-16T19:42:12.798Z",
+                        "history_skill": "weather", "agent_product": "OpenClaw",
+                    })
+                    self.assertEqual(response.json()["code"], 0)
+                    data = response.json()["data"]
+                    self.assertEqual((data["total"], data["spanCount"]), (1, 1))
+                    self.assertEqual(data["calls"][0]["spanId"], expected)
+                    if expected == "read":
+                        self.assertEqual(data["calls"][0]["durationMs"], 12)
+                        self.assertEqual(data["calls"][0]["timestamp"], "2026-10-16T19:42:12.796000Z")
 
     def test_config_roundtrip(self):
         payload = {

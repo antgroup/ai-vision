@@ -861,6 +861,7 @@ export function resolveSkillDetailFields(
 export interface CountedSkillSpans<T> {
   /** Skill spans that carry the usage count, in input order. */
   counted: T[]
+  linkedNames: Map<T, string>
   /** Failed reads kept as evidence outside usage metrics. */
   failedReads: T[]
   /** Skill names with a native, non-derived report anywhere in the window. */
@@ -898,10 +899,39 @@ function intervalsOverlap(
   return aStart <= bEnd && bStart <= aEnd
 }
 
+function producerReadCallId(attrs: Record<string, unknown>): string | null {
+  const callId = text(attrs, "gen_ai.tool.call.id")
+  const prefix = "skill-load-"
+  return attrs["gen_ai.tool.name"] === "Skill" &&
+    attrs["agentic.tool.raw_name"] === "read" &&
+    callId?.startsWith(prefix)
+    ? callId.slice(prefix.length) || null
+    : null
+}
+
+function hasSuccessfulOutcome(span: SkillOutcomeSpan) {
+  return (
+    resolveToolSpanOutcome(
+      span,
+      span.attributes?.["gen_ai.tool.call.result"] ??
+        span.attributes?.["langfuse.observation.output"]
+    ) === "ok"
+  )
+}
+
+function isProducerRead(span: SkillOutcomeSpan, sourceCallId: string) {
+  const attrs = span.attributes
+  return (
+    attrs?.["gen_ai.span.kind"] === "TOOL" &&
+    attrs["gen_ai.tool.name"] === "read" &&
+    attrs["agentic.tool.type"] === "builtin" &&
+    attrs["gen_ai.tool.call.id"] === sourceCallId &&
+    hasSuccessfulOutcome(span)
+  )
+}
+
 /**
- * Usage merge over one window (mirrors the backend scan): a derived load with
- * links merges only into a linked successful read of the same skill and trace.
- * Legacy periods still use time overlap. Only the counted list changes.
+ * Usage merge mirrors the backend scan without modifying either source span.
  */
 export function resolveCountedSkillSpans<
   T extends SkillOutcomeSpan &
@@ -912,9 +942,17 @@ export function resolveCountedSkillSpans<
 >(spans: T[]): CountedSkillSpans<T> {
   const failedReads: T[] = []
   const derivedIntervals = new Map<string, [number, number][]>()
-  const successfulReads = new Map<string, Map<string, string>>()
-  const recognized = []
+  const spansByTrace = new Map<string, Map<string, T>>()
+  const recognized = new Map<
+    T,
+    { name: string; derived: boolean; native: boolean }
+  >()
   for (const span of spans) {
+    if (span.trace_id && span.span_id) {
+      const byId = spansByTrace.get(span.trace_id) ?? new Map<string, T>()
+      byId.set(span.span_id, span)
+      spansByTrace.set(span.trace_id, byId)
+    }
     const attrs = span.attributes
     if (!attrs) continue
     const info = resolveSkillSpanInfo(attrs)
@@ -924,48 +962,65 @@ export function resolveCountedSkillSpans<
       continue
     }
     const native = Boolean(nativeSkillName(attrs))
-    recognized.push({ span, name: info.name, derived: info.derived, native })
-    if (native) continue
-    const intervals = derivedIntervals.get(info.name) ?? []
-    intervals.push(spanIntervalMs(span))
-    derivedIntervals.set(info.name, intervals)
-    if (
-      span.trace_id &&
-      span.span_id &&
-      resolveToolSpanOutcome(
-        span,
-        attrs["gen_ai.tool.call.result"] ?? attrs["langfuse.observation.output"]
-      ) === "ok"
-    ) {
-      const reads =
-        successfulReads.get(span.trace_id) ?? new Map<string, string>()
-      reads.set(span.span_id, info.name)
-      successfulReads.set(span.trace_id, reads)
+    recognized.set(span, { name: info.name, derived: info.derived, native })
+  }
+
+  const mergedMarkers = new Set<T>()
+  const linkedNames = new Map<T, string>()
+  for (const [marker, { name, derived, native }] of recognized) {
+    if (!native || !derived || !marker.trace_id || !Array.isArray(marker.links))
+      continue
+    const byId = spansByTrace.get(marker.trace_id)
+    const sourceCallId = producerReadCallId(marker.attributes ?? {})
+    const matches = new Set<T>()
+    for (const link of marker.links) {
+      if (!link || typeof link !== "object") continue
+      const value = link as Record<string, unknown>
+      const targetSpanId = value.span_id || value.spanId
+      if (
+        (value.trace_id || value.traceId) !== marker.trace_id ||
+        typeof targetSpanId !== "string" ||
+        targetSpanId === marker.span_id
+      )
+        continue
+      const read = byId?.get(targetSpanId)
+      if (!read) continue
+      const info = recognized.get(read)
+      if (
+        sourceCallId
+          ? hasSuccessfulOutcome(marker) && isProducerRead(read, sourceCallId)
+          : info &&
+            !info.native &&
+            info.name === name &&
+            hasSuccessfulOutcome(read)
+      )
+        matches.add(read)
     }
+    if (matches.size !== 1) continue
+    mergedMarkers.add(marker)
+    if (sourceCallId) {
+      for (const read of matches) linkedNames.set(read, name)
+    }
+  }
+
+  for (const [read, name] of linkedNames) {
+    recognized.set(read, { name, derived: true, native: false })
+  }
+  for (const [span, { name, native }] of recognized) {
+    if (native) continue
+    const intervals = derivedIntervals.get(name) ?? []
+    intervals.push(spanIntervalMs(span))
+    derivedIntervals.set(name, intervals)
   }
   const counted: T[] = []
   const nativeSeen = new Set<string>()
-  for (const { span, name, derived, native } of recognized) {
+  for (const span of spans) {
+    const info = recognized.get(span)
+    if (!info || mergedMarkers.has(span)) continue
+    const { name, derived, native } = info
     if (native) {
       if (!derived) nativeSeen.add(name)
-      if (derived && Array.isArray(span.links) && span.links.length) {
-        const reads = span.trace_id ? successfulReads.get(span.trace_id) : null
-        if (
-          reads &&
-          span.links.some((link: unknown) => {
-            if (!link || typeof link !== "object") return false
-            const value = link as Record<string, unknown>
-            const targetTraceId = value.trace_id || value.traceId
-            const targetSpanId = value.span_id || value.spanId
-            return (
-              targetTraceId === span.trace_id &&
-              typeof targetSpanId === "string" &&
-              reads.get(targetSpanId) === name
-            )
-          })
-        )
-          continue
-      } else {
+      if (!(derived && Array.isArray(span.links) && span.links.length)) {
         const interval = spanIntervalMs(span)
         if (
           (derivedIntervals.get(name) ?? []).some((readInterval) =>
@@ -977,7 +1032,7 @@ export function resolveCountedSkillSpans<
     }
     counted.push(span)
   }
-  return { counted, failedReads, nativeSeen }
+  return { counted, linkedNames, failedReads, nativeSeen }
 }
 
 export interface SkillMarkdownParts {
