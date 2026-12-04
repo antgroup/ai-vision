@@ -55,6 +55,21 @@ const privacy = createOpenCodeRawEnvelope({
 assert.deepEqual(privacy.input, { sessionID: 'ses-private', message: '[REDACTED]' });
 assert.deepEqual(privacy.redaction, { applied: true, fields: 1 });
 
+for (const verified of [true, false]) {
+  const envelope = createOpenCodeRawEnvelope({
+    hook: 'command.execute.before',
+    collectionMode: 'privacy',
+    correlation: { sessionId: 'ses-private' },
+    input: { sessionID: 'ses-private', command: 'sunny', arguments: 'sensitive', nested: { command: 'hidden' }, __skillCommand: verified },
+    output: { parts: [{ text: 'secret skill body', command: 'hidden' }] },
+  });
+  assert.deepEqual(envelope.input, {
+    sessionID: 'ses-private', command: verified ? 'sunny' : '[REDACTED]', arguments: '[REDACTED]',
+    nested: { command: '[REDACTED]' }, __skillCommand: verified,
+  });
+  assert.deepEqual(envelope.output, { parts: [{ text: '[REDACTED]', command: '[REDACTED]' }] });
+}
+
 const migrated = migrateOpenCodeReplayRecord({
   version: 1,
   timestamp: '2026-07-21T00:00:00.000Z',

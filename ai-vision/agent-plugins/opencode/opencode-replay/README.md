@@ -56,6 +56,10 @@ In `privacy` mode, replay-critical identifiers and structure remain available
 for offline reconstruction while content-bearing strings are replaced before
 the envelope is written. `redaction.fields` counts replacements and
 `redaction.applied` is true exactly when that count is non-zero.
+In `command.execute.before`, the recorder keeps the name only when OpenCode
+resolves the command source to a Skill. Arguments and Skill text stay redacted.
+Older privacy records with a verified Skill marker can recover the name from
+the completion event when its assistant message identifies a single matching turn.
 
 ```bash
 opencode-replay session_parent.jsonl session_child.jsonl --otel spans_subagent.jsonl

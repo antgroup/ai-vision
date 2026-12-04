@@ -302,6 +302,7 @@ export function createHooks(
     /** Internal replay timestamp; absent from live OpenCode payloads. */
     __observedAt?: string;
     __skillCommand?: boolean;
+    __completionMessageID?: string;
   }): Promise<void> => {
     try {
       if (!signalRuntime.tracesEnabled) return;
@@ -315,6 +316,7 @@ export function createHooks(
       const pending = {
         name: command,
         arguments: args,
+        completionMessageId: input.__completionMessageID,
         startedAt,
         sequence: ++sessionState.commandSequence,
         ...(activeTurn ? {
@@ -348,13 +350,19 @@ export function createHooks(
         return;
       }
 
-      let pendingIndex = sessionState?.pendingCommands.findIndex(candidate => (
-        candidate.name === commandName && (candidate.arguments ?? '') === (args ?? '')
-      )) ?? -1;
+      const candidates = sessionState?.pendingCommands ?? [];
+      const sameUnboundName = (candidate: (typeof candidates)[number]): boolean =>
+        !candidate.completionMessageId && candidate.name === commandName;
+      let pendingIndex = candidates.findIndex(candidate =>
+        candidate.completionMessageId && candidate.completionMessageId === messageID && candidate.name === commandName);
       if (pendingIndex < 0) {
-        pendingIndex = sessionState?.pendingCommands.findIndex(candidate => candidate.name === commandName) ?? -1;
+        pendingIndex = candidates.findIndex(candidate =>
+          sameUnboundName(candidate) && (candidate.arguments ?? '') === (args ?? ''));
       }
-      const pending = pendingIndex >= 0 ? sessionState?.pendingCommands.splice(pendingIndex, 1)[0] : undefined;
+      if (pendingIndex < 0) {
+        pendingIndex = candidates.findIndex(sameUnboundName);
+      }
+      const pending = pendingIndex >= 0 ? candidates.splice(pendingIndex, 1)[0] : undefined;
       if (!pending) return;
       const parentCtx = pending.turnContext
         ?? activeTurn?.turnContext

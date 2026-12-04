@@ -37,6 +37,33 @@ assert.equal(eventCalls, 1);
 assert.equal(toolCalls, 2);
 assert.equal(commandCalls, 1);
 
+const oldStart = (sessionID: string, verified: boolean) => ({
+  version: 1, session: sessionID, hook: 'command.execute.before', collectionMode: 'privacy',
+  input: { sessionID, command: '[REDACTED]', arguments: '[REDACTED]', __skillCommand: verified },
+});
+const replayEvent = (sessionID: string, type: string, properties: Record<string, unknown>) => ({
+  version: 1, session: sessionID, hook: `event.${type}`, input: { type, properties: { sessionID, ...properties } },
+});
+const message = (sessionID: string, id: string, role: string) =>
+  replayEvent(sessionID, 'message.updated', { info: { id, role } });
+const completion = (sessionID: string, messageID: string, name = 'sunny') =>
+  replayEvent(sessionID, 'command.executed', { messageID, name });
+const redacted = decodeTranscriptText([
+  oldStart('scope', true), message('scope', 'user-a', 'user'), message('scope', 'assistant-a', 'assistant'),
+  oldStart('scope', false), message('scope', 'user-b', 'user'), message('scope', 'assistant-b', 'assistant'),
+  completion('scope', 'assistant-b'), completion('different-session', 'assistant-a', 'other'),
+  completion('scope', 'assistant-a'), completion('scope', 'assistant-a'),
+  oldStart('scope', true), oldStart('scope', false), message('scope', 'user-c', 'user'),
+  message('scope', 'assistant-c', 'assistant'), completion('scope', 'assistant-c'),
+  oldStart('scope', true), message('scope', 'user-d', 'user'), message('scope', 'assistant-d', 'assistant'),
+  completion('scope', 'assistant-d'), completion('scope', 'assistant-d', 'different-name'),
+  oldStart('scope', true), message('scope', 'user-e', 'user'), completion('scope', 'user-e'),
+].map(entry => JSON.stringify(entry)).join('\n'));
+const starts = redacted.filter(entry => entry.hook === 'command.execute.before').map(entry => entry.input);
+assert.deepEqual(starts, [{
+  ...oldStart('scope', true).input, command: 'sunny', __completionMessageID: 'assistant-a',
+}, ...Array.from({ length: 5 }, () => oldStart('scope', false).input)]);
+
 assert.throws(() => decodeTranscriptText('', 'empty.jsonl'), /empty/);
 assert.throws(() => decodeTranscriptText('{', 'bad.jsonl'), /bad\.jsonl:1/);
 assert.throws(() => decodeTranscriptText(JSON.stringify({ version: 2, hook: 'chat.message' }), 'future.jsonl'), /version 2/);

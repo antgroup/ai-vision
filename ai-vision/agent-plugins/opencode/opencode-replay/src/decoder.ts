@@ -190,7 +190,82 @@ export function decodeTranscriptText(text: string, file = '<transcript>'): Decod
   }
 
   if (entries.length === 0) throw new Error(`${file}: transcript is empty`);
+  restoreRedactedSkillCommands(entries);
   return entries;
+}
+
+interface RedactedSkillTurn {
+  entry: DecodedTranscriptEntry;
+  completion?: { messageId: string; name: string };
+  ambiguous?: boolean;
+}
+
+interface SkillReplaySession {
+  starts: Array<DecodedTranscriptEntry | undefined>;
+  userMessages: Set<string>;
+  assistantTurns: Map<string, RedactedSkillTurn | undefined>;
+  turn?: RedactedSkillTurn;
+}
+
+function restoreRedactedSkillCommands(entries: DecodedTranscriptEntry[]): void {
+  const isRedactedSkillStart = (entry: DecodedTranscriptEntry): boolean => {
+    const input = objectValue(entry.input);
+    return entry.hook === 'command.execute.before' && entry.collectionMode === 'privacy'
+      && input?.command === '[REDACTED]' && input.__skillCommand === true;
+  };
+  if (!entries.some(isRedactedSkillStart)) return;
+
+  const sessions = new Map<string, SkillReplaySession>();
+  const turns: RedactedSkillTurn[] = [];
+
+  for (const entry of entries) {
+    const input = objectValue(entry.input);
+    const properties = objectValue(input?.properties);
+    const info = objectValue(properties?.info);
+    const sessionId = entry.session ?? requiredString(input, 'sessionID')
+      ?? requiredString(properties, 'sessionID') ?? requiredString(info, 'sessionID');
+    if (!sessionId) continue;
+    let session = sessions.get(sessionId);
+    if (!session) {
+      session = { starts: [], userMessages: new Set(), assistantTurns: new Map() };
+      sessions.set(sessionId, session);
+    }
+
+    if (entry.hook === 'command.execute.before') {
+      const redactedSkill = isRedactedSkillStart(entry);
+      session.starts.push(redactedSkill ? entry : undefined);
+      if (redactedSkill) entry.input = { ...input, __skillCommand: false };
+    } else if (entry.hook === 'event.message.updated') {
+      const id = requiredString(info, 'id');
+      if (!id) continue;
+      if (info?.role === 'user' && !session.userMessages.has(id)) {
+        session.userMessages.add(id);
+        const [start] = session.starts;
+        session.turn = session.starts.length === 1 && start
+          ? { entry: start } : undefined;
+        session.starts.length = 0;
+        if (session.turn) turns.push(session.turn);
+      } else if (info?.role === 'assistant' && !session.assistantTurns.has(id)) {
+        session.assistantTurns.set(id, session.turn);
+      }
+    } else if (entry.hook === 'event.command.executed') {
+      const id = requiredString(properties, 'messageID');
+      const name = requiredString(properties, 'name');
+      const turn = id ? session.assistantTurns.get(id) : undefined;
+      if (turn && id && name && name !== '[REDACTED]') {
+        if (!turn.completion) turn.completion = { messageId: id, name };
+        else if (turn.completion.messageId !== id || turn.completion.name !== name) turn.ambiguous = true;
+      }
+    }
+  }
+
+  for (const { entry, completion, ambiguous } of turns) {
+    if (!completion || ambiguous) continue;
+    entry.input = {
+      ...objectValue(entry.input), command: completion.name,
+      __skillCommand: true, __completionMessageID: completion.messageId,
+    };
+  }
 }
 
 export function decodeTranscriptFile(file: string): DecodedTranscriptEntry[] {
