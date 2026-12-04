@@ -1,4 +1,4 @@
-import type { CollectionMode } from 'observ-opencode/core';
+import { nativeSkillLoadName, type CollectionMode } from 'observ-opencode/core';
 
 export const OPENCODE_RAW_REPLAY_VERSION = 2 as const;
 
@@ -102,6 +102,14 @@ export function createOpenCodeRawEnvelope(
   const preserveSkillCommand = options.hook === 'command.execute.before'
     && (options.input as { __skillCommand?: unknown } | null)?.__skillCommand === true;
   const input = sanitize(options.input, options.collectionMode, preserveSkillCommand);
+  if (options.hook === 'tool.execute.after' && options.collectionMode === 'privacy'
+    && options.input && typeof options.input === 'object' && input.value && typeof input.value === 'object') {
+    const raw = options.input as Record<string, unknown>;
+    const sanitized = input.value as Record<string, unknown>;
+    delete sanitized.__loadedSkill;
+    const name = typeof raw.tool === 'string' ? nativeSkillLoadName(raw.tool, raw.args, options.output) : undefined;
+    if (name) sanitized.__loadedSkill = { name };
+  }
   const context = sanitize(options.context, options.collectionMode);
   const output = sanitize(options.output, options.collectionMode);
   const rawError = options.error instanceof Error

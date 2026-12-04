@@ -798,8 +798,9 @@ export function createHooks(
     'tool.execute.after': async (
       input: { tool: string; sessionID: string; callID: string; args: unknown },
       output: { title: string; output: string; metadata: unknown },
+      replayedSkillName?: string,
     ): Promise<void> => {
-      await handleToolExecuteAfter(ctx, input, output);
+      await handleToolExecuteAfter(ctx, input, output, replayedSkillName);
       if (input.tool !== 'task' || !output.metadata || typeof output.metadata !== 'object') return;
       const metadata = output.metadata as Record<string, unknown>;
       const childSessionId = [metadata.sessionId, metadata.sessionID]

@@ -301,7 +301,12 @@ export async function dispatchTranscriptEntry(
     const input = entry.hook === 'command.execute.before' && entry.timestamp && objectValue(entry.input)
       ? { ...objectValue(entry.input), __observedAt: entry.timestamp }
       : entry.input;
-    await handler(input, entry.output);
+    if (entry.hook === 'tool.execute.after' && entry.version === 2 && entry.collectionMode === 'privacy') {
+      const recordedSkill = objectValue(objectValue(input)?.__loadedSkill);
+      await handler(input, entry.output, requiredString(recordedSkill, 'name'));
+    } else {
+      await handler(input, entry.output);
+    }
   } catch (error) {
     throw new Error(
       `${context(file, entry.line, entry.hook)}: hook execution failed: ${error instanceof Error ? error.message : error}`,

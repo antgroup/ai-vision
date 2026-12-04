@@ -344,6 +344,11 @@ async function generatePrivacyRun(): Promise<void> {
     { tool: 'bash', sessionID, callID, args: { command: 'echo PRIVATE_TOOL_ARG_SENTINEL', name: 'PRIVATE_NAME_SENTINEL', id: 'PRIVATE_ID_SENTINEL' } },
     { title: 'bash', output: 'PRIVATE_TOOL_OUTPUT_SENTINEL: command output', metadata: { error: 'PRIVATE_ERROR_SENTINEL: tool error', exit: 2 } },
   );
+  await toolAfter(
+    { tool: 'sKiLl', sessionID, callID: 'privacy-native-skill', args: { name: 'weather' } },
+    { title: 'Loaded skill: weather', output: '<skill_content name="weather">\nPRIVATE_SKILL_BODY_SENTINEL\n</skill_content>',
+      metadata: { name: 'weather', dir: '/skills/PRIVATE_SKILL_BODY_SENTINEL' } },
+  );
   await event({ event: { type: 'message.part.updated', properties: { sessionID, part: {
     id: 'privacy_tool_part_end',
     sessionID,
@@ -416,6 +421,11 @@ function assertGeneratedTranscriptStructure(): void {
   assert.equal(command?.input?.command, 'sunny');
   assert.equal(command?.input?.arguments, '[REDACTED]');
   assert.equal(command?.output?.parts[0].text, '[REDACTED]');
+  const native = entries.find(entry => entry.hook === 'tool.execute.after' && entry.input?.callID === 'privacy-native-skill');
+  assert.equal(native?.input?.__loadedSkill?.name, 'weather');
+  assert.equal(native?.input?.args?.name, '[REDACTED]');
+  assert.equal(native?.output?.metadata?.dir, '[REDACTED]');
+  assert.equal(native?.output?.output, '[REDACTED]');
 
   for (const entry of entries) {
     assert.equal(entry.collectionMode, 'privacy', `${entry.hook} should mark collectionMode=privacy`);
@@ -611,6 +621,9 @@ async function assertGeneratedTranscriptReplayable(transcriptFile: string): Prom
   assert.ok(parseJsonl(replayedSpans).length >= 3, 'replayed generated transcript should produce meaningful spans');
   assert.ok(parseJsonl(replayedEvents).length >= 3, 'replayed generated transcript should produce meaningful events');
   assert.equal(normalizedSpans(replayedSpans).filter(span => (span as { name: string }).name === 'execute_tool skill sunny').length, 1);
+  assert.equal(normalizedSpans(replayedSpans).filter(span => (span as { attributes: Attr[] }).attributes.some(
+    attribute => attribute.key === 'agentic.tool.name' && attrValue(attribute) === 'weather',
+  )).length, 1);
   assertNormalizedLiveReplayEquality(replayedSpans, replayedEvents);
 }
 

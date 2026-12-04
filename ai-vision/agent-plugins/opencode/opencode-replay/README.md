@@ -63,6 +63,9 @@ the completion event when its assistant message identifies a single matching tur
 Replay combines and orders timestamped inputs before restoring the name, so the
 start and completion can be in separate files. Equal timestamps follow input
 file and line order.
+For successful native Skill loads, new privacy recordings keep only the verified
+Skill name for classification. The loader's output, directory, and arguments remain redacted.
+Older native load records without that evidence are not inferred to be Skills.
 
 ```bash
 opencode-replay session_parent.jsonl session_child.jsonl --otel spans_subagent.jsonl
