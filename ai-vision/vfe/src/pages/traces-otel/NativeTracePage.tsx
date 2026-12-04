@@ -385,6 +385,7 @@ export default function NativeTracePage({
     setView(newView)
     if (newView === "session" && limit > 50) setLimit(50)
     setPage(1)
+    return supported
   }
 
   const switchView = (newView: TraceViewMode) => {
@@ -403,7 +404,7 @@ export default function NativeTracePage({
     sourceWindow?: NonNullable<NativeTracePageProps["selectedTraceTimeRange"]>
   ) => {
     setFocusSpanId(spanId ?? null)
-    changeView("trace")
+    const traceFilters = changeView("trace")
     detailNavigation.openRelated({ kind: "trace", id: traceId })
     const startMs = createdAt ? Date.parse(createdAt) : Number.NaN
     onTraceSelect?.(
@@ -411,7 +412,8 @@ export default function NativeTracePage({
       Number.isFinite(startMs) ? startMs : undefined,
       undefined,
       sourceWindow,
-      spanId
+      spanId,
+      traceFilters
     )
   }
 
@@ -2205,8 +2207,15 @@ export default function NativeTracePage({
               }}
               onNavigateToTrace={(traceId, startMs, endMs) => {
                 setIsSessionFullscreen(false)
-                changeView("trace")
-                onTraceSelect?.(traceId, startMs, endMs, sessionTimeRange)
+                const traceFilters = changeView("trace")
+                onTraceSelect?.(
+                  traceId,
+                  startMs,
+                  endMs,
+                  sessionTimeRange,
+                  undefined,
+                  traceFilters
+                )
                 detailNavigation.openRelated({ kind: "trace", id: traceId })
               }}
             />

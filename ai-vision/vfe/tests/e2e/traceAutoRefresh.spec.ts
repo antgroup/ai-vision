@@ -576,11 +576,27 @@ for (const source of ["signoz", "langfuse"] as const) {
     const { listRequests, detailRequests } = await openTraceList(
       page,
       source,
-      { view: "session", range: "3h" },
+      {
+        view: "session",
+        range: "3h",
+        status: "error",
+        min_duration_ms: "12000",
+        min_trace_count: "1",
+        min_total_tokens: "800",
+      },
       true
     )
     await expect(resultRow(page, 1)).toBeVisible()
     const first = listRequests[0]
+    if (source === "signoz") {
+      expect(first).toMatchObject({
+        env: "fixture",
+        session_status: "error",
+        min_duration_ms: 12000,
+        min_trace_count: 1,
+        min_total_tokens: 800,
+      })
+    }
     const timestamp = new Date(Date.parse(first.from) + 5000).toISOString()
     const sessionId = "list-result-1"
     await page.route("**/session/list-result-1/detail?**", (route) =>
@@ -704,12 +720,32 @@ for (const source of ["signoz", "langfuse"] as const) {
       const url = new URL(frame.url())
       if (url.searchParams.get("traceId") === trace.traceId) traceUrls.push(url)
     })
+    const listPredicates: unknown[] = []
+    const listPrefix = source === "signoz" ? "signoz" : "lf"
+    page.on("request", (request) => {
+      if (
+        !new URL(request.url()).pathname.endsWith(`/${listPrefix}/traces/list`)
+      )
+        return
+      const body = request.postDataJSON()
+      listPredicates.push(source === "signoz" ? body.filters : body.env)
+    })
     await turn.click()
     await expect.poll(() => detailRequests.length).toBeGreaterThan(0)
-    expect(traceUrls[0]?.searchParams.has("view")).toBe(false)
-    expect(traceUrls[0]?.searchParams.has("sessionId")).toBe(false)
-    expect(traceUrls[0]?.searchParams.has("session_from")).toBe(false)
-    expect(traceUrls[0]?.searchParams.has("session_to")).toBe(false)
+    const firstTraceParams = traceUrls[0]?.searchParams
+    expect(firstTraceParams?.get("env")).toBe("fixture")
+    for (const key of [
+      "view",
+      "sessionId",
+      "session_from",
+      "session_to",
+      "status",
+      "min_duration_ms",
+      "min_trace_count",
+      "min_total_tokens",
+    ]) {
+      expect(firstTraceParams?.get(key), key).toBeNull()
+    }
     if (source === "langfuse") {
       const heading = page
         .getByRole("dialog")
@@ -747,8 +783,23 @@ for (const source of ["signoz", "langfuse"] as const) {
     await expect(page).toHaveURL(
       (url) => url.searchParams.get("trace_from") === params.get("trace_from")
     )
+    await expect.poll(() => listPredicates.length).toBeGreaterThan(0)
+    const expectedPredicates =
+      source === "signoz"
+        ? [{ field: "environment", op: "=", value: "fixture" }]
+        : "fixture"
+    for (const predicates of listPredicates) {
+      expect(predicates).toEqual(expectedPredicates)
+    }
     await page.keyboard.press("Escape")
     await expect(turn).toBeVisible()
+    await expect(page).toHaveURL(
+      (url) =>
+        url.searchParams.get("sessionId") === sessionId &&
+        url.searchParams.get("session_from") === first.from &&
+        url.searchParams.get("session_to") === first.to &&
+        url.searchParams.get("env") === "fixture"
+    )
     if (source === "signoz") await expect(marker).toBeVisible()
   })
 

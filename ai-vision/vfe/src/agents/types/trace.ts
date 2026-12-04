@@ -15,6 +15,7 @@ import type {
   LangfuseTrace,
   LangfuseTraceDetail,
   LangfuseObservation,
+  TraceListFilters,
   TraceQueryTimeRange,
 } from "./langfuse"
 
@@ -41,7 +42,8 @@ export interface TracePageContext {
     startOrWindow?: number | Required<TraceQueryTimeRange>,
     endMs?: number | null,
     sourceWindow?: TraceQueryTimeRange | null,
-    focusSpanId?: string
+    focusSpanId?: string,
+    listFilters?: TraceListFilters
   ) => void
   onTraceDeselect?: () => void
 }

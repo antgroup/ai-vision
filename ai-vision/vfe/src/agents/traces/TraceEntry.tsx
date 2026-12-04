@@ -31,7 +31,10 @@ import { SpaceAgentGuard } from "@/components/error/SpaceAgentGuard"
 import { useAgent } from "@/contexts/AgentContext"
 import { useSpace } from "@/contexts/SpaceContext"
 import { useTimeFilter } from "@/contexts/TimeFilterContext"
-import type { TraceQueryTimeRange } from "@/agents/types/langfuse"
+import type {
+  TraceListFilters,
+  TraceQueryTimeRange,
+} from "@/agents/types/langfuse"
 import { getPresetTimeWindow } from "@/lib/timeFilter"
 import { resolveRuntimeType, resolveTraceConfig } from "@/agents/registry"
 import { resolveCapabilities } from "@/agents/registry/capabilities"
@@ -44,6 +47,7 @@ import {
   createLatestSearchParams,
   computeTraceDetailTimeWindow,
   computeTraceTimeWindow,
+  syncTraceListFilterParams,
 } from "@/agents/traces/sofaTraceTime"
 
 import { resolveTraceSource, type TraceSource } from "./sourceSelection"
@@ -194,7 +198,8 @@ function TraceContent() {
       startOrWindow?: number | Required<TraceQueryTimeRange>,
       endMs?: number | null,
       sourceWindow?: TraceQueryTimeRange | null,
-      focusSpanId?: string
+      focusSpanId?: string,
+      listFilters?: TraceListFilters
     ) => {
       const inferredWindow =
         typeof startOrWindow === "object"
@@ -228,6 +233,7 @@ function TraceContent() {
           next.delete("session_from")
           next.delete("session_to")
           next.delete("view")
+          if (listFilters) syncTraceListFilterParams(next, listFilters)
           next.set("traceId", traceId)
           if (focusSpanId) next.set("focus_span", focusSpanId)
           else next.delete("focus_span")

@@ -188,6 +188,13 @@ export function syncTraceViewSearchParams(
     params.delete("query_search_keyword")
   }
 
+  syncTraceListFilterParams(params, filters)
+}
+
+export function syncTraceListFilterParams(
+  params: URLSearchParams,
+  filters?: TraceListFilters
+) {
   // 多维筛选同步：env / scene / username 单值，tags 逗号分隔多值
   // （tag 值内含 , 时逐值 encodeURIComponent 后再 join，避免分隔符歧义）。
   syncScalarFilter(params, "env", filters?.env)
