@@ -145,15 +145,7 @@ sequenceDiagram
 4. **Target changes.** Consult only the current verified target's key. Evaluate a different release independently. After rollback, removal or verification failure, hide any obsolete target's badge. A fresh browser evaluates the first-display condition using current evidence.
 5. **Interaction.** Click, Enter and Space open the popover. Copy command copies the full command and shows **Copied** on success. Escape and outside clicks close the popover. **Dismiss notice** hides the badge for this target. Use the existing localization framework for labels and actions.
 
-**Local UI preview with simulated run data.** The three captures come from the connected Codex card. The preview uses earlier hint text. The proposed hint asks users to run the local command to check whether a newer version is available.
-
-![First notice on the connected Codex card](assets/collector-update/01-notice.png)
-
-![Open popover showing latest run 0.3.17, available version 0.3.19 and the local command](assets/collector-update/02-open.png)
-
-![After refreshing the same browser with a 0.3.19 run, both versions match and the notice still opens](assets/collector-update/03-new-trace.png)
-
-In this preview, copying placed the full command on the clipboard. Dismissing the target and reloading hid the badge while the connected card remained visible.
+The [PR description](https://github.com/antgroup/ai-vision/pull/172) shows three local UI prototype states using synthetic run data under **Screenshots and interaction**.
 
 ### 3.3 CLI and installer
 
@@ -241,7 +233,7 @@ Generate this reserved key at response time, disregard any caller-supplied value
 | Other CLI outcomes | Verify a portable package, missing host artifact, architecture mismatch, older installer and a local version ahead of the deployment. Indeterminate checks exit 1 and invalid arguments exit 2. |
 | Release boundary | Check numeric ordering across 0.3.9 and 0.3.10. The existing CI merge rejects Windows 0.3.19 and Mac 0.3.18 fragments for the same collector. |
 
-The screenshots in section 3.2 illustrate the UI using synthetic data. End-to-end verification with real telemetry and released artifacts is an implementation acceptance step.
+End-to-end verification with real telemetry and released artifacts is an implementation acceptance step.
 
 ## 7. Follow-up
 
