@@ -217,6 +217,37 @@ test("Graph reset clears a custom width when the desktop panes are constrained",
   expect(unexpected).toEqual([])
 })
 
+test("holding the separator through a container resize preserves the saved width", async ({
+  page,
+}) => {
+  await prepare(page)
+  await page.addInitScript(() =>
+    localStorage.setItem("aivision.trace.split.v1.tree", "60")
+  )
+  const unexpected = await publicTrace(page)
+  const tree = page.getByTestId("trace-tree-pane")
+  const handle = page.locator('[data-trace-detail-resize="true"]')
+  const split = page.locator('[data-trace-detail-split="true"]')
+  await handle.hover()
+  const initial = await width(tree)
+  await page.mouse.down()
+  await split.evaluate((el) => {
+    el.style.maxWidth = "730px"
+  })
+  await expect.poll(() => width(tree)).toBeLessThan(325)
+  await page.mouse.up()
+  expect(
+    await page.evaluate(() =>
+      localStorage.getItem("aivision.trace.split.v1.tree")
+    )
+  ).toBe("60")
+  await split.evaluate((el) => el.style.removeProperty("max-width"))
+  await expect
+    .poll(async () => Math.abs((await width(tree)) - initial))
+    .toBeLessThan(3)
+  expect(unexpected).toEqual([])
+})
+
 test("resize limits, stacked layout and fullscreen preserve content and desktop preference", async ({
   page,
 }, testInfo) => {

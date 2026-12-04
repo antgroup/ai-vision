@@ -16,6 +16,7 @@ import {
 import { cn } from "@/lib/utils"
 
 type ViewMode = "tree" | "graph" | "timeline"
+type SplitDrag = { pointerId: number; clientX: number; width?: number }
 const DEFAULT_LEFT: Record<ViewMode, number> = {
   tree: 35,
   graph: 60,
@@ -46,6 +47,14 @@ function readLayout(
   return { [navigationId]: left, [detailId]: 100 - left }
 }
 
+function saveWidth(view: ViewMode, width: number) {
+  try {
+    localStorage.setItem(storageKey(view), String(width))
+  } catch {
+    // Resizing still works without persistence.
+  }
+}
+
 /** Keep both panes mounted during resizing so selection, scroll and graph zoom survive. */
 export function TraceDetailLayout({
   viewMode,
@@ -71,13 +80,15 @@ export function TraceDetailLayout({
   const detailId = `${id}-detail`
   const group = useRef<GroupImperativeHandle>(null)
   const element = useRef<HTMLDivElement>(null)
-  const interaction = useRef<"pointer" | "keyboard" | null>(null)
+  const activeDrag = useRef<SplitDrag | null>(null)
+  const keyboard = useRef(false)
   const [initialLayout] = useState(() =>
     readLayout(viewMode, navigationId, detailId)
   )
 
   useLayoutEffect(() => {
-    interaction.current = null
+    activeDrag.current = null
+    keyboard.current = false
     const restore = () => {
       const left = callListOpen ? (filtersExpanded ? 45 : 35) : 0
       group.current?.setLayout(
@@ -95,43 +106,49 @@ export function TraceDetailLayout({
       pending = true
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
-        if (interaction.current) return
+        if (activeDrag.current || keyboard.current) return
         pending = false
         restore()
       })
     }
-    const finish = (event: Event) => {
-      const kind = event.type === "keydown" ? "keyboard" : "pointer"
-      if (interaction.current !== kind) return
-      interaction.current = null
+    const finishPointer = (event: PointerEvent) => {
+      const drag = activeDrag.current
+      if (!drag || drag.pointerId !== event.pointerId) return
+      if (event.type === "pointerup" && drag.width !== undefined)
+        saveWidth(viewMode, drag.width)
+      activeDrag.current = null
+      if (pending) schedule()
+    }
+    const move = (event: PointerEvent) => {
+      const drag = activeDrag.current
+      if (!drag || drag.pointerId !== event.pointerId) return
+      if (!event.buttons) return finishPointer(event)
+      if (drag.clientX === event.clientX) return
+      drag.clientX = event.clientX
+      // The document handler has applied this movement. A later container
+      // resize can clamp the group again before the pointer is released.
+      drag.width = group.current?.getLayout()[navigationId]
+    }
+    const finishKey = () => {
+      if (!keyboard.current) return
+      keyboard.current = false
       if (pending) schedule()
     }
     const observer = new ResizeObserver(schedule)
     if (element.current) observer.observe(element.current)
-    // The panel library commits pointer/keyboard changes before these bubble
-    // listeners. A click, cancelled pointer, or clamped key may commit nothing.
-    window.addEventListener("pointerup", finish)
-    window.addEventListener("pointercancel", finish)
-    window.addEventListener("keydown", finish)
+    window.addEventListener("pointermove", move)
+    window.addEventListener("pointerup", finishPointer, true)
+    window.addEventListener("pointercancel", finishPointer, true)
+    window.addEventListener("keydown", finishKey)
     return () => {
       observer.disconnect()
       cancelAnimationFrame(frame)
-      window.removeEventListener("pointerup", finish)
-      window.removeEventListener("pointercancel", finish)
-      window.removeEventListener("keydown", finish)
+      window.removeEventListener("pointermove", move)
+      window.removeEventListener("pointerup", finishPointer, true)
+      window.removeEventListener("pointercancel", finishPointer, true)
+      window.removeEventListener("keydown", finishKey)
     }
   }, [viewMode, narrow, callListOpen, filtersExpanded, navigationId, detailId])
-
-  function remember(layout: Layout) {
-    // Ignore automatic constraint adjustments (fullscreen, viewport or orientation).
-    // Only deliberate pointer/keyboard resizing should replace the desktop preference.
-    if (narrow || !interaction.current) return
-    try {
-      localStorage.setItem(storageKey(viewMode), String(layout[navigationId]))
-    } catch {
-      // Resizing still works without persistence.
-    }
-  }
 
   return (
     <ResizablePanelGroup
@@ -140,7 +157,9 @@ export function TraceDetailLayout({
       defaultLayout={initialLayout}
       orientation={narrow ? "vertical" : "horizontal"}
       disabled={narrow}
-      onLayoutChanged={remember}
+      onLayoutChanged={(layout) => {
+        if (keyboard.current) saveWidth(viewMode, layout[navigationId])
+      }}
       resizeTargetMinimumSize={{ fine: 8, coarse: 24 }}
       className={cn(
         "min-h-0 min-w-0 flex-1 max-lg:touch-auto!",
@@ -172,22 +191,34 @@ export function TraceDetailLayout({
         }
         withHandle
         disableDoubleClick
-        onPointerDownCapture={() => {
-          interaction.current = "pointer"
+        onPointerDownCapture={(event) => {
+          if (
+            narrow ||
+            activeDrag.current ||
+            !event.isPrimary ||
+            event.button !== 0
+          )
+            return
+          activeDrag.current = {
+            pointerId: event.pointerId,
+            clientX: event.clientX,
+          }
         }}
         onKeyDownCapture={(event) => {
           if (
+            !narrow &&
             ["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(
               event.key
             )
           ) {
-            interaction.current = "keyboard"
+            keyboard.current = true
           }
         }}
         onDoubleClick={() => {
           // The default can be clamped to the current width. Reset the
           // preference even if setLayout does not emit a change.
-          interaction.current = null
+          activeDrag.current = null
+          keyboard.current = false
           try {
             localStorage.removeItem(storageKey(viewMode))
           } catch {

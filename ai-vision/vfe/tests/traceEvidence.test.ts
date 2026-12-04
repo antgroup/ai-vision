@@ -329,23 +329,42 @@ test("queued split restoration respects a new drag, keyboard resize, and cancell
   const { TraceDetailLayout } = harness.load<{ TraceDetailLayout: Component }>(
     "components/traces-otel/TraceDetailLayout.tsx"
   )
+  const pointer = {
+    pointerId: 7,
+    clientX: 250,
+    button: 0,
+    buttons: 1,
+    isPrimary: true,
+  }
+  const dispatchPointer = (
+    type: string,
+    clientX: number,
+    pointerId = pointer.pointerId
+  ) =>
+    events.dispatchEvent(
+      Object.assign(new Event(type), { ...pointer, pointerId, clientX })
+    )
+  let width = 41
   const tree = TraceDetailLayout({ viewMode: "tree", callListOpen: true })
   const group = uiElements(tree, "ResizablePanelGroup")[0].props as {
     groupRef: { current: unknown }
     onLayoutChanged: (layout: Record<string, number>) => void
   }
   const handle = uiElements(tree, "ResizableHandle")[0].props as {
-    onPointerDownCapture: () => void
+    onPointerDownCapture: (event: typeof pointer) => void
     onKeyDownCapture: (event: { key: string }) => void
   }
   const restored: number[] = []
   group.groupRef.current = {
+    getLayout: () => ({ "split-navigation": width }),
     setLayout: (layout: Record<string, number>) =>
       restored.push(layout["split-navigation"]),
   }
   cleanups.unshift(effect())
-  const commit = (percent: number) =>
+  const commit = (percent: number) => {
+    width = percent
     group.onLayoutChanged({ "split-navigation": percent })
+  }
   for (const [kind, event, percent] of [
     ["pointer", "pointerup", 50],
     ["keyboard", "keydown", 55],
@@ -354,13 +373,25 @@ test("queued split restoration respects a new drag, keyboard resize, and cancell
   ] as const) {
     const previous = storage.get("aivision.trace.split.v1.tree")
     onResize()
-    if (kind === "pointer") handle.onPointerDownCapture()
+    if (kind === "pointer") handle.onPointerDownCapture(pointer)
     else handle.onKeyDownCapture({ key: "ArrowRight" })
     const count = restored.length
     frame()
     assert.equal(restored.length, count)
-    if (percent !== null) commit(percent)
-    events.dispatchEvent(new Event(event))
+    if (kind === "pointer") {
+      commit(percent ?? 42)
+      dispatchPointer("pointermove", pointer.clientX)
+      if (percent !== null || event === "pointercancel")
+        dispatchPointer("pointermove", 300)
+      dispatchPointer("pointermove", 360, 8)
+      dispatchPointer("pointerup", 360, 8)
+      // A container resize updates the layout even when the pointer stays still.
+      commit(44)
+      dispatchPointer(event, percent === null ? 250 : 300)
+    } else {
+      commit(percent)
+      events.dispatchEvent(new Event(event))
+    }
     frame()
     assert.equal(
       storage.get("aivision.trace.split.v1.tree"),
