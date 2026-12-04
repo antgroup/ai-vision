@@ -19,6 +19,7 @@ import {
   formatWholeSecondNanoDuration,
   nanoDurationMs,
   formatUsage,
+  parseTags,
 } from "../src/components/traces-otel/format.ts"
 import {
   nativeUiHarness as baseNativeUiHarness,
@@ -50,6 +51,19 @@ function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     ...boundaries,
   })
 }
+
+test("redacted trace tags never count as visible tags", () => {
+  assert.deepEqual(parseTags("[REDACTED]"), [])
+  assert.deepEqual(parseTags('"[REDACTED]"'), [])
+  assert.deepEqual(parseTags('["[REDACTED]", "skill:weather"]'), [
+    "skill:weather",
+  ])
+  assert.deepEqual(
+    parseTags(["[REDACTED]", "skill:weather", "label:[REDACTED]"]),
+    ["skill:weather", "label:[REDACTED]"]
+  )
+  assert.deepEqual(parseTags("mcp:list"), ["mcp:list"])
+})
 
 test("native trace duration carries rounded seconds into the next minute", () => {
   assert.equal(formatDurationMs(419960), "7m")

@@ -631,6 +631,7 @@
     "allAgents": "すべてのエージェント",
     "ecosystem": "エージェント開発フレームワーク",
     "thirdParty": "サードパーティー",
+    "service": "共有サービス",
     "noAgent": "エージェントがありません"
   },
   "hint": {
@@ -2490,7 +2491,7 @@
       "read": "読み取りキー",
       "query": "クエリ",
       "create": "クエリキーを作成",
-      "adminCreateOnly": "キーを作成できるのは管理者のみです",
+      "adminCreateOnly": "キーを作成する権限がありません",
       "adminOperateOnly": "この操作は管理者のみ実行できます",
       "loadFailed": "クエリキーを読み込めませんでした",
       "empty": "API キーがありません",
@@ -2800,17 +2801,32 @@
         "sourceMode": "ソースからインストール",
         "hermesEnvironment": "<repo> をリポジトリのパスに置き換え、Hermes README に従ってホストの Python 環境を設定してください",
         "hermesEndpoints": "同じディレクトリの README に従い、observ-hermes.json に 3 種類のシグナルの OTLP エンドポイントを設定してください。現在のスペースの SpaceKey を使って有効期間の短い ingest token を取得し、データ送信の認可には Bearer token のみを設定してください。SpaceKey を gateway token として使用しないでください。"
+      },
+      "powerContext": {
+        "serverVersion": "Server バージョン",
+        "serverSpaceLabel": "Server スペース",
+        "serverSpace": "Server 全体のトラフィックを表すスペースを 1 つ選択してください。",
+        "spaceCredential": "認証情報",
+        "spaceCredentialValue": "この Agent を作成した後、その Agent UUID と現在のスペースの SpaceKey を OTLP Basic 認証に使用します。",
+        "verifyTitle": "Server トラフィックを確認",
+        "stepSpaceKey": "スペース設定 → API Keys で保存済みのクエリ用 SpaceKey を使用します。新規作成する場合は Create query key を選択し、表示された値をコピーします。",
+        "stepTracing": "POWERCONTEXT_SERVER_TRACING_ENABLED=true を設定します。",
+        "stepEndpoint": "OTEL_EXPORTER_OTLP_ENDPOINT に、上に表示される OTLP エンドポイント（https://<ai-vision>/api/public/otel）を設定します。",
+        "stepHeaders": "OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic%20<1 行の base64(agent-uuid:space-key)> を設定します。",
+        "stepProbe": "この Agent UUID を使って deploy/tests/powercontext_server_acceptance.py を実行します。"
       }
     },
     "pluginDescription": "エージェントが動作するマシンに収集プラグインをインストールすると、タスクのデータが現在の AI Vision スペースに送信されます",
     "builtInGroup": "エージェント開発フレームワーク",
     "thirdPartyGroup": "Agent アプリの接続",
+    "serviceGroup": "共有サービス",
     "connection": {
       "title": "接続情報",
       "dialogTitle": "{{name}} · 接続情報",
       "agentUuid": "Agent UUID",
       "spaceUuid": "Space UUID",
       "baseUrl": "AI Vision URL",
+      "otlpEndpoint": "OTLP エンドポイント",
       "copyField": "{{field}} をコピー",
       "notAvailable": "取得できません",
       "installHint": "別のマシンにインストールするには、Agent マーケットでこのアプリの接続ガイドを開いてください。"
@@ -3499,6 +3515,7 @@
         "entryPath": "エントリーパス",
         "unreported": "報告なし",
         "completed": "完了",
+        "commandNoResult": "呼び出しを記録済み · 個別の戻り値なし",
         "failed": "失敗",
         "readSucceeded": "読み取り成功",
         "readFailed": "読み取り失敗",
@@ -3796,6 +3813,7 @@
       },
       "adminOnly": "メモリプロバイダーの設定管理はスペース管理者のみが行えます。メンバーは観測データを閲覧できます。",
       "scanFailed": "メモリ呼び出しの取得に失敗しました。インポート済みのメモリプロバイダーは表示されます。",
+      "scanUnsupported": "選択した Trace データソースはネイティブメモリ操作を照会できません。互換性のある Agent またはデータソースを選択するか、SigNoz のコンパニオンデータプレーンを更新してください。",
       "intro": {
         "title": "メモリ観測とは",
         "summary": "選択中の Agent と期間に記録されたメモリ呼び出しから、検索、書き込み、所要時間、過去のメモリ内容を集計します。返された内容や一覧スナップショットは、プロバイダーの現在の在庫を示すものではありません。",
@@ -3817,6 +3835,47 @@
       },
       "serverList": "メモリプロバイダー",
       "searchPlaceholder": "メモリプロバイダーを検索",
+      "scope": {
+        "agent": "現在の Agent",
+        "space": "スペース既定データソース",
+        "spaceDatasource": "スペース既定データソース：{{source}}{{agent}}。他のトレースエンドポイントは含まれません。"
+      },
+      "setup": {
+        "open": "メモリ観測に接続",
+        "title": "メモリ観測に接続",
+        "description": "このスペースがメモリデータを報告する方法を選択します。",
+        "importTitle": "MCP 設定をインポート",
+        "importDescription": "Agent が報告済みの呼び出しに設定を関連付けます。インポートしてもテレメトリは有効になりません。",
+        "importAction": "MCP 設定をインポート",
+        "serviceTitle": "共有メモリサービスに接続",
+        "serviceDescription": "専用のサービス ID を作成または再利用し、OTLP ガイドに従って最初のトレース到達を確認します。",
+        "serviceEmpty": "このスペースで利用できる共有メモリサービスはありません。",
+        "guide": "接続ガイド",
+        "connect": "{{name}} に接続",
+        "failed": "サービス ID を作成できませんでした。"
+      },
+      "serviceSetup": {
+        "sectionTitle": "共有メモリサービス",
+        "summary": "この共有メモリサービスはスペースごとに 1 回接続し、ここで最初の Trace 到着を確認します。",
+        "connected": "接続済み",
+        "notConnected": "未接続",
+        "identityCreated": "サービス ID を作成済み",
+        "awaitingFirstTrace": "このサービス ID の最初の Trace を待機しています。",
+        "agentUuid": "Agent UUID",
+        "connect": "{{name}} を接続",
+        "viewGuide": "セットアップガイド",
+        "openServiceView": "サービスビューを開く",
+        "openServiceViewPending": "サービス一覧の更新を待機中",
+        "retryInventory": "一覧を再取得",
+        "checkingFirstTrace": "サービスの Trace 状態を確認しています…",
+        "recentTraceActivity": "最近の Trace アクティビティ · 直近 30 分で {{count}} 件",
+        "noRecentTrace": "このサービス ID の Trace は直近 30 分以内にありません。",
+        "firstTraceError": "サービスの Trace 状態を確認できませんでした。",
+        "createFailed": "メモリサービス ID を作成できませんでした。",
+        "missingSpace": "スペースの準備ができていません。",
+        "guideTitle": "{{name}} セットアップ",
+        "guideDescription": "このサービス ID の Agent UUID と SpaceKey を使用して、このスペースに OTLP テレメトリを送信します。"
+      },
       "overview": {
         "servers": "メモリプロバイダー",
         "serversHelp": "このスペースで識別されたメモリプロバイダーと、選択範囲で呼び出しがないインポート済みプロバイダーを名前で重複除去して数えます。現在の稼働数ではありません。",

@@ -49,7 +49,6 @@ const FrameworkDashboard = lazy(() =>
     default: m.FrameworkDashboard,
   }))
 )
-
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -87,6 +86,7 @@ export const RUNTIME_REGISTRY: Record<string, RuntimeRegistryEntry> = {
     dashboard: FrameworkDashboard,
     dashboardSessionSemantics: "canonical-trace-v1",
   },
+  "powercontext-server": { dashboard: CommonDashboard },
   kimicli: { dashboard: KimiCliDashboard },
   Antigravity: { dashboard: AntigravityDashboard },
 }

@@ -439,6 +439,43 @@ def _native_skill_span(
 
 
 class ScanSkillWindowTests(SimpleTestCase):
+    def test_opencode_loader_history_uses_original_span_and_keeps_independent_command(self):
+        loader = _native_skill_span("loader", "root", "weather")
+        loader["attributes"].update({
+            "gen_ai.tool.name": "sKiLl",
+            "gen_ai.tool.call.id": "call-loader",
+            "gen_ai.tool.call.arguments": "[REDACTED]",
+            "gen_ai.tool.call.result": "[REDACTED]",
+            "agentic.tool.raw_name": "sKiLl",
+            "agentic.tool.id": "call-loader",
+        })
+        failed = _native_skill_span("denied", "root", "skill")
+        failed["attributes"].update({
+            "gen_ai.tool.name": "skill",
+            "agentic.tool.type": "builtin",
+            "gen_ai.tool.call.arguments": '{"name":"weather"}',
+        })
+        failed["status"] = {"code": "ERROR", "message": "Permission denied"}
+        command = _native_skill_span("command", "root", "weather")
+        command["attributes"].update({
+            "gen_ai.tool.name": "skill weather",
+            "gen_ai.tool.call.id": "skill__command-message",
+            "agentic.tool.id": "skill__weather",
+        })
+
+        for spans, expected_ids in (
+            ([loader, loader, failed], {"loader"}),
+            ([command], {"command"}),
+            ([loader, command, failed], {"loader", "command"}),
+        ):
+            with self.subTest(expected_ids=expected_ids):
+                result = _scan_skill_window([_trace("t", spans)], "OpenCode")
+                self.assertEqual(result["overview"]["calls"], len(expected_ids))
+                [skill] = result["skills"]
+                self.assertEqual(skill["name"], "weather")
+                self.assertEqual({call["spanId"] for call in skill["recentCalls"]}, expected_ids)
+                self.assertEqual(trace_skill_tag_changes(spans), (["skill:weather"], set()))
+
     def test_framework_execute_tool_uses_outcomes_without_a_tool_kind(self):
         span = _skill_span("framework-read", "root", "deploy")
         span["attributes"] = {

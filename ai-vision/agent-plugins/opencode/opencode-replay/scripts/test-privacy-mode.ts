@@ -28,6 +28,8 @@ const sentinels = [
   'PRIVATE_ERROR_SENTINEL',
   'PRIVATE_SYSTEM_SENTINEL',
   'PRIVATE_ENV_TRANSCRIPT_SENTINEL',
+  'PRIVATE_SKILL_ARGS_SENTINEL',
+  'PRIVATE_SKILL_BODY_SENTINEL',
 ];
 
 const contentSwitchPaths = [
@@ -289,6 +291,11 @@ async function generatePrivacyRun(): Promise<void> {
     title: 'privacy test',
     version: 'test',
   } } } });
+  const commandBefore = hooks['command.execute.before'] as (
+    input: { sessionID: string; command: string; arguments: string; __skillCommand: boolean }, output: unknown,
+  ) => Promise<void>;
+  await commandBefore({ sessionID, command: 'sunny', arguments: 'PRIVATE_SKILL_ARGS_SENTINEL', __skillCommand: true },
+    { parts: [{ type: 'text', text: 'PRIVATE_SKILL_BODY_SENTINEL' }] });
   await event({ event: { type: 'message.updated', properties: { sessionID, info: {
     id: userMessageID,
     role: 'user',
@@ -337,6 +344,11 @@ async function generatePrivacyRun(): Promise<void> {
     { tool: 'bash', sessionID, callID, args: { command: 'echo PRIVATE_TOOL_ARG_SENTINEL', name: 'PRIVATE_NAME_SENTINEL', id: 'PRIVATE_ID_SENTINEL' } },
     { title: 'bash', output: 'PRIVATE_TOOL_OUTPUT_SENTINEL: command output', metadata: { error: 'PRIVATE_ERROR_SENTINEL: tool error', exit: 2 } },
   );
+  await toolAfter(
+    { tool: 'sKiLl', sessionID, callID: 'privacy-native-skill', args: { name: 'weather' } },
+    { title: 'Loaded skill: weather', output: '<skill_content name="weather">\nPRIVATE_SKILL_BODY_SENTINEL\n</skill_content>',
+      metadata: { name: 'weather', dir: '/skills/PRIVATE_SKILL_BODY_SENTINEL' } },
+  );
   await event({ event: { type: 'message.part.updated', properties: { sessionID, part: {
     id: 'privacy_tool_part_end',
     sessionID,
@@ -378,6 +390,11 @@ async function generatePrivacyRun(): Promise<void> {
     finish: 'stop',
   } } } });
   await event({ event: { type: 'session.idle', properties: { sessionID } } });
+  for (let delivery = 0; delivery < 2; delivery++) {
+    await event({ event: { type: 'command.executed', properties: {
+      sessionID, messageID: assistantMessageID, name: 'sunny', arguments: 'PRIVATE_SKILL_ARGS_SENTINEL',
+    } } });
+  }
 
   await runtime.forceFlush();
   await runtime.shutdown();
@@ -400,6 +417,15 @@ function assertGeneratedTranscript(): void {
 function assertGeneratedTranscriptStructure(): void {
   const entries = parseTranscriptJsonl(join(transcriptDir, 'session_privacy_generated_session.jsonl'));
   assert.ok(entries.length > 0, 'generated privacy transcript should contain entries');
+  const command = entries.find(entry => entry.hook === 'command.execute.before');
+  assert.equal(command?.input?.command, 'sunny');
+  assert.equal(command?.input?.arguments, '[REDACTED]');
+  assert.equal(command?.output?.parts[0].text, '[REDACTED]');
+  const native = entries.find(entry => entry.hook === 'tool.execute.after' && entry.input?.callID === 'privacy-native-skill');
+  assert.equal(native?.input?.__loadedSkill?.name, 'weather');
+  assert.equal(native?.input?.args?.name, '[REDACTED]');
+  assert.equal(native?.output?.metadata?.dir, '[REDACTED]');
+  assert.equal(native?.output?.output, '[REDACTED]');
 
   for (const entry of entries) {
     assert.equal(entry.collectionMode, 'privacy', `${entry.hook} should mark collectionMode=privacy`);
@@ -558,8 +584,7 @@ async function assertReportPrivacyRegression(): Promise<void> {
   }
 }
 
-async function assertGeneratedTranscriptReplayable(): Promise<void> {
-  const transcriptFile = join(transcriptDir, 'session_privacy_generated_session.jsonl');
+async function assertGeneratedTranscriptReplayable(transcriptFile: string): Promise<void> {
   const replayedSpans = join(replayDir, 'spans_replayed_generated_privacy.jsonl');
   const replayedEvents = join(replayDir, 'events_replayed_generated_privacy.jsonl');
   writeFileSync(replayedSpans, 'STALE_PRIVATE_USER_SENTINEL\n');
@@ -595,6 +620,10 @@ async function assertGeneratedTranscriptReplayable(): Promise<void> {
   assertLogRecordsCorrelated(replayedEvents);
   assert.ok(parseJsonl(replayedSpans).length >= 3, 'replayed generated transcript should produce meaningful spans');
   assert.ok(parseJsonl(replayedEvents).length >= 3, 'replayed generated transcript should produce meaningful events');
+  assert.equal(normalizedSpans(replayedSpans).filter(span => (span as { name: string }).name === 'execute_tool skill sunny').length, 1);
+  assert.equal(normalizedSpans(replayedSpans).filter(span => (span as { attributes: Attr[] }).attributes.some(
+    attribute => attribute.key === 'agentic.tool.name' && attrValue(attribute) === 'weather',
+  )).length, 1);
   assertNormalizedLiveReplayEquality(replayedSpans, replayedEvents);
 }
 
@@ -607,7 +636,15 @@ async function main(): Promise<void> {
   assertResourceCollectionMode(spansFile, 'spans');
   assertResourceCollectionMode(eventsFile, 'logs');
   assertLogRecordsCorrelated(eventsFile);
-  await assertGeneratedTranscriptReplayable();
+  const current = join(transcriptDir, 'session_privacy_generated_session.jsonl');
+  const previous = join(transcriptDir, 'session_previous_privacy.jsonl');
+  const previousRecords = parseTranscriptJsonl(current);
+  const command = previousRecords.find(entry => entry.hook === 'command.execute.before');
+  assert.ok(command);
+  command.input.command = '[REDACTED]';
+  writeFileSync(previous, previousRecords.map(record => JSON.stringify(record)).join('\n') + '\n');
+  await assertGeneratedTranscriptReplayable(current);
+  await assertGeneratedTranscriptReplayable(previous);
   await assertReportPrivacyRegression();
   console.log('privacy-mode regression checks passed');
 }

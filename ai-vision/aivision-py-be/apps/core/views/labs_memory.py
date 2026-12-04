@@ -23,6 +23,8 @@ from ..services.trace_query_service import (
     TraceQueryServiceError,
     get_default_trace_query_service,
 )
+from ..trace_query.routing import resolve_trace_route
+from ..trace_query.types import TraceProviderNotConfiguredError
 from .common import check_space_access_or_error, error_response, success_response
 from .labs_mcp import (
     BUILTIN_MEMORY_SERVER_DECLARATIONS,
@@ -899,6 +901,7 @@ def _collect_memory_spans(service, *, space, user, query_params: dict) -> dict:
         page_size=MAX_MCP_SPAN_PAGE_SIZE,
         max_spans=MAX_MEMORY_SCAN_SPANS,
         limit_code=3202,
+        unsupported_reason="native_memory_unsupported",
     )
 
 
@@ -953,6 +956,14 @@ class MemoryObservationView(APIView):
             return error_response("fromTimestamp and toTimestamp are required", 3201)
         agent_product = str(request.query_params.get("agent_product", "")).strip()
         agent_uuid = str(request.query_params.get("agent_uuid", "")).strip()
+        try:
+            selected_source, selected_datasource = resolve_trace_route(
+                space,
+                agent_product=agent_product or None,
+            )
+        except TraceProviderNotConfiguredError:
+            selected_source = None
+            selected_datasource = None
 
         declared_by_server, server_descriptions = _declared_memory_semantics(space)
         try:
@@ -971,7 +982,12 @@ class MemoryObservationView(APIView):
             )
         except TraceQueryServiceError as exc:
             logger.warning("Memory trace scan failed", exc_info=True)
-            return error_response(exc.message, exc.code)
+            reason = getattr(exc, "reason", None)
+            return error_response(
+                exc.message,
+                exc.code,
+                data={"reason": reason} if reason else None,
+            )
         except Exception:
             logger.warning("Memory trace scan request failed", exc_info=True)
             return error_response("Failed to scan memory traces", 3203)
@@ -992,4 +1008,17 @@ class MemoryObservationView(APIView):
             "agentProduct": agent_product,
             "agentUuid": agent_uuid or None,
         }
+        if selected_source is not None:
+            agent_type = getattr(selected_datasource, "agent_type", None)
+            result["evidence"]["datasource"] = {
+                "sourceSystem": selected_source,
+                "agentProduct": (
+                    agent_type.agent_product if agent_type is not None else None
+                ),
+                "coverage": (
+                    "agent_trace_endpoint"
+                    if agent_product
+                    else "space_default_trace_endpoint"
+                ),
+            }
         return success_response(result)

@@ -261,22 +261,29 @@ export function extractMessageContent(
   return truncateText(raw, maxLen)
 }
 
+export function isVisibleTraceTag(value: string): boolean {
+  const trimmed = value.trim()
+  return (
+    trimmed !== "" && trimmed !== "[REDACTED]" && trimmed !== '"[REDACTED]"'
+  )
+}
+
 export function parseTags(value: unknown): string[] {
-  if (!value) return []
-  if (Array.isArray(value)) return value.map(String)
   if (typeof value === "string") {
     const trimmed = value.trim()
+    if (!isVisibleTraceTag(trimmed)) return []
     if (trimmed.startsWith("[")) {
       try {
         const parsed = JSON.parse(trimmed)
-        if (Array.isArray(parsed)) return parsed.map(String)
+        if (Array.isArray(parsed))
+          return parsed.map(String).filter(isVisibleTraceTag)
       } catch {
         /* not valid JSON array */
       }
     }
-    return trimmed ? [trimmed] : []
+    return [trimmed]
   }
-  return []
+  return Array.isArray(value) ? value.map(String).filter(isVisibleTraceTag) : []
 }
 
 export function spanKindLabel(kind: string | undefined): string {

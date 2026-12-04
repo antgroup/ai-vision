@@ -38,6 +38,27 @@ const output = execFileSync(process.execPath, [
       }
     }
     if (seen.size !== 1) throw new Error('production entry must expose one distinct Plugin factory');
+    const probes = [];
+    const workspace = (directory, source) => ({
+      ...input, directory,
+      client: { command: { list: async ({ query }) => {
+        if (query.directory !== directory) throw new Error('command probe used the wrong directory');
+        probes.push(directory);
+        return { data: [{ name: 'scope', source }] };
+      } } },
+    });
+    const options = { enableTelemetry: true, otelExporter: { endpoint: 'http://127.0.0.1:1' } };
+    const [skill, ordinary] = await Promise.all([
+      entry.default(workspace('/skill-project', 'skill'), options),
+      entry.default(workspace('/command-project', 'command'), options),
+    ]);
+    if (skill.event !== ordinary.event) throw new Error('workspaces must share one telemetry runtime');
+    for (const [hooks, sessionID] of [[skill, 'a'], [ordinary, 'b'], [skill, 'c']]) {
+      await hooks['command.execute.before']({ command: 'scope', sessionID, arguments: '' }, { parts: [] });
+    }
+    if (probes.join(',') !== '/skill-project,/command-project,/skill-project') {
+      throw new Error('commands did not use the executing project: ' + probes.join(','));
+    }
     const config = await import('observ-opencode/config');
     const runtime = await import('observ-opencode/http-runtime');
     const core = await import('observ-opencode/core');

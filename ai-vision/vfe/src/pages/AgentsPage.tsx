@@ -78,6 +78,7 @@ import { cn } from "@/lib/utils"
 import { resolveAgentDisplayName } from "@/agents/lib/agent-display"
 import { supportsAgentDashboard } from "@/agents/registry/capabilities"
 import { buildAgentDashboardUrl } from "@/agents/lib/agentDashboardRoute"
+import { isServiceIdentity } from "@/agents/registry/capabilities"
 import {
   detectPlatform,
   isConfigGuideV2,
@@ -298,17 +299,26 @@ function AgentFleetContent({
     const category = agentTypeByProductOrName.get(agentProduct)?.category
     return category === "BUILT_IN" || category === "BUILTIN" || !category
   }
+  const isService = (agentProduct: string) =>
+    isServiceIdentity(agentTypeByProductOrName.get(agentProduct)?.capabilities)
 
+  const serviceFleet = allFleetAgents.filter((agent) =>
+    isService(agent.agent_product)
+  )
   const builtInFleet = allFleetAgents.filter(
     (agent) =>
+      !isService(agent.agent_product) &&
       isBuiltIn(agent.agent_product) &&
       !getIntegrationProjectIdentity(agent, agentTypes)
   )
-  const integrationFleet = allFleetAgents.filter((agent) =>
-    getIntegrationProjectIdentity(agent, agentTypes)
+  const integrationFleet = allFleetAgents.filter(
+    (agent) =>
+      !isService(agent.agent_product) &&
+      getIntegrationProjectIdentity(agent, agentTypes)
   )
   const customFleet = allFleetAgents.filter(
     (agent) =>
+      !isService(agent.agent_product) &&
       !isBuiltIn(agent.agent_product) &&
       !getIntegrationProjectIdentity(agent, agentTypes)
   )
@@ -452,6 +462,7 @@ function AgentFleetContent({
   return (
     <>
       <div className="space-y-8">
+        {renderGroup(t("agentAccess.serviceGroup"), serviceFleet, true)}
         {renderGroup(t("langfuseOnboarding.fleetGroupTitle"), integrationFleet)}
         {renderGroup(t("agentAccess.builtInGroup"), builtInFleet)}
         {renderGroup(t("agentAccess.thirdPartyGroup"), customFleet, true)}
@@ -1147,7 +1158,8 @@ function OnboardingDialog({
                   spaceId={spaceId}
                   agentUuid={modalAgent.agentUuid}
                 />
-                {isConfigGuideV2(configGuide) && (
+                {isConfigGuideV2(configGuide) &&
+                  !isServiceIdentity(modalAgent.capabilities) && (
                   <OnboardingGuideSections
                     guide={configGuide}
                     hasInstallationCommand={false}

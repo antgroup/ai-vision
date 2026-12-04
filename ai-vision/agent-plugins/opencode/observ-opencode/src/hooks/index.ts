@@ -55,7 +55,7 @@ import {
   abortSubagentsForParent,
   releaseSubagent,
 } from './state.js';
-import { handleSessionCreated, handleSessionDeleted, handleSessionIdle } from './session.js';
+import { ensureSessionState, handleSessionCreated, handleSessionDeleted, handleSessionIdle } from './session.js';
 import { handleMessageUpdated, handleMessagePartUpdated } from './message.js';
 import { emitApiRequestMetrics } from './metrics.js';
 import { handleToolExecuteBefore, handleToolExecuteAfter } from './tool.js';
@@ -159,7 +159,7 @@ function withCommonHistogramAttributes(
 export function createHooks(
   runtime: TelemetryRuntime,
   config: ObservOpencodeConfig,
-  options: { turnCounterStore?: TurnCounterStore },
+  options: { turnCounterStore?: TurnCounterStore; isSkillCommand?: (command: string) => Promise<boolean> },
 ): Record<string, unknown> {
   log('createHooks called with:', JSON.stringify({
     tracesEnabled: runtime.tracesEnabled,
@@ -295,27 +295,29 @@ export function createHooks(
     return Number.isFinite(parsed) ? parsed : undefined;
   };
 
-  const handleCommandExecuteBefore = (input: {
+  const handleCommandExecuteBefore = async (input: {
     command: string;
     sessionID: string;
     arguments?: string;
     /** Internal replay timestamp; absent from live OpenCode payloads. */
     __observedAt?: string;
-  }): void => {
+    __skillCommand?: boolean;
+    __completionMessageID?: string;
+  }): Promise<void> => {
     try {
       if (!signalRuntime.tracesEnabled) return;
       const { command, sessionID, arguments: args } = input;
-      const sessionState = sessionMap.get(sessionID);
-      if (!sessionState) {
-        log(`command.execute.before without session state: name=${command}, sessionID=${sessionID}`);
-        return;
-      }
+      const startedAt = parseObservedAt(input.__observedAt) ?? Date.now();
+      const isSkill = options.isSkillCommand ? await options.isSkillCommand(command) : input.__skillCommand === true;
+      if (!isSkill) return;
 
+      const sessionState = ensureSessionState(ctx, sessionID);
       const activeTurn = getActiveTurn(sessionID);
       const pending = {
         name: command,
         arguments: args,
-        startedAt: parseObservedAt(input.__observedAt) ?? Date.now(),
+        completionMessageId: input.__completionMessageID,
+        startedAt,
         sequence: ++sessionState.commandSequence,
         ...(activeTurn ? {
           turnId: activeTurn.turnId,
@@ -348,29 +350,36 @@ export function createHooks(
         return;
       }
 
-      let pendingIndex = sessionState?.pendingCommands.findIndex(candidate => (
-        candidate.name === commandName && (candidate.arguments ?? '') === (args ?? '')
-      )) ?? -1;
+      const candidates = sessionState?.pendingCommands ?? [];
+      const sameUnboundName = (candidate: (typeof candidates)[number]): boolean =>
+        !candidate.completionMessageId && candidate.name === commandName;
+      let pendingIndex = candidates.findIndex(candidate =>
+        candidate.completionMessageId && candidate.completionMessageId === messageID && candidate.name === commandName);
       if (pendingIndex < 0) {
-        pendingIndex = sessionState?.pendingCommands.findIndex(candidate => candidate.name === commandName) ?? -1;
+        pendingIndex = candidates.findIndex(candidate =>
+          sameUnboundName(candidate) && (candidate.arguments ?? '') === (args ?? ''));
       }
-      const pending = pendingIndex >= 0 ? sessionState?.pendingCommands.splice(pendingIndex, 1)[0] : undefined;
-      const parentCtx = pending?.turnContext
+      if (pendingIndex < 0) {
+        pendingIndex = candidates.findIndex(sameUnboundName);
+      }
+      const pending = pendingIndex >= 0 ? candidates.splice(pendingIndex, 1)[0] : undefined;
+      if (!pending) return;
+      const parentCtx = pending.turnContext
         ?? activeTurn?.turnContext
         ?? sessionState?.lastTurnContext
         ?? context.active();
 
-      const associatedTurnId = pending?.turnId ?? activeTurn?.turnId ?? sessionState?.lastTurnId;
+      const associatedTurnId = pending.turnId ?? activeTurn?.turnId ?? sessionState?.lastTurnId;
       const observedEnd = parseObservedAt(__observedAt) ?? Date.now();
-      const associatedTurnEnd = pending?.turnEndedAt
+      const associatedTurnEnd = pending.turnEndedAt
         ?? (associatedTurnId && associatedTurnId === sessionState?.lastTurnId
           ? sessionState.lastTurnEndTime
           : activeTurn?.lastHistoricalEndTime);
-      const rawStart = pending?.startedAt ?? associatedTurnEnd ?? observedEnd;
+      const rawStart = pending.startedAt;
       // A command hook can precede the user message by a few milliseconds. Keep
       // the child strictly inside its Turn so equal timestamps do not flatten the
       // parent/child ordering in trace UIs. OpenCode timestamps are millisecond based.
-      const minimumChildStart = pending?.turnStartedAt === undefined
+      const minimumChildStart = pending.turnStartedAt === undefined
         ? rawStart
         : pending.turnStartedAt + 1;
       const startedAt = Math.max(rawStart, minimumChildStart);
@@ -396,9 +405,8 @@ export function createHooks(
       if (chatId) {
         skillSpan.setAttribute('gen_ai.chat.id', chatId);
       }
-      const sequence = pending?.sequence ?? (sessionState ? ++sessionState.commandSequence : 1);
       const resolvedCallId = commandCallId
-        ?? `skill__${sessionID || 'unknown_session'}__${chatId || 'no_turn'}__${sequence}__${commandName}`;
+        ?? `skill__${sessionID || 'unknown_session'}__${chatId || 'no_turn'}__${pending.sequence}__${commandName}`;
       skillSpan.setAttribute(SpanAntToolAttributes.GEN_AI_TOOL_CALL_ID, resolvedCallId);
       // Required by tool_span.rego — always set (empty when no args)
       skillSpan.setAttribute('gen_ai.tool.call.arguments', args ? redactInPrivacy(config, args) : '{}');
@@ -790,8 +798,9 @@ export function createHooks(
     'tool.execute.after': async (
       input: { tool: string; sessionID: string; callID: string; args: unknown },
       output: { title: string; output: string; metadata: unknown },
+      replayedSkillName?: string,
     ): Promise<void> => {
-      await handleToolExecuteAfter(ctx, input, output);
+      await handleToolExecuteAfter(ctx, input, output, replayedSkillName);
       if (input.tool !== 'task' || !output.metadata || typeof output.metadata !== 'object') return;
       const metadata = output.metadata as Record<string, unknown>;
       const childSessionId = [metadata.sessionId, metadata.sessionID]

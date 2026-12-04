@@ -4,6 +4,7 @@ import {
   resolveSdkToolMessageOutcome,
   resolveToolSpanOutcome,
 } from "@/components/traces-otel/spanContent"
+import type { SpanIOValue } from "@/components/traces-otel/spanIO"
 import type { OTelSpan } from "@/components/traces-otel/types"
 import { ARGUMENT_KEYS } from "@/labs/mcp/mcpDisplay"
 
@@ -828,6 +829,37 @@ export function nativeSkillName(
 }
 
 type SkillOutcomeSpan = Pick<OTelSpan, "attributes" | "resource" | "status">
+
+export function isOpenCodeSkillCommandWithoutResult(
+  span: SkillOutcomeSpan,
+  output: SpanIOValue | undefined
+): boolean {
+  const attrs = span.attributes ?? {}
+  const resource = span.resource ?? {}
+  const name = text(attrs, "agentic.tool.name")
+  const isEmpty = (value: unknown) =>
+    value === undefined || value === null || value === ""
+  if (
+    name === null ||
+    !["ant.agent.type", "ant.agent.product", "aivision.agent.product"].some(
+      (key) => text(resource, key)?.toLowerCase() === "opencode"
+    ) ||
+    !isSkillToolSpan(attrs) ||
+    text(attrs, "agentic.tool.type") !== "skill" ||
+    attrs["gen_ai.tool.name"] !== `skill ${name}` ||
+    attrs["agentic.tool.id"] !== `skill__${name}` ||
+    !text(attrs, "gen_ai.tool.call.id")?.startsWith("skill__") ||
+    !isEmpty(attrs["agentic.skill.output"])
+  )
+    return false
+
+  return (
+    isEmpty(output?.value) ||
+    (output?.attributeKey === "gen_ai.tool.call.result" &&
+      output.value === "[REDACTED]" &&
+      resource["agentic.collection.mode"] === "privacy")
+  )
+}
 
 function isCodexShell(span: SkillOutcomeSpan, attrs: Record<string, unknown>) {
   const tool = rawToolName(attrs)

@@ -74,6 +74,7 @@ export function SkillSpanCard({
   labsApi = true,
   children,
   detailHeader = false,
+  noStandaloneResult = false,
   sourceInContent = false,
 }: {
   span: OTelSpan
@@ -98,6 +99,7 @@ export function SkillSpanCard({
   children?: ReactNode
   /** The outer detail panel already presents span duration and errors. */
   detailHeader?: boolean
+  noStandaloneResult?: boolean
   /** The shared tool IO already lists the Skill source as a field. */
   sourceInContent?: boolean
 }) {
@@ -182,7 +184,9 @@ export function SkillSpanCard({
         ? entryRead
           ? "labs.skill.span.readSucceeded"
           : "labs.skill.span.completed"
-        : "labs.skill.span.unreported"
+        : noStandaloneResult
+          ? "labs.skill.span.commandNoResult"
+          : "labs.skill.span.unreported"
   )
   const conflictingName = conflictingSkillName(attrs, fields.info.name)
   const versionAndFiles = {
@@ -342,10 +346,12 @@ export function SkillSpanCard({
         ) : (
           <dl className={cn("mt-2", ROW_GRID_CLASS, "gap-y-2")}>
             <FullTextRow label={t("labs.skill.span.arguments")} value={input} />
-            <FullTextRow
-              label={t("labs.skill.span.outputText")}
-              value={output}
-            />
+            {!noStandaloneResult && (
+              <FullTextRow
+                label={t("labs.skill.span.outputText")}
+                value={output}
+              />
+            )}
           </dl>
         )}
       </details>

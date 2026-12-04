@@ -14,6 +14,84 @@ The invocation duration measures the selected business boundary and retains frac
 
 This initial support does not cover standalone native memory CRUD, orphan search stages, experience search, topic-memory search or background consolidation. Those require additional typed adapters rather than name-based guesses. Existing MCP result parsing remains unchanged.
 
+## PowerContext Server setup
+
+One dedicated `PowerContext Server` identity per deployment, in one Space that the user selects to represent the whole Server stream. The Server reports with its own Agent UUID + SpaceKey; `service.name` is only a label. AI Vision models this as a **shared service identity**, not an Agent runtime: the Agent UUID is the OTLP credential, while the Agent fleet list and the Agent selector group it separately from Agent products. The Agent market does not list service identities; shared memory services are configured from Memory observability.
+
+**Prerequisites**
+
+- PowerContext Server `1.6.0` with `tracing-otlp`.
+- AI Vision with a SigNoz data plane that supports `GET /api/v1/ai-vision/memory/operations`; an older plane returns API 3011.
+- Permission to manage Agents in that Space.
+
+### 1. Create the identity and routes
+
+```bash
+cd ai-vision/aivision-py-be
+uv run python manage.py configure_powercontext_server --endpoint https://<signoz-query>
+```
+
+Idempotent. Creates/restores `POWERCONTEXT_SERVER` (`agent_product=powercontext-server`, `capabilities.service_identity=true`, `capabilities.memory_provider=true`) and three default SigNoz routes (`traces`, `logs`, `metrics`; filter `powercontext-server`). The `memory_provider` capability makes **Memory observability** list the shared service for Space-level setup and first-trace verification; future memory services use the same contract. Set `SIGNOZ_API_KEY` if this is the first SigNoz route.
+
+### 2. Create the service identity instance
+
+- UI: **Memory observability → Shared memory services → Connect PowerContext Server**. The card reports recent trace activity from the selected service identity in the last 30 minutes and starts rapid verification only while its setup guide is open.
+- API: `POST /api/v1/spaces/<space-id>/agents/create` with `{"agent_product":"powercontext-server"}`.
+
+Record the **Agent UUID** and a query **SpaceKey** (use a saved query key, or in Space settings → API Keys select Create query key and copy the value when it is shown). The separate Write key row is not valid for the OTLP exporter. The identity is the global type; the Agent is the concrete instance in that Space.
+
+### 3. Configure the Server
+
+```bash
+uv tool install 'powercontext[cli,server,tracing-otlp]==1.6.0'
+
+export POWERCONTEXT_SERVER_HTTP_HOST=127.0.0.1
+export POWERCONTEXT_SERVER_HTTP_PORT=18081
+export POWERCONTEXT_SERVER_ACCESS_MODE=disabled
+export POWERCONTEXT_SERVER_TRACING_ENABLED=true
+export OTEL_EXPORTER_OTLP_ENDPOINT=https://<ai-vision>/api/public/otel
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Basic%20$(printf '%s:%s' '<agent-uuid>' '<space-key>' | base64 | tr -d '\n')"
+export OTEL_SERVICE_NAME=powercontext-server
+```
+
+Start the Server in a dedicated terminal and keep it running:
+
+```bash
+powercontext server run --no-env-file
+```
+
+In another terminal, confirm the exact address used by the probe:
+
+```bash
+POWERCONTEXT_CLIENT_SERVER_URL=http://127.0.0.1:18081 powercontext ready
+```
+
+With no embedding profile configured, Basic memory uses the FTS recall path, and the probe's explicit atomic-memory write is available to that path before recall. To exercise hybrid recall, configure the embedding profile in PowerContext's vector-search guide and rerun the probe; a vector-only deployment that does not synchronously index explicit writes fails the marker assertion.
+
+### 4. Run the acceptance
+
+```bash
+cd deploy/tests
+export AIVISION_SESSION_COOKIE='<browser-cookie>'
+export AIVISION_SPACE_KEY='<space-key>'
+export SIGNOZ_VERSION='<signoz-version>'
+
+python3 powercontext_server_acceptance.py \
+  --ai-vision https://<ai-vision> \
+  --powercontext http://127.0.0.1:18081 \
+  --space-id '<space-uuid>' \
+  --agent-uuid '<agent-uuid>'
+```
+
+**Pass criteria**: PowerContext 1.6.0; exactly 2 new memory calls for this invocation; 1 search with 1 hit; both calls `ok` with duration; Trace has `canonical -> optional transport -> application -> stage` with the same span IDs; public Trace has the same chain. The Memory overview totals must match the independent server totals, not the bounded `recentCalls` preview; when that preview is capped, the totals still may not fall below the rows shown. The probe snapshots existing trace IDs before sending its calls. On 1.6.0 it selects candidates by the current Scope ID before applying the two-call limit, polls unresolved current-Scope traces until their chain settles, and ignores other or missing-Scope traces; timestamp ordering is not used. On 1.5.x, which has no Scope ID, the probe requires a two-second quiet period before sending calls, then accepts calls only at or after this invocation; a call inside the 2-second clock-skew allowance but before the invocation, or a previously unseen call during the quiet period, is reported as inconclusive instead of passing. A SpaceKey (`--space-key` or `AIVISION_SPACE_KEY`) is required for the public check; `--skip-public-trace` records `publicTraceChecked: false` and must not be reported as a full pass. The summary records the AI Vision build, SigNoz version and PowerContext version, the observed overview, and the fresh-call delta.
+
+**Notes**
+
+- Run on a quiet dedicated identity; concurrent traffic breaks the "exactly 2 calls" assertion.
+- The Server must use FTS/hybrid recall or synchronously index explicit atomic-memory writes. The probe waits `--memory-index-wait` (default 2s); a vector-only Server that does not embed explicit writes fails the marker assertion.
+- PowerContext 1.5.x does not emit `powercontext.scope.id`. For the regression baseline, pass `--expected-version 1.5.0`; the probe uses the pre-run trace-ID baseline, a quiet-period check, required call timestamps, isolated marker, call counts, durations and parent chain, and only requires the Scope attribute on 1.6.x.
+- The Agent fleet lists this entry under **Shared services**; setup and first-trace verification live on **Memory observability**, because several Agents can share one memory service. The page renders one setup card per service identity with `capabilities.memory_provider=true`, so additional memory products do not need a PowerContext-specific UI branch. The selector keeps it selectable but separate from Agent runtimes. **Open service view** selects the Server identity on the Memory observability page, and the data dashboard uses the standard Agent dashboard. Detailed calls and content remain on the Memory and Trace pages.
+
 ## Trace and Run enhanced views
 
 The Trace memory summary and standalone memory drawer share localized operation labels without changing the raw operation names, source IDs or API measurements. The standalone view uses operation vocabulary only for native calls; MCP calls retain tool vocabulary, and a mixed window names both. The server-level `callKinds` array records kinds from all canonical calls before name grouping and the recent-call limit, so preview filters and truncation cannot change this classification. Configuration catalogs and MCP tool definitions retain their original tool labels. Expanded records follow the neutral call-card and source-link styling used by MCP and Skill summaries. The standalone page retains window-wide totals and percentiles even when its recent-call preview is limited; Trace totals cover the loaded trace and sum the selected business durations, rather than displaying a window percentile. Expand the engine row to select preparation or completed-turn capture and navigate to its SDK Run. Linked SDK, HTTP, server and search stages do not become additional calls; the complete left-side chain remains available. Explicit MCP identity owns both the current span and nested native operations, including a span carrying both native and MCP metadata.
@@ -38,13 +116,17 @@ Upgrade the SigNoz data plane with the companion native-memory endpoint before u
 
 No database migration, second exporter or MCP endpoint is required for the native scan. Instrumentation scope must survive storage and readback; the companion data plane normalizes the standard stored scope columns instead of requiring fabricated application attributes. The native recall spans remain in the Agent trace, and Memory Observability aggregates the same records. Imported MCP configuration controls metadata/catalog discovery; it is not a subscription to native HTTP telemetry or a service-health probe.
 
-Complete producer-side phase parentage is a separate integration contract. The tested candidate for [PowerContext #2517](https://github.com/oceanbase/powercontext/pull/2517) needs its matching updated core for default-filter SDK visibility. With the tested asynchronous LangChain/Langfuse versions, public inline callback configuration and a per-invocation OpenTelemetry scope boundary establish the intended recall → model → capture phase relationship. Cancellation generation cleanup and cancellation metadata additionally used local changes in the owning LangChain/Langfuse dependencies. These are validation prerequisites, not changes or bundled dependencies of this AI Vision PR; do not describe #2517 alone or a stock dependency install as the complete cancellation fix.
+[PowerContext #2517](https://github.com/oceanbase/powercontext/pull/2517) concerns the LangChain/client path. The tag comparison shows v1.5.1 is the first release containing it; it is not a Server-path prerequisite, so do not gate this 1.6.0 Server path on it. Update the stale compatibility note separately. Run the 1.5.0 Server regression with `--expected-version 1.5.0` after the 1.6.0 path is proven; 1.5.x traces omit `powercontext.scope.id`, which the probe accepts only for that baseline.
+
+Complete producer-side phase parentage remains a separate integration contract. With the tested asynchronous LangChain/Langfuse versions, public inline callback configuration and a per-invocation OpenTelemetry scope boundary establish the intended recall → model → capture phase relationship. Cancellation generation cleanup and cancellation metadata additionally used local changes in the owning LangChain/Langfuse dependencies. These are validation prerequisites, not changes or bundled dependencies of this AI Vision PR; do not describe #2517 alone or a stock dependency install as the complete cancellation fix.
 
 ## Verification boundaries
 
 Regression coverage includes MCP behavior and direct-span ownership, scope propagation, unsupported providers, canonical layer selection, status precedence, count-only/zero/missing results, skipped searches, and trace links. Display tests also cover metadata classification, explicit MCP/Skill/Decision priority, real-parent navigation, bounded child controls, strict content fallback, exact raw copy, localized search and deep Timeline label width. No dependency or lockfile upgrade is required.
 
 Validation receipts identify the actual tested source, paired data plane, commands and screenshots. Relevant checks include backend native-memory/provider regressions, frontend MCP/memory and locale regressions, changed-file ESLint, typecheck, build, targeted Python Ruff and whitespace checks. Window-wide classification covers native-only, MCP-only, mixed kinds, name collisions and capped recent history. Local source checks remain distinct from hosted CI and deployment qualification.
+
+The live Server acceptance is separate from the synthetic canary and stored-trace replay. It requires a real PowerContext 1.6.0 Server plus the companion data plane, and its two-call assertion is meaningful only on an isolated identity or quiet window.
 
 A successful locally stored official `FakeMessagesListChatModel` trace contains 24 spans, including 19 explicitly identified native PowerContext spans, two business calls (preparation and completed-turn capture), with one reported atomic-memory hit. The query lacks the seeded marker; actual model system input contains the recalled content. The model response is preset, so its text is not inference-quality evidence. Actual local browser checks cover Trace → expand the two major operation records → select the corresponding SDK Run → parent recall/reporting search stage when available, capture source count, raw mode, Chain/Timeline/Graph and selected theme/locale layouts. All 24 stored span records remain exactly equal to the original readback; this UI validation reuses that execution without rewriting or re-ingesting telemetry.
 
