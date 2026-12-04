@@ -36,7 +36,10 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     },
     "@/i18n": { isChineseLocale: () => false },
     "@tanstack/react-query": {
-      useQueryClient: () => ({ removeQueries: () => {} }),
+      useQueryClient: () => ({
+        getQueryData: () => undefined,
+        removeQueries: () => {},
+      }),
       useQuery: () => ({ isLoading: false, error: null, refetch: () => {} }),
     },
     "react-markdown": { default: "markdown" },

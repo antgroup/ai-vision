@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next"
+import { isSpaceAccessDenied, throwOnApiError } from "@/lib/api"
 import { useEffect, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -66,6 +67,8 @@ const IO_KEYS = new Set([
 
 interface SpanDetailPanelProps {
   spaceId: string
+  userUuid?: string
+  onAccessDenied?: () => void
   traceId: string
   spanId: string
   agentProduct?: string
@@ -77,6 +80,7 @@ interface SpanDetailPanelProps {
   contentMode?: "enhanced" | "raw"
   formatMode?: "formatted" | "json"
   spanData?: OTelSpan | null
+  direct?: boolean
   rootSpan?: boolean
   focusIO?: "input" | "output"
   /** Labs MCP/decision APIs are reachable; public trace links must pass false. */
@@ -92,6 +96,8 @@ interface SpanDetailPanelProps {
 
 export function SpanDetailPanel({
   spaceId,
+  userUuid,
+  onAccessDenied,
   traceId,
   spanId,
   agentProduct,
@@ -103,6 +109,7 @@ export function SpanDetailPanel({
   formatMode = "formatted",
   contentMode,
   spanData,
+  direct = false,
   rootSpan = false,
   focusIO,
   labsApi = true,
@@ -130,10 +137,11 @@ export function SpanDetailPanel({
     eventCollapse?.spanId === spanId
       ? eventCollapse.collapsed
       : selectedEventIndex === undefined
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error } = useQuery({
     queryKey: [
       "nativeSpanDetail",
       spaceId,
+      userUuid,
       traceId,
       spanId,
       agentProduct,
@@ -141,21 +149,30 @@ export function SpanDetailPanel({
       contentMode,
       formatMode,
       sourceSystem,
+      fromTimestamp,
+      toTimestamp,
+      direct,
     ],
     queryFn: () =>
       fetchNativeSpanDetail(spaceId, traceId, spanId, {
         agentProduct,
         agentUuid,
+        direct,
         mediaView: contentMode
           ? contentMode === "enhanced"
           : formatMode !== "json",
         from: fromTimestamp,
         to: toTimestamp,
         sourceSystem,
-      }),
+      }).then(throwOnApiError),
     enabled: !spanData && !!spaceId && !!traceId && !!spanId,
     refetchOnWindowFocus: false,
+    retry: direct ? false : undefined,
   })
+  const accessDenied = !spanData && error && isSpaceAccessDenied(error)
+  useEffect(() => {
+    if (accessDenied) onAccessDenied?.()
+  }, [accessDenied, onAccessDenied])
   useEffect(() => {
     if (eventsCollapsed || selectedEventIndex === undefined) return
     const event = eventContainer.current?.querySelector<HTMLElement>(
@@ -165,6 +182,7 @@ export function SpanDetailPanel({
     event?.focus({ preventScroll: true })
   }, [spanId, selectedEventIndex, eventsCollapsed, data, spanData])
 
+  if (accessDenied) return null
   if (isLoading) {
     return (
       <div className="flex flex-col gap-3 p-4">
@@ -180,7 +198,11 @@ export function SpanDetailPanel({
   if (!span) {
     return (
       <div className="p-6 text-center text-sm text-muted-foreground">
-        {t("traceLabels.spanLoadFailed")}
+        {t(
+          error && "statusCode" in error && error.statusCode === 413
+            ? "traceLabels.spanTooLarge"
+            : "traceLabels.spanLoadFailed"
+        )}
       </div>
     )
   }

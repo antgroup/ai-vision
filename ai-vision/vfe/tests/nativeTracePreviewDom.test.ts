@@ -51,7 +51,7 @@ async function setup(
   } = {}
 ) {
   const dom = new JSDOM("<div id='root'></div>", {
-    url: "https://test.invalid",
+    url: `https://test.invalid/trace?${options.search ?? ""}`,
   })
   const originals = new Map<string, PropertyDescriptor | undefined>()
   for (const [name, value] of Object.entries({
@@ -111,6 +111,7 @@ async function setup(
     react: React,
     "@tanstack/react-query": query,
     "react-router-dom": {
+      useLocation: () => dom.window.location,
       useSearchParams: () =>
         React.useState(() => new URLSearchParams(options.search ?? "")),
       useNavigate: () => () => {},

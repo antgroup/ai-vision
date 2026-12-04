@@ -100,7 +100,7 @@ def handle_query_error(exc, method_label: str):
                 {"code": exc.code, "message": exc.message, "data": None},
                 status=404,
             )
-        return error_response(exc.message, exc.code)
+        return error_response(exc.message, exc.code, data={"reason": exc.reason} if exc.reason else None)
     if isinstance(exc, http_requests.RequestException):
         logger.error("%s error (%s)", method_label, type(exc).__name__)
         return error_response(f"Failed to {method_label}", 3012)

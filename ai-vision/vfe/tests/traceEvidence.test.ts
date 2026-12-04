@@ -145,7 +145,13 @@ test("native span durations preserve fractional ISO and nanosecond timestamp pre
     assert.equal(nanoDurationMs(start, end), 13.423)
     assert.equal(nanoDurationMs(end, start), null)
   }
-  assert.equal(nanoDurationMs("2026-11-06T13:58:41.261825Z", "2026-11-06T13:58:41.269488Z"), 7.663)
+  assert.equal(
+    nanoDurationMs(
+      "2026-11-06T13:58:41.261825Z",
+      "2026-11-06T13:58:41.269488Z"
+    ),
+    7.663
+  )
   assert.equal(nanoDurationMs("1793973521220604000", "1793973521220604000"), 0)
   assert.equal(nanoDurationMs("1".repeat(1000), "2026-11-06T13:58:41Z"), null)
   assert.equal(nanoDurationMs("invalid", "2026-11-06T13:58:41Z"), null)
@@ -288,6 +294,144 @@ test("native export converts RFC3339 timestamps without losing nanoseconds and r
 })
 
 type Component = (props: Record<string, unknown>) => unknown
+
+test("queued split restoration respects a new drag, keyboard resize, and cancelled input", (t) => {
+  const storage = new Map([["aivision.trace.split.v1.tree", "41"]])
+  const events = new JSDOM().window
+  t.after(() => events.close())
+  let onResize!: () => void
+  let frame!: () => void
+  let effect!: () => () => void
+  const cleanups: (() => void)[] = []
+  t.after(() => cleanups.forEach((cleanup) => cleanup()))
+  for (const [key, value] of Object.entries({
+    window: events,
+    localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    },
+    ResizeObserver: class {
+      constructor(callback: () => void) {
+        onResize = callback
+      }
+      observe() {}
+      disconnect() {}
+    },
+    requestAnimationFrame: (callback: () => void) => {
+      frame = callback
+      return 1
+    },
+    cancelAnimationFrame: () => {},
+  })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { configurable: true, value })
+    cleanups.push(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous)
+      else Reflect.deleteProperty(globalThis, key)
+    })
+  }
+  const harness = nativeUiHarness({
+    react: {
+      useSyncExternalStore: () => false,
+      useLayoutEffect: (callback: typeof effect) => {
+        effect = callback
+      },
+      useId: () => "split",
+      useRef: (current: unknown) => ({ current }),
+      useState: (init: () => unknown) => [init()],
+    },
+  })
+  const { TraceDetailLayout } = harness.load<{ TraceDetailLayout: Component }>(
+    "components/traces-otel/TraceDetailLayout.tsx"
+  )
+  const pointer = {
+    pointerId: 7,
+    clientX: 250,
+    button: 0,
+    buttons: 1,
+    isPrimary: true,
+  }
+  let width = 41
+  const tree = TraceDetailLayout({ viewMode: "tree", callListOpen: true })
+  const group = uiElements(tree, "ResizablePanelGroup")[0].props as {
+    groupRef: { current: unknown }
+    onLayoutChanged: (layout: Record<string, number>) => void
+  }
+  const handle = uiElements(tree, "ResizableHandle")[0].props as {
+    onPointerDownCapture: (event: typeof pointer) => void
+    onKeyDownCapture: (event: { key: string }) => void
+  }
+  const restored: number[] = []
+  group.groupRef.current = {
+    getLayout: () => ({ "split-navigation": width }),
+    setLayout: (layout: Record<string, number>) =>
+      restored.push(layout["split-navigation"]),
+  }
+  cleanups.unshift(effect())
+  const commit = (percent: number) => {
+    width = percent
+    group.onLayoutChanged({ "split-navigation": percent })
+  }
+  const dispatchPointer = (
+    type: string,
+    clientX: number,
+    pointerId = pointer.pointerId,
+    resizedWidth?: number
+  ) => {
+    if (resizedWidth !== undefined) {
+      events.document.addEventListener(type, () => commit(resizedWidth), {
+        once: true,
+      })
+    }
+    events.document.body.dispatchEvent(
+      Object.assign(new events.Event(type, { bubbles: true }), {
+        ...pointer,
+        pointerId,
+        clientX,
+      })
+    )
+  }
+  for (const [kind, event, percent] of [
+    ["pointer", "pointerup", 50],
+    ["keyboard", "keydown", 55],
+    ["pointer", "pointerup", null],
+    ["pointer", "pointercancel", null],
+  ] as const) {
+    const previous = storage.get("aivision.trace.split.v1.tree")
+    onResize()
+    if (kind === "pointer") handle.onPointerDownCapture(pointer)
+    else handle.onKeyDownCapture({ key: "ArrowRight" })
+    const count = restored.length
+    frame()
+    assert.equal(restored.length, count)
+    if (kind === "pointer") {
+      commit(43)
+      dispatchPointer("pointermove", pointer.clientX)
+      const resizedWidth =
+        event === "pointercancel" ? 42 : (percent ?? undefined)
+      dispatchPointer("pointermove", 300, pointer.pointerId, resizedWidth)
+      dispatchPointer("pointermove", 360, 8)
+      dispatchPointer("pointerup", 360, 8)
+      // A container resize updates the layout even when the pointer stays still.
+      commit(44)
+      dispatchPointer(event, percent === null ? 250 : 300)
+    } else {
+      commit(percent)
+      events.dispatchEvent(new events.Event(event))
+    }
+    frame()
+    assert.equal(
+      storage.get("aivision.trace.split.v1.tree"),
+      percent === null ? previous : String(percent)
+    )
+    assert.equal(
+      restored.at(-1),
+      Number(storage.get("aivision.trace.split.v1.tree"))
+    )
+    commit(44)
+    assert.notEqual(storage.get("aivision.trace.split.v1.tree"), "44")
+  }
+})
 
 async function renderIO(props: Record<string, unknown>) {
   const require = createRequire(import.meta.url)
@@ -694,7 +838,10 @@ test("trace usage preserves zero and refuses ambiguous or unproven subtotals", (
 test("trace usage retains the legacy numeric path when backend usage semantics are absent", () => {
   const ui = usageUi()
   assert.match(ui.header, /23 tokens/)
-  assert.match(ui.breakdown, /Input91\.30%21Output8\.70%2Total tokens100\.00%23/)
+  assert.match(
+    ui.breakdown,
+    /Input91\.30%21Output8\.70%2Total tokens100\.00%23/
+  )
 })
 
 test("trace usage stays hidden when the backend confirms there are no model calls or measurements", () => {
@@ -1124,6 +1271,34 @@ test("canonical missing application userId cannot fall back to a legacy or colle
     /User ID:application-user/
   )
   assert.match(uiText(traceUi(undefined).preview), /User ID:legacy-user/)
+})
+
+test("trace drawer displays scalar identities and respects explicit tag clears", () => {
+  const spans = [
+    {
+      trace_id: "trace",
+      span_id: "root",
+      name: "root",
+      attributes: {
+        "gen_ai.user.id": "old-user",
+        "langfuse.trace.tags": ["old-tag"],
+      },
+    },
+  ]
+  for (const [userId, expected] of [
+    ["9007199254740993", "9007199254740993"],
+    [0, "0"],
+    [false, "false"],
+    [Number.MAX_SAFE_INTEGER + 1, "-"],
+    [{ unexpected: 1 }, "-"],
+    [null, "-"],
+  ] as const) {
+    const preview = traceUi({ ...canonical, userId, tags: [] }, spans).preview
+    const badges = uiElements(preview, "Badge").map(uiText)
+    assert.ok(badges.includes(`User ID:${expected}`))
+    assert.ok(!badges.includes("old-tag"))
+    assert.doesNotMatch(uiText(preview), /old-user/)
+  }
 })
 
 test("native trace and session sharing retain the selected Agent UUID", () => {
