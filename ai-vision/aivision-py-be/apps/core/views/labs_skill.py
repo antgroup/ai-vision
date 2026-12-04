@@ -225,14 +225,17 @@ def _is_producer_read(span: dict, source_call_id: str) -> bool:
     )
 
 
-def _is_producer_marker(span: dict) -> bool:
+def _producer_marker_source_call_id(span: dict) -> str | None:
     attributes = span.get("attributes") or {}
-    return (
-        _producer_read_call_id(attributes) is not None
+    source_call_id = _producer_read_call_id(attributes)
+    if (
+        source_call_id
         and str(attributes.get("agentic.tool.derived")).strip().lower() in {"true", "1"}
         and _native_skill_name(attributes) is not None
         and tool_span_outcome(span) == "ok"
-    )
+    ):
+        return source_call_id
+    return None
 
 
 def _window_span_start(span: dict) -> datetime | None:
@@ -547,6 +550,7 @@ def _skill_window_boundary(value: str) -> datetime | None:
 def _collect_skill_lookahead(
     service, *, space, user, query_params: dict, source_system: str | None, end: datetime,
 ) -> list[dict]:
+    """Return only lookahead markers that can still resolve to an earlier read."""
     now = timezone.now()
     lookahead_end = min(end + SKILL_LINK_LOOKAHEAD, now.replace(microsecond=now.microsecond // 1000 * 1000))
     if end >= lookahead_end:
@@ -555,13 +559,25 @@ def _collect_skill_lookahead(
         service, space=space, user=user, source_system=source_system,
         query_params={**query_params, "from": _wire_boundary(end), "to": _wire_boundary(lookahead_end)},
     )
-    return [
-        span for span in scan["spans"]
-        if _is_producer_marker(span)
-        and (start := _window_span_start(span)) is not None
-        and end <= start < lookahead_end
-        and _linked_span_ids(span, span["trace_id"])
-    ]
+    recalled = {
+        (span["trace_id"], span["span_id"]): span
+        for span in scan["spans"]
+        if (start := _window_span_start(span)) is not None and end <= start < lookahead_end
+    }
+    markers = []
+    for (trace_id, _), marker in recalled.items():
+        source_call_id = _producer_marker_source_call_id(marker)
+        if not source_call_id:
+            continue
+        targets = _linked_span_ids(marker, trace_id)
+        if not targets or any(
+            (read := recalled.get((trace_id, target))) is not None
+            and _is_producer_read(read, source_call_id)
+            for target in targets
+        ):
+            continue
+        markers.append(marker)
+    return markers
 
 
 def _wire_boundary(value: datetime) -> str:
@@ -576,7 +592,7 @@ def _collect_linked_skill_reads(
     recalled = {(span["trace_id"], span["span_id"]) for span in spans}
     pending: dict[tuple[str, datetime, datetime], set[str]] = {}
     for marker in spans:
-        if not _is_producer_marker(marker):
+        if not _producer_marker_source_call_id(marker):
             continue
         trace_id = marker["trace_id"]
         missing = {

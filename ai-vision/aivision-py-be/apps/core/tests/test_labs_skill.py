@@ -1698,6 +1698,77 @@ class SkillConfigApiTests(SpaceKeyTestCase):
             self.assertEqual(earlier.data["data"]["overview"]["calls"], 0)
             self.assertEqual([call["spanId"] for call in later.data["data"]["calls"]], ["load"])
 
+    def test_complete_next_day_pairs_do_not_spend_the_source_lookup_budget(self):
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        params = {
+            "fromTimestamp": "2026-10-16T00:00:00Z", "toTimestamp": "2026-10-17T00:00:00Z",
+            "agent_product": "OpenClaw",
+        }
+
+        def timed_pair(trace_id, arguments, read_start, marker_start):
+            read, marker = _openclaw_skill_pair(arguments)
+            read_ns, marker_ns = timestamp_ns(read_start), timestamp_ns(marker_start)
+            read.update(trace_id=trace_id, start_time_unix_nano=read_ns, end_time_unix_nano=read_ns + 12_000_000)
+            marker.update(trace_id=trace_id, start_time_unix_nano=marker_ns, end_time_unix_nano=marker_ns)
+            marker["links"][0]["trace_id"] = trace_id
+            return read, marker
+
+        day_reads = {}
+        candidates = []
+        for index in range(200):
+            trace_id = f"selected-{index}"
+            crossing = index == 199
+            read, marker = timed_pair(
+                trace_id, "[REDACTED]",
+                "2026-10-16T23:59:59.979636Z" if crossing else "2026-10-16T12:00:00Z",
+                "2026-10-17T00:00:00.000100Z" if crossing else "2026-10-16T12:00:00.020Z",
+            )
+            day_reads[trace_id] = read
+            candidates.append(marker)
+
+        for index in range(251):
+            candidates.extend(timed_pair(
+                f"next-{index}", '{"path":"/skills/weather/SKILL.md"}',
+                "2026-10-17T00:00:08Z", "2026-10-17T00:00:08.020Z",
+            ))
+
+        candidates.sort(key=lambda span: span["start_time_unix_nano"])
+
+        def in_window(span, query):
+            return timestamp_ns(query["from"]) <= span["start_time_unix_nano"] < timestamp_ns(query["to"])
+
+        def list_candidates(*, query_params, **kwargs):
+            items = [span for span in candidates if in_window(span, query_params)]
+            page, limit = query_params["page"], query_params["limit"]
+            return {
+                "spans": items[(page - 1) * limit:page * limit],
+                "spanMeta": {"totalItems": len(items), "totalPages": (len(items) + limit - 1) // limit},
+            }
+
+        def get_sources(*, trace_id, span_ids, query_params, **kwargs):
+            read = day_reads.get(trace_id)
+            return {"spans": [read] if read and read["span_id"] in span_ids and in_window(read, query_params) else []}
+
+        with patch("apps.core.views.labs_skill.get_default_trace_query_service") as factory:
+            service = factory.return_value
+            service.list_skill_spans.side_effect = list_candidates
+            service.get_skill_source_spans.side_effect = get_sources
+            for options in ({"view": "summary"}, {"history_skill": "weather"}):
+                with self.subTest(options=options):
+                    service.get_skill_source_spans.reset_mock()
+                    response = self.client.get(url, {**params, **options})
+                    self.assertEqual(response.status_code, 200, response.data)
+                    data = response.data["data"]
+                    if "history_skill" in options:
+                        self.assertEqual(data["total"], 200)
+                        first = data["calls"][0]
+                        self.assertEqual((first["traceId"], first["spanId"], first["durationMs"]), ("selected-199", "read", 12))
+                    else:
+                        self.assertEqual(data["overview"]["calls"], 200)
+                        self.assertEqual(data["overview"]["scanned"], 200)
+                    lookups = [call.kwargs["trace_id"] for call in service.get_skill_source_spans.call_args_list]
+                    self.assertCountEqual(lookups, day_reads.keys())
+
     def test_skill_source_limit_applies_to_batches_not_total_ids(self):
         url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
         params = {

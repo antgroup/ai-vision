@@ -190,9 +190,11 @@ lookup range ends at the end of the marker hour. Each request handles up to
 200 span IDs, with up to 200 requests per scan. Near a window boundary, the scan
 also checks up to six minutes past `to` (the OpenClaw turn expiry plus one
 cleanup interval, bounded by the current time) for markers linked to reads
-inside the window. Only the verified in-window
-read is counted; out-of-window markers never count on their own. Missing
-sources retain the marker in its own window. If the marker is delayed beyond
+inside the window. A marker with a verified source read already recalled in
+the lookahead cannot contribute to the requested window and does not consume
+a source lookup. Only the verified in-window read is counted; out-of-window
+markers never count on their own. If the source is missing, the marker remains
+in its own window. If the marker is delayed beyond
 this boundary reconciliation and its read cannot be recognized independently,
 the original marker remains the fallback rather than losing the call. Other
 linked loads still require a matching inferred Skill name; legacy periods
