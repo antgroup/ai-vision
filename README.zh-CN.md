@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/antgroup/ai-vision/releases/tag/v0.6.1"><img src="https://img.shields.io/badge/%E7%A8%B3%E5%AE%9A%E7%89%88-v0.6.1-287A52?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision v0.6.1 稳定版"></a>
+  <a href="https://github.com/antgroup/ai-vision/releases/tag/v0.6.1"><img src="https://img.shields.io/badge/%E5%BD%93%E5%89%8D%E7%89%88%E6%9C%AC-v0.6.1-287A52?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 当前版本 v0.6.1"></a>
   <a href="https://github.com/antgroup/ai-vision/milestone/1"><img src="https://img.shields.io/badge/%E4%BF%AE%E8%AE%A2%E8%AE%A1%E5%88%92-0.7-3974BF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.7 修订版发布计划（Tock）"></a>
   <a href="https://github.com/antgroup/ai-vision/milestone/2"><img src="https://img.shields.io/badge/%E5%8A%9F%E8%83%BD%E8%AE%A1%E5%88%92-0.8-6E55AF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.8 功能版发布计划（Tick）"></a>
   <br>

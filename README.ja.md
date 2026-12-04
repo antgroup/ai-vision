@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/antgroup/ai-vision/releases/tag/v0.6.1"><img src="https://img.shields.io/badge/%E5%AE%89%E5%AE%9A%E7%89%88-v0.6.1-287A52?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision v0.6.1 安定版リリース"></a>
+  <a href="https://github.com/antgroup/ai-vision/releases/tag/v0.6.1"><img src="https://img.shields.io/badge/%E7%8F%BE%E8%A1%8C%E7%89%88-v0.6.1-287A52?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision の現行バージョン v0.6.1"></a>
   <a href="https://github.com/antgroup/ai-vision/milestone/1"><img src="https://img.shields.io/badge/%E5%AE%89%E5%AE%9A%E5%8C%96%E8%A8%88%E7%94%BB-0.7-3974BF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.7 安定化リリース計画（Tock）"></a>
   <a href="https://github.com/antgroup/ai-vision/milestone/2"><img src="https://img.shields.io/badge/%E6%96%B0%E6%A9%9F%E8%83%BD%E8%A8%88%E7%94%BB-0.8-6E55AF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.8 新機能リリース計画（Tick）"></a>
   <br>
