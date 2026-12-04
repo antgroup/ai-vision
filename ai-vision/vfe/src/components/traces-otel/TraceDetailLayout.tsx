@@ -87,12 +87,18 @@ export function TraceDetailLayout({
       )
     }
     restore()
-    // The panel group recalculates pixel constraints after its container resizes.
-    // Restore again with those constraints, rather than keeping a ratio clamped
-    // against the previous narrow orientation or an intermediate drawer width.
-    const observer = new ResizeObserver(restore)
+    // The panel group's ResizeObserver refreshes its pixel constraints during
+    // this same delivery. Apply the preference after both observers have run.
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(restore)
+    })
     if (element.current) observer.observe(element.current)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
   }, [viewMode, narrow, callListOpen, filtersExpanded, navigationId, detailId])
 
   function remember(layout: Layout) {

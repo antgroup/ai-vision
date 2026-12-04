@@ -274,7 +274,17 @@ test("resize limits, stacked layout and fullscreen preserve content and desktop 
   await expect(detail).toBeInViewport({ ratio: 1 })
   await page.screenshot({ path: testInfo.outputPath("narrow.png") })
   await page.getByTestId("trace-call-list-toggle").click()
+  // A busy frame can take the expanding drawer from its minimum split width
+  // to its final width in one resize delivery. Make that last step explicit.
+  const drawer = page.getByTestId("native-trace-detail")
+  await drawer.evaluate((el) => {
+    // 320px tree, 400px detail, 8px handle and 1px drawer border.
+    el.style.setProperty("width", "729px", "important")
+    el.style.setProperty("transition", "none", "important")
+  })
   await page.setViewportSize({ width: 1440, height: 1000 })
+  await expect.poll(() => width(tree)).toBeCloseTo(320, 0)
+  await drawer.evaluate((el) => el.style.removeProperty("width"))
   await expect
     .poll(async () => Math.abs((await width(tree)) - desktop))
     .toBeLessThan(3)
