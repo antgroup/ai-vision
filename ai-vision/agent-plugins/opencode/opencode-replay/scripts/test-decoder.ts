@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { decodeTranscriptText, dispatchTranscriptEntry, transcriptCollectionMode } from '../src/decoder.js';
+import { decodeTranscriptText, dispatchTranscriptEntry, restoreRedactedSkillCommands, transcriptCollectionMode } from '../src/decoder.js';
 import { createOpenCodeRawEnvelope } from '../src/raw-envelope.js';
 
 const entries = decodeTranscriptText([
@@ -58,11 +58,16 @@ const redacted = decodeTranscriptText([
   oldStart('scope', true), message('scope', 'user-d', 'user'), message('scope', 'assistant-d', 'assistant'),
   completion('scope', 'assistant-d'), completion('scope', 'assistant-d', 'different-name'),
   oldStart('scope', true), message('scope', 'user-e', 'user'), completion('scope', 'user-e'),
+  oldStart('scope', true), message('scope', 'user-f', 'user'), message('scope', 'assistant-f', 'assistant'),
+  completion('scope', 'assistant-f'),
 ].map(entry => JSON.stringify(entry)).join('\n'));
+restoreRedactedSkillCommands(redacted);
 const starts = redacted.filter(entry => entry.hook === 'command.execute.before').map(entry => entry.input);
 assert.deepEqual(starts, [{
   ...oldStart('scope', true).input, command: 'sunny', __completionMessageID: 'assistant-a',
-}, ...Array.from({ length: 5 }, () => oldStart('scope', false).input)]);
+}, ...Array.from({ length: 5 }, () => oldStart('scope', false).input), {
+  ...oldStart('scope', true).input, command: 'sunny', __completionMessageID: 'assistant-f',
+}]);
 
 assert.throws(() => decodeTranscriptText('', 'empty.jsonl'), /empty/);
 assert.throws(() => decodeTranscriptText('{', 'bad.jsonl'), /bad\.jsonl:1/);

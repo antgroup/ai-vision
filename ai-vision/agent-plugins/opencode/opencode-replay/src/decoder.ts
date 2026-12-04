@@ -190,7 +190,6 @@ export function decodeTranscriptText(text: string, file = '<transcript>'): Decod
   }
 
   if (entries.length === 0) throw new Error(`${file}: transcript is empty`);
-  restoreRedactedSkillCommands(entries);
   return entries;
 }
 
@@ -207,7 +206,7 @@ interface SkillReplaySession {
   turn?: RedactedSkillTurn;
 }
 
-function restoreRedactedSkillCommands(entries: DecodedTranscriptEntry[]): void {
+export function restoreRedactedSkillCommands(entries: DecodedTranscriptEntry[]): void {
   const isRedactedSkillStart = (entry: DecodedTranscriptEntry): boolean => {
     const input = objectValue(entry.input);
     return entry.hook === 'command.execute.before' && entry.collectionMode === 'privacy'

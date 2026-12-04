@@ -6,7 +6,7 @@ import {
   resetHookState,
 } from 'observ-opencode/core';
 import { assertCoreApiCompatible } from './compatibility.js';
-import { decodeTranscriptFile, dispatchTranscriptEntry, transcriptCollectionMode } from './decoder.js';
+import { decodeTranscriptFile, dispatchTranscriptEntry, restoreRedactedSkillCommands, transcriptCollectionMode } from './decoder.js';
 import { initLogger, log } from './logger.js';
 import { initReplayTelemetry, replayOwnedConfig } from './telemetry.js';
 import { OutputTransaction, type OutputPaths } from './transaction.js';
@@ -51,6 +51,7 @@ export async function runReplay(
     ));
   }
   const entries = sourcedEntries.map(({ entry }) => entry);
+  restoreRedactedSkillCommands(entries);
   const collectionMode = transcriptCollectionMode(entries);
   const outputs = deriveOutputPaths(outputFile);
   const transaction = new OutputTransaction(outputs);
