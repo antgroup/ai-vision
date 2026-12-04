@@ -694,15 +694,24 @@ def _nested_billable_calls(observations, *, include_clipped=False):
     }
     if include_clipped:
         candidates.update(key for key, item in nodes.items() if item.get("pricingEvidenceClipped"))
+    # Each candidate only needs its nearest candidate ancestor. More distant
+    # ancestors are marked when the nearer candidate is visited in turn.
+    nearest = {key: key for key in candidates}
     ambiguous = set()
     for child in candidates:
         parent = (child[0], nodes[child].get("parentObservationId"))
-        visited = set()
-        while parent in nodes and parent not in visited:
-            if parent in candidates:
-                ambiguous.update((child, parent))
-            visited.add(parent)
+        path = []
+        while parent in nodes and parent not in nearest:
+            # A path that re-enters itself without reaching a candidate has
+            # no owner. Seeding it here also bounds walks through cycles.
+            nearest[parent] = None
+            path.append(parent)
             parent = (parent[0], nodes[parent].get("parentObservationId"))
+        ancestor = nearest.get(parent)
+        if ancestor is not None:
+            ambiguous.update((child, ancestor))
+            for key in path:
+                nearest[key] = ancestor
     return ambiguous
 
 
@@ -781,10 +790,13 @@ def _unverified_outline_coverage(coverage):
 def observation_cost_coverages(observations):
     """Per-call evidence from the confirmed and possible owners in a trace."""
     observations = list(observations)
+    calls = [item for item in observations if item.get("type") in {"GENERATION", "EMBEDDING"}]
+    if not calls:
+        return {}
     ambiguous = _nested_billable_calls(observations)
     coverages = {
         item["id"]: cost_coverage([item], _ambiguous_calls=ambiguous)
-        for item in observations if item.get("type") in {"GENERATION", "EMBEDDING"}
+        for item in calls
     }
     clipped = {(item["traceId"], item["id"]) for item in observations if item.get("pricingEvidenceClipped")}
     if clipped:

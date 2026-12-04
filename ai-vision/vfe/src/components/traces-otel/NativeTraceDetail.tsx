@@ -1134,6 +1134,7 @@ export function NativeTraceDetail({
               userInputSources={userInputSources}
               rootSpan={rootSpan}
               semantics={traceDetail?.semantics}
+              outline={outline}
               usageSummary={traceUsage}
               demoCost={demoCost}
               spans={spans}
@@ -2046,6 +2047,7 @@ function TracePreview({
   rootSpan,
   spans,
   semantics,
+  outline,
   usageSummary,
   demoCost,
   formatMode,
@@ -2065,6 +2067,7 @@ function TracePreview({
   userInputSources: UserInputSource[]
   rootSpan: OTelSpan | null
   spans: OTelSpan[]
+  outline: boolean
   semantics?: NativeTraceDetailResponse["semantics"]
   usageSummary: TraceUsageSummary
   demoCost?: boolean
@@ -2307,7 +2310,7 @@ function TracePreview({
           <span>{t("traceLabels.userId")}:</span>
           <span className="font-mono">{userId || "-"}</span>
         </Badge>
-        {(env || semantics?.environment === null) && (
+        {(env || (outline && semantics?.environment === null)) && (
           <Badge variant="secondary" className="gap-1 font-normal">
             <span>{t("traceLabels.environment")}:</span>
             <span>{env ?? "—"}</span>
