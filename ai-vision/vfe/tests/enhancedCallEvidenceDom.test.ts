@@ -299,6 +299,104 @@ test("Skill identity delegates matching IO to the same renderer without repeatin
   }
 })
 
+test("OpenCode Skill slash commands explain absent results without hiding real tool evidence", async () => {
+  const ui = await fixture()
+  const slashCommand: Span = {
+    trace_id: "trace",
+    span_id: "skill-command",
+    name: "skill weather",
+    attributes: {
+      "gen_ai.span.kind": "TOOL",
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "skill weather",
+      "gen_ai.tool.call.id": "skill__msg_fixture",
+      "agentic.tool.type": "skill",
+      "agentic.tool.name": "weather",
+      "agentic.tool.id": "skill__weather",
+    },
+  }
+  const renderResult = async (mode: string, result: string, args: string) => {
+    const span = {
+      ...slashCommand,
+      attributes: {
+        ...slashCommand.attributes,
+        "gen_ai.tool.call.arguments": args,
+        "gen_ai.tool.call.result": result,
+      },
+      resource: {
+        "ant.agent.product": "OpenCode",
+        "agentic.collection.mode": mode,
+      },
+    }
+    await ui.render(span)
+    return span
+  }
+
+  try {
+    for (const [mode, result, args] of [
+      ["full", "", "forecast"],
+      ["privacy", '"[REDACTED]"', '"[REDACTED]"'],
+    ]) {
+      await renderResult(mode, result, args)
+      const content = enhancement(ui.doc)
+      assert.match(
+        content.closest("section")!.textContent!,
+        /labs.skill.span.commandNoResult/
+      )
+      assert.ok(
+        content.textContent!.includes(mode === "full" ? args : "[REDACTED]")
+      )
+      assert.equal(content.querySelector("[data-content-result-outcome]"), null)
+      assert.equal(
+        ui.doc.querySelector('[data-testid="span-missing-content"]'),
+        null
+      )
+      const original = ui.doc.querySelector(
+        '[data-section-title="traceLabels.originalIO"]'
+      )!
+      const toggle = original.querySelector<HTMLButtonElement>("button")!
+      if (toggle.getAttribute("aria-expanded") === "false")
+        await act(async () => toggle.click())
+      const originalOutput = original.querySelector(
+        '[data-testid="trace-io-output"]'
+      )
+      assert.ok(originalOutput)
+      if (mode === "privacy")
+        assert.match(originalOutput.textContent!, /\[REDACTED\]/)
+    }
+
+    await renderResult("full", "reported output", "forecast")
+    assert.match(enhancement(ui.doc).textContent!, /reported output/)
+    assert.doesNotMatch(
+      ui.doc.body.textContent!,
+      /labs.skill.span.commandNoResult/
+    )
+
+    const native = await renderResult("privacy", '"[REDACTED]"', '"[REDACTED]"')
+    await ui.render({
+      ...native,
+      attributes: {
+        ...native.attributes,
+        "gen_ai.tool.name": "skill",
+        "agentic.tool.raw_name": "skill",
+        "agentic.tool.id": "call_native",
+        "gen_ai.tool.call.id": "call_native",
+      },
+      status: { code: "OK" },
+    })
+    const nativeOutput = enhancement(ui.doc).querySelector(
+      '[data-content-result-outcome="ok"]'
+    )
+    assert.match(nativeOutput?.textContent ?? "", /\[REDACTED\]/)
+    assert.doesNotMatch(
+      ui.doc.body.textContent!,
+      /labs.skill.span.commandNoResult/
+    )
+  } finally {
+    await ui.close()
+  }
+})
+
 test("conflicting Skill evidence stays expandable and exact-copy preserves falsy and whitespace values", async () => {
   const ui = await fixture()
   try {

@@ -3499,6 +3499,7 @@
         "entryPath": "エントリーパス",
         "unreported": "報告なし",
         "completed": "完了",
+        "commandNoResult": "呼び出しを記録済み · 個別の戻り値なし",
         "failed": "失敗",
         "readSucceeded": "読み取り成功",
         "readFailed": "読み取り失敗",

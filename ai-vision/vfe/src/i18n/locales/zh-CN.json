@@ -3496,6 +3496,7 @@
         "entryPath": "入口路径",
         "unreported": "未上报",
         "completed": "已完成",
+        "commandNoResult": "已记录调用 · 无独立返回值",
         "failed": "失败",
         "readSucceeded": "读取成功",
         "readFailed": "读取失败",

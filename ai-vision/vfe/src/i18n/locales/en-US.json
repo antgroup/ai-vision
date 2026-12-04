@@ -3499,6 +3499,7 @@
         "entryPath": "Entry path",
         "unreported": "Not reported",
         "completed": "Completed",
+        "commandNoResult": "Invocation recorded · No standalone result",
         "failed": "Failed",
         "readSucceeded": "Read succeeded",
         "readFailed": "Read failed",

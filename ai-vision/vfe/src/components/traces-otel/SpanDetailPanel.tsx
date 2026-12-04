@@ -11,6 +11,7 @@ import { SkillSpanCard } from "@/labs/skill/SkillSpanCard"
 import { ContextCompactionCard } from "@/labs/context-compaction/ContextCompactionCard"
 import { ReportedFieldOmissions } from "@/labs/privacy/ReportedFieldOmissions"
 import {
+  isOpenCodeSkillCommandWithoutResult,
   resolveSkillReadEvidence,
   resolveSkillSpanDetail,
 } from "@/labs/skill/skillDisplay"
@@ -218,6 +219,11 @@ export function SpanDetailPanel({
   const mcpInfo = resolveMcpSpanInfo(attrs)
   const skillDetails = resolveSkillSpanDetail(span, traceSpans)
   const skillInfo = skillDetails?.info
+  const noStandaloneSkillResult =
+    enhanced &&
+    !!skillInfo &&
+    !mcpInfo &&
+    isOpenCodeSkillCommandWithoutResult(span, decodedOutput)
   const powerContextInfo =
     enhanced && !decisionInfo && !mcpInfo && !skillInfo
       ? resolvePowerContextSpan(span)
@@ -240,7 +246,9 @@ export function SpanDetailPanel({
       ? attrs["agentic.skill.input"]
       : undefined
   const skillOutput =
-    skillInfo && Object.hasOwn(attrs, "agentic.skill.output")
+    skillInfo &&
+    !noStandaloneSkillResult &&
+    Object.hasOwn(attrs, "agentic.skill.output")
       ? attrs["agentic.skill.output"]
       : undefined
   // Skill readers also report legacy argument aliases. Keep the selected
@@ -258,8 +266,11 @@ export function SpanDetailPanel({
         : undefined
   const displayedInput =
     decodedInput !== undefined ? decodedInput.value : skillFallbackInput
-  const displayedOutput =
-    decodedOutput !== undefined ? decodedOutput.value : skillOutput
+  const displayedOutput = noStandaloneSkillResult
+    ? undefined
+    : decodedOutput !== undefined
+      ? decodedOutput.value
+      : skillOutput
   const hasSpecializedContent = Boolean(
     decisionInfo || mcpInfo || skillInfo || powerContextInfo
   )
@@ -268,7 +279,7 @@ export function SpanDetailPanel({
     : displayedInput === undefined
   const missingOutput = original
     ? outputData === undefined
-    : displayedOutput === undefined
+    : !noStandaloneSkillResult && displayedOutput === undefined
   let contentModel = !decisionInfo
     ? resolveSpanContent(span, displayedInput, displayedOutput, {
         tool: Boolean(mcpInfo || skillInfo),
@@ -577,6 +588,7 @@ export function SpanDetailPanel({
         />
         <SkillSpanCard
           detailHeader
+          noStandaloneResult={noStandaloneSkillResult}
           sourceSystem={sourceSystem}
           sourceInContent={sourceInContent}
           traceSpans={traceSpans}
