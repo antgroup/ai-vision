@@ -1,0 +1,52 @@
+ai-vision/vfe/src/labs/skill/skillDisplay.ts
+  s_6e6555ff913a20::t_f51a38546fd0ac 1278,1280-1291,1385-1388,1391-1398,1401-1406,1408-1410,1417,1422-1426
+  s_6e6555ff913a20::t_9fa02f5ac30e34 11-12,742-747,971-972,1274-1276,1279,1292-1293,1353-1355,1389-1390,1400,1407
+  s_1d095e5afd302f::t_cd3438bb70277f 1277
+ai-vision/vfe/tests/skillDisplay.test.ts
+  s_6e6555ff913a20::t_c371eec2239b61 1174-1200
+  s_6e6555ff913a20::t_9fa02f5ac30e34 1113-1173,1201-1202
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_6e6555ff913a20::t_9fa02f5ac30e34 241-245,251
+  s_6e6555ff913a20::t_f51a38546fd0ac 246-250
+ai-vision/aivision-py-be/apps/core/tests/test_langfuse_ingest_mappings.py
+  s_6e6555ff913a20::t_c371eec2239b61 710,748-755
+  s_6e6555ff913a20::t_9fa02f5ac30e34 3-4,16,658-709,711-747
+  s_4e97b83cd846e3::t_cdfe49c385c3da 756-757
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/skill_recognition.py
+  s_6e6555ff913a20::t_9fa02f5ac30e34 15-16,543-546,725-726
+ai-vision/aivision-py-be/apps/core/views/langfuse_ingest.py
+  s_6e6555ff913a20::t_9fa02f5ac30e34 16,31,654-713,715-739,745-751,817-822,835,931-935,955
+  s_6e6555ff913a20::t_f51a38546fd0ac 714,740-744
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "701d93cf9f7709d3d0ba7da6b232c947437fc240",
+  "prompts": {},
+  "sessions": {
+    "s_1d095e5afd302f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a94-4ad7-7ae2-9852-933477aed4be",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    },
+    "s_4e97b83cd846e3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a93-c086-7510-b86d-67d97ddf30ef",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    },
+    "s_6e6555ff913a20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a93-86fc-7391-a809-601f8ae76725",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}
