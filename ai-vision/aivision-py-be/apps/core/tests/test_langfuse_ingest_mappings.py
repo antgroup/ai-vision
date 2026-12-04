@@ -1,5 +1,7 @@
 import gzip
 import json
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.test import SimpleTestCase, TestCase
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
@@ -11,6 +13,7 @@ from apps.core.views.langfuse_ingest import (
     _normalize_langfuse_span,
     normalize_langfuse_otlp_payload,
 )
+from apps.core.views.labs_skill import _scan_skill_window
 
 
 def _make_span(name, attributes):
@@ -650,6 +653,106 @@ class ProviderInferenceTests(TestCase):
                 attrs = {key: value.string_value for key, value in _attr_dict(span).items()}
                 self.assertEqual(attrs["gen_ai.tool.call.result"], "Read result")
                 self.assertEqual(trace_skill_tag_changes([{"attributes": attrs}]), (expected_tags, set()))
+
+
+class HermesRelaySkillMappingTests(SimpleTestCase):
+    def normalize(self, calls, *, product="Hermes", service="hermes-agent"):
+        request = ExportTraceServiceRequest()
+        resource = request.resource_spans.add()
+        resource.resource.attributes.add(key="service.name").value.string_value = service
+        scope = resource.scope_spans.add()
+        for call_index, (name, arguments, result, extras) in enumerate(calls, start=1):
+            span = scope.spans.add(
+                name=name, trace_id=b"0123456789abcdef", span_id=bytes([call_index]) * 8
+            )
+            values = {
+                "openinference.span.kind": "TOOL",
+                "input.value": json.dumps(arguments),
+                "output.value": result.get("content", json.dumps(result)),
+                "nemo_relay.end.output": json.dumps(result),
+                **extras,
+            }
+            for key, value in values.items():
+                span.attributes.add(key=key).value.string_value = value
+        agent = SimpleNamespace(
+            agent_product=product, agent_type=SimpleNamespace(agent_product=product),
+            space=object(), uuid="test-agent",
+        )
+        datasource = SimpleNamespace(config={"agent_product_filter": "storage-product"})
+        with patch("apps.core.views.langfuse_ingest.get_trace_datasource", return_value=datasource):
+            normalized = normalize_langfuse_otlp_payload(request.SerializeToString(), None, agent=agent)
+        spans = ExportTraceServiceRequest.FromString(normalized).resource_spans[0].scope_spans[0].spans
+        return [
+            {
+                "span_id": span.span_id.hex(),
+                "attributes": {
+                    key: value.string_value for key, value in _attr_dict(span).items()
+                },
+            }
+            for span in spans
+        ]
+
+    def test_main_load_failure_discovery_and_companion_replay(self):
+        main, companion, missing, discovery = self.normalize([
+            ("skill_view", {"name": "category/weather"},
+             {"success": True, "name": "weather", "content": "Skill instructions"}, {}),
+            ("skill_view", {"name": "weather", "file_path": "references/weather.md"},
+             {"success": True, "name": "weather", "file": "references/weather.md", "content": "Reference"},
+             {"tool.name": "skill_view"}),
+            ("skill_view", {"name": "missing"}, {"success": False, "error": "Skill not found"},
+             {"tool.name": "skill_view"}),
+            ("skills_list", {}, {"success": True, "skills": [{"name": "weather"}]},
+             {"tool.name": "skills_list"}),
+        ])
+        self.assertEqual(main["attributes"]["gen_ai.tool.name"], "skill_view")
+        self.assertEqual(main["attributes"]["output.value"], "Skill instructions")
+        self.assertEqual(main["attributes"]["agentic.tool.type"], "skill")
+        self.assertEqual(main["attributes"]["agentic.skill.requested_name"], "category/weather")
+        self.assertEqual(companion["attributes"]["gen_ai.skill.name"], "weather")
+        self.assertEqual(companion["attributes"]["gen_ai.skill.resource.name"], "references/weather.md")
+        self.assertEqual(companion["attributes"]["agentic.skill.file.action"], "read")
+        self.assertNotIn("agentic.tool.type", companion["attributes"])
+        self.assertNotIn("agentic.tool.type", discovery["attributes"])
+        trace = {"trace_id": "trace-issue-184", "spans": [main, companion, missing, discovery]}
+        stats = _scan_skill_window([trace], "Hermes")
+        self.assertEqual(stats["overview"]["calls"], 1)
+        self.assertEqual(stats["overview"]["failedReads"], 1)
+        history = {row["name"]: row["recentCalls"][0] for row in stats["skills"]}
+        self.assertEqual((history["weather"]["status"], history["weather"]["spanId"]), ("ok", main["span_id"]))
+        self.assertEqual((history["missing"]["status"], history["missing"]["spanId"]), ("error", missing["span_id"]))
+
+    def test_unknown_or_unattributed_file_results_are_not_loads(self):
+        redacted, unsafe, unmatched, invalid, other_tool = self.normalize([
+            ("skill_view", {"name": "weather"}, {},
+             {"output.value": "[REDACTED]", "nemo_relay.end.output": "[REDACTED]"}),
+            ("skill_view", {"name": "weather", "file_path": "/skills/wrong/SKILL.md"},
+             {"success": False, "error": "blocked"}, {}),
+            ("skill_view", {"name": "weather", "file_path": "references/doc.md"},
+             {"success": True, "name": "weather", "file": "references/other.md"}, {}),
+            ("skill_view", {"name": "weather", "file_path": True}, {"success": True}, {}),
+            ("skill_view", {"name": "weather"}, {"success": True}, {"tool.name": "other"}),
+        ])
+        for span in (redacted, unsafe, unmatched, invalid, other_tool):
+            self.assertNotIn("agentic.tool.type", span["attributes"])
+            self.assertNotIn("agentic.skill.file.action", span["attributes"])
+        self.assertEqual(other_tool["attributes"]["gen_ai.tool.name"], "other")
+        self.assertEqual(_scan_skill_window([{"spans": [unsafe]}], "Hermes")["skills"], [])
+
+    def test_projection_requires_hermes_routing_and_official_exporter_resource(self):
+        calls = [("skill_view", {"name": "weather"}, {"success": True, "name": "weather"}, {})]
+        for product, service in (("Codex", "hermes-agent"), ("Hermes", "another-sdk")):
+            with self.subTest(product=product, service=service):
+                span, = self.normalize(calls, product=product, service=service)
+                self.assertNotIn("gen_ai.tool.name", span["attributes"])
+                self.assertNotIn("agentic.tool.type", span["attributes"])
+
+    def test_escaped_non_utf8_text_does_not_reject_the_otlp_batch(self):
+        span, = self.normalize([
+            ("skill_view", {"name": "weather"}, {"success": True, "name": "weather"},
+             {"nemo_relay.end.output": r'{"success":true,"name":"weather","content":"\ud800"}'}),
+        ])
+        result = json.loads(span["attributes"]["gen_ai.tool.call.result"])
+        self.assertEqual(result, {"status": "success", "content": "\ud800"})
 
 
 class TraceSemanticsNormalizationTests(SimpleTestCase):
