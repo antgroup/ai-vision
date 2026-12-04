@@ -64,6 +64,10 @@ jobs:
           python deploy/tests/seekdb_deploy_smoke.py \
             --runtime-base "$RUNNER_TEMP" \
             --out "$RUNNER_TEMP/seekdb-deploy-evidence"
+      - uses: actions/setup-node@v4
+        if: inputs.retained_release_upgrade
+        with:
+          node-version: '24'
       - name: Upgrade a retained installation between published releases
         if: inputs.retained_release_upgrade
         working-directory: aivision-cli
@@ -73,7 +77,9 @@ jobs:
           for tag in v0.6.0 v0.6.1; do
             "$RUNNER_TEMP/prepare-cli" release prepare --version "$tag" --database seekdb --output "$RUNNER_TEMP/$tag"
           done
+          node ../ai-vision/vfe/tests/exportUpgradeSmokeCommands.mjs "$RUNNER_TEMP/version-page-commands"
           python ../deploy/tests/release_upgrade_smoke.py \
+            --guide-dir "$RUNNER_TEMP/version-page-commands" \
             --baseline-dir "$RUNNER_TEMP/v0.6.0" \
             --target-dir "$RUNNER_TEMP/v0.6.1" \
             --out "$RUNNER_TEMP/seekdb-deploy-evidence"

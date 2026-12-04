@@ -205,6 +205,17 @@ assert.equal(fallbackResult.attributes?.['gen_ai.tool.name'], 'mcp__filesystem__
 assert.equal(fallbackResult.attributes?.['agentic.tool.name'], 'filesystem/stat');
 assert.equal(fallbackResult.attributes?.['agentic.tool.raw_name'], 'mcp__filesystem__stat');
 
+for (const [callID, metadata] of [
+  ['bash-ok', { exit: 0 }],
+  ['bash-error', { exit: -1 }],
+  ['bash-no-exit', {}],
+] as const) {
+  await after(
+    { tool: 'bash', sessionID, callID, args: { command: 'cat skills/example/SKILL.md' } },
+    { title: 'bash', output: '# Example', metadata },
+  );
+}
+
 config.log.spans.toolOutputs = false;
 config.log.events.toolOutputs = false;
 const nativeTitle = 'Loaded skill: Weather';
@@ -311,6 +322,17 @@ const tags = turnSpan?.attributes['langfuse.trace.tags'];
 assert.ok(Array.isArray(tags));
 assert.deepEqual(tags.filter(tag => typeof tag === 'string' && tag.startsWith('skill:')), ['skill:Weather']);
 assert.ok(!tags.includes('mcp:skill'));
+
+for (const [callID, exit, status] of [
+  ['bash-ok', 0, SpanStatusCode.OK],
+  ['bash-error', -1, SpanStatusCode.ERROR],
+  ['bash-no-exit', undefined, SpanStatusCode.OK],
+] as const) {
+  const shellSpan = spans.find(span => span.attributes['gen_ai.tool.call.id'] === callID);
+  assert.ok(shellSpan);
+  assert.equal(shellSpan.attributes['code.tool.exit_code'], exit);
+  assert.equal(shellSpan.status.code, status);
+}
 
 resetHookState();
 await runtime.shutdown();
