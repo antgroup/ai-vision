@@ -15,6 +15,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/antgroup/ai-vision/releases/tag/v0.6.1"><img src="https://img.shields.io/badge/%E5%AE%89%E5%AE%9A%E7%89%88-v0.6.1-287A52?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision v0.6.1 安定版リリース"></a>
+  <a href="https://github.com/antgroup/ai-vision/milestone/1"><img src="https://img.shields.io/badge/%E5%AE%89%E5%AE%9A%E5%8C%96%E8%A8%88%E7%94%BB-0.7-3974BF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.7 安定化リリース計画（Tock）"></a>
+  <a href="https://github.com/antgroup/ai-vision/milestone/2"><img src="https://img.shields.io/badge/%E6%96%B0%E6%A9%9F%E8%83%BD%E8%A8%88%E7%94%BB-0.8-6E55AF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.8 新機能リリース計画（Tick）"></a>
+  <br>
   <a href="#personal-deployment"><img src="https://img.shields.io/badge/%E5%80%8B%E4%BA%BA%E5%90%91%E3%81%91-All--in--One-3974BF?style=flat-square&amp;labelColor=273044" alt="個人向け All-in-One"></a>
   <a href="#team-deployment"><img src="https://img.shields.io/badge/%E3%83%81%E3%83%BC%E3%83%A0%E5%90%91%E3%81%91-Docker%20%2F%20K8s-3974BF?style=flat-square&amp;labelColor=273044" alt="チーム向け Docker または Kubernetes"></a>
   <a href="#langfuse-integration"><img src="https://img.shields.io/badge/Langfuse-SDK-548B66?style=flat-square&amp;labelColor=273044" alt="Langfuse SDK 互換"></a>
@@ -28,10 +32,6 @@
 
 <p align="center">
   <strong><a href="#quick-start">クイックスタート</a></strong> · <a href="#capabilities">主な機能</a> · <a href="#compare-langfuse">Langfuse との比較</a> · <a href="https://aivision.mintlify.site/ja/introduction">ドキュメント</a>
-</p>
-
-<p align="center">
-  <strong><a href="https://github.com/antgroup/ai-vision/releases/tag/v0.6.1">安定版 v0.6.1</a></strong> · <a href="https://github.com/antgroup/ai-vision/milestone/1">0.7 安定化計画</a> · <a href="https://github.com/antgroup/ai-vision/milestone/2">0.8 新機能計画</a>
 </p>
 
 同じタスクを 2 回実行して、どちらも成功した。なのに、片方だけずいぶん時間がかかったのはなぜでしょう。トレースを並べると、どの呼び出しを再試行したか、どこでトークンの消費が増えたかが分かります。修正したら、新しいトレースに同じルールを適用して再発していないか確かめられます。

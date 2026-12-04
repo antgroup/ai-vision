@@ -15,6 +15,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/antgroup/ai-vision/releases/tag/v0.6.1"><img src="https://img.shields.io/badge/Stable-v0.6.1-287A52?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision v0.6.1 stable release"></a>
+  <a href="https://github.com/antgroup/ai-vision/milestone/1"><img src="https://img.shields.io/badge/Tock%20plan-0.7-3974BF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.7 stability release plan"></a>
+  <a href="https://github.com/antgroup/ai-vision/milestone/2"><img src="https://img.shields.io/badge/Tick%20plan-0.8-6E55AF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.8 feature release plan"></a>
+  <br>
   <a href="#personal-deployment"><img src="https://img.shields.io/badge/Personal-All--in--One-3974BF?style=flat-square&amp;labelColor=273044" alt="Personal deployment: All-in-One"></a>
   <a href="#team-deployment"><img src="https://img.shields.io/badge/Teams-Docker%20%2F%20K8s-3974BF?style=flat-square&amp;labelColor=273044" alt="Team deployment: Docker or Kubernetes"></a>
   <a href="#langfuse-integration"><img src="https://img.shields.io/badge/Langfuse-SDK-548B66?style=flat-square&amp;labelColor=273044" alt="Langfuse SDK compatibility"></a>
@@ -28,10 +32,6 @@
 
 <p align="center">
   <strong><a href="#quick-start">Quick start</a></strong> · <a href="#capabilities">What you can do</a> · <a href="#compare-langfuse">Compare with Langfuse</a> · <a href="https://aivision.mintlify.site/en/introduction">Docs</a>
-</p>
-
-<p align="center">
-  <strong><a href="https://github.com/antgroup/ai-vision/releases/tag/v0.6.1">Stable v0.6.1</a></strong> · <a href="https://github.com/antgroup/ai-vision/milestone/1">0.7 stability plan</a> · <a href="https://github.com/antgroup/ai-vision/milestone/2">0.8 feature plan</a>
 </p>
 
 Two runs of the same task both succeeded. Why did one take so much longer? Pull up the traces side by side to see what retried and where token usage went up. Once you've made a change, run the same checks on new traces to see if the problem comes back.

@@ -15,6 +15,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/antgroup/ai-vision/releases/tag/v0.6.1"><img src="https://img.shields.io/badge/%E7%A8%B3%E5%AE%9A%E7%89%88-v0.6.1-287A52?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision v0.6.1 稳定版"></a>
+  <a href="https://github.com/antgroup/ai-vision/milestone/1"><img src="https://img.shields.io/badge/%E4%BF%AE%E8%AE%A2%E8%AE%A1%E5%88%92-0.7-3974BF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.7 修订版发布计划（Tock）"></a>
+  <a href="https://github.com/antgroup/ai-vision/milestone/2"><img src="https://img.shields.io/badge/%E5%8A%9F%E8%83%BD%E8%AE%A1%E5%88%92-0.8-6E55AF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.8 功能版发布计划（Tick）"></a>
+  <br>
   <a href="#personal-deployment"><img src="https://img.shields.io/badge/%E4%B8%AA%E4%BA%BA%E9%83%A8%E7%BD%B2-All--in--One-3974BF?style=flat-square&amp;labelColor=273044" alt="个人部署，All-in-One"></a>
   <a href="#team-deployment"><img src="https://img.shields.io/badge/%E5%9B%A2%E9%98%9F%E9%83%A8%E7%BD%B2-Docker%20%2F%20K8s-3974BF?style=flat-square&amp;labelColor=273044" alt="团队部署，支持 Docker 或 Kubernetes"></a>
   <a href="#langfuse-integration"><img src="https://img.shields.io/badge/Langfuse-SDK-548B66?style=flat-square&amp;labelColor=273044" alt="兼容 Langfuse SDK"></a>
@@ -28,10 +32,6 @@
 
 <p align="center">
   <strong><a href="#quick-start">快速上手</a></strong> · <a href="#capabilities">核心能力</a> · <a href="#compare-langfuse">与 Langfuse 对比</a> · <a href="https://aivision.mintlify.site/zh-CN/introduction">用户文档</a>
-</p>
-
-<p align="center">
-  <strong><a href="https://github.com/antgroup/ai-vision/releases/tag/v0.6.1">稳定版 v0.6.1</a></strong> · <a href="https://github.com/antgroup/ai-vision/milestone/1">0.7 修订计划</a> · <a href="https://github.com/antgroup/ai-vision/milestone/2">0.8 功能发布计划</a>
 </p>
 
 同一个任务跑了两次，都成功了，为什么这次慢了这么多？筛出两条 Trace（执行轨迹），并排看看哪些调用重试了、哪一步花了更多 Token。改完 Agent，再用规则检查问题有没有复发。
