@@ -17,27 +17,23 @@ decision_record: null
 | Created | 2026-12-02 |
 | Related records | [Discussion #79](https://github.com/antgroup/ai-vision/issues/79) · [RFC PR #172](https://github.com/antgroup/ai-vision/pull/172) |
 
-When a deployment starts offering a newer collector, the connected Agent card shows a notice. Users can open it, see what changed and copy a command to check their own machine. The deployment remembers each collector’s release version. Each host already keeps a receipt for the collector it installed, so users can check a completed upgrade before their next Trace.
-
 ## 1. Problem and scope
 
-Suppose a deployment moves from Codex collector 0.3.18 to 0.3.19 while a user's Mac still has 0.3.17.
+Suppose a deployment has always offered Codex collector 0.3.19. A connected Agent last ran 0.3.17. When its user opens My Agent channels, the card can show a notice immediately. Discovering this update requires two observations.
 
-| User question | Phase 1 answer | Evidence |
-|---|---|---|
-| What changed on this deployment? | The card shows **0.3.18 → 0.3.19**. | Two verified release versions for the same deployment and plugin key. |
-| Does my Mac need this release? | The local command checks **0.3.17 against 0.3.19** and explains the result. | Installed file, local configuration and release rules from the selected deployment. |
-| Which collector ran for a particular task? | Read the collector version carried by that Trace. | Resource attributes persisted when the spans were ingested. |
+| User question | Evidence and answer |
+|---|---|
+| Is a newer collector available for the run on this card? | Compare the collector version on the latest attributable run with the release available from the deployment. A verified older run triggers the first notice. |
+| Does this machine need the update? | Run `aiv agent check-update codex` on the machine. The CLI checks the installed file, host platform, architecture, digest and applicable release rules. |
+| What does the service know immediately after a local upgrade? | Until another Trace arrives, it still has the previous run's evidence. The local check can already verify the upgrade. |
 
-Each collector manifest has one top-level `version` and a list of platform downloads. CI rejects fragments for the same plugin key when their versions differ. Phase 1 therefore compares the release version per collector. For example, a unified .19 release may contain a Windows-only fix. Every connected Codex card can announce .19, while a release rule can recommend it specifically to affected Windows installations. [Manifest merge](../../ai-vision/agent-plugins/scripts/merge_plugin_dist.py) · [Catalog reader](../../ai-vision/aivision-py-be/apps/core/services/plugin_artifacts.py)
-
-Several installations can share a Space. Each machine may therefore get a different result from the same card. Release metadata, backend state, card behavior and the CLI entry point apply to AI Vision-managed collectors by plugin key. **Codex on macOS ARM64 is the first end-to-end acceptance target.** The version in this example belongs to the `cdxhooks` collector. The Codex host and the `aiv` CLI have their own versions. [Version guide](../version-info.md)
+If the card has no attributable Trace, its latest run has an unknown version, or the deployment target cannot be verified, the card has insufficient evidence for a first notice. Several machines may share an Agent identity. Its card describes the latest run under that identity. The collector is keyed by `plugin_key`. Codex on macOS ARM64 is the first end-to-end acceptance target. The example versions belong to `cdxhooks`. The Codex host and the `aiv` CLI have their own versions. [Version guide](../version-info.md)
 
 ## 2. Design overview
 
-### From a release to a card notice
+### How the service learns the running version
 
-A deployment must actually serve the new artifact and have a verified earlier baseline to show a transition. The Agent page reuses its Space Agent list request. Reconcile each relevant collector once per request, even if multiple cards refer to it. [Agent list](../../ai-vision/aivision-py-be/apps/core/views/v2_space.py) · [Agent page](../../ai-vision/vfe/src/pages/AgentsPage.tsx)
+The existing Codex exporter sends its SDK name and build version as resource attributes. The gateway attaches the authenticated Space and the Agent identity when available. The CLI lane below includes the hook and exporter running on the host. [Exporter](../../ai-vision/agent-plugins/agentic-otel-common/src/lib.rs) · [Gateway](../../antcollector/conf/antcollectorsignoz/gateway.yaml) · [Trace storage mapping](https://github.com/ob-labs/signoz/blob/046e393b4f08672448faf9a14b95ee937afbca8b/pkg/ingest/mapper.go#L319)
 
 ```mermaid
 sequenceDiagram
@@ -47,21 +43,17 @@ sequenceDiagram
     participant DB as Database
     actor U as User
     participant CLI as CLI
-
-    CI->>CI: Package one Codex release .19 across platform downloads
-    Note over CI,BE: The deployment adopts this release after previously verifying .18
-    U->>FE: Open /access (My Agent channels)
-    FE->>BE: GET /api/v2/spaces/{space_id}/agents
-    BE->>DB: Read Space Agents and the Codex deployment baseline
-    BE->>BE: Verify the served release has a matching artifact
-    BE->>DB: Record the Codex release change from .18 to .19
-    BE-->>FE: Return the transition in the card's metadata.collector_update
-    FE-->>U: Show the update notice beside Connected
+    U->>CLI: [Existing] Run a Codex task
+    CLI->>CLI: [Existing] Set SDK name, build version and collection mode
+    CLI->>BE: [Existing] cdxhooks sends POST /v1/traces to antcollector
+    BE->>BE: [Existing] Authenticate and attribute the request
+    BE->>BE: [Existing] Forward POST /v1/traces to signoz-ob
+    BE->>DB: [Existing] Write spans and resource_attributes to telemetry storage
 ```
 
-### From a notice to a local decision
+### How a card discovers an update
 
-The command uses only the selected deployment, including in offline environments. When an older installation needs a rule lookup, the installer retrieves the optional JSON file listed in the existing catalog's `support_files` array.
+The Space Agent list supplies the authorized card identities. Telemetry supplies the latest run for each identity. The deployment catalog supplies the current release for each collector. [Agent list](../../ai-vision/aivision-py-be/apps/core/views/v2_space.py) · [Agent page](../../ai-vision/vfe/src/pages/AgentsPage.tsx) · [Catalog reader](../../ai-vision/aivision-py-be/apps/core/services/plugin_artifacts.py)
 
 ```mermaid
 sequenceDiagram
@@ -71,114 +63,108 @@ sequenceDiagram
     participant DB as Database
     actor U as User
     participant CLI as CLI
+    CI->>CI: [Existing] Build platform downloads under one collector version
+    U->>FE: [Existing] Open /access
+    FE->>BE: [Existing] GET /api/v2/spaces/{space_id}/agents
+    BE->>DB: [Existing] Authorize and read Space Agents from the application database
+    BE->>DB: [Proposed] Batch-read latest run evidence by Space, Agent and collector
+    DB-->>BE: [Proposed] Return observed versions or unknown
+    BE->>BE: [Proposed] Verify the currently served target once per plugin key
+    BE-->>FE: [Proposed] Return observed_version and target_version on each eligible card
+    FE->>FE: [Proposed] Compare stable versions and read this target's display state
+    FE-->>U: [Proposed] Show the first notice when the observed run is older
+```
 
-    U->>FE: Open the notice and copy the check command
-    FE-->>U: Show .18 to .19 and the command
-    U->>CLI: aiv agent check-update codex
-    CLI->>BE: GET /api/public/onboarding/scripts/connect?platform=darwin&arch=arm64
-    BE-->>CLI: Return the installer for this host
-    CLI->>BE: GET /api/public/onboarding/catalog.json
-    BE-->>CLI: Return the collector version, platform downloads and support files
-    CLI->>CLI: Select the darwin/arm64 download and verify the installed file
-    opt Rules are listed and an older installation needs checking
-        CLI->>BE: GET /api/public/onboarding/support/collector-update-rules.json
-        BE-->>CLI: Return release rules
+### Checking the host and dismissing a notice
+
+A browser that has already shown the notice for 0.3.19 can keep it openable while the host is upgraded. A subsequent Trace updates the evidence displayed inside the popover. The user can dismiss that target. [Managed installer](../../ai-vision/agent-plugins/scripts/connect) · [Reviewed single-Mac scenario](https://github.com/antgroup/ai-vision/pull/172#issuecomment-7385925927)
+
+```mermaid
+sequenceDiagram
+    participant CI as CI
+    participant BE as Backend
+    participant FE as Frontend
+    participant DB as Database
+    actor U as User
+    participant CLI as CLI
+    U->>FE: [Proposed] Open the notice and copy the command
+    U->>CLI: [Proposed] aiv agent check-update codex
+    CLI->>BE: [Existing route] GET /api/public/onboarding/scripts/connect?platform=darwin&arch=arm64
+    CLI->>BE: [Existing route] GET /api/public/onboarding/catalog.json
+    opt An older installation needs guidance and the catalog lists it
+        CLI->>BE: [Proposed file] GET /api/public/onboarding/support/collector-update-rules.json
     end
-    CLI->>CLI: Verify the receipt, file, architecture and effective mode
-    CLI-->>U: Report the result and reason
-```
-
-### After an upgrade: local state and Trace ingestion
-
-The existing installer writes the version, digest and installed path to the local receipt, then confirms installation. Phase 1 uses that same flow. The example abbreviates the repeated installer download. [Managed installer](../../ai-vision/agent-plugins/scripts/connect) · [Installation confirmation](../../ai-vision/aivision-py-be/apps/core/views/ingest_tokens.py)
-
-```mermaid
-sequenceDiagram
-    participant CI as CI
-    participant BE as Backend
-    participant FE as Frontend
-    participant DB as Database
-    actor U as User
-    participant CLI as CLI
-
-    U->>CLI: Upgrade the managed Codex collector on the Mac
-    CLI->>CLI: Write .19, SHA-256 and installed path to installation.json
-    CLI->>BE: POST /openapi/v1/agents/{agent_uuid}/installation-complete
-    Note over CLI,BE: Existing empty request body
-    BE-->>CLI: Confirm the Agent is connected
-    U->>CLI: Run aiv agent check-update codex again
-    CLI->>BE: GET /api/public/onboarding/catalog.json
-    BE-->>CLI: Return .19 and its digest
-    CLI-->>U: The local file matches, report on_target
-    opt A later Codex session successfully exports spans
-        CLI->>BE: cdxhooks POST /v1/traces to antcollector
-        BE->>BE: antcollector authorizes and forwards POST /v1/traces to signoz-ob
-        BE->>DB: Telemetry store writes spans and their resource_attributes
+    CLI-->>U: [Proposed] Report the host check and its reason
+    opt User upgrades separately and checks again
+        U->>CLI: [Existing] Upgrade the managed collector
+        CLI->>CLI: [Existing] Write version, digest and path to installation.json
+        CLI->>BE: [Existing] POST /openapi/v1/agents/{agent_uuid}/installation-complete
+        CLI-->>U: [Proposed] A verified local match already yields on_target
     end
-    U->>FE: Refresh /access
-    FE->>BE: GET /api/v2/spaces/{space_id}/agents
-    BE->>DB: Read Agent and collector baseline from the application database
-    BE-->>FE: Return the same Codex .18 to .19 notice
-    U->>FE: Dismiss notice
-    FE->>FE: Remember dismissal of Codex .19 in this browser
+    opt A later task exports a Trace
+        CLI->>BE: [Existing] cdxhooks sends POST /v1/traces to antcollector
+        BE->>BE: [Existing] Forward POST /v1/traces to signoz-ob
+        BE->>DB: [Existing] Persist the new run evidence with its spans
+    end
+    FE->>BE: [Existing route] GET /api/v2/spaces/{space_id}/agents on refresh
+    BE-->>FE: [Proposed] Return the latest observation and current target
+    FE-->>U: [Proposed] Refresh both values and keep the shown target visible
+    U->>FE: [Proposed] Dismiss notice
+    FE->>FE: [Proposed] Save dismissal of this target in this browser
 ```
-
-An idle host can check its receipt immediately. A Trace can only establish which version ran when the Trace was produced. Periodic heartbeats would add background traffic and require a durable installation identity. [Reviewed single-Mac scenario](https://github.com/antgroup/ai-vision/pull/172#issuecomment-7385925927)
 
 ## 3. Component changes
 
 ### 3.1 CI and release
 
-CI builds the platform and architecture downloads for each collector, then merges and verifies them under its shared stable release version. An optional release rule binds the target download's OS, architecture and SHA-256 to affected earlier versions, collection modes, urgency and a reason. Ship these rules in the support file described in section 5. A platform-specific fix can use the normal shared release version. [Release workflow](../../.github/workflows/release-plugins.yml)
+1. **Shared version (existing).** CI requires all platform and architecture fragments for the same plugin key to share one stable release version. [Manifest merge](../../ai-vision/agent-plugins/scripts/merge_plugin_dist.py)
+2. **Optional release guidance.** Allow authors to bind affected earlier versions, modes, urgency and a reason to the target platform, architecture and digest. A shared release can recommend an upgrade specifically to affected Windows users.
+3. **Validation and packaging.** Reject mismatched targets, incorrect digests and conflicting rules. Publish valid rules in one optional file listed in the existing catalog for source and native deployments. [Release workflow](../../.github/workflows/release-plugins.yml)
 
 ### 3.2 Backend
 
-When assembling a Space Agent list, reconcile each relevant plugin key once. Read the deployment’s release manifest and verify at least one available download against its digest before recording the stable version. Verification establishes that the deployment serves the release. A forward change in the version generates the notice. Other platforms may be temporarily unavailable. When the release cannot be verified, omit its notice for that response and keep the list usable. Section 4 distinguishes a confirmed removal from a failed observation.
+1. **Resolve the cards and targets.** Reuse the Space Agent list's access checks and connected Agent UUIDs. For each supported plugin key in the request, verify the deployment catalog's stable release against at least one available artifact and its digest once.
+2. **Read recent run evidence.** Batch the lookup across the listed Agents. Project only identity, run time, SDK identity and version as needed. Use run time to order observations so a late span from an older run cannot replace a newer observation. Fetching full Trace details or input/output content per card is unnecessary.
+3. **Check attribution.** Match the Space, authenticated Agent UUID (`aivision.agent.id`) and expected collector (`cdxhooks` for Codex). Identify the latest attributable run before inspecting its version. Return unknown for a missing or unparsable version or conflicting evidence at the same time. An older versioned run, hostname or another Agent's Trace cannot supply the missing value. [Agent UUID filter](../../ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py) · [Trusted identity](../../antcollector/processor/spaceauthprocessor/processor.go)
+4. **Serialize results and handle failures.** Include the target and the observation even when they match. A telemetry timeout leaves the observation unknown and the list usable. An unverifiable target omits the notice field for that card.
+5. **Keep the lookup read-only.** Generate the reserved metadata key when serializing the response and preserve other Agent metadata. The comparison requires no application database writes, migration or background task.
+6. **Reuse the ingestion and onboarding paths.** Installation confirmation still acknowledges registration and signoz-ob still writes spans. Allowlist the new optional rules file on the existing support-file route.
 
 ### 3.3 Frontend
 
-Show **“This deployment offers a newer collector” / “采集器有新版本”** beside **Connected**. Every browser uses the same release pair for that collector. A click, Enter or Space opens a popover with **Collector version: 0.3.18 → 0.3.19** and the hint “Run this command on the machine where Codex is installed to check whether you need to upgrade.” Use `react-i18next` for the notice and its actions.
-
-**Copy command** copies `aiv agent check-update codex` and shows **Copied** on success. Escape and outside clicks close the popover. Only **Dismiss notice** hides the badge. Store dismissal in origin-scoped `localStorage`, keyed by user, Space, plugin key and offered version. Reloading keeps .19 hidden and offering .20 shows a new badge. Use page-session memory if storage is unavailable.
+1. **First display.** When the browser has no display state for this target, show **“This deployment offers a newer collector” / “采集器有新版本”** only for reliable `observed_version < target_version`. Compare stable SemVer components numerically (0.3.10 follows 0.3.9). Record that the notice was shown.
+2. **Popover.** Label the values separately: **Collector version in the latest run** and **Collector version available from this deployment**. A run on 0.3.17 and a target of 0.3.19 can later both read 0.3.19. Use the response on refresh, displaying “Unknown” for a missing observation. Prompt the user to run `aiv agent check-update codex` on the machine where Codex is installed.
+3. **Shown and dismissed states.** Use origin-scoped `localStorage`, keyed by user, Space, Agent UUID, plugin key and target version. A previously shown notice stays visible for the currently verified target even after a matching Trace or a temporary lack of run evidence. Dismissal takes precedence and survives reload. If storage is unavailable, use page-session memory.
+4. **Target changes.** Consult only the current verified target's key. Evaluate a different release independently. After rollback, removal or verification failure, hide any obsolete target's badge. A fresh browser evaluates the first-display condition using current evidence.
+5. **Interaction.** Click, Enter and Space open the popover. Copy command copies the full command and shows **Copied** on success. Escape and outside clicks close the popover. **Dismiss notice** hides the badge for this target. Use the existing localization framework for labels and actions.
 
 ### 3.4 CLI, installer and hook
 
-The CLI resolves the deployment, Space and directory using the status command’s existing logic. The installer selects a download for the local platform and architecture, or the declared `all/all` package for a portable collector. It verifies the receipt against the actual installed file and checks the artifact and rules for that target. A same-version digest conflict yields `unknown`. Host platform selection matters even when all downloads carry the same collector version.
-
-During a later session the hook records the running collector version in telemetry. A user can check a newly upgraded, idle machine before any such session runs.
+1. **Local check.** Add the read-only command in section 5.5. Reuse the status command's deployment, Space and directory resolution.
+2. **Artifact verification.** Select the local platform and architecture or the declared portable `all/all` package. Check the actual file, receipt, binary architecture and digest. A same-version digest conflict yields `unknown`.
+3. **Applicability.** For an older local version, use verified target guidance and the effective collection mode to report the result and reason.
+4. **Existing host evidence.** The installer writes the local receipt. A later hook execution reports its running version. The user can verify an idle machine immediately after upgrade.
 
 ## 4. Database changes
 
-**DDL: none. Migration-time DML: none.** Use one dedicated row per collector in `aivision_platform_config`, for example `platform_code = "collector-update:codex"`. The proposed `config` value is:
-
-```json
-{"previous_version": "0.3.18", "current_version": "0.3.19"}
-```
-
-| Deployment observation | Runtime DML and card behavior |
+| Store | Phase 1 behavior |
 |---|---|
-| First verified release is .19 | Create a baseline with a null previous version. Omit the notice. |
-| Higher stable version, including consecutive advances | Update the pair to the two most recent verified releases. Compare numeric SemVer components: 0.3.10 follows 0.3.9. |
-| Same release, including restart, added platform or rebuilt file | Preserve the pair without another write. Existing dismissals of this version still apply. |
-| Rollback from .19 to .18 | Replace the baseline with .18 and clear the previous version. |
-| Entire collector confirmed removed from the deployment catalog | Clear its comparable baseline. Its next verified release establishes a fresh baseline. |
-| Read error or some downloads unavailable | Keep the last reliable record. If another download verifies the declared release, apply the ordinary version comparison. If none verifies, omit the notice for this response. |
-
-Use the unique plugin-specific `platform_code` for concurrent first creation. Serialize reconciliation per collector in a transaction and reread the manifest under the lock. Retry if it changes during verification. A successful catalog enumeration can confirm removal. A missing or unreadable download alone cannot. This handles live source mounts as well as restarts. [PlatformConfig](../../ai-vision/aivision-py-be/apps/core/models/platform.py) · [Source deployment](../../aivision-cli/blueprints/aivision-source.yaml)
-
-The Agent list generates its reserved display key while serializing the response. Persistent Agent metadata and its database column comment require no change. Separately, the existing telemetry pipeline writes resource attributes with each span. That write provides evidence of a past run and has no effect on the collector baseline.
+| Application database | Zero DDL, migration DML and notice-related runtime DML. Read existing Agents. The comparison needs no deployment history, Agent metadata writes or column comment changes. |
+| Telemetry database | Add a scoped read of existing run evidence. Span storage, resource attributes and the ingestion protocol stay as they are. No backfill. |
+| Browser | Store shown or dismissed state for the card and target described in section 3.3. |
+| Host | Read the installation receipt, actual file and configuration during the check. |
 
 ## 5. Interface changes
 
-Phase 1 reuses the HTTP routes below. The Agent list exposes one release pair per collector. The local check uses the catalog's existing release and download fields.
-
 ### 5.1 Space Agent list · extended response
 
-`GET /api/v2/spaces/{space_id}/agents`. For a connected Agent with a verified forward transition, generate `metadata.collector_update` at response time. Strip any caller-supplied value of that key, even if there is no transition to publish. Preserve other Agent metadata. Example:
+`GET /api/v2/spaces/{space_id}/agents`. For each eligible connected Agent, generate `metadata.collector_update` at response time. Ignore caller-supplied values under this reserved key, including when omitting the field. Preserve the remaining metadata.
 
 ```json
-{"metadata": {"collector_update": {"from": "0.3.18", "to": "0.3.19"}}}
+{"metadata":{"collector_update":{"observed_version":"0.3.17","target_version":"0.3.19"}}}
 ```
+
+If the versions match, return both actual values. For a verified target with unknown run evidence, return `observed_version: null`. Omit the entire key when the target cannot be verified. The Agent list is the card's only HTTP request for this check.
 
 ### 5.2 Public onboarding catalog · existing fields
 
@@ -236,29 +222,27 @@ Example CLI output (unavailable values are null):
 
 ### 5.7 OTLP Trace ingestion · existing request
 
-`POST /v1/traces` targets the configured antcollector ingest address. For the Codex exporter, resource attributes include `telemetry.sdk.name=cdxhooks`, `telemetry.sdk.version` (the collector build version) and `agentic.collection.mode`. The default resource contract does not guarantee the download's OS, architecture or digest. The gateway authenticates the request, attributes it to a Space and forwards it to signoz-ob, which writes the span and its resource attributes to the telemetry store. To check a run, look up its Trace ID. Card reconciliation uses the deployment's manifest and business database. [Collector resource attributes](../../ai-vision/agent-plugins/agentic-otel-common/src/lib.rs) · [Gateway forwarding](../../antcollector/conf/antcollectorsignoz/gateway.yaml) · [Trace storage mapping](https://github.com/ob-labs/signoz/blob/046e393b4f08672448faf9a14b95ee937afbca8b/pkg/ingest/mapper.go#L313)
+`POST /v1/traces` targets the configured antcollector ingest address. For the Codex exporter, resource attributes include `telemetry.sdk.name=cdxhooks`, `telemetry.sdk.version` (the collector build version) and `agentic.collection.mode`. The default resource contract does not guarantee the download's OS, architecture or digest. The gateway authenticates the request, attributes it to a Space and forwards it to signoz-ob, which writes the span and its resource attributes to the telemetry store. To check a run, look up its Trace ID. The proposed internal lookup scopes these run attributes to the authorized Space and Agent UUID. [Collector resource attributes](../../ai-vision/agent-plugins/agentic-otel-common/src/lib.rs) · [Gateway forwarding](../../antcollector/conf/antcollectorsignoz/gateway.yaml) · [Trace storage mapping](https://github.com/ob-labs/signoz/blob/046e393b4f08672448faf9a14b95ee937afbca8b/pkg/ingest/mapper.go#L313)
 
 ## 6. Acceptance criteria
 
 | Scenario | Expected result |
 |---|---|
-| Shared release and single Mac | Advance all four Codex downloads from .18 to .19. The card shows one pair. Upgrade the Mac and check it before its next Trace: the CLI returns `on_target`. After a new Trace is ingested, verify its collector version by Trace ID. The badge survives both checks. |
-| Same-version additions and rebuilds | Add a platform or rebuild a download at .19. A visible .18 → .19 notice is preserved and a dismissed .19 stays hidden. A verified same-version file match yields `on_target` locally. A digest conflict yields `unknown` with a reason. |
-| Different local impact | Use Windows and Mac fixtures for a shared .19 release with a Windows-only fix. With valid matching target guidance, the affected Windows fixture yields `recommended` and the unaffected Mac fixture yields `unaffected`. Record Windows fixture coverage separately from actual release delivery. Also test mode overrides, required rules and portable packages. |
-| Release boundary | Feed Windows .19 and Mac .18 fragments for the same collector to the existing merge step. Expect a version mismatch rejection. |
-| Baselines and reliability | Exercise first observation, semantic ordering, consecutive advances, rollback, restart, confirmed removal and return, partial availability, transient failure, concurrent reads and live source replacement. Check two plugin keys for isolation. Measure list latency, verification time and lock waits. |
-| Dismissal and compatibility | Copy, Escape and outside clicks preserve the notice. Dismiss .19, reload, and confirm .20 reappears. Check keyboard access and isolation by user, Space and collector. Old clients can still consume the catalog. A verified match needs no guidance. For older installations without guidance or an unsupported installer, return `unknown`. |
+| Deployment always offers 0.3.19, latest run used 0.3.17 | A fresh browser shows a notice on first visit. The popover labels the run and target separately. The request performs no notice-related business writes. |
+| A fresh browser sees a matching, newer or unknown run version | No initial badge. A missing observation is null. An absent Trace gives no conclusion about the host installation. |
+| A single Mac upgrades after the notice was shown | Before another Trace, the CLI returns `on_target` and the card can still report the earlier run. After a matching Trace and refresh, both values are 0.3.19. The original browser retains the badge until dismissal. A fresh browser first opened now shows no badge. |
+| Two Agents in one Space or several machines sharing an Agent | Evaluate distinct UUIDs and store their display states independently. One old Agent cannot trigger a fresh notice for an up-to-date Agent. Verify cross-Space isolation. For a shared identity describe only its latest run. |
+| Late spans, missing or conflicting evidence, telemetry timeout | A late old span cannot replace a newer run. A missing version on the latest run or conflicting evidence yields unknown. Check bounded query count, list latency and timeout degradation without loading Trace bodies. |
+| Dismissal, rebuild, next target and rollback | Verify keyboard access, copy feedback, Escape, outside click and storage fallback. Dismiss 0.3.19 and reload. A rebuild at that version preserves dismissal. Evaluate 0.3.20 independently. A rollback or unverifiable target hides the obsolete badge. |
+| A shared release contains a Windows-only fix | The card uses release versions. With verified guidance, affected Windows and unaffected Mac fixtures can yield `recommended` and `unaffected`. A same-version digest conflict yields `unknown`. Exercise required and missing rules, mode overrides, portable packages and older installers. Record fixture results separately from actual Windows artifact delivery. |
+| Release boundary | Check numeric ordering across 0.3.9 and 0.3.10. The existing CI merge rejects Windows 0.3.19 and Mac 0.3.18 fragments for the same collector. |
 
-The PR description includes prototype screenshots and a recording using synthetic release data. They illustrate the card interaction. The prototype uses an earlier interface. Database reuse, response-time Agent metadata and rules-file distribution require separate implementation evidence.
+The prototype screenshots and recording in the PR illustrate the earlier card interaction using synthetic release data. The proposed first-display condition, query, revised popover and lifecycle require implementation evidence.
 
 ## 7. Follow-up and maintainer review
 
-Additional collectors and platforms can reuse the release format, Agent card and CLI entry point. Each supported target needs a local adapter and end-to-end evidence.
+**Should the first notice require evidence that this Agent ran an older collector?** An Agent with no attributable Trace would receive no initial notice, even when a verified collector is available. Previous review confirmed that a notice already shown may be dismissed manually and survives a local upgrade before and after the next Trace. This draft asks maintainers to review the first-display condition separately. [Lifecycle discussion](https://github.com/antgroup/ai-vision/pull/172#issuecomment-7385925927)
 
-Installation-specific reporting, heartbeats and automatic dismissal using installation or Trace evidence are separate follow-ups. In Phase 1 the local command answers which version this machine has installed. [Scope discussion](https://github.com/antgroup/ai-vision/pull/172#issuecomment-7347113801)
+**Is the shared collector release version sufficient for discovery?** CI requires a collector's platform and architecture fragments to share one version. The host check resolves platform, architecture, digest and guidance for applicability. Independently versioned platform releases would require revisiting the manifest, installer resolution and notice identity together.
 
-**Review question — Is the collector release version the right boundary for Phase 1 notices?**
-
-Phase 1 compares the release `version` of each collector across verified observations of the same deployment. The current release pipeline requires all platform and architecture fragments for a collector to share one version. Under this contract, adding or rebuilding a platform artifact at the same version does not generate another card notice. The local check still selects and verifies the artifact for the host platform and architecture.
-
-Is this behavior sufficient for Phase 1? If independently versioned platform releases are planned, such as Windows on 0.3.19 while macOS remains on 0.3.18, the release manifest, installer version resolution and notice identity will need to be reviewed together.
+For each additional collector or platform, verify SDK identification, version attributes, Agent attribution, the local adapter and end-to-end behavior. Installation-specific version reporting, heartbeats and cross-device synchronization of notice state are follow-ups. [Phase 1 scope discussion](https://github.com/antgroup/ai-vision/pull/172#issuecomment-7347113801)
