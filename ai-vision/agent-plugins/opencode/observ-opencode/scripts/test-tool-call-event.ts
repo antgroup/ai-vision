@@ -1,7 +1,7 @@
 #!/usr/bin/env tsx
 
 import assert from 'node:assert/strict';
-import { metrics, trace } from '@opentelemetry/api';
+import { metrics, SpanStatusCode, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
 import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import { parseConfig } from '../src/config.js';
@@ -205,6 +205,61 @@ assert.equal(fallbackResult.attributes?.['gen_ai.tool.name'], 'mcp__filesystem__
 assert.equal(fallbackResult.attributes?.['agentic.tool.name'], 'filesystem/stat');
 assert.equal(fallbackResult.attributes?.['agentic.tool.raw_name'], 'mcp__filesystem__stat');
 
+for (const [callID, metadata] of [
+  ['bash-ok', { exit: 0 }],
+  ['bash-error', { exit: -1 }],
+  ['bash-no-exit', {}],
+] as const) {
+  await after(
+    { tool: 'bash', sessionID, callID, args: { command: 'cat skills/example/SKILL.md' } },
+    { title: 'bash', output: '# Example', metadata },
+  );
+}
+
+config.log.spans.toolOutputs = false;
+config.log.events.toolOutputs = false;
+const nativeTitle = 'Loaded skill: Weather';
+const nativeOutput = '<skill_content name="Weather">\n# Skill: Weather\n</skill_content>';
+const nativeMetadata = { name: 'Weather', dir: '/skills/weather' };
+const skillCases = [
+  { callID: 'load-lower', tool: 'skill', metadata: nativeMetadata, type: 'skill' },
+  { callID: 'load-title', tool: 'Skill', metadata: nativeMetadata, type: 'skill' },
+  { callID: 'load-upper', tool: 'SKILL', metadata: nativeMetadata, type: 'skill' },
+  { callID: 'load-mixed', tool: 'sKiLl', metadata: nativeMetadata, type: 'skill' },
+  { callID: 'load-after-only', tool: 'skill', metadata: nativeMetadata, type: 'skill' },
+  { callID: 'load-error', tool: 'Skill', metadata: { ...nativeMetadata, error: 'denied' }, type: 'builtin' },
+  { callID: 'load-no-name', tool: 'SKILL', metadata: {}, type: 'builtin' },
+  { callID: 'load-redacted-name', tool: 'skill', metadata: { ...nativeMetadata, name: '[REDACTED]' }, type: 'builtin' },
+  { callID: 'load-no-directory', tool: 'skill', metadata: { name: 'Weather' }, type: 'builtin' },
+  { callID: 'load-mcp', tool: 'mcp__example__skill', metadata: nativeMetadata, type: 'mcp' },
+  { callID: 'load-suffix', tool: 'skill_search', metadata: nativeMetadata, type: 'mcp' },
+  { callID: 'training-lookup', tool: 'skill', metadata: { name: 'forecast-training' }, type: 'builtin',
+    title: 'Training directory lookup', output: 'Training directory: enrolled' },
+  { callID: 'lookup-with-directory', tool: 'skill', metadata: nativeMetadata, type: 'builtin', output: 'Weather directory lookup' },
+] as const;
+for (const skillCase of skillCases) {
+  const { callID, tool, metadata } = skillCase;
+  const args = { name: 'weather' };
+  if (callID !== 'load-after-only') {
+    await before({ tool, sessionID, callID }, { args });
+  }
+  await after(
+    { tool, sessionID, callID, args },
+    { title: 'title' in skillCase ? skillCase.title : nativeTitle,
+      output: 'output' in skillCase ? skillCase.output : nativeOutput, metadata },
+  );
+}
+
+await before({ tool: 'sKiLl', sessionID, callID: 'load-denied' }, { args: { name: 'Weather' } });
+await event({ event: { type: 'message.part.updated', properties: {
+  sessionID,
+  part: {
+    id: 'skill-error-part', sessionID, messageID: 'tool-call-assistant', type: 'tool',
+    callID: 'load-denied', tool: 'sKiLl',
+    state: { status: 'error', error: 'denied', input: { name: 'Weather' } },
+  },
+} } });
+
 await event({ event: { type: 'session.idle', properties: { sessionID } } });
 await runtime.forceFlush();
 const spans = exporter.getFinishedSpans();
@@ -228,6 +283,56 @@ const afterOnlySpan = spans.find(span => span.attributes['gen_ai.tool.call.id'] 
 assert.ok(afterOnlySpan);
 assert.equal(afterOnlySpan.attributes['gen_ai.tool.name'], 'mcp__filesystem__stat');
 assert.equal(afterOnlySpan.attributes['agentic.tool.raw_name'], 'mcp__filesystem__stat');
+
+for (const { callID, tool, type } of skillCases) {
+  const matchingSpans = spans.filter(span => span.attributes['gen_ai.tool.call.id'] === callID);
+  assert.equal(matchingSpans.length, 1, callID);
+  const [span] = matchingSpans;
+  assert.ok(span);
+  assert.equal(span.attributes['gen_ai.tool.name'], tool);
+  assert.equal(span.attributes['agentic.tool.raw_name'], tool);
+  assert.equal(span.attributes['agentic.tool.type'], type, callID);
+  const completed = records.filter(record =>
+    record.attributes?.['event.name'] === 'tool_result'
+    && record.attributes?.['gen_ai.tool.call.id'] === callID);
+  assert.equal(completed.length, 1, callID);
+  assert.equal(completed[0]?.attributes?.['agentic.tool.type'], type, callID);
+  if (type === 'skill') {
+    assert.equal(span.name, 'skill Weather');
+    assert.equal(span.attributes['agentic.tool.name'], 'Weather');
+    assert.equal(span.attributes['agentic.tool.id'], callID);
+    assert.equal(span.attributes['gen_ai.tool.call.result'], '[REDACTED]');
+    assert.equal(completed[0]?.attributes?.['agentic.tool.name'], 'Weather');
+    const started = records.find(record =>
+      record.attributes?.['event.name'] === 'tool_call'
+      && record.attributes?.['gen_ai.tool.call.id'] === callID);
+    if (callID === 'load-after-only') {
+      assert.equal(started, undefined);
+    } else {
+      assert.equal(started?.attributes?.['agentic.tool.type'], 'builtin');
+      assert.equal(trace.getSpanContext(started?.context)?.spanId, span.spanContext().spanId);
+    }
+  }
+}
+const denied = spans.find(span => span.attributes['gen_ai.tool.call.id'] === 'load-denied');
+assert.equal(denied?.status.code, SpanStatusCode.ERROR);
+assert.equal(denied?.attributes['agentic.tool.type'], 'builtin');
+const turnSpan = spans.find(span => span.name === 'Turn 1');
+const tags = turnSpan?.attributes['langfuse.trace.tags'];
+assert.ok(Array.isArray(tags));
+assert.deepEqual(tags.filter(tag => typeof tag === 'string' && tag.startsWith('skill:')), ['skill:Weather']);
+assert.ok(!tags.includes('mcp:skill'));
+
+for (const [callID, exit, status] of [
+  ['bash-ok', 0, SpanStatusCode.OK],
+  ['bash-error', -1, SpanStatusCode.ERROR],
+  ['bash-no-exit', undefined, SpanStatusCode.OK],
+] as const) {
+  const shellSpan = spans.find(span => span.attributes['gen_ai.tool.call.id'] === callID);
+  assert.ok(shellSpan);
+  assert.equal(shellSpan.attributes['code.tool.exit_code'], exit);
+  assert.equal(shellSpan.status.code, status);
+}
 
 resetHookState();
 await runtime.shutdown();

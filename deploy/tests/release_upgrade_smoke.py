@@ -15,6 +15,31 @@ from seekdb_deploy_smoke import (
 )
 
 
+def diagnosis_record(smoke, write=False):
+    # Resolve the connection inside the service so its URL stays private.
+    probe = """
+import json, sys
+from sqlalchemy import create_engine, text
+from agentlens.config import Settings
+options = json.load(sys.stdin)
+try:
+    with create_engine(Settings().ob_url, hide_parameters=True).begin() as db:
+        if db.execute(text('SELECT DATABASE()')).scalar_one() != 'agentlens':
+            raise ValueError('unexpected diagnosis database')
+        if options['write']:
+            db.execute(text('CREATE TABLE aiv_upgrade_probe (id VARCHAR(64) PRIMARY KEY)'))
+            db.execute(text('INSERT INTO aiv_upgrade_probe (id) VALUES (:id)'), {'id': options['id']})
+        record = db.execute(text('SELECT id FROM aiv_upgrade_probe WHERE id = :id'), {'id': options['id']})
+        if record.scalar_one() != options['id']:
+            raise ValueError('missing diagnosis record')
+except Exception:
+    raise SystemExit('could not verify the record through the diagnosis database configuration')
+"""
+    smoke.run('diagnosis-record-' + ('write' if write else 'read'),
+              ['docker', 'exec', '-i', smoke.values['AGENTLENS_CONTAINER'], 'python', '-c', probe],
+              stdin=json.dumps({'id': smoke.values['NAMESPACE'], 'write': write}))
+
+
 def seekdb_release(kit, version):
     manifest = json.loads((kit / 'release-manifest.json').read_text())
     if (manifest['source_repository'], manifest['channel'], manifest['release_tag'], manifest['product_version']) != (
@@ -35,7 +60,7 @@ def seekdb_release(kit, version):
     return values
 
 
-def run(baseline_dir, target_dir, runtime, summary):
+def run(baseline_dir, target_dir, runtime, summary, guide_dir=None):
     before = seekdb_release(baseline_dir, '0.6.0')
     after = seekdb_release(target_dir, '0.6.1')
     if before['OB_IMAGE'] != after['OB_IMAGE']:
@@ -58,6 +83,17 @@ def run(baseline_dir, target_dir, runtime, summary):
     summary.update(namespace=namespace, backend='seekdb')
     baseline, target = str(baseline_dir / 'aiv'), str(target_dir / 'aiv')
     original = ['--namespace', namespace, '--workdir', str(runtime / 'work')]
+    if guide_dir:
+        # Exercise an original blueprint whose metastore is not a saved CLI override.
+        blueprint = runtime / 'original.yaml'
+        smoke.run('export-original-blueprint', [baseline, 'gen', '-o', str(blueprint)])
+        source = blueprint.read_text()
+        default_path = '${STATE_DIR}/signoz-metastore'
+        if source.count(default_path) != 1:
+            raise ValueError('published blueprint has an unexpected metastore default')
+        source = source.replace(default_path, '${STATE_DIR}/retained-metastore')
+        blueprint.write_text(source)
+        original.extend(['--file', str(blueprint)])
     upgrade = ['--target', 'docker', *original, '--vars-file', str(upgrade_vars)]
     server = smoke.run('docker-platform', ['docker', 'version', '--format', '{{.Server.Os}}/{{.Server.Arch}}'])
     summary['docker_platform'] = server.stdout.strip()
@@ -79,7 +115,7 @@ def run(baseline_dir, target_dir, runtime, summary):
     try:
         smoke.run('create-network', ['docker', 'network', 'create', '--label',
                   'aivision.deploy-smoke=' + namespace, values['DOCKER_NETWORK']])
-        for path in ('logs/be-runtime', 'logs/agentlens', 'state/signoz-metastore'):
+        for path in ('logs/be-runtime', 'logs/agentlens', 'state/retained-metastore' if guide_dir else 'state/signoz-metastore'):
             (runtime / 'work' / namespace / path).mkdir(parents=True)
         # First install uses environment and a flag with no private variables file.
         smoke.env.update(original_env)
@@ -95,13 +131,96 @@ def run(baseline_dir, target_dir, runtime, summary):
         summary['initial_version'] = trace.version()
         summary['initial_identity'] = smoke.database_identity('initial')
 
-        smoke.run('target-status', [target, 'status', *upgrade])
-        smoke.run('target-gauge', [target, 'gauge', *upgrade], timeout=300)
-        smoke.run('cast-target', [target, 'cast', *upgrade], timeout=1200)
+        if guide_dir:
+            diagnosis_record(smoke, write=True)
+            smoke.env['AIV_RELEASE_DIR'] = str(target_dir)
+            inputs = f"{runtime / 'work'}\n{namespace}\n{blueprint}\n{namespace}\n"
+            # Keep the namespace confirmation empty in the negative check: a
+            # regression must never change storage, even inside this fixture.
+            old_mount = 'source=${SIGNOZ_METASTORE_DIR},target=/var/lib/signoz'
+            old_telemetry = 'SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN: ${OCEANBASE_DSN}'
+            old_network = 'containerName: ${BE_CONTAINER}\n    network: ${DOCKER_NETWORK}'
+            old_port = '${BIND_ADDR}:${FE_PORT}:${FE_PORT}'
+            other_port = '15174' if str(values['FE_PORT']) != '15174' else '15175'
+            old_diagnosis = ('AGENTLENS_OB_URL: mysql+pymysql://${OB_USER_URL}:${OB_TENANT_PASSWORD}'
+                             '@${OB_HOST}:${OB_HOST_PORT}/agentlens?charset=utf8mb4')
+            other = runtime / 'different-metastore'
+            other.mkdir()
+            backend_identity = ['docker', 'container', 'inspect', '--format',
+                                '{{.Id}} {{.State.Running}} {{.State.StartedAt}}', values['BE_CONTAINER']]
+            original_backend = smoke.run('backend-before-preflight', backend_identity).stdout.strip()
+            cases = [
+                ('changed_metastore', old_mount, f'source={other},target=/var/lib/signoz',
+                 'target metastore bind differs from the running container'),
+                ('readonly_metastore', old_mount, old_mount + ',readonly',
+                 'target data-backend mount must be writable at /var/lib/signoz'),
+                ('changed_telemetry_connection', old_telemetry,
+                 'SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN: ${OB_USER}:${OB_TENANT_PASSWORD}'
+                 '@tcp(other.invalid:${OB_HOST_PORT})/signoz?charset=utf8mb4',
+                 'target SigNoz telemetry-store connection differs from the running one'),
+                ('changed_application_connection', 'DB_HOST: ${OB_HOST}', 'DB_HOST: other.invalid',
+                 'target application database connection differs from the running one (DB_HOST)'),
+                ('changed_backend_network', old_network, old_network.replace('${DOCKER_NETWORK}', 'bridge'),
+                 'target backend network differs from the running container'),
+                ('changed_backend_container_name', 'containerName: ${BE_CONTAINER}',
+                 'containerName: ' + namespace + '-renamed-backend',
+                 'target backend container name differs from the running container'),
+                ('changed_frontend_binding', old_port, '${BIND_ADDR}:' + other_port + ':${FE_PORT}',
+                 'target frontend published ports differ from the running container'),
+                ('changed_diagnosis_schema', old_diagnosis, old_diagnosis.replace('/agentlens?', '/other?'),
+                 'target diagnosis database connection differs from the running one'),
+            ]
+            try:
+                for case, original_setting, changed_setting, reason in cases:
+                    if source.count(original_setting) != 1:
+                        raise ValueError(f'published blueprint has unexpected settings for {case}')
+                    blueprint.write_text(source.replace(original_setting, changed_setting))
+                    probe = smoke.run('version-page-reject-' + case, ['bash', str(guide_dir / 'cast.sh')],
+                                      stdin=f"{runtime / 'work'}\n{namespace}\n{blueprint}\n\n", check=False)
+                    if probe.returncode == 0 or 'Upgrade stopped: ' + reason not in probe.stdout:
+                        raise AssertionError(f'guide did not reject {case} before namespace confirmation')
+                    summary[case + '_rejected'] = True
+                current_backend = smoke.run('backend-after-preflight', backend_identity).stdout.strip()
+                if ' true ' not in current_backend or current_backend != original_backend:
+                    raise AssertionError('a rejected upgrade replaced or restarted the running backend')
+                summary['backend_unchanged_after_rejected_upgrades'] = True
+            finally:
+                blueprint.write_text(source)
+            # Edit the original file at the operator confirmation prompt. An
+            # upgrade that reopens it after preflight cannot parse the new YAML.
+            change_at_confirmation = """
+original_fixture_blueprint=$2
+read() {
+    if [[ "${!#}" == AIV_CONFIRM_EXISTING_NAMESPACE ]]; then
+        printf 'incomplete: [' > "$original_fixture_blueprint"
+    fi
+    builtin read "$@"
+}
+source "$1"
+"""
+            try:
+                smoke.run('version-page-cast', ['bash', '-c', change_at_confirmation, 'fixture',
+                          str(guide_dir / 'cast.sh'), str(blueprint)], stdin=inputs, timeout=1200)
+                if blueprint.read_text() != 'incomplete: [':
+                    raise AssertionError('the original blueprint was not changed at confirmation')
+                summary['verified_blueprint_retained_at_confirmation'] = True
+            finally:
+                blueprint.write_text(source)
+        else:
+            smoke.run('target-status', [target, 'status', *upgrade])
+            smoke.run('target-gauge', [target, 'gauge', *upgrade], timeout=300)
+            smoke.run('cast-target', [target, 'cast', *upgrade], timeout=1200)
         values.update(after)
         summary['target_health'] = smoke.healthy([target, 'status', '--target', 'docker', *original], 'upgraded-status')
         summary['target_images'] = smoke.images('target-images', require_pinned=True)
+        if summary['target_images']['platforms']['database'] != summary['initial_images']['platforms']['database']:
+            raise AssertionError('the running database image ID or platform changed across the upgrade')
         summary['target_version'] = trace.version()
+        if guide_dir:
+            diagnosis_record(smoke)
+            summary['diagnosis_record_retained'] = True
+            result = smoke.run('version-page-verify', ['bash', str(guide_dir / 'verify.sh')], stdin=trace.origin + '\n')
+            summary['version_page_verification'] = result.stdout.strip().splitlines()
         summary['target_identity'] = smoke.database_identity('target')
         summary['retained_trace'] = trace.read()
         if summary['initial_identity'] != summary['target_identity'] or summary['initial_trace'] != summary['retained_trace']:
@@ -135,13 +254,14 @@ def main():
     parser.add_argument('--baseline-dir', type=Path, required=True)
     parser.add_argument('--target-dir', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--guide-dir', type=Path, help='directory with the version page’s generated cast.sh and verify.sh')
     args = parser.parse_args()
     handle_termination()
     args.out.mkdir(parents=True, exist_ok=True)
     summary = {'status': 'failed'}
     runtime = Path(tempfile.mkdtemp(prefix='aiv-release-upgrade-'))
     try:
-        run(args.baseline_dir.resolve(), args.target_dir.resolve(), runtime, summary)
+        run(args.baseline_dir.resolve(), args.target_dir.resolve(), runtime, summary, args.guide_dir.resolve() if args.guide_dir else None)
         summary['status'] = 'passed'
     except Exception as error:
         summary['error'] = str(error)

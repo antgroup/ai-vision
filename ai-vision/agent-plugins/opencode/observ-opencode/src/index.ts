@@ -41,6 +41,7 @@ import {
   resolveVcsProbeDirectory,
 } from './vcs.js';
 import { createFileTurnCounterStore } from './turn-counter-store.js';
+import { isOpenCodeSkillCommand } from '../../command-source.mjs';
 
 /**
  * Load config from standalone JSON file when no inline options are provided.
@@ -157,12 +158,13 @@ async function initializeObservOpencodePlugin(
     runtime = bindRuntimeProfileLease(initObservabilityTelemetry(effectiveConfig), runtimeProfileLease);
     const hooks = createHooks(runtime, config, {
       turnCounterStore: createFileTurnCounterStore(),
-    });
+    }) as unknown as Hooks;
+    if (!runtime.tracesEnabled) delete hooks['command.execute.before'];
 
     log('Hooks created:', Object.keys(hooks));
     log('========== PLUGIN INITIALIZED ==========');
 
-    return { hooks: hooks as unknown as Hooks, cache: true };
+    return { hooks, cache: true };
   } catch (error) {
     try {
       if (runtime) await runtime.shutdown();
@@ -180,27 +182,36 @@ async function initializeObservOpencodePlugin(
  * registering duplicate OpenTelemetry providers. Failed and disabled starts
  * are not retained, so a later valid configuration can retry initialization.
  */
-export const ObservOpencodePlugin: Plugin = (
+export const ObservOpencodePlugin: Plugin = async (
   input: PluginInput,
   options?: Record<string, unknown>,
 ): Promise<Hooks> => {
   const host = pluginGlobal();
-  const cached = host[HOOKS_CACHE_SLOT];
-  if (cached) return Promise.resolve(cached);
-
-  const pending = initializeObservOpencodePlugin(input, options)
-    .then(({ hooks, cache }) => {
-      if (host[HOOKS_CACHE_SLOT] === pending) {
-        if (cache) host[HOOKS_CACHE_SLOT] = hooks;
-        else delete host[HOOKS_CACHE_SLOT];
-      }
-      return hooks;
-    }, error => {
-      if (host[HOOKS_CACHE_SLOT] === pending) delete host[HOOKS_CACHE_SLOT];
-      throw error;
-    });
-  host[HOOKS_CACHE_SLOT] = pending;
-  return pending;
+  if (!host[HOOKS_CACHE_SLOT]) {
+    const pending = initializeObservOpencodePlugin(input, options)
+      .then(({ hooks, cache }) => {
+        if (host[HOOKS_CACHE_SLOT] === pending) {
+          if (cache) host[HOOKS_CACHE_SLOT] = hooks;
+          else delete host[HOOKS_CACHE_SLOT];
+        }
+        return hooks;
+      }, error => {
+        if (host[HOOKS_CACHE_SLOT] === pending) delete host[HOOKS_CACHE_SLOT];
+        throw error;
+      });
+    host[HOOKS_CACHE_SLOT] = pending;
+  }
+  const hooks = await host[HOOKS_CACHE_SLOT];
+  const beforeCommand = hooks['command.execute.before'];
+  if (!beforeCommand) return hooks;
+  return {
+    ...hooks,
+    'command.execute.before': async (commandInput, output) => {
+      const __skillCommand = await isOpenCodeSkillCommand(input?.client, input?.directory, commandInput.command);
+      const classified = { ...commandInput, __skillCommand };
+      await beforeCommand(classified, output);
+    },
+  };
 };
 
 export default ObservOpencodePlugin;

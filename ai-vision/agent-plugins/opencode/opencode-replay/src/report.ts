@@ -32,6 +32,7 @@ import {
 import {
   decodeTranscriptFile,
   dispatchTranscriptEntry,
+  restoreRedactedSkillCommands,
   transcriptCollectionMode,
   TRANSCRIPT_ONLY_HOOKS,
   type DecodedTranscriptEntry,
@@ -119,6 +120,7 @@ async function processTranscriptEntries(
   hooks: Record<string, unknown>,
   debug: boolean,
 ): Promise<{ processed: number; skipped: number }> {
+  restoreRedactedSkillCommands(lines);
   let processed = 0;
   let skipped = 0;
 

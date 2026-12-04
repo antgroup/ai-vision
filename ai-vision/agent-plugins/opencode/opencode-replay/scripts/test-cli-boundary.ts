@@ -36,16 +36,33 @@ function outputSet(root: string) {
   };
 }
 
+function skillSpanNames(file: string): string[] {
+  return readFileSync(file, 'utf8').trim().split('\n').filter(Boolean)
+    .flatMap(line => JSON.parse(line).resourceSpans)
+    .flatMap(resource => resource.scopeSpans)
+    .flatMap(scope => scope.spans)
+    .map(span => span.name as string)
+    .filter(name => name.startsWith('execute_tool skill '));
+}
+
 const tmp = mkdtempSync(join(tmpdir(), 'opencode-replay-cli-'));
 try {
   assertUsage('replay.js', /Usage: opencode-replay/);
   assertUsage('report.js', /Usage: report/);
 
   const validTranscript = join(tmp, 'valid.jsonl');
-  writeFileSync(validTranscript, [
-    JSON.stringify({ version: 1, timestamp: '2026-01-01T00:00:00.000Z', session: 'cli-test', hook: 'chat.message', input: {}, output: {}, collectionMode: 'full' }),
-    JSON.stringify({ version: 1, timestamp: '2026-01-01T00:00:01.000Z', session: 'cli-test', hook: 'chat.params', input: {}, output: {}, collectionMode: 'full' }),
-  ].join('\n') + '\n');
+  const session = 'cli-test';
+  const commandExecuted = { type: 'command.executed', properties: { sessionID: session, messageID: 'assistant', name: 'sunny', arguments: '[REDACTED]' } };
+  const sourceLines = [
+    { hook: 'command.execute.before', input: { sessionID: session, command: '[REDACTED]', arguments: '[REDACTED]', __skillCommand: true } },
+    { hook: 'event.message.updated', input: { type: 'message.updated', properties: { info: { id: 'user', sessionID: session, role: 'user', time: { created: 1767225600001 } } } } },
+    { hook: 'event.message.updated', input: { type: 'message.updated', properties: { info: { id: 'assistant', sessionID: session, role: 'assistant', time: { created: 1767225600002 } } } } },
+    { hook: 'event.command.executed', input: commandExecuted },
+    { hook: 'event.command.executed', input: commandExecuted },
+  ].map((entry, index) => JSON.stringify({
+    version: 1, timestamp: new Date(1767225600000 + index).toISOString(), session, collectionMode: 'privacy', ...entry,
+  }));
+  writeFileSync(validTranscript, `${sourceLines.join('\n')}\n`);
   const validOutput = outputSet(join(tmp, 'valid'));
   const valid = run(process.execPath, [
     join(packageRoot, 'dist/replay.js'),
@@ -56,24 +73,31 @@ try {
   for (const path of Object.values(validOutput)) {
     assert.ok(existsSync(path), `built replay CLI did not create ${path}`);
   }
+  assert.deepEqual(skillSpanNames(validOutput.spans), ['execute_tool skill sunny']);
 
-  const sourceLines = readFileSync(validTranscript, 'utf8')
-    .trimEnd().split('\n');
-  const splitAt = Math.ceil(sourceLines.length / 2);
   const multiInputA = join(tmp, 'multi-a.jsonl');
   const multiInputB = join(tmp, 'multi-b.jsonl');
-  writeFileSync(multiInputA, `${sourceLines.slice(0, splitAt).join('\n')}\n`);
-  writeFileSync(multiInputB, `${sourceLines.slice(splitAt).join('\n')}\n`);
-  const multiOutput = outputSet(join(tmp, 'multi-input'));
-  const multiInput = run(process.execPath, [
-    join(packageRoot, 'dist/replay.js'),
-    multiInputA,
-    multiInputB,
-    '--otel', multiOutput.spans,
-  ]);
-  assert.equal(multiInput.status, 0, `multi-input replay failed:\n${multiInput.stdout}\n${multiInput.stderr}`);
-  for (const path of Object.values(multiOutput)) {
-    assert.ok(existsSync(path), `multi-input replay did not create ${path}`);
+  const conflictingInput = join(tmp, 'conflict.jsonl');
+  writeFileSync(multiInputA, `${sourceLines.slice(0, 2).join('\n')}\n`);
+  writeFileSync(multiInputB, `${sourceLines.slice(2).join('\n')}\n`);
+  writeFileSync(conflictingInput, `${JSON.stringify({
+    version: 1, timestamp: '2026-01-01T00:00:00.005Z', session, collectionMode: 'privacy', hook: 'event.command.executed',
+    input: { ...commandExecuted, properties: { ...commandExecuted.properties, name: 'other' } },
+  })}\n`);
+  for (const { name, inputs, expected } of [
+    { name: 'forward', inputs: [multiInputA, multiInputB], expected: ['execute_tool skill sunny'] },
+    { name: 'reverse', inputs: [multiInputB, multiInputA], expected: ['execute_tool skill sunny'] },
+    { name: 'conflicting', inputs: [multiInputA, multiInputB, conflictingInput], expected: [] },
+  ]) {
+    const multiOutput = outputSet(join(tmp, name));
+    const multiInput = run(process.execPath, [
+      join(packageRoot, 'dist/replay.js'), ...inputs, '--otel', multiOutput.spans,
+    ]);
+    assert.equal(multiInput.status, 0, `${name} replay failed:\n${multiInput.stdout}\n${multiInput.stderr}`);
+    for (const path of Object.values(multiOutput)) {
+      assert.ok(existsSync(path), `multi-input replay did not create ${path}`);
+    }
+    assert.deepEqual(skillSpanNames(multiOutput.spans), expected, `${name} replay produced incorrect Skill spans`);
   }
 
   const invalidCases = [

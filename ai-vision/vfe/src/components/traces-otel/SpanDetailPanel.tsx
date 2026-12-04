@@ -11,9 +11,9 @@ import { SkillSpanCard } from "@/labs/skill/SkillSpanCard"
 import { ContextCompactionCard } from "@/labs/context-compaction/ContextCompactionCard"
 import { ReportedFieldOmissions } from "@/labs/privacy/ReportedFieldOmissions"
 import {
-  failedSkillReadName,
-  resolveSkillSpanInfo,
-  resolveSkillDetailFields,
+  isOpenCodeSkillCommandWithoutResult,
+  resolveSkillReadEvidence,
+  resolveSkillSpanDetail,
 } from "@/labs/skill/skillDisplay"
 import {
   isStructuredTraceValue,
@@ -84,7 +84,7 @@ interface SpanDetailPanelProps {
   traceSpans?: OTelSpan[]
   focusEventIndex?: number
   onSelectSpan?: (spanId: string) => void
-  onNavigateToTrace?: (traceId: string, spanId?: string) => void
+  onNavigateToTrace?: import("@/agents/types/trace").NavigateToTraceSpan
   /** Lets the MCP / decision cards offer a "back to trace" exit that
    * deselects the span (back to the trace preview). */
   onBackToTrace?: () => void
@@ -217,7 +217,13 @@ export function SpanDetailPanel({
   const presentation = getModelSpanPresentation(span)
   const decisionInfo = resolveDecisionSpanInfo(attrs)
   const mcpInfo = resolveMcpSpanInfo(attrs)
-  const skillInfo = resolveSkillSpanInfo(attrs)
+  const skillDetails = resolveSkillSpanDetail(span, traceSpans)
+  const skillInfo = skillDetails?.info
+  const noStandaloneSkillResult =
+    enhanced &&
+    !!skillInfo &&
+    !mcpInfo &&
+    isOpenCodeSkillCommandWithoutResult(span, decodedOutput)
   const powerContextInfo =
     enhanced && !decisionInfo && !mcpInfo && !skillInfo
       ? resolvePowerContextSpan(span)
@@ -240,7 +246,9 @@ export function SpanDetailPanel({
       ? attrs["agentic.skill.input"]
       : undefined
   const skillOutput =
-    skillInfo && Object.hasOwn(attrs, "agentic.skill.output")
+    skillInfo &&
+    !noStandaloneSkillResult &&
+    Object.hasOwn(attrs, "agentic.skill.output")
       ? attrs["agentic.skill.output"]
       : undefined
   // Skill readers also report legacy argument aliases. Keep the selected
@@ -258,8 +266,11 @@ export function SpanDetailPanel({
         : undefined
   const displayedInput =
     decodedInput !== undefined ? decodedInput.value : skillFallbackInput
-  const displayedOutput =
-    decodedOutput !== undefined ? decodedOutput.value : skillOutput
+  const displayedOutput = noStandaloneSkillResult
+    ? undefined
+    : decodedOutput !== undefined
+      ? decodedOutput.value
+      : skillOutput
   const hasSpecializedContent = Boolean(
     decisionInfo || mcpInfo || skillInfo || powerContextInfo
   )
@@ -268,17 +279,16 @@ export function SpanDetailPanel({
     : displayedInput === undefined
   const missingOutput = original
     ? outputData === undefined
-    : displayedOutput === undefined
+    : !noStandaloneSkillResult && displayedOutput === undefined
   let contentModel = !decisionInfo
     ? resolveSpanContent(span, displayedInput, displayedOutput, {
         tool: Boolean(mcpInfo || skillInfo),
       })
     : null
   if (contentModel?.kind === "tool") {
-    const outcome =
-      skillInfo && failedSkillReadName(span, displayedOutput)
-        ? "error"
-        : resolveToolSpanOutcome(span, displayedOutput)
+    const outcome = skillInfo
+      ? resolveSkillReadEvidence(span).call
+      : resolveToolSpanOutcome(span, displayedOutput)
     // Preserve output-only parser semantics; native cards also report explicit
     // span status, and a recorded span error always wins in the presentation.
     if (outcome === "error" || mcpInfo || skillInfo) {
@@ -287,7 +297,7 @@ export function SpanDetailPanel({
   }
   const statusInContent =
     contentModel?.kind === "tool" && contentModel.output !== undefined
-  const skillSource = skillInfo ? resolveSkillDetailFields(attrs)?.source : null
+  const skillSource = skillDetails?.source
   const sourceInContent = Boolean(
     skillSource &&
     contentModel?.kind === "tool" &&
@@ -578,8 +588,10 @@ export function SpanDetailPanel({
         />
         <SkillSpanCard
           detailHeader
-          statusInContent={statusInContent}
+          noStandaloneResult={noStandaloneSkillResult}
+          sourceSystem={sourceSystem}
           sourceInContent={sourceInContent}
+          traceSpans={traceSpans}
           span={span}
           spaceId={spaceId}
           traceId={traceId}

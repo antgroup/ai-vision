@@ -55,6 +55,9 @@ temp/
 !vfe/public/assets/frameworks/eino.png
 !agent-plugins/minimax-code/docs/market-card.png
 
+# Versioned Agent brand asset used by the Agent market.
+!vfe/public/assets/agents/powercontext.png
+
 # Django static files (build artifacts)
 aivision-py-be/static/
 aivision-py-be/staticfiles/

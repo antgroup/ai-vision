@@ -178,6 +178,7 @@ export interface SubagentInvocation {
 export interface PendingCommandInvocation {
   name: string;
   arguments?: string;
+  completionMessageId?: string;
   startedAt: number;
   sequence: number;
   turnId?: string;

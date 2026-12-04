@@ -66,6 +66,7 @@ import {
   formatWholeSecondNanoDuration,
   formatUsage,
   extractMessageContent,
+  isVisibleTraceTag,
   parseTags,
 } from "@/components/traces-otel/format"
 import { NativeTraceDetail } from "@/components/traces-otel/NativeTraceDetail"
@@ -399,13 +400,20 @@ export default function NativeTracePage({
   const navigateToTrace = (
     traceId: string,
     spanId?: string,
-    createdAt?: string | null
+    createdAt?: string | null,
+    sourceWindow?: NonNullable<NativeTracePageProps["selectedTraceTimeRange"]>
   ) => {
     setFocusSpanId(spanId ?? null)
     changeView("trace")
     detailNavigation.openRelated({ kind: "trace", id: traceId })
     const startMs = createdAt ? Date.parse(createdAt) : Number.NaN
-    onTraceSelect?.(traceId, Number.isFinite(startMs) ? startMs : undefined)
+    onTraceSelect?.(
+      traceId,
+      Number.isFinite(startMs) ? startMs : undefined,
+      undefined,
+      sourceWindow,
+      spanId
+    )
   }
 
   const fromTimestamp = timeRangeProp.fromTimestamp
@@ -1361,7 +1369,9 @@ export default function NativeTracePage({
                       username: needsUserIdentityFacets
                         ? environmentFacets?.data.data.username
                         : facets?.username,
-                      tags: facets?.tags,
+                      tags: facets?.tags?.filter(({ value }) =>
+                        isVisibleTraceTag(value)
+                      ),
                     }}
                     environmentOptions={
                       needsEnvironmentFacets
@@ -1467,7 +1477,9 @@ export default function NativeTracePage({
                     facets={{
                       env: sessionFacets.env,
                       username: sessionFacets.username,
-                      tags: sessionFacets.tags,
+                      tags: sessionFacets.tags?.filter(({ value }) =>
+                        isVisibleTraceTag(value)
+                      ),
                     }}
                     loading={sessionsLoading}
                     error={sessionsError}
