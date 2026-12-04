@@ -8,6 +8,8 @@ import type { SpanIOValue } from "@/components/traces-otel/spanIO"
 import type { OTelSpan } from "@/components/traces-otel/types"
 import { ARGUMENT_KEYS } from "@/labs/mcp/mcpDisplay"
 
+const HERMES_RELAY_SKILL_VIEW = "hermes_relay_skill_view"
+
 export interface SkillSpanInfo {
   name: string | null
   id: string | null
@@ -737,7 +739,12 @@ function inferredSkillEntry(
   attrs: Record<string, unknown>
 ): SkillEntryMatch | null {
   if (!isSkillToolSpan(attrs)) return null
-  if (typeof attrs["agentic.skill.file.action"] === "string") return null
+  if (
+    typeof attrs["agentic.skill.file.action"] === "string" ||
+    isHermesSkillView(attrs)
+  ) {
+    return null
+  }
   const toolName = (
     text(attrs, "gen_ai.tool.call.name") ??
     text(attrs, "agentic.tool.raw_name") ??
@@ -961,6 +968,8 @@ function skillReadOutcome(
   const codexShell = isCodexShell(span, attrs)
   const shell = isSkillShell(span, attrs)
   const reported = nativeSkillName(attrs)
+  if (reported && isHermesSkillView(attrs))
+    return skillToolOutcome(span, output)
   const entry = inferredSkillEntry(attrs)
   const derived = isTrue(attrs["agentic.tool.derived"])
   if (reported && entry?.name !== name && !shell) return null
@@ -1261,6 +1270,26 @@ function reportedFileOwner(attrs: Record<string, unknown>) {
   return text(attrs, "gen_ai.skill.name") ?? text(attrs, "agentic.skill.name")
 }
 
+function isHermesSkillView(attrs: Record<string, unknown>) {
+  return attrs["agentic.skill.invocation.source"] === HERMES_RELAY_SKILL_VIEW
+}
+
+function hermesSkillLoadNames(span: OTelSpan) {
+  const attrs = span.attributes ?? {}
+  const name = nativeSkillName(attrs)
+  if (
+    !name ||
+    !isHermesSkillView(attrs) ||
+    skillToolOutcome(span, skillReadOutput(attrs)) !== "ok"
+  ) {
+    return []
+  }
+  const requestedName = text(attrs, "agentic.skill.requested_name")
+  return requestedName && requestedName !== name
+    ? [name, requestedName]
+    : [name]
+}
+
 function producerLinksRead(
   span: OTelSpan,
   call: OTelSpan,
@@ -1364,11 +1393,9 @@ export function resolveSkillSpanDetail(
 }
 
 /**
- * Evidence-based relations for the detail card. A file needs a direct span
- * link to the Skill call (or to the entry read shown) plus a reported or
- * shape-derived path; a file merely appearing in the same trace is not
- * related. An entry-file read explicitly linked to a call exposes the call's
- * files as well, since both are anchored to the same call.
+ * Prefer a direct span link and a reported or shape-derived path. Hermes
+ * reports the file's owning Skill, not a link: expose that read only when
+ * there is one matching successful Skill load under the same parent.
  */
 export function resolveSkillRelatedSpans(
   span: OTelSpan,
@@ -1398,18 +1425,48 @@ export function resolveSkillRelatedSpans(
       : null
   const files = new Map<string, SkillRelatedFile>()
   const linkedIds = new Set(linked.map((candidate) => candidate.span_id))
+  const hermesOwners = new Set(hermesSkillLoadNames(span))
+  if (span.parent_span_id && hermesOwners.size) {
+    for (const candidate of traceSpans) {
+      if (
+        candidate.trace_id === span.trace_id &&
+        candidate.span_id !== span.span_id &&
+        candidate.parent_span_id === span.parent_span_id
+      ) {
+        for (const owner of hermesSkillLoadNames(candidate)) {
+          hermesOwners.delete(owner)
+        }
+      }
+    }
+  }
   for (const candidate of traceSpans) {
+    const candidateAttrs = candidate.attributes ?? {}
+    const owner = reportedFileOwner(candidateAttrs)
+    const hermesOwner =
+      owner &&
+      hermesOwners.has(owner) &&
+      span.parent_span_id &&
+      candidate.parent_span_id === span.parent_span_id &&
+      isHermesSkillView(candidateAttrs) &&
+      candidateAttrs["agentic.skill.file.action"] === "read"
+        ? owner
+        : null
     if (
       candidate.trace_id !== span.trace_id ||
       candidate.span_id === span.span_id ||
       files.has(candidate.span_id) ||
       candidate === call ||
       (!linkedIds.has(candidate.span_id) &&
+        !hermesOwner &&
         !(call && spansLinked(call, candidate)))
     ) {
       continue
     }
-    const file = skillFileCandidate(candidate, name, candidate === read)
+    const file = skillFileCandidate(
+      candidate,
+      hermesOwner ?? name,
+      candidate === read
+    )
     if (file) files.set(candidate.span_id, file)
   }
   if (isEntryRead) {

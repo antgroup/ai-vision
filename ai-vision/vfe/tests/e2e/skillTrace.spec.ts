@@ -622,6 +622,62 @@ test("observed versions recover from failed requests and reopen page one after a
   expect(requestedPages).toEqual(["1"])
 })
 
+test("a Hermes companion read with a leading dot slash opens its original span without adding a load", async ({
+  page,
+}) => {
+  const source = trace.spans.find((span) => span.span_id === "plain")!
+  const tool = {
+    "gen_ai.span.kind": "TOOL",
+    "gen_ai.tool.call.name": "skill_view",
+    "gen_ai.tool.call.result": '{"status":"success"}',
+    "agentic.skill.invocation.source": "hermes_relay_skill_view",
+  }
+  const load = {
+    ...source,
+    span_id: "hermes-load",
+    name: "skill_view",
+    attributes: {
+      ...tool,
+      "agentic.tool.type": "skill",
+      "agentic.tool.name": name,
+    },
+  }
+  const path = "references/weather.md"
+  const file = {
+    ...load,
+    span_id: "hermes-companion-read",
+    attributes: {
+      ...tool,
+      "input.value": JSON.stringify({ name, file_path: `./${path}` }),
+      "gen_ai.skill.name": name,
+      "gen_ai.skill.resource.name": path,
+      "agentic.skill.file.action": "read",
+    },
+  }
+  await prepare(page)
+  const unexpected = await publicTrace(
+    page,
+    { ...trace, spans: [trace.spans[0], load, file] },
+    "Hermes"
+  )
+  const summary = page.locator("section").filter({
+    has: page.getByRole("heading", {
+      name: uiText("en-US", "labs.skill.trace.title"),
+      exact: true,
+    }),
+  })
+  const row = summary.getByRole("row").filter({
+    has: page.getByRole("cell", { name, exact: true }),
+  })
+  await expect(row.getByRole("cell", { name: "1", exact: true })).toBeVisible()
+  await row.getByRole("cell", { name, exact: true }).click()
+  const detail = page.getByTestId("native-span-detail")
+  await expect(detail).toHaveAttribute("data-span-id", load.span_id)
+  await detail.getByRole("button", { name: path }).click()
+  await expect(detail).toHaveAttribute("data-span-id", file.span_id)
+  expect(unexpected).toEqual([])
+})
+
 test("Skill details expose linked file evidence and preserve failed read status", async ({
   page,
 }, testInfo) => {
