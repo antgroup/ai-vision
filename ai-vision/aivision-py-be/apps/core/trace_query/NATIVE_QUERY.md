@@ -25,7 +25,10 @@ does not promise that every physical column is publicly queryable.
   only when the corresponding explicit trace value is absent; explicit empty,
   false, zero and null IO remain intact. This does not change collector resource
   identity, root selection or observation IO. Native detail `semantics.userId`
-  and `semantics.tags` use these trace updates. Outlines retain bounded
+  and `semantics.tags` use these trace updates. The detail response carries
+  string user IDs verbatim and encodes numeric and boolean IDs as text.
+  Structured IDs produce null. Tag labels accept strings and string arrays,
+  including their JSON encoding. Outlines retain bounded
   reported user and tag values. Deriving or removing Skill tags from tool
   arguments and results requires a full detail or preview with those bodies.
 - Native `environment` is a trace-level field resolved only from the selected

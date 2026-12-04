@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import io
 import tempfile
 from contextvars import copy_context
@@ -43,6 +44,15 @@ from apps.core.trace_query.types import (
 
 
 logger = logging.getLogger(__name__)
+
+
+def _detail_user_id(value):
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (bool, int)) or isinstance(value, float) and math.isfinite(value):
+        # Encode numbers before the browser parses JSON and rounds large IDs.
+        return json.dumps(value)
+    return None
 
 
 def _epoch_millis(value: Any) -> Any:
@@ -706,9 +716,10 @@ class SignozTraceProvider:
                             else "unknown" if canonical["output"] is None
                             else "empty" if canonical["output"] in ("", [], {}) else "available")
             result["semantics"] = {key: canonical[key] for key in (
-                "input", "output", "userId", "tags", "environment", "environmentSource", "usage", "reportedUsage", "coverage", "costCoverage",
+                "input", "output", "tags", "environment", "environmentSource", "usage", "reportedUsage", "coverage", "costCoverage",
                 "rootObservationId", "rootSelectionReason", "missingParentIds")}
             result["semantics"]["outputState"] = output_state
+            result["semantics"]["userId"] = _detail_user_id(canonical["userId"])
             result["sessionId"] = canonical["sessionId"]
             from apps.core.trace_query.semantics.usage import observation_cost_coverages
             call_coverages = observation_cost_coverages(canonical["observations"])
@@ -725,7 +736,7 @@ class SignozTraceProvider:
                 if span.get("span_id") == canonical["rootObservationId"] and isinstance(
                     span.get("attributes"), dict
                 ):
-                    span["attributes"]["langfuse.trace.tags"] = root["tags"]
+                    span["attributes"]["langfuse.trace.tags"] = root["attributes"].get("langfuse.trace.tags", [])
             return ProjectedNativeDetail(result, canonical, project_id=str(query.space.uuid), prices=prices)
         return result
 

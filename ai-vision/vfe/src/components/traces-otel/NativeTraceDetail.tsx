@@ -2042,6 +2042,18 @@ function UsageBreakdown({ usage }: { usage: TraceUsageSummary }) {
   )
 }
 
+function displayTraceUserId(value: unknown): string {
+  if (typeof value === "string") return value || "-"
+  if (typeof value === "boolean") return String(value)
+  if (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    (!Number.isInteger(value) || Number.isSafeInteger(value))
+  )
+    return String(value)
+  return "-"
+}
+
 function TracePreview({
   userInputSources,
   rootSpan,
@@ -2097,12 +2109,13 @@ function TracePreview({
   const attrs = rootSpan.attributes ?? {}
   const resource = rootSpan.resource ?? {}
 
-  const userId = semantics
-    ? semantics.userId
-    : (attrs["gen_ai.user.id"] as string) ||
-      (resource["ant.username"] as string) ||
-      (attrs["ant.username"] as string) ||
-      null
+  const userId = displayTraceUserId(
+    semantics
+      ? semantics.userId
+      : (attrs["gen_ai.user.id"] ??
+          resource["ant.username"] ??
+          attrs["ant.username"])
+  )
   const env = semantics
     ? semantics.environment
     : (resource["ant.agent.env"] as string) ||
@@ -2308,7 +2321,7 @@ function TracePreview({
         )}
         <Badge variant="secondary" className="gap-1 font-normal">
           <span>{t("traceLabels.userId")}:</span>
-          <span className="font-mono">{userId || "-"}</span>
+          <span className="font-mono">{userId}</span>
         </Badge>
         {(env || (outline && semantics?.environment === null)) && (
           <Badge variant="secondary" className="gap-1 font-normal">

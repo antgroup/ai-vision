@@ -1112,6 +1112,34 @@ test("canonical missing application userId cannot fall back to a legacy or colle
   assert.match(uiText(traceUi(undefined).preview), /User ID:legacy-user/)
 })
 
+test("trace drawer displays scalar identities and respects explicit tag clears", () => {
+  const spans = [
+    {
+      trace_id: "trace",
+      span_id: "root",
+      name: "root",
+      attributes: {
+        "gen_ai.user.id": "old-user",
+        "langfuse.trace.tags": ["old-tag"],
+      },
+    },
+  ]
+  for (const [userId, expected] of [
+    ["9007199254740993", "9007199254740993"],
+    [0, "0"],
+    [false, "false"],
+    [Number.MAX_SAFE_INTEGER + 1, "-"],
+    [{ unexpected: 1 }, "-"],
+    [null, "-"],
+  ] as const) {
+    const preview = traceUi({ ...canonical, userId, tags: [] }, spans).preview
+    const badges = uiElements(preview, "Badge").map(uiText)
+    assert.ok(badges.includes(`User ID:${expected}`))
+    assert.ok(!badges.includes("old-tag"))
+    assert.doesNotMatch(uiText(preview), /old-user/)
+  }
+})
+
 test("native trace and session sharing retain the selected Agent UUID", () => {
   assert.equal(
     uiElements(traceUi(canonical).tree, "ShareDialog")[0].props.agentUuid,

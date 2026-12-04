@@ -79,6 +79,18 @@ def _first(mapping, *keys, default=None):
     return next((mapping[key] for key in keys if mapping.get(key) is not None), default)
 
 
+def _tag_labels(value):
+    # SDKs store a string, a string array, or its JSON encoding. Structured
+    # attributes must remain inspectable by the media filter in the raw span.
+    if isinstance(value, str) and value.lstrip().startswith(("[", "{", '"')):
+        value = _json(value)
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, (list, tuple)):
+        return [tag for tag in value if isinstance(tag, str)]
+    return []
+
+
 def _metadata(attrs, prefix):
     base = _json(attrs.get(prefix))
     result = dict(base) if isinstance(base, dict) else {}
@@ -270,7 +282,7 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
             default=merged.get("session_id"),
         ),
         "userId": _first(attrs, "gen_ai.user.id", "langfuse.user.id", "user.id"),
-        "tags": _json(attrs.get("langfuse.trace.tags")) or [],
+        "tags": _tag_labels(attrs.get("langfuse.trace.tags")),
         "release": attrs.get("langfuse.release"),
         "promptName": attrs.get("langfuse.observation.prompt.name"),
         "promptVersion": _json(attrs.get("langfuse.observation.prompt.version")),
@@ -280,10 +292,6 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
         "events": merged.get("events") or [],
         "links": merged.get("links") or [],
     }
-    if isinstance(result["tags"], tuple):
-        result["tags"] = list(result["tags"])
-    if not isinstance(result["tags"], list):
-        result["tags"] = [str(result["tags"])]
     return result
 
 
@@ -342,15 +350,7 @@ def project_trace(detail, *, project_id, prices=None):
             existing = attrs.get("langfuse.trace.tags")
             if existing is None and (observation["id"] != root["id"] or not skill_tags):
                 continue
-            current = _json(existing)
-            current = (
-                []
-                if current is None
-                else list(current)
-                if isinstance(current, (list, tuple))
-                else [str(current)]
-            )
-            retained = [tag for tag in current if not isinstance(tag, str) or tag not in stale_skill_tags]
+            retained = [tag for tag in observation["tags"] if tag not in stale_skill_tags]
             attrs["langfuse.trace.tags"] = list(dict.fromkeys([*retained, *skill_tags]))
             # The observation-level tags field was snapshotted during
             # projection; keep it identical to the merged attributes value.
@@ -381,13 +381,11 @@ def project_trace(detail, *, project_id, prices=None):
         }.items():
             for key in keys:
                 if key in update:
-                    trace_values[field] = _json(update[key]) if field in {"input", "output", "tags"} else update[key]
+                    trace_values[field] = _json(update[key]) if field in {"input", "output"} else update[key]
                     break
         if any(key == "langfuse.trace.metadata" or key.startswith("langfuse.trace.metadata.") for key in update):
             has_trace_metadata = True
             trace_metadata.update(observation["traceMetadata"])
-    tags = trace_values.get("tags", root["tags"])
-    tags = [] if tags is None else list(tags) if isinstance(tags, (list, tuple)) else [str(tags)]
     return {
         "id": trace_id,
         "projectId": str(project_id),
@@ -399,7 +397,7 @@ def project_trace(detail, *, project_id, prices=None):
         or (session_ids[0] if len(session_ids) == 1 else None),
         "userId": trace_values.get("userId", root["userId"]),
         "metadata": trace_metadata if has_trace_metadata else root["metadata"],
-        "tags": tags,
+        "tags": _tag_labels(trace_values.get("tags", root["tags"])),
         "release": root["release"],
         "version": root["version"],
         "environment": root["environment"],

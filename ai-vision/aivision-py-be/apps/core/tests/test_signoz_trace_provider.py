@@ -244,6 +244,11 @@ class SigNozTraceProviderTests(SimpleTestCase):
             ({"langfuse.user.id": "sdk-user", "langfuse.trace.tags": '["sdk","release"]'},
              "sdk-user", ["sdk", "release"]),
             ({"user.id": "otel-user", "langfuse.trace.tags": ["otel"]}, "otel-user", ["otel"]),
+            ({"user.id": 9007199254740993}, "9007199254740993", ["prior-tag"]),
+            ({"user.id": 0}, "0", ["prior-tag"]),
+            ({"user.id": False}, "false", ["prior-tag"]),
+            ({"user.id": {"unexpected": 1}}, None, ["prior-tag"]),
+            ({"user.id": []}, None, ["prior-tag"]),
             ({"gen_ai.user.id": None, "langfuse.trace.tags": []}, None, []),
             ({}, "prior-user", ["prior-tag"]),
         ):
@@ -273,6 +278,35 @@ class SigNozTraceProviderTests(SimpleTestCase):
                 self.assertFalse(outline["meta"]["fullPreviewAvailable"])
                 self.assertEqual([call.kwargs["params"]["view"] for call in client.get.call_args_list],
                                  ["outline", "count"])
+
+    @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[])
+    @patch.object(SignozTraceProvider, "_context")
+    def test_detail_tag_labels_respect_media_visibility(self, context, _prices):
+        from apps.core.trace_query.defaults import get_default_trace_query_service
+
+        client = Mock()
+        context.return_value = client, self.config
+        service = get_default_trace_query_service()
+        attachment = {"type": "aivision_attachment", "id": "fixture-attachment"}
+        root = {"trace_id": "trace-1", "span_id": "root", "name": "root",
+                "resource": {"aivision.space.id": "space-1"}, "start_time_unix_nano": "1000000000"}
+        child = {**root, "span_id": "child", "parent_span_id": "root", "start_time_unix_nano": "2000000000"}
+        for update, labels in ((attachment, []), (json.dumps(attachment), []), (["latest", attachment], ["latest"])):
+            for view, flag in (("outline", "allow_outline"), ("preview", "small_preview")):
+                with self.subTest(labels=labels, view=view):
+                    client.get.side_effect = [
+                        {"traceId": "trace-1", "view": view, "spans": [
+                            {**root, "attributes": {"langfuse.trace.tags": attachment}},
+                            {**child, "attributes": {"langfuse.trace.tags": update, "user.id": 9007199254740993}},
+                        ]},
+                        {"traceId": "trace-1", "view": "count", "spanCount": 2},
+                    ]
+                    with patch("apps.core.trace_query.service.media_redaction_required", return_value=True):
+                        detail = service.get_trace_detail(space=self.space, user=self.user, trace_id="trace-1",
+                            query_params={flag: "1", "from": 1000, "to": 3000}, source_system_override="signoz")
+                    self.assertEqual(detail["semantics"]["tags"], labels)
+                    self.assertEqual(detail["semantics"]["userId"], "9007199254740993")
+                    self.assertNotIn("fixture-attachment", json.dumps(detail))
 
     @patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config")
     @patch("apps.core.trace_query.signoz.provider.requests.get")
