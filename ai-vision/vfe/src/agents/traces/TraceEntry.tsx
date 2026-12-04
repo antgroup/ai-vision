@@ -582,7 +582,6 @@ function TraceContent() {
           <NativeTracePage
             key={`${spaceId}:${agentProduct}:${currentAgent?.uuid ?? ""}:${source}`}
             {...tracePageProps}
-            hasFixedListWindow={hasFixedListWindow}
             sourceSystem="signoz"
             demoCost={isOnboardingDemoAgent(currentAgent)}
             sourceToggle={sourceToggle}

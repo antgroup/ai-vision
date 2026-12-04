@@ -2281,10 +2281,10 @@ function TracePreview({
           <span>{t("traceLabels.userId")}:</span>
           <span className="font-mono">{userId || "-"}</span>
         </Badge>
-        {env && (
+        {(env || semantics?.environment === null) && (
           <Badge variant="secondary" className="gap-1 font-normal">
             <span>{t("traceLabels.environment")}:</span>
-            <span>{env}</span>
+            <span>{env ?? "—"}</span>
           </Badge>
         )}
         {model && (

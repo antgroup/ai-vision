@@ -298,9 +298,9 @@ def project_trace(detail, *, project_id, prices=None):
     ]
     if detail.get("view") == "outline":
         for span, item in zip(detail["spans"], observations):
-            if span.get("outline_pricing_evidence") == "clipped":
-                # A clipped provenance or cost object can change which of the
-                # remaining values are authoritative. Retain only raw attributes.
+            # Older outlines can silently omit payload-only usage, kind and
+            # provenance, even when a revision identifies the exact source row.
+            if span.get("outline_pricing_evidence") != "complete":
                 item["pricingEvidenceClipped"] = True
                 item["usage"] = normalize_usage({})
     unique = {item["id"]: item for item in observations}
@@ -429,7 +429,14 @@ def project_native_trace(detail, *, project_id, prices=None):
     observation predicates and provenance remain inspectable.
     """
     trace = project_trace(detail, project_id=project_id, prices=prices)
+    unknown_environments = {
+        span.get("span_id") for span in detail.get("spans", [])
+        if span.get("outline_environment_evidence") != "complete"
+    } if detail.get("view") == "outline" else set()
     for observation in trace["observations"]:
+        if observation["id"] in unknown_environments:
+            observation.update(environment=None, environmentSource=None)
+            continue
         environment, source = "default", None
         for prefix, values, keys in (
             ("attributes.", observation["attributes"], (

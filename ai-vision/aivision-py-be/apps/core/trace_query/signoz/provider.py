@@ -633,8 +633,14 @@ class SignozTraceProvider:
         for attempt in range(3):
             result = client.get(path, params=params)
             spans = result.get("spans") if view else result.get("spans", [])
+            # Pre-outline SigNoz ignores view and returns complete raw rows.
+            # Reuse that bounded response and verify its count via the legacy list.
+            legacy_full = (
+                view == "outline" and "view" not in result and isinstance(spans, list)
+                and bool(spans) and all(isinstance(span, dict) and "payload" in span for span in spans)
+            )
             if view and (
-                result.get("view") != view or result.get("traceId") != query.trace_id
+                (result.get("view") != view and not legacy_full) or result.get("traceId") != query.trace_id
                 or not isinstance(spans, list)
                 or any(not isinstance(span, dict) or span.get("trace_id") != query.trace_id for span in spans)
             ):
@@ -650,7 +656,7 @@ class SignozTraceProvider:
                 )
             if not spans and not view:
                 return result
-            if view:
+            if view and not legacy_full:
                 count_result = client.get(path, params={**count_params, "view": "count"})
                 if count_result.get("view") != "count" or count_result.get("traceId") != query.trace_id:
                     raise TraceQueryServiceError("Invalid trace span count; retry", 3035, reason="invalid_snapshot")
@@ -659,10 +665,11 @@ class SignozTraceProvider:
                 listing = client.get("/api/v1/ai-vision/traces", params={
                     **count_params, "trace_id": query.trace_id, "page": 1, "limit": 1,
                 })
-                matching = [row for row in listing.get("data", []) if row.get("trace_id") == query.trace_id]
-                if len(matching) != 1:
+                rows = listing.get("data")
+                if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)
+                        or rows[0].get("trace_id") != query.trace_id):
                     raise TraceQueryServiceError("Invalid trace span count; retry", 3035, reason="invalid_snapshot")
-                count = matching[0].get("span_count")
+                count = rows[0].get("span_count")
             if type(count) is not int or count < minimum_count:
                 raise TraceQueryServiceError(
                     "Invalid or shrinking trace count during detail read", 3035, reason="invalid_snapshot"
@@ -685,7 +692,7 @@ class SignozTraceProvider:
             result["meta"] = {"complete": True, "expectedSpanCount": len(spans),
                               "from": count_params.get("from"), "to": count_params.get("to"),
                               "timeBoundary": "fromInclusiveToExclusive"}
-            if view == "outline":
+            if result.get("view") == "outline":
                 result["meta"]["fullPreviewAvailable"] = result.pop("fullPreviewAvailable", None) is True
             from apps.core.trace_query.semantics.observations import project_native_trace
             prices = get_space_model_prices(query.space) if prices is None else prices

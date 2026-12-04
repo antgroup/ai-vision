@@ -124,7 +124,6 @@ interface ContentSearchRequest {
 
 import {
   computeTraceDetailTimeWindow,
-  computeTraceTimeWindow,
   createLatestSearchParams,
   parseNanoToMs,
   parseTraceListFilters,
@@ -176,7 +175,6 @@ type NativeTracePageProps = TracePageContext & {
   sourceSystem: NativeTraceSourceSystem
   demoCost?: boolean
   listRefresh?: TraceListRefresh
-  hasFixedListWindow: boolean
 }
 
 export default function NativeTracePage({
@@ -186,7 +184,6 @@ export default function NativeTracePage({
   timeRange: timeRangeProp,
   refreshTick,
   listRefresh,
-  hasFixedListWindow,
   sourceToggle,
   initialSearchTraceId = "",
   selectedTraceId: selectedTraceIdProp = null,
@@ -1049,15 +1046,12 @@ export default function NativeTracePage({
   }, [traces, sortField, sortOrder])
 
   const openListTrace = (trace: NativeTraceListItem) => {
-    // Keep detail padding inside the interval explicitly selected in the list.
-    const bounds = hasFixedListWindow
-      ? { from: rowWindowFrom, to: rowWindowTo }
-      : undefined
+    // Pin the window that produced this row, even during a rolling refresh.
+    const bounds = { from: rowWindowFrom, to: rowWindowTo }
     const start = parseNanoToMs(trace.start_time_unix_nano)
     const timeRange =
       start === null
-        ? (bounds ??
-          computeTraceTimeWindow(trace.trace_id, rowWindowFrom, rowWindowTo))
+        ? bounds
         : computeTraceDetailTimeWindow(
             start,
             parseNanoToMs(trace.end_time_unix_nano),

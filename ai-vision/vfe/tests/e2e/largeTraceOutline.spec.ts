@@ -273,15 +273,28 @@ for (const recovery of [
   })
 }
 
-test("narrowing the list excludes the later mismatch from the outline and selected node", async ({
-  page,
-}) => {
+const versionedSpans = trace.spans.map((span) => ({
+  ...span,
+  source_row_revision: `fixture-revision-${span.span_id}`,
+}))
+
+const at = (seconds: number) =>
+  new Date(Date.UTC(2026, 9, 16) + seconds * 1000).toISOString()
+
+async function mockMismatchingTrace(
+  page: Page,
+  { mismatch, start, end }: { mismatch: string; start: string; end: string }
+) {
   const language = "en-US"
   const endpoint = `/api/v1/spaces/space-a/signoz/trace/${trace.traceId}`
-  const base = Date.UTC(2026, 9, 16)
-  const at = (seconds: number) => new Date(base + seconds * 1000).toISOString()
-  const badRecord = Date.parse(at(130))
+  const badRecord = Date.parse(mismatch)
+  const spans = versionedSpans.map((span) => ({
+    ...span,
+    start_time_unix_nano: start,
+    end_time_unix_nano: end,
+  }))
   const detailReads: URL[] = []
+  const previewReads: URL[] = []
   const spanReads: URL[] = []
   const listReads: { from: string; to: string }[] = []
   await prepare(page, language)
@@ -296,9 +309,9 @@ test("narrowing the list excludes the later mismatch from the outline and select
           data: [
             {
               trace_id: trace.traceId,
-              name: "Trace with a later mismatching record",
-              start_time_unix_nano: at(0),
-              end_time_unix_nano: at(37.999),
+              name: "Trace with a mismatching record",
+              start_time_unix_nano: start,
+              end_time_unix_nano: end,
               span_count: trace.spans.length,
             },
           ],
@@ -314,6 +327,14 @@ test("narrowing the list excludes the later mismatch from the outline and select
     (url) => url.pathname === `${endpoint}/detail`,
     (route) => {
       const url = new URL(route.request().url())
+      if (url.searchParams.has("small_preview")) {
+        previewReads.push(url)
+        // Keep the outline available for the direct node read.
+        return route.fulfill({
+          status: 413,
+          json: { code: 3036, message: "Fixture exceeds preview budget" },
+        })
+      }
       detailReads.push(url)
       const from = url.searchParams.get("from")!
       const to = url.searchParams.get("to")!
@@ -333,8 +354,10 @@ test("narrowing the list excludes the later mismatch from the outline and select
           data: {
             ...trace,
             view: "outline",
+            spans,
             meta: {
               complete: true,
+              fullPreviewAvailable: true,
               expectedSpanCount: trace.spans.length,
               from,
               to,
@@ -349,7 +372,7 @@ test("narrowing the list excludes the later mismatch from the outline and select
     (route) => {
       const url = new URL(route.request().url())
       spanReads.push(url)
-      const span = trace.spans.find(
+      const span = spans.find(
         (s) => url.pathname === `${endpoint}/span/${s.span_id}/detail`
       )!
       return route.fulfill({
@@ -359,7 +382,7 @@ test("narrowing the list excludes the later mismatch from the outline and select
             ...span,
             attributes: {
               ...span.attributes,
-              "output.value": "Selected node in the first 38 seconds",
+              "output.value": "Selected node inside the list window",
             },
           },
         },
@@ -367,6 +390,31 @@ test("narrowing the list excludes the later mismatch from the outline and select
     }
   )
 
+  const row = page
+    .getByRole("row")
+    .filter({ hasText: "Trace with a mismatching record" })
+  const drawer = page.getByTestId("native-trace-detail")
+  return {
+    row,
+    drawer,
+    detailReads,
+    previewReads,
+    spanReads,
+    listReads,
+    fixture,
+  }
+}
+
+test("narrowing the list excludes the later mismatch from the outline and selected node", async ({
+  page,
+}) => {
+  const language = "en-US"
+  const { row, drawer, detailReads, spanReads, listReads, fixture } =
+    await mockMismatchingTrace(page, {
+      mismatch: at(130),
+      start: at(0),
+      end: at(37.999),
+    })
   const openFromList = async (
     start: number,
     end: number,
@@ -401,13 +449,9 @@ test("narrowing the list excludes the later mismatch from the outline and select
           !url.searchParams.has("to")
       )
     }
-    await page
-      .getByRole("row")
-      .filter({ hasText: "Trace with a later mismatching record" })
-      .click()
+    await row.click()
     expect(listReads.at(-1)).toEqual(bounds)
   }
-  const drawer = page.getByTestId("native-trace-detail")
   const assertWindow = (url: URL, start: number, end: number) => {
     expect(url.searchParams.get("from")).toBe(at(start))
     expect(url.searchParams.get("to")).toBe(at(end))
@@ -443,9 +487,9 @@ test("narrowing the list excludes the later mismatch from the outline and select
   expect(search.get("trace_to")).toBe(at(38))
   await tree.locator('[data-span-id="model"]').click()
   await expect(drawer.getByTestId("trace-io-output")).toContainText(
-    "Selected node in the first 38 seconds"
+    "Selected node inside the list window"
   )
-  expect(spanReads.at(-1)!.pathname).toBe(`${endpoint}/span/model/detail`)
+  expect(spanReads.at(-1)!.pathname).toMatch(/\/span\/model\/detail$/)
   for (const url of spanReads) {
     assertWindow(url, 0, 38)
     expect(url.searchParams.get("lookup")).toBe("direct")
@@ -453,6 +497,71 @@ test("narrowing the list excludes the later mismatch from the outline and select
     expect(url.searchParams.get("agent_uuid")).toBe("agent")
   }
   expect(detailReads).toHaveLength(3)
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("narrowing a rolling preset recovers the trace within the displayed list window", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date(at(15 * 60)))
+  const {
+    row,
+    drawer,
+    detailReads,
+    previewReads,
+    spanReads,
+    listReads,
+    fixture,
+  } = await mockMismatchingTrace(page, {
+    mismatch: at(9 * 60 + 10),
+    start: at(10 * 60),
+    end: at(11 * 60 + 32),
+  })
+  await page.goto(
+    "/trace?spaceId=space-a&agent=Codex&agent_uuid=agent&range=15m"
+  )
+  await row.click()
+  await expect(
+    drawer.getByText(uiText("en-US", "traceLabels.incompleteTraceNarrow"))
+  ).toBeVisible()
+  await drawer
+    .getByRole("button", { name: uiText("en-US", "common.close"), exact: true })
+    .click()
+  await expect(drawer).toBeHidden()
+
+  await page
+    .getByRole("button", {
+      name: uiText("en-US", "timeFilter.presets.15m"),
+      exact: true,
+    })
+    .click()
+  await page
+    .getByRole("button", {
+      name: uiText("en-US", "timeFilter.presets.5m"),
+      exact: true,
+    })
+    .click()
+  const displayed = { from: at(10 * 60), to: at(15 * 60) }
+  await expect.poll(() => listReads.at(-1)).toEqual(displayed)
+  await row.click()
+  await expect
+    .poll(() => detailReads.at(-1)?.searchParams.get("from"))
+    .toBe(displayed.from)
+  await drawer.locator('[data-span-id="model"]').click()
+  await expect(drawer.getByTestId("trace-io-output")).toContainText(
+    "Selected node inside the list window"
+  )
+  expect(detailReads).toHaveLength(2)
+  expect(previewReads).toHaveLength(1)
+  expect(spanReads).toHaveLength(1)
+  for (const url of [detailReads[1], ...previewReads, ...spanReads]) {
+    expect(url.searchParams.get("from")).toBe(displayed.from)
+    expect(url.searchParams.get("to")).toBe(displayed.to)
+  }
+  const search = new URL(page.url()).searchParams
+  expect(search.get("range")).toBe("5m")
+  expect(search.get("trace_from")).toBe(displayed.from)
+  expect(search.get("trace_to")).toBe(displayed.to)
   expect(fixture.unexpected).toEqual([])
 })
 
@@ -465,10 +574,6 @@ const previewMeta = {
   expectedSpanCount: trace.spans.length,
   ...previewWindow,
 }
-const versionedSpans = trace.spans.map((span) => ({
-  ...span,
-  source_row_revision: `fixture-revision-${span.span_id}`,
-}))
 const fullPreview = (mode: string): NativeTraceDetailResponse => ({
   ...trace,
   view: "preview",

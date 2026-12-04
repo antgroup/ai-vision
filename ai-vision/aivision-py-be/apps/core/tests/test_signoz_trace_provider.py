@@ -46,6 +46,88 @@ class SigNozTraceProviderTests(SimpleTestCase):
         response.raise_for_status.side_effect = None
         return response
 
+    @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[])
+    @patch.object(SignozTraceProvider, "_context")
+    def test_outline_reconciles_growth_past_4096_without_reading_bodies(self, context, _prices):
+        client = Mock()
+        context.return_value = client, self.config
+        spans = [{
+            "trace_id": "trace-1", "span_id": f"{i + 1:016x}", "name": "step",
+            "parent_span_id": "0000000000000001" if i else "",
+            "start_time_unix_nano": str(1_000_000_000 + i),
+            "resource": {"aivision.space.id": "space-1"},
+        } for i in range(4097)]
+        count = {"traceId": "trace-1", "view": "count", "spanCount": len(spans)}
+        client.get.side_effect = [
+            {"traceId": "trace-1", "view": "outline", "spans": spans[:-1]}, count,
+            {"traceId": "trace-1", "view": "outline", "spans": spans}, count,
+        ]
+        detail = self.provider.get_trace_detail(TraceDetailQuery(
+            self.space, self.user, {"allow_outline": "1", "from": 1000, "to": 2000}, "trace-1",
+        ))
+        self.assertEqual(detail["view"], "outline")
+        self.assertTrue(detail["meta"]["complete"])
+        self.assertEqual(detail["meta"]["expectedSpanCount"], 4097)
+        self.assertEqual([s["span_id"] for s in detail["spans"]], [s["span_id"] for s in spans])
+        self.assertFalse(detail["meta"]["fullPreviewAvailable"])
+        self.assertEqual([call.kwargs["params"]["view"] for call in client.get.call_args_list],
+                         ["outline", "count", "outline", "count"])
+
+    @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[])
+    @patch.object(SignozTraceProvider, "_context")
+    def test_legacy_drawer_reuses_full_detail_and_checks_its_scoped_count(self, context, _prices):
+        client = Mock()
+        context.return_value = client, self.config
+        root = {
+            "trace_id": "trace-1", "span_id": "root", "name": "root",
+            "start_time_unix_nano": "1000000000", "payload": None,
+            "attributes": {"langfuse.observation.input": "full input"},
+            "resource": {"aivision.space.id": "space-1", "aivision.agent.id": "agent-1"},
+        }
+        spans = [root] + [{**root, "span_id": sid, "parent_span_id": "root"} for sid in ("a", "b")]
+        count = {"data": [{"trace_id": "trace-1", "span_count": 3}]}
+        params = {"allow_outline": "1", "media_view": "1", "agent_uuid": "agent-1", "from": 1000, "to": 2000}
+        query = TraceDetailQuery(self.space, self.user, params, "trace-1")
+        # Simulate a flush between the first legacy full read and its count.
+        client.get.side_effect = [
+            {"traceId": "trace-1", "spans": spans[:2]}, count,
+            {"traceId": "trace-1", "spans": spans}, count,
+        ]
+        detail = self.provider.get_trace_detail(query)
+        self.assertNotIn("view", detail)
+        self.assertEqual(detail["semantics"]["input"], "full input")
+        self.assertEqual([span["span_id"] for span in detail["spans"]], ["root", "a", "b"])
+        self.assertTrue(detail["meta"]["complete"])
+        self.assertEqual(detail["meta"]["expectedSpanCount"], 3)
+        read, poll = client.get.call_args_list[:2]
+        self.assertEqual(client.get.call_args_list, [read, poll, read, poll])
+        self.assertEqual(read.kwargs["params"]["view"], "outline")
+        self.assertEqual(poll.args, ("/api/v1/ai-vision/traces",))
+        self.assertEqual(poll.kwargs["params"], {
+            **{k: v for k, v in read.kwargs["params"].items() if k not in ("media_view", "view")},
+            "trace_id": "trace-1", "page": 1, "limit": 1,
+        })
+
+        for replacement, code in (
+            ({"trace_id": "foreign"}, 3035), ({"resource": {"aivision.space.id": "foreign"}}, 3019),
+            ({"span_id": "root"}, 3035),
+        ):
+            with self.subTest(replacement=replacement):
+                client.reset_mock()
+                client.get.side_effect = [{"traceId": "trace-1", "spans": [root, {**spans[1], **replacement}]}]
+                with self.assertRaises(TraceQueryServiceError) as error:
+                    self.provider.get_trace_detail(query)
+                self.assertEqual(error.exception.code, code)
+                client.get.assert_called_once()
+
+        for listing in ({"view": "count", "spanCount": 3}, {"data": [None]},
+                        {"data": [{"trace_id": "foreign", "span_count": 3}]}):
+            with self.subTest(listing=listing):
+                client.get.side_effect = [{"traceId": "trace-1", "spans": spans}, listing]
+                with self.assertRaises(TraceQueryServiceError) as error:
+                    self.provider.get_trace_detail(query)
+                self.assertEqual((error.exception.code, error.exception.reason), (3035, "invalid_snapshot"))
+
     @override_settings(AIVISION_TRACE_RESPONSE_MAX_BYTES=32 * 1024 * 1024)
     @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[])
     @patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config")
@@ -283,8 +365,8 @@ class SigNozTraceProviderTests(SimpleTestCase):
                 ]}
                 client.get.side_effect = [
                     {"view": "outline", "traceId": "trace-1", "spans": [
-                        {**root, "attributes": dict(attrs) if nested else {}},
-                        {**child, "attributes": dict(attrs)},
+                        {**root, "attributes": dict(attrs) if nested else {}, "outline_pricing_evidence": "complete"},
+                        {**child, "attributes": dict(attrs), "outline_pricing_evidence": "complete"},
                     ]},
                     {"view": "count", "traceId": "trace-1", "spanCount": 2},
                 ]
@@ -308,7 +390,7 @@ class SigNozTraceProviderTests(SimpleTestCase):
         def span(identifier, parent, attributes):
             return {
                 "trace_id": "trace-1", "span_id": identifier, "name": identifier,
-                "source_row_revision": f"revision-{identifier}",
+                "source_row_revision": f"revision-{identifier}", "outline_pricing_evidence": "complete",
                 "parent_span_id": parent, "start_time_unix_nano": "1788930000000000000",
                 "resource": {"aivision.space.id": "space-1", "aivision.agent.id": "agent-1"},
                 "attributes": attributes,
@@ -391,6 +473,69 @@ class SigNozTraceProviderTests(SimpleTestCase):
         with self.assertRaises(TraceQueryServiceError) as error:
             self.provider.get_span_batch(query)
         self.assertEqual(error.exception.code, 3019)
+
+    @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[])
+    @patch.object(SignozTraceProvider, "_context")
+    def test_legacy_payload_usage_on_a_router_does_not_certify_its_child(self, context, _prices):
+        from copy import deepcopy
+
+        common = {
+            "trace_id": "trace-1", "start_time_unix_nano": "1788930000000000000",
+            "resource": {"aivision.space.id": "space-1"},
+        }
+        router = {**common, "span_id": "router", "source_row_revision": "1",
+                  "attributes": {"agentic.decision.type": "model_routing", "agentic.decision.model": "router"}}
+        full_router = {**router, "payload": {"attributes": {"langfuse.observation.usage_details": {"total": 120}}}}
+        child = {**common, "span_id": "child", "source_row_revision": "2", "parent_span_id": "router",
+                 "attributes": {"langfuse.observation.type": "GENERATION",
+                                "langfuse.observation.cost_details": {"total": "0.25"}}}
+        sibling = {**child, "span_id": "separate", "source_row_revision": "3", "parent_span_id": ""}
+        client = Mock()
+        context.return_value = client, {}
+        params = {"from": 1000, "to": 2000}
+        query = TraceDetailQuery(self.space, self.user, params, "trace-1")
+        client.get.side_effect = [
+            {"traceId": "trace-1", "spans": deepcopy([full_router, child, sibling])},
+            {"data": [{"trace_id": "trace-1", "span_count": 3}]},
+        ]
+        full = self.provider.get_trace_detail(query)
+        self.assertFalse(full["spans"][1]["costCoverage"]["additive"])
+        self.assertEqual(full["semantics"]["costCoverage"]["billableCalls"], 3)
+
+        count = {"view": "count", "traceId": "trace-1", "spanCount": 3}
+        for legacy in (True, False):
+            with self.subTest(legacy=legacy):
+                # The old projection provides row revisions but omits the
+                # fallback and the evidence marker. The new one overlays the
+                # bounded fallback and attests completeness on each row.
+                projected = deepcopy([router, child, sibling])
+                if not legacy:
+                    projected[0]["attributes"].update(full_router["payload"]["attributes"])
+                    for row in projected:
+                        row["outline_pricing_evidence"] = "complete"
+                outline = {"view": "outline", "traceId": "trace-1", "spans": projected}
+                client.get.side_effect = [deepcopy(outline), count]
+                preview = self.provider.get_trace_detail(TraceDetailQuery(
+                    self.space, self.user, {**params, "allow_outline": "1"}, "trace-1",
+                ))
+                self.assertFalse(preview["semantics"]["costCoverage"]["additive"])
+                self.assertIsNone(preview["semantics"]["costCoverage"]["knownSubtotal"])
+                self.assertFalse(preview["spans"][1]["costCoverage"]["additive"])
+                if legacy:
+                    self.assertIsNone(preview["semantics"]["coverage"])
+                else:
+                    self.assertEqual(preview["semantics"]["coverage"], full["semantics"]["coverage"])
+                    self.assertEqual(preview["spans"][2]["costCoverage"]["knownSubtotal"], "0.25")
+
+                client.post.return_value = {"spans": deepcopy([child, sibling])}
+                client.get.side_effect = [deepcopy(outline), count]
+                direct = self.provider.get_span_batch(SpanBatchQuery(
+                    self.space, self.user, {**params, "lookup": "direct"}, "trace-1", ["child", "separate"],
+                ))["spans"]
+                for expected, selected in zip(full["spans"][1:], direct, strict=True):
+                    self.assertEqual(selected["usage"]["cost"]["total"], "0.25")
+                    self.assertEqual(selected["costCoverage"]["additive"], expected["costCoverage"]["additive"])
+                    self.assertEqual(selected["costCoverage"]["knownSubtotal"], expected["costCoverage"]["knownSubtotal"])
 
     @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[])
     @patch.object(SignozTraceProvider, "_context")
