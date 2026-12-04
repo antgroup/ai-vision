@@ -4590,6 +4590,8 @@
     "incompleteTraceChanged": "The trace changed while its nodes were loading. Retry to read the updated trace.",
     "incompleteTraceRetry": "The source could not verify a complete set of nodes. Retry to load the trace again.",
     "spanTooLarge": "This node’s content exceeds the loading limit. Other nodes are still available.",
+    "sessionIOLoading": "Loading inputs and outputs…",
+    "sessionIOUnavailable": "Inputs and outputs could not be loaded. Available Session details are shown.",
     "sessionLoadFailed": "Unable to load session data",
     "loadFailureHelp": "The session may still be running, collection may be disabled or misconfigured, or the network may be unavailable.",
     "emptySession": "No traces collected for this session",

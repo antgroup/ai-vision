@@ -4587,6 +4587,8 @@
     "incompleteTraceChanged": "轨迹在读取节点时发生了变化。请重试以查看更新后的轨迹。",
     "incompleteTraceRetry": "数据源未能确认节点是否完整。请重试加载轨迹。",
     "spanTooLarge": "该节点的内容超过读取上限，仍可查看其他节点。",
+    "sessionIOLoading": "正在加载输入和输出…",
+    "sessionIOUnavailable": "输入和输出加载失败，已保留可用的会话详情。",
     "sessionLoadFailed": "未能获取会话数据",
     "loadFailureHelp": "会话可能尚未结束、轨迹采集未开启或配置有误，也可能是网络异常。",
     "emptySession": "该会话尚未采集到轨迹",
