@@ -85,7 +85,7 @@ class SigNozTraceProviderTests(SimpleTestCase):
             "resource": {"aivision.space.id": "space-1", "aivision.agent.id": "agent-1"},
         }
         spans = [root] + [{**root, "span_id": sid, "parent_span_id": "root"} for sid in ("a", "b")]
-        count = {"data": [{"trace_id": "trace-1", "span_count": 3}]}
+        count = {"data": [{"trace_id": "foreign", "span_count": 99}, {"trace_id": "trace-1", "span_count": 3}]}
         params = {"allow_outline": "1", "media_view": "1", "agent_uuid": "agent-1", "from": 1000, "to": 2000}
         query = TraceDetailQuery(self.space, self.user, params, "trace-1")
         # Simulate a flush between the first legacy full read and its count.
@@ -121,7 +121,8 @@ class SigNozTraceProviderTests(SimpleTestCase):
                 client.get.assert_called_once()
 
         for listing in ({"view": "count", "spanCount": 3}, {"data": [None]},
-                        {"data": [{"trace_id": "foreign", "span_count": 3}]}):
+                        {"data": [{"trace_id": "foreign", "span_count": 3}]},
+                        {"data": [{"trace_id": "trace-1", "span_count": 3}] * 2}):
             with self.subTest(listing=listing):
                 client.get.side_effect = [{"traceId": "trace-1", "spans": spans}, listing]
                 with self.assertRaises(TraceQueryServiceError) as error:

@@ -666,10 +666,13 @@ class SignozTraceProvider:
                     **count_params, "trace_id": query.trace_id, "page": 1, "limit": 1,
                 })
                 rows = listing.get("data")
-                if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)
-                        or rows[0].get("trace_id") != query.trace_id):
+                if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
                     raise TraceQueryServiceError("Invalid trace span count; retry", 3035, reason="invalid_snapshot")
-                count = rows[0].get("span_count")
+                # Legacy storage can return other trace IDs despite the list filter.
+                matching = [row for row in rows if row.get("trace_id") == query.trace_id]
+                if len(matching) != 1:
+                    raise TraceQueryServiceError("Invalid trace span count; retry", 3035, reason="invalid_snapshot")
+                count = matching[0].get("span_count")
             if type(count) is not int or count < minimum_count:
                 raise TraceQueryServiceError(
                     "Invalid or shrinking trace count during detail read", 3035, reason="invalid_snapshot"
