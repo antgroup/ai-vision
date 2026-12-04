@@ -706,15 +706,14 @@ class SignozTraceProvider:
                             else "unknown" if canonical["output"] is None
                             else "empty" if canonical["output"] in ("", [], {}) else "available")
             result["semantics"] = {key: canonical[key] for key in (
-                "input", "output", "userId", "environment", "environmentSource", "usage", "reportedUsage", "coverage", "costCoverage",
+                "input", "output", "userId", "tags", "environment", "environmentSource", "usage", "reportedUsage", "coverage", "costCoverage",
                 "rootObservationId", "rootSelectionReason", "missingParentIds")}
             result["semantics"]["outputState"] = output_state
             result["sessionId"] = canonical["sessionId"]
             from apps.core.trace_query.semantics.usage import observation_cost_coverages
             call_coverages = observation_cost_coverages(canonical["observations"])
             calls = {item["id"]: item for item in canonical["observations"] if item["id"] in call_coverages}
-            # The preview Tags section reads the raw root span attributes, not
-            # the canonical projection; mirror the merged trace tags onto it.
+            # Older clients read derived skill tags from the root span.
             for span in result["spans"]:
                 identifier = str(span.get("span_id"))
                 if identifier in calls:

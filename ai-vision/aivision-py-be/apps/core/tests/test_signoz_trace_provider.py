@@ -227,6 +227,53 @@ class SigNozTraceProviderTests(SimpleTestCase):
             self.provider.get_trace_detail(query)
         self.assertEqual((error.exception.code, error.exception.reason), (3035, "invalid_snapshot"))
 
+    @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[])
+    @patch.object(SignozTraceProvider, "_context")
+    def test_outline_keeps_full_trace_user_and_tag_updates_without_preview(self, context, _prices):
+        client = Mock()
+        context.return_value = client, self.config
+        root = {
+            "trace_id": "trace-1", "span_id": "root", "name": "root",
+            "resource": {"aivision.space.id": "space-1"}, "start_time_unix_nano": "1000000000",
+        }
+        child = {**root, "span_id": "child", "parent_span_id": "root", "start_time_unix_nano": "2000000000"}
+        root_attrs = {"gen_ai.user.id": "prior-user", "langfuse.trace.tags": ["prior-tag"]}
+        count = {"traceId": "trace-1", "view": "count", "spanCount": 2}
+        params = {"from": 1000, "to": 3000}
+        for update, user, tags in (
+            ({"langfuse.user.id": "sdk-user", "langfuse.trace.tags": '["sdk","release"]'},
+             "sdk-user", ["sdk", "release"]),
+            ({"user.id": "otel-user", "langfuse.trace.tags": ["otel"]}, "otel-user", ["otel"]),
+            ({"gen_ai.user.id": None, "langfuse.trace.tags": []}, None, []),
+            ({}, "prior-user", ["prior-tag"]),
+        ):
+            with self.subTest(update=update):
+                # Historical raw rows can carry SDK updates only in their payload.
+                client.get.side_effect = [
+                    {"traceId": "trace-1", "spans": [
+                        {**root, "attributes": dict(root_attrs)},
+                        {**child, "payload": {"attributes": update}},
+                    ]},
+                    {"data": [{"trace_id": "trace-1", "span_count": 2}]},
+                ]
+                full = self.provider.get_trace_detail(TraceDetailQuery(self.space, self.user, params, "trace-1"))
+                client.reset_mock()
+                client.get.side_effect = [
+                    {"traceId": "trace-1", "view": "outline", "fullPreviewAvailable": False, "spans": [
+                        {**root, "attributes": dict(root_attrs)}, {**child, "attributes": dict(update)},
+                    ]},
+                    count,
+                ]
+                outline = self.provider.get_trace_detail(TraceDetailQuery(
+                    self.space, self.user, {**params, "allow_outline": "1"}, "trace-1",
+                ))
+                for detail in (full, outline):
+                    self.assertEqual(detail["semantics"]["userId"], user)
+                    self.assertEqual(detail["semantics"]["tags"], tags)
+                self.assertFalse(outline["meta"]["fullPreviewAvailable"])
+                self.assertEqual([call.kwargs["params"]["view"] for call in client.get.call_args_list],
+                                 ["outline", "count"])
+
     @patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config")
     @patch("apps.core.trace_query.signoz.provider.requests.get")
     def test_empty_outline_cannot_bypass_completeness_check(self, get, resolve_config):

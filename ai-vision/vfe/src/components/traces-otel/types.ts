@@ -172,6 +172,7 @@ export interface NativeTraceDetailResponse {
     input: unknown
     output: unknown
     userId?: string | null
+    tags?: string[]
     environment?: string | null
     environmentSource?: string | null
     rootObservationId: string

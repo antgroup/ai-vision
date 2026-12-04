@@ -2110,7 +2110,7 @@ function TracePreview({
       null
   const SessionTag = onNavigateToSession ? "button" : "span"
   const model = getModelSpanPresentation(rootSpan).model
-  const tags = parseTags(attrs["langfuse.trace.tags"])
+  const tags = parseTags(semantics?.tags ?? attrs["langfuse.trace.tags"])
 
   const finishReasons = parseMaybeJsonArray(
     attrs["gen_ai.response.finish_reasons"]

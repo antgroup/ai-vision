@@ -14,9 +14,23 @@ test("large trace loads its complete outline and reads only the selected node", 
   const outline: NativeTraceDetailResponse = {
     ...trace,
     view: "outline",
-    meta: { complete: true, expectedSpanCount: 152, from, to },
+    meta: {
+      complete: true,
+      expectedSpanCount: 152,
+      fullPreviewAvailable: false,
+      from,
+      to,
+    },
+    semantics: {
+      ...trace.semantics!,
+      userId: "outline-user",
+      tags: ["latest-tag"],
+    },
     spans: [
-      trace.spans[0],
+      {
+        ...trace.spans[0],
+        attributes: { "langfuse.trace.tags": ["previous-tag"] },
+      },
       ...Array.from({ length: 151 }, (_, index) => ({
         ...trace.spans[4],
         span_id: `node-${index + 1}`,
@@ -129,6 +143,10 @@ test("large trace loads its complete outline and reads only the selected node", 
   await expect(
     drawer.getByText(uiText(language, "traceLabels.outlineLoaded"))
   ).toBeVisible()
+  const root = drawer.getByTestId("native-trace-root")
+  await expect(root.getByText("outline-user", { exact: true })).toBeVisible()
+  await expect(root.getByText("latest-tag", { exact: true })).toBeVisible()
+  await expect(root.getByText("previous-tag", { exact: true })).toHaveCount(0)
   await expect(tree.getByTestId("native-chain-span")).toHaveCount(152)
   await expect(node(151)).toHaveText(/Outline node 151/)
   const errorBadge = uiText(language, "traceLabels.error")

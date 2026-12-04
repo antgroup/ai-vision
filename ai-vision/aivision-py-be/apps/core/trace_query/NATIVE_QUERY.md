@@ -24,7 +24,10 @@ does not promise that every physical column is publicly queryable.
   metadata merges keys in the same order. Root observation values are fallbacks
   only when the corresponding explicit trace value is absent; explicit empty,
   false, zero and null IO remain intact. This does not change collector resource
-  identity, root selection or observation IO.
+  identity, root selection or observation IO. Native detail `semantics.userId`
+  and `semantics.tags` use these trace updates. Outlines retain bounded
+  reported user and tag values. Deriving or removing Skill tags from tool
+  arguments and results requires a full detail or preview with those bodies.
 - Native `environment` is a trace-level field resolved only from the selected
   root. Nonblank string values use this precedence: root span
   `langfuse.environment`, `deployment.environment.name`, `deployment.environment`,
