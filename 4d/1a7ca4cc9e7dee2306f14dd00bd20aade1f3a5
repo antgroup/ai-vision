@@ -1,0 +1,48 @@
+docs/rfcs/0002-versioning-and-releases.md
+  s_f52a4337e589c7::t_15eaeb765a9c68 46-47
+README.zh-CN.md
+  s_f52a4337e589c7::t_e724bf09f04c89 33-36,169-172
+docs/version-info.md
+  s_f52a4337e589c7::t_ab42dd4d4c3383 3
+  s_f52a4337e589c7::t_15eaeb765a9c68 5
+  s_3f95d11796853c::t_04fdf4305c60f3 4
+README.md
+  s_f52a4337e589c7::t_e724bf09f04c89 33-36,169-172
+GOVERNANCE.md
+  s_f52a4337e589c7::t_15eaeb765a9c68 51,57-60,62-68
+  s_f52a4337e589c7::t_2f3573c9aa17b4 61
+  s_f52a4337e589c7::t_443ddec222f2e9 69
+README.ja.md
+  s_f52a4337e589c7::t_e724bf09f04c89 33-36,169-172
+CONTRIBUTING.md
+  s_f52a4337e589c7::t_15eaeb765a9c68 123
+  s_f52a4337e589c7::t_2f3573c9aa17b4 122
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4d1a7ca4cc9e7dee2306f14dd00bd20aade1f3a5",
+  "prompts": {},
+  "sessions": {
+    "s_3f95d11796853c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a236db-5dfd-7ce1-b950-69c541f427b4",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    },
+    "s_f52a4337e589c7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23605-1167-77b1-9c8c-38211a3838b9",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_11abbef398b7de": 9,
+    "t_ab42dd4d4c3383": 9
+  }
+}
