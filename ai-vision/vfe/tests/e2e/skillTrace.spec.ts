@@ -270,10 +270,18 @@ test("Skill preview links to successful Codex, OpenCode and framework entry read
   expect(unexpected).toEqual([])
 })
 
-test("a repeated Skill expands in the root preview and opens the selected occurrence directly", async ({
+test("repeated named OpenTelemetry loads expand in the root preview and link to each span", async ({
   page,
 }) => {
-  const firstCall = skillTrace.spans.find((span) => span.span_id === "plain")!
+  const firstCall = {
+    ...trace.spans.find((span) => span.span_id === "plain")!,
+    name: `execute_tool load_skill ${name}`,
+    attributes: {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "load_skill",
+      "gen_ai.skill.name": name,
+    },
+  }
   const secondCall = {
     ...firstCall,
     span_id: "retry",
@@ -283,8 +291,13 @@ test("a repeated Skill expands in the root preview and opens the selected occurr
   }
   await prepare(page)
   const unexpected = await publicTrace(page, {
-    ...skillTrace,
-    spans: [...skillTrace.spans, secondCall],
+    ...trace,
+    spans: [
+      ...trace.spans.map((span) =>
+        span.span_id === "plain" ? firstCall : span
+      ),
+      secondCall,
+    ],
   })
   const summary = page.locator("[data-trace-panel=preview] section").filter({
     has: page.getByRole("heading", {

@@ -174,6 +174,17 @@ Skill reports. A path argument is evidence only for a known file reader
 (`read`, `read_file`, or `readfile`). The standard `execute_tool` operation
 identifies tool spans when the legacy `gen_ai.span.kind` attribute is absent.
 
+For an explicit OpenTelemetry GenAI load by name, emit `gen_ai.operation.name=execute_tool`,
+`gen_ai.tool.name=load_skill`, and a non-blank `gen_ai.skill.name` on the same span.
+No arguments, `SKILL.md` path, or AI Vision-specific classification are required.
+Explicit loads are not merged into a same-name entry read on time overlap alone.
+Only the dedicated `load_skill` tool is recognized by this contract; the Skill name
+on resource reads, script executions, or other tools is context, not a load.
+Skill overview and history require a SigNoz build that recalls these spans;
+older builds can omit them even when they support the skill spans endpoint.
+Cached Trace summaries use a new projection context so existing named loads
+are reprojected with their Skill tags.
+
 Confirmed failures of inferred `SKILL.md` reads increment `failedReads` and
 appear in Skill history with `failedRead: true` and the original Trace and
 Span IDs. Skill call counts, status rates, duration statistics, relations and

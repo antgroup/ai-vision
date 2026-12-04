@@ -24,6 +24,7 @@ from ..trace_query.semantics.normalizers import coerce_datetime
 from ..trace_query.semantics.skill_recognition import (
     _is_codex_shell,
     _native_skill_name,
+    _otel_skill_load_name,
     _skill_read_outcome,
     _skill_span_info,
 )
@@ -246,7 +247,7 @@ def _scan_skill_window(
             name, _derived = info
             # A native period covered by reads is the same usage (the plugin
             # derives it from the first read); the reads carry the count.
-            if reported and not failed_read:
+            if reported and not failed_read and not _otel_skill_load_name(span["attributes"]):
                 interval = _span_interval_ms(span)
                 if any(
                     _intervals_overlap(interval, derived)

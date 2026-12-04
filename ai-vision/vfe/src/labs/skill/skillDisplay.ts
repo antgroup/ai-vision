@@ -706,20 +706,16 @@ export function resolveSkillSpanInfo(
   if (text(attrs, "agentic.tool.type")?.toLowerCase() === "skill") {
     if (isFallbackInvocation(attrs)) return null
     return {
-      name:
-        text(attrs, "agentic.tool.name") ??
-        text(attrs, "gen_ai.skill.name") ??
-        text(attrs, "agentic.skill.name"),
+      name: reportedSkillName(attrs),
       id: text(attrs, "agentic.tool.id"),
       derived: isTrue(attrs["agentic.tool.derived"]),
     }
   }
-  // Native: aicoder-style storage columns.
-  const storedName = text(attrs, "agentic.skill.name")
-  if (storedName) {
+  const reportedName = reportedSkillName(attrs)
+  if (reportedName) {
     if (isFallbackInvocation(attrs)) return null
     return {
-      name: storedName,
+      name: reportedName,
       id: text(attrs, "agentic.skill.id"),
       derived: false,
     }
@@ -788,6 +784,7 @@ const SKILL_FALLBACK_SOURCES = new Set(["command_path_fallback"])
 function isFallbackInvocation(attrs: Record<string, unknown>): boolean {
   const source = text(attrs, "agentic.skill.invocation.source")
   if (source) return SKILL_FALLBACK_SOURCES.has(source)
+  if (otelSkillLoadName(attrs)) return false
   for (const key of ARGUMENT_KEYS) {
     const value = attrs[key]
     if (typeof value !== "string" || !value.trim()) continue
@@ -804,7 +801,7 @@ function isFallbackInvocation(attrs: Record<string, unknown>): boolean {
 }
 
 /**
- * Name from the plugin's own report (recognition branches 1 and 2 only).
+ * Name from an explicit Skill report, including OpenTelemetry loads.
  * Native records are authoritative — except command-path fallbacks, whose
  * arguments carry no command text to re-judge; they re-enter through the
  * gated shape branch on the exec TOOL span instead. Never consult the
@@ -815,17 +812,29 @@ export function nativeSkillName(
   attrs: Record<string, unknown> | undefined
 ): string | null {
   if (!attrs) return null
-  let name: string | null = null
+  const name = reportedSkillName(attrs)
+  if (!name || isFallbackInvocation(attrs)) return null
+  return name
+}
+
+function reportedSkillName(attrs: Record<string, unknown>): string | null {
   if (text(attrs, "agentic.tool.type")?.toLowerCase() === "skill") {
-    name =
+    return (
       text(attrs, "agentic.tool.name") ??
       text(attrs, "gen_ai.skill.name") ??
       text(attrs, "agentic.skill.name")
-  } else {
-    name = text(attrs, "agentic.skill.name")
+    )
   }
-  if (!name || isFallbackInvocation(attrs)) return null
-  return name
+  return text(attrs, "agentic.skill.name") ?? otelSkillLoadName(attrs)
+}
+
+function otelSkillLoadName(attrs: Record<string, unknown>): string | null {
+  if (
+    attrs["gen_ai.operation.name"] === "execute_tool" &&
+    attrs["gen_ai.tool.name"] === "load_skill"
+  )
+    return text(attrs, "gen_ai.skill.name")
+  return null
 }
 
 type SkillOutcomeSpan = Pick<OTelSpan, "attributes" | "resource" | "status">
@@ -957,7 +966,7 @@ function skillReadOutcome(
   output: unknown
 ): "ok" | "error" | "unknown" | null {
   const attrs = span.attributes ?? {}
-  if (!isSkillToolSpan(attrs)) return null
+  if (otelSkillLoadName(attrs) || !isSkillToolSpan(attrs)) return null
   const codexShell = isCodexShell(span, attrs)
   const shell = isSkillShell(span, attrs)
   const reported = nativeSkillName(attrs)
@@ -1509,6 +1518,8 @@ export function resolveCountedSkillSpans<
       if (!derived) nativeSeen.add(name)
       // Covered by a read of the same skill → same usage, drop the period.
       if (
+        span.attributes &&
+        !otelSkillLoadName(span.attributes) &&
         (derivedIntervals.get(name) ?? []).some((interval) =>
           intervalsOverlap(spanIntervalMs(span), interval)
         )
