@@ -89,6 +89,10 @@ function pageUi(
     react,
     "react-i18next": { useTranslation: () => ({ t: i18n.t.bind(i18n), i18n }) },
     "react-router-dom": {
+      useLocation: () => ({
+        pathname: "/trace",
+        search: `?${options.searchParams ?? "env=local"}`,
+      }),
       useSearchParams: () => [
         new URLSearchParams(options.searchParams ?? "env=local"),
         () => {},

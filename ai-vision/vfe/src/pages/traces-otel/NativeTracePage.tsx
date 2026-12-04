@@ -4,7 +4,7 @@ import { TracePagination } from "@/agents/traces/TracePagination"
 import { setAgentProductInSearch } from "@/agents/lib/agentDashboardRoute"
 import { useState, useMemo, useEffect, useRef, useCallback } from "react"
 import type { ReactElement, ReactNode } from "react"
-import { useNavigate, useSearchParams } from "react-router-dom"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -200,6 +200,7 @@ export default function NativeTracePage({
   const { user } = useUser()
   const queryClient = useQueryClient()
   // URL params for trace/session linking
+  const { pathname, search } = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const initialView = traceViewFromUrl(searchParams)
   const initialSession = sessionDetailFromUrl(searchParams, {
@@ -421,6 +422,13 @@ export default function NativeTracePage({
   // Restore explicit navigation first. Record our own writes so they cannot
   // feed back into state and erase a draft while the user is typing.
   useEffect(() => {
+    // Escape may close the drawer before React Router delivers its opening URL.
+    if (
+      window.location.pathname !== pathname ||
+      window.location.search !== search
+    )
+      return
+
     const currentUrl = searchParams.toString()
     const urlKeys = traceViewUrlKeys(searchParams)
     const restoreList = urlKeys.list !== lastSyncedUrlRef.current.list
@@ -477,6 +485,8 @@ export default function NativeTracePage({
     lastSyncedUrlRef.current = traceViewUrlKeys(next)
     setSearchParams(next, { replace: true })
   }, [
+    pathname,
+    search,
     searchParams,
     view,
     selectedSessionId,
