@@ -721,6 +721,39 @@ class HermesRelaySkillMappingTests(SimpleTestCase):
         self.assertEqual((history["weather"]["status"], history["weather"]["spanId"]), ("ok", main["span_id"]))
         self.assertEqual((history["missing"]["status"], history["missing"]["spanId"]), ("error", missing["span_id"]))
 
+    def test_companion_read_preserves_raw_evidence_and_normalizes_leading_dot_slash(self):
+        raw_path = "./references/weather.md"
+        arguments = {"name": "weather", "file_path": raw_path}
+        result = {"success": True, "name": "weather", "file": raw_path}
+        main, companion = self.normalize([
+            ("skill_view", {"name": "weather"}, {"success": True, "name": "weather"}, {}),
+            ("skill_view", arguments, result, {}),
+        ])
+        attrs = companion["attributes"]
+        self.assertEqual(attrs["gen_ai.skill.name"], "weather")
+        self.assertEqual(attrs["gen_ai.skill.resource.name"], "references/weather.md")
+        self.assertEqual(attrs["agentic.skill.file.action"], "read")
+        self.assertEqual(json.loads(attrs["input.value"]), arguments)
+        self.assertEqual(json.loads(attrs["nemo_relay.end.output"]), result)
+        stats = _scan_skill_window([{"spans": [main, companion]}], "Hermes")
+        self.assertEqual(stats["overview"]["calls"], 1)
+        self.assertEqual(stats["skills"][0]["recentCalls"][0]["spanId"], main["span_id"])
+
+    def test_companion_dot_slash_does_not_hide_unsafe_or_mismatched_paths(self):
+        for requested, reported in (
+            ("./references/weather.md", "references/weather.md"),
+            ("./../weather.md", "./../weather.md"),
+            (".//weather.md", ".//weather.md"),
+            ("./", "./"),
+        ):
+            with self.subTest(requested=requested, reported=reported):
+                span, = self.normalize([
+                    ("skill_view", {"name": "weather", "file_path": requested},
+                     {"success": True, "name": "weather", "file": reported}, {}),
+                ])
+                self.assertNotIn("gen_ai.skill.resource.name", span["attributes"])
+                self.assertNotIn("agentic.tool.type", span["attributes"])
+
     def test_unknown_or_unattributed_file_results_are_not_loads(self):
         redacted, unsafe, unmatched, invalid, other_tool = self.normalize([
             ("skill_view", {"name": "weather"}, {},

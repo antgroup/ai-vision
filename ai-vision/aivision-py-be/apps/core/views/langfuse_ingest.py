@@ -716,11 +716,11 @@ def _normalize_hermes_skill_view(span):
 
     reported_name = _relay_skill_name(result.get("name"))
     if file_path:
+        if not reported_name or result.get("file") != file_path or len(file_path) > 1024:
+            return
+        file_path = file_path.removeprefix("./")
         if (
-            not reported_name
-            or result.get("file") != file_path
-            or len(file_path) > 1024
-            or not file_path.isprintable()
+            not file_path.isprintable()
             or file_path.startswith("~")
             or any(char in file_path for char in "\\:")
             or any(part in {"", ".", "..", "[REDACTED]", "[TRUNCATED]"} for part in file_path.split("/"))
