@@ -697,8 +697,19 @@ for (const source of ["signoz", "langfuse"] as const) {
       await expect(marker).toBeVisible()
       await expect(summary).toBeVisible()
     }
+    // A history entry can capture the first URL written by the turn click.
+    const traceUrls: URL[] = []
+    page.on("framenavigated", (frame) => {
+      if (frame !== page.mainFrame()) return
+      const url = new URL(frame.url())
+      if (url.searchParams.get("traceId") === trace.traceId) traceUrls.push(url)
+    })
     await turn.click()
     await expect.poll(() => detailRequests.length).toBeGreaterThan(0)
+    expect(traceUrls[0]?.searchParams.has("view")).toBe(false)
+    expect(traceUrls[0]?.searchParams.has("sessionId")).toBe(false)
+    expect(traceUrls[0]?.searchParams.has("session_from")).toBe(false)
+    expect(traceUrls[0]?.searchParams.has("session_to")).toBe(false)
     if (source === "langfuse") {
       const heading = page
         .getByRole("dialog")

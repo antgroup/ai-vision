@@ -223,6 +223,11 @@ function TraceContent() {
       setSearchParams(
         (prev) => {
           const next = createLatestSearchParams(prev)
+          // History can restore this first URL before the list view synchronizes.
+          next.delete("sessionId")
+          next.delete("session_from")
+          next.delete("session_to")
+          next.delete("view")
           next.set("traceId", traceId)
           if (focusSpanId) next.set("focus_span", focusSpanId)
           else next.delete("focus_span")
