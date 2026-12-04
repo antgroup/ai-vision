@@ -297,7 +297,8 @@ type Component = (props: Record<string, unknown>) => unknown
 
 test("queued split restoration respects a new drag, keyboard resize, and cancelled input", (t) => {
   const storage = new Map([["aivision.trace.split.v1.tree", "41"]])
-  const events = new EventTarget()
+  const events = new JSDOM().window
+  t.after(() => events.close())
   let onResize!: () => void
   let frame!: () => void
   let effect!: () => () => void
@@ -350,14 +351,6 @@ test("queued split restoration respects a new drag, keyboard resize, and cancell
     buttons: 1,
     isPrimary: true,
   }
-  const dispatchPointer = (
-    type: string,
-    clientX: number,
-    pointerId = pointer.pointerId
-  ) =>
-    events.dispatchEvent(
-      Object.assign(new Event(type), { ...pointer, pointerId, clientX })
-    )
   let width = 41
   const tree = TraceDetailLayout({ viewMode: "tree", callListOpen: true })
   const group = uiElements(tree, "ResizablePanelGroup")[0].props as {
@@ -379,6 +372,25 @@ test("queued split restoration respects a new drag, keyboard resize, and cancell
     width = percent
     group.onLayoutChanged({ "split-navigation": percent })
   }
+  const dispatchPointer = (
+    type: string,
+    clientX: number,
+    pointerId = pointer.pointerId,
+    resizedWidth?: number
+  ) => {
+    if (resizedWidth !== undefined) {
+      events.document.addEventListener(type, () => commit(resizedWidth), {
+        once: true,
+      })
+    }
+    events.document.body.dispatchEvent(
+      Object.assign(new events.Event(type, { bubbles: true }), {
+        ...pointer,
+        pointerId,
+        clientX,
+      })
+    )
+  }
   for (const [kind, event, percent] of [
     ["pointer", "pointerup", 50],
     ["keyboard", "keydown", 55],
@@ -393,10 +405,11 @@ test("queued split restoration respects a new drag, keyboard resize, and cancell
     frame()
     assert.equal(restored.length, count)
     if (kind === "pointer") {
-      commit(percent ?? 42)
+      commit(43)
       dispatchPointer("pointermove", pointer.clientX)
-      if (percent !== null || event === "pointercancel")
-        dispatchPointer("pointermove", 300)
+      const resizedWidth =
+        event === "pointercancel" ? 42 : (percent ?? undefined)
+      dispatchPointer("pointermove", 300, pointer.pointerId, resizedWidth)
       dispatchPointer("pointermove", 360, 8)
       dispatchPointer("pointerup", 360, 8)
       // A container resize updates the layout even when the pointer stays still.
@@ -404,7 +417,7 @@ test("queued split restoration respects a new drag, keyboard resize, and cancell
       dispatchPointer(event, percent === null ? 250 : 300)
     } else {
       commit(percent)
-      events.dispatchEvent(new Event(event))
+      events.dispatchEvent(new events.Event(event))
     }
     frame()
     assert.equal(

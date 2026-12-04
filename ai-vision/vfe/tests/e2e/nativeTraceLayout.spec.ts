@@ -217,7 +217,7 @@ test("Graph reset clears a custom width when the desktop panes are constrained",
   expect(unexpected).toEqual([])
 })
 
-test("holding the separator through a container resize preserves the saved width", async ({
+test("stationary and clamped drags preserve the saved width, and a drag back records its final width", async ({
   page,
 }) => {
   await prepare(page)
@@ -228,6 +228,8 @@ test("holding the separator through a container resize preserves the saved width
   const tree = page.getByTestId("trace-tree-pane")
   const handle = page.locator('[data-trace-detail-resize="true"]')
   const split = page.locator('[data-trace-detail-split="true"]')
+  const preference = () =>
+    page.evaluate(() => localStorage.getItem("aivision.trace.split.v1.tree"))
   await handle.hover()
   const initial = await width(tree)
   await page.mouse.down()
@@ -236,15 +238,29 @@ test("holding the separator through a container resize preserves the saved width
   })
   await expect.poll(() => width(tree)).toBeLessThan(325)
   await page.mouse.up()
-  expect(
-    await page.evaluate(() =>
-      localStorage.getItem("aivision.trace.split.v1.tree")
-    )
-  ).toBe("60")
+  expect(await preference()).toBe("60")
+  const clamped = await width(tree)
+  await drag(page, 80)
+  expect(await width(tree)).toBe(clamped)
+  expect(await preference()).toBe("60")
   await split.evaluate((el) => el.style.removeProperty("max-width"))
   await expect
     .poll(async () => Math.abs((await width(tree)) - initial))
     .toBeLessThan(3)
+  await handle.hover()
+  const box = (await handle.boundingBox())!
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x - 90, y)
+  await expect.poll(() => width(tree)).toBeLessThan(initial - 80)
+  await page.mouse.move(x, y)
+  await page.mouse.up()
+  await expect
+    .poll(async () => Math.abs((await width(tree)) - initial))
+    .toBeLessThan(3)
+  expect(Number(await preference())).toBeCloseTo(60, 1)
   expect(unexpected).toEqual([])
 })
 

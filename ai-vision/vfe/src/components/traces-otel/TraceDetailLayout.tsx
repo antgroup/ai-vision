@@ -119,15 +119,24 @@ export function TraceDetailLayout({
       activeDrag.current = null
       if (pending) schedule()
     }
-    const move = (event: PointerEvent) => {
+    // Compare the same movement across the panel library's document handler.
+    const beforeMove = new WeakMap<PointerEvent, number>()
+    const startMove = (event: PointerEvent) => {
       const drag = activeDrag.current
       if (!drag || drag.pointerId !== event.pointerId) return
       if (!event.buttons) return finishPointer(event)
       if (drag.clientX === event.clientX) return
       drag.clientX = event.clientX
-      // The document handler has applied this movement. A later container
-      // resize can clamp the group again before the pointer is released.
-      drag.width = group.current?.getLayout()[navigationId]
+      const width = group.current?.getLayout()[navigationId]
+      if (width !== undefined) beforeMove.set(event, width)
+    }
+    const finishMove = (event: PointerEvent) => {
+      const drag = activeDrag.current
+      const before = beforeMove.get(event)
+      if (!drag || drag.pointerId !== event.pointerId || before === undefined)
+        return
+      const after = group.current?.getLayout()[navigationId]
+      if (after !== undefined && after !== before) drag.width = after
     }
     const finishKey = () => {
       if (!keyboard.current) return
@@ -136,14 +145,16 @@ export function TraceDetailLayout({
     }
     const observer = new ResizeObserver(schedule)
     if (element.current) observer.observe(element.current)
-    window.addEventListener("pointermove", move)
+    window.addEventListener("pointermove", startMove, true)
+    window.addEventListener("pointermove", finishMove)
     window.addEventListener("pointerup", finishPointer, true)
     window.addEventListener("pointercancel", finishPointer, true)
     window.addEventListener("keydown", finishKey)
     return () => {
       observer.disconnect()
       cancelAnimationFrame(frame)
-      window.removeEventListener("pointermove", move)
+      window.removeEventListener("pointermove", startMove, true)
+      window.removeEventListener("pointermove", finishMove)
       window.removeEventListener("pointerup", finishPointer, true)
       window.removeEventListener("pointercancel", finishPointer, true)
       window.removeEventListener("keydown", finishKey)
