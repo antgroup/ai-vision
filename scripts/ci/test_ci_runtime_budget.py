@@ -118,6 +118,17 @@ class RuntimeBudgetTests(unittest.TestCase):
         self.assertNotIn('pnpm test:e2e', commands)
         self.assertNotIn('pnpm build', commands)
 
+    def test_browser_shards_use_the_pinned_playwright_runtime(self):
+        browser = workflow('framework-e2e.yml')['jobs']['frontend-browser']
+        lockfile = yaml.safe_load((ROOT / 'ai-vision/vfe/pnpm-lock.yaml').read_text())
+        playwright = lockfile['importers']['.']['devDependencies']['@playwright/test']
+        version = re.escape(playwright['version'].split('(', 1)[0])
+        self.assertRegex(
+            browser.get('container', {}).get('image', ''),
+            rf'^mcr\.microsoft\.com/playwright:v{version}-noble@sha256:[a-f0-9]{{64}}$',
+        )
+        self.assertFalse(any('playwright install' in step.get('run', '') for step in browser['steps']))
+
     def test_expensive_metadata_uses_plan_but_document_contracts_always_run(self):
         job = workflow('ci.yml')['jobs']['metadata']
         self.assertEqual(job.get('needs'), 'scope')
