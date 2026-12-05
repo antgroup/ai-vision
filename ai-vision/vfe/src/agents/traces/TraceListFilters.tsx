@@ -198,25 +198,30 @@ function FacetPicker({
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-72 p-0" align="start">
-        {loading ? (
-          <div role="status" className="p-3 text-sm text-muted-foreground">
-            {t("traceFilters.loadingValues", { label })}
-          </div>
-        ) : error ? (
-          <div role="alert" className="space-y-2 p-3 text-sm">
-            <p>{t("traceFilters.loadValuesError", { label })}</p>
-            <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-              {t("common.retry")}
-            </Button>
-          </div>
-        ) : (
-          <Command shouldFilter={!multiple}>
-            <CommandInput
-              aria-label={t("traceFilters.search", { label })}
-              placeholder={t("traceFilters.search", { label })}
-              value={search}
-              onValueChange={setSearch}
-            />
+        <Command shouldFilter={!multiple}>
+          <CommandInput
+            aria-label={t("traceFilters.search", { label })}
+            placeholder={t("traceFilters.search", { label })}
+            value={search}
+            onValueChange={setSearch}
+          />
+          {loading ? (
+            <div role="status" className="p-3 text-sm text-muted-foreground">
+              {t("traceFilters.loadingValues", { label })}
+            </div>
+          ) : error ? (
+            <div role="alert" className="space-y-2 p-3 text-sm">
+              <p>{t("traceFilters.loadValuesError", { label })}</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onRetry}
+              >
+                {t("common.retry")}
+              </Button>
+            </div>
+          ) : (
             <CommandList>
               <CommandEmpty>
                 {t(
@@ -285,8 +290,8 @@ function FacetPicker({
                 )
               })}
             </CommandList>
-          </Command>
-        )}
+          )}
+        </Command>
       </PopoverContent>
     </Popover>
   )

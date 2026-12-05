@@ -881,7 +881,7 @@ export default function NativeTracePage({
   const needsEnvironmentFacets =
     tracesResp?.meta.environmentFacetsComplete === false
   const needsUserIdentityFacets =
-    tracesResp?.meta.userIdentityFacetsComplete !== true
+    !!tracesResp && tracesResp.meta.userIdentityFacetsComplete !== true
   const environmentFacetScope = JSON.stringify([
     spaceId,
     tracePredicates,
