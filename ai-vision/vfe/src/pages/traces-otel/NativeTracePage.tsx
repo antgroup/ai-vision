@@ -1191,6 +1191,15 @@ export default function NativeTracePage({
   ]
 
   const activeMeta = view === "trace" ? meta : sessionMeta
+  const activeListLoading = view === "trace" ? isLoading : sessionsLoading
+  const activeListError = view === "trace" ? tracesError : sessionsError
+  const activeRowCount =
+    view === "trace" ? sortedTraces.length : sessions.length
+  // Same-selection placeholder data retains pagination metadata only.
+  const showPagination =
+    !thresholdErrors.length &&
+    !activeListError &&
+    (activeListLoading ? !!activeMeta : activeRowCount > 0)
   const hasActiveContentSearch =
     (traceSearch.type === "input" || traceSearch.type === "output") &&
     traceSearch.keyword.trim().length > 0
@@ -1903,18 +1912,6 @@ export default function NativeTracePage({
                     </tbody>
                   </table>
                 </div>
-
-                <TracePagination
-                  page={page}
-                  totalPages={meta?.totalPages ?? 1}
-                  totalItems={meta?.totalItems ?? 0}
-                  limit={limit}
-                  setPage={setPage}
-                  setLimit={(v) => {
-                    setLimit(v)
-                    setPage(1)
-                  }}
-                />
               </>
             )
           ) : sessionsError ? (
@@ -2032,20 +2029,21 @@ export default function NativeTracePage({
                   </tbody>
                 </table>
               </div>
-
-              <TracePagination
-                maxLimit={50}
-                page={page}
-                totalPages={sessionMeta?.totalPages ?? 1}
-                totalItems={sessionMeta?.totalItems ?? 0}
-                limit={limit}
-                setPage={setPage}
-                setLimit={(v) => {
-                  setLimit(v)
-                  setPage(1)
-                }}
-              />
             </>
+          )}
+          {showPagination && (
+            <TracePagination
+              maxLimit={view === "session" ? 50 : undefined}
+              page={page}
+              totalPages={activeMeta?.totalPages ?? 1}
+              totalItems={activeMeta?.totalItems ?? 0}
+              limit={limit}
+              setPage={setPage}
+              setLimit={(v) => {
+                setLimit(v)
+                setPage(1)
+              }}
+            />
           )}
         </CardContent>
       </Card>
