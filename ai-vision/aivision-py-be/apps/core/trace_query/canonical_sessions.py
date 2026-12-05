@@ -128,17 +128,20 @@ def aggregate_trace_usage(traces):
     return result
 
 
-def trace_matches(row, params, excluded=None):
+def trace_content_matches(row, params):
+    if not params.get("keyword"):
+        return True
+    field = "attributes.gen_ai." + params["searchType"] + ".messages"
+    return params["keyword"].lower() in str(row.get(field) or "").lower()
+
+
+def trace_matches(row, params, excluded=None, *, content_matches=None):
     for dim, field in (("env", "environment"), ("username", "userId")):
         if dim != excluded and params.get(dim) and row.get(field) != params[dim]:
             return False
     if excluded != "tags" and params.get("tags") and not set(params["tags"]).intersection(row.get("_traceTags", [])):
         return False
-    if params.get("keyword"):
-        field = "attributes.gen_ai." + params["searchType"] + ".messages"
-        if params["keyword"].lower() not in str(row.get(field) or "").lower():
-            return False
-    return True
+    return trace_content_matches(row, params) if content_matches is None else row["trace_id"] in content_matches
 
 
 def session_summary(sid, traces, matched_ids):
@@ -204,7 +207,7 @@ class CanonicalSessionWindow:
         window = NativeTraceWindow(details, project_id=project_id, prices=prices, include_previews=True)
         return cls([{**row, "_traceTags": trace["tags"]} for row, trace in zip(window.rows, window.traces)])
 
-    def list(self, raw_params):
+    def list(self, raw_params, *, content_matches=None):
         params = prepare_params(raw_params)
         rows, eligible = [], {}
         for sid, traces in self.groups.items():
@@ -213,7 +216,7 @@ class CanonicalSessionWindow:
                 continue
             eligible[sid] = traces
             matched = [trace["trace_id"] for trace in sorted(traces, key=lambda item: (_nano(item, "start_time_unix_nano"), item["trace_id"]))
-                       if trace_matches(trace, params)]
+                       if trace_matches(trace, params, content_matches=content_matches)]
             if matched:
                 rows.append(session_summary(sid, traces, matched))
         rows.sort(key=lambda row: row["session_id"])
@@ -223,7 +226,7 @@ class CanonicalSessionWindow:
             values = defaultdict(set)
             for sid, traces in eligible.items():
                 for trace in traces:
-                    if trace_matches(trace, params, excluded=dim):
+                    if trace_matches(trace, params, excluded=dim, content_matches=content_matches):
                         candidates = trace.get(field, []) if dim == "tags" else [trace.get(field)]
                         for value in candidates:
                             if value:

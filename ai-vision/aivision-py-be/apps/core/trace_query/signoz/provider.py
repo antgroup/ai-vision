@@ -167,6 +167,26 @@ class _SigNozClient:
             )
             return self._decode(response)
 
+    def session_recovery(self, *, params):
+        from .read_model import PATH
+        from .session_recovery import CONTENT_TYPE, PATH_SUFFIX, SessionRecoveryUnavailable, decode_frames, invalid
+
+        admit_query()
+        path = PATH + PATH_SUFFIX
+        with external_call_timer("signoz", path), requests.get(
+            f"{self.endpoint}{path}", params=params, headers={**self.headers, "Accept": CONTENT_TYPE},
+            timeout=30, stream=True,
+        ) as response:
+            if response.status_code == 404:
+                raise SessionRecoveryUnavailable
+            media_type = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+            if response.status_code != 200 or media_type != CONTENT_TYPE:
+                result = self._decode(response)
+                if result.get("supported") is False and isinstance(result.get("reason"), str) and result["reason"]:
+                    raise SessionRecoveryUnavailable
+                invalid("unexpected response media type")
+            yield from decode_frames(response)
+
     def post(self, path: str, *, payload: dict[str, Any], headers: dict[str, str] | None = None) -> dict[str, Any]:
         # Explicit operator cleanup has a bounded four-minute maintenance budget.
         # Keep ordinary query/projector requests at their existing deadline.
@@ -764,24 +784,32 @@ class SignozTraceProvider:
         mode = query_mode()
         if mode == "raw":
             return self._canonical_sessions_legacy(frozen)
-        candidate, diagnostic = query_read_model(self, frozen)
-        if candidate is not None:
-            candidate["meta"]["readModel"] = {"mode": mode, **diagnostic}
-            return candidate
-        result = self._canonical_sessions_legacy(frozen)
+        try:
+            candidate, diagnostic = query_read_model(self, frozen)
+            if candidate is not None:
+                candidate["meta"]["readModel"] = {"mode": mode, **diagnostic}
+                return candidate
+            result = self._canonical_sessions_legacy(frozen)
+        except TraceQueryServiceError as exc:
+            if exc.code != 3036:
+                raise
+            from .session_recovery import SessionRecoveryUnavailable, recover_list
+
+            try:
+                result = recover_list(self, frozen, self._session_window_scope(frozen))
+            except SessionRecoveryUnavailable:
+                raise exc from None
+            diagnostic = {"state": "fallback", "reason": "window_capacity"}
         result["meta"]["readModel"] = {"mode": mode, **diagnostic}
         return result
 
     def _canonical_sessions_legacy(self, query: SessionListQuery) -> dict[str, Any]:
         from apps.core.trace_query.canonical_sessions import CanonicalSessionWindow
         params = dict(query.query_params)
-        scan_params = {key: value for key, value in params.items() if key in {
-            "from", "to", "fromTimestamp", "toTimestamp", "agent_product", "agent_uuid",
-        }}
+        scope = self._session_window_scope(query)
         from .snapshot_window import query_snapshot_window
         from .query_control import query_mode
-        snapshot = query_snapshot_window(self, BaseTraceQuery(query.space, query.user, scan_params),
-                                         raw=query_mode() == "raw")
+        snapshot = query_snapshot_window(self, scope, raw=query_mode() == "raw")
         if snapshot is not None:
             window, meta = snapshot
             rows = [{**row, "_traceTags": trace["tags"]} for row, trace in zip(window.rows, window.traces)]
@@ -789,7 +817,7 @@ class SignozTraceProvider:
             result["meta"].update({key: value for key, value in meta.items() if key != "totalItems"},
                                   agent_uuid=query.agent_uuid, agent_product=query.agent_product)
             return result
-        scan = self.collect_traces(BaseTraceQuery(query.space, query.user, scan_params))
+        scan = self.collect_traces(scope)
         if scan.get("meta", {}).get("complete") is not True:
             raise TraceQueryServiceError("Incomplete canonical session window; retry", 3035)
         try:
@@ -900,6 +928,13 @@ class SignozTraceProvider:
         scoped = replace(query, query_params={key: value for key, value in query.query_params.items() if key in keys})
         return replace(scoped, query_params=self._freeze_window_params(scoped))
 
+    @staticmethod
+    def _session_window_scope(query):
+        params = {key: value for key, value in query.query_params.items() if key in {
+            "from", "to", "fromTimestamp", "toTimestamp", "agent_product", "agent_uuid",
+        }}
+        return BaseTraceQuery(query.space, query.user, params)
+
     def _session_summary(self, query, session_ids):
         from ..canonical_sessions import SEMANTICS
         from .query_control import query_mode
@@ -927,12 +962,26 @@ class SignozTraceProvider:
     def _session_traces(self, query, session_ids, *, include_io=False):
         from ..canonical_sessions import SEMANTICS
         from .query_control import query_mode
+
+        try:
+            return self._session_traces_snapshot(query, session_ids, include_io=include_io)
+        except TraceQueryServiceError as exc:
+            if exc.code != 3036 or query_mode() == "raw" or query.get_param("session_semantics") != SEMANTICS:
+                raise
+            from .session_recovery import SessionRecoveryUnavailable, recover_groups
+
+            try:
+                return recover_groups(self, self._session_window_scope(query), session_ids, include_io=include_io)
+            except SessionRecoveryUnavailable:
+                raise exc from None
+
+    def _session_traces_snapshot(self, query, session_ids, *, include_io):
+        from ..canonical_sessions import SEMANTICS
+        from .query_control import query_mode
         from .snapshot_window import query_snapshot_window
 
         canonical = query.get_param("session_semantics") == SEMANTICS
-        scope = BaseTraceQuery(query.space, query.user, {
-            key: value for key, value in query.query_params.items() if key != "session_semantics"
-        })
+        scope = self._session_window_scope(query)
         use_raw_snapshot = True
         if query_mode() != "raw":
             snapshot = query_snapshot_window(self, scope, include_metrics=True)
