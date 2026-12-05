@@ -1,0 +1,26 @@
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/session_recovery.py
+  s_b4c11bf2f8b90e::t_9c3728328e23bb 82-83,88
+ai-vision/aivision-py-be/apps/core/tests/test_session_capacity_recovery.py
+  s_b4c11bf2f8b90e::t_3064faa436c4f3 161-170
+  s_b4c11bf2f8b90e::t_9c3728328e23bb 103-106
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e965dcbff04cd46d991702dea3b6f123a8c034bd",
+  "prompts": {},
+  "sessions": {
+    "s_b4c11bf2f8b90e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a226c8-811a-7033-b003-84051009f762",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3064faa436c4f3": 2,
+    "t_9c3728328e23bb": 2
+  }
+}
