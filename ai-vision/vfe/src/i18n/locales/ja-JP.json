@@ -1598,6 +1598,8 @@
     "overview": {
       "createPermissionRequired": "このスペースでジョブを作成するには、診断タスクの管理権限が必要です。",
       "loadError": "品質指標を読み込めませんでした。しばらくしてから再試行してください。",
+      "sourceDataDeleted": "ソースデータは削除されました",
+      "someSourceDataDeleted": "ソースデータが削除されたため、一部の結果を表示できません。",
       "selectJobFirst": "先に診断タスクを選択してください",
       "diagnosisDelay": "診断の遅延：約 {{offset}}",
       "guide": {

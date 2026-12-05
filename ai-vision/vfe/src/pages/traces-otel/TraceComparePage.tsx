@@ -18,6 +18,7 @@
 import {
   Fragment,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -1494,6 +1495,7 @@ function CompareScene({
 }
 
 interface TraceDetailArgs {
+  readId: string
   spaceId: string
   traceId: string
   from: string
@@ -1504,6 +1506,7 @@ interface TraceDetailArgs {
 }
 
 function useTraceDetail({
+  readId,
   spaceId,
   traceId,
   from,
@@ -1523,13 +1526,15 @@ function useTraceDetail({
       agentProduct,
       agentUuid,
       refreshTick,
+      readId,
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const resp = await fetchNativeTraceDetail(spaceId, traceId, {
         agentProduct,
         agentUuid,
         from: from || undefined,
         to: to || undefined,
+        signal,
       })
       if (resp.code !== 0) {
         throw new Error(resp.message || "trace detail unavailable")
@@ -1537,6 +1542,8 @@ function useTraceDetail({
       return resp.data as NativeTraceDetailResponse
     },
     enabled: !!spaceId && !!traceId,
+    staleTime: 0,
+    gcTime: 0,
     refetchOnWindowFocus: false,
     retry: false,
   })
@@ -1568,8 +1575,10 @@ export function TraceComparePage() {
   const spaceId = currentSpace?.id ?? ""
   const agentProduct = currentAgent?.agent_product ?? ""
   const agentUuid = currentAgent?.uuid ?? null
+  const readId = useId()
 
   const queryA = useTraceDetail({
+    readId,
     spaceId,
     traceId: traceA,
     from,
@@ -1579,6 +1588,7 @@ export function TraceComparePage() {
     refreshTick: criteria.refreshTick,
   })
   const queryB = useTraceDetail({
+    readId,
     spaceId,
     traceId: traceB,
     from,
@@ -1608,9 +1618,11 @@ export function TraceComparePage() {
     enabled: !!spaceId,
   })
 
+  const detailA = queryA.isFetching || queryA.isError ? undefined : queryA.data
+  const detailB = queryB.isFetching || queryB.isError ? undefined : queryB.data
   const model = useMemo(() => {
-    if (!queryA.data || !queryB.data || configsQuery.isPending) return null
-    const result = buildCompareModel(queryA.data, queryB.data, declared)
+    if (!detailA || !detailB || configsQuery.isPending) return null
+    const result = buildCompareModel(detailA, detailB, declared)
     const descriptionBySkill = new Map(
       skillConfigs.map((config) => [config.name, config.description])
     )
@@ -1621,11 +1633,11 @@ export function TraceComparePage() {
       }
     }
     return result
-  }, [queryA.data, queryB.data, configsQuery.isPending, declared, skillConfigs])
+  }, [detailA, detailB, configsQuery.isPending, declared, skillConfigs])
 
   const loading =
-    (!!traceA && queryA.isPending) ||
-    (!!traceB && queryB.isPending) ||
+    (!!traceA && (queryA.isPending || queryA.isFetching)) ||
+    (!!traceB && (queryB.isPending || queryB.isFetching)) ||
     (!!spaceId && configsQuery.isPending)
   const errorA = !!traceA && queryA.isError
   const errorB = !!traceB && queryB.isError
@@ -1665,7 +1677,7 @@ export function TraceComparePage() {
         <p>{t("traceCompare.missingParams")}</p>
       </div>
     )
-  } else if (model && queryA.data && queryB.data) {
+  } else if (model && detailA && detailB) {
     body = (
       <CompareScene
         key={JSON.stringify([
@@ -1681,7 +1693,7 @@ export function TraceComparePage() {
         model={model}
         traceA={traceA}
         traceB={traceB}
-        sourceSpans={{ A: queryA.data.spans, B: queryB.data.spans }}
+        sourceSpans={{ A: detailA.spans, B: detailB.spans }}
         showMcpInitially={showMcpInitially}
         from={from}
         to={to}
@@ -1723,8 +1735,8 @@ export function TraceComparePage() {
       data-guide-trace-b={traceB}
       data-guide-state={
         model &&
-        queryA.data?.meta?.complete !== false &&
-        queryB.data?.meta?.complete !== false
+        detailA?.meta?.complete !== false &&
+        detailB?.meta?.complete !== false
           ? "ready"
           : errorA || errorB
             ? "error"

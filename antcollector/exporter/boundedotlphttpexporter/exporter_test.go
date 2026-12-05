@@ -6,10 +6,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/component/componenttest"
@@ -18,11 +20,16 @@ import (
 	"go.opentelemetry.io/collector/consumer/consumererror"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/exporter/otlphttpexporter"
+	"go.opentelemetry.io/collector/pdata/pcommon"
+	"go.opentelemetry.io/collector/pdata/plog"
+	"go.opentelemetry.io/collector/pdata/plog/plogotlp"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
+
+	"aivision/collector/pkg/ingestidentity"
 )
 
 type recordingExporter struct {
@@ -162,6 +169,229 @@ func TestDefaultFactoryRetainsStandardSignalConfiguration(t *testing.T) {
 	cfg, ok := factory.CreateDefaultConfig().(*otlphttpexporter.Config)
 	if !ok || cfg.Encoding != otlphttpexporter.EncodingProto {
 		t.Fatal("standard OTLP config lost")
+	}
+}
+
+func TestMixedAgentSignalsAreQueuedSeparately(t *testing.T) {
+	type delivery struct {
+		signal            string
+		org, space, agent string
+		units             int
+	}
+	var mu sync.Mutex
+	var actual []delivery
+	appendDelivery := func(signal string, attrs pcommon.Map, count int) {
+		org, _ := attrs.Get(ingestidentity.TrustedOrgIDKey)
+		space, _ := attrs.Get(ingestidentity.TrustedSpaceIDKey)
+		agent, _ := attrs.Get(ingestidentity.TrustedAgentIDKey)
+		actual = append(actual, delivery{signal, org.Str(), space.Str(), agent.Str(), count})
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "read error", http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Path {
+		case "/v1/traces":
+			req := ptraceotlp.NewExportRequest()
+			if err = req.UnmarshalProto(body); err == nil {
+				resources := req.Traces().ResourceSpans()
+				for i := 1; i < resources.Len(); i++ {
+					if !reflect.DeepEqual(resources.At(0).Resource().Attributes().AsRaw(), resources.At(i).Resource().Attributes().AsRaw()) {
+						t.Errorf("traces with different scopes queued together")
+					}
+				}
+				appendDelivery("traces", resources.At(0).Resource().Attributes(), req.Traces().SpanCount())
+			}
+		case "/v1/logs":
+			req := plogotlp.NewExportRequest()
+			if err = req.UnmarshalProto(body); err == nil {
+				resources := req.Logs().ResourceLogs()
+				for i := 1; i < resources.Len(); i++ {
+					if !reflect.DeepEqual(resources.At(0).Resource().Attributes().AsRaw(), resources.At(i).Resource().Attributes().AsRaw()) {
+						t.Errorf("logs with different scopes queued together")
+					}
+				}
+				appendDelivery("logs", resources.At(0).Resource().Attributes(), req.Logs().LogRecordCount())
+			}
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		if err != nil {
+			t.Errorf("invalid OTLP payload: %v", err)
+			http.Error(w, "invalid protobuf", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-protobuf")
+	}))
+	defer server.Close()
+
+	factory := NewFactory()
+	cfg := factory.CreateDefaultConfig().(*otlphttpexporter.Config)
+	cfg.TracesEndpoint = server.URL + "/v1/traces"
+	cfg.LogsEndpoint = server.URL + "/v1/logs"
+	cfg.Compression = configcompression.Type("none")
+	cfg.QueueConfig.Enabled = true
+	cfg.RetryConfig.Enabled = false
+	ctx := context.Background()
+	settings := exporter.CreateSettings{
+		ID:                component.NewID(factory.Type()),
+		TelemetrySettings: component.TelemetrySettings{Logger: zap.NewNop(), TracerProvider: trace.NewNoopTracerProvider(), MeterProvider: metricnoop.NewMeterProvider()},
+	}
+	traceOutput, err := factory.CreateTracesExporter(ctx, settings, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logOutput, err := factory.CreateLogsExporter(ctx, settings, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, output := range []component.Component{traceOutput, logOutput} {
+		if err := output.Start(ctx, componenttest.NewNopHost()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	td, ld := ptrace.NewTraces(), plog.NewLogs()
+	for _, scope := range [][3]string{{"org", "space", "agent-a"}, {"org", "space", "agent-b"}, {"org", "space", "agent-a"}, {"org", "other-space", "agent-a"}, {"other-org", "space", "agent-a"}} {
+		tr := td.ResourceSpans().AppendEmpty()
+		lr := ld.ResourceLogs().AppendEmpty()
+		for _, attrs := range []pcommon.Map{tr.Resource().Attributes(), lr.Resource().Attributes()} {
+			attrs.PutStr(ingestidentity.TrustedOrgIDKey, scope[0])
+			attrs.PutStr(ingestidentity.TrustedSpaceIDKey, scope[1])
+			attrs.PutStr(ingestidentity.TrustedAgentIDKey, scope[2])
+		}
+		tr.ScopeSpans().AppendEmpty().Spans().AppendEmpty().SetName("retained span")
+		lr.ScopeLogs().AppendEmpty().LogRecords().AppendEmpty().Body().SetStr("retained log")
+	}
+	if err := traceOutput.ConsumeTraces(ctx, td); err != nil {
+		t.Fatal(err)
+	}
+	if err := logOutput.ConsumeLogs(ctx, ld); err != nil {
+		t.Fatal(err)
+	}
+	for _, output := range []component.Component{traceOutput, logOutput} {
+		if err := output.Shutdown(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := map[delivery]bool{
+		{"traces", "org", "space", "agent-a", 2}:       true,
+		{"traces", "org", "space", "agent-b", 1}:       true,
+		{"traces", "org", "other-space", "agent-a", 1}: true,
+		{"traces", "other-org", "space", "agent-a", 1}: true,
+		{"logs", "org", "space", "agent-a", 2}:         true,
+		{"logs", "org", "space", "agent-b", 1}:         true,
+		{"logs", "org", "other-space", "agent-a", 1}:   true,
+		{"logs", "other-org", "space", "agent-a", 1}:   true,
+	}
+	for _, d := range actual {
+		if !want[d] {
+			t.Errorf("unexpected delivery: %+v", d)
+		}
+		delete(want, d)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing deliveries: %+v", want)
+	}
+}
+
+func TestAgentInDeletionWindowDoesNotReplayOtherAgent(t *testing.T) {
+	var mu sync.Mutex
+	attempts := map[string]int{}
+	closed := true
+	firstBlocked, liveDelivered, recovered := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		req := ptraceotlp.NewExportRequest()
+		if err != nil || req.UnmarshalProto(body) != nil || req.Traces().ResourceSpans().Len() != 1 {
+			t.Error("expected a single-scope OTLP request")
+			http.Error(w, "invalid OTLP", http.StatusBadRequest)
+			return
+		}
+		name, _ := req.Traces().ResourceSpans().At(0).Resource().Attributes().Get(ingestidentity.TrustedAgentIDKey)
+		agent := name.Str()
+		mu.Lock()
+		defer mu.Unlock()
+		attempts[agent]++
+		if agent == "closed" && closed {
+			if attempts[agent] == 1 {
+				close(firstBlocked)
+			}
+			http.Error(w, "source_busy", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		if agent == "live" && attempts[agent] == 1 {
+			close(liveDelivered)
+		}
+		if agent == "closed" {
+			close(recovered)
+		}
+	}))
+	defer server.Close()
+
+	factory := NewFactory()
+	cfg := factory.CreateDefaultConfig().(*otlphttpexporter.Config)
+	cfg.TracesEndpoint = server.URL
+	cfg.Compression = configcompression.Type("none")
+	cfg.QueueConfig.Enabled = true
+	cfg.QueueConfig.NumConsumers = 2
+	cfg.RetryConfig.Enabled = true
+	cfg.RetryConfig.InitialInterval = 25 * time.Millisecond
+	cfg.RetryConfig.MaxInterval = 50 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	settings := exporter.CreateSettings{
+		ID:                component.NewID(factory.Type()),
+		TelemetrySettings: component.TelemetrySettings{Logger: zap.NewNop(), TracerProvider: trace.NewNoopTracerProvider(), MeterProvider: metricnoop.NewMeterProvider()},
+	}
+	e, err := factory.CreateTracesExporter(ctx, settings, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Start(ctx, componenttest.NewNopHost()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := e.Shutdown(ctx); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	td := traces("blocked trace", "live trace")
+	for i, agent := range []string{"closed", "live"} {
+		attrs := td.ResourceSpans().At(i).Resource().Attributes()
+		attrs.PutStr(ingestidentity.TrustedSpaceIDKey, "space")
+		attrs.PutStr(ingestidentity.TrustedAgentIDKey, agent)
+	}
+	if err := e.ConsumeTraces(ctx, td); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []<-chan struct{}{firstBlocked, liveDelivered} {
+		select {
+		case <-event:
+		case <-ctx.Done():
+			t.Fatal("both Agents should reach storage while the first Agent is still blocked")
+		}
+	}
+	mu.Lock()
+	closed = false
+	mu.Unlock()
+	select {
+	case <-recovered:
+	case <-ctx.Done():
+		t.Fatal("blocked request was not retried")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if attempts["closed"] < 2 || attempts["live"] != 1 {
+		t.Fatalf("unexpected deliveries during scoped retry: %v", attempts)
 	}
 }
 

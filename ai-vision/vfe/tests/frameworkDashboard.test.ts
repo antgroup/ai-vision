@@ -251,6 +251,7 @@ function dashboardTree(
         useState: (value: unknown) => [value, () => {}],
         useEffect: () => {},
         useRef: (value: unknown) => ({ current: value }),
+        useId: () => "fixture-dashboard",
       }
     if (name === "@/contexts/SourceSystemContext")
       return { useSourceSystem: () => "signoz" }

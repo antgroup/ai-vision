@@ -214,6 +214,23 @@ CREATE TABLE `agentlens_sandbox_lease` (
   KEY `idx_sandbox_lease_task_attempt` (`task_uuid`, `attempt`) BLOCK_SIZE 16384 GLOBAL
 ) AUTO_INCREMENT_MODE = 'ORDER' DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci ROW_FORMAT = DYNAMIC COMPRESSION = 'zstd_1.0' REPLICA_NUM = 2 BLOCK_SIZE = 16384 USE_BLOOM_FILTER = FALSE TABLET_SIZE = 134217728 PCTFREE = 0;
 
--- Fresh schema includes the 009/010 Task columns, 011 model validation and 012 sandbox tables.
+CREATE TABLE `agentlens_trace_deletion_scope` (
+  `space_uuid` varchar(64) NOT NULL,
+  PRIMARY KEY (`space_uuid`)
+) DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+CREATE TABLE `agentlens_trace_deletion_activity` (
+  `space_uuid` varchar(64) NOT NULL,
+  `uuid` varchar(128) NOT NULL,
+  `agent_uuid` varchar(64) NOT NULL,
+  `phase` varchar(16) NOT NULL,
+  `lease_until` datetime DEFAULT NULL,
+  `manifest_digest` varchar(64) NOT NULL,
+  `affected_task_ids` json DEFAULT NULL,
+  PRIMARY KEY (`space_uuid`, `uuid`),
+  KEY `idx_trace_deletion_activity` (`space_uuid`, `phase`, `agent_uuid`)
+) DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+-- Fresh schema includes migrations through the trace deletion gate.
 -- Migration 008 transforms pre-existing Dataset rows; a fresh schema has no Dataset rows.
-INSERT INTO `alembic_version` (`version_num`) VALUES ('012');
+INSERT INTO `alembic_version` (`version_num`) VALUES ('013');

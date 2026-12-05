@@ -67,6 +67,7 @@ function panelTree(
     useCallback: (fn: unknown) => fn,
     useState: (value: unknown) => [value, () => {}],
     useRef: () => ({ current: null }),
+    useId: () => "fixture-session-read",
     useEffect: () => {},
   }
   const mockRequire = (name: string): unknown => {

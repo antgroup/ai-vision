@@ -253,6 +253,7 @@ class SpaceKeyListSerializer(serializers.ModelSerializer):
             "key_prefix",
             "name",
             "enabled",
+            "trace_delete_agent_uuids",
             "creator_name",
             "gmt_create",
             "last_used_at",

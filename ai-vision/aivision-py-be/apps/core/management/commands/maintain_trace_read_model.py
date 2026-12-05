@@ -7,6 +7,7 @@ import threading
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, close_old_connections
 
+from apps.core.services.trace_deletion import recover_native_trace_deletions
 from apps.core.trace_query.signoz.managed_projection import ManagedProjector
 
 
@@ -38,6 +39,7 @@ class Command(BaseCommand):
             while not stopped.is_set():
                 try:
                     result = worker.iteration()
+                    recover_native_trace_deletions(limit=2)
                     if result:
                         self.stdout.write(json.dumps(result, sort_keys=True))
                 except DatabaseError as exc:

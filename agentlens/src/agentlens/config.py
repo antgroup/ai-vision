@@ -107,6 +107,9 @@ class Settings(SandboxInputSettings):
     signoz_org_id: str = Field(alias="SIGNOZ_ORG_ID")
     signoz_spans_table: str = Field("signoz_traces", alias="SIGNOZ_SPANS_TABLE")
     signoz_query_timeout_sec: float = Field(30.0, gt=0, alias="SIGNOZ_QUERY_TIMEOUT_SEC")
+    signoz_ingest_endpoint: str = Field("", alias="SIGNOZ_INGEST_ENDPOINT")
+    trace_deletion_epoch: str = Field("", alias="AIVISION_TRACE_DELETION_EPOCH")
+    signoz_trace_deletion_key: str = Field("", alias="SIGNOZ_TRACE_DELETION_KEY")
     # OTLP 上报通道（SigNoz Collector 的 OTLP/HTTP traces 完整地址）
     antcollector_endpoint: str = Field(alias="ANTCOLLECTOR_ENDPOINT")
     antcollector_access_id: str = Field("", alias="ANTCOLLECTOR_ACCESS_ID")

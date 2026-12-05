@@ -78,7 +78,8 @@ export async function listTasks(
     start_time?: string
     end_time?: string
     sort_by?: "gmt_modified" | "scheduled_at"
-  }
+  },
+  signal?: AbortSignal
 ): Promise<{ items: TaskDTO[]; total: number }> {
   const qs = new URLSearchParams()
   qs.set("job_uuid", params.job_uuid)
@@ -90,7 +91,8 @@ export async function listTasks(
   if (params.sort_by) qs.set("sort_by", params.sort_by)
   const qstr = qs.toString()
   const res = await api.get<Envelope<{ items: TaskDTO[]; total: number }>>(
-    `${base(spaceId)}/tasks${qstr ? `?${qstr}` : ""}`
+    `${base(spaceId)}/tasks${qstr ? `?${qstr}` : ""}`,
+    { cache: "no-store", signal }
   )
   return res.data
 }
@@ -109,8 +111,18 @@ export async function deleteTask(spaceId: string, uuid: string): Promise<void> {
   await api.delete(`${base(spaceId)}/tasks/${uuid}`)
 }
 
-export async function getTask(spaceId: string, uuid: string): Promise<TaskDTO> {
-  const res = await api.get<Envelope<TaskDTO>>(`${base(spaceId)}/tasks/${uuid}`)
+export async function getTask(
+  spaceId: string,
+  uuid: string,
+  signal?: AbortSignal
+): Promise<TaskDTO> {
+  const res = await api.get<Envelope<TaskDTO>>(
+    `${base(spaceId)}/tasks/${uuid}`,
+    {
+      cache: "no-store",
+      signal,
+    }
+  )
   return res.data
 }
 

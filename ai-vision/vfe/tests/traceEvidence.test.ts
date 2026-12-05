@@ -145,7 +145,13 @@ test("native span durations preserve fractional ISO and nanosecond timestamp pre
     assert.equal(nanoDurationMs(start, end), 13.423)
     assert.equal(nanoDurationMs(end, start), null)
   }
-  assert.equal(nanoDurationMs("2026-11-06T13:58:41.261825Z", "2026-11-06T13:58:41.269488Z"), 7.663)
+  assert.equal(
+    nanoDurationMs(
+      "2026-11-06T13:58:41.261825Z",
+      "2026-11-06T13:58:41.269488Z"
+    ),
+    7.663
+  )
   assert.equal(nanoDurationMs("1793973521220604000", "1793973521220604000"), 0)
   assert.equal(nanoDurationMs("1".repeat(1000), "2026-11-06T13:58:41Z"), null)
   assert.equal(nanoDurationMs("invalid", "2026-11-06T13:58:41Z"), null)
@@ -694,7 +700,10 @@ test("trace usage preserves zero and refuses ambiguous or unproven subtotals", (
 test("trace usage retains the legacy numeric path when backend usage semantics are absent", () => {
   const ui = usageUi()
   assert.match(ui.header, /23 tokens/)
-  assert.match(ui.breakdown, /Input91\.30%21Output8\.70%2Total tokens100\.00%23/)
+  assert.match(
+    ui.breakdown,
+    /Input91\.30%21Output8\.70%2Total tokens100\.00%23/
+  )
 })
 
 test("trace usage stays hidden when the backend confirms there are no model calls or measurements", () => {
@@ -1319,6 +1328,7 @@ test("selected span detail is isolated inside a boundary while navigation stays 
       useEffect() {},
       useLayoutEffect() {},
       useRef: () => ({ current: null }),
+      useId: () => "fixture-trace-evidence-read",
     },
   })
   const { NativeTraceDetail } = harness.load<{ NativeTraceDetail: Component }>(

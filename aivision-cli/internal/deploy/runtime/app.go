@@ -59,7 +59,8 @@ func NewApp(bp *Blueprint, log *Logger, verbose, force bool) (*App, error) {
 	literalCredentials := map[string]bool{
 		"OB_TENANT_PASSWORD": true, "OB_SYS_PASSWORD": true, "SECRET_KEY": true,
 		"SIGNOZ_INGEST_INTERNAL_KEY": true, "AIVISION_INGEST_SECRET": true,
-		"AGENTLENS_TOKEN": true, "SIGNOZ_USER_ROOT_PASSWORD": true,
+		"SIGNOZ_TRACE_DELETION_KEY": true,
+		"AGENTLENS_TOKEN":           true, "SIGNOZ_USER_ROOT_PASSWORD": true,
 	}
 	literalCredential := func(key string) bool {
 		return bp.Metadata.Product == "aivision" && literalCredentials[key]

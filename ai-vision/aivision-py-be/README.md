@@ -118,3 +118,31 @@ MCP 配置导入会在后端再次脱敏；密钥通过同步请求中的 `heade
 配置导入、删除和主动同步仅允许空间管理员执行，其他成员可查看配置与统计。HTTP/SSE 会从后端访问配置的地址，因此部署应限制后端可访问的网络，并仅向可信管理员开放此功能；重定向和跨源 SSE 消息地址会被拒绝。
 
 stdio 配置仍可导入和查看，但默认不启动命令。确需在可信单机部署中同步时，设置 `MCP_STDIO_SYNC_ENABLED=true` 并重启后端。进程只继承 PATH、HOME、locale 等基础环境，不继承后端密钥；此开关**不提供进程或文件系统沙箱**，命令仍以后端 OS 账号执行。需要密钥的 stdio 配置不能从已脱敏的配置中恢复凭据，应改用带临时请求头的 HTTP/SSE 服务。
+
+## Native Trace deletion
+
+The native API accepts `DELETE /api/public/traces` with a JSON body containing
+`traceIds` and the same Basic `AgentUUID:SpaceKey` credentials used for native
+ingestion. Send 1–1,000 native hexadecimal IDs. A Space key administrator can
+grant deletion to specific Agent UUIDs on an existing key using
+`PUT /api/v1/spaces/{space_id}/space-keys/{key_id}` with
+`{"trace_delete_agent_uuids":["<agent-uuid>"]}`. An empty list revokes the grant.
+
+Enable this API after upgrading all native ingest, data backend, diagnosis and
+web replicas to versions supporting the same deletion protocol. Set a common
+nonempty `AIVISION_TRACE_DELETION_EPOCH` on Django, SigNoz, AgentLens and the
+gateway to start tracking ownership. Give Django, SigNoz and AgentLens a common private
+`SIGNOZ_TRACE_DELETION_KEY` distinct from the gateway's OTLP ingest secret.
+Enable `AIVISION_NATIVE_TRACE_DELETE_ENABLED` on Django to admit new deletion
+requests. To pause new deletions, disable the admission setting and leave
+the paired services, deletion key and epoch running so they can recover
+committed work and reject stale replays.
+
+Stop reporting the selected traces and allow buffered data to reach storage
+before deleting. A missing ID is a no-op and can arrive later if it remains
+queued. A busy Agent returns `409 source_busy` with `Retry-After`. A batch
+with mixed or unverified ownership returns `409 trace_not_deletable` without
+deleting any of its members. A successful response includes an `X-Request-ID`
+that operators can use to locate the durable command. A new read excludes the
+deleted content. Numerical dashboard summaries refresh on their ordinary
+schedule.

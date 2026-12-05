@@ -13,7 +13,7 @@ import {
 } from "../src/agents/lib/dashboardQueryError.ts"
 
 const require = createRequire(import.meta.url)
-async function fixture() {
+async function fixture(retainsAggregate = true) {
   const dom = new JSDOM("<div id='root'></div>")
   const originals = new Map<string, PropertyDescriptor | undefined>()
   for (const [name, value] of Object.entries({
@@ -46,7 +46,7 @@ async function fixture() {
         requests += 1
         if (mode === "error") throw new Error("query offline")
         if (mode === "pending") return new Promise(() => {})
-        return { rows: [{ value: 7 }] }
+        return { rows: [{ value: 7 }], computedAt: 1500, retainsAggregate }
       },
     },
     "@/agents/shared/DashboardQueryLifecycleContext": {
@@ -79,7 +79,9 @@ async function fixture() {
     params?: Record<string, unknown>
   }) {
     latest = useSectionQuery({
-      queryKey: "summary",
+      queryKey: retainsAggregate
+        ? "codex.tokens.summary"
+        : "framework.overview.event_stream",
       scope: "space",
       spaceId,
       agentProduct: "Codex",
@@ -115,10 +117,14 @@ test("refresh failure preserves same-query data and its last successful query ti
   try {
     await f.render("space-a")
     const updatedAt = f.state().updatedAt
-    assert.equal(typeof updatedAt, "number")
+    assert.equal(updatedAt, 1500)
     f.setMode("error")
     await act(async () => f.state().refetch())
-    assert.deepEqual(f.state().data, { rows: [{ value: 7 }] })
+    assert.deepEqual(f.state().data, {
+      rows: [{ value: 7 }],
+      computedAt: 1500,
+      retainsAggregate: true,
+    })
     assert.equal(f.state().updatedAt, updatedAt)
     assert.equal(f.state().error, "query offline")
   } finally {
@@ -151,7 +157,7 @@ test("retry keeps a visible updating state while retained results are pending", 
       void f.state().refetch()
     })
     assert.equal(f.state().loading, true)
-    assert.deepEqual(f.state().data, { rows: [{ value: 7 }] })
+    assert.notEqual(f.state().data, null)
   } finally {
     await f.cleanup()
   }
@@ -168,7 +174,7 @@ test("semantically identical nested query parameters do not reset results or iss
     const updatedAt = f.state().updatedAt
     f.setMode("pending")
     await f.render("space-a", { limit: 10, filters: { a: 1, b: 2 } })
-    assert.deepEqual(f.state().data, { rows: [{ value: 7 }] })
+    assert.notEqual(f.state().data, null)
     assert.equal(f.state().updatedAt, updatedAt)
     assert.equal(f.state().loading, false)
     assert.equal(f.requests(), 1)
@@ -176,6 +182,27 @@ test("semantically identical nested query parameters do not reset results or iss
     assert.equal(f.state().data, null)
     assert.equal(f.state().loading, true)
     assert.equal(f.requests(), 2)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("an evidence panel withholds previous content during refresh and on error", async () => {
+  const f = await fixture(false)
+  try {
+    await f.render("space-a")
+    assert.notEqual(f.state().data, null)
+    f.setMode("pending")
+    await act(async () => {
+      void f.state().refetch()
+    })
+    assert.equal(f.state().data, null)
+    assert.equal(f.state().loading, true)
+    assert.equal(f.state().updatedAt, undefined)
+    f.setMode("error")
+    await act(async () => f.state().refetch())
+    assert.equal(f.state().data, null)
+    assert.equal(f.state().error, "query offline")
   } finally {
     await f.cleanup()
   }

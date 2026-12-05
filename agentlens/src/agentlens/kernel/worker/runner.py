@@ -52,6 +52,7 @@ from agentlens.domain.enums import (
     TaskStatus,
     Verdict,
 )
+from agentlens.domain.errors import Conflict
 from agentlens.domain.execution_policy import validate_execution_policy
 from agentlens.domain.job import job_saves_badcase_only
 from agentlens.domain.metric_definition import metric_definitions
@@ -64,6 +65,7 @@ from agentlens.domain.task_stats import (
     record_metric_skip,
     record_source,
 )
+from agentlens.domain.trace_source import NativeTraceSource
 from agentlens.infra.llm_judge.attempts import AttemptAuditError
 from agentlens.infra.ob.judge_request_ledger import TaskJudgeRequestLedger, logical_case_key
 from agentlens.infra.ob.tables.dataset_table import DatasetTable
@@ -98,6 +100,7 @@ from agentlens.service.execution_snapshot import (
 )
 from agentlens.service.sandbox_execution import SandboxExecutionService
 from agentlens.service.task_stats_store import TaskStatsStore, window_identity_stamps
+from agentlens.service.trace_deletion import NativeTraceDeletion, frozen_admission
 
 DEFAULT_TIME_OFFSET = "1h"
 DEFAULT_GROUP_BATCH_SIZE = 10
@@ -444,6 +447,7 @@ class Runner:
         model_connection_table: ModelConnectionTable | None = None,
         self_uuid: str,
         session_factory=None,
+        trace_deletion: NativeTraceDeletion | None = None,
     ) -> None:
         self.tasks = task_table
         self.jobs = job_table
@@ -454,6 +458,7 @@ class Runner:
         self.task_stats = task_stats_store
         self.model_connections = model_connection_table
         self.self_uuid = self_uuid
+        self.trace_deletion = trace_deletion
         self._sandbox_service = (
             SandboxExecutionService(session_factory) if session_factory is not None else None
         )
@@ -464,11 +469,45 @@ class Runner:
         self._executor_cache: dict[str, Executor] = {}
         self._active_acc: _RunAcc | None = None
         self._execution_snapshot: dict | None = None
+        self._native_sources: dict[str, NativeTraceSource] = {}
 
     async def run(self, task_uuid: str) -> None:
         await asyncio.to_thread(self._run_sync, task_uuid)
 
     def _run_sync(self, task_uuid: str) -> None:
+        if self.trace_deletion is None:
+            return self._run_admitted(task_uuid)
+        task = self.tasks.get_by_uuid(task_uuid)
+        if task is None:
+            return
+        snapshot = task.execution_snapshot or {}
+        space = (snapshot.get("job") or {}).get("space_uuid")
+        if not space:
+            job = self.jobs.get_by_uuid(task.job_uuid)
+            space = _job_space_uuid(job)
+        if not space:
+            return self._run_admitted(task_uuid)
+        verified = frozen_admission(snapshot)
+        try:
+            with self.trace_deletion.writers(space, verified):
+                self._run_admitted(task_uuid)
+        except Conflict as exc:
+            if str(exc) == "source_busy":
+                self.tasks.defer_dispatched(task_uuid, self.self_uuid)
+            elif str(exc) == "source_data_deleted":
+                if self.tasks.cas_start_running(task_uuid, self.self_uuid):
+                    admitted = self.tasks.get_by_uuid(task_uuid)
+                    if admitted is not None:
+                        self.tasks.mark_failed(
+                            task_uuid,
+                            worker=self.self_uuid,
+                            attempt=admitted.attempt,
+                            msg_append="diagnosis source deleted",
+                        )
+            else:
+                raise
+
+    def _run_admitted(self, task_uuid: str) -> None:
         self._log.info("runner.start", task_uuid=task_uuid)
         if not self.tasks.cas_start_running(task_uuid, worker=self.self_uuid):
             self._log.warning("runner.cas_start_running_fail", task_uuid=task_uuid)
@@ -481,6 +520,8 @@ class Runner:
                 self._log.warning("runner.task_disappeared", task_uuid=task_uuid)
                 return
             if getattr(task, "execution_snapshot", None) is not None:
+                if task.execution_snapshot.get("source_data_deleted"):
+                    raise ValueError("diagnosis source deleted")
                 job, dataset, diagnosers = restore_execution_snapshot(
                     getattr(task, "execution_snapshot", None)
                 )
@@ -515,6 +556,12 @@ class Runner:
                 raise ValueError(f"unsupported dataset type: {dataset.type}")
 
         except Exception as e:  # noqa: BLE001
+            if isinstance(e, Conflict) and str(e) == "source_writer_revoked":
+                self._log.info("runner.source_writer_revoked", task_uuid=task_uuid)
+                return
+            if isinstance(e, Conflict) and str(e) == "source_busy" and task is not None:
+                self.tasks.defer_running(task_uuid, self.self_uuid, task.attempt)
+                return
             acc = self._active_acc or _RunAcc(execution_snapshot=self._execution_snapshot)
             acc.mark_source_incomplete()
             if task is not None:
@@ -544,6 +591,7 @@ class Runner:
         finally:
             self._active_acc = None
             self._execution_snapshot = None
+            self._native_sources = {}
             self._close_executors()
 
     def _close_executors(self) -> None:
@@ -573,6 +621,8 @@ class Runner:
                 reason="business_time_unavailable",
             )
             return
+        if self.trace_deletion:
+            self.trace_deletion.gate.check_publication()
         self.task_stats.write_terminal_snapshots(
             task_uuid=task.uuid,
             job_uuid=job_uuid,
@@ -587,6 +637,7 @@ class Runner:
                 self._execution_snapshot if getattr(task, "job_uuid", None) == job_uuid else None
             ),
             space_uuid=space_uuid,
+            **({"source_refs": self._native_sources} if self.trace_deletion else {}),
         )
 
     def _runtime_spec(self, diagnoser: Diagnoser) -> dict:
@@ -853,6 +904,10 @@ class Runner:
         return plans
 
     def _run_signoz(self, task, job, dataset, diagnosers, spec, runtime_type: str):
+        bind_native = bool(
+            self.trace_deletion
+            and self.trace_deletion.is_native_dataset(dataset.spec, job.space_uuid)
+        )
         query_spec = dataset.query_spec()
         trace_scope_spec = TraceQuerySpec(
             table=spec.table,
@@ -970,6 +1025,10 @@ class Runner:
             selected = set(policy["fixed_trace_ids"])
             keys = [key for key in keys if str(key) in selected]
         keys = keys[: spec.limit]
+        if self.trace_deletion is not None and bind_native:
+            self._native_sources = self.trace_deletion.sources.resolve(
+                job.space_uuid, [str(key) for key in keys]
+            )
         phase1_rows_by_target: dict[str, list[dict]] = defaultdict(list)
         for row in phase1_pre_evaluate_rows:
             target_id = row.get("trace_id")
@@ -1074,6 +1133,7 @@ class Runner:
                         runtime_type=runtime_type,
                         spans=grouped.get(str(key), []),
                         source_type=DatasetType.SIGNOZ,
+                        native_source=self._native_sources.get(str(key)),
                     ),
                     source_missing=bool(
                         plans[str(key)]["evaluate_diagnoser_uuids"] and str(key) not in grouped
@@ -1390,6 +1450,7 @@ class Runner:
                     exp_ver_id=target.exp_ver_id,
                     model=target.model,
                     space_uuid=_job_space_uuid(job),
+                    source=trace.native_source,
                 )
                 self.records.write_record(record, attempt=task.attempt)
                 saved_records += 1

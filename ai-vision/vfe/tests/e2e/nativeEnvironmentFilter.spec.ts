@@ -434,13 +434,34 @@ for (const [dimension, value] of [
       })
       await search.fill(value.slice(0, 2))
       const initialLists = fixture.lists.length
-      await page.clock.fastForward(30_000)
+      const listsUrl = "**/api/v1/spaces/space-a/signoz/traces/list"
+      const releaseList = Promise.withResolvers<void>()
+      await page.route(
+        listsUrl,
+        async (route) => {
+          await releaseList.promise
+          await route.fallback()
+        },
+        { times: 1 }
+      )
+      try {
+        const refreshingList = page.waitForRequest(listsUrl)
+        await page.clock.fastForward(30_000)
+        await refreshingList
+        await expect(picker).toHaveAttribute("aria-expanded", "true")
+        await expect(option).toHaveCount(0)
+        await expect(search).toHaveValue(value.slice(0, 2))
+        await expect(search).toBeFocused()
+        expect(fixture.facets).toHaveLength(1)
+      } finally {
+        releaseList.resolve()
+      }
       await expect
         .poll(() => fixture.lists.length)
         .toBeGreaterThan(initialLists)
       await expect(picker).toHaveAttribute("aria-expanded", "true")
       await expect.poll(() => fixture.facets.length).toBe(2)
-      await expect(option).toContainText("2")
+      await expect(option).toContainText("(2)")
       expect(fixture.facets[1].to).toBe(fixture.lists.at(-1)?.to)
       if (range === "rolling")
         expect(fixture.facets[1].to).not.toBe(fixture.facets[0].to)

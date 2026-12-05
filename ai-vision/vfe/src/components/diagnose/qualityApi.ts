@@ -23,7 +23,8 @@ export async function fetchDiagnosisStats(
     start_time?: string
     end_time?: string
     owner_id?: string
-  }
+  },
+  signal?: AbortSignal
 ): Promise<DiagnosisStatsResponse> {
   const qs = new URLSearchParams()
   qs.set("job_uuid", params.job_uuid)
@@ -34,7 +35,8 @@ export async function fetchDiagnosisStats(
   if (params.owner_id) qs.set("owner_id", params.owner_id)
   const qstr = qs.toString()
   const res = await api.get<Envelope<DiagnosisStatsResponse>>(
-    `${base(spaceId)}/stats${qstr ? `?${qstr}` : ""}`
+    `${base(spaceId)}/stats${qstr ? `?${qstr}` : ""}`,
+    { cache: "no-store", signal }
   )
   return res.data
 }

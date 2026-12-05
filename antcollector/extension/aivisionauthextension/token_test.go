@@ -80,6 +80,18 @@ func TestVerifyToken_Valid(t *testing.T) {
 	}
 }
 
+func TestVerifyToken_EvidencePublisherClaim(t *testing.T) {
+	for _, want := range []bool{false, true} {
+		tok := signToken(t, testSecret, tokenPayload{
+			SpaceID: "space-a", Exp: futureExp(), EvidencePublisher: want,
+		})
+		claims, err := VerifyToken(testSecret, tok)
+		if err != nil || claims.EvidencePublisher != want {
+			t.Fatalf("evidence claim=%+v err=%v, expected publisher=%t", claims, err, want)
+		}
+	}
+}
+
 func TestVerifyToken_Tampered(t *testing.T) {
 	tok := signToken(t, testSecret, tokenPayload{
 		SpaceID: "space-a", OrgID: "org-a", UserID: "u", Exp: futureExp(),
