@@ -1,0 +1,673 @@
+ai-vision/aivision-py-be/apps/core/migrations/0043_native_trace_deletion.py
+  s_44239678e911df::t_a0d8eb51135f92 1-45,47-60
+  s_44239678e911df::t_59042469ce43eb 46
+deploy/docker/.env.example
+  s_44239678e911df::t_84f3b4bba5f403 44-47
+deploy/kubernetes/base/config.yaml
+  s_44239678e911df::t_510e27cbf6e17a 12-13
+aivision-cli/blueprints/aivision-source.yaml
+  s_44239678e911df::t_1c34a31f779ef3 95-97,272-273,330,411-413,556-558
+deploy/docker/compose.external-seekdb.yaml
+  s_44239678e911df::t_de6eca2d216d16 19,28,46,90,99,117,136,144,229,231,234,306
+agentlens/src/agentlens/service/trace_deletion.py
+  s_44239678e911df::t_dea9f00bb9f4da 499-505
+  s_44239678e911df::t_3f1dccfced478a 358
+  s_44239678e911df::t_f78ca38e81dd04 239,320-325,493-498
+  s_44239678e911df::t_f13db7db3d84a3 68-72
+  s_44239678e911df::t_6014ecad2cc273 242-243
+  s_44239678e911df::t_ab3769dae7d7d2 394-395,408-411
+  s_44239678e911df::t_be7fb44add20e3 354,487-492
+  s_44239678e911df::t_aade3db74b2640 3,333-350,431-432,435-436,440-442,452,455-457,460,464-467,470
+  s_44239678e911df::t_fed5e2e441c12f 396-397,478,485
+  s_44239678e911df::t_8b958c8ad635d4 19-31,37-38,43-44,220-238,240-241,244-293,295-319,326-332,386-393,398-407,412-425,427-430,433-434,437-439,445-451,453-454,458,469,471-474
+  s_44239678e911df::t_bb3e3fbd5ab937 14,18,355,361-372
+  s_44239678e911df::t_2e6acad101661f 17,39,219,294,351-353,356-357,359-360,475-477,479,486
+  s_44239678e911df::t_dff7855c475931 145-149
+  s_44239678e911df::t_ee63b7b2d79eee 5,373-385
+  s_44239678e911df::t_7db5c225a20978 426,443-444,459,461-463,468,480-484
+  s_44239678e911df::t_2cbd2550ec825c 6,8,32-36,40,45-47,94,97-99,101-102,104,109-127,129-132,162-164,168-181
+  s_44239678e911df::t_866760fa5c158c 1-2,4,7,9-13,15-16,41-42,48-67,73-93,95-96,100,103,105-108,128,133-144,150-161,165-167,182-218
+agentlens/tests/unit/web/routes/test_diagnosis_stats_routes.py
+  s_44239678e911df::t_8b6bd4c2e94596 4,10-31
+agentlens/docs/api.md
+  s_44239678e911df::t_3f1dccfced478a 1279-1294,1298
+  s_44239678e911df::t_da02a5730404e2 1299-1305
+  s_44239678e911df::t_bbb9922819e872 1295-1297
+ai-vision/aivision-py-be/apps/core/views/space_keys.py
+  s_44239678e911df::t_2c66602ce489b4 4,15,100,108,112-128,132-134,140
+ai-vision/vfe/src/components/diagnose/badcase/BadCaseListView.tsx
+  s_44239678e911df::t_8b8164497610f6 5,121,243,245,278-279,344,448
+  s_44239678e911df::t_db6cfec9defe03 246-269,302-304,307-312,325-331
+ai-vision/vfe/src/components/diagnose/job/ExecutionHistoryDrawer.tsx
+  s_44239678e911df::t_e1aba65cc5b89b 1,54,90,94,110,338,395,401,447-456
+  s_44239678e911df::t_5570d0932b361d 95-106,327-337
+antcollector/processor/spaceauthprocessor/processor_test.go
+  s_44239678e911df::t_23120cec658b0b 85-86
+  s_44239678e911df::t_7e7bc89e7f5f75 193-196,202-207
+  s_44239678e911df::t_87db92d1264779 27,29-30,58,60
+  s_44239678e911df::t_2f8df4d04f3f72 10-12,15-16,18-20,25-26,28,31-57,59,61-81,98-136
+  s_44239678e911df::t_2252b6163cca31 82-84,87-97
+  s_44239678e911df::t_76af6654a7e017 137
+ai-vision/vfe/src/components/diagnose/diagnoseAdapters.ts
+  s_44239678e911df::t_e1aba65cc5b89b 320
+agentlens/src/agentlens/infra/signoz/trace_deletion.py
+  s_44239678e911df::t_ab3769dae7d7d2 55-78
+  s_44239678e911df::t_3553b33a401985 1-34,36-54
+  s_44239678e911df::t_23120cec658b0b 79-81
+  s_44239678e911df::t_3f1dccfced478a 35
+agentlens/docs/configuration.md
+  s_44239678e911df::t_3f1dccfced478a 187-193
+ai-vision/vfe/tests/nativeTraceSummaryDom.test.ts
+  s_44239678e911df::t_72683a36c50957 71
+ai-vision/vfe/tests/traceEvidence.test.ts
+  s_44239678e911df::t_23120cec658b0b 148-154,703-706
+  s_44239678e911df::t_4f4392f56e5ff7 1331
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/snapshot_window.py
+  s_44239678e911df::t_c9b978222d3afa 77-78,80
+  s_44239678e911df::t_925b27f9e0c292 79
+ai-vision/vfe/tests/chartSemantics.test.ts
+  s_44239678e911df::t_63ccbf498cd2ae 97
+ai-vision/vfe/src/components/diagnose/jobApi.ts
+  s_44239678e911df::t_db6cfec9defe03 119-125
+  s_44239678e911df::t_e1aba65cc5b89b 81-82,94-95
+  s_44239678e911df::t_807db64659f45d 114-118
+antcollector/exporter/boundedotlphttpexporter/exporter_test.go
+  s_44239678e911df::t_fcc67e2786f3b5 9
+  s_44239678e911df::t_87db92d1264779 177-179,284-285,288-291
+  s_44239678e911df::t_61a32763a33034 23-25,31-32,175-176,180-283,286-287,292-300
+  s_44239678e911df::t_ed4c6c5267a185 14,301-396
+  s_44239678e911df::t_c1ede80695da0d 397
+ai-vision/vfe/tests/badCaseTaskScope.test.ts
+  s_44239678e911df::t_922c9fade2ef45 9-11,121-123,139-141
+agentlens/src/agentlens/kernel/worker/runner.py
+  s_44239678e911df::t_cde2aec009b933 559-561,624-625
+  s_44239678e911df::t_fed5e2e441c12f 562-564
+  s_44239678e911df::t_bb3e3fbd5ab937 907,910,1028
+  s_44239678e911df::t_a0874a6bbafee5 481-488,490,492,495-507
+  s_44239678e911df::t_fa1858c8dd1b5b 908-909
+  s_44239678e911df::t_be7fb44add20e3 55,68,450,461,472,478-480,489,491,493-494,508-510,523-524,594,640,1029-1031,1136,1453
+  s_44239678e911df::t_dea9f00bb9f4da 103
+ai-vision/vfe/tests/e2e/diagnosisExecutionLinks.spec.ts
+  s_44239678e911df::t_df2cffec9dc62c 239-241,248-253
+  s_44239678e911df::t_8d821db229af87 234-238,242-247,254-256
+agentlens/src/agentlens/service/datasource/trace.py
+  s_44239678e911df::t_ee63b7b2d79eee 9,36
+ai-vision/vfe/src/agents/lib/dashboardQueryAdapter.ts
+  s_44239678e911df::t_b3d46da29ded54 57-58,66-92,94-102,104-110,112-133,136-152,187-190,197-198,211-214,216,220-231,233-234,279,284
+  s_44239678e911df::t_2be07ed49474af 93,103,111
+aivision-cli/internal/deploy/kubernetes/config.go
+  s_44239678e911df::t_510e27cbf6e17a 45
+antcollector/pkg/ingestidentity/ingestidentity.go
+  s_44239678e911df::t_87db92d1264779 24-29,31,52-57
+  s_44239678e911df::t_3d9358eceed97b 30,47,58
+ai-vision/vfe/src/components/diagnose/traceProjectionApi.ts
+  s_44239678e911df::t_551cd008fe88e1 254-255,261-262
+ai-vision/vfe/tests/frameworkModuleLoading.test.ts
+  s_44239678e911df::t_744757df565bd5 216,270-271,280,506,520
+ai-vision/vfe/tests/specialistDiagnosisDom.test.ts
+  s_44239678e911df::t_3df9a3f76dd92b 1438,1456
+ai-vision/vfe/src/components/diagnose/types.ts
+  s_44239678e911df::t_807db64659f45d 127,389
+  s_44239678e911df::t_e1aba65cc5b89b 413
+ai-vision/aivision-py-be/apps/core/models/trace_deletion.py
+  s_44239678e911df::t_9fb8b25bc292dc 28
+  s_44239678e911df::t_59042469ce43eb 27,30-32
+  s_44239678e911df::t_c9b978222d3afa 41-43
+  s_44239678e911df::t_a059683de95681 56-70
+  s_44239678e911df::t_94173984783e5b 1-26,29,33-40,44-55
+ai-vision/vfe/src/components/diagnose/badcase-detail/TraceTranscriptDrawer.tsx
+  s_44239678e911df::t_2a46c64e27e235 402,404-405
+  s_44239678e911df::t_8b25401f8f9ea0 210-214,223,228,236-237,269,271-280,291-292,296-343,475-478,549-552
+  s_44239678e911df::t_a42d8dd4f37447 344
+ai-vision/aivision-py-be/apps/core/services/trace_deletion.py
+  s_44239678e911df::t_9fb8b25bc292dc 19,460,468-473,486
+  s_44239678e911df::t_dc57467ba682ba 115
+  s_44239678e911df::t_7723e22c04c04f 343-400,408-410,453,455
+  s_44239678e911df::t_7f74ba75bee66e 117
+  s_44239678e911df::t_925b27f9e0c292 45
+  s_44239678e911df::t_931da31ecf2098 1-2,6-14,24-28,31,34-44,52-56,60-72,78-103,105-108,110-113,191-206,208,211-212,214-218,227-229,232-236,240-245,302-304,307,311-316,318-319,321-329,341-342,411-417,423-428,432-438,444-446,451-452,454,456-459,474-478,488-493,497-502,511,515-517,529-530,532-534,545-548,551-555
+  s_44239678e911df::t_7bce44bcb68e50 29,76
+  s_44239678e911df::t_4bff403200eecf 276-278,290-291,479-485,487
+  s_44239678e911df::t_46cb2d1998f301 50-51
+  s_44239678e911df::t_ecd0a645d1e186 4,32,114,116,118-120,122-123,131,138,163,179,181,183,189-190,556-558,582-591
+  s_44239678e911df::t_c8c52383b4de3a 104,109,121,165,170,207,209-210,213,224-226,230-231,450,512-514
+  s_44239678e911df::t_d914e7d8d46e53 401-407
+  s_44239678e911df::t_a059683de95681 5,30,33,124,130,132-137,139-153,156-158,162,164,166-169,171,176-178,180,182,187-188,559-561,564-566,577-578,581
+  s_44239678e911df::t_df7200aeb4aed0 461-467
+  s_44239678e911df::t_e9467b8a73d691 531,579-580
+  s_44239678e911df::t_59042469ce43eb 3,15-18,20-23,46-49,57-59,73-75,77,125-129,154-155,159-161,172-175,184-186,219-223,237-239,246-275,279-289,292-301,305-306,308-310,317,320,330-340,418-422,429-431,439-443,447-449,494-496,503-510,518-528,535-544,549-550,562-563,567-576,592-596
+aivision-cli/deploy/kubernetes/config.yaml
+  s_44239678e911df::t_1c34a31f779ef3 12-13
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_44239678e911df::t_8b8164497610f6 1618-1619
+agentlens/obschema/migrations/versions/013_trace_deletion_gate.py
+  s_44239678e911df::t_866760fa5c158c 1-22,24-36
+  s_44239678e911df::t_2cbd2550ec825c 23
+ai-vision/vfe/src/components/diagnose/badcase/overview/CategoryTraceTable.tsx
+  s_44239678e911df::t_8b8164497610f6 7,57,77,79,99-100,109
+  s_44239678e911df::t_db6cfec9defe03 80-97
+ai-vision/vfe/tests/dashboardQueryStateDom.test.ts
+  s_44239678e911df::t_7664bed77372e9 16,49,82-84,120,123-127,160,177,189-205
+  s_44239678e911df::t_baf428c47c27b4 206-209
+ai-vision/vfe/tests/quickDiagnosisDom.test.ts
+  s_44239678e911df::t_df2cffec9dc62c 400-403
+  s_44239678e911df::t_99d99af3409cbd 4058,4089,4147-4148
+  s_44239678e911df::t_5570d0932b361d 368-371,2472-2476,2491-2493,2497-2501,2554-2558
+  s_44239678e911df::t_8d821db229af87 372
+  s_44239678e911df::t_23120cec658b0b 1265-1268,2874-2878,5312-5316
+  s_44239678e911df::t_4e71330c373307 2494,2502
+  s_44239678e911df::t_f9a9ae52825c6a 4090-4094,4149-4151
+  s_44239678e911df::t_a53ffceee1c4d0 1240,1243,1246-1251,1269,1289
+agentlens/src/agentlens/service/trace_run_history.py
+  s_44239678e911df::t_edf116b3a9c532 106
+ai-vision/vfe/src/agents/shared/hooks/useSectionQuery.ts
+  s_44239678e911df::t_1445d631c1b796 33,94,99-103,111,136-137,148-149,165,203
+  s_44239678e911df::t_e628adb115e32b 5,109-110
+ai-vision/aivision-py-be/apps/core/migrations/0045_trace_deletion_legacy_session.py
+  s_44239678e911df::t_71770c2699c69a 1-18
+deploy/blueprints/aivision-source.yaml
+  s_44239678e911df::t_84f3b4bba5f403 95-97,272-273,411-413,556-558
+  s_44239678e911df::t_7baa51d616fa11 330
+ai-vision/vfe/tests/e2e/qualitySkippedChecks.spec.ts
+  s_44239678e911df::t_f9a9ae52825c6a 102-104,110-114,128-134
+  s_44239678e911df::t_1784cc977e6afb 85-101,105-109,115-127,135-138
+ai-vision/vfe/src/components/diagnose/badcase/QualityOverviewView.tsx
+  s_44239678e911df::t_db6cfec9defe03 1-8,276-277,353-354,424-428
+  s_44239678e911df::t_42697284472e8f 211,259,261-273,279,281-282,288-289,311-312,325,329-339,345,347-348,360-369,412,418-420,422,430,437-438,628,653,656-661,664,699-703,764-768
+  s_44239678e911df::t_1784cc977e6afb 662-663
+ai-vision/aivision-py-be/apps/core/views/trace_attachment.py
+  s_44239678e911df::t_2c66602ce489b4 33-35
+agentlens/src/agentlens/service/diagnosis_record_store.py
+  s_44239678e911df::t_152fd03d4943ac 36-37,87,108,112,229
+  s_44239678e911df::t_ab3769dae7d7d2 938-939
+  s_44239678e911df::t_9203a72c43eeb3 4,17,26,533,539,959-982
+  s_44239678e911df::t_26b97bb5665fc6 18-22,109-111
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_44239678e911df::t_cf382981eac25d 10,406-411,413,425,427,435,438-439,454,456-457,468-469
+  s_44239678e911df::t_788b986a4749bc 412
+aivision-cli/deploy/assets-manifest.json
+  s_44239678e911df::t_1c34a31f779ef3 55,60,75,95,115
+  s_44239678e911df::t_5779893c472744 5,10
+ai-vision/aivision-py-be/apps/core/views/langfuse_public.py
+  s_44239678e911df::t_0a88957159636e 4,6,11,23,26,43-104,244-248,255-256,258-277
+  s_44239678e911df::t_e9467b8a73d691 257
+  s_44239678e911df::t_804c317d6df474 278
+ai-vision/vfe/tests/sessionPanel.test.ts
+  s_44239678e911df::t_6dbb45e91493cf 70
+ai-vision/vfe/tests/traceListPageState.test.ts
+  s_44239678e911df::t_051cef384207fc 51
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_44239678e911df::t_8b8164497610f6 1610-1611
+deploy/kubernetes/base/gateway.yaml
+  s_44239678e911df::t_0b149137a1c1a0 34
+agentlens/src/agentlens/domain/trace_source.py
+  s_44239678e911df::t_8b958c8ad635d4 36-42
+  s_44239678e911df::t_152fd03d4943ac 1-35
+agentlens/src/agentlens/kernel/runtime.py
+  s_44239678e911df::t_ab3769dae7d7d2 272-276
+  s_44239678e911df::t_db91993edc97ff 244,259,287
+ai-vision/aivision-py-be/apps/core/services/diagnosis_quick_run.py
+  s_44239678e911df::t_46cb2d1998f301 32-36,208-209,236-249,297,337-338,383
+aivision-cli/internal/deploy/kubernetes/secrets.go
+  s_44239678e911df::t_510e27cbf6e17a 113-135
+ai-vision/aivision-py-be/apps/core/services/diagnosis_trace_index.py
+  s_44239678e911df::t_46cb2d1998f301 11,62,67,75,78,81-84,93
+  s_44239678e911df::t_ef6d263ad5c3ad 60-61,69-74,76-77,79-80
+  s_44239678e911df::t_dc57467ba682ba 64
+ai-vision/vfe/tests/nativeUiHarness.ts
+  s_44239678e911df::t_e7efccba8bf77e 26
+deploy/kubernetes/base/agentlens.yaml
+  s_44239678e911df::t_510e27cbf6e17a 32-33,43
+ai-vision/aivision-py-be/apps/core/models/__init__.py
+  s_44239678e911df::t_a059683de95681 69
+  s_44239678e911df::t_94173984783e5b 70-71
+ai-vision/aivision-py-be/apps/core/management/commands/maintain_trace_read_model.py
+  s_44239678e911df::t_46cb2d1998f301 10,42
+aivision-cli/deploy/kubernetes/backend.yaml
+  s_44239678e911df::t_1c34a31f779ef3 32
+agentlens/src/agentlens/web/routes/internal.py
+  s_44239678e911df::t_6014ecad2cc273 5-6,9-10,50-94,96-102
+  s_44239678e911df::t_ab3769dae7d7d2 95,124
+  s_44239678e911df::t_db91993edc97ff 28,135
+  s_44239678e911df::t_9dfee1ce31b412 103-104
+ai-vision/aivision-py-be/apps/core/models/space_keys.py
+  s_44239678e911df::t_94173984783e5b 50
+  s_44239678e911df::t_e9467b8a73d691 72-75
+agentlens/src/agentlens/web/routes/task.py
+  s_44239678e911df::t_f78ca38e81dd04 60
+antcollector/scripts/test/runtime/runtime_test.go
+  s_44239678e911df::t_e3b1652748654f 242
+  s_44239678e911df::t_bcd31e7609b99a 28,127,162-175,349-370,373
+ai-vision/vfe/tests/e2e/nativePrimaryMetrics.spec.ts
+  s_44239678e911df::t_10961ba79bf462 282-291,349,357
+  s_44239678e911df::t_d71f3622a85b35 252-281,292-342,344-348,350,352-356,358-360
+  s_44239678e911df::t_52dd3be95fb65b 343,351
+ai-vision/aivision-py-be/apps/core/tests/test_diagnosis_quick_offline.py
+  s_44239678e911df::t_dc57467ba682ba 298
+antcollector/processor/spaceauthprocessor/config.go
+  s_44239678e911df::t_23120cec658b0b 27-29
+  s_44239678e911df::t_9e68585f5b7988 10,13,25-26,35-42
+agentlens/src/agentlens/web/schemas/task.py
+  s_44239678e911df::t_f78ca38e81dd04 22
+ai-vision/vfe/src/pages/traces-otel/TraceComparePage.tsx
+  s_44239678e911df::t_2bc0630a051020 21,1498,1509,1529,1531,1537,1545-1546,1578,1581,1591,1621-1622,1624-1625,1636,1639-1640,1680,1696,1738-1739
+agentlens/src/agentlens/domain/diagnosis_record.py
+  s_44239678e911df::t_152fd03d4943ac 6,177,183-188
+antcollector/README.md
+  s_44239678e911df::t_c54d4817704d2f 21-26
+  s_44239678e911df::t_8a5f9a442b603a 18-20
+ai-vision/aivision-py-be/apps/core/views/agentlens_proxy.py
+  s_44239678e911df::t_925b27f9e0c292 369
+  s_44239678e911df::t_c9b978222d3afa 49,370
+agentlens/obschema/ddl.sql
+  s_44239678e911df::t_2cbd2550ec825c 227
+  s_44239678e911df::t_866760fa5c158c 217-226,228-234,236
+deploy/blueprints/aivision.yaml
+  s_44239678e911df::t_84f3b4bba5f403 110-112,308-309,400-402,545-547
+  s_44239678e911df::t_7baa51d616fa11 354
+deploy/kubernetes/base/backend.yaml
+  s_44239678e911df::t_510e27cbf6e17a 32
+ai-vision/vfe/src/pages/diagnose/BadCasePage.tsx
+  s_44239678e911df::t_b0fd59fc374beb 3
+ai-vision/vfe/tests/frameworkQueries.test.ts
+  s_44239678e911df::t_907dfacc5df657 347
+  s_44239678e911df::t_d0c3196cd1bc24 124,126
+  s_44239678e911df::t_f18405361c71ee 21-22,42,101-123,125,127-154,680
+  s_44239678e911df::t_1aab628ec9d192 416-424
+  s_44239678e911df::t_f3e190ae169e30 635-637,641-643,668-673,675
+  s_44239678e911df::t_d1a7c5a848f363 667,674,676-679
+  s_44239678e911df::t_145ea70f0c20c7 155,681
+antcollector/processor/spaceauthprocessor/trace_deletion_gate.go
+  s_44239678e911df::t_3225626efe16d1 1-8,11-26,30-83
+  s_44239678e911df::t_005eabaf905d5a 9-10,27-29
+ai-vision/vfe/src/components/diagnose/job/TaskDetailDialog.tsx
+  s_44239678e911df::t_807db64659f45d 10,68,73-74,76-77,179-183,230-231,242,251-252
+  s_44239678e911df::t_db6cfec9defe03 232-233,253-255
+deploy/docker/compose.yaml
+  s_44239678e911df::t_de6eca2d216d16 19,28,46,90,99,117,136,144,271,273,276,348
+agentlens/tests/unit/service/test_trace_deletion.py
+  s_44239678e911df::t_cde2aec009b933 244-247,250
+  s_44239678e911df::t_cf597e4c9de087 1,3,279-304
+  s_44239678e911df::t_5dc0ce772778cc 108-115,121-126,136-139,148-168
+  s_44239678e911df::t_48beca852955c2 263,268
+  s_44239678e911df::t_23d8463a98860b 328-333
+  s_44239678e911df::t_a5cc71b6457c7a 235-242,264-267,269-270
+  s_44239678e911df::t_7db5c225a20978 179
+  s_44239678e911df::t_72f5804e9a7465 4,6,116-120,127-134,140-147
+  s_44239678e911df::t_5765038a1266b2 5,11,21-23,169-178,180-185,189,227-234,243,248-249,251-262,271-278
+  s_44239678e911df::t_b78e6b660fb2e4 2,7,12-18,20,68-70,83-93,98,104-106
+  s_44239678e911df::t_1f72aa8cd466a2 8-9,24-67
+  s_44239678e911df::t_6fbf3268006408 94-97
+  s_44239678e911df::t_6014ecad2cc273 135
+  s_44239678e911df::t_bbb9922819e872 305-327
+  s_44239678e911df::t_da02a5730404e2 19,71-82,99-103,107,202-226
+  s_44239678e911df::t_27f5ba6d8429fa 10,186-188,190-201
+deploy/all-in-one/main_test.go
+  s_44239678e911df::t_72a9faf50eff5c 6-7,12-29
+  s_44239678e911df::t_74922d504ebd62 30
+agentlens/tests/unit/infra/ob/test_native_migrations.py
+  s_44239678e911df::t_dea9f00bb9f4da 20,42
+agentlens/tests/unit/service/test_diagnosis_record_store.py
+  s_44239678e911df::t_624f2c00407edf 4,12,72
+  s_44239678e911df::t_728599df8ec051 66-71,73-93
+antcollector/processor/spaceauthprocessor/processor.go
+  s_44239678e911df::t_293f4113512fde 25,29,38-41,54,62-64,75,109,125,129-137,139,142,144-145,168-169
+  s_44239678e911df::t_92348f0b5c8bec 102-104,115-124,170
+  s_44239678e911df::t_87db92d1264779 24
+  s_44239678e911df::t_d20193b90b003c 126
+aivision-cli/blueprints/aivision.yaml
+  s_44239678e911df::t_1c34a31f779ef3 110-112,308-309,354,400-402,545-547
+aivision-cli/internal/deploy/runtime/app.go
+  s_44239678e911df::t_dc57467ba682ba 62
+  s_44239678e911df::t_a90a9bdfae1d05 63
+antcollector/exporter/boundedotlphttpexporter/exporter.go
+  s_44239678e911df::t_8ac3e8b9eaf676 1-2,14,35-41,98-100,114-161
+  s_44239678e911df::t_eb46f27104aef2 162
+aivision-cli/deploy/kubernetes/agentlens.yaml
+  s_44239678e911df::t_1c34a31f779ef3 32-33,43
+agentlens/src/agentlens/infra/ob/models.py
+  s_44239678e911df::t_2cbd2550ec825c 223
+  s_44239678e911df::t_866760fa5c158c 208-222,224-226
+antcollector/extension/aivisionauthextension/token.go
+  s_44239678e911df::t_87db92d1264779 30-39,103-108
+  s_44239678e911df::t_466a57231853da 109
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_44239678e911df::t_6d81f93cf65a0a 5,567,592,620,654,661-670,704-705,716,723-732,749-750,877-879,901-904,906,923-926,935,937,942,975,978-991,1026-1028,1034,1064
+  s_44239678e911df::t_3d7635034da3ed 650,711,755-757,1067-1080
+  s_44239678e911df::t_304c5e9cb07893 905,1029
+ai-vision/vfe/tests/e2e/nativeTraceSessionNavigation.spec.ts
+  s_44239678e911df::t_4f986ed4230eb3 97-118,130-140
+  s_44239678e911df::t_23120cec658b0b 119-129
+agentlens/src/agentlens/config.py
+  s_44239678e911df::t_fed5e2e441c12f 111
+  s_44239678e911df::t_3f1dccfced478a 112
+  s_44239678e911df::t_3553b33a401985 110
+ai-vision/vfe/src/components/diagnose/TraceDiagnosisPanel.tsx
+  s_44239678e911df::t_ee1115fe041d3d 196-197
+  s_44239678e911df::t_e77cfcb788be56 1,124,161-162,164-165,198,216,238-240,245-246,365-366,728-730,781
+  s_44239678e911df::t_5570d0932b361d 186-193,217-230,732-734
+  s_44239678e911df::t_b7070e8a454924 731
+deploy/docker/compose.external-oceanbase.yaml
+  s_44239678e911df::t_de6eca2d216d16 19,28,46,90,99,117,136,144,229,231,234,306
+ai-vision/vfe/src/components/diagnose/qualityApi.ts
+  s_44239678e911df::t_807db64659f45d 26-27,38-39
+deploy/all-in-one/main.go
+  s_44239678e911df::t_0b149137a1c1a0 340
+  s_44239678e911df::t_510e27cbf6e17a 329,355,394
+  s_44239678e911df::t_1c34a31f779ef3 353-354,356,358,392,395-397
+  s_44239678e911df::t_06d9d8a624254f 32-33,100-103
+  s_44239678e911df::t_dc5d5f49713444 328,357,393
+agentlens/src/agentlens/service/quick_runs.py
+  s_44239678e911df::t_dea9f00bb9f4da 538
+  s_44239678e911df::t_f78ca38e81dd04 51,257-263,458-462,496-501,639-641
+  s_44239678e911df::t_cde2aec009b933 41,540,645,688,697
+  s_44239678e911df::t_809dc77cdc7dd1 6,245-246,248-256,264-267,294-295,451,453-457,465,469,490,492-495,502-506,535-536,539,735-737
+  s_44239678e911df::t_bb3e3fbd5ab937 247,452
+  s_44239678e911df::t_c8a44c9c0e9fb6 463-464
+agentlens/tests/unit/test_sandbox_integrations.py
+  s_44239678e911df::t_dea9f00bb9f4da 995,997-998
+deploy/kubernetes/base/signoz.yaml
+  s_44239678e911df::t_510e27cbf6e17a 44,53
+deploy/docker/compose.seekdb.yaml
+  s_44239678e911df::t_de6eca2d216d16 21,30,48,92,101,119,138,146,309,311,314,386
+antcollector/conf/antcollectorsignoz/gateway.yaml
+  s_44239678e911df::t_6b3eab1aaf7ebf 58-59
+  s_44239678e911df::t_b3a90eb33ee0f8 60
+agentlens/src/agentlens/web/schemas/diagnosis_stats.py
+  s_44239678e911df::t_8b6bd4c2e94596 7,103-109
+  s_44239678e911df::t_494d8eea7867cc 100
+agentlens/src/agentlens/web/deps.py
+  s_44239678e911df::t_db91993edc97ff 27,42-43,48-49,150-156,207
+  s_44239678e911df::t_6014ecad2cc273 44,46-47
+  s_44239678e911df::t_fed5e2e441c12f 45
+antcollector/extension/aivisionauthextension/token_test.go
+  s_44239678e911df::t_62407d135f0479 83-94
+ai-vision/aivision-py-be/apps/core/views/langfuse_ingest.py
+  s_44239678e911df::t_2c66602ce489b4 1061,1068-1071
+agentlens/src/agentlens/web/routes/quick_runs.py
+  s_44239678e911df::t_edf116b3a9c532 23-29,37,97-100,109-110,142-143
+  s_44239678e911df::t_9839cd6b16f048 21,144-145,166-167
+aivision-cli/deploy/kubernetes/signoz.yaml
+  s_44239678e911df::t_1c34a31f779ef3 44,53
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_44239678e911df::t_8b8164497610f6 1601-1602
+ai-vision/vfe/src/components/diagnose/recordApi.ts
+  s_44239678e911df::t_8b8164497610f6 43-44,76-79
+agentlens/src/agentlens/infra/ob/trace_write_authority.py
+  s_44239678e911df::t_ab3769dae7d7d2 39-44
+  s_44239678e911df::t_2cbd2550ec825c 1-38,45-51
+ai-vision/aivision-py-be/apps/core/serializers.py
+  s_44239678e911df::t_2c66602ce489b4 256
+antcollector/exporter/boundedotlphttpexporter/scope.go
+  s_44239678e911df::t_f82d9eb9fbb9e8 1-37,41,47,52,54-92
+  s_44239678e911df::t_141e7243ad50d0 38-40,42-46,48-51,53
+ai-vision/vfe/src/components/traces-otel/api.ts
+  s_44239678e911df::t_38b2e5cb5d3a8c 265-266,273
+  s_44239678e911df::t_d1f2314ccbc89a 141-142,149,179,230,244-245,304-305,311
+ai-vision/vfe/tests/nativeTraceFilters.test.ts
+  s_44239678e911df::t_99e2d56428e60e 86
+ai-vision/aivision-py-be/apps/core/management/commands/backfill_diagnosis_run_schedules.py
+  s_44239678e911df::t_ef6d263ad5c3ad 14-17,19-27,29-30
+  s_44239678e911df::t_db359b2f328fad 18
+agentlens/src/agentlens/service/task_stats_store.py
+  s_44239678e911df::t_3ae7c247fc58c1 21-25
+  s_44239678e911df::t_064aa79fbb542a 277,311-321,380-381,407,420
+agentlens/src/agentlens/web/routes/diagnosis_stats.py
+  s_44239678e911df::t_494d8eea7867cc 14-15,19,31,48,57-62,73-74,78-83
+  s_44239678e911df::t_23d8463a98860b 75-77
+agentlens/src/agentlens/infra/ob/tables/task_table.py
+  s_44239678e911df::t_fed5e2e441c12f 283-300
+  s_44239678e911df::t_23d8463a98860b 89-105,108-113
+  s_44239678e911df::t_be7fb44add20e3 271-282
+  s_44239678e911df::t_cde2aec009b933 11,310,342
+  s_44239678e911df::t_494d8eea7867cc 106-107,114
+ai-vision/vfe/src/components/traces-otel/NativeSessionDetailPanel.tsx
+  s_44239678e911df::t_9107b0b3e42830 7-12,14,421,441,443,451,454-455,465-467,480-481,483-496,502-503,508-510,529,543,545,558,562-563,575,583,603,605,607-618,621-622,628-629,645,781-784
+  s_44239678e911df::t_2b3852f36400c3 13
+ai-vision/aivision-py-be/README.md
+  s_44239678e911df::t_1f9e6538225a26 121,133-134
+  s_44239678e911df::t_2b7239c1d8cfe7 122-132,135-148
+ai-vision/aivision-py-be/apps/core/tests/test_native_trace_deletion.py
+  s_44239678e911df::t_c8c52383b4de3a 231-232,292,302,384
+  s_44239678e911df::t_ab4f5e07148f53 2-3,6,9,15,22,101-108,110-111,113,115-129,133,139-148
+  s_44239678e911df::t_1f9e6538225a26 30-35,48-51,62-66,81-83,89-91,97-99,149-155,159-173,177,194-196,202-204,215-217,248-253,266,269-276,289-291,312-314,395-396
+  s_44239678e911df::t_d461a63957e317 7,12-14,16,18-21,24-29,228-230,233-238,247,267-268,277-288,298-301,303-304,307-311,315-327,332,381-383,385-394,397-404
+  s_44239678e911df::t_59042469ce43eb 254-255,265
+  s_44239678e911df::t_fc75b9afb31a08 293-297,305-306,330-331,363-364,375-378
+  s_44239678e911df::t_d914e7d8d46e53 370-372
+  s_44239678e911df::t_4bff403200eecf 156-158,174-176,256-264
+  s_44239678e911df::t_8261f7ec7bf6a4 109,114
+  s_44239678e911df::t_cec87471b49574 17,239-246,328-329,333-362,365-369,373-374,379-380
+  s_44239678e911df::t_387a5a3f0825ea 1,4-5,8,10-11,36-47,52-61,67-80,84-88,92-96,100,178-193,197-201,205-214,218-227
+  s_44239678e911df::t_ef6d263ad5c3ad 23,130-132,134-138
+  s_44239678e911df::t_2a98418969e542 112
+ai-vision/vfe/tests/frameworkDashboard.test.ts
+  s_44239678e911df::t_f0b09e251189f2 254
+ai-vision/vfe/src/agents/dashboards/framework/FrameworkDashboard.tsx
+  s_44239678e911df::t_6931d2f0fa3387 247,285,829,878,884,890,896,902,908,919,952,1004,1172,1181
+  s_44239678e911df::t_23120cec658b0b 876
+  s_44239678e911df::t_6e6f8c98526741 1,92,183-192,199-201,231-232,331,333-340,342,373-374,376,378,382,387-391,393-396,398,815,817,819-824,1221-1225
+  s_44239678e911df::t_7aa96982a690fc 20,45-50,193-196,202-203,215-229,236-240,243-244,246,814,816,818
+  s_44239678e911df::t_d7ae0a5ccb6f46 241,341,392,397
+ai-vision/aivision-py-be/apps/core/views/ingest_tokens.py
+  s_44239678e911df::t_94173984783e5b 81
+ai-vision/aivision-py-be/apps/core/services/ingest_token.py
+  s_44239678e911df::t_94173984783e5b 71,98-99
+agentlens/tests/unit/infra/ob/test_models.py
+  s_44239678e911df::t_dea9f00bb9f4da 22-23
+ai-vision/aivision-py-be/aivision_backend/settings.py
+  s_44239678e911df::t_94173984783e5b 119-121,132
+  s_44239678e911df::t_925b27f9e0c292 122
+ai-vision/aivision-py-be/apps/core/migrations/0044_trace_writer_recovery.py
+  s_44239678e911df::t_89c6f9310d0db6 1-29
+aivision-cli/deploy/kubernetes/gateway.yaml
+  s_44239678e911df::t_62d25fbb44583a 34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "124029419ee5403071caace84ee1167e72b51760",
+  "prompts": {},
+  "sessions": {
+    "s_44239678e911df": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24544-cc3c-7fe3-b169-6887160ff95f",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_005eabaf905d5a": 6,
+    "t_051cef384207fc": 6,
+    "t_064aa79fbb542a": 6,
+    "t_06d9d8a624254f": 6,
+    "t_0a88957159636e": 10,
+    "t_0b149137a1c1a0": 10,
+    "t_100c6c3bdbb205": 4,
+    "t_10961ba79bf462": 6,
+    "t_141e7243ad50d0": 6,
+    "t_1445d631c1b796": 6,
+    "t_152fd03d4943ac": 6,
+    "t_1784cc977e6afb": 6,
+    "t_1aab628ec9d192": 6,
+    "t_1c34a31f779ef3": 10,
+    "t_1f72aa8cd466a2": 6,
+    "t_1f9e6538225a26": 10,
+    "t_2252b6163cca31": 6,
+    "t_23120cec658b0b": 6,
+    "t_23d8463a98860b": 6,
+    "t_26b97bb5665fc6": 10,
+    "t_293f4113512fde": 6,
+    "t_2a46c64e27e235": 6,
+    "t_2a98418969e542": 11,
+    "t_2b7239c1d8cfe7": 10,
+    "t_2b9c0b18a2947f": 10,
+    "t_2bc0630a051020": 6,
+    "t_2c66602ce489b4": 10,
+    "t_2cbd2550ec825c": 6,
+    "t_2e6acad101661f": 6,
+    "t_2f8df4d04f3f72": 6,
+    "t_3225626efe16d1": 6,
+    "t_3553b33a401985": 6,
+    "t_387a5a3f0825ea": 8,
+    "t_38b2e5cb5d3a8c": 6,
+    "t_3ae7c247fc58c1": 10,
+    "t_3d7635034da3ed": 6,
+    "t_3d9358eceed97b": 6,
+    "t_3d96803523a236": 6,
+    "t_3df9a3f76dd92b": 6,
+    "t_3f1dccfced478a": 6,
+    "t_3f8cf501a0bd3e": 6,
+    "t_42697284472e8f": 6,
+    "t_466a57231853da": 6,
+    "t_46cb2d1998f301": 10,
+    "t_476c6cf2128ce9": 6,
+    "t_48beca852955c2": 6,
+    "t_494d8eea7867cc": 6,
+    "t_4bff403200eecf": 10,
+    "t_4e71330c373307": 6,
+    "t_4f4392f56e5ff7": 6,
+    "t_4f986ed4230eb3": 6,
+    "t_510e27cbf6e17a": 10,
+    "t_551cd008fe88e1": 6,
+    "t_5570d0932b361d": 6,
+    "t_5765038a1266b2": 6,
+    "t_59042469ce43eb": 10,
+    "t_5c74ee2245b316": 4,
+    "t_5dc0ce772778cc": 6,
+    "t_6014ecad2cc273": 6,
+    "t_61a32763a33034": 6,
+    "t_62407d135f0479": 6,
+    "t_624f2c00407edf": 6,
+    "t_63ccbf498cd2ae": 6,
+    "t_6931d2f0fa3387": 6,
+    "t_6b3eab1aaf7ebf": 6,
+    "t_6d81f93cf65a0a": 6,
+    "t_6dbb45e91493cf": 6,
+    "t_6e6f8c98526741": 6,
+    "t_6fbf3268006408": 10,
+    "t_71770c2699c69a": 10,
+    "t_72683a36c50957": 6,
+    "t_728599df8ec051": 6,
+    "t_72a9faf50eff5c": 6,
+    "t_72f5804e9a7465": 6,
+    "t_744757df565bd5": 6,
+    "t_757ee4418253e1": 3,
+    "t_7664bed77372e9": 6,
+    "t_7723e22c04c04f": 11,
+    "t_77ef7d864a15a4": 5,
+    "t_7aa96982a690fc": 6,
+    "t_7baa51d616fa11": 10,
+    "t_7bce44bcb68e50": 10,
+    "t_7db5c225a20978": 6,
+    "t_7e7bc89e7f5f75": 6,
+    "t_7f74ba75bee66e": 10,
+    "t_807db64659f45d": 6,
+    "t_809dc77cdc7dd1": 6,
+    "t_8261f7ec7bf6a4": 11,
+    "t_84f3b4bba5f403": 10,
+    "t_866760fa5c158c": 6,
+    "t_877ea81d314adb": 6,
+    "t_87db92d1264779": 6,
+    "t_883e2df0c2eaa5": 5,
+    "t_8a5f9a442b603a": 6,
+    "t_8ac3e8b9eaf676": 6,
+    "t_8b25401f8f9ea0": 6,
+    "t_8b6bd4c2e94596": 6,
+    "t_8b8164497610f6": 6,
+    "t_8b958c8ad635d4": 6,
+    "t_8d821db229af87": 6,
+    "t_8f3444d68a43be": 2,
+    "t_907dfacc5df657": 6,
+    "t_9107b0b3e42830": 6,
+    "t_9203a72c43eeb3": 6,
+    "t_922c9fade2ef45": 6,
+    "t_92348f0b5c8bec": 6,
+    "t_925b27f9e0c292": 10,
+    "t_931da31ecf2098": 10,
+    "t_94173984783e5b": 10,
+    "t_99d99af3409cbd": 6,
+    "t_99e2d56428e60e": 6,
+    "t_9e68585f5b7988": 6,
+    "t_9f499f29425ce8": 6,
+    "t_9fb8b25bc292dc": 10,
+    "t_a059683de95681": 10,
+    "t_a0874a6bbafee5": 6,
+    "t_a0d8eb51135f92": 10,
+    "t_a53ffceee1c4d0": 6,
+    "t_a569840f987374": 4,
+    "t_a591dce258034f": 6,
+    "t_a5cc71b6457c7a": 6,
+    "t_aade3db74b2640": 6,
+    "t_ab3769dae7d7d2": 6,
+    "t_ab4f5e07148f53": 11,
+    "t_b0fd59fc374beb": 6,
+    "t_b3a90eb33ee0f8": 6,
+    "t_b3d46da29ded54": 6,
+    "t_b78e6b660fb2e4": 6,
+    "t_bb3e3fbd5ab937": 6,
+    "t_bbb9922819e872": 6,
+    "t_bbce8883521c2b": 1,
+    "t_bcd31e7609b99a": 6,
+    "t_be7fb44add20e3": 6,
+    "t_c5411caa1f0504": 2,
+    "t_c54d4817704d2f": 6,
+    "t_c60dcce5dbeefd": 3,
+    "t_c6fe26b0f52614": 2,
+    "t_c8c52383b4de3a": 10,
+    "t_c9b978222d3afa": 10,
+    "t_cde2aec009b933": 6,
+    "t_cec87471b49574": 11,
+    "t_cf382981eac25d": 6,
+    "t_cf597e4c9de087": 6,
+    "t_d0c3196cd1bc24": 6,
+    "t_d1a7c5a848f363": 6,
+    "t_d1f2314ccbc89a": 6,
+    "t_d461a63957e317": 10,
+    "t_d71f3622a85b35": 6,
+    "t_d914e7d8d46e53": 11,
+    "t_da02a5730404e2": 6,
+    "t_db359b2f328fad": 11,
+    "t_db6cfec9defe03": 6,
+    "t_db91993edc97ff": 6,
+    "t_dc3bf0c07ffcf1": 1,
+    "t_dc57467ba682ba": 10,
+    "t_dc5d5f49713444": 6,
+    "t_de6eca2d216d16": 6,
+    "t_dea9f00bb9f4da": 6,
+    "t_df2cffec9dc62c": 6,
+    "t_df7200aeb4aed0": 10,
+    "t_dff7855c475931": 6,
+    "t_e1aba65cc5b89b": 6,
+    "t_e312aec1a4655f": 1,
+    "t_e3b1652748654f": 6,
+    "t_e3bb58aef527cc": 3,
+    "t_e52c501c89dfb3": 3,
+    "t_e77cfcb788be56": 6,
+    "t_e7efccba8bf77e": 6,
+    "t_e9467b8a73d691": 10,
+    "t_ecd0a645d1e186": 10,
+    "t_ed4c6c5267a185": 6,
+    "t_edf116b3a9c532": 6,
+    "t_ee1115fe041d3d": 6,
+    "t_ee63b7b2d79eee": 6,
+    "t_ef6d263ad5c3ad": 11,
+    "t_f0b09e251189f2": 6,
+    "t_f13db7db3d84a3": 6,
+    "t_f18405361c71ee": 6,
+    "t_f2248bd220892a": 6,
+    "t_f318661a139092": 1,
+    "t_f3e190ae169e30": 6,
+    "t_f731d62d159bb6": 6,
+    "t_f78ca38e81dd04": 6,
+    "t_f82d9eb9fbb9e8": 6,
+    "t_f9a9ae52825c6a": 6,
+    "t_fa1858c8dd1b5b": 6,
+    "t_fc75b9afb31a08": 11,
+    "t_fcc67e2786f3b5": 6,
+    "t_fdb1dd537a65f0": 2,
+    "t_fed5e2e441c12f": 6
+  }
+}
