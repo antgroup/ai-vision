@@ -21,12 +21,14 @@ import "context"
 // by the oceanbase exporter. Clients must never be able to set these; the
 // processor deletes any inbound copy before stamping the authenticated value.
 const (
-	TrustedSpaceIDKey      = "aivision.space.id"
-	TrustedOrgIDKey        = "aivision.org.id"
-	TrustedUserIDKey       = "aivision.user.id"
-	TrustedAgentIDKey      = "aivision.agent.id"
-	TrustedAgentProductKey = "aivision.agent.product"
-	TrustedKeyIDKey        = "aivision.ingest.key_id"
+	TrustedSpaceIDKey           = "aivision.space.id"
+	TrustedOrgIDKey             = "aivision.org.id"
+	TrustedUserIDKey            = "aivision.user.id"
+	TrustedAgentIDKey           = "aivision.agent.id"
+	TrustedAgentProductKey      = "aivision.agent.product"
+	TrustedKeyIDKey             = "aivision.ingest.key_id"
+	TrustedEvidencePublisherKey = "aivision.internal.evidence_publisher"
+	EvidenceSourceRefsKey       = "aivision.internal.source_refs"
 )
 
 // ClientSpaceIDKeys are the attribute names agents commonly use to self-report
@@ -42,16 +44,18 @@ var ClientIdentityKeys = []string{
 	"agent_id", "agent.id", "aivision.agent.id",
 	"agent_product", "agent.product", "aivision.agent.product",
 	"aivision.ingest.key_id",
+	TrustedOrgIDKey, TrustedEvidencePublisherKey,
 }
 
 // Claims is the authoritative identity resolved from a verified ingest token.
 type Claims struct {
-	SpaceID      string
-	OrgID        string
-	UserID       string
-	KeyID        string
-	AgentID      string
-	AgentProduct string
+	SpaceID           string
+	OrgID             string
+	UserID            string
+	KeyID             string
+	AgentID           string
+	AgentProduct      string
+	EvidencePublisher bool
 }
 
 type claimsCtxKey struct{}

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
 from agentlens.domain.check_evidence import CheckExamples, WindowChecks
 from agentlens.web.schemas.common import LocalDateTime
@@ -97,5 +97,13 @@ class DiagnosisTaskStats(BaseModel):
 
 
 class DiagnosisStatsResponse(BaseModel):
+    source_data_deleted_tasks: list[str] | None = None
     categories: list[DiagnosisCategoryDefinition]
     tasks: list[DiagnosisTaskStats] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler):
+        value = handler(self)
+        if self.source_data_deleted_tasks is None:
+            value.pop("source_data_deleted_tasks", None)
+        return value

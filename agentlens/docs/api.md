@@ -1276,6 +1276,33 @@ Master 推送任务给 Worker 执行。
 {"status": "noted", "task_uuid": "t-a1b2c3d4"}
 ```
 
+### POST /internal/trace-deletion/{action}
+
+The platform coordinates native Trace deletion using `prepare`, `withdraw`, and
+`release`. All three requests require the internal service token and the same
+`org_id`, `space_id`, `agent_id`, `request_id`, and `sources` list. Each source
+contains a canonical `trace_id` and the verified, non-reusable `source_id` returned
+by SigNoz for the command.
+
+`prepare` admits the deletion and records the affected task metadata. A competing
+writer returns `409 source_busy`. Unverifiable legacy evidence returns
+`409 trace_not_deletable`. The platform calls `withdraw` after the verified source
+transaction commits. The operation retires associated frozen selections and
+identifiable statistics while preserving execution status and timestamps.
+`release` closes the command after withdrawal or after cancellation before the
+source commit. Repeating withdrawal or release is safe for the same command and
+manifest. Task detail reports `source_data_deleted` when its content was retired.
+The diagnosis statistics API omits retired points and supplies their task IDs in
+`source_data_deleted_tasks`. A series reports retired successful tasks scheduled
+in the requested interval.
+
+Expired AgentLens writer leases are revoked only after SigNoz confirms that the
+same command holds the source gate. AgentLens checks the current writer authority
+in the transaction that publishes task counters or an exact selection. SigNoz
+checks the source gate and identity again when draining buffered evidence. A
+missing paired-store confirmation leaves the operation closed to recovery until
+the command state can be verified.
+
 ### GET /internal/config
 
 查看当前服务配置（敏感字段已脱敏）。

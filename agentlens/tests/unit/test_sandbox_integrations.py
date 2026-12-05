@@ -992,10 +992,10 @@ def test_readiness_probe_and_disable_do_not_expose_credentials(sandbox_sf, monke
         assert table.get_in_space(one.uuid, "s").status == SandboxStatus.DISABLED
 
 
-def test_canonical_schema_tracks_complete_sandbox_migration_head():
+def test_canonical_schema_tracks_sandbox_tables_before_current_head():
     ddl = (Path(__file__).resolve().parents[2] / "obschema/ddl.sql").read_text()
-    assert "VALUES ('012')" in ddl
-    assert ddl.index("CREATE TABLE `agentlens_sandbox_lease`") < ddl.index("VALUES ('012')")
+    assert "VALUES ('013')" in ddl
+    assert ddl.index("CREATE TABLE `agentlens_sandbox_lease`") < ddl.index("VALUES ('013')")
     for column in (
         "execution_snapshot",
         "judge_request_ledger",

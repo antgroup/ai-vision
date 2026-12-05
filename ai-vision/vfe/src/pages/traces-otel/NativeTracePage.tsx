@@ -2,7 +2,7 @@ import { TRACE_COLUMN_LABEL_KEYS } from "@/components/traces/shared/labels"
 import { TraceDisplaySwitch } from "@/components/traces/shared/TraceDisplaySwitch"
 import { TracePagination } from "@/agents/traces/TracePagination"
 import { setAgentProductInSearch } from "@/agents/lib/agentDashboardRoute"
-import { useState, useMemo, useEffect, useRef, useCallback } from "react"
+import { useState, useMemo, useEffect, useRef, useCallback, useId } from "react"
 import type { ReactElement, ReactNode } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -564,6 +564,7 @@ export default function NativeTracePage({
 
   const listWindow: TraceListWindow = [fromTimestamp, toTimestamp, refreshTick]
   const timeSelectionKey = listRefresh?.timeSelectionKey ?? pageTimeKey
+  const readId = useId()
   const buildTraceQueryKey = (
     searchValue: TraceSearchValue,
     targetPage: number
@@ -588,6 +589,7 @@ export default function NativeTracePage({
       listFilters.minDurationMs,
       listFilters.minSpanCount,
       listFilters.minTotalTokens,
+      readId,
       listWindow,
     ] as const
 
@@ -615,6 +617,7 @@ export default function NativeTracePage({
       listFilters.minDurationMs,
       listFilters.minTraceCount,
       listFilters.minTotalTokens,
+      readId,
       listWindow,
     ] as const
 
@@ -644,18 +647,27 @@ export default function NativeTracePage({
 
   const {
     data: sessionsData,
-    isLoading: sessionsLoading,
+    isLoading: sessionQueryLoading,
     isError: sessionsError,
     refetch: refetchSessions,
     fetchStatus: sessionFetchStatus,
+    dataUpdatedAt: sessionReadAt,
   } = useQuery<
     Awaited<ReturnType<typeof fetchNativeSessionList>> & {
       listWindow: TraceListWindow
     }
   >({
     queryKey: sessionQueryKey,
-    placeholderData: (previousData, previousQuery) =>
-      keepTraceListPage(sessionQueryKey, previousData, previousQuery?.queryKey),
+    placeholderData: (previousData, previousQuery) => {
+      const page = keepTraceListPage(
+        sessionQueryKey,
+        previousData,
+        previousQuery?.queryKey
+      )
+      return page?.data
+        ? { ...page, data: { ...page.data, data: [], facets: undefined } }
+        : undefined
+    },
     queryFn: async ({ signal }) => {
       ensureValidThresholds()
       const response = await fetchNativeSessionList(
@@ -689,24 +701,35 @@ export default function NativeTracePage({
       return { ...response, listWindow }
     },
     enabled: listEnabled && view === "session",
+    staleTime: 0,
+    gcTime: 0,
     refetchOnWindowFocus: false,
   })
 
   const {
     data,
-    isLoading,
+    isLoading: traceQueryLoading,
     isError: tracesError,
     error: tracesQueryError,
     refetch: refetchTraces,
     fetchStatus: traceFetchStatus,
+    dataUpdatedAt: traceReadAt,
   } = useQuery<
     Awaited<ReturnType<typeof fetchNativeTraceList>> & {
       listWindow: TraceListWindow
     }
   >({
     queryKey: traceQueryKey,
-    placeholderData: (previousData, previousQuery) =>
-      keepTraceListPage(traceQueryKey, previousData, previousQuery?.queryKey),
+    placeholderData: (previousData, previousQuery) => {
+      const page = keepTraceListPage(
+        traceQueryKey,
+        previousData,
+        previousQuery?.queryKey
+      )
+      return page?.data
+        ? { ...page, data: { ...page.data, data: [], facets: undefined } }
+        : undefined
+    },
     queryFn: async ({ signal }) => {
       ensureValidThresholds()
       const response = await fetchNativeTraceList(
@@ -723,10 +746,15 @@ export default function NativeTracePage({
       return { ...response, listWindow }
     },
     enabled: listEnabled && view === "trace",
+    staleTime: 0,
+    gcTime: 0,
     refetchOnWindowFocus: false,
     retry: (failureCount, error) =>
       !isTraceCapacityError(error) && failureCount < 1,
   })
+  const sessionsLoading =
+    sessionQueryLoading || sessionFetchStatus === "fetching"
+  const isLoading = traceQueryLoading || traceFetchStatus === "fetching"
 
   useTraceListRefresh({
     refresh: listRefresh,
@@ -846,7 +874,9 @@ export default function NativeTracePage({
     []
   )
 
-  const tracesResp = data?.data as NativeTraceListResponse | undefined
+  const tracesResp = (
+    tracesError || traceFetchStatus === "fetching" ? undefined : data?.data
+  ) as NativeTraceListResponse | undefined
   const facets: TraceFacets | undefined = tracesResp?.facets ?? undefined
   const needsEnvironmentFacets =
     tracesResp?.meta.environmentFacetsComplete === false
@@ -868,7 +898,12 @@ export default function NativeTracePage({
     isError: environmentFacetsError,
     refetch: refetchEnvironmentFacets,
   } = useTraceListDetailsQuery({
-    queryKey: ["nativeTraceEnvironmentFacets", environmentFacetScope],
+    queryKey: [
+      "nativeTraceEnvironmentFacets",
+      environmentFacetScope,
+      readId,
+      traceReadAt,
+    ],
     request: listWindow,
     queryFn: ({ signal }) => {
       ensureValidThresholds()
@@ -885,7 +920,10 @@ export default function NativeTracePage({
 
   // Session-level facets: from session list response
   const sessionFacets = useMemo(() => {
-    const resp = sessionsData?.data
+    const resp =
+      sessionsError || sessionFetchStatus === "fetching"
+        ? undefined
+        : sessionsData?.data
     return (
       resp?.facets ?? {
         env: undefined,
@@ -894,14 +932,14 @@ export default function NativeTracePage({
         tags: undefined,
       }
     )
-  }, [sessionsData?.data])
+  }, [sessionsData?.data, sessionsError, sessionFetchStatus])
 
-  const response = data?.data ?? null
+  const response = tracesResp ?? null
   const rawTraces = useMemo<NativeTraceListItem[]>(
     () => response?.data ?? [],
     [response]
   )
-  const meta = response?.meta
+  const meta = data?.data?.meta
 
   // Verified list previews avoid a second canonical IO scan for those rows.
   const previewMap = useMemo(() => {
@@ -934,18 +972,23 @@ export default function NativeTracePage({
         "listPreview",
         ...traceQueryKey.slice(0, -1),
         desensitized,
+        traceReadAt,
       ],
       request: [traceIds, traceIoWindow],
-      queryFn: () =>
-        fetchNativeTraceIOBatch(spaceId, {
-          traceIds,
-          preview_only: "1",
-          from: traceIoWindow[0],
-          to: traceIoWindow[1],
-          agent_product: agentProduct || undefined,
-          agent_uuid: agentUuid || undefined,
-          sourceSystem,
-        }),
+      queryFn: ({ signal }) =>
+        fetchNativeTraceIOBatch(
+          spaceId,
+          {
+            traceIds,
+            preview_only: "1",
+            from: traceIoWindow[0],
+            to: traceIoWindow[1],
+            agent_product: agentProduct || undefined,
+            agent_uuid: agentUuid || undefined,
+            sourceSystem,
+          },
+          signal
+        ),
       enabled:
         !!spaceId &&
         !thresholdErrors.length &&
@@ -980,12 +1023,15 @@ export default function NativeTracePage({
     [rawTraces, ioMap]
   )
 
-  const sessionResponse = sessionsData?.data ?? null
+  const sessionResponse =
+    sessionsError || sessionFetchStatus === "fetching"
+      ? null
+      : (sessionsData?.data ?? null)
   const rawSessions = useMemo<NativeSessionListItem[]>(
     () => sessionResponse?.data ?? [],
     [sessionResponse]
   )
-  const sessionMeta = sessionResponse?.meta
+  const sessionMeta = sessionsData?.data?.meta
 
   const sessionPreviewMap = useMemo(() => {
     const previews = new Map<
@@ -1015,18 +1061,23 @@ export default function NativeTracePage({
         "nativeSessionIOBatch",
         ...sessionQueryKey.slice(0, -1),
         desensitized,
+        sessionReadAt,
       ],
       request: [sessionIds, sessionIoWindow],
-      queryFn: () =>
-        fetchNativeSessionIOBatch(spaceId, {
-          sessionIds,
-          session_semantics: "canonical-trace-v1",
-          from: sessionIoWindow[0],
-          to: sessionIoWindow[1],
-          agent_product: agentProduct || undefined,
-          agent_uuid: agentUuid || undefined,
-          sourceSystem,
-        }),
+      queryFn: ({ signal }) =>
+        fetchNativeSessionIOBatch(
+          spaceId,
+          {
+            sessionIds,
+            session_semantics: "canonical-trace-v1",
+            from: sessionIoWindow[0],
+            to: sessionIoWindow[1],
+            agent_product: agentProduct || undefined,
+            agent_uuid: agentUuid || undefined,
+            sourceSystem,
+          },
+          signal
+        ),
       enabled:
         !!spaceId &&
         !thresholdErrors.length &&

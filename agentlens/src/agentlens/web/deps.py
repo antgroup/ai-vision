@@ -24,6 +24,7 @@ from agentlens.service.diagnosis_record_store import DiagnosisRecordStore
 from agentlens.service.inference.inference_proxy import InferenceProxyService
 from agentlens.service.ingest_exporter import make_ingest_exporter
 from agentlens.service.task_stats_store import TaskStatsStore
+from agentlens.service.trace_deletion import NativeTraceDeletion, make_trace_deletion
 
 
 @lru_cache(maxsize=1)
@@ -36,6 +37,14 @@ def _engine_factory():
     s = get_settings()
     eng = make_engine(s.ob_url, sql_log_enabled=s.ob_sql_log_enabled)
     return make_session_factory(eng)
+
+
+@lru_cache(maxsize=1)
+def get_native_trace_deletion() -> NativeTraceDeletion | None:
+    settings = get_settings()
+    if not settings.trace_deletion_epoch:
+        return None
+    return make_trace_deletion(settings, _engine_factory())
 
 
 def get_session() -> Iterator[Session]:
@@ -138,7 +147,13 @@ def get_record_store(
     dialect: ColumnDialectDep,
 ) -> DiagnosisRecordStore:
     s = get_settings()
-    return DiagnosisRecordStore(reader, writer, table=s.diagnosis_record_table, dialect=dialect)
+    return DiagnosisRecordStore(
+        reader,
+        writer,
+        table=s.diagnosis_record_table,
+        dialect=dialect,
+        trace_deletion=get_native_trace_deletion(),
+    )
 
 
 def get_task_stats_store(
@@ -189,4 +204,5 @@ def get_runner(
         task_stats_store=task_stats,
         self_uuid=settings.instance_uuid,
         session_factory=_engine_factory(),
+        trace_deletion=get_native_trace_deletion(),
     )

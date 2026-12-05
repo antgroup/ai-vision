@@ -295,6 +295,7 @@ class QuickOfflineTests(unittest.TestCase):
             receipts[job] = SimpleNamespace(
                 user_id=owner,
                 gmt_deleted=None,
+                provisioning_step="accepted",
                 space=space,
                 agent=agent,
                 job_uuid=job,

@@ -2,9 +2,12 @@ import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
+from agentlens.domain.errors import Conflict, ExternalUnavailable, Validation
+from agentlens.domain.trace_source import NativeTraceSource
 from agentlens.infra.antcollector import AntcollectorClient
 from agentlens.infra.ob.tables.dataset_table import DatasetTable
 from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
@@ -22,6 +25,7 @@ from agentlens.web.deps import (
     _engine_factory,
     get_antcollector_client,
     get_column_dialect,
+    get_native_trace_deletion,
     get_runtime,
     get_settings,
     get_signoz_client,
@@ -43,6 +47,61 @@ class NotifyPayload(BaseModel):
     task_uuid: str
 
 
+class TraceDeletionSource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    trace_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    source_id: str = Field(pattern=r"^[A-Za-z0-9._:-]{1,128}$")
+
+
+class TraceDeletionPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    org_id: str = Field(min_length=1, max_length=128)
+    space_id: str = Field(min_length=1, max_length=64)
+    agent_id: str = Field(min_length=1, max_length=64)
+    request_id: str = Field(pattern=r"^[A-Za-z0-9._:-]{1,128}$")
+    sources: list[TraceDeletionSource] = Field(max_length=1000)
+
+    def native_sources(self) -> list[NativeTraceSource]:
+        if self.org_id != get_settings().signoz_org_id:
+            raise Validation("invalid native Trace deletion organization")
+        try:
+            return [
+                NativeTraceSource(self.org_id, self.space_id, self.agent_id, **source.model_dump())
+                for source in self.sources
+            ]
+        except ValueError as exc:
+            raise Validation("invalid native Trace deletion manifest") from exc
+
+
+@router.post("/trace-deletion/{action}", response_model=None)
+def trace_deletion(
+    action: str,
+    payload: TraceDeletionPayload,
+    signoz: Annotated[SignozClient, Depends(get_signoz_client)],
+    dialect: Annotated[ColumnDialect, Depends(get_column_dialect)],
+):
+    if action not in {"prepare", "withdraw", "release"}:
+        raise HTTPException(status_code=404, detail="unsupported Trace deletion action")
+    deletion = get_native_trace_deletion()
+    if deletion is None:
+        raise ExternalUnavailable("diagnostic Trace deletion unavailable")
+    sources = payload.native_sources()
+    if not sources:
+        return {"status": "ok"}
+    try:
+        if action == "prepare":
+            deletion.prepare_copies(payload.request_id, sources, signoz, dialect)
+        elif action == "withdraw":
+            deletion.withdraw_copies(payload.request_id, sources)
+        else:
+            deletion.gate.release(payload.request_id, sources)
+    except Conflict as exc:
+        code = str(exc)
+        headers = {"Retry-After": "1"} if code == "source_busy" else {}
+        return JSONResponse({"code": code}, status_code=409, headers=headers)
+    return {"status": "ok"}
+
+
 def _make_runner(
     signoz: SignozClient,
     antcollector: AntcollectorClient,
@@ -62,6 +121,7 @@ def _make_runner(
             antcollector,
             table=settings.diagnosis_record_table,
             dialect=dialect,
+            trace_deletion=get_native_trace_deletion(),
         ),
         task_stats_store=TaskStatsStore(
             signoz,
@@ -72,6 +132,7 @@ def _make_runner(
         ),
         self_uuid=settings.instance_uuid,
         session_factory=_engine_factory(),
+        trace_deletion=get_native_trace_deletion(),
     )
 
 

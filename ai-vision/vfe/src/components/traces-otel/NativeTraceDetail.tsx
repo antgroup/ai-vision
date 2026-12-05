@@ -7,7 +7,7 @@ import {
 } from "@/components/product-guide/DemoControls"
 import { CostSummary } from "@/features/model-pricing/CostSummary"
 import { usePricingCurrency } from "@/features/model-pricing/PricingCurrency"
-import { useState, useMemo, useEffect, useRef, useCallback } from "react"
+import { useState, useMemo, useEffect, useRef, useCallback, useId } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import {
@@ -403,7 +403,14 @@ export function NativeTraceDetail({
   }, [])
 
   const queryClient = useQueryClient()
-  const { data, isLoading, error, isError } = useQuery({
+  const readId = useId()
+  const {
+    data,
+    isLoading: queryLoading,
+    isFetching,
+    error,
+    isError,
+  } = useQuery({
     queryKey: [
       "nativeTraceDetail",
       spaceId,
@@ -415,8 +422,9 @@ export function NativeTraceDetail({
       fromTimestamp,
       toTimestamp,
       contentMode,
+      readId,
     ],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       fetchNativeTraceDetail(spaceId, traceId!, {
         agentProduct,
         agentUuid,
@@ -424,8 +432,11 @@ export function NativeTraceDetail({
         to: toTimestamp,
         sourceSystem,
         mediaView: contentMode !== "raw",
+        signal,
       }),
     enabled: !externalTraceData && !!spaceId && !!traceId,
+    gcTime: 0,
+    staleTime: 0,
     refetchOnWindowFocus: false,
     retry: false,
   })
@@ -440,8 +451,10 @@ export function NativeTraceDetail({
     onClose()
   }, [permissionLost, queryClient, spaceId, userUuid, traceId, onClose])
 
+  const isLoading = !externalTraceData && (queryLoading || isFetching)
   const traceDetail =
-    externalTraceData ?? (!isError && data?.code === 0 ? data.data : null)
+    externalTraceData ??
+    (!isLoading && !isError && data?.code === 0 ? data.data : null)
   const spans = useMemo(() => traceDetail?.spans ?? [], [traceDetail])
   const sourceUnavailable =
     !externalTraceData &&
@@ -452,7 +465,8 @@ export function NativeTraceDetail({
     (isError
       ? statusCode === 404 ||
         (error instanceof ApiBusinessError && Number(error.code) === 3019)
-      : Number(data?.code) === 3019 || (!!traceDetail && spans.length === 0))
+      : !isLoading &&
+        (Number(data?.code) === 3019 || (!!traceDetail && spans.length === 0)))
   const tree = useMemo(() => buildSpanTree(spans), [spans])
   const rawSpanSearchMatches = useMemo(
     () =>

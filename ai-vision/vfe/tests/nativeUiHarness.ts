@@ -23,6 +23,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     useEffect: () => {},
     useLayoutEffect: () => {},
     useRef: () => ({ current: null }),
+    useId: () => "fixture-read",
   }
   const modules: Record<string, unknown> = {
     react: { ...react, default: react },

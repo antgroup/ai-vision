@@ -213,7 +213,7 @@ test("Framework default and closed refresh dispatch only metrics and recent oper
   }
 })
 
-test("Framework keeps the last successful overview during a rolling refresh without reusing it for a different selection", async () => {
+test("Framework keeps numeric overview values but withholds earlier evidence on refresh and error", async () => {
   const h = await setup()
   const selection = {
     timeRangePreset: "1h",
@@ -267,8 +267,8 @@ test("Framework keeps the last successful overview during a rolling refresh with
       trend().series.data.map((row: { input: number }) => row.input),
       [20]
     )
-    assert.equal(events().loading, false)
-    assert.match(h.element.textContent!, /previous-call/)
+    assert.equal(events().loading, true)
+    assert.doesNotMatch(h.element.textContent!, /previous-call/)
     assert.match(h.element.textContent!, /metrics.refreshingRetained/)
     await settle(() => {
       last("metrics").reject(new Error("refresh metrics failed"))
@@ -277,7 +277,7 @@ test("Framework keeps the last successful overview during a rolling refresh with
       )
     })
     assert.equal(count().value, 37)
-    assert.match(h.element.textContent!, /previous-call/)
+    assert.doesNotMatch(h.element.textContent!, /previous-call/)
     assert.match(h.element.textContent!, /metrics.refreshFailedRetained/)
 
     await h.render({ ...refreshed, timeRangePreset: "3h" })
@@ -503,7 +503,7 @@ async function settle(action: () => void) {
     })
   })
 }
-test("completed Session rows survive same-scope reopen, disappear while closed and never leak to another window", async () => {
+test("a Session table reopen fetches a fresh page and hides old rows until it completes", async () => {
   const h = await setup()
   try {
     await h.render()
@@ -517,7 +517,7 @@ test("completed Session rows survive same-scope reopen, disappear while closed a
     await h.render()
     assert.equal(h.requests.length, closedCount)
     await h.click("metrics.sessionStats")
-    assert.match(h.element.textContent!, /current-session/)
+    assert.doesNotMatch(h.element.textContent!, /current-session/)
     const beforeChange = h.requests.filter((r) => r.kind === "sessions").at(-1)!
     await h.render({ timeRange: { type: "absolute", from: 3000, to: 4000 } })
     assert.equal(beforeChange.signal.aborted, true)

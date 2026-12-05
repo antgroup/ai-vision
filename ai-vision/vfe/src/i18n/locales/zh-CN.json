@@ -1607,6 +1607,8 @@
     "overview": {
       "createPermissionRequired": "你没有当前空间的诊断任务管理权限，无法新建任务。",
       "loadError": "质量指标加载失败，请稍后重试",
+      "sourceDataDeleted": "源数据已删除",
+      "someSourceDataDeleted": "部分结果因源数据已删除而无法显示。",
       "selectJobFirst": "请先选择一个诊断任务",
       "diagnosisDelay": "诊断延迟约 {{offset}}",
       "guide": {

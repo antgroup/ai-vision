@@ -1615,6 +1615,8 @@
     "overview": {
       "createPermissionRequired": "You need diagnosis job management permission in this space to create a job.",
       "loadError": "Failed to load quality metrics; please retry later",
+      "sourceDataDeleted": "Source data deleted",
+      "someSourceDataDeleted": "Some results are unavailable because their source data was deleted.",
       "selectJobFirst": "Please select a diagnosis job first",
       "diagnosisDelay": "Diagnosis delay: about {{offset}}",
       "guide": {

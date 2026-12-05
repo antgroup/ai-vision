@@ -29,6 +29,8 @@ spec:
           ports: [{containerPort: 8081, name: http}]
           env:
             - {name: AGENTLENS_PORT, value: "8081"}
+            - {name: AIVISION_TRACE_DELETION_EPOCH, value: {{.AIVISION_TRACE_DELETION_EPOCH | quote}}}
+            - {name: SIGNOZ_INGEST_ENDPOINT, value: "http://signoz-ob:8080"}
             - {name: ANTCOLLECTOR_ENDPOINT, value: "http://antcollector-gw:4318/v1/traces"}
             - {name: AIVISION_INGEST_TOKEN_URL, value: "http://aivision-be:8001/api/internal/agentlens/ingest-tokens"}
             - {name: AGENTLENS_LOG_DIR, value: /var/log/agentlens}
@@ -38,6 +40,7 @@ spec:
                 configMapKeyRef: {name: aivision-runtime, key: SIGNOZ_ORG_ID}
           envFrom:
             - secretRef: {name: aivision-agentlens}
+            - secretRef: {name: aivision-trace-deletion, optional: true}
           startupProbe:
             httpGet: {path: /internal/healthz, port: http}
             failureThreshold: 120

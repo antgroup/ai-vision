@@ -1,11 +1,34 @@
 """Unified diagnosis statistics HTTP contract over TaskStats snapshots."""
 
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
 from agentlens.infra.antcollector import InMemoryAntcollectorClient
 from agentlens.service.task_stats_store import TaskStatsSnapshot, TaskStatsStore
+from agentlens.web.routes.diagnosis_stats import list_diagnosis_stats
+from agentlens.web.schemas.diagnosis_stats import DiagnosisStatsResponse
+
+
+def test_deleted_exact_stats_returns_gap_without_reading_telemetry():
+    job = SimpleNamespace(uuid="job")
+    task = SimpleNamespace(
+        uuid="task",
+        job_uuid=job.uuid,
+        execution_snapshot={"source_data_deleted": True},
+    )
+    response = list_diagnosis_stats(
+        diagnosers=None,
+        jobs=SimpleNamespace(get_by_uuid=lambda uuid: job),
+        task_stats=None,
+        tasks=SimpleNamespace(get_by_uuid=lambda uuid: task),
+        job_uuid=job.uuid,
+        task_uuid=task.uuid,
+    )
+    assert response.tasks == []
+    assert response.model_dump()["source_data_deleted_tasks"] == [task.uuid]
+    assert "source_data_deleted_tasks" not in DiagnosisStatsResponse(categories=[]).model_dump()
 
 
 def _job_params(job_uuid, **extra):

@@ -48,6 +48,7 @@ function setup({
   const notices: string[] = []
   const react = {
     ...require("react"),
+    useId: () => "fixture-trace-list-read",
     useState(initial: unknown) {
       const index = cursor++
       if (!(index in slots))
