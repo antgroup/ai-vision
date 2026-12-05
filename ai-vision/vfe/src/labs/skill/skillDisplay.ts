@@ -8,6 +8,8 @@ import type { SpanIOValue } from "@/components/traces-otel/spanIO"
 import type { OTelSpan } from "@/components/traces-otel/types"
 import { ARGUMENT_KEYS } from "@/labs/mcp/mcpDisplay"
 
+const HERMES_RELAY_SKILL_VIEW = "hermes_relay_skill_view"
+
 export interface SkillSpanInfo {
   name: string | null
   id: string | null
@@ -733,7 +735,12 @@ function inferredSkillEntry(
   attrs: Record<string, unknown>
 ): SkillEntryMatch | null {
   if (!isSkillToolSpan(attrs)) return null
-  if (typeof attrs["agentic.skill.file.action"] === "string") return null
+  if (
+    typeof attrs["agentic.skill.file.action"] === "string" ||
+    isHermesSkillView(attrs)
+  ) {
+    return null
+  }
   const toolName = (
     text(attrs, "gen_ai.tool.call.name") ??
     text(attrs, "agentic.tool.raw_name") ??
@@ -970,6 +977,8 @@ function skillReadOutcome(
   const codexShell = isCodexShell(span, attrs)
   const shell = isSkillShell(span, attrs)
   const reported = nativeSkillName(attrs)
+  if (reported && isHermesSkillView(attrs))
+    return skillToolOutcome(span, output)
   const entry = inferredSkillEntry(attrs)
   const derived = isTrue(attrs["agentic.tool.derived"])
   if (reported && entry?.name !== name && !shell) return null
@@ -1161,15 +1170,14 @@ export function resolveSkillDetailFields(
   attrs: Record<string, unknown>,
   linkedSkillName?: string
 ): SkillDetailFields | null {
-  const info =
-    resolveSkillSpanInfo(attrs) ??
-    (linkedSkillName
-      ? { name: linkedSkillName, id: null, derived: true }
-      : null)
+  const own = resolveSkillSpanInfo(attrs)
+  const info = linkedSkillName
+    ? { name: linkedSkillName, id: own?.id ?? null, derived: true }
+    : own
   if (!info) return null
   const matchedEntry = info.derived ? inferredSkillEntry(attrs) : null
   const entryReadPath =
-    matchedEntry && matchedEntry.name === info.name
+    matchedEntry && (linkedSkillName || matchedEntry.name === info.name)
       ? safeSkillFilePath(matchedEntry.path)
       : linkedSkillName
         ? "SKILL.md"
@@ -1245,27 +1253,11 @@ interface SkillRelatedSpans {
   read: OTelSpan | null
 }
 
-type SkillSpanLinks = Partial<Pick<OTelSpan, "links" | "trace_id" | "span_id">>
-
-function sameTraceLinkIds(span: SkillSpanLinks): string[] {
-  if (!span.trace_id || !Array.isArray(span.links)) return []
-  return span.links.flatMap((link) => {
-    if (!link || typeof link !== "object") return []
-    const value = link as Record<string, unknown>
-    const targetId = value.span_id ?? value.spanId
-    return (value.trace_id ?? value.traceId) === span.trace_id &&
-      typeof targetId === "string" &&
-      targetId
-      ? [targetId]
-      : []
-  })
-}
-
 function spansLinked(first: OTelSpan, second: OTelSpan): boolean {
   return (
     first.trace_id === second.trace_id &&
-    (sameTraceLinkIds(first).includes(second.span_id) ||
-      sameTraceLinkIds(second).includes(first.span_id))
+    (skillLinkTargetIds(first).has(second.span_id) ||
+      skillLinkTargetIds(second).has(first.span_id))
   )
 }
 
@@ -1282,7 +1274,54 @@ function reportedFileOwner(attrs: Record<string, unknown>) {
   return text(attrs, "gen_ai.skill.name") ?? text(attrs, "agentic.skill.name")
 }
 
-function linkedEntryRead(span: OTelSpan, call: OTelSpan, name: string) {
+function isHermesSkillView(attrs: Record<string, unknown>) {
+  return attrs["agentic.skill.invocation.source"] === HERMES_RELAY_SKILL_VIEW
+}
+
+function hermesSkillLoadNames(span: OTelSpan) {
+  const attrs = span.attributes ?? {}
+  const name = nativeSkillName(attrs)
+  if (
+    !name ||
+    !isHermesSkillView(attrs) ||
+    skillToolOutcome(span, skillReadOutput(attrs)) !== "ok"
+  ) {
+    return []
+  }
+  const requestedName = text(attrs, "agentic.skill.requested_name")
+  return requestedName && requestedName !== name
+    ? [name, requestedName]
+    : [name]
+}
+
+function producerLinksRead(
+  span: OTelSpan,
+  call: OTelSpan,
+  traceSpans: OTelSpan[],
+  sourceCallId: string
+) {
+  return (
+    span.trace_id === call.trace_id &&
+    resolveProducerRead(call, sourceCallId, (id) =>
+      id === span.span_id
+        ? span
+        : traceSpans.find(
+            (candidate) =>
+              candidate.span_id === id && candidate.trace_id === call.trace_id
+          )
+    ) === span
+  )
+}
+
+function linkedEntryRead(
+  span: OTelSpan,
+  call: OTelSpan,
+  name: string,
+  traceSpans: OTelSpan[]
+) {
+  const sourceCallId = producerReadCallId(call.attributes ?? {})
+  if (sourceCallId && producerLinksRead(span, call, traceSpans, sourceCallId))
+    return true
   const attrs = span.attributes ?? {}
   const owner = reportedFileOwner(attrs)
   const action = attrs["agentic.skill.file.action"]
@@ -1298,6 +1337,7 @@ function linkedEntryRead(span: OTelSpan, call: OTelSpan, name: string) {
   if (inferred) return inferred.name === name
   if (action === "read" && resource === "SKILL.md" && !nativeSkillName(attrs))
     return true
+  if (sourceCallId) return false
 
   const callAttrs = call.attributes ?? {}
   const loadId = text(callAttrs, "gen_ai.tool.call.id")
@@ -1323,6 +1363,22 @@ export function resolveSkillSpanDetail(
 ) {
   const attrs = span.attributes ?? {}
   const own = resolveSkillDetailFields(attrs)
+  const sourceCallId = text(attrs, "gen_ai.tool.call.id")
+  if (sourceCallId && isProducerRead(span, sourceCallId)) {
+    const catalogNames = new Set<string>()
+    for (const call of linkedSkillSpans(span, traceSpans)) {
+      const name = nativeSkillName(call.attributes)
+      if (
+        name &&
+        producerReadCallId(call.attributes ?? {}) === sourceCallId &&
+        producerLinksRead(span, call, traceSpans, sourceCallId)
+      ) {
+        catalogNames.add(name)
+      }
+    }
+    if (catalogNames.size === 1)
+      return resolveSkillDetailFields(attrs, [...catalogNames][0])
+  }
   if (own) return own
   const names = new Set<string>()
   for (const call of linkedSkillSpans(span, traceSpans)) {
@@ -1330,7 +1386,7 @@ export function resolveSkillSpanDetail(
     if (
       name &&
       !resolveSkillDetailFields(call.attributes ?? {})?.entryReadPath &&
-      linkedEntryRead(span, call, name)
+      linkedEntryRead(span, call, name, traceSpans)
     ) {
       names.add(name)
     }
@@ -1341,11 +1397,9 @@ export function resolveSkillSpanDetail(
 }
 
 /**
- * Evidence-based relations for the detail card. A file needs a direct span
- * link to the Skill call (or to the entry read shown) plus a reported or
- * shape-derived path; a file merely appearing in the same trace is not
- * related. An entry-file read explicitly linked to a call exposes the call's
- * files as well, since both are anchored to the same call.
+ * Prefer a direct span link and a reported or shape-derived path. Hermes
+ * reports the file's owning Skill, not a link: expose that read only when
+ * there is one matching successful Skill load under the same parent.
  */
 export function resolveSkillRelatedSpans(
   span: OTelSpan,
@@ -1362,31 +1416,61 @@ export function resolveSkillRelatedSpans(
             nativeSkillName(candidate.attributes) === name &&
             !resolveSkillDetailFields(candidate.attributes ?? {})
               ?.entryReadPath &&
-            linkedEntryRead(span, candidate, name)
+            linkedEntryRead(span, candidate, name, traceSpans)
         ) ?? null)
       : null
   const read =
     !isEntryRead && name
       ? (linked.find(
           (candidate) =>
-            linkedEntryRead(candidate, span, name) &&
+            linkedEntryRead(candidate, span, name, traceSpans) &&
             resolveSkillSpanDetail(candidate, traceSpans)?.info.name === name
         ) ?? null)
       : null
   const files = new Map<string, SkillRelatedFile>()
   const linkedIds = new Set(linked.map((candidate) => candidate.span_id))
+  const hermesOwners = new Set(hermesSkillLoadNames(span))
+  if (span.parent_span_id && hermesOwners.size) {
+    for (const candidate of traceSpans) {
+      if (
+        candidate.trace_id === span.trace_id &&
+        candidate.span_id !== span.span_id &&
+        candidate.parent_span_id === span.parent_span_id
+      ) {
+        for (const owner of hermesSkillLoadNames(candidate)) {
+          hermesOwners.delete(owner)
+        }
+      }
+    }
+  }
   for (const candidate of traceSpans) {
+    const candidateAttrs = candidate.attributes ?? {}
+    const owner = reportedFileOwner(candidateAttrs)
+    const hermesOwner =
+      owner &&
+      hermesOwners.has(owner) &&
+      span.parent_span_id &&
+      candidate.parent_span_id === span.parent_span_id &&
+      isHermesSkillView(candidateAttrs) &&
+      candidateAttrs["agentic.skill.file.action"] === "read"
+        ? owner
+        : null
     if (
       candidate.trace_id !== span.trace_id ||
       candidate.span_id === span.span_id ||
       files.has(candidate.span_id) ||
       candidate === call ||
       (!linkedIds.has(candidate.span_id) &&
+        !hermesOwner &&
         !(call && spansLinked(call, candidate)))
     ) {
       continue
     }
-    const file = skillFileCandidate(candidate, name, candidate === read)
+    const file = skillFileCandidate(
+      candidate,
+      hermesOwner ?? name,
+      candidate === read
+    )
     if (file) files.set(candidate.span_id, file)
   }
   if (isEntryRead) {
@@ -1451,6 +1535,7 @@ function skillFileCandidate(
 export interface CountedSkillSpans<T> {
   /** Skill spans that carry the usage count, in input order. */
   counted: T[]
+  linkedNames: Map<T, string>
   /** Failed reads kept as evidence outside usage metrics. */
   failedReads: T[]
   /** Skill names with a native, non-derived report anywhere in the window. */
@@ -1488,31 +1573,105 @@ function intervalsOverlap(
   return aStart <= bEnd && bStart <= aEnd
 }
 
+function producerReadCallId(attrs: Record<string, unknown>): string | null {
+  const callId = text(attrs, "gen_ai.tool.call.id")
+  const prefix = "skill-load-"
+  return attrs["gen_ai.tool.name"] === "Skill" &&
+    attrs["agentic.tool.raw_name"] === "read" &&
+    callId?.startsWith(prefix)
+    ? callId.slice(prefix.length) || null
+    : null
+}
+
+function hasSuccessfulOutcome(span: SkillOutcomeSpan) {
+  return (
+    resolveToolSpanOutcome(
+      span,
+      span.attributes?.["gen_ai.tool.call.result"] ??
+        span.attributes?.["langfuse.observation.output"]
+    ) === "ok"
+  )
+}
+
+function isProducerRead(span: SkillOutcomeSpan, sourceCallId: string) {
+  const attrs = span.attributes
+  return (
+    attrs?.["gen_ai.span.kind"] === "TOOL" &&
+    attrs["gen_ai.tool.name"] === "read" &&
+    attrs["agentic.tool.type"] === "builtin" &&
+    attrs["gen_ai.tool.call.id"] === sourceCallId &&
+    hasSuccessfulOutcome(span)
+  )
+}
+
+type SkillLinkedSpan = SkillOutcomeSpan &
+  Partial<Pick<OTelSpan, "trace_id" | "span_id" | "links">>
+
+function skillLinkTargetIds(marker: SkillLinkedSpan): Set<string> {
+  const targets = new Set<string>()
+  if (!marker.trace_id || !Array.isArray(marker.links)) return targets
+  for (const link of marker.links) {
+    if (!link || typeof link !== "object") continue
+    const value = link as Record<string, unknown>
+    const id = value.span_id || value.spanId
+    if (
+      (value.trace_id || value.traceId) === marker.trace_id &&
+      typeof id === "string" &&
+      id &&
+      id !== marker.span_id
+    ) {
+      targets.add(id)
+    }
+  }
+  return targets
+}
+
+function resolveProducerRead<T extends SkillLinkedSpan>(
+  marker: T,
+  sourceCallId: string,
+  find: (id: string) => T | undefined
+): T | null {
+  if (
+    !isTrue(marker.attributes?.["agentic.tool.derived"]) ||
+    !hasSuccessfulOutcome(marker)
+  )
+    return null
+  let read: T | null = null
+  for (const id of skillLinkTargetIds(marker)) {
+    const candidate = find(id)
+    if (!candidate || !isProducerRead(candidate, sourceCallId)) continue
+    if (read) return null
+    read = candidate
+  }
+  return read
+}
+
 /**
- * Usage merge over one window (mirrors the backend scan): each confirmed read
- * counts as one use, and a native period overlapping those reads
- * is the same usage (the plugin derives that period from the first read),
- * so it merges into the reads instead of counting twice. A native period
- * with no reads of its own still counts once. Recognition itself — tree
- * chips — is unaffected; only the counted list changes.
+ * Usage merge mirrors the backend scan without modifying either source span.
  */
 export function resolveCountedSkillSpans<
-  T extends SkillOutcomeSpan &
-    SkillSpanLinks & {
-      start_time_unix_nano?: string | null
-      end_time_unix_nano?: string | null
-    },
+  T extends SkillLinkedSpan & {
+    start_time_unix_nano?: string | null
+    end_time_unix_nano?: string | null
+  },
 >(spans: T[]): CountedSkillSpans<T> {
   const failedReads: T[] = []
   const derivedIntervals = new Map<string, [number, number][]>()
-  const namedLoads = new Set<string>()
-  const linkedEntries = new Set<string>()
-  const spanKey = (traceId: string, spanId: string, name: string) =>
-    JSON.stringify([traceId, spanId, name])
-  const recognized = []
+  const spansByTrace = new Map<string, Map<string, T>>()
+  const namedLoads = new Set<T>()
+  const recognized = new Map<
+    T,
+    { name: string; derived: boolean; native: boolean }
+  >()
   for (const span of spans) {
+    if (span.trace_id && span.span_id) {
+      const byId = spansByTrace.get(span.trace_id) ?? new Map<string, T>()
+      byId.set(span.span_id, span)
+      spansByTrace.set(span.trace_id, byId)
+    }
     const attrs = span.attributes
-    const info = attrs ? resolveSkillSpanInfo(attrs) : null
+    if (!attrs) continue
+    const info = resolveSkillSpanInfo(attrs)
     if (!info?.name) continue
     const usage = resolveSkillUsage(span, info.name)
     if (usage === "failedRead") {
@@ -1521,52 +1680,109 @@ export function resolveCountedSkillSpans<
     }
     if (usage === "unconfirmed") continue
     const native = Boolean(nativeSkillName(attrs))
-    recognized.push({ span, name: info.name, derived: info.derived, native })
-    if (native) {
-      if (
-        attrs &&
-        otelSkillLoadName(attrs) === info.name &&
-        span.trace_id &&
-        span.span_id
-      ) {
-        namedLoads.add(spanKey(span.trace_id, span.span_id, info.name))
-        for (const targetId of sameTraceLinkIds(span)) {
-          linkedEntries.add(spanKey(span.trace_id, targetId, info.name))
-        }
+    recognized.set(span, { name: info.name, derived: info.derived, native })
+    if (native && otelSkillLoadName(attrs) === info.name) namedLoads.add(span)
+  }
+
+  const mergedMarkers = new Set<T>()
+  const linkedNames = new Map<T, string>()
+  for (const [marker, { name, derived, native }] of recognized) {
+    if (
+      !native ||
+      !derived ||
+      namedLoads.has(marker) ||
+      !marker.trace_id ||
+      !Array.isArray(marker.links)
+    )
+      continue
+    const byId = spansByTrace.get(marker.trace_id)
+    const sourceCallId = producerReadCallId(marker.attributes ?? {})
+    if (sourceCallId) {
+      const read = resolveProducerRead(marker, sourceCallId, (id) =>
+        byId?.get(id)
+      )
+      if (read) {
+        mergedMarkers.add(marker)
+        linkedNames.set(read, name)
       }
       continue
     }
-    const intervals = derivedIntervals.get(info.name) ?? []
+    const matches = new Set<T>()
+    for (const id of skillLinkTargetIds(marker)) {
+      const read = byId?.get(id)
+      if (!read) continue
+      const info = recognized.get(read)
+      if (
+        info &&
+        !info.native &&
+        info.name === name &&
+        hasSuccessfulOutcome(read)
+      )
+        matches.add(read)
+    }
+    if (matches.size === 1) mergedMarkers.add(marker)
+  }
+
+  for (const [read, name] of linkedNames) {
+    recognized.set(read, { name, derived: true, native: false })
+  }
+  const ownedEntries = new Set<T>()
+  for (const load of namedLoads) {
+    if (!load.trace_id) continue
+    const byId = spansByTrace.get(load.trace_id)
+    const name = recognized.get(load)?.name
+    for (const id of skillLinkTargetIds(load)) {
+      const entry = byId?.get(id)
+      const info = entry && recognized.get(entry)
+      if (entry && info && !info.native && info.name === name)
+        ownedEntries.add(entry)
+    }
+  }
+  for (const [span, { name, native }] of recognized) {
+    if (native) continue
+    const byId = span.trace_id && spansByTrace.get(span.trace_id)
+    if (byId && namedLoads.size && !ownedEntries.has(span)) {
+      for (const id of skillLinkTargetIds(span)) {
+        const load = byId.get(id)
+        if (
+          load &&
+          namedLoads.has(load) &&
+          recognized.get(load)?.name === name
+        ) {
+          ownedEntries.add(span)
+          break
+        }
+      }
+    }
+    if (ownedEntries.has(span)) continue
+    const intervals = derivedIntervals.get(name) ?? []
     intervals.push(spanIntervalMs(span))
-    derivedIntervals.set(info.name, intervals)
+    derivedIntervals.set(name, intervals)
   }
   const counted: T[] = []
   const nativeSeen = new Set<string>()
-  for (const { span, name, derived, native } of recognized) {
+  for (const span of spans) {
+    const info = recognized.get(span)
+    if (!info || mergedMarkers.has(span) || ownedEntries.has(span)) continue
+    const { name, derived, native } = info
     if (native) {
       if (!derived) nativeSeen.add(name)
-      // Covered by a read of the same skill → same usage, drop the period.
       if (
-        span.attributes &&
-        !otelSkillLoadName(span.attributes) &&
-        (derivedIntervals.get(name) ?? []).some((interval) =>
-          intervalsOverlap(spanIntervalMs(span), interval)
+        !namedLoads.has(span) &&
+        !(derived && Array.isArray(span.links) && span.links.length)
+      ) {
+        const interval = spanIntervalMs(span)
+        if (
+          (derivedIntervals.get(name) ?? []).some((readInterval) =>
+            intervalsOverlap(interval, readInterval)
+          )
         )
-      )
-        continue
-    } else if (namedLoads.size && span.trace_id && span.span_id) {
-      const traceId = span.trace_id
-      if (
-        linkedEntries.has(spanKey(traceId, span.span_id, name)) ||
-        sameTraceLinkIds(span).some((targetId) =>
-          namedLoads.has(spanKey(traceId, targetId, name))
-        )
-      )
-        continue
+          continue
+      }
     }
     counted.push(span)
   }
-  return { counted, failedReads, nativeSeen }
+  return { counted, linkedNames, failedReads, nativeSeen }
 }
 
 export interface SkillMarkdownParts {

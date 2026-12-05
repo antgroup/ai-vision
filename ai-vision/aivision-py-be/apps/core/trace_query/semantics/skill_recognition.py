@@ -12,6 +12,8 @@ from typing import Literal
 
 from .tool_outcome import codex_shell_text, tool_span_outcome
 
+HERMES_RELAY_SKILL_VIEW = "hermes_relay_skill_view"
+
 # Span attribute variants written by the plugins, in probe order. Mirrors
 # ARGUMENT_KEYS in the frontend resolver.
 ARGUMENT_KEYS = (
@@ -549,7 +551,10 @@ def _path_reader_name(value: object, attributes: dict) -> str | None:
 
 
 def _inferred_skill_read(attributes: dict) -> tuple[str, bool] | None:
-    if isinstance(attributes.get("agentic.skill.file.action"), str):
+    if (
+        isinstance(attributes.get("agentic.skill.file.action"), str)
+        or attributes.get("agentic.skill.invocation.source") == HERMES_RELAY_SKILL_VIEW
+    ):
         return None
     possible = None
     for value in _argument_values(attributes):
@@ -728,6 +733,8 @@ def _skill_read_outcome(
     attributes = span["attributes"]
     if (reported and _otel_skill_load_name(attributes)) or not _is_skill_tool_span(attributes):
         return None
+    if reported and attributes.get("agentic.skill.invocation.source") == HERMES_RELAY_SKILL_VIEW:
+        return tool_span_outcome(span)
     codex_shell = _is_codex_shell(span, attributes, agent_product)
     shell = (
         codex_shell

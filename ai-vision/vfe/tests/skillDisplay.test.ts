@@ -145,9 +145,18 @@ test("a named OpenTelemetry load counts once and keeps its linked entry as evide
     links: [{ trace_id: "trace", span_id: "load" }],
   }
   const linkedLoad = { ...load, links: [{ traceId: "trace", spanId: "entry" }] }
+  const classifiedLoad = {
+    ...linkedLoad,
+    attributes: {
+      ...linkedLoad.attributes,
+      "agentic.tool.type": "skill",
+      "agentic.tool.derived": true,
+    },
+  }
   for (const [call, read] of [
     [load, linkedRead],
     [linkedLoad, entry],
+    [classifiedLoad, entry],
   ] as const) {
     const spans = [read, call]
     assert.deepEqual(resolveCountedSkillSpans(spans).counted, [call])
@@ -1218,6 +1227,96 @@ function linkedCallFixture() {
   return { call, read, reference, script, unlinked }
 }
 
+test("Hermes links explicitly owned companion reads without counting them as loads", () => {
+  const attributes = {
+    ...TOOL,
+    "agentic.skill.invocation.source": "hermes_relay_skill_view",
+    "gen_ai.tool.name": "skill_view",
+    "gen_ai.tool.call.result": '{"status":"success"}',
+    "output.value": "Plain text exported by Relay",
+  }
+  const load = {
+    trace_id: "trace-hermes",
+    span_id: "load",
+    parent_span_id: "turn",
+    name: "skill_view",
+    attributes: {
+      ...attributes,
+      "agentic.tool.type": "skill",
+      "agentic.tool.name": "weather",
+    },
+  }
+  const file = {
+    ...load,
+    span_id: "file",
+    attributes: {
+      ...attributes,
+      "gen_ai.skill.name": "weather",
+      "gen_ai.skill.resource.name": "references/weather.md",
+      "agentic.skill.file.action": "read",
+    },
+  }
+  const missing = {
+    ...load,
+    span_id: "missing",
+    status: { code: "OK", message: "" },
+    attributes: {
+      ...load.attributes,
+      "agentic.tool.name": "missing",
+      "gen_ai.tool.call.result": '{"status":"error","error":"Skill not found"}',
+    },
+  }
+  const otherTurn = { ...file, span_id: "other", parent_span_id: "other" }
+  const noOwner = {
+    ...file,
+    span_id: "no-owner",
+    attributes: { ...file.attributes, "gen_ai.skill.name": null },
+  }
+  const spans = [load, file, missing, otherTurn, noOwner]
+  assert.deepEqual(resolveCountedSkillSpans(spans).counted, [load])
+  assert.deepEqual(resolveCountedSkillSpans(spans).failedReads, [missing])
+  assert.deepEqual(
+    resolveSkillRelatedSpans(load, spans).files.map(
+      ({ span, path, result }) => [span.span_id, path, result]
+    ),
+    [["file", "references/weather.md", "ok"]]
+  )
+  assert.deepEqual(
+    resolveSkillRelatedSpans(load, [
+      ...spans,
+      { ...load, span_id: "duplicate" },
+    ]).files,
+    []
+  )
+  const aliasLoad = {
+    ...load,
+    attributes: {
+      ...load.attributes,
+      "agentic.skill.requested_name": "category/weather",
+    },
+  }
+  const aliasFile = {
+    ...file,
+    attributes: { ...file.attributes, "gen_ai.skill.name": "category/weather" },
+  }
+  assert.deepEqual(
+    resolveSkillRelatedSpans(aliasLoad, [aliasLoad, aliasFile]).files.map(
+      ({ span }) => span.span_id
+    ),
+    ["file"]
+  )
+  const conflictingLoad = {
+    ...aliasLoad,
+    span_id: "ambiguous-alias",
+    attributes: { ...aliasLoad.attributes, "agentic.tool.name": "other" },
+  }
+  assert.deepEqual(
+    resolveSkillRelatedSpans(aliasLoad, [aliasLoad, aliasFile, conflictingLoad])
+      .files,
+    []
+  )
+})
+
 test("detail rows read description, version and fingerprint from the gen_ai contract", () => {
   const { call } = linkedCallFixture()
   const fields = resolveSkillDetailFields(call.attributes)
@@ -1541,6 +1640,131 @@ test("a native period overlapping its reads merges into them", () => {
     ["r1", "r2", "r3", "r4"]
   )
   assert.deepEqual(nativeSeen, new Set(["typesafe-ai"]))
+})
+
+test("a derived Skill load merges with its linked read without time overlap", () => {
+  const read = {
+    ...skillRead("read", "weather", 0, 10),
+    trace_id: "trace",
+    status: { code: "OK", message: "" },
+  }
+  const independent = {
+    ...read,
+    ...skillRead("independent", "weather", 50, 10),
+  }
+  for (const [startMs, link] of [
+    [12, { trace_id: "trace", span_id: "read" }],
+    [10, { traceId: "trace", spanId: "read" }],
+  ] as const) {
+    const period = nativePeriod("load", "weather", 0, startMs)
+    const marker = {
+      ...period,
+      trace_id: "trace",
+      attributes: { ...period.attributes, "agentic.tool.derived": true },
+      links: [link],
+    }
+    assert.deepEqual(
+      resolveCountedSkillSpans([marker, read, independent]).counted,
+      [read, independent]
+    )
+  }
+})
+
+test("a linked Skill load stays separate from unrelated or failed reads", () => {
+  const read = {
+    ...skillRead("read", "weather", 0, 10),
+    trace_id: "trace",
+    status: { code: "OK", message: "" },
+  }
+  const period = nativePeriod("load", "weather", 0, 9)
+  const marker = {
+    ...period,
+    trace_id: "trace",
+    attributes: { ...period.attributes, "agentic.tool.derived": true },
+  }
+  for (const link of [
+    { trace_id: "other", span_id: "read" },
+    { trace_id: "trace", span_id: "missing" },
+  ]) {
+    const load = { ...marker, links: [link] }
+    assert.deepEqual(resolveCountedSkillSpans([read, load]).counted, [
+      read,
+      load,
+    ])
+  }
+  const load = { ...marker, links: [{ trace_id: "trace", span_id: "read" }] }
+  const other = { ...read, ...skillRead("read", "another-skill", 0, 10) }
+  assert.deepEqual(resolveCountedSkillSpans([other, load]).counted, [
+    other,
+    load,
+  ])
+  const failed = { ...read, status: { code: "ERROR", message: "read failed" } }
+  const result = resolveCountedSkillSpans([failed, load])
+  assert.deepEqual(result.counted, [load])
+  assert.deepEqual(result.failedReads, [failed])
+})
+
+test("an OpenClaw marker supplies the catalog name only for its verified source call", () => {
+  for (const args of [
+    '{"path":"/skills/atc-cli/SKILL.md"}',
+    '{"path":"/workspace/playbooks/atc/SKILL.md"}',
+    "[REDACTED]",
+  ]) {
+    const read = {
+      ...skillRead("read", "atc-cli", 0, 12),
+      trace_id: "trace",
+      status: { code: "OK", message: "" },
+      attributes: {
+        ...TOOL,
+        "gen_ai.tool.name": "read",
+        "gen_ai.tool.call.id": "call-1",
+        "gen_ai.tool.call.arguments": args,
+        "agentic.tool.type": "builtin",
+      },
+    }
+    const marker = {
+      ...nativePeriod("load", "atc", 0, 12),
+      trace_id: "trace",
+      status: read.status,
+      attributes: {
+        ...TOOL,
+        "agentic.tool.type": "skill",
+        "agentic.tool.name": "atc",
+        "agentic.tool.derived": true,
+        "agentic.tool.raw_name": "read",
+        "gen_ai.tool.name": "Skill",
+        "gen_ai.tool.call.id": "skill-load-call-1",
+      },
+      links: [{ trace_id: "trace", span_id: "read" }],
+    }
+    const result = resolveCountedSkillSpans([marker, read])
+    assert.deepEqual(result.counted, [read])
+    assert.equal(result.linkedNames.get(read), "atc")
+    assert.equal(read.attributes["gen_ai.tool.call.arguments"], args)
+    const detail = resolveSkillSpanDetail(read, [marker, read])
+    assert.equal(detail?.info.name, "atc")
+    assert.equal(
+      detail?.entryReadPath,
+      args.includes("atc-cli") ? "skills/atc-cli/SKILL.md" : "SKILL.md"
+    )
+
+    for (const unrelated of [
+      { ...read, trace_id: "other" },
+      { ...read, status: { code: "ERROR", message: "read failed" } },
+      {
+        ...read,
+        attributes: { ...read.attributes, "gen_ai.tool.call.id": "other" },
+      },
+    ]) {
+      const separate = resolveCountedSkillSpans([marker, unrelated])
+      assert.ok(separate.counted.includes(marker))
+      assert.equal(separate.linkedNames.size, 0)
+      assert.notEqual(
+        resolveSkillSpanDetail(unrelated, [marker, unrelated])?.info.name,
+        "atc"
+      )
+    }
+  }
 })
 
 test("a native period without reads of its own counts once", () => {
