@@ -1196,10 +1196,16 @@ export default function NativeTracePage({
   const activeRowCount =
     view === "trace" ? sortedTraces.length : sessions.length
   // Same-selection placeholder data retains pagination metadata only.
+  const hasPaginationMeta =
+    !!activeMeta &&
+    Number.isSafeInteger(activeMeta.totalItems) &&
+    activeMeta.totalItems > 0 &&
+    Number.isSafeInteger(activeMeta.totalPages) &&
+    activeMeta.totalPages > 0
   const showPagination =
     !thresholdErrors.length &&
     !activeListError &&
-    (activeListLoading ? !!activeMeta : activeRowCount > 0)
+    (activeListLoading ? hasPaginationMeta : activeRowCount > 0)
   const hasActiveContentSearch =
     (traceSearch.type === "input" || traceSearch.type === "output") &&
     traceSearch.keyword.trim().length > 0

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page, type Request } from "@playwright/test"
 import { guideAgent, guideFixture, guideTraceId } from "./productGuide.fixtures"
 import { mcpPage, prepare, trace, uiText } from "./traceLabs.fixtures"
 
@@ -377,6 +377,56 @@ function expectListScope(
     })
   }
 }
+
+test("SigNoz keeps pagination hidden while refreshing an empty Trace list", async ({
+  page,
+}) => {
+  await prepareRefreshPage(page, true)
+  const refreshReply = Promise.withResolvers<void>()
+  let listRequests = 0
+  await page.route("**/signoz/traces/list", async (route) => {
+    if (++listRequests === 2) await refreshReply.promise
+    await route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          data: [],
+          meta: { page: 1, limit: 20, totalPages: 1, totalItems: 0 },
+        },
+      },
+    })
+  })
+  const filters = new URLSearchParams({
+    spaceId: "space-a",
+    agent: "Codex",
+    agent_uuid: "agent",
+    source_system: "signoz",
+    ...fixedWindow,
+  })
+  try {
+    await page.goto(`/trace?${filters}`)
+    const list = page.locator('[data-product-guide="trace-list"]')
+    const empty = list.getByText(text("traceSearch.emptyRangeTitle"), {
+      exact: true,
+    })
+    const pagination = list.getByRole("navigation", {
+      name: text("dashboard.selectPage"),
+    })
+    await expect(empty).toBeVisible()
+    await expect(pagination).toHaveCount(0)
+
+    await page.clock.fastForward(refreshInterval)
+    await expect.poll(() => listRequests).toBe(2)
+    await expect(list).toHaveAttribute("data-guide-state", "loading")
+    await expect(pagination).toHaveCount(0)
+
+    refreshReply.resolve()
+    await expect(empty).toBeVisible()
+    await expect(pagination).toHaveCount(0)
+  } finally {
+    refreshReply.resolve()
+  }
+})
 
 for (const source of ["signoz", "langfuse"] as const) {
   test(`${source} auto and manual refresh advance rolling trace bounds`, async ({
@@ -1021,6 +1071,20 @@ for (const [source, view] of [
     const idsField = view === "trace" ? "traceIds" : "sessionIds"
     const first = Promise.withResolvers<void>()
     const second = Promise.withResolvers<void>()
+    const priorPage = Promise.withResolvers<void>()
+    const waitForPreviewCompletion = (id: string) => {
+      const matches = (request: Request) => {
+        if (!request.url().endsWith(`/${view}s/io`)) return false
+        const ids = request.postDataJSON()[idsField]
+        return ids.includes(id)
+      }
+      return Promise.race([
+        page.waitForEvent("requestfailed", matches),
+        page
+          .waitForResponse((response) => matches(response.request()))
+          .then((response) => response.finished()),
+      ])
+    }
     try {
       const fixture = await openTraceList(
         page,
@@ -1033,6 +1097,7 @@ for (const [source, view] of [
           beforeReply: async (ordinal) => {
             if (ordinal === 1) await first.promise
             if (ordinal === 2) await second.promise
+            if (source === "signoz" && ordinal === 3) await priorPage.promise
           },
         }
       )
@@ -1042,6 +1107,8 @@ for (const [source, view] of [
           exact: true,
         })
       await expect.poll(() => fixture.previewRequests.length).toBe(1)
+      const firstCompletion =
+        source === "signoz" ? waitForPreviewCompletion("list-result-1") : null
       await page.clock.fastForward(refreshInterval)
       await expect(resultRow(page, 2)).toBeVisible()
       await page.clock.fastForward(5_000)
@@ -1052,7 +1119,8 @@ for (const [source, view] of [
       }
       first.resolve()
       await expect.poll(() => fixture.finishedPreviews.has(1)).toBe(true)
-      if (source === "signoz") {
+      if (firstCompletion) {
+        await firstCompletion
         await expect(preview(1)).toHaveCount(0)
         await expect(preview(2)).toHaveCount(0)
       } else {
@@ -1069,30 +1137,57 @@ for (const [source, view] of [
       })
 
       if (source === "signoz") {
+        const currentCompletion = waitForPreviewCompletion("list-result-2")
         second.resolve()
+        await currentCompletion
         await expect(preview(2)).toBeVisible()
         await expect(preview(1)).toHaveCount(0)
+
+        await page
+          .getByRole("button", { name: text("common.refresh"), exact: true })
+          .click()
+        await expect(resultRow(page, 3)).toBeVisible()
+        await expect.poll(() => fixture.previewRequests.length).toBe(3)
+        const priorPageCompletion = waitForPreviewCompletion("list-result-3")
+        await expect(preview(3)).toHaveCount(0)
+
+        // Both pages contain recurringId. The newer page must keep its own IO.
+        await page.getByRole("link", { name: text("common.next") }).click()
+        await expect(resultRow(page, 4)).toBeVisible()
+        await expect(preview(4)).toBeVisible()
+        expect(fixture.listRequests.map(({ page }) => page)).toEqual([
+          1, 1, 1, 2,
+        ])
+        expect(fixture.previewRequests[3]).toMatchObject({
+          from: fixture.listRequests[3].from,
+          to: fixture.listRequests[3].to,
+          ids: expect.arrayContaining([recurringId, "list-result-4"]),
+        })
+        priorPage.resolve()
+        await expect.poll(() => fixture.finishedPreviews.has(3)).toBe(true)
+        await priorPageCompletion
+        await expect(preview(4)).toBeVisible()
+        await expect(preview(3)).toHaveCount(0)
+        return
       }
 
       // A new page can contain the same Trace and needs its own preview.
       await page.getByRole("link", { name: text("common.next") }).click()
       await expect(resultRow(page, 3)).toBeVisible()
       await expect(preview(3)).toBeVisible()
-      if (source === "langfuse") {
-        const lateReply = page.waitForResponse((response) => {
-          if (!response.url().endsWith(`/${view}s/io`)) return false
-          const ids = response.request().postDataJSON()[idsField]
-          return ids.includes("list-result-2")
-        })
-        second.resolve()
-        await (await lateReply).finished()
-      }
+      const lateReply = page.waitForResponse((response) => {
+        if (!response.url().endsWith(`/${view}s/io`)) return false
+        const ids = response.request().postDataJSON()[idsField]
+        return ids.includes("list-result-2")
+      })
+      second.resolve()
+      await (await lateReply).finished()
       await expect(preview(3)).toBeVisible()
       await expect(preview(2)).toHaveCount(0)
-      if (source === "signoz") await expect(preview(1)).toHaveCount(0)
     } finally {
       first.resolve()
       second.resolve()
+      priorPage.resolve()
     }
   })
 }
