@@ -79,11 +79,13 @@ def _verified_traces(provider, query, session_ids=()):
     wire = {key: params[key] for key in ("from", "to", "space_id", "user", "agent_product") if key in params}
     if query.agent_uuid:
         wire["agent_uuid"] = query.agent_uuid
+    # SigNoz requires unique Session IDs in the recovery filter.
+    session_ids = list(dict.fromkeys(session_ids))
     # Keep older valid requests with exceptionally large IDs on the unfiltered
     # stream instead of sending them beyond the data plane's parameter budget.
     if (0 < len(session_ids) <= 100 and all(session_ids)
             and all(len(identifier.encode("utf-8")) <= 1020 for identifier in session_ids)):
-        selected = {**wire, "session_id": list(session_ids)}
+        selected = {**wire, "session_id": session_ids}
         if len(urlencode(selected, doseq=True)) <= MAX_FILTER_QUERY_BYTES:
             wire = selected
     span_count = 0

@@ -100,6 +100,10 @@ class SessionCapacityRecoveryTests(SimpleTestCase):
             if self.recovery_status != 200:
                 return self.response(self.recovery_status)
             sessions = params.get("session_id", [])
+            self.assertEqual(
+                sessions, list(dict.fromkeys(sessions)),
+                "SigNoz recovery rejects duplicate session_id values",
+            )
             self.recovery_filters.append(sessions)
             footer = {**self.footer, "sessionIds": sessions} if sessions and self.footer is not None else self.footer
             frames = self.frames + ([footer] if footer is not None else [])
@@ -154,6 +158,16 @@ class SessionCapacityRecoveryTests(SimpleTestCase):
         self.assertEqual(io["inputValue"], self.details[0]["spans"][0]["attributes"]["langfuse.trace.input"])
         self.assertEqual(io["outputValue"], "last output")
         self.assertEqual(self.recovery_filters, [["conversation"]] * 3)
+
+    def test_io_recovery_deduplicates_session_ids_in_request_order(self):
+        ids = ["other", "conversation", "other", "conversation"]
+        query = SessionIOBatchQuery(self.space, None, self.params, ids)
+
+        result = self.provider.get_session_io_batch(query)
+
+        self.assertEqual(self.recovery_filters, [["other", "conversation"]])
+        self.assertEqual([item["id"] for item in result["data"]], ["other", "conversation"])
+        self.assertEqual(result["data"][1]["outputValue"], "last output")
 
     def test_incomplete_or_wrong_scope_stream_never_returns_a_page(self):
         valid = self.footer
