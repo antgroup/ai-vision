@@ -87,17 +87,22 @@ try {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   process.env.OBSERV_OPENCODE_STATE_DIR = directory;
-  writeFileSync(standaloneConfigPath, JSON.stringify({
+  const config = {
     enableTelemetry: true, collectionMode: mode, logDir: directory,
     otelExporter: { endpoint, protocol: 'http/json' },
     tracesConfig: { enabled: true, endpoint: `${endpoint}/v1/traces` },
     eventsConfig: { enabled: false }, metricsConfig: { enabled: false },
     log: { spans: { userPrompts: true, modelOutputs: true, toolDetails: true, toolOutputs: true } },
-  }));
+  };
+  writeFileSync(standaloneConfigPath, JSON.stringify(config));
+  const otherMode = mode === 'full' ? 'privacy' : 'full';
+  const otherConfigPath = join(directory, 'other-config.json');
+  writeFileSync(otherConfigPath, JSON.stringify({ ...config, collectionMode: otherMode }));
+
   let consumed!: () => void;
   const complete = new Promise<void>(resolve => { consumed = resolve; });
   let signal: AbortSignal | undefined;
-  const cleanup = await plugin.setup({
+  const opening = plugin.setup({
     location: { directory }, options: { standaloneConfigPath },
     event: { async *subscribe(options: { signal: AbortSignal; types: string[] }) {
       signal = options.signal;
@@ -112,10 +117,46 @@ try {
       }
     } },
   } as unknown as Parameters<typeof plugin.setup>[0]);
+
+  let blockedSubscriptions = 0;
+  const blockedDirectory = join(directory, 'blocked-workspace');
+  const blockedContext = {
+    location: { directory: blockedDirectory }, options: { standaloneConfigPath: otherConfigPath },
+    event: { subscribe() {
+      blockedSubscriptions++;
+      throw new Error('A workspace with incompatible settings must not subscribe');
+    } },
+  } satisfies Parameters<typeof plugin.setup>[0];
+  const conflict = assert.rejects(plugin.setup(blockedContext),
+    new RegExp(`collection mode conflict:.*${mode}.*${otherMode}`));
+  const cleanup = await opening;
+  await conflict;
+  await assert.rejects(plugin.setup(blockedContext), /collection mode conflict/);
+  assert.equal(await plugin.setup({ ...blockedContext, options: { ...blockedContext.options, enableTelemetry: false } }), undefined);
+  assert.equal(blockedSubscriptions, 0);
+
   assert.equal(typeof cleanup, 'function');
   await complete;
   await cleanup?.();
   assert.equal(signal?.aborted, true);
+
+  const sameModeDirectory = join(directory, 'compatible-workspace');
+  let compatibleConsumed!: () => void;
+  const compatibleComplete = new Promise<void>(resolve => { compatibleConsumed = resolve; });
+  const compatibleCleanup = await plugin.setup({
+    location: { directory: sameModeDirectory },
+    options: { standaloneConfigPath: otherConfigPath, collectionMode: mode },
+    event: { async *subscribe() {
+      try {
+        yield* events('compatible', sameModeDirectory, 'skill');
+      } finally {
+        compatibleConsumed();
+      }
+    } },
+  } as unknown as Parameters<typeof plugin.setup>[0]);
+  assert.equal(typeof compatibleCleanup, 'function');
+  await compatibleComplete;
+  await compatibleCleanup?.();
 
   const sessionSpans = (id: string) => spans.filter(span => attribute(span, 'gen_ai.conversation.id') === id);
   assert.equal(sessionSpans('foreign').length, 0);
@@ -149,6 +190,11 @@ try {
   assert.equal(calls.get('call-skill-fixture')?.parentSpanId, skillTurn.spanId);
   assert.equal(JSON.stringify(skillSpans).includes('fixture skill output'), mode === 'full');
   assert.doesNotMatch(JSON.stringify(skillSpans), /activation body|attachment body|cancelled prompt/);
+  const compatibleSpans = sessionSpans('compatible');
+  assert.equal(compatibleSpans.filter(span => attribute(span, 'agentic.tool.type') === 'skill').length, 3);
+  for (const content of ['fixture prompt', 'fixture skill output', 'fixture response']) {
+    assert.equal(JSON.stringify(compatibleSpans).includes(content), mode === 'full', content);
+  }
   assert.equal(sessionSpans('impostor').filter(span => attribute(span, 'agentic.tool.type') === 'skill').length, 0);
   const impostor = sessionSpans('impostor').find(span => attribute(span, 'gen_ai.tool.name') === 'skill');
   assert.ok(impostor);

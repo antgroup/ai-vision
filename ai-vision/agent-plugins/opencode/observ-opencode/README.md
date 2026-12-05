@@ -127,6 +127,10 @@ and resolved Skill attachments on delivered prompts. Each distinct native
 invocation counts separately; repeated delivery of the same signal does not.
 Skill activation outside a user turn is recorded as a standalone span. The
 adapter reuses the production OTLP exporters and Full/Privacy settings.
+Telemetry-enabled workspaces sharing one OpenCode process must resolve to the
+same collection mode. A workspace requesting a different mode is rejected
+before its event subscription starts. Use separate OpenCode server processes
+for Full and Privacy workspaces.
 The separate replay plugin and 1.x-only provider-wire diagnostics are not
 enabled by the 2.x entry. For 2.x, use `aiv connect opencode` or the manual
 registration above rather than the 1.x developer `make install ocd` target.

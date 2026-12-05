@@ -48,13 +48,9 @@ import { createFileTurnCounterStore } from './turn-counter-store.js';
  */
 function loadStandaloneConfig(standaloneConfigPath: string): Record<string, unknown> | undefined {
   try {
-    const parsed = loadStandaloneConfigFile(standaloneConfigPath);
-    if (parsed) {
-      log(`Loaded standalone config from ${standaloneConfigPath}`);
-      return parsed;
-    }
-  } catch (err) {
-    log(`WARNING: Failed to load standalone config from ${standaloneConfigPath}: ${err instanceof Error ? err.message : String(err)}`);
+    return loadStandaloneConfigFile(standaloneConfigPath);
+  } catch {
+    log('WARNING: Failed to load standalone OpenCode telemetry config');
   }
   return undefined;
 }
@@ -64,19 +60,18 @@ function loadStandaloneConfig(standaloneConfigPath: string): Record<string, unkn
 // runtime helper APIs in their dedicated config/core/http-runtime subpaths.
 export type { ObservOpencodeConfig, TelemetryRuntime };
 
-const HOOKS_CACHE_SLOT = Symbol.for('observ-opencode-loader.hooks.v1');
+const HOOKS_CACHE_SLOT = Symbol.for('observ-opencode-loader.hooks.v2');
 
 type ProductionHooks = Partial<ReturnType<typeof createHooks>>;
-type HooksCacheValue = ProductionHooks | Promise<ProductionHooks>;
-
-interface PluginGlobal {
-  [key: symbol]: HooksCacheValue | undefined;
+interface HooksCacheValue {
+  mode: ObservOpencodeConfig['collectionMode'];
+  hooks: Promise<ProductionHooks>;
 }
 
 type ProductionInput = Partial<Pick<PluginInput, 'client' | 'project' | 'directory' | 'worktree'>>;
 
-function pluginGlobal(): typeof globalThis & PluginGlobal {
-  return globalThis as typeof globalThis & PluginGlobal;
+function pluginGlobal(): typeof globalThis & { [HOOKS_CACHE_SLOT]?: HooksCacheValue } {
+  return globalThis as typeof globalThis & { [HOOKS_CACHE_SLOT]?: HooksCacheValue };
 }
 
 /**
@@ -95,45 +90,13 @@ function pluginGlobal(): typeof globalThis & PluginGlobal {
  * - `log.spans.*`: Content logging controls (see config.ts for details)
  *
  * @param input - Plugin input from OpenCode (contains session info)
- * @param options - Plugin configuration options
+ * @param config - Resolved workspace plugin configuration
  * @returns Hooks object with tool execution hooks
  */
 async function initializeObservOpencodePlugin(
   input: ProductionInput,
-  options?: Record<string, unknown>,
-  standaloneConfigPath = resolveStandaloneConfigPath(),
-): Promise<{ hooks: ProductionHooks; cache: boolean }> {
-  // Parse configuration — merge standalone JSON file with inline options.
-  // Standalone config (e.g. ~/.config/opencode/observ-opencode.json) provides
-  // user-level settings like ant.username. Inline options from the host take
-  // precedence via deep merge so that host-provided values win while
-  // preserving unset fields from the standalone file.
-  const standalone = loadStandaloneConfig(standaloneConfigPath);
-  const effectiveOptions = standalone
-    ? mergeConfigOptions(standalone, (options ?? {}) as Record<string, unknown>)
-    : (options ?? undefined);
-  const config = parseConfig(effectiveOptions);
-  initLogger(config.logDir, config.debug, config.collectionMode);
-
-  log('========== PLUGIN LOADED ==========');
-  log('Host options keys:', options ? Object.keys(options).join(', ') : '(none)');
-  log(`Standalone config path: ${standaloneConfigPath} (${standalone ? 'loaded' : 'not found'})`);
-  log('Standalone config keys:', standalone ? Object.keys(standalone).join(', ') : '(none)');
-  log('Input:', JSON.stringify({
-    hasClient: !!input?.client,
-    hasProject: !!input?.project,
-    directory: input?.directory,
-  }));
-  log(`Resolved plugin log directory: ${config.logDir}`);
-
-  log('Resolved telemetry config:', telemetryConfigLogSummary(config));
-
-  // Master switch check
-  if (!config.enableTelemetry) {
-    log('Telemetry disabled by config, returning empty hooks');
-    return { hooks: {}, cache: false };
-  }
-
+  config: ObservOpencodeConfig,
+): Promise<ProductionHooks> {
   const runtimeProfileLease = claimRuntimeProfile('production');
 
   log('Initializing telemetry plugin...');
@@ -166,7 +129,7 @@ async function initializeObservOpencodePlugin(
     log('Hooks created:', Object.keys(hooks));
     log('========== PLUGIN INITIALIZED ==========');
 
-    return { hooks, cache: true };
+    return hooks;
   } catch (error) {
     try {
       if (runtime) await runtime.shutdown();
@@ -180,29 +143,47 @@ async function initializeObservOpencodePlugin(
 
 /**
  * OpenCode Desktop may request the same plugin from multiple workspace
- * directories in one process. Share the first live runtime instead of
- * registering duplicate OpenTelemetry providers. Failed and disabled starts
- * are not retained, so a later valid configuration can retry initialization.
+ * directories in one process. Share the runtime only when the resolved modes
+ * agree, since collection mode is fixed by the process-wide providers.
  */
 export async function productionHooks(
   input: ProductionInput,
   options?: Record<string, unknown>,
-  standaloneConfigPath?: string,
+  standaloneConfigPath = resolveStandaloneConfigPath(),
 ): Promise<ProductionHooks> {
   const host = pluginGlobal();
-  if (!host[HOOKS_CACHE_SLOT]) {
-    const pending = initializeObservOpencodePlugin(input, options, standaloneConfigPath)
-      .then(({ hooks, cache }) => {
-        if (host[HOOKS_CACHE_SLOT] === pending) {
-          if (cache) host[HOOKS_CACHE_SLOT] = hooks;
-          else delete host[HOOKS_CACHE_SLOT];
-        }
-        return hooks;
-      }, error => {
-        if (host[HOOKS_CACHE_SLOT] === pending) delete host[HOOKS_CACHE_SLOT];
-        throw error;
-      });
-    host[HOOKS_CACHE_SLOT] = pending;
+  const standalone = loadStandaloneConfig(standaloneConfigPath);
+  const config = parseConfig(standalone ? mergeConfigOptions(standalone, options ?? {}) : options);
+  if (!config.enableTelemetry) return {};
+
+  const existing = host[HOOKS_CACHE_SLOT];
+  if (existing) {
+    if (existing.mode !== config.collectionMode) {
+      throw new Error(
+        `OpenCode telemetry collection mode conflict: this process is configured for ${existing.mode}, `
+        + `but this workspace requested ${config.collectionMode}. Use separate OpenCode processes for different modes.`,
+      );
+    }
+    return existing.hooks;
   }
-  return host[HOOKS_CACHE_SLOT];
+
+  initLogger(config.logDir, config.debug, config.collectionMode);
+  log('========== PLUGIN LOADED ==========');
+  log('Host options keys:', options ? Object.keys(options).join(', ') : '(none)');
+  log(`Standalone config path: ${standaloneConfigPath} (${standalone ? 'loaded' : 'not found'})`);
+  log('Standalone config keys:', standalone ? Object.keys(standalone).join(', ') : '(none)');
+  log('Input:', JSON.stringify({
+    hasClient: !!input?.client,
+    hasProject: !!input?.project,
+    directory: input?.directory,
+  }));
+  log(`Resolved plugin log directory: ${config.logDir}`);
+  log('Resolved telemetry config:', telemetryConfigLogSummary(config));
+
+  const hooks = initializeObservOpencodePlugin(input, config).catch(error => {
+    if (host[HOOKS_CACHE_SLOT]?.hooks === hooks) delete host[HOOKS_CACHE_SLOT];
+    throw error;
+  });
+  host[HOOKS_CACHE_SLOT] = { mode: config.collectionMode, hooks };
+  return hooks;
 }
