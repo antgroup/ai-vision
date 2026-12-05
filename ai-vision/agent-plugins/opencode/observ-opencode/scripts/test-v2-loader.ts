@@ -127,8 +127,10 @@ try {
       throw new Error('A workspace with incompatible settings must not subscribe');
     } },
   } satisfies Parameters<typeof plugin.setup>[0];
-  const conflict = assert.rejects(plugin.setup(blockedContext),
-    new RegExp(`collection mode conflict:.*${mode}.*${otherMode}`));
+  const conflict = assert.rejects(plugin.setup(blockedContext), {
+    message: `OpenCode telemetry collection mode conflict: this process is configured for ${mode}, `
+      + `but this workspace requested ${otherMode}. Use separate OpenCode processes for different modes.`,
+  });
   const cleanup = await opening;
   await conflict;
   await assert.rejects(plugin.setup(blockedContext), /collection mode conflict/);
