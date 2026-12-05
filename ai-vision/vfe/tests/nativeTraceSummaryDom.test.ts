@@ -246,12 +246,8 @@ test("actual list row and environment request use canonical values within the se
   )
   const cells = dataCells(document)
   assert.equal(cells[7].textContent, "local")
-  assert.match(
-    cells[4].textContent!,
-    /Known subtotal: 120 tokens; complete total unknown/
-  )
-  assert.match(cells[4].textContent!, /10 \/ 11 calls reported total tokens/)
-  assert.doesNotMatch(cells[4].textContent!, /999|100%/)
+  assert.match(cells[4].textContent!, /120 tokensKnown subtotal10\/11 reported/)
+  assert.doesNotMatch(cells[4].textContent!, /999|100%|calls reported/)
   assert.deepEqual(requests[0].filters, [
     { field: "environment", op: "=", value: "local" },
   ])
@@ -299,28 +295,28 @@ test("actual list row preserves unknown, reported zero, no calls, and nested amb
   for (const [fixture, required, forbidden] of [
     [
       traceEvidence(null, null, 0, 2, "usage_missing"),
-      /Complete total unknown.*0 \/ 2 calls reported total tokens/,
+      /Unknown.*0\/2 reported/,
       /Known subtotal|0 tokens/,
     ],
     [
       traceEvidence(120, 120, 2, 2),
-      /120 tokens.*2 \/ 2 calls reported total tokens/,
-      /Complete total unknown|Known subtotal|999/,
+      /^120 tokens$/,
+      /Unknown|Known subtotal|999|calls reported/,
     ],
     [
       traceEvidence(0, 0, 1, 1),
-      /0 tokens.*1 \/ 1 call reported total tokens/,
-      /Complete total unknown|Known subtotal/,
+      /^0 tokens$/,
+      /Unknown|Known subtotal|call reported/,
     ],
     [
       traceEvidence(null, 0, 1, 2, "usage_missing"),
-      /Known subtotal: 0 tokens.*1 \/ 2 calls reported total tokens/,
+      /0 tokens.*Known subtotal.*1\/2 reported/,
       /100%/,
     ],
     [
       traceEvidence(null, 40, 2, 2, "ambiguous_nested_generations"),
-      /Known subtotal: 40 tokens.*2 \/ 2 calls reported total tokens.*Reported values may overlap/,
-      /100%/,
+      /40 tokens.*Known subtotal.*Possible overlap/,
+      /100%|calls reported/,
     ],
     [traceEvidence(null, null, 0, 0), /^-$/, /Unknown|0 \/ 0|999/],
   ] as const) {
@@ -337,40 +333,55 @@ test("actual list row retains legacy numeric usage only without canonical eviden
       "attributes.gen_ai.usage.total_tokens": 999,
     }).document
   )[4]!.textContent!
-  assert.match(text, /Total tokens 999/)
+  assert.match(text, /^999 tokens$/)
   assert.doesNotMatch(text, /calls reported|Known subtotal/)
 })
 
-test("actual rows localize subtotal, reported calls, and overlap across supported locales", async () => {
-  for (const [locale, matches] of [
+test("actual rows localize compact token usage and reporting states", async () => {
+  for (const [locale, unit, subtotal, partial, overlap, unknown] of [
     [
       "en-US",
-      [
-        /Known subtotal/,
-        /2 \/ 2 calls reported total tokens/,
-        /Reported values may overlap/,
-      ],
+      "tokens",
+      "Known subtotal",
+      "3/5 reported",
+      "Possible overlap",
+      "Unknown",
     ],
-    [
-      "zh-CN",
-      [/已知小计/, /2 \/ 2 次调用已上报总 Token 数/, /上报用量可能重叠/],
-    ],
+    ["zh-CN", "Token", "已知小计", "已上报 3 / 5 次", "用量可能重叠", "未知"],
     [
       "ja-JP",
-      [
-        /既知の小計/,
-        /2 回中 2 回の呼び出しが合計トークン数を報告/,
-        /報告された利用量は重複する可能性があります/,
-      ],
+      "トークン",
+      "既知の小計",
+      "5 回中 3 回報告",
+      "重複の可能性あり",
+      "不明",
     ],
   ] as const) {
     await i18n.changeLanguage(locale)
-    const text = dataCells(
-      pageUi(traceEvidence(null, 40, 2, 2, "ambiguous_nested_generations"))
-        .document
-    )[4]!.textContent!
-    for (const pattern of matches) assert.match(text, pattern)
-    assert.doesNotMatch(text, /nativeSpanUsage\.|metrics\.framework\.|100%/)
+    for (const [fixture, expected] of [
+      [traceEvidence(123_542, 123_542, 5, 5), `123.5K ${unit}`],
+      [traceEvidence(123_542, 123_542, 3, 5), `123.5K ${unit}${partial}`],
+      [
+        traceEvidence(null, 123_542, 3, 5),
+        `123.5K ${unit}${subtotal}${partial}`,
+      ],
+      [
+        traceEvidence(null, 123_542, 5, 5, "ambiguous_nested_generations"),
+        `123.5K ${unit}${subtotal}${overlap}`,
+      ],
+      [traceEvidence(0, 0, 5, 5), `0 ${unit}`],
+      [
+        traceEvidence(null, null, 0, 5),
+        `${unknown}${i18n.t("nativeSpanUsage.partialCoverage", { reported: 0, total: 5 })}`,
+      ],
+    ] as const) {
+      const cell = dataCells(pageUi(fixture).document)[4]!
+      assert.equal(cell.textContent, expected)
+      assert.equal(
+        cell.querySelector("button")?.getAttribute("aria-label"),
+        i18n.t("nativeSpanUsage.breakdown")
+      )
+    }
   }
   await i18n.changeLanguage("en-US")
 })

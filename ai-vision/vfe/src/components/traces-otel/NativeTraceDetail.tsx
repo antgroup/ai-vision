@@ -97,10 +97,11 @@ import {
 } from "./traceProcessNavigation"
 import { TraceOverviewValue } from "./TraceOverviewValue"
 import { documentationUrl } from "@/lib/documentation"
-import { computeTraceUsage } from "./spanUsage"
+import { CompactTraceUsage } from "./CompactTraceUsage"
 import {
   getCanonicalTraceUsageSummary,
-  traceUsageText,
+  getLegacyTraceDetailUsageSummary,
+  traceUsageNotes,
   type TraceUsageSummary,
 } from "./traceUsage"
 import { formatDurationMs, parseTags, parseTimestampMs } from "./format"
@@ -719,8 +720,7 @@ export function NativeTraceDetail({
   const traceUsage = useMemo(() => {
     const canonical = getCanonicalTraceUsageSummary(traceDetail?.semantics)
     if (canonical) return canonical
-    const legacy = computeTraceUsage(spans)
-    return { ...legacy, hasUsage: legacy.totalTokens > 0, knownSubtotal: null }
+    return getLegacyTraceDetailUsageSummary(spans)
   }, [spans, traceDetail?.semantics])
 
   const traceName = rootSpan?.name || "Trace"
@@ -1243,8 +1243,10 @@ export function NativeTraceDetail({
                 <span className="max-w-full text-xs [overflow-wrap:anywhere] text-muted-foreground">
                   {t("traceLabels.spanCountValue", { count: spans.length })} ·{" "}
                   {totalDuration}
-                  {traceUsage.hasUsage && ` · ${traceUsageText(traceUsage, t)}`}
                 </span>
+                {traceUsage.hasUsage && (
+                  <CompactTraceUsage usage={traceUsage} />
+                )}
                 {sessionId && traceId && onNavigateToSession && (
                   <Tooltip>
                     <TooltipTrigger asChild>
@@ -1771,13 +1773,14 @@ function parseMaybeJsonArray(value: unknown): string[] | null {
 
 /** Unknown measurements stay distinct from reported zero in trace summaries. */
 function UsageBreakdown({ usage }: { usage: TraceUsageSummary }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const percentOf = (value: number | null) =>
     value !== null && usage.totalTokens !== null && usage.totalTokens > 0
       ? `${((value / usage.totalTokens) * 100).toFixed(2)}%`
       : null
   const countText = (value: number | null) =>
-    value === null ? t("metrics.framework.unknown") : value.toLocaleString()
+    value?.toLocaleString(i18n.resolvedLanguage) ??
+    t("metrics.framework.unknown")
   const cacheRows = [
     [
       t("nativeSpanUsage.cacheRead"),
@@ -1806,7 +1809,7 @@ function UsageBreakdown({ usage }: { usage: TraceUsageSummary }) {
         </span>
       </div>
       {cacheRows.map(([label, tokens, help]) =>
-        tokens !== null && tokens > 0 ? (
+        tokens !== null ? (
           <div
             key={label}
             className="flex items-center justify-between gap-3 pl-4"
@@ -1816,7 +1819,7 @@ function UsageBreakdown({ usage }: { usage: TraceUsageSummary }) {
             </span>
             <span className="flex shrink-0 items-center gap-2 font-mono text-xs text-muted-foreground tabular-nums">
               <span className="min-w-16 text-right whitespace-nowrap">
-                {tokens.toLocaleString()}
+                {countText(tokens)}
               </span>
             </span>
           </div>
@@ -1848,13 +1851,19 @@ function UsageBreakdown({ usage }: { usage: TraceUsageSummary }) {
           </span>
         </span>
       </div>
-      {(usage.knownSubtotal !== null ||
-        usage.reportedCalls !== undefined ||
-        usage.unknownReason === "ambiguous_nested_generations") && (
+      {usage.knownSubtotal !== null && (
         <p className="text-xs text-muted-foreground">
-          {traceUsageText(usage, t)}
+          {t("metrics.framework.knownSubtotal", {
+            count: usage.knownSubtotal,
+            tokens: countText(usage.knownSubtotal),
+          })}
         </p>
       )}
+      {traceUsageNotes(usage, t).map((note) => (
+        <p key={note} className="text-xs text-muted-foreground">
+          {note}
+        </p>
+      ))}
     </div>
   )
 }
@@ -2147,9 +2156,7 @@ function TracePreview({
             <span className="shrink-0 whitespace-nowrap">
               {t("traceLabels.usage")}:
             </span>
-            <span className="font-mono tabular-nums">
-              {traceUsageText(usageSummary, t)}
-            </span>
+            <CompactTraceUsage usage={usageSummary} showDetails={false} />
           </Badge>
         )}
         {semantics && (

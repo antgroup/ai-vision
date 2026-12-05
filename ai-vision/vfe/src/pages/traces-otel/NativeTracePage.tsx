@@ -52,9 +52,10 @@ import type {
   NativeTraceListResponse,
 } from "@/components/traces-otel/types"
 import {
-  getCanonicalTraceUsageSummary,
-  traceUsageText,
+  getSessionListUsageSummary,
+  getTraceListUsageSummary,
 } from "@/components/traces-otel/traceUsage"
+import { CompactTraceUsage } from "@/components/traces-otel/CompactTraceUsage"
 import { TRACE_LIST_FIELDS } from "@/components/traces-otel/types"
 import {
   getNativeTraceIOPreview,
@@ -64,7 +65,6 @@ import {
   formatNanoTimestamp,
   formatNanoDuration,
   formatWholeSecondNanoDuration,
-  formatUsage,
   extractMessageContent,
   isVisibleTraceTag,
   parseTags,
@@ -2240,7 +2240,8 @@ function TraceRow({
     | undefined
   const tags = parseTags(trace["attributes.langfuse.trace.tags"])
   const env = trace.environment
-  const usage = getCanonicalTraceUsageSummary(trace)
+  const usage = getTraceListUsageSummary(trace)
+  const emptyUsageText = trace.usage ? "-" : t("traceLabels.unknown")
   const timestampDisplay = formatNanoTimestamp(
     trace.start_time_unix_nano,
     i18n?.resolvedLanguage
@@ -2306,11 +2307,11 @@ function TraceRow({
         </div>
         {(sortField === "total_tokens" || sortField === "duration_ms") && (
           <div className="mt-1 text-xs text-muted-foreground tabular-nums md:hidden">
-            {sortField === "total_tokens"
-              ? typeof usage?.totalTokens === "number"
-                ? t("traceLabels.tokenCountValue", { count: usage.totalTokens })
-                : t("metrics.framework.totalUnknown")
-              : latencyDisplay}
+            {sortField === "total_tokens" ? (
+              <CompactTraceUsage usage={usage} showDetails={false} />
+            ) : (
+              latencyDisplay
+            )}
           </div>
         )}
       </td>
@@ -2376,38 +2377,13 @@ function TraceRow({
       <td
         className={`px-3 align-top font-mono text-xs whitespace-nowrap text-foreground ${cellPadding}`}
       >
-        {usage ? (
-          <div className="max-w-80 min-w-56 whitespace-normal">
-            {usage.hasUsage ? (
-              <>
-                <div>{traceUsageText(usage, t)}</div>
-                <div className="mt-1 text-muted-foreground">
-                  {t("nativeSpanUsage.input")}:{" "}
-                  {usage.inputTokens?.toLocaleString() ??
-                    t("traceLabels.unknown")}
-                  {" · "}
-                  {t("nativeSpanUsage.output")}:{" "}
-                  {usage.outputTokens?.toLocaleString() ??
-                    t("traceLabels.unknown")}
-                </div>
-              </>
-            ) : (
-              "-"
-            )}
-          </div>
-        ) : (
-          formatUsage(
-            trace["attributes.gen_ai.usage.input_tokens"],
-            trace["attributes.gen_ai.usage.output_tokens"],
-            trace["attributes.gen_ai.usage.total_tokens"],
-            {
-              input: t("nativeSpanUsage.input"),
-              output: t("nativeSpanUsage.output"),
-              total: t("nativeSpanUsage.total"),
-              unknown: t("traceLabels.unknown"),
-            }
-          )
-        )}
+        <div className="max-w-80 min-w-32 whitespace-normal">
+          {usage.hasUsage ? (
+            <CompactTraceUsage usage={usage} />
+          ) : (
+            emptyUsageText
+          )}
+        </div>
       </td>
       <td
         className={`px-3 text-center align-top text-foreground ${cellPadding}`}
@@ -2488,6 +2464,7 @@ function SessionRow({
   ioLoading: boolean
 }) {
   const { t, i18n } = useTranslation()
+  const usage = getSessionListUsageSummary(session)
   const start = session.start_time_unix_nano
   const end = session.end_time_unix_nano ?? undefined
   const duration = formatNanoDuration(start, end)
@@ -2575,12 +2552,12 @@ function SessionRow({
       <td
         className={`px-3 align-top whitespace-nowrap text-foreground ${cellPadding}`}
       >
-        <div className="max-w-80 min-w-56 whitespace-normal">
-          <div>
-            {session.total_tokens === null || session.total_tokens === undefined
-              ? t("traceLabels.unknown")
-              : Intl.NumberFormat().format(session.total_tokens)}
-          </div>
+        <div className="max-w-80 min-w-32 whitespace-normal">
+          {usage.hasUsage ? (
+            <CompactTraceUsage usage={usage} />
+          ) : (
+            t("traceLabels.unknown")
+          )}
         </div>
       </td>
       <td className={`px-3 align-top whitespace-nowrap ${cellPadding}`}>

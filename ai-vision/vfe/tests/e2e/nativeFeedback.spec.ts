@@ -77,7 +77,9 @@ for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
         .filter({ hasText: /120/ })
       await expect(summary).toHaveCount(1)
       await expect(summary).toContainText(
-        language === "ja-JP" ? "3 回中 2 回" : "2 / 3"
+        uiText(language, "nativeSpanUsage.partialCoverage")
+          .replace("{{reported}}", "2")
+          .replace("{{total}}", "3")
       )
       await expect(summary).not.toContainText("100%")
       // Wrapped text must fit inside the badge, including its fixed-height base.
@@ -145,14 +147,24 @@ for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
 }
 
 for (const [name, total, subtotal, reported, expected] of [
-  ["missing", null, null, 0, /Complete total unknown.*0 \/ 3 calls/],
-  ["reported zero", 0, 0, 3, /0 tokens.*3 \/ 3 calls/],
+  ["missing", null, null, 0, /Unknown.*0\/3 reported/],
+  ["reported zero", 0, 0, 3, /0 tokens$/],
 ] as const) {
   test(`usage ${name} keeps its meaning`, async ({ page }) => {
     await prepare(page)
     await publicTrace(page, detail(total, subtotal, reported))
     await expect(
-      page.locator('[data-slot="badge"]').filter({ hasText: /calls reported/ })
+      page.locator('[data-slot="badge"]').filter({
+        hasText: uiText("en-US", "traceLabels.usage"),
+      })
     ).toHaveText(expected)
+    await page
+      .getByRole("button", {
+        name: uiText("en-US", "nativeSpanUsage.breakdown"),
+      })
+      .focus()
+    await expect(page.locator('[data-slot="tooltip-content"]')).toContainText(
+      `${reported} / 3 calls reported total tokens`
+    )
   })
 }

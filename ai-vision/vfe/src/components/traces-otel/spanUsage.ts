@@ -14,7 +14,7 @@ export type ReportedSpanUsage = {
   [Key in keyof SpanUsage]: number | null
 }
 
-function measurementNumber(value: unknown): number | null {
+export function measurementNumber(value: unknown): number | null {
   if (typeof value === "number")
     return Number.isFinite(value) && value >= 0 ? value : null
   if (typeof value === "string" && value.trim()) {
@@ -283,16 +283,19 @@ export function computeTraceUsage(spans: OTelSpan[]): SpanUsage {
 }
 
 /** Compact token count in the LangSmith style: 289 / 161.3K / 2.4M. */
-export function formatTokenCount(count: number): string {
-  if (!Number.isFinite(count) || count <= 0) return "0"
+export function formatTokenCount(count: number | null | undefined): string {
+  if (
+    count === null ||
+    count === undefined ||
+    !Number.isFinite(count) ||
+    count < 0
+  )
+    return "-"
   if (count < 1000) return String(Math.round(count))
-  if (count < 1_000_000) return `${trimFraction(count / 1000)}K`
-  if (count < 1_000_000_000) return `${trimFraction(count / 1_000_000)}M`
-  return `${trimFraction(count / 1_000_000_000)}B`
-}
-
-function trimFraction(value: number): string {
-  return value.toFixed(1).replace(/\.0$/, "")
+  // Promote values that round to 1,000 in the smaller unit.
+  if (count < 999_950) return `${Math.round(count / 100) / 10}K`
+  if (count < 999_950_000) return `${Math.round(count / 100_000) / 10}M`
+  return `${Math.round(count / 100_000_000) / 10}B`
 }
 
 /** Model resolved for the span, preferring the response model. */
