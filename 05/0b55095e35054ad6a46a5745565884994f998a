@@ -1,0 +1,26 @@
+ai-vision/aivision-py-be/apps/core/views/labs_skill.py
+  s_4e97b83cd846e3::t_4295269a70d8b1 228,230-232,236-238,553,562-572,574-577,580,595
+  s_4e97b83cd846e3::t_738ce93b1e42e1 573,578-579
+ai-vision/aivision-py-be/apps/core/tests/test_labs_skill.py
+  s_4e97b83cd846e3::t_b3ff385e59c2b0 1701-1706,1716-1720,1726-1729,1734,1736-1737,1739-1771
+  s_4e97b83cd846e3::t_738ce93b1e42e1 1707-1715,1721-1725,1730-1733,1735,1738
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_4e97b83cd846e3::t_4295269a70d8b1 193-195
+  s_4e97b83cd846e3::t_738ce93b1e42e1 196-197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "050b55095e35054ad6a46a5745565884994f998a",
+  "prompts": {},
+  "sessions": {
+    "s_4e97b83cd846e3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a93-c086-7510-b86d-67d97ddf30ef",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}
