@@ -222,8 +222,16 @@ test("a Hermes Skill links to its companion read without prefetching full spans"
     },
   }
   const load = { ...tool, span_id: "weather-load" }
-  const file = { ...tool, span_id: "weather-reference" }
-  const otherFile = { ...tool, span_id: "calendar-reference" }
+  const file = {
+    ...tool,
+    span_id: "weather-reference",
+    source_row_revision: "test-weather-revision",
+  }
+  const otherFile = {
+    ...tool,
+    span_id: "calendar-reference",
+    source_row_revision: "test-calendar-revision",
+  }
   const loadPath = `${endpoint}/span/${load.span_id}/detail`
   const selectedFilePath = `${endpoint}/span/${file.span_id}/detail`
   const nestedFile = {
@@ -252,9 +260,9 @@ test("a Hermes Skill links to its companion read without prefetching full spans"
     spans,
   }
   const evidence = {
-    ...tool.attributes,
+    "gen_ai.span.kind": "TOOL",
     "agentic.skill.invocation.source": "hermes_relay_skill_view",
-    "gen_ai.tool.call.result": '{"status":"success"}',
+    "gen_ai.tool.call.result": { status: "success" },
   }
   const fileMetadata = (owner: string, path: string) => ({
     ...evidence,
@@ -263,9 +271,17 @@ test("a Hermes Skill links to its companion read without prefetching full spans"
     "agentic.skill.file.action": "read",
   })
   const fileEvidence = fileMetadata("weather", filePath)
+  const project = (span: OTelSpan, attributes: OTelSpan["attributes"]) => ({
+    span_id: span.span_id,
+    trace_id: span.trace_id,
+    parent_span_id: span.parent_span_id,
+    source_row_revision: span.source_row_revision,
+    name: span.name,
+    attributes,
+  })
   const relations = [
-    { ...file, attributes: fileEvidence },
-    { ...otherFile, attributes: fileMetadata("calendar", otherPath) },
+    project(file, fileEvidence),
+    project(otherFile, fileMetadata("calendar", otherPath)),
   ]
   const detailResponses = new Map<string, OTelSpan>([
     [
@@ -273,6 +289,7 @@ test("a Hermes Skill links to its companion read without prefetching full spans"
       {
         ...load,
         attributes: {
+          ...tool.attributes,
           ...evidence,
           "agentic.tool.type": "skill",
           "agentic.tool.name": "weather",
@@ -285,6 +302,7 @@ test("a Hermes Skill links to its companion read without prefetching full spans"
       {
         ...file,
         attributes: {
+          ...tool.attributes,
           ...fileEvidence,
           "input.value": JSON.stringify({
             name: "weather",
