@@ -10,6 +10,7 @@ import math
 
 from apps.core.services.model_pricing import get_space_model_prices
 
+from ..memory_budget import RequestByteBudgetExceededError
 from ..native_query import (
     ENVIRONMENT_SEMANTICS, USER_IDENTITY_SEMANTICS, FIELDS, NativeTraceWindow, _decode,
     requests_input_evidence, validate_params,
@@ -314,11 +315,12 @@ def _recover_single_source_page(
     starts = [timestamp_ns(span.get("start_time_unix_nano")) for span in spans]
     if any(at is None for at in starts):
         _invalid("missing paged trace source span timestamp")
-    if not from_ns <= min(starts) < to_ns:
+    in_window_spans = [span for span, at in zip(spans, starts) if from_ns <= at < to_ns]
+    if not in_window_spans:
         return None
     try:
         return NativeTraceWindow(
-            [{"traceId": trace_id, "spans": spans}],
+            [{"traceId": trace_id, "spans": in_window_spans}],
             project_id=str(query.space.uuid),
             prices=prices,
             include_previews=True,
@@ -328,7 +330,7 @@ def _recover_single_source_page(
 
 
 def _recover_selected_trace_page(
-    provider, client, query, params, storage_params, target_ids, original_exc,
+    provider, client, query, params, storage_params, target_ids, *, original_exc=None,
 ):
     """Recover a trace_id-bounded query by splitting chunks instead of full-window reads."""
     prices = get_space_model_prices(query.space)
@@ -383,12 +385,12 @@ def _recover_selected_trace_page(
         except TraceQueryServiceError as exc:
             if exc.code == 3019:
                 return False
-            if exc.code == 3036:
+            if exc.code == 3036 and not isinstance(exc, RequestByteBudgetExceededError):
                 if len(chunk) > 1:
                     mid = len(chunk) // 2
                     return fetch_chunk(chunk[:mid]) and fetch_chunk(chunk[mid:])
                 window = _recover_single_source_page(
-                    provider, client, query, storage_params, chunk[0], prices, original_exc,
+                    provider, client, query, storage_params, chunk[0], prices, exc,
                 )
                 if window is not None:
                     merge_window(window, env_ok=True, user_ok=True)
@@ -404,19 +406,20 @@ def _recover_selected_trace_page(
         merge_window(chunk_window, env_ok=chunk_env_ok, user_ok=chunk_user_ok)
         return True
 
-    if len(target_ids) == 1:
-        window = _recover_single_source_page(
-            provider, client, query, storage_params, target_ids[0], prices, original_exc,
-        )
-        if window is not None:
-            merge_window(window, env_ok=True, user_ok=True)
-    elif len(target_ids) > 1:
-        if len(target_ids) <= 200:
+    if target_ids:
+        if original_exc is None:
+            if not fetch_chunk(target_ids):
+                return None
+        elif len(target_ids) == 1:
+            window = _recover_single_source_page(
+                provider, client, query, storage_params, target_ids[0], prices, original_exc,
+            )
+            if window is not None:
+                merge_window(window, env_ok=True, user_ok=True)
+        else:
             mid = len(target_ids) // 2
             if not (fetch_chunk(target_ids[:mid]) and fetch_chunk(target_ids[mid:])):
                 return None
-        elif not fetch_chunk(target_ids):
-            return None
 
     result = combined.list(params)
     facets = combined.facets(params)
@@ -457,6 +460,15 @@ def query_trace_page(provider, query, *, complete_window=False):
     storage_params.pop("fields", None)
     if query.agent_uuid:
         storage_params["agent_uuid"] = query.agent_uuid
+    target_ids = None if complete_window else selected_trace_ids(params)
+    has_oversized_trace_in = any(
+        item["field"] == "trace_id" and item["op"] == "in" and len(item["value"]) > 200
+        for item in params["filters"]
+    )
+    if target_ids is not None and (len(target_ids) > 200 or has_oversized_trace_in):
+        return _recover_selected_trace_page(
+            provider, client, query, params, storage_params, target_ids,
+        )
     try:
         payload = client.get("/api/v1/ai-vision/traces/page", params=storage_params)
     except TraceQueryServiceError as exc:
@@ -464,12 +476,10 @@ def query_trace_page(provider, query, *, complete_window=False):
             # Older SigNoz versions do not expose this endpoint. Do not treat
             # transport failures or malformed successful responses as fallback.
             return None
-        if exc.code == 3036 and not complete_window:
-            target_ids = selected_trace_ids(params)
-            if target_ids is not None:
-                return _recover_selected_trace_page(
-                    provider, client, query, params, storage_params, target_ids, exc,
-                )
+        if exc.code == 3036 and not isinstance(exc, RequestByteBudgetExceededError) and target_ids is not None:
+            return _recover_selected_trace_page(
+                provider, client, query, params, storage_params, target_ids, original_exc=exc,
+            )
         raise
 
     validated = _validate_page_payload(

@@ -16,6 +16,10 @@ _lock = Lock()
 _active = 0
 
 
+class RequestByteBudgetExceededError(TraceQueryServiceError):
+    """Terminal per-request cumulative byte-budget exhaustion (code 3036)."""
+
+
 def positive_setting(name, default):
     value = int(getattr(settings, name, default))
     if value <= 0:
@@ -45,7 +49,10 @@ class QueryMemoryBudget:
             self.bytes_read += size
             limit = self.max_bytes if self.max_bytes is not None else positive_setting('AIVISION_TRACE_REQUEST_MAX_BYTES', 64 * 1024 * 1024)
             if self.bytes_read > limit:
-                raise TraceQueryServiceError('Trace request exceeds the byte budget; narrow the time range or page size', 3036)
+                raise RequestByteBudgetExceededError(
+                    'Trace request exceeds the byte budget; narrow the time range or page size',
+                    3036,
+                )
 
     def close(self):
         global _active

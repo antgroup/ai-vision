@@ -942,3 +942,248 @@ class NativeTracePaginationTests(SimpleTestCase):
                 self.provider.query_traces(self.query(fields=["trace_id"]))
         self.assertIs(raised.exception, capacity)
         legacy.assert_not_called()
+
+    def test_single_source_page_recovery_matches_normal_page_at_time_boundaries(self):
+        from_ns = self.params["from"] * 1_000_000
+        to_ns = self.params["to"] * 1_000_000
+
+        def make_span(trace_id, span_id, start_ns, tokens=None, *, parent=""):
+            attrs = {}
+            if tokens is not None:
+                attrs.update({
+                    "langfuse.observation.type": "GENERATION",
+                    "gen_ai.usage.input_tokens": tokens,
+                    "gen_ai.usage.output_tokens": 0,
+                    "gen_ai.usage.total_tokens": tokens,
+                })
+            return {
+                "trace_id": trace_id,
+                "span_id": span_id,
+                "parent_span_id": parent,
+                "name": span_id,
+                "start_time_unix_nano": str(start_ns),
+                "end_time_unix_nano": str(start_ns + 1_000_000),
+                "status": {"code": "1", "message": ""},
+                "resource": {
+                    "aivision.space.id": "space",
+                    "aivision.agent.id": "agent-a",
+                    "ant.agent.env": "prod",
+                },
+                "attributes": attrs,
+            }
+
+        right_id = "trace-right-boundary"
+        right_all = [
+            make_span(right_id, "root", from_ns + 1_000_000),
+            make_span(right_id, "child-in", from_ns + 2_000_000, 12, parent="root"),
+            make_span(right_id, "child-at-to", to_ns, 30, parent="root"),
+        ]
+        left_id = "trace-left-boundary"
+        left_all = [
+            make_span(left_id, "root-before-from", from_ns - 1_000_000),
+            make_span(left_id, "child-at-from", from_ns, 12, parent="root-before-from"),
+        ]
+
+        for label, trace_id, all_spans, expected_span_count, expected_tokens in (
+            ("child-at-to-excluded", right_id, right_all, 2, 12),
+            ("child-at-from-included", left_id, left_all, 1, 12),
+        ):
+            with self.subTest(case=label):
+                in_window = [
+                    deepcopy(s) for s in all_spans
+                    if from_ns <= int(s["start_time_unix_nano"]) < to_ns
+                ]
+                query = self.query(
+                    filters=[{"field": "trace_id", "op": "in", "value": [trace_id]}],
+                    fields=["trace_id", "span_count", "total_tokens"],
+                )
+                normal_payload = {
+                    "data": [{"traceId": trace_id, "spans": in_window, "spanCount": len(in_window)}],
+                    "meta": {
+                        "contract": CONTRACT,
+                        "complete": True,
+                        "environmentSemantics": "root-span-resource-v1",
+                        "userIdentitySemantics": "trace-sdk-user-id-v1",
+                        "page": 1,
+                        "limit": 20,
+                        "totalItems": 1,
+                        "totalPages": 1,
+                        "from": self.params["from"],
+                        "to": self.params["to"],
+                        "space_id": "space",
+                        "agent_product": "stored-product",
+                        "agent_uuid": "agent-a",
+                        "user": "",
+                    },
+                    "facets": {"env": [{"value": "prod", "count": 1}], "scene": [], "username": [], "tags": []},
+                }
+                self.client.get.side_effect = None
+                self.client.get.return_value = normal_payload
+                with patch("apps.core.trace_query.signoz.read_model.query_read_model",
+                           return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})):
+                    normal = self.provider.query_traces(query)
+
+                self.client.get.side_effect = TraceQueryServiceError("page exceeds capacity", 3036)
+                source = {
+                    "supported": True,
+                    "contract": "native-trace-source-v1",
+                    "complete": True,
+                    "trace_id": trace_id,
+                    "span_count": len(all_spans),
+                    "source_user_id": "",
+                    "source_agent_product": "stored-product",
+                    "spans": deepcopy(all_spans),
+                }
+                with patch("apps.core.trace_query.signoz.read_model.query_read_model",
+                           return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})), \
+                     patch("apps.core.trace_query.signoz.source_pages.read_source_pages", return_value=source), \
+                     patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window") as snapshot:
+                    recovered = self.provider.query_traces(query)
+
+                snapshot.assert_not_called()
+                self.assertEqual(recovered["data"], normal["data"])
+                self.assertEqual(recovered["meta"]["totalItems"], 1)
+                self.assertEqual(recovered["data"][0]["span_count"], expected_span_count)
+                self.assertEqual(recovered["data"][0]["total_tokens"], expected_tokens)
+
+    def test_cumulative_request_budget_exhaustion_is_terminal_without_followup_reads(self):
+        import io
+        import requests
+        from urllib3.response import HTTPResponse
+        from apps.core.trace_query.memory_budget import RequestByteBudgetExceededError, query_memory_scope
+        from apps.core.trace_query.signoz.provider import _SigNozClient
+
+        details = [self.detail(index) for index in range(5)]
+        for item in details:
+            # Pad each trace so 1-trace page fits per-response limit, while 5 pages exhaust cumulative budget.
+            item["spans"][0]["attributes"]["gen_ai.input.messages"] = "x" * 12000
+        trace_ids = [item["traceId"] for item in details]
+        by_id = {item["traceId"]: item for item in details}
+        config = {"endpoint": "https://sig.example.test", "agent_product_filter": "stored-product"}
+        real_client = _SigNozClient(config)
+        called_paths = []
+
+        def fake_http_get(url, *, params=None, headers=None, timeout=30, stream=True):
+            called_paths.append(url)
+            filters = json.loads(params["filters"])
+            chunk = next(item["value"] for item in filters if item["field"] == "trace_id")
+            resp = requests.Response()
+            if len(chunk) > 1:
+                resp.status_code = 413
+                resp.raw = HTTPResponse(body=io.BytesIO(b""), preload_content=False)
+                return resp
+            matched = [deepcopy(by_id[chunk[0]])]
+            body = json.dumps({
+                "status": "success",
+                "data": {
+                    "data": matched,
+                    "meta": {
+                        "contract": CONTRACT,
+                        "complete": True,
+                        "environmentSemantics": "root-span-resource-v1",
+                        "userIdentitySemantics": "trace-sdk-user-id-v1",
+                        "page": 1,
+                        "limit": params["limit"],
+                        "totalItems": 1,
+                        "totalPages": 1,
+                        "from": self.params["from"],
+                        "to": self.params["to"],
+                        "space_id": "space",
+                        "agent_product": "stored-product",
+                        "agent_uuid": "agent-a",
+                        "user": "",
+                    },
+                    "facets": {"env": [{"value": "prod", "count": 1}], "scene": [], "username": [], "tags": []},
+                },
+            }).encode("utf-8")
+            resp.status_code = 200
+            resp.raw = HTTPResponse(body=io.BytesIO(body), preload_content=False)
+            return resp
+
+        query = self.query(
+            filters=[{"field": "trace_id", "op": "in", "value": trace_ids}],
+            limit=200,
+            fields=["trace_id"],
+        )
+        with patch.object(self.provider, "_context", return_value=(real_client, config)), \
+             patch("apps.core.trace_query.signoz.provider.requests.get", side_effect=fake_http_get), \
+             patch("apps.core.trace_query.signoz.read_model.query_read_model",
+                   return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})), \
+             patch("apps.core.trace_query.signoz.source_pages.read_source_pages") as source_pages, \
+             patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window") as snapshot, \
+             query_memory_scope(max_bytes=59_000):
+            with self.assertRaises(RequestByteBudgetExceededError) as raised:
+                self.provider.query_traces(query)
+
+        self.assertEqual(raised.exception.code, 3036)
+        source_pages.assert_not_called()
+        snapshot.assert_not_called()
+        self.assertTrue(all(url.endswith("/api/v1/ai-vision/traces/page") for url in called_paths))
+
+    def test_more_than_200_selected_trace_ids_batch_before_first_storage_call(self):
+        details = [self.detail(index) for index in range(201)]
+        trace_ids = [item["traceId"] for item in details]
+        by_id = {item["traceId"]: item for item in details}
+        requested_sizes = []
+
+        def fake_get(path, params=None, **kwargs):
+            if path != "/api/v1/ai-vision/traces/page":
+                raise AssertionError(f"Unexpected path: {path}")
+            filters = json.loads(params["filters"])
+            chunk = next(item["value"] for item in filters if item["field"] == "trace_id")
+            requested_sizes.append(len(chunk))
+            if len(chunk) > 200:
+                return {"supported": False, "reason": "in_list_too_large"}
+            matched = [deepcopy(by_id[tid]) for tid in chunk if tid in by_id]
+            return {
+                "data": matched,
+                "meta": {
+                    "contract": CONTRACT,
+                    "complete": True,
+                    "environmentSemantics": "root-span-resource-v1",
+                    "userIdentitySemantics": "trace-sdk-user-id-v1",
+                    "page": 1,
+                    "limit": params["limit"],
+                    "totalItems": len(matched),
+                    "totalPages": 1 if matched else 0,
+                    "from": self.params["from"],
+                    "to": self.params["to"],
+                    "space_id": "space",
+                    "agent_product": "stored-product",
+                    "agent_uuid": "agent-a",
+                    "user": "",
+                },
+                "facets": {
+                    "env": [{"value": "prod", "count": len(matched)}] if matched else [],
+                    "scene": [],
+                    "username": [],
+                    "tags": [],
+                },
+            }
+
+        self.client.get.side_effect = fake_get
+        for page, expected_ids in ((1, trace_ids[:200]), (2, trace_ids[200:])):
+            with self.subTest(page=page):
+                requested_sizes.clear()
+                query = self.query(
+                    filters=[{"field": "trace_id", "op": "in", "value": trace_ids}],
+                    page=page,
+                    limit=200,
+                    orderBy="start_time_unix_nano.asc",
+                    fields=["trace_id", "start_time_unix_nano"],
+                )
+                with patch("apps.core.trace_query.signoz.read_model.query_read_model",
+                           return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})), \
+                     patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window") as snapshot, \
+                     patch.object(self.provider, "collect_traces") as scan:
+                    result = self.provider.query_traces(query)
+
+                snapshot.assert_not_called()
+                scan.assert_not_called()
+                self.assertEqual(requested_sizes, [200, 1])
+                self.assertEqual([row["trace_id"] for row in result["data"]], expected_ids)
+                self.assertEqual(result["meta"]["page"], page)
+                self.assertEqual(result["meta"]["limit"], 200)
+                self.assertEqual(result["meta"]["totalItems"], 201)
+                self.assertEqual(result["meta"]["totalPages"], 2)
+                self.assertEqual(result["facets"]["env"], [{"value": "prod", "count": 201}])

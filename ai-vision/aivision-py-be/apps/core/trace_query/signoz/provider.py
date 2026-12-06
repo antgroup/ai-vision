@@ -13,7 +13,12 @@ import requests
 from apps.core.services.model_pricing import get_space_model_prices
 
 from apps.core.metrics import external_call_timer
-from apps.core.trace_query.memory_budget import admit_query, consume_bytes, positive_setting
+from apps.core.trace_query.memory_budget import (
+    RequestByteBudgetExceededError,
+    admit_query,
+    consume_bytes,
+    positive_setting,
+)
 from apps.core.trace_query.routing import resolve_signoz_runtime_config
 from apps.core.services.agent_routing import resolve_space_agent_for_query
 from apps.core.services.observation_subject_service import (
@@ -490,7 +495,11 @@ class SignozTraceProvider:
         try:
             candidate, diagnostic = query_read_model(self, frozen)
         except TraceQueryServiceError as exc:
-            if exc.code != 3036 or selected_trace_ids(frozen.query_params) is None:
+            if (
+                exc.code != 3036
+                or isinstance(exc, RequestByteBudgetExceededError)
+                or selected_trace_ids(frozen.query_params) is None
+            ):
                 raise
             candidate, diagnostic = None, {"state": "fallback", "reason": "page_capacity"}
         if candidate is not None:
@@ -517,7 +526,7 @@ class SignozTraceProvider:
             try:
                 page = self._query_trace_page(query)
             except TraceQueryServiceError as exc:
-                if exc.code != 3036:
+                if exc.code != 3036 or isinstance(exc, RequestByteBudgetExceededError):
                     raise
                 # Complete page spans may exceed capacity even when clean
                 # summaries plus small dirty traces fit a verified snapshot.
