@@ -712,7 +712,10 @@ test("legacy trace usage keeps reported zero without showing missing cache count
     measuredSpans[0],
     {
       ...measuredSpans[1],
-      attributes: { "gen_ai.usage.total_tokens": 0 },
+      attributes: {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.usage.total_tokens": 0,
+      },
     },
   ])
   assert.equal(ui.header, "0 tokens")
@@ -724,7 +727,10 @@ test("legacy trace detail preserves an unknown total when only input is reported
   const ui = usageUi(undefined, [
     {
       ...measuredSpans[1],
-      attributes: { "gen_ai.usage.input_tokens": 12 },
+      attributes: {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.usage.input_tokens": 12,
+      },
     },
   ])
   assert.equal(ui.header, "Unknown0/1 reported")
@@ -737,6 +743,7 @@ test("legacy trace detail preserves reported zero and rejects collector-derived 
     {
       ...measuredSpans[1],
       attributes: {
+        "gen_ai.operation.name": "chat",
         "gen_ai.usage.total_tokens": 0,
         "gen_ai.usage.input_tokens": 4,
         "gen_ai.usage.output_tokens": 6,
@@ -921,7 +928,7 @@ test("legacy nested model spans preserve possible overlap instead of summing an 
   }
 })
 
-test("legacy decision spans exclude policy and unattributed rollups while keeping model-backed routing", () => {
+test("legacy decision and ordinary spans exclude policy and unattributed rollups while keeping model-backed routing", () => {
   const responseSpan = {
     ...measuredSpans[1],
     span_id: "response",
@@ -933,42 +940,80 @@ test("legacy decision spans exclude policy and unattributed rollups while keepin
       "gen_ai.usage.total_tokens": 90,
     },
   }
-  const decisionSpan = (attributes: Record<string, unknown>) => ({
+  const decisionSpan = (
+    attributes: Record<string, unknown>,
+    name = "decision"
+  ) => ({
     ...measuredSpans[2],
     span_id: "decision",
-    name: "decision",
+    name,
     attributes,
   })
-  for (const excludedAttrs of [
-    {
-      "agentic.decision.type": "heuristic_rule",
-      "gen_ai.request.model": "jev",
-      "gen_ai.usage.total_tokens": 390,
-    },
-    {
-      "agentic.decision.type": "model_routing",
-      "gen_ai.usage.total_tokens": 390,
-    },
-    {
-      "agentic.decision.type": "model_routing",
-      "agentic.decision.model": "jev",
-    },
-    {
-      "agentic.decision.type": "model_routing",
-      "gen_ai.span.kind": "AGENT",
-      "gen_ai.request.model": "jev",
-      "gen_ai.usage.total_tokens": 390,
-    },
-    {
-      "agentic.decision.type": "tool_approval",
-      "gen_ai.span.kind": "TOOL",
-      "gen_ai.request.model": "jev",
-      "gen_ai.usage.total_tokens": 390,
-    },
-  ]) {
+  for (const [excludedAttrs, spanName] of [
+    [
+      {
+        "gen_ai.request.model": "jev",
+        "gen_ai.usage.total_tokens": 390,
+      },
+      "ordinary-rollup",
+    ],
+    [
+      {
+        "gen_ai.request.model": "jev",
+        "gen_ai.usage.total_tokens": 390,
+      },
+      "chat jev",
+    ],
+    [
+      {
+        "gen_ai.usage.total_tokens": 390,
+      },
+      "untyped-rollup",
+    ],
+    [
+      {
+        "agentic.decision.type": "heuristic_rule",
+        "gen_ai.request.model": "jev",
+        "gen_ai.usage.total_tokens": 390,
+      },
+      "decision",
+    ],
+    [
+      {
+        "agentic.decision.type": "model_routing",
+        "gen_ai.usage.total_tokens": 390,
+      },
+      "decision",
+    ],
+    [
+      {
+        "agentic.decision.type": "model_routing",
+        "agentic.decision.model": "jev",
+      },
+      "decision",
+    ],
+    [
+      {
+        "agentic.decision.type": "model_routing",
+        "gen_ai.span.kind": "AGENT",
+        "gen_ai.request.model": "jev",
+        "gen_ai.usage.total_tokens": 390,
+      },
+      "decision",
+    ],
+    [
+      {
+        "agentic.decision.type": "tool_approval",
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.request.model": "jev",
+        "gen_ai.usage.total_tokens": 390,
+      },
+      "decision",
+    ],
+  ] as const) {
     const ui = usageUi(undefined, [
       measuredSpans[0],
-      decisionSpan(excludedAttrs),
+      decisionSpan(excludedAttrs, spanName),
       responseSpan,
     ])
     assert.equal(ui.header, "90 tokens")

@@ -632,6 +632,44 @@ for (const scenario of [
     ],
   },
   {
+    name: "ordinary span carrying model name and rollup excluded from model calls",
+    spans: [
+      {
+        span_id: "root",
+        attributes: { "gen_ai.operation.name": "invoke_agent" },
+      },
+      {
+        span_id: "ordinary-rollup",
+        parent_span_id: "root",
+        attributes: {
+          "gen_ai.request.model": "jev",
+          "gen_ai.usage.total_tokens": 390,
+        },
+      },
+      {
+        span_id: "response",
+        parent_span_id: "root",
+        attributes: {
+          "gen_ai.span.kind": "LLM",
+          "gen_ai.request.model": "Qwen/Qwen2.5-7B-Instruct",
+          "gen_ai.usage.input_tokens": 70,
+          "gen_ai.usage.output_tokens": 20,
+          "gen_ai.usage.total_tokens": 90,
+        },
+      },
+    ],
+    headerAmount: "90 tokens",
+    headerBadges: [],
+    forbiddenHeader: [
+      "Known subtotal",
+      "Possible overlap",
+      "480",
+      "1/2 reported",
+    ],
+    fields: { total: "90", input: "70", output: "20" },
+    notes: ["1 / 1 call reported total tokens"],
+  },
+  {
     name: "heuristic_rule decision rollup excluded from model calls",
     spans: [
       {

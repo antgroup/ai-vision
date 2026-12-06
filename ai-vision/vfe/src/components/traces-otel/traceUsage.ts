@@ -1,5 +1,4 @@
 import type { TFunction } from "i18next"
-import { getModelSpanPresentation } from "../traces/shared/modelSpanPresentation.ts"
 import {
   extractReportedSpanUsage,
   formatTokenCount,
@@ -137,29 +136,17 @@ function isLegacyModelCallSpan(
 
   if (MODEL_OBSERVATION_KINDS.has(kind)) return true
 
-  // Match backend observations.py: decision spans only count when they are
-  // explicit model-backed native decisions; policy decisions and unattributed
-  // rollups must not fall through to the generic legacy usage check.
+  // Match backend observations.py: only explicit model-backed native decisions
+  // are calls; policy decisions, ordinary spans, and unattributed rollups
+  // are not promoted to model calls.
   const decisionType = attrText(attrs["agentic.decision.type"])
-  if (decisionType || kind === "DECISION") {
-    return (
-      (kind === "SPAN" || kind === "DECISION") &&
-      NATIVE_DECISION_TYPES.has(decisionType) &&
-      (usage.inputTokens !== null ||
-        usage.outputTokens !== null ||
-        usage.totalTokens !== null) &&
-      DECISION_MODEL_KEYS.some((key) => attrText(attrs[key]) !== "")
-    )
-  }
-
-  // Identified non-model wrappers (invoke_agent, execute_tool, AGENT, TOOL,
-  // RETRIEVER, CHAIN, etc.) must not count as model calls even if they repeat
-  // descendant token usage.
-  if (kind !== "SPAN") return false
-
   return (
-    getModelSpanPresentation(span).operation !== null ||
-    Object.values(usage).some((value) => value !== null)
+    (kind === "SPAN" || kind === "DECISION") &&
+    NATIVE_DECISION_TYPES.has(decisionType) &&
+    (usage.inputTokens !== null ||
+      usage.outputTokens !== null ||
+      usage.totalTokens !== null) &&
+    DECISION_MODEL_KEYS.some((key) => attrText(attrs[key]) !== "")
   )
 }
 
@@ -196,9 +183,9 @@ export function getLegacyTraceDetailUsageSummary(
     )
   }
 
-  // Model calls with no measurements still belong in the denominator. Retain
-  // measured legacy spans without explicit non-model metadata, but exclude
-  // identified non-model wrappers and empty spans.
+  // Model calls with no measurements still belong in the denominator; ordinary
+  // spans, policy decisions, and non-model wrappers stay excluded even when
+  // carrying descendant usage rollups.
   const eligible = uniqueSpans
     .map((span) => ({ span, usage: extractReportedSpanUsage(span.attributes) }))
     .filter(({ span, usage }) => isLegacyModelCallSpan(span, usage))
