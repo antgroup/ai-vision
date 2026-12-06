@@ -244,6 +244,10 @@ for (const language of ["en-US", "zh-CN", "ja-JP"]) {
       })
       await expect(dialog).toHaveCount(0)
       await expect(traceTooltip).toBeVisible()
+      await trigger.click()
+      await expect(traceTooltip).toBeHidden()
+      await trigger.click()
+      await expect(traceTooltip).toBeVisible()
       await page.keyboard.press("Escape")
       await expect(traceTooltip).toBeHidden()
 

@@ -1053,6 +1053,42 @@ test("legacy decision and ordinary spans exclude policy and unattributed rollups
   )
 })
 
+test("traceUsageText formats known subtotals using the provided locale", () => {
+  const { traceUsageText } = nativeUiHarness({
+    "react-i18next": {
+      useTranslation: () => ({
+        t: traceI18n.t.bind(traceI18n),
+        i18n: traceI18n,
+      }),
+    },
+  }).load<{
+    traceUsageText: (
+      usage: Record<string, unknown>,
+      t: typeof traceI18n.t,
+      locale?: string
+    ) => string
+  }>("components/traces-otel/traceUsage.ts")
+  const usage = {
+    inputTokens: null,
+    outputTokens: null,
+    totalTokens: null,
+    cacheReadTokens: null,
+    cacheCreationTokens: null,
+    hasUsage: true,
+    knownSubtotal: 1234,
+    reportedCalls: 1,
+    modelCalls: 2,
+  }
+  assert.match(
+    traceUsageText(usage, traceI18n.t.bind(traceI18n), "de-DE"),
+    /1\.234 tokens/
+  )
+  assert.match(
+    traceUsageText(usage, traceI18n.t.bind(traceI18n), "en-US"),
+    /1,234 tokens/
+  )
+})
+
 test("trace usage stays hidden when the backend confirms there are no model calls or measurements", () => {
   const ui = usageUi(
     { input: null, output: null, total: null, observationCount: 0 },

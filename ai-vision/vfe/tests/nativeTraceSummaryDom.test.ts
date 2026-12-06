@@ -337,6 +337,31 @@ test("actual list row retains legacy numeric usage only without canonical eviden
   assert.doesNotMatch(text, /calls reported|Known subtotal/)
 })
 
+test("narrow token-sort row matches desktop empty and compact usage states", () => {
+  const { renderToStaticMarkup } = require("react-dom/server")
+  const { createElement } = require("react")
+  for (const [fixture, expected] of [
+    [traceEvidence(null, null, 0, 0), "-"],
+    [{ trace_id: "legacy-empty" }, "Unknown"],
+    [traceEvidence(120, 120, 2, 2), "120 tokens"],
+  ] as const) {
+    const node = uiElements(pageUi(fixture).page, "TraceRow")[0]
+    const row = (node.type as Component)({
+      ...node.props,
+      sortField: "total_tokens",
+    })
+    const doc = new JSDOM(
+      renderToStaticMarkup(
+        createElement("table", null, createElement("tbody", null, row as never))
+      )
+    ).window.document
+    const cells = dataCells(doc)
+    const mobileUsage = cells[1]!.querySelector(".md\\:hidden")?.textContent
+    assert.equal(mobileUsage, expected)
+    assert.equal(cells[4]!.textContent, expected)
+  }
+})
+
 test("actual rows localize compact token usage and reporting states", async () => {
   for (const [locale, unit, subtotal, partial, overlap, unknown] of [
     [

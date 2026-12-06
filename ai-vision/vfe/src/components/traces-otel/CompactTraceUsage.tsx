@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Info } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import {
@@ -21,23 +21,48 @@ export function CompactTraceUsage({
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
+  const pinnedRef = useRef(false)
+  const closingClickRef = useRef(false)
   const { amount, indicators } = compactTraceUsage(usage, t)
 
   return (
     <span className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs whitespace-normal tabular-nums">
       <span className="font-medium whitespace-nowrap">{amount}</span>
       {showDetails && (
-        <Tooltip open={open} onOpenChange={setOpen}>
+        <Tooltip
+          open={open}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) pinnedRef.current = false
+            setOpen(nextOpen)
+          }}
+        >
           <TooltipTrigger asChild>
             <button
               type="button"
               aria-label={t("nativeSpanUsage.breakdown")}
               className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              onPointerDown={() => {
+                closingClickRef.current = open && pinnedRef.current
+              }}
+              onKeyDown={() => {
+                closingClickRef.current = false
+              }}
               onClick={(event) => {
                 event.stopPropagation()
-                // Radix closes tooltips on click by default. Keep details
-                // available when the trigger is activated with touch or keys.
+                // Radix closes tooltips on pointerdown by default. Pin details
+                // open on first activation (including after hover) and toggle
+                // off on repeat activation.
                 event.preventDefault()
+                if (closingClickRef.current) {
+                  closingClickRef.current = false
+                  return
+                }
+                if (open && pinnedRef.current) {
+                  pinnedRef.current = false
+                  setOpen(false)
+                  return
+                }
+                pinnedRef.current = true
                 setOpen(true)
               }}
             >

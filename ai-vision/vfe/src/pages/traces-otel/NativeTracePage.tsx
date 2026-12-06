@@ -2295,11 +2295,13 @@ function TraceRow({
         </div>
         {(sortField === "total_tokens" || sortField === "duration_ms") && (
           <div className="mt-1 text-xs text-muted-foreground tabular-nums md:hidden">
-            {sortField === "total_tokens" ? (
-              <CompactTraceUsage usage={usage} showDetails={false} />
-            ) : (
-              latencyDisplay
-            )}
+            {sortField === "total_tokens" &&
+              (usage.hasUsage ? (
+                <CompactTraceUsage usage={usage} showDetails={false} />
+              ) : (
+                emptyUsageText
+              ))}
+            {sortField === "duration_ms" && latencyDisplay}
           </div>
         )}
       </td>

@@ -65,8 +65,6 @@ const LEGACY_OPERATIONS: Record<string, string> = {
   text_completion: "GENERATION",
   embeddings: "EMBEDDING",
   embedding: "EMBEDDING",
-  embed: "EMBEDDING",
-  create_embedding: "EMBEDDING",
   execute_tool: "TOOL",
   invoke_agent: "AGENT",
   retrieval: "RETRIEVER",
@@ -330,15 +328,19 @@ export function compactTraceUsage(usage: TraceUsageSummary, t: TFunction) {
 }
 
 /** Expanded text for the onboarding verification report. */
-export function traceUsageText(usage: TraceUsageSummary, t: TFunction): string {
-  const value =
-    usage.totalTokens !== null
-      ? t("traceLabels.tokenCountValue", { count: usage.totalTokens })
-      : usage.knownSubtotal !== null
-        ? t("metrics.framework.knownSubtotal", {
-            count: usage.knownSubtotal,
-            tokens: usage.knownSubtotal.toLocaleString(),
-          })
-        : t("metrics.framework.totalUnknown")
+export function traceUsageText(
+  usage: TraceUsageSummary,
+  t: TFunction,
+  locale?: string
+): string {
+  let value = t("metrics.framework.totalUnknown")
+  if (usage.totalTokens !== null) {
+    value = t("traceLabels.tokenCountValue", { count: usage.totalTokens })
+  } else if (usage.knownSubtotal !== null) {
+    value = t("metrics.framework.knownSubtotal", {
+      count: usage.knownSubtotal,
+      tokens: usage.knownSubtotal.toLocaleString(locale),
+    })
+  }
   return [value, ...traceUsageNotes(usage, t)].join(" · ")
 }
