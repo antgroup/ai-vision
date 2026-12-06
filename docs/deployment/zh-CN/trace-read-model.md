@@ -80,11 +80,12 @@ Token 下限包含零阈值，也要求模型用量完整可知。缺失用量�
 | `meta.queryMode=read_model` | 通过校验的索引页。 |
 | `meta.queryMode=hybrid_snapshot` | 可信摘要与原始数据组成的完整快照。 |
 | `meta.queryMode=raw_snapshot` | 只使用原始 Span 的完整快照。 |
+| `meta.queryMode=selected_trace_batches` | 显式 `purpose=session_members` 按有限 `trace_id` 分块恢复（`queryContract=native-session-member-traces-v1`，`singleSnapshot=false`）。 |
 | `meta.sessionPageSummaryStrategy=batch` | 标准会话摘要批量读取。 |
 | `meta.sessionTokenQueryStrategy=generated_columns` | 使用校验后的标准 Token 生成值。 |
 | `meta.readModel.reason` | 索引页不可用的原因，不等于完整回退也失败。 |
 
-一份响应中的数量、筛选、候选值和排序来自同一存储快照；不同请求可能看到之后完成的新修订。认证失败、格式错误及通信失败保持可见。
+通用单快照响应中的数量、筛选、候选值和排序来自同一存储快照；显式 `purpose=session_members` 分块恢复按成员分块独立读取（`singleSnapshot=false`），不会冒用 `queryMode=storage`。不同请求可能看到之后完成的新修订。认证失败、格式错误及通信失败保持可见。
 
 ## 应急恢复顺序
 

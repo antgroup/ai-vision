@@ -65,7 +65,7 @@ function traceRoutePrefix(sourceSystem?: NativeTraceSourceSystem): string {
 
 export interface NativeTraceListParams {
   fields: string[]
-  purpose?: "diagnosis_input"
+  purpose?: "diagnosis_input" | "session_members"
   page?: number
   limit?: number
   from?: string

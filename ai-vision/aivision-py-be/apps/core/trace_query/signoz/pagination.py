@@ -10,15 +10,17 @@ import math
 
 from apps.core.services.model_pricing import get_space_model_prices
 
-from ..memory_budget import RequestByteBudgetExceededError
+from ..memory_budget import request_byte_budget_exhausted
 from ..native_query import (
-    ENVIRONMENT_SEMANTICS, USER_IDENTITY_SEMANTICS, FIELDS, NativeTraceWindow, _decode,
-    requests_input_evidence, validate_params,
+    ENVIRONMENT_SEMANTICS, SESSION_MEMBERS_PURPOSE, USER_IDENTITY_SEMANTICS, FIELDS,
+    NativeTraceWindow, _decode, requests_input_evidence, selected_trace_ids, validate_params,
 )
 from ..semantics.observations import timestamp_ns
 from ..types import TraceListQuery, TraceQueryServiceError
 
 CONTRACT = "native-trace-page-v1"
+MEMBER_BATCH_CONTRACT = "native-session-member-traces-v1"
+MEMBER_BATCH_QUERY_MODE = "selected_trace_batches"
 ORDER_FIELDS = {
     "trace_id", "start_time_unix_nano", "end_time_unix_nano",
     "duration_ms", "status_code", "span_count",
@@ -47,7 +49,7 @@ def page_params(query):
                 "session_id", "sessionId", "env", "scene", "username"):
         if not params.get(key):
             params.pop(key, None)
-    if params.get("purpose") or params.get("input_keyword"):
+    if params.get("purpose") == "diagnosis_input" or params.get("input_keyword"):
         return None
     if params.get("username"):
         # Existing storage username predicates read the collector subject,
@@ -118,39 +120,6 @@ def page_params(query):
     tags = _decode(params.get("tags", params.get("tag", [])))
     params["tags"] = [tags] if isinstance(tags, str) else tags or []
     return params
-
-
-def selected_trace_ids(params):
-    """Return deduplicated target trace IDs when trace_id is finitely constrained."""
-    candidates = None
-    for key in ("trace_id", "traceId"):
-        value = params.get(key)
-        if value not in (None, ""):
-            candidates = [str(value)] if candidates is None else [tid for tid in candidates if tid == str(value)]
-    filters = _decode(params.get("filters") or [])
-    if isinstance(filters, dict):
-        filters = [filters] if "field" in filters else [
-            {"field": field, "op": "=", "value": value} for field, value in filters.items()
-        ]
-    if not isinstance(filters, list):
-        return candidates
-    for item in filters:
-        if not isinstance(item, dict) or item.get("field") != "trace_id":
-            continue
-        op = OP_ALIASES.get(item.get("op", item.get("operator", "=")), item.get("op", item.get("operator", "=")))
-        value = item.get("value")
-        if op == "=":
-            current = [str(value)] if value not in (None, "") else []
-        elif op == "in" and isinstance(value, list):
-            current = list(dict.fromkeys(str(v) for v in value if v not in (None, "")))
-        else:
-            continue
-        if candidates is None:
-            candidates = current
-        else:
-            allowed = set(current)
-            candidates = [tid for tid in candidates if tid in allowed]
-    return candidates
 
 
 def _validate_page_payload(
@@ -268,13 +237,15 @@ def _validate_page_payload(
 def _build_page_result(
     query, result, *, page, limit, total, total_pages, from_ms, to_ms, facets,
     environment_facets_complete, user_identity_facets_complete,
+    query_mode="storage", query_contract=CONTRACT, single_snapshot=None,
 ):
     result["meta"] = {
         "page": page, "limit": limit, "totalItems": total, "totalPages": total_pages,
         "complete": True, "from": from_ms, "to": to_ms,
         "timeBoundary": "fromInclusiveToExclusive", "filters": query.get_param("filters", []),
         "agent_uuid": query.agent_uuid, "agent_product": query.agent_product,
-        "queryMode": "storage", "queryContract": CONTRACT,
+        "queryMode": query_mode, "queryContract": query_contract,
+        **({"singleSnapshot": single_snapshot} if single_snapshot is not None else {}),
         **({"ioPreviewComplete": True} if result["meta"].get("ioPreviewComplete") else {}),
         "environmentFacetsComplete": environment_facets_complete,
         **({"environmentSemantics": ENVIRONMENT_SEMANTICS} if environment_facets_complete else {}),
@@ -367,6 +338,11 @@ def _recover_selected_trace_page(
                     return False
             return True
 
+        if request_byte_budget_exhausted():
+            raise TraceQueryServiceError(
+                "Trace request exceeds the byte budget; narrow the time range or page size",
+                3036,
+            )
         sub_filters = [*other_filters, {"field": "trace_id", "op": "in", "value": chunk}]
         sub_params = {
             key: value for key, value in params.items() if key not in {"trace_id", "traceId"}
@@ -385,7 +361,7 @@ def _recover_selected_trace_page(
         except TraceQueryServiceError as exc:
             if exc.code == 3019:
                 return False
-            if exc.code == 3036 and not isinstance(exc, RequestByteBudgetExceededError):
+            if exc.code == 3036 and not request_byte_budget_exhausted():
                 if len(chunk) > 1:
                     mid = len(chunk) // 2
                     return fetch_chunk(chunk[:mid]) and fetch_chunk(chunk[mid:])
@@ -438,6 +414,9 @@ def _recover_selected_trace_page(
         facets=facets,
         environment_facets_complete=env_complete,
         user_identity_facets_complete=user_complete,
+        query_mode=MEMBER_BATCH_QUERY_MODE,
+        query_contract=MEMBER_BATCH_CONTRACT,
+        single_snapshot=False,
     )
 
 
@@ -460,8 +439,9 @@ def query_trace_page(provider, query, *, complete_window=False):
     storage_params.pop("fields", None)
     if query.agent_uuid:
         storage_params["agent_uuid"] = query.agent_uuid
-    target_ids = None if complete_window else selected_trace_ids(params)
-    has_oversized_trace_in = any(
+    session_members = not complete_window and params.get("purpose") == SESSION_MEMBERS_PURPOSE
+    target_ids = selected_trace_ids(params) if session_members else None
+    has_oversized_trace_in = session_members and any(
         item["field"] == "trace_id" and item["op"] == "in" and len(item["value"]) > 200
         for item in params["filters"]
     )
@@ -476,7 +456,7 @@ def query_trace_page(provider, query, *, complete_window=False):
             # Older SigNoz versions do not expose this endpoint. Do not treat
             # transport failures or malformed successful responses as fallback.
             return None
-        if exc.code == 3036 and not isinstance(exc, RequestByteBudgetExceededError) and target_ids is not None:
+        if exc.code == 3036 and not request_byte_budget_exhausted() and target_ids is not None:
             return _recover_selected_trace_page(
                 provider, client, query, params, storage_params, target_ids, original_exc=exc,
             )

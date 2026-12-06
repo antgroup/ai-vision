@@ -9,7 +9,11 @@ from django.test import SimpleTestCase, override_settings
 
 from apps.core.tests.test_native_query import trace
 from apps.core.trace_query.native_query import NativeTraceWindow
-from apps.core.trace_query.signoz.pagination import CONTRACT
+from apps.core.trace_query.signoz.pagination import (
+    CONTRACT,
+    MEMBER_BATCH_CONTRACT,
+    MEMBER_BATCH_QUERY_MODE,
+)
 from apps.core.trace_query.signoz.provider import SignozTraceProvider
 from apps.core.trace_query.types import TraceListQuery, TraceQueryServiceError
 
@@ -760,6 +764,7 @@ class NativeTracePaginationTests(SimpleTestCase):
 
         self.client.get.side_effect = fake_get
         query = self.query(
+            purpose="session_members",
             filters=[{"field": "trace_id", "op": "in", "value": trace_ids}],
             limit=200,
             orderBy="start_time_unix_nano.asc",
@@ -778,6 +783,9 @@ class NativeTracePaginationTests(SimpleTestCase):
             [trace_ids, trace_ids[:2], trace_ids[2:], trace_ids[2:3], trace_ids[3:]],
         )
         self.assertEqual([row["trace_id"] for row in result["data"]], trace_ids)
+        self.assertEqual(result["meta"]["queryMode"], MEMBER_BATCH_QUERY_MODE)
+        self.assertEqual(result["meta"]["queryContract"], MEMBER_BATCH_CONTRACT)
+        self.assertIs(result["meta"]["singleSnapshot"], False)
         self.assertEqual(result["meta"]["totalItems"], 5)
         self.assertEqual(result["meta"]["totalPages"], 1)
         self.assertEqual(result["meta"]["limit"], 200)
@@ -785,6 +793,7 @@ class NativeTracePaginationTests(SimpleTestCase):
 
         # Multi-page slicing preserves global totalItems/totalPages and exact slice.
         page_two = self.query(
+            purpose="session_members",
             filters=[{"field": "trace_id", "op": "in", "value": trace_ids}],
             page=2,
             limit=2,
@@ -797,6 +806,9 @@ class NativeTracePaginationTests(SimpleTestCase):
             page_two_result = self.provider.query_traces(page_two)
         snapshot.assert_not_called()
         self.assertEqual([row["trace_id"] for row in page_two_result["data"]], trace_ids[2:4])
+        self.assertEqual(page_two_result["meta"]["queryMode"], MEMBER_BATCH_QUERY_MODE)
+        self.assertEqual(page_two_result["meta"]["queryContract"], MEMBER_BATCH_CONTRACT)
+        self.assertIs(page_two_result["meta"]["singleSnapshot"], False)
         self.assertEqual(page_two_result["meta"]["page"], 2)
         self.assertEqual(page_two_result["meta"]["limit"], 2)
         self.assertEqual(page_two_result["meta"]["totalItems"], 5)
@@ -830,6 +842,7 @@ class NativeTracePaginationTests(SimpleTestCase):
         }
         self.client.get.side_effect = TraceQueryServiceError("page exceeds capacity", 3036)
         query = self.query(
+            purpose="session_members",
             filters=[{"field": "trace_id", "op": "in", "value": list(sources)}],
             limit=200,
             fields=["trace_id", "start_time_unix_nano"],
@@ -844,12 +857,16 @@ class NativeTracePaginationTests(SimpleTestCase):
         snapshot.assert_not_called()
         self.assertEqual(sp.call_count, 3)
         self.assertEqual([row["trace_id"] for row in result["data"]], [kept["traceId"]])
+        self.assertEqual(result["meta"]["queryMode"], MEMBER_BATCH_QUERY_MODE)
+        self.assertEqual(result["meta"]["queryContract"], MEMBER_BATCH_CONTRACT)
+        self.assertIs(result["meta"]["singleSnapshot"], False)
         self.assertEqual(result["meta"]["totalItems"], 1)
 
     def test_selected_trace_ids_preserve_capacity_error_when_source_pages_unsupported(self):
         capacity = TraceQueryServiceError("page exceeds capacity", 3036)
         self.client.get.side_effect = capacity
         query = self.query(
+            purpose="session_members",
             filters=[{"field": "trace_id", "op": "in", "value": ["trace-000000"]}],
             fields=["trace_id"],
         )
@@ -869,6 +886,7 @@ class NativeTracePaginationTests(SimpleTestCase):
         bad["spans"][0]["span_id"] = ""
         self.client.get.side_effect = TraceQueryServiceError("page exceeds capacity", 3036)
         query = self.query(
+            purpose="session_members",
             filters=[{"field": "trace_id", "op": "in", "value": [bad["traceId"]]}],
             fields=["trace_id"],
         )
@@ -920,6 +938,7 @@ class NativeTracePaginationTests(SimpleTestCase):
 
         self.client.get.side_effect = fake_get
         query = self.query(
+            purpose="session_members",
             filters=[{"field": "trace_id", "op": "in", "value": trace_ids}],
             limit=200,
             orderBy="start_time_unix_nano.asc",
@@ -932,16 +951,114 @@ class NativeTracePaginationTests(SimpleTestCase):
 
         snapshot.assert_not_called()
         self.assertEqual([row["trace_id"] for row in result["data"]], trace_ids)
+        self.assertEqual(result["meta"]["queryMode"], MEMBER_BATCH_QUERY_MODE)
+        self.assertEqual(result["meta"]["queryContract"], MEMBER_BATCH_CONTRACT)
+        self.assertIs(result["meta"]["singleSnapshot"], False)
         self.assertEqual(result["meta"]["readModel"], {"mode": "auto", "state": "fallback", "reason": "page_capacity"})
 
     def test_unfiltered_read_model_capacity_error_still_propagates(self):
         capacity = TraceQueryServiceError("read model page exceeds capacity", 3036)
-        with patch("apps.core.trace_query.signoz.read_model.query_read_model", side_effect=capacity), \
-             patch.object(self.provider, "_query_traces_legacy") as legacy:
-            with self.assertRaises(TraceQueryServiceError) as raised:
-                self.provider.query_traces(self.query(fields=["trace_id"]))
-        self.assertIs(raised.exception, capacity)
-        legacy.assert_not_called()
+        for overrides in (
+            {"fields": ["trace_id"]},
+            {"filters": [{"field": "trace_id", "op": "in", "value": ["trace-000000"]}], "fields": ["trace_id"]},
+        ):
+            with self.subTest(overrides=overrides):
+                with patch("apps.core.trace_query.signoz.read_model.query_read_model", side_effect=capacity), \
+                     patch.object(self.provider, "_query_traces_legacy") as legacy:
+                    with self.assertRaises(TraceQueryServiceError) as raised:
+                        self.provider.query_traces(self.query(**overrides))
+                self.assertIs(raised.exception, capacity)
+                legacy.assert_not_called()
+
+    def test_session_members_purpose_requires_explicit_trace_id_filter(self):
+        with self.assertRaises(TraceQueryServiceError) as raised:
+            self.provider.query_traces(self.query(purpose="session_members", fields=["trace_id"]))
+        self.assertEqual(raised.exception.code, 3027)
+
+    def test_single_snapshot_preserved_for_generic_page_and_explicit_contract_for_session_members_on_chunk_change(self):
+        first_before, second_before = self.detail(0, usage=False), self.detail(1, usage=False)
+        for item in (first_before, second_before):
+            item["spans"][0]["attributes"].update({
+                "langfuse.observation.type": "GENERATION",
+                "gen_ai.usage.input_tokens": 12,
+                "gen_ai.usage.output_tokens": 0,
+                "gen_ai.usage.total_tokens": 12,
+            })
+        first_after, second_after = deepcopy(first_before), deepcopy(second_before)
+        for item in (first_after, second_after):
+            item["spans"][0]["attributes"].update({
+                "gen_ai.usage.input_tokens": 30,
+                "gen_ai.usage.total_tokens": 30,
+            })
+        trace_ids = [first_before["traceId"], second_before["traceId"]]
+        chunk_reads = 0
+
+        def fake_get(path, params=None, **kwargs):
+            nonlocal chunk_reads
+            filters = json.loads(params["filters"])
+            chunk = next(item["value"] for item in filters if item["field"] == "trace_id")
+            if len(chunk) > 1:
+                raise TraceQueryServiceError("page exceeds capacity", 3036)
+            chunk_reads += 1
+            # Simulate a concurrent commit updating both traces between chunk 1 and chunk 2.
+            snapshot_by_id = (
+                {first_before["traceId"]: first_before, second_before["traceId"]: second_before}
+                if chunk_reads == 1
+                else {first_after["traceId"]: first_after, second_after["traceId"]: second_after}
+            )
+            matched = [deepcopy(snapshot_by_id[chunk[0]])]
+            return {
+                "data": matched,
+                "meta": {
+                    "contract": CONTRACT,
+                    "complete": True,
+                    "environmentSemantics": "root-span-resource-v1",
+                    "userIdentitySemantics": "trace-sdk-user-id-v1",
+                    "page": 1,
+                    "limit": params["limit"],
+                    "totalItems": 1,
+                    "totalPages": 1,
+                    "from": self.params["from"],
+                    "to": self.params["to"],
+                    "space_id": "space",
+                    "agent_product": "stored-product",
+                    "agent_uuid": "agent-a",
+                    "user": "",
+                },
+                "facets": {"env": [{"value": "prod", "count": 1}], "scene": [], "username": [], "tags": []},
+            }
+
+        self.client.get.side_effect = fake_get
+        generic_query = self.query(
+            filters=[{"field": "trace_id", "op": "in", "value": trace_ids}],
+            limit=200,
+            orderBy="start_time_unix_nano.asc",
+            fields=["trace_id", "total_tokens"],
+        )
+        with patch("apps.core.trace_query.signoz.read_model.query_read_model",
+                   return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})), \
+             self.assertRaises(TraceQueryServiceError) as generic_err:
+            self.provider.query_traces(generic_query)
+        self.assertEqual(generic_err.exception.code, 3036)
+        self.assertEqual(chunk_reads, 0)
+
+        member_query = self.query(
+            purpose="session_members",
+            filters=[{"field": "trace_id", "op": "in", "value": trace_ids}],
+            limit=200,
+            orderBy="start_time_unix_nano.asc",
+            fields=["trace_id", "total_tokens"],
+        )
+        with patch("apps.core.trace_query.signoz.read_model.query_read_model",
+                   return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})):
+            member_result = self.provider.query_traces(member_query)
+
+        self.assertEqual(chunk_reads, 2)
+        self.assertEqual([row["total_tokens"] for row in member_result["data"]], [12, 30])
+        self.assertEqual(member_result["meta"]["queryMode"], MEMBER_BATCH_QUERY_MODE)
+        self.assertEqual(member_result["meta"]["queryContract"], MEMBER_BATCH_CONTRACT)
+        self.assertIs(member_result["meta"]["singleSnapshot"], False)
+        self.assertNotEqual(member_result["meta"]["queryMode"], "storage")
 
     def test_single_source_page_recovery_matches_normal_page_at_time_boundaries(self):
         from_ns = self.params["from"] * 1_000_000
@@ -994,6 +1111,7 @@ class NativeTracePaginationTests(SimpleTestCase):
                     if from_ns <= int(s["start_time_unix_nano"]) < to_ns
                 ]
                 query = self.query(
+                    purpose="session_members",
                     filters=[{"field": "trace_id", "op": "in", "value": [trace_id]}],
                     fields=["trace_id", "span_count", "total_tokens"],
                 )
@@ -1050,7 +1168,7 @@ class NativeTracePaginationTests(SimpleTestCase):
         import io
         import requests
         from urllib3.response import HTTPResponse
-        from apps.core.trace_query.memory_budget import RequestByteBudgetExceededError, query_memory_scope
+        from apps.core.trace_query.memory_budget import query_memory_scope
         from apps.core.trace_query.signoz.provider import _SigNozClient
 
         details = [self.detail(index) for index in range(5)]
@@ -1101,6 +1219,7 @@ class NativeTracePaginationTests(SimpleTestCase):
             return resp
 
         query = self.query(
+            purpose="session_members",
             filters=[{"field": "trace_id", "op": "in", "value": trace_ids}],
             limit=200,
             fields=["trace_id"],
@@ -1112,7 +1231,7 @@ class NativeTracePaginationTests(SimpleTestCase):
              patch("apps.core.trace_query.signoz.source_pages.read_source_pages") as source_pages, \
              patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window") as snapshot, \
              query_memory_scope(max_bytes=59_000):
-            with self.assertRaises(RequestByteBudgetExceededError) as raised:
+            with self.assertRaises(TraceQueryServiceError) as raised:
                 self.provider.query_traces(query)
 
         self.assertEqual(raised.exception.code, 3036)
@@ -1166,6 +1285,7 @@ class NativeTracePaginationTests(SimpleTestCase):
             with self.subTest(page=page):
                 requested_sizes.clear()
                 query = self.query(
+                    purpose="session_members",
                     filters=[{"field": "trace_id", "op": "in", "value": trace_ids}],
                     page=page,
                     limit=200,
@@ -1182,6 +1302,9 @@ class NativeTracePaginationTests(SimpleTestCase):
                 scan.assert_not_called()
                 self.assertEqual(requested_sizes, [200, 1])
                 self.assertEqual([row["trace_id"] for row in result["data"]], expected_ids)
+                self.assertEqual(result["meta"]["queryMode"], MEMBER_BATCH_QUERY_MODE)
+                self.assertEqual(result["meta"]["queryContract"], MEMBER_BATCH_CONTRACT)
+                self.assertIs(result["meta"]["singleSnapshot"], False)
                 self.assertEqual(result["meta"]["page"], page)
                 self.assertEqual(result["meta"]["limit"], 200)
                 self.assertEqual(result["meta"]["totalItems"], 201)

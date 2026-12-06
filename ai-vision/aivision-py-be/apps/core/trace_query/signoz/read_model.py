@@ -78,7 +78,7 @@ def _validate_summary(row, *, include_content=True):
 def _prepared_params(query):
     params = normalized_agent_params(query.query_params)
     validate_params(params)
-    if params.get("purpose") or params.get("entry_only") or requests_input_evidence(params):
+    if params.get("purpose") == "diagnosis_input" or params.get("entry_only") or requests_input_evidence(params):
         return None
     if params.get("trace_id") and params.get("traceId") and params["trace_id"] != params["traceId"]:
         # Canonical aliases are independent AND predicates; the wire can carry
