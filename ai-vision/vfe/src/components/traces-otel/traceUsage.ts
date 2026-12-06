@@ -137,16 +137,20 @@ function isLegacyModelCallSpan(
 
   if (MODEL_OBSERVATION_KINDS.has(kind)) return true
 
-  // Match backend observations.py: explicit model-backed decisions are calls.
-  if (
-    (kind === "SPAN" || kind === "DECISION") &&
-    NATIVE_DECISION_TYPES.has(attrText(attrs["agentic.decision.type"])) &&
-    (usage.inputTokens !== null ||
-      usage.outputTokens !== null ||
-      usage.totalTokens !== null) &&
-    DECISION_MODEL_KEYS.some((key) => attrText(attrs[key]) !== "")
-  )
-    return true
+  // Match backend observations.py: decision spans only count when they are
+  // explicit model-backed native decisions; policy decisions and unattributed
+  // rollups must not fall through to the generic legacy usage check.
+  const decisionType = attrText(attrs["agentic.decision.type"])
+  if (decisionType || kind === "DECISION") {
+    return (
+      (kind === "SPAN" || kind === "DECISION") &&
+      NATIVE_DECISION_TYPES.has(decisionType) &&
+      (usage.inputTokens !== null ||
+        usage.outputTokens !== null ||
+        usage.totalTokens !== null) &&
+      DECISION_MODEL_KEYS.some((key) => attrText(attrs[key]) !== "")
+    )
+  }
 
   // Identified non-model wrappers (invoke_agent, execute_tool, AGENT, TOOL,
   // RETRIEVER, CHAIN, etc.) must not count as model calls even if they repeat

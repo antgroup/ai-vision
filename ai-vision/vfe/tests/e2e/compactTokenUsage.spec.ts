@@ -631,6 +631,119 @@ for (const scenario of [
       uiText("en-US", "nativeSpanUsage.overlappingReportedUsage"),
     ],
   },
+  {
+    name: "heuristic_rule decision rollup excluded from model calls",
+    spans: [
+      {
+        span_id: "root",
+        attributes: { "gen_ai.operation.name": "invoke_agent" },
+      },
+      {
+        span_id: "decision",
+        parent_span_id: "root",
+        attributes: {
+          "agentic.decision.type": "heuristic_rule",
+          "gen_ai.request.model": "jev",
+          "gen_ai.usage.total_tokens": 390,
+        },
+      },
+      {
+        span_id: "response",
+        parent_span_id: "root",
+        attributes: {
+          "gen_ai.span.kind": "LLM",
+          "gen_ai.request.model": "Qwen/Qwen2.5-7B-Instruct",
+          "gen_ai.usage.input_tokens": 70,
+          "gen_ai.usage.output_tokens": 20,
+          "gen_ai.usage.total_tokens": 90,
+        },
+      },
+    ],
+    headerAmount: "90 tokens",
+    headerBadges: [],
+    forbiddenHeader: [
+      "Known subtotal",
+      "Possible overlap",
+      "480",
+      "1/2 reported",
+    ],
+    fields: { total: "90", input: "70", output: "20" },
+    notes: ["1 / 1 call reported total tokens"],
+  },
+  {
+    name: "model_routing without model identifier excluded from model calls",
+    spans: [
+      {
+        span_id: "root",
+        attributes: { "gen_ai.operation.name": "invoke_agent" },
+      },
+      {
+        span_id: "decision",
+        parent_span_id: "root",
+        attributes: {
+          "agentic.decision.type": "model_routing",
+          "gen_ai.usage.total_tokens": 390,
+        },
+      },
+      {
+        span_id: "response",
+        parent_span_id: "root",
+        attributes: {
+          "gen_ai.span.kind": "LLM",
+          "gen_ai.request.model": "Qwen/Qwen2.5-7B-Instruct",
+          "gen_ai.usage.input_tokens": 70,
+          "gen_ai.usage.output_tokens": 20,
+          "gen_ai.usage.total_tokens": 90,
+        },
+      },
+    ],
+    headerAmount: "90 tokens",
+    headerBadges: [],
+    forbiddenHeader: [
+      "Known subtotal",
+      "Possible overlap",
+      "480",
+      "1/2 reported",
+    ],
+    fields: { total: "90", input: "70", output: "20" },
+    notes: ["1 / 1 call reported total tokens"],
+  },
+  {
+    name: "model-backed model_routing control included in model calls",
+    spans: [
+      {
+        span_id: "root",
+        attributes: { "gen_ai.operation.name": "invoke_agent" },
+      },
+      {
+        span_id: "decision",
+        parent_span_id: "root",
+        attributes: {
+          "agentic.decision.type": "model_routing",
+          "agentic.decision.model": "jev-latest",
+          "gen_ai.request.model": "jev-latest",
+          "gen_ai.usage.input_tokens": 356,
+          "gen_ai.usage.output_tokens": 34,
+        },
+      },
+      {
+        span_id: "response",
+        parent_span_id: "root",
+        attributes: {
+          "gen_ai.span.kind": "LLM",
+          "gen_ai.request.model": "Qwen/Qwen2.5-7B-Instruct",
+          "gen_ai.usage.input_tokens": 70,
+          "gen_ai.usage.output_tokens": 20,
+          "gen_ai.usage.total_tokens": 90,
+        },
+      },
+    ],
+    headerAmount: "480 tokens",
+    headerBadges: [],
+    forbiddenHeader: ["Known subtotal", "Possible overlap"],
+    fields: { total: "480", input: "426", output: "54" },
+    notes: ["2 / 2 calls reported total tokens"],
+  },
 ]) {
   test(`legacy coverage and nesting: ${scenario.name}`, async ({ page }) => {
     const query = await setup(page, "en-US", "light")

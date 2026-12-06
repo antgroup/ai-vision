@@ -134,7 +134,13 @@ test("native span durations preserve fractional ISO and nanosecond timestamp pre
     assert.equal(nanoDurationMs(start, end), 13.423)
     assert.equal(nanoDurationMs(end, start), null)
   }
-  assert.equal(nanoDurationMs("2026-11-06T13:58:41.261825Z", "2026-11-06T13:58:41.269488Z"), 7.663)
+  assert.equal(
+    nanoDurationMs(
+      "2026-11-06T13:58:41.261825Z",
+      "2026-11-06T13:58:41.269488Z"
+    ),
+    7.663
+  )
   assert.equal(nanoDurationMs("1793973521220604000", "1793973521220604000"), 0)
   assert.equal(nanoDurationMs("1".repeat(1000), "2026-11-06T13:58:41Z"), null)
   assert.equal(nanoDurationMs("invalid", "2026-11-06T13:58:41Z"), null)
@@ -913,6 +919,93 @@ test("legacy nested model spans preserve possible overlap instead of summing an 
     assert.match(ui.breakdown, /Reported values may overlap/)
     assert.doesNotMatch(ui.breakdown, /%/)
   }
+})
+
+test("legacy decision spans exclude policy and unattributed rollups while keeping model-backed routing", () => {
+  const responseSpan = {
+    ...measuredSpans[1],
+    span_id: "response",
+    attributes: {
+      "gen_ai.span.kind": "LLM",
+      "gen_ai.request.model": "Qwen/Qwen2.5-7B-Instruct",
+      "gen_ai.usage.input_tokens": 70,
+      "gen_ai.usage.output_tokens": 20,
+      "gen_ai.usage.total_tokens": 90,
+    },
+  }
+  const decisionSpan = (attributes: Record<string, unknown>) => ({
+    ...measuredSpans[2],
+    span_id: "decision",
+    name: "decision",
+    attributes,
+  })
+  for (const excludedAttrs of [
+    {
+      "agentic.decision.type": "heuristic_rule",
+      "gen_ai.request.model": "jev",
+      "gen_ai.usage.total_tokens": 390,
+    },
+    {
+      "agentic.decision.type": "model_routing",
+      "gen_ai.usage.total_tokens": 390,
+    },
+    {
+      "agentic.decision.type": "model_routing",
+      "agentic.decision.model": "jev",
+    },
+    {
+      "agentic.decision.type": "model_routing",
+      "gen_ai.span.kind": "AGENT",
+      "gen_ai.request.model": "jev",
+      "gen_ai.usage.total_tokens": 390,
+    },
+    {
+      "agentic.decision.type": "tool_approval",
+      "gen_ai.span.kind": "TOOL",
+      "gen_ai.request.model": "jev",
+      "gen_ai.usage.total_tokens": 390,
+    },
+  ]) {
+    const ui = usageUi(undefined, [
+      measuredSpans[0],
+      decisionSpan(excludedAttrs),
+      responseSpan,
+    ])
+    assert.equal(ui.header, "90 tokens")
+    assert.equal(ui.preview, ui.header)
+    assert.match(
+      ui.breakdown,
+      /Input77\.78%70Output22\.22%20Total tokens100\.00%90/
+    )
+    assert.match(ui.breakdown, /1 \/ 1 call reported total tokens/)
+    assert.doesNotMatch(
+      ui.breakdown,
+      /480|390|2 \/ 2|Known subtotal|Possible overlap/
+    )
+  }
+
+  const routingControl = usageUi(undefined, [
+    measuredSpans[0],
+    decisionSpan({
+      "agentic.decision.type": "model_routing",
+      "agentic.decision.model": "jev-latest",
+      "gen_ai.request.model": "jev-latest",
+      "gen_ai.usage.input_tokens": 356,
+      "gen_ai.usage.output_tokens": 34,
+    }),
+    responseSpan,
+  ])
+  assert.equal(routingControl.header, "480 tokens")
+  assert.equal(routingControl.preview, routingControl.header)
+  assert.match(
+    routingControl.breakdown,
+    /Input88\.75%426Output11\.25%54Total tokens100\.00%480/
+  )
+  assert.match(routingControl.breakdown, /2 \/ 2 calls reported total tokens/)
+  assert.doesNotMatch(
+    routingControl.breakdown,
+    /Known subtotal|Possible overlap/
+  )
 })
 
 test("trace usage stays hidden when the backend confirms there are no model calls or measurements", () => {
