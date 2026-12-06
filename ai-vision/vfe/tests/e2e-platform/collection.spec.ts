@@ -64,6 +64,8 @@ for (const group of groups) {
     await openTrace(page, success)
     const root = page.getByTestId("native-trace-root")
     const source = rootSpan(success)
+    expect(source.inputPresent, "Missing root span input").toBe(true)
+    expect(source.outputPresent, "Missing root span output").toBe(true)
     await assertRenderedIO(root, "input", source)
     await assertRenderedIO(root, "output", source)
     assertExport(await downloadTrace(page), success)
@@ -348,6 +350,8 @@ if (manifest.source === "fake") {
       await openTrace(page, trace)
       const root = page.getByTestId("native-trace-root")
       const source = rootSpan(trace)
+      expect(source.inputPresent, "Missing root span input").toBe(true)
+      expect(source.outputPresent, "Missing root span output").toBe(true)
       await assertRenderedIO(root, "input", source)
       await assertRenderedIO(root, "output", source)
       assertExport(await downloadTrace(page), trace)
@@ -445,11 +449,10 @@ if (manifest.source === "fake") {
     page,
   }, testInfo) => {
     await openTrace(page, direct)
-    await assertRenderedIO(
-      page.getByTestId("native-trace-root"),
-      "output",
-      rootSpan(direct)
-    )
+    const root = page.getByTestId("native-trace-root")
+    const source = rootSpan(direct)
+    expect(source.outputPresent, "Missing root span output").toBe(true)
+    await assertRenderedIO(root, "output", source)
     assertExport(await downloadTrace(page), direct)
     await screenshot(page, testInfo, "nvidia-python-direct")
   })
