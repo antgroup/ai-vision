@@ -22,5 +22,8 @@ ai-vision/vfe/tests/e2e/largeTraceOutline.spec.ts
       },
       "human_author": "chuixue <2960494764@qq.com>"
     }
+  },
+  "trace_turns": {
+    "t_4afec5cd796905": 985
   }
 }
