@@ -1,20 +1,24 @@
 """Recover canonical Session reads from a bounded, consistent Trace stream."""
 
 import json
+import time
+from contextlib import closing
 from urllib.parse import urlencode
 
+from apps.core import metrics
 from apps.core.services.model_pricing import get_space_model_prices
 
 from ..canonical_sessions import CanonicalSessionWindow, trace_content_matches
-from ..memory_budget import consume_bytes
+from ..memory_budget import admit_query, consume_bytes
 from ..native_projection import canonical_trace
 from ..native_query import NativeTraceWindow
 from ..semantics.observations import timestamp_ns
 from ..semantics.usage import indexed_model_prices
 from ..types import TraceQueryServiceError
+from .read_model import PATH
 from .snapshot_window import MAX_TRACES
 
-PATH_SUFFIX = "/sessions/recovery"
+RECOVERY_PATH = PATH + "/sessions/recovery"
 CONTRACT = "native-session-recovery-v1"
 CONTENT_TYPE = "application/x-ndjson"
 MAX_FRAME_BYTES = 16 * 1024 * 1024
@@ -91,39 +95,68 @@ def _verified_traces(provider, query, session_ids=()):
     span_count = 0
     seen = set()
     complete = False
-    stream = client.session_recovery(params=wire)
+    duration = 0.0
+    status = "cancelled"
+    admit_query()
     try:
-        for frame in stream:
-            if complete:
-                invalid("unexpected record after completion")
-            kind = frame.get("kind")
-            if kind == "complete":
-                _verify_completion(frame, wire, len(seen), span_count)
-                complete = True
-                continue
-            if kind == "error" and frame.get("code") == "capacity":
-                capacity()
-            if kind != "trace":
-                invalid("unknown record")
-            identifier, spans = frame.get("traceId"), frame.get("spans")
-            if not isinstance(identifier, str) or not identifier or identifier in seen:
-                invalid("duplicate or missing Trace identity")
-            _verify_spans(provider, query, wire, identifier, spans)
-            seen.add(identifier)
-            span_count += len(spans)
-            if len(seen) > MAX_TRACES or span_count > MAX_SPANS:
-                invalid("Trace or Span count exceeds the contract")
-            if query.agent_uuid:
-                agents = {str(provider._span_resource(span).get("aivision.agent.id") or "") for span in spans}
-                if len(agents) != 1 or "" in agents:
-                    invalid("missing or mixed Agent identity")
-                if agents != {query.agent_uuid}:
+        with closing(client.session_recovery(params=wire)) as stream:
+            while True:
+                # Count upstream reads and decoding, excluding validation and projection between reads.
+                started = time.monotonic()
+                try:
+                    frame = next(stream)
+                except StopIteration:
+                    break
+                finally:
+                    duration += time.monotonic() - started
+                if complete:
+                    invalid("unexpected record after completion")
+                kind = frame.get("kind")
+                if kind == "complete":
+                    _verify_completion(frame, wire, len(seen), span_count)
+                    complete = True
                     continue
-            yield {"traceId": identifier, "spans": spans}
+                if kind == "error" and frame.get("code") == "capacity":
+                    capacity()
+                if kind != "trace":
+                    invalid("unknown record")
+                identifier, spans = frame.get("traceId"), frame.get("spans")
+                if not isinstance(identifier, str) or not identifier or identifier in seen:
+                    invalid("duplicate or missing Trace identity")
+                _verify_spans(provider, query, wire, identifier, spans)
+                seen.add(identifier)
+                span_count += len(spans)
+                if len(seen) > MAX_TRACES or span_count > MAX_SPANS:
+                    invalid("Trace or Span count exceeds the contract")
+                if query.agent_uuid:
+                    agents = {str(provider._span_resource(span).get("aivision.agent.id") or "") for span in spans}
+                    if len(agents) != 1 or "" in agents:
+                        invalid("missing or mixed Agent identity")
+                    if agents != {query.agent_uuid}:
+                        continue
+                yield {"traceId": identifier, "spans": spans}
+            if not complete:
+                invalid("missing completion record")
+        status = "success"
+    except SessionRecoveryUnavailable:
+        status = "unsupported"
+        raise
+    except TraceQueryServiceError as exc:
+        if exc.code in (3036, 3037):
+            status = "capacity"
+        elif exc.code in (3019, 3035):
+            status = "invalid"
+        else:
+            status = "error"
+        raise
+    except Exception:
+        status = "error"
+        raise
     finally:
-        stream.close()
-    if not complete:
-        invalid("missing completion record")
+        attrs = {"service": "signoz", "operation": RECOVERY_PATH}
+        metrics.external_call_duration.record(duration, {**attrs, "status": status})
+        if status in {"capacity", "invalid", "error"}:
+            metrics.external_call_errors.add(1, attrs)
 
 
 def _verify_completion(frame, wire, trace_count, span_count):
@@ -170,18 +203,19 @@ def recover_list(provider, query, scope):
     prices = indexed_model_prices(get_space_model_prices(query.space))
     rows = []
     content_matches = set() if query.get_param("keyword") else None
-    for detail in _verified_traces(provider, scope):
-        try:
-            window = NativeTraceWindow((detail,), project_id=str(query.space.uuid), prices=prices,
-                                       include_previews=True)
-        except (ValueError, TypeError, KeyError):
-            invalid("malformed Trace")
-        row, = window.rows
-        if not row.get("session_id"):
-            continue
-        if content_matches is not None and trace_content_matches(row, query.query_params):
-            content_matches.add(row["trace_id"])
-        rows.append({**{field: row.get(field) for field in LIST_FIELDS}, "_traceTags": window.traces[0]["tags"]})
+    with closing(_verified_traces(provider, scope)) as stream:
+        for detail in stream:
+            try:
+                window = NativeTraceWindow((detail,), project_id=str(query.space.uuid), prices=prices,
+                                           include_previews=True)
+            except (ValueError, TypeError, KeyError):
+                invalid("malformed Trace")
+            row, = window.rows
+            if not row.get("session_id"):
+                continue
+            if content_matches is not None and trace_content_matches(row, query.query_params):
+                content_matches.add(row["trace_id"])
+            rows.append({**{field: row.get(field) for field in LIST_FIELDS}, "_traceTags": window.traces[0]["tags"]})
     result = CanonicalSessionWindow(rows).list(query.query_params, content_matches=content_matches)
     result["meta"].update({key: value for key, value in _metadata(scope, len(rows)).items() if key != "totalItems"},
                           agent_uuid=query.agent_uuid, agent_product=query.agent_product)
@@ -196,26 +230,27 @@ def recover_groups(provider, query, session_ids, *, include_io):
     prices = indexed_model_prices(get_space_model_prices(query.space))
     groups = {identifier: [] for identifier in session_ids}
     count = 0
-    for detail in _verified_traces(provider, query, session_ids):
-        count += 1
-        try:
-            trace = canonical_trace(detail, project_id=str(query.space.uuid), prices=prices)
-        except (ValueError, TypeError, KeyError):
-            invalid("malformed Trace")
-        group = groups.get(trace["sessionId"])
-        if group is None:
-            continue
-        if include_io:
-            if not group:
-                group.extend((trace, trace))
+    with closing(_verified_traces(provider, query, session_ids)) as stream:
+        for detail in stream:
+            count += 1
+            try:
+                trace = canonical_trace(detail, project_id=str(query.space.uuid), prices=prices)
+            except (ValueError, TypeError, KeyError):
+                invalid("malformed Trace")
+            group = groups.get(trace["sessionId"])
+            if group is None:
+                continue
+            if include_io:
+                if not group:
+                    group.extend((trace, trace))
+                else:
+                    key = _trace_key(trace)
+                    if key < _trace_key(group[0]):
+                        group[0] = trace
+                    if key > _trace_key(group[-1]):
+                        group[-1] = trace
             else:
-                key = _trace_key(trace)
-                if key < _trace_key(group[0]):
-                    group[0] = trace
-                if key > _trace_key(group[-1]):
-                    group[-1] = trace
-        else:
-            group.append({field: trace[field] for field in ("id", "timestamp", "usage")})
+                group.append({field: trace[field] for field in ("id", "timestamp", "usage")})
     if not include_io:
         for group in groups.values():
             group.sort(key=_trace_key)

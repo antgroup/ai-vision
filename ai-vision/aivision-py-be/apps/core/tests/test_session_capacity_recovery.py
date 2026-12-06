@@ -2,13 +2,15 @@
 
 import json
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 from urllib.parse import urlsplit
 
 from django.test import SimpleTestCase, override_settings
 
+from apps.core import metrics
 from apps.core.tests.test_native_sessions import START, detail, span, usage
 from apps.core.trace_query.memory_budget import query_memory_scope
+from apps.core.trace_query.signoz import session_recovery
 from apps.core.trace_query.signoz.provider import SignozTraceProvider, _SigNozClient
 from apps.core.trace_query.types import (
     SessionDetailQuery,
@@ -20,6 +22,7 @@ from apps.core.trace_query.types import (
 
 
 READ_MODEL = "/api/v1/ai-vision/traces/read-model"
+RECOVERY_METRIC_ATTRS = {"service": "signoz", "operation": READ_MODEL + "/sessions/recovery"}
 
 
 @override_settings(AIVISION_QUERY_MODE="auto")
@@ -190,6 +193,79 @@ class SessionCapacityRecoveryTests(SimpleTestCase):
         with self.assertRaises(TraceQueryServiceError) as error:
             self.read_page()
         self.assertEqual(error.exception.code, 3036)
+
+    def test_recovery_metrics_report_stream_outcomes(self):
+        valid_frames, valid_footer = self.frames, self.footer
+        for status, http_status, frames, footer, code in (
+            ("capacity", 200, [valid_frames[0], {"kind": "error", "code": "capacity"}], None, 3036),
+            ("invalid", 200, [*valid_frames, valid_footer, valid_frames[0]], None, 3035),
+            ("unsupported", 404, valid_frames, valid_footer, 3036),
+        ):
+            with (
+                self.subTest(status=status),
+                patch.object(metrics, "external_call_duration") as durations,
+                patch.object(metrics, "external_call_errors") as errors,
+            ):
+                self.recovery_status, self.frames, self.footer = http_status, frames, footer
+                with self.assertRaises(TraceQueryServiceError) as error:
+                    self.read_page()
+                self.assertEqual(error.exception.code, code)
+                self.assertEqual(self.recovery_metric_samples(durations), [status])
+                self.assertEqual(self.recovery_metric_errors(errors), int(status != "unsupported"))
+
+    def test_recovery_metrics_exclude_session_projection_time(self):
+        now = 0.0
+        project_trace = session_recovery.NativeTraceWindow
+
+        def request(url, **kwargs):
+            nonlocal now
+            if url.endswith("/sessions/recovery"):
+                now += 0.25
+            return self.request(url, **kwargs)
+
+        def project(*args, **kwargs):
+            nonlocal now
+            now += 2
+            return project_trace(*args, **kwargs)
+
+        with (
+            patch.object(metrics.time, "monotonic", side_effect=lambda: now),
+            patch.object(metrics, "external_call_duration") as durations,
+            patch.object(metrics, "external_call_errors") as errors,
+            patch("apps.core.trace_query.signoz.provider.requests.get", side_effect=request),
+            patch.object(session_recovery, "NativeTraceWindow", side_effect=project),
+        ):
+            result = self.read_page()
+
+        self.assertEqual(len(result["data"]), 2)
+        self.assertEqual(self.recovery_metric_samples(durations), ["success"])
+        self.assertIn(call(0.25, {**RECOVERY_METRIC_ATTRS, "status": "success"}), durations.record.call_args_list)
+        self.assertEqual(self.recovery_metric_errors(errors), 0)
+
+    def test_recovery_metrics_record_consumer_stop_and_close_response(self):
+        with (
+            patch.object(metrics, "external_call_duration") as durations,
+            patch.object(metrics, "external_call_errors") as errors,
+            patch.object(session_recovery, "NativeTraceWindow", side_effect=ValueError),
+            self.assertRaises(TraceQueryServiceError) as error,
+        ):
+            self.read_page()
+
+        self.assertEqual(error.exception.code, 3035)
+        self.assertEqual(self.recovery_metric_samples(durations), ["cancelled"])
+        self.assertEqual(self.recovery_metric_errors(errors), 0)
+        self.stream_responses[0].close.assert_called_once()
+
+    @staticmethod
+    def recovery_metric_samples(durations):
+        return [
+            call.args[1]["status"] for call in durations.record.call_args_list
+            if call.args[1]["operation"] == RECOVERY_METRIC_ATTRS["operation"]
+        ]
+
+    @staticmethod
+    def recovery_metric_errors(errors):
+        return sum(call.args[0] for call in errors.add.call_args_list if call.args[1] == RECOVERY_METRIC_ATTRS)
 
     def test_recovery_honors_cumulative_request_budget(self):
         with query_memory_scope(max_bytes=2048), self.assertRaises(TraceQueryServiceError) as error:

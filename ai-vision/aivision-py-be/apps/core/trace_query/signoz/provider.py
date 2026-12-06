@@ -173,13 +173,16 @@ class _SigNozClient:
             return self._decode(response)
 
     def session_recovery(self, *, params):
-        from .read_model import PATH
-        from .session_recovery import CONTENT_TYPE, PATH_SUFFIX, SessionRecoveryUnavailable, decode_frames, invalid
+        from .session_recovery import (
+            CONTENT_TYPE,
+            RECOVERY_PATH,
+            SessionRecoveryUnavailable,
+            decode_frames,
+            invalid,
+        )
 
-        admit_query()
-        path = PATH + PATH_SUFFIX
-        with external_call_timer("signoz", path), requests.get(
-            f"{self.endpoint}{path}", params=params, headers={**self.headers, "Accept": CONTENT_TYPE},
+        with requests.get(
+            f"{self.endpoint}{RECOVERY_PATH}", params=params, headers={**self.headers, "Accept": CONTENT_TYPE},
             timeout=30, stream=True,
         ) as response:
             if response.status_code == 404:
