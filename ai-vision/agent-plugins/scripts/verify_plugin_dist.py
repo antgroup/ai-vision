@@ -153,6 +153,10 @@ def verify(dist, catalog, required, agents=None, require_privacy=False, max_glib
                     manifest = json.load(archive.extractfile('package/package.json'))
                     if manifest['name'] != plugin.get('package_name', plugin['package']) or manifest['version'] != version:
                         raise ValueError(f'{path}: package identity mismatch')
+                    if plugin['key'] == 'opencode':
+                        server = manifest.get('exports', {}).get('./server', {})
+                        if server.get('import') != './dist/opencode-v2.js' or 'package/dist/opencode-v2.js' not in names:
+                            raise ValueError(f'{path}: missing OpenCode 2.x server entry point')
                     if plugin['key'] == 'minimax-code':
                         verify_minimax_observer(root, index, archive, names)
             print(f'{plugin["key"]} {version}: {target[0]}/{target[1]} checksum and artifact OK')

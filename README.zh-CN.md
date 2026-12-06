@@ -15,6 +15,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/antgroup/ai-vision/releases/tag/v0.6.1"><img src="https://img.shields.io/badge/%E5%BD%93%E5%89%8D%E7%89%88%E6%9C%AC-v0.6.1-287A52?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 当前版本 v0.6.1"></a>
+  <a href="https://github.com/antgroup/ai-vision/milestone/1"><img src="https://img.shields.io/badge/%E4%BF%AE%E8%AE%A2%E8%AE%A1%E5%88%92-0.7-3974BF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.7 修订版发布计划（Tock）"></a>
+  <a href="https://github.com/antgroup/ai-vision/milestone/2"><img src="https://img.shields.io/badge/%E5%8A%9F%E8%83%BD%E8%AE%A1%E5%88%92-0.8-6E55AF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.8 功能版发布计划（Tick）"></a>
+  <br>
   <a href="#personal-deployment"><img src="https://img.shields.io/badge/%E4%B8%AA%E4%BA%BA%E9%83%A8%E7%BD%B2-All--in--One-3974BF?style=flat-square&amp;labelColor=273044" alt="个人部署，All-in-One"></a>
   <a href="#team-deployment"><img src="https://img.shields.io/badge/%E5%9B%A2%E9%98%9F%E9%83%A8%E7%BD%B2-Docker%20%2F%20K8s-3974BF?style=flat-square&amp;labelColor=273044" alt="团队部署，支持 Docker 或 Kubernetes"></a>
   <a href="#langfuse-integration"><img src="https://img.shields.io/badge/Langfuse-SDK-548B66?style=flat-square&amp;labelColor=273044" alt="兼容 Langfuse SDK"></a>
@@ -162,3 +166,7 @@ Privacy 模式适用于启用后的采集；已经存储的数据和 Agent 自�
 > **哪一次 Agent 运行让你查不下去了？** 欢迎在 [Issue](https://github.com/antgroup/ai-vision/issues) 里说说你当时想查什么、卡在哪一步。一个具体场景就够了，我们想和你一起看看怎么查。如果方便，附上 Agent 版本、执行步骤或脱敏后的 Trace，会帮助我们理解和复现。
 
 如果已经有想尝试的思路，也欢迎讨论或提交 [Pull Request](https://github.com/antgroup/ai-vision/pulls)，一起改进接入、视图、诊断规则和文档。[贡献指南](CONTRIBUTING.md)介绍了参与方式，[源码与开发索引](docs/README.md)可以帮助你找到实现入口。感谢每一位[贡献者](https://github.com/antgroup/ai-vision/graphs/contributors)，[项目治理](GOVERNANCE.md)说明了维护方式。
+
+### 发布节奏
+
+Ant AI Vision 采用受 Intel 启发的 Tick-Tock 发布节奏。版本号的中间一段为偶数时，发布主要新功能（**Tick**）。随后的奇数版本修订前一个偶数版本，以缺陷修复和稳定性改进为主，也包含少量小功能（**Tock**）。发布范围和目标日期见各版本的里程碑，具体规则参见[发布治理](GOVERNANCE.md#tick-tock-release-cadence)。

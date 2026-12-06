@@ -15,6 +15,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/antgroup/ai-vision/releases/tag/v0.6.1"><img src="https://img.shields.io/badge/Current-v0.6.1-287A52?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision current version, v0.6.1"></a>
+  <a href="https://github.com/antgroup/ai-vision/milestone/1"><img src="https://img.shields.io/badge/Tock%20plan-0.7-3974BF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.7 stability release plan"></a>
+  <a href="https://github.com/antgroup/ai-vision/milestone/2"><img src="https://img.shields.io/badge/Tick%20plan-0.8-6E55AF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.8 feature release plan"></a>
+  <br>
   <a href="#personal-deployment"><img src="https://img.shields.io/badge/Personal-All--in--One-3974BF?style=flat-square&amp;labelColor=273044" alt="Personal deployment: All-in-One"></a>
   <a href="#team-deployment"><img src="https://img.shields.io/badge/Teams-Docker%20%2F%20K8s-3974BF?style=flat-square&amp;labelColor=273044" alt="Team deployment: Docker or Kubernetes"></a>
   <a href="#langfuse-integration"><img src="https://img.shields.io/badge/Langfuse-SDK-548B66?style=flat-square&amp;labelColor=273044" alt="Langfuse SDK compatibility"></a>
@@ -162,3 +166,7 @@ Privacy mode applies to new data collected after you enable it. Handle previousl
 > **When did you last get stuck debugging an agent?** [Open an issue](https://github.com/antgroup/ai-vision/issues) and tell us what you were looking for and where you got stuck. One concrete example is enough. If you can share the agent version, the steps you took, or a redacted trace, that helps us reproduce it.
 
 Have an idea you’d like to try? Start a discussion or open a [pull request](https://github.com/antgroup/ai-vision/pulls) to improve integrations, views, diagnostic rules, or docs. The [contribution guide](CONTRIBUTING.md) explains how to get involved. The [source and developer index](docs/README.md) points to the implementation, and the [governance guide](GOVERNANCE.md) explains how the project is maintained. Thanks to everyone who [contributes](https://github.com/antgroup/ai-vision/graphs/contributors).
+
+### Release cadence
+
+Ant AI Vision follows a tick-tock cadence inspired by Intel. Even-numbered minor versions are **Tick** releases that introduce major features. Each following odd-numbered minor version is a **Tock** release that refines the preceding even-numbered version through bug fixes, stability improvements, and a few small features. Each milestone lists the planned scope and target date. See the [release governance](GOVERNANCE.md#tick-tock-release-cadence) for details.

@@ -269,6 +269,8 @@ def _is_fallback_invocation(attributes: dict) -> bool:
     source = _attribute_text(attributes, "agentic.skill.invocation.source")
     if source is not None:
         return source in SKILL_FALLBACK_SOURCES
+    if _otel_skill_load_name(attributes):
+        return False
     for key in ARGUMENT_KEYS:
         value = attributes.get(key)
         if not isinstance(value, str) or not value.strip():
@@ -291,9 +293,8 @@ def _skill_span_info(span: dict) -> tuple[str, bool] | None:
 
     Native attributes are authoritative; the shape branch reads only this
     span's own arguments, never its result, and is gated to tool spans so
-    middleware narration never matches. Physical spans attributed to a loaded
-    Skill carry ``gen_ai.skill.name`` with a builtin tool type and never enter
-    the native branches: they are related files, not Skill calls.
+    middleware narration never matches. An explicit OpenTelemetry load is a
+    report too, but a Skill name on other tool calls is only context.
     """
     attributes = span.get("attributes") if isinstance(span, dict) else None
     if not isinstance(attributes, dict):
@@ -310,11 +311,11 @@ def _skill_span_info(span: dict) -> tuple[str, bool] | None:
         }
         return name, derived
 
-    stored_name = _attribute_text(attributes, "agentic.skill.name")
-    if stored_name:
+    reported_name = _reported_skill_name(attributes)
+    if reported_name:
         if _is_fallback_invocation(attributes):
             return None
-        return stored_name, False
+        return reported_name, False
 
     if _is_skill_tool_span(attributes):
         tool_name = (
@@ -342,7 +343,17 @@ def _reported_skill_name(attributes: object) -> str | None:
             or _attribute_text(attributes, "gen_ai.skill.name")
             or _attribute_text(attributes, "agentic.skill.name")
         )
-    return _attribute_text(attributes, "agentic.skill.name")
+    stored_name = _attribute_text(attributes, "agentic.skill.name")
+    return stored_name or _otel_skill_load_name(attributes)
+
+
+def _otel_skill_load_name(attributes: dict) -> str | None:
+    if (
+        attributes.get("gen_ai.operation.name") == "execute_tool"
+        and attributes.get("gen_ai.tool.name") == "load_skill"
+    ):
+        return _attribute_text(attributes, "gen_ai.skill.name")
+    return None
 
 
 def _native_skill_name(attributes: object) -> str | None:
@@ -720,7 +731,7 @@ def _skill_read_outcome(
     """Return the evidence for a physical read, or None for a reported Skill call."""
     name, derived = info
     attributes = span["attributes"]
-    if not _is_skill_tool_span(attributes):
+    if (reported and _otel_skill_load_name(attributes)) or not _is_skill_tool_span(attributes):
         return None
     if reported and attributes.get("agentic.skill.invocation.source") == HERMES_RELAY_SKILL_VIEW:
         return tool_span_outcome(span)

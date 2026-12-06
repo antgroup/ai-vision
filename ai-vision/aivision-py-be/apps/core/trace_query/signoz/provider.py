@@ -720,6 +720,7 @@ class SignozTraceProvider:
                 "rootObservationId", "rootSelectionReason", "missingParentIds")}
             result["semantics"]["outputState"] = output_state
             result["semantics"]["userId"] = _detail_user_id(canonical["userId"])
+            result["semantics"]["ioSources"] = canonical.get("ioSources")
             result["sessionId"] = canonical["sessionId"]
             from apps.core.trace_query.semantics.usage import observation_cost_coverages
             call_coverages = observation_cost_coverages(canonical["observations"])
@@ -790,6 +791,25 @@ class SignozTraceProvider:
             "/api/v1/ai-vision/skill/spans",
             params=self._params(query, config),
         )
+
+    def get_skill_source_spans(self, query: SpanBatchQuery) -> dict[str, Any]:
+        span_ids = set(query.span_ids)
+        if not span_ids:
+            return {"spans": []}
+        client, config = self._context(query)
+        result = client.post(
+            "/api/v1/ai-vision/spans/batch?media_view=1",
+            payload=self._batch_payload(query, config, trace_id=query.trace_id, span_ids=sorted(span_ids)),
+        )
+        spans = result.get("spans")
+        if not isinstance(spans, list) or any(
+            not isinstance(span, dict) or not isinstance(span.get("span_id"), str)
+            or span["span_id"] not in span_ids
+            or span.get("trace_id") != query.trace_id for span in spans
+        ) or len({span["span_id"] for span in spans}) != len(spans):
+            raise TraceQueryServiceError("Invalid Skill source span response", 3035)
+        self._verify_scope(query, spans)
+        return {"spans": spans}
 
     def list_sessions(self, query: SessionListQuery) -> dict[str, Any]:
         if query.get_param("session_semantics") is not None:
@@ -881,6 +901,17 @@ class SignozTraceProvider:
             if trace is None:
                 return None, None
             root = next(span for span in trace["observations"] if span["id"] == trace["rootObservationId"])
+            derived = (trace.get("ioSources") or {}).get(field)
+            if derived:
+                evidence = {"traceId": trace["id"], **derived}
+                if session:
+                    evidence["rule"] = (
+                        "session_first_trace/" if field == "input" else "session_last_trace/"
+                    ) + evidence["rule"]
+                selected = next((
+                    span for span in trace["observations"] if span["id"] == derived["spanId"]
+                ), root)
+                return evidence, selected
             explicit = "langfuse.trace." + field
             rule = ("trace_attribute:" + explicit if explicit in root["attributes"]
                     else "trace_root:" + trace["rootSelectionReason"])

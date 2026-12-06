@@ -15,6 +15,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/antgroup/ai-vision/releases/tag/v0.6.1"><img src="https://img.shields.io/badge/%E7%8F%BE%E8%A1%8C%E7%89%88-v0.6.1-287A52?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision の現行バージョン v0.6.1"></a>
+  <a href="https://github.com/antgroup/ai-vision/milestone/1"><img src="https://img.shields.io/badge/%E5%AE%89%E5%AE%9A%E5%8C%96%E8%A8%88%E7%94%BB-0.7-3974BF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.7 安定化リリース計画（Tock）"></a>
+  <a href="https://github.com/antgroup/ai-vision/milestone/2"><img src="https://img.shields.io/badge/%E6%96%B0%E6%A9%9F%E8%83%BD%E8%A8%88%E7%94%BB-0.8-6E55AF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.8 新機能リリース計画（Tick）"></a>
+  <br>
   <a href="#personal-deployment"><img src="https://img.shields.io/badge/%E5%80%8B%E4%BA%BA%E5%90%91%E3%81%91-All--in--One-3974BF?style=flat-square&amp;labelColor=273044" alt="個人向け All-in-One"></a>
   <a href="#team-deployment"><img src="https://img.shields.io/badge/%E3%83%81%E3%83%BC%E3%83%A0%E5%90%91%E3%81%91-Docker%20%2F%20K8s-3974BF?style=flat-square&amp;labelColor=273044" alt="チーム向け Docker または Kubernetes"></a>
   <a href="#langfuse-integration"><img src="https://img.shields.io/badge/Langfuse-SDK-548B66?style=flat-square&amp;labelColor=273044" alt="Langfuse SDK 互換"></a>
@@ -162,3 +166,7 @@ Ant AI Vision は、実際の実行から問題を調べ、修正後に似たタ
 > **エージェントの調査で、最近どこで手が止まりましたか？** 何を知りたかったのか、どの手順で困ったのかを [Issue](https://github.com/antgroup/ai-vision/issues) で教えてください。具体的なケースが一つあるだけでも、手がかりになります。エージェントのバージョン、再現手順、機密情報を除いたトレースなどを共有できれば、こちらでも確認しやすくなります。
 
 試したいアイデアがあれば、ぜひご相談ください。[Pull Request](https://github.com/antgroup/ai-vision/pulls) で連携方法、ビュー、診断ルール、ドキュメントを改善する提案も歓迎します。参加の手順は[コントリビューションガイド](CONTRIBUTING.md)、実装の入口は[開発ドキュメント](docs/README.md)、運営方針は[ガバナンスガイド](GOVERNANCE.md)にあります。[コントリビューター](https://github.com/antgroup/ai-vision/graphs/contributors)の皆さん、ありがとうございます。
+
+### リリースサイクル
+
+Ant AI Vision は、Intel に着想を得た Tick-Tock のリリースサイクルを採用しています。バージョン番号の中央の数字が偶数のリリース（**Tick**）では、主要な新機能を追加します。続く奇数のリリース（**Tock**）では、直前の偶数版をベースに、不具合の修正と安定性向上を中心に進め、小規模な機能も追加します。対象範囲と目標日は各マイルストーンで確認できます。詳しくは[リリース方針](GOVERNANCE.md#tick-tock-release-cadence)をご覧ください。

@@ -43,6 +43,8 @@ The naming convention is the first step. The migration establishes `main` and `d
 
 The original Pride terminology is `PROUD.DEFAULT.SHAME`; this project uses the neutral terms Proud, Regular, and Fix. Maintainers choose the version in the release PR rather than deriving it automatically from commit titles.
 
+See the [tick-tock release cadence](../../GOVERNANCE.md#tick-tock-release-cadence) for how the project plans the scope of each minor release.
+
 Version numbers do not replace compatibility notes. Each release states its supported scope and changes to APIs, telemetry semantics, configuration, data, installation, and upgrades. Announce migration steps before breaking changes. `1.0.0` commits only to capabilities explicitly supported and validated; it does not imply equal maturity across all integrations.
 
 The root `VERSION` file is the source for the product release number, updated by release PRs. The frontend, backend, AgentLens, collector, and companion CLI follow the product release number. Independent SDKs, plugins, and external dependencies retain their native versions. Do not downgrade an already published independent package to align with the initial product release.

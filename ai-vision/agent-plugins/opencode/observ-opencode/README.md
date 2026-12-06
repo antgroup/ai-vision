@@ -101,7 +101,39 @@ import { initObservabilityTelemetry } from 'observ-opencode/http-runtime';
 Consumers that previously imported these helper functions from the package root
 must update their import path. The existing `observ-opencode/core` and
 `observ-opencode/http-runtime` APIs remain available for replay and other
-programmatic adapters. Register only the package root as an OpenCode plugin.
+programmatic adapters. On OpenCode 1.x, register only the package root as an
+OpenCode plugin.
+
+### OpenCode 2.x
+
+OpenCode 2.4.3 and later 2.x versions load the package's `./server` entry from
+`plugins`, not the 1.x `plugin` list. Use `aiv connect opencode` to register the
+package directory and its profile settings. When configuring the plugin
+manually, put the installed package directory (not a JavaScript file) in
+`plugins`, for example:
+
+```json
+{
+  "plugins": [{
+    "package": "file:///path/to/observ-opencode",
+    "options": { "standaloneConfigPath": "/path/to/observ-opencode.json" }
+  }]
+}
+```
+
+The 2.x adapter uses native session events for user turns, model steps, and
+tool calls. It records successful built-in Skill loads, native Skill activations,
+and resolved Skill attachments on delivered prompts. Each distinct native
+invocation counts separately; repeated delivery of the same signal does not.
+Skill activation outside a user turn is recorded as a standalone span. The
+adapter reuses the production OTLP exporters and Full/Privacy settings.
+Telemetry-enabled workspaces sharing one OpenCode process must resolve to the
+same collection mode. A workspace requesting a different mode is rejected
+before its event subscription starts. Use separate OpenCode server processes
+for Full and Privacy workspaces.
+The separate replay plugin and 1.x-only provider-wire diagnostics are not
+enabled by the 2.x entry. For 2.x, use `aiv connect opencode` or the manual
+registration above rather than the 1.x developer `make install ocd` target.
 
 The standalone plugin config follows the active OpenCode config location:
 

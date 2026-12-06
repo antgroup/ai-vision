@@ -58,6 +58,123 @@ const {
 
 const TOOL = { "gen_ai.span.kind": "TOOL" }
 
+test("named OpenTelemetry loads are reported without an entry path or arguments", () => {
+  const attrs = {
+    "gen_ai.operation.name": "execute_tool",
+    "gen_ai.tool.name": "load_skill",
+    "gen_ai.skill.name": "code-review",
+  }
+  const first = {
+    attributes: {
+      ...attrs,
+      "gen_ai.tool.call.arguments": '{"name":"code-review"}',
+    },
+  }
+  const second = { attributes: attrs }
+  const contextTools = ["read_skill_resource", "execute_command", "search"].map(
+    (tool) => ({ attributes: { ...attrs, "gen_ai.tool.name": tool } })
+  )
+  const control = {
+    attributes: {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "read_file",
+      "gen_ai.tool.call.arguments": '{"path":"/skills/code-review/SKILL.md"}',
+    },
+    status: { code: "OK" as const },
+  }
+  assert.deepEqual(resolveSkillSpanInfo(attrs), {
+    name: "code-review",
+    id: null,
+    derived: false,
+  })
+  assert.equal(resolveSkillDetailFields(attrs)?.entryReadPath, null)
+  assert.equal(
+    resolveSkillSpanInfo({ ...attrs, "gen_ai.skill.name": " " }),
+    null
+  )
+  assert.equal(
+    resolveSkillSpanInfo({ ...attrs, "gen_ai.operation.name": "chat" }),
+    null
+  )
+  const result = resolveCountedSkillSpans([
+    first,
+    ...contextTools,
+    second,
+    control,
+  ])
+  assert.deepEqual(result.counted, [first, second, control])
+  assert.deepEqual([...result.nativeSeen], ["code-review"])
+  const loadWithOpaqueArguments = {
+    attributes: {
+      ...attrs,
+      "gen_ai.tool.call.arguments":
+        '{"source":"command_path_fallback","command":"review"}',
+    },
+  }
+  assert.deepEqual(
+    resolveCountedSkillSpans([loadWithOpaqueArguments]).counted,
+    [loadWithOpaqueArguments]
+  )
+})
+
+test("a named OpenTelemetry load counts once and keeps its linked entry as evidence", () => {
+  const load = {
+    trace_id: "trace",
+    span_id: "load",
+    name: "load_skill",
+    attributes: {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "load_skill",
+      "gen_ai.skill.name": "code-review",
+    },
+  }
+  const entry = {
+    trace_id: "trace",
+    span_id: "entry",
+    parent_span_id: "load",
+    name: "read_file",
+    attributes: {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "read_file",
+      "gen_ai.tool.call.arguments": '{"path":"/skills/code-review/SKILL.md"}',
+    },
+    status: { code: "OK", message: "" },
+  }
+  const linkedRead = {
+    ...entry,
+    links: [{ trace_id: "trace", span_id: "load" }],
+  }
+  const linkedLoad = { ...load, links: [{ traceId: "trace", spanId: "entry" }] }
+  const classifiedLoad = {
+    ...linkedLoad,
+    attributes: {
+      ...linkedLoad.attributes,
+      "agentic.tool.type": "skill",
+      "agentic.tool.derived": true,
+    },
+  }
+  for (const [call, read] of [
+    [load, linkedRead],
+    [linkedLoad, entry],
+    [classifiedLoad, entry],
+  ] as const) {
+    const spans = [read, call]
+    assert.deepEqual(resolveCountedSkillSpans(spans).counted, [call])
+    const related = resolveSkillRelatedSpans(call, spans)
+    assert.equal(related.read, read)
+    assert.equal(related.files[0]?.span, read)
+  }
+  const foreign = { ...linkedRead, trace_id: "other-trace" }
+  assert.deepEqual(resolveCountedSkillSpans([load, foreign]).counted, [
+    load,
+    foreign,
+  ])
+  assert.deepEqual(resolveCountedSkillSpans([load, entry]).counted, [
+    load,
+    entry,
+  ])
+})
+
 test("entry recognition uses complete reader operands, including argv payloads", () => {
   const path = "skills/.system/deploy/SKILL.md"
   for (const command of [
@@ -1523,6 +1640,131 @@ test("a native period overlapping its reads merges into them", () => {
     ["r1", "r2", "r3", "r4"]
   )
   assert.deepEqual(nativeSeen, new Set(["typesafe-ai"]))
+})
+
+test("a derived Skill load merges with its linked read without time overlap", () => {
+  const read = {
+    ...skillRead("read", "weather", 0, 10),
+    trace_id: "trace",
+    status: { code: "OK", message: "" },
+  }
+  const independent = {
+    ...read,
+    ...skillRead("independent", "weather", 50, 10),
+  }
+  for (const [startMs, link] of [
+    [12, { trace_id: "trace", span_id: "read" }],
+    [10, { traceId: "trace", spanId: "read" }],
+  ] as const) {
+    const period = nativePeriod("load", "weather", 0, startMs)
+    const marker = {
+      ...period,
+      trace_id: "trace",
+      attributes: { ...period.attributes, "agentic.tool.derived": true },
+      links: [link],
+    }
+    assert.deepEqual(
+      resolveCountedSkillSpans([marker, read, independent]).counted,
+      [read, independent]
+    )
+  }
+})
+
+test("a linked Skill load stays separate from unrelated or failed reads", () => {
+  const read = {
+    ...skillRead("read", "weather", 0, 10),
+    trace_id: "trace",
+    status: { code: "OK", message: "" },
+  }
+  const period = nativePeriod("load", "weather", 0, 9)
+  const marker = {
+    ...period,
+    trace_id: "trace",
+    attributes: { ...period.attributes, "agentic.tool.derived": true },
+  }
+  for (const link of [
+    { trace_id: "other", span_id: "read" },
+    { trace_id: "trace", span_id: "missing" },
+  ]) {
+    const load = { ...marker, links: [link] }
+    assert.deepEqual(resolveCountedSkillSpans([read, load]).counted, [
+      read,
+      load,
+    ])
+  }
+  const load = { ...marker, links: [{ trace_id: "trace", span_id: "read" }] }
+  const other = { ...read, ...skillRead("read", "another-skill", 0, 10) }
+  assert.deepEqual(resolveCountedSkillSpans([other, load]).counted, [
+    other,
+    load,
+  ])
+  const failed = { ...read, status: { code: "ERROR", message: "read failed" } }
+  const result = resolveCountedSkillSpans([failed, load])
+  assert.deepEqual(result.counted, [load])
+  assert.deepEqual(result.failedReads, [failed])
+})
+
+test("an OpenClaw marker supplies the catalog name only for its verified source call", () => {
+  for (const args of [
+    '{"path":"/skills/atc-cli/SKILL.md"}',
+    '{"path":"/workspace/playbooks/atc/SKILL.md"}',
+    "[REDACTED]",
+  ]) {
+    const read = {
+      ...skillRead("read", "atc-cli", 0, 12),
+      trace_id: "trace",
+      status: { code: "OK", message: "" },
+      attributes: {
+        ...TOOL,
+        "gen_ai.tool.name": "read",
+        "gen_ai.tool.call.id": "call-1",
+        "gen_ai.tool.call.arguments": args,
+        "agentic.tool.type": "builtin",
+      },
+    }
+    const marker = {
+      ...nativePeriod("load", "atc", 0, 12),
+      trace_id: "trace",
+      status: read.status,
+      attributes: {
+        ...TOOL,
+        "agentic.tool.type": "skill",
+        "agentic.tool.name": "atc",
+        "agentic.tool.derived": true,
+        "agentic.tool.raw_name": "read",
+        "gen_ai.tool.name": "Skill",
+        "gen_ai.tool.call.id": "skill-load-call-1",
+      },
+      links: [{ trace_id: "trace", span_id: "read" }],
+    }
+    const result = resolveCountedSkillSpans([marker, read])
+    assert.deepEqual(result.counted, [read])
+    assert.equal(result.linkedNames.get(read), "atc")
+    assert.equal(read.attributes["gen_ai.tool.call.arguments"], args)
+    const detail = resolveSkillSpanDetail(read, [marker, read])
+    assert.equal(detail?.info.name, "atc")
+    assert.equal(
+      detail?.entryReadPath,
+      args.includes("atc-cli") ? "skills/atc-cli/SKILL.md" : "SKILL.md"
+    )
+
+    for (const unrelated of [
+      { ...read, trace_id: "other" },
+      { ...read, status: { code: "ERROR", message: "read failed" } },
+      {
+        ...read,
+        attributes: { ...read.attributes, "gen_ai.tool.call.id": "other" },
+      },
+    ]) {
+      const separate = resolveCountedSkillSpans([marker, unrelated])
+      assert.ok(separate.counted.includes(marker))
+      assert.equal(separate.linkedNames.size, 0)
+      assert.notEqual(
+        resolveSkillSpanDetail(unrelated, [marker, unrelated])?.info.name,
+        "atc"
+      )
+    }
+  }
 })
 
 test("a native period without reads of its own counts once", () => {

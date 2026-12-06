@@ -1,6 +1,8 @@
 # Versions and Updates
 
-Open `/about` from the global help menu to see **the current version, available updates, and release notes**. The root [VERSION](../VERSION) is the product version source, currently set to the release target `0.6.1`. Publication happens separately.
+Open `/about` from the global help menu to see **the current version, available updates, and release notes**. The root [VERSION](../VERSION) supplies the product build version. See [GitHub Releases](https://github.com/antgroup/ai-vision/releases) for published versions and release notes.
+
+The [tick-tock release cadence](../GOVERNANCE.md#tick-tock-release-cadence) explains the focus associated with each minor version number. See [GitHub milestones](https://github.com/antgroup/ai-vision/milestones) for planned scope and target dates.
 
 ## Page Behavior and Update Checks
 

@@ -386,7 +386,7 @@ def project_trace(detail, *, project_id, prices=None):
         if any(key == "langfuse.trace.metadata" or key.startswith("langfuse.trace.metadata.") for key in update):
             has_trace_metadata = True
             trace_metadata.update(observation["traceMetadata"])
-    return {
+    trace = {
         "id": trace_id,
         "projectId": str(project_id),
         "timestamp": start,
@@ -417,6 +417,10 @@ def project_trace(detail, *, project_id, prices=None):
         "missingParentIds": sorted({item["parentObservationId"] for item in orphaned}),
         "sessionIds": session_ids,
     }
+    from .hermes import turn_io
+
+    turn_io(trace)
+    return trace
 
 
 def project_native_trace(detail, *, project_id, prices=None):
