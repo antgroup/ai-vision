@@ -12,6 +12,7 @@ import { SkillSpanCard } from "@/labs/skill/SkillSpanCard"
 import { ContextCompactionCard } from "@/labs/context-compaction/ContextCompactionCard"
 import { ReportedFieldOmissions } from "@/labs/privacy/ReportedFieldOmissions"
 import {
+  hermesSkillRelationCandidates,
   isOpenCodeSkillCommandWithoutResult,
   resolveSkillReadEvidence,
   resolveSkillSpanDetail,
@@ -39,7 +40,11 @@ import { IOSection, DetailSection, MetadataTree } from "./shared/MetadataTree"
 import { formatJsonHighlighted } from "./shared/JsonDetailWidgets"
 import { deepParseJson } from "./shared/utils"
 import { TraceEnhancedContent } from "./shared/TraceEnhancedContent"
-import { fetchNativeSpanDetail, type NativeTraceSourceSystem } from "./api"
+import {
+  fetchNativeSpanBatch,
+  fetchNativeSpanDetail,
+  type NativeTraceSourceSystem,
+} from "./api"
 import { formatNanoTimestamp, formatNanoDuration } from "./format"
 import type { OTelSpan } from "./types"
 import { ErrorBadge, ModelBadge } from "./shared/TraceBadge"
@@ -169,7 +174,49 @@ export function SpanDetailPanel({
     refetchOnWindowFocus: false,
     retry: direct ? false : undefined,
   })
-  const accessDenied = !spanData && error && isSpaceAccessDenied(error)
+  const span = spanData ?? (data?.code === 0 ? data.data : null)
+  const enhanced = contentMode
+    ? contentMode === "enhanced"
+    : formatMode !== "json"
+  const relationCandidates =
+    direct && enhanced && span && traceSpans
+      ? hermesSkillRelationCandidates(span, traceSpans)
+      : []
+  const { data: relations, error: relationError } = useQuery({
+    queryKey: [
+      "nativeSpanDetail",
+      spaceId,
+      userUuid,
+      traceId,
+      "skillRelations",
+      agentProduct,
+      agentUuid,
+      sourceSystem,
+      fromTimestamp,
+      toTimestamp,
+      relationCandidates.map((item) => [
+        item.span_id,
+        item.source_row_revision,
+      ]),
+    ],
+    queryFn: () =>
+      fetchNativeSpanBatch(spaceId, traceId, {
+        spanIds: relationCandidates.map((item) => item.span_id),
+        sourceSystem,
+        skillRelations: true,
+        agent_product: agentProduct,
+        agent_uuid: agentUuid,
+        from: fromTimestamp,
+        to: toTimestamp,
+      }).then(throwOnApiError),
+    enabled:
+      sourceSystem === "signoz" && !!spaceId && relationCandidates.length > 0,
+    refetchOnWindowFocus: false,
+    retry: false,
+  })
+  const accessDenied =
+    (!spanData && error && isSpaceAccessDenied(error)) ||
+    (relationError && isSpaceAccessDenied(relationError))
   useEffect(() => {
     if (accessDenied) onAccessDenied?.()
   }, [accessDenied, onAccessDenied])
@@ -194,7 +241,6 @@ export function SpanDetailPanel({
     )
   }
 
-  const span = spanData ?? (data?.code === 0 ? data.data : null)
   if (!span) {
     return (
       <div className="p-6 text-center text-sm text-muted-foreground">
@@ -207,9 +253,25 @@ export function SpanDetailPanel({
     )
   }
 
-  const enhanced = contentMode
-    ? contentMode === "enhanced"
-    : formatMode !== "json"
+  const relatedById = new Map(
+    relations?.data?.spans?.map((item) => [item.span_id, item])
+  )
+  const completeRelations =
+    relationCandidates.length > 0 &&
+    relatedById.size === relationCandidates.length &&
+    relationCandidates.every((item) => {
+      const related = relatedById.get(item.span_id)
+      return (
+        related?.trace_id === item.trace_id &&
+        related.parent_span_id === item.parent_span_id &&
+        (!item.source_row_revision ||
+          related.source_row_revision === item.source_row_revision)
+      )
+    })
+  const skillTraceSpans = completeRelations
+    ? traceSpans?.map((item) => relatedById.get(item.span_id) ?? item)
+    : traceSpans
+
   // Legacy JSON-format callers still expect one SDK-envelope decode. Only
   // the explicit Original content mode bypasses that transport decoding.
   const original = contentMode === "raw"
@@ -613,7 +675,7 @@ export function SpanDetailPanel({
           noStandaloneResult={noStandaloneSkillResult}
           sourceSystem={sourceSystem}
           sourceInContent={sourceInContent}
-          traceSpans={traceSpans}
+          traceSpans={skillTraceSpans}
           span={span}
           spaceId={spaceId}
           traceId={traceId}

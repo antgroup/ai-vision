@@ -1313,6 +1313,24 @@ function producerLinksRead(
   )
 }
 
+export function hermesSkillRelationCandidates(
+  span: OTelSpan,
+  outline: OTelSpan[]
+): OTelSpan[] {
+  if (!span.parent_span_id || !hermesSkillLoadNames(span).length) return []
+  const candidates = outline.filter(
+    (item) =>
+      item.span_id !== span.span_id &&
+      item.trace_id === span.trace_id &&
+      item.parent_span_id === span.parent_span_id &&
+      (rawToolName(item.attributes ?? {}) ?? item.name.toLowerCase()) ===
+        "skill_view"
+  )
+  // The entire matching sibling set is needed to detect ambiguous ownership.
+  // Keep this limit in sync with the direct skill_relations batch handler.
+  return candidates.length <= 24 ? candidates : []
+}
+
 function linkedEntryRead(
   span: OTelSpan,
   call: OTelSpan,

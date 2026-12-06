@@ -1202,6 +1202,9 @@ class SignozTraceProvider:
         span_ids = list(dict.fromkeys(query.span_ids))
         if not span_ids:
             return {"spans": []}
+        skill_relations = query.get_param("view") == "skill_relations"
+        if skill_relations and (query.get_param("lookup") != "direct" or len(span_ids) > 24):
+            raise TraceQueryServiceError("Skill relations require a direct lookup of at most 24 spans", 3027)
         if query.get_param("lookup") == "direct":
             client, config = self._context(query)
             query = replace(query, query_params=self._freeze_window_params(query))
@@ -1221,7 +1224,7 @@ class SignozTraceProvider:
                     raise TraceQueryServiceError("filters must be an array", 3027)
                 payload["filters"] = filters
             path = "/api/v1/ai-vision/spans/batch"
-            if query.get_param("media_view") == "1":
+            if skill_relations or query.get_param("media_view") == "1":
                 path += "?media_view=1"
             result = client.post(path, payload={
                 **payload, "trace_id": query.trace_id, "span_ids": span_ids,
@@ -1233,6 +1236,12 @@ class SignozTraceProvider:
             ):
                 raise TraceQueryServiceError("Invalid span batch response", 3035)
             self._verify_scope(query, spans)
+            if skill_relations:
+                if len({span["span_id"] for span in spans}) != len(spans):
+                    raise TraceQueryServiceError("Duplicate Skill relation span IDs", 3035)
+                from apps.core.trace_query.semantics.skill_recognition import project_hermes_skill_relation
+
+                return {"spans": [project_hermes_skill_relation(span) for span in spans]}
             self._add_direct_span_usage(query, client, params, spans)
             return {"spans": spans}
         detail = self.get_trace_detail(TraceDetailQuery(query.space, query.user, query.query_params, query.trace_id))

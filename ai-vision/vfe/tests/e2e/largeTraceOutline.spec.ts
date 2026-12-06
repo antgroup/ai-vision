@@ -1002,7 +1002,8 @@ test("a certified small trace keeps nodes usable while loading complete mode-spe
       exact: true,
     })
     .click()
-  await expect(root).toContainText("Original trace answer")
+  await expect(root).toContainText("Original body of MCP decision workflow")
+  await expect(root).not.toContainText("Original trace answer")
   await expect(root).not.toContainText("Enhanced trace answer")
   await drawer
     .getByRole("button", {

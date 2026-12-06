@@ -712,6 +712,61 @@ class SigNozTraceProviderTests(SimpleTestCase):
         self.assertEqual(error.exception.code, 3027)
         post.assert_not_called()
 
+    @patch.object(SignozTraceProvider, "_context")
+    def test_skill_relation_batch_is_scoped_and_returns_only_file_evidence(self, context):
+        client = Mock()
+        context.return_value = client, self.config
+        span = {
+            "trace_id": "trace-1", "span_id": "related", "parent_span_id": "root",
+            "source_row_revision": "file-revision",
+            "resource": {"aivision.space.id": "space-1", "aivision.agent.id": "agent-1"},
+            "attributes": {
+                "agentic.skill.invocation.source": "hermes_relay_skill_view",
+                "gen_ai.skill.name": "weather", "gen_ai.skill.resource.name": "references/weather.md",
+                "agentic.skill.file.action": "read",
+                "gen_ai.tool.call.result": json.dumps({"status": "success", "content": "file contents"}),
+                "input.value": "file arguments",
+            },
+            "payload": {"unrelated": "raw body"},
+        }
+        client.post.return_value = {"spans": [span]}
+        params = {"lookup": "direct", "view": "skill_relations", "from": 1000, "to": 2000, "agent_uuid": "agent-1"}
+        query = SpanBatchQuery(self.space, self.user, params, "trace-1", ["related"])
+        relations = self.provider.get_span_batch(query)["spans"]
+        self.assertEqual(relations, [{
+            "trace_id": "trace-1", "span_id": "related", "parent_span_id": "root",
+            "source_row_revision": "file-revision", "name": "skill_view",
+            "attributes": {
+                "agentic.skill.invocation.source": "hermes_relay_skill_view",
+                "gen_ai.skill.name": "weather", "gen_ai.skill.resource.name": "references/weather.md",
+                "agentic.skill.file.action": "read", "gen_ai.tool.call.result": {"status": "success"},
+            },
+        }])
+        client.post.assert_called_once_with("/api/v1/ai-vision/spans/batch?media_view=1", payload={
+            "from": 1000, "to": 2000, "space_id": "space-1", "user": "10001", "agent_product": "Codex",
+            "filters": [{"field": "resource.attributes.aivision.agent.id", "op": "=", "value": "agent-1"}],
+            "trace_id": "trace-1", "span_ids": ["related"],
+        })
+        client.get.assert_not_called()
+
+        for returned, code in (
+            ([span, span], 3035),
+            ([{**span, "span_id": "unsolicited"}], 3035),
+            ([{**span, "resource": {"aivision.space.id": "other-space"}}], 3019),
+        ):
+            with self.subTest(error_code=code):
+                client.post.return_value = {"spans": returned}
+                with self.assertRaises(TraceQueryServiceError) as error:
+                    self.provider.get_span_batch(query)
+                self.assertEqual(error.exception.code, code)
+
+        client.post.reset_mock()
+        oversized = SpanBatchQuery(self.space, self.user, params, "trace-1", [str(i) for i in range(25)])
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.provider.get_span_batch(oversized)
+        self.assertEqual(error.exception.code, 3027)
+        client.post.assert_not_called()
+
     @patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config")
     @patch("apps.core.trace_query.signoz.provider.requests.get")
     def test_mcp_span_scan_skips_unused_tool_summaries_and_preserves_scope(
