@@ -229,6 +229,30 @@ test("Session ID column toggles and opens the Session without opening Trace deta
   expect(fixture.unexpected).toEqual([])
 })
 
+test("Enter opens the Session drawer and keeps the loaded Session visible", async ({
+  page,
+}) => {
+  const fixture = await traceListFixture(page)
+  await page.goto(listUrl)
+  await page
+    .getByRole("switch", { name: label("traceLabels.showSessionIdColumn") })
+    .press("Space")
+  const sessionLink = page.getByRole("button", { name: sessionId, exact: true })
+  const session = sessionDrawer(page)
+  await expect(session).toBeHidden()
+  await sessionLink.press("Enter")
+
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("sessionId") === sessionId
+  )
+  const turn = session.getByTestId("native-session-turn")
+  await expect(turn).toContainText("Review checkout")
+  await expect(session.getByText(sessionId, { exact: true })).toBeVisible()
+  await expect(turn).toBeVisible()
+  await expect(page.getByTestId("native-trace-detail")).toHaveCount(0)
+  expect(fixture.unexpected).toEqual([])
+})
+
 test("the preview switch respects a saved hidden preference independently of the Session column", async ({
   page,
 }) => {
