@@ -693,10 +693,11 @@ for (const source of ["signoz", "langfuse"] as const) {
     }
     await turn.click()
     await expect.poll(() => detailRequests.length).toBeGreaterThan(0)
+    const traceDrawer = page.getByRole("dialog", {
+      name: text("traceLabels.traceDetail"),
+    })
     if (source === "langfuse") {
-      const heading = page
-        .getByRole("dialog")
-        .getByRole("heading", { name: trace.traceId })
+      const heading = traceDrawer.getByRole("heading", { name: trace.traceId })
       await expect(heading).toBeVisible()
       traceListReply.resolve()
       await expect(
@@ -707,6 +708,14 @@ for (const source of ["signoz", "langfuse"] as const) {
       await expect(heading).toBeVisible()
       expect(detailRequests).toHaveLength(1)
     }
+    // The Trace API can start before the Session parameters leave the URL.
+    await expect(page).toHaveURL(
+      ({ searchParams }) =>
+        searchParams.get("traceId") === trace.traceId &&
+        !searchParams.has("sessionId") &&
+        searchParams.has("trace_from") &&
+        searchParams.has("trace_to")
+    )
     const params = new URL(page.url()).searchParams
     for (const request of detailRequests) {
       expect(request.get("from")).toBe(params.get("trace_from"))
@@ -728,11 +737,19 @@ for (const source of ["signoz", "langfuse"] as const) {
     expect(detailRequests.at(-1)?.get("to")).toBe(drawerWindow.to)
     await page.goForward()
     await expect(page).toHaveURL(
-      (url) => url.searchParams.get("trace_from") === params.get("trace_from")
+      ({ searchParams }) =>
+        searchParams.get("traceId") === trace.traceId &&
+        !searchParams.has("sessionId") &&
+        searchParams.get("trace_from") === params.get("trace_from") &&
+        searchParams.get("trace_to") === params.get("trace_to")
     )
+    await expect(traceDrawer).toBeVisible()
     await page.keyboard.press("Escape")
     await expect(turn).toBeVisible()
-    if (source === "signoz") await expect(marker).toBeVisible()
+    if (source === "signoz") {
+      await expect(marker).toBeVisible()
+      await expect(summary).toBeVisible()
+    }
   })
 
   test(`${source} reuses fresh previews on a return to the previous page`, async ({
