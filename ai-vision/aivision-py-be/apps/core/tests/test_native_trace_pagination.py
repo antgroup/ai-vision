@@ -716,3 +716,229 @@ class NativeTracePaginationTests(SimpleTestCase):
                 with self.assertRaises(TraceQueryServiceError):
                     self.provider._query_traces_legacy(self.query(env="prod"))
             scan.assert_not_called()
+
+    def test_selected_trace_ids_split_on_page_capacity_without_window_scan(self):
+        details = [self.detail(index) for index in range(5)]
+        trace_ids = [item["traceId"] for item in details]
+        by_id = {item["traceId"]: item for item in details}
+        requested_chunks = []
+
+        def fake_get(path, params=None, **kwargs):
+            if path != "/api/v1/ai-vision/traces/page":
+                raise AssertionError(f"Unexpected path: {path}")
+            filters = json.loads(params["filters"])
+            chunk = next(item["value"] for item in filters if item["field"] == "trace_id")
+            requested_chunks.append(list(chunk))
+            if len(chunk) > 2:
+                raise TraceQueryServiceError("page exceeds capacity", 3036)
+            matched = [deepcopy(by_id[tid]) for tid in chunk if tid in by_id]
+            return {
+                "data": matched,
+                "meta": {
+                    "contract": CONTRACT,
+                    "complete": True,
+                    "environmentSemantics": "root-span-resource-v1",
+                    "userIdentitySemantics": "trace-sdk-user-id-v1",
+                    "page": 1,
+                    "limit": params["limit"],
+                    "totalItems": len(matched),
+                    "totalPages": 1 if matched else 0,
+                    "from": self.params["from"],
+                    "to": self.params["to"],
+                    "space_id": "space",
+                    "agent_product": "stored-product",
+                    "agent_uuid": "agent-a",
+                    "user": "",
+                },
+                "facets": {
+                    "env": [{"value": "prod", "count": len(matched)}] if matched else [],
+                    "scene": [],
+                    "username": [],
+                    "tags": [],
+                },
+            }
+
+        self.client.get.side_effect = fake_get
+        query = self.query(
+            filters=[{"field": "trace_id", "op": "in", "value": trace_ids}],
+            limit=200,
+            orderBy="start_time_unix_nano.asc",
+            fields=["trace_id", "start_time_unix_nano", "total_tokens"],
+        )
+        with patch("apps.core.trace_query.signoz.read_model.query_read_model",
+                   return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})), \
+             patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window") as snapshot, \
+             patch.object(self.provider, "collect_traces") as scan:
+            result = self.provider.query_traces(query)
+
+        snapshot.assert_not_called()
+        scan.assert_not_called()
+        self.assertEqual(
+            requested_chunks,
+            [trace_ids, trace_ids[:2], trace_ids[2:], trace_ids[2:3], trace_ids[3:]],
+        )
+        self.assertEqual([row["trace_id"] for row in result["data"]], trace_ids)
+        self.assertEqual(result["meta"]["totalItems"], 5)
+        self.assertEqual(result["meta"]["totalPages"], 1)
+        self.assertEqual(result["meta"]["limit"], 200)
+        self.assertEqual(result["facets"]["env"], [{"value": "prod", "count": 5}])
+
+        # Multi-page slicing preserves global totalItems/totalPages and exact slice.
+        page_two = self.query(
+            filters=[{"field": "trace_id", "op": "in", "value": trace_ids}],
+            page=2,
+            limit=2,
+            orderBy="start_time_unix_nano.asc",
+            fields=["trace_id", "start_time_unix_nano"],
+        )
+        with patch("apps.core.trace_query.signoz.read_model.query_read_model",
+                   return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})), \
+             patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window") as snapshot:
+            page_two_result = self.provider.query_traces(page_two)
+        snapshot.assert_not_called()
+        self.assertEqual([row["trace_id"] for row in page_two_result["data"]], trace_ids[2:4])
+        self.assertEqual(page_two_result["meta"]["page"], 2)
+        self.assertEqual(page_two_result["meta"]["limit"], 2)
+        self.assertEqual(page_two_result["meta"]["totalItems"], 5)
+        self.assertEqual(page_two_result["meta"]["totalPages"], 3)
+
+    def test_single_oversized_selected_trace_recovers_via_source_pages_with_scope_and_window_checks(self):
+        kept = self.detail(0)
+        foreign_agent = self.detail(1)
+        foreign_agent["spans"][0]["resource"]["aivision.agent.id"] = "agent-b"
+        out_of_window = self.detail(2)
+        out_of_window["spans"][0]["start_time_unix_nano"] = str((self.params["to"] + 1000) * 1_000_000)
+        sources = {
+            kept["traceId"]: {
+                "supported": True, "contract": "native-trace-source-v1", "complete": True,
+                "trace_id": kept["traceId"], "span_count": len(kept["spans"]),
+                "source_user_id": "", "source_agent_product": "stored-product",
+                "spans": deepcopy(kept["spans"]),
+            },
+            foreign_agent["traceId"]: {
+                "supported": True, "contract": "native-trace-source-v1", "complete": True,
+                "trace_id": foreign_agent["traceId"], "span_count": len(foreign_agent["spans"]),
+                "source_user_id": "", "source_agent_product": "stored-product",
+                "spans": deepcopy(foreign_agent["spans"]),
+            },
+            out_of_window["traceId"]: {
+                "supported": True, "contract": "native-trace-source-v1", "complete": True,
+                "trace_id": out_of_window["traceId"], "span_count": len(out_of_window["spans"]),
+                "source_user_id": "", "source_agent_product": "stored-product",
+                "spans": deepcopy(out_of_window["spans"]),
+            },
+        }
+        self.client.get.side_effect = TraceQueryServiceError("page exceeds capacity", 3036)
+        query = self.query(
+            filters=[{"field": "trace_id", "op": "in", "value": list(sources)}],
+            limit=200,
+            fields=["trace_id", "start_time_unix_nano"],
+        )
+        with patch("apps.core.trace_query.signoz.read_model.query_read_model",
+                   return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})), \
+             patch("apps.core.trace_query.signoz.source_pages.read_source_pages",
+                   side_effect=lambda _client, *, space_id, trace_id: sources[trace_id]) as sp, \
+             patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window") as snapshot:
+            result = self.provider.query_traces(query)
+
+        snapshot.assert_not_called()
+        self.assertEqual(sp.call_count, 3)
+        self.assertEqual([row["trace_id"] for row in result["data"]], [kept["traceId"]])
+        self.assertEqual(result["meta"]["totalItems"], 1)
+
+    def test_selected_trace_ids_preserve_capacity_error_when_source_pages_unsupported(self):
+        capacity = TraceQueryServiceError("page exceeds capacity", 3036)
+        self.client.get.side_effect = capacity
+        query = self.query(
+            filters=[{"field": "trace_id", "op": "in", "value": ["trace-000000"]}],
+            fields=["trace_id"],
+        )
+        with patch("apps.core.trace_query.signoz.read_model.query_read_model",
+                   return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})), \
+             patch("apps.core.trace_query.signoz.source_pages.read_source_pages",
+                   return_value={"supported": False, "reason": "source_pages_unavailable"}), \
+             patch.object(self.provider, "collect_traces") as scan, \
+             self.assertRaises(TraceQueryServiceError) as raised:
+            self.provider.query_traces(query)
+
+        self.assertIs(raised.exception, capacity)
+        scan.assert_not_called()
+
+    def test_malformed_source_page_trace_raises_validation_error_instead_of_value_error(self):
+        bad = self.detail(0)
+        bad["spans"][0]["span_id"] = ""
+        self.client.get.side_effect = TraceQueryServiceError("page exceeds capacity", 3036)
+        query = self.query(
+            filters=[{"field": "trace_id", "op": "in", "value": [bad["traceId"]]}],
+            fields=["trace_id"],
+        )
+        with patch("apps.core.trace_query.signoz.read_model.query_read_model",
+                   return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})), \
+             patch("apps.core.trace_query.signoz.source_pages.read_source_pages",
+                   return_value={
+                       "supported": True, "contract": "native-trace-source-v1", "complete": True,
+                       "trace_id": bad["traceId"], "span_count": len(bad["spans"]),
+                       "source_user_id": "", "source_agent_product": "stored-product",
+                       "spans": bad["spans"],
+                   }), \
+             self.assertRaises(TraceQueryServiceError) as raised:
+            self.provider.query_traces(query)
+
+        self.assertEqual(raised.exception.code, 3035)
+
+    def test_read_model_capacity_on_selected_trace_ids_falls_back_to_chunked_page(self):
+        details = [self.detail(0), self.detail(1)]
+        trace_ids = [item["traceId"] for item in details]
+        by_id = {item["traceId"]: item for item in details}
+
+        def fake_get(path, params=None, **kwargs):
+            filters = json.loads(params["filters"])
+            chunk = next(item["value"] for item in filters if item["field"] == "trace_id")
+            if len(chunk) > 1:
+                raise TraceQueryServiceError("page exceeds capacity", 3036)
+            matched = [deepcopy(by_id[chunk[0]])]
+            return {
+                "data": matched,
+                "meta": {
+                    "contract": CONTRACT,
+                    "complete": True,
+                    "environmentSemantics": "root-span-resource-v1",
+                    "userIdentitySemantics": "trace-sdk-user-id-v1",
+                    "page": 1,
+                    "limit": params["limit"],
+                    "totalItems": 1,
+                    "totalPages": 1,
+                    "from": self.params["from"],
+                    "to": self.params["to"],
+                    "space_id": "space",
+                    "agent_product": "stored-product",
+                    "agent_uuid": "agent-a",
+                    "user": "",
+                },
+                "facets": {"env": [{"value": "prod", "count": 1}], "scene": [], "username": [], "tags": []},
+            }
+
+        self.client.get.side_effect = fake_get
+        query = self.query(
+            filters=[{"field": "trace_id", "op": "in", "value": trace_ids}],
+            limit=200,
+            orderBy="start_time_unix_nano.asc",
+            fields=["trace_id"],
+        )
+        with patch("apps.core.trace_query.signoz.read_model.query_read_model",
+                   side_effect=TraceQueryServiceError("read model page exceeds capacity", 3036)), \
+             patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window") as snapshot:
+            result = self.provider.query_traces(query)
+
+        snapshot.assert_not_called()
+        self.assertEqual([row["trace_id"] for row in result["data"]], trace_ids)
+        self.assertEqual(result["meta"]["readModel"], {"mode": "auto", "state": "fallback", "reason": "page_capacity"})
+
+    def test_unfiltered_read_model_capacity_error_still_propagates(self):
+        capacity = TraceQueryServiceError("read model page exceeds capacity", 3036)
+        with patch("apps.core.trace_query.signoz.read_model.query_read_model", side_effect=capacity), \
+             patch.object(self.provider, "_query_traces_legacy") as legacy:
+            with self.assertRaises(TraceQueryServiceError) as raised:
+                self.provider.query_traces(self.query(fields=["trace_id"]))
+        self.assertIs(raised.exception, capacity)
+        legacy.assert_not_called()

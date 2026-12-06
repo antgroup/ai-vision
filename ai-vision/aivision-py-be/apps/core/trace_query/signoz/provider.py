@@ -478,6 +478,7 @@ class SignozTraceProvider:
         return query_trace_page(self, query)
 
     def query_traces(self, query: TraceListQuery) -> dict[str, Any]:
+        from .pagination import selected_trace_ids
         from .read_model import query_read_model
         from .query_control import query_mode
         mode = query_mode()
@@ -486,7 +487,12 @@ class SignozTraceProvider:
         validate_params(frozen.query_params)
         if mode == "raw":
             return self._query_traces_legacy(frozen)
-        candidate, diagnostic = query_read_model(self, frozen)
+        try:
+            candidate, diagnostic = query_read_model(self, frozen)
+        except TraceQueryServiceError as exc:
+            if exc.code != 3036 or selected_trace_ids(frozen.query_params) is None:
+                raise
+            candidate, diagnostic = None, {"state": "fallback", "reason": "page_capacity"}
         if candidate is not None:
             candidate["meta"]["readModel"] = {"mode": mode, **diagnostic}
             return candidate
