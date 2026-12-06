@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import {
+  dismissSessionOnUrlUpdate,
   mcpPage,
   prepare,
   publicTrace,
@@ -198,10 +199,14 @@ test("Session ID column toggles and opens the Session without opening Trace deta
   ).toBeVisible()
   await expect(toggle).toBeChecked()
   await expect(sessionLink).toBeVisible()
+  await dismissSessionOnUrlUpdate(page, sessionId)
   await sessionLink.press("Enter")
-  await expect(session).toBeVisible()
-  await page.keyboard.press("Escape")
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-session-escape-handled",
+    "true"
+  )
   await expect(session).toBeHidden()
+  await expect(page).toHaveURL((url) => !url.searchParams.has("sessionId"))
   await expect(sessionLink).toBeVisible()
 
   await toggle.click()

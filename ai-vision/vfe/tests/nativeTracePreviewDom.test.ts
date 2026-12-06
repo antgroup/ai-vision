@@ -111,6 +111,7 @@ async function setup(
     react: React,
     "@tanstack/react-query": query,
     "react-router-dom": {
+      useLocation: () => dom.window.location,
       useSearchParams: () =>
         React.useState(() => new URLSearchParams(options.search ?? "")),
       useNavigate: () => () => {},

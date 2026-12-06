@@ -29,6 +29,30 @@ export function uiText(language: string, key: string): string {
   return value
 }
 
+export async function dismissSessionOnUrlUpdate(page: Page, id: string) {
+  await page.evaluate((sessionId) => {
+    const replaceState = history.replaceState
+    history.replaceState = function (data, unused, url) {
+      replaceState.call(this, data, unused, url)
+      if (new URLSearchParams(location.search).get("sessionId") !== sessionId)
+        return
+      history.replaceState = replaceState
+      // Close before React Router commits the location written by this call.
+      queueMicrotask(() => {
+        const dismissed = !document.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+            cancelable: true,
+          })
+        )
+        if (dismissed)
+          document.documentElement.dataset.sessionEscapeHandled = "true"
+      })
+    }
+  }, id)
+}
+
 const time = (ms: number) => new Date(Date.UTC(2026, 9, 16) + ms).toISOString()
 const span = (
   id: string,

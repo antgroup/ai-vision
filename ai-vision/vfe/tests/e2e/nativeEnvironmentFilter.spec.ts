@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import type { NativeTraceListItem } from "../../src/components/traces-otel/types"
 import { mcpPage, prepare, uiText } from "./traceLabs.fixtures"
 
@@ -203,6 +203,20 @@ async function openFacet(
   return picker
 }
 
+async function closeFacet(page: Page, picker: Locator) {
+  // Radix restores focus after the closing layer unmounts. Until then it still
+  // handles Escape, even though its trigger already reports aria-expanded=false.
+  await page.keyboard.press("Escape")
+  await expect(picker).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(
+    page.getByRole("button", {
+      name: uiText("en-US", "traceFilters.more"),
+      exact: true,
+    })
+  ).toBeFocused()
+}
+
 for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
   for (const theme of ["light", "dark"] as const) {
     test(`${language} ${theme}: native list canonical usage and scoped environment lifecycle`, async ({
@@ -352,10 +366,9 @@ for (const [dimension, value] of [
   }) => {
     const fixture = await tracePage(page)
     const option = page.getByRole("option", { name: new RegExp(`^${value}`) })
-    await openFacet(page, dimension)
+    const picker = await openFacet(page, dimension)
     await expect(option).toContainText("(1)")
-    await page.keyboard.press("Escape")
-    await page.keyboard.press("Escape")
+    await closeFacet(page, picker)
     const listCount = fixture.lists.length
     await page
       .getByRole("button", {
@@ -379,8 +392,7 @@ for (const [dimension, value] of [
       const started = page.waitForRequest(facetsUrl)
       await openFacet(page, dimension)
       await started
-      await page.keyboard.press("Escape")
-      await page.keyboard.press("Escape")
+      await closeFacet(page, picker)
       // The preset picker replaces its history entry. Keep the fixed range for Back.
       await page.evaluate(() =>
         history.pushState(history.state, "", location.href)

@@ -1,6 +1,12 @@
 import { expect, test, type Page } from "@playwright/test"
 import { guideAgent, guideFixture, guideTraceId } from "./productGuide.fixtures"
-import { mcpPage, prepare, trace, uiText } from "./traceLabs.fixtures"
+import {
+  dismissSessionOnUrlUpdate,
+  mcpPage,
+  prepare,
+  trace,
+  uiText,
+} from "./traceLabs.fixtures"
 
 const startTime = new Date("2026-10-16T02:00:00.000Z")
 const refreshInterval = 30_000
@@ -1293,27 +1299,7 @@ test("Langfuse keeps a session closed when Escape follows its URL update", async
   await expect(tokenCells(2, 101)).toHaveCount(20)
 
   const id = "page-2-session-0"
-  await page.evaluate((sessionId) => {
-    const replaceState = history.replaceState
-    history.replaceState = function (data, unused, url) {
-      replaceState.call(this, data, unused, url)
-      if (new URLSearchParams(location.search).get("sessionId") !== sessionId)
-        return
-      history.replaceState = replaceState
-      // Close before React Router commits the location written by this call.
-      queueMicrotask(() => {
-        const dismissed = !document.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key: "Escape",
-            bubbles: true,
-            cancelable: true,
-          })
-        )
-        if (dismissed)
-          document.documentElement.dataset.sessionEscapeHandled = "true"
-      })
-    }
-  }, id)
+  await dismissSessionOnUrlUpdate(page, id)
   await page.getByText(id, { exact: true }).click()
   await expect(page.locator("html")).toHaveAttribute(
     "data-session-escape-handled",
