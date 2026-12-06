@@ -43,9 +43,17 @@ class QueryMemoryBudget:
     def consume(self, size):
         with self.lock:
             self.bytes_read += size
-            limit = self.max_bytes if self.max_bytes is not None else positive_setting('AIVISION_TRACE_REQUEST_MAX_BYTES', 64 * 1024 * 1024)
-            if self.bytes_read > limit:
+            if self.bytes_read > self._byte_limit():
                 raise TraceQueryServiceError('Trace request exceeds the byte budget; narrow the time range or page size', 3036)
+
+    def _byte_limit(self):
+        if self.max_bytes is not None:
+            return self.max_bytes
+        return positive_setting('AIVISION_TRACE_REQUEST_MAX_BYTES', 64 * 1024 * 1024)
+
+    def byte_budget_exhausted(self):
+        with self.lock:
+            return self.bytes_read >= self._byte_limit()
 
     def close(self):
         global _active
@@ -65,6 +73,12 @@ def consume_bytes(size):
     budget = _current.get()
     if budget is not None:
         budget.consume(size)
+
+
+def request_byte_budget_exhausted():
+    """Check this request's budget, even if a storage error came from a shared read."""
+    budget = _current.get()
+    return budget is not None and budget.byte_budget_exhausted()
 
 
 class TraceQueryMemoryMiddleware:

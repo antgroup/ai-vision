@@ -62,7 +62,10 @@ class SessionCapacityRecoveryTests(SimpleTestCase):
             "spanCount": sum(len(value["spans"]) for value in self.details),
         }
         self.footer_scope = dict(self.footer)
+        self.session_page_body = b'{"supported":false,"reason":"projection_coverage_stale"}'
         self.window_status = 413
+        self.window_body = b""
+        self.window_requests = []
         self.recovery_status = 200
         self.recovery_filters = []
         self.stream_responses = []
@@ -90,9 +93,10 @@ class SessionCapacityRecoveryTests(SimpleTestCase):
         if action == "/capabilities":
             return self.response(404)
         if action == "/sessions/page":
-            return self.response(200, b'{"supported":false,"reason":"projection_coverage_stale"}')
+            return self.response(200, self.session_page_body)
         if action in ("/window", "/metrics-window"):
-            return self.response(self.window_status)
+            self.window_requests.append(action)
+            return self.response(self.window_status, self.window_body)
         if action == "/sessions/recovery":
             for key in ("space_id", "agent_uuid", "agent_product", "from", "to"):
                 self.assertEqual(params[key], self.footer_scope[key])
@@ -193,6 +197,35 @@ class SessionCapacityRecoveryTests(SimpleTestCase):
         self.assertEqual(error.exception.code, 3036)
         self.assertEqual(len(self.stream_responses), 1)
         self.stream_responses[0].close.assert_called_once()
+
+    def test_exhausted_request_budget_does_not_start_recovery(self):
+        self.window_status = 200
+        # The window response fits by itself, but exceeds the budget after the
+        # preceding read-model response has been counted.
+        self.window_body = json.dumps({"fixture": "x" * 2000}).encode()
+        detail_query = SessionDetailQuery(self.space, None, self.params, "conversation")
+        for operation, load in (
+            ("list", self.read_page),
+            ("detail", lambda: self.provider.get_session_detail(detail_query)),
+        ):
+            with self.subTest(operation=operation):
+                recovery_calls = len(self.recovery_filters)
+                with query_memory_scope(max_bytes=2048), self.assertRaises(TraceQueryServiceError) as error:
+                    load()
+                self.assertEqual(error.exception.code, 3036)
+                self.assertIn("Trace request exceeds the byte budget", str(error.exception))
+                self.assertEqual(len(self.recovery_filters), recovery_calls)
+
+    def test_exact_page_budget_exhaustion_stops_before_snapshot(self):
+        self.session_page_body = json.dumps({"fixture": "x" * 2200}).encode()
+        query = SessionDetailQuery(self.space, None, self.params, "conversation")
+
+        with query_memory_scope(max_bytes=2048), self.assertRaises(TraceQueryServiceError) as error:
+            self.provider.get_session_detail(query)
+
+        self.assertEqual(error.exception.code, 3036)
+        self.assertEqual(self.window_requests, [])
+        self.assertEqual(self.recovery_filters, [])
 
     def test_over_budget_stream_aborts_even_after_reading_traces(self):
         self.footer = {"kind": "error", "code": "capacity"}

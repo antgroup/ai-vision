@@ -13,7 +13,12 @@ import requests
 from apps.core.services.model_pricing import get_space_model_prices
 
 from apps.core.metrics import external_call_timer
-from apps.core.trace_query.memory_budget import admit_query, consume_bytes, positive_setting
+from apps.core.trace_query.memory_budget import (
+    admit_query,
+    consume_bytes,
+    positive_setting,
+    request_byte_budget_exhausted,
+)
 from apps.core.trace_query.routing import resolve_signoz_runtime_config
 from apps.core.services.agent_routing import resolve_space_agent_for_query
 from apps.core.services.observation_subject_service import (
@@ -771,7 +776,7 @@ class SignozTraceProvider:
                 return candidate
             result = self._canonical_sessions_legacy(frozen)
         except TraceQueryServiceError as exc:
-            if exc.code != 3036:
+            if exc.code != 3036 or request_byte_budget_exhausted():
                 raise
             from .session_recovery import SessionRecoveryUnavailable, recover_list
 
@@ -935,7 +940,12 @@ class SignozTraceProvider:
         try:
             return self._session_traces_snapshot(query, session_ids, include_io=include_io)
         except TraceQueryServiceError as exc:
-            if exc.code != 3036 or query_mode() == "raw" or query.get_param("session_semantics") != SEMANTICS:
+            if (
+                exc.code != 3036
+                or request_byte_budget_exhausted()
+                or query_mode() == "raw"
+                or query.get_param("session_semantics") != SEMANTICS
+            ):
                 raise
             from .session_recovery import SessionRecoveryUnavailable, recover_groups
 
