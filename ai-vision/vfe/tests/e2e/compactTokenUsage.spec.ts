@@ -219,6 +219,7 @@ for (const language of ["en-US", "zh-CN", "ja-JP"]) {
         theme === "dark" ? /\bdark\b/ : /\blight\b/
       )
       const full = row("Fully reported usage")
+      const traceName = full.getByText("Fully reported usage", { exact: true })
       const trigger = full.getByRole("button", { name: label, exact: true })
       await expect(full).toContainText("123.5K")
       await expect(full).not.toContainText("123,542")
@@ -244,6 +245,17 @@ for (const language of ["en-US", "zh-CN", "ja-JP"]) {
       })
       await expect(dialog).toHaveCount(0)
       await expect(traceTooltip).toBeVisible()
+      if (width === 1440) {
+        const nameBounds = await traceName.boundingBox()
+        if (!nameBounds) throw new Error("Trace name is not visible")
+        await page.mouse.move(
+          nameBounds.x + nameBounds.width / 2,
+          nameBounds.y + nameBounds.height / 2,
+          { steps: 20 }
+        )
+        await expect(trigger).toBeFocused()
+        await expect(traceTooltip).toBeVisible()
+      }
       await trigger.click()
       await expect(traceTooltip).toBeHidden()
       await trigger.click()
@@ -266,7 +278,10 @@ for (const language of ["en-US", "zh-CN", "ja-JP"]) {
         await expect(partialTooltip).toBeHidden()
       }
 
-      await full.getByText("Fully reported usage", { exact: true }).click()
+      await trigger.click()
+      await expect(traceTooltip).toBeVisible()
+      await traceName.click()
+      await expect(traceTooltip).toBeHidden()
       const details = dialog.getByRole("button", { name: label, exact: true })
       const header = details.locator("..").locator("..")
       await expect(header).toContainText("123.5K")

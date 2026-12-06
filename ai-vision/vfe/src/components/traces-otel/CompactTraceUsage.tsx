@@ -20,9 +20,8 @@ export function CompactTraceUsage({
   showDetails?: boolean
 }) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
-  const pinnedRef = useRef(false)
-  const closingClickRef = useRef(false)
+  const [mode, setMode] = useState<"closed" | "preview" | "pinned">("closed")
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const { amount, indicators } = compactTraceUsage(usage, t)
 
   return (
@@ -30,40 +29,30 @@ export function CompactTraceUsage({
       <span className="font-medium whitespace-nowrap">{amount}</span>
       {showDetails && (
         <Tooltip
-          open={open}
+          open={mode !== "closed"}
           onOpenChange={(nextOpen) => {
-            if (!nextOpen) pinnedRef.current = false
-            setOpen(nextOpen)
+            setMode((current) => {
+              if (current === "pinned") return current
+              return nextOpen ? "preview" : "closed"
+            })
           }}
         >
           <TooltipTrigger asChild>
             <button
+              ref={triggerRef}
               type="button"
               aria-label={t("nativeSpanUsage.breakdown")}
+              aria-pressed={mode === "pinned"}
               className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              onPointerDown={() => {
-                closingClickRef.current = open && pinnedRef.current
-              }}
-              onKeyDown={() => {
-                closingClickRef.current = false
+              onBlur={(event) => {
+                if (event.relatedTarget) setMode("closed")
               }}
               onClick={(event) => {
                 event.stopPropagation()
-                // Radix closes tooltips on pointerdown by default. Pin details
-                // open on first activation (including after hover) and toggle
-                // off on repeat activation.
                 event.preventDefault()
-                if (closingClickRef.current) {
-                  closingClickRef.current = false
-                  return
-                }
-                if (open && pinnedRef.current) {
-                  pinnedRef.current = false
-                  setOpen(false)
-                  return
-                }
-                pinnedRef.current = true
-                setOpen(true)
+                setMode((current) =>
+                  current === "pinned" ? "closed" : "pinned"
+                )
               }}
             >
               <Info aria-hidden="true" className="size-3.5" />
@@ -73,6 +62,14 @@ export function CompactTraceUsage({
             sideOffset={4}
             collisionPadding={12}
             className="max-w-[min(20rem,calc(100vw-1.5rem))] whitespace-normal"
+            onEscapeKeyDown={() => setMode("closed")}
+            onPointerDownOutside={(event) => {
+              // The trigger is outside the tooltip content. Its click handler
+              // owns repeat activation.
+              if (!triggerRef.current?.contains(event.target as Node)) {
+                setMode("closed")
+              }
+            }}
             onClick={(event) => event.stopPropagation()}
           >
             <ExactTraceUsage usage={usage} />
