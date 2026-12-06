@@ -1,5 +1,8 @@
 import { expect, test, type Page, type Route } from "@playwright/test"
-import type { NativeTraceDetailResponse } from "../../src/components/traces-otel/types"
+import type {
+  NativeTraceDetailResponse,
+  OTelSpan,
+} from "../../src/components/traces-otel/types"
 import { mcpPage, prepare, trace, uiText } from "./traceLabs.fixtures"
 
 test("large trace loads its complete outline and reads only the selected node", async ({
@@ -195,6 +198,221 @@ test("large trace loads its complete outline and reads only the selected node", 
     "Original synthetic output"
   )
   expect(traceReads).toHaveLength(1)
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("a Hermes Skill links to its companion read without prefetching full spans", async ({
+  page,
+}) => {
+  const language = "en-US"
+  const spaceId = "space-a"
+  const endpoint = `/api/v1/spaces/${spaceId}/signoz/trace/${trace.traceId}`
+  const from = "2026-10-15T23:59:00.000Z"
+  const to = "2026-10-16T00:01:00.000Z"
+  const scope = { agent_product: "Hermes", agent_uuid: "agent", from, to }
+  const filePath = "references/weather.md"
+  const otherPath = "references/calendar.md"
+  const fileBody = "Weather reference body from the selected span"
+  const tool = {
+    ...trace.spans[4],
+    name: "skill_view",
+    attributes: {
+      "gen_ai.span.kind": "TOOL",
+      "gen_ai.tool.call.name": "skill_view",
+    },
+  }
+  const load = { ...tool, span_id: "weather-load" }
+  const file = { ...tool, span_id: "weather-reference" }
+  const otherFile = { ...tool, span_id: "calendar-reference" }
+  const loadPath = `${endpoint}/span/${load.span_id}/detail`
+  const selectedFilePath = `${endpoint}/span/${file.span_id}/detail`
+  const nestedFile = {
+    ...file,
+    span_id: "nested-weather-reference",
+    parent_span_id: trace.spans[4].span_id,
+  }
+  const spans = [
+    trace.spans[0],
+    trace.spans[4],
+    load,
+    file,
+    otherFile,
+    nestedFile,
+  ]
+  const outline: NativeTraceDetailResponse = {
+    traceId: trace.traceId,
+    view: "outline",
+    meta: {
+      complete: true,
+      expectedSpanCount: spans.length,
+      fullPreviewAvailable: false,
+      from,
+      to,
+    },
+    spans,
+  }
+  const evidence = {
+    ...tool.attributes,
+    "agentic.skill.invocation.source": "hermes_relay_skill_view",
+    "gen_ai.tool.call.result": '{"status":"success"}',
+  }
+  const fileMetadata = (owner: string, path: string) => ({
+    ...evidence,
+    "gen_ai.skill.name": owner,
+    "gen_ai.skill.resource.name": path,
+    "agentic.skill.file.action": "read",
+  })
+  const fileEvidence = fileMetadata("weather", filePath)
+  const relations = [
+    { ...file, attributes: fileEvidence },
+    { ...otherFile, attributes: fileMetadata("calendar", otherPath) },
+  ]
+  const detailResponses = new Map<string, OTelSpan>([
+    [
+      loadPath,
+      {
+        ...load,
+        attributes: {
+          ...evidence,
+          "agentic.tool.type": "skill",
+          "agentic.tool.name": "weather",
+          "output.value": "Weather Skill instructions",
+        },
+      },
+    ],
+    [
+      selectedFilePath,
+      {
+        ...file,
+        attributes: {
+          ...fileEvidence,
+          "input.value": JSON.stringify({
+            name: "weather",
+            file_path: `./${filePath}`,
+          }),
+          "output.value": fileBody,
+        },
+      },
+    ],
+  ])
+  const fulfill = (route: Route, data: unknown) =>
+    route.fulfill({ json: { code: 0, data } })
+  const traceReads: URL[] = []
+  const spanReads: URL[] = []
+  const relationReads: {
+    method: string
+    query: Record<string, string>
+    body: unknown
+  }[] = []
+
+  await prepare(page, language)
+  const fixture = await mcpPage(page, { traceDetail: true, navigate: false })
+  await page.route(
+    "**/labs/skill/observations?*history_versions=true*",
+    (route) => fulfill(route, { calls: [], totalPages: 0 })
+  )
+  await page.route(
+    (url) => url.pathname === `/api/v2/spaces/${spaceId}/agents`,
+    (route) =>
+      fulfill(route, {
+        agents: [
+          {
+            uuid: scope.agent_uuid,
+            agent_product: scope.agent_product,
+            agent_name: "Hermes",
+            runtime_type: "agent-framework",
+            category: "agent",
+          },
+        ],
+        agent_types: [],
+      })
+  )
+  await page.route(
+    (url) => url.pathname === `${endpoint}/detail`,
+    (route) => {
+      traceReads.push(new URL(route.request().url()))
+      return fulfill(route, outline)
+    }
+  )
+  await page.route(
+    (url) => url.pathname === `${endpoint}/spans/list`,
+    (route) => {
+      const request = route.request()
+      relationReads.push({
+        method: request.method(),
+        query: Object.fromEntries(new URL(request.url()).searchParams),
+        body: request.postDataJSON(),
+      })
+      return fulfill(route, { spans: relations })
+    }
+  )
+  await page.route(
+    (url) => url.pathname.startsWith(`${endpoint}/span/`),
+    (route) => {
+      const url = new URL(route.request().url())
+      spanReads.push(url)
+      const data = detailResponses.get(url.pathname)
+      return data ? fulfill(route, data) : route.fulfill({ status: 404 })
+    }
+  )
+  const params = new URLSearchParams({
+    spaceId,
+    agent: scope.agent_product,
+    agent_uuid: scope.agent_uuid,
+    traceId: trace.traceId,
+    trace_from: from,
+    trace_to: to,
+  })
+  await page.goto(`/trace?${params}`)
+
+  const drawer = page.getByTestId("native-trace-detail")
+  await expect(
+    drawer.getByText(uiText(language, "traceLabels.outlineLoaded"))
+  ).toBeVisible()
+  expect(spanReads).toEqual([])
+  expect(relationReads).toEqual([])
+  await drawer
+    .getByTestId("trace-tree-results")
+    .locator(
+      `[data-testid="native-chain-span"][data-span-id="${load.span_id}"]`
+    )
+    .click()
+  const detail = drawer.getByTestId("native-span-detail")
+  await expect(detail).toHaveAttribute("data-span-id", load.span_id)
+  await expect(
+    detail.getByText("Weather Skill instructions", { exact: true })
+  ).toBeVisible()
+  const reference = detail.getByRole("button", { name: filePath })
+  await expect(reference).toBeVisible()
+  await expect(reference).toContainText(
+    uiText(language, "labs.skill.span.fileReadSucceeded")
+  )
+  await expect(detail.getByRole("button", { name: otherPath })).toHaveCount(0)
+  expect(relationReads).toEqual([
+    {
+      method: "POST",
+      query: { lookup: "direct", view: "skill_relations" },
+      body: { ...scope, spanIds: [file.span_id, otherFile.span_id] },
+    },
+  ])
+  expect(spanReads.map((url) => url.pathname)).toEqual([loadPath])
+
+  await reference.click()
+  await expect(detail).toHaveAttribute("data-span-id", file.span_id)
+  await expect(detail.getByText(fileBody, { exact: true })).toBeVisible()
+  expect(spanReads.map((url) => url.pathname)).toEqual([
+    loadPath,
+    selectedFilePath,
+  ])
+  for (const url of spanReads) {
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      ...scope,
+      lookup: "direct",
+    })
+  }
+  expect(traceReads).toHaveLength(1)
+  expect(traceReads[0].searchParams.get("allow_outline")).toBe("1")
+  expect(relationReads).toHaveLength(1)
   expect(fixture.unexpected).toEqual([])
 })
 
