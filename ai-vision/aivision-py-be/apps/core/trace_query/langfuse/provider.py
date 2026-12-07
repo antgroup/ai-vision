@@ -300,7 +300,7 @@ class LangfuseTraceProvider:
                 raise TraceQueryServiceError("Invalid trace content response; retry", 3035) from exc
 
         async def inspect_trace(client, trace):
-            raw_types = trace_content_types(trace, content, allow_media=allow_media)
+            raw_types = trace_content_types(trace, content, allow_media=allow_media, langfuse_io=True)
             if not content.types or not possible_types.issubset(raw_types):
                 detail = await fetch(
                     client, f"{endpoint}/{quote(trace['id'], safe='')}",
@@ -318,7 +318,7 @@ class LangfuseTraceProvider:
                     }
                     if any(isinstance(ref, str) and ref not in expanded_ids for ref in references):
                         raise TraceQueryServiceError("Incomplete observations for trace content filtering; retry", 3035)
-                raw_types.update(trace_content_types(detail, content, allow_media=allow_media))
+                raw_types.update(trace_content_types(detail, content, allow_media=allow_media, langfuse_io=True))
             matches = content.matching_types(raw_types)
             return {**trace, "matchedContentTypes": matches} if matches else None
 

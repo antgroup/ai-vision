@@ -108,7 +108,7 @@ def _metadata(attrs, prefix):
     return result
 
 
-def io_attribute(attrs, field):
+def io_attribute(attrs, field, *, preserve_null_tool=False):
     """Name the actual IO source, sharing precedence with its value projection."""
     standard = f"gen_ai.{field}.messages"
     sources = _json(attrs.get("aivision.normalization.sources"))
@@ -117,18 +117,15 @@ def io_attribute(attrs, field):
     # value still carries arbitrary structured payloads. Explicit OTel wins.
     if standard in attrs and standard not in sources:
         return standard
+    tool_key = "gen_ai.tool.call.arguments" if field == "input" else "gen_ai.tool.call.result"
     return next(
         (key for key in (
             f"langfuse.observation.{field}",
             f"{field}.value",
             standard,
-            (
-                "gen_ai.tool.call.arguments"
-                if field == "input"
-                else "gen_ai.tool.call.result"
-            ),
+            tool_key,
             f"aivision.request.{field}",
-        ) if attrs.get(key) is not None),
+        ) if attrs.get(key) is not None or (preserve_null_tool and key == tool_key and key in attrs)),
         None,
     )
 

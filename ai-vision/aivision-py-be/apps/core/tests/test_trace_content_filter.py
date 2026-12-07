@@ -166,6 +166,30 @@ class TraceContentMatchingTests(SimpleTestCase):
         self.assertTrue(snapshot.call_args.kwargs["raw"])
         context.assert_not_called()
 
+    def test_langfuse_classifies_the_output_owned_by_metadata_or_direct_io(self):
+        content = parse_content_filter({"content_types": "audio,powerpoint", "content_direction": "output"})
+        audio = {"type": "input_audio", "input_audio": {"format": "wav", "data": "AAAA"}}
+        deck = {"type": "file", "filename": "report.pptx", "url": "https://example.test/report.pptx"}
+        standard = "gen_ai.output.messages"
+        cases = (
+            ({"output": None, "metadata": {"attributes": {standard: [audio, deck]}}}, {"audio", "powerpoint"}),
+            ({"output": deck, "metadata": {"attributes": {standard: "ordinary text"}}}, set()),
+            ({"output": deck, "metadata": {"attributes": {standard: None}}}, set()),
+            ({"output": deck, "metadata": {f"attributes.{standard}": audio},
+              "attributes": {standard: "direct attributes win"}}, set()),
+            ({"output": deck, "metadata": {"attributes": {standard: audio}},
+              "attributes": {"aivision.normalization.sources": json.dumps({standard: "sdk"})}}, {"powerpoint"}),
+            ({"output": None, "attributes": json.dumps({standard: [audio]})}, {"audio"}),
+            ({"output": "ordinary text", "metadata": {"attributes.langfuse.trace.output": json.dumps(deck)}},
+             {"powerpoint"}),
+            ({"metadata": {"attributes": {"gen_ai.tool.call.result": None,
+                                          "aivision.request.output": deck}}}, set()),
+        )
+        for record, expected in cases:
+            for trace in (record, {"observations": [record]}):
+                with self.subTest(trace=trace):
+                    self.assertEqual(trace_content_types(trace, content, allow_media=True, langfuse_io=True), expected)
+
 
 class LangfuseContentPaginationTests(SimpleTestCase):
     def test_complete_scan_finds_a_match_on_second_provider_page(self):

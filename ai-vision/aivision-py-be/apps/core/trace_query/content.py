@@ -275,19 +275,42 @@ def _media_types(value: Any, wanted: set[str]) -> set[str]:
     return result
 
 
-def _operation_types(observation: dict) -> set[str]:
-    from .semantics.skill_recognition import _skill_span_info
-
-    attributes = observation.get("attributes")
+def _content_attributes(observation: dict) -> dict:
     metadata = _decode_envelope(observation.get("metadata"))
     attrs = dict(metadata) if isinstance(metadata, dict) else {}
     attrs.update({key.removeprefix("attributes."): value for key, value in attrs.items()
                   if key.startswith("attributes.")})
-    wrapped_attributes = _decode_envelope(attrs.get("attributes"))
+    wrapped_attributes = _decode_envelope(metadata.get("attributes")) if isinstance(metadata, dict) else None
     if isinstance(wrapped_attributes, dict):
         attrs.update(wrapped_attributes)
+    attributes = _decode_envelope(observation.get("attributes"))
     if isinstance(attributes, dict):
         attrs.update(attributes)
+    return attrs
+
+
+def _langfuse_content_io(record: dict, attrs: dict, *, observation: bool) -> dict:
+    from .semantics.observations import io_attribute
+
+    provenance = "aivision.normalization.sources"
+    if provenance in attrs:
+        sources = _decode_envelope(attrs[provenance])
+        attrs[provenance] = sources if isinstance(sources, dict) else {}
+    for direction in ("input", "output"):
+        key = f"langfuse.observation.{direction}" if observation else f"{direction}.value"
+        # The drawer sets the direct IO alias from the provider record on top
+        # of the merged metadata. An absent direct value removes that alias.
+        if direction in record:
+            attrs[key] = record[direction]
+        else:
+            attrs.pop(key, None)
+    return {direction: attrs.get(io_attribute(attrs, direction, preserve_null_tool=True))
+            for direction in ("input", "output")}
+
+
+def _operation_types(observation: dict, attrs: dict, io_values: dict) -> set[str]:
+    from .semantics.skill_recognition import _skill_span_info
+
     kinds = {str(value).upper() for value in (
         observation.get("type"), attrs.get("gen_ai.span.kind"), attrs.get("openinference.span.kind"),
         attrs.get("langfuse.observation.type"),
@@ -296,7 +319,7 @@ def _operation_types(observation: dict) -> set[str]:
     tool = str(attrs.get("agentic.tool.type", "")).lower()
     result = set()
     if (kinds & {"GENERATION", "LLM", "CHAT", "MESSAGE"} or operation in ("chat", "text_completion")
-            or any(_contains_chat_message(_decode_envelope(observation.get(key))) for key in ("input", "output"))):
+            or any(_contains_chat_message(_decode_envelope(io_values.get(key))) for key in ("input", "output"))):
         result.add("conversation")
     raw_tool = _text_field(attrs, ("agentic.tool.raw_name", "gen_ai.tool.name"))
     if "MCP" in kinds or tool == "mcp" or raw_tool.strip().startswith("mcp__"):
@@ -335,7 +358,7 @@ def _contains_chat_message(value, *, depth=0):
             or _contains_chat_message(value.get("messages"), depth=depth + 1))
 
 
-def trace_content_types(trace: dict, content: ContentFilter, *, allow_media: bool) -> set[str]:
+def trace_content_types(trace: dict, content: ContentFilter, *, allow_media: bool, langfuse_io: bool = False) -> set[str]:
     """Classify a provider trace over its root and unobscured observations."""
     observations = trace.get("observations")
     records = [trace, *(item for item in observations if isinstance(item, dict))] if isinstance(observations, list) else [trace]
@@ -343,14 +366,18 @@ def trace_content_types(trace: dict, content: ContentFilter, *, allow_media: boo
     wanted_media = set(FILE_TYPES.intersection(content.types) if content.types else FILE_TYPES) if allow_media else set()
     accepts_operations = not FILE_TYPES.issuperset(content.types)
     detected = set()
-    for record in records:
+    for index, record in enumerate(records):
+        if not wanted_media and not accepts_operations:
+            break
+        attrs = _content_attributes(record) if accepts_operations or langfuse_io else {}
+        io_values = _langfuse_content_io(record, attrs, observation=index > 0) if langfuse_io else record
         if accepts_operations:
-            detected.update(_operation_types(record))
+            detected.update(_operation_types(record, attrs, io_values))
         if wanted_media:
-            attrs = record.get("attributes")
-            attrs = attrs if isinstance(attrs, dict) else {}
+            attributes = attrs if langfuse_io else record.get("attributes")
+            attributes = attributes if isinstance(attributes, dict) else {}
             for direction in directions:
-                for value in (record.get(direction), attrs.get(f"langfuse.trace.{direction}")):
+                for value in (io_values.get(direction), attributes.get(f"langfuse.trace.{direction}")):
                     matched = _media_types(value, wanted_media)
                     detected.update(matched)
                     wanted_media.difference_update(matched)
