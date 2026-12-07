@@ -113,13 +113,22 @@ const descriptorFields = [
   "input_audio",
   "input_file",
 ] as const
+const filePointerFields = [
+  "file_url",
+  "fileUrl",
+  "download_url",
+  "downloadUrl",
+  "file_data",
+  "blob",
+  "file_id",
+] as const
 const genericPayloadFields = [
   "url",
   "imageUrl",
   "audioUrl",
   "videoUrl",
-  "fileUrl",
   "data",
+  ...filePointerFields,
 ] as const
 const inlinePayloadFields = new Set(["data", "file_data", "blob"])
 const recordedUrlFields = [
@@ -139,13 +148,8 @@ const referenceFields = [
   ...inlinePayloadFields,
   ...descriptorFields,
 ] as const
-const recordedNameFields = [
-  "fileName",
-  "filename",
-  "file_name",
-  "name",
-  "path",
-] as const
+const fileNameFields = ["fileName", "filename", "file_name"] as const
+const recordedNameFields = [...fileNameFields, "name", "path"] as const
 const attachmentId =
   /^(?:[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i
 const jsonSizeLimit = 4 * 1024 * 1024
@@ -234,7 +238,10 @@ function fileTopic(
     mime = sources.map((item) => firstString(item, mimeFields)).find(Boolean)
   } else {
     if (!genericPayloadFields.some((field) => field in value)) return undefined
-    mime = firstString(value, genericMimeFields)
+    const namedFile =
+      firstString(value, fileNameFields) ||
+      firstString(value, filePointerFields)
+    mime = firstString(value, namedFile ? mimeFields : genericMimeFields)
     if (!mime) return undefined
   }
 

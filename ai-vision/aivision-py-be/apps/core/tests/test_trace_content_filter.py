@@ -65,6 +65,10 @@ class TraceContentMatchingTests(SimpleTestCase):
         inputs = (
             ({"type": "powerpoint", "mime_type": "application/vnd.ms-powerpoint",
               "url": "https://example.test/report.ppt"}, {"powerpoint"}),
+            ({"filename": "report.pptx",
+              "contentType": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+              "download_url": "https://example.test/private?signature=fixture"}, {"powerpoint"}),
+            ({"type": "file", "path": "src/main.py", "size": 112}, set()),
             ({"type": "input_audio", "input_audio": {"format": "wav", "data": "AAAA"}}, {"audio"}),
             ({"type": "input_audio", "input_audio": {"format": "wav", "data": "broken!"}}, set()),
             ({"type": "input_audio", "input_audio": {"format": "wrong", "data": "AAAA"}}, set()),

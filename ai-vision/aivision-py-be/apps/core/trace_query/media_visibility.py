@@ -21,7 +21,6 @@ _PAYLOAD_KEYS = {
 }
 _SOURCE_KEYS = {"source", "file", "resource", "input_audio", "input_file", "image_url", "audio_url", "video_url"}
 _URL_KEYS = {"image_url", "audio_url", "video_url"}
-_REFERENCE_KEYS = {"id", "file_id", "path"}
 
 
 def _has_media_payload(value: dict[str, Any]) -> bool:
@@ -67,7 +66,7 @@ def redact_trace_media(value: Any, depth: int = 0, *, recorded_attachment: bool 
                      if isinstance(value.get(key), str)), "")
         declared = recorded_attachment or isinstance(kind, str) and kind in MEDIA_DESCRIPTOR_KINDS
         # Guard explicit payloads even when malformed or too large to classify.
-        if (declared and any(isinstance(value.get(key), str) for key in _REFERENCE_KEYS)) or (
+        if (kind == "aivision_attachment" and isinstance(value.get("id"), str)) or (
             kind in ("html", "markdown") and any(isinstance(value.get(key), str) for key in ("text", "content"))
         ) or (
             (declared or _MIME.match(mime)) and _has_media_payload(value)

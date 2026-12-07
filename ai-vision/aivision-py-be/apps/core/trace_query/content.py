@@ -41,14 +41,16 @@ MEDIA_DESCRIPTOR_KINDS = {*_MEDIA_KINDS, *_ATTACHMENT_KINDS, "base64", "media"}
 _DESCRIPTOR_FIELDS = (
     "source", "file", "resource", "image_url", "audio_url", "video_url", "input_audio", "input_file",
 )
-_GENERIC_PAYLOAD_FIELDS = ("url", "imageUrl", "audioUrl", "videoUrl", "fileUrl", "data")
 _INLINE_PAYLOAD_FIELDS = ("data", "file_data", "blob")
 _URL_FIELDS = ("url", "file_url", "fileUrl", "download_url", "downloadUrl")
+_FILE_POINTER_FIELDS = ("file_url", "fileUrl", "download_url", "downloadUrl", "file_data", "blob", "file_id")
+_GENERIC_PAYLOAD_FIELDS = ("url", "imageUrl", "audioUrl", "videoUrl", "data", *_FILE_POINTER_FIELDS)
 _POINTER_FIELDS = (*_URL_FIELDS, "imageUrl", "audioUrl", "videoUrl", "file_id", "path",
                    *_INLINE_PAYLOAD_FIELDS, *_DESCRIPTOR_FIELDS)
 _GENERIC_MIME_FIELDS = ("mimeType", "mime_type", "media_type")
 _MIME_FIELDS = ("mimeType", "mime_type", "media_type", "mimetype", "mime", "contentType", "content_type")
-_NAME_FIELDS = ("fileName", "filename", "file_name", "name", "path")
+_FILE_NAME_FIELDS = ("fileName", "filename", "file_name")
+_NAME_FIELDS = (*_FILE_NAME_FIELDS, "name", "path")
 _ENVELOPES = ("messages", "content", "parts", "args", "input", "output", "result", "message")
 _TEXT_MESSAGE_ROLES = ("user", "assistant", "human", "ai", "system", "developer")
 ATTACHMENT_ENVELOPES = ("attachments", "artifacts", "files")
@@ -150,16 +152,20 @@ def file_block_type(block: dict, *, recorded_attachment: bool = False) -> str | 
         not text_source or isinstance(block.get("text"), str) or isinstance(block.get("content"), str)
     ):
         return None
-    # Content-Type, name and path also occur on ordinary HTTP/tool metadata.
-    # Only the MIME and payload aliases used by the inline renderer imply a
-    # media descriptor outside an explicit type or attachment collection.
+    # Ordinary HTTP and tool metadata can also have a Content-Type and path.
+    # An untyped descriptor needs a payload, and generic MIME aliases need
+    # an explicit filename or file pointer.
     explicit = recorded_attachment or kind in MEDIA_DESCRIPTOR_KINDS or text_source
     if explicit:
         sources = [block, *(block[key] for key in _DESCRIPTOR_FIELDS if isinstance(block.get(key), dict))]
         mime = next((value for item in sources if (value := _text_field(item, _MIME_FIELDS))), "")
         pointer_fields = _POINTER_FIELDS
     else:
-        if block.keys().isdisjoint(_GENERIC_PAYLOAD_FIELDS) or not (mime := _text_field(block, _GENERIC_MIME_FIELDS)):
+        if block.keys().isdisjoint(_GENERIC_PAYLOAD_FIELDS):
+            return None
+        named_file = _text_field(block, _FILE_NAME_FIELDS) or _text_field(block, _FILE_POINTER_FIELDS)
+        mime = _text_field(block, _MIME_FIELDS if named_file else _GENERIC_MIME_FIELDS)
+        if not mime:
             return None
         sources = [block]
         pointer_fields = _GENERIC_PAYLOAD_FIELDS

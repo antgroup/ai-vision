@@ -156,6 +156,14 @@ test("indexes typed file references and valid SDK audio beside HTTP metadata", (
           url: "https://example.test/report.ppt",
         },
       }),
+      span("download", {
+        "output.value": {
+          filename: "report.pptx",
+          contentType:
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+          download_url: "https://example.test/private?signature=fixture",
+        },
+      }),
       span("audio", {
         "output.value": {
           type: "input_audio",
@@ -179,11 +187,13 @@ test("indexes typed file references and valid SDK audio beside HTTP metadata", (
             path: "/health",
             status: 200,
           },
+          { type: "file", path: "src/main.py", size: 112 },
         ],
       }),
     ]),
     [
       { topic: "powerpoint", spanId: "slides", direction: "output" },
+      { topic: "powerpoint", spanId: "download", direction: "output" },
       { topic: "audio", spanId: "audio", direction: "output" },
     ]
   )
