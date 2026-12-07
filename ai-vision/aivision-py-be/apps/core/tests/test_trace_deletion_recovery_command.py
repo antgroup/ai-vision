@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from django.core.management import CommandError, call_command
 from django.db import InterfaceError, OperationalError
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TransactionTestCase
 from django.utils import timezone
 
 from apps.core.models import TraceDeletionCommand
@@ -69,7 +69,9 @@ class RecoverySweepTests(SimpleTestCase):
             call_command(COMMAND, "--once")
 
 
-class RecoveryRequestTests(TestCase):
+class RecoveryRequestTests(TransactionTestCase):
+    """Run the standalone command without an outer test transaction during connection cleanup."""
+
     def setUp(self):
         fields = {
             "space_id_at_admission": 1,
