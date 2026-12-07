@@ -129,6 +129,56 @@ class SigNozTraceProviderTests(SimpleTestCase):
                     self.provider.get_trace_detail(query)
                 self.assertEqual((error.exception.code, error.exception.reason), (3035, "invalid_snapshot"))
 
+    @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[])
+    @patch.object(SignozTraceProvider, "_context")
+    def test_detail_and_full_io_agree_on_cancellation(self, context, _prices):
+        client = Mock()
+        context.return_value = client, self.config
+        params = {"from": 1000, "to": 2000}
+        trace_id = "trace-1"
+        listing = {"data": [{"trace_id": trace_id, "span_count": 1}]}
+        cases = (
+            (2, "asyncio.exceptions.CancelledError", "user stopped the request", None, True, "cancelled"),
+            ("ERROR", "canceled", "", None, True, "cancelled"),
+            (2, "AbortError", "aborted", None, True, "cancelled"),
+            ("STATUS_CODE_ERROR", None, " Request Cancelled. ", None, True, "cancelled"),
+            (None, None, "turn cancelled by user", None, True, "cancelled"),
+            (2, "PermissionError", "could not cancel: permission denied", None, True, "unknown"),
+            (2, "PermissionError", "request cancelled", None, True, "unknown"),
+            (2, None, "request cancelled check failed", None, True, "unknown"),
+            (2, None, "could not cancel: permission denied", None, True, "unknown"),
+            (1, None, "cancel operation completed successfully", None, True, "unknown"),
+            ("STATUS_CODE_OK", "CancelledError", "request cancelled", None, True, "unknown"),
+            (2, "TimeoutError", "upstream timed out", None, False, "unfinished"),
+            (None, None, "", "partial reply", False, "unfinished"),
+            (2, "CancelledError", "request cancelled", False, True, "available"),
+            (2, "CancelledError", "request cancelled", "", True, "empty"),
+        )
+        for code, error_type, message, output, ended, expected in cases:
+            with self.subTest(code=code, error_type=error_type, message=message, output=output):
+                attributes = {"langfuse.trace.output": output}
+                if error_type is not None:
+                    attributes["error.type"] = error_type
+                span = {
+                    "trace_id": trace_id, "span_id": "root", "name": "root",
+                    "resource": {"aivision.space.id": self.space.uuid},
+                    "start_time_unix_nano": "1000000000",
+                    "attributes": attributes,
+                    "status": {"code": code, "message": message},
+                }
+                if ended:
+                    span["end_time_unix_nano"] = "1100000000"
+                result = {"traceId": trace_id, "spans": [span]}
+                client.get.side_effect = [result, listing, result, listing]
+                detail = self.provider.get_trace_detail(TraceDetailQuery(
+                    self.space, self.user, params, trace_id,
+                ))
+                item = self.provider.get_trace_io_batch(TraceIOBatchQuery(
+                    self.space, self.user, params, [trace_id],
+                ))["data"][0]
+                self.assertEqual(detail["semantics"]["outputState"], expected)
+                self.assertEqual(item["outputState"], expected)
+
     @override_settings(AIVISION_TRACE_RESPONSE_MAX_BYTES=32 * 1024 * 1024)
     @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[])
     @patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config")
