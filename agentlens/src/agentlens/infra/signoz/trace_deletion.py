@@ -42,8 +42,12 @@ class NativeTraceDeletionClient:
                 if body["phase"] != "open" or not isinstance(body["sources"], list):
                     raise ValueError("invalid native Trace source response")
                 for item in body["sources"]:
-                    source = NativeTraceSource(org_id=self.org_id, space_id=space, **item)
-                    if source.trace_id not in batch or source.trace_id in refs:
+                    source = NativeTraceSource(**item)
+                    if (
+                        (source.org_id, source.space_id) != (self.org_id, space)
+                        or source.trace_id not in batch
+                        or source.trace_id in refs
+                    ):
                         raise ValueError("unexpected native Trace source")
                     refs[source.trace_id] = source
             except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:

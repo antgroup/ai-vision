@@ -192,10 +192,13 @@ def _diagnosis(command, action):
     token = settings.AGENTLENS_TOKEN
     if not token:
         raise TraceDeletionError("deletion_unavailable")
+    payload = {**_scope(command), "sources": command.sources}
+    if action == "withdraw" and command.receipt_ids:
+        payload["quick_run_receipts"] = _quick_run_receipt_associations(command)
     return _post(
         f"{command.diagnosis_url}/internal/trace-deletion/{action}",
         {"x-antmonitor-token": token},
-        {**_scope(command), "sources": command.sources},
+        payload,
     )
 
 
@@ -298,7 +301,39 @@ def _prepare_quick_run_receipts(command):
             )
         if retire:
             target_receipts.append(receipt_id)
+            if len(target_receipts) > 10_000:
+                raise TraceDeletionError("trace_not_deletable", 409)
     return target_receipts
+
+
+def _quick_run_receipt_associations(command):
+    """Read the durable resource identities for the captured receipts."""
+    planned = command.receipt_ids
+    associations = []
+    for offset in range(0, len(planned), 200):
+        rows = (
+            DiagnosisQuickRunRequest.objects.filter(
+                space_id=command.space_id_at_admission,
+                pk__in=planned[offset : offset + 200],
+            )
+            .order_by("pk")
+            .values_list("uuid", "dataset_uuid", "job_uuid", "task_uuid", "agent__uuid")
+        )
+        for receipt_uuid, dataset_uuid, job_uuid, task_uuid, agent_uuid in rows:
+            if not agent_uuid:
+                raise TraceDeletionError("deletion_unavailable")
+            associations.append(
+                {
+                    "receipt_uuid": receipt_uuid,
+                    "dataset_uuid": dataset_uuid,
+                    "job_uuid": job_uuid,
+                    "task_uuid": task_uuid,
+                    "agent_uuid": agent_uuid,
+                }
+            )
+    if len(associations) != len(planned):
+        raise TraceDeletionError("deletion_unavailable")
+    return associations
 
 
 def _withdraw_quick_run_receipts(command, token):

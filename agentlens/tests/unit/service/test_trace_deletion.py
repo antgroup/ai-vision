@@ -1,7 +1,10 @@
 import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from threading import Event
+from types import SimpleNamespace
 from unittest.mock import Mock, call
 
 import httpx
@@ -9,7 +12,8 @@ import pytest
 from sqlalchemy import create_engine, update
 from sqlalchemy.orm import sessionmaker
 
-from agentlens.domain.errors import Conflict, Validation
+from agentlens.domain.check_evidence import CheckExamples
+from agentlens.domain.errors import Conflict, ExternalUnavailable, Validation
 from agentlens.domain.trace_source import (
     SOURCE_REFS_ATTRIBUTE,
     NativeTraceSource,
@@ -23,14 +27,21 @@ from agentlens.infra.ob.models import (
     TaskModel,
     TraceDeletionActivityModel,
 )
+from agentlens.infra.ob.tables.dataset_table import DatasetTable
 from agentlens.infra.ob.tables.job_table import JobTable
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.ob.trace_write_authority import require_current_trace_writers
 from agentlens.infra.signoz.client import InMemorySignozClient
-from agentlens.infra.signoz.dialect import SignozObDialect
+from agentlens.infra.signoz.dialect import FlatColumnDialect, SignozObDialect
+from agentlens.infra.signoz.ob_client import flatten_signoz_row
 from agentlens.infra.signoz.trace_deletion import NativeTraceDeletionClient
 from agentlens.service.task_stats_store import TaskStatsSnapshot, TaskStatsStore
-from agentlens.service.trace_deletion import NativeTraceDeletion, TraceDeletionGate
+from agentlens.service.trace_deletion import (
+    NativeTraceDeletion,
+    QuickRunReceiptAssociation,
+    TraceDeletionGate,
+)
+from agentlens.web.routes.dataset import get_dataset
 from agentlens.web.routes.diagnosis_stats import list_diagnosis_stats
 from tests.unit.service.test_diagnosis_stats_service import _v3_stats
 
@@ -181,6 +192,8 @@ def test_withdraw_preserves_task_audit_and_retires_frozen_inputs(gate, source):
 
 
 def test_source_resolution_checks_exact_incarnation_and_uses_deletion_key(source):
+    replacement = NativeTraceSource(source.org_id, source.space_id, "agent-b", source.trace_id, "2")
+
     def resolve(request):
         assert request.url.path == "/v1/trace-deletions/resolve"
         assert request.headers["X-AIVision-Trace-Deletion-Key"] == "test-key"
@@ -188,13 +201,254 @@ def test_source_resolution_checks_exact_incarnation_and_uses_deletion_key(source
             200,
             json={
                 "phase": "open",
-                "sources": [{"trace_id": source.trace_id, "source_id": "2", "agent_id": "agent-b"}],
+                "sources": [asdict(replacement)],
             },
         )
 
     with httpx.Client(transport=httpx.MockTransport(resolve)) as client:
         store = NativeTraceDeletionClient("http://signoz", "test-key", source.org_id, client=client)
+        assert store.resolve(source.space_id, [source.trace_id]) == {source.trace_id: replacement}
         assert not store.is_current(source)
+
+
+@pytest.mark.parametrize("field", ["org_id", "space_id"])
+def test_source_resolution_rejects_returned_scope_mismatch(source, field):
+    def resolve(_):
+        return httpx.Response(
+            200,
+            json={"phase": "open", "sources": [{**asdict(source), field: "wrong-scope"}]},
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(resolve)) as client:
+        store = NativeTraceDeletionClient("http://signoz", "test-key", source.org_id, client=client)
+        with pytest.raises(ExternalUnavailable, match="native Trace source resolution unavailable"):
+            store.resolve(source.space_id, [source.trace_id])
+
+
+def test_verified_retained_receipt_withdraws_dataset_after_task_expiry(gate, source):
+    recorded = []
+    old_finished = datetime(2026, 10, 1)
+    with gate.sessions.begin() as session:
+        for index, prefix, agent in ((1, "old", source.agent_id), (2, "reused", "agent-b")):
+            receipt = QuickRunReceiptAssociation(
+                receipt_uuid=f"{prefix}-receipt",
+                dataset_uuid=f"{prefix}-dataset",
+                job_uuid=f"{prefix}-job",
+                task_uuid=f"{prefix}-task",
+                agent_uuid=agent,
+            )
+            recorded.append(receipt)
+            session.add_all(
+                [
+                    DatasetModel(
+                        id=index,
+                        uuid=receipt.dataset_uuid,
+                        space_uuid=source.space_id,
+                        agent_uuid=agent,
+                        name=receipt.dataset_uuid,
+                        type="signoz",
+                        spec={
+                            "managed_by": "aivision.quick_diagnosis",
+                            "quick_receipt_uuid": receipt.receipt_uuid,
+                            "trace_selection": {"mode": "explicit", "trace_ids": [source.trace_id]},
+                        },
+                    ),
+                    JobModel(
+                        id=index,
+                        uuid=receipt.job_uuid,
+                        space_uuid=source.space_id,
+                        agent_uuid=agent,
+                        name=receipt.job_uuid,
+                        dataset_uuid=receipt.dataset_uuid,
+                        trigger_type="manual",
+                        status="enabled",
+                        spec={
+                            "managed_by": "aivision.quick_diagnosis",
+                            "quick_receipt": {
+                                key: getattr(receipt, key)
+                                for key in ("receipt_uuid", "dataset_uuid", "job_uuid", "task_uuid")
+                            },
+                        },
+                    ),
+                    TaskModel(
+                        id=index,
+                        uuid=receipt.task_uuid,
+                        job_uuid=receipt.job_uuid,
+                        status="succeeded",
+                        scheduled_at=old_finished,
+                        finished_at=old_finished,
+                    ),
+                ]
+            )
+
+    with gate.sessions() as session:
+        tasks = TaskTable(session)
+        assert tasks.delete_expired_terminal(cutoff=datetime(2026, 12, 1), batch_size=250) == (2, 2)
+        assert tasks.get_by_uuid(recorded[0].task_uuid) is None
+        assert get_dataset(recorded[0].dataset_uuid, DatasetTable(session)).spec["trace_selection"][
+            "trace_ids"
+        ] == [source.trace_id]
+
+    assert gate.prepare("cmd", [source])
+    gate.capture("cmd", [source], {recorded[0].task_uuid})
+    deletion = object.__new__(NativeTraceDeletion)
+    deletion.gate, deletion.sources = gate, Mock()
+    with pytest.raises(Conflict, match="trace_not_deletable"):
+        deletion.withdraw_copies(
+            "cmd",
+            [source],
+            quick_run_receipts=[replace(recorded[1], receipt_uuid=recorded[0].receipt_uuid)],
+        )
+    not_provisioned = QuickRunReceiptAssociation(
+        "unprovisioned-receipt", "missing-dataset", "missing-job", "missing-task", source.agent_id
+    )
+    for _ in range(2):
+        deletion.withdraw_copies("cmd", [source], quick_run_receipts=[recorded[0], not_provisioned])
+    with gate.sessions() as session:
+        datasets = DatasetTable(session)
+        withdrawn = get_dataset(recorded[0].dataset_uuid, datasets)
+        assert withdrawn.spec["trace_selection"] == {"mode": "explicit", "trace_ids": []}
+        assert withdrawn.spec["source_data_deleted"] is True
+        assert get_dataset(recorded[1].dataset_uuid, datasets).spec["trace_selection"][
+            "trace_ids"
+        ] == [source.trace_id]
+
+
+@pytest.mark.parametrize("owner_id", [None, "owner"])
+def test_anonymous_snapshot_withdraws_by_exact_source_without_bad_case(gate, source, owner_id):
+    source = NativeTraceSource(source.org_id, source.space_id, source.agent_id, "c" * 32, "1")
+    newer = NativeTraceSource(source.org_id, source.space_id, "agent-b", source.trace_id, "2")
+    with gate.sessions.begin() as session:
+        session.add(
+            JobModel(
+                id=1,
+                uuid="job",
+                space_uuid=source.space_id,
+                agent_uuid=source.agent_id,
+                name="Quality Board",
+                dataset_uuid="dataset",
+                trigger_type="manual",
+                status="enabled",
+            )
+        )
+        for index, task in enumerate(("old", "reused"), 1):
+            session.add(
+                TaskModel(
+                    id=index,
+                    uuid=task,
+                    job_uuid="job",
+                    status="succeeded",
+                    scheduled_at=datetime.now(),
+                    stats={"score": 5},
+                    execution_snapshot={},
+                )
+            )
+
+    telemetry = {}
+    store = TaskStatsStore(
+        InMemorySignozClient(telemetry),
+        InMemoryAntcollectorClient(telemetry),
+        table="signoz_traces",
+        service_token="test-key",
+    )
+    stats = _v3_stats()
+    stats["skip_reasons"] = {"dg-old": {"missing_required_evidence": 1}}
+    stats["diagnosers"]["dg-old"]["quality"]["skipped"] = 1
+    if owner_id:
+        stats["source"] = {}
+    for task, ref in (("old", source), ("reused", newer)):
+        dataset = {
+            "uuid": "dataset",
+            "space_uuid": ref.space_id,
+            "agent_uuid": ref.agent_id,
+            "type": "signoz",
+        }
+        dataset["spec"] = {
+            "query": {"table": "signoz_traces"},
+            "scope_type": "personal",
+            "space_column": "space_id",
+            "space_filter": ref.space_id,
+            "agent_product_column": "agent_product",
+            "agent_product_filter": "product",
+            "username_column": "user_id",
+            "username": "subject",
+        }
+        store.write_snapshot(
+            TaskStatsSnapshot(
+                task,
+                "job",
+                1,
+                "succeeded",
+                "owner" if owner_id else "global",
+                owner_id or "",
+                stats,
+                period=datetime.now(),
+                space_uuid=ref.space_id,
+                check_examples=CheckExamples.model_validate(
+                    {
+                        "skipped": [
+                            {
+                                "trace_id": ref.trace_id,
+                                "diagnoser_uuid": "dg-old",
+                                "phase": "pre_evaluate",
+                                "reason": "missing_required_evidence",
+                                "evidence": [],
+                            }
+                        ]
+                    }
+                ),
+            ),
+            execution_snapshot={
+                "job": {
+                    "uuid": "job",
+                    "dataset_uuid": "dataset",
+                    "space_uuid": ref.space_id,
+                    "agent_uuid": ref.agent_id,
+                },
+                "dataset": dataset,
+            },
+            observed_window_ids={ref.trace_id},
+            source_refs={ref.trace_id: ref},
+        )
+
+    with sqlite3.connect(":memory:") as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute(f"""CREATE TABLE signoz_traces (name TEXT, space_id TEXT,
+            `attributes.task_uuid` TEXT, `attributes.target_id` TEXT, `attributes.record.body` TEXT,
+            `attributes.{SOURCE_REFS_ATTRIBUTE}` TEXT,
+            `resource.attributes.aivision.internal.evidence_publisher` TEXT)""")
+        for row in telemetry[store.table]:
+            body = row["attributes.record.body"]
+            assert json.loads(body)["window_checks"]["checks"]["skipped"][0]["trace_id"] is None
+            assert source.trace_id not in body
+            conn.execute(
+                "INSERT INTO signoz_traces VALUES (?, ?, ?, NULL, ?, ?, 'true')",
+                (
+                    row["name"],
+                    source.space_id,
+                    row["attributes.task_uuid"],
+                    body,
+                    row[f"attributes.{SOURCE_REFS_ATTRIBUTE}"],
+                ),
+            )
+        reader = SimpleNamespace(
+            query=lambda sql, *, parameters, log_sql: [
+                flatten_signoz_row(dict(row)) for row in conn.execute(sql, parameters)
+            ]
+        )
+        deletion = object.__new__(NativeTraceDeletion)
+        deletion.native_table, deletion.gate, deletion.sources = store.table, gate, Mock()
+        deletion.prepare_copies("cmd", [source], reader, FlatColumnDialect())
+        deletion.withdraw_copies("cmd", [source])
+
+    with gate.sessions() as session:
+        tasks = TaskTable(session)
+        affected = tasks.get_by_uuid("old")
+        assert affected.execution_snapshot["source_data_deleted"] is True
+        assert affected.stats is None
+        unrelated = tasks.get_by_uuid("reused")
+        assert unrelated.execution_snapshot == {}
+        assert unrelated.stats == {"score": 5}
 
 
 def test_native_diagnosis_requires_the_physical_space_predicate():
@@ -247,7 +501,7 @@ def test_prepare_rejects_unbound_existing_record_without_withdrawing_it(gate, so
             return [
                 {
                     "task_uuid": "t",
-                    "span_name": "diagnosis_record",
+                    "evidence_kind": "diagnosis_record",
                     "target_trace_id": source.trace_id,
                     "source_refs": None,
                 }
@@ -266,6 +520,25 @@ def test_prepare_rejects_unbound_existing_record_without_withdrawing_it(gate, so
         pass
 
 
+@pytest.mark.parametrize("nested", [False, True])
+def test_prepare_rejects_unbound_legacy_stats_examples(gate, source, nested):
+    examples = {"check_examples": {"evaluated": [{"trace_id": source.trace_id}]}}
+    body = {"stats": examples} if nested else examples
+    evidence = Mock()
+    evidence.query.return_value = [
+        {
+            "task_uuid": "task",
+            "evidence_kind": "task_stats",
+            "examples_body": json.dumps(body),
+            "source_refs": None,
+        }
+    ]
+    deletion = object.__new__(NativeTraceDeletion)
+    deletion.native_table, deletion.gate, deletion.sources = "signoz_traces", gate, Mock()
+    with pytest.raises(Conflict, match="trace_not_deletable"):
+        deletion.prepare_copies("cmd", [source], evidence, SignozObDialect(org_id=source.org_id))
+
+
 def test_association_of_reused_id_does_not_retire_foreign_task(gate, source):
     recreated = NativeTraceSource("org", "space", "agent-b", source.trace_id, "2")
 
@@ -274,7 +547,7 @@ def test_association_of_reused_id_does_not_retire_foreign_task(gate, source):
             return [
                 {
                     "task_uuid": task,
-                    "span_name": "diagnosis_record",
+                    "evidence_kind": "diagnosis_record",
                     "target_trace_id": source.trace_id,
                     "source_refs": encode_source_refs([ref]),
                     "publisher": "true",
@@ -374,7 +647,7 @@ def test_withdrawal_prevents_retired_stats_fallback(gate, source, owner_id, olde
     evidence.query.return_value = [
         {
             "task_uuid": row["attributes.task_uuid"],
-            "span_name": row["name"],
+            "evidence_kind": row["name"],
             "examples_body": row["attributes.record.body"],
             "source_refs": row[f"attributes.{SOURCE_REFS_ATTRIBUTE}"],
             "publisher": True,

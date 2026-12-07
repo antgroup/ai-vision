@@ -306,6 +306,19 @@ class NativeTraceDeletionTests(SpaceKeyTestCase):
                 raise TraceDeletionError("trace_not_deletable", 409)
             self.assertEqual(headers, {"x-antmonitor-token": "test-only-diagnosis-key"})
             self.assertEqual(payload["sources"], sources)
+            if path.endswith("/withdraw"):
+                self.assertEqual(
+                    payload["quick_run_receipts"],
+                    [{
+                        "receipt_uuid": receipt.uuid,
+                        "dataset_uuid": receipt.dataset_uuid,
+                        "job_uuid": receipt.job_uuid,
+                        "task_uuid": receipt.task_uuid,
+                        "agent_uuid": self.agent.uuid,
+                    }],
+                )
+            else:
+                self.assertNotIn("quick_run_receipts", payload)
             return {}
 
         with patch("apps.core.services.trace_deletion._post", side_effect=exchange):

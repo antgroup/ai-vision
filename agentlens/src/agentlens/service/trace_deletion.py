@@ -3,6 +3,7 @@
 import json
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from datetime import timedelta
 from hashlib import sha256
 from threading import Event, Thread
@@ -40,11 +41,20 @@ from agentlens.infra.signoz.trace_deletion import NativeTraceDeletionClient
 from agentlens.logging import get_logger
 
 _OPEN_DELETION = ("prepared", "withdrawn")
-_MAX_ASSOCIATIONS = 10000
+MAX_TRACE_DELETION_ASSOCIATIONS = 10000
 _MANAGED_QUICK_RUN = "aivision.quick_diagnosis"
 _WRITE_LEASE = timedelta(seconds=60)
 _RENEW_SECONDS = 15
 _log = get_logger("trace_deletion_gate")
+
+
+@dataclass(frozen=True)
+class QuickRunReceiptAssociation:
+    receipt_uuid: str
+    dataset_uuid: str
+    job_uuid: str
+    task_uuid: str
+    agent_uuid: str
 
 
 class TraceDeletionGate:
@@ -243,12 +253,12 @@ class TraceDeletionGate:
                     raise Conflict("trace_not_deletable")
                 if expected & refs:
                     tasks.add(task)
-                    if len(tasks) > _MAX_ASSOCIATIONS:
+                    if len(tasks) > MAX_TRACE_DELETION_ASSOCIATIONS:
                         raise Conflict("trace_not_deletable")
         return tasks
 
     def capture(self, command: str, sources: list[NativeTraceSource], tasks: set[str]) -> None:
-        if len(tasks) > _MAX_ASSOCIATIONS:
+        if len(tasks) > MAX_TRACE_DELETION_ASSOCIATIONS:
             raise Conflict("trace_not_deletable")
         with self._command(command, sources) as (_, entry, _, _, _):
             if entry is None or entry.phase not in _OPEN_DELETION:
@@ -260,7 +270,16 @@ class TraceDeletionGate:
         with self._command(command, sources) as (_, entry, _, _, _):
             return entry is not None and entry.affected_task_ids is not None
 
-    def withdraw(self, command: str, sources: list[NativeTraceSource]) -> None:
+    def withdraw(
+        self,
+        command: str,
+        sources: list[NativeTraceSource],
+        *,
+        quick_run_receipts: list[QuickRunReceiptAssociation] | None = None,
+    ) -> None:
+        receipts = quick_run_receipts or []
+        if len(receipts) > MAX_TRACE_DELETION_ASSOCIATIONS:
+            raise Conflict("trace_not_deletable")
         with self._command(command, sources) as (session, entry, space, _, _):
             if entry is None or entry.phase == "writer":
                 raise Conflict("source_busy")
@@ -290,6 +309,7 @@ class TraceDeletionGate:
                     )
                     if dataset is not None and dataset.spec.get("managed_by") == _MANAGED_QUICK_RUN:
                         dataset.spec = _retire_spec(dataset.spec)
+            _withdraw_receipt_datasets(session, space, receipts)
             entry.phase = "withdrawn"
 
 
@@ -312,6 +332,62 @@ def _retire_spec(spec: dict) -> dict:
     }
 
 
+def _withdraw_receipt_datasets(
+    session: Session, space: str, receipts: list[QuickRunReceiptAssociation]
+) -> None:
+    """Retire proven Quick Run selections independently of Task retention."""
+    for offset in range(0, len(receipts), 250):
+        batch = receipts[offset : offset + 250]
+        jobs = {
+            job.uuid: job
+            for job in session.scalars(
+                select(JobModel)
+                .where(
+                    JobModel.space_uuid == space,
+                    JobModel.uuid.in_([receipt.job_uuid for receipt in batch]),
+                )
+                .order_by(JobModel.uuid)
+                .with_for_update()
+            )
+        }
+        datasets = {
+            dataset.uuid: dataset
+            for dataset in session.scalars(
+                select(DatasetModel)
+                .where(
+                    DatasetModel.space_uuid == space,
+                    DatasetModel.uuid.in_([receipt.dataset_uuid for receipt in batch]),
+                )
+                .order_by(DatasetModel.uuid)
+                .with_for_update()
+            )
+        }
+        for receipt in batch:
+            dataset = datasets.get(receipt.dataset_uuid)
+            if dataset is None:
+                # A receipt can have been captured before its Dataset was provisioned.
+                continue
+            job = jobs.get(receipt.job_uuid)
+            job_spec = (job.spec or {}) if job is not None else {}
+            stored = job_spec.get("quick_receipt")
+            if (
+                job is None
+                or (job.space_uuid, job.agent_uuid) != (space, receipt.agent_uuid)
+                or (dataset.space_uuid, dataset.agent_uuid) != (space, receipt.agent_uuid)
+                or job.dataset_uuid != dataset.uuid
+                or job_spec.get("managed_by") != _MANAGED_QUICK_RUN
+                or dataset.spec.get("managed_by") != _MANAGED_QUICK_RUN
+                or dataset.spec.get("quick_receipt_uuid") != receipt.receipt_uuid
+                or not isinstance(stored, dict)
+                or any(
+                    stored.get(key) != getattr(receipt, key)
+                    for key in ("receipt_uuid", "dataset_uuid", "job_uuid", "task_uuid")
+                )
+            ):
+                raise Conflict("trace_not_deletable")
+            dataset.spec = _retire_spec(dataset.spec)
+
+
 def _retire_task(task: TaskModel) -> None:
     snapshot = dict(task.execution_snapshot or {})
     dataset = snapshot.get("dataset")
@@ -331,17 +407,17 @@ def _retire_task(task: TaskModel) -> None:
 
 
 def _telemetry_source_ids(row: dict) -> set[str]:
-    if row["span_name"] == "diagnosis_record":
+    if row["evidence_kind"] == "diagnosis_record":
         return {row["target_trace_id"]}
-    stats = json.loads(row["examples_body"])
-    checks = (
-        stats.get("scoped_check_examples") or {},
-        (stats.get("window_checks") or {}).get("checks") or {},
-        stats.get("check_examples") or {},
-    )
+    body = json.loads(row["examples_body"])
     return {
         entry["trace_id"]
-        for group in checks
+        for envelope in (body, body.get("stats") or {})
+        for group in (
+            envelope.get("scoped_check_examples") or {},
+            (envelope.get("window_checks") or {}).get("checks") or {},
+            envelope.get("check_examples") or {},
+        )
         for name in ("skipped", "evaluated")
         for entry in group.get(name, [])
         if entry.get("trace_id")
@@ -406,9 +482,15 @@ class NativeTraceDeletion:
         except SignozQueryError as exc:
             raise ExternalUnavailable("diagnostic source verification unavailable") from exc
 
-    def withdraw_copies(self, command: str, sources: list[NativeTraceSource]) -> None:
+    def withdraw_copies(
+        self,
+        command: str,
+        sources: list[NativeTraceSource],
+        *,
+        quick_run_receipts: list[QuickRunReceiptAssociation] | None = None,
+    ) -> None:
         self.sources.verify_command(command, sources, {"committed", "complete"})
-        self.gate.withdraw(command, sources)
+        self.gate.withdraw(command, sources, quick_run_receipts=quick_run_receipts)
 
     def _telemetry_task_ids(
         self, sources: list[NativeTraceSource], reader: SignozClient, dialect: ColumnDialect
@@ -428,36 +510,43 @@ class NativeTraceDeletion:
         predicates.append(f"({space} = :space OR {space} IS NULL OR {space} = '')")
         targets = ", ".join(f":id_{i}" for i in range(len(ids)))
         body = col("attributes.record.body")
+        links = col(f"attributes.{SOURCE_REFS_ATTRIBUTE}")
         name = col("name")
         target = col("attributes.target_id")
-        samples = " OR ".join(f"{body} LIKE :body_{i}" for i in range(len(ids)))
+        samples = " OR ".join(
+            f"{body} LIKE :body_{i} OR {links} LIKE :body_{i}" for i in range(len(ids))
+        )
         predicates.append(
             f"(({name} = 'diagnosis_record' AND {target} "
             f"IN ({targets})) OR ({name} = 'task_stats' AND ({samples})))"
         )
         where = " AND ".join(predicates)
         rows = reader.query(
-            f"SELECT {col('attributes.task_uuid')} AS task_uuid, {name} AS span_name, "
+            f"SELECT {col('attributes.task_uuid')} AS task_uuid, {name} AS evidence_kind, "
             f"{target} AS target_trace_id, "
             f"CASE WHEN {name} = 'task_stats' THEN {body} END AS examples_body, "
-            f"{col(f'attributes.{SOURCE_REFS_ATTRIBUTE}')} AS source_refs, "
+            f"{links} AS source_refs, "
             f"{col('resource.attributes.aivision.internal.evidence_publisher')} AS publisher "
-            f"FROM {table} WHERE {where} LIMIT {_MAX_ASSOCIATIONS + 1}",
+            f"FROM {table} WHERE {where} LIMIT {MAX_TRACE_DELETION_ASSOCIATIONS + 1}",
             parameters=parameters,
             log_sql=False,
         )
-        if len(rows) > _MAX_ASSOCIATIONS:
+        if len(rows) > MAX_TRACE_DELETION_ASSOCIATIONS:
             raise Conflict("trace_not_deletable")
         task_ids = set()
         requested_ids = set(ids)
         for row in rows:
             try:
                 associated = _telemetry_source_ids(row) & requested_ids
-                if not associated:
+                stored_refs = row.get("source_refs")
+                if not associated and (row["evidence_kind"] != "task_stats" or not stored_refs):
                     continue
-                refs = set(decode_source_refs(row["source_refs"]))
+                refs = set(decode_source_refs(stored_refs))
+                linked_ids = {ref.trace_id for ref in refs}
+                if not associated and not requested_ids.intersection(linked_ids):
+                    continue
                 if (
-                    not associated.issubset({ref.trace_id for ref in refs})
+                    not associated.issubset(linked_ids)
                     or row.get("publisher") not in (True, "true", "1")
                     or not isinstance(row.get("task_uuid"), str)
                     or not row["task_uuid"]

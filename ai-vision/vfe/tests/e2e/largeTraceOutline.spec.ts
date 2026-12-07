@@ -1407,5 +1407,17 @@ test("a late denied download cannot close the reopened trace", async ({
   await expect(drawer.getByTestId("native-span-detail")).toContainText(
     "Enhanced body of ordinary-tool"
   )
-  expect(reads).toHaveLength(3)
+  // Reopening validates the source again before showing the complete preview.
+  expect(
+    reads.map((url) => [
+      url.searchParams.get("allow_outline"),
+      url.searchParams.get("small_preview"),
+    ])
+  ).toEqual([
+    ["1", null],
+    [null, "1"],
+    [null, null], // The first visit's pending download.
+    ["1", null],
+    [null, "1"],
+  ])
 })

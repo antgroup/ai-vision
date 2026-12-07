@@ -1,15 +1,14 @@
 import { useTranslation } from "react-i18next"
 import { useMemo } from "react"
-import { useNavigate, useSearchParams } from "react-router-dom"
-import { useQuery } from "@tanstack/react-query"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
 import { Skeleton } from "@/components/ui/skeleton"
 import { TraceDetailPanel } from "@/components/traces-lf"
 import { NativeTraceDetail } from "@/components/traces-otel/NativeTraceDetail"
 import { SignedLinkMessage } from "@/components/traces/shared/SignedLinkMessage"
 import {
-  getSignedLink,
   isInvalidSignedLinkError,
+  useSignedLinkQuery,
 } from "@/components/traces/shared/signedLink"
 import { TraceLinkShell } from "@/components/traces/shared/TraceLinkShell"
 import type { LangfuseTraceDetail } from "@/agents/types/langfuse"
@@ -75,6 +74,10 @@ function TraceLinkLoading({ embedded }: { embedded: boolean }) {
 }
 
 export default function TraceLinkPage() {
+  return <TraceLinkVisit key={useLocation().key} />
+}
+
+function TraceLinkVisit() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -89,17 +92,9 @@ export default function TraceLinkPage() {
     return params.toString()
   }, [payload, sig])
 
-  const { data, error, isLoading, refetch } = useQuery({
-    queryKey: ["traceLinkDetail", payload, sig],
-    queryFn: ({ signal }) =>
-      getSignedLink<ApiResponse<TraceLinkDetailResponse>>(
-        `/trace-link/detail?${queryString}`,
-        signal
-      ),
-    enabled: !!payload && !!sig,
-    retry: false,
-    networkMode: "always",
-  })
+  const { data, error, isLoading, refetch } = useSignedLinkQuery<
+    ApiResponse<TraceLinkDetailResponse>
+  >(payload && sig ? `/trace-link/detail?${queryString}` : null)
 
   const detail = isSuccess<TraceLinkDetailResponse>(data) ? data.data : null
   const trace = detail?.trace ?? null

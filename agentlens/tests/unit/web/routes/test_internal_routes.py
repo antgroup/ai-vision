@@ -3,8 +3,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 import agentlens.diagnoser  # noqa: F401 — auto-register executors
+from agentlens.domain.errors import Conflict
+from agentlens.web.errors import install_error_handlers
 
 
 def test_execute_requires_task_uuid(client):
@@ -131,3 +135,46 @@ def test_execute_accepts_valid_payload(client, session, signoz_inmem):
 def test_notify_returns_200(client):
     r = client.post("/internal/notify", json={"task_uuid": "t-x"})
     assert r.status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("conflict", "status", "code", "retry_after"),
+    [
+        ("source_busy", 409, "source_busy", "1"),
+        ("trace_not_deletable", 409, "trace_not_deletable", None),
+        ("unexpected storage details", 503, "external_unavailable", None),
+    ],
+)
+def test_trace_deletion_returns_only_known_conflict_codes(
+    monkeypatch, conflict, status, code, retry_after
+):
+    from agentlens.web.routes import internal
+
+    app = FastAPI()
+    install_error_handlers(app)
+    app.include_router(internal.router)
+    app.dependency_overrides[internal.get_signoz_client] = lambda: None
+    app.dependency_overrides[internal.get_column_dialect] = lambda: None
+    monkeypatch.setattr(internal, "get_settings", lambda: SimpleNamespace(signoz_org_id="org"))
+    monkeypatch.setattr(
+        internal,
+        "get_native_trace_deletion",
+        lambda: SimpleNamespace(prepare_copies=MagicMock(side_effect=Conflict(conflict))),
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/internal/trace-deletion/prepare",
+            json={
+                "org_id": "org",
+                "space_id": "space",
+                "agent_id": "agent",
+                "request_id": "request",
+                "sources": [{"trace_id": "a" * 32, "source_id": "incarnation"}],
+            },
+        )
+
+    assert response.status_code == status
+    assert response.json()["code"] == code
+    assert response.headers.get("Retry-After") == retry_after
+    assert "unexpected storage details" not in response.text

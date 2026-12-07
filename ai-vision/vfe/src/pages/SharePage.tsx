@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react"
-import { useNavigate, useSearchParams } from "react-router-dom"
-import { useQuery } from "@tanstack/react-query"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { ChevronLeft } from "lucide-react"
 
@@ -14,9 +13,10 @@ import type { NativeSessionDetailPanelProps } from "@/components/traces-otel/Nat
 
 import { SignedLinkMessage } from "@/components/traces/shared/SignedLinkMessage"
 import {
-  getSignedLink,
   isInvalidSignedLinkError,
+  isMissingSharedTraceError,
   isRetryableSharedTraceError,
+  useSignedLinkQuery,
 } from "@/components/traces/shared/signedLink"
 import { TraceLinkShell } from "@/components/traces/shared/TraceLinkShell"
 import { ShareBanner } from "@/components/traces/ShareBanner"
@@ -82,10 +82,19 @@ function ShareLoading() {
 }
 
 export default function SharePage() {
+  return <ShareVisit key={useLocation().key} />
+}
+
+function ShareVisit() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { t } = useTranslation()
-  const [drilldownTraceId, setDrilldownTraceId] = useState<string | null>(null)
+  const [shareReadVersion, setShareReadVersion] = useState(0)
+  const [drilldown, setDrilldown] = useState<{
+    traceId: string | null
+    readVersion: number
+  }>({ traceId: null, readVersion: 0 })
+  const drilldownTraceId = drilldown.traceId
   const [isFullscreen, setIsFullscreen] = useState(false)
 
   const payload = searchParams.get("payload") || ""
@@ -98,17 +107,9 @@ export default function SharePage() {
     return params.toString()
   }, [payload, sig])
 
-  const { data, error, isLoading, refetch } = useQuery({
-    queryKey: ["shareData", payload, sig],
-    queryFn: ({ signal }) =>
-      getSignedLink<ApiResponse<ShareDataResponse>>(
-        `/share/data?${queryString}`,
-        signal
-      ),
-    enabled: !!payload && !!sig,
-    retry: false,
-    networkMode: "always",
-  })
+  const { data, error, isLoading, refetch } = useSignedLinkQuery<
+    ApiResponse<ShareDataResponse>
+  >(payload && sig ? `/share/data?${queryString}` : null, shareReadVersion)
 
   const detail = isSuccess<ShareDataResponse>(data) ? data.data : null
 
@@ -117,16 +118,14 @@ export default function SharePage() {
     error: drilldownError,
     isLoading: isDrilldownLoading,
     refetch: refetchDrilldown,
-  } = useQuery({
-    queryKey: ["shareTraceDetail", drilldownTraceId, payload, sig],
-    queryFn: ({ signal }) =>
-      getSignedLink<
-        ApiResponse<LangfuseTraceDetail | NativeTraceDetailResponse>
-      >(`/share/trace/${drilldownTraceId}?${queryString}`, signal),
-    enabled: !!drilldownTraceId && !!payload && !!sig,
-    retry: false,
-    networkMode: "always",
-  })
+  } = useSignedLinkQuery<
+    ApiResponse<LangfuseTraceDetail | NativeTraceDetailResponse>
+  >(
+    drilldownTraceId && payload && sig
+      ? `/share/trace/${drilldownTraceId}?${queryString}`
+      : null,
+    drilldown.readVersion
+  )
 
   const drilldownTrace = isSuccess<
     LangfuseTraceDetail | NativeTraceDetailResponse
@@ -142,8 +141,22 @@ export default function SharePage() {
     window.close()
   }
 
+  const openDrilldown = (traceId: string) => {
+    setDrilldown(({ readVersion }) => ({
+      traceId,
+      readVersion: readVersion + 1,
+    }))
+  }
+
   const handleBackToSession = () => {
-    setDrilldownTraceId(null)
+    setDrilldown((current) => ({ ...current, traceId: null }))
+    if (
+      detail?.protocol === "signoz" &&
+      isMissingSharedTraceError(drilldownError)
+    ) {
+      // The last Session response can still contain the removed member.
+      setShareReadVersion((version) => version + 1)
+    }
   }
 
   if (!payload || !sig) {
@@ -337,7 +350,7 @@ export default function SharePage() {
               isFullscreen={isFullscreen}
               onToggleFullscreen={() => setIsFullscreen((prev) => !prev)}
               onClose={handleClose}
-              onNavigateToTrace={(tid) => setDrilldownTraceId(tid)}
+              onNavigateToTrace={openDrilldown}
               showHeaderActions={false}
               demoCost={demoCost}
               sessionData={
@@ -353,7 +366,7 @@ export default function SharePage() {
               isFullscreen={isFullscreen}
               onToggleFullscreen={() => setIsFullscreen((prev) => !prev)}
               onClose={handleClose}
-              onNavigateToTrace={(tid) => setDrilldownTraceId(tid)}
+              onNavigateToTrace={openDrilldown}
               sessionData={detail.session}
               showHeaderActions={false}
             />

@@ -21,6 +21,10 @@ from agentlens.logging import get_logger
 from agentlens.service.datasource.signoz import TraceStore
 from agentlens.service.diagnosis_record_store import DiagnosisRecordStore
 from agentlens.service.task_stats_store import TaskStatsStore
+from agentlens.service.trace_deletion import (
+    MAX_TRACE_DELETION_ASSOCIATIONS,
+    QuickRunReceiptAssociation,
+)
 from agentlens.web.deps import (
     _engine_factory,
     get_antcollector_client,
@@ -53,6 +57,15 @@ class TraceDeletionSource(BaseModel):
     source_id: str = Field(pattern=r"^[A-Za-z0-9._:-]{1,128}$")
 
 
+class TraceDeletionQuickRunReceipt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    receipt_uuid: str = Field(pattern=r"^[0-9a-f]{32}$")
+    dataset_uuid: str = Field(pattern=r"^[0-9a-f]{32}$")
+    job_uuid: str = Field(pattern=r"^[0-9a-f]{32}$")
+    task_uuid: str = Field(pattern=r"^[0-9a-f]{32}$")
+    agent_uuid: str = Field(min_length=1, max_length=64)
+
+
 class TraceDeletionPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
     org_id: str = Field(min_length=1, max_length=128)
@@ -60,6 +73,9 @@ class TraceDeletionPayload(BaseModel):
     agent_id: str = Field(min_length=1, max_length=64)
     request_id: str = Field(pattern=r"^[A-Za-z0-9._:-]{1,128}$")
     sources: list[TraceDeletionSource] = Field(max_length=1000)
+    quick_run_receipts: list[TraceDeletionQuickRunReceipt] = Field(
+        default_factory=list, max_length=MAX_TRACE_DELETION_ASSOCIATIONS
+    )
 
     def native_sources(self) -> list[NativeTraceSource]:
         if self.org_id != get_settings().signoz_org_id:
@@ -86,19 +102,29 @@ def trace_deletion(
     if deletion is None:
         raise ExternalUnavailable("diagnostic Trace deletion unavailable")
     sources = payload.native_sources()
+    if payload.quick_run_receipts and (action != "withdraw" or not sources):
+        raise Validation("invalid quick-run receipt scope")
     if not sources:
         return {"status": "ok"}
     try:
         if action == "prepare":
             deletion.prepare_copies(payload.request_id, sources, signoz, dialect)
         elif action == "withdraw":
-            deletion.withdraw_copies(payload.request_id, sources)
+            receipts = [
+                QuickRunReceiptAssociation(**receipt.model_dump())
+                for receipt in payload.quick_run_receipts
+            ]
+            deletion.withdraw_copies(payload.request_id, sources, quick_run_receipts=receipts)
         else:
             deletion.gate.release(payload.request_id, sources)
     except Conflict as exc:
-        code = str(exc)
-        headers = {"Retry-After": "1"} if code == "source_busy" else {}
-        return JSONResponse({"code": code}, status_code=409, headers=headers)
+        if str(exc) == "source_busy":
+            return JSONResponse(
+                {"code": "source_busy"}, status_code=409, headers={"Retry-After": "1"}
+            )
+        if str(exc) == "trace_not_deletable":
+            return JSONResponse({"code": "trace_not_deletable"}, status_code=409)
+        raise ExternalUnavailable("diagnostic Trace deletion unavailable") from exc
     return {"status": "ok"}
 
 

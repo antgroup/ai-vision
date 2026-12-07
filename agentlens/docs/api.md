@@ -1289,6 +1289,10 @@ writer returns `409 source_busy`. Unverifiable legacy evidence returns
 `409 trace_not_deletable`. The platform calls `withdraw` after the verified source
 transaction commits. The operation retires associated frozen selections and
 identifiable statistics while preserving execution status and timestamps.
+The platform can include `quick_run_receipts` during withdrawal. These are
+the exact receipt, Dataset, Job, Task and owning Agent identities captured for
+the source before commit. AgentLens verifies the stored Job and Dataset
+association before withdrawing the selection, including after Task retention.
 `release` closes the command after withdrawal or after cancellation before the
 source commit. Repeating withdrawal or release is safe for the same command and
 manifest. Task detail reports `source_data_deleted` when its content was retired.
