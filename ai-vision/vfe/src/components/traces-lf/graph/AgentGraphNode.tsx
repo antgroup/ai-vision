@@ -151,7 +151,7 @@ function AgentGraphNodeComponent({ data, selected }: NodeProps) {
             {latencyStr && <span>{latencyStr}</span>}
             {tokens > 0 && (
               <span>
-                {tokens} {t("traceLabels.tokenUnit")}
+                {t("nativeSpanUsage.count", { count: tokens, tokens })}
               </span>
             )}
           </div>

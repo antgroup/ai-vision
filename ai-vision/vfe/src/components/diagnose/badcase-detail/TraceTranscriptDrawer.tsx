@@ -370,9 +370,7 @@ function TraceTranscriptDrawerContent({
           ? err.statusCode
           : (err as { response?: { status?: number } })?.response?.status
       if (status === 409) {
-        toast.error(
-          t("diagnose.badcase.feedbackAlreadySubmitted", "该记录已被反馈")
-        )
+        toast.error(t("diagnose.badcase.feedbackAlreadySubmitted"))
         queryClient.invalidateQueries({
           queryKey: [
             "diagnosis-record",
@@ -383,11 +381,7 @@ function TraceTranscriptDrawerContent({
           ],
         })
       } else {
-        toast.error(
-          t("diagnose.badcase.feedbackFailed", {
-            defaultValue: "反馈提交失败，请稍后重试",
-          })
-        )
+        toast.error(t("diagnose.badcase.feedbackFailed"))
       }
     },
   })
@@ -755,17 +749,6 @@ function TraceTranscriptDrawerContent({
                 diagnosisMetrics={diagnosisMetrics}
                 diagnosisInput={diagnosisInput ?? undefined}
               />
-              {rawProjection && (
-                <DetailSection
-                  title={t("diagnose.detail.keySteps", {
-                    defaultValue: "关键步骤回放",
-                  })}
-                >
-                  <p className="py-2 text-sm text-muted-foreground">
-                    当前轨迹未生成可回放的语义步骤。
-                  </p>
-                </DetailSection>
-              )}
               {traceLoading ? (
                 <DetailSection
                   title={t("diagnose.detail.keySteps", {
@@ -790,9 +773,15 @@ function TraceTranscriptDrawerContent({
                 </DetailSection>
               ) : null}
             </div>
+          ) : rawProjection ? (
+            <DetailSection title={t("diagnose.detail.keySteps")}>
+              <p className="py-2 text-sm text-muted-foreground">
+                {t("diagnose.transcript.noSemanticSteps")}
+              </p>
+            </DetailSection>
           ) : recordQuery.isError ? (
             <div className="flex flex-col items-center justify-center gap-3 py-16 text-sm text-muted-foreground">
-              <p>诊断详情加载失败</p>
+              <p>{t("diagnose.transcript.recordLoadError")}</p>
               <Button
                 variant="outline"
                 size="sm"

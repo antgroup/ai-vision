@@ -1237,9 +1237,11 @@ function NativeSessionTurnCard({
             <span className="flex items-center gap-1">
               <Zap className="size-3" />
               {tokens === null
-                ? t("traceLabels.unknown")
-                : Intl.NumberFormat().format(tokens)}{" "}
-              {t("traceLabels.tokenUnit")}
+                ? `${t("traceLabels.unknown")} ${t("traceLabels.tokenUnit")}`
+                : t("nativeSpanUsage.count", {
+                    count: tokens,
+                    tokens: Intl.NumberFormat().format(tokens),
+                  })}
             </span>
           }
           {durationMs !== null && (

@@ -31,7 +31,17 @@ type RegenerateResponse = {
     secret_key: string
     scope: string
   }
-  message?: string
+}
+
+class ApiBusinessError extends Error {
+  readonly code: number
+  readonly statusCode: number
+
+  constructor(code: number, message: string, statusCode: number) {
+    super(message)
+    this.code = code
+    this.statusCode = statusCode
+  }
 }
 
 type ElementProps = {
@@ -166,7 +176,7 @@ async function renderSection({
       useSpace: () => ({ currentSpace: { id: "space-a" } }),
     },
     "./credentialUtils": { extractServerMessage },
-    "@/lib/api": { api },
+    "@/lib/api": { api, ApiBusinessError },
     "@/lib/clipboard": { writeClipboardText: async () => {} },
     "@tanstack/react-query": {
       useQuery: () => ({
@@ -333,32 +343,64 @@ test("admin confirms regeneration, updates the key, and refreshes settings", asy
   }
 })
 
-test("regeneration failure stays in the confirmation dialog", async () => {
-  const page = await renderSection({
+for (const { name, regenerate, errorKey } of [
+  {
+    name: "provider failure",
+    regenerate: async () => {
+      throw new ApiBusinessError(
+        3022,
+        "无法重新生成凭证，请检查观测服务配置后重试",
+        400
+      )
+    },
+    errorKey: "regenerateProviderFailed",
+  },
+  {
+    name: "missing key",
+    regenerate: async () => {
+      throw new ApiBusinessError(3021, "Credential not found", 400)
+    },
+    errorKey: "credentialNotFound",
+  },
+  {
+    name: "denied request",
+    regenerate: async () => {
+      throw new ApiBusinessError(3020, "仅管理员可重新生成凭证", 403)
+    },
+    errorKey: "adminOperateOnly",
+  },
+  {
+    name: "unexpected failure",
     regenerate: async () => {
       throw new Error('-- {"message":"provider rejected rotation"}')
     },
+    errorKey: "regenerateFailed",
+  },
+]) {
+  test(`regeneration localizes the ${name} and keeps the confirmation dialog open`, async () => {
+    const page = await renderSection({ regenerate })
+    try {
+      const [regenerate] = buttonsByText(
+        page.document,
+        "spaceSettings.keys.regenerate"
+      )
+      assert.ok(regenerate)
+      await page.click(regenerate)
+
+      const dialog = page.document.querySelector('[role="alertdialog"]')
+      assert.ok(dialog)
+      const [confirm] = buttonsByText(dialog, "spaceSettings.keys.regenerate")
+      assert.ok(confirm)
+      await page.click(confirm)
+
+      assert.deepEqual(page.errors, [`spaceSettings.keys.${errorKey}`])
+      assert.ok(page.document.querySelector('[role="alertdialog"]'))
+      assert.deepEqual(page.invalidations, [])
+    } finally {
+      await page.close()
+    }
   })
-  try {
-    const [regenerate] = buttonsByText(
-      page.document,
-      "spaceSettings.keys.regenerate"
-    )
-    assert.ok(regenerate)
-    await page.click(regenerate)
-
-    const dialog = page.document.querySelector('[role="alertdialog"]')
-    assert.ok(dialog)
-    const [confirm] = buttonsByText(dialog, "spaceSettings.keys.regenerate")
-    assert.ok(confirm)
-    await page.click(confirm)
-
-    assert.deepEqual(page.errors, ["provider rejected rotation"])
-    assert.ok(page.document.querySelector('[role="alertdialog"]'))
-  } finally {
-    await page.close()
-  }
-})
+}
 
 test("non-admins do not see the regeneration action", async () => {
   const page = await renderSection({

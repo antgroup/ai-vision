@@ -13,7 +13,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 
-import { api } from "@/lib/api"
+import { ApiBusinessError, api } from "@/lib/api"
 import { useSpace } from "@/contexts/SpaceContext"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -71,6 +71,19 @@ interface UnifiedKeysSectionProps {
   onReveal?: (credentialId: number, title: string) => void
   onCopy?: (text: string, key: string) => void
   copyState?: string | null
+}
+
+function regenerateErrorKey(code?: number | string) {
+  switch (Number(code)) {
+    case 3020:
+      return "spaceSettings.keys.adminOperateOnly"
+    case 3021:
+      return "spaceSettings.keys.credentialNotFound"
+    case 3022:
+      return "spaceSettings.keys.regenerateProviderFailed"
+    default:
+      return "spaceSettings.keys.regenerateFailed"
+  }
 }
 
 export default function UnifiedKeysSection({
@@ -211,7 +224,6 @@ export default function UnifiedKeysSection({
       api.post<{
         code: number
         data?: RevealedCredential
-        message?: string
       }>(`/spaces/${spaceId}/credentials/${credentialId}/regenerate`),
     onSuccess: (response) => {
       if (response.code === 0 && response.data) {
@@ -220,14 +232,16 @@ export default function UnifiedKeysSection({
         queryClient.invalidateQueries({ queryKey: ["settings", spaceId] })
         queryClient.invalidateQueries({ queryKey: ["space-keys", spaceId] })
       } else {
-        toast.error(
-          response.message || t("spaceSettings.keys.regenerateFailed")
-        )
+        toast.error(t(regenerateErrorKey(response.code)))
       }
     },
     onError: (err) =>
       toast.error(
-        extractServerMessage(err) || t("spaceSettings.keys.regenerateFailed")
+        t(
+          regenerateErrorKey(
+            err instanceof ApiBusinessError ? err.code : undefined
+          )
+        )
       ),
   })
 
