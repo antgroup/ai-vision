@@ -493,7 +493,7 @@
     "semconv": [
       {
         "path": "docs/semconv/attribute_groups.yaml",
-        "sha256": "05254398496216f3e8383402b305f214ac88438e40c44a5d6ff96df24548afab"
+        "sha256": "f6c3e71bd0329503f24a126d016e5656ec152e9a5688844527e8f5d3fd5d21e6"
       },
       {
         "path": "docs/semconv/entities.yaml",
@@ -509,7 +509,7 @@
       },
       {
         "path": "docs/semconv/spans.yaml",
-        "sha256": "539355c5198b5f6321eaac5e16a4575c43f0f06ad4b607fd2d5ccbde5a5f5673"
+        "sha256": "410a3d6922c9c0026fc678cb99982318e7b19d38eae3a8d691bc160bd76763de"
       }
     ]
   }

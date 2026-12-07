@@ -237,7 +237,7 @@ for (const [language, width] of [
     })
     if (width === 390) {
       await expect(
-        row("old-heavy").getByRole("cell", { name: /old-heavy.*9[,，]?000/s })
+        row("old-heavy").getByRole("cell", { name: /old-heavy.*9K/s })
       ).toBeVisible()
     }
     await page.screenshot({
