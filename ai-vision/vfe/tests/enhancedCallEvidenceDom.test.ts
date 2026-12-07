@@ -4,6 +4,7 @@ import { createRequire } from "node:module"
 import { dirname, resolve } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
+import { hashKey } from "@tanstack/react-query"
 import { act, createElement, type ComponentType } from "react"
 import { createRoot } from "react-dom/client"
 import { JSDOM } from "jsdom"
@@ -50,6 +51,7 @@ function components() {
       }),
     },
     "@tanstack/react-query": {
+      hashKey,
       useQuery: (options: { queryKey: unknown[]; enabled?: boolean }) => {
         queries.push(options)
         const key = options.queryKey.join("/")
@@ -292,6 +294,104 @@ test("Skill identity delegates matching IO to the same renderer without repeatin
     assert.equal(section.textContent!.split("unique call output").length - 1, 1)
     assert.doesNotMatch(section.textContent!, /OBSOLETE_INPUT_SUMMARY/)
     assert.doesNotMatch(section.textContent!, /spanContent.additionalEvidence/)
+  } finally {
+    await ui.close()
+  }
+})
+
+test("OpenCode Skill slash commands explain absent results without hiding real tool evidence", async () => {
+  const ui = await fixture()
+  const slashCommand: Span = {
+    trace_id: "trace",
+    span_id: "skill-command",
+    name: "skill weather",
+    attributes: {
+      "gen_ai.span.kind": "TOOL",
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "skill weather",
+      "gen_ai.tool.call.id": "skill__msg_fixture",
+      "agentic.tool.type": "skill",
+      "agentic.tool.name": "weather",
+      "agentic.tool.id": "skill__weather",
+    },
+  }
+  const renderResult = async (mode: string, result: string, args: string) => {
+    const span = {
+      ...slashCommand,
+      attributes: {
+        ...slashCommand.attributes,
+        "gen_ai.tool.call.arguments": args,
+        "gen_ai.tool.call.result": result,
+      },
+      resource: {
+        "ant.agent.product": "OpenCode",
+        "agentic.collection.mode": mode,
+      },
+    }
+    await ui.render(span)
+    return span
+  }
+
+  try {
+    for (const [mode, result, args] of [
+      ["full", "", "forecast"],
+      ["privacy", '"[REDACTED]"', '"[REDACTED]"'],
+    ]) {
+      await renderResult(mode, result, args)
+      const content = enhancement(ui.doc)
+      assert.match(
+        content.closest("section")!.textContent!,
+        /labs.skill.span.commandNoResult/
+      )
+      assert.ok(
+        content.textContent!.includes(mode === "full" ? args : "[REDACTED]")
+      )
+      assert.equal(content.querySelector("[data-content-result-outcome]"), null)
+      assert.equal(
+        ui.doc.querySelector('[data-testid="span-missing-content"]'),
+        null
+      )
+      const original = ui.doc.querySelector(
+        '[data-section-title="traceLabels.originalIO"]'
+      )!
+      const toggle = original.querySelector<HTMLButtonElement>("button")!
+      if (toggle.getAttribute("aria-expanded") === "false")
+        await act(async () => toggle.click())
+      const originalOutput = original.querySelector(
+        '[data-testid="trace-io-output"]'
+      )
+      assert.ok(originalOutput)
+      if (mode === "privacy")
+        assert.match(originalOutput.textContent!, /\[REDACTED\]/)
+    }
+
+    await renderResult("full", "reported output", "forecast")
+    assert.match(enhancement(ui.doc).textContent!, /reported output/)
+    assert.doesNotMatch(
+      ui.doc.body.textContent!,
+      /labs.skill.span.commandNoResult/
+    )
+
+    const native = await renderResult("privacy", '"[REDACTED]"', '"[REDACTED]"')
+    await ui.render({
+      ...native,
+      attributes: {
+        ...native.attributes,
+        "gen_ai.tool.name": "skill",
+        "agentic.tool.raw_name": "skill",
+        "agentic.tool.id": "call_native",
+        "gen_ai.tool.call.id": "call_native",
+      },
+      status: { code: "OK" },
+    })
+    const nativeOutput = enhancement(ui.doc).querySelector(
+      '[data-content-result-outcome="ok"]'
+    )
+    assert.match(nativeOutput?.textContent ?? "", /\[REDACTED\]/)
+    assert.doesNotMatch(
+      ui.doc.body.textContent!,
+      /labs.skill.span.commandNoResult/
+    )
   } finally {
     await ui.close()
   }
@@ -1175,21 +1275,25 @@ test("native cards retain reported status when output is absent from input-only 
               `labs.${kind}.span.title`
           )!
           assert.ok(card)
+          // The Skill card reports its own outcome wording (issue #77): a
+          // completed call versus a result that was not reported.
+          const [ok, unknown] =
+            kind === "skill"
+              ? [
+                  "labs\\.skill\\.span\\.resultlabs\\.skill\\.span\\.completed",
+                  "labs\\.skill\\.span\\.resultlabs\\.skill\\.span\\.unreported",
+                ]
+              : [
+                  `labs\\.${kind}\\.span\\.succeeded`,
+                  "spanContent\\.statusUnknown",
+                ]
           assert.match(
             card.textContent!,
-            new RegExp(
-              code === "OK"
-                ? `labs\\.${kind}\\.span\\.succeeded`
-                : "spanContent\\.statusUnknown"
-            )
+            new RegExp(code === "OK" ? ok : unknown)
           )
           assert.doesNotMatch(
             card.textContent!,
-            new RegExp(
-              code === "OK"
-                ? "spanContent\\.statusUnknown"
-                : `labs\\.${kind}\\.span\\.succeeded`
-            )
+            new RegExp(code === "OK" ? unknown : ok)
           )
         }
       }

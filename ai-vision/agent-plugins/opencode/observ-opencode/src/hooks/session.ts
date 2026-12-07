@@ -42,7 +42,7 @@ function initializeSessionState(
     eventSequence: 0,
     commandSequence: 0,
     pendingCommands: [],
-    completedCommandCallIds: new Set(),
+    completedSkillCallIds: new Set(),
     sessionStartEmitted: false,
     sessionEndTurnId: '',
     subagentInvocation,

@@ -160,6 +160,8 @@ export function fetchNativeTraceDetail(
     to?: string
     detail?: "0" | "1"
     mediaView?: boolean
+    allowOutline?: boolean
+    smallPreview?: boolean
     sourceSystem?: NativeTraceSourceSystem
     signal?: AbortSignal
   }
@@ -173,6 +175,8 @@ export function fetchNativeTraceDetail(
   if (params?.to) searchParams.set("to", params.to)
   if (params?.detail) searchParams.set("detail", params.detail)
   if (params?.mediaView) searchParams.set("media_view", "1")
+  if (params?.allowOutline) searchParams.set("allow_outline", "1")
+  if (params?.smallPreview) searchParams.set("small_preview", "1")
   const qs = searchParams.toString() ? `?${searchParams.toString()}` : ""
   return api.get<ApiResponse<NativeTraceDetailResponse>>(
     `/spaces/${spaceId}/${prefix}/trace/${traceId}/detail${qs}`,
@@ -313,6 +317,8 @@ export interface NativeSpanBatchParams {
   from?: string
   to?: string
   agent_product?: string
+  agent_uuid?: string | null
+  skillRelations?: boolean
   sourceSystem?: NativeTraceSourceSystem
 }
 
@@ -323,13 +329,16 @@ export interface NativeSpanBatchResponse {
 export function fetchNativeSpanBatch(
   spaceId: string,
   traceId: string,
-  params: NativeSpanBatchParams
+  params: NativeSpanBatchParams,
+  signal?: AbortSignal
 ) {
-  const { sourceSystem, ...payload } = params
+  const { sourceSystem, skillRelations, ...payload } = params
   const prefix = traceRoutePrefix(sourceSystem)
+  const query = skillRelations ? "?lookup=direct&view=skill_relations" : ""
   return api.post<ApiResponse<NativeSpanBatchResponse>>(
-    `/spaces/${spaceId}/${prefix}/trace/${traceId}/spans/list`,
-    payload
+    `/spaces/${spaceId}/${prefix}/trace/${traceId}/spans/list${query}`,
+    payload,
+    { signal }
   )
 }
 
@@ -341,6 +350,7 @@ export function fetchNativeSpanDetail(
     agentProduct?: string
     agentUuid?: string | null
     mediaView?: boolean
+    direct?: boolean
     from?: string
     to?: string
     sourceSystem?: NativeTraceSourceSystem
@@ -352,6 +362,7 @@ export function fetchNativeSpanDetail(
     searchParams.set("agent_product", params.agentProduct)
   if (params?.agentUuid) searchParams.set("agent_uuid", params.agentUuid)
   if (params?.mediaView) searchParams.set("media_view", "1")
+  if (params?.direct) searchParams.set("lookup", "direct")
   if (params?.from) searchParams.set("from", params.from)
   if (params?.to) searchParams.set("to", params.to)
   const qs = searchParams.toString() ? `?${searchParams.toString()}` : ""

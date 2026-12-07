@@ -24,12 +24,13 @@ import {
   resolveAgentInstanceDisplayName,
 } from "@/agents/lib/agent-display"
 import { isImageIcon } from "@/agents/lib/agentProducts"
+import { isServiceIdentity } from "@/agents/registry/capabilities"
 import { cn } from "@/lib/utils"
 
 interface AgentOption {
   value: string
   label: string
-  category: "ecosystem" | "thirdParty"
+  category: "ecosystem" | "thirdParty" | "service"
   icon: string | null
 }
 
@@ -50,7 +51,11 @@ function getAgentOptionValue(agent: Agent) {
  * Uses the same logic as AgentsPage: BUILT_IN/BUILTIN → ecosystem, CUSTOM → thirdParty.
  * If no category is provided, defaults to ecosystem (matches AgentsPage behavior).
  */
-function getCategory(agent: Agent): AgentOption["category"] {
+function getCategory(
+  agent: Agent,
+  serviceProducts: Set<string>
+): AgentOption["category"] {
+  if (serviceProducts.has(agent.agent_product)) return "service"
   const backendCategory = String(agent.category || "").toUpperCase()
   if (backendCategory === "CUSTOM") return "thirdParty"
   // BUILT_IN, BUILTIN, or empty/missing → ecosystem (same as AgentsPage)
@@ -88,6 +93,11 @@ export function AgentSelector() {
 
   const options = useMemo(() => {
     const dedupe = new Map<string, AgentOption>()
+    const serviceProducts = new Set(
+      agentTypes
+        .filter((agentType) => isServiceIdentity(agentType.capabilities))
+        .flatMap((agentType) => [agentType.agent_product, agentType.agent_name])
+    )
 
     for (const agent of agents) {
       const value = getAgentOptionValue(agent)
@@ -98,7 +108,7 @@ export function AgentSelector() {
       dedupe.set(value, {
         value,
         label: resolveAgentInstanceDisplayName(agent, agentTypes),
-        category: getCategory(agent),
+        category: getCategory(agent, serviceProducts),
         icon: iconMap.get(getAgentValue(agent)) ?? null,
       })
     }
@@ -143,6 +153,11 @@ export function AgentSelector() {
       resolveAgentDisplayName(selectedValue, agentTypes)) ||
     t("agent.noAgent")
   const groups = [
+    {
+      key: "service",
+      label: t("agent.service"),
+      items: options.filter((option) => option.category === "service"),
+    },
     {
       key: "ecosystem",
       label: t("agent.ecosystem"),

@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next"
+import { isSpaceAccessDenied, throwOnApiError } from "@/lib/api"
 import { useEffect, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -11,9 +12,11 @@ import { SkillSpanCard } from "@/labs/skill/SkillSpanCard"
 import { ContextCompactionCard } from "@/labs/context-compaction/ContextCompactionCard"
 import { ReportedFieldOmissions } from "@/labs/privacy/ReportedFieldOmissions"
 import {
-  failedSkillReadName,
-  resolveSkillSpanInfo,
-  resolveSkillDetailFields,
+  HERMES_SKILL_RELATION_BATCH_SIZE,
+  hermesSkillRelationCandidates,
+  isOpenCodeSkillCommandWithoutResult,
+  resolveSkillReadEvidence,
+  resolveSkillSpanDetail,
 } from "@/labs/skill/skillDisplay"
 import {
   isStructuredTraceValue,
@@ -38,7 +41,11 @@ import { IOSection, DetailSection, MetadataTree } from "./shared/MetadataTree"
 import { formatJsonHighlighted } from "./shared/JsonDetailWidgets"
 import { deepParseJson } from "./shared/utils"
 import { TraceEnhancedContent } from "./shared/TraceEnhancedContent"
-import { fetchNativeSpanDetail, type NativeTraceSourceSystem } from "./api"
+import {
+  fetchNativeSpanBatch,
+  fetchNativeSpanDetail,
+  type NativeTraceSourceSystem,
+} from "./api"
 import { formatNanoTimestamp, formatNanoDuration } from "./format"
 import type { OTelSpan } from "./types"
 import { ErrorBadge, ModelBadge } from "./shared/TraceBadge"
@@ -66,6 +73,8 @@ const IO_KEYS = new Set([
 
 interface SpanDetailPanelProps {
   spaceId: string
+  userUuid?: string
+  onAccessDenied?: () => void
   traceId: string
   spanId: string
   agentProduct?: string
@@ -77,6 +86,7 @@ interface SpanDetailPanelProps {
   contentMode?: "enhanced" | "raw"
   formatMode?: "formatted" | "json"
   spanData?: OTelSpan | null
+  direct?: boolean
   rootSpan?: boolean
   focusIO?: "input" | "output"
   /** Labs MCP/decision APIs are reachable; public trace links must pass false. */
@@ -84,7 +94,7 @@ interface SpanDetailPanelProps {
   traceSpans?: OTelSpan[]
   focusEventIndex?: number
   onSelectSpan?: (spanId: string) => void
-  onNavigateToTrace?: (traceId: string, spanId?: string) => void
+  onNavigateToTrace?: import("@/agents/types/trace").NavigateToTraceSpan
   /** Lets the MCP / decision cards offer a "back to trace" exit that
    * deselects the span (back to the trace preview). */
   onBackToTrace?: () => void
@@ -92,6 +102,8 @@ interface SpanDetailPanelProps {
 
 export function SpanDetailPanel({
   spaceId,
+  userUuid,
+  onAccessDenied,
   traceId,
   spanId,
   agentProduct,
@@ -103,6 +115,7 @@ export function SpanDetailPanel({
   formatMode = "formatted",
   contentMode,
   spanData,
+  direct = false,
   rootSpan = false,
   focusIO,
   labsApi = true,
@@ -130,10 +143,11 @@ export function SpanDetailPanel({
     eventCollapse?.spanId === spanId
       ? eventCollapse.collapsed
       : selectedEventIndex === undefined
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error } = useQuery({
     queryKey: [
       "nativeSpanDetail",
       spaceId,
+      userUuid,
       traceId,
       spanId,
       agentProduct,
@@ -141,21 +155,105 @@ export function SpanDetailPanel({
       contentMode,
       formatMode,
       sourceSystem,
+      fromTimestamp,
+      toTimestamp,
+      direct,
     ],
     queryFn: () =>
       fetchNativeSpanDetail(spaceId, traceId, spanId, {
         agentProduct,
         agentUuid,
+        direct,
         mediaView: contentMode
           ? contentMode === "enhanced"
           : formatMode !== "json",
         from: fromTimestamp,
         to: toTimestamp,
         sourceSystem,
-      }),
+      }).then(throwOnApiError),
     enabled: !spanData && !!spaceId && !!traceId && !!spanId,
     refetchOnWindowFocus: false,
+    retry: direct ? false : undefined,
   })
+  const span = spanData ?? (data?.code === 0 ? data.data : null)
+  const enhanced = contentMode
+    ? contentMode === "enhanced"
+    : formatMode !== "json"
+  const relationCandidates =
+    direct && enhanced && span && traceSpans
+      ? hermesSkillRelationCandidates(span, traceSpans)
+      : []
+  const { data: relations, error: relationError } = useQuery({
+    queryKey: [
+      "nativeSpanDetail",
+      spaceId,
+      userUuid,
+      traceId,
+      "skillRelations",
+      agentProduct,
+      agentUuid,
+      sourceSystem,
+      fromTimestamp,
+      toTimestamp,
+      span?.parent_span_id,
+      relationCandidates.map((item) => [
+        item.span_id,
+        item.source_row_revision,
+      ]),
+    ],
+    queryFn: async ({ signal }) => {
+      const relatedById = new Map<string, OTelSpan>()
+      for (
+        let offset = 0;
+        offset < relationCandidates.length;
+        offset += HERMES_SKILL_RELATION_BATCH_SIZE
+      ) {
+        const batch = relationCandidates.slice(
+          offset,
+          offset + HERMES_SKILL_RELATION_BATCH_SIZE
+        )
+        const response = await fetchNativeSpanBatch(
+          spaceId,
+          traceId,
+          {
+            spanIds: batch.map((item) => item.span_id),
+            sourceSystem,
+            skillRelations: true,
+            agent_product: agentProduct,
+            agent_uuid: agentUuid,
+            from: fromTimestamp,
+            to: toTimestamp,
+          },
+          signal
+        ).then(throwOnApiError)
+        const spans = response.data?.spans
+        if (!Array.isArray(spans) || spans.length !== batch.length) return null
+        const byId = new Map(spans.map((item) => [item.span_id, item]))
+        const valid = batch.every((item) => {
+          const related = byId.get(item.span_id)
+          return (
+            related?.trace_id === item.trace_id &&
+            related.parent_span_id === item.parent_span_id &&
+            (!item.source_row_revision ||
+              related.source_row_revision === item.source_row_revision)
+          )
+        })
+        if (!valid) return null
+        for (const related of spans) relatedById.set(related.span_id, related)
+      }
+      return relatedById.size === relationCandidates.length ? relatedById : null
+    },
+    enabled:
+      sourceSystem === "signoz" && !!spaceId && relationCandidates.length > 0,
+    refetchOnWindowFocus: false,
+    retry: false,
+  })
+  const accessDenied =
+    (!spanData && error && isSpaceAccessDenied(error)) ||
+    (relationError && isSpaceAccessDenied(relationError))
+  useEffect(() => {
+    if (accessDenied) onAccessDenied?.()
+  }, [accessDenied, onAccessDenied])
   useEffect(() => {
     if (eventsCollapsed || selectedEventIndex === undefined) return
     const event = eventContainer.current?.querySelector<HTMLElement>(
@@ -165,6 +263,7 @@ export function SpanDetailPanel({
     event?.focus({ preventScroll: true })
   }, [spanId, selectedEventIndex, eventsCollapsed, data, spanData])
 
+  if (accessDenied) return null
   if (isLoading) {
     return (
       <div className="flex flex-col gap-3 p-4">
@@ -176,18 +275,22 @@ export function SpanDetailPanel({
     )
   }
 
-  const span = spanData ?? (data?.code === 0 ? data.data : null)
   if (!span) {
     return (
       <div className="p-6 text-center text-sm text-muted-foreground">
-        {t("traceLabels.spanLoadFailed")}
+        {t(
+          error && "statusCode" in error && error.statusCode === 413
+            ? "traceLabels.spanTooLarge"
+            : "traceLabels.spanLoadFailed"
+        )}
       </div>
     )
   }
 
-  const enhanced = contentMode
-    ? contentMode === "enhanced"
-    : formatMode !== "json"
+  const skillTraceSpans = relations
+    ? traceSpans?.map((item) => relations.get(item.span_id) ?? item)
+    : traceSpans
+
   // Legacy JSON-format callers still expect one SDK-envelope decode. Only
   // the explicit Original content mode bypasses that transport decoding.
   const original = contentMode === "raw"
@@ -217,7 +320,13 @@ export function SpanDetailPanel({
   const presentation = getModelSpanPresentation(span)
   const decisionInfo = resolveDecisionSpanInfo(attrs)
   const mcpInfo = resolveMcpSpanInfo(attrs)
-  const skillInfo = resolveSkillSpanInfo(attrs)
+  const skillDetails = resolveSkillSpanDetail(span, traceSpans)
+  const skillInfo = skillDetails?.info
+  const noStandaloneSkillResult =
+    enhanced &&
+    !!skillInfo &&
+    !mcpInfo &&
+    isOpenCodeSkillCommandWithoutResult(span, decodedOutput)
   const powerContextInfo =
     enhanced && !decisionInfo && !mcpInfo && !skillInfo
       ? resolvePowerContextSpan(span)
@@ -240,7 +349,9 @@ export function SpanDetailPanel({
       ? attrs["agentic.skill.input"]
       : undefined
   const skillOutput =
-    skillInfo && Object.hasOwn(attrs, "agentic.skill.output")
+    skillInfo &&
+    !noStandaloneSkillResult &&
+    Object.hasOwn(attrs, "agentic.skill.output")
       ? attrs["agentic.skill.output"]
       : undefined
   // Skill readers also report legacy argument aliases. Keep the selected
@@ -258,8 +369,11 @@ export function SpanDetailPanel({
         : undefined
   const displayedInput =
     decodedInput !== undefined ? decodedInput.value : skillFallbackInput
-  const displayedOutput =
-    decodedOutput !== undefined ? decodedOutput.value : skillOutput
+  const displayedOutput = noStandaloneSkillResult
+    ? undefined
+    : decodedOutput !== undefined
+      ? decodedOutput.value
+      : skillOutput
   const hasSpecializedContent = Boolean(
     decisionInfo || mcpInfo || skillInfo || powerContextInfo
   )
@@ -268,17 +382,16 @@ export function SpanDetailPanel({
     : displayedInput === undefined
   const missingOutput = original
     ? outputData === undefined
-    : displayedOutput === undefined
+    : !noStandaloneSkillResult && displayedOutput === undefined
   let contentModel = !decisionInfo
     ? resolveSpanContent(span, displayedInput, displayedOutput, {
         tool: Boolean(mcpInfo || skillInfo),
       })
     : null
   if (contentModel?.kind === "tool") {
-    const outcome =
-      skillInfo && failedSkillReadName(span, displayedOutput)
-        ? "error"
-        : resolveToolSpanOutcome(span, displayedOutput)
+    const outcome = skillInfo
+      ? resolveSkillReadEvidence(span).call
+      : resolveToolSpanOutcome(span, displayedOutput)
     // Preserve output-only parser semantics; native cards also report explicit
     // span status, and a recorded span error always wins in the presentation.
     if (outcome === "error" || mcpInfo || skillInfo) {
@@ -287,7 +400,7 @@ export function SpanDetailPanel({
   }
   const statusInContent =
     contentModel?.kind === "tool" && contentModel.output !== undefined
-  const skillSource = skillInfo ? resolveSkillDetailFields(attrs)?.source : null
+  const skillSource = skillDetails?.source
   const sourceInContent = Boolean(
     skillSource &&
     contentModel?.kind === "tool" &&
@@ -578,8 +691,10 @@ export function SpanDetailPanel({
         />
         <SkillSpanCard
           detailHeader
-          statusInContent={statusInContent}
+          noStandaloneResult={noStandaloneSkillResult}
+          sourceSystem={sourceSystem}
           sourceInContent={sourceInContent}
+          traceSpans={skillTraceSpans}
           span={span}
           spaceId={spaceId}
           traceId={traceId}

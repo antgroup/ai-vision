@@ -1,6 +1,12 @@
 import { expect, test, type Page } from "@playwright/test"
 import { guideAgent, guideFixture, guideTraceId } from "./productGuide.fixtures"
-import { mcpPage, prepare, trace, uiText } from "./traceLabs.fixtures"
+import {
+  dismissSessionOnUrlUpdate,
+  mcpPage,
+  prepare,
+  trace,
+  uiText,
+} from "./traceLabs.fixtures"
 
 const startTime = new Date("2026-10-16T02:00:00.000Z")
 const refreshInterval = 30_000
@@ -221,6 +227,105 @@ function resultRow(page: Page, request: number, includeHidden = false) {
     .getByRole("row", { includeHidden })
     .filter({ hasText: `list-result-${request}` })
 }
+
+test("Langfuse Trace previews honor the saved mask and request IO only when shown", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    if (localStorage.getItem("trace-desensitized") === null)
+      localStorage.setItem("trace-desensitized", "1")
+  })
+  const includeIO: boolean[] = []
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.endsWith("/lf/traces/io"))
+      includeIO.push(request.postDataJSON().include_io)
+  })
+  await openTraceList(page, "langfuse", fixedWindow)
+  const toggle = page.getByRole("switch", {
+    name: text("traceLabels.showIOPreview"),
+  })
+  await expect(toggle).not.toBeChecked()
+  await expect(
+    resultRow(page, 1).getByText("***", { exact: true })
+  ).toHaveCount(2)
+  await expect.poll(() => includeIO).toEqual([false])
+
+  await toggle.press("Space")
+  await expect(toggle).toBeChecked()
+  await expect(resultRow(page, 1)).toContainText(
+    "Hydrated input for list-result-1"
+  )
+  expect(includeIO).toEqual([false, true])
+  await page.reload()
+  await expect(toggle).toBeChecked()
+  await expect(resultRow(page, 2)).toContainText(
+    "Hydrated input for list-result-2"
+  )
+})
+
+test("Langfuse Session turns respect the preview switch when expanded or collapsed", async ({
+  page,
+}) => {
+  await openTraceList(page, "langfuse", { view: "session", ...fixedWindow })
+  const input = "Review the order"
+  const output = "The order is ready"
+  await page.route("**/lf/session/list-result-1/detail?**", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          id: "list-result-1",
+          traces: [
+            {
+              id: "order-turn",
+              name: "Order status",
+              timestamp: fixedWindow.from,
+              input,
+              output,
+            },
+          ],
+        },
+      },
+    })
+  )
+  const toggle = page.getByRole("switch", {
+    name: text("traceLabels.showIOPreview"),
+  })
+  const drawer = page.getByRole("dialog")
+  for (const shown of [true, false]) {
+    if (!shown) await toggle.click()
+    await expect(toggle).toBeChecked({ checked: shown })
+    await resultRow(page, 1).click()
+    const turn = drawer.locator("#turn-1")
+    await expect(turn).toBeVisible()
+    if (shown) {
+      await expect(turn.getByText(input, { exact: true })).toBeVisible()
+      await expect(turn.getByText(output, { exact: true })).toBeVisible()
+    } else {
+      await expect(turn.getByText("***", { exact: true })).toHaveCount(2)
+    }
+    await drawer
+      .getByRole("button", {
+        name: text("traceLabels.collapseAll"),
+        exact: true,
+      })
+      .click()
+    await expect(
+      drawer.getByRole("button", {
+        name: text("traceLabels.expandAll"),
+        exact: true,
+      })
+    ).toBeVisible()
+    await expect(turn.getByText(input, { exact: true })).toHaveCount(
+      shown ? 1 : 0
+    )
+    await expect(turn.getByText(output, { exact: true })).toHaveCount(0)
+    await drawer
+      .getByRole("button", { name: text("common.close"), exact: true })
+      .click()
+    await expect(drawer).toBeHidden()
+  }
+})
 
 // The application replaces the current detail URL. Seed two history entries
 // so native back/forward navigation can restore another version of the drawer.
@@ -471,11 +576,27 @@ for (const source of ["signoz", "langfuse"] as const) {
     const { listRequests, detailRequests } = await openTraceList(
       page,
       source,
-      { view: "session", range: "3h" },
+      {
+        view: "session",
+        range: "3h",
+        status: "error",
+        min_duration_ms: "12000",
+        min_trace_count: "1",
+        min_total_tokens: "800",
+      },
       true
     )
     await expect(resultRow(page, 1)).toBeVisible()
     const first = listRequests[0]
+    if (source === "signoz") {
+      expect(first).toMatchObject({
+        env: "fixture",
+        session_status: "error",
+        min_duration_ms: 12000,
+        min_trace_count: 1,
+        min_total_tokens: 800,
+      })
+    }
     const timestamp = new Date(Date.parse(first.from) + 5000).toISOString()
     const sessionId = "list-result-1"
     await page.route("**/session/list-result-1/detail?**", (route) =>
@@ -592,8 +713,39 @@ for (const source of ["signoz", "langfuse"] as const) {
       await expect(marker).toBeVisible()
       await expect(summary).toBeVisible()
     }
+    // A history entry can capture the first URL written by the turn click.
+    const traceUrls: URL[] = []
+    page.on("framenavigated", (frame) => {
+      if (frame !== page.mainFrame()) return
+      const url = new URL(frame.url())
+      if (url.searchParams.get("traceId") === trace.traceId) traceUrls.push(url)
+    })
+    const listPredicates: unknown[] = []
+    const listPrefix = source === "signoz" ? "signoz" : "lf"
+    page.on("request", (request) => {
+      if (
+        !new URL(request.url()).pathname.endsWith(`/${listPrefix}/traces/list`)
+      )
+        return
+      const body = request.postDataJSON()
+      listPredicates.push(source === "signoz" ? body.filters : body.env)
+    })
     await turn.click()
     await expect.poll(() => detailRequests.length).toBeGreaterThan(0)
+    const firstTraceParams = traceUrls[0]?.searchParams
+    expect(firstTraceParams?.get("env")).toBe("fixture")
+    for (const key of [
+      "view",
+      "sessionId",
+      "session_from",
+      "session_to",
+      "status",
+      "min_duration_ms",
+      "min_trace_count",
+      "min_total_tokens",
+    ]) {
+      expect(firstTraceParams?.get(key), key).toBeNull()
+    }
     if (source === "langfuse") {
       const heading = page
         .getByRole("dialog")
@@ -631,8 +783,23 @@ for (const source of ["signoz", "langfuse"] as const) {
     await expect(page).toHaveURL(
       (url) => url.searchParams.get("trace_from") === params.get("trace_from")
     )
+    await expect.poll(() => listPredicates.length).toBeGreaterThan(0)
+    const expectedPredicates =
+      source === "signoz"
+        ? [{ field: "environment", op: "=", value: "fixture" }]
+        : "fixture"
+    for (const predicates of listPredicates) {
+      expect(predicates).toEqual(expectedPredicates)
+    }
     await page.keyboard.press("Escape")
     await expect(turn).toBeVisible()
+    await expect(page).toHaveURL(
+      (url) =>
+        url.searchParams.get("sessionId") === sessionId &&
+        url.searchParams.get("session_from") === first.from &&
+        url.searchParams.get("session_to") === first.to &&
+        url.searchParams.get("env") === "fixture"
+    )
     if (source === "signoz") await expect(marker).toBeVisible()
   })
 
@@ -1002,6 +1169,13 @@ test("SigNoz content search finishes its watched list request across a timer tic
     keyword: "fixture input",
     page: 1,
   })
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("query_search_keyword") === "fixture input"
+  )
+  const refreshNavigations: string[] = []
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) refreshNavigations.push(frame.url())
+  })
 
   await page.clock.fastForward(refreshInterval)
   await expect(dialog).toBeVisible()
@@ -1017,6 +1191,7 @@ test("SigNoz content search finishes its watched list request across a timer tic
     keyword: "fixture input",
     page: 1,
   })
+  expect(refreshNavigations).toEqual([])
 })
 
 test("SigNoz rolling refresh preserves diagnosis choices until the time range changes", async ({
@@ -1163,6 +1338,11 @@ test("Langfuse opening a session keeps the fresh rolling page and its usage", as
   await expect.poll(() => reads.get(id)).toBe(2)
   await page.keyboard.press("Escape")
   await expect(page.getByRole("dialog")).toBeHidden()
+  await expect(page).toHaveURL((url) =>
+    ["sessionId", "session_from", "session_to"].every(
+      (key) => !url.searchParams.has(key)
+    )
+  )
   await expect(tokenCells(2, 101)).toHaveCount(20)
   expect(new URL(page.url()).searchParams.get("range")).toBe("3h")
   expect(listPages).toEqual([1, 2])
@@ -1181,27 +1361,7 @@ test("Langfuse keeps a session closed when Escape follows its URL update", async
   await expect(tokenCells(2, 101)).toHaveCount(20)
 
   const id = "page-2-session-0"
-  await page.evaluate((sessionId) => {
-    const replaceState = history.replaceState
-    history.replaceState = function (data, unused, url) {
-      replaceState.call(this, data, unused, url)
-      if (new URLSearchParams(location.search).get("sessionId") !== sessionId)
-        return
-      history.replaceState = replaceState
-      // Close before React Router commits the location written by this call.
-      queueMicrotask(() => {
-        const dismissed = !document.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key: "Escape",
-            bubbles: true,
-            cancelable: true,
-          })
-        )
-        if (dismissed)
-          document.documentElement.dataset.sessionEscapeHandled = "true"
-      })
-    }
-  }, id)
+  await dismissSessionOnUrlUpdate(page, id)
   await page.getByText(id, { exact: true }).click()
   await expect(page.locator("html")).toHaveAttribute(
     "data-session-escape-handled",

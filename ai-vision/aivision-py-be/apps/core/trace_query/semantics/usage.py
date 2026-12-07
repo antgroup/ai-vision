@@ -686,20 +686,32 @@ def reported_usage(observations) -> dict[str, dict[str, int | None]]:
     return result
 
 
-def _nested_billable_calls(observations):
+def _nested_billable_calls(observations, *, include_clipped=False):
     nodes = {(item.get("traceId"), item.get("id")): item for item in observations}
+    candidates = {
+        key for key, item in nodes.items()
+        if item.get("type") in {"GENERATION", "EMBEDDING"} and not item.get("pricingEvidenceClipped")
+    }
+    if include_clipped:
+        candidates.update(key for key, item in nodes.items() if item.get("pricingEvidenceClipped"))
+    # Each candidate only needs its nearest candidate ancestor. More distant
+    # ancestors are marked when the nearer candidate is visited in turn.
+    nearest = {key: key for key in candidates}
     ambiguous = set()
-    for item in nodes.values():
-        if item.get("type") not in {"GENERATION", "EMBEDDING"}:
-            continue
-        child = (item.get("traceId"), item.get("id"))
-        parent = (item.get("traceId"), item.get("parentObservationId"))
-        visited = set()
-        while parent in nodes and parent not in visited:
-            if nodes[parent].get("type") in {"GENERATION", "EMBEDDING"}:
-                ambiguous.update((child, parent))
-            visited.add(parent)
+    for child in candidates:
+        parent = (child[0], nodes[child].get("parentObservationId"))
+        path = []
+        while parent in nodes and parent not in nearest:
+            # A path that re-enters itself without reaching a candidate has
+            # no owner. Seeding it here also bounds walks through cycles.
+            nearest[parent] = None
+            path.append(parent)
             parent = (parent[0], nodes[parent].get("parentObservationId"))
+        ancestor = nearest.get(parent)
+        if ancestor is not None:
+            ambiguous.update((child, ancestor))
+            for key in path:
+                nearest[key] = ancestor
     return ambiguous
 
 
@@ -770,14 +782,31 @@ def cost_coverage(observations, *, context=None, _ambiguous_calls=None):
     return result
 
 
+def _unverified_outline_coverage(coverage):
+    return {**coverage, "additive": False, "ownershipReason": "outline_pricing_evidence_clipped",
+            "knownSubtotal": None, "referenceSubtotal": None, "listPriceEquivalentSubtotal": None}
+
+
 def observation_cost_coverages(observations):
-    """Per-call evidence with one ownership scan over the complete trace."""
+    """Per-call evidence from the confirmed and possible owners in a trace."""
     observations = list(observations)
+    calls = [item for item in observations if item.get("type") in {"GENERATION", "EMBEDDING"}]
+    if not calls:
+        return {}
     ambiguous = _nested_billable_calls(observations)
-    return {
+    coverages = {
         item["id"]: cost_coverage([item], _ambiguous_calls=ambiguous)
-        for item in observations if item.get("type") in {"GENERATION", "EMBEDDING"}
+        for item in calls
     }
+    clipped = {(item["traceId"], item["id"]) for item in observations if item.get("pricingEvidenceClipped")}
+    if clipped:
+        # A clipped row might be a model-backed decision. Only its ancestors
+        # and descendants can overlap with it. Sibling calls remain disjoint.
+        unverified = clipped | (_nested_billable_calls(observations, include_clipped=True) - ambiguous)
+        for _, identifier in unverified:
+            if identifier in coverages:
+                coverages[identifier] = _unverified_outline_coverage(coverages[identifier])
+    return coverages
 
 
 def combine_cost_coverage(coverages):
@@ -849,15 +878,18 @@ def aggregate_usage(observations, *, prices=None, context=None) -> dict[str, Any
 
     ambiguous = _nested_billable_calls(context)
 
-    if ambiguous.intersection(unique):
+    clipped = any(item.get("pricingEvidenceClipped") for item in observations)
+    if ambiguous.intersection(unique) or clipped:
         result.update(dict.fromkeys(FIELDS))
-        result["unknownReason"] = "ambiguous_nested_generations"
+        result["unknownReason"] = "outline_pricing_evidence_clipped" if clipped else "ambiguous_nested_generations"
         result["inputIncludesCache"] = None
         result["source"] = {}
     elif result["total"] is None:
         result["unknownReason"] = "usage_missing"
     evidence_calls = [{**item, "usage": usage} for item, usage in zip(unique.values(), usages)]
     result["costCoverage"] = cost_coverage(evidence_calls, _ambiguous_calls=ambiguous)
+    if clipped:
+        result["costCoverage"] = _unverified_outline_coverage(result["costCoverage"])
     costs = [usage["cost"] for usage in usages]
     result["cost"] = {
         "total": None,
@@ -873,7 +905,7 @@ def aggregate_usage(observations, *, prices=None, context=None) -> dict[str, Any
         and all(
             cost["total"] is not None and cost["currency"] == "USD" for cost in costs
         )
-        and result["unknownReason"] != "ambiguous_nested_generations"
+        and not clipped and result["unknownReason"] != "ambiguous_nested_generations"
     ):
         for field in ("total", "input", "output"):
             if all(cost[field] is not None for cost in costs):

@@ -6,6 +6,7 @@ import type { TraceContentTopic } from "./traceContent"
 interface TraceContentIndexProps {
   groups: ReadonlyMap<TraceContentTopic, number>
   listMatches: ReadonlySet<TraceContentTopic>
+  partial?: boolean
   selectedTopic?: TraceContentTopic
   sourceHidden: boolean
   onChoose: (topic: TraceContentTopic) => void
@@ -15,13 +16,14 @@ interface TraceContentIndexProps {
 export function TraceContentIndex({
   groups,
   listMatches,
+  partial = false,
   selectedTopic,
   sourceHidden,
   onChoose,
   onReveal,
 }: TraceContentIndexProps) {
   const { t } = useTranslation()
-  if (groups.size === 0) return null
+  if (groups.size === 0 && !partial) return null
 
   const title = t("traceContent.indexTitle")
   return (
@@ -33,7 +35,7 @@ export function TraceContentIndex({
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
         <h3 className="font-medium">{title}</h3>
         <span className="text-muted-foreground">
-          {t("traceContent.indexHint")}
+          {t(partial ? "traceContent.indexPartial" : "traceContent.indexHint")}
         </span>
       </div>
       <div className="flex flex-wrap gap-1">
