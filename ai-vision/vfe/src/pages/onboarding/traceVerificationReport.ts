@@ -30,7 +30,10 @@ export function buildTraceVerificationReport(
           !structure.duplicateSpanIds.length
         ? "complete"
         : "unknown"
-  const coverage = detail.semantics?.coverage
+  // Outline spans prove structure and count. Their stripped attributes cannot
+  // establish whether the original Trace had model calls or reported usage.
+  const semantics = detail.view === "outline" ? undefined : detail.semantics
+  const coverage = semantics?.coverage
   const validCoverage =
     coverage &&
     count(coverage.billableCalls) &&
@@ -50,7 +53,7 @@ export function buildTraceVerificationReport(
           total: coverage.billableCalls,
         }
       : null,
-    usage: getCanonicalTraceUsageSummary(detail.semantics),
+    usage: getCanonicalTraceUsageSummary(semantics),
   }
 }
 
