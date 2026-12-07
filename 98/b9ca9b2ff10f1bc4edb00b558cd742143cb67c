@@ -1,0 +1,193 @@
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/session_read_model.py
+  s_44239678e911df::t_f32b5b4e3ec421 13,120
+ai-vision/vfe/src/components/traces-otel/TraceDetailLayout.tsx
+  s_44239678e911df::t_f32b5b4e3ec421 19,50-57,83-84,90-91,101-146,148-160,162,171-173,205-216,220,225,231-232
+ai-vision/vfe/src/components/traces-otel/spanUsage.ts
+  s_44239678e911df::t_f32b5b4e3ec421 17,286-293,295-298
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_44239678e911df::t_f32b5b4e3ec421 7,55-56,58,129,204,389,408,416-417,428-434,491-492,978,1136-1155,1168,1170-1171,1174-1181,1183-1184,1186-1192,1932,2270-2278,2327-2328,2394-2400,2466-2472,2553,2641-2646
+  s_44239678e911df::t_1d7f2e37c384c6 996-997
+ai-vision/vfe/tests/nativeUiHarness.ts
+  s_44239678e911df::t_f32b5b4e3ec421 40-43,296-298
+ai-vision/vfe/tests/e2e/nativeEnvironmentFilter.spec.ts
+  s_44239678e911df::t_f32b5b4e3ec421 1,206-219,235,240-242,249-251,259,261,267-276,350-352,385,387,411
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_44239678e911df::t_f32b5b4e3ec421 27-33,42-45,82-86
+ai-vision/vfe/tests/e2e/traceLabs.fixtures.ts
+  s_44239678e911df::t_f32b5b4e3ec421 32-55
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_44239678e911df::t_f32b5b4e3ec421 550-551,2507-2512,3010-3013,4659-4664
+ai-vision/vfe/tests/nativeTracePreviewDom.test.ts
+  s_44239678e911df::t_f32b5b4e3ec421 54,114
+ai-vision/aivision-py-be/apps/core/tests/test_native_span_pricing.py
+  s_44239678e911df::t_f32b5b4e3ec421 101-144
+ai-vision/aivision-py-be/apps/core/trace_query/canonical_sessions.py
+  s_44239678e911df::t_f32b5b4e3ec421 131-138,144,210,219,229
+ai-vision/vfe/src/agents/traces/sofaTraceTime.ts
+  s_44239678e911df::t_f32b5b4e3ec421 191-197,343-344,347-356,358
+ai-vision/vfe/tests/spanUsage.test.ts
+  s_44239678e911df::t_f32b5b4e3ec421 341-354
+ai-vision/vfe/tests/e2e/traceAutoRefresh.spec.ts
+  s_44239678e911df::t_f32b5b4e3ec421 3-9,693-700,705-713,830-846,849-865,867,899-903,905-913,916-926,1580
+ai-vision/vfe/tests/nativeTraceFilters.test.ts
+  s_44239678e911df::t_f32b5b4e3ec421 75
+ai-vision/vfe/package.json
+  s_44239678e911df::t_f32b5b4e3ec421 14,17
+docs/deployment/en/trace-read-model.md
+  s_44239678e911df::t_f32b5b4e3ec421 83-84,89-91
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_44239678e911df::t_f32b5b4e3ec421 361-366,572-573,2520-2525,4648-4653
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/snapshot_window.py
+  s_44239678e911df::t_f32b5b4e3ec421 38
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_44239678e911df::t_f32b5b4e3ec421 1-5,14-20,22,112,115-116,253-288,456-465,467-485,488,493,495,503-504,506,515-563,566-582,586-588,590-593,601,880,899-900,911-912,914,917-922,1038-1039,1046-1047,1052-1053,1141-1145,1151,1312-1334,1444-1446,1973,1979-1980,2009,2019,2051,2053-2056,2059-2063,2068-2079,2085,2105,2135-2141,2149,2350,2352,2355,2371
+  s_44239678e911df::t_1d7f2e37c384c6 21,466,513-514,598-600
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/usage.py
+  s_44239678e911df::t_f32b5b4e3ec421 689,691-699,701-708,710-714,785-789,791,793-795,797,799,801-809,881-882,884,891-892,908
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/observations.py
+  s_44239678e911df::t_f32b5b4e3ec421 82-93,285,307-313,353,384,400,434-437,439-441,460,463-464
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/session_recovery.py
+  s_44239678e911df::t_f32b5b4e3ec421 1-257
+ai-vision/vfe/src/components/traces/shared/traceExport.ts
+  s_44239678e911df::t_f32b5b4e3ec421 7-11,199-201,216-218
+ai-vision/vfe/src/components/traces-otel/traceUsage.ts
+  s_44239678e911df::t_f32b5b4e3ec421 2-13,29-47,49,51-52,54-55,58,63-216,218-345
+ai-vision/vfe/src/components/traces-otel/api.ts
+  s_44239678e911df::t_f32b5b4e3ec421 68,163-164,178-179,324-325,336-337,339,341,343-345,357,369
+ai-vision/vfe/src/labs/skill/skillDisplay.ts
+  s_44239678e911df::t_f32b5b4e3ec421 12-14,1319-1337
+  s_44239678e911df::t_47ba42535ceb1d 1338-1339
+ai-vision/vfe/tests/settingsCredentialsDom.test.ts
+  s_44239678e911df::t_f32b5b4e3ec421 1-376
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/pagination.py
+  s_44239678e911df::t_f32b5b4e3ec421 8,13-18,22-23,52,125-127,160,178-180,210-214,232,235-241,243-244,247-248,257-490
+ai-vision/vfe/src/agents/traces/TraceEntry.tsx
+  s_44239678e911df::t_f32b5b4e3ec421 34-37,50,198,201-202,205-213,231-236,359,363
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/skill_recognition.py
+  s_44239678e911df::t_f32b5b4e3ec421 17-49
+ai-vision/vfe/tests/e2e/nativeTraceSessionNavigation.spec.ts
+  s_44239678e911df::t_f32b5b4e3ec421 3,246,248-251,253,276-296
+  s_44239678e911df::t_8e0c6b998184aa 297-299
+ai-vision/aivision-py-be/apps/core/views/trace_handlers.py
+  s_44239678e911df::t_f32b5b4e3ec421 103
+ai-vision/vfe/src/lib/api.ts
+  s_44239678e911df::t_f32b5b4e3ec421 56-62
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py
+  s_44239678e911df::t_f32b5b4e3ec421 81
+ai-vision/vfe/src/components/traces-otel/types.ts
+  s_44239678e911df::t_f32b5b4e3ec421 16-17,22-23,158,167-169,175
+ai-vision/vfe/tests/e2e/nativeTraceLayout.spec.ts
+  s_44239678e911df::t_f32b5b4e3ec421 220-266,324-331,333-334
+ai-vision/vfe/src/pages/onboarding/TraceVerification.tsx
+  s_44239678e911df::t_f32b5b4e3ec421 183
+.github/workflows/native-agent-e2e.yml
+  s_44239678e911df::t_f32b5b4e3ec421 99-101
+ai-vision/vfe/src/components/traces-otel/NativeSessionDetailPanel.tsx
+  s_44239678e911df::t_f32b5b4e3ec421 548
+scripts/ci/test_native_workflow_scope.py
+  s_44239678e911df::t_f32b5b4e3ec421 47,50-51,214-218
+ai-vision/aivision-py-be/apps/core/tests/test_native_trace_pagination.py
+  s_44239678e911df::t_f32b5b4e3ec421 12-16,723-1458
+ai-vision/aivision-py-be/apps/core/trace_query/native_query.py
+  s_44239678e911df::t_f32b5b4e3ec421 47-48,55-89,91-93,100-101
+ai-vision/vfe/tests/traceListPageState.test.ts
+  s_44239678e911df::t_f32b5b4e3ec421 1020
+ai-vision/aivision-py-be/apps/core/tests/test_signoz_trace_provider.py
+  s_44239678e911df::t_f32b5b4e3ec421 1,7-10,12,26,49-769,1135,1154-1157,1170,1173-1179
+ai-vision/vfe/src/components/traces-otel/CompactTraceUsage.tsx
+  s_44239678e911df::t_f32b5b4e3ec421 1-126
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_44239678e911df::t_f32b5b4e3ec421 5,17-22,54-62,81-99,204-226,388,515,541,546-555,573,575,581,589,654-660,664-668,670-671,674-676,682-699,701-705,707-723,725-730,732,734,738-741,743,746-747,749,757,760,766,778,886-901,908,911,919,1030-1036,1064-1084,1088,1277-1318,1322-1379
+  s_44239678e911df::t_d45b6ef5746ac7 1380
+ai-vision/vfe/tests/e2e/largeTraceOutline.spec.ts
+  s_44239678e911df::t_f32b5b4e3ec421 1-1409
+  s_44239678e911df::t_e6a44877ef0a95 1410-1411
+ai-vision/vfe/tests/e2e/nativeTraceTokenSort.spec.ts
+  s_44239678e911df::t_f32b5b4e3ec421 240
+ai-vision/vfe/tests/traceEvidence.test.ts
+  s_44239678e911df::t_f32b5b4e3ec421 49-52,301-438,734-739,741-742,762-767,788-796,808-809,847,854,862-1243,1280,1289-1292,1320-1327,1680-1706
+  s_44239678e911df::t_99f36147d43fd6 1707
+ai-vision/aivision-py-be/apps/core/tests/test_native_trace_summary.py
+  s_44239678e911df::t_f32b5b4e3ec421 7,118-146
+  s_44239678e911df::t_4f9666424b2845 147
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_44239678e911df::t_f32b5b4e3ec421 360-363,571-572,2528-2533,4659-4664
+ai-vision/vfe/tests/e2e/compactTokenUsage.spec.ts
+  s_44239678e911df::t_f32b5b4e3ec421 1-852
+ai-vision/vfe/tests/e2e/nativeFeedback.spec.ts
+  s_44239678e911df::t_f32b5b4e3ec421 80-82,150-151,157-159,161-168
+ai-vision/vfe/tests/e2e-platform/collection.spec.ts
+  s_44239678e911df::t_f32b5b4e3ec421 27-32,66-70,204-205,214,278,352-356,452-455
+ai-vision/vfe/tests/skillDisplay.test.ts
+  s_44239678e911df::t_f32b5b4e3ec421 44,1321-1348,1350
+  s_44239678e911df::t_ee617297713cf5 1349,1351-1352
+ai-vision/vfe/src/pages/settings/UnifiedKeysSection.tsx
+  s_44239678e911df::t_f32b5b4e3ec421 5-13,97-100,209-233,411-424,676-715
+  s_44239678e911df::t_cdd79ca0dba0d2 716-719
+docs/deployment/zh-CN/trace-read-model.md
+  s_44239678e911df::t_f32b5b4e3ec421 83-84,89-91
+ai-vision/vfe/tests/nativeTraceSummaryDom.test.ts
+  s_44239678e911df::t_f32b5b4e3ec421 93-96,254-255,303,308-309,313-314,318,323-324,341,345-371,374-378,380,383-387,391-414
+ai-vision/aivision-py-be/apps/core/tests/test_shared_native_session.py
+  s_44239678e911df::t_f32b5b4e3ec421 129
+ai-vision/vfe/src/components/traces-otel/SpanDetailPanel.tsx
+  s_44239678e911df::t_f32b5b4e3ec421 2,15-16,44-48,76-77,89,105-106,118,146,150,158-160,166,173,176-249,251-256,266,281-285,290-293,697
+ai-vision/agent-plugins/hermes/tests/fixtures/semconv_policy_inventory_v4.json
+  s_44239678e911df::t_f32b5b4e3ec421 496,512
+deploy/config/release-dependencies.json
+  s_44239678e911df::t_f32b5b4e3ec421 4-6
+ai-vision/vfe/src/pages/traces-lf/TracePage.tsx
+  s_44239678e911df::t_f32b5b4e3ec421 1095,1795-1803
+ai-vision/aivision-py-be/apps/core/tests/test_session_capacity_recovery.py
+  s_44239678e911df::t_f32b5b4e3ec421 1-319
+ai-vision/docs/observability/model-pricing.md
+  s_44239678e911df::t_f32b5b4e3ec421 180-182
+ai-vision/aivision-py-be/apps/core/views/share.py
+  s_44239678e911df::t_f32b5b4e3ec421 110
+ai-vision/vfe/src/agents/types/trace.ts
+  s_44239678e911df::t_f32b5b4e3ec421 18,42,45-46
+ai-vision/aivision-py-be/apps/core/trace_query/memory_budget.py
+  s_44239678e911df::t_f32b5b4e3ec421 46,49-57,78-81
+  s_44239678e911df::t_5962d18a72c59a 82-83
+ai-vision/vfe/tests/browserIOAssertions.ts
+  s_44239678e911df::t_f32b5b4e3ec421 3,281,283-285
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "98b9ca9b2ff10f1bc4edb00b558cd742143cb67c",
+  "prompts": {},
+  "sessions": {
+    "s_44239678e911df": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24544-cc3c-7fe3-b169-6887160ff95f",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_16df6d83b02ed5": 10,
+    "t_1cbe7bab789141": 25,
+    "t_1d7f2e37c384c6": 10,
+    "t_209c42a3e3b8ee": 25,
+    "t_2e386a96f99938": 10,
+    "t_39f18534bb5b79": 10,
+    "t_40338ba03335c9": 10,
+    "t_45ab27de143d9b": 10,
+    "t_506028aff07980": 10,
+    "t_52ad871df44135": 10,
+    "t_5d0b8cc64abd5c": 25,
+    "t_8d3c0a118ffea0": 10,
+    "t_9e1b2511cb1d3e": 10,
+    "t_ca1d0f250b8294": 10,
+    "t_d39829f1457eaa": 10,
+    "t_d53d5864f8adba": 25,
+    "t_d8e02eb04c96fd": 10,
+    "t_e6a44877ef0a95": 10,
+    "t_ec73893845b8f0": 10,
+    "t_f32b5b4e3ec421": 25,
+    "t_f5d0d919953561": 10
+  }
+}
