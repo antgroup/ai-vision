@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import {
+  dismissSessionOnUrlUpdate,
   mcpPage,
   prepare,
   publicTrace,
@@ -198,10 +199,14 @@ test("Session ID column toggles and opens the Session without opening Trace deta
   ).toBeVisible()
   await expect(toggle).toBeChecked()
   await expect(sessionLink).toBeVisible()
+  await dismissSessionOnUrlUpdate(page, sessionId)
   await sessionLink.press("Enter")
-  await expect(session).toBeVisible()
-  await page.keyboard.press("Escape")
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-session-escape-handled",
+    "true"
+  )
   await expect(session).toBeHidden()
+  await expect(page).toHaveURL((url) => !url.searchParams.has("sessionId"))
   await expect(sessionLink).toBeVisible()
 
   await toggle.click()
@@ -221,6 +226,30 @@ test("Session ID column toggles and opens the Session without opening Trace deta
       exact: true,
     })
   ).toHaveCount(0)
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("Enter opens the Session drawer and keeps the loaded Session visible", async ({
+  page,
+}) => {
+  const fixture = await traceListFixture(page)
+  await page.goto(listUrl)
+  await page
+    .getByRole("switch", { name: label("traceLabels.showSessionIdColumn") })
+    .press("Space")
+  const sessionLink = page.getByRole("button", { name: sessionId, exact: true })
+  const session = sessionDrawer(page)
+  await expect(session).toBeHidden()
+  await sessionLink.press("Enter")
+
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("sessionId") === sessionId
+  )
+  const turn = session.getByTestId("native-session-turn")
+  await expect(turn).toContainText("Review checkout")
+  await expect(session.getByText(sessionId, { exact: true })).toBeVisible()
+  await expect(turn).toBeVisible()
+  await expect(page.getByTestId("native-trace-detail")).toHaveCount(0)
   expect(fixture.unexpected).toEqual([])
 })
 

@@ -31,7 +31,10 @@ import { SpaceAgentGuard } from "@/components/error/SpaceAgentGuard"
 import { useAgent } from "@/contexts/AgentContext"
 import { useSpace } from "@/contexts/SpaceContext"
 import { useTimeFilter } from "@/contexts/TimeFilterContext"
-import type { TraceQueryTimeRange } from "@/agents/types/langfuse"
+import type {
+  TraceListFilters,
+  TraceQueryTimeRange,
+} from "@/agents/types/langfuse"
 import { getPresetTimeWindow } from "@/lib/timeFilter"
 import { resolveRuntimeType, resolveTraceConfig } from "@/agents/registry"
 import { resolveCapabilities } from "@/agents/registry/capabilities"
@@ -44,6 +47,7 @@ import {
   createLatestSearchParams,
   computeTraceDetailTimeWindow,
   computeTraceTimeWindow,
+  syncTraceListFilterParams,
 } from "@/agents/traces/sofaTraceTime"
 
 import { resolveTraceSource, type TraceSource } from "./sourceSelection"
@@ -191,19 +195,22 @@ function TraceContent() {
   const onTraceSelect = useCallback(
     (
       traceId: string,
-      startMs?: number,
+      startOrWindow?: number | Required<TraceQueryTimeRange>,
       endMs?: number | null,
       sourceWindow?: TraceQueryTimeRange | null,
-      focusSpanId?: string
+      focusSpanId?: string,
+      listFilters?: TraceListFilters
     ) => {
       const inferredWindow =
-        startMs !== undefined && Number.isFinite(startMs)
-          ? computeTraceDetailTimeWindow(startMs, endMs)
-          : computeTraceTimeWindow(
-              traceId,
-              sourceWindow?.from ?? fromTimestamp,
-              sourceWindow?.to ?? toTimestamp
-            )
+        typeof startOrWindow === "object"
+          ? startOrWindow
+          : startOrWindow !== undefined && Number.isFinite(startOrWindow)
+            ? computeTraceDetailTimeWindow(startOrWindow, endMs)
+            : computeTraceTimeWindow(
+                traceId,
+                sourceWindow?.from ?? fromTimestamp,
+                sourceWindow?.to ?? toTimestamp
+              )
       const timeRange =
         sourceWindow?.from && sourceWindow.to && focusSpanId
           ? {
@@ -221,6 +228,12 @@ function TraceContent() {
       setSearchParams(
         (prev) => {
           const next = createLatestSearchParams(prev)
+          // History can restore this first URL before the list view synchronizes.
+          next.delete("sessionId")
+          next.delete("session_from")
+          next.delete("session_to")
+          next.delete("view")
+          if (listFilters) syncTraceListFilterParams(next, listFilters)
           next.set("traceId", traceId)
           if (focusSpanId) next.set("focus_span", focusSpanId)
           else next.delete("focus_span")
@@ -343,10 +356,11 @@ function TraceContent() {
     toTimestamp,
   ])
 
-  const hasFixedListWindow =
+  const hasFixedListWindow = Boolean(
     (urlFromTimestamp && urlToTimestamp) ||
     (!urlTimeRange && initialSearchTraceId) ||
     (isCustom && customFrom && customTo)
+  )
   const timeSelectionKey = JSON.stringify(
     hasFixedListWindow
       ? [

@@ -41,6 +41,7 @@ function load<T>(file: string, cache = new Map<string, unknown>()): T {
 }
 
 const {
+  hermesSkillRelationCandidates,
   resolveSkillSpanInfo,
   resolveSkillDetailFields,
   nativeSkillName,
@@ -1313,6 +1314,38 @@ test("Hermes links explicitly owned companion reads without counting them as loa
   assert.deepEqual(
     resolveSkillRelatedSpans(aliasLoad, [aliasLoad, aliasFile, conflictingLoad])
       .files,
+    []
+  )
+})
+
+test("Hermes relation discovery declines a same-parent set beyond four 24-span batches", () => {
+  const load = {
+    trace_id: "trace-hermes",
+    span_id: "load",
+    parent_span_id: "turn",
+    name: "skill_view",
+    attributes: {
+      ...TOOL,
+      "agentic.skill.invocation.source": "hermes_relay_skill_view",
+      "gen_ai.tool.call.result": '{"status":"success"}',
+      "agentic.tool.type": "skill",
+      "agentic.tool.name": "weather",
+    },
+  }
+  const candidates = Array.from({ length: 97 }, (_, index) => ({
+    trace_id: load.trace_id,
+    span_id: `candidate-${index}`,
+    parent_span_id: load.parent_span_id,
+    name: "skill_view",
+  }))
+  const withinBudget = candidates.slice(0, 96)
+  const nested = { ...candidates[96], parent_span_id: load.span_id }
+  assert.deepEqual(
+    hermesSkillRelationCandidates(load, [load, ...withinBudget, nested]),
+    withinBudget
+  )
+  assert.deepEqual(
+    hermesSkillRelationCandidates(load, [load, ...candidates]),
     []
   )
 })

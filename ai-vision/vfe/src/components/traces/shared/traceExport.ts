@@ -4,7 +4,11 @@ import type {
   LangfuseTraceDetail,
   LangfuseObservation,
 } from "@/agents/types/langfuse"
-import type { OTelSpan, SpanTreeNode } from "@/components/traces-otel/types"
+import type {
+  NativeTraceDetailResponse,
+  OTelSpan,
+  SpanTreeNode,
+} from "@/components/traces-otel/types"
 
 import { inspectTraceStructure } from "./traceIntegrity.ts"
 
@@ -192,18 +196,9 @@ function observationToSpan(
  * native（SigNoz）详情 → 导出结构。
  * detail=1 返回的 data 已是目标格式，直接透传。
  */
-export function buildNativeTraceExport(detail: {
-  traceId: string
-  sessionId?: string | null
-  spans: OTelSpan[]
-  tree?: SpanTreeNode[]
-  meta?: {
-    complete: boolean
-    expectedSpanCount?: number
-    from?: string
-    to?: string
-  }
-}): OTelTraceExport {
+export function buildNativeTraceExport(
+  detail: NativeTraceDetailResponse
+): OTelTraceExport {
   const { spanCount, missingParentIds, integrityIssues } =
     inspectTraceStructure(detail.spans)
   return {
@@ -218,7 +213,9 @@ export function buildNativeTraceExport(detail: {
           ? "complete"
           : "unknown",
     query: exportQuery(
-      detail.meta ? { from: detail.meta.from, to: detail.meta.to } : null
+      detail.meta
+        ? { from: detail.meta.from?.toString(), to: detail.meta.to?.toString() }
+        : null
     ),
     missingParentIds,
     integrityIssues: [...new Set(integrityIssues)],
