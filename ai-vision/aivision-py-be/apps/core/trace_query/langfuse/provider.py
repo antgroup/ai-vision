@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 import json
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextvars import copy_context
+import os
+import ssl
 from datetime import UTC, datetime
 from itertools import islice
 from time import monotonic
 from typing import Any
 from urllib.parse import quote
 
+import httpx
 import requests as http_requests
+from asgiref.sync import async_to_sync
 
 from apps.core.metrics import external_call_timer
 from apps.core.query_logger import get_langfuse_logger
@@ -40,6 +43,7 @@ from apps.core.trace_query.types import (
 )
 
 _langfuse_logger = get_langfuse_logger()
+_CONTENT_SCAN_TIMEOUT_SECONDS = 30
 
 
 def _get_username(query: BaseTraceQuery) -> str:
@@ -248,7 +252,8 @@ class LangfuseTraceProvider:
             ),
         }
 
-    def _list_traces_by_content(
+    @async_to_sync
+    async def _list_traces_by_content(
         self, lf_config, params, *, content: ContentFilter, allow_media: bool,
         page: int, limit: int, keyword: str, tags: list[str], trace_id: str | None,
     ) -> dict[str, Any]:
@@ -257,6 +262,7 @@ class LangfuseTraceProvider:
 
         params = dict(params)
         params.setdefault("toTimestamp", datetime.now(UTC).isoformat())
+        params["fields"] = "core,io,scores,observations,metrics"
         if trace_id:
             # Langfuse applies the exact ID alongside the project, metadata,
             # and timestamp predicates before pagination.
@@ -265,51 +271,59 @@ class LangfuseTraceProvider:
             params["filter"] = json.dumps(filters, ensure_ascii=False)
         endpoint = f"{lf_config['host']}/api/public/traces"
         headers = get_langfuse_auth_header(lf_config)
-        deadline = monotonic() + 30
+        deadline = monotonic() + _CONTENT_SCAN_TIMEOUT_SECONDS
         admit_query()
         possible_types = set(content.types) if allow_media else set(content.types) - FILE_TYPES
         parallelism = 6
 
-        def fetch(url, **kwargs):
-            remaining = deadline - monotonic()
-            if remaining <= 0:
-                raise TraceQueryServiceError("Trace content scan timed out; narrow the time range", 3036)
+        def check_deadline():
+            if monotonic() >= deadline:
+                raise TimeoutError
+
+        async def fetch(client, url, *, params=None):
+            check_deadline()
             try:
-                with external_call_timer("langfuse", "trace_content"), http_requests.get(
-                    url, headers=headers, timeout=remaining, stream=True, **kwargs,
-                ) as response:
-                    if response.status_code == 404:
-                        raise TraceQueryServiceError("Trace window changed during content filtering; retry", 3035)
-                    response.raise_for_status()
-                    payload = bytearray()
-                    for chunk in response.iter_content(chunk_size=64 * 1024):
-                        consume_bytes(len(chunk))
-                        if deadline <= monotonic():
-                            raise TraceQueryServiceError(
-                                "Trace content scan timed out; narrow the time range", 3036,
-                            )
-                        payload.extend(chunk)
-                    return json.loads(payload)
-            except http_requests.Timeout as exc:
-                raise TraceQueryServiceError("Trace content scan timed out; narrow the time range", 3036) from exc
+                with external_call_timer("langfuse", "trace_content"):
+                    async with client.stream("GET", url, params=params) as response:
+                        if response.status_code == 404:
+                            raise TraceQueryServiceError("Trace window changed during content filtering; retry", 3035)
+                        response.raise_for_status()
+                        payload = bytearray()
+                        async for chunk in response.aiter_bytes(chunk_size=64 * 1024):
+                            consume_bytes(len(chunk))
+                            check_deadline()
+                            payload.extend(chunk)
+                        return json.loads(payload)
+            except httpx.HTTPError as exc:
+                raise http_requests.RequestException("Langfuse content read failed") from exc
             except (ValueError, RecursionError) as exc:
                 raise TraceQueryServiceError("Invalid trace content response; retry", 3035) from exc
 
-        def inspect_trace(trace):
+        async def inspect_trace(client, trace):
             raw_types = trace_content_types(trace, content, allow_media=allow_media)
             if not content.types or not possible_types.issubset(raw_types):
-                detail = fetch(f"{endpoint}/{quote(trace['id'], safe='')}")
+                detail = await fetch(
+                    client, f"{endpoint}/{quote(trace['id'], safe='')}",
+                    params={"fields": "core,io,observations"},
+                )
                 observations = detail.get("observations") if isinstance(detail, dict) else None
                 if (not isinstance(observations, list) or not isinstance(detail, dict)
                         or detail.get("id") != trace["id"]
                         or any(not isinstance(item, dict) for item in observations)):
                     raise TraceQueryServiceError("Incomplete observations for trace content filtering; retry", 3035)
+                references = trace.get("observations")
+                if isinstance(references, list) and references:
+                    expanded_ids = {
+                        item["id"] for item in observations if isinstance(item.get("id"), str)
+                    }
+                    if any(isinstance(ref, str) and ref not in expanded_ids for ref in references):
+                        raise TraceQueryServiceError("Incomplete observations for trace content filtering; retry", 3035)
                 raw_types.update(trace_content_types(detail, content, allow_media=allow_media))
             matches = content.matching_types(raw_types)
             return {**trace, "matchedContentTypes": matches} if matches else None
 
-        def inspect_page(executor, candidates):
-            # Keep only one worker-sized batch in flight. Read every completed
+        async def inspect_page(client, candidates):
+            # Keep at most six reads in flight. Read every completed
             # result before filling its slot so an error stops new submissions.
             queued = iter(enumerate(candidates))
             pending = {}
@@ -318,27 +332,35 @@ class LangfuseTraceProvider:
             try:
                 while True:
                     for index, row in islice(queued, available):
-                        job = executor.submit(copy_context().run, inspect_trace, row)
+                        job = asyncio.create_task(inspect_trace(client, row))
                         pending[job] = index
                     if not pending:
                         return [row for row in results if row is not None]
-                    completed, _ = wait(pending, return_when=FIRST_COMPLETED)
+                    completed, _ = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
                     for job in completed:
                         results[pending.pop(job)] = job.result()
                     available = len(completed)
             finally:
                 for job in pending:
                     job.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
 
-        hits = []
-        if allow_media or (possible_types and (content.mode == "any" or len(possible_types) == len(content.types))):
+        async def scan():
+            hits = []
             seen = set()
             expected_total = None
             upstream_limit = 1 if trace_id else 100
             max_traces = 1 if trace_id else self.FACETS_MAX_SCAN
-            with ThreadPoolExecutor(max_workers=parallelism) as executor:
+            ca_bundle = os.getenv("REQUESTS_CA_BUNDLE") or os.getenv("CURL_CA_BUNDLE") or http_requests.certs.where()
+            verify = ssl.create_default_context(
+                **({"capath": ca_bundle} if os.path.isdir(ca_bundle) else {"cafile": ca_bundle})
+            )
+            async with httpx.AsyncClient(
+                headers={**headers, "Accept-Encoding": "identity"},
+                follow_redirects=True, timeout=None, verify=verify,
+            ) as client:
                 for upstream_page in range(1, max_traces // upstream_limit + 1):
-                    payload = fetch(endpoint, params={**params, "page": upstream_page, "limit": upstream_limit})
+                    payload = await fetch(client, endpoint, params={**params, "page": upstream_page, "limit": upstream_limit})
                     if not isinstance(payload, dict) or not isinstance(payload.get("meta"), dict):
                         raise TraceQueryServiceError("Incomplete trace content pagination; retry", 3035)
                     rows = payload.get("data")
@@ -370,9 +392,21 @@ class LangfuseTraceProvider:
                         if keyword and keyword.lower() not in json.dumps(row.get("input"), ensure_ascii=False).lower():
                             continue
                         candidates.append(row)
-                    hits.extend(inspect_page(executor, candidates))
+                    hits.extend(await inspect_page(client, candidates))
                     if len(seen) == total:
                         break
+            return hits
+
+        hits = []
+        if allow_media or (possible_types and (content.mode == "any" or len(possible_types) == len(content.types))):
+            try:
+                # The scope cancels socket reads at the deadline even if bytes
+                # keep arriving. Wait for cleanup before returning admission.
+                async with asyncio.timeout(deadline - monotonic()):
+                    hits = await scan()
+                    check_deadline()
+            except TimeoutError as exc:
+                raise TraceQueryServiceError("Trace content scan timed out; narrow the time range", 3036) from exc
         total = len(hits)
         return {
             "data": hits[(page - 1) * limit : page * limit],

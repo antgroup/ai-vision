@@ -2,9 +2,10 @@
 
 import json
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase
+from httpx import AsyncClient, MockTransport, Response
 
 from apps.core.tests.test_native_query import trace
 from apps.core.trace_query.content import parse_content_filter, trace_content_types
@@ -163,13 +164,6 @@ class TraceContentMatchingTests(SimpleTestCase):
 
 
 class LangfuseContentPaginationTests(SimpleTestCase):
-    @staticmethod
-    def response(payload):
-        mock = MagicMock(status_code=200)
-        mock.iter_content.return_value = (json.dumps(payload).encode(),)
-        mock.__enter__.return_value = mock
-        return mock
-
     def test_complete_scan_finds_a_match_on_second_provider_page(self):
         provider = LangfuseTraceProvider()
         previous = [{"id": f"earlier-{i}", "input": "other"} for i in range(100)]
@@ -182,10 +176,11 @@ class LangfuseContentPaginationTests(SimpleTestCase):
                 {"type": "TOOL", "output": {"artifacts": [{"filename": "report.html"}]}},
             ]},
         ]
-        payloads = [self.response(payload) for payload in responses]
+        get = Mock(side_effect=[Response(200, json=payload) for payload in responses])
+        client = AsyncClient(transport=MockTransport(get))
         with patch("apps.core.views.get_langfuse_auth_header", return_value={}), patch(
-            "apps.core.trace_query.langfuse.provider.http_requests.get", side_effect=payloads
-        ) as get:
+            "apps.core.trace_query.langfuse.provider.httpx.AsyncClient", return_value=client,
+        ):
             result = provider._list_traces_by_content(
                 {"host": "https://langfuse.test"}, {"filter": "scoped"},
                 content=parse_content_filter({"content_types": "html,mcp"}), allow_media=True,
@@ -193,14 +188,16 @@ class LangfuseContentPaginationTests(SimpleTestCase):
             )
         self.assertEqual(result["meta"]["totalItems"], 1)
         self.assertEqual(result["data"], [{**source, "matchedContentTypes": ["html", "mcp"]}])
-        self.assertEqual(get.call_args_list[1].kwargs["params"]["filter"], "scoped")
-        self.assertEqual(get.call_args_list[1].kwargs["params"]["page"], 2)
+        params = get.call_args_list[1].args[0].url.params
+        self.assertEqual(params["filter"], "scoped")
+        self.assertEqual(params["page"], "2")
 
     def test_scan_limits_fail_instead_of_showing_partial_counts(self):
         provider = LangfuseTraceProvider()
-        response = self.response({"data": [], "meta": {"totalItems": 501}})
+        response = Response(200, json={"data": [], "meta": {"totalItems": 501}})
+        client = AsyncClient(transport=MockTransport(lambda _request: response))
         with patch("apps.core.views.get_langfuse_auth_header", return_value={}), patch(
-            "apps.core.trace_query.langfuse.provider.http_requests.get", return_value=response
+            "apps.core.trace_query.langfuse.provider.httpx.AsyncClient", return_value=client,
         ):
             with self.assertRaises(TraceQueryServiceError) as error:
                 provider._list_traces_by_content(

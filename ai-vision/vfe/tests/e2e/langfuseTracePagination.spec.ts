@@ -215,7 +215,10 @@ test("Langfuse shows a capacity error after one content request", async ({
   ).toBeVisible()
   expect(contentRequests).toBe(1)
   await expect(
-    page.getByRole("button", { name: uiText("en-US", "common.retry"), exact: true })
+    page.getByRole("button", {
+      name: uiText("en-US", "common.retry"),
+      exact: true,
+    })
   ).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath("content-capacity.png") })
 })
