@@ -282,6 +282,38 @@ test("an interrupted login shows a localized error after changing language", asy
   })
 })
 
+for (const { route, pagePath, title, message } of [
+  {
+    route: "**/api/v1/auth/csrf",
+    pagePath: "/login",
+    title: "operationFailed",
+    message: "authUnavailable",
+  },
+  {
+    route: "**/api/v1/invitations/check",
+    pagePath: `/invitations/accept?token=${invitationToken}`,
+    title: "inviteLoadTitle",
+    message: "requestFailed",
+  },
+]) {
+  test(`auth initialization localizes an interrupted ${route} request`, async ({
+    page,
+  }) => {
+    await prepare(page, "ja-JP")
+    await authFixture(page)
+    await page.route(route, (request) => request.abort("failed"))
+    await page.goto(pagePath)
+    const alert = page.getByRole("alert")
+    await expect(alert).toContainText(
+      uiText("ja-JP", `localAuth.errors.${title}`)
+    )
+    await expect(alert).toContainText(
+      uiText("ja-JP", `localAuth.errors.${message}`)
+    )
+    await expect(alert).not.toContainText("Failed to fetch")
+  })
+}
+
 test("password reveal remains keyboard operable and localized in a narrow dark screen", async ({
   page,
 }) => {

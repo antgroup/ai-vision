@@ -191,9 +191,9 @@ export function LocalAuthPage({ mode }: { mode: Mode }) {
       try {
         const csrfResponse = await fetch("/api/v1/auth/csrf", {
           credentials: "include",
-        })
+        }).catch(() => null)
         if (!active) return
-        if (!csrfResponse.ok) {
+        if (!csrfResponse?.ok) {
           setError(authError("localAuth.errors.authUnavailable", titleKey))
           return
         }
@@ -230,16 +230,12 @@ export function LocalAuthPage({ mode }: { mode: Mode }) {
         }
       } catch (reason) {
         if (!active) return
-        if (reason instanceof Error) {
-          const message = { titleKey, description: reason.message }
-          setError(
-            reason instanceof ApiBusinessError
-              ? { ...parseAuthError(reason, message), titleKey }
-              : message
-          )
-        } else {
-          setError(authError("localAuth.errors.invalidInvite", titleKey))
-        }
+        const fallback = authError("localAuth.errors.requestFailed", titleKey)
+        setError(
+          reason instanceof ApiBusinessError
+            ? { ...parseAuthError(reason, fallback), titleKey }
+            : fallback
+        )
       } finally {
         if (active) setInviteLoading(false)
       }
