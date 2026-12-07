@@ -19,7 +19,7 @@ from .common import (
     error_response,
     check_space_access_or_error,
 )
-from .trace_handlers import merge_trace_list_params
+from .trace_handlers import handle_query_error, merge_trace_list_params
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,8 @@ class LfTraceListView(APIView):
             value = payload.get(key)
             if value is not None:
                 query_params[key] = value
-        if CONTENT_PARAMS.intersection(query_params):
+        has_content_params = not CONTENT_PARAMS.isdisjoint(query_params)
+        if has_content_params:
             query_params = merge_trace_list_params(payload, query_params)
 
         svc = get_default_trace_query_service()
@@ -79,6 +80,8 @@ class LfTraceListView(APIView):
         except SpaceObservationCredentialDecryptionError:
             return read_credential_error_response()
         except TraceQueryServiceError as exc:
+            if has_content_params and exc.code in (3036, 3037):
+                return handle_query_error(exc, "query traces")
             return error_response(exc.message, exc.code)
         except http_requests.RequestException as e:
             logger.error("LF trace list error (%s)", type(e).__name__)

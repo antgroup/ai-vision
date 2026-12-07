@@ -29,6 +29,7 @@ from apps.core.tests.helpers import (
     create_test_space_member,
 )
 from apps.core.trace_query.langfuse.provider import LangfuseTraceProvider
+from apps.core.trace_query.memory_budget import query_memory_scope
 from apps.core.trace_query.routing import resolve_trace_source_system
 from apps.core.trace_query.types import TraceQueryServiceError
 from apps.core.views import (
@@ -687,6 +688,32 @@ class SpaceTraceApiTests(TestCase):
                     {"type": "stringObject", "column": "metadata", "key": "attributes.ant.username", "operator": "=", "value": "agent-storage-subject"},
                     json.loads(mock_get.call_args.kwargs["params"]["filter"]),
                 )
+
+    @override_settings(AIVISION_TRACE_QUERY_CONCURRENCY=1)
+    @patch("apps.core.trace_query.langfuse.provider.httpx.AsyncClient")
+    def test_langfuse_content_capacity_errors_match_across_routes(self, mock_client):
+        mock_get = self._mock_trace_content_requests(mock_client)
+        mock_get.side_effect = lambda *_args, **_kwargs: self._trace_upstream_response({
+            "data": [], "meta": {"totalItems": 501},
+        })
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        for route in ("lf/traces/list", "lf/traces/facets", "lftraces/list"):
+            with self.subTest(route=route):
+                mock_get.reset_mock()
+                endpoint = f"/api/v1/spaces/{self.space.uuid}/{route}"
+                response = client.post(endpoint, {"content_types": "mcp"}, format="json")
+                self.assertEqual(response.status_code, 413, response.json())
+                self.assertEqual(response.json()["code"], 3036)
+                self.assertNotIn("Retry-After", response)
+                self.assertEqual(mock_get.call_count, 1)
+
+                with query_memory_scope():
+                    response = client.post(endpoint, {"content_types": "mcp"}, format="json")
+                self.assertEqual(response.status_code, 429, response.json())
+                self.assertEqual(response.json()["code"], 3037)
+                self.assertEqual(response["Retry-After"], "1")
+                self.assertEqual(mock_get.call_count, 1)
 
     @patch("apps.core.trace_query.langfuse.provider.httpx.AsyncClient")
     def test_langfuse_content_scan_stops_scheduling_after_missing_detail(self, mock_client):
