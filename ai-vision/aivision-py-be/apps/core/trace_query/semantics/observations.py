@@ -16,6 +16,8 @@ _TIME = re.compile(
 )
 _OPERATIONS = {
     "chat": "GENERATION",
+    "generate_content": "GENERATION",
+    "realtime_inference": "GENERATION",
     "text_completion": "GENERATION",
     "embeddings": "EMBEDDING",
     "embedding": "EMBEDDING",

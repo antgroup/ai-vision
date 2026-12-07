@@ -204,6 +204,34 @@ class ReadModelTests(SimpleTestCase):
         self.assertEqual(payload['row']['coverage'], NativeTraceWindow([{'traceId': snapshot['trace_id'], 'spans': snapshot['spans']}], project_id='space').rows[0]['coverage'])
         self.assertEqual(payload['source_revision'], 3)
 
+    def test_model_operation_usage_is_filterable_in_raw_and_projected_traces(self):
+        for operation, kind, has_usage, expected in (
+            ('chat', None, True, 150),
+            ('generate_content', None, True, 150),
+            ('realtime_inference', None, True, 150),
+            ('generate_content', 'CHAIN', True, 150),
+            ('realtime_inference', 'LLM', True, 150),
+            ('generate_content', None, False, None),
+            ('realtime_inference', 'LLM', False, None),
+            ('execute_tool', None, True, None),
+            ('custom_operation', None, True, None),
+        ):
+            with self.subTest(operation=operation, kind=kind, has_usage=has_usage):
+                snapshot = self.snapshot()
+                attributes = {'gen_ai.operation.name': operation}
+                if has_usage:
+                    attributes.update({'gen_ai.usage.input_tokens': 120, 'gen_ai.usage.output_tokens': 30})
+                if kind:
+                    attributes['gen_ai.span.kind'] = kind
+                snapshot['spans'][0]['attributes'] = attributes
+                raw = NativeTraceWindow([{'traceId': snapshot['trace_id'], 'spans': snapshot['spans']}], project_id='space')
+                summary = build_projection(snapshot, space_id='space', prices=[])['row']
+                for window in (raw, NativeTraceWindow.from_summary_rows([summary])):
+                    for field in ('total_tokens', 'attributes.gen_ai.usage.total_tokens'):
+                        self.assertEqual(window.list({'fields': [field]})['data'], [{field: expected}])
+                        result = window.list({'filters': [{'field': field, 'op': '>=', 'value': 100}]})
+                        self.assertEqual(result['meta']['totalItems'], int(expected == 150))
+
     def test_large_root_content_keeps_metadata_and_preview_without_claiming_full_content(self):
         snapshot = self.snapshot()
         snapshot['spans'][0]['attributes']['langfuse.trace.input'] = 'x' * (17 << 20) + 'END'
