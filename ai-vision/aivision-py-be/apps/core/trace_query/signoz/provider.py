@@ -52,7 +52,7 @@ logger = logging.getLogger(__name__)
 
 
 _CANCEL_ERROR_TYPES = {
-    "cancelled", "canceled", "cancellederror", "cancelederror",
+    "cancelled", "canceled", "aborted", "cancellederror", "cancelederror",
     "cancellationexception", "operationcanceledexception", "taskcanceledexception",
     "aborterror", "messageabortederror",
 }
@@ -79,9 +79,10 @@ def _output_state(value, observation):
             # OTel error.type may contain a qualified exception name.
             cancelled = error_type.strip().rsplit(".", 1)[-1].casefold() in _CANCEL_ERROR_TYPES
         else:
-            # Older emitters provide only a free-form status description.
+            # NeMo Relay can report only the exception class in the status description.
             message = str(status.get("message", "")).strip().casefold().rstrip(".")
-            cancelled = " ".join(message.split()).replace("canceled", "cancelled") in _LEGACY_CANCEL_MESSAGES
+            message = " ".join(message.split())
+            cancelled = message in _CANCEL_ERROR_TYPES or message.replace("canceled", "cancelled") in _LEGACY_CANCEL_MESSAGES
         if cancelled:
             return "cancelled"
 

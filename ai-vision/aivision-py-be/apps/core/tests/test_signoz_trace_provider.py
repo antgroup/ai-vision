@@ -139,6 +139,8 @@ class SigNozTraceProviderTests(SimpleTestCase):
         listing = {"data": [{"trace_id": trace_id, "span_count": 1}]}
         cases = (
             (2, "asyncio.exceptions.CancelledError", "user stopped the request", None, True, "cancelled"),
+            (2, None, "CancelledError", None, True, "cancelled"),
+            (2, "aborted", "request ended early", None, True, "cancelled"),
             ("ERROR", "canceled", "", None, True, "cancelled"),
             (2, "AbortError", "aborted", None, True, "cancelled"),
             ("STATUS_CODE_ERROR", None, " Request Cancelled. ", None, True, "cancelled"),
