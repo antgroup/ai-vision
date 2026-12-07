@@ -9,23 +9,19 @@ from apps.core.models import User
 from apps.core.permissions import SpaceAuthorizationError, require_space_permission
 from apps.core.permissions.constants import TELEMETRY_TRACE_READ_SENSITIVE
 
-from .content import ATTACHMENT_ENVELOPES, file_block_type
+from .content import ATTACHMENT_ENVELOPES, MEDIA_DESCRIPTOR_KINDS, file_block_type
 
-_MEDIA_TYPES = {
-    "image", "audio", "video", "document", "file", "media", "base64",
-    "image_url", "audio_url", "video_url", "input_image", "input_audio",
-    "input_file", "aivision_attachment",
-}
 _MIME = re.compile(r"^(?:image/|audio/|video/|text/|application/(?:pdf|json)$)", re.I)
 _DATA_URI = re.compile(r"data:[^,\s()\"'<>]+,[^\s)\"'<>]*", re.I)
 _INLINE_IMAGE = re.compile(r"!\[(?:\\.|[^\]\\\n])*\]\((?:\\.|[^()\\\n]|\([^()\n]*\))*\)")
 _REFERENCE_IMAGE = re.compile(r"!\[[^\]\n]*\](?:\[|\()")
 _PAYLOAD_KEYS = {
     "data", "blob", "file_data", "url", "file_url", "imageUrl", "audioUrl",
-    "videoUrl", "fileUrl",
+    "videoUrl", "fileUrl", "download_url", "downloadUrl",
 }
-_SOURCE_KEYS = {"source", "file", "resource", "input_audio", "image_url", "audio_url", "video_url"}
+_SOURCE_KEYS = {"source", "file", "resource", "input_audio", "input_file", "image_url", "audio_url", "video_url"}
 _URL_KEYS = {"image_url", "audio_url", "video_url"}
+_REFERENCE_KEYS = {"id", "file_id", "path"}
 
 
 def _has_media_payload(value: dict[str, Any]) -> bool:
@@ -69,12 +65,13 @@ def redact_trace_media(value: Any, depth: int = 0, *, recorded_attachment: bool 
         kind = value.get("type")
         mime = next((value.get(key) for key in ("mimeType", "mime_type", "media_type", "mimetype", "mime")
                      if isinstance(value.get(key), str)), "")
-        if file_block_type(value, recorded_attachment=recorded_attachment) or (
-            kind == "aivision_attachment" and isinstance(value.get("id"), str)
+        declared = recorded_attachment or isinstance(kind, str) and kind in MEDIA_DESCRIPTOR_KINDS
+        # Guard explicit payloads even when malformed or too large to classify.
+        if (declared and any(isinstance(value.get(key), str) for key in _REFERENCE_KEYS)) or (
+            kind in ("html", "markdown") and any(isinstance(value.get(key), str) for key in ("text", "content"))
         ) or (
-            ((isinstance(kind, str) and kind in _MEDIA_TYPES) or _MIME.match(mime))
-            and _has_media_payload(value)
-        ):
+            (declared or _MIME.match(mime)) and _has_media_payload(value)
+        ) or file_block_type(value, recorded_attachment=recorded_attachment):
             return {"type": "aivision_media_error", "reason": "filtered"}
         return {key: redact_trace_media(item, depth + 1, recorded_attachment=key in ATTACHMENT_ENVELOPES)
                 for key, item in value.items()}

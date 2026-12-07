@@ -1,9 +1,7 @@
 import type { TraceContentType } from "@/agents/traces/traceContentFilter"
-import { traceMediaParts } from "@/components/traces/shared/traceMediaProjection"
 import { resolveReportedInputKind } from "@/components/traces/shared/traceUserInput"
 import { resolveMcpSpanInfo } from "@/labs/mcp/mcpSpanInfo"
 import { resolvePowerContextSpan } from "@/labs/memory/powerContextSpans"
-import { hasPrivacyMarker } from "@/labs/privacy/privacyMarkers"
 import { resolveSkillSpanInfo } from "@/labs/skill/skillDisplay"
 import { spanIO } from "./spanIO"
 import type { OTelSpan } from "./types"
@@ -69,6 +67,21 @@ const attachmentTypes = new Set([
   "output_file",
   "document",
 ])
+const mediaTypes = new Map<string, FileTopic>([
+  ["image", "image"],
+  ["image_url", "image"],
+  ["input_image", "image"],
+  ["audio", "audio"],
+  ["audio_url", "audio"],
+  ["input_audio", "audio"],
+  ["video", "video"],
+  ["video_url", "video"],
+  ["input_video", "video"],
+  ["pdf", "pdf"],
+  ["markdown", "markdown"],
+  ["html", "html"],
+  ["powerpoint", "powerpoint"],
+])
 const chatRoles = new Set(["user", "assistant", "human", "ai"])
 const messageTextRoles = new Set([...chatRoles, "system", "developer"])
 const artifactFields = ["artifacts", "attachments", "files"] as const
@@ -82,30 +95,49 @@ const contentFields = [
   "message",
   "args",
 ] as const
+const genericMimeFields = ["mimeType", "mime_type", "media_type"] as const
 const mimeFields = [
-  "mimeType",
-  "mime_type",
-  "media_type",
+  ...genericMimeFields,
   "mimetype",
   "mime",
   "contentType",
   "content_type",
 ] as const
-const referenceFields = [
-  "id",
-  "file_id",
+const descriptorFields = [
+  "source",
+  "file",
+  "resource",
+  "image_url",
+  "audio_url",
+  "video_url",
+  "input_audio",
+  "input_file",
+] as const
+const genericPayloadFields = [
   "url",
   "imageUrl",
   "audioUrl",
   "videoUrl",
   "fileUrl",
+  "data",
+] as const
+const inlinePayloadFields = new Set(["data", "file_data", "blob"])
+const recordedUrlFields = [
+  "url",
   "file_url",
+  "fileUrl",
   "download_url",
   "downloadUrl",
+] as const
+const referenceFields = [
+  ...recordedUrlFields,
+  "imageUrl",
+  "audioUrl",
+  "videoUrl",
+  "file_id",
   "path",
-  "data",
-  "file_data",
-  "blob",
+  ...inlinePayloadFields,
+  ...descriptorFields,
 ] as const
 const recordedNameFields = [
   "fileName",
@@ -113,13 +145,6 @@ const recordedNameFields = [
   "file_name",
   "name",
   "path",
-] as const
-const recordedUrlFields = [
-  "url",
-  "file_url",
-  "fileUrl",
-  "download_url",
-  "downloadUrl",
 ] as const
 const attachmentId =
   /^(?:[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i
@@ -141,8 +166,8 @@ function firstString(
   fields: readonly string[]
 ): string | undefined {
   for (const key of fields) {
-    const item = stringValue(value[key])
-    if (item) return item
+    const item = value[key]
+    if (typeof item === "string" && item) return item
   }
   return undefined
 }
@@ -155,41 +180,127 @@ function mimeTopic(mime: string): FileTopic | undefined {
   return exactMimes.get(format)
 }
 
-function inlineFileTopic(value: string): FileTopic | undefined {
+function validBase64(value: string, start = 0): boolean {
+  const size = value.length - start
+  return (
+    size > 0 &&
+    size <= jsonSizeLimit &&
+    size % 4 === 0 &&
+    /^[A-Za-z0-9+/]*={0,2}$/.test(value.slice(start))
+  )
+}
+
+function dataMime(value: string): string | undefined {
   const header = inlineMime.exec(value)
-  if (!header) return undefined
-  const size = value.length - header[0].length
-  if (size <= 0 || size > jsonSizeLimit || size % 4 !== 0) return undefined
-  return /^[A-Za-z0-9+/]*={0,2}$/.test(value.slice(header[0].length))
-    ? mimeTopic(header[1])
-    : undefined
+  return header && validBase64(value, header[0].length) ? header[1] : undefined
 }
 
 function isHidden(value: string): boolean {
-  return hasPrivacyMarker(value) || /\[(?:FILTERED|MASKED)(?:_|])/i.test(value)
+  return /\[(?:REDACTED|FILTERED|MASKED)[^\]]*\]/i.test(value.slice(0, 128))
 }
 
-function attachmentTopic(
+/** Keep descriptor recognition aligned with the backend's trace list. */
+function fileTopic(
   value: Record<string, unknown>,
   fromArtifactField: boolean
 ): FileTopic | undefined {
-  const type = stringValue(value.type)
-  if (type === "aivision_media_error") return undefined
+  const type = typeof value.type === "string" ? value.type : ""
+  const textSource = type === "text" && record(value.source)
   if (
-    type === "aivision_attachment" &&
-    !attachmentId.test(stringValue(value.id) ?? "")
+    type === "aivision_media_error" ||
+    type === "input_text" ||
+    type === "output_text" ||
+    (type === "text" &&
+      (!textSource ||
+        typeof value.text === "string" ||
+        typeof value.content === "string"))
   )
     return undefined
-  const mime = firstString(value, mimeFields)
-  const name = firstString(value, recordedNameFields)
-  const ref = firstString(value, referenceFields)
-  const url = firstString(value, recordedUrlFields)
-  if ([name, ref, mime, url].some((item) => item && isHidden(item)))
-    return undefined
-  // A named entry in an attachment collection is a recorded descriptor. A
-  // suffix in an ordinary message or an arbitrary object field is not.
-  const attachment = fromArtifactField || attachmentTypes.has(type ?? "")
-  if (!attachment || (!name && !ref)) return undefined
+
+  const attachment = fromArtifactField || attachmentTypes.has(type)
+  const explicit =
+    attachment ||
+    mediaTypes.has(type) ||
+    type === "base64" ||
+    type === "media" ||
+    textSource
+  const sources = [value]
+  let mime: string | undefined
+  if (explicit) {
+    for (const key of descriptorFields) {
+      const descriptor = value[key]
+      if (record(descriptor)) sources.push(descriptor)
+    }
+    mime = sources.map((item) => firstString(item, mimeFields)).find(Boolean)
+  } else {
+    if (!genericPayloadFields.some((field) => field in value)) return undefined
+    mime = firstString(value, genericMimeFields)
+    if (!mime) return undefined
+  }
+
+  const name = sources
+    .map((item) => firstString(item, recordedNameFields))
+    .find(Boolean)
+  if ([name, mime].some((item) => item && isHidden(item))) return undefined
+
+  if (type === "aivision_attachment") {
+    if (!attachmentId.test(firstString(value, ["id"]) ?? "")) return undefined
+  } else {
+    const pointers: [string, string][] = []
+    for (const item of sources) {
+      for (const field of explicit ? referenceFields : genericPayloadFields) {
+        const source = item[field]
+        if (typeof source === "string" && source.trim())
+          pointers.push([field, source])
+      }
+    }
+    if (attachment && typeof value.id === "string" && value.id.trim())
+      pointers.push(["id", value.id])
+    if (type === "html" || type === "markdown") {
+      const body = firstString(value, ["text", "content"])
+      if (body) pointers.push(["text", body])
+    }
+    if (type === "input_audio") {
+      const audio = value.input_audio
+      if (!record(audio) || typeof audio.data !== "string") return undefined
+      if (
+        !/^data:/i.test(audio.data) &&
+        audio.format !== "mp3" &&
+        audio.format !== "wav"
+      )
+        return undefined
+      pointers.splice(0, pointers.length, ["data", audio.data])
+    }
+
+    let inlineType: string | undefined
+    let hasSource = false
+    for (const [field, source] of pointers) {
+      if (source.startsWith("@@@langfuseMedia:") || isHidden(source))
+        return undefined
+      const isUrl = /^https?:\/\//i.test(source)
+      if (/^data:/i.test(source)) {
+        const declared = dataMime(source)
+        if (!declared) return undefined
+        inlineType ??= declared
+        hasSource = true
+      } else if (type === "image_url" || type === "input_image") {
+        hasSource ||= isUrl
+      } else if (
+        type === "audio_url" ||
+        type === "video_url" ||
+        (inlinePayloadFields.has(field) &&
+          type !== "html" &&
+          type !== "markdown")
+      ) {
+        hasSource ||= isUrl || validBase64(source)
+      } else {
+        hasSource = true
+      }
+    }
+    if (!hasSource && !(attachment && name)) return undefined
+    mime = inlineType ?? mime
+  }
+
   const reportedMime = mime?.split(";", 1)[0].trim().toLowerCase()
   if (
     reportedMime &&
@@ -198,9 +309,12 @@ function attachmentTopic(
   ) {
     return mimeTopic(reportedMime)
   }
-  const ext = /\.([a-z0-9]+)$/i.exec(
-    (name ?? url ?? ref ?? "").split(/[?#]/, 1)[0]
-  )
+  const typed = mediaTypes.get(type)
+  if (typed || !attachment) return typed
+  const url = sources
+    .map((item) => firstString(item, recordedUrlFields))
+    .find(Boolean)
+  const ext = /\.([a-z0-9]+)$/i.exec((name ?? url ?? "").split(/[?#]/, 1)[0])
   return extensionTypes.get(ext?.[1].toLowerCase() ?? "")
 }
 
@@ -242,36 +356,16 @@ function fileTopics(value: unknown): Set<FileTopic> {
           // An incomplete or plain-text JSON-looking value is not an artifact.
         }
       } else {
-        const topic = inlineFileTopic(trimmed)
+        const mime = dataMime(trimmed)
+        const topic = mime && mimeTopic(mime)
         if (topic) topics.add(topic)
       }
       return
     }
     if (!record(part) || part.type === "aivision_media_error") return
-    const attached = attachmentTopic(part, artifact)
-    if (attached) topics.add(attached)
-    const reportedMime = firstString(part, mimeFields)
-    const usesAttachmentMetadata =
-      artifact || attachmentTypes.has(String(part.type))
-    if (!usesAttachmentMetadata || !reportedMime) {
-      for (const media of traceMediaParts(part) ?? []) {
-        if (media.kind !== "media") continue
-        const topic = mimeTopic(media.mime)
-        if (topic) topics.add(topic)
-      }
-    }
+    const topic = fileTopic(part, artifact)
+    if (topic) topics.add(topic)
     const type = part.type
-    if ((type === "markdown" || type === "html") && !attached) {
-      const body = firstString(part, ["text", "content", "data"])
-      const declared = reportedMime?.split(";", 1)[0].trim().toLowerCase()
-      const topic =
-        !declared ||
-        declared === "application/octet-stream" ||
-        declared === "binary/octet-stream"
-          ? type
-          : mimeTopic(declared)
-      if (topic && body && !isHidden(body)) topics.add(topic)
-    }
     if (type === "text" || type === "input_text" || type === "output_text")
       return
     const message = messageTextRoles.has(stringValue(part.role) ?? "")

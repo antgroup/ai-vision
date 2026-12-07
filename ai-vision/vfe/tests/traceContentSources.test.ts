@@ -146,6 +146,49 @@ test("uses the download URL for the media format when the file ID is opaque", ()
   )
 })
 
+test("indexes typed file references and valid SDK audio beside HTTP metadata", () => {
+  assert.deepEqual(
+    traceContentSources([
+      span("slides", {
+        "output.value": {
+          type: "powerpoint",
+          mime_type: "application/vnd.ms-powerpoint",
+          url: "https://example.test/report.ppt",
+        },
+      }),
+      span("audio", {
+        "output.value": {
+          type: "input_audio",
+          input_audio: { format: "wav", data: "AAAA" },
+        },
+      }),
+      span("invalid", {
+        "output.value": [
+          {
+            type: "input_audio",
+            input_audio: { format: "wav", data: "broken!" },
+          },
+          {
+            type: "input_audio",
+            input_audio: { format: "wrong", data: "AAAA" },
+          },
+          { type: "base64", media_type: "audio/wav", data: "broken!" },
+          {
+            type: "http_response",
+            contentType: "text/html",
+            path: "/health",
+            status: 200,
+          },
+        ],
+      }),
+    ]),
+    [
+      { topic: "powerpoint", spanId: "slides", direction: "output" },
+      { topic: "audio", spanId: "audio", direction: "output" },
+    ]
+  )
+})
+
 test("distinguishes message JSON text from a serialized provider envelope", () => {
   const artifact = { artifacts: [{ name: "report.html" }] }
   const example = JSON.stringify(artifact)

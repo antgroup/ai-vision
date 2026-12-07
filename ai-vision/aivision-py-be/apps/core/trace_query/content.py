@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from pathlib import PurePosixPath
 from typing import Any
 
 from .types import TraceQueryServiceError
@@ -38,14 +37,16 @@ _MEDIA_KINDS = {
 }
 _ATTACHMENT_KINDS = {"attachment", "artifact", "file", "input_file", "output_file", "document",
                      "aivision_attachment"}
-_DESCRIPTOR_KINDS = {*_MEDIA_KINDS, *_ATTACHMENT_KINDS, "base64", "media"}
+MEDIA_DESCRIPTOR_KINDS = {*_MEDIA_KINDS, *_ATTACHMENT_KINDS, "base64", "media"}
 _DESCRIPTOR_FIELDS = (
     "source", "file", "resource", "image_url", "audio_url", "video_url", "input_audio", "input_file",
 )
-_POINTER_FIELDS = (
-    "url", "imageUrl", "audioUrl", "videoUrl", "fileUrl", "file_url", "download_url",
-    "downloadUrl", "file_id", "file_data", "path", "data", "blob", *_DESCRIPTOR_FIELDS,
-)
+_GENERIC_PAYLOAD_FIELDS = ("url", "imageUrl", "audioUrl", "videoUrl", "fileUrl", "data")
+_INLINE_PAYLOAD_FIELDS = ("data", "file_data", "blob")
+_URL_FIELDS = ("url", "file_url", "fileUrl", "download_url", "downloadUrl")
+_POINTER_FIELDS = (*_URL_FIELDS, "imageUrl", "audioUrl", "videoUrl", "file_id", "path",
+                   *_INLINE_PAYLOAD_FIELDS, *_DESCRIPTOR_FIELDS)
+_GENERIC_MIME_FIELDS = ("mimeType", "mime_type", "media_type")
 _MIME_FIELDS = ("mimeType", "mime_type", "media_type", "mimetype", "mime", "contentType", "content_type")
 _NAME_FIELDS = ("fileName", "filename", "file_name", "name", "path")
 _ENVELOPES = ("messages", "content", "parts", "args", "input", "output", "result", "message")
@@ -57,6 +58,7 @@ _MAX_MEDIA_SCAN_DEPTH = 64
 _DATA_MIME = re.compile(r"^data:([^;,]{1,200});base64,", re.IGNORECASE)
 _MEDIA_MIME = re.compile(r"^(image|audio|video)/[a-z0-9.+-]+$")
 _BASE64 = re.compile(r"[A-Za-z\d+/]*={0,2}", re.ASCII)
+_EXTENSION = re.compile(r"\.[a-z\d]+$", re.IGNORECASE | re.ASCII)
 _REF_ID = re.compile(r"^(?:[\da-f]{64}|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$", re.IGNORECASE)
 _PRIVATE_SOURCE = re.compile(r"\[(?:REDACTED|FILTERED|MASKED)[^\]]*\]", re.IGNORECASE)
 
@@ -131,25 +133,38 @@ def _text_field(source: dict, keys) -> str:
 
 def _data_mime(value: str) -> str:
     match = _DATA_MIME.match(value)
-    if match and 0 < len(value) - match.end() <= 4 * 1024 * 1024:
-        size = len(value) - match.end()
-        if size % 4 == 0 and _BASE64.fullmatch(value, match.end()):
-            return match.group(1)
-    return ""
+    return match.group(1) if match and _valid_base64(value, match.end()) else ""
+
+
+def _valid_base64(value: str, start: int = 0) -> bool:
+    size = len(value) - start
+    return 0 < size <= _MAX_ENVELOPE_CHARS and size % 4 == 0 and _BASE64.fullmatch(value, start) is not None
 
 
 def file_block_type(block: dict, *, recorded_attachment: bool = False) -> str | None:
     kind = block.get("type")
     if not isinstance(kind, str):
         kind = ""
-    if kind in {"aivision_media_error", "input_text", "output_text"} or kind == "text" and "source" not in block:
+    text_source = kind == "text" and isinstance(block.get("source"), dict)
+    if kind in {"aivision_media_error", "input_text", "output_text"} or kind == "text" and (
+        not text_source or isinstance(block.get("text"), str) or isinstance(block.get("content"), str)
+    ):
         return None
-    sources = [block, *(block[key] for key in _DESCRIPTOR_FIELDS if isinstance(block.get(key), dict))]
-    mime = next((value for item in sources if (value := _text_field(item, _MIME_FIELDS))), "")
+    # Content-Type, name and path also occur on ordinary HTTP/tool metadata.
+    # Only the MIME and payload aliases used by the inline renderer imply a
+    # media descriptor outside an explicit type or attachment collection.
+    explicit = recorded_attachment or kind in MEDIA_DESCRIPTOR_KINDS or text_source
+    if explicit:
+        sources = [block, *(block[key] for key in _DESCRIPTOR_FIELDS if isinstance(block.get(key), dict))]
+        mime = next((value for item in sources if (value := _text_field(item, _MIME_FIELDS))), "")
+        pointer_fields = _POINTER_FIELDS
+    else:
+        if block.keys().isdisjoint(_GENERIC_PAYLOAD_FIELDS) or not (mime := _text_field(block, _GENERIC_MIME_FIELDS)):
+            return None
+        sources = [block]
+        pointer_fields = _GENERIC_PAYLOAD_FIELDS
     name = next((value for item in sources if (value := _text_field(item, _NAME_FIELDS))), "")
     attachment = recorded_attachment or kind in _ATTACHMENT_KINDS
-    if kind not in _DESCRIPTOR_KINDS and not mime and not recorded_attachment:
-        return None
     if any(_PRIVATE_SOURCE.search(value[:128]) for value in (name, mime)):
         return None
     if kind == "aivision_attachment":
@@ -157,25 +172,42 @@ def file_block_type(block: dict, *, recorded_attachment: bool = False) -> str | 
         if not _REF_ID.fullmatch(pointer):
             return None
     else:
-        candidates = [item[key] for item in sources for key in _POINTER_FIELDS
+        candidates = [(key, item[key]) for item in sources for key in pointer_fields
                       if isinstance(item.get(key), str) and item[key].strip()]
         if attachment and isinstance(block.get("id"), str) and block["id"].strip():
-            candidates.append(block["id"])
+            candidates.append(("id", block["id"]))
         if kind in {"html", "markdown"}:
             text = _text_field(block, ("text", "content"))
             if text:
-                candidates.append(text)
-        if (not candidates and not (attachment and name)) or any(
-            value.startswith("@@@langfuseMedia:") or _PRIVATE_SOURCE.search(value[:128])
-            or value[:5].lower() == "data:" and not _data_mime(value)
-            for value in candidates
-        ):
+                candidates.append(("text", text))
+        if kind == "input_audio":
+            audio = block.get("input_audio")
+            if not isinstance(audio, dict) or not isinstance(data := audio.get("data"), str):
+                return None
+            if data[:5].lower() != "data:" and audio.get("format") not in ("mp3", "wav"):
+                return None
+            candidates = [("data", data)]
+        data_mime = ""
+        has_source = False
+        for key, source in candidates:
+            if source.startswith("@@@langfuseMedia:") or _PRIVATE_SOURCE.search(source[:128]):
+                return None
+            prefix = source[:8].lower()
+            is_url = prefix.startswith(("http://", "https://"))
+            if prefix.startswith("data:"):
+                inline_mime = _data_mime(source)
+                if not inline_mime:
+                    return None
+                data_mime = data_mime or inline_mime
+                has_source = True
+            elif kind in {"image_url", "input_image"}:
+                has_source = has_source or is_url
+            elif kind in {"audio_url", "video_url"} or key in _INLINE_PAYLOAD_FIELDS and kind not in {"html", "markdown"}:
+                has_source = has_source or is_url or _valid_base64(source)
+            else:
+                has_source = True
+        if not has_source and not (attachment and name):
             return None
-        if kind in {"image_url", "input_image"} and not any(
-            source.lower().startswith(("http://", "https://", "data:")) for source in candidates
-        ):
-            return None
-        data_mime = next((value for source in candidates if (value := _data_mime(source))), "")
         mime = data_mime or mime
     if mime and mime.split(";", 1)[0].strip().lower() not in {"application/octet-stream", "binary/octet-stream"}:
         return _mime_content_type(mime)
@@ -184,8 +216,9 @@ def file_block_type(block: dict, *, recorded_attachment: bool = False) -> str | 
     if not attachment:
         return None
     if not name:
-        name = next((value for item in sources if (value := _text_field(item, ("url", "file_url", "fileUrl", "download_url", "downloadUrl")))), "")
-    ext = PurePosixPath(re.split(r"[?#]", name, maxsplit=1)[0]).suffix.lower()
+        name = next((value for item in sources if (value := _text_field(item, _URL_FIELDS))), "")
+    suffix = _EXTENSION.search(re.split(r"[?#]", name, maxsplit=1)[0])
+    ext = suffix.group().lower() if suffix else ""
     return next((key for key, extensions in _EXTENSIONS.items() if ext in extensions), None)
 
 

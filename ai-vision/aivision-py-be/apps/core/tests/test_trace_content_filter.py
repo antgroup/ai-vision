@@ -59,6 +59,21 @@ class TraceContentMatchingTests(SimpleTestCase):
         self.assertEqual(filtered["output"]["artifacts"], [{"type": "aivision_media_error", "reason": "filtered"}])
         self.assertEqual(trace_content_types(filtered, content, allow_media=True), set())
 
+    def test_classifies_typed_file_sources_without_counting_http_metadata_or_invalid_audio(self):
+        content = parse_content_filter({"content_types": "powerpoint,audio,html"})
+        inputs = (
+            ({"type": "powerpoint", "mime_type": "application/vnd.ms-powerpoint",
+              "url": "https://example.test/report.ppt"}, {"powerpoint"}),
+            ({"type": "input_audio", "input_audio": {"format": "wav", "data": "AAAA"}}, {"audio"}),
+            ({"type": "input_audio", "input_audio": {"format": "wav", "data": "broken!"}}, set()),
+            ({"type": "input_audio", "input_audio": {"format": "wrong", "data": "AAAA"}}, set()),
+            ({"type": "base64", "media_type": "audio/wav", "data": "broken!"}, set()),
+            ({"type": "http_response", "contentType": "text/html", "path": "/health", "status": 200}, set()),
+        )
+        for output, expected in inputs:
+            with self.subTest(output=output):
+                self.assertEqual(trace_content_types({"output": output}, content, allow_media=True), expected)
+
     def test_native_window_all_any_direction_and_facets(self):
         first, second = trace(1), trace(2)
         for item in (first, second):

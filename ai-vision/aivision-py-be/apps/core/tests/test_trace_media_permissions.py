@@ -130,6 +130,26 @@ class TraceMediaPermissionTests(TestCase):
         self.source["metadata"]["document"] = {"type": "document", "title": "Tool schema"}
         self.assertEqual(self.read(self.viewer)["metadata"], self.source["metadata"])
 
+    def test_viewer_keeps_http_response_metadata_and_loses_typed_and_recorded_files(self):
+        http_response = {"type": "http_response", "contentType": "text/html", "path": "/health", "status": 200}
+        private_url = "https://media.invalid/report.ppt?signature=private"
+        content = [
+            http_response,
+            {"type": "powerpoint", "contentType": "application/vnd.ms-powerpoint", "download_url": private_url},
+            {"type": "html", "content": "<p>Recorded HTML</p>"},
+            {"type": "audio", "mime_type": "audio/wav", "data": "broken!"},
+            {"files": [{"filename": "report.pptx"}]},
+        ]
+        self.source["semantics"]["output"] = content
+        self.source["spans"][0]["attributes"]["gen_ai.output.messages"] = json.dumps(content)
+
+        filtered = {"type": "aivision_media_error", "reason": "filtered"}
+        expected = [http_response, filtered, filtered, filtered, {"files": [filtered]}]
+        detail = self.read(self.viewer)
+        self.assertEqual(detail["semantics"]["output"], expected)
+        self.assertEqual(json.loads(detail["spans"][0]["attributes"]["gen_ai.output.messages"]), expected)
+        self.assertEqual(self.read(self.developer), self.source)
+
     def test_supported_string_media_url_aliases_are_filtered(self):
         url = "https://media.invalid/private?signature=secret"
         for kind, field in (("image_url", "image_url"), ("input_image", "image_url"),
