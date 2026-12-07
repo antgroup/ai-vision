@@ -21,9 +21,9 @@ func TestGatewayModelBilling(t *testing.T) {
 		sources   = "aivision.normalization.sources"
 	)
 	cases := []struct {
-		name      string
-		attrs     map[string]any
-		additions map[string]any
+		name    string
+		attrs   map[string]any
+		changes map[string]any
 	}{
 		{"Baidu Langfuse generation", map[string]any{"langfuse.observation.type": "GENERATION", "url.full": baiduURL}, map[string]any{mode: "subscription", provider: "baidu"}},
 		{"Baidu OTLP chat", map[string]any{operation: "chat", "url.full": baiduURL}, map[string]any{mode: "subscription", provider: "baidu"}},
@@ -46,6 +46,12 @@ func TestGatewayModelBilling(t *testing.T) {
 		{"explicit pay as you go survives", map[string]any{operation: "chat", mode: "pay_as_you_go", provider: "my-company", "url.full": baiduURL}, nil},
 		{"explicit provider survives endpoint inference", map[string]any{operation: "chat", provider: "my-company", "url.full": baiduURL}, map[string]any{mode: "subscription"}},
 		{"weak Langfuse model prefix replaced", map[string]any{operation: "chat", provider: "deepseek", "url.full": baiduURL, sources: `{"gen_ai.provider.name":"model_prefix_inference","gen_ai.request.model":"langfuse.observation.model.name"}`}, map[string]any{mode: "subscription", provider: "baidu", sources: `{"gen_ai.request.model":"langfuse.observation.model.name"}`}},
+		{"JSON inferred provider replaced for generate content", map[string]any{operation: "generate_content", provider: "deepseek", "url.full": baiduURL, sources: `{"gen_ai.provider.name":"model_prefix_inference","gen_ai.request.model":"span.name"}`}, map[string]any{mode: "subscription", provider: "baidu", sources: `{"gen_ai.request.model":"span.name"}`}},
+		{"native map inferred provider replaced for generate content", map[string]any{operation: "generate_content", provider: "deepseek", "url.full": baiduURL, sources: map[string]any{provider: "model_prefix_inference", "gen_ai.request.model": "span.name"}}, map[string]any{mode: "subscription", provider: "baidu", sources: map[string]any{"gen_ai.request.model": "span.name"}}},
+		{"empty native provenance is removed after provider correction", map[string]any{operation: "realtime_inference", provider: "deepseek", "url.full": baiduURL, sources: map[string]any{provider: "model_prefix_inference"}}, map[string]any{mode: "subscription", provider: "baidu", sources: nil}},
+		{"stale provenance is removed when the missing provider is filled", map[string]any{operation: "generate_content", "url.full": baiduURL, sources: map[string]any{provider: "model_prefix_inference"}}, map[string]any{mode: "subscription", provider: "baidu", sources: nil}},
+		{"native provenance without inferred provider keeps explicit provider", map[string]any{operation: "generate_content", provider: "my-company", "url.full": baiduURL, sources: map[string]any{"gen_ai.request.model": "span.name"}}, map[string]any{mode: "subscription"}},
+		{"native provenance on other endpoint stays intact", map[string]any{operation: "generate_content", provider: "deepseek", "url.full": "https://models.example/v1/generate", sources: map[string]any{provider: "model_prefix_inference"}}, nil},
 		{"pay as you go on same GLM host", map[string]any{operation: "chat", "url.full": "https://api.z.ai/api/paas/v4/chat/completions"}, nil},
 		{"shared GLM Responses route", map[string]any{operation: "chat", "url.full": "https://api.z.ai/api/v1/responses"}, nil},
 		{"provider hostname alone", map[string]any{operation: "chat", "server.address": "qianfan.baidubce.com"}, nil},
@@ -101,8 +107,12 @@ func TestGatewayModelBilling(t *testing.T) {
 			for k, v := range tc.attrs {
 				want[k] = v
 			}
-			for k, v := range tc.additions {
-				want[k] = v
+			for k, v := range tc.changes {
+				if v == nil {
+					delete(want, k)
+				} else {
+					want[k] = v
+				}
 			}
 			if got := gotSpans.At(i).Attributes().AsRaw(); !reflect.DeepEqual(got, want) {
 				t.Fatalf("attributes = %#v, want %#v", got, want)

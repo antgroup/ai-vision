@@ -61,7 +61,7 @@ func applySubscription(attrs pcommon.Map) {
 	if _, hasMode := attrs.Get(billingMode); !hasMode {
 		attrs.PutStr(billingMode, "subscription")
 	}
-	if _, hasProvider := attrs.Get(providerName); !hasProvider || clearInferredProvider(attrs) {
+	if _, hasProvider := attrs.Get(providerName); clearInferredProvider(attrs) || !hasProvider {
 		attrs.PutStr(providerName, provider)
 	}
 }
@@ -179,13 +179,31 @@ func subscriptionProvider(host, path string) string {
 // endpoint identifies the service more precisely. Keep explicit provider data
 // and unrelated provenance, and clear the replaced provider's old source.
 func clearInferredProvider(attrs pcommon.Map) bool {
+	provenance, ok := attrs.Get(normalizationSources)
+	if !ok {
+		return false
+	}
+	const inferred = "model_prefix_inference"
+	if provenance.Type() == pcommon.ValueTypeMap {
+		sources := provenance.Map()
+		if stringAttribute(sources, providerName) != inferred {
+			return false
+		}
+		sources.Remove(providerName)
+		if sources.Len() == 0 {
+			attrs.Remove(normalizationSources)
+		}
+		return true
+	}
+	if provenance.Type() != pcommon.ValueTypeStr {
+		return false
+	}
 	var sources map[string]json.RawMessage
-	raw := stringAttribute(attrs, normalizationSources)
-	if raw == "" || json.Unmarshal([]byte(raw), &sources) != nil {
+	if json.Unmarshal([]byte(provenance.Str()), &sources) != nil {
 		return false
 	}
 	var providerSource string
-	if json.Unmarshal(sources[providerName], &providerSource) != nil || providerSource != "model_prefix_inference" {
+	if json.Unmarshal(sources[providerName], &providerSource) != nil || providerSource != inferred {
 		return false
 	}
 	delete(sources, providerName)
