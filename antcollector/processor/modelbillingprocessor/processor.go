@@ -67,7 +67,7 @@ func applySubscription(attrs pcommon.Map) {
 
 func isModelCall(attrs pcommon.Map) bool {
 	switch stringAttribute(attrs, "gen_ai.operation.name") {
-	case "chat", "text_completion", "embeddings", "embedding":
+	case "chat", "text_completion", "generate_content", "realtime_inference", "embeddings", "embedding":
 		return true
 	case "execute_tool", "invoke_agent", "retrieval":
 		return false

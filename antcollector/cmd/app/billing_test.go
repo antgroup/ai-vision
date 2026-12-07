@@ -26,9 +26,15 @@ func TestGatewayModelBilling(t *testing.T) {
 		additions map[string]any
 	}{
 		{"Baidu Langfuse generation", map[string]any{"langfuse.observation.type": "GENERATION", "url.full": baiduURL}, map[string]any{mode: "subscription", provider: "baidu"}},
+		{"Baidu OTLP chat", map[string]any{operation: "chat", "url.full": baiduURL}, map[string]any{mode: "subscription", provider: "baidu"}},
 		{"Baidu Anthropic legacy URL", map[string]any{operation: "chat", "http.url": "https://qianfan.baidubce.com/anthropic/tokenplan/personal/v1/messages"}, map[string]any{mode: "subscription", provider: "baidu"}},
 		{"GLM domestic split endpoint", map[string]any{operation: "chat", "server.address": "open.bigmodel.cn", "url.path": glmPath, "server.port": int64(443)}, map[string]any{mode: "subscription", provider: "zhipuai"}},
 		{"GLM international endpoint", map[string]any{operation: "chat", "url.full": "https://api.z.ai" + glmPath}, map[string]any{mode: "subscription", provider: "zai"}},
+		{"generate content on subscription endpoint", map[string]any{operation: "generate_content", "url.full": baiduURL}, map[string]any{mode: "subscription", provider: "baidu"}},
+		{"realtime inference on subscription endpoint", map[string]any{operation: "realtime_inference", "url.full": baiduURL}, map[string]any{mode: "subscription", provider: "baidu"}},
+		{"generic compatibility kind does not override model operation", map[string]any{operation: "generate_content", "gen_ai.span.kind": "CHAIN", "url.full": baiduURL}, map[string]any{mode: "subscription", provider: "baidu"}},
+		{"realtime inference preserves explicit billing mode", map[string]any{operation: "realtime_inference", "openinference.span.kind": "LLM", mode: "pay_as_you_go", "url.full": baiduURL}, map[string]any{provider: "baidu"}},
+		{"generate content on unknown endpoint", map[string]any{operation: "generate_content", "url.full": "https://models.example/v1/generate"}, nil},
 		{"unknown provider explicit subscription", map[string]any{operation: "chat", mode: "subscription", provider: "my-company", "url.full": "https://models.example/v1/chat/completions"}, nil},
 		{"explicit pay as you go survives", map[string]any{operation: "chat", mode: "pay_as_you_go", provider: "my-company", "url.full": baiduURL}, nil},
 		{"explicit provider survives endpoint inference", map[string]any{operation: "chat", provider: "my-company", "url.full": baiduURL}, map[string]any{mode: "subscription"}},
