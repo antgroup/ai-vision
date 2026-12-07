@@ -138,11 +138,32 @@ requests. To pause new deletions, disable the admission setting and leave
 the paired services, deletion key and epoch running so they can recover
 committed work and reject stale replays.
 
-Stop reporting the selected traces and allow buffered data to reach storage
-before deleting. A missing ID is a no-op and can arrive later if it remains
-queued. A busy Agent returns `409 source_busy` with `Retry-After`. A batch
-with mixed or unverified ownership returns `409 trace_not_deletable` without
-deleting any of its members. A successful response includes an `X-Request-ID`
-that operators can use to locate the durable command. A new read excludes the
-deleted content. Numerical dashboard summaries refresh on their ordinary
-schedule.
+Stop reporting the selected Traces and allow buffered data to reach storage
+before deleting. To clean up a Session, stop reporting the entire Session
+before enumerating its IDs. For callers that know only the Session ID, use
+`GET /api/public/sessions/{sessionId}` with the same native Basic credentials.
+Collect `traces[].id` from a complete lookup and match the exact reported
+`userId` when a Session ID is reused across users. The lookup includes a Session
+with a single Trace within configured history and scan limits. For operator
+commands, see the [CLI workflow](../../aivision-cli/docs/query.md#native-trace-deletion).
+
+A missing ID is a no-op and can arrive later if it remains queued. A busy
+Agent returns `409 source_busy` with `Retry-After`. Keep the batch and
+resubmit it after that interval. A batch with mixed or unverified ownership
+returns `409 trace_not_deletable` without deleting any of its members. A
+successful response includes an `X-Request-ID` that operators can use to
+locate the durable command. A new read excludes the deleted content.
+Numerical dashboard summaries refresh on their ordinary schedule.
+
+Before enabling deletion, verify that previously acknowledged telemetry from
+other Sessions of the same Agent reaches storage during slow withdrawal and
+interrupted recovery. The Collector's export retry budget is five minutes.
+A batch can exhaust retries earlier when the next backoff would exceed that
+budget. Leave deletion disabled where recovery can outlast the usable retry
+window for those entries.
+
+Finish required deletions before disabling an Agent. Before changing native
+storage, pause new deletion admission, finish in-flight commands on the
+original binding, and reconcile deletion state at the destination before
+switching reads. Keep an older restored store isolated until its deletion
+state can be reconciled against a trusted record that survived the restore.

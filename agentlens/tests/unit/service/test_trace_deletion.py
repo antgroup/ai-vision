@@ -1,6 +1,8 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from threading import Event
+from unittest.mock import Mock, call
 
 import httpx
 import pytest
@@ -8,7 +10,12 @@ from sqlalchemy import create_engine, update
 from sqlalchemy.orm import sessionmaker
 
 from agentlens.domain.errors import Conflict, Validation
-from agentlens.domain.trace_source import NativeTraceSource, encode_source_refs
+from agentlens.domain.trace_source import (
+    SOURCE_REFS_ATTRIBUTE,
+    NativeTraceSource,
+    encode_source_refs,
+)
+from agentlens.infra.antcollector import InMemoryAntcollectorClient
 from agentlens.infra.ob.models import (
     Base,
     DatasetModel,
@@ -16,11 +23,16 @@ from agentlens.infra.ob.models import (
     TaskModel,
     TraceDeletionActivityModel,
 )
+from agentlens.infra.ob.tables.job_table import JobTable
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.ob.trace_write_authority import require_current_trace_writers
+from agentlens.infra.signoz.client import InMemorySignozClient
 from agentlens.infra.signoz.dialect import SignozObDialect
 from agentlens.infra.signoz.trace_deletion import NativeTraceDeletionClient
+from agentlens.service.task_stats_store import TaskStatsSnapshot, TaskStatsStore
 from agentlens.service.trace_deletion import NativeTraceDeletion, TraceDeletionGate
+from agentlens.web.routes.diagnosis_stats import list_diagnosis_stats
+from tests.unit.service.test_diagnosis_stats_service import _v3_stats
 
 
 @pytest.fixture
@@ -276,6 +288,162 @@ def test_association_of_reused_id_does_not_retire_foreign_task(gate, source):
         [source], Evidence(), SignozObDialect(org_id=source.org_id)
     )
     assert selected == {"old"}
+
+
+@pytest.mark.parametrize("owner_id", [None, "owner"])
+@pytest.mark.parametrize("older_task_affected", [True, False])
+def test_withdrawal_prevents_retired_stats_fallback(gate, source, owner_id, older_task_affected):
+    period = datetime(2026, 12, 1, 12)
+    old_task, new_task = "older-task", "newer-task"
+    other = NativeTraceSource(source.org_id, source.space_id, source.agent_id, "b" * 32, "2")
+    with gate.sessions.begin() as session:
+        session.add(
+            JobModel(
+                id=1,
+                uuid="job",
+                space_uuid=source.space_id,
+                agent_uuid=source.agent_id,
+                name="Quality Board",
+                dataset_uuid="dataset",
+                trigger_type="manual",
+                status="enabled",
+            )
+        )
+        for index, task in enumerate((old_task, new_task), start=1):
+            session.add(
+                TaskModel(
+                    id=index,
+                    uuid=task,
+                    job_uuid="job",
+                    status="succeeded",
+                    attempt=index,
+                    scheduled_at=period,
+                    execution_snapshot={},
+                )
+            )
+
+    telemetry = {}
+    stats_store = TaskStatsStore(
+        InMemorySignozClient(telemetry),
+        InMemoryAntcollectorClient(telemetry),
+        table="signoz_traces",
+    )
+    stats = _v3_stats()
+    stats["skip_reasons"] = {"dg-old": {"other": 1}}
+    if owner_id:
+        stats["source"] = {}
+    latest_source = source if older_task_affected else other
+    versions = (
+        (old_task, 1, source if older_task_affected else other),
+        (new_task, 1, source),
+        (new_task, 2, latest_source),
+    )
+    for offset, (task, attempt, ref) in enumerate(versions, start=1):
+        stats_store.write_snapshot(
+            TaskStatsSnapshot(
+                task,
+                "job",
+                attempt,
+                "succeeded",
+                "owner" if owner_id else "global",
+                owner_id or "",
+                stats,
+                period=period,
+                end_time=period + timedelta(minutes=offset),
+                space_uuid=source.space_id,
+            )
+        )
+        row = telemetry["signoz_traces"][-1]
+        body = json.loads(row["attributes.record.body"])
+        body["scoped_check_examples"] = {
+            "evaluated": [
+                {
+                    "trace_id": ref.trace_id,
+                    "diagnoser_uuid": "dg-old",
+                    "good": 1,
+                    "bad": 0,
+                }
+            ]
+        }
+        row["attributes.record.body"] = json.dumps(body)
+        row[f"attributes.{SOURCE_REFS_ATTRIBUTE}"] = encode_source_refs([ref])
+
+    rows = telemetry["signoz_traces"]
+    # Model the SigNoz projection of all matching physical versions during prepare.
+    evidence = Mock()
+    evidence.query.return_value = [
+        {
+            "task_uuid": row["attributes.task_uuid"],
+            "span_name": row["name"],
+            "examples_body": row["attributes.record.body"],
+            "source_refs": row[f"attributes.{SOURCE_REFS_ATTRIBUTE}"],
+            "publisher": True,
+        }
+        for row in rows
+        if source.trace_id in row["attributes.record.body"]
+    ]
+    deletion = object.__new__(NativeTraceDeletion)
+    deletion.native_table, deletion.gate = "signoz_traces", gate
+    deletion.sources = Mock()
+
+    def read(task_uuid=None):
+        with gate.sessions() as session:
+            return list_diagnosis_stats(
+                diagnosers=None,
+                jobs=JobTable(session),
+                task_stats=stats_store,
+                tasks=TaskTable(session),
+                job_uuid="job",
+                task_uuid=task_uuid,
+                owner_id=owner_id,
+                start_time=period.isoformat(),
+                end_time=(period + timedelta(hours=1)).isoformat(),
+                deletion=deletion,
+            ).model_dump()
+
+    before = read()
+    assert [point["task_uuid"] for point in before["tasks"]] == [new_task]
+    assert (
+        before["tasks"][0]["check_examples"]["evaluated"][0]["trace_id"] == latest_source.trace_id
+    )
+    deletion.prepare_copies("cmd", [source], evidence, SignozObDialect(org_id=source.org_id))
+
+    # Leave stale versions readable at the storage boundary after the latest is gone.
+    rows.pop()
+    deletion.withdraw_copies("cmd", [source])
+    gate.release("cmd", [source])
+    assert deletion.sources.verify_command.call_args_list == [
+        call("cmd", [source], {"prepared"}),
+        call("cmd", [source], {"committed", "complete"}),
+    ]
+    assert (
+        stats_store.latest_succeeded(job_uuid="job", task_uuid=new_task, owner_id=owner_id).attempt
+        == 1
+    )
+    exact = read(new_task)
+    assert exact["tasks"] == []
+    assert exact["source_data_deleted_tasks"] == [new_task]
+    assert read()["tasks"] == []
+
+    # Once all versions of the newer task are gone, the old task wins the same period.
+    rows.pop()
+    assert (
+        stats_store.query_succeeded(
+            job_uuid="job",
+            owner_id=owner_id,
+            start_time=period.isoformat(),
+            end_time=(period + timedelta(hours=1)).isoformat(),
+        )[0].task_uuid
+        == old_task
+    )
+    result = read()
+    if older_task_affected:
+        assert result["tasks"] == []
+        assert set(result["source_data_deleted_tasks"]) == {old_task, new_task}
+    else:
+        assert [point["task_uuid"] for point in result["tasks"]] == [old_task]
+        assert result["source_data_deleted_tasks"] == [new_task]
+        assert result["tasks"][0]["check_examples"]["evaluated"][0]["trace_id"] == other.trace_id
 
 
 def test_native_database_serializes_delete_and_diagnostic_publication(engine, source):

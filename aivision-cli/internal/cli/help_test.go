@@ -44,6 +44,7 @@ func TestHelpWithoutConfiguration(t *testing.T) {
 		"plugin logs openshell --help", "plugin remove openshell --help",
 		"query help", "query trace list --help", "query trace get example --help", "query trace metrics --help",
 		"query metadata help", "query metadata --help",
+		"trace --help", "trace session-ids --help", "trace delete --help",
 		"cast --help", "destroy --help", "logs --help", "logs be --help",
 		"generate --help", "generate --target kubernetes --help",
 		"cast --target kubernetes --help", "gauge --target kubernetes --help",
