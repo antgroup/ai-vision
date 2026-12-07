@@ -7,6 +7,7 @@ from django.test import SimpleTestCase, override_settings
 
 from apps.core.tests.test_native_query import trace
 from apps.core.trace_query.native_query import NativeTraceWindow
+from apps.core.trace_query.semantics.observations import project_trace
 from apps.core.trace_query.signoz.provider import SignozTraceProvider
 from apps.core.trace_query.signoz.read_model import CONTRACT, projection_context, query_read_model
 from apps.core.trace_query.signoz.read_model_projection import ProjectionDeferred, build_projection, project_batch
@@ -231,6 +232,44 @@ class ReadModelTests(SimpleTestCase):
                         self.assertEqual(window.list({'fields': [field]})['data'], [{field: expected}])
                         result = window.list({'filters': [{'field': field, 'op': '>=', 'value': 100}]})
                         self.assertEqual(result['meta']['totalItems'], int(expected == 150))
+
+    def test_operation_only_usage_does_not_make_legacy_cost_attributable(self):
+        for operation in ('generate_content', 'realtime_inference'):
+            for kind, mode, expected_cost in (
+                (None, None, None), ('CHAIN', None, None), ('LLM', None, '0.125'),
+                (None, 'pay_as_you_go', '0.125'), (None, 'subscription', None),
+            ):
+                with self.subTest(operation=operation, kind=kind, mode=mode):
+                    snapshot = self.snapshot()
+                    attrs = {'gen_ai.operation.name': operation, 'gen_ai.usage.input_tokens': 120,
+                             'gen_ai.usage.output_tokens': 30, 'gen_ai.usage.total_cost': '0.125'}
+                    if kind:
+                        attrs['gen_ai.span.kind'] = kind
+                    if mode:
+                        attrs['aivision.billing.mode'] = mode
+                    snapshot['spans'][0]['attributes'] = attrs
+                    row = build_projection(snapshot, space_id='space', prices=[])['row']
+                    self.assertEqual(row['usage']['total'], 150)
+                    self.assertEqual(row['usage']['cost']['total'], expected_cost)
+                    self.assertEqual(row['usage']['costCoverage']['knownSubtotal'], expected_cost)
+                    detail = {'traceId': snapshot['trace_id'], 'spans': snapshot['spans']}
+                    full = project_trace(detail, project_id='space', prices=[])
+                    snapshot['spans'][0]['outline_pricing_evidence'] = 'complete'
+                    outline = project_trace({**detail, 'view': 'outline'}, project_id='space', prices=[])
+                    self.assertEqual(outline['usage'], full['usage'])
+                    if expected_cost is None:
+                        cost = full['observations'][0]['usage']['cost']
+                        self.assertEqual(cost['reportedCost']['total'], '0.125')
+
+    def test_projection_context_rejects_summaries_with_old_operation_usage(self):
+        import hashlib
+
+        self.payload['meta']['projection_context'] = hashlib.sha256(
+            b'{"prices":[],"semantics":"native-trace-summary-v22-otel-skill-load-tags"}'
+        ).hexdigest()
+        with self.assertRaises(TraceQueryServiceError) as error:
+            query_read_model(self.provider, self.query)
+        self.assertEqual(error.exception.code, 3035)
 
     def test_large_root_content_keeps_metadata_and_preview_without_claiming_full_content(self):
         snapshot = self.snapshot()

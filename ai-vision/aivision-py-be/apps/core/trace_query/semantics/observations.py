@@ -14,10 +14,10 @@ from .usage import aggregate_usage, indexed_model_prices, normalize_usage, repor
 _TIME = re.compile(
     r"^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)?$"
 )
+_EXPLICIT_BILLING_OPERATIONS = ("generate_content", "realtime_inference")
 _OPERATIONS = {
     "chat": "GENERATION",
-    "generate_content": "GENERATION",
-    "realtime_inference": "GENERATION",
+    **dict.fromkeys(_EXPLICIT_BILLING_OPERATIONS, "GENERATION"),
     "text_completion": "GENERATION",
     "embeddings": "EMBEDDING",
     "embedding": "EMBEDDING",
@@ -176,7 +176,7 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
         raise ValueError("Observation id is missing")
     parent = _first(merged, "parent_span_id", "parentSpanId", "parentObservationId")
     parent = None if not parent or set(str(parent)) == {"0"} else str(parent)
-    kind = _first(
+    compatibility_kind = _first(
         attrs,
         "langfuse.observation.type",
         "gen_ai.span.kind",
@@ -188,9 +188,10 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
         if not isinstance(sources, dict) or "gen_ai.operation.name" not in sources
         else None
     )
+    compatibility_kind = str(compatibility_kind).upper() if compatibility_kind else None
     kind = _OPERATIONS.get(explicit_operation) or (
-        str(kind).upper()
-        if kind
+        compatibility_kind
+        if compatibility_kind
         else _OPERATIONS.get(attrs.get("gen_ai.operation.name"), "SPAN")
     )
     if kind == "LLM":
@@ -207,12 +208,20 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
             if isinstance(attrs.get(key), str) and attrs[key].strip()
         ), None)
     provider = _first(attrs, "gen_ai.provider.name", "gen_ai.system")
+    # Older gateways did not infer a subscription for these operation-only
+    # spans. A newly counted span's tokens do not establish its billing mode.
+    require_billing_mode = (
+        kind == "GENERATION"
+        and attrs.get("gen_ai.operation.name") in _EXPLICIT_BILLING_OPERATIONS
+        and compatibility_kind not in {"GENERATION", "EMBEDDING", "LLM"}
+    )
     usage = normalize_usage(
         attrs,
         model=model,
         provider=provider,
         prices=prices,
         observed_at=iso_timestamp(start_ns),
+        require_billing_mode=require_billing_mode,
     )
     # Explicit model-backed decisions are calls, not generic parent rollups.
     # Reuse GENERATION so every usage consumer retains its dedup/ancestry rules.
