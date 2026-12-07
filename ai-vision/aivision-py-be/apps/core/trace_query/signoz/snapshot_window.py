@@ -42,7 +42,8 @@ def invalid(message):
 
 
 def needs_raw_observations(params):
-    if params.get("purpose") or params.get("entry_only") or requests_input_evidence(params) or parse_content_filter(params).active:
+    if (params.get("purpose") == "diagnosis_input" or params.get("entry_only")
+            or requests_input_evidence(params) or parse_content_filter(params).active):
         return True
     order = params.get("orderBy", params.get("order_by", "start_time_unix_nano.desc"))
     if not isinstance(order, str) or order.removeprefix("-").removesuffix(".desc").removesuffix(".asc") not in FIELDS:

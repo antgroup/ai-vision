@@ -519,6 +519,7 @@ export function NativeSessionDetailPanel({
     queryFn: async () => {
       const params = {
         fields: TRACE_LIST_FIELDS,
+        purpose: "session_members" as const,
         filters: [{ field: "trace_id", op: "in", value: traceIds }],
         limit: 200,
         orderBy: "start_time_unix_nano.asc",

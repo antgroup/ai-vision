@@ -7,10 +7,15 @@ from dataclasses import replace
 from apps.core.services.model_pricing import get_space_model_prices
 
 from ..content import parse_content_filter
-from ..native_query import FIELDS, NativeTraceWindow, _decode, validate_params
+from ..native_query import (
+    FIELDS,
+    NativeTraceWindow,
+    _decode,
+    selected_trace_ids,
+    validate_params,
+)
 from ..semantics.observations import timestamp_ns
 from ..types import TraceQueryServiceError
-
 
 _TRACE_ID = re.compile(r"[a-fA-F0-9]{32}")
 
@@ -21,6 +26,9 @@ def _trace_candidate(params, filters):
     exact = [str(params[key]) for key in ("trace_id", "traceId") if params.get(key)]
     exact.extend(str(item.get("value")) for item in filters if item["field"] == "trace_id"
                  and item.get("op", item.get("operator", "=")) in ("=", "eq"))
+    selected = selected_trace_ids(params)
+    if selected is not None and len(selected) == 1:
+        exact.append(selected[0])
     # Native ingestion writes exactly 32 lowercase hex digits. A whole ID
     # in the case-insensitive Trace ID search can only match that one ID.
     trace_id = next((value.lower() for value in (*exact, keyword) if _TRACE_ID.fullmatch(value)), None)
@@ -136,7 +144,7 @@ def _read_candidate(provider, query, trace_id, scope, agent_scope, client):
 
 def query_exact_content_window(provider, query, *, facets_only=False):
     params = query.query_params
-    if params.get("purpose") or not parse_content_filter(params).active:
+    if params.get("purpose") == "diagnosis_input" or not parse_content_filter(params).active:
         return None
     filters = _decode(params.get("filters") or [])
     if isinstance(filters, dict):

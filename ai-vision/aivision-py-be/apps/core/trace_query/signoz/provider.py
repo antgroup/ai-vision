@@ -512,7 +512,7 @@ class SignozTraceProvider:
                or _metrics and metrics_need_content(query.query_params))
         snapshot = (query_snapshot_window(self, BaseTraceQuery(query.space, query.user, params), raw=raw, include_metrics=_metrics,
                                           pricing_inventory=_pricing_inventory)
-                    if _snapshot and not query.query_params.get("purpose") else None)
+                    if _snapshot and query.query_params.get("purpose") != "diagnosis_input" else None)
         if snapshot is not None:
             return snapshot
         prices = get_space_model_prices(query.space)
@@ -535,11 +535,16 @@ class SignozTraceProvider:
         return query_trace_page(self, query)
 
     def query_traces(self, query: TraceListQuery) -> dict[str, Any]:
-        from .read_model import query_read_model
-        from .query_control import query_mode
         from ..content import parse_content_filter
+        from ..native_query import (
+            SESSION_MEMBERS_PURPOSE,
+            normalized_agent_params,
+            validate_params,
+        )
+        from .query_control import query_mode
+        from .read_model import query_read_model
+
         mode = query_mode()
-        from ..native_query import normalized_agent_params, validate_params
         frozen = replace(query, query_params=normalized_agent_params(self._freeze_window_params(query)))
         validate_params(frozen.query_params)
         content_active = parse_content_filter(frozen.query_params).active
@@ -550,7 +555,16 @@ class SignozTraceProvider:
                 return self._list_trace_window(frozen, *exact)
         if mode == "raw" or content_active:
             return self._query_traces_legacy(frozen)
-        candidate, diagnostic = query_read_model(self, frozen)
+        try:
+            candidate, diagnostic = query_read_model(self, frozen)
+        except TraceQueryServiceError as exc:
+            if (
+                exc.code != 3036
+                or request_byte_budget_exhausted()
+                or frozen.query_params.get("purpose") != SESSION_MEMBERS_PURPOSE
+            ):
+                raise
+            candidate, diagnostic = None, {"state": "fallback", "reason": "page_capacity"}
         if candidate is not None:
             candidate["meta"]["readModel"] = {"mode": mode, **diagnostic}
             return candidate
@@ -568,14 +582,15 @@ class SignozTraceProvider:
         # recovery so an unrelated >512 MiB window cannot block a valid page.
         # Explicit raw mode retains its complete-window diagnostic semantics;
         # evidence requests already use the page contract for full page IO.
+        diagnosis_purpose = query.query_params.get("purpose") == "diagnosis_input"
         evidence = requests_input_evidence(query.query_params)
-        page_attempted = evidence or (query_mode() != "raw" and not query.query_params.get("purpose"))
+        page_attempted = evidence or (query_mode() != "raw" and not diagnosis_purpose)
         page_capacity_error = None
         if page_attempted:
             try:
                 page = self._query_trace_page(query)
             except TraceQueryServiceError as exc:
-                if exc.code != 3036:
+                if exc.code != 3036 or request_byte_budget_exhausted():
                     raise
                 # Complete page spans may exceed capacity even when clean
                 # summaries plus small dirty traces fit a verified snapshot.
@@ -583,7 +598,7 @@ class SignozTraceProvider:
             if page is not None:
                 return page
         raw = query_mode() == "raw" or needs_raw_observations(query.query_params)
-        snapshot = query_snapshot_window(self, query, raw=raw) if not query.query_params.get("purpose") else None
+        snapshot = query_snapshot_window(self, query, raw=raw) if not diagnosis_purpose else None
         if snapshot is None:
             if page_capacity_error is not None:
                 raise page_capacity_error

@@ -115,6 +115,18 @@ class ExactContentTraceTests(SimpleTestCase):
                 self.assertTrue(all(not values for values in result["facets"].values()))
         self.client.get.assert_not_called()
 
+    def test_single_session_member_with_a_content_filter_keeps_the_exact_read(self):
+        self.client.get.side_effect = self.read_only_target
+        query = self.query(
+            purpose="session_members", keyword="",
+            filters=[{"field": "trace_id", "op": "in", "value": [self.trace_id]}],
+        )
+        result = self.provider.query_traces(query)
+        self.assertTrue(result["meta"]["complete"])
+        self.assertEqual(result["meta"]["queryMode"], "exact_trace")
+        self.assertEqual(result["data"][0]["matchedContentTypes"], ["pdf"])
+        self.assertEqual(self.client.get.call_count, 3)
+
     def test_exact_alias_composes_with_content_misses_and_out_of_range_page(self):
         self.client.get.side_effect = self.read_only_target
         for overrides, total in (
