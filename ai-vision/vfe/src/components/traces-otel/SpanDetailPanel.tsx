@@ -12,6 +12,7 @@ import { SkillSpanCard } from "@/labs/skill/SkillSpanCard"
 import { ContextCompactionCard } from "@/labs/context-compaction/ContextCompactionCard"
 import { ReportedFieldOmissions } from "@/labs/privacy/ReportedFieldOmissions"
 import {
+  HERMES_SKILL_RELATION_BATCH_SIZE,
   hermesSkillRelationCandidates,
   isOpenCodeSkillCommandWithoutResult,
   resolveSkillReadEvidence,
@@ -194,21 +195,54 @@ export function SpanDetailPanel({
       sourceSystem,
       fromTimestamp,
       toTimestamp,
+      span?.parent_span_id,
       relationCandidates.map((item) => [
         item.span_id,
         item.source_row_revision,
       ]),
     ],
-    queryFn: () =>
-      fetchNativeSpanBatch(spaceId, traceId, {
-        spanIds: relationCandidates.map((item) => item.span_id),
-        sourceSystem,
-        skillRelations: true,
-        agent_product: agentProduct,
-        agent_uuid: agentUuid,
-        from: fromTimestamp,
-        to: toTimestamp,
-      }).then(throwOnApiError),
+    queryFn: async ({ signal }) => {
+      const relatedById = new Map<string, OTelSpan>()
+      for (
+        let offset = 0;
+        offset < relationCandidates.length;
+        offset += HERMES_SKILL_RELATION_BATCH_SIZE
+      ) {
+        const batch = relationCandidates.slice(
+          offset,
+          offset + HERMES_SKILL_RELATION_BATCH_SIZE
+        )
+        const response = await fetchNativeSpanBatch(
+          spaceId,
+          traceId,
+          {
+            spanIds: batch.map((item) => item.span_id),
+            sourceSystem,
+            skillRelations: true,
+            agent_product: agentProduct,
+            agent_uuid: agentUuid,
+            from: fromTimestamp,
+            to: toTimestamp,
+          },
+          signal
+        ).then(throwOnApiError)
+        const spans = response.data?.spans
+        if (!Array.isArray(spans) || spans.length !== batch.length) return null
+        const byId = new Map(spans.map((item) => [item.span_id, item]))
+        const valid = batch.every((item) => {
+          const related = byId.get(item.span_id)
+          return (
+            related?.trace_id === item.trace_id &&
+            related.parent_span_id === item.parent_span_id &&
+            (!item.source_row_revision ||
+              related.source_row_revision === item.source_row_revision)
+          )
+        })
+        if (!valid) return null
+        for (const related of spans) relatedById.set(related.span_id, related)
+      }
+      return relatedById.size === relationCandidates.length ? relatedById : null
+    },
     enabled:
       sourceSystem === "signoz" && !!spaceId && relationCandidates.length > 0,
     refetchOnWindowFocus: false,
@@ -253,23 +287,8 @@ export function SpanDetailPanel({
     )
   }
 
-  const relatedById = new Map(
-    relations?.data?.spans?.map((item) => [item.span_id, item])
-  )
-  const completeRelations =
-    relationCandidates.length > 0 &&
-    relatedById.size === relationCandidates.length &&
-    relationCandidates.every((item) => {
-      const related = relatedById.get(item.span_id)
-      return (
-        related?.trace_id === item.trace_id &&
-        related.parent_span_id === item.parent_span_id &&
-        (!item.source_row_revision ||
-          related.source_row_revision === item.source_row_revision)
-      )
-    })
-  const skillTraceSpans = completeRelations
-    ? traceSpans?.map((item) => relatedById.get(item.span_id) ?? item)
+  const skillTraceSpans = relations
+    ? traceSpans?.map((item) => relations.get(item.span_id) ?? item)
     : traceSpans
 
   // Legacy JSON-format callers still expect one SDK-envelope decode. Only

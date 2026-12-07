@@ -9,6 +9,9 @@ import type { OTelSpan } from "@/components/traces-otel/types"
 import { ARGUMENT_KEYS } from "@/labs/mcp/mcpDisplay"
 
 const HERMES_RELAY_SKILL_VIEW = "hermes_relay_skill_view"
+// The direct skill_relations handler accepts at most 24 IDs per request.
+export const HERMES_SKILL_RELATION_BATCH_SIZE = 24
+const MAX_HERMES_SKILL_RELATION_BATCHES = 4
 
 export interface SkillSpanInfo {
   name: string | null
@@ -1326,9 +1329,12 @@ export function hermesSkillRelationCandidates(
       (rawToolName(item.attributes ?? {}) ?? item.name.toLowerCase()) ===
         "skill_view"
   )
-  // The entire matching sibling set is needed to detect ambiguous ownership.
-  // Keep this limit in sync with the direct skill_relations batch handler.
-  return candidates.length <= 24 ? candidates : []
+  // Bound the selected call to four reads (96 candidates). Above that budget,
+  // omit inferred relations because ownership depends on the entire sibling set.
+  return candidates.length <=
+    HERMES_SKILL_RELATION_BATCH_SIZE * MAX_HERMES_SKILL_RELATION_BATCHES
+    ? candidates
+    : []
 }
 
 function linkedEntryRead(

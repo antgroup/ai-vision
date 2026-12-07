@@ -201,9 +201,25 @@ test("large trace loads its complete outline and reads only the selected node", 
   expect(fixture.unexpected).toEqual([])
 })
 
-test("a Hermes Skill links to its companion read without prefetching full spans", async ({
-  page,
-}) => {
+const hermesOutlineCases = [
+  { count: 2, outcome: "linked" },
+  { count: 25, outcome: "linked" },
+  { count: 25, outcome: "ambiguous" },
+  { count: 25, outcome: "stale" },
+] as const
+
+for (const fixtureCase of hermesOutlineCases) {
+  test(`a no-preview Hermes Skill with ${fixtureCase.count} same-parent candidates is ${fixtureCase.outcome}`, async ({
+    page,
+  }) => {
+    await checkHermesSkillRelations(page, fixtureCase)
+  })
+}
+
+async function checkHermesSkillRelations(
+  page: Page,
+  { count, outcome }: (typeof hermesOutlineCases)[number]
+) {
   const language = "en-US"
   const spaceId = "space-a"
   const endpoint = `/api/v1/spaces/${spaceId}/signoz/trace/${trace.traceId}`
@@ -232,6 +248,12 @@ test("a Hermes Skill links to its companion read without prefetching full spans"
     span_id: "calendar-reference",
     source_row_revision: "test-calendar-revision",
   }
+  const extraCandidates = Array.from({ length: count - 2 }, (_, index) => ({
+    ...tool,
+    span_id: `extra-skill-${index + 1}`,
+    source_row_revision: `test-extra-revision-${index + 1}`,
+  }))
+  const candidates = [file, otherFile, ...extraCandidates]
   const loadPath = `${endpoint}/span/${load.span_id}/detail`
   const selectedFilePath = `${endpoint}/span/${file.span_id}/detail`
   const nestedFile = {
@@ -241,11 +263,9 @@ test("a Hermes Skill links to its companion read without prefetching full spans"
   }
   const spans = [
     trace.spans[0],
-    trace.spans[4],
     load,
-    file,
-    otherFile,
-    nestedFile,
+    ...candidates,
+    ...(count === 2 ? [trace.spans[4], nestedFile] : []),
   ]
   const outline: NativeTraceDetailResponse = {
     traceId: trace.traceId,
@@ -282,7 +302,20 @@ test("a Hermes Skill links to its companion read without prefetching full spans"
   const relations = [
     project(file, fileEvidence),
     project(otherFile, fileMetadata("calendar", otherPath)),
+    ...extraCandidates.map((candidate, index) => {
+      const last = index === extraCandidates.length - 1
+      const relation = project(candidate, {
+        ...evidence,
+        "agentic.tool.type": "skill",
+        "agentic.tool.name":
+          last && outcome === "ambiguous" ? "weather" : candidate.span_id,
+      })
+      return last && outcome === "stale"
+        ? { ...relation, source_row_revision: "updated-row-revision" }
+        : relation
+    }),
   ]
+  const relationsById = new Map(relations.map((span) => [span.span_id, span]))
   const detailResponses = new Map<string, OTelSpan>([
     [
       loadPath,
@@ -322,13 +355,69 @@ test("a Hermes Skill links to its companion read without prefetching full spans"
     query: Record<string, string>
     body: unknown
   }[] = []
+  const releaseLastBatch = Promise.withResolvers<void>()
+  const candidateIds = candidates.map((candidate) => candidate.span_id)
+  const expectedBatches =
+    count > 24
+      ? [candidateIds.slice(0, 24), candidateIds.slice(24)]
+      : [candidateIds]
+  const call = {
+    name: "weather",
+    status: "ok",
+    traceId: trace.traceId,
+    spanId: load.span_id,
+    agentProduct: scope.agent_product,
+    sourceSystem: "signoz",
+    durationMs: 100,
+    timestamp: load.start_time_unix_nano,
+  }
+  const stats = {
+    calls: 1,
+    errors: 0,
+    failedReads: 0,
+    errorRate: 0,
+    reportedStatusCalls: 1,
+    unknownStatusCalls: 0,
+    measuredCalls: 1,
+    p50Ms: 100,
+    p95Ms: 100,
+    provenance: { inferred: 0, reported: 1 },
+  }
 
   await prepare(page, language)
   const fixture = await mcpPage(page, { traceDetail: true, navigate: false })
-  await page.route(
-    "**/labs/skill/observations?*history_versions=true*",
-    (route) => fulfill(route, { calls: [], totalPages: 0 })
-  )
+  await page.route("**/labs/skill/observations?*", (route) => {
+    const query = new URL(route.request().url()).searchParams
+    if (query.has("history_versions")) {
+      return fulfill(route, { calls: [], totalPages: 0 })
+    }
+    if (query.has("history_skill")) {
+      return fulfill(route, {
+        calls: [call],
+        page: 1,
+        limit: 5,
+        total: 1,
+        unfilteredTotal: 1,
+        totalPages: 1,
+        complete: true,
+        spanCount: spans.length,
+      })
+    }
+    return fulfill(route, {
+      overview: { ...stats, skillCount: 1, scanned: 1 },
+      skills: [
+        {
+          ...stats,
+          name: call.name,
+          totalMs: call.durationMs,
+          lastSeen: call.timestamp,
+          sourceAgents: [scope.agent_product],
+          recentCalls: [call],
+        },
+      ],
+      relations: [],
+    })
+  })
   await page.route(
     (url) => url.pathname === `/api/v2/spaces/${spaceId}/agents`,
     (route) =>
@@ -354,14 +443,18 @@ test("a Hermes Skill links to its companion read without prefetching full spans"
   )
   await page.route(
     (url) => url.pathname === `${endpoint}/spans/list`,
-    (route) => {
+    async (route) => {
       const request = route.request()
+      const body = request.postDataJSON() as { spanIds: string[] }
       relationReads.push({
         method: request.method(),
         query: Object.fromEntries(new URL(request.url()).searchParams),
-        body: request.postDataJSON(),
+        body,
       })
-      return fulfill(route, { spans: relations })
+      if (relationReads.length === 2) await releaseLastBatch.promise
+      return fulfill(route, {
+        spans: body.spanIds.map((spanId) => relationsById.get(spanId)),
+      })
     }
   )
   await page.route(
@@ -377,51 +470,76 @@ test("a Hermes Skill links to its companion read without prefetching full spans"
     spaceId,
     agent: scope.agent_product,
     agent_uuid: scope.agent_uuid,
-    traceId: trace.traceId,
-    trace_from: from,
-    trace_to: to,
+    from,
+    to,
   })
-  await page.goto(`/trace?${params}`)
+  await page.goto(`/labs/skill?${params}`)
+  await page
+    .locator("article")
+    .filter({
+      has: page.getByRole("heading", { name: call.name, exact: true }),
+    })
+    .click()
+  const skill = page.getByRole("dialog")
+  await skill.getByRole("tab", { name: "Recent calls", exact: true }).click()
+  const viewTrace = skill.getByRole("link", { name: "View trace", exact: true })
+  await expect(viewTrace).toBeVisible()
+  expect(traceReads).toEqual([])
+  expect(spanReads).toEqual([])
+  expect(relationReads).toEqual([])
+  await viewTrace.click()
 
   const drawer = page.getByTestId("native-trace-detail")
   await expect(
     drawer.getByText(uiText(language, "traceLabels.outlineLoaded"))
   ).toBeVisible()
-  expect(spanReads).toEqual([])
-  expect(relationReads).toEqual([])
-  await drawer
-    .getByTestId("trace-tree-results")
-    .locator(
-      `[data-testid="native-chain-span"][data-span-id="${load.span_id}"]`
-    )
-    .click()
   const detail = drawer.getByTestId("native-span-detail")
   await expect(detail).toHaveAttribute("data-span-id", load.span_id)
   await expect(
     detail.getByText("Weather Skill instructions", { exact: true })
   ).toBeVisible()
   const reference = detail.getByRole("button", { name: filePath })
-  await expect(reference).toBeVisible()
-  await expect(reference).toContainText(
-    uiText(language, "labs.skill.span.fileReadSucceeded")
-  )
-  await expect(detail.getByRole("button", { name: otherPath })).toHaveCount(0)
-  expect(relationReads).toEqual([
-    {
+  await expect.poll(() => relationReads.length).toBe(expectedBatches.length)
+  if (expectedBatches.length > 1) {
+    const lastBatch = page.waitForResponse((response) => {
+      const request = response.request()
+      return (
+        new URL(request.url()).pathname === `${endpoint}/spans/list` &&
+        request.postDataJSON().spanIds.includes(candidateIds.at(-1))
+      )
+    })
+    try {
+      await expect(reference).toHaveCount(0)
+    } finally {
+      releaseLastBatch.resolve()
+    }
+    expect(await (await lastBatch).finished()).toBeNull()
+  }
+  expect(relationReads).toEqual(
+    expectedBatches.map((spanIds) => ({
       method: "POST",
       query: { lookup: "direct", view: "skill_relations" },
-      body: { ...scope, spanIds: [file.span_id, otherFile.span_id] },
-    },
-  ])
+      body: { ...scope, spanIds },
+    }))
+  )
   expect(spanReads.map((url) => url.pathname)).toEqual([loadPath])
 
-  await reference.click()
-  await expect(detail).toHaveAttribute("data-span-id", file.span_id)
-  await expect(detail.getByText(fileBody, { exact: true })).toBeVisible()
-  expect(spanReads.map((url) => url.pathname)).toEqual([
-    loadPath,
-    selectedFilePath,
-  ])
+  if (outcome === "linked") {
+    await expect(reference).toBeVisible()
+    await expect(reference).toContainText(
+      uiText(language, "labs.skill.span.fileReadSucceeded")
+    )
+    await expect(detail.getByRole("button", { name: otherPath })).toHaveCount(0)
+    await reference.click()
+    await expect(detail).toHaveAttribute("data-span-id", file.span_id)
+    await expect(detail.getByText(fileBody, { exact: true })).toBeVisible()
+    expect(spanReads.map((url) => url.pathname)).toEqual([
+      loadPath,
+      selectedFilePath,
+    ])
+  } else {
+    await expect(reference).toHaveCount(0)
+  }
   for (const url of spanReads) {
     expect(Object.fromEntries(url.searchParams)).toMatchObject({
       ...scope,
@@ -430,9 +548,9 @@ test("a Hermes Skill links to its companion read without prefetching full spans"
   }
   expect(traceReads).toHaveLength(1)
   expect(traceReads[0].searchParams.get("allow_outline")).toBe("1")
-  expect(relationReads).toHaveLength(1)
+  expect(relationReads).toHaveLength(expectedBatches.length)
   expect(fixture.unexpected).toEqual([])
-})
+}
 
 for (const recovery of [
   {

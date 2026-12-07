@@ -328,14 +328,16 @@ export interface NativeSpanBatchResponse {
 export function fetchNativeSpanBatch(
   spaceId: string,
   traceId: string,
-  params: NativeSpanBatchParams
+  params: NativeSpanBatchParams,
+  signal?: AbortSignal
 ) {
   const { sourceSystem, skillRelations, ...payload } = params
   const prefix = traceRoutePrefix(sourceSystem)
   const query = skillRelations ? "?lookup=direct&view=skill_relations" : ""
   return api.post<ApiResponse<NativeSpanBatchResponse>>(
     `/spaces/${spaceId}/${prefix}/trace/${traceId}/spans/list${query}`,
-    payload
+    payload,
+    { signal }
   )
 }
 
