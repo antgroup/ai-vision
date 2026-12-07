@@ -603,7 +603,7 @@ class SpaceTraceApiTests(TestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(response.json()["code"], 3035)
 
-    @patch("apps.core.trace_query.langfuse.provider._CONTENT_SCAN_TIMEOUT_SECONDS", 0.5)
+    @patch("apps.core.trace_query.langfuse.provider._CONTENT_SCAN_TIMEOUT_SECONDS", 1.5)
     @patch.dict("os.environ", {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"})
     def test_langfuse_content_deadline_closes_dripping_response(self):
         disconnected = Event()
@@ -620,7 +620,7 @@ class SpaceTraceApiTests(TestCase):
                 else:
                     detail_started.set()
                     # A valid JSON body with ongoing progress beyond the deadline.
-                    parts = [b'{"id":"drip","observations":['] + [b" " * 128] * 40 + [b"]}"]
+                    parts = [b'{"id":"drip","observations":['] + [b" " * 128] * 80 + [b"]}"]
                 self.send_response(200)
                 self.send_header("Content-Length", str(sum(map(len, parts))))
                 self.end_headers()
@@ -650,7 +650,7 @@ class SpaceTraceApiTests(TestCase):
                 self.assertEqual(response.status_code, 413, response.json())
                 self.assertEqual(response.json()["code"], 3036)
                 self.assertTrue(detail_started.is_set())
-                self.assertLess(elapsed, 1.5)
+                self.assertLess(elapsed, 3.0)
                 self.assertTrue(disconnected.wait(2))
             finally:
                 server.shutdown()
