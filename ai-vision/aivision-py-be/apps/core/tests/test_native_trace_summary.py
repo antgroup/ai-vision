@@ -4,7 +4,7 @@ from copy import deepcopy
 import unittest
 
 from apps.core.trace_query.native_query import NativeTraceWindow
-from apps.core.trace_query.semantics.observations import project_trace
+from apps.core.trace_query.semantics.observations import project_native_trace, project_trace
 
 
 def environment_trace(attributes=None, resource=None, *, identifier="trace-1"):
@@ -114,6 +114,36 @@ class NativeEnvironmentTests(unittest.TestCase):
         self.assertEqual(window.traces[0]["environment"], " Prod ")
         self.assertEqual(window.list({"env": "Prod"})["meta"]["totalItems"], 0)
         self.assertEqual(window.list({"env": " Prod "})["meta"]["totalItems"], 1)
+
+    def test_outline_environment_requires_selected_root_evidence(self):
+        detail = environment_trace(resource={"ant.agent.env": "staging"})
+        root = detail["spans"][0]
+        detail["view"] = "outline"
+        detail["spans"].append({
+            **root, "span_id": "child", "parent_span_id": "root",
+            "attributes": {"langfuse.environment": "other"},
+            "outline_environment_evidence": "complete",
+        })
+
+        for marker in (None, "clipped"):
+            with self.subTest(marker=marker):
+                if marker:
+                    root["outline_environment_evidence"] = marker
+                result = project_native_trace(detail, project_id="space")
+                self.assertIsNone(result["environment"])
+                self.assertIsNone(result["environmentSource"])
+                self.assertEqual(next(o for o in result["observations"] if o["id"] == "child")["environment"], "other")
+
+        root["outline_environment_evidence"] = "complete"
+        for attrs, resource, value, source in (
+            ({"langfuse.environment": " production "}, {"ant.agent.env": "staging"},
+             " production ", "attributes.langfuse.environment"),
+            ({}, {"ant.agent.env": "staging"}, "staging", "resource.attributes.ant.agent.env"),
+            ({}, {}, "default", None),
+        ):
+            root.update(attributes=attrs, resource=resource)
+            result = project_native_trace(detail, project_id="space")
+            self.assertEqual((result["environment"], result["environmentSource"]), (value, source))
 
     def test_public_v1_projection_retains_existing_environment_contract(self):
         detail = environment_trace(resource={"ant.agent.env": "prod"})

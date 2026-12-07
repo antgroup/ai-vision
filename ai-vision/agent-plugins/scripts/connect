@@ -418,6 +418,42 @@ def kimi_host_version(host):
     return version
 
 
+def opencode_version_parts(version):
+    match = re.fullmatch(r'(?:opencode\s+)?v?(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?',
+                         version, re.IGNORECASE)
+    return tuple(map(int, match.groups())) if match else None
+
+
+def opencode_host_version(host, root):
+    try:
+        result = subprocess.run([host, '--version'], env=native_env('opencode', root),
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                errors='replace', timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        raise ConnectError('Could not check the OpenCode host version; run opencode --version before installing') from None
+    version = result.stdout.strip()
+    parts = opencode_version_parts(version)
+    if result.returncode or parts is None:
+        raise ConnectError('Could not verify the OpenCode host version; run opencode --version before installing')
+    if parts[0] != 1 and not (2, 4, 3) <= parts < (3, 0, 0):
+        raise ConnectError(f'OpenCode {version.removeprefix("opencode ").removeprefix("v")} is not supported by observ-opencode; use OpenCode 1.x or 2.4.3 or later in the 2.x series')
+    return version
+
+
+def opencode_config_path(root, args):
+    if not args.config_dir and (custom := os.environ.get('OPENCODE_CONFIG')):
+        return Path(custom).expanduser().resolve()
+    return root / 'opencode.json'
+
+
+def opencode_v2_entry_exists(installed):
+    if not (installed / 'dist/opencode-v2.js').is_file():
+        return False
+    exports = read_json(installed / 'package.json').get('exports')
+    server = exports.get('./server') if isinstance(exports, dict) else None
+    return isinstance(server, dict) and server.get('import') == './dist/opencode-v2.js'
+
+
 def host_directory(agent, host_version=None):
     home = Path.home()
     if agent == 'kimi':
@@ -439,7 +475,7 @@ def host_directory(agent, host_version=None):
     defaults = {
         "codex": ("CODEX_HOME", home / ".codex"),
         "claude-code": ("CLAUDE_CONFIG_DIR", home / ".claude"),
-        "opencode": ("OPENCODE_CONFIG_DIR", home / ".config/opencode"),
+        "opencode": ("OPENCODE_CONFIG_DIR", Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config') / 'opencode'),
         "openclaw": ("OPENCLAW_STATE_DIR", home / ".openclaw"),
         "pi": ("PI_CODING_AGENT_DIR", home / ".pi/agent"),
         "dsh": ("DSH_HOME", home / ".dsh"),
@@ -843,11 +879,22 @@ def register_native(args, plugin, root, installed, managed, support, token, tx, 
             events = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd"]
             tx.json(path, config.merge_hooks(config.read_object(path), command, plugin["binary"], events))
     elif agent == "opencode":
-        path = Path(os.environ.get("OPENCODE_CONFIG", str(root / "opencode.json"))).expanduser() if not args.config_dir else root / "opencode.json"
-        tx.watch(path)
-        run(["node", str(support / "register-opencode.mjs"), "--profile", "production", "--config", str(path), "--entry", str(installed / "dist/index.js")], env)
+        version = opencode_version_parts(plugin.get('host_version', ''))
+        v2 = version is not None and version[0] == 2
+        path = opencode_config_path(root, args)
         settings = root / "observ-opencode.json"
+        if v2 and not opencode_v2_entry_exists(installed):
+            raise ConnectError('This observ-opencode artifact has no OpenCode 2.x entry point; update the deployment plugin artifact')
+        tx.watch(path)
+        registrar = (support / "register-opencode.mjs").resolve()
+        command = ["node", str(registrar), "--profile", "production", "--config", str(path),
+                   "--entry", str(installed if v2 else installed / "dist/index.js")]
+        if v2:
+            command += ['--standalone-config', str(settings)]
+        run(command, env)
         tx.json(settings, plugin_config(config.read_object(settings), ingest, token, args.collection_mode))
+        if v2 and not native_registered(agent, root, installed, managed, args, plugin):
+            raise ConnectError('OpenCode 2.x plugin registration is missing; update the deployment installer and plugin artifact')
     elif agent == "openclaw":
         path = Path(os.environ.get("OPENCLAW_CONFIG_PATH", str(root / "openclaw.json"))).expanduser() if not args.config_dir else root / "openclaw.json"
         doc = config.read_object(path)
@@ -956,6 +1003,8 @@ def preflight(args):
     # Run exactly the executable we checked; PATH lookup may otherwise fall
     # through an invalid launcher to a different installed host version.
     plugin = {**plugin, 'host': host}
+    if agent == 'opencode':
+        plugin['host_version'] = opencode_host_version(host, root)
     if minimax_windows:
         host_node, host_entry = minimax_windows_command(host)
         plugin = {**plugin, 'host': host_node, 'host_entry': host_entry}
@@ -1004,7 +1053,7 @@ def install(args):
             print(f"Would install {plugin['name']} {entry['version']} to {root}; collection mode: {args.collection_mode} ({args.collection_mode_source}); no credentials exchanged or files modified")
         return
     env = native_env(agent, root)
-    version = ([plugin['host_version']] if agent in ('kimi', 'minimax-code')
+    version = ([plugin['host_version']] if agent in ('kimi', 'minimax-code', 'opencode')
                else run([plugin['host'], '--version'], env).strip().splitlines())
     if not version:
         raise ConnectError("Host version check failed")
@@ -1238,11 +1287,19 @@ def native_registered(agent, root, installed, managed, args, installation):
         return doc.get('enableTelemetry') is True and doc.get('ingestConfig') == str(managed / 'ingest.json')
 
     if agent == 'opencode':
-        path = Path(os.environ.get('OPENCODE_CONFIG', str(root / 'opencode.json'))).expanduser() if not args.config_dir else root / 'opencode.json'
-        doc = read_json(path)
-        entries = doc.get('plugin', [])
-        registered = any((x[0] if isinstance(x, list) and x else x) in (str(installed / 'dist/index.js'), (installed / 'dist/index.js').as_uri()) for x in entries)
-        return registered and telemetry_enabled(read_json(root / 'observ-opencode.json'))
+        doc = read_json(opencode_config_path(root, args))
+        settings = root / 'observ-opencode.json'
+        version = opencode_version_parts(installation.get('host_version') or '')
+        if version and version[0] == 2:
+            registered = opencode_v2_entry_exists(installed) and any(
+                isinstance(entry, dict) and entry.get('package') == installed.as_uri()
+                and isinstance(entry.get('options'), dict) and entry['options'].get('standaloneConfigPath') == str(settings)
+                for entry in doc.get('plugins', []))
+        else:
+            entry = installed / 'dist/index.js'
+            registered = any((value[0] if isinstance(value, list) and value else value) in (str(entry), entry.as_uri())
+                             for value in doc.get('plugin', []))
+        return registered and telemetry_enabled(read_json(settings))
     if agent == 'openclaw':
         path = Path(os.environ.get('OPENCLAW_CONFIG_PATH', str(root / 'openclaw.json'))).expanduser() if not args.config_dir else root / 'openclaw.json'
         plugins = read_json(path).get('plugins', {})
@@ -1340,6 +1397,12 @@ def installation_status(args):
                 # A shared/explicit directory can outlive a host upgrade.
                 # Requirements come from the current CLI, not the old receipt.
                 registration_record = {**installation, 'host_version': kimi_host_version(host)}
+            except ConnectError as exc:
+                result['issues'].append(str(exc))
+                registration_record = None
+        if agent == 'opencode' and (host := shutil.which('opencode')):
+            try:
+                registration_record = {**installation, 'host_version': opencode_host_version(host, root)}
             except ConnectError as exc:
                 result['issues'].append(str(exc))
                 registration_record = None

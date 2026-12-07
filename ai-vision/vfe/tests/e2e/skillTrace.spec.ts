@@ -270,10 +270,18 @@ test("Skill preview links to successful Codex, OpenCode and framework entry read
   expect(unexpected).toEqual([])
 })
 
-test("a repeated Skill expands in the root preview and opens the selected occurrence directly", async ({
+test("named loads stay separate and their linked entry reads remain navigable without another count", async ({
   page,
 }) => {
-  const firstCall = skillTrace.spans.find((span) => span.span_id === "plain")!
+  const firstCall = {
+    ...trace.spans.find((span) => span.span_id === "plain")!,
+    name: `execute_tool load_skill ${name}`,
+    attributes: {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "load_skill",
+      "gen_ai.skill.name": name,
+    },
+  }
   const secondCall = {
     ...firstCall,
     span_id: "retry",
@@ -281,10 +289,31 @@ test("a repeated Skill expands in the root preview and opens the selected occurr
     start_time_unix_nano: "2026-10-16T00:00:03.000Z",
     end_time_unix_nano: "2026-10-16T00:00:03.100Z",
   }
+  const entryRead = {
+    ...firstCall,
+    span_id: "linked-entry",
+    parent_span_id: firstCall.span_id,
+    name: "read_file",
+    status: { code: "OK", message: "" },
+    links: [{ trace_id: firstCall.trace_id, span_id: firstCall.span_id }],
+    attributes: {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "read_file",
+      "gen_ai.tool.call.arguments": JSON.stringify({
+        path: `skills/${name}/SKILL.md`,
+      }),
+    },
+  }
   await prepare(page)
   const unexpected = await publicTrace(page, {
-    ...skillTrace,
-    spans: [...skillTrace.spans, secondCall],
+    ...trace,
+    spans: [
+      ...trace.spans.map((span) =>
+        span.span_id === "plain" ? firstCall : span
+      ),
+      secondCall,
+      entryRead,
+    ],
   })
   const summary = page.locator("[data-trace-panel=preview] section").filter({
     has: page.getByRole("heading", {
@@ -295,7 +324,8 @@ test("a repeated Skill expands in the root preview and opens the selected occurr
   const cell = summary.getByRole("cell", { name, exact: true })
   await cell.click()
   await expect(summary.locator("[data-skill-call]")).toHaveCount(2)
-  await expect(summary.getByRole("button", { name: /: plain$/ })).toBeVisible()
+  const first = summary.getByRole("button", { name: /: plain$/ })
+  await expect(first).toBeVisible()
   const retry = summary.getByRole("button", { name: /: retry$/ })
   await retry.click()
   const detail = page.getByTestId("native-span-detail")
@@ -311,8 +341,172 @@ test("a repeated Skill expands in the root preview and opens the selected occurr
     .click()
   await expect(retry).toBeVisible()
   await expect(page.locator('[data-trace-panel="process"]')).toBeHidden()
+  await first.click()
+  await expect(detail).toHaveAttribute("data-span-id", firstCall.span_id)
+  await detail.getByRole("button", { name: /^SKILL\.md ·/ }).click()
+  await expect(detail).toHaveAttribute("data-span-id", entryRead.span_id)
   expect(unexpected).toEqual([])
 })
+
+test("a linked Skill load counts once and keeps both spans inspectable", async ({
+  page,
+}, testInfo) => {
+  const read = {
+    ...trace.spans.find((span) => span.span_id === "plain")!,
+    name: "builtin read",
+    attributes: {
+      "gen_ai.span.kind": "TOOL",
+      "gen_ai.tool.name": "read",
+      "gen_ai.tool.call.arguments":
+        '{"path":"/fixture/skills/weather/SKILL.md"}',
+    },
+  }
+  const marker = {
+    ...read,
+    span_id: "skill-load",
+    name: "skill weather",
+    start_time_unix_nano: "2026-10-16T00:00:02.602Z",
+    end_time_unix_nano: "2026-10-16T00:00:02.602Z",
+    attributes: {
+      "gen_ai.span.kind": "TOOL",
+      "agentic.tool.type": "skill",
+      "agentic.tool.name": "weather",
+      "agentic.tool.derived": true,
+    },
+    links: [{ trace_id: read.trace_id, span_id: read.span_id }],
+  }
+  await prepare(page)
+  const unexpected = await publicTrace(
+    page,
+    { ...trace, spans: [trace.spans[0], read, marker] },
+    "OpenClaw"
+  )
+  const summary = page.locator("[data-trace-panel=preview] section").filter({
+    has: page.getByRole("heading", {
+      name: uiText("en-US", "labs.skill.trace.title"),
+      exact: true,
+    }),
+  })
+  const row = summary.getByRole("row").filter({ hasText: "weather" })
+  await expect(row.getByRole("cell", { name: "1", exact: true })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath("linked-skill-load.png") })
+  await row.getByRole("cell", { name: "weather", exact: true }).click()
+  const detail = page.getByTestId("native-span-detail")
+  await expect(detail).toHaveAttribute("data-span-id", read.span_id)
+  await page
+    .locator(`[data-testid=native-chain-span][data-span-id=${marker.span_id}]`)
+    .click()
+  await expect(detail).toHaveAttribute("data-span-id", marker.span_id)
+  expect(unexpected).toEqual([])
+})
+
+for (const { name, args } of [
+  { name: "atc", args: '{"path":"/fixture/skills/atc-cli/SKILL.md"}' },
+  { name: "weather", args: "[REDACTED]" },
+]) {
+  test(`the ${name} catalog name opens its original OpenClaw read`, async ({
+    page,
+  }) => {
+    const read = {
+      ...trace.spans.find((span) => span.span_id === "plain")!,
+      name: "builtin read",
+      status: { code: "OK", message: "" },
+      attributes: {
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.tool.name": "read",
+        "gen_ai.tool.call.id": "call-1",
+        "gen_ai.tool.call.arguments": args,
+        "agentic.tool.type": "builtin",
+        "agentic.tool.duration_ms": 12,
+      },
+    }
+    const marker = {
+      ...read,
+      span_id: "skill-load",
+      name: `skill ${name}`,
+      attributes: {
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.tool.name": "Skill",
+        "gen_ai.tool.call.id": "skill-load-call-1",
+        "agentic.tool.type": "skill",
+        "agentic.tool.name": name,
+        "agentic.tool.raw_name": "read",
+        "agentic.tool.derived": true,
+        "agentic.tool.duration_ms": 0,
+      },
+      links: [{ trace_id: read.trace_id, span_id: read.span_id }],
+    }
+    await prepare(page)
+    const linkedTrace = { ...trace, spans: [trace.spans[0], read, marker] }
+    let unexpected: string[]
+    if (name === "atc") {
+      const fixture = await mcpPage(page, {
+        traceDetail: true,
+        navigate: false,
+      })
+      unexpected = fixture.unexpected
+      await page.route(/\/signoz\/trace\/labs-trace\/detail(?:\?|$)/, (route) =>
+        route.fulfill({ json: { code: 0, data: linkedTrace } })
+      )
+      await page.route("**/labs/skill/configs", (route) =>
+        route.fulfill({
+          json: {
+            code: 0,
+            data: [
+              {
+                name: "atc",
+                description: "Imported ATC catalog description",
+                path: "skills/atc-cli/SKILL.md",
+                source: "skillmd",
+                raw: {},
+                allowedTools: [],
+                license: "",
+                compatibility: "",
+                importedAt: "2026-10-16T00:00:00.000Z",
+              },
+            ],
+          },
+        })
+      )
+      await page.route("**/labs/skill/observations?*", (route) =>
+        route.fulfill({ json: { code: 0, data: { calls: [], skills: [] } } })
+      )
+      await page.goto("/trace?spaceId=space-a&agent=Codex&traceId=labs-trace")
+    } else {
+      unexpected = await publicTrace(page, linkedTrace, "OpenClaw")
+    }
+    const summary = page.locator("[data-trace-panel=preview] section").filter({
+      has: page.getByRole("heading", {
+        name: uiText("en-US", "labs.skill.trace.title"),
+        exact: true,
+      }),
+    })
+    await expect(summary.getByRole("row")).toHaveCount(2)
+    const row = summary.getByRole("row").filter({ hasText: name })
+    await expect(
+      row.getByRole("cell", { name: "1", exact: true })
+    ).toBeVisible()
+    await expect(
+      row.getByRole("cell", { name: "12ms", exact: true })
+    ).toBeVisible()
+    await row.getByRole("cell", { name, exact: true }).click()
+    const detail = page.getByTestId("native-span-detail")
+    await expect(detail).toHaveAttribute("data-span-id", read.span_id)
+    if (name === "atc") {
+      await expect(
+        detail.getByText("skills/atc-cli/SKILL.md").first()
+      ).toBeVisible()
+      await detail
+        .getByRole("button", { name: "View config", exact: true })
+        .click()
+      const config = page.getByRole("dialog", { name: "atc", exact: true })
+      await expect(
+        config.getByText("Imported ATC catalog description", { exact: true })
+      ).toBeVisible()
+    }
+    expect(unexpected).toEqual([])
+  })
+}
 
 test("an empty version history stays hidden without suppressing conflicting Skill evidence", async ({
   page,

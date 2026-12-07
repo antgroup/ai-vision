@@ -180,7 +180,7 @@ export function TraceVerification({
                 {report.coverage?.total === 0
                   ? null
                   : report.usage
-                    ? traceUsageText(report.usage, t)
+                    ? traceUsageText(report.usage, t, i18n.resolvedLanguage)
                     : label("tokensUnknown")}
               </p>
             </div>

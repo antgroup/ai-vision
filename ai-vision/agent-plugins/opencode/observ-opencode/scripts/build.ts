@@ -23,14 +23,14 @@ const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf-8'));
 console.log(`[build] observ-opencode v${pkg.version}`);
 rmSync(join(ROOT, 'dist'), { recursive: true, force: true });
 
-// Step 1: esbuild — bundle src/index.ts → dist/index.js
+// Step 1: esbuild — bundle the OpenCode 1.x and 2.x entry points
 await build({
-  entryPoints: [join(ROOT, 'src/index.ts')],
+  entryPoints: [join(ROOT, 'src/index.ts'), join(ROOT, 'src/opencode-v2.ts')],
   bundle: true,
   platform: 'node',
   target: 'es2022',
   format: 'esm',
-  outfile: join(ROOT, 'dist/index.js'),
+  outdir: join(ROOT, 'dist'),
   sourcemap: true,
   // Some bundled OpenTelemetry dependencies still call CommonJS require()
   // for Node built-ins such as async_hooks. OpenCode Desktop imports plugins
@@ -52,7 +52,7 @@ await build({
   logLevel: 'info',
 });
 
-console.log('[build] Bundle complete → dist/index.js');
+console.log('[build] Bundles complete → dist/index.js and dist/opencode-v2.js');
 
 // Configuration helpers are imported by developers through ./config, never
 // enumerated by the host's exported-function Plugin loader.

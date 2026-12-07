@@ -24,6 +24,12 @@ const javascript = (trace: Trace) =>
   ["javascript", "typescript", "nodejs"].includes(
     trace.sdkLanguage.toLowerCase()
   )
+function rootSpan(trace: Trace) {
+  const root = trace.spans.find((span) => span.spanId === trace.rootSpanId)
+  if (!root)
+    throw new Error(`Missing root span ${trace.rootSpanId} in ${trace.traceId}`)
+  return root
+}
 const groups = [
   {
     name: "Python 5",
@@ -57,8 +63,11 @@ for (const group of groups) {
   }, testInfo) => {
     await openTrace(page, success)
     const root = page.getByTestId("native-trace-root")
-    await assertRenderedIO(root, "input", success.input)
-    await assertRenderedIO(root, "output", success.output)
+    const source = rootSpan(success)
+    expect(source.inputPresent, "Missing root span input").toBe(true)
+    expect(source.outputPresent, "Missing root span output").toBe(true)
+    await assertRenderedIO(root, "input", source)
+    await assertRenderedIO(root, "output", source)
     assertExport(await downloadTrace(page), success)
     await screenshot(page, testInfo, "collected-trace")
     await settleNativeReads(page)
@@ -192,22 +201,8 @@ if (manifest.source === "fake") {
         const panel = await openSpan(page, span)
         expect(wireValue(span.inputWire)).toEqual(span.input)
         expect(wireValue(span.outputWire)).toEqual(span.output)
-        await assertRenderedIO(
-          panel,
-          "input",
-          span.input,
-          span.inputPresent,
-          undefined,
-          span.inputWire
-        )
-        await assertRenderedIO(
-          panel,
-          "output",
-          span.output,
-          span.outputPresent,
-          undefined,
-          span.outputWire
-        )
+        await assertRenderedIO(panel, "input", span)
+        await assertRenderedIO(panel, "output", span)
       }
       await screenshot(page, testInfo, "typed-io")
     })
@@ -216,7 +211,7 @@ if (manifest.source === "fake") {
     }, testInfo) => {
       await openTrace(page, typed)
       assertExport(await downloadTrace(page), typed)
-      const root = typed.spans.find((span) => span.spanId === typed.rootSpanId)!
+      const root = rootSpan(typed)
       expect(Object.keys(root.metadata || {}).length).toBeGreaterThan(0)
       const panel = await openSpan(page, root)
       const modes = page.getByTestId("trace-content-modes")
@@ -280,14 +275,7 @@ if (manifest.source === "fake") {
         })
         const panel = await openSpan(page, generation!)
         expect(wireValue(generation!.outputWire)).toEqual(generation!.output)
-        await assertRenderedIO(
-          panel,
-          "output",
-          generation!.output,
-          generation!.outputPresent,
-          undefined,
-          generation!.outputWire
-        )
+        await assertRenderedIO(panel, "output", generation!)
         assertExport(await downloadTrace(page), trace)
         await screenshot(page, testInfo, scenario)
       })
@@ -361,8 +349,11 @@ if (manifest.source === "fake") {
     }, testInfo) => {
       await openTrace(page, trace)
       const root = page.getByTestId("native-trace-root")
-      await assertRenderedIO(root, "input", trace.input)
-      await assertRenderedIO(root, "output", trace.output)
+      const source = rootSpan(trace)
+      expect(source.inputPresent, "Missing root span input").toBe(true)
+      expect(source.outputPresent, "Missing root span output").toBe(true)
+      await assertRenderedIO(root, "input", source)
+      await assertRenderedIO(root, "output", source)
       assertExport(await downloadTrace(page), trace)
       await screenshot(page, testInfo, scenario)
     })
@@ -458,11 +449,10 @@ if (manifest.source === "fake") {
     page,
   }, testInfo) => {
     await openTrace(page, direct)
-    await assertRenderedIO(
-      page.getByTestId("native-trace-root"),
-      "output",
-      direct.output
-    )
+    const root = page.getByTestId("native-trace-root")
+    const source = rootSpan(direct)
+    expect(source.outputPresent, "Missing root span output").toBe(true)
+    await assertRenderedIO(root, "output", source)
     assertExport(await downloadTrace(page), direct)
     await screenshot(page, testInfo, "nvidia-python-direct")
   })

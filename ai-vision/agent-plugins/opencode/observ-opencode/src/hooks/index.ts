@@ -36,6 +36,7 @@ import type {
   EventMessageUpdated,
   EventMessagePartUpdated,
   EventCommandExecuted,
+  EventSkillLoaded,
   EventSessionError,
   EventSessionCompacted,
   SessionState,
@@ -160,7 +161,7 @@ export function createHooks(
   runtime: TelemetryRuntime,
   config: ObservOpencodeConfig,
   options: { turnCounterStore?: TurnCounterStore; isSkillCommand?: (command: string) => Promise<boolean> },
-): Record<string, unknown> {
+) {
   log('createHooks called with:', JSON.stringify({
     tracesEnabled: runtime.tracesEnabled,
     metricsEnabled: runtime.metricsEnabled,
@@ -333,6 +334,35 @@ export function createHooks(
     }
   };
 
+  const recordSkillSpan = (ctx: HookContext, skill: {
+    sessionID: string; name: string; callId: string; startedAt: number; endedAt: number;
+    parentContext: ReturnType<typeof context.active>; chatId?: string; args?: string;
+  }): void => {
+    const { sessionID, name, callId, startedAt, endedAt, parentContext, chatId, args } = skill;
+    const span = startSpanAntToolSpan(ctx.runtime.tracer, `skill ${name}`, { startTime: new Date(startedAt) }, parentContext);
+    span.setAttributes({
+      [SpanAntToolAttributes.GEN_AI_SPAN_KIND]: 'TOOL',
+      [SpanAntToolAttributes.GEN_AI_TOOL_NAME]: `skill ${name}`,
+      [SpanAntToolAttributes.GEN_AI_TOOL_CALL_ID]: callId,
+      'gen_ai.operation.name': 'execute_tool',
+      'agentic.tool.type': 'skill',
+      'agentic.tool.name': name,
+      'agentic.tool.id': `skill__${name}`,
+      'ant.username': ctx.resolveUsername(),
+      'user.id': ctx.resolveUsername(),
+      'gen_ai.tool.call.arguments': args ? redactInPrivacy(config, args) : '{}',
+      'gen_ai.tool.call.result': '',
+      'agentic.tool.duration_ms': endedAt - startedAt,
+      ...(sessionID ? { 'gen_ai.conversation.id': sessionID } : {}),
+      ...(chatId ? { 'gen_ai.chat.id': chatId } : {}),
+    });
+    span.setStatus({ code: SpanStatusCode.OK });
+    span.end(new Date(endedAt));
+    const activeTurn = getActiveTurn(sessionID);
+    if (activeTurn) addToolTraceTag(activeTurn, 'skill', name);
+    log(`Skill span created: skill ${name} (parentTurn=${chatId ? 'yes' : 'standalone'})`);
+  };
+
   const handleCommandExecuted = (ctx: HookContext, event: EventCommandExecuted): void => {
     try {
       const { name: commandName, sessionID, arguments: args, messageID, __observedAt } = event.properties;
@@ -345,7 +375,7 @@ export function createHooks(
       const activeTurn = getActiveTurn(sessionID);
       const sessionState = sessionMap.get(sessionID);
       const commandCallId = messageID ? `skill__${messageID}` : undefined;
-      if (commandCallId && sessionState?.completedCommandCallIds.has(commandCallId)) {
+      if (commandCallId && sessionState?.completedSkillCallIds.has(commandCallId)) {
         log(`Skipping duplicate command.executed: callID=${commandCallId}`);
         return;
       }
@@ -384,44 +414,12 @@ export function createHooks(
         : pending.turnStartedAt + 1;
       const startedAt = Math.max(rawStart, minimumChildStart);
       const endedAt = Math.max(startedAt, associatedTurnEnd ?? observedEnd);
-      const skillSpan = startSpanAntToolSpan(
-        ctx.runtime.tracer,
-        `skill ${commandName}`,
-        { startTime: new Date(startedAt) },
-        parentCtx,
-      );
-      skillSpan.setAttribute(SpanAntToolAttributes.GEN_AI_SPAN_KIND, 'TOOL');
-      skillSpan.setAttribute(SpanAntToolAttributes.GEN_AI_TOOL_NAME, `skill ${commandName}`);
-      skillSpan.setAttribute('gen_ai.operation.name', 'execute_tool');
-      skillSpan.setAttribute('agentic.tool.type', 'skill');
-      skillSpan.setAttribute('agentic.tool.name', commandName);
-      skillSpan.setAttribute('agentic.tool.id', `skill__${commandName}`);
-      skillSpan.setAttribute('ant.username', ctx.resolveUsername());
-      skillSpan.setAttribute('user.id', ctx.resolveUsername());
-      if (sessionID) {
-        skillSpan.setAttribute('gen_ai.conversation.id', sessionID);
-      }
       const chatId = associatedTurnId;
-      if (chatId) {
-        skillSpan.setAttribute('gen_ai.chat.id', chatId);
-      }
       const resolvedCallId = commandCallId
         ?? `skill__${sessionID || 'unknown_session'}__${chatId || 'no_turn'}__${pending.sequence}__${commandName}`;
-      skillSpan.setAttribute(SpanAntToolAttributes.GEN_AI_TOOL_CALL_ID, resolvedCallId);
-      // Required by tool_span.rego — always set (empty when no args)
-      skillSpan.setAttribute('gen_ai.tool.call.arguments', args ? redactInPrivacy(config, args) : '{}');
-      // Required by tool_span.rego — skills have no output, set empty string
-      skillSpan.setAttribute('gen_ai.tool.call.result', '');
-      skillSpan.setAttribute('agentic.tool.duration_ms', endedAt - startedAt);
-      skillSpan.end(new Date(endedAt));
-      if (commandCallId) sessionState?.completedCommandCallIds.add(commandCallId);
-
-      // Trace-level tags for skill commands
-      if (activeTurn) {
-        addToolTraceTag(activeTurn, 'skill', commandName);
-      }
-
-      log(`Skill span created: skill ${commandName} (parentTurn=${chatId ? 'yes' : 'standalone'})`);
+      recordSkillSpan(ctx, { sessionID, name: commandName, callId: resolvedCallId,
+        startedAt, endedAt, parentContext: parentCtx, chatId, args });
+      if (commandCallId) sessionState?.completedSkillCallIds.add(commandCallId);
     } catch (error) {
       log(`Error in command.executed handler: ${error}`);
     }
@@ -614,6 +612,17 @@ export function createHooks(
       case 'command.executed':
         handleCommandExecuted(ctx, event as EventCommandExecuted);
         break;
+      case 'observ-opencode.skill.loaded': {
+        const { name, callId, timestamp } = (event as EventSkillLoaded).properties;
+        if (!ctx.runtime.tracesEnabled || !name.trim() || name === REDACTED) break;
+        const session = ensureSessionState(ctx, sessionId);
+        if (session.completedSkillCallIds.has(callId)) break;
+        const turn = getActiveTurn(sessionId);
+        recordSkillSpan(ctx, { sessionID: sessionId, name, callId, startedAt: timestamp, endedAt: timestamp,
+          parentContext: turn?.turnContext ?? context.active(), chatId: turn?.turnId });
+        session.completedSkillCallIds.add(callId);
+        break;
+      }
       case 'session.error': {
         // Rule 7: capture SDK error from session.error event onto active turn
         const errEvent = event as EventSessionError;
@@ -797,10 +806,11 @@ export function createHooks(
     ) => handleToolExecuteBefore(ctx, input, output),
     'tool.execute.after': async (
       input: { tool: string; sessionID: string; callID: string; args: unknown },
-      output: { title: string; output: string; metadata: unknown },
+      output: { title?: string; output: string; metadata: unknown },
       replayedSkillName?: string,
+      source?: 'v1' | 'v2',
     ): Promise<void> => {
-      await handleToolExecuteAfter(ctx, input, output, replayedSkillName);
+      await handleToolExecuteAfter(ctx, input, output, replayedSkillName, source);
       if (input.tool !== 'task' || !output.metadata || typeof output.metadata !== 'object') return;
       const metadata = output.metadata as Record<string, unknown>;
       const childSessionId = [metadata.sessionId, metadata.sessionID]

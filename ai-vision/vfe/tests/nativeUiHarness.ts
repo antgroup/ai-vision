@@ -36,7 +36,10 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     },
     "@/i18n": { isChineseLocale: () => false },
     "@tanstack/react-query": {
-      useQueryClient: () => ({ removeQueries: () => {} }),
+      useQueryClient: () => ({
+        getQueryData: () => undefined,
+        removeQueries: () => {},
+      }),
       useQuery: () => ({ isLoading: false, error: null, refetch: () => {} }),
     },
     "react-markdown": { default: "markdown" },
@@ -289,6 +292,9 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./spanUsage": "components/traces-otel/spanUsage.ts",
     "./spanKind": "components/traces-otel/spanKind.ts",
     "./traceUsage": "components/traces-otel/traceUsage.ts",
+    "./CompactTraceUsage": "components/traces-otel/CompactTraceUsage.tsx",
+    "@/components/traces-otel/CompactTraceUsage":
+      "components/traces-otel/CompactTraceUsage.tsx",
     "@/components/traces-otel/traceUsage":
       "components/traces-otel/traceUsage.ts",
     "@/lib/clipboard": "lib/clipboard.ts",
@@ -323,6 +329,12 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "../../traces/shared/longJsonString":
       "components/traces/shared/longJsonString.ts",
     "./traceJson": "components/traces/shared/traceJson.ts",
+    "./hermesTurnNotes": "components/traces/shared/hermesTurnNotes.ts",
+    "./hermesTurnNotes.ts": "components/traces/shared/hermesTurnNotes.ts",
+    "../traces/shared/hermesTurnNotes.ts":
+      "components/traces/shared/hermesTurnNotes.ts",
+    "@/components/traces/shared/hermesTurnNotes":
+      "components/traces/shared/hermesTurnNotes.ts",
     "@/components/traces/shared/traceMediaProjection":
       "components/traces/shared/traceMediaProjection.ts",
     "@/components/traces/shared/traceExport":

@@ -72,6 +72,7 @@ function setup(sourceSpans = spans, runEffects = false) {
     },
     useMemo: (fn: () => unknown) => fn(),
     useCallback: (fn: unknown) => fn,
+    useLayoutEffect: () => {},
     useEffect(effect: () => unknown, deps?: readonly unknown[]) {
       const index = effectCursor++
       const previous = dependencies[index]

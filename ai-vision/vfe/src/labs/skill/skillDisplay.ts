@@ -9,6 +9,9 @@ import type { OTelSpan } from "@/components/traces-otel/types"
 import { ARGUMENT_KEYS } from "@/labs/mcp/mcpDisplay"
 
 const HERMES_RELAY_SKILL_VIEW = "hermes_relay_skill_view"
+// The direct skill_relations handler accepts at most 24 IDs per request.
+export const HERMES_SKILL_RELATION_BATCH_SIZE = 24
+const MAX_HERMES_SKILL_RELATION_BATCHES = 4
 
 export interface SkillSpanInfo {
   name: string | null
@@ -708,20 +711,16 @@ export function resolveSkillSpanInfo(
   if (text(attrs, "agentic.tool.type")?.toLowerCase() === "skill") {
     if (isFallbackInvocation(attrs)) return null
     return {
-      name:
-        text(attrs, "agentic.tool.name") ??
-        text(attrs, "gen_ai.skill.name") ??
-        text(attrs, "agentic.skill.name"),
+      name: reportedSkillName(attrs),
       id: text(attrs, "agentic.tool.id"),
       derived: isTrue(attrs["agentic.tool.derived"]),
     }
   }
-  // Native: aicoder-style storage columns.
-  const storedName = text(attrs, "agentic.skill.name")
-  if (storedName) {
+  const reportedName = reportedSkillName(attrs)
+  if (reportedName) {
     if (isFallbackInvocation(attrs)) return null
     return {
-      name: storedName,
+      name: reportedName,
       id: text(attrs, "agentic.skill.id"),
       derived: false,
     }
@@ -795,6 +794,7 @@ const SKILL_FALLBACK_SOURCES = new Set(["command_path_fallback"])
 function isFallbackInvocation(attrs: Record<string, unknown>): boolean {
   const source = text(attrs, "agentic.skill.invocation.source")
   if (source) return SKILL_FALLBACK_SOURCES.has(source)
+  if (otelSkillLoadName(attrs)) return false
   for (const key of ARGUMENT_KEYS) {
     const value = attrs[key]
     if (typeof value !== "string" || !value.trim()) continue
@@ -811,7 +811,7 @@ function isFallbackInvocation(attrs: Record<string, unknown>): boolean {
 }
 
 /**
- * Name from the plugin's own report (recognition branches 1 and 2 only).
+ * Name from an explicit Skill report, including OpenTelemetry loads.
  * Native records are authoritative — except command-path fallbacks, whose
  * arguments carry no command text to re-judge; they re-enter through the
  * gated shape branch on the exec TOOL span instead. Never consult the
@@ -822,17 +822,29 @@ export function nativeSkillName(
   attrs: Record<string, unknown> | undefined
 ): string | null {
   if (!attrs) return null
-  let name: string | null = null
+  const name = reportedSkillName(attrs)
+  if (!name || isFallbackInvocation(attrs)) return null
+  return name
+}
+
+function reportedSkillName(attrs: Record<string, unknown>): string | null {
   if (text(attrs, "agentic.tool.type")?.toLowerCase() === "skill") {
-    name =
+    return (
       text(attrs, "agentic.tool.name") ??
       text(attrs, "gen_ai.skill.name") ??
       text(attrs, "agentic.skill.name")
-  } else {
-    name = text(attrs, "agentic.skill.name")
+    )
   }
-  if (!name || isFallbackInvocation(attrs)) return null
-  return name
+  return text(attrs, "agentic.skill.name") ?? otelSkillLoadName(attrs)
+}
+
+function otelSkillLoadName(attrs: Record<string, unknown>): string | null {
+  if (
+    attrs["gen_ai.operation.name"] === "execute_tool" &&
+    attrs["gen_ai.tool.name"] === "load_skill"
+  )
+    return text(attrs, "gen_ai.skill.name")
+  return null
 }
 
 type SkillOutcomeSpan = Pick<OTelSpan, "attributes" | "resource" | "status">
@@ -964,7 +976,7 @@ function skillReadOutcome(
   output: unknown
 ): "ok" | "error" | "unknown" | null {
   const attrs = span.attributes ?? {}
-  if (!isSkillToolSpan(attrs)) return null
+  if (otelSkillLoadName(attrs) || !isSkillToolSpan(attrs)) return null
   const codexShell = isCodexShell(span, attrs)
   const shell = isSkillShell(span, attrs)
   const reported = nativeSkillName(attrs)
@@ -1161,15 +1173,14 @@ export function resolveSkillDetailFields(
   attrs: Record<string, unknown>,
   linkedSkillName?: string
 ): SkillDetailFields | null {
-  const info =
-    resolveSkillSpanInfo(attrs) ??
-    (linkedSkillName
-      ? { name: linkedSkillName, id: null, derived: true }
-      : null)
+  const own = resolveSkillSpanInfo(attrs)
+  const info = linkedSkillName
+    ? { name: linkedSkillName, id: own?.id ?? null, derived: true }
+    : own
   if (!info) return null
   const matchedEntry = info.derived ? inferredSkillEntry(attrs) : null
   const entryReadPath =
-    matchedEntry && matchedEntry.name === info.name
+    matchedEntry && (linkedSkillName || matchedEntry.name === info.name)
       ? safeSkillFilePath(matchedEntry.path)
       : linkedSkillName
         ? "SKILL.md"
@@ -1246,16 +1257,11 @@ interface SkillRelatedSpans {
 }
 
 function spansLinked(first: OTelSpan, second: OTelSpan): boolean {
-  const targets = (source: OTelSpan, target: OTelSpan) =>
-    source.links?.some((link) => {
-      if (!link || typeof link !== "object") return false
-      const value = link as Record<string, unknown>
-      return (
-        (value.trace_id ?? value.traceId) === target.trace_id &&
-        (value.span_id ?? value.spanId) === target.span_id
-      )
-    })
-  return Boolean(targets(first, second) || targets(second, first))
+  return (
+    first.trace_id === second.trace_id &&
+    (skillLinkTargetIds(first).has(second.span_id) ||
+      skillLinkTargetIds(second).has(first.span_id))
+  )
 }
 
 function linkedSkillSpans(span: OTelSpan, traceSpans: OTelSpan[]) {
@@ -1291,7 +1297,55 @@ function hermesSkillLoadNames(span: OTelSpan) {
     : [name]
 }
 
-function linkedEntryRead(span: OTelSpan, call: OTelSpan, name: string) {
+function producerLinksRead(
+  span: OTelSpan,
+  call: OTelSpan,
+  traceSpans: OTelSpan[],
+  sourceCallId: string
+) {
+  return (
+    span.trace_id === call.trace_id &&
+    resolveProducerRead(call, sourceCallId, (id) =>
+      id === span.span_id
+        ? span
+        : traceSpans.find(
+            (candidate) =>
+              candidate.span_id === id && candidate.trace_id === call.trace_id
+          )
+    ) === span
+  )
+}
+
+export function hermesSkillRelationCandidates(
+  span: OTelSpan,
+  outline: OTelSpan[]
+): OTelSpan[] {
+  if (!span.parent_span_id || !hermesSkillLoadNames(span).length) return []
+  const candidates = outline.filter(
+    (item) =>
+      item.span_id !== span.span_id &&
+      item.trace_id === span.trace_id &&
+      item.parent_span_id === span.parent_span_id &&
+      (rawToolName(item.attributes ?? {}) ?? item.name.toLowerCase()) ===
+        "skill_view"
+  )
+  // Bound the selected call to four reads (96 candidates). Above that budget,
+  // omit inferred relations because ownership depends on the entire sibling set.
+  return candidates.length <=
+    HERMES_SKILL_RELATION_BATCH_SIZE * MAX_HERMES_SKILL_RELATION_BATCHES
+    ? candidates
+    : []
+}
+
+function linkedEntryRead(
+  span: OTelSpan,
+  call: OTelSpan,
+  name: string,
+  traceSpans: OTelSpan[]
+) {
+  const sourceCallId = producerReadCallId(call.attributes ?? {})
+  if (sourceCallId && producerLinksRead(span, call, traceSpans, sourceCallId))
+    return true
   const attrs = span.attributes ?? {}
   const owner = reportedFileOwner(attrs)
   const action = attrs["agentic.skill.file.action"]
@@ -1307,6 +1361,7 @@ function linkedEntryRead(span: OTelSpan, call: OTelSpan, name: string) {
   if (inferred) return inferred.name === name
   if (action === "read" && resource === "SKILL.md" && !nativeSkillName(attrs))
     return true
+  if (sourceCallId) return false
 
   const callAttrs = call.attributes ?? {}
   const loadId = text(callAttrs, "gen_ai.tool.call.id")
@@ -1332,6 +1387,22 @@ export function resolveSkillSpanDetail(
 ) {
   const attrs = span.attributes ?? {}
   const own = resolveSkillDetailFields(attrs)
+  const sourceCallId = text(attrs, "gen_ai.tool.call.id")
+  if (sourceCallId && isProducerRead(span, sourceCallId)) {
+    const catalogNames = new Set<string>()
+    for (const call of linkedSkillSpans(span, traceSpans)) {
+      const name = nativeSkillName(call.attributes)
+      if (
+        name &&
+        producerReadCallId(call.attributes ?? {}) === sourceCallId &&
+        producerLinksRead(span, call, traceSpans, sourceCallId)
+      ) {
+        catalogNames.add(name)
+      }
+    }
+    if (catalogNames.size === 1)
+      return resolveSkillDetailFields(attrs, [...catalogNames][0])
+  }
   if (own) return own
   const names = new Set<string>()
   for (const call of linkedSkillSpans(span, traceSpans)) {
@@ -1339,7 +1410,7 @@ export function resolveSkillSpanDetail(
     if (
       name &&
       !resolveSkillDetailFields(call.attributes ?? {})?.entryReadPath &&
-      linkedEntryRead(span, call, name)
+      linkedEntryRead(span, call, name, traceSpans)
     ) {
       names.add(name)
     }
@@ -1369,14 +1440,14 @@ export function resolveSkillRelatedSpans(
             nativeSkillName(candidate.attributes) === name &&
             !resolveSkillDetailFields(candidate.attributes ?? {})
               ?.entryReadPath &&
-            linkedEntryRead(span, candidate, name)
+            linkedEntryRead(span, candidate, name, traceSpans)
         ) ?? null)
       : null
   const read =
     !isEntryRead && name
       ? (linked.find(
           (candidate) =>
-            linkedEntryRead(candidate, span, name) &&
+            linkedEntryRead(candidate, span, name, traceSpans) &&
             resolveSkillSpanDetail(candidate, traceSpans)?.info.name === name
         ) ?? null)
       : null
@@ -1488,6 +1559,7 @@ function skillFileCandidate(
 export interface CountedSkillSpans<T> {
   /** Skill spans that carry the usage count, in input order. */
   counted: T[]
+  linkedNames: Map<T, string>
   /** Failed reads kept as evidence outside usage metrics. */
   failedReads: T[]
   /** Skill names with a native, non-derived report anywhere in the window. */
@@ -1525,26 +1597,105 @@ function intervalsOverlap(
   return aStart <= bEnd && bStart <= aEnd
 }
 
+function producerReadCallId(attrs: Record<string, unknown>): string | null {
+  const callId = text(attrs, "gen_ai.tool.call.id")
+  const prefix = "skill-load-"
+  return attrs["gen_ai.tool.name"] === "Skill" &&
+    attrs["agentic.tool.raw_name"] === "read" &&
+    callId?.startsWith(prefix)
+    ? callId.slice(prefix.length) || null
+    : null
+}
+
+function hasSuccessfulOutcome(span: SkillOutcomeSpan) {
+  return (
+    resolveToolSpanOutcome(
+      span,
+      span.attributes?.["gen_ai.tool.call.result"] ??
+        span.attributes?.["langfuse.observation.output"]
+    ) === "ok"
+  )
+}
+
+function isProducerRead(span: SkillOutcomeSpan, sourceCallId: string) {
+  const attrs = span.attributes
+  return (
+    attrs?.["gen_ai.span.kind"] === "TOOL" &&
+    attrs["gen_ai.tool.name"] === "read" &&
+    attrs["agentic.tool.type"] === "builtin" &&
+    attrs["gen_ai.tool.call.id"] === sourceCallId &&
+    hasSuccessfulOutcome(span)
+  )
+}
+
+type SkillLinkedSpan = SkillOutcomeSpan &
+  Partial<Pick<OTelSpan, "trace_id" | "span_id" | "links">>
+
+function skillLinkTargetIds(marker: SkillLinkedSpan): Set<string> {
+  const targets = new Set<string>()
+  if (!marker.trace_id || !Array.isArray(marker.links)) return targets
+  for (const link of marker.links) {
+    if (!link || typeof link !== "object") continue
+    const value = link as Record<string, unknown>
+    const id = value.span_id || value.spanId
+    if (
+      (value.trace_id || value.traceId) === marker.trace_id &&
+      typeof id === "string" &&
+      id &&
+      id !== marker.span_id
+    ) {
+      targets.add(id)
+    }
+  }
+  return targets
+}
+
+function resolveProducerRead<T extends SkillLinkedSpan>(
+  marker: T,
+  sourceCallId: string,
+  find: (id: string) => T | undefined
+): T | null {
+  if (
+    !isTrue(marker.attributes?.["agentic.tool.derived"]) ||
+    !hasSuccessfulOutcome(marker)
+  )
+    return null
+  let read: T | null = null
+  for (const id of skillLinkTargetIds(marker)) {
+    const candidate = find(id)
+    if (!candidate || !isProducerRead(candidate, sourceCallId)) continue
+    if (read) return null
+    read = candidate
+  }
+  return read
+}
+
 /**
- * Usage merge over one window (mirrors the backend scan): each confirmed read
- * counts as one use, and a native period overlapping those reads
- * is the same usage (the plugin derives that period from the first read),
- * so it merges into the reads instead of counting twice. A native period
- * with no reads of its own still counts once. Recognition itself — tree
- * chips — is unaffected; only the counted list changes.
+ * Usage merge mirrors the backend scan without modifying either source span.
  */
 export function resolveCountedSkillSpans<
-  T extends SkillOutcomeSpan & {
+  T extends SkillLinkedSpan & {
     start_time_unix_nano?: string | null
     end_time_unix_nano?: string | null
   },
 >(spans: T[]): CountedSkillSpans<T> {
   const failedReads: T[] = []
   const derivedIntervals = new Map<string, [number, number][]>()
-  const recognized = []
+  const spansByTrace = new Map<string, Map<string, T>>()
+  const namedLoads = new Set<T>()
+  const recognized = new Map<
+    T,
+    { name: string; derived: boolean; native: boolean }
+  >()
   for (const span of spans) {
+    if (span.trace_id && span.span_id) {
+      const byId = spansByTrace.get(span.trace_id) ?? new Map<string, T>()
+      byId.set(span.span_id, span)
+      spansByTrace.set(span.trace_id, byId)
+    }
     const attrs = span.attributes
-    const info = attrs ? resolveSkillSpanInfo(attrs) : null
+    if (!attrs) continue
+    const info = resolveSkillSpanInfo(attrs)
     if (!info?.name) continue
     const usage = resolveSkillUsage(span, info.name)
     if (usage === "failedRead") {
@@ -1553,28 +1704,109 @@ export function resolveCountedSkillSpans<
     }
     if (usage === "unconfirmed") continue
     const native = Boolean(nativeSkillName(attrs))
-    recognized.push({ span, name: info.name, derived: info.derived, native })
+    recognized.set(span, { name: info.name, derived: info.derived, native })
+    if (native && otelSkillLoadName(attrs) === info.name) namedLoads.add(span)
+  }
+
+  const mergedMarkers = new Set<T>()
+  const linkedNames = new Map<T, string>()
+  for (const [marker, { name, derived, native }] of recognized) {
+    if (
+      !native ||
+      !derived ||
+      namedLoads.has(marker) ||
+      !marker.trace_id ||
+      !Array.isArray(marker.links)
+    )
+      continue
+    const byId = spansByTrace.get(marker.trace_id)
+    const sourceCallId = producerReadCallId(marker.attributes ?? {})
+    if (sourceCallId) {
+      const read = resolveProducerRead(marker, sourceCallId, (id) =>
+        byId?.get(id)
+      )
+      if (read) {
+        mergedMarkers.add(marker)
+        linkedNames.set(read, name)
+      }
+      continue
+    }
+    const matches = new Set<T>()
+    for (const id of skillLinkTargetIds(marker)) {
+      const read = byId?.get(id)
+      if (!read) continue
+      const info = recognized.get(read)
+      if (
+        info &&
+        !info.native &&
+        info.name === name &&
+        hasSuccessfulOutcome(read)
+      )
+        matches.add(read)
+    }
+    if (matches.size === 1) mergedMarkers.add(marker)
+  }
+
+  for (const [read, name] of linkedNames) {
+    recognized.set(read, { name, derived: true, native: false })
+  }
+  const ownedEntries = new Set<T>()
+  for (const load of namedLoads) {
+    if (!load.trace_id) continue
+    const byId = spansByTrace.get(load.trace_id)
+    const name = recognized.get(load)?.name
+    for (const id of skillLinkTargetIds(load)) {
+      const entry = byId?.get(id)
+      const info = entry && recognized.get(entry)
+      if (entry && info && !info.native && info.name === name)
+        ownedEntries.add(entry)
+    }
+  }
+  for (const [span, { name, native }] of recognized) {
     if (native) continue
-    const intervals = derivedIntervals.get(info.name) ?? []
+    const byId = span.trace_id && spansByTrace.get(span.trace_id)
+    if (byId && namedLoads.size && !ownedEntries.has(span)) {
+      for (const id of skillLinkTargetIds(span)) {
+        const load = byId.get(id)
+        if (
+          load &&
+          namedLoads.has(load) &&
+          recognized.get(load)?.name === name
+        ) {
+          ownedEntries.add(span)
+          break
+        }
+      }
+    }
+    if (ownedEntries.has(span)) continue
+    const intervals = derivedIntervals.get(name) ?? []
     intervals.push(spanIntervalMs(span))
-    derivedIntervals.set(info.name, intervals)
+    derivedIntervals.set(name, intervals)
   }
   const counted: T[] = []
   const nativeSeen = new Set<string>()
-  for (const { span, name, derived, native } of recognized) {
+  for (const span of spans) {
+    const info = recognized.get(span)
+    if (!info || mergedMarkers.has(span) || ownedEntries.has(span)) continue
+    const { name, derived, native } = info
     if (native) {
       if (!derived) nativeSeen.add(name)
-      // Covered by a read of the same skill → same usage, drop the period.
       if (
-        (derivedIntervals.get(name) ?? []).some((interval) =>
-          intervalsOverlap(spanIntervalMs(span), interval)
+        !namedLoads.has(span) &&
+        !(derived && Array.isArray(span.links) && span.links.length)
+      ) {
+        const interval = spanIntervalMs(span)
+        if (
+          (derivedIntervals.get(name) ?? []).some((readInterval) =>
+            intervalsOverlap(interval, readInterval)
+          )
         )
-      )
-        continue
+          continue
+      }
     }
     counted.push(span)
   }
-  return { counted, failedReads, nativeSeen }
+  return { counted, linkedNames, failedReads, nativeSeen }
 }
 
 export interface SkillMarkdownParts {

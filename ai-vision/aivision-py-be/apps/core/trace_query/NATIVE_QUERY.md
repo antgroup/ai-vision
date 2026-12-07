@@ -24,7 +24,13 @@ does not promise that every physical column is publicly queryable.
   metadata merges keys in the same order. Root observation values are fallbacks
   only when the corresponding explicit trace value is absent; explicit empty,
   false, zero and null IO remain intact. This does not change collector resource
-  identity, root selection or observation IO.
+  identity, root selection or observation IO. Native detail `semantics.userId`
+  and `semantics.tags` use these trace updates. The detail response carries
+  string user IDs verbatim and encodes numeric and boolean IDs as text.
+  Structured IDs produce null. Tag labels accept strings and string arrays,
+  including their JSON encoding. Outlines retain bounded
+  reported user and tag values. Deriving or removing Skill tags from tool
+  arguments and results requires a full detail or preview with those bodies.
 - Native `environment` is a trace-level field resolved only from the selected
   root. Nonblank string values use this precedence: root span
   `langfuse.environment`, `deployment.environment.name`, `deployment.environment`,
@@ -33,12 +39,29 @@ does not promise that every physical column is publicly queryable.
   skipped; when none is reported the value is `default`. Nonblank values retain
   their exact spelling and whitespace. `environmentSource` identifies the selected
   raw attribute path, or is null for the fallback; `rootObservationId` identifies
-  its observation. Child observations resolve their own environment independently
+  its observation. A bounded outline returns null for both environment fields when
+  storage cannot verify the root aliases, including older outlines or a clipped
+  environment value. A complete body still resolves the original attributes.
+  Child observations resolve their own environment independently
   and do not supply a trace fallback. The native list row, detail `semantics`,
   `environment` filter, `env` shortcut and `facets.env` use this same root value.
   Raw attribute/resource fields retain their original values and any/all-observation
   predicate scope. Existing stored resource representations are resolved at read
   time. The public Langfuse v1 facade retains its existing environment projection.
+- Hermes Relay runtime turn scopes (`hermes.relay.schema_version` =
+  `hermes.relay.runtime.v1`) report runtime `cwd`/outcome values rather than
+  conversation IO. When no explicit Langfuse trace IO exists, the latest
+  `hermes.turn` supplies canonical IO from its primary logical-call descendants:
+  the latest user message and the last completed call's last assistant message.
+  Tool-call-only or unavailable replies stay unknown/empty; no previous turn's
+  response is substituted. Auxiliary calls and nested delegated turns do not
+  supply the selected turn's IO. The canonical root identifies the latest turn,
+  with `rootSelectionReason=hermes_turn`; `semantics.ioSources` names the actual
+  OpenInference message-bearing model span. Runtime attributes and all original
+  spans remain unchanged in raw views. Stored Trace IDs are never split or
+  rewritten; Hermes owns per-turn segmentation through its session-segments
+  configuration. The display-only skills-index notice is removed from user
+  input without rewriting its reported message.
 - Canonical IO, usage summaries and environment are trace-level fields. Other
   observation/resource fields project the first non-null value, preferring the canonical root then
   stable observation order. Positive filters match any observation per
@@ -56,6 +79,11 @@ does not promise that every physical column is publicly queryable.
 - Canonical usage and costs come from `semantics/usage.py`. Null is unknown,
   zero is a reported zero. Coverage describes reported measurements and is not
   a provider invoice. Missing SDK telemetry cannot be inferred from receipts.
+  A bounded outline can certify additive cost only when it retains the pricing
+  and ancestry evidence. Older outlines and clipped values leave the subtotal
+  unknown. Selecting a span can restore its reported usage and cost. A matching
+  storage revision and verified ancestry determine whether it contributes to
+  the subtotal.
   A native `model_routing` or `tool_approval` decision is classified as a
   `GENERATION` call only when its span type is generic `SPAN`/`DECISION`, a
   nonempty model is available, and normalized input, output or total usage is
@@ -173,6 +201,49 @@ limitation. Explicit `agentic.tool.derived` values remain distinct from direct
 Skill reports. A path argument is evidence only for a known file reader
 (`read`, `read_file`, or `readfile`). The standard `execute_tool` operation
 identifies tool spans when the legacy `gen_ai.span.kind` attribute is absent.
+
+For an explicit OpenTelemetry GenAI load by name, emit `gen_ai.operation.name=execute_tool`,
+`gen_ai.tool.name=load_skill`, and a non-blank `gen_ai.skill.name` on the same span.
+No arguments, `SKILL.md` path, or AI Vision-specific classification are required.
+An explicitly linked, inferred entry read for the same Skill in the same Trace
+is evidence, not another usage; the named load carries the count and history.
+SigNoz returns the linked load's identifying attributes with the read candidate
+even when the load is outside the selected dates, using the same query scope
+except for time. These attributes are not additional candidates or history rows.
+The usage belongs to the date of the named load, not the date of its entry read.
+Time overlap alone does not merge independent loads or reads.
+Only the dedicated `load_skill` tool is recognized by this contract; the Skill name
+on resource reads, script executions, or other tools is context, not a load.
+Skill overview and history require a SigNoz build that recalls these spans;
+older builds can omit them even when they support the skill spans endpoint.
+Cached Trace summaries use a new projection context so existing named loads
+are reprojected with their Skill tags.
+
+Other derived Skill loads with span links count as one use with their linked,
+successful `SKILL.md` read in the same Trace, even if their times do not
+overlap. OpenClaw markers with a matching producer call ID supply the catalog
+name even when the directory differs or the path is redacted. The original
+read supplies history, duration, and the `[from, to)` window timestamp; both
+source spans remain available in Trace detail without changing stored payloads.
+The read detail and its config drawer use the verified catalog name without
+changing the entry path inferred from the arguments.
+If only the OpenClaw marker is recalled, the scan looks up the exact source
+via native span batch with the same Space, user and product predicates. Each
+returned span is checked against the requested Space and Agent before use;
+the batch does not load the whole Trace or restore media payloads. The 24-hour
+lookup range ends at the end of the marker hour. Each request handles up to
+200 span IDs, with up to 200 requests per scan. Near a window boundary, the scan
+also checks up to six minutes past `to` (the OpenClaw turn expiry plus one
+cleanup interval, bounded by the current time) for markers linked to reads
+inside the window. A marker with a verified source read already recalled in
+the lookahead cannot contribute to the requested window and does not consume
+a source lookup. Only the verified in-window read is counted; out-of-window
+markers never count on their own. If the source is missing, the marker remains
+in its own window. If the marker is delayed beyond
+this boundary reconciliation and its read cannot be recognized independently,
+the original marker remains the fallback rather than losing the call. Other
+linked loads still require a matching inferred Skill name; legacy periods
+without links retain the time-overlap rule.
 
 Confirmed failures of inferred `SKILL.md` reads increment `failedReads` and
 appear in Skill history with `failedRead: true` and the original Trace and

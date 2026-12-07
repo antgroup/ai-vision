@@ -52,17 +52,19 @@ const UNKNOWN_SKILL = "-"
 type DetailSort = "default" | "desc" | "asc"
 
 function summarize(spans: OTelSpan[]): SkillUsage[] {
-  const { counted, failedReads } = resolveCountedSkillSpans(spans)
+  const { counted, linkedNames, failedReads } = resolveCountedSkillSpans(spans)
   const failed = new Set(failedReads)
   const visible = new Set([...counted, ...failedReads])
   const bySkill = new Map<string, SkillUsage>()
   for (const span of spans) {
     if (!visible.has(span)) continue
-    const info = span.attributes ? resolveSkillSpanInfo(span.attributes) : null
-    if (!info) continue
     const failedRead = failed.has(span)
     const name =
-      (failedRead ? failedSkillReadName(span) : info.name) ?? UNKNOWN_SKILL
+      linkedNames.get(span) ??
+      (failedRead
+        ? failedSkillReadName(span)
+        : span.attributes && resolveSkillSpanInfo(span.attributes)?.name) ??
+      UNKNOWN_SKILL
     const startKey = span.start_time_unix_nano
       ? (parseTimestampMs(span.start_time_unix_nano) ?? Infinity)
       : Infinity

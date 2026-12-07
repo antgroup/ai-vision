@@ -1092,6 +1092,7 @@ export default function TracePage({
     }
     setView(newView)
     setPage(1)
+    return supported
   }
 
   const openLangfuseUrl = shouldOpenProjectLangfuse
@@ -1791,8 +1792,15 @@ export default function TracePage({
           detailNavigation.closeCurrent(currentDetail?.navigationKey)
         }}
         onOpenTrace={(traceId, startMs, endMs) => {
-          changeView("trace")
-          onTraceSelect?.(traceId, startMs, endMs, sessionTimeRange)
+          const traceFilters = changeView("trace")
+          onTraceSelect?.(
+            traceId,
+            startMs,
+            endMs,
+            sessionTimeRange,
+            undefined,
+            traceFilters
+          )
           detailNavigation.openRelated({ kind: "trace", id: traceId })
         }}
         onOpenSession={(sessionId, focusTid) => {

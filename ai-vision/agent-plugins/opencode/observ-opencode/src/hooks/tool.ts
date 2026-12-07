@@ -45,15 +45,22 @@ function toolResultStatus(toolName: string, args: unknown, metadata: unknown) {
     hasError: metadataHasError || isInvalidTool || argsHasError || hasNonZeroExit };
 }
 
-export function nativeSkillLoadName(toolName: string, args: unknown, result: unknown): string | undefined {
+export function nativeSkillLoadName(
+  toolName: string, args: unknown, result: unknown, source: 'v1' | 'v2' = 'v1',
+): string | undefined {
   if (!isSkillLoaderName(toolName) || !result || typeof result !== 'object') return;
   const { metadata, title, output } = result as Record<string, unknown>;
   if (!metadata || typeof metadata !== 'object' || !('name' in metadata) || typeof metadata.name !== 'string'
-    || !('dir' in metadata) || typeof metadata.dir !== 'string' || !metadata.dir.trim()
     || toolResultStatus(toolName, args, metadata).hasError) return;
   const { name } = metadata;
-  if (name.trim() && name !== REDACTED && title === `Loaded skill: ${name}`
-    && typeof output === 'string' && output.startsWith(`<skill_content name="${name}">\n`)) return name;
+  if (!name.trim() || name === REDACTED || typeof output !== 'string'
+    || !output.startsWith(`<skill_content name="${name}">\n`)) return;
+  if (source === 'v2') {
+    if (toolName === 'skill' && args && typeof args === 'object' && 'id' in args
+      && typeof args.id === 'string' && args.id.trim() && 'directory' in metadata
+      && typeof metadata.directory === 'string' && metadata.directory.trim()) return name;
+  } else if ('dir' in metadata && typeof metadata.dir === 'string' && metadata.dir.trim()
+    && title === `Loaded skill: ${name}`) return name;
 }
 
 function applyCommonToolSpanAttributes(
@@ -233,8 +240,9 @@ export async function handleToolExecuteBefore(
 export async function handleToolExecuteAfter(
   ctx: HookContext,
   input: { tool: string; sessionID: string; callID: string; args: unknown },
-  output: { title: string; output: string; metadata: unknown },
+  output: { title?: string; output: string; metadata: unknown },
   replayedSkillName?: string,
+  source?: 'v1' | 'v2',
 ): Promise<void> {
   try {
     const { tool: toolName, sessionID, callID } = input;
@@ -324,7 +332,7 @@ export async function handleToolExecuteAfter(
       turn.hasError = true; // C1.6: propagate to turn span
     } else {
       toolSpan.setStatus({ code: SpanStatusCode.OK });
-      const skillName = nativeSkillLoadName(toolName, input.args, output)
+      const skillName = nativeSkillLoadName(toolName, input.args, output, source)
         ?? (isPrivacyMode(ctx.config) && isSkillLoaderName(toolName) ? replayedSkillName : undefined);
       if (skillName?.trim() && skillName !== REDACTED) {
         const loadedSkill = {
