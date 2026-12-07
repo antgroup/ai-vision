@@ -16,6 +16,7 @@ import {
 import { cn } from "@/lib/utils"
 
 type ViewMode = "tree" | "graph" | "timeline"
+type SplitDrag = { pointerId: number; clientX: number; width?: number }
 const DEFAULT_LEFT: Record<ViewMode, number> = {
   tree: 35,
   graph: 60,
@@ -46,6 +47,14 @@ function readLayout(
   return { [navigationId]: left, [detailId]: 100 - left }
 }
 
+function saveWidth(view: ViewMode, width: number) {
+  try {
+    localStorage.setItem(storageKey(view), String(width))
+  } catch {
+    // Resizing still works without persistence.
+  }
+}
+
 /** Keep both panes mounted during resizing so selection, scroll and graph zoom survive. */
 export function TraceDetailLayout({
   viewMode,
@@ -71,14 +80,16 @@ export function TraceDetailLayout({
   const detailId = `${id}-detail`
   const group = useRef<GroupImperativeHandle>(null)
   const element = useRef<HTMLDivElement>(null)
-  const interaction = useRef<ViewMode | null>(null)
+  const activeDrag = useRef<SplitDrag | null>(null)
+  const keyboard = useRef(false)
   const [initialLayout] = useState(() =>
     readLayout(viewMode, navigationId, detailId)
   )
 
   useLayoutEffect(() => {
+    activeDrag.current = null
+    keyboard.current = false
     const restore = () => {
-      interaction.current = null
       const left = callListOpen ? (filtersExpanded ? 45 : 35) : 0
       group.current?.setLayout(
         narrow
@@ -87,25 +98,68 @@ export function TraceDetailLayout({
       )
     }
     restore()
-    // The panel group recalculates pixel constraints after its container resizes.
-    // Restore again with those constraints, rather than keeping a ratio clamped
-    // against the previous narrow orientation or an intermediate drawer width.
-    const observer = new ResizeObserver(restore)
-    if (element.current) observer.observe(element.current)
-    return () => observer.disconnect()
-  }, [viewMode, narrow, callListOpen, filtersExpanded, navigationId, detailId])
-
-  function remember(layout: Layout) {
-    // Ignore automatic constraint adjustments (fullscreen, viewport or orientation).
-    // Only deliberate pointer/keyboard resizing should replace the desktop preference.
-    if (narrow || interaction.current !== viewMode) return
-    interaction.current = null
-    try {
-      localStorage.setItem(storageKey(viewMode), String(layout[navigationId]))
-    } catch {
-      // Resizing still works without persistence.
+    // The panel group's ResizeObserver refreshes its pixel constraints during
+    // this same delivery. Apply the preference after both observers have run.
+    let frame = 0
+    let pending = false
+    const schedule = () => {
+      pending = true
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        if (activeDrag.current || keyboard.current) return
+        pending = false
+        restore()
+      })
     }
-  }
+    const finishPointer = (event: PointerEvent) => {
+      const drag = activeDrag.current
+      if (!drag || drag.pointerId !== event.pointerId) return
+      if (event.type === "pointerup" && drag.width !== undefined)
+        saveWidth(viewMode, drag.width)
+      activeDrag.current = null
+      if (pending) schedule()
+    }
+    // Compare the same movement across the panel library's document handler.
+    const beforeMove = new WeakMap<PointerEvent, number>()
+    const startMove = (event: PointerEvent) => {
+      const drag = activeDrag.current
+      if (!drag || drag.pointerId !== event.pointerId) return
+      if (!event.buttons) return finishPointer(event)
+      if (drag.clientX === event.clientX) return
+      drag.clientX = event.clientX
+      const width = group.current?.getLayout()[navigationId]
+      if (width !== undefined) beforeMove.set(event, width)
+    }
+    const finishMove = (event: PointerEvent) => {
+      const drag = activeDrag.current
+      const before = beforeMove.get(event)
+      if (!drag || drag.pointerId !== event.pointerId || before === undefined)
+        return
+      const after = group.current?.getLayout()[navigationId]
+      if (after !== undefined && after !== before) drag.width = after
+    }
+    const finishKey = () => {
+      if (!keyboard.current) return
+      keyboard.current = false
+      if (pending) schedule()
+    }
+    const observer = new ResizeObserver(schedule)
+    if (element.current) observer.observe(element.current)
+    window.addEventListener("pointermove", startMove, true)
+    window.addEventListener("pointermove", finishMove)
+    window.addEventListener("pointerup", finishPointer, true)
+    window.addEventListener("pointercancel", finishPointer, true)
+    window.addEventListener("keydown", finishKey)
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+      window.removeEventListener("pointermove", startMove, true)
+      window.removeEventListener("pointermove", finishMove)
+      window.removeEventListener("pointerup", finishPointer, true)
+      window.removeEventListener("pointercancel", finishPointer, true)
+      window.removeEventListener("keydown", finishKey)
+    }
+  }, [viewMode, narrow, callListOpen, filtersExpanded, navigationId, detailId])
 
   return (
     <ResizablePanelGroup
@@ -114,7 +168,9 @@ export function TraceDetailLayout({
       defaultLayout={initialLayout}
       orientation={narrow ? "vertical" : "horizontal"}
       disabled={narrow}
-      onLayoutChanged={remember}
+      onLayoutChanged={(layout) => {
+        if (keyboard.current) saveWidth(viewMode, layout[navigationId])
+      }}
       resizeTargetMinimumSize={{ fine: 8, coarse: 24 }}
       className={cn(
         "min-h-0 min-w-0 flex-1 max-lg:touch-auto!",
@@ -146,22 +202,34 @@ export function TraceDetailLayout({
         }
         withHandle
         disableDoubleClick
-        onPointerDownCapture={() => {
-          interaction.current = viewMode
+        onPointerDownCapture={(event) => {
+          if (
+            narrow ||
+            activeDrag.current ||
+            !event.isPrimary ||
+            event.button !== 0
+          )
+            return
+          activeDrag.current = {
+            pointerId: event.pointerId,
+            clientX: event.clientX,
+          }
         }}
         onKeyDownCapture={(event) => {
           if (
+            !narrow &&
             ["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(
               event.key
             )
           ) {
-            interaction.current = viewMode
+            keyboard.current = true
           }
         }}
         onDoubleClick={() => {
           // The default can be clamped to the current width. Reset the
           // preference even if setLayout does not emit a change.
-          interaction.current = null
+          activeDrag.current = null
+          keyboard.current = false
           try {
             localStorage.removeItem(storageKey(viewMode))
           } catch {

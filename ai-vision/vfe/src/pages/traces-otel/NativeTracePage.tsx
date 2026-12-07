@@ -4,7 +4,7 @@ import { TracePagination } from "@/agents/traces/TracePagination"
 import { setAgentProductInSearch } from "@/agents/lib/agentDashboardRoute"
 import { useState, useMemo, useEffect, useRef, useCallback, useId } from "react"
 import type { ReactElement, ReactNode } from "react"
-import { useNavigate, useSearchParams } from "react-router-dom"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -52,9 +52,10 @@ import type {
   NativeTraceListResponse,
 } from "@/components/traces-otel/types"
 import {
-  getCanonicalTraceUsageSummary,
-  traceUsageText,
+  getSessionListUsageSummary,
+  getTraceListUsageSummary,
 } from "@/components/traces-otel/traceUsage"
+import { CompactTraceUsage } from "@/components/traces-otel/CompactTraceUsage"
 import { TRACE_LIST_FIELDS } from "@/components/traces-otel/types"
 import {
   getNativeTraceIOPreview,
@@ -64,7 +65,6 @@ import {
   formatNanoTimestamp,
   formatNanoDuration,
   formatWholeSecondNanoDuration,
-  formatUsage,
   extractMessageContent,
   isVisibleTraceTag,
   parseTags,
@@ -126,6 +126,7 @@ interface ContentSearchRequest {
 }
 
 import {
+  computeTraceDetailTimeWindow,
   createLatestSearchParams,
   parseNanoToMs,
   parseTraceListFilters,
@@ -149,8 +150,6 @@ import {
   type TraceListRefresh,
   type TraceListWindow,
 } from "@/agents/traces/useTraceListRefresh"
-
-const DETAIL_PADDING_MS = 10 * 60 * 1000
 
 const TRACE_ROW_DENSITY_CONFIG: Record<
   TraceRowDensity,
@@ -202,6 +201,7 @@ export default function NativeTracePage({
   const { user } = useUser()
   const queryClient = useQueryClient()
   // URL params for trace/session linking
+  const { pathname, search } = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const initialView = traceViewFromUrl(searchParams)
   const initialSession = sessionDetailFromUrl(searchParams, {
@@ -386,6 +386,7 @@ export default function NativeTracePage({
     setView(newView)
     if (newView === "session" && limit > 50) setLimit(50)
     setPage(1)
+    return supported
   }
 
   const switchView = (newView: TraceViewMode) => {
@@ -404,7 +405,7 @@ export default function NativeTracePage({
     sourceWindow?: NonNullable<NativeTracePageProps["selectedTraceTimeRange"]>
   ) => {
     setFocusSpanId(spanId ?? null)
-    changeView("trace")
+    const traceFilters = changeView("trace")
     detailNavigation.openRelated({ kind: "trace", id: traceId })
     const startMs = createdAt ? Date.parse(createdAt) : Number.NaN
     onTraceSelect?.(
@@ -412,7 +413,8 @@ export default function NativeTracePage({
       Number.isFinite(startMs) ? startMs : undefined,
       undefined,
       sourceWindow,
-      spanId
+      spanId,
+      traceFilters
     )
   }
 
@@ -423,6 +425,13 @@ export default function NativeTracePage({
   // Restore explicit navigation first. Record our own writes so they cannot
   // feed back into state and erase a draft while the user is typing.
   useEffect(() => {
+    // A drawer can close before React Router delivers the location from opening it.
+    if (
+      window.location.pathname !== pathname ||
+      window.location.search !== search
+    )
+      return
+
     const currentUrl = searchParams.toString()
     const urlKeys = traceViewUrlKeys(searchParams)
     const restoreList = urlKeys.list !== lastSyncedUrlRef.current.list
@@ -479,6 +488,8 @@ export default function NativeTracePage({
     lastSyncedUrlRef.current = traceViewUrlKeys(next)
     setSearchParams(next, { replace: true })
   }, [
+    pathname,
+    search,
     searchParams,
     view,
     selectedSessionId,
@@ -964,6 +975,7 @@ export default function NativeTracePage({
   )
 
   const traceIoWindow = data?.listWindow ?? listWindow
+  const [rowWindowFrom, rowWindowTo] = traceIoWindow
   // Keep hydrated cells in the window of the rows currently displayed.
   const { data: ioData, isFetching: traceIoLoading } = useTraceListDetailsQuery(
     {
@@ -981,8 +993,8 @@ export default function NativeTracePage({
           {
             traceIds,
             preview_only: "1",
-            from: traceIoWindow[0],
-            to: traceIoWindow[1],
+            from: rowWindowFrom,
+            to: rowWindowTo,
             agent_product: agentProduct || undefined,
             agent_uuid: agentUuid || undefined,
             sourceSystem,
@@ -1121,6 +1133,26 @@ export default function NativeTracePage({
     return sorted
   }, [traces, sortField, sortOrder])
 
+  const openListTrace = (trace: NativeTraceListItem) => {
+    // Pin the window that produced this row, even during a rolling refresh.
+    const bounds = { from: rowWindowFrom, to: rowWindowTo }
+    const start = parseNanoToMs(trace.start_time_unix_nano)
+    const timeRange =
+      start === null
+        ? bounds
+        : computeTraceDetailTimeWindow(
+            start,
+            parseNanoToMs(trace.end_time_unix_nano),
+            bounds
+          )
+    detailNavigation.openFromList({
+      kind: "trace",
+      id: trace.trace_id,
+      timeRange,
+    })
+    onTraceSelect?.(trace.trace_id, timeRange)
+  }
+
   const detailTimeRange = useMemo<{
     from: string | undefined
     to: string | undefined
@@ -1133,25 +1165,31 @@ export default function NativeTracePage({
         to: selectedTraceTimeRange.to,
       }
 
-    const item = traces.find((t) => t.trace_id === selectedTraceId)
-    if (!item?.start_time_unix_nano) {
+    if (currentDetail?.timeRange) {
       return {
-        from: selectedTraceTimeRange?.from,
-        to: selectedTraceTimeRange?.to,
+        from: currentDetail.timeRange.from,
+        to: currentDetail.timeRange.to,
       }
     }
-    const startMs = parseNanoToMs(item.start_time_unix_nano)
-    if (startMs === null || isNaN(startMs))
-      return { from: undefined, to: undefined }
-    const endMs = item.end_time_unix_nano
-      ? parseNanoToMs(item.end_time_unix_nano)
-      : null
-    const effectiveEnd = endMs !== null && !isNaN(endMs) ? endMs : startMs
+
+    const item = traces.find((t) => t.trace_id === selectedTraceId)
+    const start = parseNanoToMs(item?.start_time_unix_nano)
+    if (start !== null)
+      return computeTraceDetailTimeWindow(
+        start,
+        parseNanoToMs(item?.end_time_unix_nano)
+      )
     return {
-      from: new Date(startMs - DETAIL_PADDING_MS).toISOString(),
-      to: new Date(effectiveEnd + DETAIL_PADDING_MS).toISOString(),
+      from: selectedTraceTimeRange?.from,
+      to: selectedTraceTimeRange?.to,
     }
-  }, [selectedTraceId, selectedTraceIdProp, selectedTraceTimeRange, traces])
+  }, [
+    currentDetail,
+    selectedTraceId,
+    selectedTraceIdProp,
+    selectedTraceTimeRange,
+    traces,
+  ])
 
   const handleSort = (field: SortField) => {
     if (sortField === field) {
@@ -1891,23 +1929,7 @@ export default function NativeTracePage({
                                   }
                                 : undefined
                             }
-                            onClick={() => {
-                              const startMs = parseNanoToMs(
-                                trace.start_time_unix_nano
-                              )
-                              const endMs = trace.end_time_unix_nano
-                                ? parseNanoToMs(trace.end_time_unix_nano)
-                                : null
-                              detailNavigation.openFromList({
-                                kind: "trace",
-                                id: traceId,
-                              })
-                              onTraceSelect?.(
-                                traceId,
-                                startMs ?? undefined,
-                                endMs
-                              )
-                            }}
+                            onClick={() => openListTrace(trace)}
                             cellPadding={densityConfig.cellPaddingClassName}
                             textLines={densityConfig.textLines}
                             desensitized={desensitized}
@@ -2245,8 +2267,15 @@ export default function NativeTracePage({
               }}
               onNavigateToTrace={(traceId, startMs, endMs) => {
                 setIsSessionFullscreen(false)
-                changeView("trace")
-                onTraceSelect?.(traceId, startMs, endMs, sessionTimeRange)
+                const traceFilters = changeView("trace")
+                onTraceSelect?.(
+                  traceId,
+                  startMs,
+                  endMs,
+                  sessionTimeRange,
+                  undefined,
+                  traceFilters
+                )
                 detailNavigation.openRelated({ kind: "trace", id: traceId })
               }}
             />
@@ -2295,7 +2324,8 @@ function TraceRow({
     | undefined
   const tags = parseTags(trace["attributes.langfuse.trace.tags"])
   const env = trace.environment
-  const usage = getCanonicalTraceUsageSummary(trace)
+  const usage = getTraceListUsageSummary(trace)
+  const emptyUsageText = trace.usage ? "-" : t("traceLabels.unknown")
   const timestampDisplay = formatNanoTimestamp(
     trace.start_time_unix_nano,
     i18n?.resolvedLanguage
@@ -2361,11 +2391,13 @@ function TraceRow({
         </div>
         {(sortField === "total_tokens" || sortField === "duration_ms") && (
           <div className="mt-1 text-xs text-muted-foreground tabular-nums md:hidden">
-            {sortField === "total_tokens"
-              ? typeof usage?.totalTokens === "number"
-                ? t("traceLabels.tokenCountValue", { count: usage.totalTokens })
-                : t("metrics.framework.totalUnknown")
-              : latencyDisplay}
+            {sortField === "total_tokens" &&
+              (usage.hasUsage ? (
+                <CompactTraceUsage usage={usage} showDetails={false} />
+              ) : (
+                emptyUsageText
+              ))}
+            {sortField === "duration_ms" && latencyDisplay}
           </div>
         )}
       </td>
@@ -2431,38 +2463,13 @@ function TraceRow({
       <td
         className={`px-3 align-top font-mono text-xs whitespace-nowrap text-foreground ${cellPadding}`}
       >
-        {usage ? (
-          <div className="max-w-80 min-w-56 whitespace-normal">
-            {usage.hasUsage ? (
-              <>
-                <div>{traceUsageText(usage, t)}</div>
-                <div className="mt-1 text-muted-foreground">
-                  {t("nativeSpanUsage.input")}:{" "}
-                  {usage.inputTokens?.toLocaleString() ??
-                    t("traceLabels.unknown")}
-                  {" · "}
-                  {t("nativeSpanUsage.output")}:{" "}
-                  {usage.outputTokens?.toLocaleString() ??
-                    t("traceLabels.unknown")}
-                </div>
-              </>
-            ) : (
-              "-"
-            )}
-          </div>
-        ) : (
-          formatUsage(
-            trace["attributes.gen_ai.usage.input_tokens"],
-            trace["attributes.gen_ai.usage.output_tokens"],
-            trace["attributes.gen_ai.usage.total_tokens"],
-            {
-              input: t("nativeSpanUsage.input"),
-              output: t("nativeSpanUsage.output"),
-              total: t("nativeSpanUsage.total"),
-              unknown: t("traceLabels.unknown"),
-            }
-          )
-        )}
+        <div className="max-w-80 min-w-32 whitespace-normal">
+          {usage.hasUsage ? (
+            <CompactTraceUsage usage={usage} />
+          ) : (
+            emptyUsageText
+          )}
+        </div>
       </td>
       <td
         className={`px-3 text-center align-top text-foreground ${cellPadding}`}
@@ -2543,6 +2550,7 @@ function SessionRow({
   ioLoading: boolean
 }) {
   const { t, i18n } = useTranslation()
+  const usage = getSessionListUsageSummary(session)
   const start = session.start_time_unix_nano
   const end = session.end_time_unix_nano ?? undefined
   const duration = formatNanoDuration(start, end)
@@ -2630,12 +2638,12 @@ function SessionRow({
       <td
         className={`px-3 align-top whitespace-nowrap text-foreground ${cellPadding}`}
       >
-        <div className="max-w-80 min-w-56 whitespace-normal">
-          <div>
-            {session.total_tokens === null || session.total_tokens === undefined
-              ? t("traceLabels.unknown")
-              : Intl.NumberFormat().format(session.total_tokens)}
-          </div>
+        <div className="max-w-80 min-w-32 whitespace-normal">
+          {usage.hasUsage ? (
+            <CompactTraceUsage usage={usage} />
+          ) : (
+            t("traceLabels.unknown")
+          )}
         </div>
       </td>
       <td className={`px-3 align-top whitespace-nowrap ${cellPadding}`}>

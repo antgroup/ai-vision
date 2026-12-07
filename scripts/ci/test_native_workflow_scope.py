@@ -44,10 +44,11 @@ def workflow():
 def predicate(expression, inputs, outputs=None):
     if expression == 'always()':
         return True
-    if expression.startswith('!cancelled()'):
+    if expression.startswith('!cancelled()') or 'runner.os' in expression:
         values = {**{'inputs.' + key: value for key, value in inputs.items()},
                   **{'steps.unit-scope.outputs.' + key: value for key, value in (outputs or {}).items()},
-                  'steps.codex-contracts.outcome': 'success'}
+                  'steps.codex-contracts.outcome': 'success',
+                  'runner.os': inputs.get('runner_os', 'Linux')}
         return evaluate_condition(expression, values)
     if expression.startswith("inputs.source && inputs.tier"):
         return evaluate_condition(expression, {
@@ -210,6 +211,11 @@ class NativeWorkflowScopeTests(unittest.TestCase):
                       unit_scope='["hermes","onboarding","harness"]')
         steps, commands = source_commands(inputs)
         self.assertIn('Hermes production contracts', steps)
+        inventory_check = [
+            'python', 'ai-vision/agent-plugins/hermes/scripts/generate_contract_inventory.py', '--check',
+        ]
+        self.assertIn(inventory_check, commands)
+        self.assertNotIn(inventory_check, source_commands({**inputs, 'runner_os': 'Windows'})[1])
         self.assertFalse(any(command[0] in ('cargo', 'npm') for command in commands))
         job = workflow()['jobs']['native-source']
         for step in job['steps']:

@@ -126,6 +126,7 @@ class SharedNativeSessionTests(SimpleTestCase):
         )
         for call in self.service.list_traces.call_args_list:
             self.assertEqual(call.kwargs["space"], self.space)
+            self.assertEqual(call.kwargs["query_params"]["purpose"], "session_members")
             self.assertEqual(call.kwargs["query_params"]["from"], self.claims["qf"])
             self.assertEqual(call.kwargs["query_params"]["to"], self.claims["qt"])
 

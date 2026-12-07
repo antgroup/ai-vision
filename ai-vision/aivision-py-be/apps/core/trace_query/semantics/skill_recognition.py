@@ -14,6 +14,39 @@ from .tool_outcome import codex_shell_text, tool_span_outcome
 
 HERMES_RELAY_SKILL_VIEW = "hermes_relay_skill_view"
 
+_HERMES_SKILL_RELATION_FIELDS = {
+    "agentic.skill.invocation.source": 64,
+    "agentic.skill.requested_name": 256,
+    "agentic.skill.file.action": 16,
+    "agentic.skill.name": 256,
+    "agentic.tool.type": 32,
+    "agentic.tool.name": 256,
+    "gen_ai.skill.name": 256,
+    "gen_ai.skill.resource.name": 1024,
+    "gen_ai.span.kind": 16,
+    "gen_ai.operation.name": 32,
+}
+
+
+def project_hermes_skill_relation(span: dict) -> dict:
+    """Keep only the evidence needed to match a sibling file or Skill load."""
+    attributes = span.get("attributes") or {}
+    fields = {}
+    if isinstance(attributes, dict) and attributes.get("agentic.skill.invocation.source") == HERMES_RELAY_SKILL_VIEW:
+        for key, max_length in _HERMES_SKILL_RELATION_FIELDS.items():
+            value = attributes.get(key)
+            if isinstance(value, str) and len(value) <= max_length:
+                fields[key] = value
+        outcome = tool_span_outcome(span)
+        if outcome != "unknown":
+            fields["gen_ai.tool.call.result"] = {"status": "success" if outcome == "ok" else "error"}
+    return {
+        **{key: span[key] for key in ("trace_id", "span_id", "parent_span_id", "source_row_revision") if key in span},
+        "name": "skill_view",
+        "attributes": fields,
+    }
+
+
 # Span attribute variants written by the plugins, in probe order. Mirrors
 # ARGUMENT_KEYS in the frontend resolver.
 ARGUMENT_KEYS = (

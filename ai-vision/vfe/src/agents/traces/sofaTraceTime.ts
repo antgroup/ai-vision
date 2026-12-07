@@ -188,6 +188,13 @@ export function syncTraceViewSearchParams(
     params.delete("query_search_keyword")
   }
 
+  syncTraceListFilterParams(params, filters)
+}
+
+export function syncTraceListFilterParams(
+  params: URLSearchParams,
+  filters?: TraceListFilters
+) {
   // 多维筛选同步：env / scene / username 单值，tags 逗号分隔多值
   // （tag 值内含 , 时逐值 encodeURIComponent 后再 join，避免分隔符歧义）。
   syncScalarFilter(params, "env", filters?.env)
@@ -333,11 +340,20 @@ export const TRACE_DETAIL_PADDING_MS = 10 * 60 * 1000
 
 export function computeTraceDetailTimeWindow(
   startMs: number,
-  endMs: number | null | undefined
+  endMs: number | null | undefined,
+  bounds?: Required<TraceQueryTimeRange>
 ): { from: string; to: string } {
   const effectiveEnd = endMs && Number.isFinite(endMs) ? endMs : startMs
-  return {
-    from: new Date(startMs - TRACE_DETAIL_PADDING_MS).toISOString(),
-    to: new Date(effectiveEnd + TRACE_DETAIL_PADDING_MS).toISOString(),
+  let from = startMs - TRACE_DETAIL_PADDING_MS
+  let to = effectiveEnd + TRACE_DETAIL_PADDING_MS
+  if (bounds) {
+    const lower = parseNanoToMs(bounds.from)
+    const upper = parseNanoToMs(bounds.to)
+    if (lower !== null && upper !== null && lower < upper) {
+      from = Math.max(from, lower)
+      to = Math.min(to, upper)
+      if (from >= to) return bounds
+    }
   }
+  return { from: new Date(from).toISOString(), to: new Date(to).toISOString() }
 }

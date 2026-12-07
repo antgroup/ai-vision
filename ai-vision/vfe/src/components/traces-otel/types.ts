@@ -13,10 +13,14 @@ import type {
 export interface OTelSpan {
   trace_id: string
   span_id: string
+  /** Opaque storage revision shared by bounded outline and preview reads. */
+  source_row_revision?: string
   parent_span_id?: string
   name: string
   kind?: string
   status?: { code: string; message: string }
+  status_code?: number | string
+  duration_nano?: number | string
   start_time_unix_nano?: string
   end_time_unix_nano?: string
   attributes?: Record<string, unknown>
@@ -151,6 +155,7 @@ export interface NativeTraceListResponse {
 import type { TraceFacets } from "@/agents/types/langfuse"
 
 export interface NativeTraceDetailResponse {
+  view?: "outline" | "preview"
   traceId: string
   sofaTraceId?: string | null
   sessionId?: string | null
@@ -159,13 +164,15 @@ export interface NativeTraceDetailResponse {
   meta?: {
     complete: boolean
     expectedSpanCount?: number
-    from?: string
-    to?: string
+    fullPreviewAvailable?: boolean
+    from?: string | number
+    to?: string | number
   }
   semantics?: NativeTraceUsageEvidence & {
     input: unknown
     output: unknown
     userId?: string | null
+    tags?: string[]
     environment?: string | null
     environmentSource?: string | null
     rootObservationId: string

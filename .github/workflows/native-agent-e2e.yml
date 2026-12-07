@@ -96,6 +96,9 @@ jobs:
           NATIVE_TIER: ${{ inputs.tier }}
           NATIVE_SOURCE: ${{ inputs.source }}
         run: python scripts/ci/native_unit_scope.py
+      - name: Check the Hermes semantic contract inventory
+        if: steps.unit-scope.outputs.hermes == 'true' && runner.os == 'Linux'
+        run: python ai-vision/agent-plugins/hermes/scripts/generate_contract_inventory.py --check
       - uses: actions/setup-node@v4
         if: steps.unit-scope.outputs.node == 'true'
         with:

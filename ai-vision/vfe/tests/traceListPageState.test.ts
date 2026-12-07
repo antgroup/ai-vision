@@ -1017,5 +1017,6 @@ test("quick result source navigation preserves an off-page trace timestamp and t
     undefined,
     undefined,
     "source-step",
+    {},
   ])
 })

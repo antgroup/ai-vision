@@ -24,7 +24,13 @@ does not promise that every physical column is publicly queryable.
   metadata merges keys in the same order. Root observation values are fallbacks
   only when the corresponding explicit trace value is absent; explicit empty,
   false, zero and null IO remain intact. This does not change collector resource
-  identity, root selection or observation IO.
+  identity, root selection or observation IO. Native detail `semantics.userId`
+  and `semantics.tags` use these trace updates. The detail response carries
+  string user IDs verbatim and encodes numeric and boolean IDs as text.
+  Structured IDs produce null. Tag labels accept strings and string arrays,
+  including their JSON encoding. Outlines retain bounded
+  reported user and tag values. Deriving or removing Skill tags from tool
+  arguments and results requires a full detail or preview with those bodies.
 - Native `environment` is a trace-level field resolved only from the selected
   root. Nonblank string values use this precedence: root span
   `langfuse.environment`, `deployment.environment.name`, `deployment.environment`,
@@ -33,7 +39,10 @@ does not promise that every physical column is publicly queryable.
   skipped; when none is reported the value is `default`. Nonblank values retain
   their exact spelling and whitespace. `environmentSource` identifies the selected
   raw attribute path, or is null for the fallback; `rootObservationId` identifies
-  its observation. Child observations resolve their own environment independently
+  its observation. A bounded outline returns null for both environment fields when
+  storage cannot verify the root aliases, including older outlines or a clipped
+  environment value. A complete body still resolves the original attributes.
+  Child observations resolve their own environment independently
   and do not supply a trace fallback. The native list row, detail `semantics`,
   `environment` filter, `env` shortcut and `facets.env` use this same root value.
   Raw attribute/resource fields retain their original values and any/all-observation
@@ -70,6 +79,11 @@ does not promise that every physical column is publicly queryable.
 - Canonical usage and costs come from `semantics/usage.py`. Null is unknown,
   zero is a reported zero. Coverage describes reported measurements and is not
   a provider invoice. Missing SDK telemetry cannot be inferred from receipts.
+  A bounded outline can certify additive cost only when it retains the pricing
+  and ancestry evidence. Older outlines and clipped values leave the subtotal
+  unknown. Selecting a span can restore its reported usage and cost. A matching
+  storage revision and verified ancestry determine whether it contributes to
+  the subtotal.
   A native `model_routing` or `tool_approval` decision is classified as a
   `GENERATION` call only when its span type is generic `SPAN`/`DECISION`, a
   nonempty model is available, and normalized input, output or total usage is

@@ -10,6 +10,7 @@ from apps.core.services.model_pricing import get_space_model_prices
 
 from ..canonical_sessions import (SEMANTICS, aggregate_matches, prepare_params,
                                   session_summary, trace_matches)
+from ..memory_budget import request_byte_budget_exhausted
 from ..native_query import ENVIRONMENT_SEMANTICS, USER_IDENTITY_SEMANTICS
 from ..semantics.usage import cost_coverage
 from ..types import SessionListQuery, TraceQueryServiceError
@@ -116,7 +117,7 @@ def query_exact_session(provider, query, session_id):
     except TraceQueryServiceError as exc:
         # A page can carry bounded previews for many turns. The compact
         # snapshot can still prove membership and usage without those previews.
-        if exc.code == 3036:
+        if exc.code == 3036 and not request_byte_budget_exhausted():
             return None
         raise
     if page is None:
