@@ -215,23 +215,24 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
         and attrs.get("gen_ai.operation.name") in _EXPLICIT_BILLING_OPERATIONS
         and compatibility_kind not in {"GENERATION", "EMBEDDING", "LLM"}
     )
-    usage = normalize_usage(
-        attrs,
-        model=model,
-        provider=provider,
-        prices=prices,
-        observed_at=iso_timestamp(start_ns),
-        require_billing_mode=require_billing_mode,
-    )
+    usage_context = {"model": model, "provider": provider, "prices": prices, "observed_at": iso_timestamp(start_ns)}
+    usage = normalize_usage(attrs, **usage_context, require_billing_mode=require_billing_mode)
     # Explicit model-backed decisions are calls, not generic parent rollups.
     # Reuse GENERATION so every usage consumer retains its dedup/ancestry rules.
+    generic_decision = kind in {"SPAN", "DECISION"} or (
+        require_billing_mode and compatibility_kind in {None, "SPAN", "DECISION"}
+    )
     if (
-        kind in {"SPAN", "DECISION"}
+        generic_decision
         and native_decision
         and isinstance(model, str) and model.strip()
         and any(usage[field] is not None for field in ("input", "output", "total"))
     ):
         kind = "GENERATION"
+        if require_billing_mode:
+            # This decision already qualified as a model call before the new
+            # operation mapping. Preserve its established pricing behavior.
+            usage = normalize_usage(attrs, **usage_context)
     metadata = _metadata(attrs, "langfuse.observation.metadata")
     trace_metadata = _metadata(attrs, "langfuse.trace.metadata")
     level = str(attrs.get("langfuse.observation.level") or "DEFAULT").upper()

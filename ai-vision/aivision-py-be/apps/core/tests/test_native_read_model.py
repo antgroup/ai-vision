@@ -271,6 +271,23 @@ class ReadModelTests(SimpleTestCase):
             query_read_model(self.provider, self.query)
         self.assertEqual(error.exception.code, 3035)
 
+    def test_previously_billable_native_model_decisions_keep_pricing(self):
+        for kind, has_usage, expected_cost in (
+            (None, True, '0.125'), ('DECISION', True, '0.125'),
+            ('CHAIN', True, None), ('DECISION', False, None),
+        ):
+            with self.subTest(kind=kind, has_usage=has_usage):
+                snapshot = self.snapshot()
+                attrs = {'gen_ai.operation.name': 'generate_content', 'gen_ai.request.model': 'fixture',
+                         'agentic.decision.type': 'model_routing', 'gen_ai.usage.total_cost': '0.125'}
+                if kind:
+                    attrs['gen_ai.span.kind'] = kind
+                if has_usage:
+                    attrs.update({'gen_ai.usage.input_tokens': 120, 'gen_ai.usage.output_tokens': 30})
+                snapshot['spans'][0]['attributes'] = attrs
+                row = build_projection(snapshot, space_id='space', prices=[])['row']
+                self.assertEqual(row['usage']['cost']['total'], expected_cost)
+
     def test_large_root_content_keeps_metadata_and_preview_without_claiming_full_content(self):
         snapshot = self.snapshot()
         snapshot['spans'][0]['attributes']['langfuse.trace.input'] = 'x' * (17 << 20) + 'END'
