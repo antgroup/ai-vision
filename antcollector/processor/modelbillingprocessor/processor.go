@@ -17,6 +17,7 @@ import (
 const (
 	billingMode          = "aivision.billing.mode"
 	providerName         = "gen_ai.provider.name"
+	operationName        = "gen_ai.operation.name"
 	normalizationSources = "aivision.normalization.sources"
 )
 
@@ -66,11 +67,11 @@ func applySubscription(attrs pcommon.Map) {
 }
 
 func isModelCall(attrs pcommon.Map) bool {
-	switch stringAttribute(attrs, "gen_ai.operation.name") {
-	case "chat", "text_completion", "generate_content", "realtime_inference", "embeddings", "embedding":
-		return true
-	case "execute_tool", "invoke_agent", "retrieval":
-		return false
+	modelOperation, knownOperation := classifyOperation(stringAttribute(attrs, operationName))
+	// A reported kind has precedence over a backfilled operation, matching the
+	// observation projector. A recognized explicit operation still wins.
+	if knownOperation && !operationIsDerived(attrs) {
+		return modelOperation
 	}
 	for _, key := range []string{"langfuse.observation.type", "gen_ai.span.kind", "openinference.span.kind"} {
 		switch strings.ToLower(stringAttribute(attrs, key)) {
@@ -82,7 +83,39 @@ func isModelCall(attrs pcommon.Map) bool {
 			return false
 		}
 	}
-	return false
+	return modelOperation
+}
+
+func classifyOperation(operation string) (isModel, known bool) {
+	switch operation {
+	case "chat", "text_completion", "generate_content", "realtime_inference", "embeddings", "embedding":
+		return true, true
+	case "execute_tool", "invoke_agent", "retrieval":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+func operationIsDerived(attrs pcommon.Map) bool {
+	provenance, ok := attrs.Get(normalizationSources)
+	if !ok {
+		return false
+	}
+	switch provenance.Type() {
+	case pcommon.ValueTypeMap:
+		_, derived := provenance.Map().Get(operationName)
+		return derived
+	case pcommon.ValueTypeStr:
+		var sources map[string]json.RawMessage
+		if json.Unmarshal([]byte(provenance.Str()), &sources) != nil {
+			return false
+		}
+		_, derived := sources[operationName]
+		return derived
+	default:
+		return false
+	}
 }
 
 func stringAttribute(attrs pcommon.Map, key string) string {

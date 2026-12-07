@@ -48,6 +48,91 @@ const model = (
 const leaf = (id: string): SpanTreeNode => ({ spanId: id, children: [] })
 const ids = (values: Set<string>) => [...values]
 
+test("Generation filter uses reported model operations and does not override a reported kind with a synthesized operation", () => {
+  const provenance = { "gen_ai.operation.name": "span.name" }
+  const client = (operation: string, id = operation, extra = {}) =>
+    span(id, { "gen_ai.operation.name": operation, ...extra }, { kind: "3" })
+  const spans = [
+    client("chat"),
+    client("generate_content"),
+    client("realtime_inference"),
+    client("generate_content", "explicit-model", {
+      "gen_ai.span.kind": "TOOL",
+    }),
+    client("realtime_inference", "derived-without-kind", {
+      "aivision.normalization.sources": provenance,
+    }),
+    client("generate_content", "derived-tool", {
+      "gen_ai.span.kind": "TOOL",
+      "openinference.span.kind": "LLM",
+      "aivision.normalization.sources": provenance,
+    }),
+    client("realtime_inference", "derived-span", {
+      "langfuse.observation.type": "SPAN",
+      "gen_ai.span.kind": "LLM",
+      "aivision.normalization.sources": JSON.stringify(provenance),
+    }),
+    client("realtime_inference", "derived-unknown-kind", {
+      "langfuse.observation.type": "UNKNOWN",
+      "gen_ai.span.kind": "LLM",
+      "aivision.normalization.sources": provenance,
+    }),
+    span(
+      "derived-unknown-without-kind",
+      {
+        "gen_ai.operation.name": "generate_content",
+        "langfuse.observation.type": "UNKNOWN",
+        "aivision.normalization.sources": provenance,
+      },
+      { name: "chat in span name only" }
+    ),
+    client("generate_content", "derived-generation", {
+      "langfuse.observation.type": "GENERATION",
+      "gen_ai.span.kind": "TOOL",
+      "aivision.normalization.sources": provenance,
+    }),
+    client("generate_content", "derived-embedding", {
+      "openinference.span.kind": "EMBEDDING",
+      "aivision.normalization.sources": provenance,
+    }),
+    client("execute_tool", "explicit-tool", { "gen_ai.span.kind": "LLM" }),
+    span(
+      "ordinary-tool",
+      { "langfuse.observation.type": "GENERATION", "gen_ai.span.kind": "TOOL" },
+      { kind: "3" }
+    ),
+    client("embeddings"),
+    client("unrecognized_operation"),
+  ]
+  const filters = createSpanFilters()
+  assert.deepEqual(
+    ids(filterSpans(spans, { ...filters, kinds: ["generation"] })),
+    [
+      "chat",
+      "generate_content",
+      "realtime_inference",
+      "explicit-model",
+      "derived-without-kind",
+      "derived-generation",
+    ]
+  )
+  assert.deepEqual(ids(filterSpans(spans, { ...filters, kinds: ["tool"] })), [
+    "derived-tool",
+    "explicit-tool",
+    "ordinary-tool",
+  ])
+  assert.deepEqual(
+    ids(filterSpans(spans, { ...filters, kinds: ["embedding"] })),
+    ["derived-embedding", "embeddings"]
+  )
+  assert.deepEqual(ids(filterSpans(spans, { ...filters, kinds: ["span"] })), [
+    "derived-span",
+    "derived-unknown-kind",
+    "derived-unknown-without-kind",
+    "unrecognized_operation",
+  ])
+})
+
 test("focus filters hide only declared tool errors in the completed trace branch", () => {
   const error = { code: "STATUS_CODE_ERROR", message: "failed" }
   const root = span("root", {}, { status: { code: "OK", message: "" } })

@@ -115,14 +115,20 @@ export function resolveOperationKind(operation: unknown): string | undefined {
     : undefined
 }
 
+export function hasSynthesizedOperation(
+  attrs: Record<string, unknown>
+): boolean {
+  const provenance = decodeEnvelope(attrs["aivision.normalization.sources"])
+  return (
+    record(provenance) && Object.hasOwn(provenance, "gen_ai.operation.name")
+  )
+}
+
 /** Resolve original SDK evidence before any synthesized operation fallback. */
 export function resolveReportedInputKind(
   attrs: Record<string, unknown>
 ): string | undefined {
   const operationKind = resolveOperationKind(attrs["gen_ai.operation.name"])
-  const provenance = decodeEnvelope(attrs["aivision.normalization.sources"])
-  const derivedOperation =
-    record(provenance) && Object.hasOwn(provenance, "gen_ai.operation.name")
   const reportedKind = [
     "langfuse.observation.type",
     "gen_ai.span.kind",
@@ -133,7 +139,7 @@ export function resolveReportedInputKind(
   // Match trace_query/semantics/observations.py: explicit operations win;
   // synthesized operations only fill a missing kind from the original SDK.
   const kind =
-    (!derivedOperation && operationKind) ||
+    (!hasSynthesizedOperation(attrs) && operationKind) ||
     (reportedKind ? String(reportedKind).toUpperCase() : operationKind)
   return kind
 }
