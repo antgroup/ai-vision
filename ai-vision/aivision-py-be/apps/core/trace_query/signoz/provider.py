@@ -514,7 +514,13 @@ class SignozTraceProvider:
         from ..native_query import normalized_agent_params, validate_params
         frozen = replace(query, query_params=normalized_agent_params(self._freeze_window_params(query)))
         validate_params(frozen.query_params)
-        if mode == "raw" or parse_content_filter(frozen.query_params).active:
+        content_active = parse_content_filter(frozen.query_params).active
+        if content_active:
+            from .content_trace import query_exact_content_window
+            exact = query_exact_content_window(self, frozen)
+            if exact is not None:
+                return self._list_trace_window(frozen, *exact)
+        if mode == "raw" or content_active:
             return self._query_traces_legacy(frozen)
         candidate, diagnostic = query_read_model(self, frozen)
         if candidate is not None:
@@ -559,6 +565,10 @@ class SignozTraceProvider:
             window, meta = self._window(query, _snapshot=False)
         else:
             window, meta = snapshot
+        return self._list_trace_window(query, window, meta)
+
+    @staticmethod
+    def _list_trace_window(query, window, meta):
         result = window.list(query.query_params, allow_media=query.allow_sensitive_media)
         result["meta"].update({k: v for k, v in meta.items() if k != "totalItems"})
         result["meta"]["filters"] = query.get_param("filters", [])
@@ -606,7 +616,9 @@ class SignozTraceProvider:
         return result
 
     def _list_facets_legacy(self, query: TraceListQuery) -> dict[str, Any]:
-        window, meta = self._window(query)
+        from .content_trace import query_exact_content_window
+        exact = query_exact_content_window(self, query, facets_only=True)
+        window, meta = exact if exact is not None else self._window(query)
         from apps.core.trace_query.native_query import ENVIRONMENT_SEMANTICS, USER_IDENTITY_SEMANTICS
         return {"data": window.facets(query.query_params, allow_media=query.allow_sensitive_media), "meta": {
             **meta, "supported": True, "environmentSemantics": ENVIRONMENT_SEMANTICS,
