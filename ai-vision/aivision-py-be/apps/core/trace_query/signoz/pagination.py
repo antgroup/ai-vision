@@ -275,12 +275,6 @@ def _recover_single_source_page(
         expected = storage_params.get(key)
         if expected and source.get(field) != expected:
             return None
-    if query.agent_uuid:
-        identities = {str(provider._span_resource(span).get("aivision.agent.id") or "") for span in spans}
-        if len(identities) != 1 or "" in identities:
-            _invalid("missing or mixed Agent identity")
-        if identities != {query.agent_uuid}:
-            return None
     from_ns = storage_params["from"] * 1_000_000
     to_ns = storage_params["to"] * 1_000_000
     starts = [timestamp_ns(span.get("start_time_unix_nano")) for span in spans]
@@ -289,6 +283,15 @@ def _recover_single_source_page(
     in_window_spans = [span for span, at in zip(spans, starts) if from_ns <= at < to_ns]
     if not in_window_spans:
         return None
+    if query.agent_uuid:
+        identities = {
+            str(provider._span_resource(span).get("aivision.agent.id") or "")
+            for span in in_window_spans
+        }
+        if len(identities) != 1 or "" in identities:
+            _invalid("missing or mixed Agent identity")
+        if identities != {query.agent_uuid}:
+            return None
     try:
         return NativeTraceWindow(
             [{"traceId": trace_id, "spans": in_window_spans}],

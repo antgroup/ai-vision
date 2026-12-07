@@ -1164,6 +1164,152 @@ class NativeTracePaginationTests(SimpleTestCase):
                 self.assertEqual(recovered["data"][0]["span_count"], expected_span_count)
                 self.assertEqual(recovered["data"][0]["total_tokens"], expected_tokens)
 
+    def test_single_source_page_recovery_checks_agent_identity_on_in_window_spans_and_keeps_full_source_scope(self):
+        from_ns = self.params["from"] * 1_000_000
+        to_ns = self.params["to"] * 1_000_000
+
+        def make_span(trace_id, span_id, start_ns, tokens, *, agent_id="agent-a", space_id="space", parent=""):
+            return {
+                "trace_id": trace_id,
+                "span_id": span_id,
+                "parent_span_id": parent,
+                "name": span_id,
+                "start_time_unix_nano": str(start_ns),
+                "end_time_unix_nano": str(start_ns + 1_000_000),
+                "status": {"code": "1", "message": ""},
+                "resource": {
+                    "aivision.space.id": space_id,
+                    "aivision.agent.id": agent_id,
+                    "ant.agent.env": "prod",
+                },
+                "attributes": {
+                    "langfuse.observation.type": "GENERATION",
+                    "gen_ai.usage.input_tokens": tokens,
+                    "gen_ai.usage.output_tokens": 0,
+                    "gen_ai.usage.total_tokens": tokens,
+                },
+            }
+
+        # Agent A span inside [from, to) + Agent B span outside [from, to) matches normal /traces/page.
+        parity_id = "trace-agent-b-outside-window"
+        in_window_agent_a = make_span(parity_id, "span-a-in", from_ns + 1_000_000, 12, agent_id="agent-a")
+        out_window_agent_b = make_span(
+            parity_id, "span-b-out", to_ns, 30, agent_id="agent-b", parent="span-a-in",
+        )
+        parity_all = [in_window_agent_a, out_window_agent_b]
+        parity_query = self.query(
+            purpose="session_members",
+            filters=[{"field": "trace_id", "op": "in", "value": [parity_id]}],
+            fields=["trace_id", "span_count", "total_tokens"],
+        )
+        normal_payload = {
+            "data": [{"traceId": parity_id, "spans": [deepcopy(in_window_agent_a)], "spanCount": 1}],
+            "meta": {
+                "contract": CONTRACT,
+                "complete": True,
+                "environmentSemantics": "root-span-resource-v1",
+                "userIdentitySemantics": "trace-sdk-user-id-v1",
+                "page": 1,
+                "limit": 20,
+                "totalItems": 1,
+                "totalPages": 1,
+                "from": self.params["from"],
+                "to": self.params["to"],
+                "space_id": "space",
+                "agent_product": "stored-product",
+                "agent_uuid": "agent-a",
+                "user": "",
+            },
+            "facets": {"env": [{"value": "prod", "count": 1}], "scene": [], "username": [], "tags": []},
+        }
+        self.client.get.side_effect = None
+        self.client.get.return_value = normal_payload
+        with patch("apps.core.trace_query.signoz.read_model.query_read_model",
+                   return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})):
+            normal = self.provider.query_traces(parity_query)
+
+        self.client.get.side_effect = TraceQueryServiceError("page exceeds capacity", 3036)
+        parity_source = {
+            "supported": True,
+            "contract": "native-trace-source-v1",
+            "complete": True,
+            "trace_id": parity_id,
+            "span_count": len(parity_all),
+            "source_user_id": "",
+            "source_agent_product": "stored-product",
+            "spans": deepcopy(parity_all),
+        }
+        with patch("apps.core.trace_query.signoz.read_model.query_read_model",
+                   return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})), \
+             patch("apps.core.trace_query.signoz.source_pages.read_source_pages", return_value=parity_source), \
+             patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window") as snapshot:
+            recovered = self.provider.query_traces(parity_query)
+
+        snapshot.assert_not_called()
+        self.assertEqual(recovered["data"], normal["data"])
+        self.assertEqual(recovered["meta"]["totalItems"], 1)
+        self.assertEqual(recovered["data"][0]["span_count"], 1)
+        self.assertEqual(recovered["data"][0]["total_tokens"], 12)
+
+        # Mixed Agent identities inside [from, to) still fail with 3035.
+        mixed_id = "trace-mixed-agents-in-window"
+        mixed_spans = [
+            make_span(mixed_id, "span-a-in", from_ns + 1_000_000, 12, agent_id="agent-a"),
+            make_span(mixed_id, "span-b-in", from_ns + 2_000_000, 30, agent_id="agent-b", parent="span-a-in"),
+        ]
+        mixed_source = {
+            "supported": True,
+            "contract": "native-trace-source-v1",
+            "complete": True,
+            "trace_id": mixed_id,
+            "span_count": len(mixed_spans),
+            "source_user_id": "",
+            "source_agent_product": "stored-product",
+            "spans": mixed_spans,
+        }
+        mixed_query = self.query(
+            purpose="session_members",
+            filters=[{"field": "trace_id", "op": "in", "value": [mixed_id]}],
+            fields=["trace_id"],
+        )
+        with patch("apps.core.trace_query.signoz.read_model.query_read_model",
+                   return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})), \
+             patch("apps.core.trace_query.signoz.source_pages.read_source_pages", return_value=mixed_source), \
+             self.assertRaises(TraceQueryServiceError) as mixed_err:
+            self.provider.query_traces(mixed_query)
+        self.assertEqual(mixed_err.exception.code, 3035)
+
+        # Full-source space scope check still rejects a foreign-space span outside [from, to).
+        foreign_space_id = "trace-foreign-space-outside-window"
+        foreign_space_spans = [
+            make_span(foreign_space_id, "span-in", from_ns + 1_000_000, 12, agent_id="agent-a", space_id="space"),
+            make_span(
+                foreign_space_id, "span-foreign-out", to_ns, 30,
+                agent_id="agent-a", space_id="other-space", parent="span-in",
+            ),
+        ]
+        foreign_space_source = {
+            "supported": True,
+            "contract": "native-trace-source-v1",
+            "complete": True,
+            "trace_id": foreign_space_id,
+            "span_count": len(foreign_space_spans),
+            "source_user_id": "",
+            "source_agent_product": "stored-product",
+            "spans": foreign_space_spans,
+        }
+        foreign_space_query = self.query(
+            purpose="session_members",
+            filters=[{"field": "trace_id", "op": "in", "value": [foreign_space_id]}],
+            fields=["trace_id"],
+        )
+        with patch("apps.core.trace_query.signoz.read_model.query_read_model",
+                   return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})), \
+             patch("apps.core.trace_query.signoz.source_pages.read_source_pages", return_value=foreign_space_source), \
+             self.assertRaises(TraceQueryServiceError) as scope_err:
+            self.provider.query_traces(foreign_space_query)
+        self.assertEqual(scope_err.exception.code, 3019)
+
     def test_cumulative_request_budget_exhaustion_is_terminal_without_followup_reads(self):
         import io
         import requests
