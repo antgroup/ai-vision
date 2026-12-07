@@ -345,6 +345,24 @@ test("admin confirms regeneration, updates the key, and refreshes settings", asy
 
 for (const { name, regenerate, errorKey } of [
   {
+    name: "missing space",
+    regenerate: async () => {
+      throw new ApiBusinessError(3001, "Space not found", 400)
+    },
+    errorKey: "regenerateSpaceNotFound",
+  },
+  {
+    name: "revoked Space access",
+    regenerate: async () => {
+      throw new ApiBusinessError(
+        3002,
+        "You don't have access to this space",
+        400
+      )
+    },
+    errorKey: "regenerateSpaceAccessLost",
+  },
+  {
     name: "provider failure",
     regenerate: async () => {
       throw new ApiBusinessError(

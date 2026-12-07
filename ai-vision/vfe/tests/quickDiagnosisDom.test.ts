@@ -1452,6 +1452,27 @@ test("trace-only transcript displays a localized message for a raw projection", 
   })
 })
 
+test("trace-only transcript keeps the question and answer when a semantic projection has no steps", async () => {
+  await withQuickDOM(async ({ dom, render }) => {
+    globalThis.fetch = async (url) => {
+      assert.match(String(url), /\/trace\/trace-safe\/projection\?/)
+      return success({
+        ...liveTranscriptFixture,
+        runtime_type: "codex",
+        user_query: "Fixture question without replay steps",
+        agent_output: "Fixture answer without replay steps",
+        steps: [],
+      })
+    }
+    const Drawer = loadTranscriptDrawer()
+    await render(createElement(Drawer, transcriptTraceProps))
+    const body = dom.window.document.body.textContent ?? ""
+    assert.match(body, /Fixture question without replay steps/)
+    assert.match(body, /Fixture answer without replay steps/)
+    assert.match(body, /diagnose\.transcript\.noSemanticSteps/)
+  })
+})
+
 test("trace transcript overview remains live, but its late response cannot enter an opened Record", async () => {
   await withQuickDOM(async ({ dom, client, render, settle }) => {
     const lateLive = deferredResponse()

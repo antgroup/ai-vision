@@ -307,15 +307,8 @@ export function LocalAuthPage({ mode }: { mode: Mode }) {
       navigate(redirect.startsWith("/") ? redirect : "/dashboard", {
         replace: true,
       })
-    } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? {
-              titleKey: "localAuth.errors.operationFailed",
-              description: reason.message,
-            }
-          : authError("localAuth.errors.requestFailed")
-      )
+    } catch {
+      setError(authError("localAuth.errors.requestFailed"))
     } finally {
       setBusy(false)
     }

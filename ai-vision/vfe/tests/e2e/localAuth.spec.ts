@@ -235,6 +235,53 @@ test("login preserves credentials after an error, sends CSRF, and redirects afte
   expect(fixture.unexpected).toEqual([])
 })
 
+test("an interrupted login shows a localized error after changing language", async ({
+  page,
+}, testInfo) => {
+  await prepare(page)
+  await authFixture(page)
+  await page.route("**/api/v1/auth/login", (route) => route.abort("failed"))
+  await page.goto("/login")
+  await page
+    .getByLabel(uiText("en-US", "localAuth.fields.email"), { exact: true })
+    .fill(email)
+  await page
+    .getByLabel(uiText("en-US", "localAuth.fields.password"), { exact: true })
+    .fill(password)
+  await page
+    .getByRole("button", {
+      name: uiText("en-US", "localAuth.signIn"),
+      exact: true,
+    })
+    .click()
+  const alert = page.getByRole("alert")
+  await expect(alert).toContainText(
+    uiText("en-US", "localAuth.errors.requestFailed")
+  )
+  await page
+    .getByRole("button", {
+      name: uiText("en-US", "user.language"),
+      exact: true,
+    })
+    .click()
+  await page
+    .getByRole("menuitem", {
+      name: uiText("en-US", "language.ja"),
+      exact: true,
+    })
+    .click()
+  await expect(alert).toContainText(
+    uiText("ja-JP", "localAuth.errors.operationFailed")
+  )
+  await expect(alert).toContainText(
+    uiText("ja-JP", "localAuth.errors.requestFailed")
+  )
+  await expect(alert).not.toContainText("Failed to fetch")
+  await alert.screenshot({
+    path: testInfo.outputPath("login-network-error-ja-JP.png"),
+  })
+})
+
 test("password reveal remains keyboard operable and localized in a narrow dark screen", async ({
   page,
 }) => {

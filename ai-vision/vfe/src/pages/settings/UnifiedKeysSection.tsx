@@ -75,6 +75,10 @@ interface UnifiedKeysSectionProps {
 
 function regenerateErrorKey(code?: number | string) {
   switch (Number(code)) {
+    case 3001:
+      return "spaceSettings.keys.regenerateSpaceNotFound"
+    case 3002:
+      return "spaceSettings.keys.regenerateSpaceAccessLost"
     case 3020:
       return "spaceSettings.keys.adminOperateOnly"
     case 3021:

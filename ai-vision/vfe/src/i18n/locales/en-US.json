@@ -2533,6 +2533,8 @@
       "regenerated": "Observation key regenerated",
       "regenerateFailed": "Failed to regenerate observation key",
       "regenerateProviderFailed": "Failed to regenerate the observation key. Check the observability service configuration and try again.",
+      "regenerateSpaceNotFound": "This space no longer exists.",
+      "regenerateSpaceAccessLost": "You no longer have access to this space.",
       "credentialNotFound": "Observation key not found",
       "createFailed": "Creation failed",
       "operationFailed": "Operation failed",
