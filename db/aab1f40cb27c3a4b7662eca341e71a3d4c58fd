@@ -23,5 +23,8 @@ ai-vision/aivision-py-be/apps/core/trace_query/semantics/observations.py
       },
       "human_author": "chuixue <2960494764@qq.com>"
     }
+  },
+  "trace_turns": {
+    "t_3435d220861ccd": 1009
   }
 }
