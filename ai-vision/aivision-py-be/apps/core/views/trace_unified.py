@@ -8,6 +8,7 @@ from ..models import Space
 from ..services.trace_query_service import (
     get_default_trace_query_service,
 )
+from ..trace_query.content import CONTENT_PARAMS
 from .common import (
     success_response,
     error_response,
@@ -126,9 +127,8 @@ class UnifiedTraceFacetsView(APIView):
 
         payload = request.data if isinstance(request.data, dict) else {}
         query_params = dict(request.query_params.items())
-        if self.source_system == "signoz":
-            # Canonical facets must retain the exact frozen native list scope,
-            # including Agent identity, content searches and structured filters.
+        if self.source_system == "signoz" or CONTENT_PARAMS.intersection(payload.keys() | query_params.keys()):
+            # Facets for content queries use the same scope and predicates as the list.
             query_params = merge_trace_list_params(payload, query_params)
         else:
             for key in (

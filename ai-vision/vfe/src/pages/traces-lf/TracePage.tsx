@@ -91,6 +91,10 @@ import {
 
 type TraceViewMode = "trace" | "session"
 
+function isTraceCapacityError(error: unknown): boolean {
+  return error instanceof ApiBusinessError && Number(error.code) === 3036
+}
+
 function supportedListFilters(filters: TraceListFilters, view: TraceViewMode) {
   const supported = { ...filters }
   delete supported.status
@@ -650,14 +654,15 @@ export default function TracePage({
     },
     enabled: !!spaceId && view === "trace",
     refetchOnWindowFocus: false,
+    retry: (failureCount, error) =>
+      !isTraceCapacityError(error) && failureCount < 1,
   })
 
   const tracesResp = tracesData?.data as TraceListResponse | undefined
   const contentQueryCapacityExceeded =
     view === "trace" &&
     !!listFilters.content &&
-    tracesQueryError instanceof ApiBusinessError &&
-    Number(tracesQueryError.code) === 3036
+    isTraceCapacityError(tracesQueryError)
   const facets: TraceFacets | undefined = tracesResp?.facets ?? undefined
 
   const sessionQueryKey = [
@@ -1234,7 +1239,7 @@ export default function TracePage({
                       tags: facets?.tags,
                     }}
                     loading={tracesLoading}
-                    error={!!tracesError}
+                    error={tracesError && !contentQueryCapacityExceeded}
                     onRetry={() => void refetchTraces()}
                     filters={listFilters}
                     usernameSemantics="collector"

@@ -204,7 +204,7 @@ class SpaceTraceApiTests(TestCase):
             agent_product="eddy",
             status=1,
         )
-        create_test_agent(
+        self.agent = create_test_agent(
             space=self.space,
             agent_type=self.agent_type,
             agent_product="eddy",
@@ -505,6 +505,88 @@ class SpaceTraceApiTests(TestCase):
                 list_calls = [call for call in mock_get.call_args_list if call.args[0].endswith("/traces")]
                 self.assertEqual([call.kwargs["params"]["page"] for call in list_calls], [1, 2, 3, 4, 5])
                 self.assertEqual(mock_get.call_count - len(list_calls), 500)
+
+    @patch("apps.core.trace_query.langfuse.provider.http_requests.get")
+    def test_langfuse_exact_content_lookup_and_facets_in_501_trace_window(self, mock_get):
+        self.configure_langfuse_datasource()
+        trace = {"id": "trace-500", "environment": "prod", "tags": ["alpha"], "input": "A question"}
+        physical_traces = [{"id": f"trace-{index}"} for index in range(500)] + [trace]
+        expected_filters = [
+            {"type": "stringObject", "column": "metadata", "key": "attributes.ant.username", "operator": "=", "value": "alice"},
+            {"type": "stringObject", "column": "metadata", "key": "resourceAttributes.ant.agent.product", "operator": "=", "value": "eddy"},
+            {"type": "stringObject", "column": "metadata", "key": "resourceAttributes.aivision.agent.id", "operator": "=", "value": self.agent.uuid},
+            {"type": "string", "column": "environment", "operator": "=", "value": "prod"},
+            {"type": "stringObject", "column": "metadata", "key": "resourceAttributes.ant.agent.scene", "operator": "=", "value": "chat"},
+        ]
+        query = {
+            "agent_product": "eddy", "agent_uuid": self.agent.uuid,
+            "env": "prod", "scene": "chat", "username": "alice",
+            "from": "2026-11-01T00:00:00Z", "to": "2026-11-02T00:00:00Z", "name": "route",
+            "tags": ["alpha", "beta"], "input_keyword": "QUESTION",
+            "trace_id": trace["id"], "content_types": "mcp", "page": 1, "limit": 1,
+        }
+        detail_status = 200
+
+        def upstream(url, *, params=None, **_kwargs):
+            if url.endswith("/traces"):
+                filters = json.loads(params["filter"])
+                exact = [item for item in filters if item["column"] == "id"]
+                scoped = physical_traces
+                if exact:
+                    self.assertEqual(filters[:-1], expected_filters)
+                    self.assertEqual(len(exact), 1)
+                    self.assertEqual(exact[0]["type"], "string")
+                    self.assertEqual(exact[0]["operator"], "=")
+                    self.assertEqual(params["fromTimestamp"], query["from"])
+                    self.assertEqual(params["toTimestamp"], query["to"])
+                    self.assertEqual(params["name"], query["name"])
+                    self.assertEqual(params["limit"], 1)
+                    scoped = [row for row in scoped if row["id"] == exact[0]["value"]]
+                return self._trace_upstream_response({
+                    "data": scoped[:params["limit"]], "meta": {"totalItems": len(scoped)},
+                })
+            self.assertTrue(url.endswith("/traces/trace-500"))
+            return self._trace_upstream_response({
+                "id": trace["id"], "observations": [{"type": "TOOL", "metadata": {"agentic.tool.type": "mcp"}}],
+            }, status=detail_status)
+
+        mock_get.side_effect = upstream
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        routes = (
+            ("lf/traces/list", "facets"), ("lf/traces/facets", "data"), ("lftraces/list", "facets"),
+        )
+        for route, facets_key in routes:
+            with self.subTest(route=route):
+                mock_get.reset_mock()
+                response = client.post(f"/api/v1/spaces/{self.space.uuid}/{route}", query, format="json")
+                self.assertEqual(response.status_code, 200, response.json())
+                result = response.json()["data"]
+                self.assertEqual(result[facets_key]["tags"], [{"value": "alpha", "count": 1}])
+                if facets_key == "facets":
+                    self.assertEqual(result["data"], [{**trace, "matchedContentTypes": ["mcp"]}])
+                    self.assertEqual(result["meta"]["totalItems"], 1)
+                    self.assertTrue(result["meta"]["complete"])
+                    self.assertFalse(result["meta"]["hasNext"])
+                self.assertEqual(mock_get.call_count, 2)
+
+        endpoint = f"/api/v1/spaces/{self.space.uuid}/lf/traces/list"
+        for changed in ({"tags": ["other"]}, {"input_keyword": "absent"}, {"trace_id": "missing"}):
+            with self.subTest(changed=changed):
+                mock_get.reset_mock()
+                response = client.post(endpoint, {**query, **changed}, format="json")
+                self.assertEqual(response.status_code, 200, response.json())
+                result = response.json()["data"]
+                self.assertEqual(result["data"], [])
+                self.assertEqual(result["meta"]["totalItems"], 0)
+                self.assertTrue(result["meta"]["complete"])
+                self.assertEqual(result["facets"]["tags"], [])
+                self.assertEqual(mock_get.call_count, 1)
+
+        detail_status = 404
+        response = client.post(endpoint, query, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["code"], 3035)
 
     @patch("apps.core.trace_query.langfuse.provider.http_requests.get")
     def test_langfuse_content_scan_stops_scheduling_after_missing_detail(self, mock_get):

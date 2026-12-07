@@ -257,6 +257,12 @@ class LangfuseTraceProvider:
 
         params = dict(params)
         params.setdefault("toTimestamp", datetime.now(UTC).isoformat())
+        if trace_id:
+            # Langfuse applies the exact ID alongside the project, metadata,
+            # and timestamp predicates before pagination.
+            filters = json.loads(params["filter"])
+            filters.append({"type": "string", "column": "id", "operator": "=", "value": trace_id})
+            params["filter"] = json.dumps(filters, ensure_ascii=False)
         endpoint = f"{lf_config['host']}/api/public/traces"
         headers = get_langfuse_auth_header(lf_config)
         deadline = monotonic() + 30
@@ -328,8 +334,8 @@ class LangfuseTraceProvider:
         if allow_media or (possible_types and (content.mode == "any" or len(possible_types) == len(content.types))):
             seen = set()
             expected_total = None
-            upstream_limit = 100
-            max_traces = 500
+            upstream_limit = 1 if trace_id else 100
+            max_traces = 1 if trace_id else self.FACETS_MAX_SCAN
             with ThreadPoolExecutor(max_workers=parallelism) as executor:
                 for upstream_page in range(1, max_traces // upstream_limit + 1):
                     payload = fetch(endpoint, params={**params, "page": upstream_page, "limit": upstream_limit})
@@ -341,6 +347,8 @@ class LangfuseTraceProvider:
                     if type(total) is not int or total < 0 or not isinstance(rows, list):
                         raise TraceQueryServiceError("Incomplete trace content pagination; retry", 3035)
                     if total > max_traces:
+                        if trace_id:
+                            raise TraceQueryServiceError("Invalid exact trace lookup response; retry", 3035)
                         raise TraceQueryServiceError(
                             "Trace content scan limit is 500; narrow the time range", 3036,
                         )
@@ -355,7 +363,7 @@ class LangfuseTraceProvider:
                             raise TraceQueryServiceError("Incomplete trace content pagination; retry", 3035)
                         seen.add(identifier)
                         if trace_id and identifier != trace_id:
-                            continue
+                            raise TraceQueryServiceError("Invalid exact trace lookup response; retry", 3035)
                         current_tags = row.get("tags")
                         if tags and (not isinstance(current_tags, list) or not any(tag in tags for tag in current_tags)):
                             continue
@@ -640,6 +648,13 @@ class LangfuseTraceProvider:
         from apps.core.views import (
             build_langfuse_trace_filter,
         )
+
+        if parse_content_filter(query.query_params).active:
+            result = self.list_traces(query)
+            return {
+                "data": result["facets"],
+                "meta": {"scanned": result["meta"]["totalItems"], "max_scan": self.FACETS_MAX_SCAN},
+            }
 
         lf_config = self._get_runtime_config(query.space, query.agent_product)
 

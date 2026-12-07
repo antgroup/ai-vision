@@ -11,6 +11,7 @@ from ..services.trace_query_service import (
     TraceQueryServiceError,
     get_default_trace_query_service,
 )
+from ..trace_query.content import CONTENT_PARAMS
 from .common import (
     SpaceObservationCredentialDecryptionError,
     read_credential_error_response,
@@ -18,6 +19,7 @@ from .common import (
     error_response,
     check_space_access_or_error,
 )
+from .trace_handlers import merge_trace_list_params
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +65,8 @@ class LfTraceListView(APIView):
             value = payload.get(key)
             if value is not None:
                 query_params[key] = value
+        if CONTENT_PARAMS.intersection(query_params):
+            query_params = merge_trace_list_params(payload, query_params)
 
         svc = get_default_trace_query_service()
         try:

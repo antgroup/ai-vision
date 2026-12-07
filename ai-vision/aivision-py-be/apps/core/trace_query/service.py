@@ -262,6 +262,12 @@ class TraceQueryService:
         fn = getattr(provider, "list_facets", None)
         if not callable(fn):
             return {"data": {}, "meta": {"supported": False}}
+        if provider_name == "langfuse" and CONTENT_PARAMS.intersection(query_params):
+            # Content facets describe the same authorized storage subject as the list.
+            return self._call_provider(
+                query, "list_facets", lambda p, q: p.list_facets(q),
+                source_system_override=source_system_override,
+            )
         attrs = {"provider": provider_name, "method": "list_facets"}
         agent_product = query.agent_product
         if agent_product:
