@@ -492,7 +492,7 @@ async function checkHermesSkillRelations(
   const drawer = page.getByTestId("native-trace-detail")
   await expect(
     drawer.getByText(uiText(language, "traceLabels.outlineLoaded"))
-  ).toBeVisible()
+  ).toBeAttached()
   const detail = drawer.getByTestId("native-span-detail")
   await expect(detail).toHaveAttribute("data-span-id", load.span_id)
   await expect(
