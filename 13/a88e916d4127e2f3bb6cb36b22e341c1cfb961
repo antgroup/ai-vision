@@ -1,0 +1,29 @@
+ai-vision/aivision-py-be/apps/core/tests/test_trace_content_filter.py
+  s_68f3f4759d36d1::t_883af9df527bca 67-70
+ai-vision/vfe/tests/traceContentSources.test.ts
+  s_68f3f4759d36d1::t_883af9df527bca 159-166,190,196
+ai-vision/aivision-py-be/apps/core/trace_query/content.py
+  s_68f3f4759d36d1::t_883af9df527bca 46-47,52-53,155-157,164-168
+ai-vision/aivision-py-be/apps/core/tests/test_trace_media_permissions.py
+  s_68f3f4759d36d1::t_883af9df527bca 135,139,141-142,151
+ai-vision/vfe/src/components/traces-otel/traceContent.ts
+  s_68f3f4759d36d1::t_883af9df527bca 116-124,131,151-152,241-244
+ai-vision/aivision-py-be/apps/core/trace_query/media_visibility.py
+  s_68f3f4759d36d1::t_883af9df527bca 69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "13a88e916d4127e2f3bb6cb36b22e341c1cfb961",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}
