@@ -1,5 +1,6 @@
 """Read-model modes, contract validation and idempotent canonical projection."""
 from copy import deepcopy
+import hashlib
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -261,15 +262,33 @@ class ReadModelTests(SimpleTestCase):
                         cost = full['observations'][0]['usage']['cost']
                         self.assertEqual(cost['reportedCost']['total'], '0.125')
 
-    def test_projection_context_rejects_summaries_with_old_operation_usage(self):
-        import hashlib
+    def test_mixed_reported_cost_matches_raw_and_persisted_pricing(self):
+        snapshot = self.snapshot()
+        snapshot["spans"][0]["attributes"].update({
+            "langfuse.observation.cost_details": {"input": "0.01"},
+            "gen_ai.usage.output_cost": "0.03",
+        })
+        detail = {"traceId": snapshot["trace_id"], "spans": snapshot["spans"]}
+        raw = NativeTraceWindow([detail], project_id="space", prices=[])
+        row = build_projection(snapshot, space_id="space", prices=[])["row"]
+        persisted = NativeTraceWindow.from_summary_rows([row], include_metrics=True)
+        for window in (raw, persisted):
+            usage = window.rows[0]["usage"]
+            self.assertEqual(usage["cost"]["total"], "0.04")
+            self.assertEqual(usage["costCoverage"]["knownSubtotal"], "0.04")
+            self.assertEqual(window.metrics({})["costCoverage"]["knownSubtotal"], "0.04")
+        self.assertEqual(row["_pricingInventoryV1"][0]["values"]["knownSubtotal"], "40000000000")
 
-        self.payload['meta']['projection_context'] = hashlib.sha256(
-            b'{"prices":[],"semantics":"native-trace-summary-v22-otel-skill-load-tags"}'
-        ).hexdigest()
-        with self.assertRaises(TraceQueryServiceError) as error:
-            query_read_model(self.provider, self.query)
-        self.assertEqual(error.exception.code, 3035)
+    def test_projection_context_rejects_summaries_with_old_usage(self):
+        for context in (
+            b'{"prices":[],"semantics":"native-trace-summary-v22-otel-skill-load-tags"}',
+            b'{"prices":[],"semantics":"native-trace-summary-v23-model-operation-usage"}',
+        ):
+            with self.subTest(context=context):
+                self.payload["meta"]["projection_context"] = hashlib.sha256(context).hexdigest()
+                with self.assertRaises(TraceQueryServiceError) as error:
+                    query_read_model(self.provider, self.query)
+                self.assertEqual(error.exception.code, 3035)
 
     def test_previously_billable_native_model_decisions_keep_pricing(self):
         for kind, has_usage, expected_cost in (

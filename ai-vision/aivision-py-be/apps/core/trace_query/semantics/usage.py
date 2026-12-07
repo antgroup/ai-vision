@@ -62,6 +62,10 @@ OPENINFERENCE = {
     "cacheWriteInput": "llm.token_count.prompt_details.cache_write",
     "reasoning": "llm.token_count.completion_details.reasoning",
 }
+_COST_DIRECTION_ALIASES = {
+    "input": ALIASES["cacheReadInput"] + ALIASES["cacheWriteInput"],
+    "output": ALIASES["reasoning"],
+}
 
 
 class _FrozenPrice(dict):
@@ -374,6 +378,7 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
             for key, value in raw.items()
             if _decimal(value) is not None
         }
+    standard_costs = {}
     for key, aliases in {
         "input": ("input", "input_cost"),
         "output": ("output", "output_cost"),
@@ -382,6 +387,8 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
         value = next((_decimal(raw[name]) for name in aliases if name in raw), None)
         if value is None:
             value = _decimal(attrs.get(f"gen_ai.usage.{key}_cost"))
+            if value is not None and key != "total":
+                standard_costs[key] = value
         result[key] = _text(value)
     if _decimal(raw.get("input")) is not None:
         result["input"] = _text(
@@ -413,13 +420,23 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
         result["pricingSource"] = "reported"
         return result
     if raw:
-        parts = [
-            _decimal(value)
+        parts = {
+            key: _decimal(value)
             for key, value in raw.items()
             if key not in {"total", "total_cost"}
-        ]
-        if parts and all(value is not None for value in parts):
-            result["total"] = _text(sum(parts, Decimal(0)))
+        }
+        if parts and all(value is not None for value in parts.values()):
+            # An inclusive OTel fallback replaces the corresponding Langfuse
+            # sub-buckets in the sum. Their raw amounts remain in cost details.
+            for direction, cost in standard_costs.items():
+                prefix = f"{direction}_"
+                aliases = _COST_DIRECTION_ALIASES[direction]
+                parts = {
+                    key: value for key, value in parts.items()
+                    if not key.startswith(prefix) and key not in aliases
+                }
+                parts[direction] = cost
+            result["total"] = _text(sum(parts.values(), Decimal(0)))
             result["source"] = "reported"
             result["pricingSource"] = "reported"
             return result
