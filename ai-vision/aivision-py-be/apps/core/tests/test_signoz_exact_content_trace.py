@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -54,9 +55,16 @@ class ExactContentTraceTests(SimpleTestCase):
     def read_only_target(self, path, *, params):
         if path != self.detail_path:
             raise AssertionError(f"Exact filter read beyond target: {path}")
+        if "filters" in params:
+            self.assertEqual(json.loads(params["filters"]), [
+                {"field": "resource.attributes.aivision.agent.id", "op": "=", "value": "agent-1"},
+            ])
+        else:
+            self.assertEqual(params.get("view"), "count")
         self.assertEqual(params, {
             "space_id": "space-1", "agent_product": "Codex", "user": "collector-user",
             "from": 1000, "to": 2000, "media_view": "1", **({"view": "count"} if "view" in params else {}),
+            **({"filters": params["filters"]} if "filters" in params else {}),
         })
         return self.count if "view" in params else self.detail
 
@@ -75,7 +83,37 @@ class ExactContentTraceTests(SimpleTestCase):
         self.assertEqual(listing["facets"]["env"], [{"value": "production", "count": 1}])
         self.assertEqual(listing["facets"]["username"], [{"value": "sdk-user", "count": 1}])
         self.assertEqual(self.provider.list_facets(query)["data"], listing["facets"])
-        self.assertEqual(self.client.get.call_count, 4)
+        self.assertEqual(self.client.get.call_count, 6)
+        self.assertEqual([(call.kwargs["params"].get("view"), "filters" in call.kwargs["params"])
+                          for call in self.client.get.call_args_list], [("count", True), (None, True), ("count", False)] * 2)
+
+    def test_structured_exact_id_filter_uses_single_trace_for_each_accepted_shape(self):
+        self.client.get.side_effect = self.read_only_target
+        for filters in (
+            [{"field": "trace_id", "op": "=", "value": self.trace_id}],
+            json.dumps([{"field": "trace_id", "op": "eq", "value": self.trace_id}]),
+            {"field": "trace_id", "operator": "eq", "value": self.trace_id},
+            json.dumps({"trace_id": self.trace_id}),
+        ):
+            with self.subTest(filters=filters):
+                query = self.query(keyword=self.trace_id[:8], filters=filters)
+                result = self.provider.query_traces(query)
+                self.assertEqual([row["trace_id"] for row in result["data"]], [self.trace_id])
+                self.assertEqual(result["meta"]["queryMode"], "exact_trace")
+                self.assertEqual(self.provider.list_facets(query)["data"], result["facets"])
+
+    def test_contradictory_exact_id_predicates_need_no_trace_body(self):
+        for params in (
+            {"trace_id": self.trace_id, "filters": {"trace_id": "f" * 32}},
+            {"keyword": "f" * 32, "filters": {"trace_id": self.trace_id}},
+            {"keyword": "1234abcd", "filters": {"trace_id": self.trace_id}},
+            {"keyword": "", "filters": {"trace_id": self.trace_id.upper()}},
+        ):
+            with self.subTest(params=params):
+                result = self.provider.query_traces(self.query(**params))
+                self.assertEqual(result["meta"]["totalItems"], 0)
+                self.assertTrue(all(not values for values in result["facets"].values()))
+        self.client.get.assert_not_called()
 
     def test_exact_alias_composes_with_content_misses_and_out_of_range_page(self):
         self.client.get.side_effect = self.read_only_target
@@ -91,7 +129,7 @@ class ExactContentTraceTests(SimpleTestCase):
         self.assertEqual(self.provider.list_facets(redacted)["data"]["env"], [])
 
     def test_authoritative_absence_is_complete_and_capacity_failure_propagates(self):
-        self.client.get.side_effect = TraceQueryServiceError("Telemetry record not found", 3019)
+        self.client.get.return_value = {**self.count, "spanCount": 0}
         result = self.provider.query_traces(self.query())
         self.assertEqual(result["data"], [])
         self.assertEqual(result["meta"]["totalItems"], 0)
@@ -99,12 +137,12 @@ class ExactContentTraceTests(SimpleTestCase):
         self.assertTrue(all(not values for values in result["facets"].values()))
         self.assertEqual(self.client.get.call_args.args, (self.detail_path,))
         self.client.reset_mock()
-        self.client.get.side_effect = TraceQueryServiceError("Trace response exceeds the byte budget", 3036)
+        self.client.get.side_effect = [self.count, TraceQueryServiceError("Trace response exceeds the byte budget", 3036)]
         with self.assertRaises(TraceQueryServiceError) as error:
             self.provider.query_traces(self.query())
         self.assertEqual(error.exception.code, 3036)
         self.assertIn("The selected Trace", error.exception.message)
-        self.client.get.assert_called_once()
+        self.assertEqual(self.client.get.call_count, 2)
 
     def test_inconsistent_scope_or_incomplete_bodies_fail_closed(self):
         root, child = self.detail["spans"]
@@ -115,34 +153,54 @@ class ExactContentTraceTests(SimpleTestCase):
             {"span_id": "root"}, {"trace_id": "f" * 32},
         ):
             with self.subTest(replacement=replacement):
-                self.client.get.side_effect = [{**self.detail, "spans": [root, {**child, **replacement}]}, self.count]
+                self.client.get.side_effect = [self.count, {**self.detail, "spans": [root, {**child, **replacement}]}, self.count]
                 with self.assertRaises(TraceQueryServiceError) as error:
                     self.provider.query_traces(self.query())
                 self.assertEqual(error.exception.code, 3035)
         for detail, count in (
             ({**self.detail, "spans": [root]}, self.count),
             ({**self.detail, "view": "outline"}, self.count),
+            (TraceQueryServiceError("Telemetry record not found", 3019), self.count),
             (self.detail, TraceQueryServiceError("Telemetry record not found", 3019)),
         ):
-            self.client.get.side_effect = [detail, count]
+            self.client.get.side_effect = [self.count, detail, count]
             with self.assertRaises(TraceQueryServiceError) as error:
                 self.provider.query_traces(self.query())
             self.assertEqual(error.exception.code, 3035)
 
-    def test_different_uniform_agent_is_excluded(self):
-        spans = [{**span, "resource": {**span["resource"], "aivision.agent.id": "another-agent"}}
-                 for span in self.detail["spans"]]
-        self.client.get.side_effect = [{**self.detail, "spans": spans}, self.count]
+    def test_oversized_trace_for_different_agent_is_excluded_before_reading_body(self):
+        self.client.get.side_effect = [{**self.count, "spanCount": 0},
+                                      TraceQueryServiceError("Trace response exceeds the byte budget", 3036)]
         result = self.provider.query_traces(self.query())
         self.assertEqual(result["data"], [])
         self.assertEqual(result["meta"]["totalItems"], 0)
+        self.client.get.assert_called_once()
+        call = self.client.get.call_args
+        self.assertEqual(call.args, (self.detail_path,))
+        self.assertEqual(call.kwargs["params"]["view"], "count")
+        self.assertEqual(json.loads(call.kwargs["params"]["filters"])[0]["value"], "agent-1")
+
+    def test_agent_filtered_body_cannot_claim_completeness_for_a_mixed_agent_trace(self):
+        self.client.get.side_effect = [
+            {**self.count, "spanCount": 1}, {**self.detail, "spans": self.detail["spans"][:1]}, self.count,
+        ]
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.provider.query_traces(self.query())
+        self.assertEqual(error.exception.code, 3035)
+        self.assertNotIn("filters", self.client.get.call_args.kwargs["params"])
 
     def test_pre_count_storage_uses_exact_legacy_summary(self):
-        self.client.get.side_effect = [self.detail, self.detail,
-                                      {"data": [{"trace_id": self.trace_id, "span_count": 2}]}]
+        self.client.get.side_effect = [self.detail, {"data": [{"trace_id": self.trace_id, "span_count": 2}]}]
         self.assertEqual(self.provider.query_traces(self.query())["meta"]["totalItems"], 1)
         self.assertEqual(self.client.get.call_args.args, ("/api/v1/ai-vision/traces",))
         self.assertEqual(self.client.get.call_args.kwargs["params"]["trace_id"], self.trace_id)
+
+    def test_query_without_agent_keeps_two_call_path(self):
+        self.client.get.side_effect = [self.detail, self.count]
+        result = self.provider.query_traces(self.query(agent_uuid=None))
+        self.assertEqual(result["meta"]["totalItems"], 1)
+        self.assertEqual(self.client.get.call_count, 2)
+        self.assertTrue(all("filters" not in call.kwargs["params"] for call in self.client.get.call_args_list))
 
     def test_partial_id_search_keeps_window_and_unfiltered_lookup_keeps_default_pipeline(self):
         with patch.object(self.provider, "_query_traces_legacy") as legacy, patch(

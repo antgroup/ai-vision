@@ -15,24 +15,25 @@ from ..types import TraceQueryServiceError
 _TRACE_ID = re.compile(r"[a-fA-F0-9]{32}")
 
 
-def _trace_id(params):
-    if params.get("purpose") or not parse_content_filter(params).active:
-        return None
+def _trace_candidate(params, filters):
     search = params.get("searchType", params.get("search_type", "traceId"))
+    keyword = str(params["keyword"]).lower() if search == "traceId" and params.get("keyword") else ""
+    exact = [str(params[key]) for key in ("trace_id", "traceId") if params.get(key)]
+    exact.extend(str(item.get("value")) for item in filters if item["field"] == "trace_id"
+                 and item.get("op", item.get("operator", "=")) in ("=", "eq"))
     # Native ingestion writes exactly 32 lowercase hex digits. A whole ID
     # in the case-insensitive Trace ID search can only match that one ID.
-    candidates = (params.get("trace_id"), params.get("traceId"),
-                  params.get("keyword") if search == "traceId" else None)
-    return next((candidate.lower() for candidate in candidates
-                 if isinstance(candidate, str) and _TRACE_ID.fullmatch(candidate)), None)
+    trace_id = next((value.lower() for value in (*exact, keyword) if _TRACE_ID.fullmatch(value)), None)
+    if trace_id is None:
+        return None
+    # Explicit equality is case-sensitive and aliases are AND predicates.
+    # A contradictory query needs no candidate, even if that trace is huge.
+    return trace_id, all(value == trace_id for value in exact) and keyword in trace_id
 
 
-def _known_fields(params, *, facets_only):
+def _known_fields(params, filters, *, facets_only):
     # A compatibility window discovers fields from every trace. A field absent
     # from this candidate cannot prove that it is absent from that wider schema.
-    filters = _decode(params.get("filters") or [])
-    if isinstance(filters, dict):
-        filters = [filters] if "field" in filters else [{"field": key} for key in filters]
     if not isinstance(filters, list) or any(
         not isinstance(item, dict) or not isinstance(item.get("field"), str) or item["field"] not in FIELDS
         for item in filters
@@ -49,30 +50,50 @@ def _known_fields(params, *, facets_only):
                  and all(isinstance(field, str) and field in FIELDS for field in fields)))
 
 
-def _count(client, path, scope, trace_id):
+def _count_or_legacy_detail(client, path, scope, trace_id):
+    # Set media_view even for count because older SigNoz ignores the selector
+    # and returns the original detail response without view metadata.
     result = client.get(path, params={**scope, "media_view": "1", "view": "count"})
-    if result.get("traceId") == trace_id and result.get("view") == "count":
-        return result.get("spanCount")
-    if result.get("traceId") == trace_id and "view" not in result and isinstance(result.get("spans"), list):
-        # Older SigNoz ignores the view selector. Use its independently
-        # computed, exact-ID list count to verify the first body.
-        result = client.get("/api/v1/ai-vision/traces", params={**scope, "trace_id": trace_id, "page": 1, "limit": 1})
-        rows = result.get("data")
-        if (isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
-                and rows[0].get("trace_id") == trace_id):
-            return rows[0].get("span_count")
-    return None
+    if result.get("traceId") == trace_id:
+        if result.get("view") == "count":
+            count = result.get("spanCount")
+            if type(count) is int and count >= 0:
+                return count, None
+        elif "view" not in result and isinstance(result.get("spans"), list):
+            return None, result
+    raise TraceQueryServiceError("Invalid Trace span count; retry", 3035)
 
 
-def _read_candidate(provider, query, trace_id, scope, client):
+def _legacy_count(client, scope, trace_id):
+    result = client.get(
+        "/api/v1/ai-vision/traces", params={**scope, "trace_id": trace_id, "page": 1, "limit": 1},
+    )
+    rows = result.get("data")
+    if (isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
+            and rows[0].get("trace_id") == trace_id):
+        return rows[0].get("span_count")
+    raise TraceQueryServiceError("Invalid Trace span count; retry", 3035)
+
+
+def _read_candidate(provider, query, trace_id, scope, agent_scope, client):
     path = f"/api/v1/ai-vision/traces/{trace_id}"
+    scoped_count, detail = None, None
     try:
-        # Read full stored content (including attachment descriptors), with no
-        # original attachment blob fetch or presentation-only outline/preview.
-        detail = client.get(path, params={**scope, "media_view": "1"})
+        if agent_scope is not None:
+            scoped_count, detail = _count_or_legacy_detail(client, path, agent_scope, trace_id)
+            if scoped_count == 0:
+                return []
+        legacy = detail is not None
+        if not legacy:
+            # Read the stored content and attachment descriptors without pulling
+            # the original attachment blobs or using an outline or preview.
+            body_scope = scope if agent_scope is None else agent_scope
+            detail = client.get(path, params={**body_scope, "media_view": "1"})
     except TraceQueryServiceError as exc:
         if exc.code == 3019:
-            return []
+            if scoped_count is None:
+                return []
+            raise TraceQueryServiceError("Trace changed before the detail read; retry", 3035) from exc
         if exc.code == 3036:
             raise TraceQueryServiceError(
                 "The selected Trace exceeds the content-filter data budget; narrow the time range", 3036,
@@ -86,41 +107,59 @@ def _read_candidate(provider, query, trace_id, scope, client):
     if any(not isinstance(sid, str) or not sid for sid in ids) or len(set(ids)) != len(spans):
         raise TraceQueryServiceError("Invalid Trace span identities; retry", 3035)
     physical_columns = (("space_id", "space_id"), ("user", "user_id"), ("agent_product", "agent_product"))
+    from_ns, to_ns = scope["from"] * 1000000, scope["to"] * 1000000
     for span in spans:
         start = timestamp_ns(span.get("start_time_unix_nano"))
-        if (start is None or not scope["from"] * 1000000 <= start < scope["to"] * 1000000
+        if (start is None or not from_ns <= start < to_ns
                 or any(scope.get(key) and span.get(column) != scope[key] for key, column in physical_columns)):
             raise TraceQueryServiceError("Trace detail differs from the authorized scope or time range", 3035)
     provider._verify_scope(query, spans, verify_agent=False)
+    if query.agent_uuid and any(
+        provider._span_resource(span).get("aivision.agent.id") != query.agent_uuid for span in spans
+    ):
+        raise TraceQueryServiceError("Trace detail contains spans outside the requested Agent; retry", 3035)
     try:
-        count = _count(client, path, scope, trace_id)
+        # Compare against the physically scoped count across all Agents. A
+        # filtered subset must never stand in for a complete mixed-Agent Trace.
+        count = None if legacy else _count_or_legacy_detail(client, path, scope, trace_id)[0]
+        if count is None:
+            count = _legacy_count(client, scope, trace_id)
     except TraceQueryServiceError as exc:
         if exc.code == 3019:
             raise TraceQueryServiceError("Trace changed before the completeness check; retry", 3035) from exc
         raise
-    if type(count) is not int or len(spans) != count:
+    if (type(count) is not int or len(spans) != count
+            or scoped_count is not None and len(spans) < scoped_count):
         raise TraceQueryServiceError("Incomplete Trace spans or storage row limit; narrow the time range or retry", 3035)
-    if query.agent_uuid:
-        agents = {str(provider._span_resource(span).get("aivision.agent.id") or "") for span in spans}
-        if len(agents) != 1 or "" in agents:
-            raise TraceQueryServiceError("Missing or mixed Agent identity in Trace detail; retry", 3035)
-        if agents != {query.agent_uuid}:
-            return []
     return [detail]
 
 
 def query_exact_content_window(provider, query, *, facets_only=False):
-    trace_id = _trace_id(query.query_params)
-    if trace_id is None or not _known_fields(query.query_params, facets_only=facets_only):
+    params = query.query_params
+    if params.get("purpose") or not parse_content_filter(params).active:
         return None
-    validate_params(query.query_params)
+    filters = _decode(params.get("filters") or [])
+    if isinstance(filters, dict):
+        filters = [filters] if "field" in filters else [{"field": key, "value": value} for key, value in filters.items()]
+    if not _known_fields(params, filters, facets_only=facets_only):
+        return None
+    candidate = _trace_candidate(params, filters)
+    if candidate is None:
+        return None
+    trace_id, possible_match = candidate
+    validate_params(params)
     # Route through the standard scoped client. Canonical predicates (including
     # public username) apply locally over every authorized span of the Trace.
     scope_keys = {"from", "to", "fromTimestamp", "toTimestamp", "agent_product", "agent_uuid"}
     scope_query = replace(query, query_params={key: value for key, value in query.query_params.items() if key in scope_keys})
     client, config = provider._context(scope_query)
-    scope = provider._params(scope_query, config, agent_filter=False)
-    details = _read_candidate(provider, query, trace_id, scope, client)
+    agent_scoped = bool(query.agent_uuid)
+    scoped = provider._params(scope_query, config, agent_filter=agent_scoped)
+    scope = {key: value for key, value in scoped.items() if key != "filters"}
+    details = []
+    if possible_match:
+        agent_scope = scoped if agent_scoped else None
+        details = _read_candidate(provider, query, trace_id, scope, agent_scope, client)
     prices = get_space_model_prices(query.space) if details else None
     try:
         window = NativeTraceWindow(details, project_id=str(query.space.uuid), prices=prices, include_previews=True)
