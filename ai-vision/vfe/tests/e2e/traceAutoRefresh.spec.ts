@@ -746,10 +746,11 @@ for (const source of ["signoz", "langfuse"] as const) {
     ]) {
       expect(firstTraceParams?.get(key), key).toBeNull()
     }
+    const traceDrawer = page.getByRole("dialog", {
+      name: text("traceLabels.traceDetail"),
+    })
     if (source === "langfuse") {
-      const heading = page
-        .getByRole("dialog")
-        .getByRole("heading", { name: trace.traceId })
+      const heading = traceDrawer.getByRole("heading", { name: trace.traceId })
       await expect(heading).toBeVisible()
       traceListReply.resolve()
       await expect(
@@ -781,7 +782,11 @@ for (const source of ["signoz", "langfuse"] as const) {
     expect(detailRequests.at(-1)?.get("to")).toBe(drawerWindow.to)
     await page.goForward()
     await expect(page).toHaveURL(
-      (url) => url.searchParams.get("trace_from") === params.get("trace_from")
+      ({ searchParams }) =>
+        searchParams.get("traceId") === trace.traceId &&
+        !searchParams.has("sessionId") &&
+        searchParams.get("trace_from") === params.get("trace_from") &&
+        searchParams.get("trace_to") === params.get("trace_to")
     )
     await expect.poll(() => listPredicates.length).toBeGreaterThan(0)
     const expectedPredicates =
@@ -791,6 +796,7 @@ for (const source of ["signoz", "langfuse"] as const) {
     for (const predicates of listPredicates) {
       expect(predicates).toEqual(expectedPredicates)
     }
+    await expect(traceDrawer).toBeVisible()
     await page.keyboard.press("Escape")
     await expect(turn).toBeVisible()
     await expect(page).toHaveURL(
@@ -800,7 +806,10 @@ for (const source of ["signoz", "langfuse"] as const) {
         url.searchParams.get("session_to") === first.to &&
         url.searchParams.get("env") === "fixture"
     )
-    if (source === "signoz") await expect(marker).toBeVisible()
+    if (source === "signoz") {
+      await expect(marker).toBeVisible()
+      await expect(summary).toBeVisible()
+    }
   })
 
   test(`${source} reuses fresh previews on a return to the previous page`, async ({

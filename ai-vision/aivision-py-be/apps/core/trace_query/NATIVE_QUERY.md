@@ -185,13 +185,18 @@ match conversation and operation types. File content contributes only when
 the viewer can read it. Explicitly filtered or unavailable media contributes
 no information to matches or counts.
 
-Native queries use the verified bounded raw snapshot or compatibility window
-because the storage-page contract does not expose complete observation
-content. Langfuse requests use the scoped list and fetch trace details only
-when the list row does not already prove every possible selected value. The
-compatibility scan permits up to 500 candidates and 30 seconds and shares the
-standard query byte budget with the existing read path. Incomplete or oversized
-windows return an error and can be retried with a narrower time range.
+Native filters with a complete Trace ID can inspect that Trace directly. The
+reader checks the Agent scope before reading the body when storage supports the
+count view, then verifies the complete authorized span count. Broad searches
+use a bounded raw snapshot or compatibility window because the storage-page
+contract does not expose complete observation content.
+
+Langfuse applies an exact Trace ID to the scoped upstream list and requests
+expanded observations only when the row cannot establish all selected content
+types. The scan permits up to 500 candidates, enforces a 30-second deadline on
+network reads, and shares the standard request byte budget. Standalone content
+facets and inline facets use the same filtered scope. Incomplete or oversized
+windows return an explicit error.
 
 ## Skill observability window
 

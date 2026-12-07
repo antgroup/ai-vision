@@ -26,7 +26,9 @@ Trace lists accept the optional `content_types`, `content_mode`, and `content_di
 
 Evaluate the predicate across the authorized observations in each trace before ordering and paginating. Different spans in a trace can satisfy different content types. Filtered list rows expose the label keys in `matchedContentTypes`. Attachment counts and matches exclude metadata hidden by the trace reader's permissions. Matching does not dereference attachment URLs.
 
-The SigNoz compatibility reader uses verified observation snapshots for this predicate. The Langfuse compatibility reader bounds complete scans by trace count, elapsed time, and response bytes. A scope that exceeds the scan bounds returns an error so the user can narrow the time range and retry with complete results. Requests without content filters continue to use the configured list query mode.
+SigNoz reads a single verified Trace when a supported exact Trace ID predicate selects it. Broader searches use verified observation snapshots. Langfuse pushes a complete Trace ID into its scoped upstream list and bounds each content scan by trace count, elapsed time, and response bytes. A scope that exceeds the scan bounds returns an error. Requests without content filters continue to use the configured list query mode.
+
+On the initial call-tree-only view of an oversized native trace, content shortcuts reflect the metadata that is available in the tree. Span details remain available on selection within the per-span byte budget.
 
 ## Oversized source maintenance
 
