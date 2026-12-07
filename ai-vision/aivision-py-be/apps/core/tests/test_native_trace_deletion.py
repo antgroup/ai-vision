@@ -4,7 +4,7 @@ from io import StringIO
 from unittest.mock import patch
 
 from django.core.management import call_command
-from django.db import transaction
+from django.db import InterfaceError, OperationalError, transaction
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -23,6 +23,7 @@ from apps.core.services import diagnosis_trace_index
 from apps.core.services.diagnosis_quick_input import QuickRunError
 from apps.core.services.trace_deletion import (
     TraceDeletionError,
+    drive_native_trace_deletion,
     fence_native_trace_writes,
     native_trace_writer,
     recover_native_trace_deletions,
@@ -75,6 +76,26 @@ class NativeTraceDeletionTests(SpaceKeyTestCase):
             trace_delete_agent_uuids=[self.agent.uuid]
         )
         self.authenticate(self.agent)
+
+    def owned_receipt(self, request_id):
+        return DiagnosisQuickRunRequest(
+            space=self.space,
+            user=self.space.creator,
+            agent=self.agent,
+            request_id=request_id,
+            canonical_input={"trace_ids": [self.trace_id]},
+            resolved_plan={
+                "native_trace_sources": [
+                    {
+                        "trace_id": self.trace_id,
+                        "source_id": "source-1",
+                        "org_id": "storage-test-org",
+                        "space_id": self.space.uuid,
+                        "agent_id": self.agent.uuid,
+                    }
+                ],
+            },
+        )
 
     def test_native_delete_is_disabled_for_key_by_default(self):
         self.authenticate(self.agent)
@@ -306,20 +327,22 @@ class NativeTraceDeletionTests(SpaceKeyTestCase):
                 raise TraceDeletionError("trace_not_deletable", 409)
             self.assertEqual(headers, {"x-antmonitor-token": "test-only-diagnosis-key"})
             self.assertEqual(payload["sources"], sources)
-            if path.endswith("/withdraw"):
+            if path.endswith(("/validate-receipts", "/withdraw-receipts")):
                 self.assertEqual(
                     payload["quick_run_receipts"],
-                    [{
-                        "receipt_uuid": receipt.uuid,
-                        "dataset_uuid": receipt.dataset_uuid,
-                        "job_uuid": receipt.job_uuid,
-                        "task_uuid": receipt.task_uuid,
-                        "agent_uuid": self.agent.uuid,
-                    }],
+                    [
+                        {
+                            "receipt_uuid": receipt.uuid,
+                            "dataset_uuid": receipt.dataset_uuid,
+                            "job_uuid": receipt.job_uuid,
+                            "task_uuid": receipt.task_uuid,
+                            "agent_uuid": self.agent.uuid,
+                        }
+                    ],
                 )
             else:
                 self.assertNotIn("quick_run_receipts", payload)
-            return {}
+            return {"status": "ok"}
 
         with patch("apps.core.services.trace_deletion._post", side_effect=exchange):
             response = self.client.delete(
@@ -329,7 +352,7 @@ class NativeTraceDeletionTests(SpaceKeyTestCase):
             command = TraceDeletionCommand.objects.get()
             self.assertEqual(command.phase, "prepared")
             self.assertEqual(response["X-Request-ID"], command.request_id.hex)
-            recover_native_trace_deletions()
+            drive_native_trace_deletion(command.pk)
         command.refresh_from_db()
         receipt.refresh_from_db()
         self.assertEqual(len(request_ids), 1)
@@ -342,7 +365,179 @@ class NativeTraceDeletionTests(SpaceKeyTestCase):
         self.assertTrue(Session.objects.filter(pk=other_session.pk).exists())
         self.assertEqual(actions.count("/v1/trace-deletions/commit"), 1)
         self.assertEqual(actions.count("/internal/trace-deletion/prepare"), 1)
+        self.assertEqual(actions.count("/internal/trace-deletion/validate-receipts"), 1)
+        self.assertEqual(actions.count("/internal/trace-deletion/withdraw-receipts"), 1)
         self.assertEqual(actions.count("/internal/trace-deletion/withdraw"), 1)
+
+    @override_settings(
+        SIGNOZ_INTERNAL_URL="http://storage.test",
+        AIVISION_INGEST_ORG_ID="storage-test-org",
+        SIGNOZ_TRACE_DELETION_KEY="test-only-storage-key",
+        AGENTLENS_BASE_URL="http://diagnosis.test",
+        AGENTLENS_TOKEN="test-only-diagnosis-key",
+    )
+    def test_mismatched_receipt_association_rejects_before_source_commit(self):
+        self.grant()
+        receipt = self.owned_receipt("mismatched-job")
+        receipt.save()
+        operations = []
+        sources = [{"trace_id": self.trace_id, "source_id": "source-1"}]
+
+        def exchange(url, headers, payload):
+            action = url.rsplit("/", 1)[1]
+            operations.append(action)
+            if action in ("begin", "state"):
+                return {"phase": "prepared", "sources": sources}
+            if action == "validate-receipts":
+                self.assertEqual(
+                    payload["quick_run_receipts"][0]["job_uuid"], receipt.job_uuid
+                )
+                raise TraceDeletionError("trace_not_deletable", 409)
+            if action == "cancel":
+                return {"phase": "canceled"}
+            return {"status": "ok"}
+
+        with patch("apps.core.services.trace_deletion._post", side_effect=exchange):
+            response = self.client.delete(
+                self.url, {"traceIds": [self.trace_id]}, format="json"
+            )
+        self.assertEqual(response.status_code, 409, response.content)
+        self.assertEqual(response.json(), {"code": "trace_not_deletable"})
+        self.assertNotIn("commit", operations)
+        self.assertEqual(operations[-2:], ["cancel", "release"])
+        self.assertEqual(TraceDeletionCommand.objects.get().phase, "rejected")
+        receipt.refresh_from_db()
+        self.assertEqual(receipt.canonical_input, {"trace_ids": [self.trace_id]})
+
+    @override_settings(
+        SIGNOZ_INTERNAL_URL="http://storage.test",
+        AIVISION_INGEST_ORG_ID="storage-test-org",
+        SIGNOZ_TRACE_DELETION_KEY="test-only-storage-key",
+        AGENTLENS_BASE_URL="http://diagnosis.test",
+        AGENTLENS_TOKEN="test-only-diagnosis-key",
+    )
+    def test_post_commit_conflict_resumes_at_unconfirmed_withdrawal_batch(self):
+        self.grant()
+        receipts = DiagnosisQuickRunRequest.objects.bulk_create(
+            [self.owned_receipt(f"receipt-{i}") for i in range(201)]
+        )
+        operations = []
+        validated, withdrawn = [], []
+        pending_tasks = True
+        sources = [{"trace_id": self.trace_id, "source_id": "source-1"}]
+
+        def exchange(url, headers, payload):
+            nonlocal pending_tasks
+            action = url.rsplit("/", 1)[1]
+            operations.append(action)
+            if action in ("begin", "state"):
+                return {"phase": "prepared", "sources": sources}
+            if action == "commit":
+                return {"phase": "committed", "sources": sources}
+            if action == "finish":
+                return {"phase": "complete"}
+            if action in ("validate-receipts", "withdraw-receipts"):
+                batch = [item["receipt_uuid"] for item in payload["quick_run_receipts"]]
+                self.assertLessEqual(len(batch), 200)
+                if action == "validate-receipts":
+                    validated.append(batch)
+                else:
+                    withdrawn.append(batch)
+                    if len(withdrawn) == 2:
+                        raise TraceDeletionError("trace_not_deletable", 409)
+            if action == "withdraw" and pending_tasks:
+                self.assertNotIn("quick_run_receipts", payload)
+                pending_tasks = False
+                return {"status": "pending"}
+            return {"status": "ok"}
+
+        with patch("apps.core.services.trace_deletion._post", side_effect=exchange):
+            response = self.client.delete(
+                self.url, {"traceIds": [self.trace_id]}, format="json"
+            )
+            command = TraceDeletionCommand.objects.get()
+            self.assertEqual(response.status_code, 503, response.content)
+            self.assertEqual(response.json(), {"code": "deletion_unavailable"})
+            self.assertEqual(response["X-Request-ID"], command.request_id.hex)
+            self.assertEqual(command.phase, "committed")
+            self.assertNotIn("release", operations)
+            self.assertNotIn("finish", operations)
+            self.assertEqual(
+                DiagnosisQuickRunRequest.objects.filter(
+                    provisioning_step="source_deleted"
+                ).count(),
+                200,
+            )
+            self.assertEqual(drive_native_trace_deletion(command.pk).phase, "complete")
+
+        ids = [receipt.uuid for receipt in receipts]
+        self.assertEqual(validated, [ids[:200], ids[200:]])
+        self.assertEqual(withdrawn, [ids[:200], ids[200:], ids[200:]])
+        self.assertEqual(operations[-4:], ["withdraw", "withdraw", "release", "finish"])
+        self.assertEqual(operations.count("commit"), 1)
+        self.assertFalse(
+            DiagnosisQuickRunRequest.objects.exclude(
+                provisioning_step="source_deleted"
+            ).exists()
+        )
+
+    @override_settings(
+        SIGNOZ_INTERNAL_URL="http://storage.test",
+        AIVISION_INGEST_ORG_ID="storage-test-org",
+        SIGNOZ_TRACE_DELETION_KEY="test-only-storage-key",
+        AGENTLENS_BASE_URL="http://diagnosis.test",
+        AGENTLENS_TOKEN="test-only-diagnosis-key",
+    )
+    def test_database_error_after_dataset_withdrawal_preserves_request_id(self):
+        self.grant()
+        actions = []
+        sources = [{"trace_id": self.trace_id, "source_id": "source-1"}]
+
+        def exchange(url, headers, payload):
+            action = url.rsplit("/", 1)[1]
+            actions.append(action)
+            if action in ("begin", "state"):
+                return {"phase": "prepared", "sources": sources}
+            if action == "commit":
+                return {"phase": "committed", "sources": sources}
+            if action == "finish":
+                return {"phase": "complete"}
+            return {"status": "ok"}
+
+        for error_type in (OperationalError, InterfaceError):
+            with self.subTest(error=error_type.__name__):
+                actions.clear()
+                receipt = self.owned_receipt(error_type.__name__)
+                receipt.save()
+
+                with patch(
+                    "apps.core.services.trace_deletion._post", side_effect=exchange
+                ):
+                    with patch.object(
+                        DiagnosisRunTrace.objects,
+                        "filter",
+                        side_effect=error_type("checkpoint unavailable"),
+                    ):
+                        response = self.client.delete(
+                            self.url, {"traceIds": [self.trace_id]}, format="json"
+                        )
+                    command = TraceDeletionCommand.objects.latest("pk")
+                    self.assertEqual(response.status_code, 503, response.content)
+                    self.assertEqual(response.json(), {"code": "deletion_unavailable"})
+                    self.assertEqual(response["X-Request-ID"], command.request_id.hex)
+                    self.assertEqual(command.phase, "committed")
+                    self.assertEqual(actions[-1], "withdraw-receipts")
+                    receipt.refresh_from_db()
+                    self.assertNotEqual(receipt.provisioning_step, "source_deleted")
+                    self.assertEqual(
+                        drive_native_trace_deletion(command.pk).phase, "complete"
+                    )
+
+                self.assertEqual(actions.count("commit"), 1)
+                self.assertEqual(actions.count("withdraw-receipts"), 2)
+                self.assertEqual(actions[-3:], ["withdraw", "release", "finish"])
+                receipt.refresh_from_db()
+                self.assertEqual(receipt.provisioning_step, "source_deleted")
 
     @override_settings(
         SIGNOZ_INTERNAL_URL="http://storage.test",

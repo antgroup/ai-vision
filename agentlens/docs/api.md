@@ -1278,24 +1278,32 @@ Master 推送任务给 Worker 执行。
 
 ### POST /internal/trace-deletion/{action}
 
-The platform coordinates native Trace deletion using `prepare`, `withdraw`, and
-`release`. All three requests require the internal service token and the same
+The platform coordinates native Trace deletion using `prepare`,
+`validate-receipts`, `withdraw-receipts`, `withdraw`, and `release`. These
+requests require the internal service token and the same
 `org_id`, `space_id`, `agent_id`, `request_id`, and `sources` list. Each source
 contains a canonical `trace_id` and the verified, non-reusable `source_id` returned
 by SigNoz for the command.
 
 `prepare` admits the deletion and records the affected task metadata. A competing
-writer returns `409 source_busy`. Unverifiable legacy evidence returns
-`409 trace_not_deletable`. The platform calls `withdraw` after the verified source
-transaction commits. The operation retires associated frozen selections and
-identifiable statistics while preserving execution status and timestamps.
-The platform can include `quick_run_receipts` during withdrawal. These are
-the exact receipt, Dataset, Job, Task and owning Agent identities captured for
-the source before commit. AgentLens verifies the stored Job and Dataset
-association before withdrawing the selection, including after Task retention.
+writer returns `409 source_busy`. Unverifiable legacy evidence or a mismatched
+receipt association returns `409 trace_not_deletable`. Before committing the
+source deletion, the platform calls `validate-receipts` to check stored Job and
+Dataset links under the prepared gate. After SigNoz confirms the commit, the
+platform calls `withdraw-receipts` to retire those selections, including when the
+original Task has expired. Each receipt request carries 1–250 `quick_run_receipts`
+entries with the exact receipt, Dataset, Job, Task, and owning Agent identities.
+The platform selects receipts using the exact frozen source bindings. AgentLens
+checks that every supplied receipt and its stored resources belong to the Agent
+in the deletion manifest before retiring any Dataset in the batch.
+
+After withdrawing the receipt batches, the platform repeats `withdraw` until
+the response is `{"status": "ok"}`. Each call retires frozen selections and
+identifiable statistics for up to 250 captured Tasks and preserves execution
+status and timestamps. `{"status": "pending"}` means more Tasks remain. AgentLens
+saves progress in the same transaction and keeps the gate closed during retries.
 `release` closes the command after withdrawal or after cancellation before the
-source commit. Repeating withdrawal or release is safe for the same command and
-manifest. Task detail reports `source_data_deleted` when its content was retired.
+source commit. Task detail reports `source_data_deleted` when its content was retired.
 The diagnosis statistics API omits retired points and supplies their task IDs in
 `source_data_deleted_tasks`. A series reports retired successful tasks scheduled
 in the requested interval.

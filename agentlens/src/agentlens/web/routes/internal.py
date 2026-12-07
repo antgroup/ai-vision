@@ -22,7 +22,7 @@ from agentlens.service.datasource.signoz import TraceStore
 from agentlens.service.diagnosis_record_store import DiagnosisRecordStore
 from agentlens.service.task_stats_store import TaskStatsStore
 from agentlens.service.trace_deletion import (
-    MAX_TRACE_DELETION_ASSOCIATIONS,
+    TRACE_DELETION_BATCH_SIZE,
     QuickRunReceiptAssociation,
 )
 from agentlens.web.deps import (
@@ -74,7 +74,7 @@ class TraceDeletionPayload(BaseModel):
     request_id: str = Field(pattern=r"^[A-Za-z0-9._:-]{1,128}$")
     sources: list[TraceDeletionSource] = Field(max_length=1000)
     quick_run_receipts: list[TraceDeletionQuickRunReceipt] = Field(
-        default_factory=list, max_length=MAX_TRACE_DELETION_ASSOCIATIONS
+        default_factory=list, max_length=TRACE_DELETION_BATCH_SIZE
     )
 
     def native_sources(self) -> list[NativeTraceSource]:
@@ -96,13 +96,16 @@ def trace_deletion(
     signoz: Annotated[SignozClient, Depends(get_signoz_client)],
     dialect: Annotated[ColumnDialect, Depends(get_column_dialect)],
 ):
-    if action not in {"prepare", "withdraw", "release"}:
+    receipt_action = action in {"validate-receipts", "withdraw-receipts"}
+    if not receipt_action and action not in {"prepare", "withdraw", "release"}:
         raise HTTPException(status_code=404, detail="unsupported Trace deletion action")
     deletion = get_native_trace_deletion()
     if deletion is None:
         raise ExternalUnavailable("diagnostic Trace deletion unavailable")
     sources = payload.native_sources()
-    if payload.quick_run_receipts and (action != "withdraw" or not sources):
+    if receipt_action and (not payload.quick_run_receipts or not sources):
+        raise Validation("invalid quick-run receipt scope")
+    if not receipt_action and "quick_run_receipts" in payload.model_fields_set:
         raise Validation("invalid quick-run receipt scope")
     if not sources:
         return {"status": "ok"}
@@ -110,11 +113,17 @@ def trace_deletion(
         if action == "prepare":
             deletion.prepare_copies(payload.request_id, sources, signoz, dialect)
         elif action == "withdraw":
+            done = deletion.withdraw_copies(payload.request_id, sources)
+            return {"status": "ok" if done else "pending"}
+        elif receipt_action:
             receipts = [
                 QuickRunReceiptAssociation(**receipt.model_dump())
                 for receipt in payload.quick_run_receipts
             ]
-            deletion.withdraw_copies(payload.request_id, sources, quick_run_receipts=receipts)
+            if action == "validate-receipts":
+                deletion.validate_receipts(payload.request_id, sources, receipts)
+            else:
+                deletion.withdraw_receipts(payload.request_id, sources, receipts)
         else:
             deletion.gate.release(payload.request_id, sources)
     except Conflict as exc:

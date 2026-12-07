@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import create_engine, update
 from sqlalchemy.orm import sessionmaker
 
+import agentlens.service.trace_deletion as trace_deletion
 from agentlens.domain.check_evidence import CheckExamples
 from agentlens.domain.errors import Conflict, ExternalUnavailable, Validation
 from agentlens.domain.trace_source import (
@@ -191,6 +192,68 @@ def test_withdraw_preserves_task_audit_and_retires_frozen_inputs(gate, source):
         assert dataset.spec["trace_selection"]["trace_ids"] == []
 
 
+def test_bounded_task_withdrawal_resumes_without_opening_the_gate(gate, source, monkeypatch):
+    monkeypatch.setattr(trace_deletion, "TRACE_DELETION_BATCH_SIZE", 2, raising=False)
+    with gate.sessions.begin() as session:
+        session.add(
+            JobModel(
+                id=1,
+                uuid="job",
+                space_uuid=source.space_id,
+                agent_uuid=source.agent_id,
+                name="Quality Board",
+                dataset_uuid="dataset",
+                trigger_type="manual",
+                status="enabled",
+            )
+        )
+        session.add_all(
+            TaskModel(
+                id=index,
+                uuid=f"task-{index}",
+                job_uuid="job",
+                status="succeeded",
+                scheduled_at=datetime.now(),
+                stats={"count": index},
+                execution_snapshot={},
+            )
+            for index in (1, 2, 3)
+        )
+    gate.prepare("command", [source])
+    gate.capture("command", [source], {"task-1", "task-2", "task-3"})
+    retire_task = trace_deletion._retire_task
+
+    def interrupt_batch(task):
+        retire_task(task)
+        if task.uuid == "task-2":
+            raise TimeoutError
+
+    with monkeypatch.context() as staged:
+        staged.setattr(trace_deletion, "_retire_task", interrupt_batch)
+        with pytest.raises(TimeoutError):
+            gate.withdraw("command", [source])
+    with gate.sessions() as session:
+        assert session.get(TaskModel, 1).stats == {"count": 1}
+
+    assert gate.withdraw("command", [source]) is False
+    with gate.sessions() as session:
+        assert session.get(TaskModel, 1).execution_snapshot["source_data_deleted"]
+        assert session.get(TaskModel, 2).execution_snapshot["source_data_deleted"]
+        assert session.get(TaskModel, 3).stats == {"count": 3}
+    with pytest.raises(Conflict, match="source_busy"), gate.writer("space", "agent-a"):
+        pass
+
+    assert gate.withdraw("command", [source]) is True
+    assert gate.withdraw("command", [source]) is True
+    with gate.sessions() as session:
+        assert session.get(TaskModel, 3).execution_snapshot["source_data_deleted"]
+    with pytest.raises(Conflict, match="source_busy"), gate.writer("space", "agent-a"):
+        pass
+    gate.release("command", [source])
+    with gate.writer("space", "agent-a"):
+        assert gate.withdraw("command", [source]) is True
+
+
 def test_source_resolution_checks_exact_incarnation_and_uses_deletion_key(source):
     replacement = NativeTraceSource(source.org_id, source.space_id, "agent-b", source.trace_id, "2")
 
@@ -294,16 +357,38 @@ def test_verified_retained_receipt_withdraws_dataset_after_task_expiry(gate, sou
     deletion = object.__new__(NativeTraceDeletion)
     deletion.gate, deletion.sources = gate, Mock()
     with pytest.raises(Conflict, match="trace_not_deletable"):
-        deletion.withdraw_copies(
+        deletion.validate_receipts(
             "cmd",
             [source],
-            quick_run_receipts=[replace(recorded[1], receipt_uuid=recorded[0].receipt_uuid)],
+            [recorded[0], replace(recorded[1], receipt_uuid=recorded[0].receipt_uuid)],
         )
+    with pytest.raises(Conflict, match="trace_not_deletable"):
+        deletion.validate_receipts("cmd", [source], recorded)
+    with pytest.raises(Conflict, match="trace_not_deletable"):
+        deletion.withdraw_receipts("cmd", [source], recorded)
     not_provisioned = QuickRunReceiptAssociation(
         "unprovisioned-receipt", "missing-dataset", "missing-job", "missing-task", source.agent_id
     )
+    receipts = [recorded[0], not_provisioned]
+    deletion.validate_receipts("cmd", [source], receipts)
+    with gate.sessions() as session:
+        retained = session.get(DatasetModel, 1)
+        assert retained.spec["trace_selection"]["trace_ids"] == [source.trace_id]
+
     for _ in range(2):
-        deletion.withdraw_copies("cmd", [source], quick_run_receipts=[recorded[0], not_provisioned])
+        deletion.withdraw_receipts("cmd", [source], receipts)
+        with gate._command("cmd", [source]) as (_, entry, _, _, _):
+            assert entry.phase == "prepared"
+    assert deletion.withdraw_copies("cmd", [source])
+    assert deletion.sources.verify_command.call_args_list == [
+        call("cmd", [source], {"prepared"}),
+        call("cmd", [source], {"prepared"}),
+        call("cmd", [source], {"committed", "complete"}),
+        call("cmd", [source], {"prepared"}),
+        call("cmd", [source], {"committed", "complete"}),
+        call("cmd", [source], {"committed", "complete"}),
+        call("cmd", [source], {"committed", "complete"}),
+    ]
     with gate.sessions() as session:
         datasets = DatasetTable(session)
         withdrawn = get_dataset(recorded[0].dataset_uuid, datasets)

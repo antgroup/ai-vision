@@ -42,6 +42,7 @@ from agentlens.logging import get_logger
 
 _OPEN_DELETION = ("prepared", "withdrawn")
 MAX_TRACE_DELETION_ASSOCIATIONS = 10000
+TRACE_DELETION_BATCH_SIZE = 250
 _MANAGED_QUICK_RUN = "aivision.quick_diagnosis"
 _WRITE_LEASE = timedelta(seconds=60)
 _RENEW_SECONDS = 15
@@ -270,47 +271,63 @@ class TraceDeletionGate:
         with self._command(command, sources) as (_, entry, _, _, _):
             return entry is not None and entry.affected_task_ids is not None
 
-    def withdraw(
+    def validate_receipts(
         self,
         command: str,
         sources: list[NativeTraceSource],
-        *,
-        quick_run_receipts: list[QuickRunReceiptAssociation] | None = None,
+        receipts: list[QuickRunReceiptAssociation],
     ) -> None:
-        receipts = quick_run_receipts or []
-        if len(receipts) > MAX_TRACE_DELETION_ASSOCIATIONS:
-            raise Conflict("trace_not_deletable")
-        with self._command(command, sources) as (session, entry, space, _, _):
+        with self._command(command, sources) as (session, entry, space, agent, _):
+            if entry is None or entry.phase != "prepared" or entry.affected_task_ids is None:
+                raise Conflict("source_busy")
+            _receipt_datasets(session, space, agent, receipts)
+
+    def withdraw_receipts(
+        self,
+        command: str,
+        sources: list[NativeTraceSource],
+        receipts: list[QuickRunReceiptAssociation],
+    ) -> None:
+        with self._command(command, sources) as (session, entry, space, agent, _):
             if entry is None or entry.phase == "writer":
                 raise Conflict("source_busy")
             if entry.phase in ("released", "withdrawn"):
                 return
             if entry.affected_task_ids is None:
                 raise Conflict("source_busy")
-            for offset in range(0, len(entry.affected_task_ids), 250):
-                ids = entry.affected_task_ids[offset : offset + 250]
+            for dataset in _receipt_datasets(session, space, agent, receipts):
+                dataset.spec = _retire_spec(dataset.spec)
+
+    def withdraw(self, command: str, sources: list[NativeTraceSource]) -> bool:
+        """Withdraw a captured prefix and report whether all Tasks have been processed."""
+        with self._command(command, sources) as (session, entry, space, _, _):
+            if entry is None or entry.phase == "writer":
+                raise Conflict("source_busy")
+            if entry.phase in ("released", "withdrawn"):
+                return True
+            if entry.affected_task_ids is None:
+                raise Conflict("source_busy")
+            ids = entry.affected_task_ids[:TRACE_DELETION_BATCH_SIZE]
+            if ids:
                 stmt = (
                     select(TaskModel, JobModel)
                     .join(JobModel, JobModel.uuid == TaskModel.job_uuid)
                     .where(JobModel.space_uuid == space, TaskModel.uuid.in_(ids))
                     .with_for_update()
                 )
+                dataset_ids = set()
                 for task, job in session.execute(stmt):
                     _retire_task(task)
-                    if (job.spec or {}).get("managed_by") != _MANAGED_QUICK_RUN:
-                        continue
-                    dataset = session.scalar(
-                        select(DatasetModel)
-                        .where(
-                            DatasetModel.space_uuid == space,
-                            DatasetModel.uuid == job.dataset_uuid,
-                        )
-                        .with_for_update()
-                    )
-                    if dataset is not None and dataset.spec.get("managed_by") == _MANAGED_QUICK_RUN:
+                    if (job.spec or {}).get("managed_by") == _MANAGED_QUICK_RUN:
+                        dataset_ids.add(job.dataset_uuid)
+                for dataset in _locked_datasets(session, space, dataset_ids):
+                    if dataset.spec.get("managed_by") == _MANAGED_QUICK_RUN:
                         dataset.spec = _retire_spec(dataset.spec)
-            _withdraw_receipt_datasets(session, space, receipts)
+            entry.affected_task_ids = entry.affected_task_ids[len(ids) :]
+            if entry.affected_task_ids:
+                return False
             entry.phase = "withdrawn"
+            return True
 
 
 def _frozen_trace_ids(snapshot: dict) -> set[str]:
@@ -332,60 +349,65 @@ def _retire_spec(spec: dict) -> dict:
     }
 
 
-def _withdraw_receipt_datasets(
-    session: Session, space: str, receipts: list[QuickRunReceiptAssociation]
-) -> None:
-    """Retire proven Quick Run selections independently of Task retention."""
-    for offset in range(0, len(receipts), 250):
-        batch = receipts[offset : offset + 250]
-        jobs = {
-            job.uuid: job
-            for job in session.scalars(
-                select(JobModel)
-                .where(
-                    JobModel.space_uuid == space,
-                    JobModel.uuid.in_([receipt.job_uuid for receipt in batch]),
-                )
-                .order_by(JobModel.uuid)
-                .with_for_update()
+def _locked_datasets(session: Session, space: str, ids: set[str]) -> list[DatasetModel]:
+    if not ids:
+        return []
+    return list(
+        session.scalars(
+            select(DatasetModel)
+            .where(DatasetModel.space_uuid == space, DatasetModel.uuid.in_(ids))
+            .order_by(DatasetModel.uuid)
+            .with_for_update()
+        )
+    )
+
+
+def _receipt_datasets(
+    session: Session, space: str, agent: str, receipts: list[QuickRunReceiptAssociation]
+) -> list[DatasetModel]:
+    """Verify the platform-selected receipts against this deletion's Agent and resources."""
+    if not 1 <= len(receipts) <= TRACE_DELETION_BATCH_SIZE or any(
+        receipt.agent_uuid != agent for receipt in receipts
+    ):
+        raise Conflict("trace_not_deletable")
+    jobs = {
+        job.uuid: job
+        for job in session.scalars(
+            select(JobModel)
+            .where(
+                JobModel.space_uuid == space,
+                JobModel.uuid.in_({receipt.job_uuid for receipt in receipts}),
             )
-        }
-        datasets = {
-            dataset.uuid: dataset
-            for dataset in session.scalars(
-                select(DatasetModel)
-                .where(
-                    DatasetModel.space_uuid == space,
-                    DatasetModel.uuid.in_([receipt.dataset_uuid for receipt in batch]),
-                )
-                .order_by(DatasetModel.uuid)
-                .with_for_update()
+            .order_by(JobModel.uuid)
+            .with_for_update()
+        )
+    }
+    dataset_ids = {receipt.dataset_uuid for receipt in receipts}
+    datasets = {dataset.uuid: dataset for dataset in _locked_datasets(session, space, dataset_ids)}
+    for receipt in receipts:
+        dataset = datasets.get(receipt.dataset_uuid)
+        if dataset is None:
+            # A receipt can have been captured before its Dataset was provisioned.
+            continue
+        job = jobs.get(receipt.job_uuid)
+        job_spec = (job.spec or {}) if job is not None else {}
+        stored = job_spec.get("quick_receipt")
+        if (
+            job is None
+            or (job.space_uuid, job.agent_uuid) != (space, agent)
+            or (dataset.space_uuid, dataset.agent_uuid) != (space, agent)
+            or job.dataset_uuid != dataset.uuid
+            or job_spec.get("managed_by") != _MANAGED_QUICK_RUN
+            or dataset.spec.get("managed_by") != _MANAGED_QUICK_RUN
+            or dataset.spec.get("quick_receipt_uuid") != receipt.receipt_uuid
+            or not isinstance(stored, dict)
+            or any(
+                stored.get(key) != getattr(receipt, key)
+                for key in ("receipt_uuid", "dataset_uuid", "job_uuid", "task_uuid")
             )
-        }
-        for receipt in batch:
-            dataset = datasets.get(receipt.dataset_uuid)
-            if dataset is None:
-                # A receipt can have been captured before its Dataset was provisioned.
-                continue
-            job = jobs.get(receipt.job_uuid)
-            job_spec = (job.spec or {}) if job is not None else {}
-            stored = job_spec.get("quick_receipt")
-            if (
-                job is None
-                or (job.space_uuid, job.agent_uuid) != (space, receipt.agent_uuid)
-                or (dataset.space_uuid, dataset.agent_uuid) != (space, receipt.agent_uuid)
-                or job.dataset_uuid != dataset.uuid
-                or job_spec.get("managed_by") != _MANAGED_QUICK_RUN
-                or dataset.spec.get("managed_by") != _MANAGED_QUICK_RUN
-                or dataset.spec.get("quick_receipt_uuid") != receipt.receipt_uuid
-                or not isinstance(stored, dict)
-                or any(
-                    stored.get(key) != getattr(receipt, key)
-                    for key in ("receipt_uuid", "dataset_uuid", "job_uuid", "task_uuid")
-                )
-            ):
-                raise Conflict("trace_not_deletable")
-            dataset.spec = _retire_spec(dataset.spec)
+        ):
+            raise Conflict("trace_not_deletable")
+    return list(datasets.values())
 
 
 def _retire_task(task: TaskModel) -> None:
@@ -482,15 +504,27 @@ class NativeTraceDeletion:
         except SignozQueryError as exc:
             raise ExternalUnavailable("diagnostic source verification unavailable") from exc
 
-    def withdraw_copies(
+    def validate_receipts(
         self,
         command: str,
         sources: list[NativeTraceSource],
-        *,
-        quick_run_receipts: list[QuickRunReceiptAssociation] | None = None,
+        receipts: list[QuickRunReceiptAssociation],
+    ) -> None:
+        self.sources.verify_command(command, sources, {"prepared"})
+        self.gate.validate_receipts(command, sources, receipts)
+
+    def withdraw_receipts(
+        self,
+        command: str,
+        sources: list[NativeTraceSource],
+        receipts: list[QuickRunReceiptAssociation],
     ) -> None:
         self.sources.verify_command(command, sources, {"committed", "complete"})
-        self.gate.withdraw(command, sources, quick_run_receipts=quick_run_receipts)
+        self.gate.withdraw_receipts(command, sources, receipts)
+
+    def withdraw_copies(self, command: str, sources: list[NativeTraceSource]) -> bool:
+        self.sources.verify_command(command, sources, {"committed", "complete"})
+        return self.gate.withdraw(command, sources)
 
     def _telemetry_task_ids(
         self, sources: list[NativeTraceSource], reader: SignozClient, dialect: ColumnDialect

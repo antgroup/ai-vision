@@ -178,3 +178,56 @@ def test_trace_deletion_returns_only_known_conflict_codes(
     assert response.json()["code"] == code
     assert response.headers.get("Retry-After") == retry_after
     assert "unexpected storage details" not in response.text
+
+
+def test_trace_deletion_uses_explicit_receipt_batches_and_reports_task_progress(monkeypatch):
+    from agentlens.web.routes import internal
+
+    app = FastAPI()
+    install_error_handlers(app)
+    app.include_router(internal.router)
+    app.dependency_overrides[internal.get_signoz_client] = lambda: None
+    app.dependency_overrides[internal.get_column_dialect] = lambda: None
+    monkeypatch.setattr(internal, "get_settings", lambda: SimpleNamespace(signoz_org_id="org"))
+    deletion = MagicMock()
+    deletion.withdraw_copies.side_effect = [False, True]
+    monkeypatch.setattr(internal, "get_native_trace_deletion", lambda: deletion)
+
+    scope = {
+        "org_id": "org",
+        "space_id": "space",
+        "agent_id": "agent",
+        "request_id": "request",
+        "sources": [{"trace_id": "a" * 32, "source_id": "incarnation"}],
+    }
+    receipt = {
+        "receipt_uuid": "1" * 32,
+        "dataset_uuid": "2" * 32,
+        "job_uuid": "3" * 32,
+        "task_uuid": "4" * 32,
+        "agent_uuid": "agent",
+    }
+    path = "/internal/trace-deletion/"
+    with TestClient(app) as client:
+        for action in ("validate-receipts", "withdraw-receipts"):
+            assert client.post(path + action, json=scope).status_code == 422
+            response = client.post(path + action, json={**scope, "quick_run_receipts": [receipt]})
+            assert response.status_code == 200
+            assert response.json() == {"status": "ok"}
+        assert (
+            client.post(
+                path + "withdraw-receipts", json={**scope, "quick_run_receipts": [receipt] * 251}
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(path + "withdraw", json={**scope, "quick_run_receipts": []}).status_code
+            == 422
+        )
+        assert client.post(path + "withdraw", json=scope).json() == {"status": "pending"}
+        assert client.post(path + "withdraw", json=scope).json() == {"status": "ok"}
+
+    manifest = [internal.NativeTraceSource("org", "space", "agent", "a" * 32, "incarnation")]
+    associations = [internal.QuickRunReceiptAssociation(**receipt)]
+    deletion.validate_receipts.assert_called_once_with("request", manifest, associations)
+    deletion.withdraw_receipts.assert_called_once_with("request", manifest, associations)

@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import requests
 from django.conf import settings
-from django.db import transaction
+from django.db import Error, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -29,17 +29,21 @@ Phase = TraceDeletionCommand.Phase
 DRIVER_TTL = timedelta(minutes=2)
 WRITER_TTL = timedelta(minutes=2)
 CONFLICTS = {"source_busy", "trace_not_deletable"}
+_QUICK_RUN_RECEIPT_BATCH_SIZE = 200
 logger = logging.getLogger(__name__)
 active_writers = ContextVar("native_trace_writers", default=())
 
 
 class TraceDeletionError(Exception):
-    def __init__(self, code, status=503, *, retry_after=None, request_id=None):
+    def __init__(
+        self, code, status=503, *, retry_after=None, request_id=None, upstream=None
+    ):
         super().__init__(code)
         self.code = code
         self.status = status
         self.retry_after = retry_after
         self.request_id = request_id
+        self.upstream = upstream
 
 
 def trace_deletion_visibility_required():
@@ -68,6 +72,9 @@ def _consume_budget(*, space_id, key_id, count):
 
 
 def _post(url, headers, payload):
+    dependency = "AgentLens" if "/internal/trace-deletion/" in url else "SigNoz"
+    operation = url.rsplit("/", 1)[-1]
+    status = None
     try:
         response = requests.post(
             url,
@@ -76,19 +83,27 @@ def _post(url, headers, payload):
             timeout=(2, 20),
             allow_redirects=False,
         )
-        if response.status_code == 409:
+        status = response.status_code
+        if status == 409:
             code = response.json().get("code")
             if code in CONFLICTS:
                 raise TraceDeletionError(
-                    code, 409, retry_after=3 if code == "source_busy" else None
+                    code,
+                    409,
+                    retry_after=3 if code == "source_busy" else None,
+                    upstream=(dependency, operation, status),
                 )
-        if 200 <= response.status_code < 300:
+        if 200 <= status < 300:
             data = response.json() if response.content else {}
             if isinstance(data, dict):
                 return data
     except (requests.RequestException, ValueError, AttributeError) as exc:
-        raise TraceDeletionError("deletion_unavailable") from exc
-    raise TraceDeletionError("deletion_unavailable")
+        raise TraceDeletionError(
+            "deletion_unavailable", upstream=(dependency, operation, status)
+        ) from exc
+    raise TraceDeletionError(
+        "deletion_unavailable", upstream=(dependency, operation, status)
+    )
 
 
 def _scope(command):
@@ -188,13 +203,13 @@ def _release_writer(writer):
         NativeTraceWriter.objects.filter(pk=writer.pk, stopped=True).delete()
 
 
-def _diagnosis(command, action):
+def _diagnosis(command, action, *, quick_run_receipts=None):
     token = settings.AGENTLENS_TOKEN
     if not token:
         raise TraceDeletionError("deletion_unavailable")
     payload = {**_scope(command), "sources": command.sources}
-    if action == "withdraw" and command.receipt_ids:
-        payload["quick_run_receipts"] = _quick_run_receipt_associations(command)
+    if quick_run_receipts is not None:
+        payload["quick_run_receipts"] = quick_run_receipts
     return _post(
         f"{command.diagnosis_url}/internal/trace-deletion/{action}",
         {"x-antmonitor-token": token},
@@ -306,22 +321,45 @@ def _prepare_quick_run_receipts(command):
     return target_receipts
 
 
-def _quick_run_receipt_associations(command):
-    """Read the durable resource identities for the captured receipts."""
-    planned = command.receipt_ids
-    associations = []
-    for offset in range(0, len(planned), 200):
-        rows = (
+def _quick_run_receipt_batches(command, *, resume=False):
+    """Resolve captured receipt identities without holding locks over HTTP."""
+    planned = command.receipt_ids or []
+    for offset in range(0, len(planned), _QUICK_RUN_RECEIPT_BATCH_SIZE):
+        batch = planned[offset : offset + _QUICK_RUN_RECEIPT_BATCH_SIZE]
+        rows = list(
             DiagnosisQuickRunRequest.objects.filter(
                 space_id=command.space_id_at_admission,
-                pk__in=planned[offset : offset + 200],
+                pk__in=batch,
             )
             .order_by("pk")
-            .values_list("uuid", "dataset_uuid", "job_uuid", "task_uuid", "agent__uuid")
+            .values_list(
+                "pk",
+                "uuid",
+                "dataset_uuid",
+                "job_uuid",
+                "task_uuid",
+                "agent__uuid",
+                "provisioning_step",
+            )
         )
-        for receipt_uuid, dataset_uuid, job_uuid, task_uuid, agent_uuid in rows:
+        if len(rows) != len(batch):
+            raise TraceDeletionError("deletion_unavailable")
+        ids = []
+        associations = []
+        for (
+            pk,
+            receipt_uuid,
+            dataset_uuid,
+            job_uuid,
+            task_uuid,
+            agent_uuid,
+            step,
+        ) in rows:
+            if resume and step == "source_deleted":
+                continue
             if not agent_uuid:
                 raise TraceDeletionError("deletion_unavailable")
+            ids.append(pk)
             associations.append(
                 {
                     "receipt_uuid": receipt_uuid,
@@ -331,25 +369,35 @@ def _quick_run_receipt_associations(command):
                     "agent_uuid": agent_uuid,
                 }
             )
-    if len(associations) != len(planned):
-        raise TraceDeletionError("deletion_unavailable")
-    return associations
+        if ids:
+            yield ids, associations
+
+
+def _validate_quick_run_receipts(command, token):
+    for _, associations in _quick_run_receipt_batches(command):
+        result = _diagnosis(
+            command, "validate-receipts", quick_run_receipts=associations
+        )
+        if result.get("status") != "ok":
+            raise TraceDeletionError("deletion_unavailable")
+        _checkpoint(command, token, Phase.PREPARED)
 
 
 def _withdraw_quick_run_receipts(command, token):
-    planned = command.receipt_ids or []
-    for offset in range(0, len(planned), 200):
+    for ids, associations in _quick_run_receipt_batches(command, resume=True):
+        result = _diagnosis(
+            command, "withdraw-receipts", quick_run_receipts=associations
+        )
+        if result.get("status") != "ok":
+            raise TraceDeletionError("deletion_unavailable")
+        # Record progress only after the corresponding remote redaction commits.
         with transaction.atomic():
-            current = TraceDeletionCommand.objects.select_for_update().get(
-                pk=command.pk
-            )
-            if current.driver_token != token or current.phase != Phase.COMMITTED:
-                raise TraceDeletionError("deletion_unavailable")
+            _checkpoint(command, token, Phase.COMMITTED)
             receipts = list(
                 DiagnosisQuickRunRequest.objects.select_for_update()
                 .filter(
                     space_id=command.space_id_at_admission,
-                    pk__in=planned[offset : offset + 200],
+                    pk__in=ids,
                 )
                 .exclude(provisioning_step="source_deleted")
                 .order_by("pk")
@@ -373,6 +421,17 @@ def _withdraw_quick_run_receipts(command, token):
                         "gmt_modified",
                     ]
                 )
+
+
+def _withdraw_diagnosis(command, token):
+    _withdraw_quick_run_receipts(command, token)
+    while True:
+        status = _diagnosis(command, "withdraw").get("status")
+        if status == "ok":
+            return
+        if status != "pending":
+            raise TraceDeletionError("deletion_unavailable")
+        _checkpoint(command, token, Phase.COMMITTED)
 
 
 def _record_source_commit(command, token, result):
@@ -407,6 +466,7 @@ def _commit_prepared_command(command, token):
                     ).values_list("id", flat=True)
                 ),
             )
+        _validate_quick_run_receipts(command, token)
         committed = _storage(command, "commit")
     except TraceDeletionError as exc:
         if exc.status != 409:
@@ -456,7 +516,10 @@ def drive_native_trace_deletion(command_id):
         .update(driver_token=token, driver_until=now + DRIVER_TTL)
     )
     if not claimed:
-        raise TraceDeletionError("source_busy", 409, retry_after=3)
+        # Another driver may already have committed this command.
+        raise TraceDeletionError(
+            "deletion_unavailable", request_id=command.request_id.hex
+        )
     try:
         if command.phase == Phase.PENDING:
             try:
@@ -490,8 +553,7 @@ def drive_native_trace_deletion(command_id):
             _cancel_prepared_command(command, token)
         if command.phase == Phase.COMMITTED:
             if command.sources:
-                _diagnosis(command, "withdraw")
-                _withdraw_quick_run_receipts(command, token)
+                _withdraw_diagnosis(command, token)
                 with transaction.atomic():
                     current = TraceDeletionCommand.objects.select_for_update().get(
                         pk=command.pk
@@ -522,6 +584,10 @@ def drive_native_trace_deletion(command_id):
             )
         return command
     except TraceDeletionError as exc:
+        if command.phase in (Phase.COMMITTED, Phase.WITHDRAWN) and exc.status == 409:
+            raise TraceDeletionError(
+                "deletion_unavailable", request_id=command.request_id.hex
+            ) from exc
         exc.request_id = command.request_id.hex
         raise
     finally:
@@ -578,7 +644,12 @@ def submit_native_trace_deletion(*, space, agent, key, trace_ids, submitted_coun
             trace_ids=trace_ids,
             submitted_count=submitted_count,
         )
-    result = drive_native_trace_deletion(command.pk)
+    request_id = command.request_id.hex
+    try:
+        result = drive_native_trace_deletion(command.pk)
+    except Error as exc:
+        # The source may already have committed before a local checkpoint failed.
+        raise TraceDeletionError("deletion_unavailable", request_id=request_id) from exc
     if result.phase == Phase.REJECTED:
         raise TraceDeletionError(
             result.rejection_code,
@@ -586,11 +657,32 @@ def submit_native_trace_deletion(*, space, agent, key, trace_ids, submitted_coun
             retry_after=3 if result.rejection_code == "source_busy" else None,
         )
     if result.phase != Phase.COMPLETE:
-        raise TraceDeletionError("deletion_unavailable")
-    return result.request_id.hex
+        raise TraceDeletionError("deletion_unavailable", request_id=request_id)
+    return request_id
 
 
-def recover_native_trace_deletions(*, limit=8):
+def _recoverable_commands(now, *, respect_backoff):
+    commands = TraceDeletionCommand.objects.exclude(
+        phase__in=(Phase.COMPLETE, Phase.REJECTED)
+    ).filter(Q(driver_until__isnull=True) | Q(driver_until__lte=now))
+    if respect_backoff:
+        recent = now - timedelta(seconds=30)
+        stale = now - timedelta(minutes=2)
+        # Use durable timestamps so another backend replica does not immediately
+        # repeat a failed attempt. Older commands keep retrying, up to every 30s.
+        commands = commands.filter(
+            Q(gmt_create__gt=recent, gmt_modified__lte=now - timedelta(seconds=2))
+            | Q(
+                gmt_create__lte=recent,
+                gmt_create__gt=stale,
+                gmt_modified__lte=now - timedelta(seconds=10),
+            )
+            | Q(gmt_create__lte=stale, gmt_modified__lte=recent)
+        )
+    return commands.order_by("gmt_modified", "pk")
+
+
+def recover_native_trace_deletions(*, limit=8, respect_backoff=False):
     now = timezone.now()
     writers = (
         NativeTraceWriter.objects.filter(Q(stopped=True) | Q(active_until__lte=now))
@@ -614,18 +706,29 @@ def recover_native_trace_deletions(*, limit=8):
             writer.active_until = timezone.now()
             writer.save(update_fields=["stopped", "active_until"])
         _release_writer(writer)
-    pending = (
-        TraceDeletionCommand.objects.exclude(phase__in=(Phase.COMPLETE, Phase.REJECTED))
-        .filter(Q(driver_until__isnull=True) | Q(driver_until__lte=timezone.now()))
-        .order_by("gmt_modified", "pk")
-        .values_list("pk", flat=True)[:limit]
-    )
-    for command_id in list(pending):
+    pending = _recoverable_commands(
+        timezone.now(), respect_backoff=respect_backoff
+    ).only("pk", "request_id", "phase", "gmt_create")[:limit]
+    for command in list(pending):
         try:
-            drive_native_trace_deletion(command_id)
+            drive_native_trace_deletion(command.pk)
         except TraceDeletionError as exc:
-            logger.warning(
-                "Native trace deletion retry pending: command=%s code=%s",
-                command_id,
+            command.refresh_from_db(fields=["phase"])
+            age = int((timezone.now() - command.gmt_create).total_seconds())
+            upstream = exc.upstream
+            if upstream is None and isinstance(exc.__cause__, TraceDeletionError):
+                upstream = exc.__cause__.upstream
+            status = upstream[2] if upstream else None
+            log = (
+                logger.error
+                if age >= 120 or status in (401, 403, 404, 422)
+                else logger.warning
+            )
+            log(
+                "Native Trace deletion still pending: request=%s phase=%s age=%ss code=%s upstream=%s",
+                command.request_id.hex,
+                command.phase,
+                age,
                 exc.code,
+                "/".join(str(part) for part in upstream) if upstream else "unknown",
             )

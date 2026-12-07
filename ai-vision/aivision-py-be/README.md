@@ -155,6 +155,34 @@ successful response includes an `X-Request-ID` that operators can use to
 locate the durable command. A new read excludes the deleted content.
 Numerical dashboard summaries refresh on their ordinary schedule.
 
+### Recover an interrupted deletion
+
+When native Trace deletion is configured, the standard backend supervisor
+runs deletion recovery independently of Trace projection maintenance. For
+custom backend startup, supervise `python manage.py recover_native_trace_deletions`
+alongside the API. Keep the recovery worker and the original paired services,
+keys and epoch available when pausing new deletion admission.
+
+`503 deletion_unavailable` means that the server could not confirm safe
+completion. The source may already have committed. Record the `X-Request-ID`
+when present. Keep the Agent gates in place until the captured dependent
+content has been withdrawn. Recovery resumes from recorded checkpoints and
+retries the remaining withdrawal in bounded batches.
+
+Watch the backend log for `Native Trace deletion still pending`. It records
+the request ID, phase, age and, when available, the dependency, operation
+and HTTP status. A paired service returning `401`, `403`, `404` or `422`
+needs attention to its credentials, original routing or supported deletion
+protocol. Restore the original pairing, then let the worker retry or
+resume the exact command from the backend deployment:
+
+```bash
+python manage.py recover_native_trace_deletions --request-id <X-Request-ID>
+```
+
+The command uses the same durable state and driver lease as automatic
+recovery. A persistent error keeps the operation pending for operator repair.
+
 Before enabling deletion, verify that previously acknowledged telemetry from
 other Sessions of the same Agent reaches storage during slow withdrawal and
 interrupted recovery. The Collector's export retry budget is five minutes.
