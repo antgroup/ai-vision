@@ -716,6 +716,31 @@ class SpaceTraceApiTests(TestCase):
                 self.assertEqual(mock_get.call_count, 1)
 
     @patch("apps.core.trace_query.langfuse.provider.httpx.AsyncClient")
+    def test_langfuse_content_preserves_upstream_capacity_errors(self, mock_client):
+        mock_get = self._mock_trace_content_requests(mock_client)
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        oversized = self._trace_upstream_response({}, status=413)
+        for route in ("lf/traces/list", "lf/traces/facets", "lftraces/list"):
+            for phase in ("list", "detail"):
+                with self.subTest(route=route, phase=phase):
+                    mock_get.reset_mock()
+                    first_page = self._trace_upstream_response({
+                        "data": [{"id": "oversized"}],
+                        "meta": {"totalItems": 1},
+                    })
+                    mock_get.side_effect = [oversized] if phase == "list" else [first_page, oversized]
+                    response = client.post(
+                        f"/api/v1/spaces/{self.space.uuid}/{route}",
+                        {"content_types": "mcp"},
+                        format="json",
+                    )
+                    self.assertEqual(response.status_code, 413, response.json())
+                    self.assertEqual(response.json()["code"], 3036)
+                    self.assertNotIn("Retry-After", response)
+                    self.assertEqual(mock_get.call_count, 1 if phase == "list" else 2)
+
+    @patch("apps.core.trace_query.langfuse.provider.httpx.AsyncClient")
     def test_langfuse_content_scan_stops_scheduling_after_missing_detail(self, mock_client):
         mock_get = self._mock_trace_content_requests(mock_client)
 

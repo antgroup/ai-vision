@@ -287,6 +287,10 @@ class LangfuseTraceProvider:
                     async with client.stream("GET", url, params=params) as response:
                         if response.status_code == 404:
                             raise TraceQueryServiceError("Trace window changed during content filtering; retry", 3035)
+                        if response.status_code == 413:
+                            raise TraceQueryServiceError(
+                                "Langfuse content read exceeds the upstream size limit", 3036,
+                            )
                         response.raise_for_status()
                         payload = bytearray()
                         async for chunk in response.aiter_bytes(chunk_size=64 * 1024):
