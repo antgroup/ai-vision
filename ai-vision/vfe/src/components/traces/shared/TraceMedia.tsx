@@ -55,6 +55,7 @@ const mediaIcons: Record<string, LucideIcon> = {
   audio: AudioLines,
   video: Film,
   pdf: FileText,
+  powerpoint: FileText,
   html: FileCode2,
   text: FileText,
 }
@@ -123,6 +124,7 @@ function Media({
   const mime = part.mime.toLowerCase()
   const html = mime === "text/html"
   const kind = traceMediaKind(part.mime)
+  const downloadOnly = kind === "powerpoint"
   const Icon = mime === "application/json" ? FileJson : mediaIcons[kind]
   const format =
     mime === "text/markdown"
@@ -368,31 +370,35 @@ function Media({
               )}
             </div>
             <div className="ml-auto flex max-w-full items-center gap-0.5">
-              <Button
-                ref={primaryAction}
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-label={actionLabel}
-                aria-disabled={pending || undefined}
-                aria-busy={pending || undefined}
-                className="trace-preview-action h-8 px-2 text-xs"
-                onClick={() => {
-                  if (failed || !loaded) load()
-                  else if (ready) enlarge()
-                }}
-              >
-                {pending ? (
-                  <LoaderCircle
-                    aria-hidden
-                    className="size-3.5 motion-safe:animate-spin"
-                  />
-                ) : (
-                  loaded &&
-                  !failed && <Maximize2 aria-hidden className="size-3.5" />
-                )}
-                <span role={pending ? "status" : undefined}>{actionLabel}</span>
-              </Button>
+              {!downloadOnly && (
+                <Button
+                  ref={primaryAction}
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label={actionLabel}
+                  aria-disabled={pending || undefined}
+                  aria-busy={pending || undefined}
+                  className="trace-preview-action h-8 px-2 text-xs"
+                  onClick={() => {
+                    if (failed || !loaded) load()
+                    else if (ready) enlarge()
+                  }}
+                >
+                  {pending ? (
+                    <LoaderCircle
+                      aria-hidden
+                      className="size-3.5 motion-safe:animate-spin"
+                    />
+                  ) : (
+                    loaded &&
+                    !failed && <Maximize2 aria-hidden className="size-3.5" />
+                  )}
+                  <span role={pending ? "status" : undefined}>
+                    {actionLabel}
+                  </span>
+                </Button>
+              )}
               {loaded && (
                 <button
                   type="button"
@@ -412,11 +418,15 @@ function Media({
                   download={
                     originalHref.startsWith("data:") ? "attachment" : undefined
                   }
-                  className={auxiliary}
+                  className={cn(
+                    auxiliary,
+                    downloadOnly && "w-auto max-w-full gap-1.5 px-2 text-xs"
+                  )}
                   aria-label={t("traceMedia.open")}
                   title={t("traceMedia.open")}
                 >
                   <ExternalLink aria-hidden className="size-3.5" />
+                  {downloadOnly && t("traceMedia.open")}
                 </a>
               )}
             </div>

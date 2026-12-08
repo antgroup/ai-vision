@@ -114,6 +114,7 @@
       "audio": "音声",
       "video": "動画",
       "pdf": "PDF",
+      "powerpoint": "PowerPoint",
       "html": "HTML",
       "text": "テキストファイル",
       "unknown": "利用できないメディア"

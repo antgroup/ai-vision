@@ -3,8 +3,14 @@ import { writeClipboardText } from "@/lib/clipboard"
 import { TraceDocumentPreviews } from "@/components/traces/shared/TraceDocumentPreviews"
 import { TraceRecordControls } from "@/components/traces/shared/TraceRecordControls"
 import { TraceMarkdownLink } from "@/components/traces/shared/TraceTextContent"
-import { TraceMediaContent } from "@/components/traces/shared/TraceMedia"
-import { traceMediaParts } from "@/components/traces/shared/traceMediaProjection"
+import {
+  TraceMediaContent,
+  TraceMediaPartsContent,
+} from "@/components/traces/shared/TraceMedia"
+import {
+  traceArtifactMediaParts,
+  traceMediaParts,
+} from "@/components/traces/shared/traceMediaProjection"
 import {
   TraceCodeSnippet,
   TraceFencedText,
@@ -1017,6 +1023,10 @@ export function IOSection({
       ? extractChatMessages(data)
       : null
   const additionalInput = chatMessages ? extractAdditionalInput(data) : null
+  const artifactMedia =
+    !isCollapsed && !rawText && viewMode === "formatted"
+      ? traceArtifactMediaParts(data)
+      : []
 
   const previewChars =
     viewMode === "json" || isStructuredObject ? jsonText.length : content.length
@@ -1122,6 +1132,11 @@ export function IOSection({
         value={data}
         enabled={!isCollapsed && !rawText && viewMode === "formatted"}
       >
+        {artifactMedia.length > 0 && (
+          <div className="mb-3">
+            <TraceMediaPartsContent parts={artifactMedia} />
+          </div>
+        )}
         <div
           ref={contentRef}
           data-testid="trace-io-content"

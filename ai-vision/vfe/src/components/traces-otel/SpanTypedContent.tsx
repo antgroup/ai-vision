@@ -31,8 +31,14 @@ import { structuredTracePreview } from "../traces/shared/traceJson"
 import { TraceEnhancedVisibility } from "@/components/traces/shared/traceEnhancedVisibility"
 import { MetadataTree } from "./shared/MetadataTree"
 import { markdownMediaComponents } from "./shared/MarkdownMedia"
-import { TraceMediaContent } from "@/components/traces/shared/TraceMedia"
-import { traceMediaParts } from "@/components/traces/shared/traceMediaProjection"
+import {
+  TraceMediaContent,
+  TraceMediaPartsContent,
+} from "@/components/traces/shared/TraceMedia"
+import {
+  traceArtifactMediaParts,
+  traceMediaParts,
+} from "@/components/traces/shared/traceMediaProjection"
 import { mediaOutputValue } from "@/components/traces/shared/traceMediaOutput"
 import { TraceDocumentPreviews } from "@/components/traces/shared/TraceDocumentPreviews"
 import { contentPreview } from "./spanContent"
@@ -164,6 +170,8 @@ export function SpanTypedContent({
   const [json, setJson] = useState(false)
   const mediaValue = active ? mediaOutputValue(displayedValue) : null
   const media = active ? traceMediaParts(mediaValue ?? displayedValue) : null
+  const artifactMedia =
+    active && !json && !media ? traceArtifactMediaParts(displayedValue) : []
   const isTree = structured && !json && !media
   const [treeExpansion, setTreeExpansion] = useState<"all" | "none">()
   const flowingTree = isTree && treeLayout === "outline"
@@ -322,6 +330,11 @@ export function SpanTypedContent({
   )
   const content = (
     <>
+      {artifactMedia.length > 0 && (
+        <div className="mb-3">
+          <TraceMediaPartsContent parts={artifactMedia} />
+        </div>
+      )}
       <div
         ref={body}
         id={contentId}

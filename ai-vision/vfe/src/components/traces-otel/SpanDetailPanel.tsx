@@ -26,7 +26,7 @@ import {
 } from "./spanContent"
 import { TraceRootIO } from "./TraceRootIO"
 import { structuredTracePreview } from "../traces/shared/traceJson"
-import { spanIO } from "./spanIO"
+import { spanIO, spanIOAttribute } from "./spanIO"
 import {
   SpanContentEnhancement,
   SpanContentExcerpt,
@@ -89,6 +89,7 @@ interface SpanDetailPanelProps {
   direct?: boolean
   rootSpan?: boolean
   focusIO?: "input" | "output"
+  focusIOAttributeKey?: string
   /** Labs MCP/decision APIs are reachable; public trace links must pass false. */
   labsApi?: boolean
   traceSpans?: OTelSpan[]
@@ -118,6 +119,7 @@ export function SpanDetailPanel({
   direct = false,
   rootSpan = false,
   focusIO,
+  focusIOAttributeKey,
   labsApi = true,
   traceSpans,
   focusEventIndex,
@@ -303,6 +305,13 @@ export function SpanDetailPanel({
   const outputData = original
     ? spanIO(attrs, "output", { preserveValue: true })
     : decodedOutput
+  const primaryFocusIO = focusIO === "input" ? inputData : outputData
+  const focusedField =
+    focusIO &&
+    focusIOAttributeKey &&
+    focusIOAttributeKey !== primaryFocusIO?.attributeKey
+      ? spanIOAttribute(attrs, focusIOAttributeKey, { preserveValue: original })
+      : undefined
 
   const remainingAttrs: Record<string, unknown> = {}
   for (const [key, val] of Object.entries(attrs)) {
@@ -461,7 +470,7 @@ export function SpanDetailPanel({
               key={`${span.span_id}/input`}
               value={inputData.value}
               variant="input"
-              focusOnMount={focusIO === "input"}
+              focusOnMount={focusIO === "input" && !focusedField}
             />
           ) : (
             <IOSection
@@ -480,6 +489,7 @@ export function SpanDetailPanel({
         (enhanced &&
         (rootSpan ||
           (focusIO === "output" &&
+            !focusedField &&
             isStructuredTraceValue(
               structuredTracePreview(outputData.value)
             ))) ? (
@@ -487,7 +497,7 @@ export function SpanDetailPanel({
             key={`${span.span_id}/output`}
             value={outputData.value}
             variant="output"
-            focusOnMount={focusIO === "output"}
+            focusOnMount={focusIO === "output" && !focusedField}
           />
         ) : (
           <IOSection
@@ -638,6 +648,31 @@ export function SpanDetailPanel({
           {t("labs.privacy.originalHelp")}
         </p>
       )}
+      {focusIO && focusedField && (
+        <div className="space-y-1" data-focused-io={focusedField.attributeKey}>
+          <p className="font-mono text-xs text-muted-foreground">
+            {focusedField.attributeKey}
+          </p>
+          {enhanced ? (
+            <TraceRootIO
+              key={focusedField.attributeKey}
+              value={focusedField.value}
+              variant={focusIO}
+              focusOnMount
+            />
+          ) : (
+            <IOSection
+              title={t(`nativeSpanUsage.${focusIO}`)}
+              data={focusedField.value}
+              variant={focusIO}
+              viewMode={formatMode}
+              rawText={original}
+              preserveValue
+              valuePresent
+            />
+          )}
+        </div>
+      )}
       <TraceEnhancedContent active={enhanced}>
         {powerContextInfo && (
           <PowerContextRunCard
@@ -716,7 +751,7 @@ export function SpanDetailPanel({
           <SpanContentEnhancement
             key={span.span_id}
             model={contentModel}
-            focusIO={focusIO}
+            focusIO={focusedField ? undefined : focusIO}
             argumentNote={<ReportedFieldOmissions resource={span.resource} />}
           />
         </TraceEnhancedContent>

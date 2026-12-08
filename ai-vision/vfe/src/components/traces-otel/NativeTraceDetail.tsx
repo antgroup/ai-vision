@@ -1134,6 +1134,9 @@ export function NativeTraceDetail({
                 direct={outline}
                 rootSpan={selectedSpanId === rootSpan?.span_id}
                 focusIO={selectedIO}
+                focusIOAttributeKey={
+                  focusedContentSpanId ? contentSource?.attributeKey : undefined
+                }
                 labsApi={labsEnabled}
                 traceSpans={spans}
                 onSelectSpan={selectVisibleSpan}

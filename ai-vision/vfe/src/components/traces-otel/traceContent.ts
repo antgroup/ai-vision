@@ -11,6 +11,7 @@ export type TraceContentSource = {
   topic: TraceContentTopic
   spanId: string
   direction?: "input" | "output"
+  attributeKey?: string
 }
 
 type FileTopic = Exclude<
@@ -421,16 +422,31 @@ export function traceContentSources(
     const attrs = span.attributes ?? {}
     let hasConversation = false
     for (const direction of ["input", "output"] as const) {
-      const value = spanIO(attrs, direction)?.value
-      const traceValue = attrs[`langfuse.trace.${direction}`]
-      const topics = fileTopics(value)
-      if (traceValue !== value) {
-        for (const topic of fileTopics(traceValue)) topics.add(topic)
+      const primary = spanIO(attrs, direction)
+      const traceKey = `langfuse.trace.${direction}`
+      const traceValue = attrs[traceKey]
+      const topics = new Set<FileTopic>()
+      for (const field of [
+        primary,
+        traceValue !== primary?.value
+          ? { attributeKey: traceKey, value: traceValue }
+          : undefined,
+      ]) {
+        if (!field) continue
+        for (const topic of fileTopics(field.value)) {
+          if (topics.has(topic)) continue
+          topics.add(topic)
+          sources.push({
+            topic,
+            spanId: span.span_id,
+            direction,
+            attributeKey: field.attributeKey,
+          })
+        }
       }
-      for (const topic of topics) {
-        sources.push({ topic, spanId: span.span_id, direction })
-      }
-      hasConversation ||= includesConversationMessage(value ?? traceValue)
+      hasConversation ||= includesConversationMessage(
+        primary?.value ?? traceValue
+      )
     }
 
     const add = (topic: TraceContentTopic) =>

@@ -51,14 +51,49 @@ test("locates all visible file topics at their owning input or output span", () 
       }),
     ]),
     [
-      { topic: "image", spanId: "input", direction: "input" },
-      { topic: "video", spanId: "input", direction: "input" },
+      {
+        topic: "image",
+        spanId: "input",
+        direction: "input",
+        attributeKey: "gen_ai.input.messages",
+      },
+      {
+        topic: "video",
+        spanId: "input",
+        direction: "input",
+        attributeKey: "gen_ai.input.messages",
+      },
       { topic: "conversation", spanId: "input" },
-      { topic: "pdf", spanId: "output", direction: "output" },
-      { topic: "markdown", spanId: "output", direction: "output" },
-      { topic: "html", spanId: "output", direction: "output" },
-      { topic: "powerpoint", spanId: "output", direction: "output" },
-      { topic: "audio", spanId: "output", direction: "output" },
+      {
+        topic: "pdf",
+        spanId: "output",
+        direction: "output",
+        attributeKey: "langfuse.observation.output",
+      },
+      {
+        topic: "markdown",
+        spanId: "output",
+        direction: "output",
+        attributeKey: "langfuse.observation.output",
+      },
+      {
+        topic: "html",
+        spanId: "output",
+        direction: "output",
+        attributeKey: "langfuse.observation.output",
+      },
+      {
+        topic: "powerpoint",
+        spanId: "output",
+        direction: "output",
+        attributeKey: "langfuse.observation.output",
+      },
+      {
+        topic: "audio",
+        spanId: "output",
+        direction: "output",
+        attributeKey: "langfuse.observation.output",
+      },
     ]
   )
 })
@@ -100,7 +135,12 @@ test("locates attachments at the end of a long transcript", () => {
           span("long", { "gen_ai.input.messages": content }),
         ]),
         [
-          { topic: "pdf", spanId: "long", direction: "input" },
+          {
+            topic: "pdf",
+            spanId: "long",
+            direction: "input",
+            attributeKey: "gen_ai.input.messages",
+          },
           { topic: "conversation", spanId: "long" },
         ]
       )
@@ -124,8 +164,18 @@ test("checks both recorded output sources and counts a repeated topic once", () 
       }),
     ]),
     [
-      { topic: "html", spanId: "trace-output", direction: "output" },
-      { topic: "html", spanId: "both-outputs", direction: "output" },
+      {
+        topic: "html",
+        spanId: "trace-output",
+        direction: "output",
+        attributeKey: "langfuse.trace.output",
+      },
+      {
+        topic: "html",
+        spanId: "both-outputs",
+        direction: "output",
+        attributeKey: "langfuse.observation.output",
+      },
     ]
   )
 })
@@ -142,7 +192,14 @@ test("uses the download URL for the media format when the file ID is opaque", ()
         },
       }),
     ]),
-    [{ topic: "pdf", spanId: "download", direction: "output" }]
+    [
+      {
+        topic: "pdf",
+        spanId: "download",
+        direction: "output",
+        attributeKey: "langfuse.observation.output",
+      },
+    ]
   )
 })
 
@@ -192,9 +249,24 @@ test("indexes typed file references and valid SDK audio beside HTTP metadata", (
       }),
     ]),
     [
-      { topic: "powerpoint", spanId: "slides", direction: "output" },
-      { topic: "powerpoint", spanId: "download", direction: "output" },
-      { topic: "audio", spanId: "audio", direction: "output" },
+      {
+        topic: "powerpoint",
+        spanId: "slides",
+        direction: "output",
+        attributeKey: "output.value",
+      },
+      {
+        topic: "powerpoint",
+        spanId: "download",
+        direction: "output",
+        attributeKey: "output.value",
+      },
+      {
+        topic: "audio",
+        spanId: "audio",
+        direction: "output",
+        attributeKey: "output.value",
+      },
     ]
   )
 })
@@ -221,8 +293,18 @@ test("distinguishes message JSON text from a serialized provider envelope", () =
     ]),
     [
       { topic: "conversation", spanId: "example" },
-      { topic: "html", spanId: "recording", direction: "output" },
-      { topic: "html", spanId: "structured", direction: "input" },
+      {
+        topic: "html",
+        spanId: "recording",
+        direction: "output",
+        attributeKey: "langfuse.observation.output",
+      },
+      {
+        topic: "html",
+        spanId: "structured",
+        direction: "input",
+        attributeKey: "gen_ai.input.messages",
+      },
       { topic: "conversation", spanId: "structured" },
     ]
   )

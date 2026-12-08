@@ -14,7 +14,11 @@ import { TraceRecordControls } from "@/components/traces/shared/TraceRecordContr
 import { TraceDocumentPreviews } from "@/components/traces/shared/TraceDocumentPreviews"
 import { TraceCopyButton } from "@/components/traces/shared/TraceTextContent"
 import { LabsSection } from "@/components/labs/shared/LabsSection"
-import { traceMediaParts } from "@/components/traces/shared/traceMediaProjection"
+import { TraceMediaPartsContent } from "@/components/traces/shared/TraceMedia"
+import {
+  traceArtifactMediaParts,
+  traceMediaParts,
+} from "@/components/traces/shared/traceMediaProjection"
 import {
   traceCodeTextParts,
   traceRecordedTextPart,
@@ -462,6 +466,7 @@ export function ToolResultBody({
 }) {
   const { t } = useTranslation()
   const hasTextResult = textResult(model.output, true) !== null
+  const artifactMedia = traceArtifactMediaParts(model.output)
   const visibleResults = model.resultFields.filter(
     (field) =>
       field.key !== "status" ||
@@ -470,6 +475,9 @@ export function ToolResultBody({
   )
   return (
     <div className="trace-output space-y-3">
+      {artifactMedia.length > 0 && (
+        <TraceMediaPartsContent parts={artifactMedia} />
+      )}
       {traceMediaParts(model.output) ? (
         <SpanContentExcerpt value={model.output} />
       ) : hasTextResult ? (

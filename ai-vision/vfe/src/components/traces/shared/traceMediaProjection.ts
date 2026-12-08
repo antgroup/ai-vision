@@ -1,6 +1,9 @@
 import { hasPrivacyMarker } from "@/labs/privacy/privacyMarkers"
 import { traceRecordedTextPart } from "./traceCodeTextParts"
-import { traceRecordedFileName } from "./tracePreviewFileName"
+import {
+  tracePreviewFileName,
+  traceRecordedFileName,
+} from "./tracePreviewFileName"
 
 export type TraceMediaPart =
   | { kind: "text"; text: string }
@@ -15,11 +18,28 @@ export type TraceMediaPart =
   | {
       kind: "invalid"
       reason:
-        "filtered" | "invalid" | "budget" | "unsupported" | "externalReference"
+        | "filtered"
+        | "invalid"
+        | "budget"
+        | "unsupported"
+        | "externalReference"
     }
 
 const supported =
   /^(image\/[a-z0-9.+-]+|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+|application\/(pdf|json)|text\/(plain|markdown|html))$/i
+const powerpointMime = "application/vnd.ms-powerpoint"
+const powerpointOpenXmlMime =
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+const artifactFields = ["artifacts", "attachments", "files"] as const
+const fileMimes = new Map([
+  ["pdf", "application/pdf"],
+  ["html", "text/html"],
+  ["htm", "text/html"],
+  ["md", "text/markdown"],
+  ["markdown", "text/markdown"],
+  ["ppt", powerpointMime],
+  ["pptx", powerpointOpenXmlMime],
+])
 const maxInline = 4 * 1024 * 1024
 // Avoid nested repetition: V8 can exhaust its call stack on large Base64 input.
 const validBase64 = (value: string) =>
@@ -31,8 +51,59 @@ const obj = (v: unknown): v is Record<string, unknown> =>
 const declaredName = (record: Record<string, unknown>) =>
   record.filename ?? record.file_name ?? record.fileName
 
+function isRemoteFileUrl(value: string): boolean {
+  if (!/^https?:\/\//i.test(value) || /[\p{Cc}\p{Cf}\\]/u.test(value))
+    return false
+  try {
+    const url = new URL(value)
+    return !url.username && !url.password
+  } catch {
+    return false
+  }
+}
+
+function isFiltered(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (hasPrivacyMarker(value) || value.includes("[FILTERED_"))
+  )
+}
+
+function recordedFileMime(
+  block: Record<string, unknown>,
+  descriptor: Record<string, unknown> | undefined,
+  name: string | undefined
+): string | undefined {
+  for (const field of [block, descriptor]) {
+    const mime = [
+      field?.mimeType,
+      field?.mime_type,
+      field?.media_type,
+      field?.mimetype,
+      field?.mime,
+      field?.contentType,
+      field?.content_type,
+    ].find((value) => typeof value === "string")
+    if (typeof mime === "string") {
+      const format = mime.split(";", 1)[0].trim().toLowerCase()
+      if (
+        format &&
+        !["application/octet-stream", "binary/octet-stream"].includes(format)
+      )
+        return format
+    }
+  }
+  const extension = /\.([^.]+)$/.exec(name ?? "")?.[1].toLowerCase()
+  if (extension) return fileMimes.get(extension)
+  if (block.type === "powerpoint") return powerpointOpenXmlMime
+  if (block.type === "pdf") return "application/pdf"
+}
+
 /** Only explicit SDK blocks and typed data are interpreted. Unknown blocks stay visible. */
-export function traceMediaParts(value: unknown): TraceMediaPart[] | null {
+export function traceMediaParts(
+  value: unknown,
+  { fromArtifactField = false }: { fromArtifactField?: boolean } = {}
+): TraceMediaPart[] | null {
   const blocks = Array.isArray(value) ? value : [value]
   let found = false
   const parts = blocks.map((block): TraceMediaPart => {
@@ -139,8 +210,54 @@ export function traceMediaParts(value: unknown): TraceMediaPart[] | null {
       source = block.source.data ?? block.source.url
       mime = block.source.media_type
     }
+    const recordedName =
+      declaredName(block) ??
+      (descriptor && declaredName(descriptor)) ??
+      (fromArtifactField ? block.name : undefined)
+    const fileName = traceRecordedFileName(recordedName)
+    const name = fileName ? { fileName } : {}
+    const downloadUrl =
+      block.download_url ??
+      block.downloadUrl ??
+      descriptor?.download_url ??
+      descriptor?.downloadUrl ??
+      (fromArtifactField ? block.url : undefined)
+    const recordedUrl = typeof source === "string" ? source : downloadUrl
+    const recordedMime =
+      typeof recordedUrl === "string"
+        ? recordedFileMime(
+            block,
+            descriptor,
+            fileName ?? tracePreviewFileName(recordedUrl)
+          )
+        : undefined
+    const powerpoint =
+      recordedMime === powerpointMime || recordedMime === powerpointOpenXmlMime
+    if (
+      typeof recordedUrl === "string" &&
+      recordedMime &&
+      (powerpoint || supported.test(recordedMime)) &&
+      (typeof source !== "string" ||
+        (powerpoint && !(typeof mime === "string" && supported.test(mime))))
+    ) {
+      found = true
+      if (
+        isFiltered(recordedUrl) ||
+        isFiltered(recordedName) ||
+        isFiltered(recordedMime)
+      )
+        return { kind: "invalid", reason: "filtered" }
+      if (!isRemoteFileUrl(recordedUrl))
+        return { kind: "invalid", reason: "invalid" }
+      return {
+        kind: "media",
+        mime: recordedMime,
+        source: recordedUrl,
+        ...name,
+      }
+    }
     if (typeof source !== "string") return { kind: "unknown", value: block }
-    if (hasPrivacyMarker(source) || source.includes("[FILTERED_")) {
+    if (isFiltered(source)) {
       found = true
       return { kind: "invalid", reason: "filtered" }
     }
@@ -148,10 +265,6 @@ export function traceMediaParts(value: unknown): TraceMediaPart[] | null {
       found = true
       return { kind: "invalid", reason: "externalReference" }
     }
-    const fileName = traceRecordedFileName(
-      declaredName(block) ?? (descriptor && declaredName(descriptor))
-    )
-    const name = fileName ? { fileName } : {}
     if (source.startsWith("aivision-attachment:")) {
       found = true
       // The native attachment service does not accept the active HTML MIME.
@@ -207,11 +320,23 @@ export function traceMediaParts(value: unknown): TraceMediaPart[] | null {
   return found ? parts : null
 }
 
+export function traceArtifactMediaParts(value: unknown): TraceMediaPart[] {
+  if (!obj(value)) return []
+  return artifactFields.flatMap((field) => {
+    const artifacts = value[field]
+    return (
+      traceMediaParts(artifacts, { fromArtifactField: true }) ?? []
+    ).filter((part) => part.kind === "media" || part.kind === "invalid")
+  })
+}
+
 export function traceMediaKind(mime: string): string {
   if (mime.startsWith("image/")) return "image"
   if (mime.startsWith("audio/")) return "audio"
   if (mime.startsWith("video/")) return "video"
   if (mime.toLowerCase() === "text/html") return "html"
+  if (mime === powerpointMime || mime === powerpointOpenXmlMime)
+    return "powerpoint"
   return mime === "application/pdf" ? "pdf" : "text"
 }
 

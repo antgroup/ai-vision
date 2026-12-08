@@ -3,7 +3,10 @@ import { test } from "node:test"
 import { readFileSync } from "node:fs"
 import ts from "typescript"
 import { traceRecordedTextPart } from "../src/components/traces/shared/traceCodeTextParts.ts"
-import { traceRecordedFileName } from "../src/components/traces/shared/tracePreviewFileName.ts"
+import {
+  tracePreviewFileName,
+  traceRecordedFileName,
+} from "../src/components/traces/shared/tracePreviewFileName.ts"
 
 // Load the projection with its privacy dependency, as the DOM harness does.
 const source = readFileSync(
@@ -17,18 +20,76 @@ const js = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS },
 }).outputText
 const module = {
-  exports: {} as { traceMediaParts: (value: unknown) => unknown },
+  exports: {} as {
+    traceArtifactMediaParts: (value: unknown) => unknown
+    traceMediaParts: (value: unknown) => unknown
+  },
 }
 new Function("module", "exports", "require", js)(
   module,
   module.exports,
   (id: string) => {
     if (id === "./traceCodeTextParts") return { traceRecordedTextPart }
-    if (id === "./tracePreviewFileName") return { traceRecordedFileName }
+    if (id === "./tracePreviewFileName")
+      return { tracePreviewFileName, traceRecordedFileName }
     return { hasPrivacyMarker: (v: string) => /\[REDACTED/.test(v) }
   }
 )
 const project = module.exports.traceMediaParts
+
+test("recorded artifact URLs preserve signatures and reject filtered or unsafe sources", () => {
+  const slides = {
+    filename: "Review deck.pptx",
+    contentType:
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    download_url:
+      "https://files.example/deck?signature=signed%2Bquery&expires=123",
+  }
+  assert.deepEqual(project(slides), [
+    {
+      kind: "media",
+      mime: slides.contentType,
+      source: slides.download_url,
+      fileName: slides.filename,
+    },
+  ])
+  assert.deepEqual(
+    project([
+      { ...slides, download_url: "javascript:alert(1)" },
+      { ...slides, download_url: "https://name:secret@files.example/deck" },
+      { ...slides, download_url: "[REDACTED]" },
+      { ...slides, filename: "[REDACTED]" },
+    ]),
+    [
+      { kind: "invalid", reason: "invalid" },
+      { kind: "invalid", reason: "invalid" },
+      { kind: "invalid", reason: "filtered" },
+      { kind: "invalid", reason: "filtered" },
+    ]
+  )
+  assert.deepEqual(
+    module.exports.traceArtifactMediaParts({
+      artifacts: [
+        { id: "opaque", download_url: "https://files.example/report.pdf" },
+      ],
+    }),
+    [
+      {
+        kind: "media",
+        mime: "application/pdf",
+        source: "https://files.example/report.pdf",
+      },
+    ]
+  )
+  assert.equal(
+    project({
+      type: "http_response",
+      contentType: "text/plain",
+      url: "https://example.test/status",
+    }),
+    null
+  )
+})
 
 test("file labels preserve declared names across inline, remote and stored media", () => {
   const image = {
@@ -72,7 +133,10 @@ test("explicit media preserves order and rejects filtered, invalid, unsupported 
         data: "[FILTERED_INLINE_IMAGE]",
       },
     },
-    { type: "document", source: { media_type: "application/x-unknown", data: "AAAA" } },
+    {
+      type: "document",
+      source: { media_type: "application/x-unknown", data: "AAAA" },
+    },
     {
       type: "document",
       source: {
@@ -134,9 +198,10 @@ test("SDK private media references remain unavailable and are never loaded", () 
 
 test("large valid inline media reports its budget without exhausting the call stack", () => {
   const encoded = "A".repeat(7 * 1024 * 1024)
-  assert.deepEqual(project({ type: "image", mime_type: "image/png", data: encoded }), [
-    { kind: "invalid", reason: "budget" },
-  ])
+  assert.deepEqual(
+    project({ type: "image", mime_type: "image/png", data: encoded }),
+    [{ kind: "invalid", reason: "budget" }]
+  )
   assert.deepEqual(project(`data:image/png;base64,${encoded}`), [
     { kind: "invalid", reason: "budget" },
   ])
@@ -195,12 +260,22 @@ test("HTML file bodies and declared URLs reach the static preview path", () => {
     ]
   )
   assert.deepEqual(
-    project({ type: "aivision_attachment", mimeType: mime, id: "b".repeat(64) }),
+    project({
+      type: "aivision_attachment",
+      mimeType: mime,
+      id: "b".repeat(64),
+    }),
     [{ kind: "invalid", reason: "unsupported" }]
   )
 })
 
 test("server-side unavailable media renders an error without parsing source Base64", () => {
-  assert.deepEqual(project([{ type: "aivision_media_error", reason: "budget" }]), [{ kind: "invalid", reason: "budget" }])
-  assert.deepEqual(project([{ type: "aivision_media_error", reason: "invalid" }]), [{ kind: "invalid", reason: "invalid" }])
+  assert.deepEqual(
+    project([{ type: "aivision_media_error", reason: "budget" }]),
+    [{ kind: "invalid", reason: "budget" }]
+  )
+  assert.deepEqual(
+    project([{ type: "aivision_media_error", reason: "invalid" }]),
+    [{ kind: "invalid", reason: "invalid" }]
+  )
 })

@@ -114,6 +114,7 @@
       "audio": "Audio",
       "video": "Video",
       "pdf": "PDF",
+      "powerpoint": "PowerPoint",
       "html": "HTML",
       "text": "Text file",
       "unknown": "Unavailable media"

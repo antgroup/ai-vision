@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { expect, test } from "@playwright/test"
 import {
   mcpPage,
@@ -151,9 +152,14 @@ test("attachment shortcuts locate sources after chat text and across recorded ou
       span_id: "recorded-output",
       attributes: {
         "langfuse.observation.output": "ok",
-        "langfuse.trace.output": JSON.stringify({
-          artifacts: [{ name: "recorded.html" }],
-        }),
+        "langfuse.trace.output": JSON.stringify([
+          {
+            type: "file",
+            filename: "recorded.html",
+            mime_type: "text/html",
+            url: "https://media.example/recorded.html",
+          },
+        ]),
       },
     },
     {
@@ -181,6 +187,15 @@ test("attachment shortcuts locate sources after chat text and across recorded ou
       },
     })
   )
+  let htmlRequests = 0
+  await page.route("https://media.example/recorded.html", (route) => {
+    htmlRequests++
+    return route.fulfill({
+      contentType: "text/html",
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: "<!doctype html><html><body><h1>Recorded HTML</h1></body></html>",
+    })
+  })
   await page.goto("/trace?spaceId=space-a&agent=Codex&traceId=labs-trace")
 
   const index = page.getByTestId("trace-content-index")
@@ -189,9 +204,31 @@ test("attachment shortcuts locate sources after chat text and across recorded ou
   const panel = page.getByTestId("native-span-detail")
   await html.click()
   await expect(panel).toHaveAttribute("data-span-id", "recorded-output")
+  const htmlCard = panel.getByRole("group", { name: "recorded.html" })
+  const loadHtml = htmlCard.getByRole("button", { name: "Load media" })
+  await expect(loadHtml).toBeVisible()
+  await expect(htmlCard.getByRole("link", { name: "Open source" })).toHaveCount(
+    0
+  )
+  expect(htmlRequests).toBe(0)
   await page.screenshot({
     path: testInfo.outputPath("review-html-shortcut.png"),
   })
+  await loadHtml.click()
+  await expect(
+    htmlCard.frameLocator("iframe").getByRole("heading", {
+      name: "Recorded HTML",
+    })
+  ).toBeVisible()
+  expect(htmlRequests).toBe(1)
+  await page.getByRole("button", { name: "Original", exact: true }).click()
+  await expect(
+    panel.locator('[data-focused-io="langfuse.trace.output"]')
+  ).toBeVisible()
+  await expect(loadHtml).toHaveCount(0)
+  await page.getByRole("button", { name: "Enhanced", exact: true }).click()
+  await expect(loadHtml).toBeVisible()
+  expect(htmlRequests).toBe(1)
   await pdf.click()
   await expect(panel).toHaveAttribute("data-span-id", "long-transcript")
   await pdf.click()
@@ -199,6 +236,91 @@ test("attachment shortcuts locate sources after chat text and across recorded ou
   await page.screenshot({
     path: testInfo.outputPath("review-pdf-shortcut.png"),
   })
+})
+
+test("recorded PDF and PowerPoint download URLs are actionable on demand", async ({
+  page,
+}, testInfo) => {
+  const slidesMime =
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+  const pdfUrl = "https://media.example/linked.pdf?signature=pdf-fixture"
+  const slidesUrl =
+    "https://media.example/presentation?signature=slides%2Bfixture&expires=123"
+  const output = (span_id: string, value: unknown) => ({
+    ...trace.spans[4],
+    span_id,
+    name: span_id,
+    attributes: { "langfuse.observation.output": value },
+  })
+  const contentTrace = {
+    ...trace,
+    spans: [
+      trace.spans[0],
+      output("recorded-pdf", {
+        artifacts: [{ id: "f1", download_url: pdfUrl }],
+      }),
+      output("recorded-powerpoint", {
+        filename: "Review deck.pptx",
+        contentType: slidesMime,
+        download_url: slidesUrl,
+      }),
+    ],
+  }
+  await prepare(page)
+  await mcpPage(page, { traceDetail: true, navigate: false })
+  await page.route(/\/signoz\/trace\/labs-trace\/detail(?:\?|$)/, (route) =>
+    route.fulfill({ json: { code: 0, data: contentTrace } })
+  )
+  const requests: string[] = []
+  await page.context().route("https://media.example/**", (route) => {
+    const url = route.request().url()
+    requests.push(url)
+    return url === pdfUrl
+      ? route.fulfill({
+          contentType: "application/pdf",
+          headers: { "Access-Control-Allow-Origin": "*" },
+          body: readFileSync(
+            new URL("../fixtures/trace-media/sample.pdf", import.meta.url)
+          ),
+        })
+      : route.fulfill({ contentType: "text/plain", body: "download fixture" })
+  })
+  await page.goto("/trace?spaceId=space-a&agent=Codex&traceId=labs-trace")
+
+  const index = page.getByTestId("trace-content-index")
+  const panel = page.getByTestId("native-span-detail")
+  await index.getByRole("button", { name: "Jump to PDF (1 span)" }).click()
+  await expect(panel).toHaveAttribute("data-span-id", "recorded-pdf")
+  const pdfCard = panel.getByRole("group", { name: "linked.pdf" })
+  const loadPdf = pdfCard.getByRole("button", { name: "Load media" })
+  await expect(loadPdf).toBeVisible()
+  expect(requests).toEqual([])
+  await loadPdf.click()
+  await expect(pdfCard.getByText("1 / 2")).toBeVisible()
+  expect(requests).toEqual([pdfUrl])
+
+  await index
+    .getByRole("button", { name: "Jump to PowerPoint (1 span)" })
+    .click()
+  await expect(panel).toHaveAttribute("data-span-id", "recorded-powerpoint")
+  const slidesCard = panel.getByRole("group", { name: "Review deck.pptx" })
+  const open = slidesCard.getByRole("link", { name: "Open source" })
+  await expect(open).toBeVisible()
+  await expect(open).toHaveAttribute("href", slidesUrl)
+  await expect(open).toHaveAttribute("target", "_blank")
+  await expect(open).toHaveAttribute("rel", "noopener noreferrer")
+  await expect(slidesCard).not.toContainText("slides%2Bfixture")
+  expect(requests).toEqual([pdfUrl])
+  await page.screenshot({ path: testInfo.outputPath("review-file-action.png") })
+  const popup = page.waitForEvent("popup")
+  await open.click()
+  const file = await popup
+  await expect.poll(() => requests).toEqual([pdfUrl, slidesUrl])
+  await expect(file.locator("body")).toHaveText("download fixture")
+  expect(await file.evaluate(() => [window.opener, document.referrer])).toEqual(
+    [null, ""]
+  )
+  await file.close()
 })
 
 test("the optional tool failure filter keeps other errors visible and can be removed", async ({
