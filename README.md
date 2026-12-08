@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/antgroup/ai-vision/releases/latest"><img src="https://img.shields.io/github/v/release/antgroup/ai-vision?display_name=tag&amp;label=Stable&amp;color=287A52&amp;style=flat-square&amp;labelColor=273044" alt="Ant AI Vision latest stable release"></a>
+  <a href="https://github.com/antgroup/ai-vision/releases/latest"><img src="https://img.shields.io/github/v/release/antgroup/ai-vision?display_name=tag&amp;label=Current&amp;color=287A52&amp;style=flat-square&amp;labelColor=273044" alt="Ant AI Vision current version"></a>
   <a href="https://github.com/antgroup/ai-vision/milestone/2"><img src="https://img.shields.io/badge/Tick%20plan-0.8-6E55AF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.8 feature release plan"></a>
   <a href="https://github.com/antgroup/ai-vision/milestone/3"><img src="https://img.shields.io/badge/Tock%20plan-0.9-3974BF?style=flat-square&amp;labelColor=273044" alt="Ant AI Vision 0.9 stability release plan"></a>
   <br>
