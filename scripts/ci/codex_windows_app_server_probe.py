@@ -371,19 +371,24 @@ import runpy
 import sys
 
 receipt = Path(sys.argv[1])
+progress = receipt.with_suffix(".phase")
 phase = "startup"
 try:
+    progress.write_text(phase, encoding="ascii")
     payload = json.loads(receipt.with_suffix(".json").read_text(encoding="utf-8"))
     os.environ.update(payload["environment"])
     probe_path = receipt.parent / "scripts/ci/codex_windows_app_server_probe.py"
     sys.path.insert(0, str(probe_path.parent))
     phase = "import"
+    progress.write_text(phase, encoding="ascii")
     probe = runpy.run_path(str(probe_path))
     phase = "verify_identity"
+    progress.write_text(phase, encoding="ascii")
     caller = probe["windows_acls"]((receipt.parent,), receipt.parent)["caller"]
     probe["require"](caller == payload["sid"] and not ctypes.windll.shell32.IsUserAnAdmin(),
                      "standard Windows fixture", "worker did not use the expected non-admin identity")
     phase = "run"
+    progress.write_text(phase, encoding="ascii")
     probe[payload["function"]](str(receipt), *payload["arguments"])
 except Exception as error:
     receipt.write_text(
@@ -396,11 +401,13 @@ except Exception as error:
     receipt.with_suffix(".json").write_text(json.dumps({
         "environment": env, "sid": sid, "function": function, "arguments": arguments,
     }), encoding="utf-8")
-    task = {**account, "task": f"AIVisionCodex-{uuid4().hex}", "cwd": str(cwd), "python": sys.executable,
+    task = {**account, "task": f"AIVisionCodex-{uuid4().hex}", "cwd": str(cwd),
+            "python": sys.executable, "receipt": str(receipt),
             "arguments": subprocess.list2cmdline(["-B", str(bootstrap), str(receipt)])}
-    code = fixture_powershell("run non-admin Windows fixture", r"""
+    outcome = fixture_powershell("run non-admin Windows fixture", r"""
     $action = New-ScheduledTaskAction -Execute $fixture.python -Argument $fixture.arguments -WorkingDirectory $fixture.cwd
-    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 3)
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 4) `
+        -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     $registration = @{
         TaskName = $fixture.task
         Action = $action
@@ -411,29 +418,33 @@ except Exception as error:
     }
     try {
         Register-ScheduledTask @registration | Out-Null
-        $previous = (Get-ScheduledTaskInfo -TaskName $fixture.task).LastRunTime
+        $previous = Get-ScheduledTaskInfo -TaskName $fixture.task
         Start-ScheduledTask -TaskName $fixture.task
-        $deadline = [DateTime]::UtcNow.AddSeconds(135)
+        $deadline = [DateTime]::UtcNow.AddSeconds(200)
         do {
             Start-Sleep -Milliseconds 250
             $state = (Get-ScheduledTask -TaskName $fixture.task).State
             $info = Get-ScheduledTaskInfo -TaskName $fixture.task
-            if ($info.LastRunTime -ne $previous -and $state -ne 'Running' -and $state -ne 'Queued') {
-                Write-Output ('0x{0:x8}' -f $info.LastTaskResult)
+            $observed = (Test-Path -LiteralPath $fixture.receipt -PathType Leaf) -or
+                $info.LastRunTime -ne $previous.LastRunTime -or $info.LastTaskResult -ne $previous.LastTaskResult
+            if ($observed -and $state -eq 'Ready' -and $info.LastTaskResult -ne 0x41301) {
+                Write-Output ('finished 0x{0:x8}' -f $info.LastTaskResult)
                 return
             }
         } while ([DateTime]::UtcNow -lt $deadline)
-        throw 'Standard-user fixture timed out'
+        Write-Output ('timeout {0} 0x{1:x8}' -f $state, $info.LastTaskResult)
     } finally {
         if (Get-ScheduledTask -TaskName $fixture.task -ErrorAction SilentlyContinue) {
             Stop-ScheduledTask -TaskName $fixture.task -ErrorAction SilentlyContinue
             Unregister-ScheduledTask -TaskName $fixture.task -Confirm:$false
         }
     }
-""", task, cwd, timeout=155)
+""", task, cwd, timeout=225)
     result = receipt.read_text(encoding="utf-8") if receipt.is_file() else "child produced no result"
-    require(code == "0x00000000" and result == "success",
-            "non-admin Windows fixture", f"{result}; task result {code}")
+    progress = receipt.with_suffix(".phase")
+    phase = progress.read_text(encoding="ascii") if progress.is_file() else "before bootstrap"
+    require(outcome == "finished 0x00000000" and result == "success",
+            "non-admin Windows fixture", f"{result}; {phase}; task result {outcome}")
 
 
 def check_non_admin_storage_preflight(account_command, env, cwd, fixture, host):
