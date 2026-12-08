@@ -34,6 +34,7 @@ import { PrivacyMarkdown } from "@/labs/privacy/PrivacyMarkdown"
 import remarkGfm from "remark-gfm"
 import { fetchWithAuth } from "@/lib/api"
 import {
+  normalizeTraceMediaMime,
   traceMediaParts,
   traceMediaKind,
   type TraceMediaPart,
@@ -184,8 +185,8 @@ function Media({
       .then(async (response) => {
         if (
           !response.ok ||
-          response.headers.get("content-type")?.split(";")[0].toLowerCase() !==
-            part.mime.toLowerCase()
+          normalizeTraceMediaMime(response.headers.get("content-type")) !==
+            normalizeTraceMediaMime(part.mime)
         )
           throw new Error()
         const blob = await response.blob()

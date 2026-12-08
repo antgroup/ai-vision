@@ -285,6 +285,44 @@ test("recorded filenames resolve generic download MIME across supported file typ
   )
 })
 
+test("generic file evidence works in recorded envelopes and canonicalizes the Markdown MIME", () => {
+  const pdf = "https://files.example/report.pdf"
+  const markdown = "https://files.example/report.md"
+  const result = {
+    result: [
+      { mime_type: "application/pdf", url: pdf },
+      {
+        filename: "report.md",
+        contentType: "Text/X-Markdown; charset=utf-8",
+        url: markdown,
+      },
+      { contentType: "application/pdf", url: "https://files.example/page" },
+    ],
+  }
+  assert.deepEqual(module.exports.traceArtifactMediaParts(result), [
+    { kind: "media", mime: "application/pdf", source: pdf },
+    {
+      kind: "media",
+      mime: "text/markdown",
+      source: markdown,
+      fileName: "report.md",
+    },
+  ])
+  assert.deepEqual(
+    module.exports.traceArtifactMediaParts({
+      content: [{ role: "assistant", content: JSON.stringify(result) }],
+    }),
+    []
+  )
+  assert.deepEqual(project("data:text/x-markdown;base64,SGk="), [
+    {
+      kind: "media",
+      mime: "text/markdown",
+      source: "data:text/x-markdown;base64,SGk=",
+    },
+  ])
+})
+
 test("explicit media preserves order and rejects filtered, invalid, unsupported and oversized data", () => {
   const result = project([
     { type: "text", text: "first" },

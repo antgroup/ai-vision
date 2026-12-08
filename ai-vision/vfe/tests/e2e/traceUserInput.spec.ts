@@ -510,6 +510,17 @@ for (const { name, kind, mime, output } of [
     },
   },
   {
+    name: "mime-only-result.pdf",
+    kind: "PDF",
+    mime: "application/pdf",
+    output: {
+      result: {
+        mime_type: "application/pdf",
+        url: "https://media.example/mime-only-result.pdf",
+      },
+    },
+  },
+  {
     name: "recording.wav",
     kind: "Audio",
     mime: "application/octet-stream",
@@ -519,6 +530,19 @@ for (const { name, kind, mime, output } of [
           filename: "recording.wav",
           mime_type: "application/octet-stream",
           download_url: "https://media.example/download?signature=recording",
+        },
+      ],
+    },
+  },
+  {
+    name: "markdown-alias.md",
+    kind: "Markdown",
+    mime: "text/x-markdown",
+    output: {
+      artifacts: [
+        {
+          mime_type: "text/x-markdown",
+          url: "https://media.example/markdown-alias.md",
         },
       ],
     },
@@ -536,14 +560,17 @@ for (const { name, kind, mime, output } of [
       return route.fulfill({
         contentType: mime,
         headers: { "Access-Control-Allow-Origin": "*" },
-        body: readFileSync(
-          new URL(
-            kind === "Audio"
-              ? "../fixtures/trace-media/sample.wav"
-              : "../fixtures/trace-media/sample.pdf",
-            import.meta.url
-          )
-        ),
+        body:
+          kind === "Markdown"
+            ? "# Recorded Markdown"
+            : readFileSync(
+                new URL(
+                  kind === "Audio"
+                    ? "../fixtures/trace-media/sample.wav"
+                    : "../fixtures/trace-media/sample.pdf",
+                  import.meta.url
+                )
+              ),
       })
     })
     const root = lfDetail.observations[0]
@@ -583,6 +610,11 @@ for (const { name, kind, mime, output } of [
     if (kind === "Audio") {
       await expect(card.locator("audio")).toBeVisible()
       await expect.poll(() => requests).toContain(url)
+    } else if (kind === "Markdown") {
+      await expect(
+        card.getByRole("heading", { name: "Recorded Markdown" })
+      ).toBeVisible()
+      expect(requests).toEqual([url])
     } else {
       await expect(card.getByText("1 / 2")).toBeVisible()
       expect(requests).toEqual([url])

@@ -129,6 +129,65 @@ const obj = (v: unknown): v is Record<string, unknown> =>
 const declaredName = (record: Record<string, unknown>) =>
   record.filename ?? record.file_name ?? record.fileName
 
+const fileNameFields = ["filename", "file_name", "fileName"] as const
+const genericMimeFields = ["mimeType", "mime_type", "media_type"] as const
+const fileMimeFields = [
+  ...genericMimeFields,
+  "mimetype",
+  "mime",
+  "contentType",
+  "content_type",
+] as const
+const fileSourceFields = [
+  "fileUrl",
+  "file_url",
+  "download_url",
+  "downloadUrl",
+  "file_data",
+  "blob",
+] as const
+const genericSourceFields = [
+  "url",
+  "imageUrl",
+  "audioUrl",
+  "videoUrl",
+  "fileUrl",
+  "data",
+  "file_url",
+  "download_url",
+  "downloadUrl",
+  "file_data",
+  "blob",
+] as const
+
+function firstString(
+  block: Record<string, unknown>,
+  fields: readonly string[]
+) {
+  for (const field of fields) {
+    const value = block[field]
+    if (typeof value === "string" && value.trim()) return value
+  }
+}
+
+function genericMediaEvidence(block: Record<string, unknown>) {
+  const source = firstString(block, genericSourceFields)
+  if (!source) return
+  const namedFile =
+    firstString(block, fileNameFields) || firstString(block, fileSourceFields)
+  const mime = firstString(
+    block,
+    namedFile ? fileMimeFields : genericMimeFields
+  )
+  if (mime) return { source, mime }
+}
+
+export function normalizeTraceMediaMime(value: unknown): string | undefined {
+  if (typeof value !== "string") return
+  const format = value.split(";", 1)[0].trim().toLowerCase()
+  return format === "text/x-markdown" ? "text/markdown" : format
+}
+
 export function isTraceTextMessageRole(value: unknown): boolean {
   return typeof value === "string" && traceMessageTextRoles.has(value.trim())
 }
@@ -163,23 +222,13 @@ function recordedFileMime(
   fromArtifactField: boolean
 ): string | undefined {
   for (const field of [block, descriptor]) {
-    const mime = [
-      field?.mimeType,
-      field?.mime_type,
-      field?.media_type,
-      field?.mimetype,
-      field?.mime,
-      field?.contentType,
-      field?.content_type,
-    ].find((value) => typeof value === "string")
-    if (typeof mime === "string") {
-      const format = mime.split(";", 1)[0].trim().toLowerCase()
-      if (
-        format &&
-        !["application/octet-stream", "binary/octet-stream"].includes(format)
-      )
-        return format
-    }
+    if (!field) continue
+    const format = normalizeTraceMediaMime(firstString(field, fileMimeFields))
+    if (
+      format &&
+      !["application/octet-stream", "binary/octet-stream"].includes(format)
+    )
+      return format
   }
   const documentMime =
     typeof block.type === "string" ? documentMimes.get(block.type) : undefined
@@ -203,7 +252,8 @@ export function traceMediaParts(
   const parts = blocks.map((block): TraceMediaPart => {
     if (typeof block === "string") {
       const data = /^data:([^;,]+);base64,([\s\S]*)$/i.exec(block)
-      if (!data || !supported.test(data[1]))
+      const mime = normalizeTraceMediaMime(data?.[1])
+      if (!data || !mime || !supported.test(mime))
         return { kind: "text", text: block }
       found = true
       if (block.length > maxInline || !validBase64(data[2]))
@@ -211,7 +261,7 @@ export function traceMediaParts(
           kind: "invalid",
           reason: block.length > maxInline ? "budget" : "invalid",
         }
-      return { kind: "media", mime: data[1], source: block }
+      return { kind: "media", mime, source: block }
     }
     if (!obj(block)) return { kind: "unknown", value: block }
     const text = traceRecordedTextPart(block)
@@ -232,6 +282,7 @@ export function traceMediaParts(
     let source: unknown
     let mime: unknown
     let descriptor: Record<string, unknown> | undefined
+    const genericMedia = genericMediaEvidence(block)
     if (
       type === "aivision_attachment" &&
       typeof block.id === "string" &&
@@ -272,30 +323,9 @@ export function traceMediaParts(
     } else if (type === "base64") {
       source = block.data
       mime = block.media_type ?? block.mime_type
-    } else if (
-      [block.mimeType, block.mime_type, block.media_type].some(
-        (value) => typeof value === "string"
-      ) &&
-      [
-        block.url,
-        block.imageUrl,
-        block.audioUrl,
-        block.videoUrl,
-        block.fileUrl,
-        block.data,
-      ].some((value) => typeof value === "string")
-    ) {
-      source = [
-        block.url,
-        block.imageUrl,
-        block.audioUrl,
-        block.videoUrl,
-        block.fileUrl,
-        block.data,
-      ].find((value) => typeof value === "string")
-      mime = [block.mimeType, block.mime_type, block.media_type].find(
-        (value) => typeof value === "string"
-      )
+    } else if (genericMedia) {
+      source = genericMedia.source
+      mime = genericMedia.mime
     } else if (
       ["image", "audio", "video", "document", "file", "text"].includes(type) &&
       obj(block.source)
@@ -304,6 +334,7 @@ export function traceMediaParts(
       source = block.source.data ?? block.source.url
       mime = block.source.media_type
     }
+    mime = normalizeTraceMediaMime(mime)
     const recordedFile =
       fromArtifactField || artifactTypes.has(type) || documentMimes.has(type)
     const recordedName =
@@ -383,7 +414,7 @@ export function traceMediaParts(
         : { kind: "invalid", reason: "unsupported" }
     }
     const data = /^data:([^;,]+);base64,([\s\S]*)$/i.exec(source)
-    if (data) mime = data[1]
+    if (data) mime = normalizeTraceMediaMime(data[1])
     if (typeof mime !== "string" || !supported.test(mime)) {
       found = true
       return { kind: "invalid", reason: "unsupported" }
@@ -396,7 +427,12 @@ export function traceMediaParts(
       found = true
       return { kind: "invalid", reason: "invalid" }
     }
-    if (!data && !/^https?:\/\//i.test(source)) {
+    const remote = /^https?:\/\//i.test(source)
+    if (remote && !isRemoteFileUrl(source)) {
+      found = true
+      return { kind: "invalid", reason: "invalid" }
+    }
+    if (!data && !remote) {
       if (source.length > maxInline || !validBase64(source)) {
         found = true
         return {
@@ -474,7 +510,11 @@ export function traceArtifactMediaParts(
     }
     if (!obj(current)) return
     const type = typeof current.type === "string" ? current.type : ""
-    if (fromArtifactField || (depth > 0 && recordedMediaTypes.has(type)))
+    if (
+      fromArtifactField ||
+      (depth > 0 &&
+        (recordedMediaTypes.has(type) || genericMediaEvidence(current)))
+    )
       add(
         traceMediaParts(current, { fromArtifactField })?.[0],
         fromArtifactField
