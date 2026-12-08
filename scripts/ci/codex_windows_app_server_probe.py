@@ -279,7 +279,66 @@ def assert_windows_handle_access(path, access, *, directory=False, denied=False)
             f"access mask {access:#x} returned WinError {error}; expected {expected}")
 
 
-def run_with_windows_restricted_token(command, env, cwd, bootstrap_log):
+@contextmanager
+def restricted_fixture_desktop(caller_sid, require_win32):
+    class SecurityAttributes(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("descriptor", wintypes.LPVOID), ("inherit", wintypes.BOOL)]
+
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    security = ctypes.WinDLL("advapi32", use_last_error=True)
+    handle = wintypes.HANDLE
+    get_station = windows_api(user, "GetProcessWindowStation", handle)
+    set_station = windows_api(user, "SetProcessWindowStation", wintypes.BOOL, handle)
+    create_station = windows_api(user, "CreateWindowStationW", handle, wintypes.LPCWSTR, wintypes.DWORD,
+                                 wintypes.DWORD, ctypes.POINTER(SecurityAttributes))
+    close_station = windows_api(user, "CloseWindowStation", wintypes.BOOL, handle)
+    thread_id = windows_api(kernel, "GetCurrentThreadId", wintypes.DWORD)
+    get_desktop = windows_api(user, "GetThreadDesktop", handle, wintypes.DWORD)
+    set_desktop = windows_api(user, "SetThreadDesktop", wintypes.BOOL, handle)
+    create_desktop = windows_api(user, "CreateDesktopW", handle, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                                  wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                                  ctypes.POINTER(SecurityAttributes))
+    close_desktop = windows_api(user, "CloseDesktop", wintypes.BOOL, handle)
+    free = windows_api(kernel, "LocalFree", handle, handle)
+    parse_descriptor = windows_api(security, "ConvertStringSecurityDescriptorToSecurityDescriptorW",
+                                   wintypes.BOOL, wintypes.LPCWSTR, wintypes.DWORD,
+                                   ctypes.POINTER(wintypes.LPVOID), wintypes.LPDWORD)
+
+    current_station = get_station()
+    require_win32(current_station, "GetProcessWindowStation")
+    current_desktop = get_desktop(thread_id())
+    require_win32(current_desktop, "GetThreadDesktop")
+    descriptor = wintypes.LPVOID()
+    require_win32(parse_descriptor(f"D:P(A;;GA;;;{caller_sid})", 1, ctypes.byref(descriptor), None),
+                  "create private fixture desktop ACL")
+    station_name = f"AIVisionCodexTest-{uuid4().hex}"
+    desktop_name = "Default"
+    station = desktop = None
+    try:
+        attrs = SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, False)
+        # CWF_CREATE_ONLY, GENERIC_ALL. Only the fixture user can open these objects.
+        station = create_station(station_name, 1, 0x10000000, ctypes.byref(attrs))
+        require_win32(station, "CreateWindowStationW")
+        try:
+            require_win32(set_station(station), "select private fixture window station")
+            # CreateDesktopW requires DESKTOP_CREATEWINDOW.
+            desktop = create_desktop(desktop_name, None, None, 0, 0x10000002, ctypes.byref(attrs))
+            require_win32(desktop, "CreateDesktopW")
+        finally:
+            require_win32(set_station(current_station), "restore runner window station")
+            if desktop:
+                require_win32(set_desktop(current_desktop), "restore runner thread desktop")
+        yield f"{station_name}\\{desktop_name}"
+    finally:
+        if desktop:
+            close_desktop(desktop)
+        if station:
+            close_station(station)
+        free(descriptor)
+
+
+def run_with_windows_restricted_token(command, env, cwd, bootstrap_log, caller_sid):
     from msvcrt import get_osfhandle
 
     class SidAndAttributes(ctypes.Structure):
@@ -334,27 +393,27 @@ def run_with_windows_restricted_token(command, env, cwd, bootstrap_log):
         command_line = ctypes.create_unicode_buffer(subprocess.list2cmdline(command))
         environment = ctypes.create_unicode_buffer(
             "\0".join(f"{key}={env[key]}" for key in sorted(env, key=str.upper)) + "\0")
-        with bootstrap_log.open("wb") as log, open(os.devnull, "rb") as null_input:
-            output_handle = get_osfhandle(log.fileno())
-            input_handle = get_osfhandle(null_input.fileno())
-            os.set_handle_inheritable(output_handle, True)
-            os.set_handle_inheritable(input_handle, True)
-            # STARTF_USESTDHANDLES and CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT.
-            # An empty lpDesktop lets Windows select a station for the restricted
-            # token. NULL inherits the runner's desktop, which can require the
-            # Administrators group that this fixture has made deny-only.
-            startup = StartupInfo(size=ctypes.sizeof(StartupInfo), desktop="", flags=0x100, stdin=input_handle,
-                                  stdout=output_handle, stderr=output_handle)
-            require_win32(launch(child_token, command[0], command_line, None, None, True, 0x08000400,
-                                 ctypes.cast(environment, wintypes.LPVOID), str(cwd), ctypes.byref(startup),
-                                 ctypes.byref(process)), "CreateProcessAsUserW")
-        wait_result = wait(process.process, 130_000)
-        if wait_result == 258:  # WAIT_TIMEOUT
-            terminate(process.process, 1)
-        require(wait_result == 0, "non-admin Windows fixture", f"wait failed with status {wait_result}")
-        status = wintypes.DWORD()
-        require_win32(exit_code(process.process, ctypes.byref(status)), "GetExitCodeProcess")
-        return status.value
+        # The hosted runner's desktop can require the Administrators group.
+        with restricted_fixture_desktop(caller_sid, require_win32) as desktop:
+            with bootstrap_log.open("wb") as log, open(os.devnull, "rb") as null_input:
+                output_handle = get_osfhandle(log.fileno())
+                input_handle = get_osfhandle(null_input.fileno())
+                os.set_handle_inheritable(output_handle, True)
+                os.set_handle_inheritable(input_handle, True)
+                # STARTF_USESTDHANDLES and CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT.
+                startup = StartupInfo(size=ctypes.sizeof(StartupInfo), desktop=desktop, flags=0x100,
+                                      stdin=input_handle, stdout=output_handle, stderr=output_handle)
+                require_win32(launch(child_token, command[0], command_line, None, None, True, 0x08000400,
+                                     ctypes.cast(environment, wintypes.LPVOID), str(cwd), ctypes.byref(startup),
+                                     ctypes.byref(process)), "CreateProcessAsUserW")
+            wait_result = wait(process.process, 130_000)
+            if wait_result == 258:  # WAIT_TIMEOUT
+                require_win32(terminate(process.process, 1), "terminate timed-out fixture")
+                wait(process.process, 5_000)
+            require(wait_result == 0, "non-admin Windows fixture", f"wait failed with status {wait_result}")
+            status = wintypes.DWORD()
+            require_win32(exit_code(process.process, ctypes.byref(status)), "GetExitCodeProcess")
+            return status.value
     finally:
         for resource in (process.thread, process.process, child_token, parent_token):
             if resource:
@@ -392,7 +451,7 @@ def restricted_install_worker(receipt, profile, *direct_command):
                 {**os.environ, "CODEX_HOME": profile}, Path.cwd())
 
 
-def run_restricted_fixture(function, receipt, arguments, env, cwd):
+def run_restricted_fixture(function, receipt, arguments, env, cwd, caller_sid):
     bootstrap = receipt.with_suffix(".py")
     bootstrap.write_text("""
 import sys
@@ -416,7 +475,7 @@ except Exception as error:
     bootstrap_log = receipt.with_suffix(".log")
     status = run_with_windows_restricted_token(
         [sys.executable, "-B", str(bootstrap), str(Path(__file__).resolve()), function, str(receipt), *arguments],
-        env, cwd, bootstrap_log)
+        env, cwd, bootstrap_log, caller_sid)
     result = receipt.read_text(encoding="utf-8") if receipt.is_file() else "child produced no result"
     if status or result != "success":
         output = bootstrap_log.read_text(encoding="utf-8", errors="replace")
@@ -455,14 +514,14 @@ def check_non_admin_storage_preflight(account_command, home, env, cwd, fixture):
     # The full host token has the group grant that the restricted process lacks.
     assert_windows_handle_access(read_only, FILE_ADD_SUBDIRECTORY, directory=True)
     run_restricted_fixture("restricted_fixture_worker", cwd / "Non-admin account preflight result.txt",
-                           [str(writable), str(read_only), *account_command], env, cwd)
+                           [str(writable), str(read_only), *account_command], env, cwd, sid)
     require(fixture.post_requests == 0 and not any(writable.iterdir()) and not any(read_only.iterdir())
             and read_only.stat().st_mtime_ns == before_stat.st_mtime_ns
             and windows_acls((read_only,), cwd)["entries"][0] == before_acl,
             "non-admin Windows fixture", "preflight changed the fixture profile or sent a POST")
     with type(fixture)() as install_fixture:
         run_restricted_fixture("restricted_install_worker", cwd / "Non-admin installation result.txt",
-                               [str(writable), *direct_source_connect(install_fixture)], env, cwd)
+                               [str(writable), *direct_source_connect(install_fixture)], env, cwd, sid)
         require(install_fixture.counts["exchanges"] == 1 and install_fixture.counts["confirmations"] == 1,
                 "non-admin Windows fixture", "writable profile did not finish installation")
     managed = writable / "aivision/codex"
