@@ -179,6 +179,12 @@ files. Sending a direction without types selects files in that direction.
 Matching occurs before pagination. Filtered rows return the actual values
 they matched in `matchedContentTypes`.
 
+Native filtered pages include `meta.matchedContentSources` for the returned
+Trace IDs. Each matched type has one source Span with its start time, file
+direction and a storage row revision when available. The drawer uses these
+locators with a verified outline and its current sensitive-content permission.
+They neither enumerate all matching Spans nor include any content values.
+
 The query reads recorded descriptors and existing invocation semantics
 without opening attachments. A Viewer without sensitive-read permission can
 match conversation and operation types. File content contributes only when

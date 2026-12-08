@@ -87,6 +87,7 @@ interface SpanDetailPanelProps {
   formatMode?: "formatted" | "json"
   spanData?: OTelSpan | null
   direct?: boolean
+  onDirectSpanLoaded?: (span: OTelSpan) => void
   rootSpan?: boolean
   focusIO?: "input" | "output"
   focusIOAttributeKey?: string
@@ -118,6 +119,7 @@ export function SpanDetailPanel({
   contentMode,
   spanData,
   direct = false,
+  onDirectSpanLoaded,
   rootSpan = false,
   focusIO,
   focusIOAttributeKey,
@@ -147,7 +149,7 @@ export function SpanDetailPanel({
     eventCollapse?.spanId === spanId
       ? eventCollapse.collapsed
       : selectedEventIndex === undefined
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, isFetching, error } = useQuery({
     queryKey: [
       "nativeSpanDetail",
       spaceId,
@@ -180,6 +182,17 @@ export function SpanDetailPanel({
     retry: direct ? false : undefined,
   })
   const span = spanData ?? (data?.code === 0 ? data.data : null)
+  useEffect(() => {
+    if (
+      direct &&
+      !isFetching &&
+      !error &&
+      span?.trace_id === traceId &&
+      span.span_id === spanId
+    ) {
+      onDirectSpanLoaded?.(span)
+    }
+  }, [direct, isFetching, error, span, traceId, spanId, onDirectSpanLoaded])
   const enhanced = contentMode
     ? contentMode === "enhanced"
     : formatMode !== "json"

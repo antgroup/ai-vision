@@ -50,6 +50,7 @@ import type {
   NativeTraceListItem,
   NativeSessionListItem,
   NativeTraceListResponse,
+  NativeTraceContentMatch,
 } from "@/components/traces-otel/types"
 import {
   getSessionListUsageSummary,
@@ -237,6 +238,18 @@ export default function NativeTracePage({
     currentDetail?.kind === "session" ? currentDetail.id : null
   const selectedTraceId =
     currentDetail?.kind === "trace" ? currentDetail.id : null
+  const contentMatchScope = JSON.stringify([
+    spaceId,
+    user?.user_uuid,
+    agentProduct,
+    agentUuid,
+    sourceSystem,
+  ])
+  const [openedContentMatches, setOpenedContentMatches] = useState<{
+    scope: string
+    navigationKey: number
+    sources: NativeTraceContentMatch[]
+  } | null>(null)
   const sessionTimeRange =
     currentDetail?.kind === "session" ? (currentDetail.timeRange ?? null) : null
   // Span to focus inside the trace detail: seeded from the URL deep link
@@ -1152,11 +1165,17 @@ export default function NativeTracePage({
             parseNanoToMs(trace.end_time_unix_nano),
             bounds
           )
-    detailNavigation.openFromList({
+    const navigationKey = detailNavigation.openFromList({
       kind: "trace",
       id: trace.trace_id,
       timeRange,
     })
+    const sources = tracesResp?.meta.matchedContentSources?.[trace.trace_id]
+    setOpenedContentMatches(
+      sources?.length
+        ? { scope: contentMatchScope, navigationKey, sources }
+        : null
+    )
     onTraceSelect?.(trace.trace_id, timeRange)
   }
 
@@ -2174,6 +2193,13 @@ export default function NativeTracePage({
             : undefined
         }
         traceId={selectedTraceId}
+        listContentMatches={
+          openedContentMatches?.scope === contentMatchScope &&
+          openedContentMatches.navigationKey === currentDetail?.navigationKey
+            ? openedContentMatches.sources
+            : undefined
+        }
+        hideMediaContentMatches={desensitized}
         focusSpanId={focusSpanId}
         agentProduct={agentProduct}
         sourceSystem={sourceSystem}

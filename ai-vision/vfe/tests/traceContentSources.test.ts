@@ -3,10 +3,15 @@ import test from "node:test"
 import { nativeUiHarness } from "./nativeUiHarness.ts"
 import type { OTelSpan } from "../src/components/traces-otel/types.ts"
 import type { traceContentSources as classify } from "../src/components/traces-otel/traceContent.ts"
+import type * as ContentIndex from "../src/components/traces-otel/traceContentIndexData.ts"
 
-const { traceContentSources } = nativeUiHarness().load<{
+const harness = nativeUiHarness()
+const { traceContentSources } = harness.load<{
   traceContentSources: typeof classify
 }>("components/traces-otel/traceContent.ts")
+const { buildTraceContentIndex, outlineContentMatches } = harness.load<
+  typeof ContentIndex
+>("components/traces-otel/traceContentIndexData.ts")
 
 const span = (id: string, attributes: Record<string, unknown>): OTelSpan => ({
   trace_id: "fixture",
@@ -352,5 +357,86 @@ test("uses reported operation evidence independently from whether a span has an 
       { topic: "skill", spanId: "skill" },
       { topic: "memory", spanId: "memory" },
     ]
+  )
+})
+
+test("direction only filters file matches, even when a Conversation targets a recorded input field", () => {
+  const conversation = {
+    topic: "conversation",
+    spanId: "chat",
+    direction: "input",
+    attributeKey: "langfuse.trace.input",
+  } as const
+  const output = { mode: "all", direction: "output" } as const
+  const selected = buildTraceContentIndex([conversation], {
+    ...output,
+    types: ["conversation"],
+  })
+  assert.equal(selected.listMatches.has("conversation"), true)
+  assert.equal(selected.sources.get("conversation")?.get("chat"), conversation)
+  assert.equal(
+    buildTraceContentIndex([conversation], {
+      ...output,
+      types: [],
+    }).listMatches.has("conversation"),
+    false
+  )
+})
+
+test("outline hints validate exact span identity, nanoseconds, revision and permission without counting them", () => {
+  const report = { ...span("report", {}), source_row_revision: "47" }
+  const spans = new Map([[report.span_id, report]])
+  const hint = {
+    topic: "pdf",
+    spanId: report.span_id,
+    spanStartNs: report.start_time_unix_nano!,
+    direction: "output",
+  } as const
+  const valid = outlineContentMatches([hint], spans, "fixture", true)
+  assert.deepEqual(valid, [hint])
+  const filter = {
+    types: ["pdf" as const],
+    mode: "all",
+    direction: "output",
+  } as const
+  assert.equal(
+    buildTraceContentIndex(
+      [],
+      { ...filter, types: [...filter.types] },
+      valid
+    ).groups.get("pdf"),
+    0
+  )
+  assert.equal(
+    outlineContentMatches([hint], spans, "another-trace", true).length,
+    0
+  )
+  assert.equal(outlineContentMatches([hint], spans, "fixture", false).length, 0)
+  assert.equal(
+    outlineContentMatches(
+      [{ ...hint, spanStartNs: "1792740000000000001" }],
+      spans,
+      "fixture",
+      true
+    ).length,
+    0
+  )
+  assert.equal(
+    outlineContentMatches(
+      [{ ...hint, sourceRevision: "46" }],
+      spans,
+      "fixture",
+      true
+    ).length,
+    0
+  )
+  assert.equal(
+    outlineContentMatches(
+      [{ ...hint, sourceRevision: "47" }],
+      spans,
+      "fixture",
+      true
+    ).length,
+    1
   )
 })

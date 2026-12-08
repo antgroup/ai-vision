@@ -450,7 +450,13 @@ def project_native_trace(detail, *, project_id, prices=None):
         span.get("span_id") for span in detail.get("spans", [])
         if span.get("outline_environment_evidence") != "complete"
     } if detail.get("view") == "outline" else set()
+    source_revisions = {
+        span.get("span_id"): revision for span in detail.get("spans", [])
+        if isinstance(revision := span.get("source_row_revision"), str) and revision.strip()
+    }
     for observation in trace["observations"]:
+        if revision := source_revisions.get(observation["id"]):
+            observation["_sourceRowRevision"] = revision
         if observation["id"] in unknown_environments:
             observation.update(environment=None, environmentSource=None)
             continue

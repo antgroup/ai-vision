@@ -150,8 +150,18 @@ export interface NativeTraceListResponse {
     userIdentitySemantics?: "trace-sdk-user-id-v1"
     /** Every current-page row carries a verified canonical display preview. */
     ioPreviewComplete?: boolean
+    /** One authorized list-match source per topic for each returned Trace. */
+    matchedContentSources?: Record<string, NativeTraceContentMatch[]>
   }
   facets?: TraceFacets | null
+}
+
+export interface NativeTraceContentMatch {
+  topic: TraceContentType
+  spanId: string
+  spanStartNs: string
+  direction?: "input" | "output"
+  sourceRevision?: string
 }
 
 import type { TraceFacets } from "@/agents/types/langfuse"
@@ -167,6 +177,7 @@ export interface NativeTraceDetailResponse {
     complete: boolean
     expectedSpanCount?: number
     fullPreviewAvailable?: boolean
+    canReadSensitiveContent?: boolean
     from?: string | number
     to?: string | number
   }

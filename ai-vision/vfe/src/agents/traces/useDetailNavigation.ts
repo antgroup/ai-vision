@@ -69,7 +69,9 @@ export function useDetailNavigation(
 
   const openFromList = useCallback(
     (target: DetailTargetInput) => {
-      setState({ current: createTarget(target), returnTo: null })
+      const current = createTarget(target)
+      setState({ current, returnTo: null })
+      return current.navigationKey
     },
     [createTarget]
   )

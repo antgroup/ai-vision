@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase
 
+from apps.core.trace_query.service import TraceQueryService
 from apps.core.trace_query.signoz.provider import SignozTraceProvider, _SigNozClient
 from apps.core.trace_query.types import TraceListQuery, TraceQueryServiceError
 
@@ -86,6 +87,59 @@ class ExactContentTraceTests(SimpleTestCase):
         self.assertEqual(self.client.get.call_count, 6)
         self.assertEqual([(call.kwargs["params"].get("view"), "filters" in call.kwargs["params"])
                           for call in self.client.get.call_args_list], [("count", True), (None, True), ("count", False)] * 2)
+
+    def test_outline_hints_use_authorized_sources_from_the_existing_large_trace_read(self):
+        root, report = self.detail["spans"]
+        self.detail["spans"] = [root, *[
+            {**root, "span_id": f"other-{index}", "parent_span_id": "root", "attributes": {}}
+            for index in range(150)
+        ], report]
+        self.count["spanCount"] = 152
+        self.client.get.side_effect = self.read_only_target
+        expected = {"topic": "pdf", "spanId": "child", "spanStartNs": "1100000000", "direction": "output"}
+
+        # Current exact-detail and raw storage responses may omit row revisions.
+        listing = self.provider.query_traces(self.query())
+        self.assertEqual(listing["meta"]["matchedContentSources"], {self.trace_id: [expected]})
+        self.assertEqual(listing["meta"]["totalItems"], 1)
+        self.assertEqual(self.client.get.call_count, 3)
+
+        report["source_row_revision"] = "47"
+        listing = self.provider.query_traces(self.query())
+        self.assertEqual(listing["meta"]["matchedContentSources"], {
+            self.trace_id: [{**expected, "sourceRevision": "47"}],
+        })
+        self.assertEqual(self.client.get.call_count, 6)
+
+        out_of_page = self.provider.query_traces(self.query(page=2))
+        self.assertEqual(out_of_page["meta"]["totalItems"], 1)
+        self.assertNotIn("matchedContentSources", out_of_page["meta"])
+        viewer = self.provider.query_traces(replace(self.query(), allow_sensitive_media=False))
+        self.assertEqual(viewer["meta"]["totalItems"], 0)
+        self.assertNotIn("matchedContentSources", viewer["meta"])
+        root["attributes"]["agentic.tool.type"] = "mcp"
+        viewer = self.provider.query_traces(replace(
+            self.query(content_types="pdf,mcp", content_mode="any"), allow_sensitive_media=False,
+        ))
+        self.assertEqual(viewer["data"][0]["matchedContentTypes"], ["mcp"])
+        self.assertEqual(viewer["meta"]["matchedContentSources"], {self.trace_id: [
+            {"topic": "mcp", "spanId": "root", "spanStartNs": "1000000000"},
+        ]})
+
+    def test_outline_discloses_only_the_current_readers_media_permission(self):
+        service = TraceQueryService()
+        service.register_provider("signoz", self.provider, source_systems=("signoz",))
+        outline = {"traceId": self.trace_id, "view": "outline", "spans": [], "meta": {"complete": True}}
+        with patch.object(self.provider, "get_trace_detail", return_value=outline), patch(
+            "apps.core.trace_query.service.media_redaction_required", side_effect=[False, True],
+        ):
+            for expected in (True, False):
+                result = service.get_trace_detail(
+                    space=self.space, user=self.user, trace_id=self.trace_id, query_params={},
+                    source_system_override="signoz",
+                )
+                self.assertIs(result["meta"]["canReadSensitiveContent"], expected)
+        self.assertNotIn("canReadSensitiveContent", outline["meta"])
 
     def test_structured_exact_id_filter_uses_single_trace_for_each_accepted_shape(self):
         self.client.get.side_effect = self.read_only_target

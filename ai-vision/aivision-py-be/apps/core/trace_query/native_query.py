@@ -224,6 +224,15 @@ def _status(observation):
     return 1 if code in {"1", "OK", "STATUS_CODE_OK"} else 0
 
 
+def _content_source(topic, span, direction):
+    source = {"topic": topic, "spanId": span["id"], "spanStartNs": str(timestamp_ns(span["startTime"]))}
+    if direction:
+        source["direction"] = direction
+    if revision := span.get("_sourceRowRevision"):
+        source["sourceRevision"] = revision
+    return source
+
+
 class NativeTraceWindow:
     @classmethod
     def from_summary_rows(cls, rows, *, include_previews=False, include_metrics=False):
@@ -257,6 +266,7 @@ class NativeTraceWindow:
         self.include_previews = include_previews
         self.prices = prices
         self.content_matches = {}
+        self.content_sources = {}
         self.fields = dict(FIELDS)
         self.rows = []
         self.observation_values = []
@@ -434,8 +444,12 @@ class NativeTraceWindow:
             if content.active:
                 key = (index, content, allow_media)
                 if key not in self.content_matches:
-                    observed = native_trace_content_types(trace, content, allow_media=allow_media)
-                    self.content_matches[key] = content.matching_types(observed)
+                    sources = {}
+                    observed = native_trace_content_types(trace, content, allow_media=allow_media, sources=sources)
+                    types = content.matching_types(observed)
+                    self.content_matches[key] = types
+                    if types:
+                        self.content_sources[key] = sources
                 if self.content_matches[key] is None:
                     continue
             matches.append(index)
@@ -488,13 +502,23 @@ class NativeTraceWindow:
             rows = [{**{field: row.get(field) for field in fields},
                      **({"ioPreview": row["ioPreview"]} if self.include_previews else {})} for row in rows]
         content = parse_content_filter(params)
+        content_meta = {}
         if content.active:
             rows = [
                 {**row, "matchedContentTypes": self.content_matches[(index, content, allow_media)]}
                 for index, row in zip(selected, rows, strict=True)
             ]
+            if selected:
+                content_meta["matchedContentSources"] = {
+                    self.rows[index]["trace_id"]: [
+                        _content_source(topic, *self.content_sources[(index, content, allow_media)][topic])
+                        for topic in self.content_matches[(index, content, allow_media)]
+                    ]
+                    for index in selected
+                }
         return {"data": rows, "meta": {"page": page, "limit": limit, "totalItems": len(indices), "totalPages": math.ceil(len(indices) / limit), "complete": True,
                                        "environmentSemantics": ENVIRONMENT_SEMANTICS, "environmentFacetsComplete": True,
+                                       **content_meta,
                                        **({"ioPreviewComplete": True} if self.include_previews else {})}}
 
     def metrics(self, params):

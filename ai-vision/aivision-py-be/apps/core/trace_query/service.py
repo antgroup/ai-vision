@@ -152,6 +152,8 @@ class TraceQueryService:
             result = fn(provider, query)
             if redact_media:
                 result = redact_trace_media(result)
+            if method == "get_trace_detail" and result.get("view") == "outline":
+                result = {**result, "meta": {**result.get("meta", {}), "canReadSensitiveContent": not redact_media}}
             trace_query_count.add(1, {**attrs, "status": "success"})
             return result
         except Exception:
