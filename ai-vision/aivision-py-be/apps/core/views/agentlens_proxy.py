@@ -46,6 +46,7 @@ from ..services.personal_diagnosis import (
     PersonalDiagnosisError,
     ensure_personal_diagnosis,
 )
+from ..services.trace_deletion import trace_deletion_visibility_required
 from ..trace_query.dataset_spec import UnsupportedDataSourceError
 from .common import error_response, success_response
 from .diagnosis_quick_run import QuickGuardedAPIView
@@ -365,6 +366,8 @@ def _forward_get_cached(
     namespace: str,
     cache_empty_tasks: bool = True,
 ):
+    if trace_deletion_visibility_required():
+        return _forward_get(agentlens_path, query_params)
     key = _cache_key(namespace, agentlens_path, query_params)
     cached = cache.get(key)
     if cached is not None and (

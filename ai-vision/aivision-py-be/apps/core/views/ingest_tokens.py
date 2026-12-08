@@ -78,6 +78,7 @@ class AgentLensIngestTokenView(APIView):
                 agent_uuid=agent.uuid,
                 agent_product=agent.agent_product,
                 ttl_seconds=ttl,
+                evidence_publisher=True,
             )
         except IngestTokenError:
             return error_response("INGEST_SIGNING_UNAVAILABLE", 5000, status=503)

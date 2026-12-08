@@ -1435,7 +1435,7 @@ for (const { name, selector } of [
         "@tanstack/react-query": {
           useQuery: (options: {
             queryKey: unknown[]
-            queryFn: () => unknown
+            queryFn: (context: { signal: AbortSignal }) => unknown
             enabled: boolean
           }) => {
             let data: unknown = { items: [], total: 0 }
@@ -1453,7 +1453,7 @@ for (const { name, selector } of [
             if (options.queryKey[0] === "diagnose-dataset")
               data = { spec: { selector } }
             if (options.queryKey[0] === "diagnosis-records" && options.enabled)
-              void options.queryFn()
+              void options.queryFn({ signal: new AbortController().signal })
             return {
               data,
               isSuccess: true,

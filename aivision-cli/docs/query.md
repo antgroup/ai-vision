@@ -183,6 +183,42 @@ before positional IDs that start with a dash.
 - `session io <id>` → `POST .../session/{id}/io`
 - `session usage <id>...` → `POST .../sessions/usage`
 
+### Native Trace deletion
+
+Use a deployment with the native deletion API enabled. The selected profile's
+SpaceKey needs the deletion grant for the explicit Agent UUID. These commands
+verify the native project for that key and use `AgentUUID:SpaceKey` Basic auth.
+
+Stop reporting the Session and let buffered telemetry reach storage before
+enumerating IDs. Use a new private file and review its scope and Trace IDs.
+
+```bash
+aiv trace session-ids --profile "$PROFILE" --space "$SPACE_ID" \
+  --agent-uuid "$AGENT_UUID" --out ./trace-ids.json "$SESSION_ID"
+```
+
+Add `--user-id "$REPORTED_USER_ID"` when reusing a Session ID across users.
+The command uses the native Session detail API and stops on an incomplete scan
+or mixed reported identities without an explicit user. A successful enumeration
+covers the selected data within the server's retained history and scan limits.
+
+Submit the reviewed file with the same scope. Use `--yes` only after explicit
+approval of the exact IDs for non-interactive use.
+
+```bash
+aiv trace delete --profile "$PROFILE" --space "$SPACE_ID" \
+  --agent-uuid "$AGENT_UUID" --ids-file ./trace-ids.json
+```
+
+The file can also be a caller-created JSON object containing only `traceIds`.
+Submit 1–1,000 IDs per invocation. Select separate batches explicitly if needed.
+The server rejects mixed or unverified ownership for the entire batch.
+
+On `409 source_busy`, retain the same file and rerun after `Retry-After`. A
+successful result reports the submitted count and any `X-Request-ID`. Missing IDs
+can be no-ops. Verify current visibility with a new read after deletion. An empty
+read or a successful delete response cannot establish that ingestion has drained.
+
 ### Logs / events
 
 ```bash

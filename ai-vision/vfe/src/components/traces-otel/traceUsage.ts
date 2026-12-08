@@ -1,4 +1,5 @@
 import type { TFunction } from "i18next"
+import { resolveOperationKind } from "../traces/shared/traceUserInput.ts"
 import {
   extractReportedSpanUsage,
   formatTokenCount,
@@ -60,16 +61,6 @@ function canonicalUsageSummary(
   }
 }
 
-const LEGACY_OPERATIONS: Record<string, string> = {
-  chat: "GENERATION",
-  text_completion: "GENERATION",
-  embeddings: "EMBEDDING",
-  embedding: "EMBEDDING",
-  execute_tool: "TOOL",
-  invoke_agent: "AGENT",
-  retrieval: "RETRIEVER",
-}
-
 const MODEL_OBSERVATION_KINDS = new Set(["GENERATION", "EMBEDDING"])
 const NATIVE_DECISION_TYPES = new Set(["model_routing", "tool_approval"])
 const DECISION_MODEL_KEYS = [
@@ -98,13 +89,6 @@ function attrObject(rawValue: unknown): Record<string, unknown> {
     : {}
 }
 
-function legacyOperationKind(value: unknown): string | null {
-  const key = attrText(value).toLowerCase()
-  return key && Object.hasOwn(LEGACY_OPERATIONS, key)
-    ? LEGACY_OPERATIONS[key]
-    : null
-}
-
 function normalizeParentSpanId(value: unknown): string | null {
   const parent = attrText(value)
   return parent && !/^0+$/.test(parent) ? parent : null
@@ -117,18 +101,17 @@ function isLegacyModelCallSpan(
   const attrs = span.attributes ?? {}
   const sources = attrObject(attrs["aivision.normalization.sources"])
   const hasExplicitOperation = !Object.hasOwn(sources, "gen_ai.operation.name")
-  const explicitOperationKind = hasExplicitOperation
-    ? legacyOperationKind(attrs["gen_ai.operation.name"])
-    : null
+  const operationKind = resolveOperationKind(
+    attrText(attrs["gen_ai.operation.name"]).toLowerCase()
+  )
+  const explicitOperationKind = hasExplicitOperation ? operationKind : undefined
   const rawKind =
     attrText(attrs["langfuse.observation.type"]) ||
     attrText(attrs["gen_ai.span.kind"]) ||
     attrText(attrs["openinference.span.kind"])
   let kind =
     explicitOperationKind ??
-    (rawKind
-      ? rawKind.toUpperCase()
-      : (legacyOperationKind(attrs["gen_ai.operation.name"]) ?? "SPAN"))
+    (rawKind ? rawKind.toUpperCase() : (operationKind ?? "SPAN"))
   if (kind === "LLM") kind = "GENERATION"
   else if (kind === "CHAT") kind = "AGENT"
 

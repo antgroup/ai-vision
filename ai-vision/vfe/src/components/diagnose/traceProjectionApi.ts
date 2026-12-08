@@ -251,13 +251,15 @@ export async function fetchTraceProjection(
   params: {
     job_uuid: string
     center_time: string
-  }
+  },
+  signal?: AbortSignal
 ): Promise<TraceProjection> {
   const qs = new URLSearchParams()
   qs.set("job_uuid", params.job_uuid)
   qs.set("center_time", params.center_time)
   const res = await api.get<Envelope<TraceProjection>>(
-    `${base(spaceId)}/trace/${encodeURIComponent(traceId)}/projection?${qs.toString()}`
+    `${base(spaceId)}/trace/${encodeURIComponent(traceId)}/projection?${qs.toString()}`,
+    { signal, cache: "no-store" }
   )
   return res.data
 }

@@ -116,6 +116,10 @@ AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS = env.int(
 AIVISION_NATIVE_TRACE_MAX_WINDOWS = env.int(
     "AIVISION_NATIVE_TRACE_MAX_WINDOWS", default=120
 )
+AIVISION_NATIVE_TRACE_DELETE_ENABLED = env.bool(
+    "AIVISION_NATIVE_TRACE_DELETE_ENABLED", default=False
+)
+AIVISION_TRACE_DELETION_EPOCH = env("AIVISION_TRACE_DELETION_EPOCH", default="")
 # --- SigNoz integration bootstrap (`bootstrap_signoz_integration` command) ---
 # The local forge stack starts signoz UNREGISTERED; the backend bootstrap command
 # registers the root user (=> produces the single deployment org), mints an
@@ -125,6 +129,7 @@ AIVISION_NATIVE_TRACE_MAX_WINDOWS = env.int(
 # registration identity from the blueprint. These are deployment-internal
 # coordinates, never user-facing credentials, and never leave the backend.
 SIGNOZ_INTERNAL_URL = env("SIGNOZ_INTERNAL_URL", default="")
+SIGNOZ_TRACE_DELETION_KEY = env("SIGNOZ_TRACE_DELETION_KEY", default="")
 SIGNOZ_ROOT_EMAIL = env("SIGNOZ_ROOT_EMAIL", default="")
 SIGNOZ_ROOT_ORG_NAME = env("SIGNOZ_ROOT_ORG_NAME", default="AI Vision")
 SIGNOZ_USER_ROOT_PASSWORD = env("SIGNOZ_USER_ROOT_PASSWORD", default="")

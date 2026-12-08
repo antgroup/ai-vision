@@ -2,7 +2,7 @@ import {
   historicalExperimentFilter,
   historicalExperimentOptions,
 } from "./historicalExperimentFilter"
-import { useMemo, useState } from "react"
+import { useId, useMemo, useState } from "react"
 import { Navigate, useLocation, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { useQuery } from "@tanstack/react-query"
@@ -118,6 +118,7 @@ export function BadCaseListView({
 
   const spaceId = currentSpace?.id ?? ""
   const agentUuid = currentAgent?.uuid ?? ""
+  const recordsReadId = useId()
 
   const [keywordDraft, setKeywordDraft] = useState("")
   const [sortField, setSortField] = useState<SortField>("detectedAt")
@@ -239,26 +240,33 @@ export function BadCaseListView({
       sortBy,
       sortOrder,
       refreshTick,
+      recordsReadId,
     ],
-    queryFn: () =>
-      listRecords(spaceId, {
-        job_uuid: queryJobUuids,
-        owner_id: ownerIdParam,
-        task_uuid: taskUuid,
-        start_time: recordTimeRange?.start_time,
-        end_time: recordTimeRange?.end_time,
-        verdict: verdictParam,
-        review_status: statusFilter === ALL_VALUE ? undefined : statusFilter,
-        diagnoser_uuid:
-          diagnoserFilter === ALL_VALUE ? undefined : diagnoserFilter,
-        exp_ver_id:
-          selectedExperimentIds.length > 0 ? selectedExperimentIds : undefined,
-        keyword: keyword || undefined,
-        limit,
-        offset: (page - 1) * limit,
-        sort_by: sortBy,
-        sort_order: sortOrder,
-      }),
+    queryFn: ({ signal }) =>
+      listRecords(
+        spaceId,
+        {
+          job_uuid: queryJobUuids,
+          owner_id: ownerIdParam,
+          task_uuid: taskUuid,
+          start_time: recordTimeRange?.start_time,
+          end_time: recordTimeRange?.end_time,
+          verdict: verdictParam,
+          review_status: statusFilter === ALL_VALUE ? undefined : statusFilter,
+          diagnoser_uuid:
+            diagnoserFilter === ALL_VALUE ? undefined : diagnoserFilter,
+          exp_ver_id:
+            selectedExperimentIds.length > 0
+              ? selectedExperimentIds
+              : undefined,
+          keyword: keyword || undefined,
+          limit,
+          offset: (page - 1) * limit,
+          sort_by: sortBy,
+          sort_order: sortOrder,
+        },
+        signal
+      ),
     enabled:
       !!spaceId &&
       !!user?.user_uuid &&
@@ -267,6 +275,8 @@ export function BadCaseListView({
       datasetResolved &&
       !experimentFilter.invalid &&
       (!includesUserSharedJob || !!ownerIdParam),
+    gcTime: 0,
+    staleTime: 0,
     retry: false,
   })
 
@@ -289,10 +299,17 @@ export function BadCaseListView({
   })
   const allRecords = useMemo(
     () =>
-      recordsQuery.isError || experimentFilter.invalid
+      recordsQuery.isFetching ||
+      recordsQuery.isError ||
+      experimentFilter.invalid
         ? []
         : (recordsQuery.data?.items ?? []).map((dto) => toRecord(dto, [])),
-    [recordsQuery.data, recordsQuery.isError, experimentFilter.invalid]
+    [
+      recordsQuery.data,
+      recordsQuery.isFetching,
+      recordsQuery.isError,
+      experimentFilter.invalid,
+    ]
   )
   const diagnoserOptions = useMemo(() => {
     const names = new Map<string, string>()
@@ -305,7 +322,13 @@ export function BadCaseListView({
       ))
         names.set(definition.uuid, definition.name)
     }
-    if (!(recordsQuery.isError || experimentFilter.invalid)) {
+    if (
+      !(
+        recordsQuery.isFetching ||
+        recordsQuery.isError ||
+        experimentFilter.invalid
+      )
+    ) {
       for (const record of recordsQuery.data?.items ?? []) {
         if (record.definition_source === "task_snapshot" && record.definition)
           names.set(record.definition.uuid, record.definition.name)
@@ -318,6 +341,7 @@ export function BadCaseListView({
     frozenTaskQuery.data,
     frozenTaskQuery.isError,
     recordsQuery.data,
+    recordsQuery.isFetching,
     recordsQuery.isError,
     experimentFilter.invalid,
     requestedDiagnoserFilter,
@@ -421,6 +445,7 @@ export function BadCaseListView({
     keyword !== ""
   const isEmpty = totalItems === 0
   const isLoading =
+    recordsQuery.isFetching ||
     recordsQuery.isLoading ||
     frozenTaskQuery.isLoading ||
     jobsQuery.isLoading ||

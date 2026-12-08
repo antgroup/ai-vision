@@ -82,6 +82,60 @@ test.use({
   permissions: ["clipboard-read", "clipboard-write"],
 })
 
+test("Quality Board clears old examples on refresh and shows a deletion gap", async ({
+  page,
+}, info) => {
+  const stats = statsFixture()
+  await qualityPage(page, "en-US", "overview", {
+    stats,
+    pointStats: stats,
+    taskUuid: "batch",
+    timeRange: { range: "7d" },
+    triggerName: uiText("en-US", "timeFilter.presets.7d"),
+  })
+  const examples = page.getByRole("region", {
+    name: uiText("en-US", "diagnose.skippedChecks.title"),
+  })
+  await expect(examples).toBeVisible()
+
+  let completeRefresh!: () => void
+  const release = new Promise<void>((resolve) => {
+    completeRefresh = resolve
+  })
+  await page.route("**/diagnose/stats?**", async (route) => {
+    await release
+    await route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          categories: [],
+          tasks: [],
+          source_data_deleted_tasks: ["batch"],
+        },
+      },
+    })
+  })
+  const refresh = page.getByRole("button", {
+    name: uiText("en-US", "common.refresh"),
+    exact: true,
+  })
+  await refresh.click()
+  try {
+    await expect(examples).toBeHidden()
+  } finally {
+    completeRefresh()
+  }
+  await expect(
+    page
+      .getByRole("status")
+      .filter({
+        hasText: uiText("en-US", "diagnose.overview.sourceDataDeleted"),
+      })
+  ).toBeVisible()
+  await expect(examples).toBeHidden()
+  await page.screenshot({ path: info.outputPath("quality-source-deleted.png") })
+})
+
 for (const [scenario, language] of [
   ["all-skipped", "en-US"],
   ["mixed", "en-US"],

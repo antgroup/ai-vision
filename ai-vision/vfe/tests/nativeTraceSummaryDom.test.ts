@@ -68,6 +68,7 @@ function pageUi(
   const shell = new Proxy({}, { get: (_, key) => String(key) })
   const react = {
     ...require("react"),
+    useId: () => "fixture-trace-summary-read",
     useState: (initial: unknown) => {
       const index = cursor++
       if (!(index in state))

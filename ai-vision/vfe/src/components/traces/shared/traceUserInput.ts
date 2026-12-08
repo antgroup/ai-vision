@@ -98,6 +98,8 @@ function comparableUserContent(content: unknown): unknown {
 
 const OPERATION_KINDS: Record<string, string> = {
   chat: "GENERATION",
+  generate_content: "GENERATION",
+  realtime_inference: "GENERATION",
   text_completion: "GENERATION",
   embeddings: "EMBEDDING",
   embedding: "EMBEDDING",
@@ -106,18 +108,27 @@ const OPERATION_KINDS: Record<string, string> = {
   retrieval: "RETRIEVER",
 }
 
+export function resolveOperationKind(operation: unknown): string | undefined {
+  return typeof operation === "string" &&
+    Object.hasOwn(OPERATION_KINDS, operation)
+    ? OPERATION_KINDS[operation]
+    : undefined
+}
+
+export function hasSynthesizedOperation(
+  attrs: Record<string, unknown>
+): boolean {
+  const provenance = decodeEnvelope(attrs["aivision.normalization.sources"])
+  return (
+    record(provenance) && Object.hasOwn(provenance, "gen_ai.operation.name")
+  )
+}
+
 /** Resolve original SDK evidence before any synthesized operation fallback. */
 export function resolveReportedInputKind(
   attrs: Record<string, unknown>
 ): string | undefined {
-  const operation = attrs["gen_ai.operation.name"]
-  const operationKind =
-    typeof operation === "string" && Object.hasOwn(OPERATION_KINDS, operation)
-      ? OPERATION_KINDS[operation]
-      : undefined
-  const provenance = decodeEnvelope(attrs["aivision.normalization.sources"])
-  const derivedOperation =
-    record(provenance) && Object.hasOwn(provenance, "gen_ai.operation.name")
+  const operationKind = resolveOperationKind(attrs["gen_ai.operation.name"])
   const reportedKind = [
     "langfuse.observation.type",
     "gen_ai.span.kind",
@@ -128,7 +139,7 @@ export function resolveReportedInputKind(
   // Match trace_query/semantics/observations.py: explicit operations win;
   // synthesized operations only fill a missing kind from the original SDK.
   const kind =
-    (!derivedOperation && operationKind) ||
+    (!hasSynthesizedOperation(attrs) && operationKind) ||
     (reportedKind ? String(reportedKind).toUpperCase() : operationKind)
   return kind
 }

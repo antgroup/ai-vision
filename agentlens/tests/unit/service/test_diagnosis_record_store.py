@@ -1,6 +1,7 @@
 import json
 from collections import defaultdict
 from copy import deepcopy
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from agentlens.domain.diagnosis_record import DiagnosisRecord, Execution, Metric
 from agentlens.domain.enums import ReviewStatus, TargetType, Verdict
 from agentlens.domain.errors import ExternalUnavailable
+from agentlens.domain.trace_source import NativeTraceSource
 from agentlens.infra.antcollector import InMemoryAntcollectorClient
 from agentlens.infra.signoz.client import InMemorySignozClient, SignozQueryError
 from agentlens.service.datasource.record_snapshot import build_record_snapshot
@@ -59,6 +61,34 @@ def _make(
         exp_ver_id=exp_ver_id,
         model=model,
     )
+
+
+def test_native_source_identity_survives_feedback_version():
+    store = _make_store()
+    source = NativeTraceSource("org", "space", "source-agent", "a" * 32, "42")
+    record = replace(_make(), target_id=source.trace_id, space_uuid="space", source=source)
+    store.write_record(record, attempt=3)
+    restored = store.get_record(record.uuid)
+    assert restored is not None
+    assert restored.source == source
+    store.write_record(replace(restored, feedback={"comment": "confirmed"}), attempt=3)
+    rows = store.reader.query("SELECT * FROM agentlens_trace WHERE name = 'diagnosis_record'")
+    for row in rows:
+        assert json.loads(row["attributes.aivision.internal.source_refs"]) == [
+            {
+                "org_id": "org",
+                "space_id": "space",
+                "agent_id": "source-agent",
+                "trace_id": "a" * 32,
+                "source_id": "42",
+            }
+        ]
+
+
+def test_native_source_identity_must_match_record_target():
+    source = NativeTraceSource("org", "space", "agent", "a" * 32, "42")
+    with pytest.raises(ValueError, match="source identity"):
+        replace(_make(), target_id="b" * 32, space_uuid="space", source=source)
 
 
 @pytest.mark.parametrize(

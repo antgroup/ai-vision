@@ -62,6 +62,10 @@ OPENINFERENCE = {
     "cacheWriteInput": "llm.token_count.prompt_details.cache_write",
     "reasoning": "llm.token_count.completion_details.reasoning",
 }
+_COST_DIRECTION_ALIASES = {
+    "input": ALIASES["cacheReadInput"] + ALIASES["cacheWriteInput"],
+    "output": ALIASES["reasoning"],
+}
 
 
 class _FrozenPrice(dict):
@@ -222,7 +226,17 @@ def pricing_identity(value: Any) -> str | None:
     return value if value and value.casefold() != "unknown" else None
 
 
-def _cost(attrs, usage, *, model, provider, prices, observed_at):
+def _unattributed_cost(attrs, usage, *, model, provider, observed_at):
+    result = _pay_as_you_go_cost({}, usage, model=model, provider=provider, prices=[], observed_at=observed_at)
+    reported = _pay_as_you_go_cost(attrs, usage, model=model, provider=provider, prices=[], observed_at=observed_at)
+    if any(reported.get(key) is not None for key in ("input", "output", "total")):
+        result["reportedCost"] = {key: reported.get(key) for key in ("input", "output", "total", "currency", "source")}
+        if reported.get("details"):
+            result["reportedCost"]["details"] = reported["details"]
+    return result
+
+
+def _cost(attrs, usage, *, model, provider, prices, observed_at, require_billing_mode=False):
     """Resolve billing basis before interpreting SDK money as a call charge.
 
     Subscription SDKs can report a public token-price equivalent, including
@@ -248,7 +262,7 @@ def _cost(attrs, usage, *, model, provider, prices, observed_at):
         candidates = [item for item in prices if _metered_price(item)
                       and (item.get("provider"), item.get("model")) == lookup]
     markers = [item for item in candidates if item.get("pricingSource") == "subscription"]
-    if mode is None and not markers:
+    if mode is None and not markers and not require_billing_mode:
         return _pay_as_you_go_cost(attrs, usage, model=model, provider=provider, prices=prices, observed_at=observed_at)
     paygo_prices = [item for item in candidates if item.get("pricingSource") != "subscription"] if valid_prices else prices
     if mode == "pay_as_you_go":
@@ -266,7 +280,7 @@ def _cost(attrs, usage, *, model, provider, prices, observed_at):
             error = "pricing_time_missing"
         else:
             effective = [item for item in markers if _price_time(item["effectiveFrom"]) <= _price_time(observed_at)]
-            if not effective and mode is None:
+            if not effective and mode is None and not require_billing_mode:
                 return _pay_as_you_go_cost(attrs, usage, model=model, provider=provider, prices=paygo_prices, observed_at=observed_at)
             effective.sort(key=lambda item: _price_time(item["effectiveFrom"]), reverse=True)
             if len(effective) > 1 and _price_time(effective[0]["effectiveFrom"]) == _price_time(effective[1]["effectiveFrom"]):
@@ -277,7 +291,10 @@ def _cost(attrs, usage, *, model, provider, prices, observed_at):
             # Explicit call billing evidence is sufficient for the safe
             # subscription result even when a broad marker cannot be timed.
             error = None
-    result = _pay_as_you_go_cost({}, usage, model=model, provider=provider, prices=[], observed_at=observed_at)
+    result = _unattributed_cost(attrs, usage, model=model, provider=provider, observed_at=observed_at)
+    if mode is None and marker is None and not error:
+        result["reason"] = "cost_missing"
+        return result
     result.update(reason=error or "subscription_billing", billingMode=None if error else "subscription",
                   pricingSource="subscription" if not error else None,
                   valuationBasis="subscription" if not error else None,
@@ -285,11 +302,6 @@ def _cost(attrs, usage, *, model, provider, prices, observed_at):
                   listPriceEquivalent=None,
                   pricingVersion=marker.get("version") if marker else None,
                   pricingEffectiveFrom=marker.get("effectiveFrom") if marker else None)
-    reported = _pay_as_you_go_cost(attrs, usage, model=model, provider=provider, prices=[], observed_at=observed_at)
-    if any(reported.get(key) is not None for key in ("input", "output", "total")):
-        result["reportedCost"] = {key: reported.get(key) for key in ("input", "output", "total", "currency", "source")}
-        if reported.get("details"):
-            result["reportedCost"]["details"] = reported["details"]
     if not error:
         resolved_model = pricing_identity(attrs.get("gen_ai.response.model")) or model
         result["listPriceEquivalent"] = _official_base_estimate(
@@ -366,6 +378,7 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
             for key, value in raw.items()
             if _decimal(value) is not None
         }
+    standard_costs = {}
     for key, aliases in {
         "input": ("input", "input_cost"),
         "output": ("output", "output_cost"),
@@ -374,6 +387,8 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
         value = next((_decimal(raw[name]) for name in aliases if name in raw), None)
         if value is None:
             value = _decimal(attrs.get(f"gen_ai.usage.{key}_cost"))
+            if value is not None and key != "total":
+                standard_costs[key] = value
         result[key] = _text(value)
     if _decimal(raw.get("input")) is not None:
         result["input"] = _text(
@@ -405,13 +420,23 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
         result["pricingSource"] = "reported"
         return result
     if raw:
-        parts = [
-            _decimal(value)
+        parts = {
+            key: _decimal(value)
             for key, value in raw.items()
             if key not in {"total", "total_cost"}
-        ]
-        if parts and all(value is not None for value in parts):
-            result["total"] = _text(sum(parts, Decimal(0)))
+        }
+        if parts and all(value is not None for value in parts.values()):
+            # An inclusive OTel fallback replaces the corresponding Langfuse
+            # sub-buckets in the sum. Their raw amounts remain in cost details.
+            for direction, cost in standard_costs.items():
+                prefix = f"{direction}_"
+                aliases = _COST_DIRECTION_ALIASES[direction]
+                parts = {
+                    key: value for key, value in parts.items()
+                    if not key.startswith(prefix) and key not in aliases
+                }
+                parts[direction] = cost
+            result["total"] = _text(sum(parts.values(), Decimal(0)))
             result["source"] = "reported"
             result["pricingSource"] = "reported"
             return result
@@ -542,6 +567,7 @@ def normalize_usage(
     provider=None,
     prices=None,
     observed_at=None,
+    require_billing_mode=False,
 ) -> dict[str, Any]:
     attrs = attribute_values(attributes)
     raw_usage = _object(attrs.get("langfuse.observation.usage_details"))
@@ -646,6 +672,7 @@ def normalize_usage(
         provider=provider or attrs.get("gen_ai.provider.name"),
         prices=prices,
         observed_at=observed_at,
+        require_billing_mode=require_billing_mode,
     )
     return result
 

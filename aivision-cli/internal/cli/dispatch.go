@@ -31,6 +31,8 @@ func Run(embeddedBlueprint string) {
 		err = cmdKey(args)
 	case "query":
 		err = cmdQuery(args)
+	case "trace":
+		err = cmdTrace(args)
 	case "version", "--version":
 		fmt.Printf("aiv %s\n", Version)
 	case "help", "--help", "-h":

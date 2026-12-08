@@ -4,7 +4,7 @@
  * 使用通用记录列表查询，按 task_uuid + 可选 category + verdict=bad 筛选，
  * 不按 trace_id 聚合；详情打开后再读取当前 Record 的完整证据。
  */
-import { useState } from "react"
+import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useQuery } from "@tanstack/react-query"
 import { useNavigate } from "react-router-dom"
@@ -54,6 +54,7 @@ export function CategoryTraceTable({
   const { user } = useUser()
   const { currentSpace } = useSpace()
   const spaceId = currentSpace?.id ?? ""
+  const readId = useId()
   const [offset, setOffset] = useState(0)
 
   const query = useQuery<{
@@ -73,23 +74,30 @@ export function CategoryTraceTable({
       timeRange?.end_time,
       offset,
       refreshTick,
+      readId,
     ],
-    queryFn: () =>
-      listRecords(spaceId, {
-        job_uuid: jobUuid,
-        owner_id: ownerId,
-        task_uuid: taskUuid,
-        start_time: timeRange?.start_time,
-        end_time: timeRange?.end_time,
-        category,
-        diagnoser_uuid: diagnoserUuid,
-        verdict: "bad",
-        limit: PAGE_SIZE,
-        offset,
-        sort_by: "diagnosed_at",
-        sort_order: "desc",
-      }),
+    queryFn: ({ signal }) =>
+      listRecords(
+        spaceId,
+        {
+          job_uuid: jobUuid,
+          owner_id: ownerId,
+          task_uuid: taskUuid,
+          start_time: timeRange?.start_time,
+          end_time: timeRange?.end_time,
+          category,
+          diagnoser_uuid: diagnoserUuid,
+          verdict: "bad",
+          limit: PAGE_SIZE,
+          offset,
+          sort_by: "diagnosed_at",
+          sort_order: "desc",
+        },
+        signal
+      ),
     enabled: !!spaceId && !!user?.user_uuid && !!jobUuid && !!taskUuid,
+    gcTime: 0,
+    staleTime: 0,
     retry: false,
   })
 
@@ -98,7 +106,7 @@ export function CategoryTraceTable({
   const currentPage = Math.floor(offset / PAGE_SIZE) + 1
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
-  if (query.isLoading) {
+  if (query.isFetching || query.isLoading) {
     return (
       <div className="flex items-center justify-center py-12 text-sm text-muted-foreground">
         <Loader2 className="mr-2 size-4 animate-spin" />

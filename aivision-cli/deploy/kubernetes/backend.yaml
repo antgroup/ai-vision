@@ -29,6 +29,7 @@ spec:
           envFrom:
             - configMapRef: {name: aivision-backend}
             - secretRef: {name: aivision-backend}
+            - secretRef: {name: aivision-trace-deletion, optional: true}
           startupProbe:
             httpGet:
               path: /api/v1/health

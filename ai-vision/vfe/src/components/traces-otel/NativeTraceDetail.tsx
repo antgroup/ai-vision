@@ -18,6 +18,7 @@ import {
   useLayoutEffect,
   useRef,
   useCallback,
+  useId,
 } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
@@ -451,6 +452,7 @@ export function NativeTraceDetail({
   }, [])
 
   const queryClient = useQueryClient()
+  const readId = useId()
   const traceDetailKey = [
     "nativeTraceDetail",
     spaceId,
@@ -461,6 +463,7 @@ export function NativeTraceDetail({
     sourceSystem,
     fromTimestamp,
     toTimestamp,
+    readId,
   ]
   const downloadScope = JSON.stringify(traceDetailKey)
   const downloadController = useRef<AbortController | null>(null)
@@ -483,14 +486,14 @@ export function NativeTraceDetail({
   const {
     data,
     dataUpdatedAt,
-    isLoading,
+    isLoading: queryLoading,
     isFetching,
     error,
     isError,
     refetch,
   } = useQuery({
     queryKey: [...traceDetailKey, traceMode],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       fetchNativeTraceDetail(spaceId, traceId!, {
         agentProduct,
         agentUuid,
@@ -499,12 +502,16 @@ export function NativeTraceDetail({
         sourceSystem,
         mediaView: traceMode !== "raw",
         allowOutline: sourceSystem === "signoz",
+        signal,
       }).then(throwOnApiError),
     enabled: !externalTraceData && !!spaceId && !!traceId,
+    gcTime: 0,
+    staleTime: 0,
     refetchOnWindowFocus: false,
     retry: false,
   })
-  const firstDetail = !isError && data?.code === 0 ? data.data : null
+  const firstDetail =
+    !isFetching && !isError && data?.code === 0 ? data.data : null
   const outlineDetail =
     !externalTraceData && firstDetail?.view === "outline" ? firstDetail : null
   const snapshot = useMemo(
@@ -585,9 +592,12 @@ export function NativeTraceDetail({
     if (permissionLost) closeDeniedTrace()
   }, [permissionLost, closeDeniedTrace])
 
+  const isLoading = !externalTraceData && (queryLoading || isFetching)
   const traceDetail =
     externalTraceData ??
-    (snapshot && !preview.isError && preview.data ? preview.data : firstDetail)
+    (snapshot && !preview.isFetching && !preview.isError && preview.data
+      ? preview.data
+      : firstDetail)
   const outline = !externalTraceData && traceDetail?.view === "outline"
   const spans = useMemo(() => traceDetail?.spans ?? [], [traceDetail])
   const sourceUnavailable =
@@ -599,7 +609,8 @@ export function NativeTraceDetail({
     (isError
       ? statusCode === 404 ||
         (error instanceof ApiBusinessError && Number(error.code) === 3019)
-      : Number(data?.code) === 3019 || (!!traceDetail && spans.length === 0))
+      : !isLoading &&
+        (Number(data?.code) === 3019 || (!!traceDetail && spans.length === 0)))
   const tree = useMemo(() => buildSpanTree(spans), [spans])
   const rawSpanSearchMatches = useMemo(
     () =>

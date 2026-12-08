@@ -825,7 +825,7 @@ test("comparison starts with metrics and enhanced calls, with selected evidence 
     "总 Token",
     "输入 Token",
     "输出 Token",
-    "Run 数",
+    "Span 数",
   ]
   const cards = metricLabels.map((label) =>
     page.getByText(label, { exact: true }).locator("..")
@@ -1186,14 +1186,19 @@ for (const profile of [
 }
 
 for (const profile of [
-  { language: "zh-CN", width: 1440, theme: "light" },
-  { language: "en-US", width: 1440, theme: "dark" },
-  { language: "ja-JP", width: 390, theme: "dark" },
+  { language: "zh-CN", width: 1440, theme: "light", spanCountLabel: "Span 数" },
+  {
+    language: "en-US",
+    width: 1440,
+    theme: "dark",
+    spanCountLabel: "Span count",
+  },
+  { language: "ja-JP", width: 390, theme: "dark", spanCountLabel: "スパン数" },
 ]) {
   test(`${profile.language} ${profile.theme}: header type filters independently hide selected evidence and recover all calls`, async ({
     page,
   }, testInfo) => {
-    const { language, width, theme } = profile
+    const { language, width, theme, spanCountLabel } = profile
     await page.setViewportSize({ width, height: 900 })
     await page.addInitScript(
       (theme) => localStorage.setItem("theme", theme),
@@ -1245,10 +1250,11 @@ for (const profile of [
     await expect(mcp).not.toBeChecked()
     await expect(filters.locator("xpath=ancestor::header")).toHaveCount(1)
     const metrics = page
-      .getByText(uiText(language, "traceCompare.statRuns"), { exact: true })
+      .getByText(spanCountLabel, { exact: true })
       .locator("..")
       .locator("dd")
-    const initialMetrics = await metrics.allTextContents()
+    const initialMetrics = ["6", "3"]
+    await expect(metrics).toHaveText(initialMetrics)
     const axis = await timeline.locator("[data-timeline-axis]").innerText()
     await filters.scrollIntoViewIfNeeded()
     for (const label of await filters.locator("label").all()) {

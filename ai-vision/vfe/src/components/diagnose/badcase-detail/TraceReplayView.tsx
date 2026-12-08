@@ -474,7 +474,13 @@ export function StepList({
     return groups
   }, [steps])
 
-  if (!steps.length) return <p className="text-sm text-muted-foreground">—</p>
+  if (!steps.length) {
+    return (
+      <p className="py-2 text-sm text-muted-foreground">
+        {t("diagnose.transcript.noSemanticSteps")}
+      </p>
+    )
+  }
   return (
     <div>
       <ol className="relative flex flex-col">

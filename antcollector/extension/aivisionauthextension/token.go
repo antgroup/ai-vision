@@ -27,15 +27,16 @@ import (
 // The control plane owns the secret and the TTL; the gateway only ever
 // verifies offline, so no runtime round-trip back to aivision is required.
 type tokenPayload struct {
-	Version      int    `json:"v"`
-	SpaceID      string `json:"sp"`
-	OrgID        string `json:"org"`
-	UserID       string `json:"u"`
-	KeyID        string `json:"kid"`
-	AgentID      string `json:"aid"`
-	AgentProduct string `json:"ap"`
-	IssuedAt     int64  `json:"iat"`
-	Exp          int64  `json:"exp"`
+	Version           int    `json:"v"`
+	SpaceID           string `json:"sp"`
+	OrgID             string `json:"org"`
+	UserID            string `json:"u"`
+	KeyID             string `json:"kid"`
+	AgentID           string `json:"aid"`
+	AgentProduct      string `json:"ap"`
+	EvidencePublisher bool   `json:"ep,omitempty"`
+	IssuedAt          int64  `json:"iat"`
+	Exp               int64  `json:"exp"`
 }
 
 // VerifyToken validates an aivision-signed ingest token against the shared
@@ -99,11 +100,12 @@ func VerifyToken(secret, token string) (*ingestidentity.Claims, error) {
 	}
 
 	return &ingestidentity.Claims{
-		SpaceID:      payload.SpaceID,
-		OrgID:        payload.OrgID,
-		UserID:       payload.UserID,
-		KeyID:        payload.KeyID,
-		AgentID:      payload.AgentID,
-		AgentProduct: payload.AgentProduct,
+		SpaceID:           payload.SpaceID,
+		OrgID:             payload.OrgID,
+		UserID:            payload.UserID,
+		KeyID:             payload.KeyID,
+		AgentID:           payload.AgentID,
+		AgentProduct:      payload.AgentProduct,
+		EvidencePublisher: payload.EvidencePublisher,
 	}, nil
 }

@@ -1,6 +1,12 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { mcpPage, prepare, trace, uiText } from "./traceLabs.fixtures"
 
+const singleTokenLabel = {
+  "en-US": "1 token",
+  "zh-CN": "1 Token",
+  "ja-JP": "1 トークン",
+}
+
 async function insideViewport(page: Page, target: Locator) {
   await expect(target).toBeVisible()
   await expect(target).toBeInViewport({ ratio: 1 })
@@ -141,7 +147,7 @@ for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
             }
           : path.endsWith("/traces/list")
             ? {
-                data: [trace.spans[0]],
+                data: [{ ...trace.spans[0], total_tokens: 1 }],
                 meta: { page: 1, limit: 20, totalItems: 1, totalPages: 1 },
               }
             : path.endsWith("/traces/io")
@@ -182,10 +188,11 @@ for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
         .locator("span")
         .filter({ hasText: /2026/ })
         .boundingBox())!
-      const tokens = (await turn
-        .locator("span")
-        .filter({ hasText: uiText(language, "traceLabels.tokenUnit") })
-        .boundingBox())!
+      const tokenLabel = turn.getByText(singleTokenLabel[language], {
+        exact: true,
+      })
+      await expect(tokenLabel).toBeVisible()
+      const tokens = (await tokenLabel.boundingBox())!
       const sharesRow =
         timestamp.y < tokens.y + tokens.height &&
         tokens.y < timestamp.y + timestamp.height

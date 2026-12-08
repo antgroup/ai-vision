@@ -13,7 +13,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 
-import { api } from "@/lib/api"
+import { ApiBusinessError, api } from "@/lib/api"
 import { useSpace } from "@/contexts/SpaceContext"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -71,6 +71,23 @@ interface UnifiedKeysSectionProps {
   onReveal?: (credentialId: number, title: string) => void
   onCopy?: (text: string, key: string) => void
   copyState?: string | null
+}
+
+function regenerateErrorKey(code?: number | string) {
+  switch (Number(code)) {
+    case 3001:
+      return "spaceSettings.keys.regenerateSpaceNotFound"
+    case 3002:
+      return "spaceSettings.keys.regenerateSpaceAccessLost"
+    case 3020:
+      return "spaceSettings.keys.adminOperateOnly"
+    case 3021:
+      return "spaceSettings.keys.credentialNotFound"
+    case 3022:
+      return "spaceSettings.keys.regenerateProviderFailed"
+    default:
+      return "spaceSettings.keys.regenerateFailed"
+  }
 }
 
 export default function UnifiedKeysSection({
@@ -191,6 +208,7 @@ export default function UnifiedKeysSection({
   const deleteMutation = useMutation({
     mutationFn: (id: number) =>
       api.delete<{ code: number }>(`/spaces/${spaceId}/space-keys/${id}`),
+    networkMode: "always",
     onSuccess: (res) => {
       if (res.code === 0) {
         toast.success(t("spaceSettings.keys.deleted"))
@@ -200,10 +218,7 @@ export default function UnifiedKeysSection({
         toast.error(t("spaceSettings.keys.deleteFailed"))
       }
     },
-    onError: (err) =>
-      toast.error(
-        extractServerMessage(err) || t("spaceSettings.keys.deleteFailed")
-      ),
+    onError: () => toast.error(t("spaceSettings.keys.deleteFailed")),
   })
 
   const regenerateMutation = useMutation({
@@ -211,7 +226,6 @@ export default function UnifiedKeysSection({
       api.post<{
         code: number
         data?: RevealedCredential
-        message?: string
       }>(`/spaces/${spaceId}/credentials/${credentialId}/regenerate`),
     onSuccess: (response) => {
       if (response.code === 0 && response.data) {
@@ -220,14 +234,16 @@ export default function UnifiedKeysSection({
         queryClient.invalidateQueries({ queryKey: ["settings", spaceId] })
         queryClient.invalidateQueries({ queryKey: ["space-keys", spaceId] })
       } else {
-        toast.error(
-          response.message || t("spaceSettings.keys.regenerateFailed")
-        )
+        toast.error(t(regenerateErrorKey(response.code)))
       }
     },
     onError: (err) =>
       toast.error(
-        extractServerMessage(err) || t("spaceSettings.keys.regenerateFailed")
+        t(
+          regenerateErrorKey(
+            err instanceof ApiBusinessError ? err.code : undefined
+          )
+        )
       ),
   })
 
@@ -642,7 +658,11 @@ export default function UnifiedKeysSection({
       {/* Delete confirmation */}
       <AlertDialog
         open={!!deleteTarget && canManageKey}
-        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        onOpenChange={(open) => {
+          if (!open && !deleteMutation.isPending) {
+            setDeleteTarget(null)
+          }
+        }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -656,14 +676,17 @@ export default function UnifiedKeysSection({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleteMutation.isPending}>
+              {t("common.cancel")}
+            </AlertDialogCancel>
             <AlertDialogAction
               className="text-destructive-foreground bg-destructive hover:bg-destructive/90"
-              onClick={() =>
-                canManageKey &&
-                deleteTarget &&
-                deleteMutation.mutate(deleteTarget.id)
-              }
+              onClick={(event) => {
+                event.preventDefault()
+                if (canManageKey && deleteTarget) {
+                  deleteMutation.mutate(deleteTarget.id)
+                }
+              }}
               disabled={!canManageKey || deleteMutation.isPending}
             >
               {deleteMutation.isPending

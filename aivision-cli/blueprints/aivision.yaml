@@ -107,6 +107,9 @@ config:
     # on antcollector-gw and signoz-ob. A deployment-internal secret, never a
     # user-facing credential; override per deployment.
     SIGNOZ_INGEST_INTERNAL_KEY: local-dev-signoz-ingest-key
+    SIGNOZ_TRACE_DELETION_KEY: ""
+    AIVISION_TRACE_DELETION_EPOCH: ""
+    AIVISION_NATIVE_TRACE_DELETE_ENABLED: "false"
     # Native query acceleration is standard. These are emergency controls only.
     AIVISION_QUERY_MODE: auto
     SIGNOZ_AIVISION_PROJECTION_MAINTENANCE_ENABLED: "true"
@@ -302,6 +305,8 @@ components:
     mounts:
       - type=bind,source=${SIGNOZ_METASTORE_DIR},target=/var/lib/signoz
     env:
+      SIGNOZ_TRACE_DELETION_KEY: ${SIGNOZ_TRACE_DELETION_KEY}
+      AIVISION_TRACE_DELETION_EPOCH: ${AIVISION_TRACE_DELETION_EPOCH}
       SIGNOZ_TELEMETRYSTORE_PROVIDER: oceanbase
       SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN: ${OCEANBASE_DSN}
       SIGNOZ_WEB_ENABLED: "false"
@@ -346,6 +351,7 @@ components:
     # The gateway config (conf/antcollectorsignoz/gateway.yaml) is baked into the
     # image; it only reads these three variables.
     env:
+      AIVISION_TRACE_DELETION_EPOCH: ${AIVISION_TRACE_DELETION_EPOCH}
       # OTLP forwarding target: signoz-ob's ingest endpoint (container-to-container
       # on the docker network, internal port 8080). The gateway is the sole external
       # writer; signoz-ob owns the storage write.
@@ -391,6 +397,9 @@ components:
     # with AIVISION_ENV=container); everything host/port/secret-specific is set
     # here. django-environ never overrides a variable given via `-e`.
     env:
+      SIGNOZ_TRACE_DELETION_KEY: ${SIGNOZ_TRACE_DELETION_KEY}
+      AIVISION_TRACE_DELETION_EPOCH: ${AIVISION_TRACE_DELETION_EPOCH}
+      AIVISION_NATIVE_TRACE_DELETE_ENABLED: ${AIVISION_NATIVE_TRACE_DELETE_ENABLED}
       SECRET_KEY: ${SECRET_KEY}
       AIVISION_QUERY_MODE: ${AIVISION_QUERY_MODE}
       DB_ENGINE: aivision_backend.db_backends.mysql_connector_oceanbase
@@ -533,6 +542,9 @@ components:
     mounts:
       - type=bind,source=${LOG_DIR},target=${LOG_DIR}
     env:
+      SIGNOZ_TRACE_DELETION_KEY: ${SIGNOZ_TRACE_DELETION_KEY}
+      AIVISION_TRACE_DELETION_EPOCH: ${AIVISION_TRACE_DELETION_EPOCH}
+      SIGNOZ_INGEST_ENDPOINT: http://${SIGNOZ_CONTAINER}:8080
       AGENTLENS_PORT: ${AGENTLENS_PORT}
       # Datastores by container DNS (internal port), not the host loopback.
       # SQLAlchemy URLs: the '@' inside the OceanBase user `root@<tenant>` must

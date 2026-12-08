@@ -138,14 +138,15 @@ export interface NativeTraceIOBatchResponse {
 
 export function fetchNativeTraceIOBatch(
   spaceId: string,
-  params: NativeTraceIOBatchParams
+  params: NativeTraceIOBatchParams,
+  signal?: AbortSignal
 ) {
   const { sourceSystem, ...payload } = params
   const prefix = traceRoutePrefix(sourceSystem)
   return api
     .post<
       ApiResponse<NativeTraceIOBatchResponse>
-    >(`/spaces/${spaceId}/${prefix}/traces/io`, payload)
+    >(`/spaces/${spaceId}/${prefix}/traces/io`, payload, { signal })
     .then(throwOnApiError)
 }
 
@@ -179,7 +180,7 @@ export function fetchNativeTraceDetail(
   const qs = searchParams.toString() ? `?${searchParams.toString()}` : ""
   return api.get<ApiResponse<NativeTraceDetailResponse>>(
     `/spaces/${spaceId}/${prefix}/trace/${traceId}/detail${qs}`,
-    { signal: params?.signal }
+    { signal: params?.signal, cache: "no-store" }
   )
 }
 
@@ -230,6 +231,7 @@ export function fetchNativeSessionDetail(
     to?: string
     sessionSemantics?: "canonical-trace-v1"
     sourceSystem?: NativeTraceSourceSystem
+    signal?: AbortSignal
   }
 ) {
   const prefix = traceRoutePrefix(params?.sourceSystem)
@@ -243,7 +245,8 @@ export function fetchNativeSessionDetail(
     searchParams.set("session_semantics", params.sessionSemantics)
   const qs = searchParams.toString() ? `?${searchParams.toString()}` : ""
   return api.get<ApiResponse<NativeSessionDetailResponse>>(
-    `/spaces/${spaceId}/${prefix}/session/${sessionId}/detail${qs}`
+    `/spaces/${spaceId}/${prefix}/session/${sessionId}/detail${qs}`,
+    { signal: params?.signal, cache: "no-store" }
   )
 }
 
@@ -263,14 +266,15 @@ export interface NativeSessionIOBatchResponse {
 
 export function fetchNativeSessionIOBatch(
   spaceId: string,
-  params: NativeSessionIOBatchParams
+  params: NativeSessionIOBatchParams,
+  signal?: AbortSignal
 ) {
   const { sourceSystem, ...payload } = params
   const prefix = traceRoutePrefix(sourceSystem)
   return api
     .post<
       ApiResponse<NativeSessionIOBatchResponse>
-    >(`/spaces/${spaceId}/${prefix}/sessions/io`, payload)
+    >(`/spaces/${spaceId}/${prefix}/sessions/io`, payload, { signal })
     .then(throwOnApiError)
 }
 
@@ -301,13 +305,14 @@ export interface NativeUsageItem {
 
 export function fetchNativeSessionUsageBatch(
   spaceId: string,
-  params: NativeSessionIOBatchParams
+  params: NativeSessionIOBatchParams,
+  signal?: AbortSignal
 ) {
   const { sourceSystem, ...payload } = params
   return api
     .post<
       ApiResponse<{ data: NativeUsageItem[] }>
-    >(`/spaces/${spaceId}/${traceRoutePrefix(sourceSystem)}/sessions/usage`, payload)
+    >(`/spaces/${spaceId}/${traceRoutePrefix(sourceSystem)}/sessions/usage`, payload, { signal })
     .then(throwOnApiError)
 }
 

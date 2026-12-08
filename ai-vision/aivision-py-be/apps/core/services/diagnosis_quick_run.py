@@ -29,6 +29,11 @@ from .diagnosis_quick_input import (
     normalize_run_input,
 )
 from .diagnosis_trace_index import index_locked_receipts, parse_task_schedule
+from .trace_deletion import (
+    TraceDeletionError,
+    fence_native_trace_writes,
+    native_trace_writer,
+)
 
 
 def remote(method, path, **kwargs):
@@ -200,6 +205,8 @@ def receipt_authorized(user, space_id, receipt):
     ):
         raise QuickRunError("QUICK_PERMISSION_DENIED", 403)
     ctx, agent = authorize(user, space_id, receipt.agent.uuid)
+    if receipt.provisioning_step == "source_deleted":
+        raise QuickRunError("QUICK_SOURCE_DELETED", 409)
     return ctx, agent
 
 
@@ -225,8 +232,21 @@ def submit(user, space_id, agent_uuid, body, *, saved_diagnoser=False):
     intent = (normalize_run_input if saved_diagnoser else normalize_input)(
         body, agent_uuid
     )
-    remote_prefix = "runs" if saved_diagnoser else "quick-runs"
     ctx, agent = authorize(user, space_id, agent_uuid)
+    try:
+        with native_trace_writer(
+            space_uuid=ctx.space.uuid, agent_uuid=agent.uuid,
+        ):
+            return _submit_admitted(
+                user, space_id, agent_uuid, intent, ctx, agent,
+                saved_diagnoser=saved_diagnoser,
+            )
+    except TraceDeletionError as exc:
+        raise QuickRunError("QUICK_UPSTREAM_UNAVAILABLE", exc.status, True) from exc
+
+
+def _submit_admitted(user, space_id, agent_uuid, intent, ctx, agent, *, saved_diagnoser):
+    remote_prefix = "runs" if saved_diagnoser else "quick-runs"
     spec = dataset_for(ctx, agent)
     existing = (
         DiagnosisQuickRunRequest.objects.select_related("space", "agent")
@@ -274,6 +294,7 @@ def submit(user, space_id, agent_uuid, body, *, saved_diagnoser=False):
         prepared = remote("POST", f"{remote_prefix}/preflight", json=payload)
     now = timezone.now()
     with transaction.atomic():
+        fence_native_trace_writes()
         locked_ctx, locked_agent = authorize(user, space_id, agent_uuid, lock=True)
         locked_spec = dataset_for(locked_ctx, locked_agent)
         for field in (
@@ -313,6 +334,8 @@ def submit(user, space_id, agent_uuid, body, *, saved_diagnoser=False):
         )
         if receipt.input_digest != fingerprint:
             raise QuickRunError("QUICK_REQUEST_CONFLICT", 409)
+        if receipt.provisioning_step == "source_deleted":
+            raise QuickRunError("QUICK_SOURCE_DELETED", 409)
         if receipt.lease_until and receipt.lease_until > now:
             return {
                 "state": "provisioning",
@@ -357,6 +380,7 @@ def submit(user, space_id, agent_uuid, body, *, saved_diagnoser=False):
         ).update(lease_until=None, safe_error_code=exc.key)
         raise
     with transaction.atomic():
+        fence_native_trace_writes()
         updated = DiagnosisQuickRunRequest.objects.filter(
             pk=receipt.pk, lease_epoch=epoch
         ).update(provisioning_step="accepted", lease_until=None, safe_error_code="")

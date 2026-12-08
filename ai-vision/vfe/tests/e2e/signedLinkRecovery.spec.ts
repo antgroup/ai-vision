@@ -182,6 +182,61 @@ for (const scenario of routes) {
     await expect(retry).toHaveCount(0)
     expect(requests).toEqual([`/api/v1${scenario.endpoint}`])
   })
+
+  test(`${scenario.name} revalidates when reopened through browser history`, async ({
+    page,
+  }) => {
+    await prepare(page, scenario.locale)
+    const deletedResponse = Promise.withResolvers<void>()
+    let originalReads = 0
+    await page.route(`**/api/v1${scenario.endpoint}?*`, async (route) => {
+      const { searchParams } = new URL(route.request().url())
+      if (searchParams.get("payload") === "alternate") {
+        return route.fulfill({ status: 404, body: "Not found" })
+      }
+      originalReads += 1
+      if (originalReads === 1) {
+        return route.fulfill({ json: { code: 0, data: scenario.data } })
+      }
+      await deletedResponse.promise
+      return route.fulfill({ status: 404, body: "Not found" })
+    })
+
+    await page.goto(url)
+    const content = page.getByText(scenario.loadedText, { exact: true }).first()
+    const failed = page.getByText(
+      uiText(scenario.locale, "linkPage.retryDescription"),
+      { exact: true }
+    )
+    await expect(content).toBeVisible()
+
+    // Push a different signature without reloading the SPA or its query cache.
+    await page.evaluate(
+      (next) => {
+        window.history.pushState(
+          { key: "alternate-link", idx: window.history.state.idx + 1 },
+          "",
+          next
+        )
+        window.dispatchEvent(
+          new PopStateEvent("popstate", { state: history.state })
+        )
+      },
+      url.replace("payload=fixture", "payload=alternate")
+    )
+    await expect(failed).toBeVisible()
+    try {
+      await page.goBack()
+      await expect.poll(() => originalReads).toBe(2)
+      await expect(content).toHaveCount(0)
+      await expect(failed).toHaveCount(0)
+    } finally {
+      deletedResponse.resolve()
+    }
+
+    await expect(failed).toBeVisible()
+    await expect(content).toHaveCount(0)
+  })
 }
 
 test("an unrelated HTTP 401 still offers retry", async ({ page }) => {
@@ -286,3 +341,86 @@ for (const expired of [false, true]) {
     expect(unexpected).toEqual([])
   })
 }
+
+test("reopening a shared Session member validates the Trace and refreshes membership when it is gone", async ({
+  page,
+}) => {
+  await prepare(page)
+  const deletedResponse = Promise.withResolvers<void>()
+  let sessionReads = 0
+  let traceReads = 0
+  await page.route("**/api/v1/share/data?*", (route) => {
+    sessionReads += 1
+    if (sessionReads > 1) {
+      return route.fulfill({ status: 404, body: "Session no longer exists" })
+    }
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          ...traceScope,
+          resource_type: "session",
+          protocol: "signoz",
+          share_info: shareInfo,
+          session: {
+            sessionId: "shared-session",
+            traceCount: 1,
+            traceIds: [trace.traceId],
+            traces: [{ ...trace.spans[0], trace_id: trace.traceId }],
+            io: [],
+          },
+        },
+      },
+    })
+  })
+  await page.route(
+    `**/api/v1/share/trace/${trace.traceId}?*`,
+    async (route) => {
+      traceReads += 1
+      if (traceReads === 1) {
+        return route.fulfill({ json: { code: 0, data: trace } })
+      }
+      await deletedResponse.promise
+      return route.fulfill({ status: 404, body: "Trace no longer exists" })
+    }
+  )
+
+  await page.goto(`/share/session?${signature}`)
+  const openTrace = page.getByTitle(uiText("en-US", "traceLabels.traceDetail"))
+  const content = page
+    .getByText("MCP decision workflow", { exact: true })
+    .first()
+  await openTrace.click()
+  await expect(content).toBeVisible()
+  await page
+    .getByTestId("native-trace-detail")
+    .getByRole("button", {
+      name: uiText("en-US", "common.close"),
+      exact: true,
+    })
+    .click()
+  await expect(openTrace).toBeVisible()
+
+  try {
+    await openTrace.click()
+    await expect.poll(() => traceReads).toBe(2)
+    await expect(content).toHaveCount(0)
+    await expect(
+      page.getByText(uiText("en-US", "share.loadingTrace"))
+    ).toBeVisible()
+  } finally {
+    deletedResponse.resolve()
+  }
+  await expect(
+    page.getByText(uiText("en-US", "share.traceLoadFailed"))
+  ).toBeVisible()
+  await expect(content).toHaveCount(0)
+  await page
+    .getByRole("button", { name: uiText("en-US", "share.backToSession") })
+    .click()
+  await expect.poll(() => sessionReads).toBe(2)
+  await expect(
+    page.getByText(uiText("en-US", "share.openFailed"))
+  ).toBeVisible()
+  await expect(openTrace).toHaveCount(0)
+})

@@ -18,6 +18,11 @@ from agentlens.domain.errors import InvalidTimeRange
 from agentlens.domain.execution_policy import validate_execution_policy
 from agentlens.domain.scope import SHARED_SPACE_UUIDS, is_concrete_scope
 from agentlens.domain.task_stats import TaskStats, canonical_task_stats
+from agentlens.domain.trace_source import (
+    SOURCE_REFS_ATTRIBUTE,
+    NativeTraceSource,
+    encode_source_refs,
+)
 from agentlens.infra.antcollector import AntcollectorClient
 from agentlens.infra.signoz.client import SignozClient
 from agentlens.infra.signoz.dialect import ColumnDialect, FlatColumnDialect, SignozObDialect
@@ -269,6 +274,7 @@ class TaskStatsStore:
         *,
         execution_snapshot: dict | None = None,
         observed_window_ids: set[str] | None = None,
+        source_refs: dict[str, NativeTraceSource] | None = None,
     ) -> None:
         stats = canonical_task_stats(snapshot.stats)
         if stats is None:
@@ -302,6 +308,17 @@ class TaskStatsStore:
         # Older v3 readers strictly validate body.stats but ignore envelope additions.
         if snapshot.check_examples and _examples_visible(snapshot.space_uuid):
             examples = read_check_examples(snapshot.check_examples.model_dump(), stats)
+            refs = []
+            if examples and source_refs is not None:
+                ids = {
+                    item.trace_id
+                    for group in (examples.skipped, examples.evaluated)
+                    for item in group
+                }
+                if not ids.issubset(source_refs):
+                    examples = None
+                else:
+                    refs = [source_refs[trace_id] for trace_id in sorted(ids)]
             allowed = _authorized_example_ids(
                 execution_snapshot, snapshot.job_uuid, snapshot.space_uuid
             )
@@ -360,6 +377,8 @@ class TaskStatsStore:
                         "checks": WindowChecks.from_examples(examples, visible).model_dump(),
                     }
                     body["window_checks_mac"] = self._window_mac(body["window_checks"], stats)
+            if refs and ("scoped_check_examples" in body or "window_checks" in body):
+                attributes[SOURCE_REFS_ATTRIBUTE] = encode_source_refs(refs)
         if snapshot.space_uuid:
             attributes["space_id"] = snapshot.space_uuid
         self.writer.write_span(
@@ -385,6 +404,7 @@ class TaskStatsStore:
         execution_snapshot: dict | None = None,
         observed_window_ids: set[str] | None = None,
         space_uuid: str = "",
+        source_refs: dict[str, NativeTraceSource] | None = None,
     ) -> None:
         owners = sorted((owner_stats or {}).items())
         planned = len(owners) + 1
@@ -397,6 +417,7 @@ class TaskStatsStore:
                     snapshot,
                     execution_snapshot=execution_snapshot,
                     observed_window_ids=observed_window_ids,
+                    source_refs=source_refs,
                 )
                 written += 1
             except Exception as exc:  # noqa: BLE001

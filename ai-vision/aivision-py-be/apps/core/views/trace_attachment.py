@@ -30,6 +30,9 @@ def upstream_response(response):
         for header in ('Cache-Control', 'X-Content-Type-Options', 'Content-Security-Policy', 'Content-Disposition'):
             if header in response.headers:
                 result[header] = response.headers[header]
+        retry_after = response.headers.get("Retry-After", "")
+        if response.status_code == 503 and retry_after.isascii() and retry_after.isdecimal():
+            result["Retry-After"] = retry_after
         return result
     finally:
         response.close()
