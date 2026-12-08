@@ -3,6 +3,8 @@
 import argparse
 import base64
 from contextlib import contextmanager
+import ctypes
+from ctypes import wintypes
 import hashlib
 from http.server import BaseHTTPRequestHandler
 import json
@@ -39,7 +41,13 @@ CODEX_ARCHIVE = f"https://registry.npmjs.org/@openai/codex/-/codex-{CODEX_VERSIO
 CODEX_ARCHIVE_SHA512 = "mtEih+wFTZwiWqY+zpuf7PIknEDUUAob5s3Cr5uRu4YeNYUZr9kJrNEZGLmYLs23gUj4Xu4kja1MpKiEr7DlEQ=="
 CODEX_MEMBER = "package/vendor/x86_64-pc-windows-msvc/bin/codex.exe"
 REGISTRATION_EVENTS = ("UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd")
+WINDOWS_ADMINISTRATORS = "S-1-5-32-544"
 WINDOWS_BUILTIN_USERS = "S-1-5-32-545"
+WINDOWS_CODEX_WRITE_ACCESS = "Windows Codex requires write access to the selected Codex home"
+FILE_ADD_FILE = 0x00000002
+FILE_ADD_SUBDIRECTORY = 0x00000004
+FILE_DELETE_CHILD = 0x00000040
+DELETE = 0x00010000
 
 
 def require(condition, stage, reason):
@@ -114,6 +122,7 @@ def execute(stage, command, env, cwd, *, expected_failure=None):
             ("Windows Codex requires private saved credential files", "private Windows Codex saved credentials required"),
             ("Windows Codex requires private hook directories", "private Windows Codex hook directories required"),
             ("Windows Codex requires regular writable configuration files", "writable Windows Codex configuration required"),
+            (WINDOWS_CODEX_WRITE_ACCESS, "Windows Codex filesystem write access required"),
             ("Windows Codex requires valid hooks.json", "valid Windows Codex hooks.json required"),
             ("Windows Codex requires valid config.toml", "valid Windows Codex config.toml required"),
             ("Windows Codex requires a config.toml that can enable native hooks", "editable Windows Codex hook features required"),
@@ -238,6 +247,255 @@ def assert_same_host_acls(paths, original, cwd):
     require(not changes, "Windows host config ACL", f"onboarding changed ACL fields {', '.join(changes)}")
 
 
+def direct_source_connect(fixture):
+    return [sys.executable, str(PLUGINS / "scripts/connect"), "--agent", "codex", "--base-url", fixture.endpoint,
+            "--space-id", fixture.space_id, "--agent-uuid", fixture.agent_uuid,
+            "--installation-token", fixture.installation_token]
+
+
+def windows_api(dll, name, result, *arguments):
+    function = getattr(dll, name)
+    function.restype = result
+    function.argtypes = arguments
+    return function
+
+
+def assert_windows_handle_access(path, access, *, directory=False, denied=False):
+    # Opening an existing handle tests access under the same Windows token as
+    # the installer. It does not create or replace anything in the profile.
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    open_file = windows_api(kernel, "CreateFileW", wintypes.HANDLE, wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                            wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    close = windows_api(kernel, "CloseHandle", wintypes.BOOL, wintypes.HANDLE)
+    flags = 0x02000000 if directory else 0  # FILE_FLAG_BACKUP_SEMANTICS opens a directory.
+    handle = open_file(str(path), access, 7, None, 3, flags, None)  # OPEN_EXISTING
+    error = 0
+    if handle == ctypes.c_void_p(-1).value:
+        error = ctypes.get_last_error()
+    else:
+        close(handle)
+    expected = 5 if denied else 0  # ERROR_ACCESS_DENIED
+    require(error == expected, "effective Windows ACL fixture",
+            f"access mask {access:#x} returned WinError {error}; expected {expected}")
+
+
+def run_with_windows_restricted_token(command, env, cwd):
+    class SidAndAttributes(ctypes.Structure):
+        _fields_ = [("sid", wintypes.LPVOID), ("attributes", wintypes.DWORD)]
+
+    class StartupInfo(ctypes.Structure):
+        _fields_ = [
+            ("size", wintypes.DWORD), ("reserved", wintypes.LPWSTR), ("desktop", wintypes.LPWSTR),
+            ("title", wintypes.LPWSTR), ("x", wintypes.DWORD), ("y", wintypes.DWORD),
+            ("width", wintypes.DWORD), ("height", wintypes.DWORD), ("columns", wintypes.DWORD),
+            ("rows", wintypes.DWORD), ("fill", wintypes.DWORD), ("flags", wintypes.DWORD),
+            ("show", wintypes.WORD), ("reserved_size", wintypes.WORD), ("reserved_data", wintypes.LPVOID),
+            ("stdin", wintypes.HANDLE), ("stdout", wintypes.HANDLE), ("stderr", wintypes.HANDLE),
+        ]
+
+    class ProcessInformation(ctypes.Structure):
+        _fields_ = [("process", wintypes.HANDLE), ("thread", wintypes.HANDLE),
+                    ("pid", wintypes.DWORD), ("tid", wintypes.DWORD)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    security = ctypes.WinDLL("advapi32", use_last_error=True)
+    handle, pointer = wintypes.HANDLE, ctypes.POINTER
+    get_process = windows_api(kernel, "GetCurrentProcess", handle)
+    close = windows_api(kernel, "CloseHandle", wintypes.BOOL, handle)
+    free = windows_api(kernel, "LocalFree", handle, handle)
+    wait = windows_api(kernel, "WaitForSingleObject", wintypes.DWORD, handle, wintypes.DWORD)
+    exit_code = windows_api(kernel, "GetExitCodeProcess", wintypes.BOOL, handle, wintypes.LPDWORD)
+    terminate = windows_api(kernel, "TerminateProcess", wintypes.BOOL, handle, wintypes.UINT)
+    open_token = windows_api(security, "OpenProcessToken", wintypes.BOOL, handle, wintypes.DWORD, pointer(handle))
+    convert_sid = windows_api(security, "ConvertStringSidToSidW", wintypes.BOOL, wintypes.LPCWSTR,
+                              pointer(wintypes.LPVOID))
+    restrict = windows_api(security, "CreateRestrictedToken", wintypes.BOOL,
+                           handle, wintypes.DWORD, wintypes.DWORD, pointer(SidAndAttributes),
+                           wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID, pointer(handle))
+    launch = windows_api(security, "CreateProcessAsUserW", wintypes.BOOL, handle, wintypes.LPCWSTR, wintypes.LPWSTR,
+                         wintypes.LPVOID, wintypes.LPVOID, wintypes.BOOL, wintypes.DWORD, wintypes.LPVOID,
+                         wintypes.LPCWSTR, pointer(StartupInfo), pointer(ProcessInformation))
+
+    def require_win32(result, operation):
+        require(result, "non-admin Windows fixture", f"{operation} failed with WinError {ctypes.get_last_error()}")
+
+    parent_token, child_token, administrators = handle(), handle(), wintypes.LPVOID()
+    process = ProcessInformation()
+    try:
+        # TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY
+        require_win32(open_token(get_process(), 0x000B, ctypes.byref(parent_token)), "OpenProcessToken")
+        require_win32(convert_sid(WINDOWS_ADMINISTRATORS, ctypes.byref(administrators)), "ConvertStringSidToSidW")
+        disabled = SidAndAttributes(administrators, 0)
+        # Disable privileges and make the supplied Administrators SID deny-only.
+        require_win32(restrict(parent_token, 1, 1, ctypes.byref(disabled), 0, None, 0, None,
+                               ctypes.byref(child_token)), "CreateRestrictedToken")
+        startup = StartupInfo(size=ctypes.sizeof(StartupInfo))
+        command_line = ctypes.create_unicode_buffer(subprocess.list2cmdline(command))
+        environment = ctypes.create_unicode_buffer(
+            "\0".join(f"{key}={env[key]}" for key in sorted(env, key=str.upper)) + "\0")
+        # CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT
+        require_win32(launch(child_token, command[0], command_line, None, None, False, 0x08000400,
+                             ctypes.cast(environment, wintypes.LPVOID), str(cwd), ctypes.byref(startup),
+                             ctypes.byref(process)), "CreateProcessAsUserW")
+        wait_result = wait(process.process, 130_000)
+        if wait_result == 258:  # WAIT_TIMEOUT
+            terminate(process.process, 1)
+        require(wait_result == 0, "non-admin Windows fixture", f"wait failed with status {wait_result}")
+        status = wintypes.DWORD()
+        require_win32(exit_code(process.process, ctypes.byref(status)), "GetExitCodeProcess")
+        return status.value
+    finally:
+        for resource in (process.thread, process.process, child_token, parent_token):
+            if resource:
+                close(resource)
+        if administrators:
+            free(administrators)
+
+
+@contextmanager
+def record_restricted_result(receipt):
+    try:
+        yield
+    except RuntimeError as error:
+        Path(receipt).write_text(str(error), encoding="utf-8")
+        raise SystemExit(1) from None
+    Path(receipt).write_text("success", encoding="utf-8")
+
+
+def restricted_fixture_worker(receipt, writable_profile, read_only_profile, *account_command):
+    with record_restricted_result(receipt):
+        cwd = Path.cwd()
+        writable = {**os.environ, "CODEX_HOME": writable_profile}
+        read_only = {**os.environ, "CODEX_HOME": read_only_profile}
+        assert_windows_handle_access(Path(writable_profile), FILE_ADD_SUBDIRECTORY, directory=True)
+        assert_windows_handle_access(Path(read_only_profile), FILE_ADD_SUBDIRECTORY, directory=True, denied=True)
+        dry_run = execute("writable profile under the non-admin token", [*account_command, "--dry-run"], writable, cwd)
+        require("Preflight checks passed" in dry_run, "non-admin Windows fixture", "writable profile did not pass")
+        execute("read-only profile under the non-admin token", account_command, read_only, cwd,
+                expected_failure=WINDOWS_CODEX_WRITE_ACCESS)
+
+
+def restricted_install_worker(receipt, profile, *direct_command):
+    with record_restricted_result(receipt):
+        execute("install to a writable profile under the non-admin token", direct_command,
+                {**os.environ, "CODEX_HOME": profile}, Path.cwd())
+
+
+def run_restricted_fixture(function, receipt, arguments, env, cwd):
+    worker = (
+        "import pathlib, runpy, sys; "
+        "sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent)); "
+        "runpy.run_path(sys.argv[1])[sys.argv[2]](*sys.argv[3:])"
+    )
+    status = run_with_windows_restricted_token(
+        [sys.executable, "-B", "-c", worker, str(Path(__file__).resolve()), function, str(receipt), *arguments],
+        env, cwd)
+    result = receipt.read_text(encoding="utf-8") if receipt.is_file() else "child produced no result"
+    require(status == 0 and result == "success", "non-admin Windows fixture", result)
+
+
+def check_non_admin_storage_preflight(account_command, home, env, cwd, fixture):
+    writable = home / "Non-admin writable Codex home"
+    read_only = home / "Administrators-owned Codex home"
+    writable.mkdir()
+    read_only.mkdir()
+    icacls = Path(env["SYSTEMROOT"]) / "System32/icacls.exe"
+    sid = windows_acls((read_only,), cwd)["caller"]
+    admin = "*" + WINDOWS_ADMINISTRATORS
+    execute("set the read-only fixture's explicit ACL", [str(icacls), str(read_only), "/grant:r",
+            f"{admin}:F", f"*{sid}:RX"], env, cwd)
+    execute("remove inherited ACL rules from the read-only fixture",
+            [str(icacls), str(read_only), "/inheritancelevel:r"], env, cwd)
+    execute("set the read-only fixture's trusted owner",
+            [str(icacls), str(read_only), "/setowner", admin], env, cwd)
+    before_acl = windows_acls((read_only,), cwd)["entries"][0]
+    before_stat = read_only.stat()
+    require(before_acl["owner"] == WINDOWS_ADMINISTRATORS and before_acl["protected"]
+            and not before_stat.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
+            and all(rule["access"] == "Allow" for rule in before_acl["rules"])
+            and any(rule["sid"] == sid and rule["read"] and not rule["write"] for rule in before_acl["rules"]),
+            "non-admin Windows fixture", "expected Administrators ownership with NTFS-only read access")
+    # The full host token has the group grant that the restricted process lacks.
+    assert_windows_handle_access(read_only, FILE_ADD_SUBDIRECTORY, directory=True)
+    run_restricted_fixture("restricted_fixture_worker", cwd / "Non-admin account preflight result.txt",
+                           [str(writable), str(read_only), *account_command], env, cwd)
+    require(fixture.post_requests == 0 and not any(writable.iterdir()) and not any(read_only.iterdir())
+            and read_only.stat().st_mtime_ns == before_stat.st_mtime_ns
+            and windows_acls((read_only,), cwd)["entries"][0] == before_acl,
+            "non-admin Windows fixture", "preflight changed the fixture profile or sent a POST")
+    with type(fixture)() as install_fixture:
+        run_restricted_fixture("restricted_install_worker", cwd / "Non-admin installation result.txt",
+                               [str(writable), *direct_source_connect(install_fixture)], env, cwd)
+        require(install_fixture.counts["exchanges"] == 1 and install_fixture.counts["confirmations"] == 1,
+                "non-admin Windows fixture", "writable profile did not finish installation")
+    managed = writable / "aivision/codex"
+    assert_private_windows_acls((managed, managed / "ingest.json", managed / "ingest-token.json"), cwd)
+
+
+@contextmanager
+def deny_fixture_access(rules, env, cwd):
+    icacls = Path(env["SYSTEMROOT"]) / "System32/icacls.exe"
+    sid = "*" + windows_acls((cwd,), cwd)["caller"]
+    applied = []
+    try:
+        for path, rights in rules:
+            execute("deny specific effective access on synthetic profile",
+                    [str(icacls), str(path), "/deny", f"{sid}:({rights})"], env, cwd)
+            applied.append(path)
+        yield
+    finally:
+        for path in reversed(applied):
+            execute("remove fixture-only access denial", [str(icacls), str(path), "/remove:d", sid], env, cwd)
+
+
+def reject_effective_access(account_command, profile, directory, contents, env, cwd, fixture, *, replace=False):
+    directory.mkdir()
+    paths = (directory,)
+    if replace:
+        host_config = directory / "config.toml"
+        host_config.write_bytes(contents)
+        paths += (host_config,)
+        rules = ((directory, "DC"), (host_config, "DE"))
+        assert_windows_handle_access(host_config, DELETE)
+    else:
+        rules = ((directory, "AD"),)
+        assert_windows_handle_access(directory, FILE_ADD_SUBDIRECTORY, directory=True)
+
+    profile_env = {**env, "CODEX_HOME": str(profile)}
+    stage = "config replacement" if replace else "nearest parent directory creation"
+    dry_run = execute(f"allow {stage} before the ACL denial", [*account_command, "--dry-run"], profile_env, cwd)
+    require("Preflight checks passed" in dry_run, "effective Windows ACL fixture",
+            f"the writable {stage} control did not pass preflight")
+
+    with deny_fixture_access(rules, env, cwd):
+        if replace:
+            assert_windows_handle_access(directory, FILE_ADD_FILE, directory=True)
+            assert_windows_handle_access(directory, FILE_DELETE_CHILD, directory=True, denied=True)
+            assert_windows_handle_access(host_config, DELETE, denied=True)
+        else:
+            assert_windows_handle_access(directory, FILE_ADD_SUBDIRECTORY, directory=True, denied=True)
+
+        def snapshot():
+            acl = windows_acls(paths, cwd)["entries"]
+            attributes = [(item.st_mtime_ns, item.st_file_attributes) for item in (path.stat() for path in paths)]
+            entries = sorted(path.name for path in directory.iterdir())
+            return attributes, entries, [entry["sddl"] for entry in acl]
+
+        before = snapshot()
+        expected_entries = [host_config.name] if replace else []
+        require(before[1] == expected_entries and
+                all(not attributes & stat.FILE_ATTRIBUTE_READONLY for _, attributes in before[0]),
+                "effective Windows ACL fixture", f"{stage} did not have the intended entries and attributes")
+        for entry, command in (("account provisioning", account_command),
+                               ("direct grant redemption", direct_source_connect(fixture))):
+            posts = fixture.post_requests
+            execute(f"reject {entry} when NTFS denies {stage}", command, profile_env, cwd,
+                    expected_failure=WINDOWS_CODEX_WRITE_ACCESS)
+            require(fixture.post_requests == posts, "effective Windows ACL fixture", f"{entry} sent a POST")
+            require(snapshot() == before and (not replace or host_config.read_bytes() == contents),
+                    "effective Windows ACL fixture", f"{entry} changed the {stage} fixture")
+
+
 def reject_host_without_hooks(command, home, env, cwd, fixture):
     bin_dir = cwd / "Codex without hooks fixture"
     bin_dir.mkdir()
@@ -267,10 +525,7 @@ def reject_host_without_hooks(command, home, env, cwd, fixture):
     execute("reject account provisioning for a host without hooks", command, host_env, cwd,
             expected_failure="This Codex version does not expose native hooks")
     require(not profile.exists(), "account preflight", "checking the unsupported host created its Codex home")
-    direct_command = [sys.executable, str(PLUGINS / "scripts/connect"), "--agent", "codex",
-                      "--base-url", fixture.endpoint, "--space-id", fixture.space_id, "--agent-uuid", fixture.agent_uuid,
-                      "--installation-token", fixture.installation_token]
-    execute("reject a direct installer grant for a host without hooks", direct_command, host_env, cwd,
+    execute("reject a direct installer grant for a host without hooks", direct_source_connect(fixture), host_env, cwd,
             expected_failure="This Codex version does not expose native hooks")
     require(not profile.exists(), "direct installer", "checking the unsupported host created its Codex home")
 
@@ -338,6 +593,13 @@ def check_account_storage_preflight(cli, home, env, cwd, fixture):
                 if readonly and host_config.is_file() and not host_config.is_symlink():
                     host_config.chmod(stat.S_IREAD | stat.S_IWRITE)
         reject_host_without_hooks(command, home, account_env, cwd, fixture)
+        denied_parent = home / "Cannot create a Codex directory"
+        reject_effective_access(command, denied_parent / "Missing Codex home", denied_parent, None,
+                                account_env, cwd, fixture)
+        denied_replacement = home / "Cannot replace a Codex config"
+        reject_effective_access(command, denied_replacement, denied_replacement, f'model = "{MODEL}"\n'.encode("utf-8"),
+                                account_env, cwd, fixture, replace=True)
+        check_non_admin_storage_preflight(command, home, account_env, cwd, fixture)
         require(fixture.post_requests == 0, "account preflight", "preflight sent a server mutation request")
 
     require(not any(unsafe.iterdir()) and unsafe.stat().st_mtime_ns == unsafe_mtime
@@ -787,6 +1049,9 @@ def probe(cli, dist, npm_prefix, desktop_host):
                     "uneditable_inline_features_rejected_before_account_provisioning": npm_prefix is not None,
                     "unsupported_host_rejected_before_account_provisioning": npm_prefix is not None,
                     "unsupported_host_rejected_before_direct_grant": npm_prefix is not None,
+                    "acl_denied_profile_creation_rejected_before_authorization": npm_prefix is not None,
+                    "acl_denied_config_replacement_rejected_before_authorization": npm_prefix is not None,
+                    "non_admin_caller_storage_access_verified": npm_prefix is not None,
                     "shared_hook_tree_rejected_before_authorization": npm_prefix is not None,
                     "shared_saved_credentials_rejected_before_authorization": npm_prefix is not None,
                     "readable_saved_credentials_rejected_before_authorization": npm_prefix is not None,

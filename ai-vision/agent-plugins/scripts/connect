@@ -273,14 +273,16 @@ def windows_codex_hook_path(managed, entry, item):
 
 
 def check_windows_codex_hook_storage(store, hook_path, *, prepare=False):
-    version_dir = hook_path.parent
     try:
-        for directory in (version_dir.parent.parent, version_dir.parent, version_dir):
+        for directory in store.codex_hook_directories(hook_path):
             exists = store.validate(directory, directory=True)
             if exists:
                 store.require_trusted(directory, directory=True)
             if prepare:
-                store.protect(directory, directory=True)
+                if exists:
+                    store.protect_existing(directory, directory=True)
+                else:
+                    store.create_private_directory(directory)
         store.validate(hook_path)
     except OSError:
         raise ConnectError('Windows Codex requires private hook directories. Move the existing AI Vision '
@@ -302,6 +304,21 @@ def windows_codex_config_update(config, path, feature):
                            f'Enable {feature} in the existing features table before connecting.') from None
 
 
+def windows_codex_registration_files(config, root, feature, command, binary):
+    config_path = root / 'config.toml'
+    hooks_path = root / 'hooks.json'
+    updated_config = windows_codex_config_update(config, config_path, feature)
+    try:
+        hooks = native_hook_registration(config, hooks_path, command, binary)
+    except (OSError, TypeError, ValueError):
+        raise ConnectError('Windows Codex requires valid hooks.json. '
+                           'Correct the existing hook configuration before connecting.') from None
+    return {
+        config_path: updated_config,
+        hooks_path: json.dumps(hooks, ensure_ascii=False, indent=2) + '\n',
+    }
+
+
 def check_windows_codex_preflight(root, base, catalog, entry, item, host):
     config, source = fetch_windows_config(catalog, base)
     managed = root / 'aivision' / 'codex'
@@ -314,13 +331,20 @@ def check_windows_codex_preflight(root, base, catalog, entry, item, host):
     hook_path = windows_codex_hook_path(managed, entry, item)
     check_windows_codex_hook_storage(config.WindowsCredentialStore(hook_path.parent), hook_path)
     version, feature = windows_codex_capabilities(host)
-    windows_codex_config_update(config, root / 'config.toml', feature)
     command = native_hook_command(managed / 'ingest.json', hook_path)
+    rendered = windows_codex_registration_files(config, root, feature, command, entry['plugin']['binary'])
     try:
-        native_hook_registration(config, root / 'hooks.json', command, entry['plugin']['binary'])
-    except (OSError, TypeError, ValueError):
-        raise ConnectError('Windows Codex requires valid hooks.json. '
-                           'Correct the existing hook configuration before connecting.') from None
+        host_paths = []
+        for path, content in rendered.items():
+            exists = path.exists()
+            if not exists or path.read_bytes() != content.encode():
+                host_paths.append(path)
+                if exists:
+                    host_paths.append(path.with_name(path.name + '.aivision-backup'))
+        config.check_windows_codex_write_access(
+            managed, hook_path, tuple(host_paths), additional_files=WINDOWS_CODEX_RUNTIME_FILES)
+    except OSError:
+        raise ConnectError('Windows Codex requires write access to the selected Codex home') from None
     return (config, source), version, feature
 
 
@@ -873,7 +897,10 @@ def register_native(args, plugin, root, installed, managed, support, token, tx, 
             if agent == "codex":
                 path = root / "config.toml"
                 if feature := plugin.get('codex_hook_feature'):
-                    tx.write(path, windows_codex_config_update(config, path, feature))
+                    for path, content in windows_codex_registration_files(
+                            config, root, feature, command, plugin['binary']).items():
+                        tx.write(path, content)
+                    return
                 else:
                     feature = codex_hook_feature(run([plugin['host'], 'features', 'list'], env))
                     tx.write(path, config.enable_feature(path.read_text(encoding='utf-8') if path.exists() else '', feature))

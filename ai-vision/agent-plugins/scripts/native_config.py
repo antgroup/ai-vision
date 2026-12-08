@@ -9,6 +9,7 @@ import re
 import stat
 import tempfile
 import tomllib
+from uuid import uuid4
 
 
 def read_object(path: Path) -> dict:
@@ -35,10 +36,18 @@ def atomic_write(path: Path, content: bytes, mode=0o600):
 class WindowsCredentialStore:
     """Protect a Windows Agent's managed storage before writing credentials."""
 
+    OWNER_GROUP = 0x00000003
     OWNER_GROUP_DACL = 0x00000007
     PROTECTED_DACL = 0x80000000
     UNPROTECTED_DACL = 0x20000000
     DACL_PROTECTED = 0x1000
+    FILE_ADD_FILE = 0x00000002
+    FILE_ADD_SUBDIRECTORY = 0x00000004
+    FILE_DELETE_CHILD = 0x00000040
+    FILE_READ_ATTRIBUTES = 0x00000080
+    DELETE = 0x00010000
+    WRITE_OWNER = 0x00080000
+    ACL_WRITE_ACCESS = 0x000E0000  # READ_CONTROL | WRITE_DAC | WRITE_OWNER
     # Generic write/all, delete, change permissions/owner, and NTFS write/delete-child rights.
     MUTATING_ACCESS = 0x500D0156
     # Ancestors may allow creating siblings. Reject rights that can replace this path.
@@ -164,22 +173,47 @@ class WindowsCredentialStore:
         finally:
             self.close(handle)
 
+    def create_private_directory(self, path, *, existing_ok=False):
+        with self.descriptor(True) as descriptor:
+            attributes = self.attributes(self.ctypes.sizeof(self.attributes), descriptor, False)
+            if self.create_directory(str(path), self.ctypes.byref(attributes)):
+                return True
+            error = self.ctypes.get_last_error()
+            if existing_ok and error == 183:  # ERROR_ALREADY_EXISTS
+                return False
+            raise self.ctypes.WinError(error)
+
+    def create_private_file(self, path):
+        from msvcrt import open_osfhandle
+
+        ctypes = self.ctypes
+        with self.descriptor(False) as descriptor:
+            attributes = self.attributes(ctypes.sizeof(self.attributes), descriptor, False)
+            # CREATE_NEW with the final private ACL instead of inheriting the parent ACL.
+            handle = self.open_file(str(path), 0x40000000, 7, ctypes.byref(attributes), 1, 0x80, None)
+            if handle == ctypes.c_void_p(-1).value:
+                raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            return open_osfhandle(handle, os.O_WRONLY | os.O_BINARY)
+        except OSError:
+            self.close(handle)
+            path.unlink(missing_ok=True)
+            raise
+
     def protect(self, path, *, directory=False):
+        if directory and self.create_private_directory(path, existing_ok=True):
+            return
+        self.protect_existing(path, directory=directory)
+
+    def protect_existing(self, path, *, directory=False):
         ctypes = self.ctypes
         from ctypes import wintypes as win
 
         with self.descriptor(directory) as descriptor:
-            if directory:
-                attributes = self.attributes(ctypes.sizeof(self.attributes), descriptor, False)
-                if self.create_directory(str(path), ctypes.byref(attributes)):
-                    return
-                error = ctypes.get_last_error()
-                if error != 183:  # ERROR_ALREADY_EXISTS
-                    raise ctypes.WinError(error)
             self.validate(path, directory=directory)
             # MAXIMUM_ALLOWED prevents SetSecurityInfo from propagating the new ACL to existing children.
             # For a file, only request security and attribute access alongside the open temporary write handle.
-            access = 0x02000000 if directory else 0x000E0080
+            access = 0x02000000 if directory else self.ACL_WRITE_ACCESS | self.FILE_READ_ATTRIBUTES
             with self.checked_handle(path, access, directory=directory) as handle:
                 owner = ctypes.c_void_p()
                 dacl = ctypes.c_void_p()
@@ -192,6 +226,48 @@ class WindowsCredentialStore:
                 error = self.set_security(handle, 1, 0x80000005, owner, None, dacl, None)
                 if error:
                     raise ctypes.WinError(error)
+
+    def require_access(self, path, access, *, directory=False):
+        # OPEN_EXISTING asks the kernel to check the current token without changing the path.
+        with self.checked_handle(path, access | self.FILE_READ_ATTRIBUTES, directory=directory):
+            pass
+
+    def require_replace_access(self, path):
+        try:
+            self.require_access(path, self.DELETE)
+        except OSError as exc:
+            if getattr(exc, 'winerror', None) != 5:  # ERROR_ACCESS_DENIED
+                raise
+            self.require_access(path.parent, self.FILE_DELETE_CHILD, directory=True)
+
+    def require_host_acl_copy(self, paths):
+        if not paths:
+            return
+        # WRITE_OWNER alone does not grant the right to assign every original owner/group.
+        # Check the assignment on an empty scratch file without copying the original DACL.
+        with tempfile.TemporaryDirectory(prefix='aivision-acl-probe-') as temp:
+            probe = Path(temp) / 'owner-check'
+            os.close(self.create_private_file(probe))
+            with self.checked_handle(probe, self.WRITE_OWNER | self.FILE_READ_ATTRIBUTES) as handle:
+                for path in paths:
+                    with self.file_security(path) as (owner, group, _, _):
+                        error = self.set_security(handle, 1, self.OWNER_GROUP, owner, group, None, None)
+                    if error:
+                        raise self.ctypes.WinError(error)
+
+    @staticmethod
+    def codex_hook_directories(hook_path):
+        hooks = hook_path.parent
+        return hooks.parent.parent, hooks.parent, hooks
+
+    def missing_directories(self, directory):
+        missing = []
+        while not self.validate(directory, directory=True):
+            if directory == directory.parent:
+                raise FileNotFoundError(directory)
+            missing.append(directory)
+            directory = directory.parent
+        return directory, tuple(reversed(missing))
 
     def validate(self, path, *, directory=False):
         attributes = self.get_attributes(str(path))
@@ -292,11 +368,10 @@ class WindowsCredentialStore:
                     or not self.validate(self.managed, directory=True) or path.parent != self.managed):
                 raise OSError('Managed directory changed')
             existing = self.validate(path)
-            fd, name = tempfile.mkstemp(dir=self.managed)
-            temporary = Path(name)
+            staged = self.managed / f'.aivision-{uuid4().hex}'
+            fd = self.create_private_file(staged)
+            temporary = staged
             with os.fdopen(fd, 'wb') as stream:
-                # Keep bytes out of the file until it has its own protected ACL.
-                self.protect(temporary)
                 stream.write(content)
             if preserve_acl and existing:
                 # Preserve the original ACL on the staged file before the rename.
@@ -330,6 +405,33 @@ def check_windows_codex_storage(managed):
     store.require_ntfs(store.require_trusted_profile())
 
 
+def check_windows_codex_write_access(managed, hook_path, host_paths, *, additional_files=()):
+    store = WindowsCredentialStore(managed)
+    protected_dirs = (managed.parent, managed, *store.codex_hook_directories(hook_path))
+    parent, missing = store.missing_directories(hook_path.parent)
+    if missing and parent not in protected_dirs:
+        store.require_access(parent, store.FILE_ADD_SUBDIRECTORY, directory=True)
+    for directory in protected_dirs:
+        if directory not in missing:
+            store.require_access(directory, store.ACL_WRITE_ACCESS, directory=True)
+    managed_files = windows_managed_paths(managed, (*WINDOWS_CREDENTIAL_FILES, *additional_files), include_backups=True)
+    for path in managed_files:
+        if store.validate(path):
+            store.require_access(path, store.ACL_WRITE_ACCESS)
+    # The managed directories are created or protected before staging files. The host
+    # profile keeps its own ACL, so check the rights on the original destinations.
+    profile = managed.parent.parent
+    to_preserve = []
+    if host_paths and profile not in missing:
+        store.require_access(profile, store.FILE_ADD_FILE, directory=True)
+        for path in host_paths:
+            if store.validate(path):
+                store.require_replace_access(path)
+                if path.name in ('config.toml', 'hooks.json'):
+                    to_preserve.append(path)
+    store.require_host_acl_copy(to_preserve)
+
+
 def require_windows_codex_files(store, additional_files, *, include_backups):
     managed = store.managed
     credentials = windows_managed_paths(managed, WINDOWS_CREDENTIAL_FILES, include_backups=include_backups)
@@ -345,17 +447,23 @@ def check_windows_saved_credentials(managed, *, additional_files=(), include_bac
 
 def prepare_windows_credentials(managed, *, additional_files=(), protect_parent=False):
     security = WindowsCredentialStore(managed)
-    security.validate(managed.parent, directory=True)
-    managed.parent.mkdir(parents=True, exist_ok=True)
-    security.validate(managed.parent, directory=True)
-    security.validate(managed, directory=True)
     paths = windows_managed_paths(managed, (*WINDOWS_CREDENTIAL_FILES, *additional_files), include_backups=True)
-    security.require_ntfs(managed.parent)
     if protect_parent:
-        security.require_trusted_profile()
+        security.require_ntfs(security.require_trusted_profile())
         require_windows_codex_files(security, additional_files, include_backups=True)
-        security.protect(managed.parent, directory=True)
-    security.protect(managed, directory=True)
+        _, missing = security.missing_directories(managed)
+        for directory in (managed.parent, managed):
+            if directory not in missing:
+                security.protect_existing(directory, directory=True)
+        for directory in missing:
+            security.create_private_directory(directory)
+    else:
+        security.validate(managed.parent, directory=True)
+        managed.parent.mkdir(parents=True, exist_ok=True)
+        security.validate(managed.parent, directory=True)
+        security.validate(managed, directory=True)
+        security.require_ntfs(managed.parent)
+        security.protect(managed, directory=True)
     for path in paths:
         if security.validate(path):
             security.protect(path)
