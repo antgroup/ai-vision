@@ -71,6 +71,10 @@ test("recorded artifact URLs preserve signatures and reject filtered or unsafe s
     module.exports.traceArtifactMediaParts({
       artifacts: [
         { id: "opaque", download_url: "https://files.example/report.pdf" },
+        {
+          mime_type: "application/octet-stream",
+          url: "https://files.example/other.pdf",
+        },
       ],
     }),
     [
@@ -78,6 +82,11 @@ test("recorded artifact URLs preserve signatures and reject filtered or unsafe s
         kind: "media",
         mime: "application/pdf",
         source: "https://files.example/report.pdf",
+      },
+      {
+        kind: "media",
+        mime: "application/pdf",
+        source: "https://files.example/other.pdf",
       },
     ]
   )
@@ -88,6 +97,20 @@ test("recorded artifact URLs preserve signatures and reject filtered or unsafe s
       url: "https://example.test/status",
     }),
     null
+  )
+  assert.equal(
+    project({ download_url: "https://files.example/report.pdf" }),
+    null
+  )
+  assert.deepEqual(
+    project({ type: "file", download_url: "https://files.example/report.pdf" }),
+    [
+      {
+        kind: "media",
+        mime: "application/pdf",
+        source: "https://files.example/report.pdf",
+      },
+    ]
   )
 })
 

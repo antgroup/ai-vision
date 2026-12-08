@@ -31,6 +31,15 @@ const powerpointMime = "application/vnd.ms-powerpoint"
 const powerpointOpenXmlMime =
   "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 const artifactFields = ["artifacts", "attachments", "files"] as const
+const artifactTypes = new Set([
+  "aivision_attachment",
+  "attachment",
+  "artifact",
+  "document",
+  "file",
+  "input_file",
+  "output_file",
+])
 const fileMimes = new Map([
   ["pdf", "application/pdf"],
   ["html", "text/html"],
@@ -72,7 +81,8 @@ function isFiltered(value: unknown): boolean {
 function recordedFileMime(
   block: Record<string, unknown>,
   descriptor: Record<string, unknown> | undefined,
-  name: string | undefined
+  name: string | undefined,
+  fromArtifactField: boolean
 ): string | undefined {
   for (const field of [block, descriptor]) {
     const mime = [
@@ -93,10 +103,16 @@ function recordedFileMime(
         return format
     }
   }
-  const extension = /\.([^.]+)$/.exec(name ?? "")?.[1].toLowerCase()
-  if (extension) return fileMimes.get(extension)
   if (block.type === "powerpoint") return powerpointOpenXmlMime
   if (block.type === "pdf") return "application/pdf"
+  // Match content classification: an arbitrary metadata URL is not a file.
+  if (
+    fromArtifactField ||
+    (typeof block.type === "string" && artifactTypes.has(block.type))
+  ) {
+    const extension = /\.([^.]+)$/.exec(name ?? "")?.[1].toLowerCase()
+    if (extension) return fileMimes.get(extension)
+  }
 }
 
 /** Only explicit SDK blocks and typed data are interpreted. Unknown blocks stay visible. */
@@ -222,13 +238,15 @@ export function traceMediaParts(
       descriptor?.download_url ??
       descriptor?.downloadUrl ??
       (fromArtifactField ? block.url : undefined)
-    const recordedUrl = typeof source === "string" ? source : downloadUrl
+    const sourcePresent = typeof source === "string" && source.trim() !== ""
+    const recordedUrl = sourcePresent ? source : downloadUrl
     const recordedMime =
       typeof recordedUrl === "string"
         ? recordedFileMime(
             block,
             descriptor,
-            fileName ?? tracePreviewFileName(recordedUrl)
+            fileName ?? tracePreviewFileName(recordedUrl),
+            fromArtifactField
           )
         : undefined
     const powerpoint =
@@ -237,8 +255,7 @@ export function traceMediaParts(
       typeof recordedUrl === "string" &&
       recordedMime &&
       (powerpoint || supported.test(recordedMime)) &&
-      (typeof source !== "string" ||
-        (powerpoint && !(typeof mime === "string" && supported.test(mime))))
+      (!sourcePresent || typeof mime !== "string" || !supported.test(mime))
     ) {
       found = true
       if (
