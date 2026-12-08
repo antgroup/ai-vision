@@ -481,7 +481,7 @@ def probe(cli, dist, npm_prefix, desktop_host):
             if npm_prefix is not None:
                 profile_sddl = seed_inherited_windows_acls(native, managed, env, root)
                 host_configs = (native / 'config.toml', native / 'hooks.json')
-                host_acls = windows_acls(host_configs, env, root)['entries']
+                host_acls = windows_acls(host_configs, root)['entries']
                 # A failed artifact check happens after the synthetic grant is
                 # saved but before installation confirmation removes the pending file.
                 collector.hook = b"fixture that fails artifact validation"
@@ -505,7 +505,7 @@ def probe(cli, dist, npm_prefix, desktop_host):
                 host_backups = tuple(path.with_name(path.name + '.aivision-backup') for path in host_configs)
                 credential_paths = (managed, ingest, cache, *backups, *host_backups)
                 assert_private_windows_acls(credential_paths, root)
-                require(windows_acls(host_configs, env, root)['entries'] == host_acls,
+                require(windows_acls(host_configs, root)['entries'] == host_acls,
                         'Windows credential ACL', 'onboarding changed existing Codex config ACLs')
                 require(not pending.exists(), "Windows credential ACL", "confirmed install left the pending grant")
             status = json.loads(execute("installer status", [sys.executable, str(PLUGINS / "scripts/connect"),
