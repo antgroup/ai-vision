@@ -177,14 +177,14 @@ def seed_inherited_windows_acls(native, managed, env, cwd):
 def seed_writable_hook_acls(paths, env, cwd):
     icacls = Path(env["SYSTEMROOT"]) / "System32/icacls.exe"
     for path in paths:
-        execute("grant modify on the synthetic hook install", [str(icacls), str(path), "/grant:r",
-                f"*{WINDOWS_BUILTIN_USERS}:M"], env, cwd)
+        execute("grant full control on the synthetic hook install", [str(icacls), str(path), "/grant:r",
+                f"*{WINDOWS_BUILTIN_USERS}:F"], env, cwd)
     entries = windows_acls(paths, cwd)["entries"]
     require(len(entries) == len(paths), "Windows hook ACL fixture", "unexpected number of inspected paths")
     for entry in entries:
         require(any(rule["sid"] == WINDOWS_BUILTIN_USERS and not rule["inherited"] and rule["access"] == "Allow"
-                    and rule["read"] and rule["write"] for rule in entry["rules"]),
-                "Windows hook ACL fixture", "the synthetic artifact lacks an explicit group modify rule")
+                    and rule["rights"] == "FullControl" and rule["read"] and rule["write"] for rule in entry["rules"]),
+                "Windows hook ACL fixture", "the synthetic artifact lacks an explicit group FullControl rule")
 
 
 def assert_same_host_acls(paths, original, cwd):
@@ -525,6 +525,12 @@ def probe(cli, dist, npm_prefix, desktop_host):
                 hook_paths = (versions, version_root, version_hooks, version_hooks / "cdxhooks.exe")
                 assert_private_windows_acls(hook_paths, root)
                 seed_writable_hook_acls(hook_paths, env, root)
+                before_rejection = collector.counts
+                execute("reject the synthetic shared hook tree", reinstall, env, root,
+                        expected_failure="Windows Codex requires private hook directories")
+                require(collector.counts == before_rejection and not pending.exists(), "Windows hook ACL fixture",
+                        "rejecting the shared hook tree changed authorization or telemetry state")
+                versions.rename(root / "Retired fixture hook versions")
                 collector.token_lifetime = 1
             execute("repeat installer", reinstall, env, root)
             collector.token_lifetime = 3600
@@ -595,6 +601,7 @@ def probe(cli, dist, npm_prefix, desktop_host):
                     "preflight_read_only": True, "credential_verified": True,
                     "private_credential_acls_verified": npm_prefix is not None,
                     "private_versioned_hook_acls_verified": npm_prefix is not None,
+                    "shared_hook_tree_rejected_before_authorization": npm_prefix is not None,
                     "turn_completed": True, "stop_hook_notification_verified": desktop_host is not None}
 
 

@@ -947,13 +947,20 @@ def install(args):
         for path in host_files | host_backups:
             host_writer.validate(path)
         hook_store = config.WindowsCredentialStore(version_dir)
-        hook_store.protect(version_root.parent, directory=True)
-        hook_store.protect(version_root, directory=True)
-        created = not hook_store.validate(version_dir, directory=True)
-        hook_store.protect(version_dir, directory=True)
-        hook_path = version_dir / item['target_filename']
-        if hook_store.validate(hook_path):
-            hook_store.protect(hook_path)
+        try:
+            for directory in (version_root.parent, version_root):
+                if hook_store.validate(directory, directory=True):
+                    hook_store.require_trusted(directory, directory=True)
+                hook_store.protect(directory, directory=True)
+            created = not hook_store.validate(version_dir, directory=True)
+            if not created:
+                hook_store.require_trusted(version_dir, directory=True)
+            hook_store.protect(version_dir, directory=True)
+            hook_path = version_dir / item['target_filename']
+            hook_store.validate(hook_path)
+        except OSError:
+            raise ConnectError('Windows Codex requires private hook directories. Move the existing AI Vision '
+                               'versions directory aside or select a private Codex home, then rerun connect.') from None
     else:
         created = not version_dir.exists()
     token, authorization = install_authorization(args, base, managed)

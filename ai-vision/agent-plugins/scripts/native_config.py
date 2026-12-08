@@ -39,6 +39,10 @@ class WindowsCredentialStore:
     PROTECTED_DACL = 0x80000000
     UNPROTECTED_DACL = 0x20000000
     DACL_PROTECTED = 0x1000
+    # Generic write/all, delete, change permissions/owner, and NTFS write/delete-child rights.
+    MUTATING_ACCESS = 0x500D0156
+    # Ancestors may allow creating siblings. Reject rights that can replace this path.
+    REPLACING_ACCESS = 0x100D0040
 
     def __init__(self, managed):
         import ctypes
@@ -81,7 +85,7 @@ class WindowsCredentialStore:
         token = win.HANDLE(-4)
         token_info = api(security, 'GetTokenInformation', win.BOOL, win.HANDLE, win.DWORD,
                          pointer, win.DWORD, win.PDWORD)
-        convert_sid = api(security, 'ConvertSidToStringSidW', win.BOOL, pointer, ptr(win.LPWSTR))
+        self.convert_sid = api(security, 'ConvertSidToStringSidW', win.BOOL, pointer, ptr(win.LPWSTR))
         self.make_descriptor = api(security, 'ConvertStringSecurityDescriptorToSecurityDescriptorW', win.BOOL,
                                    win.LPCWSTR, win.DWORD, ptr(pointer), win.PDWORD)
         self.get_dacl = api(security, 'GetSecurityDescriptorDacl', win.BOOL,
@@ -89,6 +93,7 @@ class WindowsCredentialStore:
         self.get_owner = api(security, 'GetSecurityDescriptorOwner', win.BOOL, pointer, ptr(pointer), ptr(win.BOOL))
         self.get_security = api(security, 'GetSecurityInfo', win.DWORD, win.HANDLE, win.DWORD, win.DWORD,
                                 ptr(pointer), ptr(pointer), ptr(pointer), ptr(pointer), ptr(pointer))
+        self.get_ace = api(security, 'GetAce', win.BOOL, pointer, win.DWORD, ptr(pointer))
         self.get_descriptor_control = api(security, 'GetSecurityDescriptorControl', win.BOOL,
                                           pointer, ptr(win.WORD), win.PDWORD)
         self.set_security = api(security, 'SetSecurityInfo', win.DWORD, win.HANDLE, win.DWORD, win.DWORD,
@@ -100,14 +105,21 @@ class WindowsCredentialStore:
         required = win.DWORD()
         token_info(token, 1, None, 0, ctypes.byref(required))  # TokenUser
         data = ctypes.create_string_buffer(required.value)
+        if not required.value or not token_info(token, 1, data, required, ctypes.byref(required)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        self.user_sid = self.sid_string(TokenUser.from_buffer(data).sid)
+
+    def sid_string(self, pointer):
+        ctypes = self.ctypes
+        from ctypes import wintypes as win
+
         sid = win.LPWSTR()
-        if (not required.value or not token_info(token, 1, data, required, ctypes.byref(required))
-                or not convert_sid(TokenUser.from_buffer(data).sid, ctypes.byref(sid))):
+        if not self.convert_sid(pointer, ctypes.byref(sid)):
             raise ctypes.WinError(ctypes.get_last_error())
         try:
-            self.user_sid = sid.value
+            return sid.value
         finally:
-            self.free(ctypes.cast(sid, pointer))
+            self.free(ctypes.cast(sid, ctypes.c_void_p))
 
     @contextmanager
     def descriptor(self, directory):
@@ -191,28 +203,63 @@ class WindowsCredentialStore:
         check_windows_credentials_attributes(attributes, links, directory)
         return True
 
-    def copy_file_acl(self, source, destination):
+    @contextmanager
+    def file_security(self, path, *, directory=False):
         ctypes = self.ctypes
-        from ctypes import wintypes as win
 
         owner, group, dacl, descriptor = (ctypes.c_void_p() for _ in range(4))
-        flags = self.OWNER_GROUP_DACL
-        with self.checked_handle(source, 0x00020080) as handle:  # READ_CONTROL | FILE_READ_ATTRIBUTES
-            error = self.get_security(handle, 1, flags, ctypes.byref(owner), ctypes.byref(group),
+        # READ_CONTROL | FILE_READ_ATTRIBUTES
+        with self.checked_handle(path, 0x00020080, directory=directory) as handle:
+            error = self.get_security(handle, 1, self.OWNER_GROUP_DACL, ctypes.byref(owner), ctypes.byref(group),
                                       ctypes.byref(dacl), None, ctypes.byref(descriptor))
         if error:
             raise ctypes.WinError(error)
         try:
+            yield owner, group, dacl, descriptor
+        finally:
+            self.free(descriptor)
+
+    def require_trusted(self, path, *, directory=False, ancestor=False):
+        """Reject objects that another unprivileged user could have opened for mutation."""
+        ctypes = self.ctypes
+        trusted = {
+            self.user_sid,
+            'S-1-5-18',  # SYSTEM
+            'S-1-5-32-544',  # Administrators
+            'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',  # TrustedInstaller
+        }
+        unsafe_rights = self.REPLACING_ACCESS if ancestor else self.MUTATING_ACCESS
+        with self.file_security(path, directory=directory) as (owner, _, dacl, _):
+            if not owner or self.sid_string(owner) not in trusted or not dacl:
+                raise OSError('Windows storage is not owned by a trusted account')
+            # ACL header's AceCount field is a WORD at offset four.
+            ace_count = ctypes.c_uint16.from_address(dacl.value + 4).value
+            for index in range(ace_count):
+                ace = ctypes.c_void_p()
+                if not self.get_ace(dacl, index, ctypes.byref(ace)):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                ace_type, ace_flags = (ctypes.c_uint8.from_address(ace.value + offset).value for offset in (0, 1))
+                if ace_flags & 0x08 or ace_type == 1:  # Inherit-only or ACCESS_DENIED_ACE
+                    continue
+                if ace_type != 0:  # ACCESS_ALLOWED_ACE
+                    raise OSError('Windows storage has an unsupported ACL entry')
+                rights = ctypes.c_uint32.from_address(ace.value + 4).value
+                if rights & unsafe_rights and self.sid_string(ace.value + 8) not in trusted:
+                    raise OSError('Windows storage grants write access to another account')
+
+    def copy_file_acl(self, source, destination):
+        ctypes = self.ctypes
+        from ctypes import wintypes as win
+
+        with self.file_security(source) as (owner, group, dacl, descriptor):
             control, revision = win.WORD(), win.DWORD()
             if not self.get_descriptor_control(descriptor, ctypes.byref(control), ctypes.byref(revision)):
                 raise ctypes.WinError(ctypes.get_last_error())
             inheritance = self.PROTECTED_DACL if control.value & self.DACL_PROTECTED else self.UNPROTECTED_DACL
             with self.checked_handle(destination, 0x000E0080) as handle:
-                error = self.set_security(handle, 1, flags | inheritance, owner, group, dacl, None)
+                error = self.set_security(handle, 1, self.OWNER_GROUP_DACL | inheritance, owner, group, dacl, None)
             if error:
                 raise ctypes.WinError(error)
-        finally:
-            self.free(descriptor)
 
     def atomic_write(self, path, content, mode=0o600, *, preserve_acl=False):
         temporary = None
@@ -255,6 +302,13 @@ def prepare_windows_credentials(managed, *, additional_files=(), protect_parent=
     paths = [managed / name for name in (*names, *(name + '.aivision-backup' for name in names))]
     security.require_ntfs()
     if protect_parent:
+        profile = managed.parent.parent
+        for ancestor in reversed(profile.parents):
+            security.require_trusted(ancestor, directory=True, ancestor=True)
+        security.require_trusted(profile, directory=True)
+        security.require_trusted(managed.parent, directory=True)
+        if security.validate(managed, directory=True):
+            security.require_trusted(managed, directory=True)
         security.protect(managed.parent, directory=True)
     security.protect(managed, directory=True)
     for path in paths:
