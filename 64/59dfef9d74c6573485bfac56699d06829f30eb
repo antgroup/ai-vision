@@ -4,8 +4,10 @@ ai-vision/aivision-py-be/apps/core/tests/test_trace_content_filter.py
 ai-vision/aivision-py-be/apps/core/trace_query/content.py
   s_68f3f4759d36d1::t_d2f8fa68bf75ac 114,121,323-327,332-334,337-345,347-358,360-361,363,370,378,382,386-389,394-395,398,401-415,422-425,433-434,436-438,440,442
   s_68f3f4759d36d1::t_f725781ffd35e9 311-322,346,372-375,435
+  s_68f3f4759d36d1::t_be77258f7a9882 328,335-336
 ai-vision/aivision-py-be/apps/core/trace_query/semantics/observations.py
   s_68f3f4759d36d1::t_27ffbdacb8128b 142-153,157,159-160
+  s_68f3f4759d36d1::t_be77258f7a9882 139-141,154-156,158,198
 ai-vision/aivision-py-be/apps/core/trace_query/native_query.py
   s_68f3f4759d36d1::t_d2f8fa68bf75ac 12,437
 ---
@@ -23,5 +25,9 @@ ai-vision/aivision-py-be/apps/core/trace_query/native_query.py
       },
       "human_author": "chuixue <2960494764@qq.com>"
     }
+  },
+  "trace_turns": {
+    "t_93b66a39fe46d4": 1017,
+    "t_be77258f7a9882": 1017
   }
 }
