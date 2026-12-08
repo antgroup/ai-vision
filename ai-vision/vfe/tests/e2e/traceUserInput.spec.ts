@@ -245,6 +245,67 @@ test("Langfuse content shortcuts reveal an observation or open trace-level IO", 
   expect(unexpected).toEqual([])
 })
 
+test("Langfuse opens the recorded MCP result when execute_tool is explicit", async ({
+  page,
+}) => {
+  const root = lfDetail.observations[0]
+  const toolOutput = "Recorded Langfuse MCP result"
+  const observation = {
+    ...root,
+    id: "openinference-mcp",
+    name: "Read incident evidence",
+    type: "TOOL",
+    parentObservationId: root.id,
+    output: toolOutput,
+    metadata: {
+      attributes: {
+        "openinference.span.kind": "MCP",
+        "gen_ai.operation.name": "execute_tool",
+      },
+    },
+  }
+  const legacyChat = {
+    ...root,
+    id: "legacy-chat",
+    parentObservationId: root.id,
+    type: "GENERATION",
+    metadata: { attributes: { "gen_ai.operation.name": "execute_tool" } },
+  }
+  const normalizedChat = {
+    ...legacyChat,
+    id: "normalized-chat",
+    metadata: {
+      attributes: {
+        ...legacyChat.metadata.attributes,
+        "aivision.normalization.sources": {
+          "gen_ai.operation.name": "langfuse.observation.type",
+        },
+      },
+    },
+  }
+  await prepare(page)
+  const { unexpected, observationRequests } = await sharedLangfuseTrace(
+    page,
+    {
+      ...lfDetail,
+      observations: [root, observation, legacyChat, normalizedChat],
+    },
+    "&content_types=mcp"
+  )
+  const index = page.getByTestId("trace-content-index")
+  await expect(
+    index.getByRole("button", { name: "Jump to Conversation (1 span)" })
+  ).toBeVisible()
+  const shortcut = index.getByRole("button", { name: "Jump to MCP (1 span)" })
+  await expect(shortcut).toHaveAttribute("data-list-content-match", "true")
+  await shortcut.click()
+  await expect(page.getByText(toolOutput, { exact: true })).toBeVisible()
+  expect(observationRequests).toEqual([
+    "/api/v1/share/observations/openinference-mcp",
+  ])
+  expect(unexpected).toEqual([])
+})
+
 test("Langfuse content shortcuts prefer a trace-level match in the selected direction", async ({
   page,
 }) => {

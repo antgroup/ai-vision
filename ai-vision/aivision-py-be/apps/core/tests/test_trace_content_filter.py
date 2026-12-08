@@ -281,6 +281,47 @@ class TraceContentMatchingTests(SimpleTestCase):
 
 
 class LangfuseContentPaginationTests(SimpleTestCase):
+    def test_lists_mcp_tool_with_explicit_operation_without_overriding_conversation_precedence(self):
+        provider = LangfuseTraceProvider()
+        traces = {
+            "mcp-tool": {"type": "TOOL", "metadata": {"attributes": {
+                "openinference.span.kind": "MCP", "gen_ai.operation.name": "execute_tool",
+            }}},
+            "plain-tool": {"type": "GENERATION", "metadata": {"attributes": {
+                "gen_ai.operation.name": "execute_tool",
+            }}},
+            "normalized-chat": {"type": "GENERATION", "metadata": {"attributes": {
+                "gen_ai.operation.name": "execute_tool",
+                "aivision.normalization.sources": {"gen_ai.operation.name": "langfuse.observation.type"},
+            }}},
+            "mcp-name": {"type": "TOOL", "metadata": {"attributes": {
+                "agentic.tool.raw_name": " ", "gen_ai.tool.name": "mcp__filesystem__read",
+            }}},
+        }
+
+        def respond(request):
+            path = request.url.path
+            if path == "/api/public/traces":
+                return Response(200, json={"data": [{"id": identifier} for identifier in traces],
+                                           "meta": {"totalItems": len(traces)}})
+            identifier = path.rsplit("/", 1)[-1]
+            return Response(200, json={"id": identifier, "observations": [traces[identifier]]})
+
+        client = AsyncClient(transport=MockTransport(respond))
+        with patch("apps.core.views.get_langfuse_auth_header", return_value={}), patch(
+            "apps.core.trace_query.langfuse.provider.httpx.AsyncClient", return_value=client,
+        ):
+            result = provider._list_traces_by_content(
+                {"host": "https://langfuse.test"}, {},
+                content=parse_content_filter({"content_types": "mcp,conversation", "content_mode": "any"}),
+                allow_media=False, page=1, limit=10, keyword="", tags=[], trace_id=None,
+            )
+        self.assertEqual(result["data"], [
+            {"id": "mcp-tool", "matchedContentTypes": ["mcp"]},
+            {"id": "normalized-chat", "matchedContentTypes": ["conversation"]},
+            {"id": "mcp-name", "matchedContentTypes": ["mcp"]},
+        ])
+
     def test_complete_scan_finds_a_match_on_second_provider_page(self):
         provider = LangfuseTraceProvider()
         previous = [{"id": f"earlier-{i}", "input": "other"} for i in range(100)]

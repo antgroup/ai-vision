@@ -158,11 +158,24 @@ function langfuseContentAttributes(record: { metadata?: unknown }) {
   }
 }
 
+function langfuseContentSearchAttributes(record: { metadata?: unknown }) {
+  const attributes = langfuseContentAttributes(record)
+  // An explicit execute_tool operation resolves the general kind to TOOL.
+  // Keep original MCP evidence alongside it for the content shortcut.
+  const isMcp = [
+    "type" in record ? record.type : undefined,
+    attributes["langfuse.observation.type"],
+    attributes["gen_ai.span.kind"],
+    attributes["openinference.span.kind"],
+  ].some((kind) => typeof kind === "string" && kind.toUpperCase() === "MCP")
+  return isMcp ? { ...attributes, "agentic.tool.type": "mcp" } : attributes
+}
+
 function observationContentSources(trace: LangfuseTraceDetail) {
   return traceContentSources(
     (trace.observations ?? []).map((observation) => {
       const { input, output, type } = observation
-      const attributes = langfuseContentAttributes(observation)
+      const attributes = langfuseContentSearchAttributes(observation)
       return {
         trace_id: trace.id,
         span_id: observation.id,
@@ -174,9 +187,6 @@ function observationContentSources(trace: LangfuseTraceDetail) {
             attributes["gen_ai.span.kind"] ??
             attributes["openinference.span.kind"] ??
             type,
-          ...(type?.toUpperCase() === "MCP"
-            ? { "agentic.tool.type": "mcp" }
-            : {}),
           "langfuse.observation.input": input,
           "langfuse.observation.output": output,
         },
@@ -311,7 +321,7 @@ export function TraceDetailPanel({
           span_id: visibleTrace.id,
           name: visibleTrace.name ?? "",
           attributes: {
-            ...langfuseContentAttributes(visibleTrace),
+            ...langfuseContentSearchAttributes(visibleTrace),
             "input.value": visibleTrace.input,
             "output.value": visibleTrace.output,
           },

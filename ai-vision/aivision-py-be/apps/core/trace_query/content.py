@@ -344,18 +344,23 @@ def _operation_types(observation: dict, attrs: dict, io_values: dict, *,
         # Match traceContentSources' reported kind and its separate MCP detector.
         # The canonical observation type can be synthesized for token accounting.
         kinds = {reported_kind}
-        raw_tool = (_trimmed_text(attrs.get("agentic.tool.raw_name"))
-                    or _trimmed_text(attrs.get("gen_ai.tool.name")))
-        mcp_tool = (
-            _trimmed_text(attrs.get("agentic.tool.type")).lower() == "mcp"
-            or _trimmed_text(attrs.get("gen_ai.span.kind")).upper() == "MCP"
-            or raw_tool.startswith("mcp__")
-        )
     else:
         kinds = {str(value).upper() for value in (
             observation.get("type"), attrs.get("gen_ai.span.kind"), attrs.get("openinference.span.kind"),
             attrs.get("langfuse.observation.type"),
         )}
+    if drawer_evidence:
+        raw_tool = (_trimmed_text(attrs.get("agentic.tool.raw_name"))
+                    or _trimmed_text(attrs.get("gen_ai.tool.name")))
+        # A Langfuse operation can identify the generic TOOL kind while an
+        # original instrumented kind still identifies the MCP specialization.
+        mcp_tool = (
+            _trimmed_text(attrs.get("agentic.tool.type")).lower() == "mcp"
+            or _trimmed_text(attrs.get("gen_ai.span.kind")).upper() == "MCP"
+            or raw_tool.startswith("mcp__")
+            or langfuse_io and "MCP" in kinds
+        )
+    else:
         raw_tool = _text_field(attrs, ("agentic.tool.raw_name", "gen_ai.tool.name"))
         mcp_tool = ("MCP" in kinds or str(attrs.get("agentic.tool.type", "")).lower() == "mcp"
                     or raw_tool.strip().startswith("mcp__"))
