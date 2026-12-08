@@ -795,10 +795,12 @@ export function IOSection({
   const showFormatted = !isCollapsed && viewMode === "formatted"
   const mediaOutput =
     showFormatted && variant === "output" ? mediaOutputValue(data) : null
-  const directMedia =
-    showFormatted && (mediaOutput !== null || traceMediaParts(data) !== null)
-  const artifacts =
-    showFormatted && !directMedia ? traceArtifactMediaParts(data) : []
+  const directMedia = showFormatted
+    ? traceMediaParts(mediaOutput ?? data)
+    : null
+  const artifacts = showFormatted
+    ? traceArtifactMediaParts(data, directMedia ?? undefined)
+    : []
   const isOutput = variant === "output"
   const isStructuredObject = typeof data === "object" && data !== null
   const rawContent = extractContent(data, variant)

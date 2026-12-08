@@ -367,6 +367,62 @@ test("Langfuse PDF shortcuts open matched metadata and wrapped file actions", as
   expect(requests).toEqual([metadataUrl, artifactUrl])
 })
 
+test("Langfuse renders nested file actions alongside direct media once per recorded source", async ({
+  page,
+}) => {
+  const directUrl = "https://media.example/direct.pdf"
+  const nestedUrl = "https://media.example/nested.pdf"
+  const requests: string[] = []
+  await prepare(page)
+  await page.context().route("https://media.example/**", (route) => {
+    requests.push(route.request().url())
+    return route.fulfill({
+      contentType: "application/pdf",
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: readFileSync(
+        new URL("../fixtures/trace-media/sample.pdf", import.meta.url)
+      ),
+    })
+  })
+  await sharedLangfuseTrace(page, {
+    ...lfDetail,
+    observations: [
+      {
+        ...lfDetail.observations[0],
+        output: [
+          {
+            type: "image_url",
+            image_url: { url: "https://media.example/preview.png" },
+          },
+          { type: "file", download_url: directUrl },
+          {
+            result: {
+              artifacts: [
+                { download_url: directUrl },
+                { download_url: nestedUrl },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  })
+  await page
+    .getByTestId("trace-content-index")
+    .getByRole("button", { name: "Jump to PDF (1 span)" })
+    .click()
+  const file = (name: string) => page.getByRole("group", { name })
+  await expect(file("preview.png")).toBeVisible()
+  await expect(file("direct.pdf")).toHaveCount(1)
+  const nested = file("nested.pdf")
+  const load = nested.getByRole("button", { name: "Load media" })
+  await expect(load).toBeVisible()
+  expect(requests).toEqual([])
+  await load.click()
+  await expect(nested.getByText("1 / 2")).toBeVisible()
+  expect(requests).toEqual([nestedUrl])
+})
+
 for (const listFiltered of [false, true]) {
   test(`Langfuse PDF shortcuts cycle through the trace and observation when ${listFiltered ? "filtered to output" : "unfiltered"}`, async ({
     page,
