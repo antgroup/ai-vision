@@ -1,0 +1,53 @@
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_1c6e6d51e46490::t_b580c940255363 2682,2685-2686
+ai-vision/aivision-py-be/apps/core/management/commands/configure_third_party_agents.py
+  s_1c6e6d51e46490::t_80f114383a8088 32,59
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_1c6e6d51e46490::t_b580c940255363 2640,2643
+  s_1c6e6d51e46490::t_a6a2b478703915 2644
+ai-vision/vfe/src/components/agents/guidance/localizeGuideSections.ts
+  s_1c6e6d51e46490::t_4aabcf224fce79 16-19,33-36,42-43
+  s_1c6e6d51e46490::t_ec910a714c20ba 2,14-15,20-32,37-41,44-47,132,137
+ai-vision/vfe/src/pages/AgentsPage.tsx
+  s_1c6e6d51e46490::t_4508080bfc24ad 58,75,860,1089-1090,1185-1186,1191,1201,1233,1247
+  s_1c6e6d51e46490::t_4aabcf224fce79 1234-1246
+  s_1c6e6d51e46490::t_b580c940255363 848
+  s_1c6e6d51e46490::t_a6a2b478703915 856-859,866
+  s_1c6e6d51e46490::t_03210f10a14d4b 861
+ai-vision/vfe/tests/e2e/agentApplicationConnection.spec.ts
+  s_1c6e6d51e46490::t_16ee833546ed48 202-206,209-210,221-225,233-237
+  s_1c6e6d51e46490::t_7689037e780daf 9,11-15,35-36,40-41,46-57,77-92,95-99,112,123-124,153-160,180-190,192-193,198,207-208,211,218-220,226,231-232,238-239,243
+  s_1c6e6d51e46490::t_03210f10a14d4b 37-39,42-45,93-94,194-197,199-201,212-217,227-230,240-242
+  s_1c6e6d51e46490::t_a6a2b478703915 191
+  s_1c6e6d51e46490::t_3ca0caf06e4002 244
+ai-vision/aivision-py-be/apps/core/tests/test_third_party_onboarding.py
+  s_1c6e6d51e46490::t_80f114383a8088 235-243,280-282
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_1c6e6d51e46490::t_b580c940255363 2640,2643-2644
+ai-vision/vfe/tests/cliOnboarding.test.ts
+  s_1c6e6d51e46490::t_acf047bb33582f 7,300-301,306-325,343,346,517,520-523,525-531,537,544,546,555,559-564,568-571,575
+  s_1c6e6d51e46490::t_4aabcf224fce79 556-558,565-567
+ai-vision/vfe/src/components/agents/guidance/OnboardingGuideSections.tsx
+  s_1c6e6d51e46490::t_4aabcf224fce79 5-8,156,158
+  s_1c6e6d51e46490::t_ec910a714c20ba 19-20,35-36,44-45,78-79,103-107,122-127,130,145-147,149-155,159
+  s_1c6e6d51e46490::t_a6a2b478703915 148
+ai-vision/vfe/src/components/agents/guidance/SetupStepsSection.tsx
+  s_1c6e6d51e46490::t_ec910a714c20ba 16-17,75-76,85-86
+  s_1c6e6d51e46490::t_4aabcf224fce79 65-69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "e4d4dfe36accfa2635c12d485b3e7e50b4db028a",
+  "prompts": {},
+  "sessions": {
+    "s_1c6e6d51e46490": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2167b-04ae-7df1-9d24-532dc15fddad",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

@@ -1,0 +1,42 @@
+ai-vision/aivision-py-be/apps/core/tests/test_native_read_model.py
+  s_099c4f1d0019c2::t_c4189231fd2ce1 354,365-366
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_099c4f1d0019c2::t_c4189231fd2ce1 185-188,192-194
+ai-vision/vfe/src/labs/skill/skillDisplay.ts
+  s_099c4f1d0019c2::t_30c28d6c396aa7 358-360,373,392,394-396,405,410,412,467,478-480,492,580,585,589,594,601,604
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py
+  s_099c4f1d0019c2::t_30c28d6c396aa7 28
+ai-vision/vfe/tests/skillDisplay.test.ts
+  s_099c4f1d0019c2::t_bf791aae517b2a 100-101,125,147-148,201-207
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/skill_recognition.py
+  s_099c4f1d0019c2::t_30c28d6c396aa7 409-412,486,566,568-571,580,583-584,592,605,617,621-622,626,628-629,718
+ai-vision/vfe/tests/e2e/skillTrace.spec.ts
+  s_099c4f1d0019c2::t_c4189231fd2ce1 109,134-138,145-149,165-171,195-207,240-245
+ai-vision/aivision-py-be/apps/core/tests/test_labs_skill.py
+  s_099c4f1d0019c2::t_bf791aae517b2a 538-544,557-561,654-655,675-676,680-694
+  s_c3e9c94c57e8aa::t_f7a022ae109c22 695
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "8f060b2c8ea9acb930b7375993a0c01346964a86",
+  "prompts": {},
+  "sessions": {
+    "s_099c4f1d0019c2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a236f8-f8a1-7050-acad-37f700874ef5",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    },
+    "s_c3e9c94c57e8aa": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23768-11d2-78f1-b3be-4bcbec8fd94f",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

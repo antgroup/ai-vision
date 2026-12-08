@@ -1,0 +1,19 @@
+ai-vision/vfe/tests/e2e/hermesOnboarding.spec.ts
+  s_7f429efc9dab63::t_1f678fbc1c503f 217-224
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "1f78725c6a26ed80912c9883068ddd54371c34c2",
+  "prompts": {},
+  "sessions": {
+    "s_7f429efc9dab63": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2157d-6a9f-79a3-abcc-1003b335a2ee",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}
