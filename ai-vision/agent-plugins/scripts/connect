@@ -33,6 +33,7 @@ from uuid import UUID
 DEFAULT_BASE_URL = "__AIVISION_BASE_URL__"
 DEFAULT_AGENT = "__AIVISION_AGENT__"
 NATIVE_BUILD = "__compiled__" in globals()
+WINDOWS_CODEX_RUNTIME_FILES = ('native_config.py', 'hook_runtime.py', 'installation.json')
 MINIMAX_CODE_HOST_VERSION = '0.7.2'
 MINIMAX_NATIVE_ID = 'aivision-minimax'
 MINIMAX_SPACE_KEY_GUIDANCE = ('This SpaceKey supports managed launcher runs only. For native collection, '
@@ -224,7 +225,7 @@ def fetch_windows_config(catalog, base):
 
 def prepare_windows_config(managed, catalog, base, display_name):
     config, source = fetch_windows_config(catalog, base)
-    runtime_files = ('native_config.py', 'hook_runtime.py', 'installation.json') if managed.name == 'codex' else ()
+    runtime_files = WINDOWS_CODEX_RUNTIME_FILES if managed.name == 'codex' else ()
     try:
         writer = config.prepare_windows_credentials(managed, additional_files=runtime_files,
                                                     protect_parent=managed.name == 'codex')
@@ -233,19 +234,36 @@ def prepare_windows_config(managed, catalog, base, display_name):
     return config, writer, source
 
 
-def check_windows_codex_saved_credentials(root, base, catalog=None, *, config=None):
+def check_windows_codex_saved_credentials(root, base, catalog=None, *, config=None, check_all_managed=False):
     managed = root / 'aivision' / 'codex'
-    if any((managed / name).exists() for name in ('ingest.json', 'ingest-token.json', 'pending-installation.json')):
-        if config is None:
-            if catalog is None:
-                base = validate_url(base)
-                catalog = request_data(base + '/api/public/onboarding/catalog.json')
-            config, _ = fetch_windows_config(catalog, base)
+    if not check_all_managed and not any((managed / name).exists() for name in (
+            'ingest.json', 'ingest-token.json', 'pending-installation.json')):
+        return
+    if config is None:
+        if catalog is None:
+            base = validate_url(base)
+            catalog = request_data(base + '/api/public/onboarding/catalog.json')
+        config, _ = fetch_windows_config(catalog, base)
+    runtime_files = WINDOWS_CODEX_RUNTIME_FILES if check_all_managed else ()
+    try:
+        config.check_windows_saved_credentials(managed, additional_files=runtime_files,
+                                               include_backups=check_all_managed)
+    except (OSError, AttributeError, ValueError):
+        raise ConnectError('Windows Codex requires private saved credential files. Move the unsafe '
+                           'AI Vision credential files or installer artifacts aside and generate a new installation command.') from None
+
+
+def check_windows_codex_host_files(config, root):
+    host_writer = config.WindowsCredentialStore(root)
+    host_files = tuple(root / name for name in ('config.toml', 'hooks.json'))
+    backups = tuple(path.with_name(path.name + '.aivision-backup') for path in host_files)
+    for path in (*host_files, *backups):
         try:
-            config.check_windows_saved_credentials(managed)
-        except (OSError, AttributeError, ValueError):
-            raise ConnectError('Windows Codex requires private saved credential files. Move the unsafe '
-                               'AI Vision credential files aside and generate a new installation command.') from None
+            host_writer.validate(path)
+        except OSError:
+            raise ConnectError('Windows Codex requires regular writable configuration files. '
+                               f'Check {path.name} in your Codex home.') from None
+    return host_writer, host_files, backups
 
 
 def windows_codex_hook_path(managed, entry, item):
@@ -280,7 +298,8 @@ def check_windows_codex_preflight(root, base, catalog, entry, item):
         config.check_windows_codex_storage(managed)
     except (OSError, AttributeError, ValueError):
         raise ConnectError('Windows Codex requires a private NTFS directory for credentials') from None
-    check_windows_codex_saved_credentials(root, base, config=config)
+    check_windows_codex_saved_credentials(root, base, config=config, check_all_managed=True)
+    check_windows_codex_host_files(config, root)
     hook_path = windows_codex_hook_path(managed, entry, item)
     check_windows_codex_hook_storage(config.WindowsCredentialStore(hook_path.parent), hook_path)
 
@@ -999,11 +1018,7 @@ def install(args):
     if windows_codex:
         hook_path = windows_codex_hook_path(managed, entry, item)
         version_dir = hook_path.parent
-        host_files = {root / name for name in ('config.toml', 'hooks.json')}
-        host_backups = {path.with_name(path.name + '.aivision-backup') for path in host_files}
-        host_writer = config.WindowsCredentialStore(root)
-        for path in host_files | host_backups:
-            host_writer.validate(path)
+        host_writer, host_files, host_backups = check_windows_codex_host_files(config, root)
         hook_store = config.WindowsCredentialStore(version_dir)
         created = check_windows_codex_hook_storage(hook_store, hook_path, prepare=True)
     else:

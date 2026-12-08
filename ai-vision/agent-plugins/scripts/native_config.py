@@ -274,6 +274,11 @@ class WindowsCredentialStore:
             raise OSError('Could not find an existing Windows profile volume')
         return existing
 
+    def require_trusted_files(self, paths):
+        for path in paths:
+            if self.validate(path):
+                self.require_trusted(path)
+
     def atomic_write(self, path, content, mode=0o600, *, preserve_acl=False):
         temporary = None
         try:
@@ -308,18 +313,22 @@ def check_windows_credentials_attributes(attributes, links, directory):
 WINDOWS_CREDENTIAL_FILES = ('ingest.json', 'ingest-token.json', 'pending-installation.json')
 
 
+def windows_credential_paths(managed, additional_files, *, include_backups):
+    names = (*WINDOWS_CREDENTIAL_FILES, *additional_files)
+    if include_backups:
+        names += tuple(name + '.aivision-backup' for name in names)
+    return [managed / name for name in names]
+
+
 def check_windows_codex_storage(managed):
     store = WindowsCredentialStore(managed)
     store.require_ntfs(store.require_trusted_profile())
 
 
-def check_windows_saved_credentials(managed):
+def check_windows_saved_credentials(managed, *, additional_files=(), include_backups=False):
     store = WindowsCredentialStore(managed)
     store.require_trusted_profile()
-    for name in WINDOWS_CREDENTIAL_FILES:
-        path = managed / name
-        if store.validate(path):
-            store.require_trusted(path)
+    store.require_trusted_files(windows_credential_paths(managed, additional_files, include_backups=include_backups))
 
 
 def prepare_windows_credentials(managed, *, additional_files=(), protect_parent=False):
@@ -328,14 +337,11 @@ def prepare_windows_credentials(managed, *, additional_files=(), protect_parent=
     managed.parent.mkdir(parents=True, exist_ok=True)
     security.validate(managed.parent, directory=True)
     security.validate(managed, directory=True)
-    names = (*WINDOWS_CREDENTIAL_FILES, *additional_files)
-    paths = [managed / name for name in (*names, *(name + '.aivision-backup' for name in names))]
+    paths = windows_credential_paths(managed, additional_files, include_backups=True)
     security.require_ntfs(managed.parent)
     if protect_parent:
         security.require_trusted_profile()
-        for path in paths:
-            if security.validate(path):
-                security.require_trusted(path)
+        security.require_trusted_files(paths)
         security.protect(managed.parent, directory=True)
     security.protect(managed, directory=True)
     for path in paths:
