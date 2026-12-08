@@ -64,10 +64,12 @@ jobs:
           from native_config import WindowsCredentialStore, prepare_windows_credentials
 
           with TemporaryDirectory(prefix='AIV Codex ACL ') as temp:
-              profile = Path(temp).resolve() / 'User profile' / '.codex'
+              sandbox = Path(temp).resolve()
+              profile = sandbox / 'User profile' / '.codex'
               managed = profile / 'aivision' / 'codex'
-              managed.parent.mkdir(parents=True)
               store = WindowsCredentialStore(managed)
+              store.protect(sandbox, directory=True)
+              managed.parent.mkdir(parents=True)
               for index, parent in enumerate(reversed(profile.parents)):
                   try:
                       store.require_trusted(parent, directory=True, ancestor=True)

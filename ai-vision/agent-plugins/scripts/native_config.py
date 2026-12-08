@@ -261,6 +261,15 @@ class WindowsCredentialStore:
             if error:
                 raise ctypes.WinError(error)
 
+    def require_trusted_profile(self):
+        profile = self.managed.parent.parent
+        for ancestor in reversed(profile.parents):
+            self.require_trusted(ancestor, directory=True, ancestor=True)
+        self.require_trusted(profile, directory=True)
+        self.require_trusted(self.managed.parent, directory=True)
+        if self.validate(self.managed, directory=True):
+            self.require_trusted(self.managed, directory=True)
+
     def atomic_write(self, path, content, mode=0o600, *, preserve_acl=False):
         temporary = None
         try:
@@ -292,23 +301,32 @@ def check_windows_credentials_attributes(attributes, links, directory):
         raise OSError('Managed credential is not a regular writable file with one link')
 
 
+WINDOWS_CREDENTIAL_FILES = ('ingest.json', 'ingest-token.json', 'pending-installation.json')
+
+
+def check_windows_saved_credentials(managed):
+    store = WindowsCredentialStore(managed)
+    store.require_trusted_profile()
+    for name in WINDOWS_CREDENTIAL_FILES:
+        path = managed / name
+        if store.validate(path):
+            store.require_trusted(path)
+
+
 def prepare_windows_credentials(managed, *, additional_files=(), protect_parent=False):
     security = WindowsCredentialStore(managed)
     security.validate(managed.parent, directory=True)
     managed.parent.mkdir(parents=True, exist_ok=True)
     security.validate(managed.parent, directory=True)
     security.validate(managed, directory=True)
-    names = ('ingest.json', 'ingest-token.json', 'pending-installation.json', *additional_files)
+    names = (*WINDOWS_CREDENTIAL_FILES, *additional_files)
     paths = [managed / name for name in (*names, *(name + '.aivision-backup' for name in names))]
     security.require_ntfs()
     if protect_parent:
-        profile = managed.parent.parent
-        for ancestor in reversed(profile.parents):
-            security.require_trusted(ancestor, directory=True, ancestor=True)
-        security.require_trusted(profile, directory=True)
-        security.require_trusted(managed.parent, directory=True)
-        if security.validate(managed, directory=True):
-            security.require_trusted(managed, directory=True)
+        security.require_trusted_profile()
+        for path in paths:
+            if security.validate(path):
+                security.require_trusted(path)
         security.protect(managed.parent, directory=True)
     security.protect(managed, directory=True)
     for path in paths:

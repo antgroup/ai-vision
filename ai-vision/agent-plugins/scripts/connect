@@ -216,17 +216,35 @@ def load_native_config(path):
     return config
 
 
-def prepare_windows_config(managed, catalog, base, display_name):
+def fetch_windows_config(catalog, base):
     with tempfile.TemporaryDirectory(prefix='aivision-config-') as temp:
         source = download_support(catalog, 'native_config.py', base, Path(temp))
-        config = load_native_config(source)
-        runtime_files = ('native_config.py', 'hook_runtime.py', 'installation.json') if managed.name == 'codex' else ()
+        return load_native_config(source), source.read_text(encoding='utf-8')
+
+
+def prepare_windows_config(managed, catalog, base, display_name):
+    config, source = fetch_windows_config(catalog, base)
+    runtime_files = ('native_config.py', 'hook_runtime.py', 'installation.json') if managed.name == 'codex' else ()
+    try:
+        writer = config.prepare_windows_credentials(managed, additional_files=runtime_files,
+                                                    protect_parent=managed.name == 'codex')
+    except (OSError, AttributeError, ValueError):
+        raise ConnectError(f'{display_name} on Windows requires a private NTFS directory for credentials') from None
+    return config, writer, source
+
+
+def check_windows_codex_saved_credentials(root, base, catalog=None):
+    managed = root / 'aivision' / 'codex'
+    if any((managed / name).exists() for name in ('ingest.json', 'ingest-token.json', 'pending-installation.json')):
+        if catalog is None:
+            base = validate_url(base)
+            catalog = request_data(base + '/api/public/onboarding/catalog.json')
+        config, _ = fetch_windows_config(catalog, base)
         try:
-            writer = config.prepare_windows_credentials(managed, additional_files=runtime_files,
-                                                        protect_parent=managed.name == 'codex')
+            config.check_windows_saved_credentials(managed)
         except (OSError, AttributeError, ValueError):
-            raise ConnectError(f'{display_name} on Windows requires a private NTFS directory for credentials') from None
-        return config, writer, source.read_text(encoding='utf-8')
+            raise ConnectError('Windows Codex requires private saved credential files. Move the unsafe '
+                               'AI Vision credential files aside and generate a new installation command.') from None
 
 
 def kimi_version_major(version):
@@ -853,6 +871,9 @@ def preflight(args):
         plugin = {**plugin, 'host': host, 'host_version': kimi_host_version(host)}
     root = Path(args.config_dir).expanduser().resolve() if args.config_dir else host_directory(agent, plugin.get('host_version'))
     item = platform_download(entry["downloads"])
+    windows = platform.system() == 'Windows'
+    if windows and agent == 'codex' and not NATIVE_BUILD:
+        check_windows_codex_saved_credentials(root, base, catalog)
     requested = getattr(args, 'collection_mode', None)
     mode, source = (parse_collection_mode(requested), 'argument') if requested is not None else saved_collection_mode(agent, root, args)
     override = collection_mode_environment(agent)
@@ -860,7 +881,6 @@ def preflight(args):
     if mode not in supported or (override and override['mode'] not in supported):
         raise ConnectError('This plugin artifact does not support the requested collection mode; update the deployment image and plugin artifacts')
     args.collection_mode, args.collection_mode_source = mode, source
-    windows = platform.system() == 'Windows'
     minimax_windows = windows and agent == 'minimax-code'
     if windows and agent == 'codex':
         host = windows_codex_host()
@@ -1275,6 +1295,13 @@ def installation_status(args):
     result = {'agent': agent, 'config_dir': str(root), 'installed': False, 'registration': 'missing',
               'credential': 'missing', 'issues': [], 'collection_mode': 'unknown',
               'collection_mode_source': 'unknown', 'collection_mode_environment': None}
+    if agent == 'codex' and os.name == 'nt' and not NATIVE_BUILD:
+        try:
+            check_windows_codex_saved_credentials(root, args.base_url)
+        except (ConnectError, OSError, ValueError) as exc:
+            result['registration'] = result['credential'] = 'unverified'
+            result['issues'].append(str(exc) if isinstance(exc, ConnectError) else 'Could not verify saved Windows credentials')
+            return result
     if agent == 'minimax-code':
         result['native_hook_status'] = minimax_hook_status(root)
         result['native_collection_authorization'] = 'unverified'

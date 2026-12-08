@@ -86,6 +86,7 @@ class StatusTests(unittest.TestCase):
                 self.assertEqual(installer.minimax_host_plugin(command, root), entries[1])
 
     def test_status_checks_scoped_credentials_and_registration_without_writes(self):
+        self.enterContext(patch.object(installer, 'check_windows_codex_saved_credentials'))
         with tempfile.TemporaryDirectory() as temp:
             # Match the installer's canonical paths, including macOS temp-dir symlinks.
             root = Path(temp).resolve()

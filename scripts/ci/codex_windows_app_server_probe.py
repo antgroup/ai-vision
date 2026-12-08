@@ -11,6 +11,7 @@ from pathlib import Path
 import platform
 from queue import Empty, Queue
 import re
+from runpy import run_path
 import shutil
 import subprocess
 import sys
@@ -109,6 +110,7 @@ def execute(stage, command, env, cwd, *, expected_failure=None):
         outcomes = [f"process exited {result.returncode}"]
         categories = (
             ("requires a private NTFS directory for credentials", "private NTFS credential directory required"),
+            ("Windows Codex requires private saved credential files", "private Windows Codex saved credentials required"),
             ("Windows Codex requires private hook directories", "private Windows Codex hook directories required"),
             ("Artifact checksum mismatch", "artifact checksum mismatch"),
         )
@@ -186,17 +188,38 @@ def seed_inherited_windows_acls(native, managed, env, cwd):
     return profile["sddl"]
 
 
-def seed_writable_hook_acls(paths, env, cwd):
+def seed_fixture_full_control(paths, env, cwd):
     icacls = Path(env["SYSTEMROOT"]) / "System32/icacls.exe"
     for path in paths:
-        execute("grant full control on the synthetic hook install", [str(icacls), str(path), "/grant:r",
+        execute("grant full control on the synthetic ACL fixture", [str(icacls), str(path), "/grant:r",
                 f"*{WINDOWS_BUILTIN_USERS}:F"], env, cwd)
     entries = windows_acls(paths, cwd)["entries"]
-    require(len(entries) == len(paths), "Windows hook ACL fixture", "unexpected number of inspected paths")
+    require(len(entries) == len(paths), "Windows ACL fixture", "unexpected number of inspected paths")
     for entry in entries:
         require(any(rule["sid"] == WINDOWS_BUILTIN_USERS and not rule["inherited"] and rule["access"] == "Allow"
                     and rule["rights"] == "FullControl" and rule["read"] and rule["write"] for rule in entry["rules"]),
-                "Windows hook ACL fixture", "the synthetic artifact lacks an explicit group FullControl rule")
+                "Windows ACL fixture", "the synthetic file lacks an explicit group FullControl rule")
+
+
+def reject_writable_saved_credentials(profile, collector, connect, env, cwd):
+    profile.mkdir()
+    managed = profile / "aivision/codex"
+    store = run_path(str(PLUGINS / "scripts/native_config.py"))["WindowsCredentialStore"](managed)
+    store.protect(managed.parent, directory=True)
+    store.protect(managed, directory=True)
+    saved = managed / "ingest.json"
+    saved.write_text(json.dumps({
+        "installation_token_hash": hashlib.sha256(collector.installation_token.encode("utf-8")).hexdigest(),
+        "base_url": collector.endpoint, "space_id": collector.space_id, "agent_uuid": collector.agent_uuid,
+        "agent_credential": collector.agent_credential,
+    }), encoding="utf-8")
+    assert_private_windows_acls((managed,), cwd)
+    seed_fixture_full_control((saved,), env, cwd)
+    counts = collector.counts
+    execute("reject the synthetic writable saved authorization", connect, {**env, "CODEX_HOME": str(profile)}, cwd,
+            expected_failure="Windows Codex requires private saved credential files")
+    require(collector.counts == counts and not (managed / "pending-installation.json").exists(),
+            "Windows credential ACL fixture", "rejecting the saved authorization changed server or pending state")
 
 
 def assert_same_host_acls(paths, original, cwd):
@@ -487,6 +510,8 @@ def probe(cli, dist, npm_prefix, desktop_host):
 
     with tempfile.TemporaryDirectory(prefix="AIV Codex Server ", ignore_cleanup_errors=True) as temp:
         root = Path(temp).resolve()
+        windows_config = run_path(str(PLUGINS / "scripts/native_config.py"))
+        windows_config["WindowsCredentialStore"](root).protect(root, directory=True)
         workspace = root / "Workspace"
         workspace.mkdir()
         home = root / "User profile"
@@ -515,6 +540,7 @@ def probe(cli, dist, npm_prefix, desktop_host):
                 "ingest.json", "ingest-token.json", "pending-installation.json",
             ))
             if npm_prefix is not None:
+                reject_writable_saved_credentials(home / "Saved authorization fixture", collector, connect, env, root)
                 profile_sddl = seed_inherited_windows_acls(native, managed, env, root)
                 host_configs = (native / 'config.toml', native / 'hooks.json')
                 host_acls = windows_acls(host_configs, root)['entries']
@@ -536,7 +562,7 @@ def probe(cli, dist, npm_prefix, desktop_host):
                 version_hooks = version_root / "hooks"
                 hook_paths = (versions, version_root, version_hooks, version_hooks / "cdxhooks.exe")
                 assert_private_windows_acls(hook_paths, root)
-                seed_writable_hook_acls(hook_paths, env, root)
+                seed_fixture_full_control(hook_paths, env, root)
                 before_rejection = collector.counts
                 execute("reject the synthetic shared hook tree", reinstall, env, root,
                         expected_failure="Windows Codex requires private hook directories")
@@ -614,6 +640,7 @@ def probe(cli, dist, npm_prefix, desktop_host):
                     "private_credential_acls_verified": npm_prefix is not None,
                     "private_versioned_hook_acls_verified": npm_prefix is not None,
                     "shared_hook_tree_rejected_before_authorization": npm_prefix is not None,
+                    "shared_saved_credentials_rejected_before_authorization": npm_prefix is not None,
                     "turn_completed": True, "stop_hook_notification_verified": desktop_host is not None}
 
 
