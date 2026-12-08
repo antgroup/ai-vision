@@ -422,6 +422,7 @@ components:
       # The vite dev-server proxy (fe container) forwards with the be container
       # name as Host, so Django must accept it alongside the loopback hosts.
       ALLOWED_HOSTS: localhost,127.0.0.1,${BE_CONTAINER}
+      CSRF_TRUSTED_ORIGINS: http://localhost:${FE_PORT},http://127.0.0.1:${FE_PORT}
       # Pin the URL baked into onboarding scripts (install.sh / connect / plugin
       # downloads). Left unset, Django derives it from request.build_absolute_uri,
       # which inherits the fe proxy's rewritten Host (aivision-be:8000) — a name
