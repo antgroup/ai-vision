@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from test_onboarding import installer, config
 from onboarding_test_helpers import executable_fixture
@@ -86,14 +86,24 @@ class StatusTests(unittest.TestCase):
                 self.assertEqual(installer.minimax_host_plugin(command, root), entries[1])
 
     def test_status_checks_scoped_credentials_and_registration_without_writes(self):
-        self.enterContext(patch.object(installer, 'check_windows_codex_saved_credentials'))
+        self.enterContext(patch.object(installer, 'check_windows_codex_saved_credentials',
+                                       return_value=SimpleNamespace()))
         with tempfile.TemporaryDirectory() as temp:
             # Match the installer's canonical paths, including macOS temp-dir symlinks.
             root = Path(temp).resolve()
             managed = root / 'aivision/codex'
             managed.mkdir(parents=True)
+            fixture_source = 'print("cdxhooks test")\n'
             binary = managed / 'cdxhooks'
-            self.enterContext(executable_fixture(binary, 'print("cdxhooks test")\n'))
+            if os.name == 'nt':
+                # Windows hooks live in the version and digest qualified directory.
+                with executable_fixture(binary, fixture_source):
+                    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+                binary.unlink()
+                binary = managed / 'versions' / ('test-' + digest[:12]) / 'hooks' / 'cdxhooks.exe'
+                binary.parent.mkdir(parents=True)
+            self.enterContext(executable_fixture(binary, fixture_source))
+            self.enterContext(patch.object(installer, 'windows_codex_status_artifact', return_value=binary))
             (managed / 'hook_runtime.py').write_text('runtime')
             (managed / 'native_config.py').touch()
             saved = {'base_url': 'https://vision.test', 'space_id': 'space', 'agent_uuid': 'uuid', 'agent': 'codex',
@@ -145,6 +155,32 @@ class StatusTests(unittest.TestCase):
                 self.assertEqual(installer.installation_status(args)['registration'], 'missing')
                 binary.write_text('damaged')
                 self.assertFalse(installer.installation_status(args)['installed'])
+
+    def test_windows_status_rejects_untrusted_receipt_paths_before_file_access(self):
+        with tempfile.TemporaryDirectory() as temp:
+            managed = Path(temp).resolve() / 'aivision' / 'codex'
+            digest = 'a' * 64
+            expected_dir = managed / 'versions' / ('test-' + digest[:12]) / 'hooks'
+            candidates = [
+                managed.parent / 'outside' / 'cdxhooks.exe',
+                managed / 'cdxhooks.exe',
+                managed / 'versions' / ('test-' + 'b' * 12) / 'hooks' / 'cdxhooks.exe',
+                expected_dir / '..' / 'hooks' / 'cdxhooks.exe',
+            ]
+            for candidate in candidates:
+                with self.subTest(path=candidate):
+                    native = SimpleNamespace(WindowsCredentialStore=Mock())
+                    receipt = {'agent': 'codex', 'version': 'test', 'sha256': digest,
+                               'installed_path': str(candidate)}
+                    with patch.object(Path, 'resolve', side_effect=AssertionError('unexpected file access')), \
+                         patch.object(Path, 'exists', side_effect=AssertionError('unexpected file access')), \
+                         patch.object(Path, 'is_file', side_effect=AssertionError('unexpected file access')), \
+                         patch.object(Path, 'read_bytes', side_effect=AssertionError('unexpected file access')), \
+                         patch.object(Path, 'open', side_effect=AssertionError('unexpected file access')), \
+                         patch.object(Path, 'stat', side_effect=AssertionError('unexpected file access')):
+                        with self.assertRaises(installer.ConnectError):
+                            installer.windows_codex_status_artifact(native, managed, receipt)
+                    native.WindowsCredentialStore.assert_not_called()
 
     def test_host_directory_environment_is_shared_with_status(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {'CODEX_HOME': temp}):

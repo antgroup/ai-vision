@@ -34,6 +34,7 @@ DEFAULT_BASE_URL = "__AIVISION_BASE_URL__"
 DEFAULT_AGENT = "__AIVISION_AGENT__"
 NATIVE_BUILD = "__compiled__" in globals()
 WINDOWS_CODEX_RUNTIME_FILES = ('native_config.py', 'hook_runtime.py', 'installation.json')
+WINDOWS_CODEX_CREDENTIAL_FILES = ('ingest.json', 'ingest-token.json', 'pending-installation.json')
 MINIMAX_CODE_HOST_VERSION = '0.7.2'
 MINIMAX_NATIVE_ID = 'aivision-minimax'
 MINIMAX_SPACE_KEY_GUIDANCE = ('This SpaceKey supports managed launcher runs only. For native collection, '
@@ -223,8 +224,8 @@ def fetch_windows_config(catalog, base):
         return load_native_config(source), source.read_text(encoding='utf-8')
 
 
-def prepare_windows_config(managed, catalog, base, display_name):
-    config, source = fetch_windows_config(catalog, base)
+def prepare_windows_config(managed, catalog, base, display_name, *, config_bundle=None):
+    config, source = config_bundle if config_bundle is not None else fetch_windows_config(catalog, base)
     runtime_files = WINDOWS_CODEX_RUNTIME_FILES if managed.name == 'codex' else ()
     try:
         writer = config.prepare_windows_credentials(managed, additional_files=runtime_files,
@@ -234,23 +235,19 @@ def prepare_windows_config(managed, catalog, base, display_name):
     return config, writer, source
 
 
-def check_windows_codex_saved_credentials(root, base, catalog=None, *, config=None, check_all_managed=False):
+def check_windows_codex_saved_credentials(root, base, *, config=None):
     managed = root / 'aivision' / 'codex'
-    if not check_all_managed and not any((managed / name).exists() for name in (
-            'ingest.json', 'ingest-token.json', 'pending-installation.json')):
-        return
     if config is None:
-        if catalog is None:
-            base = validate_url(base)
-            catalog = request_data(base + '/api/public/onboarding/catalog.json')
+        base = validate_url(base)
+        catalog = request_data(base + '/api/public/onboarding/catalog.json')
         config, _ = fetch_windows_config(catalog, base)
-    runtime_files = WINDOWS_CODEX_RUNTIME_FILES if check_all_managed else ()
     try:
-        config.check_windows_saved_credentials(managed, additional_files=runtime_files,
-                                               include_backups=check_all_managed)
+        config.check_windows_saved_credentials(managed, additional_files=WINDOWS_CODEX_RUNTIME_FILES, include_backups=True)
     except (OSError, AttributeError, ValueError):
         raise ConnectError('Windows Codex requires private saved credential files. Move the unsafe '
-                           'AI Vision credential files or installer artifacts aside and generate a new installation command.') from None
+                           'AI Vision credential files or installer artifacts aside and generate a new installation command. '
+                           'Revoke any previously exposed credentials before reconnecting.') from None
+    return config
 
 
 def check_windows_codex_host_files(config, root):
@@ -291,30 +288,56 @@ def check_windows_codex_hook_storage(store, hook_path, *, prepare=False):
     return not exists
 
 
-def check_windows_codex_preflight(root, base, catalog, entry, item):
-    config, _ = fetch_windows_config(catalog, base)
+def windows_codex_config_update(config, path, feature):
+    try:
+        content = path.read_text(encoding='utf-8') if path.exists() else ''
+        config.codex_features(content)
+    except (OSError, ValueError):
+        raise ConnectError('Windows Codex requires valid config.toml. '
+                           'Correct the existing configuration before connecting.') from None
+    try:
+        return config.enable_feature(content, feature)
+    except ValueError:
+        raise ConnectError('Windows Codex requires a config.toml that can enable native hooks. '
+                           f'Enable {feature} in the existing features table before connecting.') from None
+
+
+def check_windows_codex_preflight(root, base, catalog, entry, item, host):
+    config, source = fetch_windows_config(catalog, base)
     managed = root / 'aivision' / 'codex'
     try:
         config.check_windows_codex_storage(managed)
     except (OSError, AttributeError, ValueError):
         raise ConnectError('Windows Codex requires a private NTFS directory for credentials') from None
-    check_windows_codex_saved_credentials(root, base, config=config, check_all_managed=True)
+    check_windows_codex_saved_credentials(root, base, config=config)
     check_windows_codex_host_files(config, root)
     hook_path = windows_codex_hook_path(managed, entry, item)
     check_windows_codex_hook_storage(config.WindowsCredentialStore(hook_path.parent), hook_path)
-    path = root / 'config.toml'
-    try:
-        if path.exists():
-            config.codex_features(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        raise ConnectError('Windows Codex requires valid config.toml. '
-                           'Correct the existing configuration before connecting.') from None
+    version, feature = windows_codex_capabilities(host)
+    windows_codex_config_update(config, root / 'config.toml', feature)
     command = native_hook_command(managed / 'ingest.json', hook_path)
     try:
         native_hook_registration(config, root / 'hooks.json', command, entry['plugin']['binary'])
     except (OSError, TypeError, ValueError):
         raise ConnectError('Windows Codex requires valid hooks.json. '
                            'Correct the existing hook configuration before connecting.') from None
+    return (config, source), version, feature
+
+
+def windows_codex_status_artifact(config, managed, installation):
+    try:
+        expected = windows_codex_hook_path(managed, installation, {
+            'sha256': installation['sha256'], 'target_filename': 'cdxhooks.exe',
+        })
+        if installation.get('agent') == 'codex' and Path(installation['installed_path']) == expected:
+            store = config.WindowsCredentialStore(expected.parent)
+            check_windows_codex_hook_storage(store, expected)
+            if store.validate(expected):
+                store.require_trusted(expected)
+            return expected
+    except (KeyError, TypeError, ValueError, OSError):
+        raise ConnectError('Windows Codex installation artifact could not be verified; rerun connect') from None
+    raise ConnectError('Windows Codex installation record does not point to the managed hook; rerun connect')
 
 
 def kimi_version_major(version):
@@ -432,6 +455,25 @@ def run(command, env, *, timeout=120, text=True):
         # Host tools sometimes print full configuration on failure; don't echo it.
         raise ConnectError(f"{Path(command[0]).name} failed (exit {result.returncode}); configuration will be restored")
     return result.stdout
+
+
+def codex_hook_feature(features):
+    names = {line.split()[0] for line in features.splitlines() if line.split()}
+    for name in ('hooks', 'codex_hooks'):
+        if name in names:
+            return name
+    raise ConnectError('This Codex version does not expose native hooks; update Codex before installing')
+
+
+def windows_codex_capabilities(host):
+    # Codex may create transient files even when only querying its capabilities.
+    with tempfile.TemporaryDirectory(prefix='aivision-codex-probe-') as temp:
+        env = native_env('codex', Path(temp))
+        versions = run([host, '--version'], env, timeout=30).strip().splitlines()
+        if not versions:
+            raise ConnectError('Host version check failed')
+        features = run([host, 'features', 'list'], env, timeout=30)
+        return versions[0], codex_hook_feature(features)
 
 
 def windows_program_on_path(name):
@@ -829,13 +871,12 @@ def register_native(args, plugin, root, installed, managed, support, token, tx, 
                                             include_interrupt=kimi_code_host(plugin.get('host_version', ''))))
         else:
             if agent == "codex":
-                features = run([plugin["host"], "features", "list"], env)
-                names = {line.split()[0] for line in features.splitlines() if line.split()}
-                feature = "hooks" if "hooks" in names else "codex_hooks" if "codex_hooks" in names else None
-                if not feature:
-                    raise ConnectError("This Codex version does not expose native hooks; update Codex before installing")
                 path = root / "config.toml"
-                tx.write(path, config.enable_feature(path.read_text(encoding='utf-8') if path.exists() else "", feature))
+                if feature := plugin.get('codex_hook_feature'):
+                    tx.write(path, windows_codex_config_update(config, path, feature))
+                else:
+                    feature = codex_hook_feature(run([plugin['host'], 'features', 'list'], env))
+                    tx.write(path, config.enable_feature(path.read_text(encoding='utf-8') if path.exists() else '', feature))
             path = root / ("hooks.json" if agent == "codex" else "settings.json")
             tx.json(path, native_hook_registration(config, path, command, plugin['binary']))
     elif agent == "opencode":
@@ -950,11 +991,15 @@ def preflight(args):
     root = Path(args.config_dir).expanduser().resolve() if args.config_dir else host_directory(agent, plugin.get('host_version'))
     item = platform_download(entry["downloads"])
     windows = platform.system() == 'Windows'
-    if windows and agent == 'codex' and not NATIVE_BUILD:
-        if getattr(args, 'dry_run', False):
-            check_windows_codex_preflight(root, base, catalog, entry, item)
-        else:
-            check_windows_codex_saved_credentials(root, base, catalog)
+    windows_codex = windows and agent == 'codex'
+    if windows_codex:
+        host = windows_codex_host()
+        if not host:
+            raise ConnectError('Install Codex CLI on PATH or register the Codex App for the current Windows user first')
+        if not NATIVE_BUILD:
+            config_bundle, version, feature = check_windows_codex_preflight(root, base, catalog, entry, item, host)
+            plugin = {**plugin, 'host_version': version, 'codex_hook_feature': feature,
+                      'windows_config_bundle': config_bundle}
     requested = getattr(args, 'collection_mode', None)
     mode, source = (parse_collection_mode(requested), 'argument') if requested is not None else saved_collection_mode(agent, root, args)
     override = collection_mode_environment(agent)
@@ -963,14 +1008,8 @@ def preflight(args):
         raise ConnectError('This plugin artifact does not support the requested collection mode; update the deployment image and plugin artifacts')
     args.collection_mode, args.collection_mode_source = mode, source
     minimax_windows = windows and agent == 'minimax-code'
-    if windows and agent == 'codex':
-        host = windows_codex_host()
-        if not host:
-            raise ConnectError('Install Codex CLI on PATH or register the Codex App for the current Windows user first')
-    elif minimax_windows:
-        host = windows_program_on_path('mcode.cmd')
-    else:
-        host = shutil.which(plugin['host'])
+    if not windows_codex:
+        host = windows_program_on_path('mcode.cmd') if minimax_windows else shutil.which(plugin['host'])
     if not host:
         raise ConnectError(f"Install and configure {plugin['name']} first ({plugin['host']} not found)")
     # Run exactly the executable we checked; PATH lookup may otherwise fall
@@ -1026,7 +1065,7 @@ def install(args):
             print(f"Would install {plugin['name']} {entry['version']} to {root}; collection mode: {args.collection_mode} ({args.collection_mode_source}); no credentials exchanged or files modified")
         return
     env = native_env(agent, root)
-    version = ([plugin['host_version']] if agent in ('kimi', 'minimax-code', 'opencode')
+    version = ([plugin['host_version']] if agent in ('kimi', 'minimax-code', 'opencode') or 'codex_hook_feature' in plugin
                else run([plugin['host'], '--version'], env).strip().splitlines())
     if not version:
         raise ConnectError("Host version check failed")
@@ -1034,7 +1073,8 @@ def install(args):
     windows_acl = agent in ('codex', 'minimax-code') and platform.system() == 'Windows' and not NATIVE_BUILD
     config = atomic_writer = windows_config_source = None
     if windows_acl:
-        config, atomic_writer, windows_config_source = prepare_windows_config(managed, catalog, base, plugin['name'])
+        config, atomic_writer, windows_config_source = prepare_windows_config(
+            managed, catalog, base, plugin['name'], config_bundle=plugin.get('windows_config_bundle'))
     windows_codex = windows_acl and agent == 'codex'
     if windows_codex:
         hook_path = windows_codex_hook_path(managed, entry, item)
@@ -1358,9 +1398,12 @@ def installation_status(args):
     result = {'agent': agent, 'config_dir': str(root), 'installed': False, 'registration': 'missing',
               'credential': 'missing', 'issues': [], 'collection_mode': 'unknown',
               'collection_mode_source': 'unknown', 'collection_mode_environment': None}
-    if agent == 'codex' and os.name == 'nt' and not NATIVE_BUILD:
+    windows_codex = agent == 'codex' and os.name == 'nt' and not NATIVE_BUILD
+    windows_config = None
+    if windows_codex and any(os.path.lexists(managed / name) for name in (
+            *WINDOWS_CODEX_CREDENTIAL_FILES, 'installation.json')):
         try:
-            check_windows_codex_saved_credentials(root, args.base_url)
+            windows_config = check_windows_codex_saved_credentials(root, args.base_url)
         except (ConnectError, OSError, ValueError) as exc:
             result['registration'] = result['credential'] = 'unverified'
             result['issues'].append(str(exc) if isinstance(exc, ConnectError) else 'Could not verify saved Windows credentials')
@@ -1368,15 +1411,21 @@ def installation_status(args):
     if agent == 'minimax-code':
         result['native_hook_status'] = minimax_hook_status(root)
         result['native_collection_authorization'] = 'unverified'
+    unconfigured_windows = windows_codex and windows_config is None
     try:
-        result['collection_mode'], result['collection_mode_source'] = saved_collection_mode(agent, root, args)
+        result['collection_mode'], result['collection_mode_source'] = (
+            ('full', 'default') if unconfigured_windows else saved_collection_mode(agent, root, args)
+        )
         result['collection_mode_environment'] = collection_mode_environment(agent)
     except ConnectError as exc:
         result['collection_mode'] = 'unknown'
         result['issues'].append(str(exc))
+    if unconfigured_windows:
+        return result
     try:
         installation = read_json(managed / 'installation.json')
-        installed = Path(installation['installed_path'])
+        installed = (windows_codex_status_artifact(windows_config, managed, installation) if windows_codex
+                     else Path(installation['installed_path']))
         if agent in ('codex', 'claude-code', 'kimi'):
             artifact_ok = installed.is_file()
             if artifact_ok and installation.get('sha256'):
@@ -1388,7 +1437,7 @@ def installation_status(args):
         result['installed'] = artifact_ok and installation.get('agent') == agent
         if not result['installed']:
             result['issues'].append('Installed plugin artifact is missing or damaged')
-        # Windows Codex status reads legacy receipts without executing their hook.
+        # Windows Codex status verifies the artifact without executing it.
         elif agent in ('codex', 'claude-code', 'kimi') and not (agent == 'codex' and os.name == 'nt'):
             try:
                 check_binary_runtime(installed)

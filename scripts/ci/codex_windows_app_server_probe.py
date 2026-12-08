@@ -116,6 +116,8 @@ def execute(stage, command, env, cwd, *, expected_failure=None):
             ("Windows Codex requires regular writable configuration files", "writable Windows Codex configuration required"),
             ("Windows Codex requires valid hooks.json", "valid Windows Codex hooks.json required"),
             ("Windows Codex requires valid config.toml", "valid Windows Codex config.toml required"),
+            ("Windows Codex requires a config.toml that can enable native hooks", "editable Windows Codex hook features required"),
+            ("This Codex version does not expose native hooks", "Windows Codex host does not expose native hooks"),
             ("Artifact checksum mismatch", "artifact checksum mismatch"),
         )
         outcomes.extend(label for phrase, label in categories if phrase in result.stderr)
@@ -181,9 +183,9 @@ def seed_inherited_windows_acls(native, managed, env, cwd):
     execute("grant inherited read on synthetic profile", [str(icacls), str(native), "/grant:r",
             f"*{WINDOWS_BUILTIN_USERS}:(OI)(CI)RX"], env, cwd)
     managed.mkdir(parents=True)
-    # The preexisting file carries a placeholder and has no authorization data.
-    seed = managed / "ingest.json"
-    seed.write_text('{"fixture": "existing configuration"}\n', encoding="utf-8")
+    # Demonstrate inherited read access on a non-credential file.
+    seed = managed / "inherited-acl-fixture.txt"
+    seed.write_text("Harmless shared-read fixture\n", encoding="utf-8")
     profile, directory, legacy = windows_acls((native, managed, seed), cwd)["entries"]
     for entry in (directory, legacy):
         require(any(rule["sid"] == WINDOWS_BUILTIN_USERS and rule["inherited"] and rule["access"] == "Allow"
@@ -192,20 +194,22 @@ def seed_inherited_windows_acls(native, managed, env, cwd):
     return profile["sddl"]
 
 
-def seed_fixture_full_control(paths, env, cwd):
+def seed_fixture_group_access(paths, env, cwd, *, writable=True):
     icacls = Path(env["SYSTEMROOT"]) / "System32/icacls.exe"
+    grant = "F" if writable else "R"
     for path in paths:
-        execute("grant full control on the synthetic ACL fixture", [str(icacls), str(path), "/grant:r",
-                f"*{WINDOWS_BUILTIN_USERS}:F"], env, cwd)
+        execute("grant group access on the synthetic ACL fixture", [str(icacls), str(path), "/grant:r",
+                f"*{WINDOWS_BUILTIN_USERS}:{grant}"], env, cwd)
     entries = windows_acls(paths, cwd)["entries"]
     require(len(entries) == len(paths), "Windows ACL fixture", "unexpected number of inspected paths")
     for entry in entries:
         require(any(rule["sid"] == WINDOWS_BUILTIN_USERS and not rule["inherited"] and rule["access"] == "Allow"
-                    and rule["rights"] == "FullControl" and rule["read"] and rule["write"] for rule in entry["rules"]),
-                "Windows ACL fixture", "the synthetic file lacks an explicit group FullControl rule")
+                    and rule["read"] and rule["write"] == writable and (not writable or rule["rights"] == "FullControl")
+                    for rule in entry["rules"]),
+                "Windows ACL fixture", "the synthetic file lacks the expected explicit group access rule")
 
 
-def reject_writable_saved_credentials(profile, collector, connect, env, cwd):
+def reject_shared_saved_credentials(profile, collector, connect, env, cwd, *, writable):
     profile.mkdir()
     managed = profile / "aivision/codex"
     store = run_path(str(PLUGINS / "scripts/native_config.py"))["WindowsCredentialStore"](managed)
@@ -218,11 +222,11 @@ def reject_writable_saved_credentials(profile, collector, connect, env, cwd):
         "agent_credential": collector.agent_credential,
     }), encoding="utf-8")
     assert_private_windows_acls((managed,), cwd)
-    seed_fixture_full_control((saved,), env, cwd)
-    counts = collector.counts
-    execute("reject the synthetic writable saved authorization", connect, {**env, "CODEX_HOME": str(profile)}, cwd,
+    seed_fixture_group_access((saved,), env, cwd, writable=writable)
+    posts = collector.post_requests
+    execute("reject the synthetic shared saved authorization", connect, {**env, "CODEX_HOME": str(profile)}, cwd,
             expected_failure="Windows Codex requires private saved credential files")
-    require(collector.counts == counts and not (managed / "pending-installation.json").exists(),
+    require(collector.post_requests == posts and not (managed / "pending-installation.json").exists(),
             "Windows credential ACL fixture", "rejecting the saved authorization changed server or pending state")
 
 
@@ -234,11 +238,48 @@ def assert_same_host_acls(paths, original, cwd):
     require(not changes, "Windows host config ACL", f"onboarding changed ACL fields {', '.join(changes)}")
 
 
+def reject_host_without_hooks(command, home, env, cwd, fixture):
+    bin_dir = cwd / "Codex without hooks fixture"
+    bin_dir.mkdir()
+    launcher = bin_dir / "codex.cmd"
+    launcher.write_text(
+        '@echo off\n'
+        'if "%~1"=="--version" (\n'
+        f'  echo codex-cli {CODEX_VERSION}\n'
+        '  exit /b 0\n'
+        ')\n'
+        'if "%~1 %~2"=="features list" (\n'
+        '  echo shell_tool stable false\n'
+        '  exit /b 0\n'
+        ')\n'
+        'exit /b 2\n',
+        encoding="ascii",
+    )
+    profile = home / "Account profile for Codex without hooks"
+    path = os.pathsep.join((str(bin_dir), str(Path(env["SYSTEMROOT"]) / "System32")))
+    host_env = {**env, "PATH": path, "CODEX_HOME": str(profile)}
+    require(not shutil.which("codex.exe", path=path), "account preflight fixture",
+            "a standalone Codex executable would shadow the fixture")
+    version = execute("fixture Codex version", [str(launcher), "--version"], host_env, cwd).strip()
+    capabilities = execute("fixture Codex features", [str(launcher), "features", "list"], host_env, cwd).strip()
+    require(version == f"codex-cli {CODEX_VERSION}" and capabilities == "shell_tool stable false",
+            "account preflight fixture", "the synthetic host did not report the expected version and features")
+    execute("reject account provisioning for a host without hooks", command, host_env, cwd,
+            expected_failure="This Codex version does not expose native hooks")
+    require(not profile.exists(), "account preflight", "checking the unsupported host created its Codex home")
+    direct_command = [sys.executable, str(PLUGINS / "scripts/connect"), "--agent", "codex",
+                      "--base-url", fixture.endpoint, "--space-id", fixture.space_id, "--agent-uuid", fixture.agent_uuid,
+                      "--installation-token", fixture.installation_token]
+    execute("reject a direct installer grant for a host without hooks", direct_command, host_env, cwd,
+            expected_failure="This Codex version does not expose native hooks")
+    require(not profile.exists(), "direct installer", "checking the unsupported host created its Codex home")
+
+
 def check_account_storage_preflight(cli, home, env, cwd, fixture):
     trusted = home / "Fresh account profile"
     unsafe = home / "Empty shared account profile"
     unsafe.mkdir()
-    seed_fixture_full_control((unsafe,), env, cwd)
+    seed_fixture_group_access((unsafe,), env, cwd)
     acl_snapshot = windows_acls((unsafe,), cwd)["entries"][0]["sddl"]
     unsafe_mtime = unsafe.stat().st_mtime_ns
     config_dir = cwd / "Fixture account session"
@@ -268,6 +309,8 @@ def check_account_storage_preflight(cli, home, env, cwd, fixture):
             ("Invalid hook groups", "hooks.json", b'{"hooks":{"Stop":[false]}}', False,
              "Windows Codex requires valid hooks.json"),
             ("Malformed TOML", "config.toml", b'model = [', False, "Windows Codex requires valid config.toml"),
+            ("Inline TOML features", "config.toml", b'features = {}\n', False,
+             "Windows Codex requires a config.toml that can enable native hooks"),
         )
         for name, filename, contents, readonly, rejection in cases:
             fixture_home = home / name
@@ -294,6 +337,7 @@ def check_account_storage_preflight(cli, home, env, cwd, fixture):
             finally:
                 if readonly and host_config.is_file() and not host_config.is_symlink():
                     host_config.chmod(stat.S_IREAD | stat.S_IWRITE)
+        reject_host_without_hooks(command, home, account_env, cwd, fixture)
         require(fixture.post_requests == 0, "account preflight", "preflight sent a server mutation request")
 
     require(not any(unsafe.iterdir()) and unsafe.stat().st_mtime_ns == unsafe_mtime
@@ -302,6 +346,22 @@ def check_account_storage_preflight(cli, home, env, cwd, fixture):
     require(list(config_dir.iterdir()) == [config] and config.read_bytes() == initial_config
             and config.stat().st_mtime_ns == config_mtime,
             "account preflight", "preflight changed the saved account profile")
+
+
+def check_out_of_tree_status(command, managed, hook, env, cwd):
+    receipt = managed / "installation.json"
+    original = receipt.read_bytes()
+    outside_hook = cwd / "Local hook outside the managed tree.exe"
+    shutil.copyfile(hook, outside_hook)
+    saved = json.loads(original)
+    saved["installed_path"] = str(outside_hook)
+    try:
+        receipt.write_text(json.dumps(saved), encoding="utf-8")
+        status = json.loads(execute("status for an out-of-tree receipt", command, env, cwd))
+        require(status["installed"] is False and status["registration"] != "verified", "installer status",
+                "status accepted a receipt pointing outside the managed hook tree")
+    finally:
+        receipt.write_bytes(original)
 
 
 def seed_existing_registration(native):
@@ -616,7 +676,10 @@ def probe(cli, dist, npm_prefix, desktop_host):
                 "ingest.json", "ingest-token.json", "pending-installation.json",
             ))
             if npm_prefix is not None:
-                reject_writable_saved_credentials(home / "Saved authorization fixture", collector, connect, env, root)
+                reject_shared_saved_credentials(home / "Writable saved authorization fixture", collector, connect, env,
+                                                root, writable=True)
+                reject_shared_saved_credentials(home / "Readable saved authorization fixture", collector, connect, env,
+                                                root, writable=False)
                 profile_sddl = seed_inherited_windows_acls(native, managed, env, root)
                 host_configs = (native / 'config.toml', native / 'hooks.json')
                 host_acls = windows_acls(host_configs, root)['entries']
@@ -627,7 +690,7 @@ def probe(cli, dist, npm_prefix, desktop_host):
                 collector.hook = hook.read_bytes()
                 require(collector.counts["exchanges"] == 1 and not collector.counts["confirmations"],
                         "Windows credential ACL", "fixture did not leave a recoverable pending grant")
-                assert_private_windows_acls((managed, ingest, pending), root)
+                assert_private_windows_acls((managed, pending), root)
             first_install = [*connect, "--collection-mode", "privacy"] if npm_prefix is not None else connect
             execute("installer", first_install, env, root)
             command = installed_command(native, hook_digest, previous)
@@ -638,11 +701,11 @@ def probe(cli, dist, npm_prefix, desktop_host):
                 version_hooks = version_root / "hooks"
                 hook_paths = (versions, version_root, version_hooks, version_hooks / "cdxhooks.exe")
                 assert_private_windows_acls(hook_paths, root)
-                seed_fixture_full_control(hook_paths, env, root)
-                before_rejection = collector.counts
+                seed_fixture_group_access(hook_paths, env, root)
+                before_rejection = collector.post_requests
                 execute("reject the synthetic shared hook tree", reinstall, env, root,
                         expected_failure="Windows Codex requires private hook directories")
-                require(collector.counts == before_rejection and not pending.exists(), "Windows hook ACL fixture",
+                require(collector.post_requests == before_rejection and not pending.exists(), "Windows hook ACL fixture",
                         "rejecting the shared hook tree changed authorization or telemetry state")
                 versions.rename(root / "Retired fixture hook versions")
                 collector.token_lifetime = 1
@@ -657,10 +720,13 @@ def probe(cli, dist, npm_prefix, desktop_host):
                 assert_private_windows_acls((*credential_paths, *hook_paths), root)
                 assert_same_host_acls(host_configs, host_acls, root)
                 require(not pending.exists(), "Windows credential ACL", "confirmed install left the pending grant")
-            status = json.loads(execute("installer status", [sys.executable, str(PLUGINS / "scripts/connect"),
-                "--status", "--format", "json", "--agent", "codex", *identity], env, root))
+            status_command = [sys.executable, str(PLUGINS / "scripts/connect"),
+                              "--status", "--format", "json", "--agent", "codex", *identity]
+            status = json.loads(execute("installer status", status_command, env, root))
             require(status["installed"] and status["registration"] == "verified" and status["credential"] == "valid",
                     "installer status", "status did not verify installation, registration and credentials")
+            if npm_prefix is not None:
+                check_out_of_tree_status(status_command, managed, hook, env, root)
             require(collector.counts["exchanges"] == 1 and collector.counts["confirmations"] == 2
                     and collector.counts["reports"] == 0, "installer", "grant or pre-turn telemetry mismatch")
             hook_file = native / "hooks.json"
@@ -718,8 +784,13 @@ def probe(cli, dist, npm_prefix, desktop_host):
                     "shared_empty_home_rejected_before_account_provisioning": npm_prefix is not None,
                     "readonly_config_rejected_before_account_provisioning": npm_prefix is not None,
                     "invalid_host_config_rejected_before_account_provisioning": npm_prefix is not None,
+                    "uneditable_inline_features_rejected_before_account_provisioning": npm_prefix is not None,
+                    "unsupported_host_rejected_before_account_provisioning": npm_prefix is not None,
+                    "unsupported_host_rejected_before_direct_grant": npm_prefix is not None,
                     "shared_hook_tree_rejected_before_authorization": npm_prefix is not None,
                     "shared_saved_credentials_rejected_before_authorization": npm_prefix is not None,
+                    "readable_saved_credentials_rejected_before_authorization": npm_prefix is not None,
+                    "out_of_tree_hook_status_rejected": npm_prefix is not None,
                     "turn_completed": True, "stop_hook_notification_verified": desktop_host is not None}
 
 

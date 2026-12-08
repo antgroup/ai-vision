@@ -43,6 +43,8 @@ class WindowsCredentialStore:
     MUTATING_ACCESS = 0x500D0156
     # Ancestors may allow creating siblings. Reject rights that can replace this path.
     REPLACING_ACCESS = 0x100D0040
+    # GENERIC_READ and FILE_READ_DATA give access to stored credential bytes.
+    FILE_CONTENT_READ_ACCESS = 0x80000001
 
     def __init__(self, managed):
         import ctypes
@@ -219,8 +221,8 @@ class WindowsCredentialStore:
         finally:
             self.free(descriptor)
 
-    def require_trusted(self, path, *, directory=False, ancestor=False):
-        """Reject objects that another unprivileged user could have opened for mutation."""
+    def require_trusted(self, path, *, directory=False, ancestor=False, private=False):
+        """Reject untrusted mutation rights and, for credentials, content read rights."""
         ctypes = self.ctypes
         trusted = {
             self.user_sid,
@@ -229,6 +231,8 @@ class WindowsCredentialStore:
             'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',  # TrustedInstaller
         }
         unsafe_rights = self.REPLACING_ACCESS if ancestor else self.MUTATING_ACCESS
+        if private:
+            unsafe_rights |= self.FILE_CONTENT_READ_ACCESS
         with self.file_security(path, directory=directory) as (owner, _, dacl, _):
             if not owner or self.sid_string(owner) not in trusted or not dacl:
                 raise OSError('Windows storage is not owned by a trusted account')
@@ -245,6 +249,8 @@ class WindowsCredentialStore:
                     raise OSError('Windows storage has an unsupported ACL entry')
                 rights = ctypes.c_uint32.from_address(ace.value + 4).value
                 if rights & unsafe_rights and self.sid_string(ace.value + 8) not in trusted:
+                    if private and rights & self.FILE_CONTENT_READ_ACCESS:
+                        raise OSError('Windows stored credentials grant read access to another account')
                     raise OSError('Windows storage grants write access to another account')
 
     def copy_file_acl(self, source, destination):
@@ -274,10 +280,10 @@ class WindowsCredentialStore:
             raise OSError('Could not find an existing Windows profile volume')
         return existing
 
-    def require_trusted_files(self, paths):
+    def require_trusted_files(self, paths, *, private=False):
         for path in paths:
             if self.validate(path):
-                self.require_trusted(path)
+                self.require_trusted(path, private=private)
 
     def atomic_write(self, path, content, mode=0o600, *, preserve_acl=False):
         temporary = None
@@ -313,8 +319,7 @@ def check_windows_credentials_attributes(attributes, links, directory):
 WINDOWS_CREDENTIAL_FILES = ('ingest.json', 'ingest-token.json', 'pending-installation.json')
 
 
-def windows_credential_paths(managed, additional_files, *, include_backups):
-    names = (*WINDOWS_CREDENTIAL_FILES, *additional_files)
+def windows_managed_paths(managed, names, *, include_backups):
     if include_backups:
         names += tuple(name + '.aivision-backup' for name in names)
     return [managed / name for name in names]
@@ -325,10 +330,17 @@ def check_windows_codex_storage(managed):
     store.require_ntfs(store.require_trusted_profile())
 
 
+def require_windows_codex_files(store, additional_files, *, include_backups):
+    managed = store.managed
+    credentials = windows_managed_paths(managed, WINDOWS_CREDENTIAL_FILES, include_backups=include_backups)
+    store.require_trusted_files(credentials, private=True)
+    store.require_trusted_files(windows_managed_paths(managed, additional_files, include_backups=include_backups))
+
+
 def check_windows_saved_credentials(managed, *, additional_files=(), include_backups=False):
     store = WindowsCredentialStore(managed)
     store.require_trusted_profile()
-    store.require_trusted_files(windows_credential_paths(managed, additional_files, include_backups=include_backups))
+    require_windows_codex_files(store, additional_files, include_backups=include_backups)
 
 
 def prepare_windows_credentials(managed, *, additional_files=(), protect_parent=False):
@@ -337,11 +349,11 @@ def prepare_windows_credentials(managed, *, additional_files=(), protect_parent=
     managed.parent.mkdir(parents=True, exist_ok=True)
     security.validate(managed.parent, directory=True)
     security.validate(managed, directory=True)
-    paths = windows_credential_paths(managed, additional_files, include_backups=True)
+    paths = windows_managed_paths(managed, (*WINDOWS_CREDENTIAL_FILES, *additional_files), include_backups=True)
     security.require_ntfs(managed.parent)
     if protect_parent:
         security.require_trusted_profile()
-        security.require_trusted_files(paths)
+        require_windows_codex_files(security, additional_files, include_backups=True)
         security.protect(managed.parent, directory=True)
     security.protect(managed, directory=True)
     for path in paths:
