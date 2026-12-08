@@ -19,6 +19,29 @@ const span = (id: string, attributes: Record<string, unknown>): OTelSpan => ({
   attributes,
 })
 
+test("recorded Trace-level messages remain conversation sources independently of observation IO", () => {
+  const input = [{ role: "user", content: "An actual Trace message" }]
+  const sources = traceContentSources([
+    span("native-array", {
+      "langfuse.trace.input": input,
+      "langfuse.observation.input": "unrelated observation input",
+    }),
+    span("native-json", {
+      "langfuse.trace.input": JSON.stringify(input),
+      "langfuse.observation.input": "unrelated observation input",
+    }),
+    span("external-operation", {
+      "langfuse.observation.type": "GENERATION",
+      "gen_ai.operation.name": "execute_tool",
+      "langfuse.observation.output": "ok",
+    }),
+  ])
+  assert.deepEqual(sources, [
+    { topic: "conversation", spanId: "native-array" },
+    { topic: "conversation", spanId: "native-json" },
+  ])
+})
+
 test("locates all visible file topics at their owning input or output span", () => {
   assert.deepEqual(
     traceContentSources([

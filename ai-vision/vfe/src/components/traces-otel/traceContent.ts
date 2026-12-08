@@ -472,9 +472,9 @@ export function traceContentSources(
       for (const [topic, attributeKey] of topics) {
         sources.push({ topic, spanId: span.span_id, direction, attributeKey })
       }
-      hasConversation ||= includesConversationMessage(
-        primary?.value ?? traceValue
-      )
+      hasConversation ||=
+        includesConversationMessage(primary?.value) ||
+        includesConversationMessage(spanIOAttribute(attrs, traceKey)?.value)
     }
 
     const add = (topic: TraceContentTopic) =>

@@ -140,6 +140,34 @@ class ExactContentTraceTests(SimpleTestCase):
         self.assertEqual(self.provider.query_traces(redacted)["meta"]["totalItems"], 0)
         self.assertEqual(self.provider.list_facets(redacted)["data"]["env"], [])
 
+    def test_exact_hidden_file_filters_skip_the_body_after_scope_validation(self):
+        self.client.get.side_effect = TraceQueryServiceError("Trace response exceeds the byte budget", 3036)
+        for params in (
+            {"content_types": "pdf"},
+            {"content_types": "", "content_direction": "output"},
+            {"content_types": "pdf,conversation", "content_mode": "all"},
+        ):
+            with self.subTest(params=params):
+                query = replace(self.query(**params), allow_sensitive_media=False)
+                listing = self.provider.query_traces(query)
+                self.assertEqual(listing["data"], [])
+                self.assertTrue(listing["meta"]["complete"])
+                self.assertEqual(listing["meta"]["totalItems"], 0)
+                self.assertEqual(self.provider.list_facets(query)["data"], listing["facets"])
+        self.provider._context.assert_called()
+        self.client.get.assert_not_called()
+
+    def test_exact_any_keeps_visible_operations_for_viewers(self):
+        self.detail["spans"][0]["attributes"]["gen_ai.operation.name"] = "chat"
+        self.client.get.side_effect = self.read_only_target
+        query = replace(
+            self.query(content_types="pdf,conversation", content_mode="any"),
+            allow_sensitive_media=False,
+        )
+        listing = self.provider.query_traces(query)
+        self.assertEqual(listing["data"][0]["matchedContentTypes"], ["conversation"])
+        self.assertEqual(self.client.get.call_count, 3)
+
     def test_authoritative_absence_is_complete_and_capacity_failure_propagates(self):
         self.client.get.return_value = {**self.count, "spanCount": 0}
         result = self.provider.query_traces(self.query())

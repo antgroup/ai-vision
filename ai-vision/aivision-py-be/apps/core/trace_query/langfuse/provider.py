@@ -402,7 +402,7 @@ class LangfuseTraceProvider:
             return hits
 
         hits = []
-        if allow_media or (possible_types and (content.mode == "any" or len(possible_types) == len(content.types))):
+        if content.can_match(allow_media=allow_media):
             try:
                 # The scope cancels socket reads at the deadline even if bytes
                 # keep arriving. Wait for cleanup before returning admission.

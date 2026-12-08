@@ -144,7 +144,8 @@ def _read_candidate(provider, query, trace_id, scope, agent_scope, client):
 
 def query_exact_content_window(provider, query, *, facets_only=False):
     params = query.query_params
-    if params.get("purpose") == "diagnosis_input" or not parse_content_filter(params).active:
+    content = parse_content_filter(params)
+    if params.get("purpose") == "diagnosis_input" or not content.active:
         return None
     filters = _decode(params.get("filters") or [])
     if isinstance(filters, dict):
@@ -165,7 +166,7 @@ def query_exact_content_window(provider, query, *, facets_only=False):
     scoped = provider._params(scope_query, config, agent_filter=agent_scoped)
     scope = {key: value for key, value in scoped.items() if key != "filters"}
     details = []
-    if possible_match:
+    if possible_match and content.can_match(allow_media=query.allow_sensitive_media):
         agent_scope = scoped if agent_scoped else None
         details = _read_candidate(provider, query, trace_id, scope, agent_scope, client)
     prices = get_space_model_prices(query.space) if details else None

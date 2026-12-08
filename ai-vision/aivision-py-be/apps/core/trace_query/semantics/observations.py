@@ -136,13 +136,14 @@ def _io(attrs, field):
     return _json(attrs.get(io_attribute(attrs, field)))
 
 
-def reported_observation_kinds(attrs):
+def reported_observation_kinds(attrs, *, fallback_kind=None):
     """Return the resolved and SDK compatibility kinds before usage promotion."""
     compatibility_kind = _first(
         attrs,
         "langfuse.observation.type",
         "gen_ai.span.kind",
         "openinference.span.kind",
+        default=fallback_kind,
     )
     operation = attrs.get("gen_ai.operation.name")
     sources = _json(attrs.get("aivision.normalization.sources"))

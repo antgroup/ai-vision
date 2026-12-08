@@ -75,6 +75,10 @@ class ContentFilter:
     def active(self) -> bool:
         return bool(self.types) or self.direction != "any"
 
+    def can_match(self, *, allow_media: bool) -> bool:
+        """A Viewer can only satisfy a predicate with visible operation types."""
+        return allow_media or self.matching_types(set(CONTENT_TYPES - FILE_TYPES)) is not None
+
     def matching_types(self, observed: set[str]) -> list[str] | None:
         """Return the matching labels, or None if a trace misses the predicate."""
         if not self.types:
@@ -324,27 +328,28 @@ def _trimmed_text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def _operation_types(observation: dict, attrs: dict, io_values: dict, *, native: bool) -> set[str]:
+def _operation_types(observation: dict, attrs: dict, io_values: dict, *,
+                     native: bool, langfuse_io: bool) -> set[str]:
     from .semantics.observations import reported_observation_kinds
     from .semantics.skill_recognition import _skill_span_info
 
     operation = attrs.get("gen_ai.operation.name")
+    drawer_evidence = native or langfuse_io
+    reported_kind = None
+    if drawer_evidence:
+        reported_kind, _ = reported_observation_kinds(
+            attrs, fallback_kind=observation.get("type") if langfuse_io else None,
+        )
     if native:
         # Match traceContentSources' reported kind and its separate MCP detector.
         # The canonical observation type can be synthesized for token accounting.
-        kind, _ = reported_observation_kinds(attrs)
-        kinds = {kind}
+        kinds = {reported_kind}
         raw_tool = (_trimmed_text(attrs.get("agentic.tool.raw_name"))
                     or _trimmed_text(attrs.get("gen_ai.tool.name")))
         mcp_tool = (
             _trimmed_text(attrs.get("agentic.tool.type")).lower() == "mcp"
             or _trimmed_text(attrs.get("gen_ai.span.kind")).upper() == "MCP"
             or raw_tool.startswith("mcp__")
-        )
-        chat_operation = operation == "text_completion"
-        chat_values = (
-            value if value is not None else attrs.get(f"langfuse.trace.{direction}")
-            for direction, value in io_values.items()
         )
     else:
         kinds = {str(value).upper() for value in (
@@ -354,11 +359,18 @@ def _operation_types(observation: dict, attrs: dict, io_values: dict, *, native:
         raw_tool = _text_field(attrs, ("agentic.tool.raw_name", "gen_ai.tool.name"))
         mcp_tool = ("MCP" in kinds or str(attrs.get("agentic.tool.type", "")).lower() == "mcp"
                     or raw_tool.strip().startswith("mcp__"))
-        chat_operation = operation in ("chat", "text_completion")
-        chat_values = (_decode_envelope(io_values.get(key)) for key in ("input", "output"))
+    conversation_kinds = {reported_kind} if drawer_evidence else kinds
+    chat_operation = operation == "text_completion" or (not drawer_evidence and operation == "chat")
+
+    def chat_values():
+        for direction in ("input", "output"):
+            yield _decode_envelope(io_values.get(direction))
+            if drawer_evidence:
+                yield _decode_envelope(attrs.get(f"langfuse.trace.{direction}"))
+
     result = set()
-    if (kinds & {"GENERATION", "LLM", "CHAT", "MESSAGE"} or chat_operation
-            or any(_contains_chat_message(value, native=native) for value in chat_values)):
+    if (conversation_kinds & {"GENERATION", "LLM", "CHAT", "MESSAGE"} or chat_operation
+            or any(_contains_chat_message(value, native=drawer_evidence) for value in chat_values())):
         result.add("conversation")
     if "MCP" in kinds or mcp_tool:
         result.add("mcp")
@@ -437,7 +449,7 @@ def _trace_content_types(records, content: ContentFilter, *, allow_media: bool, 
             attrs = _content_attributes(record) if accepts_operations or langfuse_io else {}
             io_values = _langfuse_content_io(record, attrs, observation=index > 0) if langfuse_io else record
         if accepts_operations:
-            detected.update(_operation_types(record, attrs, io_values, native=native))
+            detected.update(_operation_types(record, attrs, io_values, native=native, langfuse_io=langfuse_io))
         if wanted_media:
             attributes = attrs if native or langfuse_io else record.get("attributes")
             attributes = attributes if isinstance(attributes, dict) else {}

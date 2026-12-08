@@ -124,6 +124,7 @@ class TraceContentMatchingTests(SimpleTestCase):
             "gen_ai.usage.output_tokens": 2,
         }
         memory_category = {"agentic.tool.category": "memory"}
+        trace_input = [{"role": "user", "content": "Hello from the Trace overview"}]
         powercontext = {
             "aivision.otlp.scope.name": "powercontext.server",
             "powercontext.operation.name": "prepare_context",
@@ -135,6 +136,10 @@ class TraceContentMatchingTests(SimpleTestCase):
             ({"gen_ai.operation.name": "chat"}, ["conversation"]),
             ({"gen_ai.operation.name": "execute_tool", "openinference.span.kind": "LLM"}, []),
             ({"langfuse.trace.input": [{"role": "user", "content": "Hello"}]}, ["conversation"]),
+            ({"langfuse.trace.input": json.dumps(trace_input)}, ["conversation"]),
+            ({"langfuse.trace.input": trace_input, "langfuse.observation.input": "tool metadata"}, ["conversation"]),
+            ({"langfuse.trace.input": json.dumps(trace_input),
+              "langfuse.observation.input": "tool metadata"}, ["conversation"]),
             ({"openinference.span.kind": "MCP", **memory_category}, ["mcp"]),
             ({"gen_ai.span.kind": "MCP", **memory_category}, ["mcp", "memory"]),
             ({"agentic.tool.type": "mcp", **memory_category}, ["mcp", "memory"]),
@@ -157,6 +162,26 @@ class TraceContentMatchingTests(SimpleTestCase):
                 self.assertEqual(result["data"], [{
                     "trace_id": sample["traceId"], "matchedContentTypes": expected,
                 }] if expected else [])
+
+    def test_langfuse_conversation_filter_uses_explicit_operation_or_message_evidence(self):
+        content = parse_content_filter({"content_types": "conversation"})
+        operation = "gen_ai.operation.name"
+        base = {"type": "GENERATION", "output": "ok"}
+        cases = (
+            ({**base, "metadata": {f"attributes.{operation}": "execute_tool"}}, set()),
+            ({**base, "metadata": {f"attributes.{operation}": "chat"}}, {"conversation"}),
+            ({**base, "metadata": {
+                f"attributes.{operation}": "execute_tool",
+                "attributes.aivision.normalization.sources": {operation: "legacy_observation"},
+            }}, {"conversation"}),
+            ({**base, "metadata": {f"attributes.{operation}": "execute_tool"},
+              "input": [{"role": "user", "content": "An actual message"}]}, {"conversation"}),
+        )
+        for observation, expected in cases:
+            with self.subTest(observation=observation):
+                self.assertEqual(trace_content_types(
+                    {"observations": [observation]}, content, allow_media=True, langfuse_io=True,
+                ), expected)
 
     def test_native_filter_matches_attachment_before_or_after_long_message_history(self):
         messages = [{"role": "user", "content": "Hello"}] * 1100
