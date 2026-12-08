@@ -1,0 +1,36 @@
+ai-vision/agent-plugins/codex/cdxhooks/src/common/otel.rs
+  h_300a4f369432d5 53-54,1424,1438-1446,1449,1452,1499-1501,6586-6639
+ai-vision/agent-plugins/codex/cdxhooks/src/common/transcript/mod.rs
+  h_300a4f369432d5 75
+ai-vision/agent-plugins/codex/cdxhooks/src/common/transcript/skill.rs
+  h_300a4f369432d5 352-368,381,390-395,437-440,446-449,459-503
+ai-vision/aivision-py-be/apps/core/tests/test_labs_skill.py
+  h_300a4f369432d5 525-662
+ai-vision/aivision-py-be/apps/core/tests/test_trace_projection.py
+  h_300a4f369432d5 311-331
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  h_300a4f369432d5 173-180
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/skill_recognition.py
+  h_300a4f369432d5 21-23,432-437,446-477,479-482,484,486-542,546-552,554-556,563-607,617-618,622-625,632-633
+ai-vision/vfe/src/labs/skill/SkillTraceSummary.tsx
+  h_300a4f369432d5 179-183,186-189,214-218,380-391
+ai-vision/vfe/src/labs/skill/skillDisplay.ts
+  h_300a4f369432d5 19-25,349-359,377,380-386,407-411,426-437,439-467,469-484,486,488-489,491,495-546,705,713,715-723,725-726
+ai-vision/vfe/tests/e2e/skillFailedRead.spec.ts
+  h_300a4f369432d5 176-179
+ai-vision/vfe/tests/skillDisplay.test.ts
+  h_300a4f369432d5 48,742-854
+ai-vision/vfe/tests/skillUiCompliance.test.ts
+  h_300a4f369432d5 419,428-466
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "1686e07518356fe48baaeb96766f421d604643d2",
+  "prompts": {},
+  "humans": {
+    "h_300a4f369432d5": {
+      "author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

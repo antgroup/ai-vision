@@ -1,0 +1,19 @@
+ai-vision/agent-plugins/opencode/capabilities/E1.md
+  s_d06cbed6d253d8::t_a217334be14034 7,11-12,16-17
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "fd4d4cfc80560abd79aa3708a6caa2be518d5e0d",
+  "prompts": {},
+  "sessions": {
+    "s_d06cbed6d253d8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24121-3c63-71d1-891e-ca2145713de9",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}
