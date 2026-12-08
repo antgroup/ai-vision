@@ -261,7 +261,8 @@ test("a capacity error retries the exact scoped Trace with a complete outline", 
           view: "outline",
           meta: { complete: true, expectedSpanCount: 1 },
           semantics: {
-            coverage: { billableCalls: 0, knownUsageCalls: 0 },
+            coverage: { billableCalls: 1, knownUsageCalls: 1 },
+            usage: { input: 100, output: 20, total: 120, observationCount: 1 },
           },
         },
       }
@@ -286,8 +287,8 @@ test("a capacity error retries the exact scoped Trace with a complete outline", 
     assert.equal(f.state().verified, true)
     assert.equal(f.state().report?.readState, "complete")
     assert.equal(f.state().report?.spanCount, 1)
-    assert.equal(f.state().report?.coverage, null)
-    assert.equal(f.state().report?.usage, null)
+    assert.deepEqual(f.state().report?.coverage, { known: 1, total: 1 })
+    assert.equal(f.state().report?.usage?.totalTokens, 120)
     assert.deepEqual(f.requests, [
       { url: "/spaces/space-a/agents/project-a/mark-connected", body: {} },
     ])

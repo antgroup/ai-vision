@@ -30,9 +30,8 @@ export function buildTraceVerificationReport(
           !structure.duplicateSpanIds.length
         ? "complete"
         : "unknown"
-  // Outline spans prove structure and count. Their stripped attributes cannot
-  // establish whether the original Trace had model calls or reported usage.
-  const semantics = detail.view === "outline" ? undefined : detail.semantics
+  // The backend suppresses usage measurements when the outline clips their evidence.
+  const semantics = detail.semantics
   const coverage = semantics?.coverage
   const validCoverage =
     coverage &&
