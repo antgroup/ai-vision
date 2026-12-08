@@ -30,8 +30,12 @@ const supported =
 const powerpointMime = "application/vnd.ms-powerpoint"
 const powerpointOpenXmlMime =
   "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-const artifactFields = ["artifacts", "attachments", "files"] as const
-const artifactEnvelopeFields = [
+export const traceArtifactFields = [
+  "artifacts",
+  "attachments",
+  "files",
+] as const
+export const traceArtifactEnvelopeFields = [
   "content",
   "messages",
   "parts",
@@ -41,8 +45,17 @@ const artifactEnvelopeFields = [
   "message",
   "args",
 ] as const
+const traceMessageTextRoles = new Set([
+  "user",
+  "assistant",
+  "human",
+  "ai",
+  "system",
+  "developer",
+])
 const maxArtifactNodes = 20_000
 const maxArtifactDepth = 64
+const maxArtifactJsonChars = 4 * 1024 * 1024
 const artifactTypes = new Set([
   "aivision_attachment",
   "attachment",
@@ -52,7 +65,51 @@ const artifactTypes = new Set([
   "input_file",
   "output_file",
 ])
+const documentMimes = new Map([
+  ["pdf", "application/pdf"],
+  ["powerpoint", powerpointOpenXmlMime],
+])
+const recordedMediaTypes = new Set([
+  ...artifactTypes,
+  ...documentMimes.keys(),
+  "image",
+  "image_url",
+  "input_image",
+  "audio",
+  "audio_url",
+  "input_audio",
+  "video",
+  "video_url",
+  "input_video",
+  "base64",
+  "media",
+])
 const fileMimes = new Map([
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["gif", "image/gif"],
+  ["webp", "image/webp"],
+  ["avif", "image/avif"],
+  ["bmp", "image/bmp"],
+  ["svg", "image/svg+xml"],
+  ["tiff", "image/tiff"],
+  ["heic", "image/heic"],
+  ["wav", "audio/wav"],
+  ["mp3", "audio/mpeg"],
+  ["ogg", "audio/ogg"],
+  ["oga", "audio/ogg"],
+  ["opus", "audio/ogg"],
+  ["flac", "audio/flac"],
+  ["m4a", "audio/mp4"],
+  ["aac", "audio/aac"],
+  ["mp4", "video/mp4"],
+  ["webm", "video/webm"],
+  ["mov", "video/quicktime"],
+  ["m4v", "video/mp4"],
+  ["mpeg", "video/mpeg"],
+  ["avi", "video/x-msvideo"],
+  ["ogv", "video/ogg"],
   ["pdf", "application/pdf"],
   ["html", "text/html"],
   ["htm", "text/html"],
@@ -71,6 +128,15 @@ const obj = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v)
 const declaredName = (record: Record<string, unknown>) =>
   record.filename ?? record.file_name ?? record.fileName
+
+export function isTraceTextMessageRole(value: unknown): boolean {
+  return typeof value === "string" && traceMessageTextRoles.has(value.trim())
+}
+
+export function traceFileMime(nameOrUrl: string): string | undefined {
+  const extension = /\.([a-z0-9]+)$/i.exec(nameOrUrl.split(/[?#]/, 1)[0])
+  return extension ? fileMimes.get(extension[1].toLowerCase()) : undefined
+}
 
 function isRemoteFileUrl(value: string): boolean {
   if (!/^https?:\/\//i.test(value) || /[\p{Cc}\p{Cf}\\]/u.test(value))
@@ -115,15 +181,15 @@ function recordedFileMime(
         return format
     }
   }
-  if (block.type === "powerpoint") return powerpointOpenXmlMime
-  if (block.type === "pdf") return "application/pdf"
+  const documentMime =
+    typeof block.type === "string" ? documentMimes.get(block.type) : undefined
+  if (documentMime) return documentMime
   // Match content classification: an arbitrary metadata URL is not a file.
   if (
     fromArtifactField ||
     (typeof block.type === "string" && artifactTypes.has(block.type))
   ) {
-    const extension = /\.([^.]+)$/.exec(name ?? "")?.[1].toLowerCase()
-    if (extension) return fileMimes.get(extension)
+    return traceFileMime(name ?? "")
   }
 }
 
@@ -238,10 +304,12 @@ export function traceMediaParts(
       source = block.source.data ?? block.source.url
       mime = block.source.media_type
     }
+    const recordedFile =
+      fromArtifactField || artifactTypes.has(type) || documentMimes.has(type)
     const recordedName =
       declaredName(block) ??
       (descriptor && declaredName(descriptor)) ??
-      (fromArtifactField || artifactTypes.has(type) ? block.name : undefined)
+      (recordedFile ? block.name : undefined)
     const fileName = traceRecordedFileName(recordedName)
     const name = fileName ? { fileName } : {}
     const downloadUrl =
@@ -249,7 +317,7 @@ export function traceMediaParts(
       block.downloadUrl ??
       descriptor?.download_url ??
       descriptor?.downloadUrl ??
-      (fromArtifactField || artifactTypes.has(type)
+      (recordedFile
         ? (block.file_url ?? block.fileUrl ?? block.url)
         : undefined)
     const sourcePresent = typeof source === "string" && source.trim() !== ""
@@ -351,6 +419,7 @@ export function traceMediaParts(
   return found ? parts : null
 }
 
+/** Project supplemental file evidence without changing the recorded payload. */
 export function traceArtifactMediaParts(
   value: unknown,
   existingParts: readonly TraceMediaPart[] = []
@@ -361,40 +430,73 @@ export function traceArtifactMediaParts(
     if (part.kind === "media") seen.add(mediaIdentity(part))
   }
   let remaining = maxArtifactNodes
-  function visit(current: unknown, depth: number, fromArtifactField = false) {
+  let remainingJsonChars = maxArtifactJsonChars
+  function add(part: TraceMediaPart | undefined, fromArtifactField: boolean) {
+    if (part?.kind === "media") {
+      const identity = mediaIdentity(part)
+      if (!seen.has(identity)) {
+        seen.add(identity)
+        parts.push(part)
+      }
+    } else if (fromArtifactField && part?.kind === "invalid") parts.push(part)
+  }
+  function visit(
+    current: unknown,
+    depth: number,
+    fromArtifactField = false,
+    quotedText = false
+  ) {
     if (remaining <= 0 || depth > maxArtifactDepth) return
     remaining--
     if (Array.isArray(current)) {
       for (const item of current) {
         if (remaining <= 0) break
-        visit(item, depth + 1, fromArtifactField)
+        visit(item, depth + 1, fromArtifactField, quotedText)
       }
       return
     }
-    if (fromArtifactField) {
-      const part = traceMediaParts(current, { fromArtifactField: true })?.[0]
-      if (part?.kind === "media") {
-        const identity = mediaIdentity(part)
-        if (!seen.has(identity)) {
-          seen.add(identity)
-          parts.push(part)
-        }
-      } else if (part?.kind === "invalid") parts.push(part)
+    if (typeof current === "string") {
+      if (fromArtifactField) add(traceMediaParts(current)?.[0], true)
+      // Decode structured transport envelopes, never literal message text.
+      if (quotedText || current.length > remainingJsonChars) return
+      const first = current.trimStart()[0]
+      if (first !== "{" && first !== "[") return
+      remainingJsonChars -= current.length
+      let decoded: unknown
+      try {
+        decoded = JSON.parse(current) as unknown
+      } catch {
+        // An incomplete envelope does not establish a recorded file source.
+        return
+      }
+      visit(decoded, depth + 1, fromArtifactField)
+      return
     }
-    // Follow known structured envelopes only. In particular, don't parse a
-    // message's quoted JSON text as a recorded artifact.
+    if (!obj(current)) return
+    const type = typeof current.type === "string" ? current.type : ""
+    if (fromArtifactField || (depth > 0 && recordedMediaTypes.has(type)))
+      add(
+        traceMediaParts(current, { fromArtifactField })?.[0],
+        fromArtifactField
+      )
     if (
-      !obj(current) ||
-      current.type === "text" ||
-      current.type === "input_text" ||
-      current.type === "output_text"
+      ["text", "input_text", "output_text", "aivision_media_error"].includes(
+        type
+      )
     )
       return
-    for (const field of artifactFields) {
+    for (const field of traceArtifactFields) {
       if (Object.hasOwn(current, field)) visit(current[field], depth + 1, true)
     }
-    for (const field of artifactEnvelopeFields) {
-      if (Object.hasOwn(current, field)) visit(current[field], depth + 1)
+    const messageText = isTraceTextMessageRole(current.role)
+    for (const field of traceArtifactEnvelopeFields) {
+      if (Object.hasOwn(current, field))
+        visit(
+          current[field],
+          depth + 1,
+          false,
+          messageText && (field === "content" || field === "parts")
+        )
     }
   }
   visit(value, 0)

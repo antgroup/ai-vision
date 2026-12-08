@@ -1,7 +1,11 @@
 import type { TraceContentType } from "@/agents/traces/traceContentFilter"
 import { mediaOutputValue } from "@/components/traces/shared/traceMediaOutput"
 import {
+  isTraceTextMessageRole,
+  traceArtifactEnvelopeFields,
+  traceArtifactFields,
   traceArtifactMediaParts,
+  traceFileMime,
   traceMediaParts,
 } from "@/components/traces/shared/traceMediaProjection"
 import { resolveReportedInputKind } from "@/components/traces/shared/traceUserInput"
@@ -36,34 +40,6 @@ const exactMimes = new Map<string, FileTopic>([
   ],
 ])
 
-const extensionTypes = new Map<string, FileTopic>([
-  ...[
-    "png",
-    "jpg",
-    "jpeg",
-    "gif",
-    "webp",
-    "avif",
-    "bmp",
-    "svg",
-    "tiff",
-    "heic",
-  ].map((ext) => [ext, "image"] as const),
-  ...["wav", "mp3", "ogg", "opus", "flac", "m4a", "aac", "oga"].map(
-    (ext) => [ext, "audio"] as const
-  ),
-  ...["mp4", "webm", "mov", "m4v", "mpeg", "avi", "ogv"].map(
-    (ext) => [ext, "video"] as const
-  ),
-  ["pdf", "pdf"],
-  ["md", "markdown"],
-  ["markdown", "markdown"],
-  ["html", "html"],
-  ["htm", "html"],
-  ["ppt", "powerpoint"],
-  ["pptx", "powerpoint"],
-])
-
 const attachmentTypes = new Set([
   "aivision_attachment",
   "attachment",
@@ -89,18 +65,6 @@ const mediaTypes = new Map<string, FileTopic>([
   ["powerpoint", "powerpoint"],
 ])
 const chatRoles = new Set(["user", "assistant", "human", "ai"])
-const messageTextRoles = new Set([...chatRoles, "system", "developer"])
-const artifactFields = ["artifacts", "attachments", "files"] as const
-const contentFields = [
-  "content",
-  "messages",
-  "parts",
-  "input",
-  "output",
-  "result",
-  "message",
-  "args",
-] as const
 const genericMimeFields = ["mimeType", "mime_type", "media_type"] as const
 const mimeFields = [
   ...genericMimeFields,
@@ -327,8 +291,8 @@ function fileTopic(
   const url = sources
     .map((item) => firstString(item, recordedUrlFields))
     .find(Boolean)
-  const ext = /\.([a-z0-9]+)$/i.exec((name ?? url ?? "").split(/[?#]/, 1)[0])
-  return extensionTypes.get(ext?.[1].toLowerCase() ?? "")
+  const inferredMime = traceFileMime(name ?? url ?? "")
+  return inferredMime ? mimeTopic(inferredMime) : undefined
 }
 
 function fileTopics(value: unknown): Set<FileTopic> {
@@ -381,9 +345,9 @@ function fileTopics(value: unknown): Set<FileTopic> {
     const type = part.type
     if (type === "text" || type === "input_text" || type === "output_text")
       return
-    const message = messageTextRoles.has(stringValue(part.role) ?? "")
-    for (const key of artifactFields) visit(part[key], depth + 1, true)
-    for (const key of contentFields) {
+    const message = isTraceTextMessageRole(part.role)
+    for (const key of traceArtifactFields) visit(part[key], depth + 1, true)
+    for (const key of traceArtifactEnvelopeFields) {
       visit(
         part[key],
         depth + 1,

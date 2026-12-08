@@ -484,6 +484,119 @@ test("Langfuse renders nested file actions alongside direct media once per recor
   expect(requests).toEqual([nestedUrl])
 })
 
+for (const { name, kind, mime, output } of [
+  {
+    name: "typed-result.pdf",
+    kind: "PDF",
+    mime: "application/pdf",
+    output: {
+      result: {
+        type: "pdf",
+        filename: "typed-result.pdf",
+        url: "https://media.example/typed-result.pdf",
+      },
+    },
+  },
+  {
+    name: "serialized-result.pdf",
+    kind: "PDF",
+    mime: "application/pdf",
+    output: {
+      result: JSON.stringify({
+        artifacts: [
+          { download_url: "https://media.example/serialized-result.pdf" },
+        ],
+      }),
+    },
+  },
+  {
+    name: "recording.wav",
+    kind: "Audio",
+    mime: "application/octet-stream",
+    output: {
+      artifacts: [
+        {
+          filename: "recording.wav",
+          mime_type: "application/octet-stream",
+          download_url: "https://media.example/download?signature=recording",
+        },
+      ],
+    },
+  },
+]) {
+  test(`Langfuse shows the recorded file action for ${name}`, async ({
+    page,
+  }) => {
+    const path = kind === "Audio" ? "download?signature=recording" : name
+    const url = `https://media.example/${path}`
+    const requests: string[] = []
+    await prepare(page)
+    await page.context().route("https://media.example/**", (route) => {
+      requests.push(route.request().url())
+      return route.fulfill({
+        contentType: mime,
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: readFileSync(
+          new URL(
+            kind === "Audio"
+              ? "../fixtures/trace-media/sample.wav"
+              : "../fixtures/trace-media/sample.pdf",
+            import.meta.url
+          )
+        ),
+      })
+    })
+    const root = lfDetail.observations[0]
+    await sharedLangfuseTrace(
+      page,
+      {
+        ...lfDetail,
+        observations: [
+          { ...root, output },
+          {
+            ...root,
+            id: "quoted-output",
+            name: "Quoted output",
+            parentObservationId: root.id,
+            output: [
+              { role: "assistant", content: JSON.stringify(output) },
+              { role: "user", parts: [JSON.stringify(output)] },
+            ],
+          },
+        ],
+      },
+      `&content_types=${kind.toLowerCase()}&content_direction=output`
+    )
+    const shortcut = page
+      .getByTestId("trace-content-index")
+      .getByRole("button", { name: `Jump to ${kind} (1 span)` })
+    await expect(shortcut).toHaveAttribute("data-list-content-match", "true")
+    await shortcut.click()
+    const card = page.getByRole("group", { name })
+    const load = card.getByRole("button", { name: "Load media" })
+    await expect(load).toBeVisible()
+    await expect(
+      card.getByRole("link", { name: "Open source" })
+    ).toHaveAttribute("href", url)
+    expect(requests).toEqual([])
+    await load.click()
+    if (kind === "Audio") {
+      await expect(card.locator("audio")).toBeVisible()
+      await expect.poll(() => requests).toContain(url)
+    } else {
+      await expect(card.getByText("1 / 2")).toBeVisible()
+      expect(requests).toEqual([url])
+    }
+    const count = requests.length
+    await page.locator('[data-observation-id="quoted-output"]').click()
+    await expect(
+      page.getByRole("heading", { name: "Quoted output" })
+    ).toBeVisible()
+    await expect(card).toHaveCount(0)
+    expect(requests).toHaveLength(count)
+  })
+}
+
 for (const listFiltered of [false, true]) {
   test(`Langfuse PDF shortcuts cycle through the trace and observation when ${listFiltered ? "filtered to output" : "unfiltered"}`, async ({
     page,

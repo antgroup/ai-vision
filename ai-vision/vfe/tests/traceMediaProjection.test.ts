@@ -205,6 +205,86 @@ test("artifact discovery stays within its depth and node budgets", () => {
   )
 })
 
+test("recognized result envelopes supply file actions without decoding quoted chat text", () => {
+  const pdf = "https://files.example/typed.pdf"
+  const wav = "https://files.example/download?signature=recorded"
+  const file = { type: "pdf", url: pdf }
+  const artifact = {
+    filename: "recorded.wav",
+    mime_type: "binary/octet-stream",
+    download_url: wav,
+  }
+  const result = { artifacts: [file, artifact] }
+  const projectArtifacts = module.exports.traceArtifactMediaParts
+  assert.deepEqual(
+    projectArtifacts({
+      result: file,
+      output: JSON.stringify(result),
+      messages: [{ role: "assistant", content: JSON.stringify(result) }],
+    }),
+    [
+      { kind: "media", mime: "application/pdf", source: pdf },
+      {
+        kind: "media",
+        mime: "audio/wav",
+        source: wav,
+        fileName: "recorded.wav",
+      },
+    ]
+  )
+  assert.deepEqual(
+    projectArtifacts([
+      { role: "assistant", content: JSON.stringify(result) },
+      { role: "user", parts: [JSON.stringify(result)] },
+      {
+        result: JSON.stringify({
+          ...result,
+          padding: "x".repeat(4 * 1024 * 1024),
+        }),
+      },
+      { result: JSON.stringify(result).slice(0, -1) },
+    ]),
+    []
+  )
+})
+
+test("recorded filenames resolve generic download MIME across supported file types", () => {
+  const files = [
+    ["photo.avif", "image/avif"],
+    ["recording.wav", "audio/wav"],
+    ["clip.webm", "video/webm"],
+    ["report.pdf", "application/pdf"],
+    ["notes.md", "text/markdown"],
+    ["report.html", "text/html"],
+    [
+      "briefing.pptx",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ],
+  ]
+  const filesWithMime = files.map(([filename, mime], i) => ({
+    filename,
+    mime,
+    url: `https://files.example/download?id=${i}`,
+  }))
+  const result = project(
+    filesWithMime.map(({ filename, url }) => ({
+      type: "file",
+      filename,
+      mime_type: "application/octet-stream",
+      download_url: url,
+    }))
+  )
+  assert.deepEqual(
+    result,
+    filesWithMime.map(({ filename, mime, url }) => ({
+      kind: "media",
+      fileName: filename,
+      mime,
+      source: url,
+    }))
+  )
+})
+
 test("explicit media preserves order and rejects filtered, invalid, unsupported and oversized data", () => {
   const result = project([
     { type: "text", text: "first" },
