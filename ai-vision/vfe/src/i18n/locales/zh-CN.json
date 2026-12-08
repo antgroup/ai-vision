@@ -5050,6 +5050,8 @@
     "latestOutput": "最新上报的输出",
     "inputHistory": "其它输入消息（{{count}} 条）",
     "outputHistory": "较早的输出消息（{{count}} 条）",
+    "showNewestInputFirst": "最新消息优先",
+    "showOldestInputFirst": "最早消息优先",
     "messageIndex": "第 {{index}} 条消息",
     "fullMessage": "完整消息与元数据",
     "emptyValue": "（空值）",

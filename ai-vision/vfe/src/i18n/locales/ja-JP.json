@@ -5063,6 +5063,8 @@
     "latestOutput": "最新の記録済み出力",
     "inputHistory": "その他の入力メッセージ（{{count}} 件）",
     "outputHistory": "以前の出力メッセージ（{{count}} 件）",
+    "showNewestInputFirst": "新しい順に表示",
+    "showOldestInputFirst": "古い順に表示",
     "messageIndex": "メッセージ {{index}}",
     "fullMessage": "完全なメッセージとメタデータ",
     "emptyValue": "（空の値）",

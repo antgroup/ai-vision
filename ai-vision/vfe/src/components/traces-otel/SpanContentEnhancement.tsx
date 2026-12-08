@@ -8,7 +8,13 @@ import {
   type ReactNode,
 } from "react"
 import { useTranslation } from "react-i18next"
-import { ChevronDown, FileDiff, MessageSquareText, Wrench } from "lucide-react"
+import {
+  ArrowDownUp,
+  ChevronDown,
+  FileDiff,
+  MessageSquareText,
+  Wrench,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { TraceRecordControls } from "@/components/traces/shared/TraceRecordControls"
 import { TraceDocumentPreviews } from "@/components/traces/shared/TraceDocumentPreviews"
@@ -316,12 +322,16 @@ function InjectedMemoryMessages({ messages }: { messages: ContentMessage[] }) {
 function History({
   messages,
   label,
+  reversible = false,
 }: {
   messages: ContentMessage[]
   label: string
+  reversible?: boolean
 }) {
+  const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const [visible, setVisible] = useState(5)
+  const [newestFirst, setNewestFirst] = useState(false)
   if (!messages.length) return null
   return (
     <details
@@ -334,7 +344,25 @@ function History({
       </summary>
       {expanded && (
         <div className="mt-3 space-y-4">
-          {messages.slice(0, visible).map((message) => (
+          {reversible && messages.length > 1 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setNewestFirst((value) => !value)}
+            >
+              <ArrowDownUp aria-hidden="true" />
+              {t(
+                newestFirst
+                  ? "spanContent.showOldestInputFirst"
+                  : "spanContent.showNewestInputFirst"
+              )}
+            </Button>
+          )}
+          {(reversible && newestFirst
+            ? messages.slice(-visible).reverse()
+            : messages.slice(0, visible)
+          ).map((message) => (
             <Message key={message.index} message={message} />
           ))}
           <TraceRecordControls
@@ -562,6 +590,7 @@ export function SpanContentEnhancement({
                     <InjectedMemoryMessages messages={memoryMessages} />
                   )}
                   <History
+                    reversible
                     messages={otherInputHistory}
                     label={t("spanContent.inputHistory", {
                       count: otherInputHistory.length,

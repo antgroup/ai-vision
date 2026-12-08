@@ -5063,6 +5063,8 @@
     "latestOutput": "Latest recorded output",
     "inputHistory": "Other input messages ({{count}})",
     "outputHistory": "Earlier output messages ({{count}})",
+    "showNewestInputFirst": "Show newest first",
+    "showOldestInputFirst": "Show oldest first",
     "messageIndex": "Message {{index}}",
     "fullMessage": "Full message and metadata",
     "emptyValue": "(empty value)",
