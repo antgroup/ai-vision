@@ -4,10 +4,16 @@ import { mediaOutputValue } from "@/components/traces/shared/traceMediaOutput"
 import { parseStructuredTraceJson } from "@/components/traces/shared/traceJson"
 import { TraceDocumentPreviews } from "@/components/traces/shared/TraceDocumentPreviews"
 import { TraceMarkdownLink } from "@/components/traces/shared/TraceTextContent"
-import { TraceMediaContent } from "@/components/traces/shared/TraceMedia"
-import { traceMediaParts } from "@/components/traces/shared/traceMediaProjection"
+import {
+  TraceMediaContent,
+  TraceMediaPartsContent,
+} from "@/components/traces/shared/TraceMedia"
+import {
+  traceArtifactMediaParts,
+  traceMediaParts,
+} from "@/components/traces/shared/traceMediaProjection"
 import { useTranslation } from "react-i18next"
-import React, { useState } from "react"
+import React, { useLayoutEffect, useRef, useState } from "react"
 import {
   ChevronDown,
   ChevronsDownUp,
@@ -724,32 +730,75 @@ function truncateText(text: string): string {
   return text
 }
 
+export interface TraceIOFocus {
+  direction: "input" | "output"
+  request: number
+  alternate?: { attributeKey: string; value: unknown }
+}
+
+export function AlternateIOSection({
+  focus,
+  viewMode,
+}: {
+  focus?: TraceIOFocus
+  viewMode: "formatted" | "json"
+}) {
+  const { t } = useTranslation()
+  if (!focus?.alternate) return null
+  return (
+    <div className="space-y-1">
+      <p className="font-mono text-xs text-muted-foreground">
+        {focus.alternate.attributeKey}
+      </p>
+      <IOSection
+        title={t(`nativeSpanUsage.${focus.direction}`)}
+        data={focus.alternate.value}
+        variant={focus.direction}
+        viewMode={viewMode}
+        focusRequest={focus.request}
+      />
+    </div>
+  )
+}
+
 export function IOSection({
   title,
   data: rawData,
   variant,
   viewMode = "formatted",
-  collapsed: controlledCollapsed,
-  onToggleCollapse,
+  focusRequest,
 }: {
   title: string
   data: unknown
   variant: "input" | "output"
   viewMode?: "formatted" | "json"
-  collapsed?: boolean
-  onToggleCollapse?: () => void
+  focusRequest?: number
 }) {
   const { t } = useTranslation()
   const data =
     typeof rawData === "string"
       ? (parseStructuredTraceJson(rawData) ?? rawData)
       : rawData
-  const [internalCollapsed, setInternalCollapsed] = useState(false)
-  const isCollapsed = controlledCollapsed ?? internalCollapsed
-  const handleToggle =
-    onToggleCollapse ?? (() => setInternalCollapsed((v) => !v))
+  const [disclosure, setDisclosure] = useState({
+    collapsed: false,
+    focusRequest,
+  })
+  const isCollapsed =
+    disclosure.collapsed &&
+    (focusRequest === undefined || focusRequest === disclosure.focusRequest)
+  const section = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (focusRequest !== undefined)
+      section.current?.scrollIntoView({ block: "nearest" })
+  }, [focusRequest])
 
-  const mediaOutput = variant === "output" ? mediaOutputValue(data) : null
+  const showFormatted = !isCollapsed && viewMode === "formatted"
+  const mediaOutput =
+    showFormatted && variant === "output" ? mediaOutputValue(data) : null
+  const directMedia =
+    showFormatted && (mediaOutput !== null || traceMediaParts(data) !== null)
+  const artifacts =
+    showFormatted && !directMedia ? traceArtifactMediaParts(data) : []
   const isOutput = variant === "output"
   const isStructuredObject = typeof data === "object" && data !== null
   const rawContent = extractContent(data, variant)
@@ -769,7 +818,7 @@ export function IOSection({
   const additionalInput = chatMessages ? extractAdditionalInput(data) : null
 
   return (
-    <div>
+    <div ref={section}>
       <div className="mb-1 flex items-center gap-2">
         <h4 className="text-sm font-medium text-foreground">{title}</h4>
         <RawJsonHover data={rawData} />
@@ -777,7 +826,9 @@ export function IOSection({
         <div className="flex-1" />
         <button
           type="button"
-          onClick={handleToggle}
+          onClick={() =>
+            setDisclosure({ collapsed: !isCollapsed, focusRequest })
+          }
           className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
           title={
             isCollapsed
@@ -801,10 +852,8 @@ export function IOSection({
           }
         />
       </div>
-      <TraceDocumentPreviews
-        value={data}
-        enabled={!isCollapsed && viewMode === "formatted"}
-      >
+      <TraceDocumentPreviews value={data} enabled={showFormatted}>
+        {artifacts.length > 0 && <TraceMediaPartsContent parts={artifacts} />}
         {isCollapsed ? (
           <pre className="overflow-x-auto rounded-lg bg-muted/50 p-3 font-mono text-xs leading-relaxed dark:bg-muted/30">
             <code className="text-muted-foreground">
@@ -815,7 +864,7 @@ export function IOSection({
           </pre>
         ) : viewMode === "json" ? (
           <CollapsibleJsonTree data={data} />
-        ) : mediaOutput !== null || traceMediaParts(data) ? (
+        ) : directMedia ? (
           <TraceMediaContent value={mediaOutput ?? data} />
         ) : chatMessages ? (
           <div className="flex flex-col gap-3">

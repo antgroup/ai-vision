@@ -42,8 +42,10 @@ import { TraceContentIndex } from "@/components/traces-otel/TraceContentIndex"
 import { buildTraceContentIndex } from "@/components/traces-otel/traceContentIndexData"
 import {
   traceContentSources,
+  type TraceContentSource,
   type TraceContentTopic,
 } from "@/components/traces-otel/traceContent"
+import { spanIOAttribute } from "@/components/traces-otel/spanIO"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   HoverCard,
@@ -63,9 +65,11 @@ import type {
 } from "@/agents/types/langfuse"
 import {
   IOSection,
+  AlternateIOSection,
   DetailSection,
   MetadataTree,
   FormatToggle,
+  type TraceIOFocus,
 } from "../shared/MetadataTree"
 import { formatJsonHighlighted } from "../shared/JsonDetailWidgets"
 import { deepParseJson, matchesObservationChainSearch } from "../shared/utils"
@@ -183,8 +187,9 @@ function observationContentSources(trace: LangfuseTraceDetail) {
 
 interface ContentLocation {
   traceId: string
-  topic: TraceContentTopic
+  source: TraceContentSource
   observationId?: string
+  request: number
 }
 
 export interface TraceDetailPanelProps {
@@ -297,8 +302,7 @@ export function TraceDetailPanel({
       visibleTrace ? observationContentSources(visibleTrace) : [],
       filter
     )
-    const preferredOverview = new Set<TraceContentTopic>()
-    if (!visibleTrace) return { ...index, preferredOverview }
+    if (!visibleTrace) return { ...index, overview: null }
     // Trace-level IO is displayed in the overview and has no observation ID.
     const overview = buildTraceContentIndex(
       traceContentSources([
@@ -317,11 +321,9 @@ export function TraceDetailPanel({
     )
     for (const topic of overview.groups.keys()) {
       if (!index.groups.has(topic)) index.groups.set(topic, 0)
-      if (!overview.listMatches.has(topic)) continue
-      if (!index.listMatches.has(topic)) preferredOverview.add(topic)
-      index.listMatches.add(topic)
+      if (overview.listMatches.has(topic)) index.listMatches.add(topic)
     }
-    return { ...index, preferredOverview }
+    return { ...index, overview }
   }, [trace, desensitized, searchParams])
   const contentSelection =
     contentLocation?.traceId === trace?.id ? contentLocation : null
@@ -343,25 +345,52 @@ export function TraceDetailPanel({
       return contentIndex.listBadges
     const result = new Map(contentIndex.listBadges)
     const badges = new Set(result.get(activeContentObservationId))
-    badges.add(contentSelection.topic)
+    badges.add(contentSelection.source.topic)
     result.set(activeContentObservationId, badges)
     return result
   }, [activeContentObservationId, contentSelection, contentIndex.listBadges])
 
   function selectContent(topic: TraceContentTopic) {
     if (!trace) return
-    const sources: (string | undefined)[] = [
-      ...(contentIndex.sources.get(topic)?.keys() ?? []),
-    ]
-    if (contentIndex.preferredOverview.has(topic)) sources.unshift(undefined)
-    const previous =
-      contentSelection?.topic === topic
-        ? sources.indexOf(contentSelection.observationId)
+    const sources: Array<{
+      source: TraceContentSource
+      observationId?: string
+    }> = Array.from(
+      contentIndex.sources.get(topic)?.values() ?? [],
+      (source) => ({
+        source,
+        observationId: source.spanId,
+      })
+    )
+    const overview = contentIndex.overview?.sources.get(topic)?.get(trace.id)
+    if (overview) {
+      // Preserve the overview as a distinct destination. Put it after matching
+      // observations and before nonmatching ones when it matches the list filter.
+      const firstNonmatch = contentIndex.overview?.listMatches.has(topic)
+        ? sources.findIndex(
+            ({ source }) =>
+              !contentIndex.listBadges.get(source.spanId)?.has(topic)
+          )
         : -1
-    const observationId = sources.length
-      ? sources[(previous + 1) % sources.length]
-      : undefined
-    setContentLocation({ traceId: trace.id, topic, observationId })
+      sources.splice(firstNonmatch < 0 ? sources.length : firstNonmatch, 0, {
+        source: overview,
+      })
+    }
+    if (!sources.length) return
+    const previous =
+      contentSelection?.source.topic === topic
+        ? sources.findIndex(
+            ({ observationId }) =>
+              observationId === contentSelection.observationId
+          )
+        : -1
+    const { source, observationId } = sources[(previous + 1) % sources.length]
+    setContentLocation({
+      traceId: trace.id,
+      source,
+      observationId,
+      request: (contentSelection?.request ?? 0) + 1,
+    })
     const observation = trace.observations?.find(
       (item) => item.id === observationId
     )
@@ -436,6 +465,40 @@ export function TraceDetailPanel({
     if (!trace || !selectedObsId) return null
     return trace.observations?.find((obs) => obs.id === selectedObsId) || null
   }, [trace, selectedObsId])
+
+  const focusedIO = useMemo((): TraceIOFocus | undefined => {
+    const direction = contentSelection?.source.direction
+    const attributeKey = contentSelection?.source.attributeKey
+    if (desensitized || !contentSelection || !direction || !attributeKey)
+      return undefined
+    const observation = contentSelection.observationId
+    const record = observation
+      ? activeContentObservationId === observation && selectedObservation
+      : selectedObsId === null && trace
+    if (!record) return undefined
+
+    const primaryKey = observation
+      ? `langfuse.observation.${direction}`
+      : `${direction}.value`
+    return {
+      direction,
+      request: contentSelection.request,
+      alternate:
+        attributeKey === primaryKey
+          ? undefined
+          : spanIOAttribute(langfuseContentAttributes(record), attributeKey, {
+              preserveValue: true,
+            }),
+    }
+  }, [
+    activeContentObservationId,
+    contentSelection,
+    desensitized,
+    selectedObservation,
+    selectedObsId,
+    trace,
+  ])
+  const overviewFocus = selectedObsId === null ? focusedIO : undefined
 
   if (isLoading) {
     return (
@@ -524,7 +587,7 @@ export function TraceDetailPanel({
                         setSearchTerm("")
                         setDebouncedSearch("")
                         setGlobalCollapsed(false)
-                        setSelectedObsId(id)
+                        selectObservation(id)
                       }}
                     />
                   )}
@@ -541,6 +604,7 @@ export function TraceDetailPanel({
               path={observationPathBuilder?.(selectedObsId)}
               observationData={selectedObservation}
               formatMode={formatMode}
+              focusedIO={focusedIO}
             />
           </div>
         </div>
@@ -600,7 +664,7 @@ export function TraceDetailPanel({
                       setSearchTerm("")
                       setDebouncedSearch("")
                       setGlobalCollapsed(false)
-                      setSelectedObsId(id)
+                      selectObservation(id)
                     }}
                   />
                 )}
@@ -617,7 +681,7 @@ export function TraceDetailPanel({
                       setSearchTerm("")
                       setDebouncedSearch("")
                       setGlobalCollapsed(false)
-                      setSelectedObsId(id)
+                      selectObservation(id)
                     }}
                   />
                 )}
@@ -683,17 +747,33 @@ export function TraceDetailPanel({
                     </span>
                   )}
                 </DetailSection>
+                <AlternateIOSection
+                  focus={overviewFocus}
+                  viewMode={formatMode}
+                />
                 <IOSection
                   title={t("nativeSpanUsage.input")}
                   data={desensitized ? "***" : trace.input}
                   variant="input"
                   viewMode={formatMode}
+                  focusRequest={
+                    overviewFocus?.direction === "input" &&
+                    !overviewFocus.alternate
+                      ? overviewFocus.request
+                      : undefined
+                  }
                 />
                 <IOSection
                   title={t("nativeSpanUsage.output")}
                   data={desensitized ? "***" : trace.output}
                   variant="output"
                   viewMode={formatMode}
+                  focusRequest={
+                    overviewFocus?.direction === "output" &&
+                    !overviewFocus.alternate
+                      ? overviewFocus.request
+                      : undefined
+                  }
                 />
                 <DetailSection title={t("traceLabels.metadata")} collapsible>
                   {trace.metadata ? (
@@ -936,7 +1016,7 @@ export function TraceDetailPanel({
           <TraceContentIndex
             groups={contentIndex.groups}
             listMatches={contentIndex.listMatches}
-            selectedTopic={contentSelection?.topic}
+            selectedTopic={contentSelection?.source.topic}
             sourceHidden={sourceHidden}
             onChoose={selectContent}
             onReveal={revealContent}

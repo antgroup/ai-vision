@@ -21,9 +21,11 @@ import {
 } from "../shared/utils"
 import {
   IOSection,
+  AlternateIOSection,
   DetailSection,
   MetadataTree,
   renderJson,
+  type TraceIOFocus,
 } from "../shared/MetadataTree"
 import { formatJsonHighlighted } from "../shared/JsonDetailWidgets"
 import { UsageBadge } from "../shared/CostUsageBadge"
@@ -40,6 +42,7 @@ export function ObservationDetailPanel({
   observationData,
   preloadedDetail,
   formatMode = "formatted",
+  focusedIO,
 }: {
   observationId: string
   traceId?: string
@@ -52,6 +55,7 @@ export function ObservationDetailPanel({
   observationData?: LangfuseObservation | LangfuseObservationDetail | null
   preloadedDetail?: LangfuseObservationDetail
   formatMode?: "formatted" | "json"
+  focusedIO?: TraceIOFocus
 }) {
   const { t, i18n } = useTranslation()
   const { data: obsResp, isLoading } = useQuery({
@@ -225,25 +229,36 @@ export function ObservationDetailPanel({
         </DetailSection>
       )}
 
+      {!desensitized && (
+        <AlternateIOSection focus={focusedIO} viewMode={formatMode} />
+      )}
       {obs.input !== null && (
         <IOSection
+          key={`${obs.id}:input`}
           title={t("nativeSpanUsage.input")}
           data={desensitized ? "***" : obs.input}
           variant="input"
           viewMode={formatMode}
-          collapsed={!!sectionCollapsed["input"]}
-          onToggleCollapse={() => toggleSection("input")}
+          focusRequest={
+            focusedIO?.direction === "input" && !focusedIO.alternate
+              ? focusedIO.request
+              : undefined
+          }
         />
       )}
 
       {obs.output !== null && (
         <IOSection
+          key={`${obs.id}:output`}
           title={t("nativeSpanUsage.output")}
           data={desensitized ? "***" : obs.output}
           variant="output"
           viewMode={formatMode}
-          collapsed={!!sectionCollapsed["output"]}
-          onToggleCollapse={() => toggleSection("output")}
+          focusRequest={
+            focusedIO?.direction === "output" && !focusedIO.alternate
+              ? focusedIO.request
+              : undefined
+          }
         />
       )}
 
