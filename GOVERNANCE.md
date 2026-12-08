@@ -96,7 +96,7 @@ Add one entry per approved Member with their GitHub handle, agreed area, effecti
 | Member | Agreed responsibilities | Effective date | Nomination record |
 |---|---|---|---|
 | [@knqiufan](https://github.com/knqiufan) | Web platform: triage user-reported issues and verify fixes against the original reports. | 2026-12-01 | [Approval](https://github.com/antgroup/ai-vision/issues/111#issuecomment-7298394546), [recommendation](https://github.com/antgroup/ai-vision/issues/111#issuecomment-7297688153) |
-| [@XiaoFeiASK](https://github.com/XiaoFeiASK) | Web platform: triage user-reported issues and verify fixes against the original reports, initially in trace views and Space settings. | Pending appointment decision | [Nomination](https://github.com/antgroup/ai-vision/issues/253), [sc-source’s support](https://github.com/antgroup/ai-vision/issues/253#issuecomment-7515451425), [webup’s support](https://github.com/antgroup/ai-vision/issues/253#issuecomment-7515158208) |
+| [@XiaoFeiASK](https://github.com/XiaoFeiASK) | Web platform: triage user-reported issues and verify fixes against the original reports, initially in Trace views and Space settings. | 2026-12-08 | [Approval](https://github.com/antgroup/ai-vision/issues/253#issuecomment-7515725888), [sponsorship](https://github.com/antgroup/ai-vision/issues/253#issuecomment-7515451425) |
 
 ## Contributor growth and future governance
 
