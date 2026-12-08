@@ -1,0 +1,24 @@
+scripts/ci/codex_windows_app_server_probe.py
+  s_f52a4337e589c7::t_aee8df0cc67e19 113-115,118-127,129-134,136-139,146-150,166,492,507,557-558
+  s_f52a4337e589c7::t_0eb5650a609310 140-145
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "81539ed4b75276b96addb111202883042fced24d",
+  "prompts": {},
+  "sessions": {
+    "s_f52a4337e589c7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23605-1167-77b1-9c8c-38211a3838b9",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0eb5650a609310": 1,
+    "t_aee8df0cc67e19": 1
+  }
+}
