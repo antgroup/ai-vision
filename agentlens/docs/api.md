@@ -1262,7 +1262,8 @@ Master 推送任务给 Worker 执行。
 
 ### POST /internal/notify
 
-通知 Master 有新任务需要调度。
+通知 Master 有新任务需要调度。Master 记录一次唤醒后立即响应，同一轮扫描期间收到的通知合并处理。
+响应仅确认收到通知，任务状态通过 Task API 查询。
 
 **请求体**：
 

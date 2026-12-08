@@ -61,13 +61,9 @@ class _StubNotifier:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("cancel_notification", [False, True])
-async def test_notification_does_not_stop_periodic_dispatch(monkeypatch, cancel_notification):
-    committing = Event()
-    release = Event()
+async def test_periodic_dispatch_finds_quick_task_without_notification(monkeypatch):
+    batches = iter([[], ["quick-task"]])
     dispatched = asyncio.Event()
-    pending = []
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False})
 
     class Notifier(_StubNotifier):
         async def push_execute(self, worker_uuid, task_uuid, fenced_token):
@@ -76,6 +72,31 @@ async def test_notification_does_not_stop_periodic_dispatch(monkeypatch, cancel_
             return accepted
 
     notifier = Notifier()
+    loop = DispatchLoop(
+        task_table=SimpleNamespace(cas_dispatch=lambda uuid, worker: True),
+        heartbeat_table=None,
+        notify=notifier,
+        self_uuid="master",
+        fenced_token_provider=lambda: 7,
+        interval_sec=0.01,
+    )
+    monkeypatch.setattr(loop, "_scan_pending", lambda _: (["worker"], next(batches, []), {}))
+
+    runner = asyncio.create_task(loop.run())
+    try:
+        await asyncio.wait_for(dispatched.wait(), timeout=2)
+        assert notifier.calls == [("worker", "quick-task", 7)]
+    finally:
+        loop.stop()
+        await asyncio.wait_for(runner, timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_canceled_dispatch_waits_for_database_scan_before_rollback(monkeypatch):
+    committing = Event()
+    release = Event()
+    rolled_back = Event()
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False})
     try:
         with Session(engine) as session:
 
@@ -87,55 +108,35 @@ async def test_notification_does_not_stop_periodic_dispatch(monkeypatch, cancel_
             def scan_pending(_local_slots):
                 # HeartbeatTable.list_alive commits the shared session before scanning.
                 session.commit()
-                return ["worker"], [pending.pop()] if pending else [], {}
+                return [], [], {}
+
+            def rollback():
+                session.rollback()
+                rolled_back.set()
 
             loop = DispatchLoop(
-                task_table=SimpleNamespace(s=session, cas_dispatch=lambda uuid, worker: True),
+                task_table=SimpleNamespace(s=SimpleNamespace(rollback=rollback)),
                 heartbeat_table=None,
-                notify=notifier,
+                notify=_StubNotifier(),
                 self_uuid="master",
                 fenced_token_provider=lambda: 7,
-                interval_sec=0.01,
             )
             monkeypatch.setattr(loop, "_scan_pending", scan_pending)
-            to_thread = asyncio.to_thread
-
-            async def run_periodic_inline(operation, *args):
-                # The first commit remains in its worker thread. Run the second
-                # dispatch attempt before giving that worker permission to finish.
-                if asyncio.current_task().get_name() == "periodic-dispatch":
-                    return operation(*args)
-                return await to_thread(operation, *args)
-
-            monkeypatch.setattr(asyncio, "to_thread", run_periodic_inline)
-            notification = asyncio.create_task(loop.tick())
-            periodic = None
+            runner = asyncio.create_task(loop.run())
             try:
-                assert await to_thread(committing.wait, 2)
-                periodic = asyncio.create_task(loop.run(), name="periodic-dispatch")
+                assert await asyncio.to_thread(committing.wait, 2)
+                runner.cancel()
                 await asyncio.sleep(0)
-                assert not periodic.done()
-                if cancel_notification:
-                    notification.cancel()
-                    await asyncio.sleep(0)
-                    assert not notification.done()
-                release.set()
-                if cancel_notification:
-                    with pytest.raises(asyncio.CancelledError):
-                        await notification
-                else:
-                    await notification
+                assert not runner.done()
+                assert not rolled_back.is_set()
 
-                # Quick creates a pending task without sending a dispatch notification.
-                pending.append("quick-task")
-                await asyncio.wait_for(dispatched.wait(), timeout=2)
-                assert notifier.calls == [("worker", "quick-task", 7)]
+                release.set()
+                with pytest.raises(asyncio.CancelledError):
+                    await runner
+                assert rolled_back.is_set()
             finally:
                 release.set()
-                await asyncio.gather(notification, return_exceptions=True)
-                if periodic is not None:
-                    periodic.cancel()
-                    await asyncio.gather(periodic, return_exceptions=True)
+                await asyncio.gather(runner, return_exceptions=True)
     finally:
         engine.dispose()
 

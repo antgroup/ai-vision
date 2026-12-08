@@ -318,14 +318,16 @@ API: POST /api/v1/job/{uuid}/trigger
 冻结有效定义并写 PENDING Task → 通知 Master（POST /internal/notify）
   │                    │
   │                    ▼
-  │              Master DispatchLoop.tick() 立即执行
+  │              记录一次调度唤醒并立即响应
   │                    │
-  ▼                    ▼
+  │                    ▼
+  │              DispatchLoop 空闲时立即扫描，忙时在当前轮结束后扫描
+  ▼
 兜底：DispatchLoop 每 10s 扫描也会发现该 Task
 ```
 
-周期扫描和通知请求在同一 DispatchLoop 上串行派发。数据库操作和异常回滚完成后，下一轮才可使用同一会话。
-Master 退位后停止接收新的派发轮次，已在数据库线程中执行的操作收尾后才结束本轮。
+多个通知合并为一次待处理的唤醒。只有 DispatchLoop 协程扫描和派发任务，数据库操作和异常回滚完成后
+才开始下一轮。Master 退位后停止接收新的派发轮次，已开始的单条派发按上文的退位流程收尾。
 
 ### Fenced Token 防脑裂
 

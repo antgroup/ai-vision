@@ -58,26 +58,29 @@ class DispatchLoop:
         self.local_execute_concurrency = max(1, local_execute_concurrency)
         self.worker_execute_concurrency = max(1, worker_execute_concurrency)
         self._local_running: set[asyncio.Task] = set()
-        self._tick_lock = asyncio.Lock()
+        self._wake = asyncio.Event()
         self._stopped = False
         self.interval = interval_sec
         self.batch = batch
         self.alive_threshold = alive_threshold_sec
         self._log = get_logger("dispatch")
 
+    def request_dispatch(self) -> None:
+        if not self._stopped:
+            self._wake.set()
+
     def stop(self) -> None:
         self._stopped = True
+        self._wake.set()
 
     async def tick(self) -> None:
-        # The periodic scan and /internal/notify use the same database session.
-        async with self._tick_lock:
-            if self._stopped:
-                return
-            try:
-                await self._dispatch_once()
-            except (Exception, asyncio.CancelledError):
-                await _finish_on_cancel(asyncio.to_thread(self.tasks.s.rollback))
-                raise
+        if self._stopped:
+            return
+        try:
+            await self._dispatch_once()
+        except (Exception, asyncio.CancelledError):
+            await _finish_on_cancel(asyncio.to_thread(self.tasks.s.rollback))
+            raise
 
     async def _dispatch_once(self) -> None:
         self._reap_local_tasks()
@@ -165,11 +168,10 @@ class DispatchLoop:
             self._log.warning("dispatch.local_execute_fail", err=str(e))
 
     async def wait_local_tasks(self) -> None:
-        """Wait for any active dispatch and all registered in-process Runners."""
-        async with self._tick_lock:
-            while self._local_running:
-                await asyncio.gather(*self._local_running, return_exceptions=True)
-                self._reap_local_tasks()
+        """Drain in-process Runners after the dispatch loop has stopped."""
+        while self._local_running:
+            await asyncio.gather(*self._local_running, return_exceptions=True)
+            self._reap_local_tasks()
 
     def _scan_pending(self, local_slots: int) -> tuple[list[str], list[str], dict[str, int]]:
         alive = self.heartbeats.list_alive(self.alive_threshold)
@@ -199,8 +201,14 @@ class DispatchLoop:
     async def run(self) -> None:
         self._log.info("dispatch.start")
         while not self._stopped:
+            # A notification during this scan requests one follow-up scan.
+            self._wake.clear()
             try:
                 await self.tick()
             except Exception as e:  # noqa: BLE001
                 self._log.warning("dispatch.tick_fail", err=str(e))
-            await asyncio.sleep(self.interval)
+            try:
+                async with asyncio.timeout(self.interval):
+                    await self._wake.wait()
+            except TimeoutError:
+                pass
