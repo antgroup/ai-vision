@@ -3,8 +3,9 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 
+from apps.core.trace_query.native_query import NativeTraceWindow
 from apps.core.trace_query.service import TraceQueryService
 from apps.core.trace_query.signoz.provider import SignozTraceProvider, _SigNozClient
 from apps.core.trace_query.types import TraceListQuery, TraceQueryServiceError
@@ -221,6 +222,58 @@ class ExactContentTraceTests(SimpleTestCase):
         listing = self.provider.query_traces(query)
         self.assertEqual(listing["data"][0]["matchedContentTypes"], ["conversation"])
         self.assertEqual(self.client.get.call_count, 3)
+
+    def test_broad_hidden_file_filters_skip_the_raw_snapshot(self):
+        self.client.get.side_effect = TraceQueryServiceError("Trace response exceeds the byte budget", 3036)
+        for mode in ("auto", "raw"):
+            for keyword, types, operator in (("", "pdf", "all"), (self.trace_id[:8], "pdf", "any"),
+                                              ("", "pdf,mcp", "all"), ("", "", "all")):
+                with self.subTest(mode=mode, keyword=keyword, types=types, operator=operator), override_settings(
+                    AIVISION_QUERY_MODE=mode,
+                ):
+                    query = replace(
+                        self.query(keyword=keyword, content_types=types, content_mode=operator),
+                        allow_sensitive_media=False,
+                    )
+                    listing = self.provider.query_traces(query)
+                    self.assertEqual(listing["data"], [])
+                    self.assertEqual(listing["meta"]["totalItems"], 0)
+                    self.assertTrue(listing["meta"]["complete"])
+                    facets = self.provider.list_facets(query)
+                    self.assertEqual(facets["data"], listing["facets"])
+                    self.assertTrue(all(not values for values in facets["data"].values()))
+                    self.assertTrue(facets["meta"]["complete"])
+        self.provider._context.assert_called()
+        self.client.get.assert_not_called()
+
+    def test_broad_hidden_file_filters_keep_authorization_and_validation(self):
+        viewer = replace(self.query(keyword=""), allow_sensitive_media=False)
+        with patch.object(self.provider, "_params", side_effect=TraceQueryServiceError("missing read scope", 3027)):
+            for method in (self.provider.query_traces, self.provider.list_facets):
+                with self.assertRaisesMessage(TraceQueryServiceError, "missing read scope"):
+                    method(viewer)
+        invalid = replace(self.query(keyword="", searchType="unknown"), allow_sensitive_media=False)
+        for method in (self.provider.query_traces, self.provider.list_facets):
+            with self.assertRaisesMessage(TraceQueryServiceError, "Unsupported trace search type"):
+                method(invalid)
+        self.client.get.assert_not_called()
+
+    def test_broad_any_keeps_visible_mcp_matches_for_viewers(self):
+        self.detail["spans"][0]["attributes"]["agentic.tool.type"] = "mcp"
+        window = NativeTraceWindow([self.detail], project_id=self.space.uuid)
+        query = replace(
+            self.query(keyword=self.trace_id[:8], content_types="pdf,mcp", content_mode="any"),
+            allow_sensitive_media=False,
+        )
+        with patch(
+            "apps.core.trace_query.signoz.snapshot_window.query_snapshot_window",
+            return_value=(window, {"complete": True, "queryMode": "raw_snapshot"}),
+        ) as snapshot:
+            listing = self.provider.query_traces(query)
+            self.assertEqual(listing["data"][0]["matchedContentTypes"], ["mcp"])
+            self.assertEqual(self.provider.list_facets(query)["data"], listing["facets"])
+        self.assertEqual(snapshot.call_count, 2)
+        self.assertTrue(all(call.kwargs["raw"] for call in snapshot.call_args_list))
 
     def test_authoritative_absence_is_complete_and_capacity_failure_propagates(self):
         self.client.get.return_value = {**self.count, "spanCount": 0}

@@ -1,4 +1,4 @@
-"""Read the one native Trace that can satisfy an exact-ID content query."""
+"""Resolve native content queries that do not require a window scan."""
 from __future__ import annotations
 
 import re
@@ -142,23 +142,24 @@ def _read_candidate(provider, query, trace_id, scope, agent_scope, client):
     return [detail]
 
 
-def query_exact_content_window(provider, query, *, facets_only=False):
+def query_content_window(provider, query, *, facets_only=False):
     params = query.query_params
     content = parse_content_filter(params)
-    if params.get("purpose") == "diagnosis_input" or not content.active:
+    if not content.active:
         return None
+    can_match = content.can_match(allow_media=query.allow_sensitive_media)
     filters = _decode(params.get("filters") or [])
     if isinstance(filters, dict):
         filters = [filters] if "field" in filters else [{"field": key, "value": value} for key, value in filters.items()]
-    if not _known_fields(params, filters, facets_only=facets_only):
+    candidate = None
+    if params.get("purpose") != "diagnosis_input" and _known_fields(params, filters, facets_only=facets_only):
+        candidate = _trace_candidate(params, filters)
+    if candidate is None and can_match:
         return None
-    candidate = _trace_candidate(params, filters)
-    if candidate is None:
-        return None
-    trace_id, possible_match = candidate
     validate_params(params)
     # Route through the standard scoped client. Canonical predicates (including
-    # public username) apply locally over every authorized span of the Trace.
+    # public username) apply locally. Even an impossible filter needs a valid
+    # route and read scope, but it does not need storage rows.
     scope_keys = {"from", "to", "fromTimestamp", "toTimestamp", "agent_product", "agent_uuid"}
     scope_query = replace(query, query_params={key: value for key, value in query.query_params.items() if key in scope_keys})
     client, config = provider._context(scope_query)
@@ -166,7 +167,8 @@ def query_exact_content_window(provider, query, *, facets_only=False):
     scoped = provider._params(scope_query, config, agent_filter=agent_scoped)
     scope = {key: value for key, value in scoped.items() if key != "filters"}
     details = []
-    if possible_match and content.can_match(allow_media=query.allow_sensitive_media):
+    trace_id, possible_match = candidate or (None, False)
+    if possible_match and can_match:
         agent_scope = scoped if agent_scoped else None
         details = _read_candidate(provider, query, trace_id, scope, agent_scope, client)
     prices = get_space_model_prices(query.space) if details else None
@@ -175,4 +177,5 @@ def query_exact_content_window(provider, query, *, facets_only=False):
     except (KeyError, TypeError, ValueError) as exc:
         raise TraceQueryServiceError("Invalid native Trace detail", 3035) from exc
     return window, {"complete": True, "totalItems": len(details), "from": scope["from"], "to": scope["to"],
-                    "timeBoundary": "fromInclusiveToExclusive", "queryMode": "exact_trace"}
+                    "timeBoundary": "fromInclusiveToExclusive",
+                    "queryMode": "exact_trace" if candidate is not None else "content_not_visible"}

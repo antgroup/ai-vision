@@ -241,17 +241,19 @@ class TraceContentMatchingTests(SimpleTestCase):
         sample["spans"][0]["attributes"]["gen_ai.output.messages"] = {"files": [{"filename": "report.html"}]}
         window = NativeTraceWindow([sample], project_id="space")
         params = {"content_types": "html", "fields": ["trace_id"]}
-        with patch("apps.core.trace_query.service.media_redaction_required", return_value=True), patch(
+        with patch("apps.core.trace_query.service.media_redaction_required", side_effect=[False, True]), patch(
             "apps.core.trace_query.signoz.snapshot_window.query_snapshot_window",
             return_value=(window, {"complete": True}),
-        ) as snapshot, patch.object(provider, "_context") as context:
-            reply = service.list_traces(
-                space=SimpleNamespace(uuid="space"), user=SimpleNamespace(uuid="viewer"),
-                query_params=params, source_system_override="signoz",
-            )
-        self.assertEqual(reply["meta"]["totalItems"], 0)
+        ) as snapshot, patch.object(provider, "_context", return_value=(Mock(), {})) as context:
+            for total in (1, 0):
+                reply = service.list_traces(
+                    space=SimpleNamespace(uuid="space", type=2), user=SimpleNamespace(uuid="user"),
+                    query_params=params, source_system_override="signoz",
+                )
+                self.assertEqual(reply["meta"]["totalItems"], total)
+        snapshot.assert_called_once()
         self.assertTrue(snapshot.call_args.kwargs["raw"])
-        context.assert_not_called()
+        context.assert_called_once()
 
     def test_langfuse_classifies_the_output_owned_by_metadata_or_direct_io(self):
         content = parse_content_filter({"content_types": "audio,powerpoint", "content_direction": "output"})

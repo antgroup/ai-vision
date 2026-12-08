@@ -594,10 +594,10 @@ class SignozTraceProvider:
         validate_params(frozen.query_params)
         content_active = parse_content_filter(frozen.query_params).active
         if content_active:
-            from .content_trace import query_exact_content_window
-            exact = query_exact_content_window(self, frozen)
-            if exact is not None:
-                return self._list_trace_window(frozen, *exact)
+            from .content_trace import query_content_window
+            scoped_window = query_content_window(self, frozen)
+            if scoped_window is not None:
+                return self._list_trace_window(frozen, *scoped_window)
         if mode == "raw" or content_active:
             return self._query_traces_legacy(frozen)
         try:
@@ -704,9 +704,9 @@ class SignozTraceProvider:
         return result
 
     def _list_facets_legacy(self, query: TraceListQuery) -> dict[str, Any]:
-        from .content_trace import query_exact_content_window
-        exact = query_exact_content_window(self, query, facets_only=True)
-        window, meta = exact if exact is not None else self._window(query)
+        from .content_trace import query_content_window
+        scoped_window = query_content_window(self, query, facets_only=True)
+        window, meta = scoped_window if scoped_window is not None else self._window(query)
         from apps.core.trace_query.native_query import ENVIRONMENT_SEMANTICS, USER_IDENTITY_SEMANTICS
         return {"data": window.facets(query.query_params, allow_media=query.allow_sensitive_media), "meta": {
             **meta, "supported": True, "environmentSemantics": ENVIRONMENT_SEMANTICS,
