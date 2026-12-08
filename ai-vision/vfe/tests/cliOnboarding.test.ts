@@ -348,6 +348,7 @@ async function fixture(language = "zh-CN", platform = "Linux") {
     copied,
     window: dom.window,
     t: i18n.t.bind(i18n),
+    onboardingPlatforms,
     async render(
       hasInstallationCommand: boolean,
       guide = savedGuide,
@@ -605,6 +606,27 @@ test("WSL2 remains available for Codex when Windows native installation is unava
   }
 })
 
+test("WSL2 is offered for existing Linux or WSL2 setups only", async () => {
+  const ui = await fixture("en-US", "Windows")
+  try {
+    const guide = builtinGuide("codex", "Codex")
+    const setup = guide.sections.find(
+      (section) => section.type === "setup_steps"
+    )!
+    const linux = setup.platforms["macOS/Linux"]
+    setup.platforms = { Windows: linux }
+    assert.ok(!ui.onboardingPlatforms(guide).includes("WSL2"))
+    setup.platforms.WSL2 = linux
+    assert.ok(ui.onboardingPlatforms(guide).includes("WSL2"))
+    guide.plugin_key = "claude-code"
+    delete setup.platforms.WSL2
+    setup.platforms["macOS/Linux"] = linux
+    assert.ok(!ui.onboardingPlatforms(guide).includes("WSL2"))
+  } finally {
+    await ui.cleanup()
+  }
+})
+
 test("unsupported Windows CLI steps do not hide valid saved Windows instructions", async () => {
   const ui = await fixture("en-US", "Windows")
   const guide = structuredClone(savedGuide)
@@ -619,7 +641,13 @@ test("unsupported Windows CLI steps do not hide valid saved Windows instructions
   })
   modes.other = {
     label: "Unsupported installer",
-    steps: [{ title: "Connect Codex", command: connectCommand }],
+    steps: [
+      { title: "Connect Codex", command: connectCommand },
+      {
+        title: "Connect Codex on Windows",
+        command: connectCommand.replace("aiv connect codex", "aiv.exe connect codex"),
+      },
+    ],
   }
   try {
     await ui.render(true, guide)

@@ -670,7 +670,7 @@ test("Windows Codex supports a saved Linux-only guide when the deployment enable
   })
   await dialog.getByRole("tab", { name: "WSL2", exact: true }).first().click()
   await expect(dialog.getByText(/同一个 WSL2 发行版/)).toBeVisible()
-  await expect(dialog.locator("code")).toContainText("command -v codex")
+  await expect(dialog.locator("code").first()).toContainText("command -v codex")
   const wslCommand = dialog.getByText(
     "aiv connect codex --installation-token 'fixture-install-token'",
     { exact: true }
