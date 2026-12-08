@@ -101,12 +101,24 @@ def isolated_env(root, home, native, cli_dir):
 def execute(stage, command, env, cwd, *, expected_failure=None):
     result = subprocess.run(command, env=env, cwd=cwd, capture_output=True,
                             encoding="utf-8", errors="replace", timeout=60)
-    # Avoid replaying application output or scoped fixture credentials.
-    if expected_failure is None:
-        require(result.returncode == 0, stage, f"process exited {result.returncode}")
-    else:
-        require(result.returncode != 0 and expected_failure in result.stderr,
-                stage, "expected the explicit fixture rejection")
+    expected_status = result.returncode == 0 if expected_failure is None else (
+        result.returncode != 0 and expected_failure in result.stderr
+    )
+    if not expected_status:
+        # Report only fixed categories and numeric Windows error codes from child output.
+        outcomes = [f"process exited {result.returncode}"]
+        categories = (
+            ("requires a private NTFS directory for credentials", "private NTFS credential directory required"),
+            ("Windows Codex requires private hook directories", "private Windows Codex hook directories required"),
+            ("Artifact checksum mismatch", "artifact checksum mismatch"),
+        )
+        outcomes.extend(label for phrase, label in categories if phrase in result.stderr)
+        windows_error = re.search(r"\[WinError ([0-9]{1,5})\]", result.stderr)
+        if windows_error:
+            outcomes.append(f"WinError {windows_error[1]}")
+        if expected_failure is not None:
+            outcomes.append("expected the specific fixture rejection")
+        raise RuntimeError(f"{stage}: {', '.join(outcomes)}")
     return result.stdout
 
 

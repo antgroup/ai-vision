@@ -52,6 +52,30 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
+      - name: Qualify the runner's native Codex profile path
+        shell: pwsh
+        run: |
+          @'
+          from pathlib import Path
+          import sys
+          from tempfile import TemporaryDirectory
+
+          sys.path.insert(0, 'ai-vision/agent-plugins/scripts')
+          from native_config import WindowsCredentialStore, prepare_windows_credentials
+
+          with TemporaryDirectory(prefix='AIV Codex ACL ') as temp:
+              profile = Path(temp).resolve() / 'User profile' / '.codex'
+              managed = profile / 'aivision' / 'codex'
+              managed.parent.mkdir(parents=True)
+              store = WindowsCredentialStore(managed)
+              for index, parent in enumerate(reversed(profile.parents)):
+                  try:
+                      store.require_trusted(parent, directory=True, ancestor=True)
+                  except OSError as error:
+                      raise SystemExit(f'Codex profile ancestor {index} ({parent.name or "volume"}): {error}') from None
+              prepare_windows_credentials(managed, protect_parent=True)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build the Windows x64 release CLI ZIP
         id: cli
         working-directory: aivision-cli
