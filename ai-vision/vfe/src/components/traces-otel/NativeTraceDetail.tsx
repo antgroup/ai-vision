@@ -23,7 +23,10 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { useSearchParams } from "react-router-dom"
-import { parseTraceContentFilter } from "@/agents/traces/traceContentFilter"
+import {
+  parseTraceContentFilter,
+  traceContentQuery,
+} from "@/agents/traces/traceContentFilter"
 import {
   Search,
   ChevronsDownUp,
@@ -76,7 +79,11 @@ import {
 import { deepParseJson } from "./shared/utils"
 import { TraceEnhancedContent } from "./shared/TraceEnhancedContent"
 import { spanIO } from "./spanIO"
-import { fetchNativeTraceDetail, type NativeTraceSourceSystem } from "./api"
+import {
+  fetchNativeTraceDetail,
+  fetchNativeTraceList,
+  type NativeTraceSourceSystem,
+} from "./api"
 import { SpanTree } from "./SpanTree"
 import { TraceDetailLayout } from "./TraceDetailLayout"
 import { SpanFilterBar } from "./SpanFilterBar"
@@ -217,6 +224,8 @@ interface NativeTraceDetailProps {
   focusSpanId?: string | null
   traceId: string | null
   listContentMatches?: readonly NativeTraceContentMatch[]
+  recoverContentMatches?: boolean
+  waitForListContentMatches?: boolean
   hideMediaContentMatches?: boolean
   agentProduct?: string
   agentUuid?: string | null
@@ -354,6 +363,8 @@ export function NativeTraceDetail({
   userUuid,
   traceId,
   listContentMatches,
+  recoverContentMatches = false,
+  waitForListContentMatches = false,
   hideMediaContentMatches = false,
   focusSpanId,
   agentProduct,
@@ -708,16 +719,110 @@ export function NativeTraceDetail({
     traceDetail.traceId === traceId &&
     traceDetail.meta?.complete &&
     traceDetail.meta.expectedSpanCount === spans.length
+  const listOutlineMatches = useMemo(
+    () =>
+      traceId && verifiedOutline
+        ? outlineContentMatches(
+            listContentMatches,
+            spanById,
+            traceId,
+            canReadOutlineMedia
+          )
+        : [],
+    [
+      traceId,
+      verifiedOutline,
+      listContentMatches,
+      spanById,
+      canReadOutlineMedia,
+    ]
+  )
+  const recoveryFilter = useMemo(() => {
+    if (!listContentFilter || canReadOutlineMedia) return listContentFilter
+    const types = listContentFilter.types.filter(
+      (topic) => !isFileContentTopic(topic)
+    )
+    if (
+      !types.length ||
+      (listContentFilter.mode === "all" &&
+        types.length < listContentFilter.types.length)
+    )
+      return undefined
+    return { ...listContentFilter, types }
+  }, [listContentFilter, canReadOutlineMedia])
+  const recoveryFrom = outlineDetail?.meta?.from?.toString() ?? detailFrom
+  const recoveryTo = outlineDetail?.meta?.to?.toString() ?? detailTo
+  const recoveredMatches = useQuery({
+    queryKey: [
+      ...traceDetailKey,
+      "content-matches",
+      recoveryFrom,
+      recoveryTo,
+      recoveryFilter,
+    ],
+    enabled:
+      recoverContentMatches &&
+      !waitForListContentMatches &&
+      !!recoveryFilter &&
+      !!recoveryFrom &&
+      !!recoveryTo &&
+      verifiedOutline === true &&
+      outlineDetail?.meta?.fullPreviewAvailable === false &&
+      !!traceId &&
+      /^[a-f0-9]{32}$/.test(traceId) &&
+      !listOutlineMatches.length,
+    queryFn: async ({ signal }) => {
+      if (!traceId) return []
+      // The exact Trace ID keeps locator recovery out of the raw-window path.
+      const { data: listing } = await fetchNativeTraceList(
+        spaceId,
+        {
+          agent_product: agentProduct,
+          agent_uuid: agentUuid,
+          sourceSystem,
+          from: recoveryFrom,
+          to: recoveryTo,
+          fields: ["trace_id"],
+          filters: [{ field: "trace_id", op: "=", value: traceId }],
+          limit: 1,
+          ...traceContentQuery(recoveryFilter),
+        },
+        signal
+      )
+      return listing?.data[0]?.trace_id === traceId
+        ? (listing.meta.matchedContentSources?.[traceId] ?? [])
+        : []
+    },
+    staleTime: Infinity,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    retry: false,
+  })
+  useEffect(() => {
+    if (
+      recoverContentMatches &&
+      recoveredMatches.error &&
+      isSpaceAccessDenied(recoveredMatches.error)
+    )
+      closeDeniedTrace()
+  }, [recoverContentMatches, recoveredMatches.error, closeDeniedTrace])
+  const recoveredContentMatches = recoverContentMatches
+    ? recoveredMatches.data
+    : undefined
   const loadedSpanId = loadedOutlineContent?.spanId
   const contentIndex = useMemo(() => {
     if (!verifiedOutline || !traceId) {
       return buildTraceContentIndex(knownContentSources, listContentFilter)
     }
-    const matches = outlineContentMatches(
-      listContentMatches,
-      spanById,
-      traceId,
-      canReadOutlineMedia
+    const matches = (
+      listOutlineMatches.length
+        ? listOutlineMatches
+        : outlineContentMatches(
+            recoveredContentMatches,
+            spanById,
+            traceId,
+            canReadOutlineMedia
+          )
     ).filter(
       (source) =>
         source.spanId !== loadedSpanId ||
@@ -737,7 +842,8 @@ export function NativeTraceDetail({
     verifiedOutline,
     traceId,
     listContentFilter,
-    listContentMatches,
+    listOutlineMatches,
+    recoveredContentMatches,
     spanById,
     canReadOutlineMedia,
     loadedSpanId,

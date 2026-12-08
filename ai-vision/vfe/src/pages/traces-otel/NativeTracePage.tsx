@@ -619,6 +619,7 @@ export default function NativeTracePage({
       listFilters.minSpanCount,
       listFilters.minTotalTokens,
       listFilters.content,
+      user?.user_uuid,
       readId,
       listWindow,
     ] as const
@@ -908,6 +909,18 @@ export default function NativeTracePage({
   const tracesResp = (
     tracesError || traceFetchStatus === "fetching" ? undefined : data?.data
   ) as NativeTraceListResponse | undefined
+  const pinnedContentMatches =
+    openedContentMatches?.scope === contentMatchScope &&
+    openedContentMatches.navigationKey === currentDetail?.navigationKey
+      ? openedContentMatches
+      : null
+  const liveContentMatches =
+    selectedTraceId &&
+    tracesResp?.data.some((row) => row.trace_id === selectedTraceId)
+      ? tracesResp.meta.matchedContentSources?.[selectedTraceId]
+      : undefined
+  const waitForListContentMatches =
+    view === "trace" && listEnabled && traceFetchStatus !== "idle"
   const facets: TraceFacets | undefined = tracesResp?.facets ?? undefined
   const needsEnvironmentFacets =
     tracesResp?.meta.environmentFacetsComplete === false
@@ -1170,12 +1183,11 @@ export default function NativeTracePage({
       id: trace.trace_id,
       timeRange,
     })
-    const sources = tracesResp?.meta.matchedContentSources?.[trace.trace_id]
-    setOpenedContentMatches(
-      sources?.length
-        ? { scope: contentMatchScope, navigationKey, sources }
-        : null
-    )
+    setOpenedContentMatches({
+      scope: contentMatchScope,
+      navigationKey,
+      sources: tracesResp?.meta.matchedContentSources?.[trace.trace_id] ?? [],
+    })
     onTraceSelect?.(trace.trace_id, timeRange)
   }
 
@@ -2193,12 +2205,13 @@ export default function NativeTracePage({
             : undefined
         }
         traceId={selectedTraceId}
-        listContentMatches={
-          openedContentMatches?.scope === contentMatchScope &&
-          openedContentMatches.navigationKey === currentDetail?.navigationKey
-            ? openedContentMatches.sources
-            : undefined
+        listContentMatches={pinnedContentMatches?.sources ?? liveContentMatches}
+        recoverContentMatches={
+          !!selectedTraceId &&
+          selectedTraceId === selectedTraceIdProp &&
+          !pinnedContentMatches
         }
+        waitForListContentMatches={waitForListContentMatches}
         hideMediaContentMatches={desensitized}
         focusSpanId={focusSpanId}
         agentProduct={agentProduct}

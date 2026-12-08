@@ -184,6 +184,11 @@ Trace IDs. Each matched type has one source Span with its start time, file
 direction and a storage row revision when available. The drawer uses these
 locators with a verified outline and its current sensitive-content permission.
 They neither enumerate all matching Spans nor include any content values.
+URL-based navigation reuses the current scoped list's locators when available.
+If a large outline has no preview and the page has no valid locator, the
+drawer requests the matching locators with an exact Trace ID in the outline's
+time window. This bounded server-side classification leaves Span detail reads
+on demand.
 
 The query reads recorded descriptors and existing invocation semantics
 without opening attachments. A Viewer without sensitive-read permission can
@@ -195,7 +200,9 @@ Native filters with a complete Trace ID can inspect that Trace directly. The
 reader checks the Agent scope before reading the body when storage supports the
 count view, then verifies the complete authorized span count. Broad searches
 use a bounded raw snapshot or compatibility window because the storage-page
-contract does not expose complete observation content.
+contract does not expose complete observation content. List and facet queries
+whose predicates cannot match any content visible to the reader return empty
+results after validation and scope checks, without reading storage rows.
 
 Langfuse applies an exact Trace ID to the scoped upstream list and requests
 expanded observations only when the row cannot establish all selected content
