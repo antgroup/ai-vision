@@ -2819,7 +2819,7 @@
       },
       "verification": {
         "restart": "Restart {{name}} and run a task that includes model calls and tool calls",
-        "restartCodex": "Restart {{name}}, enter /hooks to review and trust the newly added AI Vision hooks, then run a task that includes model calls and tool calls",
+        "restartCodex": "Restart {{name}} and review the AI Vision hook. In Codex CLI, use /hooks; in the app, use Review hooks or Settings > Hooks. Trust the hook if prompted, then run a task that includes model calls and tool calls",
         "minimaxLauncher": "Use the launcher printed by the installer for an mcode exec task that calls a model and a tool.",
         "checkData": "Open the dashboard and task traces in the current space to confirm that data has been reported",
         "minimaxTraces": "Open Agent traces in this space to check MiniMax Code model calls, tool executions, and token usage",
@@ -2860,6 +2860,7 @@
       "check": "After installation, check the path and version in the same terminal you will use to connect",
       "checkWindowsRemote": "Check executable paths and versions in PowerShell 7",
       "windowsRemoteOnly": "The published Windows CLI can access an existing AI Vision server but cannot install this collection plugin. If the Agent runs on macOS or Linux, select macOS/Linux and run the installation command on that host.",
+      "codexWindows": "On Windows x64, install Python 3.11 or later and use Codex CLI or the Codex app. The installer uses the current user's Codex configuration; use the same CODEX_HOME in Codex. After installation, restart Codex and trust the hook if prompted.",
       "pathHint": "On macOS / Linux, the default directory is ~/.local/bin. The export in the check command applies to the current terminal; add it to ~/.zshrc (zsh) or your active Bash startup file, then verify in a new terminal. For a custom directory, use the export command printed by the installer.",
       "pathHintWindows": "On Windows, the default directory is `%LOCALAPPDATA%\\AI Vision\\bin`, and the installer adds it to your user PATH; open a new PowerShell terminal to verify. For a custom directory, add it to PATH manually.",
       "ready": "Once you see the aiv path and version, generate and run the installation command below. If you see command not found: aiv, install the CLI or fix PATH first.",

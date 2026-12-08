@@ -81,6 +81,26 @@ class ConfigTests(unittest.TestCase):
 
 
 class InstallerTests(unittest.TestCase):
+    def test_windows_codex_finds_npm_shim_on_path_without_querying_appx(self):
+        with tempfile.TemporaryDirectory() as temp:
+            host = Path(temp) / 'codex.cmd'
+            host.touch()
+            with patch.dict(os.environ, {'PATH': temp}), patch.object(installer.subprocess, 'run') as run:
+                self.assertEqual(installer.windows_codex_host(), host)
+            run.assert_not_called()
+
+    def test_windows_codex_finds_bundled_executable_for_registered_app(self):
+        with tempfile.TemporaryDirectory() as temp:
+            appx = Path(temp) / 'OpenAI.Codex package'
+            host = appx / 'app/resources/codex.exe'
+            host.parent.mkdir(parents=True)
+            host.touch()
+            with patch.dict(os.environ, {'PATH': '', 'SystemRoot': temp}), patch.object(
+                installer.subprocess, 'run', return_value=SimpleNamespace(stdout=f'{appx}\n'),
+            ) as run:
+                self.assertEqual(installer.windows_codex_host(), host)
+            self.assertIn('Get-AppxPackage -Name OpenAI.Codex', run.call_args.args[0][-1])
+
     @unittest.skipIf(os.name == 'nt', 'MiniMax Code Beta uses a POSIX launcher')
     def test_minimax_code_market_grant_installs_launcher_and_reuses_credential(self):
         agent_uuid = '5bdb516f-502f-4f76-914a-d8e7e44ced88'

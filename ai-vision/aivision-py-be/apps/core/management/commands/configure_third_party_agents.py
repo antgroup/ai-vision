@@ -33,7 +33,6 @@ def installation_guide(plugin):
         )
         requirements.append({"label": "Node.js", "value": node_requirement})
     # The browser fills in the command's placeholders after authorization.
-    # The published Windows remote client does not support aiv connect.
     # --base-url is anchored to the SAME origin the onboarding catalog serves
     # its plugin downloads from (public_base_url): the installer enforces a
     # same-origin check on the artifact URL, so the browser origin (the vite
@@ -48,10 +47,13 @@ def installation_guide(plugin):
         + f" --base-url '{base_arg}' --space-id '{{spaceId}}' "
         "--agent-uuid '{agentUuid}' --installation-token '{installationToken}'"
     )
-    restart = f"重启 {plugin['name']}"
+    run_task = f"重启 {plugin['name']}，执行一次包含模型调用和工具调用的任务"
     if plugin["key"] == "codex":
-        restart += "，输入 /hooks 检查并信任新增的 AI Vision hooks"
-    run_task = restart + "，执行一次包含模型调用和工具调用的任务"
+        run_task = (
+            f"重启 {plugin['name']} 并检查 AI Vision hook。"
+            "在 Codex CLI 中使用 /hooks，在桌面应用中使用 Review hooks 或 Settings > Hooks。"
+            "按提示信任 hook，然后执行一次包含模型调用和工具调用的任务"
+        )
     check_data = "打开当前空间的数据看板和任务轨迹，确认数据已上报"
     custom_config = '使用自定义配置目录时，安装命令追加 --config-dir "目录路径"，Agent 启动时也使用该目录'
     if plugin["key"] == "minimax-code":

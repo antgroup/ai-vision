@@ -524,7 +524,7 @@ test("issuing a plugin command preserves both CLI preparation and the original c
   }
 })
 
-test("saved Windows install commands stay hidden even when the guide has host metadata", async () => {
+test("Windows Codex guides require an explicit installation capability", async () => {
   const ui = await fixture("en-US", "Windows")
   try {
     for (const host of [undefined, "codex"]) {
@@ -543,6 +543,31 @@ test("saved Windows install commands stay hidden even when the guide has host me
     await ui.cleanup()
   }
 })
+
+for (const language of ["zh-CN", "en-US", "ja-JP"]) {
+  test(`${language}: Windows Codex shows the authorized command without requiring a CLI host`, async () => {
+    const ui = await fixture(language, "Windows")
+    const guide = {
+      ...builtinGuide("codex", "Codex"),
+      windows_cli_install: true,
+    }
+    try {
+      await ui.render(true, guide, { agentName: "Codex" })
+      const commands = [...ui.element.querySelectorAll("code")].map(
+        (code) => code.textContent
+      )
+      assert.deepEqual(commands, [windowsCheck(), connectCommand])
+      const text = ui.element.textContent ?? ""
+      assert.ok(text.includes(ui.t("agentAccess.cliInstall.codexWindows")))
+      assert.ok(
+        !text.includes(ui.t("agentAccess.cliInstall.windowsRemoteOnly"))
+      )
+      assert.ok(!text.includes("Get-Command codex"))
+    } finally {
+      await ui.cleanup()
+    }
+  })
+}
 
 test("unsupported Windows CLI steps do not hide valid saved Windows instructions", async () => {
   const ui = await fixture("en-US", "Windows")

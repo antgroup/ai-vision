@@ -522,6 +522,36 @@ def windows_program_on_path(name):
     return None
 
 
+def windows_codex_host():
+    for name in ('codex.exe', 'codex.cmd'):
+        if host := windows_program_on_path(name):
+            return host
+
+    # The installed Store app bundles Codex without adding it to PATH.
+    system_root = os.environ.get('SystemRoot')
+    if not system_root:
+        return None
+    powershell = Path(system_root) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    command = (
+        '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; '
+        'Get-AppxPackage -Name OpenAI.Codex -ErrorAction Stop | '
+        'Select-Object -ExpandProperty InstallLocation'
+    )
+    try:
+        packages = subprocess.run(
+            [powershell, '-NoProfile', '-NonInteractive', '-Command', command],
+            capture_output=True, encoding='utf-8-sig', errors='replace', timeout=15, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for location in packages.stdout.splitlines():
+        directory = Path(location.strip())
+        binary = directory / 'app/resources/codex.exe'
+        if directory.is_absolute() and binary.is_file():
+            return binary
+    return None
+
+
 def minimax_windows_command(shim):
     package_entry = ('node_modules', '@minimax-ai', 'code', 'cli.js')
     native_launch = r'^"([^"\r\n]+)" "%~dp0node_modules\\@minimax-ai\\code\\cli\.js" %\*$'
@@ -996,8 +1026,16 @@ def preflight(args):
     if mode not in supported or (override and override['mode'] not in supported):
         raise ConnectError('This plugin artifact does not support the requested collection mode; update the deployment image and plugin artifacts')
     args.collection_mode, args.collection_mode_source = mode, source
-    minimax_windows = agent == 'minimax-code' and platform.system() == 'Windows'
-    host = windows_program_on_path('mcode.cmd') if minimax_windows else shutil.which(plugin['host'])
+    windows = platform.system() == 'Windows'
+    minimax_windows = windows and agent == 'minimax-code'
+    if windows and agent == 'codex':
+        host = windows_codex_host()
+        if not host:
+            raise ConnectError('Install Codex CLI on PATH or register the Codex App for the current Windows user first')
+    elif minimax_windows:
+        host = windows_program_on_path('mcode.cmd')
+    else:
+        host = shutil.which(plugin['host'])
     if not host:
         raise ConnectError(f"Install and configure {plugin['name']} first ({plugin['host']} not found)")
     # Run exactly the executable we checked; PATH lookup may otherwise fall
@@ -1212,7 +1250,7 @@ def install(args):
     if override:
         print(f"Current process environment override: {override['mode']} ({override['source']}); the host may have a different environment.")
     if agent == 'codex':
-        print('Restart Codex and use /hooks to review and trust the new AI Vision hooks; untrusted hooks will not run.')
+        print('Restart Codex and review and trust the AI Vision hooks in /hooks (CLI) or Settings > Hooks (App).')
     next_step = 'After running a task, use' if agent == 'minimax-code' else 'Restart the Agent and run a real task, then use'
     print(f'{next_step} aiv agent status {agent} or aiv query trace list to check reported data.')
     print('Enabling or installing the plugin does not confirm that telemetry has been received.')

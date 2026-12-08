@@ -7,6 +7,7 @@ const publicUrl = "https://vision.example.test"
 const appName = "DeepSeek Harness"
 type SavedGuide =
   | "linux-only"
+  | "codex-windows"
   | "windows-and-unix"
   | "minimax-native"
   | "minimax-cli-only"
@@ -27,7 +28,9 @@ async function mockFleet(
     connected?: boolean
   } & DesktopDeployment = {}
 ) {
-  const linuxOnly = options.savedGuide === "linux-only"
+  const linuxOnly =
+    options.savedGuide === "linux-only" ||
+    options.savedGuide === "codex-windows"
   const minimax = options.savedGuide?.startsWith("minimax") === true
   const name = minimax
     ? "MiniMax Code"
@@ -165,6 +168,9 @@ async function mockFleet(
         config_guide: {
           schema: "v2",
           plugin_key: plugin,
+          ...(options.savedGuide === "codex-windows"
+            ? { windows_cli_install: true }
+            : {}),
           ...(minimax
             ? {
                 preview: true,
@@ -614,6 +620,40 @@ test("a Windows browser can only generate a command for a supported Agent host",
   await expect(unixTroubleshooting).toHaveCount(0)
   await expect(command).toHaveCount(0)
   await expect(dialog.getByRole("button", { name: /生成/ })).toHaveCount(0)
+  expect(
+    paths.filter((path) => path.endsWith("/installation-tokens"))
+  ).toHaveLength(1)
+})
+
+test("Windows Codex supports a saved Linux-only guide when the deployment enables it", async ({
+  page,
+}, testInfo) => {
+  const { dialog, paths } = await openSavedGuide(
+    page,
+    "codex-windows",
+    "Windows"
+  )
+  const generate = dialog.getByRole("button", {
+    name: "生成安装命令",
+    exact: true,
+  })
+  await expect(
+    dialog.getByRole("tab", { name: "Windows", exact: true })
+  ).toHaveAttribute("aria-selected", "true")
+  await expect(dialog.getByText(/Windows x64/)).toBeVisible()
+  await expect(dialog.locator("code")).toContainText("Get-Command aiv")
+  await expect(dialog.locator("code")).not.toContainText("Get-Command codex")
+  await expect(generate).toBeVisible()
+  await generate.click()
+  const command = dialog.getByText(
+    "aiv connect codex --installation-token 'fixture-install-token'",
+    { exact: true }
+  )
+  await expect(command).toBeVisible()
+  await command.scrollIntoViewIfNeeded()
+  await dialog.screenshot({
+    path: testInfo.outputPath("codex-windows-onboarding.png"),
+  })
   expect(
     paths.filter((path) => path.endsWith("/installation-tokens"))
   ).toHaveLength(1)

@@ -15,6 +15,7 @@ import tarfile
 import zipfile
 
 PLATFORMS = {('linux-gnu', 'x64'), ('linux-gnu', 'arm64'), ('darwin', 'x64'), ('darwin', 'arm64')}
+WINDOWS_X64 = ('windows', 'x64')
 
 
 def verify_minimax_observer(root, index, archive, names):
@@ -62,11 +63,22 @@ def verify_minimax_observer(root, index, archive, names):
 
 def binary_platform(path):
     with path.open('rb') as stream:
-        header = stream.read(32)
-    if header[:4] == b'\x7fELF' and header[4] == 2:
+        header = stream.read(64)
+        if len(header) == 64 and header[:2] == b'MZ':
+            pe_offset = int.from_bytes(header[60:64], 'little')
+            size = path.stat().st_size
+            if 64 <= pe_offset <= size - 26:
+                stream.seek(pe_offset)
+                pe = stream.read(26)
+                optional_size = int.from_bytes(pe[20:22], 'little')
+                if (pe[:4] == b'PE\0\0' and 112 <= optional_size <= size - pe_offset - 24
+                        and pe[24:26] == b'\x0b\x02'):
+                    machine = int.from_bytes(pe[4:6], 'little')
+                    return 'windows', {0x8664: 'x64', 0xaa64: 'arm64'}.get(machine)
+    if len(header) >= 20 and header[:4] == b'\x7fELF' and header[4] == 2:
         arch = {62: 'x64', 183: 'arm64'}.get(int.from_bytes(header[18:20], 'little' if header[5] == 1 else 'big'))
         return 'linux-gnu', arch
-    if header[:4] in (b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf'):
+    if len(header) >= 8 and header[:4] in (b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf'):
         cpu = struct.unpack('<I' if header[0] == 0xcf else '>I', header[4:8])[0]
         return 'darwin', {0x1000007: 'x64', 0x100000c: 'arm64'}.get(cpu)
     raise ValueError(f'{path}: unrecognized executable format')
@@ -88,8 +100,8 @@ def verify_glibc(path, maximum):
 
 
 def verify_native(path, binary, target):
-    system = {'Linux': 'linux-gnu', 'Darwin': 'darwin'}.get(platform.system())
-    arch = {'x86_64': 'x64', 'aarch64': 'arm64', 'arm64': 'arm64'}.get(platform.machine())
+    system = {'Linux': 'linux-gnu', 'Darwin': 'darwin', 'Windows': 'windows'}.get(platform.system())
+    arch = {'x86_64': 'x64', 'amd64': 'x64', 'aarch64': 'arm64', 'arm64': 'arm64'}.get(platform.machine().lower())
     if target != (system, arch):
         raise ValueError(f'{path}: native execution requested on the wrong platform')
     result = subprocess.run([str(path.resolve()), '--version'], stdin=subprocess.DEVNULL,
@@ -132,7 +144,8 @@ def verify(dist, catalog, required, agents=None, require_privacy=False, max_glib
             if digest != item['sha256']:
                 raise ValueError(f'{path}: SHA-256 mismatch')
             if plugin.get('binary'):
-                if item['target_filename'] != plugin['binary'] or binary_platform(path) != target:
+                expected_filename = plugin['binary'] + ('.exe' if target[0] == 'windows' else '')
+                if item['target_filename'] != expected_filename or binary_platform(path) != target:
                     raise ValueError(f'{path}: executable does not match manifest platform/architecture')
                 if max_glibc and target[0] == 'linux-gnu':
                     verify_glibc(path, max_glibc)
@@ -169,7 +182,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dist', type=Path, default=Path('dist'))
     parser.add_argument('--catalog', type=Path, default=Path(__file__).resolve().parents[1] / 'agents.json')
-    parser.add_argument('--platform', choices=sorted('/'.join(p) for p in PLATFORMS))
+    parser.add_argument('--platform', choices=sorted('/'.join(p) for p in PLATFORMS | {WINDOWS_X64}))
     parser.add_argument('--agent', action='append')
     parser.add_argument('--require-privacy', action='store_true')
     parser.add_argument('--max-glibc', help='Reject Linux binaries requiring newer glibc symbols (needs readelf)')

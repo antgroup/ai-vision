@@ -44,15 +44,20 @@ export function OnboardingGuideSections({
   const host = resolveHost(guide)
   const isWindows = platform === "Windows"
   const canInstall = supportsPluginInstallation(guide, platform)
+  const isWindowsCodex =
+    isWindows &&
+    guide.plugin_key === "codex" &&
+    guide.windows_cli_install === true
+  const checkHost = host && !isWindowsCodex
   const sections = localizeGuideSections(guide, t, agentName, agentProduct)
   const unixCheckCommand = host
     ? `${AIV_CHECK}\ncommand -v ${host} && ${host} --version`
     : AIV_CHECK
-  const windowsCheckCommand = host
+  const windowsCheckCommand = checkHost
     ? `${WINDOWS_AIV_CHECK}\nGet-Command ${host}\n${host} --version`
     : WINDOWS_AIV_CHECK
   const agentLabel = agentName || agentProduct || guide.plugin_key || host
-  const readyText = host
+  const readyText = checkHost
     ? isWindows
       ? t("agentAccess.cliInstall.readyWithHostWindows", { host })
       : t("agentAccess.cliInstall.readyWithHost", { host })
@@ -118,10 +123,15 @@ export function OnboardingGuideSections({
               {t("agentAccess.cliInstall.windowsRemoteOnly")}
             </p>
           )}
+          {isWindowsCodex && canInstall && (
+            <p className="text-sm text-muted-foreground">
+              {t("agentAccess.cliInstall.codexWindows")}
+            </p>
+          )}
           {!readOnly && canInstall && (
             <p className="text-sm text-muted-foreground">{readyText}</p>
           )}
-          {!readOnly && canInstall && host && (
+          {!readOnly && canInstall && checkHost && (
             <p className="text-sm text-muted-foreground">
               {isWindows
                 ? t("agentAccess.cliInstall.hostNotFoundWindows", {

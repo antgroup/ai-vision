@@ -215,7 +215,25 @@ def minimax_windows_cli_available(artifact: dict) -> bool:
     )
 
 
+def codex_windows_cli_available() -> bool:
+    if native_onboarding_enabled():
+        return False
+    root = plugins_root()
+    if not all((root / "scripts" / filename).is_file() for filename in ("connect", "hook_runtime.py", "native_config.py")):
+        return False
+    try:
+        plugin = next((item for item in plugin_catalog() if item["key"] == "codex"), None)
+    except (OSError, ValueError):
+        return False
+    return bool(plugin) and any(
+        (item["platform"], item["arch"]) == ("windows", "x64")
+        for item in latest_plugin(plugin, "")["downloads"]
+    )
+
+
 def market_display_fields(display_scope, guide, request):
+    if isinstance(guide, dict) and guide.get("plugin_key") == "codex":
+        guide = {**guide, "windows_cli_install": codex_windows_cli_available()}
     # Existing Agent bindings survive withdrawal of one or both preview artifacts.
     if isinstance(guide, dict) and guide.get("preview") is True:
         available = _preview_artifact(guide)

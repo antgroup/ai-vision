@@ -132,6 +132,18 @@ The Windows client supports `auth`, `space`, `key`, and `query` against an
 existing AI Vision server. It saves profiles in the current user's config
 folder without modifying Unix shell configuration.
 
+For native Windows x64 Codex CLI or the installed Codex App, use a current
+Windows client, Python 3.11+, and a deployment serving the source-compatible
+installer and Windows Codex hook. Sign in to AI Vision and select a space, then
+run `aiv connect codex` in Windows PowerShell, or use the Windows command in
+Agent Market. Reopen Codex, review and trust the AI Vision hooks in `/hooks`
+(CLI) or **Settings → Hooks** (App), and run a task.
+Check its Trace in the linked space, or run `aiv agent status codex` for local
+installation and credential checks. CLI and App share hooks when they use the
+same Codex home. Use `--config-dir` when your Codex uses a custom `CODEX_HOME`.
+For Codex sessions running inside WSL2, use the Linux installer from that WSL2
+environment.
+
 MiniMax Code CLI onboarding uses `aiv connect minimax-code` and
 `aiv agent status minimax-code` on Windows x64. It requires a configured
 `mcode`, compatible Node.js, Python 3.11+ and a deployment serving the
@@ -141,7 +153,6 @@ and start a new terminal session. For headless `mcode exec` tasks, run the
 `node.exe` command the installer prints. It works under PowerShell's Restricted
 execution policy. Desktop-only users can download the same
 native plugin and bind their space in the Mini App from the Agent Market.
-The build-tagged Windows Codex experiment is separate from the standard client.
 Use Linux or macOS for local server deployment and other supported Agents.
 
 ## Deployment sources, roles and compatibility
