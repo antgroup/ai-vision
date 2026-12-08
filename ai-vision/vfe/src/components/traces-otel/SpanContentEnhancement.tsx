@@ -66,6 +66,7 @@ export function ConversationContent({
     return (
       <SpanContentExcerpt
         value={value}
+        recordedText={typeof value === "string"}
         showCopy={false}
         previewLines={previewLines}
         treeLayout="outline"
@@ -99,6 +100,7 @@ export function ConversationContent({
           <div key={start} className="min-w-0 space-y-2">
             <SpanContentExcerpt
               value={text ?? value[start]}
+              recordedText={text !== null}
               showCopy={false}
               showDocumentPreviews={value.length === 1}
               previewLines={previewLines}
@@ -143,6 +145,7 @@ function Message({
   description,
   initiallyExpanded = false,
   focusOnMount = false,
+  focusRequest,
   children,
 }: {
   message: ContentMessage
@@ -150,6 +153,7 @@ function Message({
   description?: string
   initiallyExpanded?: boolean
   focusOnMount?: boolean
+  focusRequest?: number
   children?: ReactNode
 }) {
   const { t } = useTranslation()
@@ -157,17 +161,21 @@ function Message({
   const [fullMessage, setFullMessage] = useState(false)
   const fullMessageId = useId()
   const contentId = useId()
-  const [expanded, setExpanded] = useState(
-    !heading || initiallyExpanded || focusOnMount
-  )
+  const [disclosure, setDisclosure] = useState({
+    open: !heading || initiallyExpanded || focusOnMount,
+    focusRequest,
+  })
+  const expanded =
+    disclosure.open ||
+    (focusRequest !== undefined && disclosure.focusRequest !== focusRequest)
   const disclosureRef = useRef<HTMLButtonElement>(null)
   const restoreDisclosureFocus = useRef(focusOnMount)
   useLayoutEffect(() => {
-    if (restoreDisclosureFocus.current) {
+    if (restoreDisclosureFocus.current || focusRequest !== undefined) {
       disclosureRef.current?.focus({ preventScroll: true })
       restoreDisclosureFocus.current = false
     }
-  }, [expanded])
+  }, [expanded, focusRequest])
   const role = messageRole(message.value)
   const memory =
     active && role === "system"
@@ -213,7 +221,7 @@ function Message({
             )}
             onClick={() => {
               restoreDisclosureFocus.current = true
-              setExpanded(!expanded)
+              setDisclosure({ open: !expanded, focusRequest })
               setFullMessage(false)
             }}
             className="flex min-w-0 items-center gap-2 rounded-sm hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
@@ -413,7 +421,7 @@ function ToolResultContent({
       .map(([key, value]) => ({ key, value }))
     return (
       <div className="min-w-0 space-y-2" data-tool-result-text>
-        <SpanContentExcerpt value={text.text} />
+        <SpanContentExcerpt value={text.text} recordedText />
         <OtherFields
           fields={metadata}
           label={t(
@@ -466,7 +474,11 @@ export function ToolResultBody({
 }) {
   const { t } = useTranslation()
   const hasTextResult = textResult(model.output, true) !== null
-  const artifactMedia = traceArtifactMediaParts(model.output)
+  const directMedia = traceMediaParts(model.output)
+  const artifactMedia =
+    !directMedia && (hasTextResult || model.resultFields.length > 0)
+      ? traceArtifactMediaParts(model.output)
+      : []
   const visibleResults = model.resultFields.filter(
     (field) =>
       field.key !== "status" ||
@@ -478,7 +490,7 @@ export function ToolResultBody({
       {artifactMedia.length > 0 && (
         <TraceMediaPartsContent parts={artifactMedia} />
       )}
-      {traceMediaParts(model.output) ? (
+      {directMedia ? (
         <SpanContentExcerpt value={model.output} />
       ) : hasTextResult ? (
         <ToolResultContent value={model.output} />
@@ -523,6 +535,7 @@ export function SpanContentEnhancement({
   argumentLabel,
   argumentNote,
   focusIO,
+  focusRequest,
 }: {
   model: SpanContentModel
   embedded?: boolean
@@ -530,6 +543,7 @@ export function SpanContentEnhancement({
   argumentLabel?: (key: string) => string
   argumentNote?: ReactNode
   focusIO?: "input" | "output"
+  focusRequest?: number
 }) {
   const { t } = useTranslation()
   const active = useContext(TraceEnhancedVisibility) !== false
@@ -561,6 +575,7 @@ export function SpanContentEnhancement({
             <Message
               message={model.user}
               focusOnMount={focusIO === "input"}
+              focusRequest={focusIO === "input" ? focusRequest : undefined}
               heading={t("nativeSpanUsage.input")}
               description={t("spanContent.lastUser")}
             >
@@ -589,6 +604,7 @@ export function SpanContentEnhancement({
                 message={model.latestOutput}
                 initiallyExpanded
                 focusOnMount={focusIO === "output"}
+                focusRequest={focusIO === "output" ? focusRequest : undefined}
                 heading={t("nativeSpanUsage.output")}
                 description={t("spanContent.latestOutput")}
               >

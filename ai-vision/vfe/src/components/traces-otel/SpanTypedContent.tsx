@@ -84,6 +84,7 @@ export function SpanTypedContent({
   copyLabel,
   showCopy = true,
   showDocumentPreviews = true,
+  recordedText = false,
   compact = false,
   previewLines = 4,
   treeLayout = "table",
@@ -96,6 +97,7 @@ export function SpanTypedContent({
   copyLabel?: string
   showCopy?: boolean
   showDocumentPreviews?: boolean
+  recordedText?: boolean
   compact?: boolean
   previewLines?: number
   treeLayout?: "table" | "outline"
@@ -168,10 +170,15 @@ export function SpanTypedContent({
   const [expanded, setExpanded] = useState(false)
   const [wrap, setWrap] = useState(true)
   const [json, setJson] = useState(false)
-  const mediaValue = active ? mediaOutputValue(displayedValue) : null
-  const media = active ? traceMediaParts(mediaValue ?? displayedValue) : null
+  const projectMedia = active && !recordedText
+  const mediaValue = projectMedia ? mediaOutputValue(displayedValue) : null
+  const media = projectMedia
+    ? traceMediaParts(mediaValue ?? displayedValue)
+    : null
   const artifactMedia =
-    active && !json && !media ? traceArtifactMediaParts(displayedValue) : []
+    projectMedia && !json && !media
+      ? traceArtifactMediaParts(displayedValue)
+      : []
   const isTree = structured && !json && !media
   const [treeExpansion, setTreeExpansion] = useState<"all" | "none">()
   const flowingTree = isTree && treeLayout === "outline"

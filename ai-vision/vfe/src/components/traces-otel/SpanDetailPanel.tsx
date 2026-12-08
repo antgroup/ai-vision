@@ -314,6 +314,7 @@ export function SpanDetailPanel({
     focusIOAttributeKey !== primaryFocusIO?.attributeKey
       ? spanIOAttribute(attrs, focusIOAttributeKey, { preserveValue: original })
       : undefined
+  const primaryFocusRequest = focusedField ? undefined : focusIORequest
 
   const remainingAttrs: Record<string, unknown> = {}
   for (const [key, val] of Object.entries(attrs)) {
@@ -473,6 +474,9 @@ export function SpanDetailPanel({
               value={inputData.value}
               variant="input"
               focusOnMount={focusIO === "input" && !focusedField}
+              focusRequest={
+                focusIO === "input" ? primaryFocusRequest : undefined
+              }
             />
           ) : (
             <IOSection
@@ -500,6 +504,9 @@ export function SpanDetailPanel({
             value={outputData.value}
             variant="output"
             focusOnMount={focusIO === "output" && !focusedField}
+            focusRequest={
+              focusIO === "output" ? primaryFocusRequest : undefined
+            }
           />
         ) : (
           <IOSection
@@ -754,6 +761,7 @@ export function SpanDetailPanel({
             key={span.span_id}
             model={contentModel}
             focusIO={focusedField ? undefined : focusIO}
+            focusRequest={primaryFocusRequest}
             argumentNote={<ReportedFieldOmissions resource={span.resource} />}
           />
         </TraceEnhancedContent>

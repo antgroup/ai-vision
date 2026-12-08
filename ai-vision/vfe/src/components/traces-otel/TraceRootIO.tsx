@@ -23,7 +23,9 @@ export function TraceRootIO({
     open: variant === "output" || focusOnMount || focusRequest !== undefined,
     focusRequest,
   })
-  const open = disclosure.focusRequest !== focusRequest || disclosure.open
+  const open =
+    disclosure.open ||
+    (focusRequest !== undefined && disclosure.focusRequest !== focusRequest)
   const id = useId()
   const button = useRef<HTMLButtonElement>(null)
   const restoreFocus = useRef(focusOnMount)

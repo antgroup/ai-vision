@@ -353,13 +353,27 @@ test("recorded PDF and PowerPoint download URLs are actionable on demand", async
 
   const index = page.getByTestId("trace-content-index")
   const panel = page.getByTestId("native-span-detail")
-  await index.getByRole("button", { name: "Jump to PDF (1 span)" }).click()
+  const pdf = index.getByRole("button", { name: "Jump to PDF (1 span)" })
+  await pdf.click()
   await expect(panel).toHaveAttribute("data-span-id", "recorded-pdf")
+  const outputDisclosure = panel.getByRole("button", {
+    name: "Output",
+    exact: true,
+  })
   const pdfCard = panel.getByRole("group", { name: "linked.pdf" })
   const loadPdf = pdfCard.getByRole("button", { name: "Load media" })
   await expect(loadPdf).toBeVisible()
+  await outputDisclosure.click()
+  await expect(outputDisclosure).toHaveAttribute("aria-expanded", "false")
+  await expect(loadPdf).toHaveCount(0)
+  await pdf.click()
+  await expect(outputDisclosure).toHaveAttribute("aria-expanded", "true")
+  await expect(outputDisclosure).toBeFocused()
+  await expect(loadPdf).toBeVisible()
   expect(requests).toEqual([])
   await loadPdf.click()
+  await expect(pdfCard.getByText("1 / 2")).toBeVisible()
+  await pdf.click()
   await expect(pdfCard.getByText("1 / 2")).toBeVisible()
   expect(requests).toEqual([pdfUrl])
 
@@ -385,6 +399,69 @@ test("recorded PDF and PowerPoint download URLs are actionable on demand", async
     [null, ""]
   )
   await file.close()
+})
+
+test("native output offers one action for typed and nested PDF references", async ({
+  page,
+}) => {
+  const url = "https://media.example/report.pdf?signature=signed%2Bquery"
+  const span = (span_id: string, value: unknown) => ({
+    ...trace.spans[4],
+    span_id,
+    name: span_id,
+    attributes: { "langfuse.observation.output": value },
+  })
+  const result = {
+    artifacts: [{ download_url: url }, { download_url: url }],
+    summary: "Preserved report summary",
+  }
+  await prepare(page)
+  await mcpPage(page, { traceDetail: true, navigate: false })
+  await page.route(/\/signoz\/trace\/labs-trace\/detail(?:\?|$)/, (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          ...trace,
+          spans: [
+            trace.spans[0],
+            span("typed-file", { type: "file", url }),
+            span("nested-artifact", { result }),
+          ],
+        },
+      },
+    })
+  )
+  const requests: string[] = []
+  await page.context().route("https://media.example/**", (route) => {
+    requests.push(route.request().url())
+    return route.fulfill({
+      contentType: "application/pdf",
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: readFileSync(
+        new URL("../fixtures/trace-media/sample.pdf", import.meta.url)
+      ),
+    })
+  })
+  await page.goto("/trace?spaceId=space-a&agent=Codex&traceId=labs-trace")
+
+  const pdf = page
+    .getByTestId("trace-content-index")
+    .getByRole("button", { name: "Jump to PDF (2 spans)" })
+  const panel = page.getByTestId("native-span-detail")
+  const card = panel.getByRole("group", { name: "report.pdf" })
+  for (const [index, spanId] of ["typed-file", "nested-artifact"].entries()) {
+    await pdf.click()
+    await expect(panel).toHaveAttribute("data-span-id", spanId)
+    await expect(card).toHaveCount(1)
+    const load = card.getByRole("button", { name: "Load media" })
+    await expect(load).toBeVisible()
+    expect(requests).toEqual(Array.from({ length: index }, () => url))
+    await load.click()
+    await expect(card.getByText("1 / 2")).toBeVisible()
+  }
+  await expect(panel.getByText("result", { exact: true })).toBeVisible()
+  expect(requests).toEqual([url, url])
 })
 
 test("the optional tool failure filter keeps other errors visible and can be removed", async ({

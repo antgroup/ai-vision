@@ -31,6 +31,18 @@ const powerpointMime = "application/vnd.ms-powerpoint"
 const powerpointOpenXmlMime =
   "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 const artifactFields = ["artifacts", "attachments", "files"] as const
+const artifactEnvelopeFields = [
+  "content",
+  "messages",
+  "parts",
+  "input",
+  "output",
+  "result",
+  "message",
+  "args",
+] as const
+const maxArtifactNodes = 20_000
+const maxArtifactDepth = 64
 const artifactTypes = new Set([
   "aivision_attachment",
   "attachment",
@@ -138,7 +150,7 @@ export function traceMediaParts(
     if (!obj(block)) return { kind: "unknown", value: block }
     const text = traceRecordedTextPart(block)
     if (text !== null) return { kind: "text", text }
-    const type = String(block.type ?? "")
+    const type = typeof block.type === "string" ? block.type : ""
     if (type === "aivision_media_error") {
       found = true
       return {
@@ -229,7 +241,7 @@ export function traceMediaParts(
     const recordedName =
       declaredName(block) ??
       (descriptor && declaredName(descriptor)) ??
-      (fromArtifactField ? block.name : undefined)
+      (fromArtifactField || artifactTypes.has(type) ? block.name : undefined)
     const fileName = traceRecordedFileName(recordedName)
     const name = fileName ? { fileName } : {}
     const downloadUrl =
@@ -237,7 +249,9 @@ export function traceMediaParts(
       block.downloadUrl ??
       descriptor?.download_url ??
       descriptor?.downloadUrl ??
-      (fromArtifactField ? block.url : undefined)
+      (fromArtifactField || artifactTypes.has(type)
+        ? (block.file_url ?? block.fileUrl ?? block.url)
+        : undefined)
     const sourcePresent = typeof source === "string" && source.trim() !== ""
     const recordedUrl = sourcePresent ? source : downloadUrl
     const recordedMime =
@@ -338,13 +352,47 @@ export function traceMediaParts(
 }
 
 export function traceArtifactMediaParts(value: unknown): TraceMediaPart[] {
-  if (!obj(value)) return []
-  return artifactFields.flatMap((field) => {
-    const artifacts = value[field]
-    return (
-      traceMediaParts(artifacts, { fromArtifactField: true }) ?? []
-    ).filter((part) => part.kind === "media" || part.kind === "invalid")
-  })
+  const parts: TraceMediaPart[] = []
+  const seen = new Set<string>()
+  let remaining = maxArtifactNodes
+  function visit(current: unknown, depth: number, fromArtifactField = false) {
+    if (remaining <= 0 || depth > maxArtifactDepth) return
+    remaining--
+    if (Array.isArray(current)) {
+      for (const item of current) {
+        if (remaining <= 0) break
+        visit(item, depth + 1, fromArtifactField)
+      }
+      return
+    }
+    if (fromArtifactField) {
+      const part = traceMediaParts(current, { fromArtifactField: true })?.[0]
+      if (part?.kind === "media") {
+        const identity = mediaIdentity(part)
+        if (!seen.has(identity)) {
+          seen.add(identity)
+          parts.push(part)
+        }
+      } else if (part?.kind === "invalid") parts.push(part)
+    }
+    // Follow known structured envelopes only. In particular, don't parse a
+    // message's quoted JSON text as a recorded artifact.
+    if (
+      !obj(current) ||
+      current.type === "text" ||
+      current.type === "input_text" ||
+      current.type === "output_text"
+    )
+      return
+    for (const field of artifactFields) {
+      if (Object.hasOwn(current, field)) visit(current[field], depth + 1, true)
+    }
+    for (const field of artifactEnvelopeFields) {
+      if (Object.hasOwn(current, field)) visit(current[field], depth + 1)
+    }
+  }
+  visit(value, 0)
+  return parts
 }
 
 export function traceMediaKind(mime: string): string {
@@ -359,6 +407,10 @@ export function traceMediaKind(mime: string): string {
 
 type MediaSummarySource = { id: string; name: string; parts: TraceMediaPart[] }
 
+function mediaIdentity(part: Extract<TraceMediaPart, { kind: "media" }>) {
+  return `${part.mime.toLowerCase()}:${part.sha256 ?? part.source}`
+}
+
 /** Collapse copies across spans, while keeping every owning source accessible. */
 export function collectTraceMedia(sources: MediaSummarySource[]) {
   const entries: Array<{
@@ -370,10 +422,7 @@ export function collectTraceMedia(sources: MediaSummarySource[]) {
     for (const part of source.parts) {
       if (part.kind !== "media" && part.kind !== "invalid") continue
       // An invalid descriptor has no content identity. Never merge unrelated failures.
-      const identity =
-        part.kind === "media"
-          ? `${part.mime.toLowerCase()}:${part.sha256 ?? part.source}`
-          : null
+      const identity = part.kind === "media" ? mediaIdentity(part) : null
       const index = identity === null ? undefined : seen.get(identity)
       if (index !== undefined) {
         if (!entries[index].sources.some((item) => item.id === source.id))

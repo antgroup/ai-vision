@@ -1539,6 +1539,30 @@ test("conversation focus keeps bounded original text, history and full-message m
       false,
       "the parent owns the single original/enhanced mode"
     )
+    const requestOutput = (focusRequest: number) =>
+      act(async () =>
+        root.render(
+          createElement(Component, { model, focusIO: "output", focusRequest })
+        )
+      )
+    await requestOutput(1)
+    assert.equal(
+      doc.querySelector('[data-conversation-io="output"] [data-content-body]'),
+      outputPreview
+    )
+    await act(async () => outputToggle.click())
+    assert.equal(
+      doc.querySelector('[data-conversation-io="output"] [data-content-body]'),
+      null
+    )
+    await requestOutput(2)
+    assert.equal(doc.activeElement?.getAttribute("aria-expanded"), "true")
+    assert.equal(
+      doc.activeElement
+        ?.closest("[data-conversation-io]")
+        ?.getAttribute("data-conversation-io"),
+      "output"
+    )
   } finally {
     await act(async () => root.unmount())
     dom.window.close()
@@ -1547,6 +1571,28 @@ test("conversation focus keeps bounded original text, history and full-message m
       else Reflect.deleteProperty(globalThis, key)
     }
   }
+})
+
+test("conversation file actions require a recorded descriptor rather than quoted user JSON", () => {
+  const { renderToStaticMarkup } = require("react-dom/server")
+  const file = { type: "file", url: "https://files.example/report.pdf" }
+  const input = [{ role: "user", content: JSON.stringify(file) }]
+  const output = [{ role: "assistant", content: [file] }]
+  const model = resolveSpanContent(
+    { trace_id: "trace", span_id: "span", name: "model" },
+    input,
+    output
+  )
+  const html = renderToStaticMarkup(
+    createElement(Component, { model, focusIO: "input" })
+  )
+  const [, inputMarkup, outputMarkup] =
+    /data-conversation-io="input"([\s\S]*?)data-conversation-io="output"([\s\S]*)/.exec(
+      html
+    )!
+  assert.doesNotMatch(inputMarkup, /data-trace-media-entry|<a /)
+  assert.match(inputMarkup, /report\.pdf/)
+  assert.match(outputMarkup, /data-trace-media-entry/)
 })
 
 test("tool content failure is visible without claiming a raw status mutation", async () => {

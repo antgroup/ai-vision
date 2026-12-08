@@ -144,6 +144,57 @@ test("file labels preserve declared names across inline, remote and stored media
   )
 })
 
+test("typed file URLs and nested artifact collections preserve the recorded source", () => {
+  const url = "https://files.example/report.pdf?signature=signed%2Bquery"
+  const media = [{ kind: "media", mime: "application/pdf", source: url }]
+  assert.deepEqual(project({ type: "file", url }), media)
+  assert.deepEqual(project({ type: "file", file_url: url }), media)
+  assert.deepEqual(
+    project({
+      type: "file",
+      url: "https://name:secret@files.example/report.pdf",
+    }),
+    [{ kind: "invalid", reason: "invalid" }]
+  )
+  assert.equal(project({ type: "http_response", url }), null)
+
+  const artifacts = [{ download_url: url }]
+  const projectArtifacts = module.exports.traceArtifactMediaParts
+  assert.deepEqual(
+    projectArtifacts({
+      status: "success",
+      result: { artifacts, output: { attachments: artifacts } },
+    }),
+    media
+  )
+  assert.deepEqual(
+    projectArtifacts({
+      metadata: { artifacts },
+      content: [
+        { type: "text", text: "quoted", result: { artifacts } },
+        { role: "user", content: JSON.stringify({ artifacts }) },
+      ],
+    }),
+    []
+  )
+})
+
+test("artifact discovery stays within its depth and node budgets", () => {
+  const reference = {
+    artifacts: [{ download_url: "https://files.example/report.pdf" }],
+  }
+  let nested: unknown = reference
+  for (let depth = 0; depth < 100; depth++) nested = { result: nested }
+  const projectArtifacts = module.exports.traceArtifactMediaParts
+  assert.deepEqual(projectArtifacts(nested), [])
+  assert.deepEqual(
+    projectArtifacts({
+      result: Array.from({ length: 30_000 }).concat(reference),
+    }),
+    []
+  )
+})
+
 test("explicit media preserves order and rejects filtered, invalid, unsupported and oversized data", () => {
   const result = project([
     { type: "text", text: "first" },
