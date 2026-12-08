@@ -285,6 +285,7 @@ function loadPanel(family: "traces-lf" | "traces-otel") {
     "@/components/traces-otel/traceContent": load(
       "components/traces-otel/traceContent.ts"
     ),
+    "@/components/traces-otel/spanIO": load("components/traces-otel/spanIO.ts"),
     "@/features/model-pricing/ReportedCost": load(
       "features/model-pricing/ReportedCost.tsx"
     ),
