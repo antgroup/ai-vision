@@ -945,17 +945,20 @@ export function NativeTraceDetail({
   }
   const openProcess = (
     source?: Partial<TraceProcessSource> & { spanId: string },
-    content?: unknown
+    content?: unknown,
+    fallbackToSpan = true
   ) => {
     if (!source) {
       openTraceTab("process")
-      return
+      return true
     }
     const entry = findProcessEntry(processModel, source, content)
     if (!entry) {
-      selectVisibleSpan(source.spanId)
-      setSelectedIO(source.field)
-      return
+      if (fallbackToSpan) {
+        selectVisibleSpan(source.spanId)
+        setSelectedIO(source.field)
+      }
+      return false
     }
     setProcessLocation((previous) => ({
       entryId: entry.id,
@@ -964,6 +967,7 @@ export function NativeTraceDetail({
     setSelectedSpanId(null)
     setProcessVisited(true)
     setTab("process")
+    return true
   }
 
   const renderSpanPanel = () => {
@@ -1168,7 +1172,8 @@ export function NativeTraceDetail({
                     field: "input",
                     messageIndex: message.index,
                   },
-                  message.content
+                  message.content,
+                  false
                 )
               }
               onViewOutput={(value, spanId) =>
@@ -2115,7 +2120,10 @@ function TracePreview({
   onNavigateToSession?: (sessionId: string, focusTraceId?: string) => void
   onSelectSpan?: (spanId: string) => void
   onViewSkillCall: (spanId: string) => void
-  onViewMessage?: (source: UserInputSource, message: UserInputMessage) => void
+  onViewMessage?: (
+    source: UserInputSource,
+    message: UserInputMessage
+  ) => boolean
   onViewOutput?: (value: unknown, sourceSpanId: string) => void
   onViewProcess?: () => void
   onViewCompactionSource?: (source: ContextCompactionSource) => void

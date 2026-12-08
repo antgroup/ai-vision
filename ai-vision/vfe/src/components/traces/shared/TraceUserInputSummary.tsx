@@ -25,6 +25,7 @@ import type { UserInputMessage, UserInputSource } from "./traceUserInput"
 import { collectTraceUserInput } from "./traceUserInput"
 import type { LangfuseTraceDetail } from "@/agents/types/langfuse"
 import { TraceOverviewExcerpt } from "@/components/traces-otel/TraceOverviewExcerpt"
+import { PrivacyMarkedText } from "@/labs/privacy/PrivacyMarkedText"
 import { hasPrivacyMarker } from "@/labs/privacy/privacyMarkers"
 
 function userInputCodeParts(content: unknown) {
@@ -145,15 +146,10 @@ function UserMessage({
   )
 }
 
-function sourceLabel(
-  source: UserInputSource,
-  number: number,
-  fallback: string
-): string {
-  const text = source.messages.at(-1)?.text
+function optionPreview(text: string | null | undefined, fallback: string) {
   const preview = text?.trim().replace(/\s+/g, " ") || fallback
   const characters = Array.from(preview)
-  return `${number}. ${characters.slice(0, 64).join("")}${characters.length > 64 ? "…" : ""}`
+  return `${characters.slice(0, 64).join("")}${characters.length > 64 ? "…" : ""}`
 }
 
 /** A display projection of explicit user-role messages, separate from raw trace IO. */
@@ -168,20 +164,39 @@ export function TraceUserInput({
   masked?: boolean
   onViewSource?: (id: string) => void
   compact?: boolean
-  onViewMessage?: (source: UserInputSource, message: UserInputMessage) => void
+  onViewMessage?: (
+    source: UserInputSource,
+    message: UserInputMessage
+  ) => boolean | void
 }) {
   const { t } = useTranslation()
   const sourceId = useId()
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [messageSelection, setMessageSelection] = useState<{
+    sourceId: string
+    index: number
+  } | null>(null)
   const [historyLimit, setHistoryLimit] = useState(5)
+  const [fullMessageKey, setFullMessageKey] = useState<string | null>(null)
   const source = masked
     ? undefined
     : (sources.find((item) => item.id === selectedId) ?? sources[0])
   const latest = source?.messages.at(-1)
-  const latestMedia = latest ? traceMediaParts(latest.content) : null
+  const selectedMessage =
+    (compact && source && messageSelection?.sourceId === source.id
+      ? source.messages.find(({ index }) => index === messageSelection.index)
+      : undefined) ?? latest
+  const messageKey =
+    source && selectedMessage
+      ? JSON.stringify([source.id, selectedMessage.index])
+      : null
+  const showFullMessage = messageKey !== null && fullMessageKey === messageKey
+  const selectedMedia = selectedMessage
+    ? traceMediaParts(selectedMessage.content)
+    : null
   const compactCodeParts =
-    compact && latest && !latestMedia
-      ? userInputCodeParts(latest.content)
+    compact && selectedMessage && !selectedMedia
+      ? userInputCodeParts(selectedMessage.content)
       : null
   const mediaSources = masked
     ? []
@@ -212,7 +227,7 @@ export function TraceUserInput({
         <p className="text-sm text-muted-foreground">
           {t("traceUserInput.masked")}
         </p>
-      ) : !source || !latest ? (
+      ) : !source || !selectedMessage ? (
         <p className="text-sm text-muted-foreground">
           {t("traceUserInput.empty")}
         </p>
@@ -229,16 +244,18 @@ export function TraceUserInput({
                   aria-label={t("traceUserInput.source")}
                   value={source.id}
                   onChange={(event) => {
-                    setSelectedId(event.target.value)
+                    setSelectedId(event.currentTarget.value)
+                    setMessageSelection(null)
+                    setFullMessageKey(null)
                     setHistoryLimit(5)
                   }}
                   className="h-7 max-w-full min-w-0 flex-1 rounded-md border bg-background px-2 text-xs focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   {sources.map((item, index) => (
                     <option key={item.id} value={item.id}>
-                      {sourceLabel(
-                        item,
-                        index + 1,
+                      {index + 1}.{" "}
+                      {optionPreview(
+                        item.messages.at(-1)?.text,
                         t(
                           item.messages.at(-1)?.text === null
                             ? compact
@@ -251,6 +268,34 @@ export function TraceUserInput({
                   ))}
                 </select>
               </>
+            )}
+            {compact && source.messages.length > 1 && (
+              <select
+                aria-label={t("traceUserInput.inputMessage")}
+                value={selectedMessage.index}
+                onChange={(event) => {
+                  setMessageSelection({
+                    sourceId: source.id,
+                    index: Number(event.currentTarget.value),
+                  })
+                  setFullMessageKey(null)
+                }}
+                className="h-7 max-w-full min-w-0 flex-1 rounded-md border bg-background px-2 text-xs focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {source.messages.map((message) => (
+                  <option key={message.index} value={message.index}>
+                    #{message.index + 1} ·{" "}
+                    {optionPreview(
+                      message.text,
+                      t(
+                        message.text === null
+                          ? "traceProcess.structuredMessage"
+                          : "traceUserInput.emptyMessage"
+                      )
+                    )}
+                  </option>
+                ))}
+              </select>
             )}
             {source.messages.length > 1 && (
               <span className="shrink-0 text-muted-foreground">
@@ -286,27 +331,35 @@ export function TraceUserInput({
               </Popover>
             )}
             <TraceCopyButton
-              key={`${source.id}/${latest.index}`}
-              value={latest.copyText}
-              label={t("traceUserInput.copyLastMessage")}
+              key={`${source.id}/${selectedMessage.index}`}
+              value={selectedMessage.copyText}
+              label={t(
+                selectedMessage === latest
+                  ? "traceUserInput.copyLastMessage"
+                  : "traceUserInput.copy"
+              )}
             />
-            {source.id && (onViewSource || onViewMessage) && (
+            {(onViewMessage || (source.id && onViewSource)) && (
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
                 className="h-7 shrink-0 gap-1 px-2 text-xs"
-                onClick={() =>
-                  onViewMessage
-                    ? onViewMessage(source, latest)
-                    : onViewSource?.(source.id)
-                }
+                onClick={() => {
+                  if (showFullMessage) setFullMessageKey(null)
+                  else if (onViewMessage) {
+                    if (onViewMessage(source, selectedMessage) === false)
+                      setFullMessageKey(messageKey)
+                  } else onViewSource?.(source.id)
+                }}
               >
                 <ExternalLink className="size-3" />
                 {t(
-                  onViewMessage
-                    ? "traceProcess.viewMessage"
-                    : "traceUserInput.viewSource"
+                  showFullMessage
+                    ? "traceUserInput.showLess"
+                    : onViewMessage
+                      ? "traceProcess.viewMessage"
+                      : "traceUserInput.viewSource"
                 )}
               </Button>
             )}
@@ -318,41 +371,57 @@ export function TraceUserInput({
             >
               <TraceMediaSummary
                 sources={mediaSources}
-                primaryParts={latestMedia ?? undefined}
+                primaryParts={selectedMedia ?? undefined}
                 onViewSource={onViewSource}
               />
             </div>
           )}
-          {latestMedia ? (
+          {showFullMessage ? (
+            <div
+              data-testid="trace-user-input-content"
+              data-user-input-full-message
+              className="flex min-w-0 items-start gap-2 text-sm"
+            >
+              <span className="mt-0.5 shrink-0 font-mono text-xs font-semibold">
+                #{selectedMessage.index + 1}
+              </span>
+              <pre className="min-w-0 font-sans [overflow-wrap:anywhere] whitespace-pre-wrap">
+                <PrivacyMarkedText text={selectedMessage.copyText} />
+              </pre>
+            </div>
+          ) : selectedMedia ? (
             <UserMessage
-              key={`${source.id}/${latest.index}`}
-              message={latest}
+              key={`${source.id}/${selectedMessage.index}`}
+              message={selectedMessage}
               primary
               omitMedia
             />
           ) : compact ? (
             <div
+              key={`${source.id}/${selectedMessage.index}`}
               data-testid="trace-user-input-content"
               className="flex min-w-0 items-start gap-2 text-sm"
             >
               <span className="mt-0.5 shrink-0 font-mono text-xs font-semibold">
-                #{latest.index + 1}
+                #{selectedMessage.index + 1}
               </span>
               <div className="min-w-0 space-y-2">
-                <TraceDocumentPreviews value={latest.content} />
+                <TraceDocumentPreviews value={selectedMessage.content} />
                 {compactCodeParts ? (
                   compactCodeParts.map(({ start, value }) => (
                     <TraceOverviewExcerpt key={start} value={value} />
                   ))
                 ) : (
-                  <TraceOverviewExcerpt value={latest.text ?? latest.content} />
+                  <TraceOverviewExcerpt
+                    value={selectedMessage.text ?? selectedMessage.content}
+                  />
                 )}
               </div>
             </div>
           ) : (
             <UserMessage
-              key={`${source.id}/${latest.index}`}
-              message={latest}
+              key={`${source.id}/${selectedMessage.index}`}
+              message={selectedMessage}
               primary
             />
           )}
