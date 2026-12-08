@@ -238,6 +238,70 @@ test("attachment shortcuts locate sources after chat text and across recorded ou
   })
 })
 
+test("a repeated HTML shortcut reopens the actionable field when the primary output is metadata", async ({
+  page,
+}) => {
+  const url = "https://media.example/report.html"
+  const span = {
+    ...trace.spans[4],
+    span_id: "duplicate-html",
+    attributes: {
+      "langfuse.observation.output": {
+        artifacts: [{ name: "report.html" }],
+      },
+      "langfuse.trace.output": JSON.stringify({
+        artifacts: [{ name: "report.html", mime_type: "text/html", url }],
+      }),
+    },
+  }
+  await prepare(page)
+  await mcpPage(page, { traceDetail: true, navigate: false })
+  await page.route(/\/signoz\/trace\/labs-trace\/detail(?:\?|$)/, (route) =>
+    route.fulfill({
+      json: { code: 0, data: { ...trace, spans: [trace.spans[0], span] } },
+    })
+  )
+  let requests = 0
+  await page.route(url, (route) => {
+    requests++
+    return route.fulfill({
+      contentType: "text/html",
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: "<!doctype html><html><body><h1>Recorded report</h1></body></html>",
+    })
+  })
+  await page.goto("/trace?spaceId=space-a&agent=Codex&traceId=labs-trace")
+  const html = page
+    .getByTestId("trace-content-index")
+    .getByRole("button", { name: "Jump to HTML (1 span)" })
+  const panel = page.getByTestId("native-span-detail")
+  const field = panel.locator('[data-focused-io="langfuse.trace.output"]')
+  const output = field.getByRole("button", { name: "Output", exact: true })
+  const load = field
+    .getByRole("group", { name: "report.html" })
+    .getByRole("button", { name: "Load media" })
+  await html.click()
+  await expect(panel).toHaveAttribute("data-span-id", "duplicate-html")
+  await expect(load).toBeVisible()
+  await output.click()
+  await expect(output).toHaveAttribute("aria-expanded", "false")
+  await expect(load).toHaveCount(0)
+  await html.click()
+  await expect(output).toHaveAttribute("aria-expanded", "true")
+  await expect(output).toBeFocused()
+  await expect(load).toBeVisible()
+  expect(requests).toBe(0)
+
+  await load.click()
+  const heading = field.frameLocator("iframe").getByRole("heading", {
+    name: "Recorded report",
+  })
+  await expect(heading).toBeVisible()
+  await html.click()
+  await expect(heading).toBeVisible()
+  expect(requests).toBe(1)
+})
+
 test("recorded PDF and PowerPoint download URLs are actionable on demand", async ({
   page,
 }, testInfo) => {

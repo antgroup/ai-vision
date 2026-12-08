@@ -11,20 +11,27 @@ export function TraceRootIO({
   value,
   variant,
   focusOnMount = false,
+  focusRequest,
 }: {
   value: unknown
   variant: "input" | "output"
   focusOnMount?: boolean
+  focusRequest?: number
 }) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(variant === "output" || focusOnMount)
+  const [disclosure, setDisclosure] = useState({
+    open: variant === "output" || focusOnMount || focusRequest !== undefined,
+    focusRequest,
+  })
+  const open = disclosure.focusRequest !== focusRequest || disclosure.open
   const id = useId()
   const button = useRef<HTMLButtonElement>(null)
   const restoreFocus = useRef(focusOnMount)
   useLayoutEffect(() => {
-    if (restoreFocus.current) button.current?.focus({ preventScroll: true })
+    if (restoreFocus.current || focusRequest !== undefined)
+      button.current?.focus({ preventScroll: true })
     restoreFocus.current = false
-  }, [open])
+  }, [open, focusRequest])
   const header = (controls: ReactNode = null) => (
     <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
       <button
@@ -35,7 +42,7 @@ export function TraceRootIO({
         aria-controls={id}
         onClick={() => {
           restoreFocus.current = true
-          setOpen(!open)
+          setDisclosure({ open: !open, focusRequest })
         }}
       >
         <ChevronDown

@@ -375,6 +375,7 @@ export function NativeTraceDetail({
   const [contentSource, setContentSource] = useState<TraceContentSource | null>(
     null
   )
+  const [contentFocusRequest, setContentFocusRequest] = useState(0)
   const [processVisited, setProcessVisited] = useState(false)
   const [processLocation, setProcessLocation] = useState<TraceProcessLocation>()
   const returnFocus = useRef<HTMLElement | null>(null)
@@ -798,6 +799,7 @@ export function NativeTraceDetail({
       setTab("preview")
       selectVisibleSpan(source.spanId)
       setSelectedIO(source.direction)
+      setContentFocusRequest((request) => request + 1)
     }
     setContentSource(source)
   }
@@ -808,6 +810,7 @@ export function NativeTraceDetail({
     setTab("preview")
     revealSpan(contentSource.spanId)
     setSelectedIO(contentSource.direction)
+    setContentFocusRequest((request) => request + 1)
     setContentSource(contentSource)
   }
 
@@ -1136,6 +1139,9 @@ export function NativeTraceDetail({
                 focusIO={selectedIO}
                 focusIOAttributeKey={
                   focusedContentSpanId ? contentSource?.attributeKey : undefined
+                }
+                focusIORequest={
+                  focusedContentSpanId ? contentFocusRequest : undefined
                 }
                 labsApi={labsEnabled}
                 traceSpans={spans}

@@ -90,6 +90,7 @@ interface SpanDetailPanelProps {
   rootSpan?: boolean
   focusIO?: "input" | "output"
   focusIOAttributeKey?: string
+  focusIORequest?: number
   /** Labs MCP/decision APIs are reachable; public trace links must pass false. */
   labsApi?: boolean
   traceSpans?: OTelSpan[]
@@ -120,6 +121,7 @@ export function SpanDetailPanel({
   rootSpan = false,
   focusIO,
   focusIOAttributeKey,
+  focusIORequest,
   labsApi = true,
   traceSpans,
   focusEventIndex,
@@ -658,7 +660,7 @@ export function SpanDetailPanel({
               key={focusedField.attributeKey}
               value={focusedField.value}
               variant={focusIO}
-              focusOnMount
+              focusRequest={focusIORequest}
             />
           ) : (
             <IOSection

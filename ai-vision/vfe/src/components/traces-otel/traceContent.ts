@@ -1,9 +1,14 @@
 import type { TraceContentType } from "@/agents/traces/traceContentFilter"
+import { mediaOutputValue } from "@/components/traces/shared/traceMediaOutput"
+import {
+  traceArtifactMediaParts,
+  traceMediaParts,
+} from "@/components/traces/shared/traceMediaProjection"
 import { resolveReportedInputKind } from "@/components/traces/shared/traceUserInput"
 import { resolveMcpSpanInfo } from "@/labs/mcp/mcpSpanInfo"
 import { resolvePowerContextSpan } from "@/labs/memory/powerContextSpans"
 import { resolveSkillSpanInfo } from "@/labs/skill/skillDisplay"
-import { spanIO } from "./spanIO"
+import { spanIO, spanIOAttribute } from "./spanIO"
 import type { OTelSpan } from "./types"
 
 export type TraceContentTopic = TraceContentType
@@ -413,6 +418,18 @@ function includesConversationMessage(value: unknown, depth = 0): boolean {
   )
 }
 
+function actionableFileTopics(value: unknown): Set<FileTopic> {
+  const parts =
+    traceMediaParts(mediaOutputValue(value) ?? value) ??
+    traceArtifactMediaParts(value)
+  const topics = new Set<FileTopic>()
+  for (const part of parts) {
+    const topic = part.kind === "media" ? mimeTopic(part.mime) : undefined
+    if (topic) topics.add(topic)
+  }
+  return topics
+}
+
 /** Identify source spans from the same owned IO and instrumentation used by the drawer. */
 export function traceContentSources(
   spans: readonly OTelSpan[]
@@ -425,24 +442,35 @@ export function traceContentSources(
       const primary = spanIO(attrs, direction)
       const traceKey = `langfuse.trace.${direction}`
       const traceValue = attrs[traceKey]
-      const topics = new Set<FileTopic>()
-      for (const field of [
-        primary,
-        traceValue !== primary?.value
-          ? { attributeKey: traceKey, value: traceValue }
-          : undefined,
-      ]) {
-        if (!field) continue
-        for (const topic of fileTopics(field.value)) {
-          if (topics.has(topic)) continue
-          topics.add(topic)
-          sources.push({
-            topic,
-            spanId: span.span_id,
-            direction,
-            attributeKey: field.attributeKey,
-          })
+      const topics = new Map<FileTopic, string>()
+      if (primary) {
+        for (const topic of fileTopics(primary.value)) {
+          topics.set(topic, primary.attributeKey)
         }
+      }
+      if (
+        traceValue !== primary?.value &&
+        (!primary || traceValue !== attrs[primary.attributeKey])
+      ) {
+        let alternateActions: Set<FileTopic> | undefined
+        let primaryActions: Set<FileTopic> | undefined
+        for (const topic of fileTopics(traceValue)) {
+          // A filename can classify an attachment without supplying a file action.
+          if (
+            !topics.has(topic) ||
+            ((alternateActions ??= actionableFileTopics(
+              spanIOAttribute(attrs, traceKey)?.value
+            )).has(topic) &&
+              !(primaryActions ??= actionableFileTopics(primary?.value)).has(
+                topic
+              ))
+          ) {
+            topics.set(topic, traceKey)
+          }
+        }
+      }
+      for (const [topic, attributeKey] of topics) {
+        sources.push({ topic, spanId: span.span_id, direction, attributeKey })
       }
       hasConversation ||= includesConversationMessage(
         primary?.value ?? traceValue
