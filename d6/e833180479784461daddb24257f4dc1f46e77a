@@ -1,0 +1,30 @@
+.github/workflows/windows-native-performance.yml
+  s_f52a4337e589c7::t_6c6d7a051d69d0 11,67-95
+  s_f52a4337e589c7::t_f4770e47088583 96-163
+scripts/ci/codex_windows_desktop_probe.ps1
+  s_f52a4337e589c7::t_6c6d7a051d69d0 1-112
+scripts/ci/codex_windows_app_server_probe.py
+  s_f52a4337e589c7::t_9b700c0dd50598 313-330
+  s_f52a4337e589c7::t_f4770e47088583 1-312,331-334
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d6e833180479784461daddb24257f4dc1f46e77a",
+  "prompts": {},
+  "sessions": {
+    "s_f52a4337e589c7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23605-1167-77b1-9c8c-38211a3838b9",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6c6d7a051d69d0": 16,
+    "t_9b700c0dd50598": 16,
+    "t_f4770e47088583": 16
+  }
+}
