@@ -19,7 +19,7 @@ decision_record: null
 
 ## 1. Problem and scope
 
-Suppose a deployment has always offered Codex collector 0.3.19. A connected Agent last ran 0.3.17. When its user opens My Agent channels, the card can show a notice immediately. Discovering this update requires two observations.
+Suppose a deployment has always offered Codex collector 0.3.19. A Pending or Connected Agent's latest queryable Codex turn used 0.3.17. When its user opens My Agent channels, the card can show a notice immediately. Discovering this update requires two observations.
 
 | User question | Evidence and answer |
 |---|---|
@@ -47,12 +47,17 @@ sequenceDiagram
     participant DB as Database
     actor U as User
     participant CLI as CLI
+    rect rgb(255, 244, 194)
+        CI->>CI: [Proposed] Set HOOK_VERSION from the catalog's Cargo package version
+        CI->>CLI: [Proposed] Run the release binary and export a test turn on a native runner
+        CLI-->>CI: [Proposed] Check binary and OTLP versions against latest.json
+    end
     U->>CLI: [Existing] Run a Codex task
     CLI->>CLI: [Existing] Set telemetry.sdk.name and telemetry.sdk.version
     CLI->>BE: [Existing] cdxhooks sends POST /v1/traces to antcollector
     BE->>BE: [Existing] Authenticate and attribute the request
     BE->>BE: [Existing] Forward POST /v1/traces to signoz-ob
-    BE->>DB: [Existing] Write spans and resource_attributes to telemetry storage
+    BE->>DB: [Existing] signoz-ob writes spans and resource_attributes to telemetry storage
 ```
 
 ### How a card discovers an update
@@ -72,8 +77,10 @@ sequenceDiagram
     FE->>BE: [Existing] GET /api/v2/spaces/{space_id}/agents
     BE->>DB: [Existing] Authorize and read Space Agents from the application database
     rect rgb(255, 244, 194)
-        BE->>DB: [Proposed] Batch-read latest run evidence by Space, Agent and collector
-        DB-->>BE: [Proposed] Return observed versions or unknown
+        BE->>BE: [Proposed] AI Vision calls signoz-ob via POST /api/v1/ai-vision/traces/collector-observations
+        BE->>DB: [Proposed] signoz-ob selects the latest queryable turn per scoped Agent
+        DB-->>BE: [Proposed] signoz-ob reads the turn evidence
+        BE->>BE: [Proposed] signoz-ob returns one version or null per requested Agent
         BE->>BE: [Proposed] Verify the currently served target once per plugin key
         BE-->>FE: [Proposed] Return observed_version and target_version on each eligible card
         FE->>FE: [Proposed] Compare stable versions and read this target's display state
@@ -129,17 +136,30 @@ sequenceDiagram
 
 ## 3. Component changes
 
+### Codex release build and verification
+
+1. **Set the release version.** When building the Codex distribution, pass the Cargo package version used for `latest.json` as `HOOK_VERSION` to Cargo. Today the build script can default to `dev`. [Packager](../../ai-vision/agent-plugins/scripts/build_plugins.py) · [Build script](../../ai-vision/agent-plugins/codex/cdxhooks/build.rs)
+2. **Verify the shipped file.** On a matching native runner, compare the version token from the packaged binary's `--version` output with the catalog release. Export a test turn with that same binary and check its resource attribute `telemetry.sdk.version` against the same value. Fail the release on either mismatch. The existing name-prefix check would accept `cdxhooks dev`. [Distribution verifier](../../ai-vision/agent-plugins/scripts/verify_plugin_dist.py)
+
 ### 3.1 Backend
 
-1. **Resolve the cards and targets.** Reuse the Space Agent list's access checks and connected Agent UUIDs. For each supported plugin key in the request, verify the deployment catalog's stable release against at least one available artifact and its digest once.
-2. **Read recent run evidence.** Batch the lookup across the listed Agents. Project only identity, run time, SDK identity and version as needed. Use run time to order observations so a late span from an older run cannot replace a newer observation. Fetching full Trace details or input/output content per card is unnecessary.
-3. **Check attribution.** Match the Space, authenticated Agent UUID (`aivision.agent.id`) and expected collector (`cdxhooks` for Codex). Identify the latest attributable run before inspecting its version. Return unknown for a missing or unparsable version or conflicting evidence at the same time. An older versioned run, hostname or another Agent's Trace cannot supply the missing value. [Agent UUID filter](../../ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py) · [Trusted identity](../../antcollector/processor/spaceauthprocessor/processor.go)
+**signoz-ob (external data plane)**
+
+1. **Select the turn.** Within each authorized Agent scope, identify Codex turn spans by instrumentation scope `cdxhooks`, span kind attribute `gen_ai.span.kind=CHAT` and operation `gen_ai.operation.name=invoke_agent`. Child tools can inherit the SDK resource attributes. Their spans do not establish a turn. [Turn construction](../../ai-vision/agent-plugins/codex/cdxhooks/src/common/otel.rs) · [Tool context](../../ai-vision/agent-plugins/codex/cdxhooks/src/hooks/tool_context.rs)
+2. **Order before inspecting the version.** Select the greatest turn `start_time_unix_nano` across currently queryable history, including distinct turns sharing a Trace ID. Apply no additional 24-hour or 7-day cutoff. A late export retains its original turn time. Validate the winning turn's resource SDK name and stable version. Missing or invalid evidence (including legacy `dev`), or conflicting versions at the latest start time, yield unknown even when an older turn has a valid version.
+3. **Batch a narrow projection.** Enforce organization, Space, authenticated Agent UUID and collector constraints per entry, plus the bound observation subject and product filter where applicable. Read the identity, turn attributes, ordering key and SDK evidence required by this lookup. Section 5.1 specifies the service contract.
+
+**AI Vision application backend**
+
+1. **Resolve the cards and targets.** Reuse the Space Agent list's access checks and UUIDs for both Connected (1) and Pending (2) Agents. For each supported plugin key in the request, verify the deployment catalog's stable release against at least one available artifact and its digest once.
+2. **Route the lookup.** Group eligible Agents by data source and authorized scope and call the read-only signoz-ob endpoint in batches.
+3. **Bind each entry.** Derive the Space, authenticated Agent UUID (`aivision.agent.id`), product filter and any required Personal Space subject from the authorized Agent and its binding. A missing binding yields unknown for that entry. Never widen its scope. [Agent UUID filter](../../ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py) · [Trusted identity](../../antcollector/processor/spaceauthprocessor/processor.go)
 4. **Serialize results and handle failures.** Include the target and the observation even when they match. A telemetry timeout leaves the observation unknown and the list usable. An unverifiable target omits the notice field for that card.
 5. **Keep the lookup read-only.** Generate the reserved metadata key when serializing the response and preserve other Agent metadata. The comparison requires no application database writes, migration or background task.
 
 ### 3.2 Frontend
 
-1. **First display.** When the browser has no display state for this target, show **“This deployment offers a newer collector” / “采集器有新版本”** only for reliable `observed_version < target_version`. Compare stable SemVer components numerically (0.3.10 follows 0.3.9). Record that the notice was shown.
+1. **First display.** Evaluate Pending and Connected cards alike on list fetch. Showing a notice leaves the card's connection status intact. When the browser has no display state for this target, show **“This deployment offers a newer collector” / “采集器有新版本”** only for reliable `observed_version < target_version`. Compare stable SemVer components numerically (0.3.10 follows 0.3.9). Record that the notice was shown.
 2. **Popover.** Label the values separately: **Collector version in the latest run** and **Collector version available from this deployment**. A run on 0.3.17 and a target of 0.3.19 can later both read 0.3.19. Use the response on refresh, displaying “Unknown” for a missing observation. Prompt the user to run `aiv agent check-update codex` on the machine where Codex is installed.
 3. **Shown and dismissed states.** Use origin-scoped `localStorage`, keyed by user, Space, Agent UUID, plugin key and target version. A previously shown notice stays visible for the currently verified target even after a matching Trace or a temporary lack of run evidence. Dismissal takes precedence and survives reload. If storage is unavailable, use page-session memory.
 4. **Target changes.** Consult only the current verified target's key. Evaluate a different release independently. After rollback, removal or verification failure, hide any obsolete target's badge. A fresh browser evaluates the first-display condition using current evidence.
@@ -166,7 +186,25 @@ The [PR description](https://github.com/antgroup/ai-vision/pull/172) shows three
 
 ### 5.1 New interface
 
-Phase 1 adds one CLI command and zero HTTP routes. Run `aiv agent check-update <plugin_key>` with optional `--profile`, `--config-dir`, `--python` (source installer) and `--format text|json` (default text). Use the current catalog fields to find the release and host download.
+Phase 1 adds one service-to-service read endpoint and one CLI command.
+
+**AI Vision → signoz-ob** · `POST /api/v1/ai-vision/traces/collector-observations`
+
+AI Vision supplies the Space and authorized Agent entries. The data plane enforces the authenticated organization and trace-read scope. Each Personal Space entry carries its bound observation subject (`user`) and product filter. For example:
+
+```json
+{"space_id":"11111111-1111-4111-8111-111111111111","agents":[{"agent_uuid":"22222222-2222-4222-8222-222222222222","plugin_key":"codex","user":"example-subject","agent_product_filter":"codex"}]}
+```
+
+Return one entry per requested Agent in a successful query. The start time is used only for ordering inside signoz-ob.
+
+```json
+{"observations":[{"agent_uuid":"22222222-2222-4222-8222-222222222222","observed_version":"0.3.17"}]}
+```
+
+Return `observed_version: null` when the latest turn has insufficient evidence or no attributable turn is queryable. If an older data plane returns HTTP 404, provider code 3019 or an unsupported-capability result, or the lookup times out, AI Vision treats affected observations as unknown and serves the authorized list. An authorization failure must never trigger a less restrictive lookup.
+
+**Local CLI** · Run `aiv agent check-update <plugin_key>` with optional `--profile`, `--config-dir`, `--python` (source installer) and `--format text|json` (default text). Use the current catalog fields to find the release and host download.
 
 Check the installed file's SHA-256 against its own installation receipt. When versions match, the installed file must also match the deployment target digest for an `on_target` result.
 
@@ -196,7 +234,7 @@ The same check in JSON format (unavailable values are null):
 
 ### 5.2 Changed interface
 
-`GET /api/v2/spaces/{space_id}/agents` retains its request parameters. The following excerpts show the metadata on a connected card.
+`GET /api/v2/spaces/{space_id}/agents` retains its request parameters. The following excerpts show the metadata on a Pending or Connected card.
 
 **Before**
 
@@ -222,11 +260,14 @@ Generate this reserved key at response time, disregard any caller-supplied value
 
 | Scenario | Expected result |
 |---|---|
-| Deployment always offers 0.3.19, latest run used 0.3.17 | A fresh browser shows a notice on first visit. The popover labels the run and target separately. The request performs no notice-related business writes. |
+| Deployment always offers 0.3.19, latest queryable turn used 0.3.17 thirty days ago (exercise both Pending and Connected) | A fresh browser shows a notice on first visit. The popover labels the run and target separately. The request performs no notice-related business writes. |
 | A fresh browser sees a matching, newer or unknown run version | No initial badge. A missing observation is null. An absent Trace gives no conclusion about the host installation. |
 | A single Mac upgrades after the notice was shown | Before another Trace, the CLI returns `on_target` and the card can still report the earlier run. After a matching Trace and refresh, both values are 0.3.19. The original browser retains the badge until dismissal. A fresh browser first opened now shows no badge. |
 | Two Agents in one Space or several machines sharing an Agent | Evaluate distinct UUIDs and store their display states independently. One old Agent cannot trigger a fresh notice for an up-to-date Agent. Verify cross-Space isolation. For a shared identity describe only its latest run. |
-| Late spans, missing or conflicting evidence, telemetry timeout | A late old span cannot replace a newer run. A missing version on the latest run or conflicting evidence yields unknown. Check bounded query count, list latency and timeout degradation without loading Trace bodies. |
+| Packaged Codex version | A directory release of 0.3.19 with a binary or test-turn export reporting `dev` fails release verification. A historical turn reporting `dev` yields unknown. |
+| Several turns under one Trace ID and a late tool span | The latest turn start determines the result. A tool inheriting SDK attributes cannot replace it. A missing version on that turn or conflicting evidence at the latest start yields unknown. |
+| Personal Space bindings and mixed data-plane versions | Enforce each bound subject and product filter. On unsupported/404/3019 or timeout, the authorized list remains usable with unknown observations for the affected Agents. |
+| Long retained history under ingestion load | Include active, idle and never-seen Agents in the batch. Record the query plan, query count and list latency under representative load, exercise timeout degradation and verify that no full Trace bodies are fetched or notice-related Agent writes issued. |
 | Dismissal, rebuild, next target and rollback | Verify keyboard access, copy feedback, Escape, outside click and storage fallback. Dismiss 0.3.19 and reload. A rebuild at that version preserves dismissal. Evaluate 0.3.20 independently. A rollback or unverifiable target hides the obsolete badge. |
 | Shared release with a Windows-only fix | With verified 0.3.17 installations and matching 0.3.19 downloads, Windows and Mac both return `update_available` (0). The old file must match its local receipt. |
 | Same-version verification | Matching version and digest yield `on_target` (0). A same-version digest conflict yields `unknown` (1) with a reason. |
