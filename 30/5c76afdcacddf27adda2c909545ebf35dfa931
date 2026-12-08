@@ -1,0 +1,29 @@
+ai-vision/vfe/tests/e2e/traceSpanNavigation.spec.ts
+  s_68f3f4759d36d1::t_83101acb443da5 241-266,272-293,303-304
+  s_68f3f4759d36d1::t_e1c8f807e7c792 267-271,294-302
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_68f3f4759d36d1::t_467da4293ee6ff 378,802,813,1143-1144
+  s_68f3f4759d36d1::t_cfc3b572b704b0 1145
+ai-vision/vfe/src/components/traces-otel/TraceRootIO.tsx
+  s_68f3f4759d36d1::t_a4ba08c4f025ad 14,19,22-26,31-32,34,45
+ai-vision/vfe/src/components/traces-otel/traceContent.ts
+  s_68f3f4759d36d1::t_1ee0db09a1d248 2-6,11,421-432,445-448,451-474
+ai-vision/vfe/src/components/traces-otel/SpanDetailPanel.tsx
+  s_68f3f4759d36d1::t_d28b825e802952 93,124,663
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "305c76afdcacddf27adda2c909545ebf35dfa931",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}
