@@ -428,3 +428,20 @@ test("Japanese MCP and decision counts use Japanese grammar for zero, one and mu
     )
   }
 })
+
+test("English onboarding uses singular and plural trace counts", () => {
+  const { i18n } = runtime("en-US")
+  for (const key of [
+    "langfuseOnboarding.statusConnected",
+    "relayOnboarding.statusConnected",
+  ]) {
+    assert.equal(
+      i18n.t(key, { count: 1 }),
+      "This project has 1 trace. Verify the current request."
+    )
+    assert.equal(
+      i18n.t(key, { count: 2 }),
+      "This project has 2 traces. Verify the current request."
+    )
+  }
+})

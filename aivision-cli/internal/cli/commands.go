@@ -766,6 +766,10 @@ Query (AI Vision OpenAPI; uses the current space's SpaceKey and Agent context):
   query metric    Run a timeseries query     (aiv query metric query --sql ...)
   query metadata  Space/agent metadata       (aiv query metadata events)
 
+Native Trace deletion:
+  trace session-ids  Review a Session's candidate Trace IDs (aiv trace --help)
+  trace delete       Submit one explicit, confirmed Trace ID batch
+
 Deploy:
   release     Download and verify a versioned release for an upgrade
   plugin      Install/status/logs/remove an optional OpenShell Sandbox plugin

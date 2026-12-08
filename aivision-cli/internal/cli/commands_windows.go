@@ -29,6 +29,7 @@ Commands:
   space   List, select or create spaces
   key     Create, import, list or revoke a query SpaceKey
   query   Query traces, spans, sessions, events and metrics
+  trace   Discover native Trace IDs or submit one confirmed deletion batch
 `)
 	fmt.Print(windowsOnboardingUsage)
 }

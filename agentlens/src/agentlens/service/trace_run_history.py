@@ -103,6 +103,7 @@ def trace_run_history(
         identity = spec.get("quick_receipt") or {}
         if (
             not receipt
+            or snap.get("source_data_deleted")
             or job.space_uuid != space_uuid
             or job.agent_uuid != agent_uuid
             or spec.get("managed_by") != MANAGED_BY

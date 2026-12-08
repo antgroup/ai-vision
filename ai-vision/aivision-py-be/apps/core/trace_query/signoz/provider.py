@@ -51,6 +51,51 @@ from apps.core.trace_query.types import (
 logger = logging.getLogger(__name__)
 
 
+_CANCEL_EXCEPTION_TYPES = {
+    "cancellederror", "cancelederror",
+    "cancellationexception", "operationcanceledexception", "taskcanceledexception",
+    "aborterror", "messageabortederror",
+}
+_CANCEL_ERROR_TYPES = _CANCEL_EXCEPTION_TYPES | {"cancelled", "canceled", "aborted"}
+_LEGACY_CANCEL_MESSAGES = {
+    "cancelled", "cancelled by user",
+    "request cancelled", "request cancelled by user", "request was cancelled",
+    "operation cancelled", "operation cancelled by user", "operation was cancelled",
+    "turn cancelled", "turn cancelled by user", "turn aborted or cancelled",
+}
+
+
+def _value_state(value):
+    return "unknown" if value is None else "empty" if value in ("", [], {}) else "available"
+
+
+def _output_state(value, observation):
+    if observation is None:
+        return _value_state(value)
+
+    status = observation["otelStatus"]
+    if value is None and str(status.get("code", "")).strip().upper() not in {"1", "OK", "STATUS_CODE_OK"}:
+        error_type = observation["attributes"].get("error.type")
+        if isinstance(error_type, str) and error_type.strip():
+            # OTel error.type may contain a qualified exception name.
+            cancelled = error_type.strip().rsplit(".", 1)[-1].casefold() in _CANCEL_ERROR_TYPES
+        else:
+            # Relay can report just the class, and Langfuse streaming can append
+            # its message. Check the exact leading class without reading the message as evidence.
+            message = str(status.get("message", "")).strip().casefold()
+            exception, separator, detail = message.partition(":")
+            legacy_message = " ".join(message.rstrip(".").split())
+            cancelled = (
+                (bool(separator) and exception in _CANCEL_EXCEPTION_TYPES and (not detail or detail.startswith(" ")))
+                or legacy_message in _CANCEL_ERROR_TYPES
+                or legacy_message.replace("canceled", "cancelled") in _LEGACY_CANCEL_MESSAGES
+            )
+        if cancelled:
+            return "cancelled"
+
+    return "unfinished" if not observation["endTime"] else _value_state(value)
+
+
 def _detail_user_id(value):
     if isinstance(value, str):
         return value
@@ -764,20 +809,19 @@ class SignozTraceProvider:
             result["meta"] = {"complete": True, "expectedSpanCount": len(spans),
                               "from": count_params.get("from"), "to": count_params.get("to"),
                               "timeBoundary": "fromInclusiveToExclusive"}
-            if result.get("view") == "outline":
+            is_outline = result.get("view") == "outline"
+            if is_outline:
                 result["meta"]["fullPreviewAvailable"] = result.pop("fullPreviewAvailable", None) is True
             from apps.core.trace_query.semantics.observations import project_native_trace
             prices = get_space_model_prices(query.space) if prices is None else prices
             canonical = project_native_trace(result, project_id=str(query.space.uuid), prices=prices)
             root = next(span for span in canonical["observations"] if span["id"] == canonical["rootObservationId"])
-            message = str(root["otelStatus"].get("message", "")).lower()
-            output_state = ("cancelled" if "cancel" in message else "unfinished" if not root["endTime"]
-                            else "unknown" if canonical["output"] is None
-                            else "empty" if canonical["output"] in ("", [], {}) else "available")
             result["semantics"] = {key: canonical[key] for key in (
                 "input", "output", "tags", "environment", "environmentSource", "usage", "reportedUsage", "coverage", "costCoverage",
                 "rootObservationId", "rootSelectionReason", "missingParentIds")}
-            result["semantics"]["outputState"] = output_state
+            # A complete outline proves span membership, but omits output and
+            # error.type. Its status text alone cannot establish cancellation.
+            result["semantics"]["outputState"] = "unknown" if is_outline else _output_state(canonical["output"], root)
             result["semantics"]["userId"] = _detail_user_id(canonical["userId"])
             result["semantics"]["ioSources"] = canonical.get("ioSources")
             result["sessionId"] = canonical["sessionId"]
@@ -988,22 +1032,16 @@ class SignozTraceProvider:
             if session:
                 rule = ("session_first_trace/" if field == "input" else "session_last_trace/") + rule
             return {"traceId": trace["id"], "spanId": root["id"], "rule": rule}, root
-        def state(value):
-            return "unknown" if value is None else "empty" if value in ("", [], {}) else "available"
         if output_trace is None and not session:
             output_trace = input_trace
         input_value = input_trace["input"] if input_trace else None
         output_value = output_trace["output"] if output_trace else None
         input_source, _ = source(input_trace, "input")
         output_source, root = source(output_trace, "output")
-        output_state = state(output_value)
-        if root:
-            message = str(root["otelStatus"].get("message", "")).lower()
-            output_state = "cancelled" if "cancel" in message else "unfinished" if not root["endTime"] else output_state
         return {"id": identifier, "input": text(input_value), "output": text(output_value),
                 "inputValue": input_value, "outputValue": output_value,
                 "inputSource": input_source, "outputSource": output_source,
-                "inputState": state(input_value), "outputState": output_state}
+                "inputState": _value_state(input_value), "outputState": _output_state(output_value, root)}
 
     def _projected_traces(self, query, trace_ids, *, parallel=True):
         """Project distinct traces in request order with one frozen price book."""
@@ -1224,8 +1262,13 @@ class SignozTraceProvider:
 
     def get_trace_io_batch(self, query: TraceIOBatchQuery) -> dict[str, Any]:
         preview_only = query.get_param("preview_only") == "1"
+        # Drawer detail modes may omit output or cancellation evidence. The
+        # batch projects I/O from full detail, even when it returns a compact preview.
+        detail_params = {key: value for key, value in query.query_params.items()
+                         if key not in {"allow_outline", "small_preview"}}
         if preview_only:
-            query = replace(query, query_params={**dict(query.query_params.items()), "media_view": "1"})
+            detail_params["media_view"] = "1"
+        query = replace(query, query_params=detail_params)
         # A Session drawer can read its Trace list alongside this batch. Keep
         # each IO batch to one upstream read at a time so both fit the budget.
         traces = self._projected_traces(query, query.trace_ids, parallel=False)

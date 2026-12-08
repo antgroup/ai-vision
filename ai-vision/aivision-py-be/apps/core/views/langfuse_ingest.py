@@ -1058,10 +1058,14 @@ class LangfuseOtelTraceView(APIView):
             logger.exception("Langfuse OTLP compatibility upstream request failed")
             return _json_response("OTLP upstream unavailable", 502)
 
-        return HttpResponse(
+        response = HttpResponse(
             upstream_response.content,
             status=upstream_response.status_code,
             content_type=upstream_response.headers.get(
                 "Content-Type", "application/x-protobuf"
             ),
         )
+        retry_after = upstream_response.headers.get("Retry-After", "")
+        if upstream_response.status_code == 503 and retry_after.isascii() and retry_after.isdecimal():
+            response["Retry-After"] = retry_after
+        return response

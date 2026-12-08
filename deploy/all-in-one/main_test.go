@@ -3,9 +3,30 @@ package main
 import (
 	"errors"
 	"os/exec"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestTraceDeletionKeyRequiresExplicitChildEnvironment(t *testing.T) {
+	const key = "SIGNOZ_TRACE_DELETION_KEY"
+	t.Setenv(key, "fixture-supervisor-key")
+	t.Setenv("AIVISION_TRACE_DELETION_EPOCH", "fixture-epoch")
+	collectorEnv := envWith(map[string]string{"GOMEMLIMIT": "576MiB"})
+	if slices.ContainsFunc(collectorEnv, func(pair string) bool {
+		return strings.HasPrefix(pair, key+"=")
+	}) {
+		t.Fatal("a child without an explicit deletion key received one")
+	}
+	if !slices.Contains(collectorEnv, "AIVISION_TRACE_DELETION_EPOCH=fixture-epoch") {
+		t.Fatal("the child lost its configured deletion epoch")
+	}
+	deletionEnv := envWith(map[string]string{key: "fixture-service-key"})
+	if !slices.Contains(deletionEnv, key+"=fixture-service-key") || slices.Contains(deletionEnv, key+"=fixture-supervisor-key") {
+		t.Fatal("the authorized child did not receive only its explicit deletion key")
+	}
+}
 
 func TestInstallSettingsPersistAcrossRestart(t *testing.T) {
 	dir := t.TempDir()

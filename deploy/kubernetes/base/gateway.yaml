@@ -31,6 +31,7 @@ spec:
             - {containerPort: 13133, name: health}
           env:
             - {name: SIGNOZ_INGEST_ENDPOINT, value: "http://signoz-ob:8080"}
+            - {name: AIVISION_TRACE_DELETION_EPOCH, value: {{.AIVISION_TRACE_DELETION_EPOCH | quote}}}
             - {name: GOMEMLIMIT, value: 576MiB}
           envFrom:
             - secretRef: {name: aivision-gateway}

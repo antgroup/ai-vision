@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps } from "react"
+import { useEffect, useId, useRef, useState, type ComponentProps } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { Link } from "react-router-dom"
@@ -121,6 +121,7 @@ function TraceDiagnosisPanelContent({
   const { t } = useTranslation()
   const label = (key: string) => t(`diagnose.quick.${key}`)
   const queryClient = useQueryClient()
+  const readId = useId()
   const identity = `${userUuid}:${spaceId}:${agentUuid}`
   const [intent] = useState(() => new QuickRunIntent(identity))
   const [diagnoserUuid, setDiagnoserUuid] = useState("")
@@ -157,9 +158,11 @@ function TraceDiagnosisPanelContent({
   })
   const options = optionsQuery.data
   const taskQuery = useQuery({
-    queryKey: ["quick-task", identity, taskUuid],
-    queryFn: () => getTask(spaceId, taskUuid!),
+    queryKey: ["quick-task", identity, taskUuid, readId],
+    queryFn: ({ signal }) => getTask(spaceId, taskUuid!, signal),
     enabled: !!taskUuid && !revoked && !!userUuid,
+    gcTime: 0,
+    staleTime: 0,
     retry: false,
     refetchInterval: (q) =>
       q.state.error
@@ -180,10 +183,19 @@ function TraceDiagnosisPanelContent({
     bindingUnavailable(taskQuery.error)
   const canExecute =
     options?.can_execute === true && !optionsQuery.isError && !blocked
-  const recordsKey = ["quick-records", identity, taskUuid, verdict, recordPage]
+  const recordsKey = [
+    "quick-records",
+    identity,
+    taskUuid,
+    verdict,
+    recordPage,
+    readId,
+  ]
   const currentRecordTask =
     taskQuery.isSuccess &&
-    task?.uuid === taskUuid &&
+    !!task &&
+    task.uuid === taskUuid &&
+    !task.source_data_deleted &&
     task?.quick_run?.agent_uuid === agentUuid
   const recordsTerminal =
     currentRecordTask &&
@@ -201,17 +213,21 @@ function TraceDiagnosisPanelContent({
       Math.min(10, Math.max(0, expectedRecords - recordPage * 10))
   const recordsQuery = useQuery({
     queryKey: recordsKey,
-    queryFn: async () => {
-      const result = await listRecords(spaceId, {
-        job_uuid: task!.job_uuid,
-        task_uuid: taskUuid,
-        verdict:
-          verdict === "all"
-            ? undefined
-            : (verdict as "bad" | "good" | "failed"),
-        limit: 10,
-        offset: recordPage * 10,
-      })
+    queryFn: async ({ signal }) => {
+      const result = await listRecords(
+        spaceId,
+        {
+          job_uuid: task!.job_uuid,
+          task_uuid: taskUuid,
+          verdict:
+            verdict === "all"
+              ? undefined
+              : (verdict as "bad" | "good" | "failed"),
+          limit: 10,
+          offset: recordPage * 10,
+        },
+        signal
+      )
       return {
         total: result.total,
         terminalReads: recordsTerminal
@@ -219,11 +235,15 @@ function TraceDiagnosisPanelContent({
               ?.terminalReads ?? 0) + 1
           : 0,
         items: await Promise.all(
-          result.items.map((record) => getRecord(spaceId, record.uuid))
+          result.items.map((record) =>
+            getRecord(spaceId, record.uuid, { cache: "no-store", signal })
+          )
         ),
       }
     },
     enabled: currentRecordTask && !blocked,
+    gcTime: 0,
+    staleTime: 0,
     retry: false,
     refetchInterval: (q) =>
       q.state.error
@@ -342,6 +362,8 @@ function TraceDiagnosisPanelContent({
     submitted.request_id === accepted.request_id &&
     accepted.task_uuid === taskUuid &&
     currentRecordTask &&
+    !taskQuery.isFetching &&
+    !recordsQuery.isFetching &&
     task.status === "succeeded" &&
     task.job_uuid === accepted.job_uuid &&
     task.quick_run?.request_id === accepted.request_id &&
@@ -703,7 +725,13 @@ function TraceDiagnosisPanelContent({
         <p className="text-sm text-[var(--color-error)]">
           {t(`diagnose.quick.errors.${errorKey(taskQuery.error)}`)}
         </p>
-      ) : task?.quick_run && task.quick_run.agent_uuid === agentUuid ? (
+      ) : !taskQuery.isFetching && task?.source_data_deleted ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          {t("diagnose.overview.sourceDataDeleted")}
+        </p>
+      ) : !taskQuery.isFetching &&
+        task?.quick_run &&
+        task.quick_run.agent_uuid === agentUuid ? (
         <div
           data-product-guide="diagnosis-results"
           className="space-y-3 border-t pt-3"
@@ -750,7 +778,7 @@ function TraceDiagnosisPanelContent({
               ) : null}
             </div>
           ) : null}
-          {recordsQuery.error ? null : (
+          {recordsQuery.error || recordsQuery.isFetching ? null : (
             <TraceDiagnosisResult
               task={task}
               records={recordsQuery.data?.items ?? []}

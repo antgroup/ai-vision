@@ -1030,6 +1030,39 @@ test("legacy coverage counts unmeasured model-call signals and excludes non-mode
   }
 })
 
+test("legacy Trace detail reports token usage for operation-only model calls", () => {
+  for (const operation of ["chat", "generate_content", "realtime_inference"]) {
+    const attributes = {
+      "gen_ai.operation.name": operation,
+      "gen_ai.usage.input_tokens": 120,
+      "gen_ai.usage.output_tokens": 30,
+    }
+    const model = { ...measuredSpans[0], attributes }
+    const usage = usageUi(undefined, [model])
+    assert.equal(usage.header, "150 tokens", operation)
+    assert.equal(usage.preview, usage.header)
+    assert.match(
+      usage.breakdown,
+      /Input80\.00%120Output20\.00%30Total tokens100\.00%150/
+    )
+    const derived = {
+      ...model,
+      attributes: {
+        ...attributes,
+        "gen_ai.span.kind": "CHAIN",
+        "aivision.normalization.sources": {
+          "gen_ai.operation.name": "span.name",
+        },
+      },
+    }
+    assert.doesNotMatch(
+      usageUi(undefined, [derived]).header,
+      /150 tokens/,
+      operation
+    )
+  }
+})
+
 test("legacy nested model spans preserve possible overlap instead of summing an exact total", () => {
   const parentChat = {
     ...measuredSpans[1],
@@ -1898,6 +1931,7 @@ test("selected span detail is isolated inside a boundary while navigation stays 
       useEffect() {},
       useLayoutEffect() {},
       useRef: () => ({ current: null }),
+      useId: () => "fixture-trace-evidence-read",
     },
   })
   const { NativeTraceDetail } = harness.load<{ NativeTraceDetail: Component }>(

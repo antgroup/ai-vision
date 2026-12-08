@@ -241,6 +241,7 @@ class Runtime:
         from agentlens.service.diagnosis_record_store import DiagnosisRecordStore
         from agentlens.service.ingest_exporter import make_ingest_exporter
         from agentlens.service.task_stats_store import TaskStatsStore
+        from agentlens.service.trace_deletion import make_trace_deletion
 
         s = self.settings
         sg = SignozObClient(
@@ -255,6 +256,7 @@ class Runtime:
             access_token=s.antcollector_access_token,
             span_exporter=make_ingest_exporter(s, self._sf),
         )
+        trace_deletion = make_trace_deletion(s, self._sf)
 
         async def _local_execute(task_uuid: str) -> None:
             sess = self._sf()
@@ -267,7 +269,11 @@ class Runtime:
                     model_connection_table=ModelConnectionTable(sess),
                     trace_store=TraceStore(sg, dialect=dialect),
                     record_store=DiagnosisRecordStore(
-                        sg, ac, table=s.diagnosis_record_table, dialect=dialect
+                        sg,
+                        ac,
+                        table=s.diagnosis_record_table,
+                        dialect=dialect,
+                        trace_deletion=trace_deletion,
                     ),
                     task_stats_store=TaskStatsStore(
                         sg,
@@ -278,6 +284,7 @@ class Runtime:
                     ),
                     self_uuid=s.instance_uuid,
                     session_factory=self._sf,
+                    trace_deletion=trace_deletion,
                 )
                 await runner.run(task_uuid)
             finally:
@@ -289,6 +296,7 @@ class Runtime:
         if self.master is None:
             return
         master = self.master
+        master.dispatch.stop()
         tasks_to_cancel = list(self._master_tasks)
         for t in tasks_to_cancel:
             t.cancel()

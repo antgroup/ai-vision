@@ -3,7 +3,7 @@
 import hashlib
 import json
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime
 from urllib.parse import urlsplit
 
@@ -38,6 +38,7 @@ from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
 from agentlens.infra.ob.tables.job_table import JobTable
 from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTable
 from agentlens.infra.ob.tables.task_table import TaskTable
+from agentlens.infra.ob.trace_write_authority import require_current_trace_writers
 from agentlens.service.datasource.projection.registry import get_dedicated_projector
 from agentlens.service.execution_snapshot import (
     build_execution_snapshot,
@@ -47,6 +48,7 @@ from agentlens.service.execution_snapshot import (
     snapshot_definitions,
     validate_retest_sandbox_policy,
 )
+from agentlens.service.trace_deletion import NativeTraceDeletion, comparison_sources, frozen_sources
 
 MANAGED_BY = "aivision.quick_diagnosis"
 
@@ -240,7 +242,29 @@ def _validate_input_traces(rows, ids):
         raise Validation("QUICK_TRACE_SCOPE_REJECTED") from exc
 
 
-def preflight(session, traces, payload):
+def preflight(session, traces, payload, deletion: NativeTraceDeletion | None = None):
+    spec = payload["dataset_spec"]
+    if deletion is None or not deletion.is_native_dataset(spec, payload["space_uuid"]):
+        return _preflight(session, traces, payload)
+    ids, space = payload["trace_ids"], payload["space_uuid"]
+    refs = deletion.sources.resolve(space, ids)
+    with deletion.writers(space, list(refs.values()) if len(refs) == len(ids) else []):
+        if deletion.sources.resolve(space, ids) != refs:
+            raise Conflict("QUICK_PLAN_CHANGED")
+        prepared = _preflight(session, traces, payload)
+        plan = prepared["plan"]
+        plan["native_trace_sources"] = [asdict(refs[tid]) for tid in ids if tid in refs]
+        if plan.get("comparison"):
+            before = TaskTable(session).get_by_uuid(payload["before_task_uuid"])
+            if before is None:
+                raise NotFound("QUICK_RESOURCE_EXPIRED")
+            prior = frozen_sources(before.execution_snapshot)
+            plan["native_trace_comparison_sources"] = [asdict(ref) for ref in prior]
+            _check_native_plan(plan, deletion)
+        return {"plan": plan, "plan_digest": digest(plan)}
+
+
+def _preflight(session, traces, payload):
     """Read only. Every returned plan is credential/body-free and versioned."""
     ids = payload["trace_ids"]
     bounded_core_execution_policy(ids)
@@ -267,6 +291,8 @@ def preflight(session, traces, payload):
         old = TaskTable(session).get_by_uuid(before)
         if old is None:
             raise NotFound("QUICK_RESOURCE_EXPIRED")
+        if (old.execution_snapshot or {}).get("source_data_deleted"):
+            raise Conflict("source_data_deleted")
         try:
             snapshot = rebind_bounded_snapshot_selection(
                 old.execution_snapshot, ids, before_task_uuid=before
@@ -422,10 +448,25 @@ def validate_plan_shape(session, plan):
         raise
 
 
-def validate_plan_current(session, traces, plan):
+def _check_native_plan(plan, deletion: NativeTraceDeletion | None) -> None:
+    if deletion is None or not deletion.is_native_dataset(plan["dataset_spec"], plan["space_uuid"]):
+        return
+    expected = {ref.trace_id: ref for ref in frozen_sources(plan)}
+    current = deletion.sources.resolve(plan["space_uuid"], plan["trace_ids"])
+    if current != expected:
+        raise Conflict("source_data_deleted")
+    comparison = plan.get("comparison")
+    if comparison:
+        before = {ref.trace_id: ref for ref in comparison_sources(plan)}
+        if deletion.sources.resolve(plan["space_uuid"], comparison["before_trace_ids"]) != before:
+            raise Conflict("source_data_deleted")
+
+
+def validate_plan_current(session, traces, plan, deletion: NativeTraceDeletion | None = None):
     if plan.get("schema_version") not in {1, 2}:
         raise Validation("QUICK_BEFORE_UNSUPPORTED")
     ids = plan["trace_ids"]
+    _check_native_plan(plan, deletion)
     validate_plan_shape(session, plan)
     _plan_policy(plan)
     _validate_input_traces(
@@ -446,8 +487,23 @@ def validate_plan_current(session, traces, plan):
         require_model(session, plan["space_uuid"], model["uuid"], model)
 
 
-def run_quick(session, traces, payload):
+def run_quick(session, traces, payload, deletion: NativeTraceDeletion | None = None):
     """An owned UUID is the recovery handle; names are never used to adopt resources."""
+    if deletion is None:
+        return _run_quick(session, traces, payload)
+    plan = payload["plan"]
+    refs = frozen_sources(plan)
+    complete = len(refs) == len(plan["trace_ids"])
+    if plan.get("comparison"):
+        before = comparison_sources(plan)
+        complete &= len(before) == len(plan["comparison"]["before_trace_ids"])
+        refs += before
+    with deletion.writers(plan["space_uuid"], refs if complete else []):
+        _check_native_plan(plan, deletion)
+        return _run_quick(session, traces, payload)
+
+
+def _run_quick(session, traces, payload):
     plan = payload["plan"]
     if digest(plan) != payload["plan_digest"]:
         raise Conflict("QUICK_PLAN_CHANGED")
@@ -476,8 +532,12 @@ def run_quick(session, traces, payload):
             raise Conflict("QUICK_REQUEST_CONFLICT")
         # Lock before interpreting the durable committed receipt.
         existing = jobs.get_by_uuid_for_update(existing.uuid)
-        if TaskTable(session).get_by_uuid(payload["task_uuid"]) is None:
+        task = TaskTable(session).get_by_uuid(payload["task_uuid"])
+        if task is None:
             raise NotFound("QUICK_RESOURCE_EXPIRED")
+        if (getattr(task, "execution_snapshot", None) or {}).get("source_data_deleted"):
+            raise Conflict("source_data_deleted")
+        require_current_trace_writers(session)
         session.commit()
         return {k: payload[k] for k in ("dataset_uuid", "job_uuid", "task_uuid")}
     if plan.get("schema_version") == 2:
@@ -576,9 +636,13 @@ def run_quick(session, traces, payload):
             ),
             execution_policy=_plan_policy(plan),
         )
+    for key in ("native_trace_sources", "native_trace_comparison_sources"):
+        if key in plan:
+            snapshot[key] = deepcopy(plan[key])
     try:
         # No table helper here may commit: all owned resources and durable receipt
         # become visible together. A competing UUID insert is recovered by identity.
+        require_current_trace_writers(session)
         session.add(
             DatasetModel(
                 uuid=dataset.uuid,
@@ -621,6 +685,7 @@ def run_quick(session, traces, payload):
                 **common,
             )
         )
+        require_current_trace_writers(session)
         session.commit()
     except IntegrityError:
         session.rollback()
@@ -629,6 +694,7 @@ def run_quick(session, traces, payload):
             raise Conflict("QUICK_REQUEST_CONFLICT") from None
         if TaskTable(session).get_by_uuid(payload["task_uuid"]) is None:
             raise NotFound("QUICK_RESOURCE_EXPIRED") from None
+        require_current_trace_writers(session)
         session.commit()
     except Exception:
         session.rollback()
@@ -666,6 +732,9 @@ def task_context(session, task_uuid):
         can_retest = False
     elif not can_retest:
         denial_reason = "QUICK_BEFORE_UNSUPPORTED"
+    if snap.get("source_data_deleted"):
+        can_retest = False
+        denial_reason = "source_data_deleted"
     try:
         definitions = snapshot_definitions(task.execution_snapshot)
         source = (

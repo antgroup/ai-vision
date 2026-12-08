@@ -82,6 +82,10 @@ def query_snapshot_window(provider, query, *, raw=False, physical_user=None, inc
                                   physical_user=physical_user, include_metrics=include_metrics, prices=prices,
                                   pricing_inventory=pricing_inventory)
     if compact:
+        from apps.core.services.trace_deletion import trace_deletion_visibility_required
+
+        if trace_deletion_visibility_required():
+            return read()
         from .snapshot_inflight import read_once, scope_key
         # Each HTTP consumer retains and processes the shared snapshot. Admit
         # followers too, even when only the owner performs a storage read.

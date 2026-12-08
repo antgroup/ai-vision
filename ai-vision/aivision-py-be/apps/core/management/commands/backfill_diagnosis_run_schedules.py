@@ -11,11 +11,20 @@ class Command(BaseCommand):
 
     def handle(self, **options):
         pending = pending_receipts()
-        checked = missing = 0
-        while True:
-            count, expired = repair_batch(pending, quick.remote)
-            if not count:
-                break
-            checked += count
-            missing += expired
+        scopes = pending.order_by("space_id", "agent_id").values_list(
+            "space_id", "agent_id"
+        ).distinct()
+        checked = missing = skipped = 0
+        for space_id, agent_id in scopes:
+            scoped = pending.filter(space_id=space_id, agent_id=agent_id)
+            while True:
+                count, expired = repair_batch(scoped, quick.remote, skip_busy=True)
+                if not count:
+                    if scoped.exists():
+                        skipped += 1
+                    break
+                checked += count
+                missing += expired
         self.stdout.write(f"Checked {checked} accepted runs. Missing Tasks: {missing}.")
+        if skipped:
+            self.stdout.write(f"Skipped busy Agents: {skipped}.")

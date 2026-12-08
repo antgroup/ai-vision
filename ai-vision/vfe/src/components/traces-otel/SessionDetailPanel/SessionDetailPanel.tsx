@@ -727,7 +727,10 @@ function SessionTurnCard({
           {tokens > 0 && (
             <span className="flex items-center gap-1">
               <Zap className="size-3" />
-              {formatTokenCount(tokens)} {t("traceLabels.tokenUnit")}
+              {t("nativeSpanUsage.count", {
+                count: tokens,
+                tokens: formatTokenCount(tokens),
+              })}
             </span>
           )}
           {trace.latency !== null && trace.latency !== undefined && (

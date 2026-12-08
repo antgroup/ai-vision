@@ -41,6 +41,7 @@ spec:
           ports: [{containerPort: 8080, name: http}]
           env:
             - {name: SIGNOZ_AIVISION_PROJECTION_MAINTENANCE_ENABLED, value: {{.SIGNOZ_AIVISION_PROJECTION_MAINTENANCE_ENABLED | quote}}}
+            - {name: AIVISION_TRACE_DELETION_EPOCH, value: {{.AIVISION_TRACE_DELETION_EPOCH | quote}}}
             - {name: SIGNOZ_TELEMETRYSTORE_PROVIDER, value: oceanbase}
             - {name: SIGNOZ_WEB_ENABLED, value: "false"}
             - {name: SIGNOZ_ANALYTICS_ENABLED, value: "false"}
@@ -49,6 +50,7 @@ spec:
             - {name: SIGNOZ_USER_ROOT_ENABLED, value: "false"}
           envFrom:
             - secretRef: {name: aivision-signoz}
+            - secretRef: {name: aivision-trace-deletion, optional: true}
           volumeMounts:
             - {name: metastore, mountPath: /var/lib/signoz}
           startupProbe:

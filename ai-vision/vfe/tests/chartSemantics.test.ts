@@ -94,6 +94,7 @@ test("Framework Activity marks a single bucket and breaks lines across missing i
       useMemo: (compute: () => unknown) => compute(),
       useEffect: () => {},
       useRef: (initial: unknown) => ({ current: initial }),
+      useId: () => "fixture-dashboard",
     },
     "./frameworkMetrics": frameworkMetrics,
     "@/agents/shared/hooks/useSectionQuery": {

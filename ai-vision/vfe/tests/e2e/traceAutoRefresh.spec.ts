@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page, type Request } from "@playwright/test"
 import { guideAgent, guideFixture, guideTraceId } from "./productGuide.fixtures"
 import {
   dismissSessionOnUrlUpdate,
@@ -74,6 +74,7 @@ async function openTraceList(
   }
   const detailRequests: URLSearchParams[] = []
   const previewRequests: { ids: string[]; from: string; to: string }[] = []
+  const finishedPreviews = new Set<number>()
   const langfuseRow = (id: string) => ({
     id,
     name: id,
@@ -174,20 +175,24 @@ async function openTraceList(
       listKind === "sessions" ? body.sessionIds : body.traceIds
     const ordinal = previewRequests.push({ ids, from: body.from, to: body.to })
     await previewFixture?.beforeReply(ordinal)
-    return route.fulfill({
-      json: {
-        code: 0,
-        data: {
-          data: ids.map((id) => ({
-            id,
-            input: `Hydrated input for ${id}`,
-            output: previewFixture
-              ? `Preview batch ${ordinal} for ${id}`
-              : null,
-          })),
+    try {
+      await route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            data: ids.map((id) => ({
+              id,
+              input: `Hydrated input for ${id}`,
+              output: previewFixture
+                ? `Preview batch ${ordinal} for ${id}`
+                : null,
+            })),
+          },
         },
-      },
-    })
+      })
+    } finally {
+      finishedPreviews.add(ordinal)
+    }
   })
   await page.route(`${endpoint}/trace/${trace.traceId}/detail?**`, (route) => {
     detailRequests.push(new URL(route.request().url()).searchParams)
@@ -216,6 +221,7 @@ async function openTraceList(
     listRequests,
     detailRequests,
     previewRequests,
+    finishedPreviews,
     scheduledReplies,
     finishedReplies,
     maxActiveRequests: () => maxActiveRequests,
@@ -362,17 +368,71 @@ async function enableRefresh(page: Page) {
   await expect(control).toBeFocused()
 }
 
-function expectListScope(source: Source, requests: ListRequest[]) {
+function expectListScope(
+  source: Source,
+  requests: ListRequest[],
+  view: "trace" | "session" = "trace"
+) {
   for (const request of requests) {
     expect(request).toMatchObject({
       agent_product: "Codex",
       agent_uuid: "agent",
-      ...(source === "signoz"
+      ...(source === "signoz" && view === "trace"
         ? { filters: [{ field: "environment", op: "=", value: "fixture" }] }
         : { env: "fixture" }),
     })
   }
 }
+
+test("SigNoz keeps pagination hidden while refreshing an empty Trace list", async ({
+  page,
+}) => {
+  await prepareRefreshPage(page, true)
+  const refreshReply = Promise.withResolvers<void>()
+  let listRequests = 0
+  await page.route("**/signoz/traces/list", async (route) => {
+    if (++listRequests === 2) await refreshReply.promise
+    await route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          data: [],
+          meta: { page: 1, limit: 20, totalPages: 1, totalItems: 0 },
+        },
+      },
+    })
+  })
+  const filters = new URLSearchParams({
+    spaceId: "space-a",
+    agent: "Codex",
+    agent_uuid: "agent",
+    source_system: "signoz",
+    ...fixedWindow,
+  })
+  try {
+    await page.goto(`/trace?${filters}`)
+    const list = page.locator('[data-product-guide="trace-list"]')
+    const empty = list.getByText(text("traceSearch.emptyRangeTitle"), {
+      exact: true,
+    })
+    const pagination = list.getByRole("navigation", {
+      name: text("dashboard.selectPage"),
+    })
+    await expect(empty).toBeVisible()
+    await expect(pagination).toHaveCount(0)
+
+    await page.clock.fastForward(refreshInterval)
+    await expect.poll(() => listRequests).toBe(2)
+    await expect(list).toHaveAttribute("data-guide-state", "loading")
+    await expect(pagination).toHaveCount(0)
+
+    refreshReply.resolve()
+    await expect(empty).toBeVisible()
+    await expect(pagination).toHaveCount(0)
+  } finally {
+    refreshReply.resolve()
+  }
+})
 
 for (const source of ["signoz", "langfuse"] as const) {
   test(`${source} auto and manual refresh advance rolling trace bounds`, async ({
@@ -457,13 +517,20 @@ for (const source of ["signoz", "langfuse"] as const) {
   })
 
   for (const view of ["trace", "session"] as const) {
-    test(`${source} ${view} keeps the latest list after leaving and returning`, async ({
+    const freshOnReturn = source === "signoz"
+    test(`${source} ${view} ${freshOnReturn ? "reads a fresh list on return" : "keeps the latest list after leaving and returning"}`, async ({
       page,
     }) => {
-      const { listRequests } = await openTraceList(page, source, {
-        ...fixedWindow,
-        view,
-      })
+      const returnDelay = 2_000
+      const { listRequests, scheduledReplies } = await openTraceList(
+        page,
+        source,
+        { ...fixedWindow, view },
+        false,
+        freshOnReturn
+          ? (ordinal) => (ordinal === 3 ? returnDelay : 0)
+          : undefined
+      )
       const refresh = page.getByRole("button", {
         name: text("common.refresh"),
         exact: true,
@@ -477,12 +544,24 @@ for (const source of ["signoz", "langfuse"] as const) {
         .click()
       await expect(resultRow(page, 2)).toHaveCount(0)
       await page.goBack()
-      await expect(resultRow(page, 2)).toBeVisible()
-      expect(listRequests).toHaveLength(2)
+      const returnedRequest = freshOnReturn ? 3 : 2
+      if (freshOnReturn) {
+        await expect
+          .poll(() => scheduledReplies.has(returnedRequest))
+          .toBe(true)
+        await expect(resultRow(page, 2, true)).toHaveCount(0)
+        await page.clock.fastForward(returnDelay)
+      }
+      await expect(resultRow(page, returnedRequest)).toBeVisible()
+      expect(listRequests).toHaveLength(returnedRequest)
 
       await refresh.click()
-      await expect(resultRow(page, 3)).toBeVisible()
-      expect(listRequests).toHaveLength(3)
+      await expect(resultRow(page, returnedRequest + 1)).toBeVisible()
+      expect(listRequests).toHaveLength(returnedRequest + 1)
+      for (const request of listRequests) {
+        expect(request).toMatchObject({ ...fixedWindow, page: 1 })
+      }
+      expectListScope(source, listRequests, view)
     })
 
     test(`${source} ${view} polling lets 35-second list requests finish`, async ({
@@ -511,9 +590,14 @@ for (const source of ["signoz", "langfuse"] as const) {
 
       await page.clock.fastForward(25_000)
       await expect.poll(() => scheduledReplies.has(2)).toBe(true)
-      await expect(resultRow(page, 1)).toBeVisible()
+      if (source === "signoz") {
+        await expect(resultRow(page, 1, true)).toHaveCount(0)
+        await expect(firstPreview).toHaveCount(0)
+      } else {
+        await expect(resultRow(page, 1)).toBeVisible()
+        if (view === "trace") await expect(firstPreview).toBeVisible()
+      }
       if (view === "trace") {
-        await expect(firstPreview).toBeVisible()
         expect(fixture.previewRequests).toMatchObject([
           {
             ids: ["list-result-1"],
@@ -526,7 +610,13 @@ for (const source of ["signoz", "langfuse"] as const) {
         Date.parse(listRequests[1].to) - Date.parse(listRequests[0].to)
       ).toBeGreaterThanOrEqual(2 * refreshInterval)
       await page.clock.fastForward(refreshInterval)
-      await expect(resultRow(page, 1)).toBeVisible()
+      expect(listRequests).toHaveLength(2)
+      expect(fixture.finishedReplies.has(2)).toBe(false)
+      if (source === "signoz") {
+        await expect(resultRow(page, 1, true)).toHaveCount(0)
+      } else {
+        await expect(resultRow(page, 1)).toBeVisible()
+      }
       await page.clock.fastForward(5_000)
       await expect(resultRow(page, 2)).toBeVisible()
       await expect(resultRow(page, 1)).toHaveCount(0)
@@ -535,7 +625,7 @@ for (const source of ["signoz", "langfuse"] as const) {
     })
   }
 
-  test(`${source} opens the displayed session window during a rolling refresh`, async ({
+  test(`${source} ${source === "signoz" ? "keeps an open session bound to its window during rolling refresh" : "opens the displayed session window during a rolling refresh"}`, async ({
     page,
   }) => {
     const fixture = await openTraceList(
@@ -549,14 +639,33 @@ for (const source of ["signoz", "langfuse"] as const) {
     await page.route("**/session/list-result-1/detail?**", (route) => {
       reads.push(new URL(route.request().url()).searchParams)
       return route.fulfill({
-        json: { code: 0, data: { id: "list-result-1", traces: [] } },
+        json: {
+          code: 0,
+          data:
+            source === "signoz"
+              ? { sessionId: "list-result-1", traceCount: 0, traceIds: [] }
+              : { id: "list-result-1", traces: [] },
+        },
       })
     })
     await expect(resultRow(page, 1)).toBeVisible()
+    const { from, to } = fixture.listRequests[0]
+    const drawer = page.getByRole("dialog", {
+      name: text("traceLabels.sessionDetail"),
+    })
+    if (source === "signoz") {
+      await resultRow(page, 1).click()
+      await expect(drawer).toBeVisible()
+      await expect.poll(() => reads.length).toBe(1)
+    }
     await page.clock.fastForward(refreshInterval)
     await expect.poll(() => fixture.scheduledReplies.has(2)).toBe(true)
-    const { from, to } = fixture.listRequests[0]
-    await resultRow(page, 1).click()
+    if (source === "signoz") {
+      await expect(resultRow(page, 1, true)).toHaveCount(0)
+      await expect(drawer).toBeVisible()
+    } else {
+      await resultRow(page, 1).click()
+    }
     await expect
       .poll(() => reads.map((p) => [p.get("from"), p.get("to")]))
       .toEqual([[from, to]])
@@ -566,6 +675,11 @@ for (const source of ["signoz", "langfuse"] as const) {
     expect(params.get("range")).toBe("3h")
     await page.clock.fastForward(10_000)
     await expect(resultRow(page, 2, true)).toBeAttached()
+    if (source === "signoz") {
+      await expect(drawer).toBeVisible()
+      expect(new URL(page.url()).searchParams.get("session_to")).toBe(to)
+      expect(fixture.listRequests[1].to).not.toBe(to)
+    }
     expect(reads).toHaveLength(1)
     expect(fixture.listRequests).toHaveLength(2)
   })
@@ -812,10 +926,19 @@ for (const source of ["signoz", "langfuse"] as const) {
     }
   })
 
-  test(`${source} reuses fresh previews on a return to the previous page`, async ({
+  test(`${source} ${source === "signoz" ? "reads fresh previews on a return to the previous page" : "reuses fresh previews on a return to the previous page"}`, async ({
     page,
   }) => {
-    const fixture = await openTraceList(page, source, fixedWindow)
+    const returnDelay = 2_000
+    const fixture = await openTraceList(
+      page,
+      source,
+      fixedWindow,
+      false,
+      source === "signoz"
+        ? (ordinal) => (ordinal === 3 ? returnDelay : 0)
+        : undefined
+    )
     const preview = (n: number) =>
       resultRow(page, n).getByText(`Hydrated input for list-result-${n}`, {
         exact: true,
@@ -824,21 +947,28 @@ for (const source of ["signoz", "langfuse"] as const) {
     await page.getByRole("link", { name: text("common.next") }).click()
     await expect(preview(2)).toBeVisible()
     await page.getByRole("link", { name: text("common.prev") }).click()
-    await expect(preview(1)).toBeVisible()
+    const previousPageRequest = source === "signoz" ? 3 : 1
+    if (source === "signoz") {
+      await expect.poll(() => fixture.scheduledReplies.has(3)).toBe(true)
+      await expect(resultRow(page, 1, true)).toHaveCount(0)
+      await page.clock.fastForward(returnDelay)
+    }
+    await expect(preview(previousPageRequest)).toBeVisible()
 
     // An explicit refresh is a new batch, even within the cache lifetime.
     await page
       .getByRole("button", { name: text("common.refresh"), exact: true })
       .click()
-    await expect(preview(3)).toBeVisible()
-    expect(fixture.listRequests.map((request) => request.page)).toEqual([
-      1, 2, 1,
-    ])
-    expect(fixture.previewRequests.map((request) => request.ids)).toEqual([
-      ["list-result-1"],
-      ["list-result-2"],
-      ["list-result-3"],
-    ])
+    const refreshedRequest = source === "signoz" ? 4 : 3
+    await expect(preview(refreshedRequest)).toBeVisible()
+    expect(fixture.listRequests.map((request) => request.page)).toEqual(
+      source === "signoz" ? [1, 2, 1, 1] : [1, 2, 1]
+    )
+    expect(fixture.previewRequests.map((request) => request.ids)).toEqual(
+      Array.from({ length: refreshedRequest }, (_, index) => [
+        `list-result-${index + 1}`,
+      ])
+    )
   })
 
   test(`${source} queues one manual refresh behind a pending list`, async ({
@@ -863,54 +993,67 @@ for (const source of ["signoz", "langfuse"] as const) {
 
     await page.clock.fastForward(5_000)
     await expect.poll(() => fixture.scheduledReplies.has(2)).toBe(true)
-    await expect(resultRow(page, 1)).toBeVisible()
+    expect(fixture.finishedReplies.has(1)).toBe(true)
+    if (source === "signoz") {
+      await expect(resultRow(page, 1, true)).toHaveCount(0)
+    } else {
+      await expect(resultRow(page, 1)).toBeVisible()
+    }
     await page.clock.fastForward(35_000)
     await expect(resultRow(page, 2)).toBeVisible()
     expect(fixture.listRequests).toHaveLength(2)
     expect(fixture.maxActiveRequests()).toBe(1)
   })
 
-  test(`${source} switches pages while a fixed-window refresh is pending`, async ({
-    page,
-  }) => {
-    const fixture = await openTraceList(
+  for (const view of source === "signoz" ? ["trace", "session"] : ["trace"]) {
+    test(`${source} ${view} switches pages while a fixed-window refresh is pending`, async ({
       page,
-      source,
-      fixedWindow,
-      true,
-      (ordinal) => {
-        if (ordinal === 2) return 35_000
-        return ordinal === 3 ? 2_000 : 0
+    }) => {
+      const fixture = await openTraceList(
+        page,
+        source,
+        { ...fixedWindow, view },
+        true,
+        (ordinal) => {
+          if (ordinal === 2) return 35_000
+          return ordinal === 3 ? 2_000 : 0
+        }
+      )
+      await expect(resultRow(page, 1)).toBeVisible()
+
+      await page.clock.fastForward(refreshInterval)
+      await expect.poll(() => fixture.scheduledReplies.has(2)).toBe(true)
+      if (source === "signoz") {
+        await expect(resultRow(page, 1, true)).toHaveCount(0)
+      } else {
+        await expect(resultRow(page, 1)).toBeVisible()
       }
-    )
-    await expect(resultRow(page, 1)).toBeVisible()
 
-    await page.clock.fastForward(refreshInterval)
-    await expect.poll(() => fixture.scheduledReplies.has(2)).toBe(true)
-    await expect(resultRow(page, 1)).toBeVisible()
+      const next = page.getByRole("link", { name: text("common.next") })
+      await expect(next).toBeVisible()
+      await next.click()
+      await expect.poll(() => fixture.scheduledReplies.has(3)).toBe(true)
+      await expect(resultRow(page, 1)).toHaveCount(0)
+      await page.clock.fastForward(2_000)
+      await expect(resultRow(page, 3)).toBeVisible()
+      expect(fixture.finishedReplies.has(2)).toBe(false)
+      expect(fixture.listRequests).toMatchObject([
+        { ...fixedWindow, page: 1 },
+        { ...fixedWindow, page: 1 },
+        { ...fixedWindow, page: 2 },
+      ])
 
-    await page.getByRole("link", { name: text("common.next") }).click()
-    await expect.poll(() => fixture.scheduledReplies.has(3)).toBe(true)
-    await expect(resultRow(page, 1)).toHaveCount(0)
-    await page.clock.fastForward(2_000)
-    await expect(resultRow(page, 3)).toBeVisible()
-    expect(fixture.finishedReplies.has(2)).toBe(false)
-    expect(fixture.listRequests).toMatchObject([
-      { ...fixedWindow, page: 1 },
-      { ...fixedWindow, page: 1 },
-      { ...fixedWindow, page: 2 },
-    ])
-
-    const control = page.getByRole("combobox", {
-      name: text("autoRefresh.label"),
+      const control = page.getByRole("combobox", {
+        name: text("autoRefresh.label"),
+      })
+      await control.click()
+      await page.getByRole("option", { name: text("autoRefresh.off") }).click()
+      await page.clock.fastForward(33_000)
+      await expect.poll(() => fixture.finishedReplies.has(2)).toBe(true)
+      await expect(resultRow(page, 3)).toBeVisible()
+      await expect(resultRow(page, 2)).toHaveCount(0)
     })
-    await control.click()
-    await page.getByRole("option", { name: text("autoRefresh.off") }).click()
-    await page.clock.fastForward(33_000)
-    await expect.poll(() => fixture.finishedReplies.has(2)).toBe(true)
-    await expect(resultRow(page, 3)).toBeVisible()
-    await expect(resultRow(page, 2)).toHaveCount(0)
-  })
+  }
 
   test(`${source} switches explicit URL time bounds while a list is pending`, async ({
     page,
@@ -998,13 +1141,27 @@ for (const [source, view] of [
   ["langfuse", "trace"],
   ["signoz", "session"],
 ] as const) {
-  test(`${source} ${view} displays slow previews across rolling list refreshes`, async ({
+  test(`${source} ${view} ${source === "signoz" ? "discards old previews across rolling list refreshes" : "displays slow previews across rolling list refreshes"}`, async ({
     page,
   }) => {
     const recurringId = "recurring-id"
     const idsField = view === "trace" ? "traceIds" : "sessionIds"
     const first = Promise.withResolvers<void>()
     const second = Promise.withResolvers<void>()
+    const priorPage = Promise.withResolvers<void>()
+    const waitForPreviewCompletion = (id: string) => {
+      const matches = (request: Request) => {
+        if (!request.url().endsWith(`/${view}s/io`)) return false
+        const ids = request.postDataJSON()[idsField]
+        return ids.includes(id)
+      }
+      return Promise.race([
+        page.waitForEvent("requestfailed", matches),
+        page
+          .waitForResponse((response) => matches(response.request()))
+          .then((response) => response.finished()),
+      ])
+    }
     try {
       const fixture = await openTraceList(
         page,
@@ -1017,6 +1174,7 @@ for (const [source, view] of [
           beforeReply: async (ordinal) => {
             if (ordinal === 1) await first.promise
             if (ordinal === 2) await second.promise
+            if (source === "signoz" && ordinal === 3) await priorPage.promise
           },
         }
       )
@@ -1026,14 +1184,28 @@ for (const [source, view] of [
           exact: true,
         })
       await expect.poll(() => fixture.previewRequests.length).toBe(1)
+      const firstCompletion =
+        source === "signoz" ? waitForPreviewCompletion("list-result-1") : null
       await page.clock.fastForward(refreshInterval)
       await expect(resultRow(page, 2)).toBeVisible()
       await page.clock.fastForward(5_000)
+      if (source === "signoz") {
+        await expect.poll(() => fixture.previewRequests.length).toBe(2)
+        await expect(preview(1)).toHaveCount(0)
+        await expect(preview(2)).toHaveCount(0)
+      }
       first.resolve()
-      await expect(preview(1)).toBeVisible()
-      await expect(
-        row.getByText(`Hydrated input for ${recurringId}`, { exact: true })
-      ).toBeVisible()
+      await expect.poll(() => fixture.finishedPreviews.has(1)).toBe(true)
+      if (firstCompletion) {
+        await firstCompletion
+        await expect(preview(1)).toHaveCount(0)
+        await expect(preview(2)).toHaveCount(0)
+      } else {
+        await expect(preview(1)).toBeVisible()
+        await expect(
+          row.getByText(`Hydrated input for ${recurringId}`, { exact: true })
+        ).toBeVisible()
+      }
       await expect.poll(() => fixture.previewRequests.length).toBe(2)
       expect(fixture.previewRequests[1]).toMatchObject({
         from: fixture.listRequests[1].from,
@@ -1041,16 +1213,50 @@ for (const [source, view] of [
         ids: expect.arrayContaining([recurringId, "list-result-2"]),
       })
 
-      // A new page can contain the same trace. Its own preview must win even
-      // if the previous page's background request completes afterwards.
+      if (source === "signoz") {
+        const currentCompletion = waitForPreviewCompletion("list-result-2")
+        second.resolve()
+        await currentCompletion
+        await expect(preview(2)).toBeVisible()
+        await expect(preview(1)).toHaveCount(0)
+
+        await page
+          .getByRole("button", { name: text("common.refresh"), exact: true })
+          .click()
+        await expect(resultRow(page, 3)).toBeVisible()
+        await expect.poll(() => fixture.previewRequests.length).toBe(3)
+        const priorPageCompletion = waitForPreviewCompletion("list-result-3")
+        await expect(preview(3)).toHaveCount(0)
+
+        // Both pages contain recurringId. The newer page must keep its own IO.
+        await page.getByRole("link", { name: text("common.next") }).click()
+        await expect(resultRow(page, 4)).toBeVisible()
+        await expect(preview(4)).toBeVisible()
+        expect(fixture.listRequests.map(({ page }) => page)).toEqual([
+          1, 1, 1, 2,
+        ])
+        expect(fixture.previewRequests[3]).toMatchObject({
+          from: fixture.listRequests[3].from,
+          to: fixture.listRequests[3].to,
+          ids: expect.arrayContaining([recurringId, "list-result-4"]),
+        })
+        priorPage.resolve()
+        await expect.poll(() => fixture.finishedPreviews.has(3)).toBe(true)
+        await priorPageCompletion
+        await expect(preview(4)).toBeVisible()
+        await expect(preview(3)).toHaveCount(0)
+        return
+      }
+
+      // A new page can contain the same Trace and needs its own preview.
       await page.getByRole("link", { name: text("common.next") }).click()
       await expect(resultRow(page, 3)).toBeVisible()
       await expect(preview(3)).toBeVisible()
-      const lateReply = page.waitForResponse(
-        (response) =>
-          response.url().endsWith(`/${view}s/io`) &&
-          response.request().postDataJSON()[idsField].includes("list-result-2")
-      )
+      const lateReply = page.waitForResponse((response) => {
+        if (!response.url().endsWith(`/${view}s/io`)) return false
+        const ids = response.request().postDataJSON()[idsField]
+        return ids.includes("list-result-2")
+      })
       second.resolve()
       await (await lateReply).finished()
       await expect(preview(3)).toBeVisible()
@@ -1058,6 +1264,7 @@ for (const [source, view] of [
     } finally {
       first.resolve()
       second.resolve()
+      priorPage.resolve()
     }
   })
 }

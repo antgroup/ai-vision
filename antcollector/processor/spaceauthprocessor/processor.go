@@ -21,11 +21,12 @@ import (
 // supplied space/user attribute, so the oceanbase exporter can trust the
 // partition it writes to regardless of what the agent claimed.
 type spaceauthProcessor struct {
-	cfg *Config
+	cfg  *Config
+	gate *traceDeletionGate
 }
 
 func newSpaceAuthProcessor(cfg *Config) *spaceauthProcessor {
-	return &spaceauthProcessor{cfg: cfg}
+	return &spaceauthProcessor{cfg: cfg, gate: newTraceDeletionGate(cfg)}
 }
 
 // claims resolves the authenticated identity for the current request, or nil.
@@ -34,6 +35,10 @@ func (p *spaceauthProcessor) claims(ctx context.Context) *ingestidentity.Claims 
 }
 
 func (p *spaceauthProcessor) processTraces(ctx context.Context, td ptrace.Traces) (ptrace.Traces, error) {
+	claims := p.claims(ctx)
+	if err := p.gate.check(ctx, claims); err != nil {
+		return td, err
+	}
 	if err := p.applyAll(ctx, td.ResourceSpans().Len(), func(i int) pcommon.Map {
 		return td.ResourceSpans().At(i).Resource().Attributes()
 	}); err != nil {
@@ -46,7 +51,7 @@ func (p *spaceauthProcessor) processTraces(ctx context.Context, td ptrace.Traces
 		for j := 0; j < rss.Len(); j++ {
 			spans := rss.At(j).Spans()
 			for k := 0; k < spans.Len(); k++ {
-				stripClientKeys(spans.At(k).Attributes())
+				stripClientKeys(spans.At(k).Attributes(), claims != nil && claims.EvidencePublisher)
 			}
 		}
 	}
@@ -54,6 +59,9 @@ func (p *spaceauthProcessor) processTraces(ctx context.Context, td ptrace.Traces
 }
 
 func (p *spaceauthProcessor) processLogs(ctx context.Context, ld plog.Logs) (plog.Logs, error) {
+	if err := p.gate.check(ctx, p.claims(ctx)); err != nil {
+		return ld, err
+	}
 	if err := p.applyAll(ctx, ld.ResourceLogs().Len(), func(i int) pcommon.Map {
 		return ld.ResourceLogs().At(i).Resource().Attributes()
 	}); err != nil {
@@ -64,7 +72,7 @@ func (p *spaceauthProcessor) processLogs(ctx context.Context, ld plog.Logs) (plo
 		for j := 0; j < rls.Len(); j++ {
 			logs := rls.At(j).LogRecords()
 			for k := 0; k < logs.Len(); k++ {
-				stripClientKeys(logs.At(k).Attributes())
+				stripClientKeys(logs.At(k).Attributes(), false)
 			}
 		}
 	}
@@ -91,26 +99,50 @@ func (p *spaceauthProcessor) applyAll(ctx context.Context, n int, attrsAt func(i
 		if p.cfg.RequireClaims {
 			return errNoClaims
 		}
+		for i := 0; i < n; i++ {
+			attrsAt(i).RemoveIf(unverifiedResourceKey)
+		}
 		return nil
 	}
 	for i := 0; i < n; i++ {
 		attrs := attrsAt(i)
-		stripClientKeys(attrs)
+		stripClientKeys(attrs, false)
 		stampTrusted(attrs, claims)
 	}
 	return nil
 }
 
-// stripClientKeys removes every attribute name an agent could use to self-report
-// its space, closing the path that left the dashboard empty on a stale space.id.
-func stripClientKeys(attrs pcommon.Map) {
-	for _, key := range ingestidentity.ClientSpaceIDKeys {
-		attrs.Remove(key)
-	}
-	for _, key := range ingestidentity.ClientIdentityKeys {
-		attrs.Remove(key)
+func unverifiedResourceKey(key string, _ pcommon.Value) bool {
+	switch key {
+	case ingestidentity.TrustedOrgIDKey, ingestidentity.TrustedSpaceIDKey,
+		ingestidentity.TrustedAgentIDKey, ingestidentity.TrustedUserIDKey,
+		ingestidentity.TrustedAgentProductKey, ingestidentity.TrustedKeyIDKey,
+		ingestidentity.TrustedEvidencePublisherKey, ingestidentity.EvidenceSourceRefsKey:
+		return true
+	default:
+		return false
 	}
 }
+
+// stripClientKeys removes every attribute name an agent could use to self-report
+// its space, closing the path that left the dashboard empty on a stale space.id.
+func stripClientKeys(attrs pcommon.Map, keepEvidenceSourceRefs bool) {
+	attrs.RemoveIf(func(key string, _ pcommon.Value) bool {
+		_, reserved := reservedIdentityKeys[key]
+		return reserved || (key == ingestidentity.EvidenceSourceRefsKey && !keepEvidenceSourceRefs)
+	})
+}
+
+var reservedIdentityKeys = func() map[string]struct{} {
+	keys := make(map[string]struct{})
+	for _, key := range ingestidentity.ClientSpaceIDKeys {
+		keys[key] = struct{}{}
+	}
+	for _, key := range ingestidentity.ClientIdentityKeys {
+		keys[key] = struct{}{}
+	}
+	return keys
+}()
 
 // stampTrusted writes the authenticated identity under the reserved trusted keys
 // the oceanbase exporter treats as authoritative.
@@ -132,5 +164,8 @@ func stampTrusted(attrs pcommon.Map, claims *ingestidentity.Claims) {
 	}
 	if claims.AgentProduct != "" {
 		attrs.PutStr(ingestidentity.TrustedAgentProductKey, claims.AgentProduct)
+	}
+	if claims.EvidencePublisher {
+		attrs.PutBool(ingestidentity.TrustedEvidencePublisherKey, true)
 	}
 }

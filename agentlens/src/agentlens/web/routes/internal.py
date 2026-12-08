@@ -2,9 +2,12 @@ import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
+from agentlens.domain.errors import Conflict, ExternalUnavailable, Validation
+from agentlens.domain.trace_source import NativeTraceSource
 from agentlens.infra.antcollector import AntcollectorClient
 from agentlens.infra.ob.tables.dataset_table import DatasetTable
 from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
@@ -18,10 +21,15 @@ from agentlens.logging import get_logger
 from agentlens.service.datasource.signoz import TraceStore
 from agentlens.service.diagnosis_record_store import DiagnosisRecordStore
 from agentlens.service.task_stats_store import TaskStatsStore
+from agentlens.service.trace_deletion import (
+    TRACE_DELETION_BATCH_SIZE,
+    QuickRunReceiptAssociation,
+)
 from agentlens.web.deps import (
     _engine_factory,
     get_antcollector_client,
     get_column_dialect,
+    get_native_trace_deletion,
     get_runtime,
     get_settings,
     get_signoz_client,
@@ -43,6 +51,92 @@ class NotifyPayload(BaseModel):
     task_uuid: str
 
 
+class TraceDeletionSource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    trace_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    source_id: str = Field(pattern=r"^[A-Za-z0-9._:-]{1,128}$")
+
+
+class TraceDeletionQuickRunReceipt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    receipt_uuid: str = Field(pattern=r"^[0-9a-f]{32}$")
+    dataset_uuid: str = Field(pattern=r"^[0-9a-f]{32}$")
+    job_uuid: str = Field(pattern=r"^[0-9a-f]{32}$")
+    task_uuid: str = Field(pattern=r"^[0-9a-f]{32}$")
+    agent_uuid: str = Field(min_length=1, max_length=64)
+
+
+class TraceDeletionPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    org_id: str = Field(min_length=1, max_length=128)
+    space_id: str = Field(min_length=1, max_length=64)
+    agent_id: str = Field(min_length=1, max_length=64)
+    request_id: str = Field(pattern=r"^[A-Za-z0-9._:-]{1,128}$")
+    sources: list[TraceDeletionSource] = Field(max_length=1000)
+    quick_run_receipts: list[TraceDeletionQuickRunReceipt] = Field(
+        default_factory=list, max_length=TRACE_DELETION_BATCH_SIZE
+    )
+
+    def native_sources(self) -> list[NativeTraceSource]:
+        if self.org_id != get_settings().signoz_org_id:
+            raise Validation("invalid native Trace deletion organization")
+        try:
+            return [
+                NativeTraceSource(self.org_id, self.space_id, self.agent_id, **source.model_dump())
+                for source in self.sources
+            ]
+        except ValueError as exc:
+            raise Validation("invalid native Trace deletion manifest") from exc
+
+
+@router.post("/trace-deletion/{action}", response_model=None)
+def trace_deletion(
+    action: str,
+    payload: TraceDeletionPayload,
+    signoz: Annotated[SignozClient, Depends(get_signoz_client)],
+    dialect: Annotated[ColumnDialect, Depends(get_column_dialect)],
+):
+    receipt_action = action in {"validate-receipts", "withdraw-receipts"}
+    if not receipt_action and action not in {"prepare", "withdraw", "release"}:
+        raise HTTPException(status_code=404, detail="unsupported Trace deletion action")
+    deletion = get_native_trace_deletion()
+    if deletion is None:
+        raise ExternalUnavailable("diagnostic Trace deletion unavailable")
+    sources = payload.native_sources()
+    if receipt_action and (not payload.quick_run_receipts or not sources):
+        raise Validation("invalid quick-run receipt scope")
+    if not receipt_action and "quick_run_receipts" in payload.model_fields_set:
+        raise Validation("invalid quick-run receipt scope")
+    if not sources:
+        return {"status": "ok"}
+    try:
+        if action == "prepare":
+            deletion.prepare_copies(payload.request_id, sources, signoz, dialect)
+        elif action == "withdraw":
+            done = deletion.withdraw_copies(payload.request_id, sources)
+            return {"status": "ok" if done else "pending"}
+        elif receipt_action:
+            receipts = [
+                QuickRunReceiptAssociation(**receipt.model_dump())
+                for receipt in payload.quick_run_receipts
+            ]
+            if action == "validate-receipts":
+                deletion.validate_receipts(payload.request_id, sources, receipts)
+            else:
+                deletion.withdraw_receipts(payload.request_id, sources, receipts)
+        else:
+            deletion.gate.release(payload.request_id, sources)
+    except Conflict as exc:
+        if str(exc) == "source_busy":
+            return JSONResponse(
+                {"code": "source_busy"}, status_code=409, headers={"Retry-After": "1"}
+            )
+        if str(exc) == "trace_not_deletable":
+            return JSONResponse({"code": "trace_not_deletable"}, status_code=409)
+        raise ExternalUnavailable("diagnostic Trace deletion unavailable") from exc
+    return {"status": "ok"}
+
+
 def _make_runner(
     signoz: SignozClient,
     antcollector: AntcollectorClient,
@@ -62,6 +156,7 @@ def _make_runner(
             antcollector,
             table=settings.diagnosis_record_table,
             dialect=dialect,
+            trace_deletion=get_native_trace_deletion(),
         ),
         task_stats_store=TaskStatsStore(
             signoz,
@@ -72,6 +167,7 @@ def _make_runner(
         ),
         self_uuid=settings.instance_uuid,
         session_factory=_engine_factory(),
+        trace_deletion=get_native_trace_deletion(),
     )
 
 
@@ -142,5 +238,5 @@ async def execute(
 async def notify(payload: NotifyPayload) -> dict:
     rt = get_runtime()
     if rt is not None and rt.master is not None:
-        await rt.master.dispatch.tick()
+        rt.master.dispatch.request_dispatch()
     return {"status": "noted", "task_uuid": payload.task_uuid}

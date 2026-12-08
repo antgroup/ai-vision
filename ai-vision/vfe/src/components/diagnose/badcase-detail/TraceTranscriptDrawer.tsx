@@ -62,7 +62,6 @@ import {
 interface TraceTranscriptDrawerProps {
   /** 入口 A:从 badcase 列表,传 record UUID(从中推导 trace 参数) */
   recordUuid?: string | null
-  revalidateRecordOnOpen?: boolean
   /** 入口 B:从概览 trace 列表,直接传 trace 参数 */
   traceId?: string | null
   jobUuid?: string
@@ -131,7 +130,6 @@ export function TraceTranscriptDrawer(props: TraceTranscriptDrawerProps) {
         userUuid,
         props.agentUuid,
         props.recordUuid,
-        props.revalidateRecordOnOpen,
       ])}
       {...props}
       spaceId={spaceId}
@@ -142,7 +140,6 @@ export function TraceTranscriptDrawer(props: TraceTranscriptDrawerProps) {
 
 function TraceTranscriptDrawerContent({
   recordUuid,
-  revalidateRecordOnOpen = false,
   traceId: propsTraceId,
   jobUuid: propsJobUuid,
   centerTime: propsCenterTime,
@@ -210,18 +207,11 @@ function TraceTranscriptDrawerContent({
   ]
   const openId = useId()
   const recordQuery = useQuery({
-    // A retry rewrites the same UUID. A history open needs its own read, including
-    // when another drawer's request for the previous attempt is still in flight.
-    queryKey: revalidateRecordOnOpen ? [...recordKey, openId] : recordKey,
-    ...(revalidateRecordOnOpen && { gcTime: 0 }),
-    queryFn: (context) =>
-      getRecord(
-        spaceId,
-        effectiveRecordUuid!,
-        revalidateRecordOnOpen
-          ? { cache: "no-store", signal: context.signal }
-          : undefined
-      ),
+    // Each open verifies the record with the server before showing evidence.
+    queryKey: [...recordKey, openId],
+    gcTime: 0,
+    queryFn: ({ signal }) =>
+      getRecord(spaceId, effectiveRecordUuid!, { cache: "no-store", signal }),
     enabled: open && !!effectiveRecordUuid && !!spaceId && !!userUuid,
     retry: false,
     refetchInterval: (q) =>
@@ -230,60 +220,21 @@ function TraceTranscriptDrawerContent({
       q.state.data?.review_status !== awaitingReview
         ? 1000
         : false,
-    staleTime: 60_000,
+    staleTime: 0,
   })
   // Record already contains the query, answer, reason and metric results needed
   // for the first paint. Diagnoser metadata is an optional background enrichment.
   const detail: BadCaseDetail | null =
-    recordQuery.data && !recordQuery.isError
+    recordQuery.data && !recordQuery.isFetching && !recordQuery.isError
       ? toDetail(recordQuery.data, [])
       : null
-  // The overview only has aggregate diagnoser statistics. Once a record is
-  // available, its metrics are the sole source for verdicts and evidence.
-  const evidenceHitMetrics =
-    !detail && overviewEvidence?.hitMetrics?.length
-      ? overviewEvidence.hitMetrics
-      : null
-  const overviewMetricLabels = useMemo(() => {
-    const labels = new Map<string, string>()
-    for (const metric of overviewEvidence?.hitMetrics ?? []) {
-      if (metric.name && metric.desc) labels.set(metric.name, metric.desc)
-    }
-    return labels
-  }, [overviewEvidence?.hitMetrics])
-  const evidenceOverview = detail?.summary || overviewEvidence?.summary?.trim()
-  const diagnosisInput = detail?.evidence.renderedPrompt
-  const diagnosisMetrics = (() => {
-    if (detail) {
-      const perMetric = detail.evidence.perMetric
-      const hitMetricKeys = new Set(detail.evidence.hitMetrics)
-      return Object.entries(perMetric ?? {})
-        .filter(([key, metric]) =>
-          hitMetricKeys.size > 0
-            ? hitMetricKeys.has(key)
-            : metric.verdict === "bad" || metric.verdict === "failed"
-        )
-        .map(([key, metric]) => ({
-          id: key,
-          name:
-            detail.evidence.metricLabels?.[key] ??
-            overviewMetricLabels.get(key) ??
-            key,
-          verdict: metric.verdict,
-          reason: metric.reason,
-        }))
-    }
-    return (evidenceHitMetrics ?? []).map((metric) => ({
-      id: `${metric.diagnoser_uuid}:${metric.name}`,
-      name: metric.desc,
-    }))
-  })()
   const drawerTitle = t("diagnose.detail.title", {
     defaultValue: "诊断详情",
   })
 
   // ── 推导 trace 参数:入口 A 从 record 推导,入口 B 直接用 props ──
-  const recordDTO = recordQuery.isError ? undefined : recordQuery.data
+  const recordDTO =
+    recordQuery.isError || recordQuery.isFetching ? undefined : recordQuery.data
   const derivedTraceId = recordDTO?.target_id ?? null
   const derivedJobUuid = recordDTO?.job_uuid ?? undefined
   const derivedCenterTime = useMemo(() => {
@@ -315,12 +266,18 @@ function TraceTranscriptDrawerContent({
       finalJobUuid,
       finalCenterTime,
       agentUuid,
+      openId,
     ],
-    queryFn: () =>
-      fetchTraceProjection(spaceId, finalTraceId!, {
-        job_uuid: finalJobUuid!,
-        center_time: finalCenterTime!,
-      }),
+    queryFn: ({ signal }) =>
+      fetchTraceProjection(
+        spaceId,
+        finalTraceId!,
+        {
+          job_uuid: finalJobUuid!,
+          center_time: finalCenterTime!,
+        },
+        signal
+      ),
     enabled:
       open &&
       !effectiveRecordUuid &&
@@ -331,9 +288,59 @@ function TraceTranscriptDrawerContent({
       !!finalJobUuid &&
       !!finalCenterTime &&
       !!agentUuid,
-    staleTime: 300_000,
+    gcTime: 0,
+    staleTime: 0,
     retry: false,
   })
+
+  // The overview only has aggregate diagnoser statistics. Once a record is
+  // available, its metrics are the sole source for verdicts and evidence.
+  const hasCurrentProjection = Boolean(
+    !effectiveRecordUuid &&
+    !traceQuery.isFetching &&
+    !traceQuery.isError &&
+    traceQuery.data
+  )
+  const evidenceHitMetrics =
+    hasCurrentProjection && overviewEvidence?.hitMetrics?.length
+      ? overviewEvidence.hitMetrics
+      : null
+  const overviewMetricLabels = useMemo(() => {
+    const labels = new Map<string, string>()
+    for (const metric of overviewEvidence?.hitMetrics ?? []) {
+      if (metric.name && metric.desc) labels.set(metric.name, metric.desc)
+    }
+    return labels
+  }, [overviewEvidence?.hitMetrics])
+  const evidenceOverview =
+    detail?.summary ||
+    (hasCurrentProjection ? overviewEvidence?.summary?.trim() : undefined)
+  const diagnosisInput = detail?.evidence.renderedPrompt
+  const diagnosisMetrics = (() => {
+    if (detail) {
+      const perMetric = detail.evidence.perMetric
+      const hitMetricKeys = new Set(detail.evidence.hitMetrics)
+      return Object.entries(perMetric ?? {})
+        .filter(([key, metric]) =>
+          hitMetricKeys.size > 0
+            ? hitMetricKeys.has(key)
+            : metric.verdict === "bad" || metric.verdict === "failed"
+        )
+        .map(([key, metric]) => ({
+          id: key,
+          name:
+            detail.evidence.metricLabels?.[key] ??
+            overviewMetricLabels.get(key) ??
+            key,
+          verdict: metric.verdict,
+          reason: metric.reason,
+        }))
+    }
+    return (evidenceHitMetrics ?? []).map((metric) => ({
+      id: `${metric.diagnoser_uuid}:${metric.name}`,
+      name: metric.desc,
+    }))
+  })()
 
   // ── Feedback ──
   const feedbackMutation = useMutation({
@@ -370,9 +377,7 @@ function TraceTranscriptDrawerContent({
           ? err.statusCode
           : (err as { response?: { status?: number } })?.response?.status
       if (status === 409) {
-        toast.error(
-          t("diagnose.badcase.feedbackAlreadySubmitted", "该记录已被反馈")
-        )
+        toast.error(t("diagnose.badcase.feedbackAlreadySubmitted"))
         queryClient.invalidateQueries({
           queryKey: [
             "diagnosis-record",
@@ -383,20 +388,15 @@ function TraceTranscriptDrawerContent({
           ],
         })
       } else {
-        toast.error(
-          t("diagnose.badcase.feedbackFailed", {
-            defaultValue: "反馈提交失败，请稍后重试",
-          })
-        )
+        toast.error(t("diagnose.badcase.feedbackFailed"))
       }
     },
   })
   const canFeedback =
-    recordQuery.data?.can_feedback === true &&
-    !recordQuery.isError &&
+    recordDTO?.can_feedback === true &&
     !feedbackPending &&
-    recordQuery.data.review_status !== "confirmed" &&
-    recordQuery.data.review_status !== "falsePositive"
+    recordDTO.review_status !== "confirmed" &&
+    recordDTO.review_status !== "falsePositive"
   const handleFeedback = async (
     reviewStatus: Exclude<ReviewStatus, "pending">,
     remark: string
@@ -466,7 +466,10 @@ function TraceTranscriptDrawerContent({
   // A live or cached original Trace must never replace them, including while the
   // Record is loading, absent, or denied. Live replay belongs to trace-only entry.
   const projection =
-    effectiveRecordUuid || recordQuery.isError || traceQuery.isError
+    effectiveRecordUuid ||
+    recordQuery.isError ||
+    traceQuery.isFetching ||
+    traceQuery.isError
       ? undefined
       : traceQuery.data
   const data = isSemanticProjection(projection) ? projection : null
@@ -537,8 +540,10 @@ function TraceTranscriptDrawerContent({
   const canViewTrajectory = Boolean(trajectory?.graph_steps.length)
 
   // Record entry waits only for its saved snapshot; trace entry waits for replay.
-  const recordLoading = !!effectiveRecordUuid && recordQuery.isLoading
-  const traceLoading = !effectiveRecordUuid && traceQuery.isLoading
+  const recordLoading =
+    !!effectiveRecordUuid && (recordQuery.isLoading || recordQuery.isFetching)
+  const traceLoading =
+    !effectiveRecordUuid && (traceQuery.isLoading || traceQuery.isFetching)
   const isFeedbackSubmitting = feedbackMutation.isPending
 
   if (permissionLost) return null
@@ -755,17 +760,6 @@ function TraceTranscriptDrawerContent({
                 diagnosisMetrics={diagnosisMetrics}
                 diagnosisInput={diagnosisInput ?? undefined}
               />
-              {rawProjection && (
-                <DetailSection
-                  title={t("diagnose.detail.keySteps", {
-                    defaultValue: "关键步骤回放",
-                  })}
-                >
-                  <p className="py-2 text-sm text-muted-foreground">
-                    当前轨迹未生成可回放的语义步骤。
-                  </p>
-                </DetailSection>
-              )}
               {traceLoading ? (
                 <DetailSection
                   title={t("diagnose.detail.keySteps", {
@@ -790,9 +784,15 @@ function TraceTranscriptDrawerContent({
                 </DetailSection>
               ) : null}
             </div>
+          ) : rawProjection ? (
+            <DetailSection title={t("diagnose.detail.keySteps")}>
+              <p className="py-2 text-sm text-muted-foreground">
+                {t("diagnose.transcript.noSemanticSteps")}
+              </p>
+            </DetailSection>
           ) : recordQuery.isError ? (
             <div className="flex flex-col items-center justify-center gap-3 py-16 text-sm text-muted-foreground">
-              <p>诊断详情加载失败</p>
+              <p>{t("diagnose.transcript.recordLoadError")}</p>
               <Button
                 variant="outline"
                 size="sm"

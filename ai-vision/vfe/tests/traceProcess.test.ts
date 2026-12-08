@@ -426,6 +426,41 @@ test("canonical output is used only with an available state and verified source,
   )
 })
 
+test("operation-only model calls show plain canonical assistant output in the process", () => {
+  for (const operation of ["chat", "generate_content", "realtime_inference"]) {
+    const attributes = {
+      "gen_ai.operation.name": operation,
+      "output.value": "hello",
+    }
+    const options = {
+      output: "hello",
+      outputSourceSpanId: "root",
+      outputState: "available" as const,
+    }
+    const entries = buildTraceProcess(
+      [span("root", attributes)],
+      options
+    ).entries
+    assert.deepEqual(
+      entries.map(({ kind, role, content }) => [kind, role, content]),
+      [["message", "assistant", "hello"]],
+      operation
+    )
+    const derived = span("root", {
+      ...attributes,
+      "gen_ai.span.kind": "CHAIN",
+      "aivision.normalization.sources": {
+        "gen_ai.operation.name": "span.name",
+      },
+    })
+    assert.deepEqual(
+      buildTraceProcess([derived], options).entries,
+      [],
+      operation
+    )
+  }
+})
+
 test("IO ownership exactly matches detail precedence and distinguishes explicit null from absent", () => {
   const attrs = {
     "gen_ai.input.messages": "null",

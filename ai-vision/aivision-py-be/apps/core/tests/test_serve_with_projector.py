@@ -2,20 +2,19 @@
 
 import json
 import os
-from pathlib import Path
 import shlex
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 from unittest.mock import patch
 
 from django.core.management.base import CommandError
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 
 from apps.core.management.commands import serve_with_projector
-
 
 BACKEND = Path(__file__).resolve().parents[3]
 
@@ -56,21 +55,31 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 from apps.core.management.commands import serve_with_projector as supervisor
 from django.core.management.base import CommandError
 
 directory = Path(sys.argv[1])
-api_mode, projector_mode, catalog_mode = sys.argv[2:]
+api_mode, projector_mode, catalog_mode, recovery_mode, admission, epoch = sys.argv[2:]
+supervisor.settings = SimpleNamespace(
+    AIVISION_NATIVE_TRACE_DELETE_ENABLED=admission == 'on',
+    AIVISION_TRACE_DELETION_EPOCH=epoch,
+)
 original_popen = subprocess.Popen
 def launch(argv):
-    role = 'projector' if argv[-1] == 'maintain_trace_read_model' else (
-        'catalog' if 'sync_model_pricing' in argv else 'api')
+    role = {
+        'maintain_trace_read_model': 'projector',
+        'recover_native_trace_deletions': 'recovery',
+    }.get(argv[-1], 'catalog' if 'sync_model_pricing' in argv else 'api')
     with (directory / 'argv.jsonl').open('a') as stream:
         stream.write(json.dumps(dict(role=role, argv=argv)) + '\n')
     if role == 'api' and api_mode == 'spawn-error':
         raise OSError('fixture API spawn failed')
-    mode = {'api': api_mode, 'projector': projector_mode, 'catalog': catalog_mode}[role]
+    mode = {
+        'api': api_mode, 'projector': projector_mode, 'catalog': catalog_mode,
+        'recovery': recovery_mode,
+    }[role]
     child = original_popen([sys.executable, str(directory / 'child.py'), role, mode, str(directory)])
     deadline = time.monotonic() + 2
     while not (directory / (role + '.jsonl')).exists():
@@ -89,6 +98,7 @@ except CommandError as exc:
 '''
 
 
+@override_settings(AIVISION_NATIVE_TRACE_DELETE_ENABLED=False, AIVISION_TRACE_DELETION_EPOCH="")
 class SupervisorLifecycleTests(SimpleTestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -102,9 +112,15 @@ class SupervisorLifecycleTests(SimpleTestCase):
         path = self.directory / (role + '.jsonl')
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
-    def launch(self, api='normal', projector='normal', catalog='normal'):
+    def launch(
+        self, api='normal', projector='normal', catalog='normal', recovery='normal',
+        admission='off', epoch='',
+    ):
         self.process = subprocess.Popen(
-            [sys.executable, str(self.directory / 'runner.py'), str(self.directory), api, projector, catalog],
+            [
+                sys.executable, str(self.directory / 'runner.py'), str(self.directory),
+                api, projector, catalog, recovery, admission, epoch,
+            ],
             cwd=BACKEND,
             env={**os.environ, 'PYTHONPATH': str(BACKEND)},
             stdout=subprocess.PIPE,
@@ -132,7 +148,7 @@ class SupervisorLifecycleTests(SimpleTestCase):
         self.fail('Supervisor did not start both children')
 
     def assert_children_reaped(self):
-        for role in ('api', 'projector', 'catalog'):
+        for role in ('api', 'projector', 'recovery', 'catalog'):
             events = self.events(role)
             if events:
                 with self.assertRaises(ProcessLookupError, msg=role + ' was not reaped'):
@@ -156,6 +172,39 @@ class SupervisorLifecycleTests(SimpleTestCase):
             '--bind', '127.0.0.1:8123', '--worker-class', 'gthread',
             '--workers', '1', '--threads', '4', '--timeout', '240', '--graceful-timeout', '45',
         ])
+        self.assertNotIn('recovery', recorded)
+
+    def test_recovery_starts_independently_with_admission_or_epoch(self):
+        for admission, epoch in (('on', ''), ('off', 'retained-epoch')):
+            with self.subTest(admission=admission, epoch=epoch):
+                for record in self.directory.glob('*.jsonl'):
+                    record.unlink()
+                self.launch(projector='stubborn', admission=admission, epoch=epoch)
+                self.await_children('projector', 'recovery')
+                recorded = {
+                    entry['role']: entry['argv']
+                    for entry in map(json.loads, (self.directory / 'argv.jsonl').read_text().splitlines())
+                }
+                self.assertEqual(recorded['recovery'], [
+                    sys.executable, str(BACKEND / 'manage.py'), 'recover_native_trace_deletions',
+                ])
+                self.process.send_signal(signal.SIGTERM)
+                output, _ = self.process.communicate(timeout=3)
+                self.assertEqual(self.process.returncode, 0, output)
+                self.assertEqual(self.events('recovery')[1]['signal'], signal.SIGTERM)
+                self.assertEqual(self.events('recovery')[-1]['event'], 'drained')
+                self.assert_children_reaped()
+
+    def test_recovery_child_exit_restarts_all_supervised_services(self):
+        self.launch(recovery='fail', epoch='retained-epoch')
+        self.await_children('api', 'projector', 'recovery')
+        output, _ = self.process.communicate(timeout=3)
+        self.assertNotEqual(self.process.returncode, 0, output)
+        self.assertIn('stopped for supervised restart', output)
+        for role in ('api', 'projector'):
+            self.assertEqual(self.events(role)[1]['signal'], signal.SIGTERM)
+            self.assertEqual(self.events(role)[-1]['event'], 'drained')
+        self.assert_children_reaped()
 
     def test_catalog_exit_or_timeout_leaves_api_and_projector_running(self):
         for mode in ('once', 'fail', 'stubborn'):
@@ -208,7 +257,7 @@ class SupervisorLifecycleTests(SimpleTestCase):
                 self.launch(**{role: 'fail'})
                 output, _ = self.process.communicate(timeout=3)
                 self.assertNotEqual(self.process.returncode, 0, output)
-                self.assertIn('both processes stopped for supervised restart', output)
+                self.assertIn('stopped for supervised restart', output)
                 peer = 'projector' if role == 'api' else 'api'
                 self.assertEqual(self.events(peer)[1]['signal'], signal.SIGTERM)
                 self.assertEqual(self.events(peer)[-1]['event'], 'drained')
@@ -260,7 +309,7 @@ class SupervisorLifecycleTests(SimpleTestCase):
         projector, api, catalog = Child(), Child(exits=True), Child(exits=True)
         previous = {signum: signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGINT)}
         with patch.object(serve_with_projector.subprocess, 'Popen', side_effect=[projector, api, catalog]):
-            with self.assertRaisesMessage(CommandError, 'both processes stopped for supervised restart'):
+            with self.assertRaisesMessage(CommandError, 'stopped for supervised restart'):
                 serve_with_projector.Command().handle(address='0.0.0.0:8001')
         self.assertGreater(projector.wait_timeout, 45)
         self.assertLessEqual(projector.wait_timeout, 50)

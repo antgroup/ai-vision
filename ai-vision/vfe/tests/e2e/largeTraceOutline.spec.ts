@@ -28,6 +28,8 @@ test("large trace loads its complete outline and reads only the selected node", 
       ...trace.semantics!,
       userId: "outline-user",
       tags: ["latest-tag"],
+      output: null,
+      outputState: "cancelled",
     },
     spans: [
       {
@@ -153,6 +155,11 @@ test("large trace loads its complete outline and reads only the selected node", 
       .getByText(uiText(language, "traceContent.indexPartial"))
   ).toBeVisible()
   const root = drawer.getByTestId("native-trace-root")
+  // An older API may classify the absent output in the outline as cancelled.
+  await expect(root).not.toContainText(
+    uiText(language, "traceLabels.outputState")
+  )
+  await expect(root.locator("[data-trace-overview-output]")).toHaveCount(0)
   await expect(root.getByText("outline-user", { exact: true })).toBeVisible()
   await expect(root.getByText("latest-tag", { exact: true })).toBeVisible()
   await expect(root.getByText("previous-tag", { exact: true })).toHaveCount(0)
@@ -1090,6 +1097,8 @@ test("a certified small trace keeps nodes usable while loading complete mode-spe
   await drawer.locator("[data-return-trace]").click()
   gate.resolve()
   await expect(root).toContainText("Enhanced trace answer")
+  await expect(root.locator("[data-trace-overview-output]")).toBeVisible()
+  await expect(root).toContainText(uiText("en-US", "traceLabels.outputState"))
   await expect(
     drawer.getByText(uiText("en-US", "traceLabels.outlineLoaded"))
   ).toHaveCount(0)
@@ -1413,5 +1422,17 @@ test("a late denied download cannot close the reopened trace", async ({
   await expect(drawer.getByTestId("native-span-detail")).toContainText(
     "Enhanced body of ordinary-tool"
   )
-  expect(reads).toHaveLength(3)
+  // Reopening validates the source again before showing the complete preview.
+  expect(
+    reads.map((url) => [
+      url.searchParams.get("allow_outline"),
+      url.searchParams.get("small_preview"),
+    ])
+  ).toEqual([
+    ["1", null],
+    [null, "1"],
+    [null, null], // The first visit's pending download.
+    ["1", null],
+    [null, "1"],
+  ])
 })

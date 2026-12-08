@@ -84,6 +84,7 @@ function setup(sourceSpans = spans, runEffects = false) {
         effects.push(effect)
     },
     useRef: () => ({ current: null }),
+    useId: () => "fixture-trace-detail-read",
   }
   const h = nativeUiHarness({
     react,

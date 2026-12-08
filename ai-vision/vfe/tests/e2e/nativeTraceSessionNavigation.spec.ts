@@ -95,6 +95,50 @@ async function traceListFixture(page: Page) {
 const sessionDrawer = (page: Page) =>
   page.getByRole("dialog", { name: label("traceLabels.sessionDetail") })
 
+test("reopening native Trace detail verifies the source before showing old evidence", async ({
+  page,
+}) => {
+  await traceListFixture(page)
+  await page.goto(listUrl)
+  const rowName = page
+    .getByRole("row")
+    .filter({ hasText: "Review checkout" })
+    .getByText("chat", { exact: true })
+  const drawer = page.getByTestId("native-trace-detail")
+  const evidence = drawer.getByRole("heading", {
+    name: "MCP decision workflow",
+    exact: true,
+  })
+  await rowName.click()
+  await expect(evidence).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(drawer).toBeHidden()
+
+  const { promise: verification, resolve: respondNotFound } =
+    Promise.withResolvers<void>()
+  let verified = false
+  await page.route(
+    `**/signoz/trace/${trace.traceId}/detail?*`,
+    async (route) => {
+      verified = true
+      await verification
+      return route.fulfill({
+        status: 404,
+        json: { code: 3019, message: "Trace not found" },
+      })
+    }
+  )
+  try {
+    await rowName.click()
+    await expect.poll(() => verified).toBe(true)
+    await expect(evidence).toHaveCount(0)
+  } finally {
+    respondNotFound()
+  }
+  await expect(evidence).toHaveCount(0)
+  await expect(drawer.getByTestId("trace-tree-pane")).toHaveCount(0)
+})
+
 test("Session ID column toggles and opens the Session without opening Trace detail", async ({
   page,
 }, info) => {

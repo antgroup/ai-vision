@@ -17,6 +17,14 @@ const monthLabel = "2026-10-01 00:00 ~ 2026-10-31 23:59"
 const presetLabel = "Last 3 hours"
 const summaryKey = "codex.dashboard.summary"
 const summaryPath = `/api/v2/spaces/${guideSpace}/agent-products/Codex/signoz/query`
+const summaryRow = {
+  input_tokens: 100,
+  output_tokens: 20,
+  cache_read_tokens: 0,
+  total_sessions: 1,
+  request_count: 1,
+  active_time_ms: 1000,
+}
 
 async function openReceipt(
   page: Page,
@@ -51,8 +59,11 @@ async function openReceipt(
       summaries.push(body)
       return ok({
         queryKey: body.queryKey,
-        columns: [],
-        rows: [{ input_token_count: 100, output_token_count: 20 }],
+        columns: Object.keys(summaryRow).map((key) => ({
+          key,
+          type: "number",
+        })),
+        rows: [summaryRow],
         meta: { encrypted: false, query_time_ms: 1 },
       })
     }

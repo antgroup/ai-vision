@@ -6,7 +6,9 @@ import * as experimentFilters from "../src/components/diagnose/badcase/historica
 type Query = {
   queryKey: readonly unknown[]
   enabled: boolean
-  queryFn: () => Promise<{ items: { uuid: string }[]; total: number }>
+  queryFn: (context: {
+    signal: AbortSignal
+  }) => Promise<{ items: { uuid: string }[]; total: number }>
 }
 
 function setup(taskUuid?: string) {
@@ -116,7 +118,9 @@ test("fixed Task record history retains older source traces across global time c
     recentWindow,
     { start_time: "2026-10-27 10:00:00", end_time: "2026-10-27 13:00:00" },
   ]) {
-    const result = await h.query(window).queryFn()
+    const result = await h
+      .query(window)
+      .queryFn({ signal: new AbortController().signal })
     assert.deepEqual(
       result.items.map((row) => row.uuid),
       ["old-a", "old-b", "old-c"]
@@ -132,7 +136,9 @@ test("fixed Task record history retains older source traces across global time c
 
 test("ordinary record lists keep the selected source time window", async () => {
   const h = setup()
-  const result = await h.query(recentWindow).queryFn()
+  const result = await h
+    .query(recentWindow)
+    .queryFn({ signal: new AbortController().signal })
   assert.deepEqual(
     result.items.map((row) => row.uuid),
     ["recent"]

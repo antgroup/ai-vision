@@ -744,6 +744,12 @@ If cleanup is interrupted, rerun the same command with the original selectors.
 | `query metric query` | Run a timeseries query (`--sql`, raw SQL). |
 | `query metadata [events\|traces]` | Space/agent metadata and available fields. |
 
+### Native Trace deletion
+
+Use [`aiv trace session-ids` and `aiv trace delete`](docs/query.md#native-trace-deletion)
+to review native Trace IDs and submit one explicit deletion batch to an enabled
+deployment. Use the same saved profile, Space and Agent UUID for both actions.
+
 ### Auth (see [`docs/auth.md`](docs/auth.md))
 
 | Command | What it does |

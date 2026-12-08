@@ -205,3 +205,22 @@ class SandboxLeaseModel(Base):
         Index("idx_sandbox_lease_connection_state", "connection_uuid", "state"),
         Index("idx_sandbox_lease_task_attempt", "task_uuid", "attempt"),
     )
+
+
+class TraceDeletionScopeModel(Base):
+    __tablename__ = "agentlens_trace_deletion_scope"
+
+    space_uuid: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
+class TraceDeletionActivityModel(Base):
+    __tablename__ = "agentlens_trace_deletion_activity"
+
+    space_uuid: Mapped[str] = mapped_column(String(64), primary_key=True)
+    uuid: Mapped[str] = mapped_column(String(128), primary_key=True)
+    agent_uuid: Mapped[str] = mapped_column(String(64), nullable=False)
+    phase: Mapped[str] = mapped_column(String(16), nullable=False)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    manifest_digest: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    affected_task_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    __table_args__ = (Index("idx_trace_deletion_activity", "space_uuid", "phase", "agent_uuid"),)

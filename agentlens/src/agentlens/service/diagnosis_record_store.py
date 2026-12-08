@@ -1,6 +1,7 @@
 import json
 import re
 import time
+from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Any
@@ -13,10 +14,16 @@ from agentlens.domain.diagnosis_record import (
     normalize_record_datetime,
 )
 from agentlens.domain.enums import ExecutionStatus, ReviewStatus, TargetType, Verdict
-from agentlens.domain.errors import ExternalUnavailable
+from agentlens.domain.errors import ExternalUnavailable, NotFound
+from agentlens.domain.trace_source import (
+    SOURCE_REFS_ATTRIBUTE,
+    NativeTraceSource,
+    encode_source_refs,
+)
 from agentlens.infra.antcollector import AntcollectorClient
 from agentlens.infra.signoz.client import SignozClient, SignozQueryError
 from agentlens.infra.signoz.dialect import ColumnDialect, FlatColumnDialect
+from agentlens.service.trace_deletion import NativeTraceDeletion
 
 
 def _strip_prefix(row: dict[str, Any]) -> dict[str, Any]:
@@ -26,6 +33,8 @@ def _strip_prefix(row: dict[str, Any]) -> dict[str, Any]:
 
 def _dict_from_record(r: DiagnosisRecord) -> dict[str, Any]:
     d = asdict(r)
+    if r.source is None:
+        d.pop("source")
     snapshot = d.get("trace_snapshot") or {}
     context = snapshot.pop("context", None)
     if isinstance(context, dict) and context:
@@ -75,7 +84,7 @@ def _promoted_attributes(record: dict[str, Any]) -> dict[str, Any]:
     from agentlens.domain.diagnosis_record import DiagnosisResult, derive_summary, derive_verdict
 
     result = DiagnosisResult(metrics=metrics, execution=execution)
-    return {
+    attributes = {
         # Collector 按 span 属性 space_id 关联到遥测库 space_id 列。
         "space_id": str(record.get("space_uuid") or ""),
         "uuid": str(record.get("uuid", "")),
@@ -96,6 +105,11 @@ def _promoted_attributes(record: dict[str, Any]) -> dict[str, Any]:
         "diagnosed_at": record.get("diagnosed_at") or "",
         "target_created_at": _promoted_target_created_at(record.get("target_created_at")),
     }
+    if "source" in record:
+        attributes[SOURCE_REFS_ATTRIBUTE] = encode_source_refs(
+            [NativeTraceSource(**record["source"])]
+        )
+    return attributes
 
 
 def _legacy_result_metric(result: Any, *, legacy_summary: str) -> Metric:
@@ -212,6 +226,7 @@ def _record_from_row(row: dict[str, Any]) -> DiagnosisRecord:
         exp_ver_id=str(d.get("exp_ver_id") or ""),
         model=str(d.get("model") or ""),
         space_uuid=str(d.get("space_uuid") or ""),
+        source=NativeTraceSource(**d["source"]) if "source" in d else None,
     )
     # Attempt is envelope metadata, not a Domain field.
     rec._attempt = stripped.get("attempt", d.get("attempt", 0))  # type: ignore[attr-defined]
@@ -515,11 +530,13 @@ class DiagnosisRecordStore:
         *,
         table: str,
         dialect: ColumnDialect | None = None,
+        trace_deletion: NativeTraceDeletion | None = None,
     ) -> None:
         self.reader = reader
         self.writer = writer
         self.table = table
         self.dialect = dialect or FlatColumnDialect()
+        self.trace_deletion = trace_deletion
 
     def _c(self, name: str) -> str:
         return self.dialect.col(name)
@@ -918,6 +935,8 @@ class DiagnosisRecordStore:
         return _record_from_row(rows[0]) if rows else None
 
     def write_record(self, record: DiagnosisRecord, *, attempt: int = 0) -> str:
+        if self.trace_deletion:
+            self.trace_deletion.gate.check_publication()
         d = _dict_from_record(record)
         d["attempt"] = attempt
         self.writer.write_span(
@@ -937,6 +956,30 @@ class DiagnosisRecordStore:
         poll_interval_seconds: float = _RECORD_VISIBILITY_POLL_INTERVAL_SECONDS,
     ) -> DiagnosisRecord | None:
         """Write one feedback version and wait until SigNoz returns it."""
+        deletion = self.trace_deletion
+        admission = (
+            deletion.writers(record.space_uuid, [record.source] if record.source else [])
+            if deletion is not None and record.space_uuid
+            else nullcontext()
+        )
+        with admission:
+            if deletion is not None and self.get_record(record.uuid) is None:
+                raise NotFound("diagnosis record source deleted")
+            return self._write_feedback_version(
+                record,
+                attempt=attempt,
+                visibility_timeout_seconds=visibility_timeout_seconds,
+                poll_interval_seconds=poll_interval_seconds,
+            )
+
+    def _write_feedback_version(
+        self,
+        record: DiagnosisRecord,
+        *,
+        attempt: int,
+        visibility_timeout_seconds: float,
+        poll_interval_seconds: float,
+    ) -> DiagnosisRecord | None:
         self.write_record(record, attempt=attempt)
         try:
             flushed = self.writer.force_flush(

@@ -57,6 +57,7 @@ def _out(t: Task) -> TaskOut:
         attempt=t.attempt,
         msg=t.msg,
         stats=stats,
+        source_data_deleted=bool(snapshot.get("source_data_deleted")),
         definition_source=definition_source,
         diagnoser_definitions=definitions,
         gmt_create=t.gmt_create,
