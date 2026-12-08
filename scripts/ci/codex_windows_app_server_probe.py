@@ -122,9 +122,11 @@ try {
         $rules = @($acl.GetAccessRules($true, $true, $sid) | ForEach-Object {
             @{sid=$_.IdentityReference.Value; inherited=$_.IsInherited;
               access=$_.AccessControlType.ToString(); rights=$_.FileSystemRights.ToString();
-              read=[bool]($_.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::ReadData)}
+              read=[bool]($_.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::ReadData);
+              write=[bool]($_.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::WriteData)}
         })
-        @{owner=$acl.GetOwner($sid).Value; protected=$acl.AreAccessRulesProtected; sddl=$acl.Sddl; rules=$rules}
+        @{owner=$acl.GetOwner($sid).Value; group=$acl.GetGroup($sid).Value; protected=$acl.AreAccessRulesProtected;
+          sddl=$acl.Sddl; rules=$rules}
     })
     @{caller=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; entries=$entries} |
         ConvertTo-Json -Compress -Depth 6
@@ -149,7 +151,8 @@ try {
 def assert_private_windows_acls(paths, cwd):
     acl = windows_acls(paths, cwd)
     require(len(acl["entries"]) == len(paths), "Windows credential ACL", "unexpected number of inspected paths")
-    owner_rule = {"sid": acl["caller"], "access": "Allow", "rights": "FullControl", "inherited": False, "read": True}
+    owner_rule = {"sid": acl["caller"], "access": "Allow", "rights": "FullControl",
+                  "inherited": False, "read": True, "write": True}
     for path, entry in zip(paths, acl["entries"], strict=True):
         require(entry["protected"] and entry["owner"] == acl["caller"] and entry["rules"] == [owner_rule],
                 "Windows credential ACL", f"{path.name} is not restricted to the caller")
@@ -169,6 +172,27 @@ def seed_inherited_windows_acls(native, managed, env, cwd):
                     and rule["read"] for rule in entry["rules"]),
                 "Windows ACL fixture", "the synthetic files did not inherit the group read ACE")
     return profile["sddl"]
+
+
+def seed_writable_hook_acls(paths, env, cwd):
+    icacls = Path(env["SYSTEMROOT"]) / "System32/icacls.exe"
+    for path in paths:
+        execute("grant modify on the synthetic hook install", [str(icacls), str(path), "/grant:r",
+                f"*{WINDOWS_BUILTIN_USERS}:M"], env, cwd)
+    entries = windows_acls(paths, cwd)["entries"]
+    require(len(entries) == len(paths), "Windows hook ACL fixture", "unexpected number of inspected paths")
+    for entry in entries:
+        require(any(rule["sid"] == WINDOWS_BUILTIN_USERS and not rule["inherited"] and rule["access"] == "Allow"
+                    and rule["read"] and rule["write"] for rule in entry["rules"]),
+                "Windows hook ACL fixture", "the synthetic artifact lacks an explicit group modify rule")
+
+
+def assert_same_host_acls(paths, original, cwd):
+    current = windows_acls(paths, cwd)["entries"]
+    require(len(original) == len(current) == len(paths), "Windows host config ACL", "unexpected number of inspected files")
+    changes = sorted({field for before, after in zip(original, current, strict=True)
+                      for field in ("owner", "group", "protected", "rules") if before[field] != after[field]})
+    require(not changes, "Windows host config ACL", f"onboarding changed ACL fields {', '.join(changes)}")
 
 
 def seed_existing_registration(native):
@@ -495,6 +519,12 @@ def probe(cli, dist, npm_prefix, desktop_host):
             command = installed_command(native, hook_digest, previous)
             reinstall = [*connect, "--collection-mode", "full"] if npm_prefix is not None else connect
             if npm_prefix is not None:
+                versions = managed / "versions"
+                version_root = versions / f"{version}-{hook_digest[:12]}"
+                version_hooks = version_root / "hooks"
+                hook_paths = (versions, version_root, version_hooks, version_hooks / "cdxhooks.exe")
+                assert_private_windows_acls(hook_paths, root)
+                seed_writable_hook_acls(hook_paths, env, root)
                 collector.token_lifetime = 1
             execute("repeat installer", reinstall, env, root)
             collector.token_lifetime = 3600
@@ -504,9 +534,8 @@ def probe(cli, dist, npm_prefix, desktop_host):
                 backups = tuple(path.with_name(path.name + ".aivision-backup") for path in (ingest, cache))
                 host_backups = tuple(path.with_name(path.name + '.aivision-backup') for path in host_configs)
                 credential_paths = (managed, ingest, cache, *backups, *host_backups)
-                assert_private_windows_acls(credential_paths, root)
-                require(windows_acls(host_configs, root)['entries'] == host_acls,
-                        'Windows credential ACL', 'onboarding changed existing Codex config ACLs')
+                assert_private_windows_acls((*credential_paths, *hook_paths), root)
+                assert_same_host_acls(host_configs, host_acls, root)
                 require(not pending.exists(), "Windows credential ACL", "confirmed install left the pending grant")
             status = json.loads(execute("installer status", [sys.executable, str(PLUGINS / "scripts/connect"),
                 "--status", "--format", "json", "--agent", "codex", *identity], env, root))
@@ -565,6 +594,7 @@ def probe(cli, dist, npm_prefix, desktop_host):
                     "grant_exchanges": collector.counts["exchanges"], "confirmations": collector.counts["confirmations"],
                     "preflight_read_only": True, "credential_verified": True,
                     "private_credential_acls_verified": npm_prefix is not None,
+                    "private_versioned_hook_acls_verified": npm_prefix is not None,
                     "turn_completed": True, "stop_hook_notification_verified": desktop_host is not None}
 
 

@@ -222,7 +222,8 @@ def prepare_windows_config(managed, catalog, base, display_name):
         config = load_native_config(source)
         runtime_files = ('native_config.py', 'hook_runtime.py', 'installation.json') if managed.name == 'codex' else ()
         try:
-            writer = config.prepare_windows_credentials(managed, additional_files=runtime_files)
+            writer = config.prepare_windows_credentials(managed, additional_files=runtime_files,
+                                                        protect_parent=managed.name == 'codex')
         except (OSError, AttributeError, ValueError):
             raise ConnectError(f'{display_name} on Windows requires a private NTFS directory for credentials') from None
         return config, writer, source.read_text(encoding='utf-8')
@@ -934,12 +935,27 @@ def install(args):
     if windows_acl:
         config, atomic_writer, windows_config_source = prepare_windows_config(managed, catalog, base, plugin['name'])
     windows_codex = windows_acl and agent == 'codex'
+    if windows_codex and (not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', entry['version']) or '..' in entry['version']
+                          or not re.fullmatch(r'[a-f0-9]{64}', item['sha256']) or item['target_filename'] != 'cdxhooks.exe'):
+        raise ConnectError('Invalid Windows Codex artifact metadata')
+    version_root = managed / 'versions' / (entry['version'] + '-' + item['sha256'][:12])
+    version_dir = version_root / ('hooks' if windows_codex else plugin.get('package', 'hooks'))
     if windows_codex:
         host_files = {root / name for name in ('config.toml', 'hooks.json')}
         host_backups = {path.with_name(path.name + '.aivision-backup') for path in host_files}
         host_writer = config.WindowsCredentialStore(root)
         for path in host_files | host_backups:
             host_writer.validate(path)
+        hook_store = config.WindowsCredentialStore(version_dir)
+        hook_store.protect(version_root.parent, directory=True)
+        hook_store.protect(version_root, directory=True)
+        created = not hook_store.validate(version_dir, directory=True)
+        hook_store.protect(version_dir, directory=True)
+        hook_path = version_dir / item['target_filename']
+        if hook_store.validate(hook_path):
+            hook_store.protect(hook_path)
+    else:
+        created = not version_dir.exists()
     token, authorization = install_authorization(args, base, managed)
     key = authorization.get('agent_credential') or authorization['space_key']
     if args.space_id and token['space_id'] != args.space_id:
@@ -957,9 +973,6 @@ def install(args):
                      'product':token['agent_product'], 'config_dir':str(root), 'collection_mode': args.collection_mode}
     if authorization.get('agent_credential'):
         save_installation_authorization(managed / 'pending-installation.json', ingest_config, atomic_writer)
-    version_root = managed / 'versions' / (entry['version'] + '-' + item['sha256'][:12])
-    version_dir = version_root / plugin.get('package', 'hooks')
-    created = not version_dir.exists()
     native_runtime = None
     native_runtime_created = False
     confirmed = False
@@ -979,7 +992,11 @@ def install(args):
                 config = load_native_config(support / 'native_config.py')
             artifact = download(item, support / 'artifact', base)
             managed_package_files = None
-            if created or agent == 'minimax-code':
+            if windows_codex:
+                # Replace even a matching legacy binary with the verified bytes. An open
+                # write handle to the old executable cannot modify the replacement.
+                hook_store.atomic_write(hook_path, artifact.read_bytes())
+            elif created or agent == 'minimax-code':
                 version_dir.parent.mkdir(parents=True, exist_ok=True)
                 with tempfile.TemporaryDirectory(dir=version_dir.parent) as staged:
                     staged = Path(staged)
@@ -1072,8 +1089,10 @@ def install(args):
         if not confirmed:
             if native_runtime_created and native_runtime is not None:
                 shutil.rmtree(native_runtime.parent, ignore_errors=True)
-            if created and version_root.exists():
-                shutil.rmtree(version_root)
+            if created:
+                failed_path = version_dir if windows_codex else version_root
+                if failed_path.exists():
+                    shutil.rmtree(failed_path)
             raise
         if not isinstance(error, (OSError, ConnectError)):
             raise
@@ -1272,7 +1291,8 @@ def installation_status(args):
         result['installed'] = artifact_ok and installation.get('agent') == agent
         if not result['installed']:
             result['issues'].append('Installed plugin artifact is missing or damaged')
-        elif agent in ('codex', 'claude-code', 'kimi'):
+        # Windows Codex status reads legacy receipts without executing their hook.
+        elif agent in ('codex', 'claude-code', 'kimi') and not (agent == 'codex' and os.name == 'nt'):
             try:
                 check_binary_runtime(installed)
             except ConnectError as exc:

@@ -35,6 +35,11 @@ def atomic_write(path: Path, content: bytes, mode=0o600):
 class WindowsCredentialStore:
     """Protect a Windows Agent's managed storage before writing credentials."""
 
+    OWNER_GROUP_DACL = 0x00000007
+    PROTECTED_DACL = 0x80000000
+    UNPROTECTED_DACL = 0x20000000
+    DACL_PROTECTED = 0x1000
+
     def __init__(self, managed):
         import ctypes
         from ctypes import wintypes as win
@@ -68,8 +73,6 @@ class WindowsCredentialStore:
         self.create_directory = api(kernel, 'CreateDirectoryW', win.BOOL, win.LPCWSTR, ptr(SecurityAttributes))
         self.open_file = api(kernel, 'CreateFileW', win.HANDLE, win.LPCWSTR, win.DWORD, win.DWORD, pointer,
                              win.DWORD, win.DWORD, win.HANDLE)
-        self.replace_file = api(kernel, 'ReplaceFileW', win.BOOL, win.LPCWSTR, win.LPCWSTR, win.LPCWSTR,
-                                win.DWORD, pointer, pointer)
         self.get_attributes = api(kernel, 'GetFileAttributesW', win.DWORD, win.LPCWSTR)
         self.get_file_info = api(kernel, 'GetFileInformationByHandle', win.BOOL, win.HANDLE, ptr(FileInformation))
         self.close = api(kernel, 'CloseHandle', win.BOOL, win.HANDLE)
@@ -84,6 +87,10 @@ class WindowsCredentialStore:
         self.get_dacl = api(security, 'GetSecurityDescriptorDacl', win.BOOL,
                             pointer, ptr(win.BOOL), ptr(pointer), ptr(win.BOOL))
         self.get_owner = api(security, 'GetSecurityDescriptorOwner', win.BOOL, pointer, ptr(pointer), ptr(win.BOOL))
+        self.get_security = api(security, 'GetSecurityInfo', win.DWORD, win.HANDLE, win.DWORD, win.DWORD,
+                                ptr(pointer), ptr(pointer), ptr(pointer), ptr(pointer), ptr(pointer))
+        self.get_descriptor_control = api(security, 'GetSecurityDescriptorControl', win.BOOL,
+                                          pointer, ptr(win.WORD), win.PDWORD)
         self.set_security = api(security, 'SetSecurityInfo', win.DWORD, win.HANDLE, win.DWORD, win.DWORD,
                                 pointer, pointer, pointer, pointer)
 
@@ -127,6 +134,22 @@ class WindowsCredentialStore:
                 or filesystem.value != 'NTFS' or not flags.value & 0x00000008):  # FILE_PERSISTENT_ACLS
             raise OSError('NTFS with persistent ACLs is required')
 
+    @contextmanager
+    def checked_handle(self, path, access, *, directory=False):
+        ctypes = self.ctypes
+        # OPEN_REPARSE_POINT and BACKUP_SEMANTICS open the object without following a final link.
+        handle = self.open_file(str(path), access, 7, None, 3, 0x02200000, None)
+        if handle == ctypes.c_void_p(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            information = self.file_information()
+            if not self.get_file_info(handle, ctypes.byref(information)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            check_windows_credentials_attributes(information.attributes, information.links, directory)
+            yield handle
+        finally:
+            self.close(handle)
+
     def protect(self, path, *, directory=False):
         ctypes = self.ctypes
         from ctypes import wintypes as win
@@ -143,15 +166,7 @@ class WindowsCredentialStore:
             # MAXIMUM_ALLOWED prevents SetSecurityInfo from propagating the new ACL to existing children.
             # For a file, only request security and attribute access alongside the open temporary write handle.
             access = 0x02000000 if directory else 0x000E0080
-            # OPEN_REPARSE_POINT and BACKUP_SEMANTICS open the directory itself without following a final link.
-            handle = self.open_file(str(path), access, 7, None, 3, 0x02200000, None)
-            if handle == ctypes.c_void_p(-1).value:
-                raise ctypes.WinError(ctypes.get_last_error())
-            try:
-                information = self.file_information()
-                if not self.get_file_info(handle, ctypes.byref(information)):
-                    raise ctypes.WinError(ctypes.get_last_error())
-                check_windows_credentials_attributes(information.attributes, information.links, directory)
+            with self.checked_handle(path, access, directory=directory) as handle:
                 owner = ctypes.c_void_p()
                 dacl = ctypes.c_void_p()
                 present, defaulted = win.BOOL(), win.BOOL()
@@ -163,8 +178,6 @@ class WindowsCredentialStore:
                 error = self.set_security(handle, 1, 0x80000005, owner, None, dacl, None)
                 if error:
                     raise ctypes.WinError(error)
-            finally:
-                self.close(handle)
 
     def validate(self, path, *, directory=False):
         attributes = self.get_attributes(str(path))
@@ -177,6 +190,29 @@ class WindowsCredentialStore:
         links = 1 if directory or attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT else path.lstat().st_nlink
         check_windows_credentials_attributes(attributes, links, directory)
         return True
+
+    def copy_file_acl(self, source, destination):
+        ctypes = self.ctypes
+        from ctypes import wintypes as win
+
+        owner, group, dacl, descriptor = (ctypes.c_void_p() for _ in range(4))
+        flags = self.OWNER_GROUP_DACL
+        with self.checked_handle(source, 0x00020080) as handle:  # READ_CONTROL | FILE_READ_ATTRIBUTES
+            error = self.get_security(handle, 1, flags, ctypes.byref(owner), ctypes.byref(group),
+                                      ctypes.byref(dacl), None, ctypes.byref(descriptor))
+        if error:
+            raise ctypes.WinError(error)
+        try:
+            control, revision = win.WORD(), win.DWORD()
+            if not self.get_descriptor_control(descriptor, ctypes.byref(control), ctypes.byref(revision)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            inheritance = self.PROTECTED_DACL if control.value & self.DACL_PROTECTED else self.UNPROTECTED_DACL
+            with self.checked_handle(destination, 0x000E0080) as handle:
+                error = self.set_security(handle, 1, flags | inheritance, owner, group, dacl, None)
+            if error:
+                raise ctypes.WinError(error)
+        finally:
+            self.free(descriptor)
 
     def atomic_write(self, path, content, mode=0o600, *, preserve_acl=False):
         temporary = None
@@ -192,11 +228,9 @@ class WindowsCredentialStore:
                 self.protect(temporary)
                 stream.write(content)
             if preserve_acl and existing:
-                # Windows replacement preserves the existing file's DACL.
-                if not self.replace_file(str(path), str(temporary), None, 0, None, None):
-                    raise self.ctypes.WinError(self.ctypes.get_last_error())
-            else:
-                os.replace(temporary, path)
+                # Preserve the original ACL on the staged file before the rename.
+                self.copy_file_acl(path, temporary)
+            os.replace(temporary, path)
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
@@ -211,7 +245,7 @@ def check_windows_credentials_attributes(attributes, links, directory):
         raise OSError('Managed credential is not a regular writable file with one link')
 
 
-def prepare_windows_credentials(managed, *, additional_files=()):
+def prepare_windows_credentials(managed, *, additional_files=(), protect_parent=False):
     security = WindowsCredentialStore(managed)
     security.validate(managed.parent, directory=True)
     managed.parent.mkdir(parents=True, exist_ok=True)
@@ -219,11 +253,13 @@ def prepare_windows_credentials(managed, *, additional_files=()):
     security.validate(managed, directory=True)
     names = ('ingest.json', 'ingest-token.json', 'pending-installation.json', *additional_files)
     paths = [managed / name for name in (*names, *(name + '.aivision-backup' for name in names))]
-    existing = [path for path in paths if security.validate(path)]
     security.require_ntfs()
+    if protect_parent:
+        security.protect(managed.parent, directory=True)
     security.protect(managed, directory=True)
-    for path in existing:
-        security.protect(path)
+    for path in paths:
+        if security.validate(path):
+            security.protect(path)
     return security.atomic_write
 
 

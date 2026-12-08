@@ -116,12 +116,16 @@ class StatusTests(unittest.TestCase):
                 request.assert_called_once_with('https://vision.test/openapi/v1/ingest-tokens', {'agent_uuid': 'uuid'}, {'Authorization': 'Bearer aiv-agent-secret'})
                 self.assertNotIn('secret', json.dumps(result))
             self.assertEqual(before, {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in root.rglob('*') if p.is_file()})
-            with patch.object(installer, 'request_data', return_value=token), patch.object(installer, 'check_binary_runtime', side_effect=installer.ConnectError('GLIBC_2.34 unavailable')):
+            with patch.object(installer, 'request_data', return_value=token), patch.object(installer, 'check_binary_runtime', side_effect=installer.ConnectError('GLIBC_2.34 unavailable')) as check:
                 result = installer.installation_status(args)
-                self.assertFalse(result['installed'])
                 self.assertEqual(result['registration'], 'verified')
                 self.assertEqual(result['credential'], 'valid')
-                self.assertIn('GLIBC_2.34 unavailable', result['issues'])
+                if os.name == 'nt':
+                    self.assertTrue(result['installed'])
+                    check.assert_not_called()
+                else:
+                    self.assertFalse(result['installed'])
+                    self.assertIn('GLIBC_2.34 unavailable', result['issues'])
             self.assertEqual(before, {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in root.rglob('*') if p.is_file()})
             args.space_id = 'other'
             with patch.object(installer, 'request_data') as request:
