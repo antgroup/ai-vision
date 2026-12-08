@@ -31,6 +31,10 @@ function installPlatforms(guide: ConfigGuideV2, section: SetupStepsSection) {
     const [cli, action, plugin] = command.trimStart().split(/\s+/, 3)
     return cli === "aiv" && action === "connect" && plugin === guide.plugin_key
   }
+  const linux = section.platforms["macOS/Linux"] ?? section.platforms.Linux
+  if (guide.plugin_key === "codex" && linux && !section.platforms.WSL2) {
+    platforms.push(["WSL2", linux])
+  }
   // Older builtin guides were seeded with only the macOS/Linux command.
   // The aiv connect invocation also works in PowerShell. Keep Unix-only steps out.
   if (windowsCli && !section.platforms.Windows) {
@@ -73,8 +77,14 @@ export function onboardingPlatforms(guide?: ConfigGuideV2) {
       if (name !== "Windows" && hasInstallSteps(config)) unixTargets.add(name)
     }
   }
-  if (!unixTargets.size) unixTargets.add("macOS/Linux")
-  return [...unixTargets, "Windows"]
+  const hasWsl =
+    guide?.plugin_key === "codex" &&
+    (unixTargets.has("macOS/Linux") ||
+      unixTargets.has("Linux") ||
+      unixTargets.has("WSL2"))
+  if (hasWsl) unixTargets.delete("WSL2")
+  if (!unixTargets.size && !hasWsl) unixTargets.add("macOS/Linux")
+  return [...unixTargets, "Windows", ...(hasWsl ? ["WSL2"] : [])]
 }
 
 export function supportsPluginInstallation(
@@ -254,6 +264,15 @@ export function localizeGuideSections(
                       steps: setup.steps.map((step) => ({
                         ...step,
                         title: translate(step.title),
+                        command:
+                          guide.plugin_key === "codex" &&
+                          guide.windows_cli_install === true &&
+                          platform === "Windows"
+                            ? step.command.replace(
+                                /^(\s*)aiv(?=\s+connect\s+codex(?:\s|$))/,
+                                "$1aiv.exe"
+                              )
+                            : step.command,
                       })),
                     },
                   ])

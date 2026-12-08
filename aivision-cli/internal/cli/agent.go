@@ -199,7 +199,7 @@ func cmdAgent(args []string) error {
 		}
 		fmt.Printf("Reported data: %s\n", result.DataDetail)
 		if plugin == "codex" {
-			fmt.Println("Restart Codex and use /hooks to check the hooks' trust status.")
+			fmt.Println("Restart Codex and check hook trust in /hooks (CLI) or Settings > Hooks (App).")
 		}
 	}
 	if !result.Installed || result.Registration != "verified" || result.Credential != "valid" || result.Data == "error" || result.CollectionMode == "unknown" {

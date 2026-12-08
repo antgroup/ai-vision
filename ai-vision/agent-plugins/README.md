@@ -39,7 +39,9 @@ Codex、Claude Code 等 Agent 应用推荐对应的 AI Vision 专用采集插件
 
 接入使用 `aiv connect`，不需要独立的 `aivision` 命令。Python 脚本负责检查、下载、校验和修改配置。生产包不包含独立 replay 插件或 replay 可执行文件。
 
-Codex 的 Windows x64 接入需要 Windows 版 `aiv`、Python 3.11 或更高版本，以及能提供源码安装器和 Windows x64 Codex hook 的 AI Vision 部署。在运行 Codex CLI 或 Codex 桌面应用的 Windows 用户环境中执行市场生成的安装命令。安装器与 Codex 使用相同的 `CODEX_HOME`（默认用户目录下的 `.codex`）；如使用自定义目录，请确保两者指向同一位置。重启 Codex 后按提示信任 hook，并运行新任务确认 Trace。发行版或部署缺少匹配制品时，Windows 接入命令不会显示。
+Codex 在 Windows 上有两种运行方式。使用原生 Codex CLI 或桌面应用时，在 Agent 市场选择 **Windows 原生**，从 PowerShell 运行生成的 `aiv.exe connect codex` 命令。原生接入需要 Windows x64、Python 3.11 或更高版本，以及能提供源码安装器和 Windows x64 Codex hook 的 AI Vision 部署。Codex 在 WSL2 内运行时，选择 **WSL2**，在同一 WSL2 发行版里安装 Linux 版 `aiv` 并运行 `aiv connect codex`。如果使用桌面应用，在设置中把 Agent 运行环境切换为 WSL 后重启应用。
+
+在所选运行环境中，安装器和 Codex 必须使用同一个 `CODEX_HOME`（默认是该环境用户目录下的 `.codex`）。重启 Codex 后按提示信任 hook，并运行新任务确认 Trace。
 
 `aiv connect opencode` 支持 OpenCode 1.x 和 2.4.3 起的 2.x。安装器按 `PATH` 中的宿主版本选择插件入口。升级宿主后请重新运行接入命令并重启 OpenCode；如果部署仍提供没有 2.x 入口的旧插件包，需先更新部署制品。
 

@@ -35,10 +35,10 @@ func connectHelp() string {
 	return `Install telemetry for Codex CLI, Codex App, or MiniMax Code CLI on Windows x64.
 
 Usage:
-  aiv connect <codex|minimax-code> [--profile NAME] [--config-dir DIR]
-              [--collection-mode full|privacy] [--dry-run] [--python PATH]
-  aiv connect <codex|minimax-code> --base-url URL --space-id SPACE_ID --agent-uuid UUID
-              --installation-token TOKEN [--config-dir DIR]
+  aiv.exe connect <codex|minimax-code> [--profile NAME] [--config-dir DIR]
+                  [--collection-mode full|privacy] [--dry-run] [--python PATH]
+  aiv.exe connect <codex|minimax-code> --base-url URL --space-id SPACE_ID --agent-uuid UUID
+                  --installation-token TOKEN [--config-dir DIR]
 
 Requires Python 3.11+ and a deployment serving the source-compatible installer
 and the selected Agent's telemetry artifact. Codex CLI and App share hooks when
@@ -53,8 +53,8 @@ func agentHelp() string {
 	return `Check Codex or MiniMax Code installation, credentials, and recent traces on Windows x64.
 
 Usage:
-  aiv agent status <codex|minimax-code> [--profile NAME] [--config-dir DIR]
-                   [--python PATH] [--format text|json]
+  aiv.exe agent status <codex|minimax-code> [--profile NAME] [--config-dir DIR]
+                       [--python PATH] [--format text|json]
 
 Requires a saved profile and the deployment's source-compatible installer.
 Trace lookup uses the current space and an authorized query SpaceKey.

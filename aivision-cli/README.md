@@ -94,7 +94,8 @@ assets and run these commands from that directory.
 pwsh -File .\install-windows-cli.ps1 -AssetDirectory .
 ```
 
-Open a new terminal and run `aiv --version` to verify the selected release.
+Open a new PowerShell terminal and run `aiv.exe --version` to verify the
+selected release.
 If your execution policy blocks the script, paste the following commands into
 an interactive PowerShell 7 session in the download directory. This portable
 installation uses a new subdirectory. Run the client using the full path the
@@ -135,14 +136,18 @@ folder without modifying Unix shell configuration.
 For native Windows x64 Codex CLI or the installed Codex App, use a current
 Windows client, Python 3.11+, and a deployment serving the source-compatible
 installer and Windows Codex hook. Sign in to AI Vision and select a space, then
-run `aiv connect codex` in Windows PowerShell, or use the Windows command in
-Agent Market. Reopen Codex, review and trust the AI Vision hooks in `/hooks`
+run `aiv.exe connect codex` in Windows PowerShell, or use the **Windows native**
+option in Agent Market. Reopen Codex, review and trust the AI Vision hooks in `/hooks`
 (CLI) or **Settings → Hooks** (App), and run a task.
-Check its Trace in the linked space, or run `aiv agent status codex` for local
-installation and credential checks. CLI and App share hooks when they use the
-same Codex home. Use `--config-dir` when your Codex uses a custom `CODEX_HOME`.
-For Codex sessions running inside WSL2, use the Linux installer from that WSL2
-environment.
+Check its Trace in the linked space. With an AI Vision CLI profile, run
+`aiv.exe agent status codex` for local installation and credential checks.
+CLI and App share hooks when they use the same Codex home. Use `--config-dir`
+when your Codex uses a custom `CODEX_HOME`.
+
+If Codex itself runs in WSL2, select **WSL2** in Agent Market, install the
+Linux client inside the same WSL2 distribution, and run `aiv connect codex`
+there. In the Windows Codex App, select WSL as the Agent environment and
+reopen the app. Its integrated terminal has a separate setting.
 
 MiniMax Code CLI onboarding uses `aiv connect minimax-code` and
 `aiv agent status minimax-code` on Windows x64. It requires a configured

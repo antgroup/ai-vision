@@ -49,13 +49,21 @@ export function OnboardingGuideSections({
     guide.plugin_key === "codex" &&
     guide.windows_cli_install === true
   const checkHost = host && !isWindowsCodex
+  const platformLabels =
+    guide.plugin_key === "codex"
+      ? { Windows: t("agentAccess.cliInstall.windowsNative") }
+      : undefined
   const sections = localizeGuideSections(guide, t, agentName, agentProduct)
   const unixCheckCommand = host
     ? `${AIV_CHECK}\ncommand -v ${host} && ${host} --version`
     : AIV_CHECK
+  const windowsAivCheck =
+    guide.plugin_key === "codex"
+      ? "Get-Command aiv.exe\naiv.exe --version"
+      : WINDOWS_AIV_CHECK
   const windowsCheckCommand = checkHost
-    ? `${WINDOWS_AIV_CHECK}\nGet-Command ${host}\n${host} --version`
-    : WINDOWS_AIV_CHECK
+    ? `${windowsAivCheck}\nGet-Command ${host}\n${host} --version`
+    : windowsAivCheck
   const agentLabel = agentName || agentProduct || guide.plugin_key || host
   const readyText = checkHost
     ? isWindows
@@ -83,6 +91,7 @@ export function OnboardingGuideSections({
           <SetupStepsSection
             platform={platform}
             onPlatformChange={onPlatformChange}
+            platformLabels={platformLabels}
             section={{
               type: "setup_steps",
               title: t("agentAccess.cliInstall.title"),
@@ -128,6 +137,11 @@ export function OnboardingGuideSections({
               {t("agentAccess.cliInstall.codexWindows")}
             </p>
           )}
+          {platform === "WSL2" && guide.plugin_key === "codex" && (
+            <p className="text-sm text-muted-foreground">
+              {t("agentAccess.cliInstall.codexWsl")}
+            </p>
+          )}
           {!readOnly && canInstall && (
             <p className="text-sm text-muted-foreground">{readyText}</p>
           )}
@@ -154,6 +168,7 @@ export function OnboardingGuideSections({
             <SectionRenderer
               key={`${section.type}-${index}-${platform}`}
               section={{ ...section, platforms: { [platform]: setup } }}
+              platformLabels={platformLabels}
             />
           )
         }

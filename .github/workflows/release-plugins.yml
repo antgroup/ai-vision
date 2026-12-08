@@ -150,6 +150,8 @@ jobs:
     name: Codex hook (Windows x64)
     runs-on: windows-2025
     timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v4
         with:

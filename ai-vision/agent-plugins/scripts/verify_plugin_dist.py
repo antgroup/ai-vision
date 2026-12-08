@@ -89,7 +89,7 @@ def verify_glibc(path, maximum):
     if not re.fullmatch(r'[0-9]+\.[0-9]+(?:\.[0-9]+)?', maximum):
         raise ValueError('Invalid maximum glibc version')
     output = subprocess.run(['readelf', '--version-info', '--wide', str(path)],
-                            capture_output=True, text=True, check=True, timeout=30,
+                            capture_output=True, encoding='utf-8', check=True, timeout=30,
                             env={**os.environ, 'LC_ALL': 'C'}).stdout
     versions = set(re.findall(r'\bName: (GLIBC_\S+)', output))
     limit = tuple(map(int, maximum.split('.'))) + (0,)
@@ -105,7 +105,7 @@ def verify_native(path, binary, target):
     if target != (system, arch):
         raise ValueError(f'{path}: native execution requested on the wrong platform')
     result = subprocess.run([str(path.resolve()), '--version'], stdin=subprocess.DEVNULL,
-                            capture_output=True, text=True, check=True, timeout=10)
+                            capture_output=True, encoding='utf-8', check=True, timeout=10)
     if not result.stdout.strip().startswith(binary + ' '):
         raise ValueError(f'{path}: native runtime check did not report the hook version')
 
@@ -123,7 +123,7 @@ def verify(dist, catalog, required, agents=None, require_privacy=False, max_glib
         root = dist / plugin['key']
         if plugin.get('preview') and not agents and not root.exists():
             continue
-        index = json.loads((root / 'latest.json').read_text())
+        index = json.loads((root / 'latest.json').read_text(encoding='utf-8'))
         version = index['version']
         if Path(version).name != version or version in ('.', '..'):
             raise ValueError('Invalid artifact version')
@@ -192,13 +192,13 @@ def main():
         parser.error('--run-native requires --platform')
     required = {tuple(args.platform.split('/'))} if args.platform else PLATFORMS
     try:
-        catalog = json.loads(args.catalog.read_text())
+        catalog = json.loads(args.catalog.read_text(encoding='utf-8'))
         for plugin in catalog:
             if plugin.get('package'):
                 # The install directory key can differ from the npm package's
                 # scoped name (e.g. observ-pi versus @observ/pi).
                 source = args.catalog.parent / plugin['source'] / 'package.json'
-                plugin['package_name'] = json.loads(source.read_text())['name']
+                plugin['package_name'] = json.loads(source.read_text(encoding='utf-8'))['name']
         verify(args.dist, catalog, required, args.agent, args.require_privacy, args.max_glibc, args.run_native)
     except (ValueError, OSError, KeyError, tarfile.TarError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
         parser.exit(1, f'Artifact verification failed: {exc}\n')

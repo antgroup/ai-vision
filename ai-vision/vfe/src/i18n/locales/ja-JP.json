@@ -2901,6 +2901,8 @@
       "checkWindowsRemote": "PowerShell 7 で実行ファイルのパスとバージョンを確認してください",
       "windowsRemoteOnly": "公開されている Windows CLI は既存の AI Vision サーバーに接続できますが、この収集プラグインはインストールできません。Agent が macOS または Linux で動作している場合は、macOS/Linux を選択し、そのホストでインストールコマンドを実行してください。",
       "codexWindows": "Windows x64 では Python 3.11 以降をインストールし、Codex CLI または Codex アプリを使用してください。インストーラーは現在のユーザーの Codex 設定を使います。Codex でも同じ CODEX_HOME を使用してください。インストール後に Codex を再起動し、求められた場合は hook を信頼してください。",
+      "codexWsl": "Codex とインストールコマンドは同じ WSL2 ディストリビューションで実行してください。Codex アプリでは設定で Agent 環境を WSL に切り替え、アプリを再起動します。統合ターミナルの環境は別に設定します。",
+      "windowsNative": "Windows ネイティブ",
       "pathHint": "macOS / Linux の既定のインストール先は ~/.local/bin です。確認コマンドの export は現在のターミナルでのみ有効です。~/.zshrc（zsh）または使用中の Bash の起動ファイルに追加し、新しいターミナルで確認してください。別のインストール先を指定した場合は、インストーラーが出力する export コマンドを使用してください。",
       "pathHintWindows": "Windows の既定のインストール先は `%LOCALAPPDATA%\\AI Vision\\bin` です。インストーラーが現在のユーザーの PATH に追加します。インストール後、新しい PowerShell ターミナルで確認してください。別のディレクトリを指定した場合は手動で PATH に追加してください。",
       "ready": "aiv のパスとバージョンが表示されたら、下のインストールコマンドを生成して実行してください。command not found: aiv と表示される場合は、先に CLI をインストールするか PATH を修正してください。",

@@ -132,7 +132,7 @@ def qualify(archive, installer, *, version):
                 raise ValueError("installed Windows executable does not match the release version")
             if "Windows client" not in run([resolved, "--help"], cwd=root):
                 raise ValueError("Windows executable did not advertise the remote client commands")
-            if "aiv connect <codex|minimax-code>" not in run([resolved, "connect", "codex", "--help"], cwd=root):
+            if "aiv.exe connect <codex|minimax-code>" not in run([resolved, "connect", "codex", "--help"], cwd=root):
                 raise ValueError("Windows executable did not advertise Codex onboarding")
             exercise_auth_and_query(executable, root)
         finally:
