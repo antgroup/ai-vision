@@ -9,6 +9,8 @@ ai-vision/agent-plugins/scripts/connect
   s_f52a4337e589c7::t_90dd4e5e1c679d 1583
 ai-vision/agent-plugins/scripts/native_config.py
   s_f52a4337e589c7::t_0db36c750c94d1 480,482-486,516-519,521-525,530-535
+  s_f52a4337e589c7::t_dae5ba2c94fb77 520
+  s_f52a4337e589c7::t_ec506371d40f5c 526-529
 ai-vision/agent-plugins/scripts/tests/test_onboarding_windows_permissions.py
   s_f52a4337e589c7::t_bbe128e7e4e22b 129-131
   s_f52a4337e589c7::t_a889005c84cacd 132-154
@@ -39,6 +41,9 @@ ai-vision/agent-plugins/scripts/tests/test_onboarding_windows_permissions.py
     "t_b906aeefdf655d": 1,
     "t_bbe128e7e4e22b": 1,
     "t_c99bf3281c3d2e": 1,
+    "t_dae5ba2c94fb77": 28,
+    "t_dd28b7c02891fb": 28,
+    "t_ec506371d40f5c": 28,
     "t_fc48b249efb399": 1
   }
 }
