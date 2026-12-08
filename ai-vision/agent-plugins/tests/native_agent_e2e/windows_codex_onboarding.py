@@ -32,6 +32,7 @@ class SourceOnboardingServer:
         self.installation_token = 'aiv-install-' + secrets.token_hex(12)
         self.agent_credential = 'aiv-agent-' + secrets.token_hex(12)
         self.ingest_token = 'fixture-ingest-' + secrets.token_hex(12)
+        self.reject_confirmation = False
         self._counts = dict(exchanges=0, refreshes=0, confirmations=0, reports=0)
         self._post_requests = 0
         self._spans = []
@@ -153,7 +154,10 @@ class SourceOnboardingServer:
                         else:
                             fixture._counts['refreshes'] += 1
                     if path == fixture.confirm_path:
-                        self.data({'agent_uuid': fixture.agent_uuid, 'space_id': fixture.space_id, 'status': 1})
+                        if fixture.reject_confirmation:
+                            self.send_error(409)
+                        else:
+                            self.data({'agent_uuid': fixture.agent_uuid, 'space_id': fixture.space_id, 'status': 1})
                     else:
                         self.data(fixture._token())
                 else:

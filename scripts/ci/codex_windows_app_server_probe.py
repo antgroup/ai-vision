@@ -279,7 +279,9 @@ def assert_windows_handle_access(path, access, *, directory=False, denied=False)
             f"access mask {access:#x} returned WinError {error}; expected {expected}")
 
 
-def run_with_windows_restricted_token(command, env, cwd):
+def run_with_windows_restricted_token(command, env, cwd, bootstrap_log):
+    from msvcrt import get_osfhandle
+
     class SidAndAttributes(ctypes.Structure):
         _fields_ = [("sid", wintypes.LPVOID), ("attributes", wintypes.DWORD)]
 
@@ -329,14 +331,20 @@ def run_with_windows_restricted_token(command, env, cwd):
         # Disable privileges and make the supplied Administrators SID deny-only.
         require_win32(restrict(parent_token, 1, 1, ctypes.byref(disabled), 0, None, 0, None,
                                ctypes.byref(child_token)), "CreateRestrictedToken")
-        startup = StartupInfo(size=ctypes.sizeof(StartupInfo))
         command_line = ctypes.create_unicode_buffer(subprocess.list2cmdline(command))
         environment = ctypes.create_unicode_buffer(
             "\0".join(f"{key}={env[key]}" for key in sorted(env, key=str.upper)) + "\0")
-        # CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT
-        require_win32(launch(child_token, command[0], command_line, None, None, False, 0x08000400,
-                             ctypes.cast(environment, wintypes.LPVOID), str(cwd), ctypes.byref(startup),
-                             ctypes.byref(process)), "CreateProcessAsUserW")
+        with bootstrap_log.open("wb") as log, open(os.devnull, "rb") as null_input:
+            output_handle = get_osfhandle(log.fileno())
+            input_handle = get_osfhandle(null_input.fileno())
+            os.set_handle_inheritable(output_handle, True)
+            os.set_handle_inheritable(input_handle, True)
+            # STARTF_USESTDHANDLES and CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT.
+            startup = StartupInfo(size=ctypes.sizeof(StartupInfo), flags=0x100, stdin=input_handle,
+                                  stdout=output_handle, stderr=output_handle)
+            require_win32(launch(child_token, command[0], command_line, None, None, True, 0x08000400,
+                                 ctypes.cast(environment, wintypes.LPVOID), str(cwd), ctypes.byref(startup),
+                                 ctypes.byref(process)), "CreateProcessAsUserW")
         wait_result = wait(process.process, 130_000)
         if wait_result == 258:  # WAIT_TIMEOUT
             terminate(process.process, 1)
@@ -382,16 +390,42 @@ def restricted_install_worker(receipt, profile, *direct_command):
 
 
 def run_restricted_fixture(function, receipt, arguments, env, cwd):
-    worker = (
-        "import pathlib, runpy, sys; "
-        "sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent)); "
-        "runpy.run_path(sys.argv[1])[sys.argv[2]](*sys.argv[3:])"
-    )
+    bootstrap = receipt.with_suffix(".py")
+    bootstrap.write_text("""
+import sys
+
+phase = "setup"
+try:
+    import pathlib
+    import runpy
+    sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))
+    phase = "import"
+    module = runpy.run_path(sys.argv[1])
+    phase = "run"
+    module[sys.argv[2]](*sys.argv[3:])
+except Exception as error:
+    # Keep profile paths, process arguments and arbitrary stderr out of CI.
+    print(f"restricted worker {phase}: {type(error).__name__}, "
+          f"errno={getattr(error, 'errno', None)}, winerror={getattr(error, 'winerror', None)}",
+          file=sys.stderr)
+    raise SystemExit(1) from None
+""", encoding="utf-8")
+    bootstrap_log = receipt.with_suffix(".log")
     status = run_with_windows_restricted_token(
-        [sys.executable, "-B", "-c", worker, str(Path(__file__).resolve()), function, str(receipt), *arguments],
-        env, cwd)
+        [sys.executable, "-B", str(bootstrap), str(Path(__file__).resolve()), function, str(receipt), *arguments],
+        env, cwd, bootstrap_log)
     result = receipt.read_text(encoding="utf-8") if receipt.is_file() else "child produced no result"
-    require(status == 0 and result == "success", "non-admin Windows fixture", result)
+    if status or result != "success":
+        output = bootstrap_log.read_text(encoding="utf-8", errors="replace")
+        evidence = re.search(r"^restricted worker (?:setup|import|run): [A-Za-z]+, "
+                             r"errno=(?:[0-9]+|None), winerror=(?:[0-9]+|None)$", output, flags=re.MULTILINE)
+        if evidence:
+            result += f"; {evidence[0]}"
+        elif "Fatal Python error" in output:
+            result += "; Python failed to start"
+        elif output:
+            result += "; worker emitted startup output before reporting"
+        raise RuntimeError(f"non-admin Windows fixture: {result}; child exit {status:#010x}")
 
 
 def check_non_admin_storage_preflight(account_command, home, env, cwd, fixture):
@@ -608,6 +642,51 @@ def check_account_storage_preflight(cli, home, env, cwd, fixture):
     require(list(config_dir.iterdir()) == [config] and config.read_bytes() == initial_config
             and config.stat().st_mtime_ns == config_mtime,
             "account preflight", "preflight changed the saved account profile")
+
+
+def check_unchanged_config_rollback(profile, env, cwd, fixture):
+    profile.mkdir()
+    host_config = profile / "config.toml"
+    original = b"[features]\nhooks = true\n"
+    host_config.write_bytes(original)
+    managed = profile / "aivision/codex"
+    ingest, token, pending = (managed / name for name in (
+        "ingest.json", "ingest-token.json", "pending-installation.json",
+    ))
+    profile_env = {**env, "CODEX_HOME": str(profile)}
+    with fixture:
+        command = direct_source_connect(fixture)
+        dry_run = execute("original configuration preflight", [*command, "--dry-run"], profile_env, cwd)
+        require("Would install Codex" in dry_run and not fixture.post_requests,
+                "Windows installation rollback", "the control profile did not pass read-only preflight")
+        with deny_fixture_access(((profile, "DC"), (host_config, "DE")), env, cwd):
+            assert_windows_handle_access(profile, FILE_ADD_FILE, directory=True)
+            assert_windows_handle_access(profile, FILE_DELETE_CHILD, directory=True, denied=True)
+            assert_windows_handle_access(host_config, DELETE, denied=True)
+            acl = windows_acls((host_config,), cwd)["entries"][0]["sddl"]
+            mtime = host_config.stat().st_mtime_ns
+            dry_run = execute("unchanged protected configuration preflight", [*command, "--dry-run"], profile_env, cwd)
+            require("Would install Codex" in dry_run and not fixture.post_requests and not managed.exists(),
+                    "Windows installation rollback", "preflight tried to replace the unchanged configuration")
+
+            fixture.reject_confirmation = True
+            execute("reject installation confirmation", command, profile_env, cwd,
+                    expected_failure="Server returned HTTP 409")
+            require(fixture.counts["exchanges"] == 1 and fixture.counts["confirmations"] == 1,
+                    "Windows installation rollback", "the installer did not send the authenticated confirmation")
+            require(pending.is_file() and not any(path.exists() for path in (
+                ingest, token, managed / "installation.json", profile / "hooks.json",
+            )), "Windows installation rollback", "failed confirmation left finalized local installation files")
+            assert_private_windows_acls((managed, pending), cwd)
+            require(host_config.read_bytes() == original and host_config.stat().st_mtime_ns == mtime
+                    and windows_acls((host_config,), cwd)["entries"][0]["sddl"] == acl,
+                    "Windows installation rollback", "rollback changed the protected host configuration")
+
+            fixture.reject_confirmation = False
+            execute("retry the previously redeemed installation grant", command, profile_env, cwd)
+            require(fixture.counts["exchanges"] == 1 and fixture.counts["refreshes"] == 1
+                    and fixture.counts["confirmations"] == 2 and ingest.is_file() and token.is_file()
+                    and not pending.exists(), "Windows installation rollback", "retry did not finalize the pending authorization")
 
 
 def check_out_of_tree_status(command, managed, hook, env, cwd):
@@ -923,6 +1002,7 @@ def probe(cli, dist, npm_prefix, desktop_host):
         prompt, reply = f"Reply once with Windows integration marker {token}.", f"Windows Codex probe {token}"
         if npm_prefix is not None:
             check_account_storage_preflight(cli, home, env, root, ReleaseOnboardingServer())
+            check_unchanged_config_rollback(home / "Confirmation rollback profile", env, root, ReleaseOnboardingServer())
         with ReleaseOnboardingServer() as collector, \
                 responses_fixture(LoopbackHTTPServer, prompt, reply) as (model_endpoint, observations):
             identity = ["--base-url", collector.endpoint, "--space-id", collector.space_id,
@@ -1055,6 +1135,7 @@ def probe(cli, dist, npm_prefix, desktop_host):
                     "shared_hook_tree_rejected_before_authorization": npm_prefix is not None,
                     "shared_saved_credentials_rejected_before_authorization": npm_prefix is not None,
                     "readable_saved_credentials_rejected_before_authorization": npm_prefix is not None,
+                    "unchanged_config_rollback_and_retry_verified": npm_prefix is not None,
                     "out_of_tree_hook_status_rejected": npm_prefix is not None,
                     "turn_completed": True, "stop_hook_notification_verified": desktop_host is not None}
 

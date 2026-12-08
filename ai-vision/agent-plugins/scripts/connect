@@ -1579,7 +1579,11 @@ def main():
             install(args)
     except (ConnectError, ValueError, OSError, KeyError) as exc:
         # Never dump response/config objects, which can contain credentials.
-        message = str(exc) if isinstance(exc, ConnectError) else f'Invalid configuration or filesystem error ({type(exc).__name__}); original config preserved'
+        message = str(exc) if isinstance(exc, ConnectError) else f'Invalid configuration or filesystem error ({type(exc).__name__})'
+        if any(note.startswith('Rollback could not restore ') for note in getattr(exc, '__notes__', ())):
+            message = message.rstrip('.') + '. Installation rollback was incomplete. Check the affected configuration before retrying.'
+        elif not isinstance(exc, ConnectError):
+            message += '. Original config preserved.'
         print(f'Installation failed: {message}', file=sys.stderr)
         return 2
     return 0

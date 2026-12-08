@@ -126,3 +126,29 @@ class WindowsCodexWriteAccessTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assert_access_checked(path, ACL_WRITE_ACCESS)
         self.assertEqual({path: (path.read_bytes(), path.stat().st_mtime_ns) for path in paths}, before)
+
+
+class ConfigTransactionRollbackTests(unittest.TestCase):
+    def test_failed_restore_does_not_stop_rollback_or_mask_original_error(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            ingest = root / 'ingest.json'
+            hooks = root / 'hooks.json'
+            for path in (ingest, hooks):
+                path.write_bytes(b'original')
+
+            def atomic_writer(path, content, mode):
+                if path == hooks and content == b'original':
+                    raise PermissionError('configuration became non-replaceable')
+                config.atomic_write(path, content, mode)
+
+            confirmation_error = RuntimeError('installation confirmation failed')
+            with self.assertRaises(RuntimeError) as raised:
+                with config.ConfigTransaction(atomic_writer=atomic_writer) as transaction:
+                    transaction.write(ingest, 'updated')
+                    transaction.write(hooks, 'updated')
+                    raise confirmation_error
+
+            self.assertIs(raised.exception, confirmation_error)
+            self.assertIn('Rollback could not restore hooks.json (PermissionError)', confirmation_error.__notes__)
+            self.assertEqual(ingest.read_bytes(), b'original')

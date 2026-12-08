@@ -513,20 +513,26 @@ class ConfigTransaction:
     def __enter__(self):
         return self
 
+    def rollback(self, error):
+        for path, previous in reversed(self.originals.items()):
+            # Explicit watches also cover changes made by native subprocesses.
+            try:
+                if not path.is_symlink() and self.snapshot(path) == previous:
+                    continue
+            except OSError:
+                # If we cannot inspect the current file, still attempt to restore it.
+                pass
+            try:
+                if previous is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    self.atomic_writer(path, *previous)
+            except Exception as restore_error:
+                error.add_note(f'Rollback could not restore {path.name} ({type(restore_error).__name__})')
+
     def __exit__(self, error_type, error, tb):
         if error_type:
-            for path, previous in reversed(list(self.originals.items())):
-                try:
-                    # A watched native command may edit a path outside write().
-                    # Compare the snapshot so unchanged paths need no write access.
-                    if self.snapshot(path) == previous:
-                        continue
-                    if previous is None:
-                        path.unlink(missing_ok=True)
-                    else:
-                        self.atomic_writer(path, *previous)
-                except OSError as rollback_error:
-                    error.add_note(f"Could not restore {path}: {rollback_error}")
+            self.rollback(error)
         else:
             for path, previous in self.originals.items():
                 if path not in self.removed and previous is not None and path.read_bytes() != previous[0]:
