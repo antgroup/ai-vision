@@ -230,6 +230,43 @@ def assert_same_host_acls(paths, original, cwd):
     require(not changes, "Windows host config ACL", f"onboarding changed ACL fields {', '.join(changes)}")
 
 
+def check_account_storage_preflight(cli, home, env, cwd, fixture):
+    trusted = home / "Fresh account profile"
+    unsafe = home / "Empty shared account profile"
+    unsafe.mkdir()
+    seed_fixture_full_control((unsafe,), env, cwd)
+    acl_snapshot = windows_acls((unsafe,), cwd)["entries"][0]["sddl"]
+    unsafe_mtime = unsafe.stat().st_mtime_ns
+    config_dir = cwd / "Fixture account session"
+    config_dir.mkdir()
+    config = config_dir / "config.json"
+    command = [str(cli), "connect", "codex", "--python", sys.executable]
+
+    with fixture:
+        # The selected account can reach the real provisioning branch if preflight accepts it.
+        profile = {"endpoint": fixture.endpoint, "spaceId": fixture.space_id, "account": {"user_uuid": uuid4().hex},
+                   "cookies": [{"url": fixture.endpoint,
+                                "value": {"Name": "csrftoken", "Value": "fixture-csrf", "Path": "/"}}]}
+        initial_config = json.dumps({"activeProfile": "default", "profiles": {"default": profile}}).encode("utf-8")
+        config.write_bytes(initial_config)
+        config_mtime = config.stat().st_mtime_ns
+        account_env = {**env, "AIVISION_CONFIG_DIR": str(config_dir)}
+        dry_run = execute("fresh trusted account preflight", [*command, "--dry-run"],
+                          {**account_env, "CODEX_HOME": str(trusted)}, cwd)
+        require("Preflight checks passed" in dry_run and not trusted.exists(), "account preflight",
+                "the fresh trusted profile did not pass read-only preflight")
+        execute("reject the empty shared account profile", command, {**account_env, "CODEX_HOME": str(unsafe)}, cwd,
+                expected_failure="Windows Codex requires a private NTFS directory for credentials")
+        require(fixture.post_requests == 0, "account preflight", "preflight sent a server mutation request")
+
+    require(not any(unsafe.iterdir()) and unsafe.stat().st_mtime_ns == unsafe_mtime
+            and windows_acls((unsafe,), cwd)["entries"][0]["sddl"] == acl_snapshot,
+            "account preflight", "preflight changed the shared Codex home")
+    require(list(config_dir.iterdir()) == [config] and config.read_bytes() == initial_config
+            and config.stat().st_mtime_ns == config_mtime,
+            "account preflight", "preflight changed the saved account profile")
+
+
 def seed_existing_registration(native):
     native.mkdir()
     previous = {"type": "command", "command": "cmd /d /c exit 0", "timeout": 5}
@@ -525,6 +562,8 @@ def probe(cli, dist, npm_prefix, desktop_host):
                 "Codex version", "unexpected runtime revision")
         token = uuid4().hex
         prompt, reply = f"Reply once with Windows integration marker {token}.", f"Windows Codex probe {token}"
+        if npm_prefix is not None:
+            check_account_storage_preflight(cli, home, env, root, ReleaseOnboardingServer())
         with ReleaseOnboardingServer() as collector, \
                 responses_fixture(LoopbackHTTPServer, prompt, reply) as (model_endpoint, observations):
             identity = ["--base-url", collector.endpoint, "--space-id", collector.space_id,
@@ -639,6 +678,7 @@ def probe(cli, dist, npm_prefix, desktop_host):
                     "preflight_read_only": True, "credential_verified": True,
                     "private_credential_acls_verified": npm_prefix is not None,
                     "private_versioned_hook_acls_verified": npm_prefix is not None,
+                    "shared_empty_home_rejected_before_account_provisioning": npm_prefix is not None,
                     "shared_hook_tree_rejected_before_authorization": npm_prefix is not None,
                     "shared_saved_credentials_rejected_before_authorization": npm_prefix is not None,
                     "turn_completed": True, "stop_hook_notification_verified": desktop_host is not None}

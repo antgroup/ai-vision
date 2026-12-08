@@ -33,6 +33,7 @@ class SourceOnboardingServer:
         self.agent_credential = 'aiv-agent-' + secrets.token_hex(12)
         self.ingest_token = 'fixture-ingest-' + secrets.token_hex(12)
         self._counts = dict(exchanges=0, refreshes=0, confirmations=0, reports=0)
+        self._post_requests = 0
         self._spans = []
         self._lock = threading.Lock()
         scripts = plugin_root / 'scripts'
@@ -50,6 +51,11 @@ class SourceOnboardingServer:
     def counts(self):
         with self._lock:
             return dict(self._counts)
+
+    @property
+    def post_requests(self):
+        with self._lock:
+            return self._post_requests
 
     @property
     def spans(self):
@@ -109,6 +115,8 @@ class SourceOnboardingServer:
                     self.send_error(404)
 
             def do_POST(self):
+                with fixture._lock:
+                    fixture._post_requests += 1
                 self.connection.settimeout(10)
                 path = urlsplit(self.path).path
                 try:

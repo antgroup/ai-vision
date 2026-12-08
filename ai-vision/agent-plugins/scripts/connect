@@ -233,18 +233,56 @@ def prepare_windows_config(managed, catalog, base, display_name):
     return config, writer, source
 
 
-def check_windows_codex_saved_credentials(root, base, catalog=None):
+def check_windows_codex_saved_credentials(root, base, catalog=None, *, config=None):
     managed = root / 'aivision' / 'codex'
     if any((managed / name).exists() for name in ('ingest.json', 'ingest-token.json', 'pending-installation.json')):
-        if catalog is None:
-            base = validate_url(base)
-            catalog = request_data(base + '/api/public/onboarding/catalog.json')
-        config, _ = fetch_windows_config(catalog, base)
+        if config is None:
+            if catalog is None:
+                base = validate_url(base)
+                catalog = request_data(base + '/api/public/onboarding/catalog.json')
+            config, _ = fetch_windows_config(catalog, base)
         try:
             config.check_windows_saved_credentials(managed)
         except (OSError, AttributeError, ValueError):
             raise ConnectError('Windows Codex requires private saved credential files. Move the unsafe '
                                'AI Vision credential files aside and generate a new installation command.') from None
+
+
+def windows_codex_hook_path(managed, entry, item):
+    version = entry['version']
+    digest = item['sha256']
+    if (not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', version) or '..' in version
+            or not re.fullmatch(r'[a-f0-9]{64}', digest) or item['target_filename'] != 'cdxhooks.exe'):
+        raise ConnectError('Invalid Windows Codex artifact metadata')
+    return managed / 'versions' / (version + '-' + digest[:12]) / 'hooks' / 'cdxhooks.exe'
+
+
+def check_windows_codex_hook_storage(store, hook_path, *, prepare=False):
+    version_dir = hook_path.parent
+    try:
+        for directory in (version_dir.parent.parent, version_dir.parent, version_dir):
+            exists = store.validate(directory, directory=True)
+            if exists:
+                store.require_trusted(directory, directory=True)
+            if prepare:
+                store.protect(directory, directory=True)
+        store.validate(hook_path)
+    except OSError:
+        raise ConnectError('Windows Codex requires private hook directories. Move the existing AI Vision '
+                           'versions directory aside or select a private Codex home, then rerun connect.') from None
+    return not exists
+
+
+def check_windows_codex_preflight(root, base, catalog, entry, item):
+    config, _ = fetch_windows_config(catalog, base)
+    managed = root / 'aivision' / 'codex'
+    try:
+        config.check_windows_codex_storage(managed)
+    except (OSError, AttributeError, ValueError):
+        raise ConnectError('Windows Codex requires a private NTFS directory for credentials') from None
+    check_windows_codex_saved_credentials(root, base, config=config)
+    hook_path = windows_codex_hook_path(managed, entry, item)
+    check_windows_codex_hook_storage(config.WindowsCredentialStore(hook_path.parent), hook_path)
 
 
 def kimi_version_major(version):
@@ -873,7 +911,10 @@ def preflight(args):
     item = platform_download(entry["downloads"])
     windows = platform.system() == 'Windows'
     if windows and agent == 'codex' and not NATIVE_BUILD:
-        check_windows_codex_saved_credentials(root, base, catalog)
+        if getattr(args, 'dry_run', False):
+            check_windows_codex_preflight(root, base, catalog, entry, item)
+        else:
+            check_windows_codex_saved_credentials(root, base, catalog)
     requested = getattr(args, 'collection_mode', None)
     mode, source = (parse_collection_mode(requested), 'argument') if requested is not None else saved_collection_mode(agent, root, args)
     override = collection_mode_environment(agent)
@@ -955,33 +996,19 @@ def install(args):
     if windows_acl:
         config, atomic_writer, windows_config_source = prepare_windows_config(managed, catalog, base, plugin['name'])
     windows_codex = windows_acl and agent == 'codex'
-    if windows_codex and (not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', entry['version']) or '..' in entry['version']
-                          or not re.fullmatch(r'[a-f0-9]{64}', item['sha256']) or item['target_filename'] != 'cdxhooks.exe'):
-        raise ConnectError('Invalid Windows Codex artifact metadata')
-    version_root = managed / 'versions' / (entry['version'] + '-' + item['sha256'][:12])
-    version_dir = version_root / ('hooks' if windows_codex else plugin.get('package', 'hooks'))
     if windows_codex:
+        hook_path = windows_codex_hook_path(managed, entry, item)
+        version_dir = hook_path.parent
         host_files = {root / name for name in ('config.toml', 'hooks.json')}
         host_backups = {path.with_name(path.name + '.aivision-backup') for path in host_files}
         host_writer = config.WindowsCredentialStore(root)
         for path in host_files | host_backups:
             host_writer.validate(path)
         hook_store = config.WindowsCredentialStore(version_dir)
-        try:
-            for directory in (version_root.parent, version_root):
-                if hook_store.validate(directory, directory=True):
-                    hook_store.require_trusted(directory, directory=True)
-                hook_store.protect(directory, directory=True)
-            created = not hook_store.validate(version_dir, directory=True)
-            if not created:
-                hook_store.require_trusted(version_dir, directory=True)
-            hook_store.protect(version_dir, directory=True)
-            hook_path = version_dir / item['target_filename']
-            hook_store.validate(hook_path)
-        except OSError:
-            raise ConnectError('Windows Codex requires private hook directories. Move the existing AI Vision '
-                               'versions directory aside or select a private Codex home, then rerun connect.') from None
+        created = check_windows_codex_hook_storage(hook_store, hook_path, prepare=True)
     else:
+        version_root = managed / 'versions' / (entry['version'] + '-' + item['sha256'][:12])
+        version_dir = version_root / plugin.get('package', 'hooks')
         created = not version_dir.exists()
     token, authorization = install_authorization(args, base, managed)
     key = authorization.get('agent_credential') or authorization['space_key']

@@ -134,14 +134,14 @@ class WindowsCredentialStore:
         finally:
             self.free(descriptor)
 
-    def require_ntfs(self):
+    def require_ntfs(self, path):
         ctypes = self.ctypes
         from ctypes import wintypes as win
 
         volume = ctypes.create_unicode_buffer(1024)
         filesystem = ctypes.create_unicode_buffer(32)
         flags = win.DWORD()
-        if (not self.volume_path(str(self.managed.parent), volume, len(volume))
+        if (not self.volume_path(str(path), volume, len(volume))
                 or not self.volume_info(volume, None, 0, None, None, ctypes.byref(flags), filesystem, len(filesystem))
                 or filesystem.value != 'NTFS' or not flags.value & 0x00000008):  # FILE_PERSISTENT_ACLS
             raise OSError('NTFS with persistent ACLs is required')
@@ -263,12 +263,16 @@ class WindowsCredentialStore:
 
     def require_trusted_profile(self):
         profile = self.managed.parent.parent
-        for ancestor in reversed(profile.parents):
-            self.require_trusted(ancestor, directory=True, ancestor=True)
-        self.require_trusted(profile, directory=True)
-        self.require_trusted(self.managed.parent, directory=True)
-        if self.validate(self.managed, directory=True):
-            self.require_trusted(self.managed, directory=True)
+        ancestors = profile.parents
+        existing = None
+        for path in (*reversed(ancestors), profile, self.managed.parent, self.managed):
+            if not self.validate(path, directory=True):
+                break
+            self.require_trusted(path, directory=True, ancestor=path in ancestors)
+            existing = path
+        if existing is None:
+            raise OSError('Could not find an existing Windows profile volume')
+        return existing
 
     def atomic_write(self, path, content, mode=0o600, *, preserve_acl=False):
         temporary = None
@@ -304,6 +308,11 @@ def check_windows_credentials_attributes(attributes, links, directory):
 WINDOWS_CREDENTIAL_FILES = ('ingest.json', 'ingest-token.json', 'pending-installation.json')
 
 
+def check_windows_codex_storage(managed):
+    store = WindowsCredentialStore(managed)
+    store.require_ntfs(store.require_trusted_profile())
+
+
 def check_windows_saved_credentials(managed):
     store = WindowsCredentialStore(managed)
     store.require_trusted_profile()
@@ -321,7 +330,7 @@ def prepare_windows_credentials(managed, *, additional_files=(), protect_parent=
     security.validate(managed, directory=True)
     names = (*WINDOWS_CREDENTIAL_FILES, *additional_files)
     paths = [managed / name for name in (*names, *(name + '.aivision-backup' for name in names))]
-    security.require_ntfs()
+    security.require_ntfs(managed.parent)
     if protect_parent:
         security.require_trusted_profile()
         for path in paths:
