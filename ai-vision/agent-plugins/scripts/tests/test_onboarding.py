@@ -65,6 +65,36 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(original.read_bytes(), b'{"untouched": true}\n')
             self.assertFalse(new.exists())
 
+    def test_failed_confirmation_skips_unchanged_nonreplaceable_host_config(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            host = (root / 'config.toml').resolve()
+            ingest = root / 'ingest.json'
+            token = root / 'ingest-token.json'
+            hooks = root / 'hooks.json'
+            original = '[features]\nhooks = true\n'
+            host.write_bytes(original.encode())
+            ingest.write_bytes(b'original credential')
+            hooks.write_bytes(b'original hooks')
+
+            def writer(path, content, mode):
+                if path == host:
+                    raise PermissionError('host file cannot be replaced')
+                config.atomic_write(path, content, mode)
+
+            with self.assertRaisesRegex(RuntimeError, 'confirmation failed'):
+                with config.ConfigTransaction(atomic_writer=writer) as tx:
+                    tx.write(ingest, 'new credential', private=True)
+                    tx.write(token, 'new token', private=True)
+                    tx.watch(hooks)
+                    hooks.write_bytes(b'changed by host command')
+                    tx.write(host, original)
+                    raise RuntimeError('confirmation failed')
+            self.assertEqual(host.read_bytes(), original.encode())
+            self.assertEqual(ingest.read_bytes(), b'original credential')
+            self.assertEqual(hooks.read_bytes(), b'original hooks')
+            self.assertFalse(token.exists())
+
     def test_invalid_config_is_never_replaced(self):
         with tempfile.TemporaryDirectory() as temp:
             file=Path(temp)/'settings.json';file.write_text('{invalid')

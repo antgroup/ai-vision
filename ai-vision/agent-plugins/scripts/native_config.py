@@ -477,10 +477,17 @@ class ConfigTransaction:
         self.removed = set()
         self.atomic_writer = atomic_writer or atomic_write
 
+    @staticmethod
+    def snapshot(path: Path):
+        try:
+            return path.read_bytes(), stat.S_IMODE(path.stat().st_mode)
+        except FileNotFoundError:
+            return None
+
     def watch(self, path: Path):
         path = path.resolve()
         if path not in self.originals:
-            self.originals[path] = (path.read_bytes(), stat.S_IMODE(path.stat().st_mode)) if path.exists() else None
+            self.originals[path] = self.snapshot(path)
 
     def write(self, path: Path, content: str, private=False):
         path = path.resolve()
@@ -509,10 +516,17 @@ class ConfigTransaction:
     def __exit__(self, error_type, error, tb):
         if error_type:
             for path, previous in reversed(list(self.originals.items())):
-                if previous is None:
-                    path.unlink(missing_ok=True)
-                else:
-                    self.atomic_writer(path, *previous)
+                try:
+                    # A watched native command may edit a path outside write().
+                    # Compare the snapshot so unchanged paths need no write access.
+                    if self.snapshot(path) == previous:
+                        continue
+                    if previous is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        self.atomic_writer(path, *previous)
+                except OSError as rollback_error:
+                    error.add_note(f"Could not restore {path}: {rollback_error}")
         else:
             for path, previous in self.originals.items():
                 if path not in self.removed and previous is not None and path.read_bytes() != previous[0]:
