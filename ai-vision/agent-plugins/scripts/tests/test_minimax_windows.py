@@ -48,16 +48,21 @@ class MiniMaxWindowsTests(unittest.TestCase):
                     installer.preflight(args)
 
     def test_acl_failure_does_not_redeem_the_installation_grant(self):
-        args = SimpleNamespace(dry_run=False, agent_uuid="00000000-0000-0000-0000-000000000001")
-        pin = ("minimax-code", "http://localhost", {}, {}, {"host_version": "0.7.2"}, Path.cwd(), {})
-        with (patch.object(installer.platform, "system", return_value="Windows"),
-              patch.object(installer, "preflight", return_value=pin),
-              patch.object(installer, "prepare_minimax_windows_credentials",
-                           side_effect=installer.ConnectError("ACL not available")),
-              patch.object(installer, "install_authorization") as redeem):
-            with self.assertRaisesRegex(installer.ConnectError, "ACL not available"):
-                installer.install(args)
-            redeem.assert_not_called()
+        for agent in ("minimax-code", "codex"):
+            args = SimpleNamespace(dry_run=False, agent_uuid="00000000-0000-0000-0000-000000000001")
+            plugin = {"host_version": "fixture", "host": "fixture", "name": agent}
+            pin = (agent, "http://localhost", {}, {}, plugin, Path.cwd(), {})
+            with (self.subTest(agent=agent),
+                  patch.object(installer.platform, "system", return_value="Windows"),
+                  patch.object(installer, "preflight", return_value=pin),
+                  patch.object(installer, "run", return_value="fixture"),
+                  patch.object(installer, "download_support", return_value=SCRIPTS / "native_config.py"),
+                  patch.object(installer, "load_native_config", return_value=config),
+                  patch.object(config, "prepare_windows_credentials", side_effect=OSError("ACL not available")),
+                  patch.object(installer, "install_authorization") as redeem):
+                with self.assertRaisesRegex(installer.ConnectError, "private NTFS directory"):
+                    installer.install(args)
+                redeem.assert_not_called()
 
     def test_resolves_the_official_release_pointer_and_uses_its_node_runtime(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -175,7 +180,7 @@ $rules = @($acl.GetAccessRules($true, $true, $type) | ForEach-Object {
             ingest.write_text('{"fixture": "old"}', encoding="utf8")
             pending = managed / "pending-installation.json"
             token = managed / "ingest-token.json"
-            write = installer.prepare_minimax_windows_credentials(managed)
+            write = config.prepare_windows_credentials(managed)
             self.assert_private(managed)
             self.assert_private(ingest)
             installer.save_installation_authorization(pending, {"fixture": "pending"}, write)
@@ -202,15 +207,15 @@ $rules = @($acl.GetAccessRules($true, $true, $type) | ForEach-Object {
             external.write_text("unrelated", encoding="utf8")
             acl = self.read_acl(external)
             os.link(external, managed / "ingest.json")
-            with self.assertRaisesRegex(installer.ConnectError, "private NTFS directory"):
-                installer.prepare_minimax_windows_credentials(managed)
+            with self.assertRaisesRegex(OSError, "one link"):
+                config.prepare_windows_credentials(managed)
             self.assertEqual(self.read_acl(external), acl)
 
     def test_creates_private_directory_and_refuses_a_managed_junction(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             managed = root / "aivision" / "minimax-code"
-            installer.prepare_minimax_windows_credentials(managed)
+            config.prepare_windows_credentials(managed)
             self.assert_private(managed)
             managed.rmdir()
             external = root / "unrelated"
@@ -223,8 +228,8 @@ $rules = @($acl.GetAccessRules($true, $true, $type) | ForEach-Object {
                 "-Target $env:AIVISION_MINIMAX_TEST_ACL_TARGET | Out-Null",
             ], env={**os.environ, "AIVISION_MINIMAX_TEST_ACL_PATH": str(managed),
                     "AIVISION_MINIMAX_TEST_ACL_TARGET": str(external)}, check=True, timeout=15)
-            with self.assertRaisesRegex(installer.ConnectError, "private NTFS directory"):
-                installer.prepare_minimax_windows_credentials(managed)
+            with self.assertRaisesRegex(OSError, "reparse point"):
+                config.prepare_windows_credentials(managed)
             self.assertEqual(self.read_acl(external), acl)
 
 

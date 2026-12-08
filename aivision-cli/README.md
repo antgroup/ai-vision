@@ -142,7 +142,8 @@ option in Agent Market. Reopen Codex, review and trust the AI Vision hooks in `/
 Check its Trace in the linked space. With an AI Vision CLI profile, run
 `aiv.exe agent status codex` for local installation and credential checks.
 CLI and App share hooks when they use the same Codex home. Use `--config-dir`
-when your Codex uses a custom `CODEX_HOME`.
+when your Codex uses a custom `CODEX_HOME`. Keep the Windows Codex home on
+NTFS so the installer can restrict managed credentials to your Windows user.
 
 If Codex itself runs in WSL2, select **WSL2** in Agent Market, install the
 Linux client inside the same WSL2 distribution, and run `aiv connect codex`

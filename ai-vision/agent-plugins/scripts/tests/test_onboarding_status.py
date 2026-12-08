@@ -94,6 +94,7 @@ class StatusTests(unittest.TestCase):
             binary = managed / 'cdxhooks'
             self.enterContext(executable_fixture(binary, 'print("cdxhooks test")\n'))
             (managed / 'hook_runtime.py').write_text('runtime')
+            (managed / 'native_config.py').touch()
             saved = {'base_url': 'https://vision.test', 'space_id': 'space', 'agent_uuid': 'uuid', 'agent': 'codex',
                      'product': 'Codex', 'agent_credential': 'aiv-agent-secret'}
             (managed / 'ingest.json').write_text(json.dumps(saved))

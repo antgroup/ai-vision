@@ -37,6 +37,7 @@ CODEX_ARCHIVE = f"https://registry.npmjs.org/@openai/codex/-/codex-{CODEX_VERSIO
 CODEX_ARCHIVE_SHA512 = "mtEih+wFTZwiWqY+zpuf7PIknEDUUAob5s3Cr5uRu4YeNYUZr9kJrNEZGLmYLs23gUj4Xu4kja1MpKiEr7DlEQ=="
 CODEX_MEMBER = "package/vendor/x86_64-pc-windows-msvc/bin/codex.exe"
 REGISTRATION_EVENTS = ("UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd")
+WINDOWS_BUILTIN_USERS = "S-1-5-32-545"
 
 
 def require(condition, stage, reason):
@@ -97,12 +98,62 @@ def isolated_env(root, home, native, cli_dir):
     return env
 
 
-def execute(stage, command, env, cwd):
+def execute(stage, command, env, cwd, *, expected_failure=None):
     result = subprocess.run(command, env=env, cwd=cwd, capture_output=True,
                             encoding="utf-8", errors="replace", timeout=60)
     # Avoid replaying application output or scoped fixture credentials.
-    require(result.returncode == 0, stage, f"process exited {result.returncode}")
+    if expected_failure is None:
+        require(result.returncode == 0, stage, f"process exited {result.returncode}")
+    else:
+        require(result.returncode != 0 and expected_failure in result.stderr,
+                stage, "expected the explicit fixture rejection")
     return result.stdout
+
+
+def windows_acls(paths, env, cwd):
+    powershell = Path(env["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    script = """
+$ErrorActionPreference = 'Stop'
+$sid = [System.Security.Principal.SecurityIdentifier]
+$entries = @(foreach ($path in (ConvertFrom-Json $env:AIV_CODEX_ACL_PATHS)) {
+    $acl = Get-Acl -LiteralPath $path
+    $rules = @($acl.GetAccessRules($true, $true, $sid) | ForEach-Object {
+        @{sid=$_.IdentityReference.Value; inherited=$_.IsInherited;
+          access=$_.AccessControlType.ToString(); rights=$_.FileSystemRights.ToString();
+          read=[bool]($_.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::ReadData)}
+    })
+    @{owner=$acl.GetOwner($sid).Value; protected=$acl.AreAccessRulesProtected; sddl=$acl.Sddl; rules=$rules}
+})
+@{caller=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; entries=$entries} |
+    ConvertTo-Json -Compress -Depth 6
+"""
+    return json.loads(execute("inspect Windows ACL", [str(powershell), "-NoProfile", "-NonInteractive", "-Command", script],
+                              {**env, "AIV_CODEX_ACL_PATHS": json.dumps([str(path) for path in paths])}, cwd))
+
+
+def assert_private_windows_acls(paths, env, cwd):
+    acl = windows_acls(paths, env, cwd)
+    require(len(acl["entries"]) == len(paths), "Windows credential ACL", "unexpected number of inspected paths")
+    owner_rule = {"sid": acl["caller"], "access": "Allow", "rights": "FullControl", "inherited": False, "read": True}
+    for path, entry in zip(paths, acl["entries"], strict=True):
+        require(entry["protected"] and entry["owner"] == acl["caller"] and entry["rules"] == [owner_rule],
+                "Windows credential ACL", f"{path.name} is not restricted to the caller")
+
+
+def seed_inherited_windows_acls(native, managed, env, cwd):
+    icacls = Path(env["SYSTEMROOT"]) / "System32/icacls.exe"
+    execute("grant inherited read on synthetic profile", [str(icacls), str(native), "/grant:r",
+            f"*{WINDOWS_BUILTIN_USERS}:(OI)(CI)RX"], env, cwd)
+    managed.mkdir(parents=True)
+    # The preexisting file carries a placeholder and has no authorization data.
+    seed = managed / "ingest.json"
+    seed.write_text('{"fixture": "existing configuration"}\n', encoding="utf-8")
+    profile, directory, legacy = windows_acls((native, managed, seed), env, cwd)["entries"]
+    for entry in (directory, legacy):
+        require(any(rule["sid"] == WINDOWS_BUILTIN_USERS and rule["inherited"] and rule["access"] == "Allow"
+                    and rule["read"] for rule in entry["rules"]),
+                "Windows ACL fixture", "the synthetic files did not inherit the group read ACE")
+    return profile["sddl"]
 
 
 def seed_existing_registration(native):
@@ -373,11 +424,15 @@ def probe(cli, dist, npm_prefix, desktop_host):
             super().__init__(PLUGINS, hook)
             require(self.version == version, "release manifest", "runtime and manifest versions differ")
             self.artifact_path = f"{PUBLIC}/plugins/codex/{version}/{filename}"
+            self.token_lifetime = 3600
 
         def _catalog(self):
             catalog = super()._catalog()
             catalog["agents"][0]["downloads"] = [{**download, "url": self.endpoint + self.artifact_path}]
             return catalog
+
+        def _token(self):
+            return {**super()._token(), "expires_in": self.token_lifetime}
 
     with tempfile.TemporaryDirectory(prefix="AIV Codex Server ", ignore_cleanup_errors=True) as temp:
         root = Path(temp).resolve()
@@ -385,7 +440,7 @@ def probe(cli, dist, npm_prefix, desktop_host):
         workspace.mkdir()
         home = root / "User profile"
         home.mkdir()
-        native = home / ".codex"
+        native = home / ("Shared Codex profile" if npm_prefix is not None else ".codex")
         env = isolated_env(root, home, native, npm_prefix)
         host = npm_codex(npm_prefix, root, env) if npm_prefix else desktop_host.resolve(strict=True)
         host_version = execute("official Windows Codex version", [str(host), "--version"], env, root).strip()
@@ -404,11 +459,40 @@ def probe(cli, dist, npm_prefix, desktop_host):
             require("Preflight checks passed" in preflight and not native.exists() and not any(collector.counts.values()),
                     "installer preflight", "preflight did not remain read-only")
             previous = seed_existing_registration(native)
-            execute("installer", connect, env, root)
+            managed = native / "aivision/codex"
+            ingest, cache, pending = (managed / name for name in (
+                "ingest.json", "ingest-token.json", "pending-installation.json",
+            ))
+            if npm_prefix is not None:
+                profile_sddl = seed_inherited_windows_acls(native, managed, env, root)
+                host_configs = (native / 'config.toml', native / 'hooks.json')
+                host_acls = windows_acls(host_configs, env, root)['entries']
+                # A failed artifact check happens after the synthetic grant is
+                # saved but before installation confirmation removes the pending file.
+                collector.hook = b"fixture that fails artifact validation"
+                execute("interrupted fixture installer", connect, env, root, expected_failure="Artifact checksum mismatch")
+                collector.hook = hook.read_bytes()
+                require(collector.counts["exchanges"] == 1 and not collector.counts["confirmations"],
+                        "Windows credential ACL", "fixture did not leave a recoverable pending grant")
+                assert_private_windows_acls((managed, ingest, pending), env, root)
+            first_install = [*connect, "--collection-mode", "privacy"] if npm_prefix is not None else connect
+            execute("installer", first_install, env, root)
             command = installed_command(native, hook_digest, previous)
-            execute("repeat installer", connect, env, root)
+            reinstall = [*connect, "--collection-mode", "full"] if npm_prefix is not None else connect
+            if npm_prefix is not None:
+                collector.token_lifetime = 1
+            execute("repeat installer", reinstall, env, root)
+            collector.token_lifetime = 3600
             require(installed_command(native, hook_digest, previous) == command,
                     "repeat installer", "reinstall changed the managed launcher")
+            if npm_prefix is not None:
+                backups = tuple(path.with_name(path.name + ".aivision-backup") for path in (ingest, cache))
+                host_backups = tuple(path.with_name(path.name + '.aivision-backup') for path in host_configs)
+                credential_paths = (managed, ingest, cache, *backups, *host_backups)
+                assert_private_windows_acls(credential_paths, env, root)
+                require(windows_acls(host_configs, env, root)['entries'] == host_acls,
+                        'Windows credential ACL', 'onboarding changed existing Codex config ACLs')
+                require(not pending.exists(), "Windows credential ACL", "confirmed install left the pending grant")
             status = json.loads(execute("installer status", [sys.executable, str(PLUGINS / "scripts/connect"),
                 "--status", "--format", "json", "--agent", "codex", *identity], env, root))
             require(status["installed"] and status["registration"] == "verified" and status["credential"] == "valid",
@@ -426,6 +510,10 @@ def probe(cli, dist, npm_prefix, desktop_host):
                 + 'wire_api = "responses"\nrequires_openai_auth = false\nsupports_websockets = false\n'
                 + "request_max_retries = 0\nstream_max_retries = 0\n", encoding="utf-8",
             )
+            if npm_prefix is not None:
+                require(json.loads(cache.read_text(encoding="utf-8"))["valid_until"] < time.time() + 60,
+                        "Windows credential ACL", "fixture cache will not require refresh on the next hook")
+                refreshes_before_turn = collector.counts["refreshes"]
             if desktop_host is not None:
                 thread = app_server_turn(host, workspace, native, env, command, prompt, reply)
             else:
@@ -447,6 +535,13 @@ def probe(cli, dist, npm_prefix, desktop_host):
                     break
                 time.sleep(0.1)
             require(len(matched) == 1, "authenticated OTLP", "expected one Trace for the Codex thread and marker")
+            if npm_prefix is not None:
+                refreshed = json.loads(cache.read_text(encoding="utf-8"))
+                require(collector.counts["refreshes"] > refreshes_before_turn and refreshed["valid_until"] > time.time() + 60,
+                        "Windows credential ACL", "the real Codex hook did not persist a fresh token")
+                assert_private_windows_acls(credential_paths, env, root)
+                require(windows_acls((native,), env, root)["entries"][0]["sddl"] == profile_sddl,
+                        "Windows credential ACL", "onboarding changed permissions on the shared profile")
             return {"codex_version": detected[1], "codex_runtime_sha256": sha256(host),
                     "codex_cli_on_path": npm_prefix is not None, "codex_hook_sha256": hook_digest,
                     "codex_hook_version": version,
@@ -454,6 +549,7 @@ def probe(cli, dist, npm_prefix, desktop_host):
                     "trace_count": len(matched), "provider": "loopback-responses",
                     "grant_exchanges": collector.counts["exchanges"], "confirmations": collector.counts["confirmations"],
                     "preflight_read_only": True, "credential_verified": True,
+                    "private_credential_acls_verified": npm_prefix is not None,
                     "turn_completed": True, "stop_hook_notification_verified": desktop_host is not None}
 
 
