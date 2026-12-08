@@ -133,6 +133,7 @@ class TraceContentMatchingTests(SimpleTestCase):
         cases = (
             (decision, []),
             ({**decision, "gen_ai.input.messages": '[{"role":"user","content":"Hello"}]'}, ["conversation"]),
+            ({**decision, "gen_ai.input.messages": json.dumps(json.dumps(trace_input))}, []),
             ({"gen_ai.operation.name": "chat"}, ["conversation"]),
             ({"gen_ai.operation.name": "execute_tool", "openinference.span.kind": "LLM"}, []),
             ({"langfuse.trace.input": [{"role": "user", "content": "Hello"}]}, ["conversation"]),

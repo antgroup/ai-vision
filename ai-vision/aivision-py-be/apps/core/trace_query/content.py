@@ -364,7 +364,8 @@ def _operation_types(observation: dict, attrs: dict, io_values: dict, *,
 
     def chat_values():
         for direction in ("input", "output"):
-            yield _decode_envelope(io_values.get(direction))
+            value = io_values.get(direction)
+            yield value if native else _decode_envelope(value)
             if drawer_evidence:
                 yield _decode_envelope(attrs.get(f"langfuse.trace.{direction}"))
 
