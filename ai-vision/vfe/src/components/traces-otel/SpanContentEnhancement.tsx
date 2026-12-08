@@ -322,16 +322,15 @@ function InjectedMemoryMessages({ messages }: { messages: ContentMessage[] }) {
 function History({
   messages,
   label,
-  reversible = false,
+  sort,
 }: {
   messages: ContentMessage[]
   label: string
-  reversible?: boolean
+  sort?: { newestFirst: boolean; toggle: () => void }
 }) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const [visible, setVisible] = useState(5)
-  const [newestFirst, setNewestFirst] = useState(false)
   if (!messages.length) return null
   return (
     <details
@@ -344,22 +343,22 @@ function History({
       </summary>
       {expanded && (
         <div className="mt-3 space-y-4">
-          {reversible && messages.length > 1 && (
+          {sort && messages.length > 1 && (
             <Button
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setNewestFirst((value) => !value)}
+              onClick={sort.toggle}
             >
               <ArrowDownUp aria-hidden="true" />
               {t(
-                newestFirst
+                sort.newestFirst
                   ? "spanContent.showOldestInputFirst"
                   : "spanContent.showNewestInputFirst"
               )}
             </Button>
           )}
-          {(reversible && newestFirst
+          {(sort?.newestFirst
             ? messages.slice(-visible).reverse()
             : messages.slice(0, visible)
           ).map((message) => (
@@ -554,6 +553,8 @@ export function SpanContentEnhancement({
   const { t } = useTranslation()
   const active = useContext(TraceEnhancedVisibility) !== false
   const isConversation = model.kind === "conversation"
+  // The Input disclosure unmounts its history when it closes.
+  const [newestInputFirst, setNewestInputFirst] = useState(false)
   const memoryMessages =
     active && model.kind === "conversation"
       ? model.inputHistory.filter(
@@ -590,8 +591,11 @@ export function SpanContentEnhancement({
                     <InjectedMemoryMessages messages={memoryMessages} />
                   )}
                   <History
-                    reversible
                     messages={otherInputHistory}
+                    sort={{
+                      newestFirst: newestInputFirst,
+                      toggle: () => setNewestInputFirst((value) => !value),
+                    }}
                     label={t("spanContent.inputHistory", {
                       count: otherInputHistory.length,
                     })}

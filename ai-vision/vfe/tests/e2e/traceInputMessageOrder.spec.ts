@@ -63,6 +63,15 @@ test("reverses the full model input history before limiting visible messages", a
   )
   await history.screenshot({ path: info.outputPath("newest-first.png") })
 
+  // Collapsing the primary input should not forget the selected order.
+  const inputDisclosure = input.locator("[data-message-disclosure]")
+  await inputDisclosure.click()
+  await expect(history).toHaveCount(0)
+  await inputDisclosure.click()
+  await history.getByText("Other input messages (19)", { exact: true }).click()
+  await expect(oldestFirst).toBeVisible()
+  await expect(numbers).toHaveText(["#19", "#18", "#17", "#16", "#15"])
+
   await history
     .getByRole("button", { name: "Load 5 more", exact: true })
     .click()
@@ -73,5 +82,16 @@ test("reverses the full model input history before limiting visible messages", a
   await expect(numbers).toHaveText(
     Array.from({ length: 10 }, (_, index) => `#${index + 1}`)
   )
+  await newestFirst.click()
+  await page
+    .locator('[data-testid="native-chain-span"][data-span-id="root"]')
+    .click()
+  await page
+    .locator('[data-testid="native-chain-span"][data-span-id="model"]')
+    .click()
+  await inputDisclosure.click()
+  await history.getByText("Other input messages (19)", { exact: true }).click()
+  await expect(newestFirst).toBeVisible()
+  await expect(numbers).toHaveText(["#1", "#2", "#3", "#4", "#5"])
   expect(unexpected).toEqual([])
 })
