@@ -35,6 +35,10 @@ test("recorded Trace-level messages remain conversation sources independently of
       "langfuse.trace.input": JSON.stringify(input),
       "langfuse.observation.input": "unrelated observation input",
     }),
+    span("primary-chat", {
+      "gen_ai.output.messages": [{ role: "assistant", content: "Reply" }],
+      "langfuse.trace.input": input,
+    }),
     span("external-operation", {
       "langfuse.observation.type": "GENERATION",
       "gen_ai.operation.name": "execute_tool",
@@ -42,8 +46,19 @@ test("recorded Trace-level messages remain conversation sources independently of
     }),
   ])
   assert.deepEqual(sources, [
-    { topic: "conversation", spanId: "native-array" },
-    { topic: "conversation", spanId: "native-json" },
+    {
+      topic: "conversation",
+      spanId: "native-array",
+      direction: "input",
+      attributeKey: "langfuse.trace.input",
+    },
+    {
+      topic: "conversation",
+      spanId: "native-json",
+      direction: "input",
+      attributeKey: "langfuse.trace.input",
+    },
+    { topic: "conversation", spanId: "primary-chat" },
   ])
 })
 

@@ -437,7 +437,10 @@ export function traceContentSources(
   const sources: TraceContentSource[] = []
   for (const span of spans) {
     const attrs = span.attributes ?? {}
-    let hasConversation = false
+    let hasPrimaryConversation = false
+    let alternateConversation:
+      | Pick<TraceContentSource, "direction" | "attributeKey">
+      | undefined
     for (const direction of ["input", "output"] as const) {
       const primary = spanIO(attrs, direction)
       const traceKey = `langfuse.trace.${direction}`
@@ -472,9 +475,15 @@ export function traceContentSources(
       for (const [topic, attributeKey] of topics) {
         sources.push({ topic, spanId: span.span_id, direction, attributeKey })
       }
-      hasConversation ||=
-        includesConversationMessage(primary?.value) ||
+      if (includesConversationMessage(primary?.value)) {
+        hasPrimaryConversation = true
+      } else if (
+        !alternateConversation &&
+        !hasPrimaryConversation &&
         includesConversationMessage(spanIOAttribute(attrs, traceKey)?.value)
+      ) {
+        alternateConversation = { direction, attributeKey: traceKey }
+      }
     }
 
     const add = (topic: TraceContentTopic) =>
@@ -484,9 +493,14 @@ export function traceContentSources(
     if (
       ["LLM", "GENERATION", "CHAT", "MESSAGE"].includes(kind ?? "") ||
       operation === "text_completion" ||
-      hasConversation
+      hasPrimaryConversation ||
+      alternateConversation
     )
-      add("conversation")
+      sources.push({
+        topic: "conversation",
+        spanId: span.span_id,
+        ...(!hasPrimaryConversation && alternateConversation),
+      })
 
     const mcp = resolveMcpSpanInfo(attrs)
     if (mcp || kind === "MCP") add("mcp")

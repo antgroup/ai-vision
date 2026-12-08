@@ -131,6 +131,62 @@ test("content shortcuts locate sources without a list filter and respect local n
   await expect(html).toHaveAttribute("aria-pressed", "false")
 })
 
+test("the Conversation shortcut opens recorded Trace messages independently of primary span IO", async ({
+  page,
+}) => {
+  const question = "Recorded Trace question"
+  const response = "Recorded Trace response"
+  const contentSpans = [
+    {
+      span_id: "trace-input",
+      attributes: {
+        "gen_ai.input.messages": "Ordinary primary input",
+        "langfuse.trace.input": JSON.stringify([
+          { role: "user", content: question },
+        ]),
+      },
+    },
+    {
+      span_id: "trace-output",
+      attributes: {
+        "langfuse.observation.output": "Ordinary primary output",
+        "langfuse.trace.output": [{ role: "assistant", content: response }],
+      },
+    },
+  ].map((span) => ({ ...trace.spans[4], ...span, name: span.span_id }))
+  await prepare(page)
+  await mcpPage(page, { traceDetail: true, navigate: false })
+  await page.route(/\/signoz\/trace\/labs-trace\/detail(?:\?|$)/, (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: { ...trace, spans: [trace.spans[0], ...contentSpans] },
+      },
+    })
+  )
+  await page.goto("/trace?spaceId=space-a&agent=Codex&traceId=labs-trace")
+
+  const shortcut = page
+    .getByTestId("trace-content-index")
+    .getByRole("button", { name: "Jump to Conversation (2 spans)" })
+  const panel = page.getByTestId("native-span-detail")
+  await shortcut.click()
+  await expect(panel).toHaveAttribute("data-span-id", "trace-input")
+  const input = panel.locator('[data-focused-io="langfuse.trace.input"]')
+  await expect(input.getByText(question)).toBeVisible()
+  await expect(
+    input.getByRole("button", { name: "Input", exact: true })
+  ).toBeFocused()
+
+  await shortcut.click()
+  await expect(panel).toHaveAttribute("data-span-id", "trace-output")
+  const output = panel.locator('[data-focused-io="langfuse.trace.output"]')
+  await expect(output.getByText(response)).toBeVisible()
+  await expect(
+    output.getByRole("button", { name: "Output", exact: true })
+  ).toBeFocused()
+})
+
 test("attachment shortcuts locate sources after chat text and across recorded output fields", async ({
   page,
 }, testInfo) => {
