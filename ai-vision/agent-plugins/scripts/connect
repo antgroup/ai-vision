@@ -302,6 +302,19 @@ def check_windows_codex_preflight(root, base, catalog, entry, item):
     check_windows_codex_host_files(config, root)
     hook_path = windows_codex_hook_path(managed, entry, item)
     check_windows_codex_hook_storage(config.WindowsCredentialStore(hook_path.parent), hook_path)
+    path = root / 'config.toml'
+    try:
+        if path.exists():
+            config.codex_features(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        raise ConnectError('Windows Codex requires valid config.toml. '
+                           'Correct the existing configuration before connecting.') from None
+    command = native_hook_command(managed / 'ingest.json', hook_path)
+    try:
+        native_hook_registration(config, root / 'hooks.json', command, entry['plugin']['binary'])
+    except (OSError, TypeError, ValueError):
+        raise ConnectError('Windows Codex requires valid hooks.json. '
+                           'Correct the existing hook configuration before connecting.') from None
 
 
 def kimi_version_major(version):
@@ -789,18 +802,27 @@ def install_minimax_package(root, source, managed):
             raise
 
 
+def native_hook_command(ingest, installed, runtime=None):
+    if NATIVE_BUILD:
+        if runtime is None:
+            raise ConnectError('Native runtime must be persisted before hook registration')
+        command = [str(runtime), '--hook-runtime', '--config', str(ingest), '--binary', str(installed)]
+    else:
+        command = [sys.executable, str(ingest.parent / 'hook_runtime.py'), '--config', str(ingest), '--binary', str(installed)]
+    return subprocess.list2cmdline(command) if os.name == 'nt' else shlex.join(command)
+
+
+def native_hook_registration(config, path, command, binary):
+    events = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'SessionEnd']
+    return config.merge_hooks(config.read_object(path), command, binary, events)
+
+
 def register_native(args, plugin, root, installed, managed, support, token, tx, config, runtime=None):
     agent = plugin["key"]
     env = native_env(agent, root)
     ingest = managed / "ingest.json"
     if plugin.get("binary"):
-        if NATIVE_BUILD:
-            if runtime is None:
-                raise ConnectError('Native runtime must be persisted before hook registration')
-            command = [str(runtime), '--hook-runtime', '--config', str(ingest), '--binary', str(installed)]
-        else:
-            command = [sys.executable, str(managed / "hook_runtime.py"), "--config", str(ingest), "--binary", str(installed)]
-        command = subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command)
+        command = native_hook_command(ingest, installed, runtime)
         if agent == "kimi":
             path = root / "config.toml"
             tx.write(path, config.kimi_hooks(path.read_text() if path.exists() else "", command,
@@ -815,8 +837,7 @@ def register_native(args, plugin, root, installed, managed, support, token, tx, 
                 path = root / "config.toml"
                 tx.write(path, config.enable_feature(path.read_text(encoding='utf-8') if path.exists() else "", feature))
             path = root / ("hooks.json" if agent == "codex" else "settings.json")
-            events = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd"]
-            tx.json(path, config.merge_hooks(config.read_object(path), command, plugin["binary"], events))
+            tx.json(path, native_hook_registration(config, path, command, plugin['binary']))
     elif agent == "opencode":
         version = opencode_version_parts(plugin.get('host_version', ''))
         v2 = version is not None and version[0] == 2

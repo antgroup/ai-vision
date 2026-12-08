@@ -401,9 +401,15 @@ class ConfigTransaction:
         return False
 
 
+def codex_features(content: str) -> dict:
+    features = tomllib.loads(content).get("features", {})
+    if not isinstance(features, dict):
+        raise ValueError('Codex features must be a TOML table')
+    return features
+
+
 def enable_feature(content: str, feature: str) -> str:
-    doc = tomllib.loads(content)
-    if doc.get("features", {}).get(feature) is True:
+    if codex_features(content).get(feature) is True:
         return content
     header = re.search(r"(?m)^\s*\[features\][ \t]*(?:#[^\n]*)?$", content)
     if header:
@@ -418,7 +424,7 @@ def enable_feature(content: str, feature: str) -> str:
         result = content[:header.end()] + section.rstrip() + "\n" + content[end:]
     else:
         result = content.rstrip() + f"\n[features]\n{feature} = true\n"
-    if tomllib.loads(result).get("features", {}).get(feature) is not True:
+    if codex_features(result).get(feature) is not True:
         raise ValueError("Cannot safely update the hooks feature")
     return result
 

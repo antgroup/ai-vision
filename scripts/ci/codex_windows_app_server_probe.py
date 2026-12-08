@@ -114,6 +114,8 @@ def execute(stage, command, env, cwd, *, expected_failure=None):
             ("Windows Codex requires private saved credential files", "private Windows Codex saved credentials required"),
             ("Windows Codex requires private hook directories", "private Windows Codex hook directories required"),
             ("Windows Codex requires regular writable configuration files", "writable Windows Codex configuration required"),
+            ("Windows Codex requires valid hooks.json", "valid Windows Codex hooks.json required"),
+            ("Windows Codex requires valid config.toml", "valid Windows Codex config.toml required"),
             ("Artifact checksum mismatch", "artifact checksum mismatch"),
         )
         outcomes.extend(label for phrase, label in categories if phrase in result.stderr)
@@ -259,30 +261,39 @@ def check_account_storage_preflight(cli, home, env, cwd, fixture):
                 "the fresh trusted profile did not pass read-only preflight")
         execute("reject the empty shared account profile", command, {**account_env, "CODEX_HOME": str(unsafe)}, cwd,
                 expected_failure="Windows Codex requires a private NTFS directory for credentials")
-        readonly = home / "Read-only account profile"
-        readonly.mkdir()
-        host_config = readonly / "config.toml"
-        host_contents = f'model = "{MODEL}"\n'.encode("utf-8")
-        host_config.write_bytes(host_contents)
-        host_config.chmod(stat.S_IREAD)
-        try:
-            host_snapshot = host_config.stat()
-            host_acl = windows_acls((host_config,), cwd)["entries"][0]["sddl"]
-            readonly_mtime = readonly.stat().st_mtime_ns
-            require(host_snapshot.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY,
-                    "account preflight fixture", "expected the Windows read-only attribute")
-            execute("reject the read-only account configuration", command, {**account_env, "CODEX_HOME": str(readonly)}, cwd,
-                    expected_failure="Windows Codex requires regular writable configuration files")
-            host_current = host_config.stat()
-            require(list(readonly.iterdir()) == [host_config] and host_config.read_bytes() == host_contents
-                    and host_current.st_mtime_ns == host_snapshot.st_mtime_ns
-                    and host_current.st_file_attributes == host_snapshot.st_file_attributes
-                    and readonly.stat().st_mtime_ns == readonly_mtime
-                    and windows_acls((host_config,), cwd)["entries"][0]["sddl"] == host_acl,
-                    "account preflight", "preflight modified the read-only Codex configuration")
-        finally:
-            if host_config.is_file() and not host_config.is_symlink():
-                host_config.chmod(stat.S_IREAD | stat.S_IWRITE)
+        cases = (
+            ("Read-only config", "config.toml", f'model = "{MODEL}"\n'.encode("utf-8"), True,
+             "Windows Codex requires regular writable configuration files"),
+            ("Malformed hooks", "hooks.json", b'{"hooks":', False, "Windows Codex requires valid hooks.json"),
+            ("Invalid hook groups", "hooks.json", b'{"hooks":{"Stop":[false]}}', False,
+             "Windows Codex requires valid hooks.json"),
+            ("Malformed TOML", "config.toml", b'model = [', False, "Windows Codex requires valid config.toml"),
+        )
+        for name, filename, contents, readonly, rejection in cases:
+            fixture_home = home / name
+            fixture_home.mkdir()
+            host_config = fixture_home / filename
+            host_config.write_bytes(contents)
+            if readonly:
+                host_config.chmod(stat.S_IREAD)
+            try:
+                host_snapshot = host_config.stat()
+                host_acl = windows_acls((host_config,), cwd)["entries"][0]["sddl"]
+                home_mtime = fixture_home.stat().st_mtime_ns
+                require(bool(host_snapshot.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY) == readonly,
+                        "account preflight fixture", "the Windows read-only attribute did not match the test case")
+                execute(f"reject account provisioning with {name}", command,
+                        {**account_env, "CODEX_HOME": str(fixture_home)}, cwd, expected_failure=rejection)
+                host_current = host_config.stat()
+                require(list(fixture_home.iterdir()) == [host_config] and host_config.read_bytes() == contents
+                        and host_current.st_mtime_ns == host_snapshot.st_mtime_ns
+                        and host_current.st_file_attributes == host_snapshot.st_file_attributes
+                        and fixture_home.stat().st_mtime_ns == home_mtime
+                        and windows_acls((host_config,), cwd)["entries"][0]["sddl"] == host_acl,
+                        "account preflight", f"preflight modified the {name} fixture")
+            finally:
+                if readonly and host_config.is_file() and not host_config.is_symlink():
+                    host_config.chmod(stat.S_IREAD | stat.S_IWRITE)
         require(fixture.post_requests == 0, "account preflight", "preflight sent a server mutation request")
 
     require(not any(unsafe.iterdir()) and unsafe.stat().st_mtime_ns == unsafe_mtime
@@ -706,6 +717,7 @@ def probe(cli, dist, npm_prefix, desktop_host):
                     "private_versioned_hook_acls_verified": npm_prefix is not None,
                     "shared_empty_home_rejected_before_account_provisioning": npm_prefix is not None,
                     "readonly_config_rejected_before_account_provisioning": npm_prefix is not None,
+                    "invalid_host_config_rejected_before_account_provisioning": npm_prefix is not None,
                     "shared_hook_tree_rejected_before_authorization": npm_prefix is not None,
                     "shared_saved_credentials_rejected_before_authorization": npm_prefix is not None,
                     "turn_completed": True, "stop_hook_notification_verified": desktop_host is not None}
