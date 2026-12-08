@@ -9,10 +9,12 @@ import hashlib
 import hmac
 import logging
 import secrets
+from datetime import timedelta
 
 from cryptography.fernet import Fernet, MultiFernet
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.core.models import (
@@ -27,6 +29,10 @@ from apps.core.services.credential_provider import (
 )
 
 logger = logging.getLogger(__name__)
+
+# A cleanup may do four HTTP requests, each with a 30-second timeout.
+_CLEANUP_LEASE = timedelta(minutes=5)
+_LANGFUSE_CREDENTIAL_FIELDS = ("langfuse_public_key", "langfuse_secret_key")
 
 # Tracked Django settings, environment templates and deployment blueprints.
 _PUBLIC_CREDENTIAL_MATERIAL = frozenset(
@@ -156,14 +162,13 @@ def create_credential_records(
     def defaults(pair: CredentialPair, name: str) -> dict:
         values = {
             "public_key": pair.public_key,
+            "upstream_api_key_id": pair.api_key_id or None,
             "secret_hash": hash_secret(pair.secret_key),
             "secret_ciphertext": encrypt_secret(pair.secret_key),
             "name": name,
             "status": 1,
             "gmt_deleted": None,
         }
-        if pair.api_key_id:
-            values["upstream_api_key_id"] = pair.api_key_id
         return values
 
     read_defaults = defaults(read_pair, "default-read")
@@ -218,16 +223,27 @@ def _sync_langfuse_datasource_credential(
     endpoint_host = (project.endpoint_config.base_url or "").rstrip("/")
     if not endpoint_host:
         return snapshots
-    for datasource in DataSource.objects.filter(
+    if not old_public_key:
+        return snapshots
+    sources = DataSource.objects.filter(
         datasource_type="traces",
         source_system="langfuse",
         gmt_deleted__isnull=True,
-    ):
-        config = datasource.config if isinstance(datasource.config, dict) else {}
-        datasource_host = str(config.get("langfuse_host") or "").rstrip("/")
-        if datasource_host != endpoint_host:
+    )
+    for datasource_id, initial_config in sources.order_by("pk").values_list("pk", "config"):
+        if not isinstance(initial_config, dict) or (
+            initial_config.get("langfuse_public_key") != old_public_key
+            or str(initial_config.get("langfuse_host") or "").rstrip("/") != endpoint_host
+        ):
             continue
-        if not old_public_key or config.get("langfuse_public_key") != old_public_key:
+        datasource = sources.select_for_update().filter(pk=datasource_id).first()
+        if datasource is None or not isinstance(datasource.config, dict):
+            continue
+        config = datasource.config
+        if (
+            config.get("langfuse_public_key") != old_public_key
+            or str(config.get("langfuse_host") or "").rstrip("/") != endpoint_host
+        ):
             continue
         snapshots.append((datasource.pk, dict(config)))
         updated = dict(config)
@@ -447,13 +463,19 @@ def _restore_rotated_credential(
                 or (current.upstream_api_key_id or "") != new_api_key_id
             ):
                 return False
+            replacement_secret = (
+                decrypt_secret(current.secret_ciphertext) if datasource_snapshots else None
+            )
             for field, value in old_values.items():
                 setattr(current, field, value)
             current.save(update_fields=[*old_values, "gmt_modified"])
             for datasource_id, old_config in datasource_snapshots:
                 try:
                     datasource = DataSource.objects.select_for_update().get(
-                        pk=datasource_id
+                        pk=datasource_id,
+                        datasource_type="traces",
+                        source_system="langfuse",
+                        gmt_deleted__isnull=True,
                     )
                 except DataSource.DoesNotExist:
                     continue
@@ -462,9 +484,20 @@ def _restore_rotated_credential(
                     if isinstance(datasource.config, dict)
                     else {}
                 )
-                if config.get("langfuse_public_key") != new_public_key:
+                if (
+                    config.get("langfuse_public_key") != new_public_key
+                    or config.get("langfuse_secret_key") != replacement_secret
+                    or config.get("langfuse_host") != old_config.get("langfuse_host")
+                    or config.get("langfuse_project_id") != old_config.get("langfuse_project_id")
+                ):
                     continue
-                datasource.config = old_config
+                restored = dict(config)
+                for field in _LANGFUSE_CREDENTIAL_FIELDS:
+                    if field in old_config:
+                        restored[field] = old_config[field]
+                    else:
+                        restored.pop(field, None)
+                datasource.config = restored
                 datasource.save(update_fields=["config", "gmt_modified"])
             cleanup.delete()
     except Exception:
@@ -607,6 +640,7 @@ def _pending_upstream_key_cleanup_ids(limit: int) -> list[int]:
             status__in=(1, 2),
             gmt_deleted__isnull=True,
         )
+        .filter(Q(claim_expires_at__isnull=True) | Q(claim_expires_at__lte=timezone.now()))
         .order_by("gmt_modified", "gmt_create", "pk")
         .values_list("pk", flat=True)[:limit]
     )
@@ -651,7 +685,9 @@ def retry_pending_upstream_key_cleanups(
     Each record is re-read under a row lock before use so a concurrent
     credential restore can win the race safely. Before sending DELETE, the
     worker durably claims the record (status 2), which prevents a concurrent
-    rollback from restoring a key whose deletion may have succeeded. A record
+    rollback from restoring a key whose deletion may have succeeded. A bounded
+    lease excludes a second worker and lets a crashed claim be retried; the
+    claim token fences writes from a worker whose lease was taken over. A record
     is cleared only after the upstream key listing confirms that the public key
     is gone, and a key still referenced by local configuration is never
     deleted. Unresolved records remain pending with an updated attempt count
@@ -659,7 +695,6 @@ def retry_pending_upstream_key_cleanups(
     """
     summary = {"attempted": 0, "resolved": 0, "pending": 0}
     for cleanup_id in _pending_upstream_key_cleanup_ids(limit):
-        claimed = None
         with transaction.atomic():
             record = (
                 ObservationUpstreamKeyCleanup.objects.select_for_update()
@@ -671,7 +706,8 @@ def retry_pending_upstream_key_cleanups(
                 )
                 .first()
             )
-            if record is None:
+            now = timezone.now()
+            if record is None or (record.claim_expires_at and record.claim_expires_at > now):
                 continue
             summary["attempted"] += 1
             if _cleanup_key_is_current(record):
@@ -693,24 +729,24 @@ def retry_pending_upstream_key_cleanups(
                 if provider_factory
                 else _provider_for_cleanup(endpoint)
             )
+            claim_token = secrets.token_hex(16)
             record.status = 2
+            record.claim_token = claim_token
+            record.claim_expires_at = now + _CLEANUP_LEASE
             record.last_error = "revocation-claimed"
             record.save(
-                update_fields=["status", "attempts", "last_error", "gmt_modified"]
+                update_fields=[
+                    "status", "claim_token", "claim_expires_at", "last_error", "gmt_modified"
+                ]
             )
-            claimed = (
-                record.upstream_project_id,
-                record.upstream_api_key_id,
-                record.public_key,
-                provider,
-            )
+            upstream_project_id = record.upstream_project_id
+            upstream_api_key_id = record.upstream_api_key_id
+            public_key = record.public_key
 
-        if claimed is None:
-            continue
-        upstream_project_id, upstream_api_key_id, public_key, provider = claimed
         errors: list[str] = []
         resolved_api_key_id = upstream_api_key_id
-        if not resolved_api_key_id:
+        confirmed_absent = False
+        if not resolved_api_key_id and public_key:
             try:
                 resolved_api_key_id = provider.find_api_key_id(
                     upstream_project_id,
@@ -719,24 +755,31 @@ def retry_pending_upstream_key_cleanups(
             except Exception as exc:
                 errors.append(f"id-lookup={type(exc).__name__}")
             else:
-                if not resolved_api_key_id:
-                    errors.append("id-not-found")
+                confirmed_absent = not resolved_api_key_id
 
         if resolved_api_key_id and resolved_api_key_id != upstream_api_key_id:
             # Persist the resolved ID before deletion so a later retry can
             # verify the key is gone even if this process stops mid-cleanup.
-            ObservationUpstreamKeyCleanup.objects.filter(
+            updated = ObservationUpstreamKeyCleanup.objects.filter(
                 pk=cleanup_id,
                 status=2,
+                claim_token=claim_token,
+                claim_expires_at__gt=timezone.now(),
             ).update(
                 upstream_api_key_id=resolved_api_key_id,
                 gmt_modified=timezone.now(),
             )
+            if not updated:
+                continue
 
         removed = False
         remaining_key_id = None
         lookup_succeeded = False
         if resolved_api_key_id:
+            if not ObservationUpstreamKeyCleanup.objects.filter(
+                pk=cleanup_id, claim_token=claim_token, claim_expires_at__gt=timezone.now()
+            ).exists():
+                continue
             try:
                 removed = bool(
                     provider.delete_api_key(
@@ -761,18 +804,18 @@ def retry_pending_upstream_key_cleanups(
         with transaction.atomic():
             current = (
                 ObservationUpstreamKeyCleanup.objects.select_for_update()
-                .filter(pk=cleanup_id, status=2, gmt_deleted__isnull=True)
+                .filter(
+                    pk=cleanup_id,
+                    status=2,
+                    claim_token=claim_token,
+                    claim_expires_at__gt=timezone.now(),
+                    gmt_deleted__isnull=True,
+                )
                 .first()
             )
             if current is None:
-                summary["resolved"] += 1
                 continue
-            if (
-                resolved_api_key_id
-                and public_key
-                and lookup_succeeded
-                and not remaining_key_id
-            ):
+            if confirmed_absent or (public_key and lookup_succeeded and not remaining_key_id):
                 current.delete()
                 summary["resolved"] += 1
                 continue
@@ -788,8 +831,12 @@ def retry_pending_upstream_key_cleanups(
             update_fields = [
                 "attempts",
                 "last_error",
+                "claim_token",
+                "claim_expires_at",
                 "gmt_modified",
             ]
+            current.claim_token = None
+            current.claim_expires_at = None
             if resolved_api_key_id and (
                 resolved_api_key_id != current.upstream_api_key_id
             ):

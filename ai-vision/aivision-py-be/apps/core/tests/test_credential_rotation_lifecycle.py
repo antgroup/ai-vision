@@ -28,6 +28,7 @@ from apps.core.services.credential_service import (
     _pending_upstream_key_cleanup_ids,
     _record_upstream_key_cleanup,
     _restore_rotated_credential,
+    create_credential_records,
     encrypt_secret,
     hash_secret,
     regenerate_credential,
@@ -449,6 +450,107 @@ class CredentialRotationLifecycleTests(CredentialRotationFixture, TestCase):
             "old-key-revocation-unconfirmed", cleanup.last_error
         )
 
+    def test_reprovision_without_key_id_clears_the_previous_id(self):
+        self.credential.upstream_api_key_id = "key-old"
+        self.credential.save(update_fields=["upstream_api_key_id"])
+
+        read, _ = create_credential_records(
+            self.project,
+            CredentialPair(public_key="pk-replacement", secret_key="sk-replacement"),
+            CredentialPair(public_key="pk-write", secret_key="sk-write"),
+        )
+
+        self.assertEqual(read.public_key, "pk-replacement")
+        self.assertIsNone(read.upstream_api_key_id)
+
+    def test_cleanup_without_id_clears_confirmed_absence_without_delete(self):
+        self.activate_replacement()
+        cleanup = ObservationUpstreamKeyCleanup.objects.create(
+            endpoint_config=self.endpoint,
+            upstream_project_id="project-1",
+            upstream_api_key_id="",
+            public_key=self.old_public_key,
+        )
+        provider = RecordingProvider()
+
+        summary = retry_pending_upstream_key_cleanups(lambda endpoint: provider)
+
+        self.assertEqual(summary, {"attempted": 1, "resolved": 1, "pending": 0})
+        self.assertEqual(provider.deleted, [])
+        self.assertFalse(ObservationUpstreamKeyCleanup.objects.filter(pk=cleanup.pk).exists())
+
+    def test_an_in_flight_cleanup_is_not_claimed_by_a_second_worker(self):
+        self.activate_replacement()
+        cleanup = ObservationUpstreamKeyCleanup.objects.create(
+            endpoint_config=self.endpoint,
+            upstream_project_id="project-1",
+            upstream_api_key_id="key-old",
+            public_key=self.old_public_key,
+        )
+        second = RecordingProvider()
+        first = RecordingProvider()
+        delete = first.delete_api_key
+
+        def delete_with_overlapping_worker(*args):
+            retry_pending_upstream_key_cleanups(lambda endpoint: second)
+            return delete(*args)
+
+        first.delete_api_key = delete_with_overlapping_worker
+        summary = retry_pending_upstream_key_cleanups(lambda endpoint: first)
+
+        self.assertEqual(first.deleted, [("project-1", "key-old")])
+        self.assertEqual(second.deleted, [])
+        self.assertEqual(summary, {"attempted": 1, "resolved": 1, "pending": 0})
+        self.assertFalse(ObservationUpstreamKeyCleanup.objects.filter(pk=cleanup.pk).exists())
+
+    def test_expired_claim_can_be_recovered_and_first_worker_cannot_finalize(self):
+        self.activate_replacement()
+        cleanup = ObservationUpstreamKeyCleanup.objects.create(
+            endpoint_config=self.endpoint,
+            upstream_project_id="project-1",
+            upstream_api_key_id="key-old",
+            public_key=self.old_public_key,
+        )
+        first = RecordingProvider()
+        second = RecordingProvider(old_api_key_id="key-old", delete_result=False)
+
+        def delete_after_lease_expires(*args):
+            ObservationUpstreamKeyCleanup.objects.filter(pk=cleanup.pk).update(
+                claim_expires_at=timezone.now() - timedelta(seconds=1),
+            )
+            summary = retry_pending_upstream_key_cleanups(lambda endpoint: second)
+            self.assertEqual(summary, {"attempted": 1, "resolved": 0, "pending": 1})
+            return True
+
+        first.delete_api_key = delete_after_lease_expires
+        summary = retry_pending_upstream_key_cleanups(lambda endpoint: first)
+
+        cleanup.refresh_from_db()
+        self.assertEqual(second.deleted, [("project-1", "key-old")])
+        self.assertEqual(summary["resolved"], 0)
+        self.assertEqual(cleanup.attempts, 1)
+        self.assertIn("old-key-still-present", cleanup.last_error)
+        self.assertIsNone(cleanup.claim_token)
+        self.assertIsNone(cleanup.claim_expires_at)
+
+    def test_cleanup_without_id_keeps_an_inconclusive_listing_pending(self):
+        self.activate_replacement()
+        cleanup = ObservationUpstreamKeyCleanup.objects.create(
+            endpoint_config=self.endpoint,
+            upstream_project_id="project-1",
+            upstream_api_key_id="",
+            public_key=self.old_public_key,
+        )
+        provider = UnknownStateProvider()
+
+        summary = retry_pending_upstream_key_cleanups(lambda endpoint: provider)
+
+        cleanup.refresh_from_db()
+        self.assertEqual(summary, {"attempted": 1, "resolved": 0, "pending": 1})
+        self.assertEqual(provider.deleted, [])
+        self.assertIn("id-lookup=RuntimeError", cleanup.last_error)
+        self.assertEqual(cleanup.status, 2)
+
     def test_retry_pending_cleanup_resolves_after_old_key_is_gone(self):
         self.activate_replacement()
         cleanup = ObservationUpstreamKeyCleanup.objects.create(
@@ -859,6 +961,45 @@ class CredentialRotationLifecycleTests(CredentialRotationFixture, TestCase):
         datasource.refresh_from_db()
         self.assertEqual(self.credential.public_key, self.old_public_key)
         self.assertEqual(datasource.config, original_config)
+
+    def test_failed_read_rotation_preserves_changes_to_unrelated_datasource_settings(self):
+        self.project.upstream_project_id = "project-1"
+        self.project.save(update_fields=["upstream_project_id"])
+        self.credential.upstream_api_key_id = "key-old"
+        self.credential.save(update_fields=["upstream_api_key_id"])
+        datasource = DataSource.objects.create(
+            agent_type=AgentTypeConfig.objects.create(
+                agent_name="rotation-preserves-settings",
+                agent_product="RotationPreservesSettings",
+            ),
+            datasource_type="traces",
+            source_system="langfuse",
+            enabled=1,
+            config={
+                "langfuse_host": self.endpoint.base_url,
+                "langfuse_public_key": self.old_public_key,
+                "langfuse_secret_key": self.old_secret_key,
+                "query_note": "before",
+            },
+        )
+        provider = RecordingProvider(old_api_key_id="key-old", delete_result=False)
+        delete = provider.delete_api_key
+
+        def delete_with_settings_edit(project_id, api_key_id):
+            if api_key_id == "key-old":
+                datasource.refresh_from_db()
+                datasource.config["query_note"] = "edited during revocation"
+                datasource.save(update_fields=["config"])
+            return delete(project_id, api_key_id)
+
+        provider.delete_api_key = delete_with_settings_edit
+        with self.assertRaises(CredentialRevocationError):
+            regenerate_credential(self.credential, provider)
+
+        datasource.refresh_from_db()
+        self.assertEqual(datasource.config["langfuse_public_key"], self.old_public_key)
+        self.assertEqual(datasource.config["langfuse_secret_key"], self.old_secret_key)
+        self.assertEqual(datasource.config["query_note"], "edited during revocation")
 
     @patch("apps.core.services.credential_provider.http_requests.delete")
     @patch("apps.core.services.credential_provider.http_requests.get")
