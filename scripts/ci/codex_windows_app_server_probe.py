@@ -360,7 +360,118 @@ def restricted_install_worker(receipt, profile, *direct_command):
         shutil.rmtree(managed.parent)
 
 
-def run_restricted_fixture(function, receipt, arguments, env, cwd, account, sid):
+@contextmanager
+def standard_fixture_desktop(parent_sid, child_sid, require_win32):
+    class SecurityAttributes(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("descriptor", wintypes.LPVOID), ("inherit", wintypes.BOOL)]
+
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    security = ctypes.WinDLL("advapi32", use_last_error=True)
+    handle = wintypes.HANDLE
+    get_station = windows_api(user, "GetProcessWindowStation", handle)
+    set_station = windows_api(user, "SetProcessWindowStation", wintypes.BOOL, handle)
+    create_station = windows_api(user, "CreateWindowStationW", handle, wintypes.LPCWSTR, wintypes.DWORD,
+                                 wintypes.DWORD, ctypes.POINTER(SecurityAttributes))
+    close_station = windows_api(user, "CloseWindowStation", wintypes.BOOL, handle)
+    thread_id = windows_api(kernel, "GetCurrentThreadId", wintypes.DWORD)
+    get_desktop = windows_api(user, "GetThreadDesktop", handle, wintypes.DWORD)
+    set_desktop = windows_api(user, "SetThreadDesktop", wintypes.BOOL, handle)
+    create_desktop = windows_api(user, "CreateDesktopW", handle, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                                  wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                                  ctypes.POINTER(SecurityAttributes))
+    close_desktop = windows_api(user, "CloseDesktop", wintypes.BOOL, handle)
+    free = windows_api(kernel, "LocalFree", handle, handle)
+    parse_descriptor = windows_api(security, "ConvertStringSecurityDescriptorToSecurityDescriptorW",
+                                   wintypes.BOOL, wintypes.LPCWSTR, wintypes.DWORD,
+                                   ctypes.POINTER(wintypes.LPVOID), wintypes.LPDWORD)
+
+    current_station = get_station()
+    require_win32(current_station, "GetProcessWindowStation")
+    current_desktop = get_desktop(thread_id())
+    require_win32(current_desktop, "GetThreadDesktop")
+    descriptor = wintypes.LPVOID()
+    require_win32(parse_descriptor(f"D:P(A;;GA;;;{parent_sid})(A;;GA;;;{child_sid})", 1, ctypes.byref(descriptor), None),
+                  "create private fixture desktop ACL")
+    station_name = f"AIVisionCodexTest-{uuid4().hex}"
+    desktop_name = "Default"
+    station = desktop = None
+    try:
+        attrs = SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, False)
+        # CWF_CREATE_ONLY, GENERIC_ALL. The host and fixture user can open these objects.
+        station = create_station(station_name, 1, 0x10000000, ctypes.byref(attrs))
+        require_win32(station, "CreateWindowStationW")
+        try:
+            require_win32(set_station(station), "select private fixture window station")
+            # CreateDesktopW requires DESKTOP_CREATEWINDOW.
+            desktop = create_desktop(desktop_name, None, None, 0, 0x10000002, ctypes.byref(attrs))
+            require_win32(desktop, "CreateDesktopW")
+        finally:
+            require_win32(set_station(current_station), "restore runner window station")
+            if desktop:
+                require_win32(set_desktop(current_desktop), "restore runner thread desktop")
+        yield f"{station_name}\\{desktop_name}"
+    finally:
+        if desktop:
+            close_desktop(desktop)
+        if station:
+            close_station(station)
+        free(descriptor)
+
+
+def launch_standard_fixture(command, cwd, account, parent_sid, child_sid):
+    class StartupInfo(ctypes.Structure):
+        _fields_ = [
+            ("size", wintypes.DWORD), ("reserved", wintypes.LPWSTR), ("desktop", wintypes.LPWSTR),
+            ("title", wintypes.LPWSTR), ("x", wintypes.DWORD), ("y", wintypes.DWORD),
+            ("width", wintypes.DWORD), ("height", wintypes.DWORD), ("columns", wintypes.DWORD),
+            ("rows", wintypes.DWORD), ("fill", wintypes.DWORD), ("flags", wintypes.DWORD),
+            ("show", wintypes.WORD), ("reserved_size", wintypes.WORD), ("reserved_data", wintypes.LPVOID),
+            ("stdin", wintypes.HANDLE), ("stdout", wintypes.HANDLE), ("stderr", wintypes.HANDLE),
+        ]
+
+    class ProcessInformation(ctypes.Structure):
+        _fields_ = [("process", wintypes.HANDLE), ("thread", wintypes.HANDLE),
+                    ("pid", wintypes.DWORD), ("tid", wintypes.DWORD)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    security = ctypes.WinDLL("advapi32", use_last_error=True)
+    handle = wintypes.HANDLE
+    close = windows_api(kernel, "CloseHandle", wintypes.BOOL, handle)
+    wait = windows_api(kernel, "WaitForSingleObject", wintypes.DWORD, handle, wintypes.DWORD)
+    exit_code = windows_api(kernel, "GetExitCodeProcess", wintypes.BOOL, handle, wintypes.LPDWORD)
+    terminate = windows_api(kernel, "TerminateProcess", wintypes.BOOL, handle, wintypes.UINT)
+    start = windows_api(security, "CreateProcessWithLogonW", wintypes.BOOL, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                        wintypes.LPCWSTR, wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD,
+                        wintypes.LPVOID, wintypes.LPCWSTR, ctypes.POINTER(StartupInfo),
+                        ctypes.POINTER(ProcessInformation))
+
+    def require_win32(result, operation):
+        require(result, "standard Windows fixture", f"{operation} failed with WinError {ctypes.get_last_error()}")
+
+    process = ProcessInformation()
+    line = ctypes.create_unicode_buffer(subprocess.list2cmdline(command))
+    with standard_fixture_desktop(parent_sid, child_sid, require_win32) as desktop:
+        startup = StartupInfo(size=ctypes.sizeof(StartupInfo), desktop=desktop)
+        try:
+            # Load the temporary user's profile and use its own environment.
+            require_win32(start(account["name"], ".", account["password"], 1, command[0], line, 0, None,
+                                str(cwd), ctypes.byref(startup), ctypes.byref(process)), "CreateProcessWithLogonW")
+            result = wait(process.process, 180_000)
+            if result == 258:  # WAIT_TIMEOUT
+                require_win32(terminate(process.process, 1), "terminate timed-out standard worker")
+                wait(process.process, 5_000)
+            require(result == 0, "standard Windows fixture", f"wait failed with status {result}")
+            status = wintypes.DWORD()
+            require_win32(exit_code(process.process, ctypes.byref(status)), "GetExitCodeProcess")
+            return status.value
+        finally:
+            for resource in (process.thread, process.process):
+                if resource:
+                    close(resource)
+
+
+def run_restricted_fixture(function, receipt, arguments, env, cwd, account, parent_sid, sid):
     bootstrap = receipt.with_suffix(".py")
     bootstrap.write_text("""
 import ctypes
@@ -401,50 +512,13 @@ except Exception as error:
     receipt.with_suffix(".json").write_text(json.dumps({
         "environment": env, "sid": sid, "function": function, "arguments": arguments,
     }), encoding="utf-8")
-    task = {**account, "task": f"AIVisionCodex-{uuid4().hex}", "cwd": str(cwd),
-            "python": sys.executable, "receipt": str(receipt),
-            "arguments": subprocess.list2cmdline(["-B", str(bootstrap), str(receipt)])}
-    outcome = fixture_powershell("run non-admin Windows fixture", r"""
-    $action = New-ScheduledTaskAction -Execute $fixture.python -Argument $fixture.arguments -WorkingDirectory $fixture.cwd
-    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 4) `
-        -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-    $registration = @{
-        TaskName = $fixture.task
-        Action = $action
-        Settings = $settings
-        RunLevel = 'Limited'
-        User = "$env:COMPUTERNAME\$($fixture.name)"
-        Password = $fixture.password
-    }
-    try {
-        Register-ScheduledTask @registration | Out-Null
-        $previous = Get-ScheduledTaskInfo -TaskName $fixture.task
-        Start-ScheduledTask -TaskName $fixture.task
-        $deadline = [DateTime]::UtcNow.AddSeconds(200)
-        do {
-            Start-Sleep -Milliseconds 250
-            $state = (Get-ScheduledTask -TaskName $fixture.task).State
-            $info = Get-ScheduledTaskInfo -TaskName $fixture.task
-            $observed = (Test-Path -LiteralPath $fixture.receipt -PathType Leaf) -or
-                $info.LastRunTime -ne $previous.LastRunTime -or $info.LastTaskResult -ne $previous.LastTaskResult
-            if ($observed -and $state -eq 'Ready' -and $info.LastTaskResult -ne 0x41301) {
-                Write-Output ('finished 0x{0:x8}' -f $info.LastTaskResult)
-                return
-            }
-        } while ([DateTime]::UtcNow -lt $deadline)
-        Write-Output ('timeout {0} 0x{1:x8}' -f $state, $info.LastTaskResult)
-    } finally {
-        if (Get-ScheduledTask -TaskName $fixture.task -ErrorAction SilentlyContinue) {
-            Stop-ScheduledTask -TaskName $fixture.task -ErrorAction SilentlyContinue
-            Unregister-ScheduledTask -TaskName $fixture.task -Confirm:$false
-        }
-    }
-""", task, cwd, timeout=225)
+    code = launch_standard_fixture([sys.executable, "-B", str(bootstrap), str(receipt)],
+                                   cwd, account, parent_sid, sid)
     result = receipt.read_text(encoding="utf-8") if receipt.is_file() else "child produced no result"
     progress = receipt.with_suffix(".phase")
     phase = progress.read_text(encoding="ascii") if progress.is_file() else "before bootstrap"
-    require(outcome == "finished 0x00000000" and result == "success",
-            "non-admin Windows fixture", f"{result}; {phase}; task result {outcome}")
+    require(code == 0 and result == "success",
+            "non-admin Windows fixture", f"{result}; {phase}; child exit {code:#010x}")
 
 
 def check_non_admin_storage_preflight(account_command, env, cwd, fixture, host):
@@ -474,7 +548,9 @@ def check_non_admin_storage_preflight(account_command, env, cwd, fixture, host):
                 [str(icacls), str(read_only), "/inheritancelevel:r"], env, cwd)
         execute("set the read-only fixture's trusted owner",
                 [str(icacls), str(read_only), "/setowner", admin], env, cwd)
-        before_acl = windows_acls((read_only,), cwd)["entries"][0]
+        fixture_acl = windows_acls((read_only,), cwd)
+        parent_sid = fixture_acl["caller"]
+        before_acl = fixture_acl["entries"][0]
         before_stat = read_only.stat()
         require(before_acl["owner"] == WINDOWS_ADMINISTRATORS and before_acl["protected"]
                 and not before_stat.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
@@ -510,7 +586,7 @@ def check_non_admin_storage_preflight(account_command, env, cwd, fixture, host):
         }
         staged_command = [str(root / "aiv.exe"), *account_command[1:]]
         run_restricted_fixture("restricted_fixture_worker", root / "Preflight result.txt",
-                               [str(writable), str(read_only), *staged_command], worker_env, root, account, sid)
+                               [str(writable), str(read_only), *staged_command], worker_env, root, account, parent_sid, sid)
         require(fixture.post_requests == 0 and not any(writable.iterdir()) and not any(read_only.iterdir())
                 and read_only.stat().st_mtime_ns == before_stat.st_mtime_ns
                 and windows_acls((read_only,), cwd)["entries"][0] == before_acl,
@@ -519,7 +595,7 @@ def check_non_admin_storage_preflight(account_command, env, cwd, fixture, host):
             install = direct_source_connect(install_fixture)
             install[1] = str(installer / "connect")
             run_restricted_fixture("restricted_install_worker", root / "Installation result.txt",
-                                   [str(writable), *install], worker_env, root, account, sid)
+                                   [str(writable), *install], worker_env, root, account, parent_sid, sid)
             require(install_fixture.counts["exchanges"] == 1 and install_fixture.counts["confirmations"] == 1,
                     "non-admin Windows fixture", "writable profile did not finish installation")
 
