@@ -419,20 +419,11 @@ components:
       DB_USER: ${OB_USER}
       DB_PASSWORD: ${OB_TENANT_PASSWORD}
       DB_NAME: aivision
-      # The vite dev-server proxy (fe container) forwards with the be container
-      # name as Host, so Django must accept it alongside the loopback hosts.
       ALLOWED_HOSTS: localhost,127.0.0.1,${BE_CONTAINER}
-      CSRF_TRUSTED_ORIGINS: http://localhost:${FE_PORT},http://127.0.0.1:${FE_PORT}
       # Pin the URL baked into onboarding scripts (install.sh / connect / plugin
-      # downloads). Left unset, Django derives it from request.build_absolute_uri,
-      # which inherits the fe proxy's rewritten Host (aivision-be:8000) — a name
-      # only resolvable inside the docker network, so `curl | bash` on the host
-      # fails with "Could not resolve host: aivision-be". Anchor it to the origin
-      # users actually open — the vite dev-server (FE_PORT), published to 127.0.0.1
-      # and proxying both /api and /openapi to be — so the generated
-      # `aiv connect --base-url` matches the browser address instead of the
-      # raw backend port. catalog.json builds its artifact URLs from this same
-      # value, so connect's same-origin download check stays satisfied.
+      # downloads) to the published Vite origin, even for requests made directly
+      # to the backend. The generated `aiv connect --base-url` and catalog artifact
+      # URLs must use the same origin for connect's download checks.
       AIVISION_PUBLIC_BASE_URL: http://127.0.0.1:${FE_PORT}
       AIVISION_RELEASE_MANIFEST_BASE64: ${AIVISION_RELEASE_MANIFEST_BASE64}
       # Public OTLP ingest endpoint stamped into every Agent's ingest token (the
@@ -622,6 +613,7 @@ components:
       # fe is a container now: the vite dev-server proxy reaches be over the docker
       # network by container name (internal port), not the host loopback.
       VITE_DEV_API_TARGET: http://${BE_CONTAINER}:${BE_PORT}
+      VITE_DEV_API_PRESERVE_HOST: loopback
     health:
       tcp: 127.0.0.1:${FE_PORT}
       retries: 40

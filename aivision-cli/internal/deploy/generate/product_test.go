@@ -431,3 +431,47 @@ func TestSourceComposeKeepsGenericRendering(t *testing.T) {
 		t.Fatal("source-development hooks were replaced by product lifecycle")
 	}
 }
+
+func TestSourceComposePreservesLoopbackHostAndConfiguredCSRFOrigins(t *testing.T) {
+	for _, port := range []string{"80", "5174", "06189", "6189"} {
+		t.Run(port, func(t *testing.T) {
+			bp, err := blueprint.Load("../../../blueprints/aivision-source.yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			bp.Config.Workdir = t.TempDir()
+			bp.Config.SourceRoot = t.TempDir()
+			bp.Config.Vars["FE_PORT"] = port
+			backendDir := filepath.Join(bp.Config.SourceRoot, "ai-vision", "ai-vision", "aivision-py-be")
+			if err := os.MkdirAll(backendDir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			const trustedOrigins = "http://localhost:5174,https://vision.example.test"
+			if err := os.WriteFile(filepath.Join(backendDir, ".env.development"), []byte("CSRF_TRUSTED_ORIGINS="+trustedOrigins+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			app, err := runtime.NewApp(bp, runtime.NewLogger(false), false, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			files, _, err := Render(app, Compose, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc struct {
+				Services map[string]struct {
+					Environment map[string]string
+				}
+			}
+			if err := yaml.Unmarshal(files[0].Content, &doc); err != nil {
+				t.Fatal(err)
+			}
+			if got := doc.Services["fe"].Environment["VITE_DEV_API_PRESERVE_HOST"]; got != "loopback" {
+				t.Errorf("frontend proxy Host preservation = %q, want loopback", got)
+			}
+			if got := doc.Services["be"].Environment["CSRF_TRUSTED_ORIGINS"]; got != trustedOrigins {
+				t.Errorf("backend trusted origins = %q, want %q", got, trustedOrigins)
+			}
+		})
+	}
+}

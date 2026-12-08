@@ -2,13 +2,24 @@ import path from "path"
 import { fileURLToPath } from "node:url"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
-import { defineConfig } from "vite"
+import { defineConfig, type ProxyOptions } from "vite"
 import { loadBuildInfo } from "./scripts/buildInfo"
 
 const currentDir = fileURLToPath(new URL(".", import.meta.url))
-// Real-platform browser tests keep the entry Host so Django can compare it
-// with the browser Origin. Ordinary local development keeps its existing proxy.
-const changeApiOrigin = process.env.VITE_DEV_API_PRESERVE_HOST !== "1"
+const proxyHostMode = process.env.VITE_DEV_API_PRESERVE_HOST
+const apiProxy: ProxyOptions = {
+  target: process.env.VITE_DEV_API_TARGET || "http://localhost:8000",
+  changeOrigin: proxyHostMode !== "1",
+  configure(proxy) {
+    if (proxyHostMode !== "loopback") return
+    proxy.on("proxyReq", (proxyRequest, request) => {
+      const host = request.headers.host
+      if (host && /^(?:localhost|127\.0\.0\.1)(?::[0-9]+)?$/i.test(host)) {
+        proxyRequest.setHeader("Host", host)
+      }
+    })
+  },
+}
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
@@ -32,18 +43,9 @@ export default defineConfig(() => ({
     host: "0.0.0.0",
     port: 5174,
     proxy: {
-      "/api": {
-        target: process.env.VITE_DEV_API_TARGET || "http://localhost:8000",
-        changeOrigin: changeApiOrigin,
-      },
-      "/openapi": {
-        target: process.env.VITE_DEV_API_TARGET || "http://localhost:8000",
-        changeOrigin: changeApiOrigin,
-      },
-      "/project/": {
-        target: process.env.VITE_DEV_API_TARGET || "http://localhost:8000",
-        changeOrigin: changeApiOrigin,
-      },
+      "/api": apiProxy,
+      "/openapi": apiProxy,
+      "/project/": apiProxy,
     },
   },
 }))

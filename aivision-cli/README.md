@@ -1035,6 +1035,12 @@ component builds/runs from its own `repo.subdir`. See
 the [source blueprint](../deploy/blueprints/aivision-source.yaml) for component settings
 and the [blueprint schema](internal/blueprint/blueprint.go) for supported fields.
 
+When changing `FE_PORT`, use an AI Vision checkout that supports
+`VITE_DEV_API_PRESERVE_HOST=loopback`. In this mode, Vite keeps the browser's
+`Host` for `localhost` and `127.0.0.1` so Django can check same-origin requests
+without replacing any custom `CSRF_TRUSTED_ORIGINS` entries. Non-loopback hosts
+still use the backend target as `Host`.
+
 ### Native health probes
 
 `health.execArgv` accepts an executable and its arguments as a YAML array. For
