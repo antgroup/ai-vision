@@ -110,29 +110,44 @@ def execute(stage, command, env, cwd, *, expected_failure=None):
     return result.stdout
 
 
-def windows_acls(paths, env, cwd):
-    powershell = Path(env["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+def windows_acls(paths, cwd):
+    powershell = shutil.which("pwsh.exe")
+    require(powershell, "inspect Windows ACL", "PowerShell 7 is required")
     script = """
 $ErrorActionPreference = 'Stop'
-$sid = [System.Security.Principal.SecurityIdentifier]
-$entries = @(foreach ($path in (ConvertFrom-Json $env:AIV_CODEX_ACL_PATHS)) {
-    $acl = Get-Acl -LiteralPath $path
-    $rules = @($acl.GetAccessRules($true, $true, $sid) | ForEach-Object {
-        @{sid=$_.IdentityReference.Value; inherited=$_.IsInherited;
-          access=$_.AccessControlType.ToString(); rights=$_.FileSystemRights.ToString();
-          read=[bool]($_.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::ReadData)}
+try {
+    $sid = [System.Security.Principal.SecurityIdentifier]
+    $entries = @(foreach ($path in (ConvertFrom-Json -InputObject $env:AIV_CODEX_ACL_PATHS)) {
+        $acl = Get-Acl -LiteralPath $path
+        $rules = @($acl.GetAccessRules($true, $true, $sid) | ForEach-Object {
+            @{sid=$_.IdentityReference.Value; inherited=$_.IsInherited;
+              access=$_.AccessControlType.ToString(); rights=$_.FileSystemRights.ToString();
+              read=[bool]($_.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::ReadData)}
+        })
+        @{owner=$acl.GetOwner($sid).Value; protected=$acl.AreAccessRulesProtected; sddl=$acl.Sddl; rules=$rules}
     })
-    @{owner=$acl.GetOwner($sid).Value; protected=$acl.AreAccessRulesProtected; sddl=$acl.Sddl; rules=$rules}
-})
-@{caller=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; entries=$entries} |
-    ConvertTo-Json -Compress -Depth 6
+    @{caller=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; entries=$entries} |
+        ConvertTo-Json -Compress -Depth 6
+} catch {
+    Write-Output $_.FullyQualifiedErrorId
+    exit 1
+}
 """
-    return json.loads(execute("inspect Windows ACL", [str(powershell), "-NoProfile", "-NonInteractive", "-Command", script],
-                              {**env, "AIV_CODEX_ACL_PATHS": json.dumps([str(path) for path in paths])}, cwd))
+    encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+    result = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                            env={**os.environ, "AIV_CODEX_ACL_PATHS": json.dumps([str(path) for path in paths])},
+                            cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", timeout=15)
+    if result.returncode:
+        diagnostic = result.stdout.strip()
+        if not re.fullmatch(r"[\w.,:+-]{1,160}", diagnostic, flags=re.ASCII):
+            error_id = re.search(r"FullyQualifiedErrorId\s*:\s*([\w.,:+-]{1,160})", result.stderr, flags=re.ASCII)
+            diagnostic = error_id[1] if error_id else "PowerShell ACL query failed"
+        raise RuntimeError(f"inspect Windows ACL: {diagnostic}")
+    return json.loads(result.stdout)
 
 
-def assert_private_windows_acls(paths, env, cwd):
-    acl = windows_acls(paths, env, cwd)
+def assert_private_windows_acls(paths, cwd):
+    acl = windows_acls(paths, cwd)
     require(len(acl["entries"]) == len(paths), "Windows credential ACL", "unexpected number of inspected paths")
     owner_rule = {"sid": acl["caller"], "access": "Allow", "rights": "FullControl", "inherited": False, "read": True}
     for path, entry in zip(paths, acl["entries"], strict=True):
@@ -148,7 +163,7 @@ def seed_inherited_windows_acls(native, managed, env, cwd):
     # The preexisting file carries a placeholder and has no authorization data.
     seed = managed / "ingest.json"
     seed.write_text('{"fixture": "existing configuration"}\n', encoding="utf-8")
-    profile, directory, legacy = windows_acls((native, managed, seed), env, cwd)["entries"]
+    profile, directory, legacy = windows_acls((native, managed, seed), cwd)["entries"]
     for entry in (directory, legacy):
         require(any(rule["sid"] == WINDOWS_BUILTIN_USERS and rule["inherited"] and rule["access"] == "Allow"
                     and rule["read"] for rule in entry["rules"]),
@@ -474,7 +489,7 @@ def probe(cli, dist, npm_prefix, desktop_host):
                 collector.hook = hook.read_bytes()
                 require(collector.counts["exchanges"] == 1 and not collector.counts["confirmations"],
                         "Windows credential ACL", "fixture did not leave a recoverable pending grant")
-                assert_private_windows_acls((managed, ingest, pending), env, root)
+                assert_private_windows_acls((managed, ingest, pending), root)
             first_install = [*connect, "--collection-mode", "privacy"] if npm_prefix is not None else connect
             execute("installer", first_install, env, root)
             command = installed_command(native, hook_digest, previous)
@@ -489,7 +504,7 @@ def probe(cli, dist, npm_prefix, desktop_host):
                 backups = tuple(path.with_name(path.name + ".aivision-backup") for path in (ingest, cache))
                 host_backups = tuple(path.with_name(path.name + '.aivision-backup') for path in host_configs)
                 credential_paths = (managed, ingest, cache, *backups, *host_backups)
-                assert_private_windows_acls(credential_paths, env, root)
+                assert_private_windows_acls(credential_paths, root)
                 require(windows_acls(host_configs, env, root)['entries'] == host_acls,
                         'Windows credential ACL', 'onboarding changed existing Codex config ACLs')
                 require(not pending.exists(), "Windows credential ACL", "confirmed install left the pending grant")
@@ -539,8 +554,8 @@ def probe(cli, dist, npm_prefix, desktop_host):
                 refreshed = json.loads(cache.read_text(encoding="utf-8"))
                 require(collector.counts["refreshes"] > refreshes_before_turn and refreshed["valid_until"] > time.time() + 60,
                         "Windows credential ACL", "the real Codex hook did not persist a fresh token")
-                assert_private_windows_acls(credential_paths, env, root)
-                require(windows_acls((native,), env, root)["entries"][0]["sddl"] == profile_sddl,
+                assert_private_windows_acls(credential_paths, root)
+                require(windows_acls((native,), root)["entries"][0]["sddl"] == profile_sddl,
                         "Windows credential ACL", "onboarding changed permissions on the shared profile")
             return {"codex_version": detected[1], "codex_runtime_sha256": sha256(host),
                     "codex_cli_on_path": npm_prefix is not None, "codex_hook_sha256": hook_digest,
