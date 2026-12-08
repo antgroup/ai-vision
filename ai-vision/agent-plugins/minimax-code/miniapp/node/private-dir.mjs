@@ -3,6 +3,8 @@ import { join, win32 } from 'node:path';
 import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
+// PowerShell startup and ACL handling can be slow on a busy Windows runner.
+const aclTimeoutMs = 60_000;
 
 // Windows PowerShell is included in supported Windows installations. The program
 // is constant; directory and file names travel as data and never as shell code.
@@ -61,8 +63,11 @@ export async function protectWindowsDir(path, credentialFiles = []) {
     await execute(join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', protect],
       { env: { ...process.env, AIVISION_MINIMAX_PRIVATE_DIR: path, AIVISION_MINIMAX_PRIVATE_FILES: credentialFiles.join(',') },
-        windowsHide: true, timeout: 15000 });
-  } catch {
+        windowsHide: true, timeout: aclTimeoutMs });
+  } catch (error) {
+    if (error.killed && error.signal === 'SIGTERM') {
+      throw new Error('Timed out verifying the private NTFS directory for Ant AI Vision. Retry the operation.');
+    }
     throw new Error('Ant AI Vision requires a private NTFS directory owned by the current Windows user.');
   }
 }
