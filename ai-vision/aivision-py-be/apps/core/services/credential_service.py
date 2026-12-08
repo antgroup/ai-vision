@@ -14,7 +14,8 @@ from datetime import timedelta
 from cryptography.fernet import Fernet, MultiFernet
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
+from django.db.models.functions import Now
 from django.utils import timezone
 
 from apps.core.models import (
@@ -630,6 +631,21 @@ def _provider_for_cleanup(
     )
 
 
+def _unclaimed_or_expired_cleanup():
+    # The database clock is shared by all workers.
+    return Q(claim_expires_at__isnull=True) | Q(claim_expires_at__lte=Now())
+
+
+def _owned_cleanup_claim(cleanup_id: int, claim_token: str):
+    return ObservationUpstreamKeyCleanup.objects.filter(
+        pk=cleanup_id,
+        status=2,
+        claim_token=claim_token,
+        claim_expires_at__gt=Now(),
+        gmt_deleted__isnull=True,
+    )
+
+
 def _pending_upstream_key_cleanup_ids(limit: int) -> list[int]:
     # Processed rows get a fresh gmt_modified, so skipped or failed records
     # move behind rows that have not been attempted yet. This lets bounded
@@ -640,7 +656,7 @@ def _pending_upstream_key_cleanup_ids(limit: int) -> list[int]:
             status__in=(1, 2),
             gmt_deleted__isnull=True,
         )
-        .filter(Q(claim_expires_at__isnull=True) | Q(claim_expires_at__lte=timezone.now()))
+        .filter(_unclaimed_or_expired_cleanup())
         .order_by("gmt_modified", "gmt_create", "pk")
         .values_list("pk", flat=True)[:limit]
     )
@@ -698,7 +714,6 @@ def retry_pending_upstream_key_cleanups(
         with transaction.atomic():
             record = (
                 ObservationUpstreamKeyCleanup.objects.select_for_update()
-                .select_related("endpoint_config")
                 .filter(
                     pk=cleanup_id,
                     status__in=(1, 2),
@@ -706,8 +721,10 @@ def retry_pending_upstream_key_cleanups(
                 )
                 .first()
             )
-            now = timezone.now()
-            if record is None or (record.claim_expires_at and record.claim_expires_at > now):
+            # Refresh eligibility after waiting for a row lock.
+            if record is None or not ObservationUpstreamKeyCleanup.objects.filter(
+                _unclaimed_or_expired_cleanup(), pk=cleanup_id
+            ).exists():
                 continue
             summary["attempted"] += 1
             if _cleanup_key_is_current(record):
@@ -723,25 +740,38 @@ def retry_pending_upstream_key_cleanups(
                 summary["pending"] += 1
                 continue
 
+            claim_token = secrets.token_hex(16)
+            ObservationUpstreamKeyCleanup.objects.filter(pk=cleanup_id).update(
+                status=2,
+                claim_token=claim_token,
+                claim_expires_at=Now() + _CLEANUP_LEASE,
+                attempts=F("attempts") + 1,
+                last_error="revocation-claimed",
+                gmt_modified=Now(),
+            )
+            upstream_project_id = record.upstream_project_id
+            upstream_api_key_id = record.upstream_api_key_id
+            public_key = record.public_key
+
+        owned_claim = _owned_cleanup_claim(cleanup_id, claim_token)
+        try:
             endpoint = record.endpoint_config
             provider = (
                 provider_factory(endpoint)
                 if provider_factory
                 else _provider_for_cleanup(endpoint)
             )
-            claim_token = secrets.token_hex(16)
-            record.status = 2
-            record.claim_token = claim_token
-            record.claim_expires_at = now + _CLEANUP_LEASE
-            record.last_error = "revocation-claimed"
-            record.save(
-                update_fields=[
-                    "status", "claim_token", "claim_expires_at", "last_error", "gmt_modified"
-                ]
-            )
-            upstream_project_id = record.upstream_project_id
-            upstream_api_key_id = record.upstream_api_key_id
-            public_key = record.public_key
+        except Exception as exc:
+            # Leave a bad endpoint visible to operators without aborting the
+            # batch or starving later records after a worker restart.
+            if owned_claim.update(
+                last_error=f"provider={type(exc).__name__}",
+                claim_token=None,
+                claim_expires_at=None,
+                gmt_modified=Now(),
+            ):
+                summary["pending"] += 1
+            continue
 
         errors: list[str] = []
         resolved_api_key_id = upstream_api_key_id
@@ -760,14 +790,9 @@ def retry_pending_upstream_key_cleanups(
         if resolved_api_key_id and resolved_api_key_id != upstream_api_key_id:
             # Persist the resolved ID before deletion so a later retry can
             # verify the key is gone even if this process stops mid-cleanup.
-            updated = ObservationUpstreamKeyCleanup.objects.filter(
-                pk=cleanup_id,
-                status=2,
-                claim_token=claim_token,
-                claim_expires_at__gt=timezone.now(),
-            ).update(
+            updated = owned_claim.update(
                 upstream_api_key_id=resolved_api_key_id,
-                gmt_modified=timezone.now(),
+                gmt_modified=Now(),
             )
             if not updated:
                 continue
@@ -776,9 +801,7 @@ def retry_pending_upstream_key_cleanups(
         remaining_key_id = None
         lookup_succeeded = False
         if resolved_api_key_id:
-            if not ObservationUpstreamKeyCleanup.objects.filter(
-                pk=cleanup_id, claim_token=claim_token, claim_expires_at__gt=timezone.now()
-            ).exists():
+            if not owned_claim.exists():
                 continue
             try:
                 removed = bool(
@@ -802,17 +825,10 @@ def retry_pending_upstream_key_cleanups(
                     lookup_succeeded = True
 
         with transaction.atomic():
-            current = (
-                ObservationUpstreamKeyCleanup.objects.select_for_update()
-                .filter(
-                    pk=cleanup_id,
-                    status=2,
-                    claim_token=claim_token,
-                    claim_expires_at__gt=timezone.now(),
-                    gmt_deleted__isnull=True,
-                )
-                .first()
-            )
+            current = owned_claim.select_for_update().first()
+            if current is not None and not owned_claim.exists():
+                # A lock wait can outlive the lease, even before takeover.
+                current = None
             if current is None:
                 continue
             if confirmed_absent or (public_key and lookup_succeeded and not remaining_key_id):
@@ -829,7 +845,6 @@ def retry_pending_upstream_key_cleanups(
                 errors.append("old-key-unverified")
 
             update_fields = [
-                "attempts",
                 "last_error",
                 "claim_token",
                 "claim_expires_at",
@@ -842,7 +857,6 @@ def retry_pending_upstream_key_cleanups(
             ):
                 current.upstream_api_key_id = resolved_api_key_id
                 update_fields.append("upstream_api_key_id")
-            current.attempts = (current.attempts or 0) + 1
             current.last_error = "; ".join(errors)
             current.save(update_fields=update_fields)
             summary["pending"] += 1

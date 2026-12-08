@@ -528,10 +528,74 @@ class CredentialRotationLifecycleTests(CredentialRotationFixture, TestCase):
         cleanup.refresh_from_db()
         self.assertEqual(second.deleted, [("project-1", "key-old")])
         self.assertEqual(summary["resolved"], 0)
-        self.assertEqual(cleanup.attempts, 1)
+        self.assertEqual(cleanup.attempts, 2)
         self.assertIn("old-key-still-present", cleanup.last_error)
         self.assertIsNone(cleanup.claim_token)
         self.assertIsNone(cleanup.claim_expires_at)
+
+    def test_provider_setup_failure_does_not_block_the_next_cleanup(self):
+        self.activate_replacement()
+        older = ObservationUpstreamKeyCleanup.objects.create(
+            endpoint_config=self.endpoint,
+            upstream_project_id="invalid-project",
+            upstream_api_key_id="key-old",
+            public_key=self.old_public_key,
+        )
+        other_endpoint = ObservationEndpointConfig.objects.create(
+            name="second-credential-cleanup",
+            base_url="https://second.example.test",
+            tenant_name="test",
+            status=1,
+        )
+        newer = ObservationUpstreamKeyCleanup.objects.create(
+            endpoint_config=other_endpoint,
+            upstream_project_id="healthy-project",
+            upstream_api_key_id="key-healthy",
+            public_key="pk-healthy",
+        )
+        provider = RecordingProvider()
+
+        def provider_for(endpoint):
+            if endpoint.pk == self.endpoint.pk:
+                raise ValueError("invalid endpoint")
+            return provider
+
+        summary = retry_pending_upstream_key_cleanups(provider_for)
+
+        older.refresh_from_db()
+        self.assertEqual(summary, {"attempted": 2, "resolved": 1, "pending": 1})
+        self.assertFalse(ObservationUpstreamKeyCleanup.objects.filter(pk=newer.pk).exists())
+        self.assertEqual(provider.deleted, [("healthy-project", "key-healthy")])
+        self.assertEqual(older.last_error, "provider=ValueError")
+        self.assertEqual(older.attempts, 1)
+        self.assertIsNone(older.claim_expires_at)
+
+    def test_cleanup_claim_counts_started_attempt_and_skips_archived_row(self):
+        self.activate_replacement()
+        cleanup = ObservationUpstreamKeyCleanup.objects.create(
+            endpoint_config=self.endpoint,
+            upstream_project_id="project-1",
+            upstream_api_key_id="key-old",
+            public_key=self.old_public_key,
+        )
+        provider = RecordingProvider()
+
+        observed = []
+
+        def provider_for(endpoint):
+            cleanup.refresh_from_db()
+            observed.append((cleanup.attempts, cleanup.status))
+            cleanup.gmt_deleted = timezone.now()
+            cleanup.save(update_fields=["gmt_deleted"])
+            return provider
+
+        retry_pending_upstream_key_cleanups(provider_for)
+
+        cleanup.refresh_from_db()
+        self.assertEqual(observed, [(1, 2)])
+        self.assertIsNotNone(cleanup.gmt_deleted)
+        self.assertEqual(cleanup.attempts, 1)
+        self.assertEqual(provider.deleted, [])
 
     def test_cleanup_without_id_keeps_an_inconclusive_listing_pending(self):
         self.activate_replacement()
