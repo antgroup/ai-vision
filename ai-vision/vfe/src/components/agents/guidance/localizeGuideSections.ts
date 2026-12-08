@@ -29,7 +29,11 @@ function installPlatforms(guide: ConfigGuideV2, section: SetupStepsSection) {
       (guide.windows_cli_install ?? Boolean(section.platforms.Windows)))
   const isPluginConnect = ({ command }: { command: string }) => {
     const [cli, action, plugin] = command.trimStart().split(/\s+/, 3)
-    return cli === "aiv" && action === "connect" && plugin === guide.plugin_key
+    return (
+      (cli === "aiv" || (guide.plugin_key === "codex" && cli === "aiv.exe")) &&
+      action === "connect" &&
+      plugin === guide.plugin_key
+    )
   }
   const linux = section.platforms["macOS/Linux"] ?? section.platforms.Linux
   if (guide.plugin_key === "codex" && linux && !section.platforms.WSL2) {

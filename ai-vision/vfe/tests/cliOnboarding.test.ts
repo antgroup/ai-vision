@@ -645,7 +645,10 @@ test("unsupported Windows CLI steps do not hide valid saved Windows instructions
       { title: "Connect Codex", command: connectCommand },
       {
         title: "Connect Codex on Windows",
-        command: connectCommand.replace("aiv connect codex", "aiv.exe connect codex"),
+        command: connectCommand.replace(
+          "aiv connect codex",
+          "aiv.exe connect codex"
+        ),
       },
     ],
   }
