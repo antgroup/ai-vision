@@ -111,14 +111,14 @@ def _media_scan_limit() -> TraceQueryServiceError:
     return TraceQueryServiceError("Trace content exceeds the inspection limit; narrow the time range", 3036)
 
 
-def _decode_envelope(value: Any, *, require_complete: bool = False) -> Any:
+def _decode_envelope(value: Any, *, require_complete: bool = False, decode_scalars: bool = False) -> Any:
     if not isinstance(value, str):
         return value
     if len(value) > _MAX_ENVELOPE_CHARS:
         if require_complete and value.lstrip().startswith(("{", "[")):
             raise _media_scan_limit()
         return value
-    if value.lstrip().startswith(("{", "[")):
+    if decode_scalars or value.lstrip().startswith(("{", "[")):
         try:
             return json.loads(value)
         except RecursionError as exc:
@@ -308,60 +308,121 @@ def _langfuse_content_io(record: dict, attrs: dict, *, observation: bool) -> dic
             for direction in ("input", "output")}
 
 
-def _operation_types(observation: dict, attrs: dict, io_values: dict) -> set[str]:
+def _native_content_io(attrs: dict, directions: tuple[str, ...]) -> dict:
+    from .semantics.observations import io_attribute
+
+    return {
+        direction: _decode_envelope(
+            attrs.get(io_attribute(attrs, direction, preserve_null_tool=True)),
+            decode_scalars=True,
+        )
+        for direction in directions
+    }
+
+
+def _trimmed_text(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _operation_types(observation: dict, attrs: dict, io_values: dict, *, native: bool) -> set[str]:
+    from .semantics.observations import reported_observation_kinds
     from .semantics.skill_recognition import _skill_span_info
 
-    kinds = {str(value).upper() for value in (
-        observation.get("type"), attrs.get("gen_ai.span.kind"), attrs.get("openinference.span.kind"),
-        attrs.get("langfuse.observation.type"),
-    )}
     operation = attrs.get("gen_ai.operation.name")
-    tool = str(attrs.get("agentic.tool.type", "")).lower()
+    if native:
+        # Match traceContentSources' reported kind and its separate MCP detector.
+        # The canonical observation type can be synthesized for token accounting.
+        kind, _ = reported_observation_kinds(attrs)
+        kinds = {kind}
+        raw_tool = (_trimmed_text(attrs.get("agentic.tool.raw_name"))
+                    or _trimmed_text(attrs.get("gen_ai.tool.name")))
+        mcp_tool = (
+            _trimmed_text(attrs.get("agentic.tool.type")).lower() == "mcp"
+            or _trimmed_text(attrs.get("gen_ai.span.kind")).upper() == "MCP"
+            or raw_tool.startswith("mcp__")
+        )
+        chat_operation = operation == "text_completion"
+        chat_values = (
+            value if value is not None else attrs.get(f"langfuse.trace.{direction}")
+            for direction, value in io_values.items()
+        )
+    else:
+        kinds = {str(value).upper() for value in (
+            observation.get("type"), attrs.get("gen_ai.span.kind"), attrs.get("openinference.span.kind"),
+            attrs.get("langfuse.observation.type"),
+        )}
+        raw_tool = _text_field(attrs, ("agentic.tool.raw_name", "gen_ai.tool.name"))
+        mcp_tool = ("MCP" in kinds or str(attrs.get("agentic.tool.type", "")).lower() == "mcp"
+                    or raw_tool.strip().startswith("mcp__"))
+        chat_operation = operation in ("chat", "text_completion")
+        chat_values = (_decode_envelope(io_values.get(key)) for key in ("input", "output"))
     result = set()
-    if (kinds & {"GENERATION", "LLM", "CHAT", "MESSAGE"} or operation in ("chat", "text_completion")
-            or any(_contains_chat_message(_decode_envelope(io_values.get(key))) for key in ("input", "output"))):
+    if (kinds & {"GENERATION", "LLM", "CHAT", "MESSAGE"} or chat_operation
+            or any(_contains_chat_message(value, native=native) for value in chat_values)):
         result.add("conversation")
-    raw_tool = _text_field(attrs, ("agentic.tool.raw_name", "gen_ai.tool.name"))
-    if "MCP" in kinds or tool == "mcp" or raw_tool.strip().startswith("mcp__"):
+    if "MCP" in kinds or mcp_tool:
         result.add("mcp")
     if "SKILL" in kinds or operation in ("skill", "invoke_skill") or _skill_span_info({"attributes": attrs}):
         result.add("skill")
     scope = attrs.get("aivision.otlp.scope.name")
     operation_name = attrs.get("powercontext.operation.name")
     layer = attrs.get("powercontext.operation.unit")
+    transport = attrs.get("powercontext.transport")
     service_operations = ("prepare_context", "capture_content_source")
+    recall = (
+        "powercontext.operation.name" not in attrs and "powercontext.operation.unit" not in attrs
+        if native else operation_name is None and layer is None
+    )
     native_memory = (
         scope == "powercontext.langchain" and attrs.get("gen_ai.provider.name") == "powercontext"
-        and operation == "retrieval" and operation_name is None and layer is None
+        and operation == "retrieval" and recall
         or operation_name in service_operations and (
             scope == "powercontext.client" and layer == "dependency"
             or scope == "powercontext.server" and (
-                layer == "application" or layer == "transport" and attrs.get("powercontext.transport") == "http"
+                layer == "application" or layer == "transport" and transport == "http"
             )
         )
     )
-    if ("MEMORY" in kinds or native_memory and "mcp" not in result
-            or "mcp" in result and str(attrs.get("agentic.tool.category")).strip().lower() == "memory"):
+    if native and _trimmed_text(transport).lower() == "mcp":
+        native_memory = False
+    if ("MEMORY" in kinds or native_memory and not mcp_tool
+            or mcp_tool and _trimmed_text(attrs.get("agentic.tool.category")).lower() == "memory"):
         result.add("memory")
     return result
 
 
-def _contains_chat_message(value, *, depth=0):
-    if depth >= 4:
+def _contains_chat_message(value, *, native, depth=0):
+    if depth > (8 if native else 3):
         return False
     if isinstance(value, list):
-        return any(_contains_chat_message(item, depth=depth + 1) for item in value)
+        return any(_contains_chat_message(item, native=native, depth=depth + 1) for item in value)
     if not isinstance(value, dict):
         return False
-    return (value.get("role") in ("user", "assistant", "human", "ai")
-            and (value.get("content") is not None or value.get("parts") is not None)
-            or _contains_chat_message(value.get("messages"), depth=depth + 1))
+    role, content, parts = value.get("role"), value.get("content"), value.get("parts")
+    if native:
+        role = _trimmed_text(role)
+        has_content = isinstance(content, (str, dict, list)) or isinstance(parts, list)
+    else:
+        has_content = content is not None or parts is not None
+    return (role in ("user", "assistant", "human", "ai") and has_content
+            or _contains_chat_message(value.get("messages"), native=native, depth=depth + 1))
+
+
+def native_trace_content_types(trace: dict, content: ContentFilter, *, allow_media: bool) -> set[str]:
+    """Classify the recorded I/O and instrumentation available to the Native drawer."""
+    # Canonical trace I/O can inherit the root's projected output. Scan the
+    # owning spans, including any explicit langfuse.trace.* values on them.
+    return _trace_content_types(trace["observations"], content, allow_media=allow_media, native=True)
 
 
 def trace_content_types(trace: dict, content: ContentFilter, *, allow_media: bool, langfuse_io: bool = False) -> set[str]:
     """Classify a provider trace over its root and unobscured observations."""
     observations = trace.get("observations")
     records = [trace, *(item for item in observations if isinstance(item, dict))] if isinstance(observations, list) else [trace]
+    return _trace_content_types(records, content, allow_media=allow_media, langfuse_io=langfuse_io)
+
+
+def _trace_content_types(records, content: ContentFilter, *, allow_media: bool, langfuse_io=False, native=False) -> set[str]:
     directions = ("input", "output") if content.direction == "any" else (content.direction,)
     wanted_media = set(FILE_TYPES.intersection(content.types) if content.types else FILE_TYPES) if allow_media else set()
     accepts_operations = not FILE_TYPES.issuperset(content.types)
@@ -369,12 +430,16 @@ def trace_content_types(trace: dict, content: ContentFilter, *, allow_media: boo
     for index, record in enumerate(records):
         if not wanted_media and not accepts_operations:
             break
-        attrs = _content_attributes(record) if accepts_operations or langfuse_io else {}
-        io_values = _langfuse_content_io(record, attrs, observation=index > 0) if langfuse_io else record
+        if native:
+            attrs = record["attributes"]
+            io_values = _native_content_io(attrs, ("input", "output") if accepts_operations else directions)
+        else:
+            attrs = _content_attributes(record) if accepts_operations or langfuse_io else {}
+            io_values = _langfuse_content_io(record, attrs, observation=index > 0) if langfuse_io else record
         if accepts_operations:
-            detected.update(_operation_types(record, attrs, io_values))
+            detected.update(_operation_types(record, attrs, io_values, native=native))
         if wanted_media:
-            attributes = attrs if langfuse_io else record.get("attributes")
+            attributes = attrs if native or langfuse_io else record.get("attributes")
             attributes = attributes if isinstance(attributes, dict) else {}
             for direction in directions:
                 for value in (io_values.get(direction), attributes.get(f"langfuse.trace.{direction}")):

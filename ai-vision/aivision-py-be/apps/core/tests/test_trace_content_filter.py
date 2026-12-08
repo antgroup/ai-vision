@@ -97,6 +97,67 @@ class TraceContentMatchingTests(SimpleTestCase):
         self.assertEqual(any_result["data"], [{"trace_id": second["traceId"], "matchedContentTypes": ["mcp"]}])
         self.assertEqual(window.list({**params, "content_mode": "any"})["meta"]["totalItems"], 2)
 
+    def test_native_pdf_filter_respects_tool_null_and_explicit_trace_output(self):
+        pdf = json.dumps({"type": "file", "filename": "report.pdf"})
+        cases = (
+            ({"gen_ai.tool.call.result": None, "aivision.request.output": pdf}, False),
+            ({"aivision.request.output": pdf}, True),
+            ({"gen_ai.tool.call.result": None, "aivision.request.output": pdf,
+              "langfuse.trace.output": pdf}, True),
+        )
+        for attrs, expected in cases:
+            with self.subTest(attributes=attrs):
+                sample = trace(1)
+                sample["spans"][0]["attributes"] = attrs
+                result = NativeTraceWindow([sample], project_id="space").list({
+                    "fields": ["trace_id"], "content_types": "pdf", "content_direction": "output",
+                })
+                self.assertEqual(result["data"], [{
+                    "trace_id": sample["traceId"], "matchedContentTypes": ["pdf"],
+                }] if expected else [])
+
+    def test_native_operation_filters_use_drawer_evidence(self):
+        decision = {
+            "agentic.decision.type": "model_routing",
+            "agentic.decision.model": "fixture",
+            "gen_ai.usage.input_tokens": 10,
+            "gen_ai.usage.output_tokens": 2,
+        }
+        memory_category = {"agentic.tool.category": "memory"}
+        powercontext = {
+            "aivision.otlp.scope.name": "powercontext.server",
+            "powercontext.operation.name": "prepare_context",
+            "powercontext.operation.unit": "application",
+        }
+        cases = (
+            (decision, []),
+            ({**decision, "gen_ai.input.messages": '[{"role":"user","content":"Hello"}]'}, ["conversation"]),
+            ({"gen_ai.operation.name": "chat"}, ["conversation"]),
+            ({"gen_ai.operation.name": "execute_tool", "openinference.span.kind": "LLM"}, []),
+            ({"langfuse.trace.input": [{"role": "user", "content": "Hello"}]}, ["conversation"]),
+            ({"openinference.span.kind": "MCP", **memory_category}, ["mcp"]),
+            ({"gen_ai.span.kind": "MCP", **memory_category}, ["mcp", "memory"]),
+            ({"agentic.tool.type": "mcp", **memory_category}, ["mcp", "memory"]),
+            ({"agentic.tool.raw_name": " ", "gen_ai.tool.name": "mcp__demo__search", **memory_category},
+             ["mcp", "memory"]),
+            (powercontext, ["memory"]),
+            ({**powercontext, "openinference.span.kind": "MCP"}, ["mcp", "memory"]),
+            ({**powercontext, "powercontext.transport": "mcp"}, []),
+        )
+        for attrs, expected in cases:
+            with self.subTest(attributes=attrs):
+                sample = trace(1)
+                sample["spans"][0]["attributes"] = attrs
+                window = NativeTraceWindow([sample], project_id="space")
+                if attrs is decision:
+                    self.assertEqual(window.traces[0]["observations"][0]["type"], "GENERATION")
+                result = window.list({
+                    "fields": ["trace_id"], "content_types": "conversation,mcp,memory", "content_mode": "any",
+                })
+                self.assertEqual(result["data"], [{
+                    "trace_id": sample["traceId"], "matchedContentTypes": expected,
+                }] if expected else [])
+
     def test_native_filter_matches_attachment_before_or_after_long_message_history(self):
         messages = [{"role": "user", "content": "Hello"}] * 1100
         attachment = {"type": "file", "filename": "report.html"}

@@ -9,7 +9,7 @@ import json
 import math
 from collections import defaultdict
 
-from .content import CONTENT_PARAMS, parse_content_filter, trace_content_types
+from .content import CONTENT_PARAMS, native_trace_content_types, parse_content_filter
 from .native_projection import canonical_trace, io_preview
 from .semantics.observations import io_attribute, timestamp_ns
 from .semantics.usage import (
@@ -434,7 +434,7 @@ class NativeTraceWindow:
             if content.active:
                 key = (index, content, allow_media)
                 if key not in self.content_matches:
-                    observed = trace_content_types(trace, content, allow_media=allow_media)
+                    observed = native_trace_content_types(trace, content, allow_media=allow_media)
                     self.content_matches[key] = content.matching_types(observed)
                 if self.content_matches[key] is None:
                     continue

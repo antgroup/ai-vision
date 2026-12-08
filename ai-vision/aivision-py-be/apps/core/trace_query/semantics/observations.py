@@ -136,6 +136,28 @@ def _io(attrs, field):
     return _json(attrs.get(io_attribute(attrs, field)))
 
 
+def reported_observation_kinds(attrs):
+    """Return the resolved and SDK compatibility kinds before usage promotion."""
+    compatibility_kind = _first(
+        attrs,
+        "langfuse.observation.type",
+        "gen_ai.span.kind",
+        "openinference.span.kind",
+    )
+    operation = attrs.get("gen_ai.operation.name")
+    sources = _json(attrs.get("aivision.normalization.sources"))
+    explicit_operation = (
+        operation
+        if not isinstance(sources, dict) or "gen_ai.operation.name" not in sources
+        else None
+    )
+    compatibility_kind = str(compatibility_kind).upper() if compatibility_kind else None
+    resolved_kind = _OPERATIONS.get(explicit_operation) or (
+        compatibility_kind or _OPERATIONS.get(operation, "SPAN")
+    )
+    return resolved_kind, compatibility_kind
+
+
 def project_observation(span, *, project_id, trace_id=None, prices=None):
     payload = span.get("payload") or {}
     if isinstance(payload, str):
@@ -173,24 +195,7 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
         raise ValueError("Observation id is missing")
     parent = _first(merged, "parent_span_id", "parentSpanId", "parentObservationId")
     parent = None if not parent or set(str(parent)) == {"0"} else str(parent)
-    compatibility_kind = _first(
-        attrs,
-        "langfuse.observation.type",
-        "gen_ai.span.kind",
-        "openinference.span.kind",
-    )
-    sources = _json(attrs.get("aivision.normalization.sources"))
-    explicit_operation = (
-        attrs.get("gen_ai.operation.name")
-        if not isinstance(sources, dict) or "gen_ai.operation.name" not in sources
-        else None
-    )
-    compatibility_kind = str(compatibility_kind).upper() if compatibility_kind else None
-    kind = _OPERATIONS.get(explicit_operation) or (
-        compatibility_kind
-        if compatibility_kind
-        else _OPERATIONS.get(attrs.get("gen_ai.operation.name"), "SPAN")
-    )
+    kind, compatibility_kind = reported_observation_kinds(attrs)
     if kind == "LLM":
         kind = "GENERATION"
     elif kind == "CHAT":
