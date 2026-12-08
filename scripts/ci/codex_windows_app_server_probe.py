@@ -340,7 +340,10 @@ def run_with_windows_restricted_token(command, env, cwd, bootstrap_log):
             os.set_handle_inheritable(output_handle, True)
             os.set_handle_inheritable(input_handle, True)
             # STARTF_USESTDHANDLES and CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT.
-            startup = StartupInfo(size=ctypes.sizeof(StartupInfo), flags=0x100, stdin=input_handle,
+            # An empty lpDesktop lets Windows select a station for the restricted
+            # token. NULL inherits the runner's desktop, which can require the
+            # Administrators group that this fixture has made deny-only.
+            startup = StartupInfo(size=ctypes.sizeof(StartupInfo), desktop="", flags=0x100, stdin=input_handle,
                                   stdout=output_handle, stderr=output_handle)
             require_win32(launch(child_token, command[0], command_line, None, None, True, 0x08000400,
                                  ctypes.cast(environment, wintypes.LPVOID), str(cwd), ctypes.byref(startup),
