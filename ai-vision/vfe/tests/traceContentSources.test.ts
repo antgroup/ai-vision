@@ -246,6 +246,33 @@ test("uses the download URL for the media format when the file ID is opaque", ()
   )
 })
 
+test("prefers actionable nested media even when the same field includes other direct media", () => {
+  const source = traceContentSources([
+    span("both-outputs", {
+      "langfuse.observation.output": {
+        artifacts: [{ name: "report.pdf" }],
+      },
+      "langfuse.trace.output": [
+        { type: "image_url", image_url: "https://example.test/graph.png" },
+        {
+          result: {
+            artifacts: [{ download_url: "https://example.test/report.pdf" }],
+          },
+        },
+      ],
+    }),
+  ])
+  assert.deepEqual(
+    source.find(({ topic }) => topic === "pdf"),
+    {
+      topic: "pdf",
+      spanId: "both-outputs",
+      direction: "output",
+      attributeKey: "langfuse.trace.output",
+    }
+  )
+})
+
 test("indexes typed file references and valid SDK audio beside HTTP metadata", () => {
   assert.deepEqual(
     traceContentSources([

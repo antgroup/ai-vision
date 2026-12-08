@@ -457,15 +457,19 @@ test("recorded PDF and PowerPoint download URLs are actionable on demand", async
   await file.close()
 })
 
-test("native output offers one action for typed and nested PDF references", async ({
+test("native output offers one action per typed or nested PDF reference", async ({
   page,
 }) => {
   const url = "https://media.example/report.pdf?signature=signed%2Bquery"
-  const span = (span_id: string, value: unknown) => ({
+  const nestedUrl = "https://media.example/mixed-artifact.pdf"
+  const span = (span_id: string, value: unknown, tool = false) => ({
     ...trace.spans[4],
     span_id,
     name: span_id,
-    attributes: { "langfuse.observation.output": value },
+    attributes: {
+      "langfuse.observation.output": value,
+      ...(tool ? { "gen_ai.operation.name": "execute_tool" } : {}),
+    },
   })
   const result = {
     artifacts: [{ download_url: url }, { download_url: url }],
@@ -483,6 +487,21 @@ test("native output offers one action for typed and nested PDF references", asyn
             trace.spans[0],
             span("typed-file", { type: "file", url }),
             span("nested-artifact", { result }),
+            span(
+              "mixed-artifact",
+              [
+                { type: "file", url },
+                {
+                  result: {
+                    artifacts: [
+                      { download_url: url },
+                      { download_url: nestedUrl },
+                    ],
+                  },
+                },
+              ],
+              true
+            ),
           ],
         },
       },
@@ -503,10 +522,14 @@ test("native output offers one action for typed and nested PDF references", asyn
 
   const pdf = page
     .getByTestId("trace-content-index")
-    .getByRole("button", { name: "Jump to PDF (2 spans)" })
+    .getByRole("button", { name: "Jump to PDF (3 spans)" })
   const panel = page.getByTestId("native-span-detail")
   const card = panel.getByRole("group", { name: "report.pdf" })
-  for (const [index, spanId] of ["typed-file", "nested-artifact"].entries()) {
+  for (const [index, spanId] of [
+    "typed-file",
+    "nested-artifact",
+    "mixed-artifact",
+  ].entries()) {
     await pdf.click()
     await expect(panel).toHaveAttribute("data-span-id", spanId)
     await expect(card).toHaveCount(1)
@@ -515,9 +538,15 @@ test("native output offers one action for typed and nested PDF references", asyn
     expect(requests).toEqual(Array.from({ length: index }, () => url))
     await load.click()
     await expect(card.getByText("1 / 2")).toBeVisible()
+    if (spanId === "nested-artifact")
+      await expect(panel.getByText("result", { exact: true })).toBeVisible()
   }
-  await expect(panel.getByText("result", { exact: true })).toBeVisible()
-  expect(requests).toEqual([url, url])
+  const nestedCard = panel.getByRole("group", { name: "mixed-artifact.pdf" })
+  await expect(nestedCard).toHaveCount(1)
+  expect(requests).toEqual([url, url, url])
+  await nestedCard.getByRole("button", { name: "Load media" }).click()
+  await expect(nestedCard.getByText("1 / 2")).toBeVisible()
+  expect(requests).toEqual([url, url, url, nestedUrl])
 })
 
 test("the optional tool failure filter keeps other errors visible and can be removed", async ({

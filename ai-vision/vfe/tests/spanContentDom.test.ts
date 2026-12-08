@@ -1573,26 +1573,35 @@ test("conversation focus keeps bounded original text, history and full-message m
   }
 })
 
-test("conversation file actions require a recorded descriptor rather than quoted user JSON", () => {
+test("conversation file actions recognize recorded descriptors and inline data while keeping quoted user JSON inert", () => {
   const { renderToStaticMarkup } = require("react-dom/server")
   const file = { type: "file", url: "https://files.example/report.pdf" }
   const input = [{ role: "user", content: JSON.stringify(file) }]
-  const output = [{ role: "assistant", content: [file] }]
-  const model = resolveSpanContent(
-    { trace_id: "trace", span_id: "span", name: "model" },
-    input,
-    output
-  )
-  const html = renderToStaticMarkup(
-    createElement(Component, { model, focusIO: "input" })
-  )
-  const [, inputMarkup, outputMarkup] =
-    /data-conversation-io="input"([\s\S]*?)data-conversation-io="output"([\s\S]*)/.exec(
-      html
-    )!
-  assert.doesNotMatch(inputMarkup, /data-trace-media-entry|<a /)
-  assert.match(inputMarkup, /report\.pdf/)
-  assert.match(outputMarkup, /data-trace-media-entry/)
+  const inlinePdf = "data:application/pdf;base64,QUJD"
+  for (const content of [
+    [file],
+    inlinePdf,
+    [{ type: "output_text", text: inlinePdf }],
+  ]) {
+    const output = [{ role: "assistant", content }]
+    const model = resolveSpanContent(
+      { trace_id: "trace", span_id: "span", name: "model" },
+      input,
+      output
+    )
+    const html = renderToStaticMarkup(
+      createElement(Component, { model, focusIO: "input" })
+    )
+    const [, inputMarkup, outputMarkup] =
+      /data-conversation-io="input"([\s\S]*?)data-conversation-io="output"([\s\S]*)/.exec(
+        html
+      )!
+    assert.doesNotMatch(inputMarkup, /data-trace-media-entry|<a /)
+    assert.match(inputMarkup, /report\.pdf/)
+    assert.match(outputMarkup, /data-trace-media-entry/)
+    assert.match(outputMarkup, /aria-label="spanContent\.loadMedia"/)
+    assert.doesNotMatch(outputMarkup, /<canvas|<iframe/)
+  }
 })
 
 test("tool content failure is visible without claiming a raw status mutation", async () => {

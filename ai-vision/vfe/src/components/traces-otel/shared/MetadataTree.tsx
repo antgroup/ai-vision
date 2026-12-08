@@ -1023,10 +1023,11 @@ export function IOSection({
       ? extractChatMessages(data)
       : null
   const additionalInput = chatMessages ? extractAdditionalInput(data) : null
-  const artifactMedia =
-    !isCollapsed && !rawText && viewMode === "formatted"
-      ? traceArtifactMediaParts(data)
-      : []
+  const formatMedia = !isCollapsed && !rawText && viewMode === "formatted"
+  const directMedia = formatMedia ? traceMediaParts(data) : null
+  const artifactMedia = formatMedia
+    ? traceArtifactMediaParts(data, directMedia ?? [])
+    : []
 
   const previewChars =
     viewMode === "json" || isStructuredObject ? jsonText.length : content.length
@@ -1168,7 +1169,7 @@ export function IOSection({
                 <PrivacyMarkedText text={data} />
               </code>
             </pre>
-          ) : !rawText && traceMediaParts(data) ? (
+          ) : directMedia ? (
             <TraceMediaContent value={data} />
           ) : chatMessages ? (
             <div className="flex flex-col gap-3">

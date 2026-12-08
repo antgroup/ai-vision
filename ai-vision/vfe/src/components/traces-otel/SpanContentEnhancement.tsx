@@ -18,6 +18,7 @@ import { TraceMediaPartsContent } from "@/components/traces/shared/TraceMedia"
 import {
   traceArtifactMediaParts,
   traceMediaParts,
+  type TraceMediaPart,
 } from "@/components/traces/shared/traceMediaProjection"
 import {
   traceCodeTextParts,
@@ -366,10 +367,12 @@ function OtherFields({
   fields,
   label,
   treeLayout,
+  renderedArtifacts,
 }: {
   fields: ContentField[]
   label: string
   treeLayout?: "table" | "outline"
+  renderedArtifacts?: readonly TraceMediaPart[]
 }) {
   if (!fields.length) return null
   return (
@@ -386,6 +389,7 @@ function OtherFields({
                 value={field.value}
                 field={field.key}
                 treeLayout={treeLayout}
+                renderedArtifacts={renderedArtifacts}
               />
             </dd>
           </div>
@@ -408,9 +412,11 @@ function textResult(value: unknown, allowUntyped = false) {
 function ToolResultContent({
   value,
   field,
+  renderedArtifacts,
 }: {
   value: unknown
   field?: string
+  renderedArtifacts?: readonly TraceMediaPart[]
 }) {
   const { t } = useTranslation()
   const [visible, setVisible] = useState(5)
@@ -424,6 +430,7 @@ function ToolResultContent({
         <SpanContentExcerpt value={text.text} recordedText />
         <OtherFields
           fields={metadata}
+          renderedArtifacts={renderedArtifacts}
           label={t(
             text.type === "text"
               ? "spanContent.blockMetadata"
@@ -448,9 +455,15 @@ function ToolResultContent({
             data-tool-result-block={index}
           >
             {textResult(block) ? (
-              <ToolResultContent value={block} />
+              <ToolResultContent
+                value={block}
+                renderedArtifacts={renderedArtifacts}
+              />
             ) : (
-              <SpanContentExcerpt value={block} />
+              <SpanContentExcerpt
+                value={block}
+                renderedArtifacts={renderedArtifacts}
+              />
             )}
           </div>
         ))}
@@ -464,7 +477,13 @@ function ToolResultContent({
       </div>
     )
   }
-  return <SpanContentExcerpt value={value} field={field} />
+  return (
+    <SpanContentExcerpt
+      value={value}
+      field={field}
+      renderedArtifacts={renderedArtifacts}
+    />
+  )
 }
 
 export function ToolResultBody({
@@ -476,8 +495,8 @@ export function ToolResultBody({
   const hasTextResult = textResult(model.output, true) !== null
   const directMedia = traceMediaParts(model.output)
   const artifactMedia =
-    !directMedia && (hasTextResult || model.resultFields.length > 0)
-      ? traceArtifactMediaParts(model.output)
+    hasTextResult || model.resultFields.length > 0
+      ? traceArtifactMediaParts(model.output, directMedia ?? [])
       : []
   const visibleResults = model.resultFields.filter(
     (field) =>
@@ -487,13 +506,16 @@ export function ToolResultBody({
   )
   return (
     <div className="trace-output space-y-3">
-      {artifactMedia.length > 0 && (
+      {!directMedia && artifactMedia.length > 0 && (
         <TraceMediaPartsContent parts={artifactMedia} />
       )}
       {directMedia ? (
         <SpanContentExcerpt value={model.output} />
       ) : hasTextResult ? (
-        <ToolResultContent value={model.output} />
+        <ToolResultContent
+          value={model.output}
+          renderedArtifacts={artifactMedia}
+        />
       ) : visibleResults.length ? (
         <dl className="space-y-2">
           {visibleResults.map((field) => (
@@ -508,7 +530,11 @@ export function ToolResultBody({
                 {field.key}
               </dt>
               <dd>
-                <ToolResultContent value={field.value} field={field.key} />
+                <ToolResultContent
+                  value={field.value}
+                  field={field.key}
+                  renderedArtifacts={artifactMedia}
+                />
               </dd>
             </div>
           ))}
@@ -519,6 +545,7 @@ export function ToolResultBody({
       {!hasTextResult && model.resultFields.length > 0 && (
         <OtherFields
           fields={model.otherResults}
+          renderedArtifacts={artifactMedia}
           label={t("spanContent.otherResults", {
             count: model.otherResults.length,
           })}

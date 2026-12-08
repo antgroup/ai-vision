@@ -419,9 +419,8 @@ function includesConversationMessage(value: unknown, depth = 0): boolean {
 }
 
 function actionableFileTopics(value: unknown): Set<FileTopic> {
-  const parts =
-    traceMediaParts(mediaOutputValue(value) ?? value) ??
-    traceArtifactMediaParts(value)
+  const direct = traceMediaParts(mediaOutputValue(value) ?? value) ?? []
+  const parts = [...direct, ...traceArtifactMediaParts(value, direct)]
   const topics = new Set<FileTopic>()
   for (const part of parts) {
     const topic = part.kind === "media" ? mimeTopic(part.mime) : undefined

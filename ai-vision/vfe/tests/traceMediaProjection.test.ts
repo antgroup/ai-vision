@@ -21,7 +21,10 @@ const js = ts.transpileModule(source, {
 }).outputText
 const module = {
   exports: {} as {
-    traceArtifactMediaParts: (value: unknown) => unknown
+    traceArtifactMediaParts: (
+      value: unknown,
+      existingParts?: readonly unknown[]
+    ) => unknown
     traceMediaParts: (value: unknown) => unknown
   },
 }
@@ -166,6 +169,13 @@ test("typed file URLs and nested artifact collections preserve the recorded sour
       result: { artifacts, output: { attachments: artifacts } },
     }),
     media
+  )
+  assert.deepEqual(
+    projectArtifacts(
+      { result: { attachments: artifacts }, files: [{ type: "file", url }] },
+      media
+    ),
+    []
   )
   assert.deepEqual(
     projectArtifacts({

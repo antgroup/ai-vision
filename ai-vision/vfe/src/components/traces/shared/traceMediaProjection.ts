@@ -351,9 +351,15 @@ export function traceMediaParts(
   return found ? parts : null
 }
 
-export function traceArtifactMediaParts(value: unknown): TraceMediaPart[] {
+export function traceArtifactMediaParts(
+  value: unknown,
+  existingParts: readonly TraceMediaPart[] = []
+): TraceMediaPart[] {
   const parts: TraceMediaPart[] = []
   const seen = new Set<string>()
+  for (const part of existingParts) {
+    if (part.kind === "media") seen.add(mediaIdentity(part))
+  }
   let remaining = maxArtifactNodes
   function visit(current: unknown, depth: number, fromArtifactField = false) {
     if (remaining <= 0 || depth > maxArtifactDepth) return

@@ -38,6 +38,7 @@ import {
 import {
   traceArtifactMediaParts,
   traceMediaParts,
+  type TraceMediaPart,
 } from "@/components/traces/shared/traceMediaProjection"
 import { mediaOutputValue } from "@/components/traces/shared/traceMediaOutput"
 import { TraceDocumentPreviews } from "@/components/traces/shared/TraceDocumentPreviews"
@@ -85,6 +86,7 @@ export function SpanTypedContent({
   showCopy = true,
   showDocumentPreviews = true,
   recordedText = false,
+  renderedArtifacts,
   compact = false,
   previewLines = 4,
   treeLayout = "table",
@@ -98,6 +100,7 @@ export function SpanTypedContent({
   showCopy?: boolean
   showDocumentPreviews?: boolean
   recordedText?: boolean
+  renderedArtifacts?: readonly TraceMediaPart[]
   compact?: boolean
   previewLines?: number
   treeLayout?: "table" | "outline"
@@ -170,14 +173,18 @@ export function SpanTypedContent({
   const [expanded, setExpanded] = useState(false)
   const [wrap, setWrap] = useState(true)
   const [json, setJson] = useState(false)
-  const projectMedia = active && !recordedText
-  const mediaValue = projectMedia ? mediaOutputValue(displayedValue) : null
-  const media = projectMedia
-    ? traceMediaParts(mediaValue ?? displayedValue)
-    : null
+  const mediaValue = recordedText
+    ? value
+    : active
+      ? (mediaOutputValue(displayedValue) ?? displayedValue)
+      : displayedValue
+  const media = active ? traceMediaParts(mediaValue) : null
   const artifactMedia =
-    projectMedia && !json && !media
-      ? traceArtifactMediaParts(displayedValue)
+    active && !recordedText && !json
+      ? traceArtifactMediaParts(displayedValue, [
+          ...(media ?? []),
+          ...(renderedArtifacts ?? []),
+        ])
       : []
   const isTree = structured && !json && !media
   const [treeExpansion, setTreeExpansion] = useState<"all" | "none">()
@@ -365,7 +372,7 @@ export function SpanTypedContent({
         }
       >
         {media && !json ? (
-          <TraceMediaContent value={mediaValue ?? displayedValue} />
+          <TraceMediaContent value={mediaValue} />
         ) : isTree ? (
           <MetadataTree
             data={displayedValue}
