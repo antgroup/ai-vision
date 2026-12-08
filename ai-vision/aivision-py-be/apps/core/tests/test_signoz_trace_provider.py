@@ -140,6 +140,8 @@ class SigNozTraceProviderTests(SimpleTestCase):
         cases = (
             (2, "asyncio.exceptions.CancelledError", "user stopped the request", None, True, "cancelled"),
             (2, None, "CancelledError", None, True, "cancelled"),
+            (2, None, "CancelledError: client disconnected", None, True, "cancelled"),
+            (2, None, "CancelledError: ", None, True, "cancelled"),
             (2, "aborted", "request ended early", None, True, "cancelled"),
             ("ERROR", "canceled", "", None, True, "cancelled"),
             (2, "AbortError", "aborted", None, True, "cancelled"),
@@ -147,6 +149,9 @@ class SigNozTraceProviderTests(SimpleTestCase):
             (None, None, "turn cancelled by user", None, True, "cancelled"),
             (2, "PermissionError", "could not cancel: permission denied", None, True, "unknown"),
             (2, "PermissionError", "request cancelled", None, True, "unknown"),
+            (2, "PermissionError", "CancelledError: client disconnected", None, True, "unknown"),
+            (2, None, "PermissionError: CancelledError: client disconnected", None, True, "unknown"),
+            (2, None, "aborted: permission denied", None, True, "unknown"),
             (2, None, "request cancelled check failed", None, True, "unknown"),
             (2, None, "could not cancel: permission denied", None, True, "unknown"),
             (1, None, "cancel operation completed successfully", None, True, "unknown"),
@@ -180,6 +185,111 @@ class SigNozTraceProviderTests(SimpleTestCase):
                 ))["data"][0]
                 self.assertEqual(detail["semantics"]["outputState"], expected)
                 self.assertEqual(item["outputState"], expected)
+
+    @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[])
+    @patch.object(SignozTraceProvider, "_context")
+    def test_outline_defers_cancellation_without_output_evidence(self, context, _prices):
+        client = Mock()
+        context.return_value = client, self.config
+        trace_id = "trace-1"
+        params = {"from": 1000, "to": 2000}
+        spans = [{
+            "trace_id": trace_id, "span_id": f"span-{i}", "name": f"step-{i}",
+            "parent_span_id": "span-0" if i else "",
+            "start_time_unix_nano": str(1_000_000_000 + i),
+            "end_time_unix_nano": str(1_100_000_000 + i),
+            "resource": {"aivision.space.id": self.space.uuid},
+            "attributes": {},
+        } for i in range(129)]
+        count = {"view": "count", "traceId": trace_id, "spanCount": len(spans)}
+        listing = {"data": [{"trace_id": trace_id, "span_count": len(spans)}]}
+        for error_type, message, output, full_state in (
+            ("CancelledError", "user stopped the request", None, "cancelled"),
+            ("PermissionError", "request cancelled", None, "unknown"),
+            ("aborted", "request cancelled", "recorded reply", "available"),
+        ):
+            with self.subTest(error_type=error_type, output=output):
+                status = {"code": 2, "message": message}
+                # SigNoz keeps the status description in the outline but strips
+                # error.type and output. The count exceeds its preview limit.
+                outline_root = {**spans[0], "status": status}
+                full_root = {**outline_root, "attributes": {
+                    "error.type": error_type, "langfuse.trace.output": output,
+                }}
+                outline = {"traceId": trace_id, "view": "outline", "fullPreviewAvailable": False,
+                           "spans": [outline_root, *spans[1:]]}
+                full = {"traceId": trace_id, "spans": [full_root, *spans[1:]]}
+                client.reset_mock()
+                client.get.side_effect = [outline, count, full, listing]
+                detail = self.provider.get_trace_detail(TraceDetailQuery(
+                    self.space, self.user, {**params, "allow_outline": "1"}, trace_id,
+                ))
+                self.assertEqual(detail["semantics"]["outputState"], "unknown")
+                self.assertFalse(detail["meta"]["fullPreviewAvailable"])
+                self.assertEqual(detail["meta"]["expectedSpanCount"], len(spans))
+                self.assertEqual([call.kwargs["params"]["view"] for call in client.get.call_args_list],
+                                 ["outline", "count"])
+                item = self.provider.get_trace_io_batch(TraceIOBatchQuery(
+                    self.space, self.user, params, [trace_id],
+                ))["data"][0]
+                self.assertEqual(item["outputState"], full_state)
+                self.assertEqual(item["outputValue"], output)
+
+    @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[])
+    @patch.object(SignozTraceProvider, "_context")
+    def test_trace_io_batch_does_not_use_drawer_detail_modes(self, context, _prices):
+        trace_id = "trace-1"
+        span = {
+            "trace_id": trace_id, "span_id": "root", "name": "root",
+            "start_time_unix_nano": "1000000000", "end_time_unix_nano": "1100000000",
+            "resource": {"aivision.space.id": self.space.uuid, "aivision.agent.id": "agent-1"},
+            "status": {"code": "ERROR", "message": "request cancelled"},
+        }
+        full_span = {**span, "attributes": {"error.type": "PermissionError", "output.value": "recorded reply"}}
+        client = Mock()
+        context.return_value = client, self.config
+
+        def get(path, *, params):
+            if path == "/api/v1/ai-vision/traces":
+                return {"data": [{"trace_id": trace_id, "span_count": 1}]}
+            view = params.get("view")
+            if view == "count":
+                return {"view": view, "traceId": trace_id, "spanCount": 1}
+            result = {"traceId": trace_id, "spans": [span if view == "outline" else full_span]}
+            return {**result, "view": view} if view else result
+
+        params = {"from": 1000, "to": 2000, "agent_uuid": "agent-1"}
+        for flags in ({"allow_outline": "1"}, {"small_preview": "1"},
+                      {"allow_outline": "1", "small_preview": "1", "preview_only": "1"}):
+            with self.subTest(flags=flags):
+                client.reset_mock()
+                client.get.side_effect = get
+                item = self.provider.get_trace_io_batch(TraceIOBatchQuery(
+                    self.space, self.user, {**params, **flags}, [trace_id],
+                ))["data"][0]
+                read = client.get.call_args_list[0].kwargs["params"]
+                self.assertNotIn("view", read)
+                self.assertEqual((read["from"], read["to"]), (1000, 2000))
+                self.assertIn({"field": "resource.attributes.aivision.agent.id", "op": "=", "value": "agent-1"},
+                              json.loads(read["filters"]))
+                if "preview_only" in flags:
+                    self.assertTrue(item["ioPreview"]["complete"])
+                    self.assertEqual(read["media_view"], "1")
+                    self.assertEqual(json.loads(item["output"]), {"content": "recorded reply"})
+                    self.assertNotIn("outputValue", item)
+                else:
+                    self.assertEqual(item["output"], "recorded reply")
+                    self.assertEqual(item["outputState"], "available")
+
+        client.reset_mock()
+        client.get.side_effect = TraceQueryServiceError("detail exceeds its budget", 3036)
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.provider.get_trace_io_batch(TraceIOBatchQuery(
+                self.space, self.user, {**params, "allow_outline": "1"}, [trace_id],
+            ))
+        self.assertEqual(error.exception.code, 3036)
+        client.get.assert_called_once()
+        self.assertNotIn("view", client.get.call_args.kwargs["params"])
 
     @override_settings(AIVISION_TRACE_RESPONSE_MAX_BYTES=32 * 1024 * 1024)
     @patch("apps.core.trace_query.signoz.provider.get_space_model_prices", return_value=[])
@@ -239,6 +349,7 @@ class SigNozTraceProviderTests(SimpleTestCase):
             "trace_id": "trace-1", "span_id": "root", "name": "root",
             "resource": {"aivision.space.id": "space-1", "aivision.agent.id": "agent-1"},
             "start_time_unix_nano": "1788930000000000000",
+            "end_time_unix_nano": "1788930001000000000",
         }
         count = {"view": "count", "traceId": "trace-1", "spanCount": 1}
         params = {"allow_outline": "1", "media_view": "1", "agent_uuid": "agent-1", "from": 1000, "to": 2000}
@@ -262,6 +373,7 @@ class SigNozTraceProviderTests(SimpleTestCase):
         self.assertTrue(preview["meta"]["complete"])
         self.assertEqual(preview["semantics"]["input"], "full input")
         self.assertEqual(preview["semantics"]["output"], "full output")
+        self.assertEqual(preview["semantics"]["outputState"], "available")
         self.assertEqual(preview["spans"][0]["attributes"]["langfuse.observation.output"], "full output")
         read, poll = (call.kwargs["params"] for call in client.get.call_args_list)
         self.assertEqual((read["view"], read["media_view"], read["from"], read["to"]), ("preview", "1", 1000, 2000))

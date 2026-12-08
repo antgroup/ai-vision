@@ -51,11 +51,12 @@ from apps.core.trace_query.types import (
 logger = logging.getLogger(__name__)
 
 
-_CANCEL_ERROR_TYPES = {
-    "cancelled", "canceled", "aborted", "cancellederror", "cancelederror",
+_CANCEL_EXCEPTION_TYPES = {
+    "cancellederror", "cancelederror",
     "cancellationexception", "operationcanceledexception", "taskcanceledexception",
     "aborterror", "messageabortederror",
 }
+_CANCEL_ERROR_TYPES = _CANCEL_EXCEPTION_TYPES | {"cancelled", "canceled", "aborted"}
 _LEGACY_CANCEL_MESSAGES = {
     "cancelled", "cancelled by user",
     "request cancelled", "request cancelled by user", "request was cancelled",
@@ -79,10 +80,16 @@ def _output_state(value, observation):
             # OTel error.type may contain a qualified exception name.
             cancelled = error_type.strip().rsplit(".", 1)[-1].casefold() in _CANCEL_ERROR_TYPES
         else:
-            # NeMo Relay can report only the exception class in the status description.
-            message = str(status.get("message", "")).strip().casefold().rstrip(".")
-            message = " ".join(message.split())
-            cancelled = message in _CANCEL_ERROR_TYPES or message.replace("canceled", "cancelled") in _LEGACY_CANCEL_MESSAGES
+            # Relay can report just the class, and Langfuse streaming can append
+            # its message. Check the exact leading class without reading the message as evidence.
+            message = str(status.get("message", "")).strip().casefold()
+            exception, separator, detail = message.partition(":")
+            legacy_message = " ".join(message.rstrip(".").split())
+            cancelled = (
+                (bool(separator) and exception in _CANCEL_EXCEPTION_TYPES and (not detail or detail.startswith(" ")))
+                or legacy_message in _CANCEL_ERROR_TYPES
+                or legacy_message.replace("canceled", "cancelled") in _LEGACY_CANCEL_MESSAGES
+            )
         if cancelled:
             return "cancelled"
 
@@ -781,7 +788,8 @@ class SignozTraceProvider:
             result["meta"] = {"complete": True, "expectedSpanCount": len(spans),
                               "from": count_params.get("from"), "to": count_params.get("to"),
                               "timeBoundary": "fromInclusiveToExclusive"}
-            if result.get("view") == "outline":
+            is_outline = result.get("view") == "outline"
+            if is_outline:
                 result["meta"]["fullPreviewAvailable"] = result.pop("fullPreviewAvailable", None) is True
             from apps.core.trace_query.semantics.observations import project_native_trace
             prices = get_space_model_prices(query.space) if prices is None else prices
@@ -790,7 +798,9 @@ class SignozTraceProvider:
             result["semantics"] = {key: canonical[key] for key in (
                 "input", "output", "tags", "environment", "environmentSource", "usage", "reportedUsage", "coverage", "costCoverage",
                 "rootObservationId", "rootSelectionReason", "missingParentIds")}
-            result["semantics"]["outputState"] = _output_state(canonical["output"], root)
+            # A complete outline proves span membership, but omits output and
+            # error.type. Its status text alone cannot establish cancellation.
+            result["semantics"]["outputState"] = "unknown" if is_outline else _output_state(canonical["output"], root)
             result["semantics"]["userId"] = _detail_user_id(canonical["userId"])
             result["semantics"]["ioSources"] = canonical.get("ioSources")
             result["sessionId"] = canonical["sessionId"]
@@ -1231,8 +1241,13 @@ class SignozTraceProvider:
 
     def get_trace_io_batch(self, query: TraceIOBatchQuery) -> dict[str, Any]:
         preview_only = query.get_param("preview_only") == "1"
+        # Drawer detail modes may omit output or cancellation evidence. The
+        # batch projects I/O from full detail, even when it returns a compact preview.
+        detail_params = {key: value for key, value in query.query_params.items()
+                         if key not in {"allow_outline", "small_preview"}}
         if preview_only:
-            query = replace(query, query_params={**dict(query.query_params.items()), "media_view": "1"})
+            detail_params["media_view"] = "1"
+        query = replace(query, query_params=detail_params)
         # A Session drawer can read its Trace list alongside this batch. Keep
         # each IO batch to one upstream read at a time so both fit the budget.
         traces = self._projected_traces(query, query.trace_ids, parallel=False)
