@@ -4776,7 +4776,7 @@
     "title": "用户输入",
     "traceInput": "Trace 输入",
     "source": "输入记录",
-    "inputMessage": "输入消息",
+    "inputMessage": "用户消息",
     "showMore": "展开完整内容",
     "showLess": "收起",
     "copy": "复制消息",

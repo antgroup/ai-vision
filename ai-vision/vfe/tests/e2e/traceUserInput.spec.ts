@@ -204,10 +204,20 @@ async function checkSummaryInteractions(
   const source = summary.getByRole("combobox", {
     name: uiText(language, "traceUserInput.source"),
   })
-  await expect(source.locator("option:checked")).toContainText(
-    "请根据这次故障的日志解释根因"
-  )
-  await expect(source).not.toContainText("ChatOpenAI first request")
+  if (compact) {
+    await expect(source).toHaveCount(0)
+    const record = summary.locator("[data-user-input-record] > summary")
+    await expect(record).toContainText("ChatOpenAI first request")
+    await record.click()
+    await expect(source.locator("option:checked")).toContainText(
+      "ChatOpenAI first request"
+    )
+  } else {
+    await expect(source.locator("option:checked")).toContainText(
+      "请根据这次故障的日志解释根因"
+    )
+    await expect(source).not.toContainText("ChatOpenAI first request")
+  }
   await expect(source.locator("option")).toHaveCount(2)
 
   if (!compact) {

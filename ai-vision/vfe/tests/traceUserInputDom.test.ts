@@ -1139,7 +1139,7 @@ test("compact user input does not reuse a message index from a different source"
         )
       )
     const picker = () =>
-      doc.querySelector<HTMLSelectElement>('[aria-label="Input message"]')!
+      doc.querySelector<HTMLLabelElement>("label")!.control as HTMLSelectElement
     const preview = () =>
       doc.querySelector('[data-testid="trace-user-input-content"]')!.textContent
     try {

@@ -4789,7 +4789,7 @@
     "title": "User input",
     "traceInput": "Trace input",
     "source": "Input record",
-    "inputMessage": "Input message",
+    "inputMessage": "User message",
     "showMore": "Show full content",
     "showLess": "Show less",
     "copy": "Copy message",

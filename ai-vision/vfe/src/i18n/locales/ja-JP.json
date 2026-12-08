@@ -4789,7 +4789,7 @@
     "title": "ユーザー入力",
     "traceInput": "トレースの入力",
     "source": "入力レコード",
-    "inputMessage": "入力メッセージ",
+    "inputMessage": "ユーザーメッセージ",
     "showMore": "内容をすべて表示",
     "showLess": "折りたたむ",
     "copy": "メッセージをコピー",

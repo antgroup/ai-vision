@@ -1146,13 +1146,35 @@ test("Original round trips retain input source, exception filters and expanded r
     document
       .querySelector(`a[href*="guides/${feature}-observability"]`)!
       .closest("section")!
+  const inputRecord = () =>
+    document.querySelector<HTMLDetailsElement>("[data-user-input-record]")!
+  const recordSelect = () => inputRecord().querySelector("select")!
+  const messageSelect = () =>
+    document.querySelector<HTMLLabelElement>(
+      '[data-testid="trace-user-input"] label'
+    )!.control as HTMLSelectElement
   try {
     await render("enhanced")
-    const select = document.querySelector("select")!
+    assert.equal(inputRecord().open, false)
+    await ui.click(inputRecord().querySelector("summary"))
+    assert.equal(inputRecord().open, true)
+    const select = recordSelect()
     await act(async () => {
       select.value = "b"
       select.dispatchEvent(new ui.dom.window.Event("change", { bubbles: true }))
     })
+    await act(async () => {
+      const message = messageSelect()
+      message.value = "2"
+      message.dispatchEvent(
+        new ui.dom.window.Event("change", { bubbles: true })
+      )
+    })
+    assert.match(
+      document.querySelector('[data-testid="trace-user-input-content"]')!
+        .textContent!,
+      /b-2/
+    )
     assert.equal(
       document.querySelectorAll("[data-user-input-history-message]").length,
       0
@@ -1196,7 +1218,8 @@ test("Original round trips retain input source, exception filters and expanded r
       "Original has no visible enhancement UI"
     )
     await render("enhanced")
-    assert.equal(document.querySelector("select")!.value, "b")
+    assert.equal(recordSelect().value, "b")
+    assert.equal(messageSelect().value, "2")
     assert.equal(
       document.querySelectorAll("[data-user-input-history-message]").length,
       0
@@ -1218,7 +1241,9 @@ test("Original round trips retain input source, exception filters and expanded r
       )
     }
     await render("enhanced", "another-space/source/trace")
-    assert.equal(document.querySelector("select")!.value, "a")
+    assert.equal(recordSelect().value, "a")
+    assert.equal(messageSelect().value, "12")
+    assert.equal(inputRecord().open, false)
     assert.equal(
       document.querySelectorAll("[data-user-input-history-message]").length,
       0

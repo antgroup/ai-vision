@@ -1,6 +1,11 @@
 import { useId, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { ExternalLink, MessageSquareText, Shield } from "lucide-react"
+import {
+  ChevronRight,
+  ExternalLink,
+  MessageSquareText,
+  Shield,
+} from "lucide-react"
 import { LabsSection } from "@/components/labs/shared/LabsSection"
 import { Button } from "@/components/ui/button"
 import {
@@ -170,7 +175,7 @@ export function TraceUserInput({
   ) => boolean | void
 }) {
   const { t } = useTranslation()
-  const sourceId = useId()
+  const messagePickerId = useId()
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [messageSelection, setMessageSelection] = useState<{
     sourceId: string
@@ -213,6 +218,35 @@ export function TraceUserInput({
             (part) => part.kind === "media" || part.kind === "invalid"
           )
         )
+  const sourcePicker = source && sources.length > 1 && (
+    <select
+      aria-label={t("traceUserInput.source")}
+      value={source.id}
+      onChange={(event) => {
+        setSelectedId(event.currentTarget.value)
+        setMessageSelection(null)
+        setFullMessageKey(null)
+        setHistoryLimit(5)
+      }}
+      className="h-7 max-w-full min-w-0 flex-1 rounded-md border bg-background px-2 text-xs focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {sources.map((item, index) => (
+        <option key={item.id} value={item.id}>
+          {index + 1}.{" "}
+          {compact
+            ? item.name
+            : optionPreview(
+                item.messages.at(-1)?.text,
+                t(
+                  item.messages.at(-1)?.text === null
+                    ? "traceUserInput.nonText"
+                    : "traceUserInput.emptyMessage"
+                )
+              )}
+        </option>
+      ))}
+    </select>
+  )
   return (
     <LabsSection
       icon={MessageSquareText}
@@ -233,45 +267,26 @@ export function TraceUserInput({
         </p>
       ) : (
         <>
+          {compact && source.messages.length > 1 && (
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 text-xs">
+              <label htmlFor={messagePickerId} className="font-medium">
+                {t("traceUserInput.inputMessage")}
+              </label>
+              <span className="text-muted-foreground">
+                {t("traceUserInput.messageCount", {
+                  count: source.messages.length,
+                })}
+              </span>
+            </div>
+          )}
           <div
             className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs"
             data-user-input-source
           >
-            {sources.length > 1 && (
-              <>
-                <select
-                  id={sourceId}
-                  aria-label={t("traceUserInput.source")}
-                  value={source.id}
-                  onChange={(event) => {
-                    setSelectedId(event.currentTarget.value)
-                    setMessageSelection(null)
-                    setFullMessageKey(null)
-                    setHistoryLimit(5)
-                  }}
-                  className="h-7 max-w-full min-w-0 flex-1 rounded-md border bg-background px-2 text-xs focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {sources.map((item, index) => (
-                    <option key={item.id} value={item.id}>
-                      {index + 1}.{" "}
-                      {optionPreview(
-                        item.messages.at(-1)?.text,
-                        t(
-                          item.messages.at(-1)?.text === null
-                            ? compact
-                              ? "traceProcess.structuredMessage"
-                              : "traceUserInput.nonText"
-                            : "traceUserInput.emptyMessage"
-                        )
-                      )}
-                    </option>
-                  ))}
-                </select>
-              </>
-            )}
+            {!compact && sourcePicker}
             {compact && source.messages.length > 1 && (
               <select
-                aria-label={t("traceUserInput.inputMessage")}
+                id={messagePickerId}
                 value={selectedMessage.index}
                 onChange={(event) => {
                   setMessageSelection({
@@ -280,7 +295,7 @@ export function TraceUserInput({
                   })
                   setFullMessageKey(null)
                 }}
-                className="h-7 max-w-full min-w-0 flex-1 rounded-md border bg-background px-2 text-xs focus-visible:ring-2 focus-visible:ring-ring"
+                className="h-8 max-w-full min-w-0 flex-[1_1_11rem] rounded-md border bg-background px-2 text-xs focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {source.messages.map((message) => (
                   <option key={message.index} value={message.index}>
@@ -297,7 +312,7 @@ export function TraceUserInput({
                 ))}
               </select>
             )}
-            {source.messages.length > 1 && (
+            {!compact && source.messages.length > 1 && (
               <span className="shrink-0 text-muted-foreground">
                 {t("traceUserInput.messageCount", {
                   count: source.messages.length,
@@ -425,6 +440,32 @@ export function TraceUserInput({
               primary
             />
           )}
+          {compact &&
+            (sourcePicker ? (
+              <details
+                data-user-input-record
+                className="group border-t border-border/70 pt-2 text-xs"
+              >
+                <summary className="flex w-fit max-w-full cursor-pointer list-none items-center gap-1.5 rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+                  <ChevronRight
+                    aria-hidden="true"
+                    className="size-3.5 shrink-0 group-open:rotate-90"
+                  />
+                  <span className="shrink-0">{t("traceUserInput.source")}</span>{" "}
+                  <span className="min-w-0 truncate font-medium text-foreground">
+                    {source.name}
+                  </span>
+                </summary>
+                <div className="mt-2 flex min-w-0">{sourcePicker}</div>
+              </details>
+            ) : (
+              <div className="flex min-w-0 flex-wrap gap-x-2 border-t border-border/70 pt-2 text-xs text-muted-foreground">
+                <span>{t("traceUserInput.source")}</span>{" "}
+                <span className="min-w-0 font-medium break-words text-foreground">
+                  {source.name}
+                </span>
+              </div>
+            ))}
           {!compact && source.messages.length > 1 && (
             <details key={source.id} className="border-t pt-2">
               <summary className="cursor-pointer rounded-sm text-xs text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
