@@ -384,6 +384,7 @@ def probe(cli, dist, npm_prefix, desktop_host):
         workspace = root / "Workspace"
         workspace.mkdir()
         home = root / "User profile"
+        home.mkdir()
         native = home / ".codex"
         env = isolated_env(root, home, native, npm_prefix)
         host = npm_codex(npm_prefix, root, env) if npm_prefix else desktop_host.resolve(strict=True)
