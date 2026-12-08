@@ -14,6 +14,7 @@ import platform
 from queue import Empty, Queue
 import re
 from runpy import run_path
+from secrets import token_urlsafe
 import shutil
 import stat
 import subprocess
@@ -279,147 +280,50 @@ def assert_windows_handle_access(path, access, *, directory=False, denied=False)
             f"access mask {access:#x} returned WinError {error}; expected {expected}")
 
 
+def fixture_powershell(stage, script, data, cwd, *, timeout=30):
+    # Send the temporary account password over stdin, outside process arguments and logs.
+    script = """
+$ErrorActionPreference = 'Stop'
+try {
+    $fixture = ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd())
+""" + script + """
+} catch {
+    Write-Output ('{0} hr=0x{1:x8}' -f $_.FullyQualifiedErrorId, $_.Exception.HResult)
+    exit 1
+}
+"""
+    encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+    powershell = shutil.which("pwsh.exe")
+    require(powershell, stage, "PowerShell 7 is required")
+    proc = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                          input=json.dumps(data), cwd=cwd, capture_output=True, encoding="utf-8", timeout=timeout)
+    if proc.returncode:
+        detail = re.fullmatch(r"[\w.,:+-]{1,160} hr=0x[0-9a-f]{8}", proc.stdout.strip(), flags=re.ASCII)
+        raise RuntimeError(f"{stage}: {detail[0] if detail else 'PowerShell fixture setup failed'}")
+    return proc.stdout.strip()
+
+
 @contextmanager
-def restricted_fixture_desktop(caller_sid, require_win32):
-    class SecurityAttributes(ctypes.Structure):
-        _fields_ = [("size", wintypes.DWORD), ("descriptor", wintypes.LPVOID), ("inherit", wintypes.BOOL)]
-
-    user = ctypes.WinDLL("user32", use_last_error=True)
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    security = ctypes.WinDLL("advapi32", use_last_error=True)
-    handle = wintypes.HANDLE
-    get_station = windows_api(user, "GetProcessWindowStation", handle)
-    set_station = windows_api(user, "SetProcessWindowStation", wintypes.BOOL, handle)
-    create_station = windows_api(user, "CreateWindowStationW", handle, wintypes.LPCWSTR, wintypes.DWORD,
-                                 wintypes.DWORD, ctypes.POINTER(SecurityAttributes))
-    close_station = windows_api(user, "CloseWindowStation", wintypes.BOOL, handle)
-    thread_id = windows_api(kernel, "GetCurrentThreadId", wintypes.DWORD)
-    get_desktop = windows_api(user, "GetThreadDesktop", handle, wintypes.DWORD)
-    set_desktop = windows_api(user, "SetThreadDesktop", wintypes.BOOL, handle)
-    create_desktop = windows_api(user, "CreateDesktopW", handle, wintypes.LPCWSTR, wintypes.LPCWSTR,
-                                  wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
-                                  ctypes.POINTER(SecurityAttributes))
-    close_desktop = windows_api(user, "CloseDesktop", wintypes.BOOL, handle)
-    free = windows_api(kernel, "LocalFree", handle, handle)
-    parse_descriptor = windows_api(security, "ConvertStringSecurityDescriptorToSecurityDescriptorW",
-                                   wintypes.BOOL, wintypes.LPCWSTR, wintypes.DWORD,
-                                   ctypes.POINTER(wintypes.LPVOID), wintypes.LPDWORD)
-
-    current_station = get_station()
-    require_win32(current_station, "GetProcessWindowStation")
-    current_desktop = get_desktop(thread_id())
-    require_win32(current_desktop, "GetThreadDesktop")
-    descriptor = wintypes.LPVOID()
-    require_win32(parse_descriptor(f"D:P(A;;GA;;;{caller_sid})", 1, ctypes.byref(descriptor), None),
-                  "create private fixture desktop ACL")
-    station_name = f"AIVisionCodexTest-{uuid4().hex}"
-    desktop_name = "Default"
-    station = desktop = None
+def temporary_windows_fixture_user(cwd):
+    account = {"name": "aivprobe-" + uuid4().hex[:10], "password": token_urlsafe(32) + "aA1!"}
     try:
-        attrs = SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, False)
-        # CWF_CREATE_ONLY, GENERIC_ALL. Only the fixture user can open these objects.
-        station = create_station(station_name, 1, 0x10000000, ctypes.byref(attrs))
-        require_win32(station, "CreateWindowStationW")
-        try:
-            require_win32(set_station(station), "select private fixture window station")
-            # CreateDesktopW requires DESKTOP_CREATEWINDOW.
-            desktop = create_desktop(desktop_name, None, None, 0, 0x10000002, ctypes.byref(attrs))
-            require_win32(desktop, "CreateDesktopW")
-        finally:
-            require_win32(set_station(current_station), "restore runner window station")
-            if desktop:
-                require_win32(set_desktop(current_desktop), "restore runner thread desktop")
-        yield f"{station_name}\\{desktop_name}"
+        sid = fixture_powershell("create standard Windows fixture account", """
+    $password = ConvertTo-SecureString -String $fixture.password -AsPlainText -Force
+    $user = New-LocalUser -Name $fixture.name -Password $password
+    $group = Get-LocalGroup -SID 'S-1-5-32-545'
+    if (-not (Get-LocalGroupMember -Group $group | Where-Object { $_.SID -eq $user.SID })) {
+        Add-LocalGroupMember -Group $group -Member $user
+    }
+    $user.SID.Value
+""", account, cwd)
+        require(re.fullmatch(r"S-1-5-21-(?:[0-9]+-){3}[0-9]+", sid),
+                "create standard Windows fixture account", "expected a local account SID")
+        yield account, sid
     finally:
-        if desktop:
-            close_desktop(desktop)
-        if station:
-            close_station(station)
-        free(descriptor)
-
-
-def run_with_windows_restricted_token(command, env, cwd, bootstrap_log, caller_sid):
-    from msvcrt import get_osfhandle
-
-    class SidAndAttributes(ctypes.Structure):
-        _fields_ = [("sid", wintypes.LPVOID), ("attributes", wintypes.DWORD)]
-
-    class StartupInfo(ctypes.Structure):
-        _fields_ = [
-            ("size", wintypes.DWORD), ("reserved", wintypes.LPWSTR), ("desktop", wintypes.LPWSTR),
-            ("title", wintypes.LPWSTR), ("x", wintypes.DWORD), ("y", wintypes.DWORD),
-            ("width", wintypes.DWORD), ("height", wintypes.DWORD), ("columns", wintypes.DWORD),
-            ("rows", wintypes.DWORD), ("fill", wintypes.DWORD), ("flags", wintypes.DWORD),
-            ("show", wintypes.WORD), ("reserved_size", wintypes.WORD), ("reserved_data", wintypes.LPVOID),
-            ("stdin", wintypes.HANDLE), ("stdout", wintypes.HANDLE), ("stderr", wintypes.HANDLE),
-        ]
-
-    class ProcessInformation(ctypes.Structure):
-        _fields_ = [("process", wintypes.HANDLE), ("thread", wintypes.HANDLE),
-                    ("pid", wintypes.DWORD), ("tid", wintypes.DWORD)]
-
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    security = ctypes.WinDLL("advapi32", use_last_error=True)
-    handle, pointer = wintypes.HANDLE, ctypes.POINTER
-    get_process = windows_api(kernel, "GetCurrentProcess", handle)
-    close = windows_api(kernel, "CloseHandle", wintypes.BOOL, handle)
-    free = windows_api(kernel, "LocalFree", handle, handle)
-    wait = windows_api(kernel, "WaitForSingleObject", wintypes.DWORD, handle, wintypes.DWORD)
-    exit_code = windows_api(kernel, "GetExitCodeProcess", wintypes.BOOL, handle, wintypes.LPDWORD)
-    terminate = windows_api(kernel, "TerminateProcess", wintypes.BOOL, handle, wintypes.UINT)
-    open_token = windows_api(security, "OpenProcessToken", wintypes.BOOL, handle, wintypes.DWORD, pointer(handle))
-    convert_sid = windows_api(security, "ConvertStringSidToSidW", wintypes.BOOL, wintypes.LPCWSTR,
-                              pointer(wintypes.LPVOID))
-    restrict = windows_api(security, "CreateRestrictedToken", wintypes.BOOL,
-                           handle, wintypes.DWORD, wintypes.DWORD, pointer(SidAndAttributes),
-                           wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID, pointer(handle))
-    launch = windows_api(security, "CreateProcessAsUserW", wintypes.BOOL, handle, wintypes.LPCWSTR, wintypes.LPWSTR,
-                         wintypes.LPVOID, wintypes.LPVOID, wintypes.BOOL, wintypes.DWORD, wintypes.LPVOID,
-                         wintypes.LPCWSTR, pointer(StartupInfo), pointer(ProcessInformation))
-
-    def require_win32(result, operation):
-        require(result, "non-admin Windows fixture", f"{operation} failed with WinError {ctypes.get_last_error()}")
-
-    parent_token, child_token, administrators = handle(), handle(), wintypes.LPVOID()
-    process = ProcessInformation()
-    try:
-        # TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY
-        require_win32(open_token(get_process(), 0x000B, ctypes.byref(parent_token)), "OpenProcessToken")
-        require_win32(convert_sid(WINDOWS_ADMINISTRATORS, ctypes.byref(administrators)), "ConvertStringSidToSidW")
-        disabled = SidAndAttributes(administrators, 0)
-        # Disable privileges and make the supplied Administrators SID deny-only.
-        require_win32(restrict(parent_token, 1, 1, ctypes.byref(disabled), 0, None, 0, None,
-                               ctypes.byref(child_token)), "CreateRestrictedToken")
-        command_line = ctypes.create_unicode_buffer(subprocess.list2cmdline(command))
-        environment = ctypes.create_unicode_buffer(
-            "\0".join(f"{key}={env[key]}" for key in sorted(env, key=str.upper)) + "\0")
-        # The hosted runner's desktop can require the Administrators group.
-        with restricted_fixture_desktop(caller_sid, require_win32) as desktop:
-            with bootstrap_log.open("wb") as log, open(os.devnull, "rb") as null_input:
-                output_handle = get_osfhandle(log.fileno())
-                input_handle = get_osfhandle(null_input.fileno())
-                os.set_handle_inheritable(output_handle, True)
-                os.set_handle_inheritable(input_handle, True)
-                # STARTF_USESTDHANDLES and CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT.
-                startup = StartupInfo(size=ctypes.sizeof(StartupInfo), desktop=desktop, flags=0x100,
-                                      stdin=input_handle, stdout=output_handle, stderr=output_handle)
-                require_win32(launch(child_token, command[0], command_line, None, None, True, 0x08000400,
-                                     ctypes.cast(environment, wintypes.LPVOID), str(cwd), ctypes.byref(startup),
-                                     ctypes.byref(process)), "CreateProcessAsUserW")
-            wait_result = wait(process.process, 130_000)
-            if wait_result == 258:  # WAIT_TIMEOUT
-                require_win32(terminate(process.process, 1), "terminate timed-out fixture")
-                wait(process.process, 5_000)
-            require(wait_result == 0, "non-admin Windows fixture", f"wait failed with status {wait_result}")
-            status = wintypes.DWORD()
-            require_win32(exit_code(process.process, ctypes.byref(status)), "GetExitCodeProcess")
-            return status.value
-    finally:
-        for resource in (process.thread, process.process, child_token, parent_token):
-            if resource:
-                close(resource)
-        if administrators:
-            free(administrators)
+        fixture_powershell("remove standard Windows fixture account", """
+    $user = Get-LocalUser -Name $fixture.name -ErrorAction SilentlyContinue
+    if ($user) { Remove-LocalUser -InputObject $user }
+""", {"name": account["name"]}, cwd)
 
 
 @contextmanager
@@ -447,85 +351,166 @@ def restricted_fixture_worker(receipt, writable_profile, read_only_profile, *acc
 
 def restricted_install_worker(receipt, profile, *direct_command):
     with record_restricted_result(receipt):
-        execute("install to a writable profile under the non-admin token", direct_command,
-                {**os.environ, "CODEX_HOME": profile}, Path.cwd())
+        cwd = Path.cwd()
+        execute("install to a writable profile as the standard Windows user", direct_command,
+                {**os.environ, "CODEX_HOME": profile}, cwd)
+        managed = Path(profile) / "aivision/codex"
+        assert_private_windows_acls((managed, managed / "ingest.json", managed / "ingest-token.json"), cwd)
+        # Only the test user can read these directories after the installer has protected them.
+        shutil.rmtree(managed.parent)
 
 
-def run_restricted_fixture(function, receipt, arguments, env, cwd, caller_sid):
+def run_restricted_fixture(function, receipt, arguments, env, cwd, account, sid):
     bootstrap = receipt.with_suffix(".py")
     bootstrap.write_text("""
+import ctypes
+import json
+import os
+from pathlib import Path
+import runpy
 import sys
 
-phase = "setup"
+receipt = Path(sys.argv[1])
+phase = "startup"
 try:
-    import pathlib
-    import runpy
-    sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))
+    payload = json.loads(receipt.with_suffix(".json").read_text(encoding="utf-8"))
+    os.environ.update(payload["environment"])
+    probe_path = receipt.parent / "scripts/ci/codex_windows_app_server_probe.py"
+    sys.path.insert(0, str(probe_path.parent))
     phase = "import"
-    module = runpy.run_path(sys.argv[1])
+    probe = runpy.run_path(str(probe_path))
+    phase = "verify_identity"
+    caller = probe["windows_acls"]((receipt.parent,), receipt.parent)["caller"]
+    probe["require"](caller == payload["sid"] and not ctypes.windll.shell32.IsUserAnAdmin(),
+                     "standard Windows fixture", "worker did not use the expected non-admin identity")
     phase = "run"
-    module[sys.argv[2]](*sys.argv[3:])
+    probe[payload["function"]](str(receipt), *payload["arguments"])
 except Exception as error:
-    # Keep profile paths, process arguments and arbitrary stderr out of CI.
-    print(f"restricted worker {phase}: {type(error).__name__}, "
-          f"errno={getattr(error, 'errno', None)}, winerror={getattr(error, 'winerror', None)}",
-          file=sys.stderr)
+    receipt.write_text(
+        f"standard worker {phase}: {type(error).__name__}, "
+        f"errno={getattr(error, 'errno', None)}, winerror={getattr(error, 'winerror', None)}",
+        encoding="utf-8",
+    )
     raise SystemExit(1) from None
 """, encoding="utf-8")
-    bootstrap_log = receipt.with_suffix(".log")
-    status = run_with_windows_restricted_token(
-        [sys.executable, "-B", str(bootstrap), str(Path(__file__).resolve()), function, str(receipt), *arguments],
-        env, cwd, bootstrap_log, caller_sid)
+    receipt.with_suffix(".json").write_text(json.dumps({
+        "environment": env, "sid": sid, "function": function, "arguments": arguments,
+    }), encoding="utf-8")
+    task = {**account, "task": f"AIVisionCodex-{uuid4().hex}", "cwd": str(cwd), "python": sys.executable,
+            "arguments": subprocess.list2cmdline(["-B", str(bootstrap), str(receipt)])}
+    code = fixture_powershell("run non-admin Windows fixture", r"""
+    $action = New-ScheduledTaskAction -Execute $fixture.python -Argument $fixture.arguments -WorkingDirectory $fixture.cwd
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 3)
+    $registration = @{
+        TaskName = $fixture.task
+        Action = $action
+        Settings = $settings
+        RunLevel = 'Limited'
+        User = "$env:COMPUTERNAME\$($fixture.name)"
+        Password = $fixture.password
+    }
+    try {
+        Register-ScheduledTask @registration | Out-Null
+        $previous = (Get-ScheduledTaskInfo -TaskName $fixture.task).LastRunTime
+        Start-ScheduledTask -TaskName $fixture.task
+        $deadline = [DateTime]::UtcNow.AddSeconds(135)
+        do {
+            Start-Sleep -Milliseconds 250
+            $state = (Get-ScheduledTask -TaskName $fixture.task).State
+            $info = Get-ScheduledTaskInfo -TaskName $fixture.task
+            if ($info.LastRunTime -ne $previous -and $state -ne 'Running' -and $state -ne 'Queued') {
+                Write-Output ('0x{0:x8}' -f $info.LastTaskResult)
+                return
+            }
+        } while ([DateTime]::UtcNow -lt $deadline)
+        throw 'Standard-user fixture timed out'
+    } finally {
+        if (Get-ScheduledTask -TaskName $fixture.task -ErrorAction SilentlyContinue) {
+            Stop-ScheduledTask -TaskName $fixture.task -ErrorAction SilentlyContinue
+            Unregister-ScheduledTask -TaskName $fixture.task -Confirm:$false
+        }
+    }
+""", task, cwd, timeout=155)
     result = receipt.read_text(encoding="utf-8") if receipt.is_file() else "child produced no result"
-    if status or result != "success":
-        output = bootstrap_log.read_text(encoding="utf-8", errors="replace")
-        evidence = re.search(r"^restricted worker (?:setup|import|run): [A-Za-z]+, "
-                             r"errno=(?:[0-9]+|None), winerror=(?:[0-9]+|None)$", output, flags=re.MULTILINE)
-        if evidence:
-            result += f"; {evidence[0]}"
-        elif "Fatal Python error" in output:
-            result += "; Python failed to start"
-        elif output:
-            result += "; worker emitted startup output before reporting"
-        raise RuntimeError(f"non-admin Windows fixture: {result}; child exit {status:#010x}")
+    require(code == "0x00000000" and result == "success",
+            "non-admin Windows fixture", f"{result}; task result {code}")
 
 
-def check_non_admin_storage_preflight(account_command, home, env, cwd, fixture):
-    writable = home / "Non-admin writable Codex home"
-    read_only = home / "Administrators-owned Codex home"
-    writable.mkdir()
-    read_only.mkdir()
-    icacls = Path(env["SYSTEMROOT"]) / "System32/icacls.exe"
-    sid = windows_acls((read_only,), cwd)["caller"]
-    admin = "*" + WINDOWS_ADMINISTRATORS
-    execute("set the read-only fixture's explicit ACL", [str(icacls), str(read_only), "/grant:r",
-            f"{admin}:F", f"*{sid}:RX"], env, cwd)
-    execute("remove inherited ACL rules from the read-only fixture",
-            [str(icacls), str(read_only), "/inheritancelevel:r"], env, cwd)
-    execute("set the read-only fixture's trusted owner",
-            [str(icacls), str(read_only), "/setowner", admin], env, cwd)
-    before_acl = windows_acls((read_only,), cwd)["entries"][0]
-    before_stat = read_only.stat()
-    require(before_acl["owner"] == WINDOWS_ADMINISTRATORS and before_acl["protected"]
-            and not before_stat.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
-            and all(rule["access"] == "Allow" for rule in before_acl["rules"])
-            and any(rule["sid"] == sid and rule["read"] and not rule["write"] for rule in before_acl["rules"]),
-            "non-admin Windows fixture", "expected Administrators ownership with NTFS-only read access")
-    # The full host token has the group grant that the restricted process lacks.
-    assert_windows_handle_access(read_only, FILE_ADD_SUBDIRECTORY, directory=True)
-    run_restricted_fixture("restricted_fixture_worker", cwd / "Non-admin account preflight result.txt",
-                           [str(writable), str(read_only), *account_command], env, cwd, sid)
-    require(fixture.post_requests == 0 and not any(writable.iterdir()) and not any(read_only.iterdir())
-            and read_only.stat().st_mtime_ns == before_stat.st_mtime_ns
-            and windows_acls((read_only,), cwd)["entries"][0] == before_acl,
-            "non-admin Windows fixture", "preflight changed the fixture profile or sent a POST")
-    with type(fixture)() as install_fixture:
-        run_restricted_fixture("restricted_install_worker", cwd / "Non-admin installation result.txt",
-                               [str(writable), *direct_source_connect(install_fixture)], env, cwd, sid)
-        require(install_fixture.counts["exchanges"] == 1 and install_fixture.counts["confirmations"] == 1,
-                "non-admin Windows fixture", "writable profile did not finish installation")
-    managed = writable / "aivision/codex"
-    assert_private_windows_acls((managed, managed / "ingest.json", managed / "ingest-token.json"), cwd)
+def check_non_admin_storage_preflight(account_command, env, cwd, fixture, host):
+    # The production storage check also validates ancestor owners. A separate
+    # Windows account cannot use a Codex profile below the runner's user folder.
+    drive = Path(env["SYSTEMDRIVE"] + "\\")
+    with temporary_windows_fixture_user(cwd) as (account, sid), \
+            tempfile.TemporaryDirectory(prefix="AIVision-Codex-", dir=drive, ignore_cleanup_errors=True) as temp:
+        root = Path(temp)
+        icacls = Path(env["SYSTEMROOT"]) / "System32/icacls.exe"
+        admin = "*" + WINDOWS_ADMINISTRATORS
+        execute("grant access to the isolated standard-user fixture",
+                [str(icacls), str(root), "/grant:r", f"{admin}:(OI)(CI)F", f"*{sid}:(OI)(CI)M"], env, cwd)
+        execute("remove inherited access from the test root",
+                [str(icacls), str(root), "/inheritancelevel:r"], env, cwd)
+        execute("set the isolated test root's trusted owner",
+                [str(icacls), str(root), "/setowner", admin], env, cwd)
+        writable = root / "Writable Codex home"
+        read_only = root / "Administrators-owned Codex home"
+        writable.mkdir()
+        read_only.mkdir()
+        execute("set the writable fixture's trusted owner",
+                [str(icacls), str(writable), "/setowner", admin], env, cwd)
+        execute("set the read-only fixture's explicit ACL",
+                [str(icacls), str(read_only), "/grant:r", f"{admin}:F", f"*{sid}:RX"], env, cwd)
+        execute("remove inherited ACL rules from the read-only fixture",
+                [str(icacls), str(read_only), "/inheritancelevel:r"], env, cwd)
+        execute("set the read-only fixture's trusted owner",
+                [str(icacls), str(read_only), "/setowner", admin], env, cwd)
+        before_acl = windows_acls((read_only,), cwd)["entries"][0]
+        before_stat = read_only.stat()
+        require(before_acl["owner"] == WINDOWS_ADMINISTRATORS and before_acl["protected"]
+                and not before_stat.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
+                and all(rule["access"] == "Allow" for rule in before_acl["rules"])
+                and any(rule["sid"] == sid and rule["read"] and not rule["write"] for rule in before_acl["rules"]),
+                "non-admin Windows fixture", "expected Administrators ownership with NTFS-only read access")
+        assert_windows_handle_access(read_only, FILE_ADD_SUBDIRECTORY, directory=True)
+
+        # Stage only test code, verified release binaries and synthetic session data.
+        probe_dir = root / "scripts/ci"
+        probe_dir.mkdir(parents=True)
+        shutil.copyfile(__file__, probe_dir / Path(__file__).name)
+        shutil.copyfile(Path(__file__).with_name("windows_release_cli.py"), probe_dir / "windows_release_cli.py")
+        shutil.copyfile(account_command[0], root / "aiv.exe")
+        shutil.copyfile(host, root / "codex.exe")
+        installer = root / "ai-vision/agent-plugins/scripts"
+        installer.mkdir(parents=True)
+        for script in (PLUGINS / "scripts").iterdir():
+            if script.is_file():
+                shutil.copyfile(script, installer / script.name)
+        config = root / "Fixture account session"
+        config.mkdir()
+        shutil.copyfile(Path(env["AIVISION_CONFIG_DIR"]) / "config.json", config / "config.json")
+        scratch = root / "Temp"
+        scratch.mkdir()
+        worker_env = {
+            "AIVISION_CONFIG_DIR": str(config),
+            "PATH": str(root) + os.pathsep + env["PATH"],
+            "TEMP": str(scratch),
+            "TMP": str(scratch),
+            "NO_PROXY": "127.0.0.1,localhost",
+            "PYTHONUTF8": "1",
+        }
+        staged_command = [str(root / "aiv.exe"), *account_command[1:]]
+        run_restricted_fixture("restricted_fixture_worker", root / "Preflight result.txt",
+                               [str(writable), str(read_only), *staged_command], worker_env, root, account, sid)
+        require(fixture.post_requests == 0 and not any(writable.iterdir()) and not any(read_only.iterdir())
+                and read_only.stat().st_mtime_ns == before_stat.st_mtime_ns
+                and windows_acls((read_only,), cwd)["entries"][0] == before_acl,
+                "non-admin Windows fixture", "preflight changed the fixture profile or sent a POST")
+        with type(fixture)() as install_fixture:
+            install = direct_source_connect(install_fixture)
+            install[1] = str(installer / "connect")
+            run_restricted_fixture("restricted_install_worker", root / "Installation result.txt",
+                                   [str(writable), *install], worker_env, root, account, sid)
+            require(install_fixture.counts["exchanges"] == 1 and install_fixture.counts["confirmations"] == 1,
+                    "non-admin Windows fixture", "writable profile did not finish installation")
 
 
 @contextmanager
@@ -626,7 +611,7 @@ def reject_host_without_hooks(command, home, env, cwd, fixture):
     require(not profile.exists(), "direct installer", "checking the unsupported host created its Codex home")
 
 
-def check_account_storage_preflight(cli, home, env, cwd, fixture):
+def check_account_storage_preflight(cli, home, env, cwd, fixture, host):
     trusted = home / "Fresh account profile"
     unsafe = home / "Empty shared account profile"
     unsafe.mkdir()
@@ -695,7 +680,7 @@ def check_account_storage_preflight(cli, home, env, cwd, fixture):
         denied_replacement = home / "Cannot replace a Codex config"
         reject_effective_access(command, denied_replacement, denied_replacement, f'model = "{MODEL}"\n'.encode("utf-8"),
                                 account_env, cwd, fixture, replace=True)
-        check_non_admin_storage_preflight(command, home, account_env, cwd, fixture)
+        check_non_admin_storage_preflight(command, account_env, cwd, fixture, host)
         require(fixture.post_requests == 0, "account preflight", "preflight sent a server mutation request")
 
     require(not any(unsafe.iterdir()) and unsafe.stat().st_mtime_ns == unsafe_mtime
@@ -1063,7 +1048,7 @@ def probe(cli, dist, npm_prefix, desktop_host):
         token = uuid4().hex
         prompt, reply = f"Reply once with Windows integration marker {token}.", f"Windows Codex probe {token}"
         if npm_prefix is not None:
-            check_account_storage_preflight(cli, home, env, root, ReleaseOnboardingServer())
+            check_account_storage_preflight(cli, home, env, root, ReleaseOnboardingServer(), host)
             check_unchanged_config_rollback(home / "Confirmation rollback profile", env, root, ReleaseOnboardingServer())
         with ReleaseOnboardingServer() as collector, \
                 responses_fixture(LoopbackHTTPServer, prompt, reply) as (model_endpoint, observations):
