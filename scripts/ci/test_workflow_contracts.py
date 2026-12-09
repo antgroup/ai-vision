@@ -1366,10 +1366,14 @@ class ArtifactContractTests(unittest.TestCase):
                         if step.get("uses", "").startswith("actions/download-artifact@"))
         step = next(step for step in jobs["native-semantics"]["steps"]
                     if "weaver_gate.py" in step.get("run", ""))
-        for tier in ("pr", "daily", "release"):
-            platforms = ["ubuntu-24.04"] + (["macos-26", "windows-2025"] if tier == "release" else [])
+        for tier, skip_macos in (("pr", False), ("daily", False), ("release", False), ("release", True)):
+            platforms = ["ubuntu-24.04"]
+            if tier == "release":
+                if not skip_macos:
+                    platforms.append("macos-26")
+                platforms.append("windows-2025")
             for attempt in (1, 2):
-                with self.subTest(tier=tier, attempt=attempt), tempfile.TemporaryDirectory() as directory:
+                with self.subTest(tier=tier, skip_macos=skip_macos, attempt=attempt), tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
                     log = root / "commands.jsonl"
                     expected = [upload.replace("${{ matrix.os }}", platform).replace("${{ github.run_attempt }}", str(attempt))
@@ -1408,7 +1412,9 @@ class ArtifactContractTests(unittest.TestCase):
                     command = step["run"].replace("${{ runner.temp }}", directory).replace("${{ github.run_attempt }}", str(attempt))
                     result = subprocess.run(
                         ["bash", "-e", "-o", "pipefail", "-c", command],
-                        env=dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"], TEST_TIER=tier, COMMAND_LOG=str(log)),
+                        env=dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"], TEST_TIER=tier,
+                                 OMIT_MACOS_SOURCE_TESTS=json.dumps(skip_macos), COMMAND_LOG=str(log),
+                                 GITHUB_STEP_SUMMARY=str(root / "step-summary.md")),
                         cwd=ROOT, capture_output=True, text=True, check=False, timeout=10,
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)
@@ -1416,6 +1422,9 @@ class ArtifactContractTests(unittest.TestCase):
                     weaver = next(args for args in commands if args[0].endswith("weaver_gate.py"))
                     directories = [Path(weaver[index + 1]) for index, value in enumerate(weaver) if value == "--input-dir"]
                     self.assertEqual([path.parent.name for path in directories], expected)
+                    self.assertEqual((root / "step-summary.md").exists(), skip_macos)
+                    if skip_macos:
+                        self.assertIn("macOS native source receipt omitted", (root / "step-summary.md").read_text())
                     self.assertTrue(all((path / "summary.json").is_file() for path in directories))
                     pattern = download.replace("${{ github.run_attempt }}", str(attempt))
                     previous = download.replace("${{ github.run_attempt }}", str(3 - attempt))
