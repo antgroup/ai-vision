@@ -8,7 +8,12 @@ import {
   useMemo,
   type ReactNode,
 } from "react"
-import { useInRouterContext, useMatch, useSearchParams } from "react-router-dom"
+import {
+  useInRouterContext,
+  useLocation,
+  useMatch,
+  useSearchParams,
+} from "react-router-dom"
 
 import { MONTH_TIME_RANGE_OPTION, TIME_RANGE_OPTIONS } from "@/lib/timeFilter"
 
@@ -53,6 +58,9 @@ type TimeFilterState = {
   queryRefreshTick: number
   /** Incremented only when the user clicks manual refresh */
   manualRefreshTick: number
+  /** Last refresh admitted by the Trace list, retained across route changes */
+  traceListRefreshTick: number
+  admitTraceListRefresh: () => void
   /** Select a preset time range */
   setTimeRange: (range: string) => void
   /** Set a custom time range */
@@ -136,24 +144,21 @@ export function TimeFilterProvider({ children }: { children: ReactNode }) {
 
 function TimeFilterRouterProvider({ children }: { children: ReactNode }) {
   const [searchParams, setSearchParams] = useSearchParams()
+  const { state } = useLocation()
   const isQualityOverview =
     Boolean(useMatch("/badcase")) &&
     searchParams.get("view") !== "list" &&
     !searchParams.get("task")
   const applySearchParams = useCallback<ApplyUrlSearchParams>(
     (mutator) => {
-      setSearchParams(
-        (prev) => {
-          const next = createLatestSearchParams(prev)
-          const before = next.toString()
-          const result = mutator(next)
-          if (result === false || next.toString() === before) return prev
-          return next
-        },
-        { replace: true }
-      )
+      const next = createLatestSearchParams(searchParams)
+      const before = next.toString()
+      const result = mutator(next)
+      // Even returning the old params from a router setter triggers navigation.
+      if (result === false || next.toString() === before) return
+      setSearchParams(next, { replace: true, state })
     },
-    [setSearchParams]
+    [searchParams, setSearchParams, state]
   )
 
   return (
@@ -196,6 +201,10 @@ function TimeFilterProviderInner({
   const [refreshTick, setRefreshTick] = useState(0)
   const [queryRefreshTick, setQueryRefreshTick] = useState(0)
   const [manualRefreshTick, setManualRefreshTick] = useState(0)
+  const [traceListRefreshTick, setTraceListRefreshTick] = useState(0)
+  const admitTraceListRefresh = useCallback(() => {
+    setTraceListRefreshTick((tick) => tick + 1)
+  }, [])
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const lastRefreshRef = useRef(0)
 
@@ -330,6 +339,8 @@ function TimeFilterProviderInner({
         refreshTick,
         queryRefreshTick,
         manualRefreshTick,
+        traceListRefreshTick,
+        admitTraceListRefresh,
         setTimeRange,
         setCustomTime,
         setRefreshInterval,

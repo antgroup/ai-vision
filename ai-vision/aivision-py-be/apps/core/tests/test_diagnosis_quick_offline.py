@@ -32,15 +32,22 @@ from apps.core.services.diagnosis_quick_input import QuickRunError
 class QuickOfflineTests(unittest.TestCase):
     def test_operation_denial_precedes_remote_lookup_even_when_upstream_is_down(self):
         from rest_framework.test import APIRequestFactory, force_authenticate
-        from apps.core.views import agentlens_proxy as proxy
-        from apps.core.views import diagnosis_quick_run as views
+
         from apps.core.permissions.constants import (
             DIAGNOSIS_JOB_MANAGE,
             DIAGNOSIS_MANAGE,
             DIAGNOSIS_READ,
         )
+        from apps.core.views import agentlens_proxy as proxy
+        from apps.core.views import diagnosis_quick_run as views
 
         cases = (
+            (
+                views.OriginalTraceWindowView,
+                "get",
+                {"task_uuid": "task", "trace_id": "trace"},
+                DIAGNOSIS_READ,
+            ),
             (proxy.DiagnoserListView, "post", {}, DIAGNOSIS_MANAGE),
             (
                 proxy.DiagnoserCopyView,
@@ -118,6 +125,55 @@ class QuickOfflineTests(unittest.TestCase):
                 remote.assert_not_called()
                 receipts.select_related.assert_not_called()
 
+    def test_original_trace_window_requires_exact_authorized_task_agent_and_selection(
+        self,
+    ):
+        from apps.core.views.diagnosis_quick_run import OriginalTraceWindowView
+
+        view = OriginalTraceWindowView()
+        view.quick_contexts = {
+            "task": (
+                None,
+                {
+                    "agent_uuid": "agent",
+                    "job_uuid": "original",
+                    "trace_ids": ["selected"],
+                },
+            )
+        }
+        with patch.object(
+            service, "remote", return_value={"trace_id": "selected", "window": None}
+        ) as remote:
+            for task, agent, trace in (
+                ("other", "agent", "selected"),
+                ("task", "other", "selected"),
+                ("task", None, "selected"),
+                ("task", "agent", "outside"),
+            ):
+                with (
+                    self.subTest(task=task, agent=agent, trace=trace),
+                    self.assertRaises(QuickRunError),
+                ):
+                    view.get(
+                        SimpleNamespace(query_params={"agent_uuid": agent}),
+                        "space",
+                        task,
+                        trace,
+                    )
+            remote.assert_not_called()
+            response = view.get(
+                SimpleNamespace(
+                    query_params={"agent_uuid": "agent", "job_uuid": "ignored"}
+                ),
+                "space",
+                "task",
+                "selected",
+            )
+            self.assertIsNone(response.data["data"]["window"])
+            remote.assert_called_once_with(
+                "GET", "trace/selected/source-window", params={"job_uuid": "original"}
+            )
+
     def test_mixed_collection_hides_only_denied_quick_rows(self):
         from apps.core.views.diagnosis_quick_run import QuickGuardedAPIView
 
@@ -151,6 +207,181 @@ class QuickOfflineTests(unittest.TestCase):
                 self.assertEqual(
                     data, {"items": [{"uuid": "legacy", "spec": {}}], "total": 1}
                 )
+
+    def test_job_list_projects_labels_only_from_authorized_original_task_context(self):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+
+        from apps.core.views import agentlens_proxy as proxy
+        from apps.core.views import diagnosis_quick_run as views
+
+        user = SimpleNamespace(pk=1, is_authenticated=True)
+        space = SimpleNamespace(uuid="space", type=2)
+        agent = SimpleNamespace(uuid="agent")
+        managed = {"managed_by": "aivision.quick_diagnosis"}
+        started_at = "2026-12-01T14:32:08+08:00"
+        traces = ["trace-a"]
+        cases = [
+            (
+                "saved",
+                "response",
+                "Response Check",
+                "task_snapshot",
+                traces,
+                started_at,
+                1,
+            ),
+            (
+                "specialist",
+                "protected",
+                "Protected Content Check",
+                "task_snapshot",
+                traces,
+                None,
+                1,
+            ),
+            (
+                "legacy",
+                None,
+                "Unselected check",
+                "task_snapshot",
+                traces,
+                started_at,
+                1,
+            ),
+            (
+                "unsupported",
+                "response",
+                None,
+                "unsupported_snapshot",
+                traces,
+                started_at,
+                1,
+            ),
+            (
+                "mismatched",
+                "response",
+                "Wrong definition",
+                "task_snapshot",
+                traces,
+                started_at,
+                1,
+            ),
+            (
+                "missing",
+                "response",
+                None,
+                "legacy_current_definition",
+                [],
+                started_at,
+                1,
+            ),
+            (
+                "foreign",
+                "protected",
+                "Private check",
+                "task_snapshot",
+                traces,
+                started_at,
+                2,
+            ),
+        ]
+        manual = {"uuid": "manual", "name": "diagnosis-manual", "spec": {}}
+        items = [manual.copy()]
+        receipts = {}
+        contexts = {}
+        for job, check, name, source, trace_ids, start, owner in cases:
+            task = f"task-{job}"
+            items.append({"uuid": job, "name": f"diagnosis-{job}", "spec": managed})
+            receipts[job] = SimpleNamespace(
+                user_id=owner,
+                gmt_deleted=None,
+                provisioning_step="accepted",
+                space=space,
+                agent=agent,
+                job_uuid=job,
+                task_uuid=task,
+                dataset_uuid=f"dataset-{job}",
+                canonical_input={
+                    "trace_ids": traces,
+                    **({"diagnoser_uuid": check} if check else {}),
+                },
+            )
+            contexts[f"quick-runs/tasks/{task}/context"] = {
+                "space_uuid": space.uuid,
+                "agent_uuid": agent.uuid,
+                "job_uuid": job,
+                "task_uuid": task,
+                "dataset_uuid": f"dataset-{job}",
+                "trace_ids": trace_ids,
+                "definition_source": source,
+                "started_at": start,
+                "definitions": (
+                    {
+                        (check or "other"): {
+                            "uuid": "other" if job == "mismatched" else check,
+                            "name": name,
+                            "spec": {"prompt": "synthetic private field"},
+                        }
+                    }
+                    if name
+                    else {}
+                ),
+            }
+
+        request = APIRequestFactory().get("/fixture", {"agent_uuid": agent.uuid})
+        force_authenticate(request, user=user)
+        with (
+            patch.object(views, "require_space_permission"),
+            patch.object(views.QuickGuardedAPIView, "_guard_personal_legacy"),
+            patch.object(proxy, "_check_space", return_value=(space, None)),
+            patch.object(
+                proxy, "_require_scoped_agent", return_value=(agent.uuid, None)
+            ),
+            patch.object(
+                proxy,
+                "_forward_get",
+                return_value=proxy.success_response(
+                    {"items": items, "total": len(items)}
+                ),
+            ) as forward,
+            patch.object(
+                service, "authorize", return_value=(SimpleNamespace(space=space), agent)
+            ),
+            patch.object(
+                service, "remote", side_effect=lambda method, path: contexts[path]
+            ) as remote,
+            patch.object(views.DiagnosisQuickRunRequest, "objects") as objects,
+        ):
+            objects.select_related.return_value.filter.side_effect = (
+                lambda job_uuid: Mock(first=Mock(return_value=receipts[job_uuid]))
+            )
+            response = proxy.DiagnoseJobListView.as_view()(request, space_id=space.uuid)
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.data["data"]
+        self.assertEqual(payload["items"][0], manual)
+        self.assertEqual(payload["total"], 6)
+        self.assertEqual(
+            [(row["uuid"], row["trace_run"]) for row in payload["items"][1:]],
+            [
+                ("saved", {"check_name": "Response Check", "started_at": started_at}),
+                (
+                    "specialist",
+                    {"check_name": "Protected Content Check", "started_at": None},
+                ),
+                ("legacy", {"check_name": None, "started_at": started_at}),
+                ("unsupported", {"check_name": None, "started_at": started_at}),
+                ("mismatched", {"check_name": None, "started_at": started_at}),
+            ],
+        )
+        self.assertNotIn("synthetic private field", str(payload))
+        forward.assert_called_once_with(
+            "/api/v1/jobs", {"space_uuid": "space", "agent_uuid": "agent"}
+        )
+        self.assertEqual(
+            [call.args for call in remote.call_args_list],
+            [("GET", path) for path in contexts if "task-foreign/" not in path],
+        )
 
     def test_collection_upstream_failure_is_not_hidden_as_empty(self):
         from apps.core.views.diagnosis_quick_run import QuickGuardedAPIView

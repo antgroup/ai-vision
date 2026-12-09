@@ -22,6 +22,23 @@ const AGENT_PRODUCT_URL_ALIASES: Record<string, string> = {
   codefuse_cli: "CodeFuse CLI",
 }
 
+// Keep this list aligned with agent-scoped entries in router.tsx. AgentContext
+// reads the instance from these URLs, and sidebar Trace links may forward it.
+export function shouldSyncAgentUrl(pathname: string): boolean {
+  return (
+    pathname === "/" ||
+    pathname === "/dashboard" ||
+    pathname === "/trace" ||
+    pathname === "/trace/compare" ||
+    pathname === "/labs/mcp" ||
+    pathname === "/labs/skill" ||
+    pathname === "/labs/memory" ||
+    pathname === "/badcase" ||
+    pathname === "/diagnosers" ||
+    pathname === "/diagnose-jobs"
+  )
+}
+
 function getRawQueryParam(search: string, name: string) {
   const rawSearch = search.startsWith("?") ? search.slice(1) : search
   if (!rawSearch) return null
@@ -100,9 +117,13 @@ export function buildAgentScopedUrl(
   pathname: string,
   agentProduct: string,
   search = "",
-  agentUuid?: string | null
+  agentUuid?: string | null,
+  spaceId?: string | null
 ) {
-  const query = buildAgentSearchParams(search, agentProduct, { agentUuid })
+  const query = buildAgentSearchParams(search, agentProduct, {
+    spaceId,
+    agentUuid,
+  })
   return query ? `${pathname}?${query}` : pathname
 }
 

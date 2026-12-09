@@ -18,13 +18,13 @@ export function SandboxConnectionForm({
   connection,
   prefill,
   onSaved,
-  onCancel,
+  onClose,
 }: {
   spaceId: string
   connection?: SandboxConnection
   prefill?: { name: string; image: string }
   onSaved: () => void
-  onCancel: () => void
+  onClose: () => void
 }) {
   const { t } = useTranslation()
   const [input, setInput] = useState<SandboxConnectionInput>(() => ({
@@ -76,7 +76,8 @@ export function SandboxConnectionForm({
         className="space-y-4"
         onSubmit={(event) => {
           event.preventDefault()
-          if (valid && !mutation.isPending) mutation.mutate()
+          if (valid && !mutation.isPending)
+            mutation.mutate(undefined, { onSuccess: onClose })
         }}
       >
         {(["name", "endpoint", "image", "memory"] as const).map((field) => (
@@ -148,7 +149,7 @@ export function SandboxConnectionForm({
           <Button
             type="button"
             variant="outline"
-            onClick={onCancel}
+            onClick={onClose}
             disabled={mutation.isPending}
           >
             {t("common.cancel")}

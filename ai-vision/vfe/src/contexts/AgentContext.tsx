@@ -20,6 +20,7 @@ import {
   getAgentUuidFromDashboardPath,
   getAgentUuidFromSearch,
   setAgentProductInSearch,
+  shouldSyncAgentUrl,
 } from "@/agents/lib/agentDashboardRoute"
 
 export interface Agent {
@@ -27,6 +28,8 @@ export interface Agent {
   uuid?: string
   agent_name: string
   agent_product: string
+  name?: string
+  custom_name?: string | null
   agent_type_id?: number | null
   runtime_type?: string
   display_name?: string | null
@@ -111,21 +114,6 @@ function clearWorkspaceAgent(workspaceId: string): void {
   }
 }
 
-function shouldSyncAgentUrl(pathname: string): boolean {
-  return (
-    pathname === "/" ||
-    pathname === "/dashboard" ||
-    pathname === "/trace" ||
-    pathname === "/trace/compare" ||
-    pathname === "/labs/mcp" ||
-    pathname === "/labs/skill" ||
-    pathname === "/labs/memory" ||
-    pathname === "/badcase" ||
-    pathname === "/diagnosers" ||
-    pathname === "/diagnose-jobs"
-  )
-}
-
 function getAgentValue(agent: Agent): string {
   return String(agent.agent_product || agent.agent_name || "")
 }
@@ -167,6 +155,31 @@ function findAgentByProduct(
 
 function findAgentByUuid(agents: Agent[], uuid: string): Agent | null {
   return agents.find((agent) => agent.uuid === uuid) ?? null
+}
+
+function isServiceIdentityAgent(
+  agent: Agent,
+  agentTypes: AgentType[]
+): boolean {
+  const capabilities =
+    agent.capabilities ??
+    agentTypes.find(
+      (agentType) =>
+        agentType.agent_product === agent.agent_product ||
+        agentType.agent_name === agent.agent_name
+    )?.capabilities
+  return capabilities?.service_identity === true
+}
+
+function findDefaultAgent(
+  agents: Agent[],
+  agentTypes: AgentType[]
+): Agent | null {
+  return (
+    agents.find((agent) => !isServiceIdentityAgent(agent, agentTypes)) ??
+    agents[0] ??
+    null
+  )
 }
 
 export function AgentProvider({ children }: { children: ReactNode }) {
@@ -272,35 +285,6 @@ export function AgentProvider({ children }: { children: ReactNode }) {
         setAgents(items)
         setDisabledAgents(v2Data.disabled_agents || [])
 
-        // On space switch: restore per-workspace memory or pick first agent.
-        if (isSpaceSwitch) {
-          const rememberedProduct = readWorkspaceAgent(spaceId)
-          const remembered = rememberedProduct
-            ? findAgentByProduct(items, rememberedProduct, typesData)
-            : null
-
-          if (remembered) {
-            setCurrentAgent(remembered)
-            localStorage.setItem(AGENT_STORAGE_KEY, getAgentValue(remembered))
-          } else {
-            if (rememberedProduct) {
-              clearWorkspaceAgent(spaceId)
-            }
-            const first = items[0] ?? null
-            if (first) {
-              setCurrentAgent(first)
-              localStorage.setItem(AGENT_STORAGE_KEY, getAgentValue(first))
-              writeWorkspaceAgent(spaceId, getAgentValue(first))
-            } else {
-              setCurrentAgent(null)
-              localStorage.removeItem(AGENT_STORAGE_KEY)
-            }
-          }
-          spaceSwitchRef.current = true
-          setLoadedSpaceId(spaceId)
-          return items
-        }
-
         // Check URL for agent selection
         const currentRouteAgentProduct =
           getAgentProductFromDashboardPath(
@@ -322,7 +306,7 @@ export function AgentProvider({ children }: { children: ReactNode }) {
             : null)
         const routeMatch = routeAgentUuid
           ? findAgentByUuid(items, routeAgentUuid)
-          : currentRouteAgentProduct
+          : !isSpaceSwitch && currentRouteAgentProduct
             ? findAgentByProduct(items, currentRouteAgentProduct, typesData)
             : null
 
@@ -331,6 +315,37 @@ export function AgentProvider({ children }: { children: ReactNode }) {
           setCurrentAgent(routeMatch)
           localStorage.setItem(AGENT_STORAGE_KEY, value)
           writeWorkspaceAgent(spaceId, value)
+          setLoadedSpaceId(spaceId)
+          return items
+        }
+
+        // A matching URL UUID selects an agent in the destination Space.
+        // A header Space switch usually carries the previous Space's UUID, so
+        // fall back to the destination Space's remembered agent in that case.
+        if (isSpaceSwitch) {
+          const rememberedProduct = readWorkspaceAgent(spaceId)
+          const remembered = rememberedProduct
+            ? findAgentByProduct(items, rememberedProduct, typesData)
+            : null
+
+          if (remembered) {
+            setCurrentAgent(remembered)
+            localStorage.setItem(AGENT_STORAGE_KEY, getAgentValue(remembered))
+          } else {
+            if (rememberedProduct) {
+              clearWorkspaceAgent(spaceId)
+            }
+            const first = findDefaultAgent(items, typesData)
+            if (first) {
+              setCurrentAgent(first)
+              localStorage.setItem(AGENT_STORAGE_KEY, getAgentValue(first))
+              writeWorkspaceAgent(spaceId, getAgentValue(first))
+            } else {
+              setCurrentAgent(null)
+              localStorage.removeItem(AGENT_STORAGE_KEY)
+            }
+          }
+          spaceSwitchRef.current = true
           setLoadedSpaceId(spaceId)
           return items
         }
@@ -363,7 +378,7 @@ export function AgentProvider({ children }: { children: ReactNode }) {
         const match = savedProduct
           ? items.find((agent) => getAgentValue(agent) === savedProduct)
           : null
-        const chosen = match ?? items[0] ?? null
+        const chosen = match ?? findDefaultAgent(items, typesData)
 
         if (chosen) {
           setCurrentAgent(chosen)
@@ -425,7 +440,7 @@ export function AgentProvider({ children }: { children: ReactNode }) {
               })
             )
           },
-          { replace: true }
+          { replace: true, state: location.state }
         )
         lastSyncedAgent.current = value
       }
@@ -433,7 +448,7 @@ export function AgentProvider({ children }: { children: ReactNode }) {
       setCurrentAgent(agent)
       setLoadedSpaceId(spaceId)
     },
-    [setSearchParams, shouldSyncUrl, spaceId]
+    [location.state, setSearchParams, shouldSyncUrl, spaceId]
   )
 
   // Non-sync pages: strip stale ?agent= from URL (keep other params intact).
@@ -458,7 +473,7 @@ export function AgentProvider({ children }: { children: ReactNode }) {
   // (e.g. navigating from a non-sync page), we do NOT clear context — instead
   // let Context→URL restore the agent to the URL.
   useEffect(() => {
-    if (!shouldSyncUrl || !initialized) return
+    if (!shouldSyncUrl || !initialized || loadedSpaceId !== spaceId) return
 
     const urlAgent = getAgentProductFromSearch(location.search)
     const urlAgentUuid = getAgentUuidFromSearch(location.search)
@@ -513,6 +528,7 @@ export function AgentProvider({ children }: { children: ReactNode }) {
     location.search,
     currentAgent,
     shouldSyncUrl,
+    loadedSpaceId,
     spaceId,
   ])
 
@@ -558,7 +574,7 @@ export function AgentProvider({ children }: { children: ReactNode }) {
       setSearchParams(
         (prev) =>
           setAgentProductInSearch(prev.toString(), agentValue, { agentUuid }),
-        { replace: true }
+        { replace: true, state: location.state }
       )
     } else {
       setSearchParams(
@@ -568,7 +584,7 @@ export function AgentProvider({ children }: { children: ReactNode }) {
           next.delete("agent_uuid")
           return next
         },
-        { replace: true }
+        { replace: true, state: location.state }
       )
     }
     lastSyncedAgent.current = urlIdentity
@@ -579,6 +595,7 @@ export function AgentProvider({ children }: { children: ReactNode }) {
     spaceId,
     location.pathname,
     location.search,
+    location.state,
     setSearchParams,
     shouldSyncUrl,
   ])

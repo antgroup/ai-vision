@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the macOS 11.0 deployment target in packaged ARM64 executables."""
+"""Verify the macOS deployment target in packaged ARM64 executables."""
 
 import argparse
 import os
@@ -19,7 +19,7 @@ LC_BUILD_VERSION = 0x32
 LC_VERSION_MIN_MACOSX = 0x24
 NON_MACOS_VERSION_COMMANDS = {0x25, 0x2F, 0x30}
 PLATFORM_MACOS = 1
-MAX_MINOS = 11 << 16
+MAX_MINOS = {"hook": 11 << 16, "cli": 12 << 16}
 
 
 def deployment_target(path):
@@ -84,15 +84,22 @@ def version_string(version):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path, nargs='+', help='path to a packaged Mach-O executable')
-    for path in parser.parse_args().binary:
+    parser.add_argument(
+        '--artifact', choices=MAX_MINOS, default='hook',
+        help='check against macOS 11.0 for a Rust hook (default) or 12.0 for the Go CLI',
+    )
+    args = parser.parse_args()
+    maximum = MAX_MINOS[args.artifact]
+    maximum_label = version_string(maximum)
+    for path in args.binary:
         try:
             minos = deployment_target(path)
             version = version_string(minos)
-            if minos > MAX_MINOS:
-                raise ValueError(f'macOS deployment target {version} exceeds 11.0')
+            if minos > maximum:
+                raise ValueError(f'macOS deployment target {version} exceeds {maximum_label}')
         except (OSError, ValueError, struct.error) as error:
             parser.exit(1, f'{path}: {error}\n')
-        print(f'{path}: thin arm64 Mach-O, MACOS, minos {version} (maximum 11.0)')
+        print(f'{path}: thin arm64 Mach-O, MACOS, minos {version} (maximum {maximum_label})')
 
 
 if __name__ == '__main__':

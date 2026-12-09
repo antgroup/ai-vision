@@ -322,6 +322,9 @@ export function useOnboardingProjects({
 }: UseOnboardingProjectsOptions) {
   const { currentSpace } = useSpace()
   const spaceId = currentSpace?.id ?? ""
+  const canCreateProject = Boolean(
+    spaceId && currentSpace?.permissions.includes("agent.manage")
+  )
   const { agents, agentTypes, loading, refreshAgents } = useAgent()
   const queryClient = useQueryClient()
   const [applicationName, setApplicationName] = useState("")
@@ -350,7 +353,7 @@ export function useOnboardingProjects({
   const selectedProject =
     projects.find((project) => project.uuid === selectedProjectId) ?? null
 
-  const createApplication = useMutation({
+  const creation = useMutation({
     mutationFn: async (metadata?: { framework: string }) => {
       const response = await api.post<CreateProjectResponse>(
         `/spaces/${spaceId}/agents/create`,
@@ -375,12 +378,22 @@ export function useOnboardingProjects({
     },
   })
 
+  function createApplication(metadata?: { framework: string }) {
+    if (!canCreateProject || !applicationName.trim() || creation.isPending) {
+      return
+    }
+    creation.mutate(metadata)
+  }
+
   return {
     agentTypes,
     spaceId,
     loading,
     applicationName,
+    canCreateProject,
     createApplication,
+    isCreatingApplication: creation.isPending,
+    createApplicationFailed: creation.isError,
     projects,
     selectedProject,
     selectedProjectUuid: selectedProject?.uuid ?? null,
@@ -459,10 +472,14 @@ export function useOnboardingTraceVerification({
   product,
   projectUuid,
   frameworkUpdate,
+  verificationFramework = frameworkUpdate,
+  onFrameworkSaved,
 }: {
   product: string
   projectUuid: string | null
   frameworkUpdate?: string | null
+  verificationFramework?: string | null
+  onFrameworkSaved?: (framework: string | null) => void
 }) {
   const { currentSpace } = useSpace()
   const { refreshAgents } = useAgent()
@@ -508,7 +525,7 @@ export function useOnboardingTraceVerification({
     projectUuid,
     normalizedTraceId,
     expectedCount: expectedCount.trim(),
-    frameworkUpdate,
+    framework: verificationFramework,
   })
   if (attempt && attempt.key !== key) setAttempt(null)
   const activeKey = useRef(key)
@@ -533,15 +550,30 @@ export function useOnboardingTraceVerification({
       activeKey.current === key && sequence.current === requestSequence
     setAttempt({ key, status: "pending" })
     try {
+      const scope = { agentProduct: product, agentUuid: projectUuid }
+      let outlineRead = false
       const response = await fetchNativeTraceDetail(
         spaceId,
         normalizedTraceId,
         {
-          agentProduct: product,
-          agentUuid: projectUuid,
+          ...scope,
           detail: "1",
         }
-      )
+      ).catch((error: unknown) => {
+        if (
+          !(error instanceof ApiBusinessError) ||
+          error.statusCode !== 413 ||
+          Number(error.code) !== 3036 ||
+          !stillCurrent()
+        ) {
+          throw error
+        }
+        outlineRead = true
+        return fetchNativeTraceDetail(spaceId, normalizedTraceId, {
+          ...scope,
+          allowOutline: true,
+        })
+      })
       if (
         response.code !== 0 ||
         response.data?.traceId !== normalizedTraceId ||
@@ -564,6 +596,12 @@ export function useOnboardingTraceVerification({
         response.data,
         expectedSpanCount(expectedCount)
       )
+      if (
+        outlineRead &&
+        (response.data.view === "preview" || report.readState !== "complete")
+      ) {
+        throw new Error("Trace outline is incomplete in the selected project")
+      }
       try {
         await markConnected({
           spaceId,
@@ -576,6 +614,7 @@ export function useOnboardingTraceVerification({
         return
       }
       if (stillCurrent()) setAttempt({ key, status: "verified", report })
+      if (frameworkUpdate !== undefined) onFrameworkSaved?.(frameworkUpdate)
       void refreshAgents({ silent: true })
     } catch {
       if (stillCurrent()) setAttempt({ key, status: "error" })

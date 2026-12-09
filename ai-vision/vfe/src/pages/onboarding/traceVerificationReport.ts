@@ -30,7 +30,9 @@ export function buildTraceVerificationReport(
           !structure.duplicateSpanIds.length
         ? "complete"
         : "unknown"
-  const coverage = detail.semantics?.coverage
+  // The backend suppresses usage measurements when the outline clips their evidence.
+  const semantics = detail.semantics
+  const coverage = semantics?.coverage
   const validCoverage =
     coverage &&
     count(coverage.billableCalls) &&
@@ -50,7 +52,7 @@ export function buildTraceVerificationReport(
           total: coverage.billableCalls,
         }
       : null,
-    usage: getCanonicalTraceUsageSummary(detail.semantics),
+    usage: getCanonicalTraceUsageSummary(semantics),
   }
 }
 

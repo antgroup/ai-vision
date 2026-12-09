@@ -56,6 +56,9 @@ async function setup(source: "signoz" | "langfuse", search: string) {
     },
     "react-router-dom": router,
     sonner: { toast: { info: (message: string) => notices.push(message) } },
+    "@/components/diagnose/OriginalTraceDestination": {
+      OriginalTraceDestination: () => null,
+    },
     "@/components/error/SpaceAgentGuard": { SpaceAgentGuard: pass },
     "@/components/error/Hint": { Hint: pass },
     "@/components/ui/button": { Button: pass },
@@ -89,6 +92,7 @@ async function setup(source: "signoz" | "langfuse", search: string) {
     },
     "@/agents/registry/capabilities": {
       resolveCapabilities: () => ({ supportsTrace: true }),
+      isServiceIdentity: () => false,
     },
     "@/agents/lib/agent-display": {
       resolveAgentDisplayName: () => "Demo",

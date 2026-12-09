@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page, type Route } from "@playwright/test"
 import {
   guideFixture,
   guideAgent,
@@ -19,7 +19,8 @@ import { uiText } from "./traceLabs.fixtures"
 async function prepareGuide(
   page: Page,
   overrides: Partial<FixtureState> = {},
-  language: string | null = "zh-CN"
+  language: string | null = "zh-CN",
+  start = guideStart
 ) {
   const state: FixtureState = {
     runs: 0,
@@ -45,12 +46,119 @@ async function prepareGuide(
     )
     await route.fulfill({ status: result.status, json: result.body })
   })
-  await page.goto(guideStart)
+  await page.goto(start)
   const text = (key: string) =>
     uiText(language ?? "en-US", "productGuide." + key)
   const card = page.locator(".product-guide-card")
   return { state, errors, text, card }
 }
+
+async function openLangfuseEdit(page: Page, savedFramework = "langchain") {
+  const { state } = await prepareGuide(
+    page,
+    { guidePending: false, savedFramework },
+    "en-US",
+    `/access/langfuse-onboarding?spaceId=${guideSpace}&agent_uuid=${guideAgent}`
+  )
+  const toggle = page.getByRole("button", {
+    name: "Already using Langfuse tracing",
+  })
+  const framework = page.getByRole("button", { name: "LangChain", exact: true })
+  const install = page
+    .locator("pre")
+    .filter({ hasText: "pip install langfuse langchain-openai" })
+  const verify = page.getByRole("button", {
+    name: "Verify this Trace",
+    exact: true,
+  })
+  const saveHint = page.getByText(uiText("en-US", "agentAccess.saveSetupHint"))
+  await page
+    .getByRole("textbox", { name: "Trace ID for this request" })
+    .fill(guideTraceId)
+  return { state, toggle, framework, install, verify, saveHint }
+}
+
+test("Langfuse edit restores and saves the previous guide after verification refreshes the project", async ({
+  page,
+}) => {
+  const { state, toggle, framework, install, verify, saveHint } =
+    await openLangfuseEdit(page)
+  async function verifyAndRefresh() {
+    const refreshed = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname ===
+          `/api/v2/spaces/${guideSpace}/agents` &&
+        response.request().method() === "GET"
+    )
+    await verify.click()
+    await refreshed
+    await expect(saveHint).toHaveCount(0)
+  }
+
+  await expect(install).toBeVisible()
+  await toggle.click()
+  await expect(install).toHaveCount(0)
+  await expect(saveHint).toBeVisible()
+  await verifyAndRefresh()
+  expect(state.savedFramework).toBeNull()
+
+  await toggle.click()
+  await expect(framework).toHaveAttribute("aria-pressed", "true")
+  await expect(install).toBeVisible()
+  await expect(saveHint).toBeVisible()
+  await verifyAndRefresh()
+  expect(state.savedFramework).toBe("langchain")
+  expect(state.markWrites).toBe(2)
+})
+
+test("Langfuse edit can save the restored legacy framework before the first refresh completes", async ({
+  page,
+}) => {
+  const { state, toggle, framework, install, verify, saveHint } =
+    await openLangfuseEdit(page, "LangChain")
+  await expect(framework).toHaveAttribute("aria-pressed", "true")
+  let delayedRefresh: Route | undefined
+  await page.route(
+    `**/api/v2/spaces/${guideSpace}/agents`,
+    (route) => {
+      delayedRefresh = route
+    },
+    { times: 1 }
+  )
+  try {
+    await toggle.click()
+    await verify.click()
+    await expect.poll(() => Boolean(delayedRefresh)).toBe(true)
+    expect(state.savedFramework).toBeNull()
+    await toggle.click()
+    await expect(install).toBeVisible()
+    await expect(saveHint).toBeVisible()
+    await verify.click()
+    await expect.poll(() => state.savedFramework).toBe("langchain")
+    await expect(saveHint).toHaveCount(0)
+  } finally {
+    await delayedRefresh?.fallback()
+  }
+  await page.reload()
+  await expect(framework).toHaveAttribute("aria-pressed", "true")
+})
+
+test("verifying after undoing a Langfuse edit preserves another tab's saved choice", async ({
+  page,
+}) => {
+  const { state, toggle, verify, saveHint } = await openLangfuseEdit(page)
+  await toggle.click()
+  await toggle.click()
+  await expect(saveHint).toHaveCount(0)
+  state.savedFramework = null // Another tab saved existing tracing.
+  const write = page.waitForRequest((request) =>
+    request.url().endsWith("/mark-connected")
+  )
+  await verify.click()
+  expect((await write).postDataJSON()).toEqual({})
+  await expect.poll(() => state.markWrites).toBe(1)
+  await expect(toggle).toHaveAttribute("aria-pressed", "true")
+})
 
 const secondAgentName = "Second test Agent"
 const secondAgentUuid = "22222222-2222-4222-8222-222222222222"
@@ -1483,7 +1591,7 @@ test("the guide keeps Cancel reachable in the compact MCP import dialog", async 
   expect(errors).toEqual([])
 })
 
-test("the guide can skip an unreadable MCP configuration and continue to diagnosis", async ({
+test("the guide keeps keyboard focus when MCP configuration fails and can continue to diagnosis", async ({
   page,
 }) => {
   const { state, text, card, errors } = await prepareGuide(page, {
@@ -1506,6 +1614,14 @@ test("the guide can skip an unreadable MCP configuration and continue to diagnos
     "trend",
     "operations",
   ])
+  // Trace details start reading the configuration before the drawer opens.
+  const configResponse = Promise.withResolvers<void>()
+  let configRequestHeld = false
+  await page.route("**/labs/mcp/configs", async (route) => {
+    configRequestHeld = true
+    await configResponse.promise
+    await route.fallback()
+  })
   await page.locator('[data-product-guide="trace-row"]').click()
   await page
     .locator('[data-product-guide="mcp-summary"]')
@@ -1534,17 +1650,21 @@ test("the guide can skip an unreadable MCP configuration and continue to diagnos
   await card
     .getByRole("button", { name: text("actions.importConfig"), exact: true })
     .click()
-  await page.locator('[data-product-guide="mcp-config-open"]').click()
   const config = page.locator('[data-product-guide="mcp-config"]')
-  await expect(config).toHaveAttribute("data-guide-state", "error", {
-    timeout: 15000,
-  })
   const continueToDiagnosis = card.getByRole("button", {
     name: text("actions.continueToDiagnosis"),
     exact: true,
   })
-  await expect(continueToDiagnosis).toBeVisible()
-  await continueToDiagnosis.focus()
+  try {
+    await page.locator('[data-product-guide="mcp-config-open"]').click()
+    await expect.poll(() => configRequestHeld).toBe(true)
+    await expect(card).toContainText(text("steps.mcpConfigLoading"))
+    await continueToDiagnosis.focus()
+    await expect(continueToDiagnosis).toBeFocused()
+  } finally {
+    configResponse.resolve()
+  }
+  await expect(card).toContainText(text("steps.mcpConfigError"))
   await expect(continueToDiagnosis).toBeFocused()
   await page.keyboard.press("Enter")
 

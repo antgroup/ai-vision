@@ -107,6 +107,7 @@ def _enrich_native_session(
             **context,
             query_params={
                 **query_params,
+                "purpose": "session_members",
                 "filters": [{"field": "trace_id", "op": "in", "value": trace_ids}],
                 "page": page,
                 "limit": page_size,

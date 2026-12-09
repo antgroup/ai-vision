@@ -359,7 +359,11 @@ function Inventory({ level, spaceId }: { level: Level; spaceId: string }) {
           spaceId={spaceId}
           canManage={canManage}
           createPrefill={createPrefill}
-          onCreateClosed={() => setCreatePrefill(null)}
+          onCreateClosed={(prefill) =>
+            setCreatePrefill((current) =>
+              current === prefill ? null : current
+            )
+          }
         />
         <details
           className="group mt-8 border-t pt-5"

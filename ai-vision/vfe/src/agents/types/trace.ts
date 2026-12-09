@@ -15,6 +15,7 @@ import type {
   LangfuseTrace,
   LangfuseTraceDetail,
   LangfuseObservation,
+  TraceListFilters,
   TraceQueryTimeRange,
 } from "./langfuse"
 
@@ -38,11 +39,21 @@ export interface TracePageContext {
   focusSpanId?: string | null
   onTraceSelect?: (
     traceId: string,
-    startMs?: number,
-    endMs?: number | null
+    startOrWindow?: number | Required<TraceQueryTimeRange>,
+    endMs?: number | null,
+    sourceWindow?: TraceQueryTimeRange | null,
+    focusSpanId?: string,
+    listFilters?: TraceListFilters
   ) => void
   onTraceDeselect?: () => void
 }
+
+export type NavigateToTraceSpan = (
+  traceId: string,
+  spanId?: string,
+  createdAt?: string | null,
+  sourceWindow?: TraceQueryTimeRange
+) => void
 
 // ---------------------------------------------------------------------------
 // Column definitions

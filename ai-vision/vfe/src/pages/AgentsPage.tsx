@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react"
 
-import { api, throwOnApiError } from "@/lib/api"
+import { api, ApiBusinessError, throwOnApiError } from "@/lib/api"
 import { useSpace } from "@/contexts/SpaceContext"
 import { useUser } from "@/contexts/UserContext"
 import { Button } from "@/components/ui/button"
@@ -44,6 +44,7 @@ import {
 } from "@/components/ui/dialog"
 import { DialogContent } from "@/components/dialogs/DialogContent"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Tooltip,
   TooltipContent,
@@ -51,11 +52,17 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { AgentCard } from "@/components/agents/AgentCard"
+import { FeatureBetaBadge } from "@/components/FeatureBetaBadge"
 import { Hint } from "@/components/error/Hint"
 import { SpaceGuard } from "@/components/error/SpaceAgentGuard"
 import { WarningsBar } from "@/components/agents/guidance"
 import { OnboardingGuideSections } from "@/components/agents/guidance/OnboardingGuideSections"
+import {
+  onboardingPlatforms,
+  supportsPluginInstallation,
+} from "@/components/agents/guidance/localizeGuideSections"
 import { HermesRelayGuide } from "./onboarding/HermesRelayGuide"
+import { MiniMaxDesktopGuide } from "./onboarding/MiniMaxDesktopGuide"
 import { isHermesRelayOnboarding } from "./onboarding/hermesRelayConfiguration"
 import { ApplicationConnectionDetails } from "./onboarding/ApplicationConnectionDetails"
 import { EnableSteps, Fireworks } from "@/components/agents/celebration"
@@ -69,8 +76,11 @@ import {
 } from "@/agents/lib/agentProducts"
 import { cn } from "@/lib/utils"
 import { resolveAgentDisplayName } from "@/agents/lib/agent-display"
+import { supportsAgentDashboard } from "@/agents/registry/capabilities"
 import { buildAgentDashboardUrl } from "@/agents/lib/agentDashboardRoute"
+import { isServiceIdentity } from "@/agents/registry/capabilities"
 import {
+  detectPlatform,
   isConfigGuideV2,
   type ConfigGuide,
   type ConfigGuideLegacy,
@@ -289,17 +299,26 @@ function AgentFleetContent({
     const category = agentTypeByProductOrName.get(agentProduct)?.category
     return category === "BUILT_IN" || category === "BUILTIN" || !category
   }
+  const isService = (agentProduct: string) =>
+    isServiceIdentity(agentTypeByProductOrName.get(agentProduct)?.capabilities)
 
+  const serviceFleet = allFleetAgents.filter((agent) =>
+    isService(agent.agent_product)
+  )
   const builtInFleet = allFleetAgents.filter(
     (agent) =>
+      !isService(agent.agent_product) &&
       isBuiltIn(agent.agent_product) &&
       !getIntegrationProjectIdentity(agent, agentTypes)
   )
-  const integrationFleet = allFleetAgents.filter((agent) =>
-    getIntegrationProjectIdentity(agent, agentTypes)
+  const integrationFleet = allFleetAgents.filter(
+    (agent) =>
+      !isService(agent.agent_product) &&
+      getIntegrationProjectIdentity(agent, agentTypes)
   )
   const customFleet = allFleetAgents.filter(
     (agent) =>
+      !isService(agent.agent_product) &&
       !isBuiltIn(agent.agent_product) &&
       !getIntegrationProjectIdentity(agent, agentTypes)
   )
@@ -352,6 +371,7 @@ function AgentFleetContent({
                 agentProduct={agent.agent_product}
                 agentUuid={agent.uuid}
                 displayName={displayName}
+                preview={agentType?.config_guide?.preview === true}
                 description={
                   identity
                     ? t("agentAccess.connectedVia", {
@@ -442,6 +462,7 @@ function AgentFleetContent({
   return (
     <>
       <div className="space-y-8">
+        {renderGroup(t("agentAccess.serviceGroup"), serviceFleet, true)}
         {renderGroup(t("langfuseOnboarding.fleetGroupTitle"), integrationFleet)}
         {renderGroup(t("agentAccess.builtInGroup"), builtInFleet)}
         {renderGroup(t("agentAccess.thirdPartyGroup"), customFleet, true)}
@@ -666,7 +687,7 @@ function AgentMarketContent({
     )
 
     return (
-      <div
+      <article
         key={agentType.agent_name}
         className="relative w-full overflow-hidden rounded-xl border border-border bg-card shadow-sm"
       >
@@ -714,9 +735,12 @@ function AgentMarketContent({
           </div>
 
           <div className="mb-4 space-y-1.5">
-            <h3 className="truncate text-base font-medium text-foreground">
-              {displayName}
-            </h3>
+            <div className="flex items-center gap-2">
+              <h3 className="truncate text-base font-medium text-foreground">
+                {displayName}
+              </h3>
+              {agentType.config_guide?.preview === true && <FeatureBetaBadge />}
+            </div>
             {description && description !== displayName && (
               <p className="truncate text-xs text-muted-foreground">
                 {description}
@@ -756,7 +780,7 @@ function AgentMarketContent({
             {t("agentAccess.viewGuide")}
           </Button>
         </div>
-      </div>
+      </article>
     )
   }
 
@@ -843,23 +867,49 @@ function OnboardingDialog({
   const spaceId = currentSpace?.id ?? ""
   const queryClient = useQueryClient()
   const canManage = currentSpace?.permissions.includes("agent.manage") ?? false
+  const v2Guide = isConfigGuideV2(modalAgent.configGuide)
+    ? modalAgent.configGuide
+    : undefined
+  const [installPlatform, setInstallPlatform] = useState(() =>
+    detectPlatform(onboardingPlatforms(v2Guide))
+  )
   const [agentUuid, setAgentUuid] = useState(modalAgent.agentUuid)
-  const [installationAuthorization, setInstallationAuthorization] = useState<{
+  const [issuedAuthorization, setIssuedAuthorization] = useState<{
+    surface: "desktop" | "cli"
     installation_token: string
     expires_at: string
     base_url?: string
   } | null>(null)
+  const isPlugin = Boolean(v2Guide?.plugin_key)
+  const desktopDownload =
+    v2Guide?.plugin_key === "minimax-code" ? v2Guide.minimax_desktop : undefined
+  const [installSurface, setInstallSurface] = useState("cli")
+  const desktopSelected = Boolean(
+    desktopDownload && installSurface === "desktop"
+  )
+  const terminalTab = useRef<HTMLButtonElement>(null)
+  const [rejectedDesktopFields, setRejectedDesktopFields] = useState<string[]>()
+  const desktopCheck = desktopDownload?.authorization
+  const unavailableFields =
+    rejectedDesktopFields ??
+    (desktopCheck?.available === true &&
+    desktopCheck.invalid_fields?.length === 0
+      ? undefined
+      : (desktopCheck?.invalid_fields ?? []))
+  const installationAuthorization =
+    issuedAuthorization?.surface === (desktopSelected ? "desktop" : "cli")
+      ? issuedAuthorization
+      : null
   const hasInstallationCommand = Boolean(installationAuthorization)
-  const isPlugin =
-    isConfigGuideV2(modalAgent.configGuide) &&
-    Boolean(modalAgent.configGuide.plugin_key)
+  const canInstallPlugin =
+    isPlugin &&
+    v2Guide &&
+    (desktopSelected || supportsPluginInstallation(v2Guide, installPlatform))
   const isManualPlugin = isManualPluginGuide(
     modalAgent.setupMode,
     modalAgent.configGuide
   )
-  const nativeRelayConfig = isConfigGuideV2(modalAgent.configGuide)
-    ? modalAgent.configGuide.native_relay_onboarding
-    : undefined
+  const nativeRelayConfig = v2Guide?.native_relay_onboarding
   const isNativeHermes = isHermesRelayOnboarding(
     modalAgent.product,
     nativeRelayConfig
@@ -891,7 +941,7 @@ function OnboardingDialog({
   )
 
   const enableMutation = useMutation({
-    mutationFn: async (agentProduct: string) => {
+    mutationFn: async (surface: "desktop" | "cli") => {
       if (!spaceId) throw new Error("Space not initialized")
       const response = throwOnApiError(
         await api.post<{
@@ -905,7 +955,7 @@ function OnboardingDialog({
             base_url?: string
           }
         }>(`/spaces/${spaceId}/agents/create`, {
-          agent_product: agentProduct,
+          agent_product: modalAgent.product,
         })
       )
       if (!response.data.agent_uuid)
@@ -922,17 +972,33 @@ function OnboardingDialog({
             }
           }>(
             `/spaces/${spaceId}/agents/${response.data.agent_uuid}/installation-tokens`,
-            {}
+            surface === "desktop" ? { installation_surface: "desktop" } : {}
           )
         )
+        if (surface === "desktop" && !authorization.data.base_url) {
+          throw new Error("Missing desktop authorization base URL")
+        }
         return { ...response.data, ...authorization.data }
       }
       return response.data
     },
-    onSuccess: async (agent) => {
+    onError: (error, surface) => {
+      if (
+        surface === "desktop" &&
+        error instanceof ApiBusinessError &&
+        error.message === "MINIMAX_DESKTOP_DESTINATIONS_UNAVAILABLE"
+      ) {
+        const data = error.data as { invalid_fields?: unknown } | undefined
+        setRejectedDesktopFields(
+          Array.isArray(data?.invalid_fields) ? data.invalid_fields : []
+        )
+      }
+    },
+    onSuccess: async (agent, surface) => {
       setAgentUuid(agent.agent_uuid)
       if (agent.installation_token && agent.expires_at) {
-        setInstallationAuthorization({
+        setIssuedAuthorization({
+          surface,
           installation_token: agent.installation_token,
           expires_at: agent.expires_at,
           base_url: agent.base_url,
@@ -967,7 +1033,8 @@ function OnboardingDialog({
   }
 
   const handleEnable = () => {
-    enableMutation.mutate(modalAgent.product)
+    if (desktopSelected && unavailableFields) return
+    enableMutation.mutate(desktopSelected ? "desktop" : "cli")
   }
 
   const handleClose = () => {
@@ -1002,6 +1069,16 @@ function OnboardingDialog({
     modalAgent.configGuide,
     t
   )
+  let actionError = enableBackMutation.error?.message
+  if (enableMutation.error) {
+    if (enableMutation.variables === "desktop") {
+      if (desktopSelected && !unavailableFields) {
+        actionError = t("agentAccess.minimaxDesktop.grantFailed")
+      }
+    } else if (!desktopSelected) {
+      actionError = enableMutation.error.message
+    }
+  }
 
   const DialogIcon = modalAgent.readOnly ? Info : Terminal
   const dialogTitle = t(
@@ -1039,9 +1116,12 @@ function OnboardingDialog({
                 />
               </div>
               <div className="min-w-0 wrap-break-word">
-                <DialogTitle className="leading-snug">
-                  {dialogTitle}
-                </DialogTitle>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <DialogTitle className="leading-snug">
+                    {dialogTitle}
+                  </DialogTitle>
+                  {v2Guide?.preview && <FeatureBetaBadge />}
+                </div>
                 {description && (
                   <DialogDescription>{description}</DialogDescription>
                 )}
@@ -1066,9 +1146,9 @@ function OnboardingDialog({
           data-product-guide="plugin-setup"
           className="flex min-h-0 flex-col gap-4 overflow-y-auto"
         >
-          {(enableMutation.error || enableBackMutation.error) && (
+          {actionError && (
             <p role="alert" className="text-sm text-destructive">
-              {(enableMutation.error || enableBackMutation.error)?.message}
+              {actionError}
             </p>
           )}
           {modalAgent.readOnly ? (
@@ -1078,10 +1158,13 @@ function OnboardingDialog({
                   spaceId={spaceId}
                   agentUuid={modalAgent.agentUuid}
                 />
-                {isConfigGuideV2(configGuide) && (
+                {isConfigGuideV2(configGuide) &&
+                  !isServiceIdentity(modalAgent.capabilities) && (
                   <OnboardingGuideSections
                     guide={configGuide}
                     hasInstallationCommand={false}
+                    platform={installPlatform}
+                    onPlatformChange={setInstallPlatform}
                     agentName={modalAgent.name}
                     agentProduct={modalAgent.product}
                     readOnly
@@ -1097,7 +1180,10 @@ function OnboardingDialog({
                     <WarningsBar warnings={configGuide.warnings} />
                   )}
               </div>
-              <CapabilityBadges capabilities={modalAgent.capabilities} />
+              <CapabilityBadges
+                agentProduct={modalAgent.product}
+                capabilities={modalAgent.capabilities}
+              />
               <div className="flex shrink-0 justify-end border-t pt-4">
                 <Button
                   variant="outline"
@@ -1161,7 +1247,48 @@ function OnboardingDialog({
           ) : isConfigGuideV2(configGuide) ? (
             <>
               <div className="max-h-[60vh] min-h-0 space-y-5 overflow-y-auto pr-1">
-                {isNativeHermes && nativeRelayConfig ? (
+                {desktopDownload && (
+                  <Tabs
+                    value={installSurface}
+                    onValueChange={setInstallSurface}
+                  >
+                    <TabsList>
+                      <TabsTrigger value="cli" ref={terminalTab}>
+                        {t("agentAccess.minimaxDesktop.terminal")}
+                      </TabsTrigger>
+                      <TabsTrigger value="desktop">
+                        {t("agentAccess.minimaxDesktop.desktop")}
+                      </TabsTrigger>
+                    </TabsList>
+                  </Tabs>
+                )}
+                {desktopDownload && desktopSelected ? (
+                  <MiniMaxDesktopGuide
+                    key={installationAuthorization?.expires_at}
+                    download={desktopDownload}
+                    spaceName={currentSpace?.name || spaceId}
+                    expiresAt={installationAuthorization?.expires_at}
+                    canManage={canManage}
+                    pending={enableMutation.isPending}
+                    unavailableFields={unavailableFields}
+                    onUseTerminal={() => {
+                      setInstallSurface("cli")
+                      terminalTab.current?.focus()
+                    }}
+                    onGenerate={handleEnable}
+                    grant={
+                      installationAuthorization?.base_url && agentUuid
+                        ? {
+                            base_url: installationAuthorization.base_url,
+                            space_id: spaceId,
+                            agent_uuid: agentUuid,
+                            installation_token:
+                              installationAuthorization.installation_token,
+                          }
+                        : undefined
+                    }
+                  />
+                ) : isNativeHermes && nativeRelayConfig ? (
                   <HermesRelayGuide
                     key={`${spaceId}:${agentUuid ?? ""}`}
                     config={{
@@ -1176,29 +1303,35 @@ function OnboardingDialog({
                   <OnboardingGuideSections
                     guide={configGuide}
                     hasInstallationCommand={hasInstallationCommand}
+                    platform={installPlatform}
+                    onPlatformChange={setInstallPlatform}
                     agentName={modalAgent.name}
                     agentProduct={modalAgent.product}
                   />
                 )}
-                {isPlugin && !hasInstallationCommand && (
-                  <p className="text-sm text-muted-foreground">
-                    {canManage
-                      ? t("agentAccess.generateHint", {
-                          name: modalAgent.name,
-                          space: currentSpace?.name,
-                        })
-                      : t("agentAccess.contactAdmin")}
-                  </p>
-                )}
-                {isPlugin && hasInstallationCommand && (
-                  <p className="text-sm text-muted-foreground">
-                    {t("agentAccess.expiresAt", {
-                      time: new Date(
-                        installationAuthorization!.expires_at
-                      ).toLocaleTimeString(),
-                    })}
-                  </p>
-                )}
+                {canInstallPlugin &&
+                  !desktopSelected &&
+                  !hasInstallationCommand && (
+                    <p className="text-sm text-muted-foreground">
+                      {canManage
+                        ? t("agentAccess.generateHint", {
+                            name: modalAgent.name,
+                            space: currentSpace?.name,
+                          })
+                        : t("agentAccess.contactAdmin")}
+                    </p>
+                  )}
+                {canInstallPlugin &&
+                  !desktopSelected &&
+                  installationAuthorization && (
+                    <p className="text-sm text-muted-foreground">
+                      {t("agentAccess.expiresAt", {
+                        time: new Date(
+                          installationAuthorization.expires_at
+                        ).toLocaleTimeString(),
+                      })}
+                    </p>
+                  )}
                 {manualPending && !isNativeHermes && (
                   <p role="status" className="text-sm text-muted-foreground">
                     {t("agentAccess.manualPendingHint")}
@@ -1210,7 +1343,10 @@ function OnboardingDialog({
               </div>
 
               {modalAgent.product !== "Hermes" && (
-                <CapabilityBadges capabilities={modalAgent.capabilities} />
+                <CapabilityBadges
+                  agentProduct={modalAgent.product}
+                  capabilities={modalAgent.capabilities}
+                />
               )}
 
               <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t pt-4">
@@ -1222,19 +1358,22 @@ function OnboardingDialog({
                   {t("common.close")}
                 </Button>
                 {isPlugin ? (
-                  <Button
-                    onClick={handleEnable}
-                    disabled={enableMutation.isPending || !canManage}
-                  >
-                    {enableMutation.isPending && (
-                      <Loader2 className="size-4 animate-spin" />
-                    )}
-                    {modalAgent.status === "disabled"
-                      ? t("agentAccess.reconnectGenerate")
-                      : hasInstallationCommand
-                        ? t("agentAccess.regenerate")
-                        : t("agentAccess.generate")}
-                  </Button>
+                  canInstallPlugin &&
+                  !desktopSelected && (
+                    <Button
+                      onClick={handleEnable}
+                      disabled={enableMutation.isPending || !canManage}
+                    >
+                      {enableMutation.isPending && (
+                        <Loader2 className="size-4 animate-spin" />
+                      )}
+                      {modalAgent.status === "disabled"
+                        ? t("agentAccess.reconnectGenerate")
+                        : hasInstallationCommand
+                          ? t("agentAccess.regenerate")
+                          : t("agentAccess.generate")}
+                    </Button>
+                  )
                 ) : modalAgent.status === "disabled" ? (
                   <Button
                     className="font-normal"
@@ -1327,7 +1466,10 @@ function OnboardingDialog({
                 </>
               )}
 
-              <CapabilityBadges capabilities={modalAgent.capabilities} />
+              <CapabilityBadges
+                agentProduct={modalAgent.product}
+                capabilities={modalAgent.capabilities}
+              />
 
               <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
                 <Button
@@ -1391,30 +1533,23 @@ function OnboardingDialog({
 
 function CapabilityBadges({
   capabilities,
+  agentProduct,
 }: {
   capabilities: Record<string, unknown> | null
+  agentProduct: string
 }) {
   const { t } = useTranslation()
-  const dashboardSupported = getCapability(capabilities, "supports_dashboard")
+  const dashboardSupported = supportsAgentDashboard(agentProduct, capabilities)
   const traceSupported = getCapability(capabilities, "supports_trace")
 
   return (
     <div className="flex flex-wrap gap-2">
-      <div
-        className={cn(
-          "flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-normal",
-          dashboardSupported
-            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-            : "bg-muted text-muted-foreground"
-        )}
-      >
-        {dashboardSupported ? (
+      {dashboardSupported && (
+        <div className="flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-normal text-emerald-600 dark:text-emerald-400">
           <CircleCheck className="size-3.5" />
-        ) : (
-          <CircleMinus className="size-3.5" />
-        )}
-        {t("agentAccess.dashboard")}
-      </div>
+          {t("agentAccess.dashboard")}
+        </div>
+      )}
       <div
         className={cn(
           "flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-normal",

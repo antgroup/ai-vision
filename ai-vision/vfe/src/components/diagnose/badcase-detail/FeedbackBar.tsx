@@ -25,7 +25,7 @@ interface FeedbackBarProps {
   canSubmit?: boolean
   status: ReviewStatus
   feedback?: DiagnosisFeedback | null
-  onSubmit: (result: FeedbackResult, remark: string) => void
+  onSubmit: (result: FeedbackResult, remark: string) => Promise<boolean>
   onClose: () => void
   isSubmitting?: boolean
   reviewedBy?: string | null
@@ -179,11 +179,12 @@ export function FeedbackBar({
       </div>
     )
 
-  const submit = () => {
+  const submit = async () => {
     if (!active || isSubmitting) return
-    onSubmit(active, remark)
-    setActive(null)
-    setRemark("")
+    if (await onSubmit(active, remark)) {
+      setActive(null)
+      setRemark("")
+    }
   }
 
   const onBtnClick = (c: FeedbackResult) => {
@@ -240,6 +241,7 @@ export function FeedbackBar({
                   "h-8 gap-1.5 px-3 text-xs font-normal transition-colors",
                   isActive && ACTIVE_CLASS
                 )}
+                aria-pressed={isActive}
                 disabled={isSubmitting}
                 onClick={() => onBtnClick(c.key)}
               >
@@ -265,6 +267,7 @@ export function FeedbackBar({
                       ? t("diagnose.badcase.cjRemarkPlaceholder")
                       : t("diagnose.badcase.remarkPlaceholder")
                 }
+                disabled={isSubmitting}
                 value={remark}
                 onChange={(e) => setRemark(e.target.value)}
                 className="h-8 text-sm"

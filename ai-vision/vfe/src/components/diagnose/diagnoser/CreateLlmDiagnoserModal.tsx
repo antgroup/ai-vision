@@ -374,7 +374,6 @@ export function CreateLlmDiagnoserModal({
           : t("diagnose.diagnoser.llm.success")
       )
       queryClient.invalidateQueries({ queryKey: ["diagnosers"] })
-      onClose()
     },
     onError: (e: Error) => toast.error(e.message),
   })
@@ -724,7 +723,7 @@ export function CreateLlmDiagnoserModal({
         <Button
           size="sm"
           disabled={!canSubmit}
-          onClick={() => mutation.mutate()}
+          onClick={() => mutation.mutate(undefined, { onSuccess: onClose })}
         >
           {mutation.isPending
             ? t("diagnose.diagnoser.llm.submitting")

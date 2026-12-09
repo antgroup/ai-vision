@@ -1,5 +1,11 @@
 import { useTranslation } from "react-i18next"
-import { useMemo, useCallback, useEffect, useState } from "react"
+import {
+  useMemo,
+  useCallback,
+  useEffect,
+  useState,
+  type MouseEvent,
+} from "react"
 import {
   ReactFlow,
   Controls,
@@ -8,8 +14,11 @@ import {
   BackgroundVariant,
   type NodeMouseHandler,
   type ReactFlowInstance,
+  type XYPosition,
 } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
+
+import { useMeasuredNodeSizes } from "@/components/traces/shared/useMeasuredNodeSizes"
 
 import "./graph-dark.css"
 
@@ -37,6 +46,7 @@ export function SpanGraphView({
 }) {
   const { t } = useTranslation()
   const [flow, setFlow] = useState<ReactFlowInstance | null>(null)
+  const { sizes, onNodesChange } = useMeasuredNodeSizes()
   useEffect(() => {
     if (flow && activeSearchSpanId) {
       void flow.fitView({
@@ -75,22 +85,37 @@ export function SpanGraphView({
 
   const nodesWithSelection = useMemo(
     () =>
-      nodes.map((node) => ({
-        ...node,
-        selected: node.id === selectedSpanId,
-        data: {
-          ...node.data,
-          filterContext:
-            matchingSpanIds !== undefined && !matchingSpanIds.has(node.id),
-          searchActive: node.id === activeSearchSpanId,
-        },
-      })),
-    [nodes, selectedSpanId, matchingSpanIds, activeSearchSpanId]
+      nodes.map((node) => {
+        const measured = sizes[node.id]
+        return {
+          ...node,
+          ...(measured ? { measured } : null),
+          selected: node.id === selectedSpanId,
+          data: {
+            ...node.data,
+            filterContext:
+              matchingSpanIds !== undefined && !matchingSpanIds.has(node.id),
+            searchActive: node.id === activeSearchSpanId,
+          },
+        }
+      }),
+    [nodes, sizes, selectedSpanId, matchingSpanIds, activeSearchSpanId]
   )
 
   const handleNodeClick: NodeMouseHandler = useCallback(
     (_, node) => onSelectSpan(node.id),
     [onSelectSpan]
+  )
+
+  const handleMiniMapClick = useCallback(
+    (_: MouseEvent, position: XYPosition) => {
+      if (!flow) return
+      void flow.setCenter(position.x, position.y, {
+        zoom: flow.getZoom(),
+        duration: 300,
+      })
+    },
+    [flow]
   )
 
   if (nodes.length === 0) {
@@ -107,6 +132,7 @@ export function SpanGraphView({
         nodes={nodesWithSelection}
         edges={edges}
         nodeTypes={nodeTypes}
+        onNodesChange={onNodesChange}
         onNodeClick={handleNodeClick}
         onInit={setFlow}
         fitView
@@ -118,7 +144,11 @@ export function SpanGraphView({
         proOptions={{ hideAttribution: true }}
       >
         <Controls showInteractive={false} />
-        <MiniMap nodeStrokeWidth={3} style={{ height: 80, width: 120 }} />
+        <MiniMap
+          nodeStrokeWidth={3}
+          style={{ height: 80, width: 120 }}
+          onClick={handleMiniMapClick}
+        />
         <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
       </ReactFlow>
     </div>

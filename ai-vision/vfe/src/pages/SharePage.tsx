@@ -1,10 +1,8 @@
 import { useMemo, useState } from "react"
-import { useNavigate, useSearchParams } from "react-router-dom"
-import { useQuery } from "@tanstack/react-query"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { ChevronLeft } from "lucide-react"
 
-import { api } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TraceDetailPanel } from "@/components/traces-lf"
@@ -13,6 +11,13 @@ import { NativeTraceDetail } from "@/components/traces-otel/NativeTraceDetail"
 import { NativeSessionDetailPanel } from "@/components/traces-otel/NativeSessionDetailPanel"
 import type { NativeSessionDetailPanelProps } from "@/components/traces-otel/NativeSessionDetailPanel"
 
+import { SignedLinkMessage } from "@/components/traces/shared/SignedLinkMessage"
+import {
+  isInvalidSignedLinkError,
+  isMissingSharedTraceError,
+  isRetryableSharedTraceError,
+  useSignedLinkQuery,
+} from "@/components/traces/shared/signedLink"
 import { TraceLinkShell } from "@/components/traces/shared/TraceLinkShell"
 import { ShareBanner } from "@/components/traces/ShareBanner"
 import type {
@@ -76,38 +81,20 @@ function ShareLoading() {
   )
 }
 
-function ShareMessage({
-  title,
-  message,
-  onClose,
-}: {
-  title: string
-  message: string
-  onClose?: () => void
-}) {
-  const { t } = useTranslation()
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-6">
-      <div className="w-full max-w-xl rounded-lg border bg-card p-6 text-center shadow-sm">
-        <h1 className="text-lg font-semibold text-foreground">{title}</h1>
-        <p className="mt-2 text-sm text-muted-foreground">{message}</p>
-        {onClose ? (
-          <div className="mt-4">
-            <Button variant="outline" onClick={onClose}>
-              {t("common.close")}
-            </Button>
-          </div>
-        ) : null}
-      </div>
-    </div>
-  )
+export default function SharePage() {
+  return <ShareVisit key={useLocation().key} />
 }
 
-export default function SharePage() {
+function ShareVisit() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { t } = useTranslation()
-  const [drilldownTraceId, setDrilldownTraceId] = useState<string | null>(null)
+  const [shareReadVersion, setShareReadVersion] = useState(0)
+  const [drilldown, setDrilldown] = useState<{
+    traceId: string | null
+    readVersion: number
+  }>({ traceId: null, readVersion: 0 })
+  const drilldownTraceId = drilldown.traceId
   const [isFullscreen, setIsFullscreen] = useState(false)
 
   const payload = searchParams.get("payload") || ""
@@ -120,28 +107,25 @@ export default function SharePage() {
     return params.toString()
   }, [payload, sig])
 
-  const { data, isLoading } = useQuery({
-    queryKey: ["shareData", payload, sig],
-    queryFn: () =>
-      api.get<ApiResponse<ShareDataResponse>>(`/share/data?${queryString}`, {
-        skipAuthRedirect: true,
-      }),
-    enabled: !!payload && !!sig,
-    retry: false,
-  })
+  const { data, error, isLoading, refetch } = useSignedLinkQuery<
+    ApiResponse<ShareDataResponse>
+  >(payload && sig ? `/share/data?${queryString}` : null, shareReadVersion)
 
   const detail = isSuccess<ShareDataResponse>(data) ? data.data : null
 
-  const { data: drilldownTraceData, isLoading: isDrilldownLoading } = useQuery({
-    queryKey: ["shareTraceDetail", drilldownTraceId, payload, sig],
-    queryFn: () =>
-      api.get<ApiResponse<LangfuseTraceDetail | NativeTraceDetailResponse>>(
-        `/share/trace/${drilldownTraceId}?${queryString}`,
-        { skipAuthRedirect: true }
-      ),
-    enabled: !!drilldownTraceId && !!payload && !!sig,
-    retry: false,
-  })
+  const {
+    data: drilldownTraceData,
+    error: drilldownError,
+    isLoading: isDrilldownLoading,
+    refetch: refetchDrilldown,
+  } = useSignedLinkQuery<
+    ApiResponse<LangfuseTraceDetail | NativeTraceDetailResponse>
+  >(
+    drilldownTraceId && payload && sig
+      ? `/share/trace/${drilldownTraceId}?${queryString}`
+      : null,
+    drilldown.readVersion
+  )
 
   const drilldownTrace = isSuccess<
     LangfuseTraceDetail | NativeTraceDetailResponse
@@ -157,13 +141,27 @@ export default function SharePage() {
     window.close()
   }
 
+  const openDrilldown = (traceId: string) => {
+    setDrilldown(({ readVersion }) => ({
+      traceId,
+      readVersion: readVersion + 1,
+    }))
+  }
+
   const handleBackToSession = () => {
-    setDrilldownTraceId(null)
+    setDrilldown((current) => ({ ...current, traceId: null }))
+    if (
+      detail?.protocol === "signoz" &&
+      isMissingSharedTraceError(drilldownError)
+    ) {
+      // The last Session response can still contain the removed member.
+      setShareReadVersion((version) => version + 1)
+    }
   }
 
   if (!payload || !sig) {
     return (
-      <ShareMessage
+      <SignedLinkMessage
         title={t("share.invalidLink")}
         message={t("share.missingParams")}
       />
@@ -175,10 +173,12 @@ export default function SharePage() {
   }
 
   if (!detail) {
+    const invalid = isInvalidSignedLinkError(error)
     return (
-      <ShareMessage
+      <SignedLinkMessage
         title={t("share.openFailed")}
-        message={data?.message || t("share.expired")}
+        message={t(invalid ? "share.expired" : "linkPage.retryDescription")}
+        onRetry={invalid ? undefined : () => void refetch()}
         onClose={handleClose}
       />
     )
@@ -203,6 +203,20 @@ export default function SharePage() {
     (detail.session as unknown as Record<string, unknown> | undefined)
       ?.sessionId
 
+  const showBannerInNativeTrace =
+    isNativeProtocol &&
+    ((resource_type === "trace" && Boolean(traceId)) ||
+      (resource_type === "session" &&
+        !isDrilldownLoading &&
+        Boolean(drilldownTraceId && drilldownTrace)))
+  const shareBanner = (
+    <ShareBanner
+      sharerName={share_info.sharer_name}
+      createdAt={share_info.created_at}
+      expiresAt={share_info.expires_at}
+    />
+  )
+
   const renderDrilldownTrace = () => {
     if (isDrilldownLoading) {
       return (
@@ -217,18 +231,20 @@ export default function SharePage() {
 
     if (!drilldownTrace) {
       return (
-        <div className="flex h-full flex-col items-center justify-center gap-1">
+        <div className="flex h-full flex-col items-center justify-center gap-1 p-6 text-center">
           <p className="text-sm text-muted-foreground">
             {t("share.traceLoadFailed")}
           </p>
-          <Button
-            variant="outline"
-            size="sm"
-            className="mt-2"
-            onClick={handleBackToSession}
-          >
-            {t("share.backToSession")}
-          </Button>
+          <div className="mt-2 flex flex-wrap justify-center gap-2">
+            {isRetryableSharedTraceError(drilldownError) ? (
+              <Button size="sm" onClick={() => void refetchDrilldown()}>
+                {t("common.retry")}
+              </Button>
+            ) : null}
+            <Button variant="outline" size="sm" onClick={handleBackToSession}>
+              {t("share.backToSession")}
+            </Button>
+          </div>
         </div>
       )
     }
@@ -254,6 +270,7 @@ export default function SharePage() {
             demoCost={demoCost}
             showHeaderActions={false}
             labsApi={false}
+            shareBanner={shareBanner}
           />
         </>
       )
@@ -290,11 +307,7 @@ export default function SharePage() {
   return (
     <TraceLinkShell showBrand={!isFullscreen}>
       <div className="flex h-full flex-col overflow-hidden">
-        <ShareBanner
-          sharerName={share_info.sharer_name}
-          createdAt={share_info.created_at}
-          expiresAt={share_info.expires_at}
-        />
+        {!showBannerInNativeTrace && shareBanner}
         {drilldownTraceId && resource_type === "session" ? (
           renderDrilldownTrace()
         ) : resource_type === "trace" && traceId ? (
@@ -309,6 +322,7 @@ export default function SharePage() {
               demoCost={demoCost}
               showHeaderActions={false}
               labsApi={false}
+              shareBanner={shareBanner}
             />
           ) : (
             <TraceDetailPanel
@@ -336,7 +350,7 @@ export default function SharePage() {
               isFullscreen={isFullscreen}
               onToggleFullscreen={() => setIsFullscreen((prev) => !prev)}
               onClose={handleClose}
-              onNavigateToTrace={(tid) => setDrilldownTraceId(tid)}
+              onNavigateToTrace={openDrilldown}
               showHeaderActions={false}
               demoCost={demoCost}
               sessionData={
@@ -352,13 +366,13 @@ export default function SharePage() {
               isFullscreen={isFullscreen}
               onToggleFullscreen={() => setIsFullscreen((prev) => !prev)}
               onClose={handleClose}
-              onNavigateToTrace={(tid) => setDrilldownTraceId(tid)}
+              onNavigateToTrace={openDrilldown}
               sessionData={detail.session}
               showHeaderActions={false}
             />
           )
         ) : (
-          <ShareMessage
+          <SignedLinkMessage
             title={t("share.dataExpired")}
             message={t("share.dataExpiredMessage")}
             onClose={handleClose}

@@ -169,6 +169,11 @@ function SpaceSettingsPage() {
     settings?.role ??
     null
   const isAdmin = myRole === 1
+  const canManageKey =
+    settings?.permissions.includes("space.key.manage") ?? false
+  const canCreateKey =
+    canManageKey ||
+    (settings?.permissions.includes("agent.ingest_token.mint") ?? false)
 
   const userName = user?.name || ""
   const userEmail = user?.email || ""
@@ -289,7 +294,7 @@ function SpaceSettingsPage() {
     setNameSaving(true)
     setNameConfirmOpen(false)
     try {
-      const res = await api.put<{ code: number; message?: string }>(
+      const res = await api.patch<{ code: number; message?: string }>(
         `/spaces/${spaceId}/settings`,
         { name: trimmed }
       )
@@ -537,9 +542,8 @@ function SpaceSettingsPage() {
         key={spaceId}
         writeKey={settings?.write_key}
         readKey={settings?.read_key}
-        canManageKey={
-          settings?.permissions.includes("space.key.manage") ?? false
-        }
+        canCreateKey={canCreateKey}
+        canManageKey={canManageKey}
         canRevealKey={isAdmin}
         onReveal={handleRevealCredential}
         onCopy={(text, key) => copyText(text, key)}
@@ -657,9 +661,8 @@ function SpaceSettingsPage() {
       {/* Layer 3: API Keys — 统一列表 */}
       <UnifiedKeysSection
         key={spaceId}
-        canManageKey={
-          settings?.permissions.includes("space.key.manage") ?? false
-        }
+        canCreateKey={canCreateKey}
+        canManageKey={canManageKey}
         onReveal={handleRevealCredential}
         onCopy={(text, key) => copyText(text, key)}
         copyState={copyState}

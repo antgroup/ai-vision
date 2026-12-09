@@ -190,7 +190,7 @@ export function SandboxConnectionsSection({
   spaceId: string
   canManage: boolean
   createPrefill?: { name: string; image: string } | null
-  onCreateClosed?: () => void
+  onCreateClosed?: (prefill: { name: string; image: string }) => void
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -202,7 +202,15 @@ export function SandboxConnectionsSection({
     queryKey: ["sandbox-binding", spaceId],
     queryFn: () => getSandboxBinding(spaceId),
   })
-  const [form, setForm] = useState<SandboxConnection | "new" | null>(null)
+  const [form, setForm] = useState<{ connection?: SandboxConnection } | null>(
+    null
+  )
+  const prefill = canManage ? createPrefill : null
+  const formOpen = form !== null || !!prefill
+  const closeForm = () => {
+    setForm((current) => (current === form ? null : current))
+    if (prefill) onCreateClosed?.(prefill)
+  }
   const [deleteTarget, setDeleteTarget] = useState<SandboxConnection | null>(
     null
   )
@@ -247,7 +255,7 @@ export function SandboxConnectionsSection({
           {canManage && (
             <Button
               size="sm"
-              onClick={() => setForm("new")}
+              onClick={() => setForm({})}
               disabled={connections.isLoading}
             >
               <Plus className="size-4" />
@@ -377,7 +385,7 @@ export function SandboxConnectionsSection({
                     size="sm"
                     variant="outline"
                     disabled={mutation.isPending}
-                    onClick={() => setForm(connection)}
+                    onClick={() => setForm({ connection })}
                   >
                     {t("common.edit")}
                   </Button>
@@ -437,30 +445,15 @@ export function SandboxConnectionsSection({
         </div>
       </section>
 
-      <Dialog
-        open={form !== null || (!!createPrefill && canManage)}
-        onOpenChange={(open) => {
-          if (!open) {
-            setForm(null)
-            onCreateClosed?.()
-          }
-        }}
-      >
-        {(form !== null || (!!createPrefill && canManage)) && (
+      <Dialog open={formOpen} onOpenChange={(open) => !open && closeForm()}>
+        {formOpen && (
           <SandboxConnectionForm
-            key={!form || form === "new" ? "new" : form.uuid}
+            key={form?.connection?.uuid ?? "new"}
             spaceId={spaceId}
-            connection={!form || form === "new" ? undefined : form}
-            prefill={createPrefill ?? undefined}
-            onCancel={() => {
-              setForm(null)
-              onCreateClosed?.()
-            }}
-            onSaved={() => {
-              setForm(null)
-              onCreateClosed?.()
-              void refresh()
-            }}
+            connection={form?.connection}
+            prefill={prefill ?? undefined}
+            onClose={closeForm}
+            onSaved={() => void refresh()}
           />
         )}
       </Dialog>

@@ -17,6 +17,7 @@ import (
 const (
 	billingMode          = "aivision.billing.mode"
 	providerName         = "gen_ai.provider.name"
+	operationName        = "gen_ai.operation.name"
 	normalizationSources = "aivision.normalization.sources"
 )
 
@@ -60,17 +61,17 @@ func applySubscription(attrs pcommon.Map) {
 	if _, hasMode := attrs.Get(billingMode); !hasMode {
 		attrs.PutStr(billingMode, "subscription")
 	}
-	if _, hasProvider := attrs.Get(providerName); !hasProvider || clearInferredProvider(attrs) {
+	if _, hasProvider := attrs.Get(providerName); clearInferredProvider(attrs) || !hasProvider {
 		attrs.PutStr(providerName, provider)
 	}
 }
 
 func isModelCall(attrs pcommon.Map) bool {
-	switch stringAttribute(attrs, "gen_ai.operation.name") {
-	case "chat", "text_completion", "embeddings", "embedding":
-		return true
-	case "execute_tool", "invoke_agent", "retrieval":
-		return false
+	modelOperation, knownOperation := classifyOperation(stringAttribute(attrs, operationName))
+	// A reported kind has precedence over a backfilled operation, matching the
+	// observation projector. A recognized explicit operation still wins.
+	if knownOperation && !operationIsDerived(attrs) {
+		return modelOperation
 	}
 	for _, key := range []string{"langfuse.observation.type", "gen_ai.span.kind", "openinference.span.kind"} {
 		switch strings.ToLower(stringAttribute(attrs, key)) {
@@ -82,7 +83,39 @@ func isModelCall(attrs pcommon.Map) bool {
 			return false
 		}
 	}
-	return false
+	return modelOperation
+}
+
+func classifyOperation(operation string) (isModel, known bool) {
+	switch operation {
+	case "chat", "text_completion", "generate_content", "realtime_inference", "embeddings", "embedding":
+		return true, true
+	case "execute_tool", "invoke_agent", "retrieval":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+func operationIsDerived(attrs pcommon.Map) bool {
+	provenance, ok := attrs.Get(normalizationSources)
+	if !ok {
+		return false
+	}
+	switch provenance.Type() {
+	case pcommon.ValueTypeMap:
+		_, derived := provenance.Map().Get(operationName)
+		return derived
+	case pcommon.ValueTypeStr:
+		var sources map[string]json.RawMessage
+		if json.Unmarshal([]byte(provenance.Str()), &sources) != nil {
+			return false
+		}
+		_, derived := sources[operationName]
+		return derived
+	default:
+		return false
+	}
 }
 
 func stringAttribute(attrs pcommon.Map, key string) string {
@@ -146,13 +179,31 @@ func subscriptionProvider(host, path string) string {
 // endpoint identifies the service more precisely. Keep explicit provider data
 // and unrelated provenance, and clear the replaced provider's old source.
 func clearInferredProvider(attrs pcommon.Map) bool {
+	provenance, ok := attrs.Get(normalizationSources)
+	if !ok {
+		return false
+	}
+	const inferred = "model_prefix_inference"
+	if provenance.Type() == pcommon.ValueTypeMap {
+		sources := provenance.Map()
+		if stringAttribute(sources, providerName) != inferred {
+			return false
+		}
+		sources.Remove(providerName)
+		if sources.Len() == 0 {
+			attrs.Remove(normalizationSources)
+		}
+		return true
+	}
+	if provenance.Type() != pcommon.ValueTypeStr {
+		return false
+	}
 	var sources map[string]json.RawMessage
-	raw := stringAttribute(attrs, normalizationSources)
-	if raw == "" || json.Unmarshal([]byte(raw), &sources) != nil {
+	if json.Unmarshal([]byte(provenance.Str()), &sources) != nil {
 		return false
 	}
 	var providerSource string
-	if json.Unmarshal(sources[providerName], &providerSource) != nil || providerSource != "model_prefix_inference" {
+	if json.Unmarshal(sources[providerName], &providerSource) != nil || providerSource != inferred {
 		return false
 	}
 	delete(sources, providerName)

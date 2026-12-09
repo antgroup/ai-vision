@@ -28,12 +28,14 @@ export type SkillConfigSummary = Omit<SkillConfig, "raw">
 
 export interface SkillCallRef {
   name: string
+  version?: string
   derived: boolean
   traceId: string
   spanId: string
   agentProduct: string
   sourceSystem?: string
   status: "ok" | "error" | "unknown"
+  failedRead?: boolean
   durationMs: number | null
   timestamp: string | null
   lastError: string
@@ -53,6 +55,8 @@ export interface SkillStat {
   derived: boolean
   calls: number
   errors: number
+  /** File reads that failed before Skill usage. */
+  failedReads?: number
   /** Optional for responses from older backends. */
   reportedStatusCalls?: number
   unknownStatusCalls?: number
@@ -68,6 +72,7 @@ export interface SkillStat {
 
 export interface SkillOverview {
   errors?: number
+  failedReads?: number
   measuredCalls?: number
   provenance?: SkillProvenance
   skillCount: number
@@ -94,6 +99,7 @@ export interface SkillQueryParams {
   from?: string
   to?: string
   agentUuid?: string
+  sourceSystem?: "signoz"
 }
 
 export type SkillLoadState = "loading" | "error" | "ready"

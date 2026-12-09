@@ -24,13 +24,17 @@ INGEST = '/api/public/otel/v1/'
 class SourceOnboardingServer:
     """Exercise the explicit installation grant path without a real account."""
 
+    exchange_path = EXCHANGE
+
     def __init__(self, plugin_root: Path, hook_binary: Path):
         self.space_id = str(uuid4())
         self.agent_uuid = str(uuid4())
         self.installation_token = 'aiv-install-' + secrets.token_hex(12)
         self.agent_credential = 'aiv-agent-' + secrets.token_hex(12)
         self.ingest_token = 'fixture-ingest-' + secrets.token_hex(12)
+        self.reject_confirmation = False
         self._counts = dict(exchanges=0, refreshes=0, confirmations=0, reports=0)
+        self._post_requests = 0
         self._spans = []
         self._lock = threading.Lock()
         scripts = plugin_root / 'scripts'
@@ -48,6 +52,11 @@ class SourceOnboardingServer:
     def counts(self):
         with self._lock:
             return dict(self._counts)
+
+    @property
+    def post_requests(self):
+        with self._lock:
+            return self._post_requests
 
     @property
     def spans(self):
@@ -107,6 +116,8 @@ class SourceOnboardingServer:
                     self.send_error(404)
 
             def do_POST(self):
+                with fixture._lock:
+                    fixture._post_requests += 1
                 self.connection.settimeout(10)
                 path = urlsplit(self.path).path
                 try:
@@ -119,7 +130,7 @@ class SourceOnboardingServer:
                     self.send_error(400)
                     return
                 authorization = self.headers.get('Authorization')
-                if path == EXCHANGE:
+                if path == fixture.exchange_path:
                     if (authorization != 'Bearer ' + fixture.installation_token
                             or request != {'agent_uuid': fixture.agent_uuid, 'space_id': fixture.space_id}):
                         self.send_error(403)
@@ -143,7 +154,10 @@ class SourceOnboardingServer:
                         else:
                             fixture._counts['refreshes'] += 1
                     if path == fixture.confirm_path:
-                        self.data({'agent_uuid': fixture.agent_uuid, 'space_id': fixture.space_id, 'status': 1})
+                        if fixture.reject_confirmation:
+                            self.send_error(409)
+                        else:
+                            self.data({'agent_uuid': fixture.agent_uuid, 'space_id': fixture.space_id, 'status': 1})
                     else:
                         self.data(fixture._token())
                 else:

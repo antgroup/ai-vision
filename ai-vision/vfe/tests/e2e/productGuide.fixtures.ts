@@ -1,5 +1,6 @@
 /** Local UI fixtures only. No services, projects, credentials or real evaluations are created. */
 import type { McpServerConfig } from "../../src/labs/mcp/types"
+import { localVersionObservation } from "./version.fixtures"
 
 export const guideTraceId = "a1111111111111111111111111111111"
 export const guideComparisonTraceId = "b1111111111111111111111111111111"
@@ -41,6 +42,7 @@ export type FixtureState = {
   creates?: number
   keyWrites?: number
   markWrites?: number
+  savedFramework?: string | null
   secondApp?: string
   detailError?: boolean
   partialTrace?: boolean
@@ -276,6 +278,8 @@ export function guideFixture(
     name: "本地预览",
     email: "preview@example.invalid",
   }
+  if (path === "/api/v1/version" && method === "GET")
+    return ok(localVersionObservation)
   if (path === "/api/v1/auth/me") return ok(viewer)
   if (path === "/api/v1/user/me") {
     if (method === "PATCH") {
@@ -342,9 +346,12 @@ export function guideFixture(
               name: "EZsell（测试响应）",
               runtime_type: "agent-framework",
               category: "framework",
-              metadata: state.demoWrites?.length
-                ? { onboarding_demo: { sample_digest: "test-demo" } }
-                : {},
+              metadata: {
+                framework: state.savedFramework,
+                ...(state.demoWrites?.length
+                  ? { onboarding_demo: { sample_digest: "test-demo" } }
+                  : {}),
+              },
               status: 1,
             },
             ...(state.secondApp
@@ -508,6 +515,11 @@ export function guideFixture(
   }
   if (path.endsWith("/mark-connected") && method === "POST") {
     state.markWrites = (state.markWrites ?? 0) + 1
+    if (path.endsWith(`/agents/${guideAgent}/mark-connected`)) {
+      const framework = (body?.metadata as { framework?: unknown })?.framework
+      if (framework === null || typeof framework === "string")
+        state.savedFramework = framework
+    }
     return ok({})
   }
   if (path.endsWith("/datasource-config"))

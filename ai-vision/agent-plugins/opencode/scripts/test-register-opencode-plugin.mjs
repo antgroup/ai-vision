@@ -69,6 +69,22 @@ assert.equal(uninstall.status, 0, uninstall.stderr);
 assert.deepEqual(JSON.parse(readFileSync(configPath, 'utf8')).plugin, ['other-plugin', selectedProduction]);
 assert.deepEqual(JSON.parse(readFileSync(legacyConfigPath, 'utf8')).plugin, [selectedProduction, 'legacy-other']);
 
+const serverPlugin = { package: 'observ-opencode', options: { standaloneConfigPath: '/tmp/settings.json' } };
+const otherServerPlugin = { package: 'other-server-plugin' };
+writeFileSync(configPath, JSON.stringify({ plugins: [serverPlugin, otherServerPlugin] }));
+writeFileSync(legacyConfigPath, JSON.stringify({ plugin: [selectedProduction, 'legacy-other'], plugins: [serverPlugin] }));
+const uninstallProduction = spawnSync(process.execPath, [
+  script,
+  '--profile', 'production',
+  '--remove', 'true',
+  '--config', configPath,
+  '--legacy-config', legacyConfigPath,
+  '--standalone-config', '/tmp/settings.json',
+], { encoding: 'utf8' });
+assert.equal(uninstallProduction.status, 0, uninstallProduction.stderr);
+assert.deepEqual(JSON.parse(readFileSync(configPath, 'utf8')), { plugins: [otherServerPlugin] });
+assert.deepEqual(JSON.parse(readFileSync(legacyConfigPath, 'utf8')), { plugin: ['legacy-other'] });
+
 const transactionA = join(root, 'transaction-a.json');
 const transactionB = join(root, 'transaction-b.json');
 writeFileSync(transactionA, '{"value":"original-a"}\n');

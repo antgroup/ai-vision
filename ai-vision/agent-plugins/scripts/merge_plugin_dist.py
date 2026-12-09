@@ -51,7 +51,7 @@ def main() -> None:
             index_file = plugin_dir / "latest.json"
             if not index_file.is_file():
                 continue
-            indexes[key] = merge_index(indexes.get(key), json.loads(index_file.read_text()), key)
+            indexes[key] = merge_index(indexes.get(key), json.loads(index_file.read_text(encoding="utf-8")), key)
             for version_dir in (p for p in plugin_dir.iterdir() if p.is_dir()):
                 destination = args.output / key / version_dir.name
                 destination.mkdir(parents=True, exist_ok=True)
@@ -64,7 +64,7 @@ def main() -> None:
 
     for key, index in indexes.items():
         index["downloads"].sort(key=lambda d: (d["platform"], d["arch"]))
-        (args.output / key / "latest.json").write_text(json.dumps(index, indent=2) + "\n")
+        (args.output / key / "latest.json").write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
         labels = ", ".join(f"{d['platform']}/{d['arch']}" for d in index["downloads"])
         print(f"{key} {index['version']}: {labels}")
 

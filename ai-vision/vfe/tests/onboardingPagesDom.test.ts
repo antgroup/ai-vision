@@ -303,6 +303,10 @@ async function fixture(
             },
           },
         ]
+  let spacePermissions =
+    editProject?.credentialAccess === "denied"
+      ? ["agent.manage"]
+      : ["agent.manage", "agent.ingest_token.mint"]
   const dependencies: Record<string, unknown> = {
     "@tanstack/react-query": reactQuery,
     "react-i18next": { useTranslation: () => ({ t: i18n.t.bind(i18n), i18n }) },
@@ -337,10 +341,7 @@ async function fixture(
       useSpace: () => ({
         currentSpace: {
           id: "space-a",
-          permissions:
-            editProject?.credentialAccess === "denied"
-              ? ["agent.manage"]
-              : ["agent.manage", "agent.ingest_token.mint"],
+          permissions: spacePermissions,
         },
       }),
     },
@@ -375,11 +376,12 @@ async function fixture(
               ? { code: 3033, message: "Space Key quota reached" }
               : { code: 0, data: { key: "fixture-onboarding-key" } }
           }
-          if (product === "Hermes" && url.endsWith("/agents/create"))
+          if (url.endsWith("/agents/create"))
             return {
               code: 0,
               data: {
-                agent_uuid: "hermes-project",
+                agent_uuid:
+                  product === "Hermes" ? "hermes-project" : "created-project",
                 status: 2,
                 metadata: body.metadata ?? {},
               },
@@ -453,15 +455,17 @@ async function fixture(
   const Page = loadSource(path.join(sourceRoot, `pages/${componentName}.tsx`))[
     product === "Hermes" ? "default" : componentName
   ] as ComponentType
-  await act(async () =>
-    root.render(
-      createElement(
-        reactQuery.QueryClientProvider,
-        { client: queryClient },
-        createElement(Page)
+  const render = () =>
+    act(async () =>
+      root.render(
+        createElement(
+          reactQuery.QueryClientProvider,
+          { client: queryClient },
+          createElement(Page)
+        )
       )
     )
-  )
+  await render()
   const document = dom.window.document
   const text = (key: string, options?: Record<string, string | number>) =>
     String(i18n.t(key, options))
@@ -519,6 +523,11 @@ async function fixture(
     button,
     click,
     selectProject,
+    enterInput,
+    async setSpacePermissions(permissions: string[]) {
+      spacePermissions = permissions
+      await render()
+    },
     enterTrace: (value = traceId) =>
       enterInput("frameworkOnboarding.traceId", value),
     enterExpected: (value: string) =>
@@ -576,6 +585,82 @@ async function fixture(
   }
 }
 
+for (const [product, guide, framework] of [
+  ["langfuse", "langfuseOnboarding", "langgraph"],
+  ["nvidia-nemo-relay", "relayOnboarding", "deep-agents"],
+] as const) {
+  test(`${guide} keeps existing project selection available when project creation is read-only`, async () => {
+    const page = await fixture(product)
+    try {
+      const createLabel = page.text(`${guide}.createApplication`)
+      await page.enterInput(`${guide}.applicationNamePlaceholder`, "Draft")
+      assert.equal(page.button(createLabel).disabled, false)
+
+      await page.setSpacePermissions(["agent.read"])
+      assert.equal(
+        page.document.querySelector("h1")?.textContent,
+        page.text(`${guide}.title`)
+      )
+      const createButton = page.button(createLabel)
+      assert.equal(createButton.disabled, true)
+      const hintId = createButton.getAttribute("aria-describedby")
+      assert.ok(hintId)
+      assert.equal(
+        page.document.getElementById(hintId)?.textContent,
+        page.text("frameworkOnboarding.projectCreationPermissionHint")
+      )
+      await page.click(createLabel)
+      await page.selectProject("Project A")
+      assert.equal(
+        page.document
+          .querySelector('button[role="combobox"]')
+          ?.textContent?.trim(),
+        "Project A"
+      )
+      assert.equal(page.button(createLabel).disabled, true)
+      assert.equal(
+        page.requests.some(({ url }) => url.endsWith("/agents/create")),
+        false
+      )
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test(`${guide} sends the existing project payload with agent.manage`, async () => {
+    const page = await fixture(product)
+    try {
+      await page.selectProject("Project A")
+      await page.enterInput(
+        `${guide}.applicationNamePlaceholder`,
+        "  New Project  "
+      )
+      const createLabel = page.text(`${guide}.createApplication`)
+      assert.equal(page.button(createLabel).disabled, false)
+      await page.click(createLabel)
+      await page.waitFor(() =>
+        page.requests.some(({ url }) => url.endsWith("/agents/create"))
+      )
+      assert.deepEqual(
+        page.requests.filter(({ url }) => url.endsWith("/agents/create")),
+        [
+          {
+            method: "POST",
+            url: "/spaces/space-a/agents/create",
+            body: {
+              agent_product: product,
+              name: "New Project",
+              metadata: { framework },
+            },
+          },
+        ]
+      )
+    } finally {
+      await page.cleanup()
+    }
+  })
+}
+
 for (const status of [1, 2, 0]) {
   test(`Hermes onboarding keeps its configuration title neutral and disabled status explicit: ${status}`, async () => {
     const page = await fixture("Hermes", true, false, true, status)
@@ -624,7 +709,10 @@ for (const mode of ["missing", "rejected"] as const) {
         snippet.parentElement?.querySelector('[role="alert"]')?.textContent,
         page.text("hermesOnboarding.copyFailed")
       )
-      assert.equal(snippet.textContent, "hermes --version\nhermes doctor")
+      assert.equal(
+        snippet.textContent,
+        "command -v hermes && hermes --version\nhermes doctor"
+      )
       assert.deepEqual(page.copiedTexts, [])
       page.setClipboard("available")
       await act(async () => copy.click())
@@ -709,8 +797,22 @@ test("Hermes native onboarding stays in its application dialog and copies one au
       page.document.querySelector(
         `pre[aria-label="${page.text("hermesOnboarding.checkEnvironment")}"]`
       )?.textContent ?? ""
-    assert.equal(environmentCheck, "hermes --version\nhermes doctor")
+    assert.equal(
+      environmentCheck,
+      "command -v hermes && hermes --version\nhermes doctor"
+    )
     assert.equal(environmentCheck.includes("\\n"), false)
+    assert.equal(environmentCheck.includes("command -v aiv"), false)
+    const hermesReady = page.text("hermesOnboarding.environmentReady", {
+      hermes: "0.22.5",
+      relay: ">=0.10,<0.11",
+    })
+    assert.ok(page.document.body.textContent?.includes(hermesReady))
+    const hermesTroubleshooting = page.text(
+      "hermesOnboarding.environmentTroubleshooting",
+      { hermes: "0.22.5", relay: ">=0.10,<0.11" }
+    )
+    assert.ok(page.document.body.textContent?.includes(hermesTroubleshooting))
     const copyCheck = page.document.querySelector<HTMLButtonElement>(
       `button[aria-label="${page.text("common.copy")} ${page.text("hermesOnboarding.checkEnvironment")}"]`
     )
@@ -899,6 +1001,35 @@ test("Langfuse historical project data never marks a connection until an exact r
   }
 })
 
+test("undoing existing Langfuse tracing restores the empty prompt or the selected framework guide", async () => {
+  const page = await fixture("langfuse")
+  try {
+    const toggle = page.text("langfuseOnboarding.existingApplication")
+    const prompt = page.text("langfuseOnboarding.exampleSelectFirst")
+    const install = () =>
+      page.document.querySelector(
+        `pre[aria-label="${page.text("langfuseOnboarding.installLabel")}"]`
+      )
+    assert.ok(page.document.body.textContent?.includes(prompt))
+    await page.click(toggle)
+    assert.equal(page.button(toggle).getAttribute("aria-pressed"), "true")
+    await page.click(toggle)
+    assert.equal(page.button(toggle).getAttribute("aria-pressed"), "false")
+    assert.ok(page.document.body.textContent?.includes(prompt))
+
+    await page.click("LangChain")
+    const command = install()?.textContent
+    assert.match(command ?? "", /pip install.*langchain/)
+    await page.click(toggle)
+    assert.equal(install(), null)
+    await page.click(toggle)
+    assert.equal(page.button("LangChain").getAttribute("aria-pressed"), "true")
+    assert.equal(install()?.textContent, command)
+  } finally {
+    await page.cleanup()
+  }
+})
+
 test("existing Langfuse instrumentation verifies project scope and keeps dependency-free setup across project and language changes", async () => {
   const page = await fixture("langfuse")
   try {
@@ -976,6 +1107,56 @@ test("existing Langfuse instrumentation verifies project scope and keeps depende
         `pre[aria-label="${page.text("langfuseOnboarding.installLabel")}"]`
       ),
       "Explicitly selecting a framework can open the sample installation"
+    )
+  } finally {
+    await page.cleanup()
+  }
+})
+
+test("browsing other languages with existing tracing keeps the original framework", async () => {
+  const page = await fixture("langfuse", false, false, false, 2, {
+    framework: "langchain",
+  })
+  try {
+    const toggle = page.text("langfuseOnboarding.existingApplication")
+    await page.click(toggle)
+    for (const language of ["typescript", "python"]) {
+      const tab = page.document.querySelector<HTMLButtonElement>(
+        `[role="tab"][id$="-trigger-${language}"]`
+      )!
+      await act(async () => tab.focus())
+      assert.equal(tab.getAttribute("aria-selected"), "true")
+      assert.equal(page.button(toggle).getAttribute("aria-pressed"), "true")
+    }
+    await page.click(toggle)
+    assert.equal(page.button("LangChain").getAttribute("aria-pressed"), "true")
+    await page.enterTrace()
+    await page.click(page.text("frameworkOnboarding.verify"))
+    assert.deepEqual(
+      page.requests.find(({ url }) => url.endsWith("/mark-connected"))?.body,
+      {}
+    )
+  } finally {
+    await page.cleanup()
+  }
+})
+
+test("undoing existing tracing after switching market projects opens the new project's guide", async () => {
+  const page = await fixture("langfuse", false, true)
+  try {
+    const toggle = page.text("langfuseOnboarding.existingApplication")
+    await page.selectProject("Project A")
+    assert.equal(page.button("LangGraph").getAttribute("aria-pressed"), "true")
+    await page.click(toggle)
+    await page.selectProject("Project B")
+    assert.equal(page.button(toggle).getAttribute("aria-pressed"), "true")
+    await page.click(toggle)
+    assert.equal(page.button("LangChain").getAttribute("aria-pressed"), "true")
+    assert.match(
+      page.document.querySelector(
+        `pre[aria-label="${page.text("langfuseOnboarding.installLabel")}"]`
+      )?.textContent ?? "",
+      /pip install.*langchain/
     )
   } finally {
     await page.cleanup()
@@ -1078,6 +1259,56 @@ for (const [framework, expectedExisting] of [
       assert.equal(
         page.button("LangGraph").getAttribute("aria-pressed"),
         String(!expectedExisting)
+      )
+      const toggle = page.text("langfuseOnboarding.existingApplication")
+      await page.click(toggle)
+      if (expectedExisting) {
+        assert.ok(
+          page.document.body.textContent?.includes(
+            page.text("langfuseOnboarding.exampleSelectFirst")
+          )
+        )
+      }
+      await page.click(toggle)
+      assert.equal(
+        page.button(toggle).getAttribute("aria-pressed"),
+        String(expectedExisting)
+      )
+      assert.equal(
+        page.document.body.textContent?.includes(
+          page.text("agentAccess.saveSetupHint")
+        ),
+        false
+      )
+    } finally {
+      await page.cleanup()
+    }
+  })
+}
+
+for (const saved of [undefined, "retired-sdk"]) {
+  test(`Langfuse edit persists an explicitly selected default for a project with ${saved ?? "no saved framework"}`, async () => {
+    const page = await fixture("langfuse", false, false, false, 2, {
+      framework: saved,
+    })
+    try {
+      const toggle = page.text("langfuseOnboarding.existingApplication")
+      const verify = page.text("frameworkOnboarding.verify")
+      await page.enterTrace()
+      await page.click(toggle)
+      await page.click(toggle)
+      await page.click(verify)
+      assert.ok(page.report())
+      await page.click("LangGraph")
+      assert.equal(page.report(), null)
+      await page.click(toggle)
+      await page.click(toggle)
+      await page.click(verify)
+      assert.deepEqual(
+        page.requests
+          .filter(({ url }) => url.endsWith("/mark-connected"))
+          .map(({ body }) => body),
+        [{}, { metadata: { framework: "langgraph" } }]
       )
     } finally {
       await page.cleanup()

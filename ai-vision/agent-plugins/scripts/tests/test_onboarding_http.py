@@ -11,6 +11,7 @@ import socket
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 import urllib.error
@@ -108,6 +109,27 @@ class OnboardingHttpTest(unittest.TestCase):
     def test_loopback_installer_and_refresh_ignore_socks_proxy(self):
         base, requests = self.start_receiver()
         self.assert_loopback_works(base, requests)
+
+    def test_windows_codex_refresh_uses_the_private_writer(self):
+        base, _ = self.start_receiver()
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.config(Path(directory), base)
+            config = json.loads(path.read_text(encoding='utf-8'))
+            path.write_text(json.dumps({**config, 'agent': 'codex'}), encoding='utf-8')
+            store = mock.Mock()
+            with (mock.patch.object(runtime, 'os', SimpleNamespace(name='nt')),
+                  mock.patch.object(runtime.runpy, 'run_path', return_value={'WindowsCredentialStore': store}) as load,
+                  mock.patch.object(runtime, 'write_private') as generic_write):
+                _, token = runtime.token_for(path)
+                load.assert_called_once_with(str(SCRIPTS / 'native_config.py'))
+                store.assert_called_once_with(path.parent)
+                cache, data = store.return_value.atomic_write.call_args.args
+                self.assertEqual(cache, path.with_name('ingest-token.json'))
+                self.assertEqual(json.loads(data), token)
+                store.return_value.atomic_write.side_effect = OSError('ACL unavailable')
+                with self.assertRaisesRegex(OSError, 'ACL unavailable'):
+                    runtime.token_for(path)
+                generic_write.assert_not_called()
 
     def test_localhost_installer_and_refresh_ignore_socks_proxy(self):
         base, requests = self.start_receiver()

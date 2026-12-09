@@ -236,7 +236,7 @@ class TraceProjectionTests(unittest.TestCase):
 
 
 def skill_read_span(identifier="bash", parent="root", command=None):
-    return span(
+    result = span(
         identifier,
         parent,
         **{
@@ -245,8 +245,11 @@ def skill_read_span(identifier="bash", parent="root", command=None):
             "gen_ai.tool.call.arguments": json.dumps(
                 {"cmd": command or "cat /root/.codex/skills/visualize/SKILL.md"}
             ),
+            "gen_ai.tool.call.result": '{"exit_code":0}',
         },
     )
+    result["status"] = {"code": "OK"}
+    return result
 
 
 class TraceSkillTagTests(unittest.TestCase):
@@ -278,6 +281,55 @@ class TraceSkillTagTests(unittest.TestCase):
         )
         self.assertEqual(result["tags"], ["mcp:codex_app.load", "skill:visualize"])
 
+    def test_failed_shell_read_does_not_tag_trace_or_remove_tool_observation(self):
+        failed = skill_read_span("failed")
+        failed["attributes"].update({
+            "agentic.tool.type": "skill",
+            "agentic.tool.name": "visualize",
+            "gen_ai.tool.call.name": "exec_command",
+            "gen_ai.tool.call.result": (
+                "Chunk ID: fixture\nWall time: 0.1 seconds\n"
+                "Process exited with code 1\nFinal output:\nNo such file or directory"
+            ),
+        })
+        failed["status"] = {"code": "OK"}
+        success = skill_read_span("success", command="cat /codex/skills/weather/SKILL.md")
+        success["attributes"].update({
+            "gen_ai.tool.call.name": "exec_command",
+            "gen_ai.tool.call.result": (
+                "Chunk ID: fixture\nWall time: 0.1 seconds\n"
+                "Process exited with code 0\nFinal output:\nProcess exited with code 1"
+            ),
+        })
+        root = span(**{"langfuse.trace.tags": ["skill:visualize", "manual"]})
+        detail = {"traceId": "trace-1", "spans": [root, failed, success]}
+
+        result = project_trace(detail, project_id="p")
+
+        self.assertEqual(result["tags"], ["manual", "skill:weather"])
+        self.assertIn("failed", {observation["id"] for observation in result["observations"]})
+
+    def test_stderr_named_failed_read_in_compound_command_does_not_tag(self):
+        # A whole-command exit is not evidence on its own, but stderr naming
+        # the SKILL.md is, for compound and multi-file readers alike.
+        missing = "/root/.codex/skills/missing/SKILL.md"
+        for command in (f"cat {missing} && printf done", f"cat {missing} /dev/null"):
+            with self.subTest(command=command):
+                compound = skill_read_span("compound", command=command)
+                compound["attributes"].update({
+                    "agentic.tool.type": "skill",
+                    "agentic.tool.name": "missing",
+                    "gen_ai.tool.call.name": "exec_command",
+                    "gen_ai.tool.call.result": (
+                        "Exit code: 1\nOutput:\n"
+                        f"cat: {missing}: No such file or directory"
+                    ),
+                })
+                result = project_trace(
+                    {"traceId": "trace-1", "spans": [span(), compound]}, project_id="p"
+                )
+                self.assertEqual(result["tags"], [])
+
     def test_fallback_invocations_and_non_reader_commands_are_excluded(self):
         fallback = span(
             "native",
@@ -301,3 +353,42 @@ class TraceSkillTagTests(unittest.TestCase):
         self.assertEqual(
             result["observations"][0]["attributes"]["langfuse.trace.tags"], ["sdk"]
         )
+
+    def test_fallback_only_tags_are_removed_with_or_without_redaction(self):
+        root = span(**{"langfuse.trace.tags": ["manual", "skill:visualize"]})
+        for source, arguments in (
+            (None, '{"source":"command_path_fallback"}'),
+            ("command_path_fallback", "[REDACTED]"),
+            ("codex_text_element", "[REDACTED]"),
+        ):
+            for confirmed_read in (False, True):
+                with self.subTest(source=source, confirmed_read=confirmed_read):
+                    reported = span("reported", "root", **{
+                        "gen_ai.span.kind": "TOOL",
+                        "agentic.tool.type": "skill",
+                        "agentic.tool.name": "visualize",
+                        "agentic.tool.raw_name": "Skill",
+                        "agentic.skill.invocation.source": source,
+                        "gen_ai.tool.call.arguments": arguments,
+                    })
+                    reported["status"] = {"code": "OK"}
+                    spans = [root, reported] + ([skill_read_span()] if confirmed_read else [])
+                    projected = project_trace({"traceId": "trace-1", "spans": spans}, project_id="p")
+                    expected = ["manual"]
+                    if confirmed_read or source == "codex_text_element":
+                        expected.append("skill:visualize")
+                    self.assertEqual(projected["tags"], expected)
+
+    def test_redacted_shell_path_attribution_is_not_a_native_call(self):
+        root = span(**{"langfuse.trace.tags": ["manual", "skill:visualize"]})
+        shell = span("shell", "root", **{
+            "gen_ai.span.kind": "TOOL",
+            "agentic.tool.type": "skill",
+            "agentic.tool.name": "visualize",
+            "agentic.tool.raw_name": "Bash",
+            "gen_ai.tool.call.arguments": "[REDACTED]",
+            "gen_ai.tool.call.result": "[REDACTED]",
+        })
+        shell["status"] = {"code": "OK"}
+        result = project_trace({"traceId": "trace-1", "spans": [root, shell]}, project_id="p")
+        self.assertEqual(result["tags"], ["manual"])

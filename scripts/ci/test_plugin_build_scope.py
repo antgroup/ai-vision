@@ -80,7 +80,7 @@ def shell_step(step, root, selected, **environment):
                           cwd=root, env=env, text=True, capture_output=True, timeout=10, check=False)
 
 
-def merge_fixture(selected, *, reject=False):
+def merge_fixture(selected, *, reject=False, windows=True):
     with tempfile.TemporaryDirectory(prefix='aiv-plugin-merge-') as directory:
         root = Path(directory)
         scripts = root / 'plugins/scripts'
@@ -97,16 +97,25 @@ def merge_fixture(selected, *, reject=False):
             'p=argparse.ArgumentParser()\n'
             'p.add_argument("--dist", required=True)\n'
             'p.add_argument("--require-privacy", action="store_true", required=True)\n'
-            'p.add_argument("--max-glibc", choices=["2.28"], required=True)\n'
-            'p.add_argument("--platform", choices=["linux-gnu/x64","linux-gnu/arm64","darwin/arm64","darwin/x64"])\n'
+            'p.add_argument("--max-glibc", choices=["2.28"])\n'
+            'p.add_argument("--platform", choices=["linux-gnu/x64","linux-gnu/arm64","darwin/arm64","darwin/x64","windows/x64"])\n'
+            'p.add_argument("--agent", choices=["codex"])\n'
             'a=p.parse_args()\n'
             'expected=[a.platform] if a.platform else ["linux-gnu/x64","linux-gnu/arm64","darwin/arm64","darwin/x64"]\n'
             'available=json.loads((Path(a.dist)/"platforms.json").read_text())\n'
-            'if expected != available or os.environ["REJECT_VERIFICATION"] == "true":\n'
+            'if (a.platform == "windows/x64") != (a.agent == "codex"):\n'
+            '    raise SystemExit("Windows is a Codex-only hook")\n'
+            'if a.platform != "windows/x64" and a.max_glibc != "2.28":\n'
+            '    raise SystemExit("missing Linux binary compatibility baseline")\n'
+            'if not set(expected) <= set(available) or os.environ["REJECT_VERIFICATION"] == "true":\n'
             '    raise SystemExit("incomplete or invalid plugin scope")\n'
-            '(Path(a.dist)/"verified.json").write_text(json.dumps(expected))\n')
+            'verified=Path(a.dist)/"verified.json"\n'
+            'previous=json.loads(verified.read_text()) if verified.exists() else []\n'
+            'verified.write_text(json.dumps(previous + expected))\n')
         platforms = ['linux-gnu/x64'] if selected else [
             'linux-gnu/x64', 'linux-gnu/arm64', 'darwin/arm64', 'darwin/x64']
+        if not selected and windows:
+            platforms.append('windows/x64')
         result = shell_step(step_named('merge', 'Merge fragments'), root, selected,
                             PLUGINS_DIR='plugins', AVAILABLE_PLATFORMS=json.dumps(platforms),
                             REJECT_VERIFICATION=json.dumps(reject))
@@ -185,12 +194,18 @@ class PluginBuildScopeTests(unittest.TestCase):
 
     def test_real_merge_shell_verifies_selected_or_complete_scope_before_archiving(self):
         for selected, expected in ((True, ['linux-gnu/x64']), (False, [
-                'linux-gnu/x64', 'linux-gnu/arm64', 'darwin/arm64', 'darwin/x64'])):
+                'linux-gnu/x64', 'linux-gnu/arm64', 'darwin/arm64', 'darwin/x64', 'windows/x64'])):
             with self.subTest(selected=selected):
                 result, verified, archive = merge_fixture(selected)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(verified, expected)
                 self.assertTrue(archive)
+
+    def test_complete_merge_requires_windows_codex_before_archiving(self):
+        result, verified, archive = merge_fixture(False, windows=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('windows/x64', verified)
+        self.assertFalse(archive)
 
     def test_verifier_failure_cannot_produce_archive(self):
         for selected in (False, True):
@@ -230,6 +245,7 @@ class PluginBuildScopeTests(unittest.TestCase):
                    for step in job['steps'] if step.get('uses', '').startswith('actions/upload-artifact@')]
         self.assertEqual(uploads, [
             'plugin-dist-${{ github.run_attempt }}-${{ matrix.target }}',
+            'plugin-dist-${{ github.run_attempt }}-x86_64-pc-windows-msvc',
             'plugin-dist-${{ github.run_attempt }}-node',
             'plugin-dist-${{ github.run_attempt }}',
             'plugin-release-${{ github.run_attempt }}'])

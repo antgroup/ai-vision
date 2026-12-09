@@ -14,10 +14,15 @@ import requests as http_requests
 logger = logging.getLogger(__name__)
 
 
+class CredentialProviderResponseError(RuntimeError):
+    """Raised when an upstream response cannot confirm the requested state."""
+
+
 @dataclass
 class CredentialPair:
     public_key: str
     secret_key: str
+    api_key_id: str = ""
 
 
 class CredentialProvider(ABC):
@@ -42,8 +47,13 @@ class CredentialProvider(ABC):
         ...
 
     @abstractmethod
-    def delete_api_key(self, api_key_id: str) -> bool:
+    def delete_api_key(self, project_id: str, api_key_id: str) -> bool:
         """删除指定的 API Key"""
+        ...
+
+    @abstractmethod
+    def find_api_key_id(self, project_id: str, public_key: str) -> str:
+        """查找指定 public key 对应的上游 API Key ID"""
         ...
 
 
@@ -104,17 +114,56 @@ class LangfuseCredentialProvider(CredentialProvider):
         return CredentialPair(
             public_key=data["publicKey"],
             secret_key=data["secretKey"],
+            api_key_id=data.get("id", "") or "",
         )
 
-    def delete_api_key(self, api_key_id: str) -> bool:
-        try:
-            resp = http_requests.delete(
-                f"{self.base_url}/api/public/api-keys/{api_key_id}",
-                headers=self._auth_header(),
-                timeout=30,
+    def find_api_key_id(self, project_id: str, public_key: str) -> str:
+        resp = http_requests.get(
+            f"{self.base_url}/api/public/projects/{project_id}/apiKeys",
+            headers=self._auth_header(),
+            timeout=30,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        if not isinstance(data, dict) or not isinstance(data.get("apiKeys"), list):
+            raise CredentialProviderResponseError(
+                "invalid Langfuse API key listing"
             )
-            resp.raise_for_status()
-            return True
+        for key in data["apiKeys"]:
+            if not isinstance(key, dict) or not isinstance(
+                key.get("publicKey"), str
+            ):
+                raise CredentialProviderResponseError(
+                    "invalid Langfuse API key listing entry"
+                )
+            if key["publicKey"] == public_key:
+                key_id = key.get("id")
+                if not isinstance(key_id, str) or not key_id:
+                    raise CredentialProviderResponseError(
+                        "matching Langfuse API key has no id"
+                    )
+                return key_id
+        return ""
+
+    def delete_api_key(self, project_id: str, api_key_id: str) -> bool:
+        urls = (
+            f"{self.base_url}/api/public/projects/{project_id}/apiKeys/{api_key_id}",
+            f"{self.base_url}/api/public/api-keys/{api_key_id}",
+        )
+        try:
+            for url in urls:
+                resp = http_requests.delete(
+                    url,
+                    headers=self._auth_header(),
+                    timeout=30,
+                )
+                if resp.status_code == 404:
+                    continue
+                resp.raise_for_status()
+                return True
+            # A 404 may mean the DELETE route is unavailable rather than the
+            # key being absent. Let the caller verify against the key listing.
+            return False
         except http_requests.RequestException:
             logger.warning("Failed to delete Langfuse API key")
             return False

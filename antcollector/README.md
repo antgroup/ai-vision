@@ -15,6 +15,15 @@ Antcollector 接收经授权的 OTLP traces、logs、metrics，通过 OTLP HTTP 
 唯一部署配置为 [gateway.yaml](conf/antcollectorsignoz/gateway.yaml)。空间身份来自认证结果，客户端自报属性不能覆盖它。
 Agent 插件直接写入外部 Langfuse 时继续使用原 exporter。AI Vision 的 Langfuse 兼容入口将通过认证的 OTLP 转发至此网关。
 
+When `AIVISION_TRACE_DELETION_EPOCH` enables native Trace deletion, the gateway
+checks the authenticated Agent's deletion window before accepting traces and logs
+to the queue. A closed window
+returns HTTP 503 with `Retry-After` or gRPC `UNAVAILABLE`. If an older data
+plane does not provide the check, normal forwarding continues. SigNoz is
+authoritative at the actual write. After batching, traces and logs are split
+by authenticated organization, Space and Agent before exporter queue and
+retry. Metrics keep the existing flow.
+
 The gateway accepts OTLP HTTP and gRPC requests up to 64 MiB. After trace
 processors combine incoming spans, the OTLP HTTP exporter splits outgoing
 trace requests at 60 MiB using their configured protobuf or JSON encoding.
@@ -102,6 +111,12 @@ wire bytes and decoded bytes. The gateway retains streaming Snappy decoding so
 the configured limit also applies during that path. The gRPC Zstd codec keeps
 its decoder synchronous and releases it when gRPC finishes reading.
 [OpenTelemetry Collector change #10289](https://github.com/open-telemetry/opentelemetry-collector/pull/10289)
+
+The HTTP and gRPC Zstd decoders bound the history window by the configured
+request or receive size, with an 8 MiB minimum for default encoders and the
+library maximum as a ceiling. The process-wide gRPC codec uses the largest
+configured receive limit. Preserve this backport when refreshing vendor.
+[OpenTelemetry Collector change #16281](https://github.com/open-telemetry/opentelemetry-collector/pull/16281)
 
 The gateway uses OpenTelemetry Collector's built-in receiver and exporter
 self-telemetry. Its vendored exporter modules come from upstream `v0.102.1`,

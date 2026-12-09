@@ -287,7 +287,11 @@ export interface SessionDetailPanelProps {
   langfuseProjectUrl?: string
   onToggleFullscreen: () => void
   onClose: () => void
-  onNavigateToTrace?: (traceId: string) => void
+  onNavigateToTrace?: (
+    traceId: string,
+    startMs?: number,
+    endMs?: number | null
+  ) => void
   sessionData?: LangfuseSessionDetail | null
   showHeaderActions?: boolean
 }
@@ -751,7 +755,7 @@ function SessionTurnCard({
   desensitized: boolean
   highlighted: boolean
   searchQuery?: string
-  onNavigateToTrace?: (traceId: string) => void
+  onNavigateToTrace?: SessionDetailPanelProps["onNavigateToTrace"]
   forceCollapsed: boolean
   collapseSignal: number
 }) {
@@ -767,15 +771,23 @@ function SessionTurnCard({
   const tokens = getTraceTokens(trace)
 
   const inputPreview = useMemo(() => {
+    if (desensitized) return ""
     const text = extractContent(trace.input, "input").trim()
     if (!text || text === "{}") return ""
     return text.replace(/\s+/g, " ").slice(0, 300)
-  }, [trace.input])
+  }, [desensitized, trace.input])
 
   const handleViewTrace = (event: React.MouseEvent) => {
     event.stopPropagation()
     if (onNavigateToTrace && trace.id) {
-      onNavigateToTrace(trace.id)
+      const startMs = Date.parse(trace.timestamp)
+      const latencyMs =
+        trace.latency && trace.latency > 0 ? trace.latency * 1000 : 0
+      onNavigateToTrace(
+        trace.id,
+        Number.isFinite(startMs) ? startMs : undefined,
+        startMs + latencyMs
+      )
     }
   }
 
@@ -829,7 +841,10 @@ function SessionTurnCard({
           {tokens > 0 && (
             <span className="flex items-center gap-1">
               <Zap className="size-3" />
-              {formatTokenCount(tokens)} {t("traceLabels.tokenUnit")}
+              {t("nativeSpanUsage.count", {
+                count: tokens,
+                tokens: formatTokenCount(tokens),
+              })}
             </span>
           )}
           {trace.latency !== null && trace.latency !== undefined && (

@@ -13,6 +13,7 @@ from apps.core.permissions.space import (
 )
 from apps.core.services import diagnosis_quick_run as service
 from apps.core.services.diagnosis_quick_input import QuickRunError
+from apps.core.services.diagnosis_trace_history import trace_history
 
 from .common import error_response, success_response
 
@@ -89,6 +90,21 @@ def _record_definition(row):
     }
 
 
+def _trace_job_label(receipt, context):
+    name = None
+    check_uuid = receipt.canonical_input.get("diagnoser_uuid")
+    if check_uuid and context.get("definition_source") == "task_snapshot":
+        definition = context["definitions"].get(check_uuid, {})
+        snapshot_name = definition.get("name")
+        if (
+            definition.get("uuid") == check_uuid
+            and isinstance(snapshot_name, str)
+            and snapshot_name.strip()
+        ):
+            name = snapshot_name
+    return {"check_name": name, "started_at": context.get("started_at")}
+
+
 class QuickAPIView(APIView):
     def handle_exception(self, exc):
         if isinstance(exc, QuickRunError):
@@ -131,6 +147,13 @@ class DiagnosisRunOptionsView(QuickAPIView):
         )
 
 
+class DiagnosisTraceHistoryView(QuickAPIView):
+    def get(self, request, space_id):
+        return success_response(
+            trace_history(request.user, space_id, request.query_params)
+        )
+
+
 class DiagnosisRunView(QuickRunView):
     saved_diagnoser = True
 
@@ -139,6 +162,7 @@ class QuickGuardedAPIView(QuickAPIView):
     """Guard before handlers/cache; enrich only verified resources after forwarding."""
 
     quick_mutation_permission = DIAGNOSIS_MANAGE
+    include_trace_job_labels = False
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
@@ -374,6 +398,9 @@ class QuickGuardedAPIView(QuickAPIView):
                         }:
                             continue
                         raise
+                    if self.include_trace_job_labels and field == "job_uuid":
+                        _, context = self.quick_contexts[receipt.task_uuid]
+                        row["trace_run"] = _trace_job_label(receipt, context)
                 self._decorate(row, request)
                 items.append(row)
             data["items"] = items
@@ -411,3 +438,25 @@ class QuickGuardedAPIView(QuickAPIView):
             except QuickRunError as exc:
                 response = quick_error(exc)
         return super().finalize_response(request, response, *args, **kwargs)
+
+
+class OriginalTraceWindowView(QuickGuardedAPIView):
+    """Resolve a single original Trace using only the authorized execution's Job."""
+
+    def get(self, request, space_id, task_uuid, trace_id):
+        scoped = self.quick_contexts.get(task_uuid)
+        if not scoped:
+            raise QuickRunError("QUICK_PERMISSION_DENIED", 403)
+        _, context = scoped
+        if (
+            request.query_params.get("agent_uuid") != str(context["agent_uuid"])
+            or trace_id not in context["trace_ids"]
+        ):
+            raise QuickRunError("QUICK_PERMISSION_DENIED", 403)
+        return success_response(
+            service.remote(
+                "GET",
+                f"trace/{trace_id}/source-window",
+                params={"job_uuid": context["job_uuid"]},
+            )
+        )

@@ -68,6 +68,7 @@ def build_ingest_token(
     agent_product: str,
     ttl_seconds: int | None = None,
     secret: bytes | None = None,
+    evidence_publisher: bool = False,
 ) -> tuple[str, int]:
     """Sign an ingest token and return ``(token, expires_at_unix)``."""
     if not space_uuid:
@@ -94,6 +95,8 @@ def build_ingest_token(
     }
     if org_id:
         claims["org"] = org_id
+    if evidence_publisher:
+        claims["ep"] = True
 
     payload_b64 = _b64url_encode(
         json.dumps(claims, ensure_ascii=False, separators=(",", ":")).encode("utf-8")

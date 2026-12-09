@@ -965,10 +965,8 @@ test("typed tool content renders prose, command and JSON separately and defers r
       null,
       "telemetry cannot trigger media requests before an explicit action"
     )
-    assert.match(
-      doc.body.textContent!,
-      /https:\/\/example.invalid\/private.png/
-    )
+    assert.match(doc.body.textContent!, /remote image/)
+    assert.doesNotMatch(doc.body.textContent!, /example\.invalid\/private\.png/)
     const code = [...doc.querySelectorAll("[data-content-format='code']")].find(
       (node) => node.textContent?.includes("echo")
     )!
@@ -1111,6 +1109,30 @@ test("history windows expose every original record through more, all and collaps
       history.querySelectorAll("[data-content-message-index]").length,
       5
     )
+    const numbers = () =>
+      [...history.querySelectorAll("[data-message-number]")].map(
+        (node) => node.textContent
+      )
+    assert.deepEqual(numbers(), ["#1", "#2", "#3", "#4", "#5"])
+    const sort = [...history.querySelectorAll("button")].find(
+      (button) => button.textContent === "spanContent.showNewestInputFirst"
+    )
+    assert.ok(sort, "the other input messages have a sort toggle")
+    await act(async () => sort.click())
+    assert.deepEqual(numbers(), ["#13", "#12", "#11", "#10", "#9"])
+    assert.equal(sort.textContent, "spanContent.showOldestInputFirst")
+    await click("traceRecords.all")
+    assert.deepEqual(
+      numbers(),
+      Array.from({ length: 13 }, (_, index) => `#${13 - index}`)
+    )
+    await act(async () => sort.click())
+    assert.deepEqual(
+      numbers(),
+      Array.from({ length: 13 }, (_, index) => `#${index + 1}`)
+    )
+    assert.equal(input[0].content, "history-0")
+    assert.equal(input[12].content, "history-12")
   } finally {
     await act(async () => root.unmount())
     dom.window.close()
@@ -1465,7 +1487,7 @@ test("conversation focus keeps bounded original text, history and full-message m
       )
     )
     const doc = dom.window.document
-    assert.equal(doc.querySelectorAll("[data-content-body]").length, 0)
+    assert.equal(doc.querySelectorAll("[data-content-body]").length, 1)
     assert.deepEqual(
       [...doc.querySelectorAll("[data-message-number]")].map(
         (node) => node.textContent
@@ -1479,11 +1501,13 @@ test("conversation focus keeps bounded original text, history and full-message m
       '[data-conversation-io="output"] [data-message-disclosure]'
     )!
     assert.equal(inputToggle.getAttribute("aria-expanded"), "false")
-    assert.equal(outputToggle.getAttribute("aria-expanded"), "false")
+    assert.equal(outputToggle.getAttribute("aria-expanded"), "true")
+    assert.notEqual(doc.activeElement, outputToggle)
+    const outputPreview = doc.querySelector<HTMLElement>(
+      '[data-conversation-io="output"] [data-content-body]'
+    )!
+    assert.equal(outputPreview.style.maxHeight, "8lh")
     await act(async () => inputToggle.click())
-    assert.equal(doc.querySelectorAll("[data-content-body]").length, 1)
-    assert.equal(outputToggle.getAttribute("aria-expanded"), "false")
-    await act(async () => outputToggle.click())
     assert.equal(doc.querySelectorAll("[data-content-history]").length, 1)
     assert.equal(
       doc.querySelector("[data-content-history]")?.hasAttribute("open"),

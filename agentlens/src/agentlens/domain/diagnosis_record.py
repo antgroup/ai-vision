@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agentlens.domain.enums import ExecutionStatus, ReviewStatus, TargetType, Verdict
+from agentlens.domain.trace_source import NativeTraceSource
 
 
 def normalize_record_datetime(value: Any) -> datetime | None:
@@ -173,11 +174,18 @@ class DiagnosisRecord:
     model: str = ""
     # Job 所属 Space；写入遥测库时提升为 span 属性 space_id，供 Collector 落到 space_id 列。
     space_uuid: str = ""
+    source: NativeTraceSource | None = None
 
     def __post_init__(self) -> None:
         self.reviewed_at = normalize_record_datetime(self.reviewed_at)
         self.diagnosed_at = normalize_record_datetime(self.diagnosed_at)
         self.target_created_at = normalize_record_datetime(self.target_created_at)
+        if self.source is not None and (
+            self.target_type != TargetType.TRACE
+            or self.target_id != self.source.trace_id
+            or self.space_uuid != self.source.space_id
+        ):
+            raise ValueError("native Trace source identity does not match the record target")
         DiagnosisResult(self.metrics, self.execution)
         if not isinstance(self.trace_snapshot, dict):
             raise ValueError("trace snapshot must be an object")

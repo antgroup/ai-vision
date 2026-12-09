@@ -1,5 +1,6 @@
 import { expect, type Locator } from "@playwright/test"
 import { uiText } from "./e2e/traceLabs.fixtures"
+import type { Span } from "./e2e-platform/platform.fixture"
 
 type RecordValue = Record<string, unknown>
 
@@ -277,11 +278,11 @@ async function assertEnhancedIO(
 export async function assertRenderedIO(
   scope: Locator,
   field: "input" | "output",
-  value: unknown,
-  present = true,
-  revealOriginal?: () => Promise<void>,
-  originalValue: unknown = value
+  source: Span
 ) {
+  const value = source[field]
+  const present = source[`${field}Present`]
+  const originalValue = source[`${field}Wire`]
   const section = scope.getByTestId(`trace-io-${field}`)
   const page = scope.page()
   const modes = page.getByTestId("trace-content-modes")
@@ -304,7 +305,6 @@ export async function assertRenderedIO(
     await expect(section).toHaveCount(0)
     return
   }
-  await revealOriginal?.()
   await expect(section).toBeVisible()
   const content = section.getByTestId("trace-io-content")
   // Original formats render structured values in the JSON tree, including
@@ -319,7 +319,6 @@ export async function assertRenderedIO(
     const toggle = modes.getByRole("button", { name: mode, exact: true })
     await toggle.click()
     await expect(toggle).toHaveAttribute("aria-pressed", "true")
-    await revealOriginal?.()
     await expandPreview(section)
     if (mode !== "JSON" && typeof renderedValue === "string")
       await expect(content).toHaveText(renderedValue)

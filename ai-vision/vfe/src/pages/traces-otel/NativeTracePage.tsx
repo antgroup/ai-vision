@@ -1,8 +1,10 @@
 import { TRACE_COLUMN_LABEL_KEYS } from "@/components/traces/shared/labels"
+import { TraceDisplaySwitch } from "@/components/traces/shared/TraceDisplaySwitch"
 import { TracePagination } from "@/agents/traces/TracePagination"
 import { setAgentProductInSearch } from "@/agents/lib/agentDashboardRoute"
-import { useState, useMemo, useEffect, useRef, useCallback } from "react"
-import { useNavigate, useSearchParams } from "react-router-dom"
+import { useState, useMemo, useEffect, useRef, useCallback, useId } from "react"
+import type { ReactElement, ReactNode } from "react"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -11,10 +13,9 @@ import {
   ArrowUp,
   ArrowUpDown,
   GitCompareArrows,
+  Info,
   OctagonAlert,
   SearchX,
-  Eye,
-  EyeOff,
   Play,
   X,
 } from "lucide-react"
@@ -51,9 +52,10 @@ import type {
   NativeTraceListResponse,
 } from "@/components/traces-otel/types"
 import {
-  getCanonicalTraceUsageSummary,
-  traceUsageText,
+  getSessionListUsageSummary,
+  getTraceListUsageSummary,
 } from "@/components/traces-otel/traceUsage"
+import { CompactTraceUsage } from "@/components/traces-otel/CompactTraceUsage"
 import { TRACE_LIST_FIELDS } from "@/components/traces-otel/types"
 import {
   getNativeTraceIOPreview,
@@ -62,8 +64,9 @@ import {
 import {
   formatNanoTimestamp,
   formatNanoDuration,
-  formatUsage,
+  formatWholeSecondNanoDuration,
   extractMessageContent,
+  isVisibleTraceTag,
   parseTags,
 } from "@/components/traces-otel/format"
 import { NativeTraceDetail } from "@/components/traces-otel/NativeTraceDetail"
@@ -123,11 +126,14 @@ interface ContentSearchRequest {
 }
 
 import {
+  computeTraceDetailTimeWindow,
   createLatestSearchParams,
   parseNanoToMs,
   parseTraceListFilters,
   parseTraceSearch,
-  traceListUrlStateKey,
+  traceViewUrlKeys,
+  traceViewFromUrl,
+  sessionDetailFromUrl,
   syncTraceViewSearchParams,
 } from "@/agents/traces/sofaTraceTime"
 import type { TraceListFilters, TraceFacets } from "@/agents/types/langfuse"
@@ -137,8 +143,13 @@ import {
   traceListThresholdErrors,
 } from "@/agents/traces/traceListThresholds"
 import { useDetailNavigation } from "@/agents/traces/useDetailNavigation"
-
-const DETAIL_PADDING_MS = 10 * 60 * 1000
+import {
+  keepTraceListPage,
+  useTraceListDetailsQuery,
+  useTraceListRefresh,
+  type TraceListRefresh,
+  type TraceListWindow,
+} from "@/agents/traces/useTraceListRefresh"
 
 const TRACE_ROW_DENSITY_CONFIG: Record<
   TraceRowDensity,
@@ -166,6 +177,7 @@ function isTraceCapacityError(error: unknown): boolean {
 type NativeTracePageProps = TracePageContext & {
   sourceSystem: NativeTraceSourceSystem
   demoCost?: boolean
+  listRefresh?: TraceListRefresh
 }
 
 export default function NativeTracePage({
@@ -174,6 +186,7 @@ export default function NativeTracePage({
   spaceId,
   timeRange: timeRangeProp,
   refreshTick,
+  listRefresh,
   sourceToggle,
   initialSearchTraceId = "",
   selectedTraceId: selectedTraceIdProp = null,
@@ -188,11 +201,13 @@ export default function NativeTracePage({
   const { user } = useUser()
   const queryClient = useQueryClient()
   // URL params for trace/session linking
+  const { pathname, search } = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
-  const hasDemoSceneWindow = demoCost && searchParams.has("demo_scene")
-  const initialView =
-    searchParams.get("view") === "session" ? "session" : "trace"
-  const initialSessionId = searchParams.get("sessionId")
+  const initialView = traceViewFromUrl(searchParams)
+  const initialSession = sessionDetailFromUrl(searchParams, {
+    from: timeRangeProp.fromTimestamp,
+    to: timeRangeProp.toTimestamp,
+  })
 
   const [view, setView] = useState<TraceViewMode>(initialView)
   const [page, setPage] = useState(1)
@@ -207,11 +222,8 @@ export default function NativeTracePage({
   >(null)
   const [limit, setLimit] = useState(20)
   const detailNavigation = useDetailNavigation(
-    initialView === "session" && initialSessionId
-      ? { kind: "session", id: initialSessionId }
-      : selectedTraceIdProp
-        ? { kind: "trace", id: selectedTraceIdProp }
-        : null
+    initialSession ??
+      (selectedTraceIdProp ? { kind: "trace", id: selectedTraceIdProp } : null)
   )
   const currentDetail = detailNavigation.current
   const { openFromList: openDetailFromList, clear: clearDetail } =
@@ -295,7 +307,29 @@ export default function NativeTracePage({
     toast.info(t("traceSearch.traceOnlyFiltersCleared"))
   }, [t])
 
-  // Desensitize & density
+  // List display controls
+  const [showSessionColumn, setShowSessionColumn] = useState(
+    () => localStorage.getItem("trace-show-session-column") === "1"
+  )
+  const revealSessionColumn = useRef(false)
+  const onSessionHeaderMount = useCallback(
+    (header: HTMLTableCellElement | null) => {
+      if (!header || !revealSessionColumn.current) return
+      revealSessionColumn.current = false
+      const viewport = header.closest<HTMLElement>(
+        "[data-trace-table-viewport]"
+      )
+      if (!viewport) return
+      const bounds = viewport.getBoundingClientRect()
+      const column = header.getBoundingClientRect()
+      // Keep the page and keyboard focus in place. Only move the table itself.
+      if (column.left < bounds.left)
+        viewport.scrollLeft += column.left - bounds.left
+      else if (column.right > bounds.right)
+        viewport.scrollLeft += Math.ceil(column.right - bounds.right)
+    },
+    []
+  )
   const [desensitized, setDesensitized] = useState(
     () => localStorage.getItem("trace-desensitized") === "1"
   )
@@ -307,13 +341,6 @@ export default function NativeTracePage({
   })
   const densityConfig = TRACE_ROW_DENSITY_CONFIG[rowDensity]
 
-  const toggleDesensitized = () => {
-    setDesensitized((prev) => {
-      const next = !prev
-      localStorage.setItem("trace-desensitized", next ? "1" : "0")
-      return next
-    })
-  }
   const handleDensityChange = (density: TraceRowDensity) => {
     setRowDensity(density)
     localStorage.setItem("trace-row-density", density)
@@ -359,6 +386,7 @@ export default function NativeTracePage({
     setView(newView)
     if (newView === "session" && limit > 50) setLimit(50)
     setPage(1)
+    return supported
   }
 
   const switchView = (newView: TraceViewMode) => {
@@ -373,68 +401,82 @@ export default function NativeTracePage({
   const navigateToTrace = (
     traceId: string,
     spanId?: string,
-    createdAt?: string | null
+    createdAt?: string | null,
+    sourceWindow?: NonNullable<NativeTracePageProps["selectedTraceTimeRange"]>
   ) => {
     setFocusSpanId(spanId ?? null)
-    changeView("trace")
+    const traceFilters = changeView("trace")
     detailNavigation.openRelated({ kind: "trace", id: traceId })
     const startMs = createdAt ? Date.parse(createdAt) : Number.NaN
-    onTraceSelect?.(traceId, Number.isFinite(startMs) ? startMs : undefined)
+    onTraceSelect?.(
+      traceId,
+      Number.isFinite(startMs) ? startMs : undefined,
+      undefined,
+      sourceWindow,
+      spanId,
+      traceFilters
+    )
   }
 
   const fromTimestamp = timeRangeProp.fromTimestamp
   const toTimestamp = timeRangeProp.toTimestamp
-  const lastSyncedUrlRef = useRef(traceListUrlStateKey(searchParams))
+  const lastSyncedUrlRef = useRef(traceViewUrlKeys(searchParams))
 
   // Restore explicit navigation first. Record our own writes so they cannot
   // feed back into state and erase a draft while the user is typing.
   useEffect(() => {
+    // A drawer can close before React Router delivers the location from opening it.
+    if (
+      window.location.pathname !== pathname ||
+      window.location.search !== search
+    )
+      return
+
     const currentUrl = searchParams.toString()
-    const listUrlKey = traceListUrlStateKey(searchParams)
-    if (listUrlKey !== lastSyncedUrlRef.current) {
-      lastSyncedUrlRef.current = listUrlKey
-      const restoredSearch = parseTraceSearch(searchParams)
-      setTraceSearch(restoredSearch)
-      setTraceIdDraft(
-        restoredSearch.type === "traceId" ? restoredSearch.keyword : ""
-      )
-      const sessionKeyword = searchParams.get("query_sessionid") ?? ""
-      setSessionIdKeyword(sessionKeyword)
-      setSessionIdDraft(sessionKeyword)
-      const restoredView =
-        searchParams.get("view") === "session" ? "session" : "trace"
-      const restoredFilters = restoreTraceListThresholdInputs(
-        searchParams,
-        parseTraceListFilters(searchParams)
-      )
-      setListFilters(
-        restoredView === "session"
-          ? sessionListFilters(restoredFilters)
-          : traceListFilters(restoredFilters)
-      )
-      if (restoredView === "session" && hasTraceOnlyFilters(restoredFilters))
-        toast.info(t("traceSearch.traceOnlyFiltersCleared"))
-      setView(restoredView)
-      const restoredSessionId = searchParams.get("sessionId")
-      if (
-        restoredView === "session" &&
-        restoredSessionId &&
-        restoredSessionId !== selectedSessionId
-      ) {
-        openDetailFromList({ kind: "session", id: restoredSessionId })
-      } else if (
-        selectedSessionId &&
-        (restoredView !== "session" || !restoredSessionId)
-      ) {
-        clearDetail()
+    const urlKeys = traceViewUrlKeys(searchParams)
+    const restoreList = urlKeys.list !== lastSyncedUrlRef.current.list
+    const restoreSession = urlKeys.session !== lastSyncedUrlRef.current.session
+    if (restoreList || restoreSession) {
+      lastSyncedUrlRef.current = urlKeys
+      if (restoreList) {
+        const restoredSearch = parseTraceSearch(searchParams)
+        setTraceSearch(restoredSearch)
+        setTraceIdDraft(
+          restoredSearch.type === "traceId" ? restoredSearch.keyword : ""
+        )
+        const sessionKeyword = searchParams.get("query_sessionid") ?? ""
+        setSessionIdKeyword(sessionKeyword)
+        setSessionIdDraft(sessionKeyword)
+        const restoredView = traceViewFromUrl(searchParams)
+        const restoredFilters = restoreTraceListThresholdInputs(
+          searchParams,
+          parseTraceListFilters(searchParams)
+        )
+        setListFilters(
+          restoredView === "session"
+            ? sessionListFilters(restoredFilters)
+            : traceListFilters(restoredFilters)
+        )
+        if (restoredView === "session" && hasTraceOnlyFilters(restoredFilters))
+          toast.info(t("traceSearch.traceOnlyFiltersCleared"))
+        setView(restoredView)
+        setPage(1)
       }
-      setPage(1)
+      if (restoreSession || (restoreList && selectedSessionId)) {
+        const target = sessionDetailFromUrl(searchParams, {
+          from: fromTimestamp,
+          to: toTimestamp,
+        })
+        if (target) openDetailFromList(target)
+        else if (selectedSessionId) clearDetail()
+      }
       return
     }
     const next = createLatestSearchParams(searchParams)
     syncTraceViewSearchParams(next, {
       view,
       selectedSessionId,
+      sessionTimeRange,
       traceIdKeyword: traceSearch.type === "traceId" ? traceSearch.keyword : "",
       contentSearch: traceSearch,
       sessionIdKeyword,
@@ -443,12 +485,15 @@ export default function NativeTracePage({
       filters: listFilters,
     })
     if (next.toString() === currentUrl) return
-    lastSyncedUrlRef.current = traceListUrlStateKey(next)
+    lastSyncedUrlRef.current = traceViewUrlKeys(next)
     setSearchParams(next, { replace: true })
   }, [
+    pathname,
+    search,
     searchParams,
     view,
     selectedSessionId,
+    sessionTimeRange,
     traceSearch,
     sessionIdKeyword,
     fromTimestamp,
@@ -528,6 +573,9 @@ export default function NativeTracePage({
       : sortField
   const serverOrderBy = `${serverSortField}.${sortField === "name" ? "desc" : sortOrder}`
 
+  const listWindow: TraceListWindow = [fromTimestamp, toTimestamp, refreshTick]
+  const timeSelectionKey = listRefresh?.timeSelectionKey ?? pageTimeKey
+  const readId = useId()
   const buildTraceQueryKey = (
     searchValue: TraceSearchValue,
     targetPage: number
@@ -539,8 +587,7 @@ export default function NativeTracePage({
       sourceSystem,
       targetPage,
       limit,
-      fromTimestamp,
-      toTimestamp,
+      timeSelectionKey,
       serverOrderBy,
       searchValue.type,
       searchValue.keyword,
@@ -553,7 +600,8 @@ export default function NativeTracePage({
       listFilters.minDurationMs,
       listFilters.minSpanCount,
       listFilters.minTotalTokens,
-      refreshTick,
+      readId,
+      listWindow,
     ] as const
 
   const buildSessionQueryKey = (
@@ -569,8 +617,7 @@ export default function NativeTracePage({
       sourceSystem,
       targetPage,
       limit,
-      fromTimestamp,
-      toTimestamp,
+      timeSelectionKey,
       sessionIdKeyword,
       searchValue.type,
       searchValue.keyword,
@@ -581,15 +628,16 @@ export default function NativeTracePage({
       listFilters.minDurationMs,
       listFilters.minTraceCount,
       listFilters.minTotalTokens,
-      refreshTick,
+      readId,
+      listWindow,
     ] as const
 
   const effectiveTraceSearch = traceSearch
   const traceQueryKey = buildTraceQueryKey(effectiveTraceSearch, page)
+  const sessionQueryKey = buildSessionQueryKey(traceSearch, page)
+  const listEnabled = !!spaceId && !thresholdErrors.length
   // Shared scope keeps the on-demand facet scan identical to the displayed list.
-  const traceQueryScope = {
-    from: fromTimestamp,
-    to: toTimestamp,
+  const tracePredicates = {
     filters,
     agent_product: agentProduct || undefined,
     agent_uuid: agentUuid || undefined,
@@ -602,16 +650,38 @@ export default function NativeTracePage({
     sourceSystem,
   }
 
+  const traceQueryScope = {
+    ...tracePredicates,
+    from: fromTimestamp,
+    to: toTimestamp,
+  }
+
   const {
     data: sessionsData,
-    isLoading: sessionsLoading,
+    isLoading: sessionQueryLoading,
     isError: sessionsError,
     refetch: refetchSessions,
-  } = useQuery({
-    queryKey: buildSessionQueryKey(traceSearch, page),
-    queryFn: ({ signal }) => {
+    fetchStatus: sessionFetchStatus,
+    dataUpdatedAt: sessionReadAt,
+  } = useQuery<
+    Awaited<ReturnType<typeof fetchNativeSessionList>> & {
+      listWindow: TraceListWindow
+    }
+  >({
+    queryKey: sessionQueryKey,
+    placeholderData: (previousData, previousQuery) => {
+      const page = keepTraceListPage(
+        sessionQueryKey,
+        previousData,
+        previousQuery?.queryKey
+      )
+      return page?.data
+        ? { ...page, data: { ...page.data, data: [], facets: undefined } }
+        : undefined
+    },
+    queryFn: async ({ signal }) => {
       ensureValidThresholds()
-      return fetchNativeSessionList(
+      const response = await fetchNativeSessionList(
         spaceId,
         {
           page,
@@ -639,22 +709,41 @@ export default function NativeTracePage({
         },
         signal
       )
+      return { ...response, listWindow }
     },
-    enabled: !!spaceId && view === "session" && !thresholdErrors.length,
+    enabled: listEnabled && view === "session",
+    staleTime: 0,
+    gcTime: 0,
     refetchOnWindowFocus: false,
   })
 
   const {
     data,
-    isLoading,
+    isLoading: traceQueryLoading,
     isError: tracesError,
     error: tracesQueryError,
     refetch: refetchTraces,
-  } = useQuery({
+    fetchStatus: traceFetchStatus,
+    dataUpdatedAt: traceReadAt,
+  } = useQuery<
+    Awaited<ReturnType<typeof fetchNativeTraceList>> & {
+      listWindow: TraceListWindow
+    }
+  >({
     queryKey: traceQueryKey,
-    queryFn: ({ signal }) => {
+    placeholderData: (previousData, previousQuery) => {
+      const page = keepTraceListPage(
+        traceQueryKey,
+        previousData,
+        previousQuery?.queryKey
+      )
+      return page?.data
+        ? { ...page, data: { ...page.data, data: [], facets: undefined } }
+        : undefined
+    },
+    queryFn: async ({ signal }) => {
       ensureValidThresholds()
-      return fetchNativeTraceList(
+      const response = await fetchNativeTraceList(
         spaceId,
         {
           fields: TRACE_LIST_FIELDS,
@@ -665,11 +754,25 @@ export default function NativeTracePage({
         },
         signal
       )
+      return { ...response, listWindow }
     },
-    enabled: !!spaceId && view === "trace" && !thresholdErrors.length,
+    enabled: listEnabled && view === "trace",
+    staleTime: 0,
+    gcTime: 0,
     refetchOnWindowFocus: false,
     retry: (failureCount, error) =>
       !isTraceCapacityError(error) && failureCount < 1,
+  })
+  const sessionsLoading =
+    sessionQueryLoading || sessionFetchStatus === "fetching"
+  const isLoading = traceQueryLoading || traceFetchStatus === "fetching"
+
+  useTraceListRefresh({
+    refresh: listRefresh,
+    queryKey: view === "trace" ? traceQueryKey : sessionQueryKey,
+    fetchStatus: view === "trace" ? traceFetchStatus : sessionFetchStatus,
+    localSort: view === "trace" ? `${sortField}.${sortOrder}` : undefined,
+    enabled: listEnabled,
   })
 
   const submitContentSearch = (value: TraceSearchValue): Promise<void> => {
@@ -691,7 +794,8 @@ export default function NativeTracePage({
       traceSearch.keyword === normalizedValue.keyword
 
     return new Promise((resolve, reject) => {
-      let sawFetching = false
+      let sawFetching =
+        queryClient.getQueryState(targetQueryKey)?.fetchStatus === "fetching"
       let unsubscribe: () => void = () => {}
 
       const finishRequest = () => {
@@ -737,9 +841,8 @@ export default function NativeTracePage({
       setPage(1)
 
       if (reusingCurrentQuery) {
-        queueMicrotask(
-          () => void (view === "session" ? refetchSessions() : refetchTraces())
-        )
+        const refetchList = view === "session" ? refetchSessions : refetchTraces
+        void refetchList({ cancelRefetch: false })
       }
     })
   }
@@ -782,16 +885,18 @@ export default function NativeTracePage({
     []
   )
 
-  const tracesResp = data?.data as NativeTraceListResponse | undefined
+  const tracesResp = (
+    tracesError || traceFetchStatus === "fetching" ? undefined : data?.data
+  ) as NativeTraceListResponse | undefined
   const facets: TraceFacets | undefined = tracesResp?.facets ?? undefined
   const needsEnvironmentFacets =
     tracesResp?.meta.environmentFacetsComplete === false
   const needsUserIdentityFacets =
-    tracesResp?.meta.userIdentityFacetsComplete !== true
+    !!tracesResp && tracesResp.meta.userIdentityFacetsComplete !== true
   const environmentFacetScope = JSON.stringify([
     spaceId,
-    traceQueryScope,
-    refreshTick,
+    tracePredicates,
+    timeSelectionKey,
   ])
   const handleEnvironmentOpenChange = useCallback(
     (open: boolean) => {
@@ -801,11 +906,16 @@ export default function NativeTracePage({
   )
   const {
     data: environmentFacets,
-    isFetching: environmentFacetsLoading,
     isError: environmentFacetsError,
     refetch: refetchEnvironmentFacets,
-  } = useQuery({
-    queryKey: ["nativeTraceEnvironmentFacets", environmentFacetScope],
+  } = useTraceListDetailsQuery({
+    queryKey: [
+      "nativeTraceEnvironmentFacets",
+      environmentFacetScope,
+      readId,
+      traceReadAt,
+    ],
+    request: listWindow,
     queryFn: ({ signal }) => {
       ensureValidThresholds()
       return fetchNativeTraceFacets(spaceId, traceQueryScope, signal)
@@ -816,14 +926,15 @@ export default function NativeTracePage({
       view === "trace" &&
       (needsEnvironmentFacets || needsUserIdentityFacets) &&
       environmentFacetRequest === environmentFacetScope,
-    refetchOnWindowFocus: false,
     retry: false,
-    staleTime: 60_000,
   })
 
   // Session-level facets: from session list response
   const sessionFacets = useMemo(() => {
-    const resp = sessionsData?.data
+    const resp =
+      sessionsError || sessionFetchStatus === "fetching"
+        ? undefined
+        : sessionsData?.data
     return (
       resp?.facets ?? {
         env: undefined,
@@ -832,14 +943,14 @@ export default function NativeTracePage({
         tags: undefined,
       }
     )
-  }, [sessionsData?.data])
+  }, [sessionsData?.data, sessionsError, sessionFetchStatus])
 
-  const response = data?.data ?? null
+  const response = tracesResp ?? null
   const rawTraces = useMemo<NativeTraceListItem[]>(
     () => response?.data ?? [],
     [response]
   )
-  const meta = response?.meta
+  const meta = data?.data?.meta
 
   // Verified list previews avoid a second canonical IO scan for those rows.
   const previewMap = useMemo(() => {
@@ -863,38 +974,41 @@ export default function NativeTracePage({
     [rawTraces, previewMap]
   )
 
-  const { data: ioData, isLoading: traceIoLoading } = useQuery({
-    queryKey: [
-      "nativeTraceIOBatch",
-      "listPreview",
-      spaceId,
-      agentProduct,
-      agentUuid,
-      sourceSystem,
-      traceIds,
-      fromTimestamp,
-      toTimestamp,
-      refreshTick,
-    ],
-    queryFn: () =>
-      fetchNativeTraceIOBatch(spaceId, {
-        traceIds,
-        preview_only: "1",
-        from: fromTimestamp,
-        to: toTimestamp,
-        agent_product: agentProduct || undefined,
-        agent_uuid: agentUuid || undefined,
-        sourceSystem,
-      }),
-    enabled:
-      !!spaceId &&
-      !thresholdErrors.length &&
-      view === "trace" &&
-      !desensitized &&
-      traceIds.length > 0,
-    staleTime: 60_000,
-    refetchOnWindowFocus: false,
-  })
+  const traceIoWindow = data?.listWindow ?? listWindow
+  const [rowWindowFrom, rowWindowTo] = traceIoWindow
+  // Keep hydrated cells in the window of the rows currently displayed.
+  const { data: ioData, isFetching: traceIoLoading } = useTraceListDetailsQuery(
+    {
+      queryKey: [
+        "nativeTraceIOBatch",
+        "listPreview",
+        ...traceQueryKey.slice(0, -1),
+        desensitized,
+        traceReadAt,
+      ],
+      request: [traceIds, traceIoWindow],
+      queryFn: ({ signal }) =>
+        fetchNativeTraceIOBatch(
+          spaceId,
+          {
+            traceIds,
+            preview_only: "1",
+            from: rowWindowFrom,
+            to: rowWindowTo,
+            agent_product: agentProduct || undefined,
+            agent_uuid: agentUuid || undefined,
+            sourceSystem,
+          },
+          signal
+        ),
+      enabled:
+        !!spaceId &&
+        !thresholdErrors.length &&
+        view === "trace" &&
+        !desensitized &&
+        traceIds.length > 0,
+    }
+  )
 
   const ioMap = useMemo(() => {
     const map = new Map(previewMap)
@@ -921,12 +1035,15 @@ export default function NativeTracePage({
     [rawTraces, ioMap]
   )
 
-  const sessionResponse = sessionsData?.data ?? null
+  const sessionResponse =
+    sessionsError || sessionFetchStatus === "fetching"
+      ? null
+      : (sessionsData?.data ?? null)
   const rawSessions = useMemo<NativeSessionListItem[]>(
     () => sessionResponse?.data ?? [],
     [sessionResponse]
   )
-  const sessionMeta = sessionResponse?.meta
+  const sessionMeta = sessionsData?.data?.meta
 
   const sessionPreviewMap = useMemo(() => {
     const previews = new Map<
@@ -949,37 +1066,37 @@ export default function NativeTracePage({
     [rawSessions, sessionPreviewMap]
   )
 
-  const { data: sessionIoData, isLoading: sessionIoLoading } = useQuery({
-    queryKey: [
-      "nativeSessionIOBatch",
-      spaceId,
-      agentProduct,
-      agentUuid,
-      sourceSystem,
-      sessionIds,
-      fromTimestamp,
-      toTimestamp,
-      refreshTick,
-    ],
-    queryFn: () =>
-      fetchNativeSessionIOBatch(spaceId, {
-        sessionIds,
-        session_semantics: "canonical-trace-v1",
-        from: fromTimestamp,
-        to: toTimestamp,
-        agent_product: agentProduct || undefined,
-        agent_uuid: agentUuid || undefined,
-        sourceSystem,
-      }),
-    enabled:
-      !!spaceId &&
-      !thresholdErrors.length &&
-      view === "session" &&
-      !desensitized &&
-      sessionIds.length > 0,
-    staleTime: 60_000,
-    refetchOnWindowFocus: false,
-  })
+  const sessionIoWindow = sessionsData?.listWindow ?? listWindow
+  const { data: sessionIoData, isFetching: sessionIoLoading } =
+    useTraceListDetailsQuery({
+      queryKey: [
+        "nativeSessionIOBatch",
+        ...sessionQueryKey.slice(0, -1),
+        desensitized,
+        sessionReadAt,
+      ],
+      request: [sessionIds, sessionIoWindow],
+      queryFn: ({ signal }) =>
+        fetchNativeSessionIOBatch(
+          spaceId,
+          {
+            sessionIds,
+            session_semantics: "canonical-trace-v1",
+            from: sessionIoWindow[0],
+            to: sessionIoWindow[1],
+            agent_product: agentProduct || undefined,
+            agent_uuid: agentUuid || undefined,
+            sourceSystem,
+          },
+          signal
+        ),
+      enabled:
+        !!spaceId &&
+        !thresholdErrors.length &&
+        view === "session" &&
+        !desensitized &&
+        sessionIds.length > 0,
+    })
 
   const sessionIoMap = useMemo(() => {
     const map = new Map(sessionPreviewMap)
@@ -1016,43 +1133,58 @@ export default function NativeTracePage({
     return sorted
   }, [traces, sortField, sortOrder])
 
+  const openListTrace = (trace: NativeTraceListItem) => {
+    // Pin the window that produced this row, even during a rolling refresh.
+    const bounds = { from: rowWindowFrom, to: rowWindowTo }
+    const start = parseNanoToMs(trace.start_time_unix_nano)
+    const timeRange =
+      start === null
+        ? bounds
+        : computeTraceDetailTimeWindow(
+            start,
+            parseNanoToMs(trace.end_time_unix_nano),
+            bounds
+          )
+    detailNavigation.openFromList({
+      kind: "trace",
+      id: trace.trace_id,
+      timeRange,
+    })
+    onTraceSelect?.(trace.trace_id, timeRange)
+  }
+
   const detailTimeRange = useMemo<{
     from: string | undefined
     to: string | undefined
   }>(() => {
     if (!selectedTraceId) return { from: undefined, to: undefined }
-    // The scenario link already supplies a stable window. The list's delayed
-    // response should not trigger another detail load after it opens.
-    if (
-      hasDemoSceneWindow &&
-      selectedTraceId === selectedTraceIdProp &&
-      selectedTraceTimeRange
-    )
+    // A detail link owns its window, including one restored by browser history.
+    if (selectedTraceId === selectedTraceIdProp && selectedTraceTimeRange)
       return {
         from: selectedTraceTimeRange.from,
         to: selectedTraceTimeRange.to,
       }
 
-    const item = traces.find((t) => t.trace_id === selectedTraceId)
-    if (!item?.start_time_unix_nano) {
+    if (currentDetail?.timeRange) {
       return {
-        from: selectedTraceTimeRange?.from,
-        to: selectedTraceTimeRange?.to,
+        from: currentDetail.timeRange.from,
+        to: currentDetail.timeRange.to,
       }
     }
-    const startMs = parseNanoToMs(item.start_time_unix_nano)
-    if (startMs === null || isNaN(startMs))
-      return { from: undefined, to: undefined }
-    const endMs = item.end_time_unix_nano
-      ? parseNanoToMs(item.end_time_unix_nano)
-      : null
-    const effectiveEnd = endMs !== null && !isNaN(endMs) ? endMs : startMs
+
+    const item = traces.find((t) => t.trace_id === selectedTraceId)
+    const start = parseNanoToMs(item?.start_time_unix_nano)
+    if (start !== null)
+      return computeTraceDetailTimeWindow(
+        start,
+        parseNanoToMs(item?.end_time_unix_nano)
+      )
     return {
-      from: new Date(startMs - DETAIL_PADDING_MS).toISOString(),
-      to: new Date(effectiveEnd + DETAIL_PADDING_MS).toISOString(),
+      from: selectedTraceTimeRange?.from,
+      to: selectedTraceTimeRange?.to,
     }
   }, [
-    hasDemoSceneWindow,
+    currentDetail,
     selectedTraceId,
     selectedTraceIdProp,
     selectedTraceTimeRange,
@@ -1086,6 +1218,7 @@ export default function NativeTracePage({
   const columns = [
     "Timestamp",
     "Name",
+    ...(showSessionColumn ? ["Session ID"] : []),
     "Input",
     "Output",
     "Usage",
@@ -1096,12 +1229,61 @@ export default function NativeTracePage({
   ]
 
   const activeMeta = view === "trace" ? meta : sessionMeta
-  const maskActionLabel = t(
-    desensitized ? "traceLabels.unmaskData" : "traceLabels.maskData"
-  )
+  const activeListLoading = view === "trace" ? isLoading : sessionsLoading
+  const activeListError = view === "trace" ? tracesError : sessionsError
+  const activeRowCount =
+    view === "trace" ? sortedTraces.length : sessions.length
+  // Same-selection placeholder data retains pagination metadata only.
+  const hasPaginationMeta =
+    !!activeMeta &&
+    Number.isSafeInteger(activeMeta.totalItems) &&
+    activeMeta.totalItems > 0 &&
+    Number.isSafeInteger(activeMeta.totalPages) &&
+    activeMeta.totalPages > 0
+  const showPagination =
+    !thresholdErrors.length &&
+    !activeListError &&
+    (activeListLoading ? hasPaginationMeta : activeRowCount > 0)
   const hasActiveContentSearch =
     (traceSearch.type === "input" || traceSearch.type === "output") &&
     traceSearch.keyword.trim().length > 0
+  const showSessionMatches =
+    hasActiveContentSearch ||
+    !!listFilters.username ||
+    !!listFilters.env ||
+    !!listFilters.tags?.length
+  const matchedKeyword = hasActiveContentSearch
+    ? traceSearch.keyword
+    : undefined
+  const { captureSessionMatches } = detailNavigation
+  // A direct link has no clicked row. Capture evidence if the list loads the
+  // same window, so subsequent rolling results cannot replace its highlights.
+  useEffect(() => {
+    if (
+      !showSessionMatches ||
+      currentDetail?.kind !== "session" ||
+      currentDetail.matches ||
+      currentDetail.timeRange?.from !== sessionsData?.listWindow[0] ||
+      currentDetail.timeRange?.to !== sessionsData?.listWindow[1]
+    )
+      return
+    const ids = rawSessions.find(
+      (row) => row.session_id === currentDetail.id
+    )?.matched_trace_ids
+    if (ids)
+      captureSessionMatches(currentDetail.navigationKey, {
+        traceIds: ids,
+        keyword: matchedKeyword,
+      })
+  }, [
+    captureSessionMatches,
+    currentDetail,
+    matchedKeyword,
+    rawSessions,
+    sessionsData,
+    showSessionMatches,
+  ])
+
   const hasExternalSearch =
     view === "trace"
       ? !!traceSearch.keyword
@@ -1141,7 +1323,7 @@ export default function NativeTracePage({
     agentUuid,
     agentProduct,
     sourceSystem,
-    pageTimeKey,
+    timeSelectionKey,
     view,
     traceSearch,
     listFilters,
@@ -1238,7 +1420,7 @@ export default function NativeTracePage({
 
       <Card className="overflow-hidden">
         <CardHeader>
-          <div className="flex w-full items-center justify-between gap-2">
+          <div className="flex w-full flex-wrap items-center gap-x-2 gap-y-1">
             <div className="flex-1">
               {typeof activeMeta?.totalItems === "number" ? (
                 <span className="text-sm text-muted-foreground">
@@ -1246,30 +1428,34 @@ export default function NativeTracePage({
                 </span>
               ) : null}
             </div>
-            <div className="flex items-center gap-2">
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-7"
-                    aria-label={maskActionLabel}
-                    onClick={toggleDesensitized}
-                  >
-                    {desensitized ? (
-                      <EyeOff className="size-4 text-muted-foreground" />
-                    ) : (
-                      <Eye className="size-4 text-muted-foreground" />
-                    )}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="top">{maskActionLabel}</TooltipContent>
-              </Tooltip>
-              <TraceRowDensityToggle
-                density={rowDensity}
-                onChange={handleDensityChange}
+            <div className="order-last flex w-full flex-wrap items-center gap-x-1 gap-y-0.5 sm:order-none sm:w-auto">
+              {view === "trace" && (
+                <TraceDisplaySwitch
+                  label={t("traceLabels.showSessionIdColumn")}
+                  checked={showSessionColumn}
+                  onCheckedChange={(checked) => {
+                    revealSessionColumn.current = checked
+                    setShowSessionColumn(checked)
+                    localStorage.setItem(
+                      "trace-show-session-column",
+                      checked ? "1" : "0"
+                    )
+                  }}
+                />
+              )}
+              <TraceDisplaySwitch
+                label={t("traceLabels.showIOPreview")}
+                checked={!desensitized}
+                onCheckedChange={(show) => {
+                  setDesensitized(!show)
+                  localStorage.setItem("trace-desensitized", show ? "0" : "1")
+                }}
               />
             </div>
+            <TraceRowDensityToggle
+              density={rowDensity}
+              onChange={handleDensityChange}
+            />
           </div>
 
           {/* 第二行：筛选器 + 搜索框 */}
@@ -1278,6 +1464,7 @@ export default function NativeTracePage({
               {view === "trace" && (
                 <>
                   <TraceListFiltersBar
+                    facetScope={environmentFacetScope}
                     facets={{
                       env: needsEnvironmentFacets
                         ? environmentFacets?.data.data.env
@@ -1286,16 +1473,16 @@ export default function NativeTracePage({
                       username: needsUserIdentityFacets
                         ? environmentFacets?.data.data.username
                         : facets?.username,
-                      tags: facets?.tags,
+                      tags: facets?.tags?.filter(({ value }) =>
+                        isVisibleTraceTag(value)
+                      ),
                     }}
                     environmentOptions={
                       needsEnvironmentFacets
                         ? {
-                            requestKey: environmentFacetScope,
                             onOpenChange: handleEnvironmentOpenChange,
                             loading:
-                              !!environmentFacetsLoading ||
-                              (!environmentFacets && !environmentFacetsError),
+                              !environmentFacets && !environmentFacetsError,
                             error: !!environmentFacetsError,
                             onRetry: () => void refetchEnvironmentFacets(),
                           }
@@ -1304,11 +1491,9 @@ export default function NativeTracePage({
                     usernameOptions={
                       needsUserIdentityFacets
                         ? {
-                            requestKey: environmentFacetScope,
                             onOpenChange: handleEnvironmentOpenChange,
                             loading:
-                              !!environmentFacetsLoading ||
-                              (!environmentFacets && !environmentFacetsError),
+                              !environmentFacets && !environmentFacetsError,
                             error: !!environmentFacetsError,
                             onRetry: () => void refetchEnvironmentFacets(),
                           }
@@ -1396,7 +1581,9 @@ export default function NativeTracePage({
                     facets={{
                       env: sessionFacets.env,
                       username: sessionFacets.username,
-                      tags: sessionFacets.tags,
+                      tags: sessionFacets.tags?.filter(({ value }) =>
+                        isVisibleTraceTag(value)
+                      ),
                     }}
                     loading={sessionsLoading}
                     error={sessionsError}
@@ -1631,7 +1818,7 @@ export default function NativeTracePage({
               )
             ) : (
               <>
-                <div className="overflow-x-auto">
+                <div data-trace-table-viewport className="overflow-x-auto">
                   <table className="w-full border-collapse text-sm">
                     <thead className="sticky top-0 z-10">
                       <tr>
@@ -1651,6 +1838,11 @@ export default function NativeTracePage({
                           return (
                             <th
                               key={col}
+                              ref={
+                                col === "Session ID"
+                                  ? onSessionHeaderMount
+                                  : undefined
+                              }
                               scope="col"
                               className={traceHeaderCellClassName}
                               aria-sort={
@@ -1709,6 +1901,20 @@ export default function NativeTracePage({
                           <TraceRow
                             key={traceId}
                             trace={trace}
+                            onOpenSession={
+                              showSessionColumn
+                                ? (sessionId) =>
+                                    detailNavigation.openFromList({
+                                      kind: "session",
+                                      id: sessionId,
+                                      focusTraceId: traceId,
+                                      timeRange: {
+                                        from: traceIoWindow[0],
+                                        to: traceIoWindow[1],
+                                      },
+                                    })
+                                : undefined
+                            }
                             sortField={sortField}
                             isSelected={traceId === selectedTraceId}
                             diagnosisSelection={
@@ -1723,23 +1929,7 @@ export default function NativeTracePage({
                                   }
                                 : undefined
                             }
-                            onClick={() => {
-                              const startMs = parseNanoToMs(
-                                trace.start_time_unix_nano
-                              )
-                              const endMs = trace.end_time_unix_nano
-                                ? parseNanoToMs(trace.end_time_unix_nano)
-                                : null
-                              detailNavigation.openFromList({
-                                kind: "trace",
-                                id: traceId,
-                              })
-                              onTraceSelect?.(
-                                traceId,
-                                startMs ?? undefined,
-                                endMs
-                              )
-                            }}
+                            onClick={() => openListTrace(trace)}
                             cellPadding={densityConfig.cellPaddingClassName}
                             textLines={densityConfig.textLines}
                             desensitized={desensitized}
@@ -1750,18 +1940,6 @@ export default function NativeTracePage({
                     </tbody>
                   </table>
                 </div>
-
-                <TracePagination
-                  page={page}
-                  totalPages={meta?.totalPages ?? 1}
-                  totalItems={meta?.totalItems ?? 0}
-                  limit={limit}
-                  setPage={setPage}
-                  setLimit={(v) => {
-                    setLimit(v)
-                    setPage(1)
-                  }}
-                />
               </>
             )
           ) : sessionsError ? (
@@ -1817,10 +1995,27 @@ export default function NativeTracePage({
                           key={col}
                           className="border-b border-border bg-[var(--color-bg-subtle)] px-3 py-2 text-left text-sm font-medium whitespace-nowrap text-[var(--color-text-secondary)]"
                         >
-                          {t(
-                            col === "Duration"
-                              ? "sessionFilters.duration"
-                              : (TRACE_COLUMN_LABEL_KEYS[col] ?? col)
+                          {col === "Duration" ? (
+                            <span className="inline-flex items-center gap-1">
+                              {t("sessionFilters.duration")}
+                              <SessionTimeSpanTooltip
+                                trigger={
+                                  <button
+                                    type="button"
+                                    aria-label={t("labs.common.metricHelp", {
+                                      metric: t("sessionFilters.duration"),
+                                    })}
+                                    className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                                  >
+                                    <Info className="size-3.5" aria-hidden />
+                                  </button>
+                                }
+                              >
+                                {t("sessionFilters.durationHint")}
+                              </SessionTimeSpanTooltip>
+                            </span>
+                          ) : (
+                            t(TRACE_COLUMN_LABEL_KEYS[col] ?? col)
                           )}
                         </th>
                       ))}
@@ -1837,7 +2032,17 @@ export default function NativeTracePage({
                           detailNavigation.openFromList({
                             kind: "session",
                             id: session.session_id,
-                            timeRange: { from: fromTimestamp, to: toTimestamp },
+                            matches:
+                              showSessionMatches && session.matched_trace_ids
+                                ? {
+                                    traceIds: session.matched_trace_ids,
+                                    keyword: matchedKeyword,
+                                  }
+                                : undefined,
+                            timeRange: {
+                              from: sessionIoWindow[0],
+                              to: sessionIoWindow[1],
+                            },
                           })
                         }}
                         cellPadding={densityConfig.cellPaddingClassName}
@@ -1852,20 +2057,21 @@ export default function NativeTracePage({
                   </tbody>
                 </table>
               </div>
-
-              <TracePagination
-                maxLimit={50}
-                page={page}
-                totalPages={sessionMeta?.totalPages ?? 1}
-                totalItems={sessionMeta?.totalItems ?? 0}
-                limit={limit}
-                setPage={setPage}
-                setLimit={(v) => {
-                  setLimit(v)
-                  setPage(1)
-                }}
-              />
             </>
+          )}
+          {showPagination && (
+            <TracePagination
+              maxLimit={view === "session" ? 50 : undefined}
+              page={page}
+              totalPages={activeMeta?.totalPages ?? 1}
+              totalItems={activeMeta?.totalItems ?? 0}
+              limit={limit}
+              setPage={setPage}
+              setLimit={(v) => {
+                setLimit(v)
+                setPage(1)
+              }}
+            />
           )}
         </CardContent>
       </Card>
@@ -1897,8 +2103,13 @@ export default function NativeTracePage({
                 const params = new URLSearchParams({
                   a: checkedIds[0],
                   b: checkedIds[1],
-                  spaceId,
                 })
+                // Personal Spaces omit spaceId from the canonical URL.
+                if (searchParams.has("spaceId")) params.set("spaceId", spaceId)
+                const implicitSpaceReturn = params.has("spaceId")
+                  ? null
+                  : new URLSearchParams(searchParams)
+                implicitSpaceReturn?.set("spaceId", spaceId)
                 if (fromTimestamp) params.set("from", fromTimestamp)
                 if (toTimestamp) params.set("to", toTimestamp)
                 navigate(
@@ -1906,7 +2117,14 @@ export default function NativeTracePage({
                     params.toString(),
                     agentProduct,
                     { agentUuid }
-                  )}`
+                  )}`,
+                  {
+                    state: {
+                      fromTraceList: true,
+                      implicitSpaceReturnSearch:
+                        implicitSpaceReturn?.toString(),
+                    },
+                  }
                 )
               }}
             >
@@ -1957,6 +2175,7 @@ export default function NativeTracePage({
           detailNavigation.openRelated({
             kind: "session",
             id: sessionId,
+            timeRange: { from: fromTimestamp, to: toTimestamp },
             focusTraceId: focusTraceId ?? null,
           })
         }}
@@ -2014,19 +2233,21 @@ export default function NativeTracePage({
           {selectedSessionId && (
             <NativeSessionDetailPanel
               sessionId={selectedSessionId}
+              focusTraceId={
+                currentDetail?.kind === "session"
+                  ? currentDetail.focusTraceId
+                  : undefined
+              }
               sessionSemantics="canonical-trace-v1"
               matchedTraceIds={
-                hasActiveContentSearch ||
-                !!listFilters.username ||
-                !!listFilters.env ||
-                !!listFilters.tags?.length
-                  ? rawSessions.find(
-                      (row) => row.session_id === selectedSessionId
-                    )?.matched_trace_ids
+                currentDetail?.kind === "session"
+                  ? currentDetail.matches?.traceIds
                   : undefined
               }
               matchedSearchKeyword={
-                hasActiveContentSearch ? traceSearch.keyword : undefined
+                currentDetail?.kind === "session"
+                  ? currentDetail.matches?.keyword
+                  : undefined
               }
               spaceId={spaceId}
               agentProduct={agentProduct}
@@ -2044,11 +2265,18 @@ export default function NativeTracePage({
                 }
                 detailNavigation.closeCurrent(currentDetail?.navigationKey)
               }}
-              onNavigateToTrace={(traceId) => {
+              onNavigateToTrace={(traceId, startMs, endMs) => {
                 setIsSessionFullscreen(false)
-                changeView("trace")
+                const traceFilters = changeView("trace")
+                onTraceSelect?.(
+                  traceId,
+                  startMs,
+                  endMs,
+                  sessionTimeRange,
+                  undefined,
+                  traceFilters
+                )
                 detailNavigation.openRelated({ kind: "trace", id: traceId })
-                onTraceSelect?.(traceId)
               }}
             />
           )}
@@ -2063,6 +2291,7 @@ function TraceRow({
   sortField,
   isSelected,
   onClick,
+  onOpenSession,
   cellPadding,
   textLines,
   desensitized,
@@ -2073,6 +2302,7 @@ function TraceRow({
   sortField: SortField
   isSelected: boolean
   onClick: () => void
+  onOpenSession?: (sessionId: string) => void
   cellPadding: string
   textLines: number
   desensitized: boolean
@@ -2085,6 +2315,7 @@ function TraceRow({
 }) {
   const { t, i18n } = useTranslation()
   const traceId = trace.trace_id
+  const sessionId = trace.session_id
   const inputMessages = trace["attributes.gen_ai.input.messages"] as
     | string
     | undefined
@@ -2093,7 +2324,8 @@ function TraceRow({
     | undefined
   const tags = parseTags(trace["attributes.langfuse.trace.tags"])
   const env = trace.environment
-  const usage = getCanonicalTraceUsageSummary(trace)
+  const usage = getTraceListUsageSummary(trace)
+  const emptyUsageText = trace.usage ? "-" : t("traceLabels.unknown")
   const timestampDisplay = formatNanoTimestamp(
     trace.start_time_unix_nano,
     i18n?.resolvedLanguage
@@ -2159,14 +2391,35 @@ function TraceRow({
         </div>
         {(sortField === "total_tokens" || sortField === "duration_ms") && (
           <div className="mt-1 text-xs text-muted-foreground tabular-nums md:hidden">
-            {sortField === "total_tokens"
-              ? typeof usage?.totalTokens === "number"
-                ? t("traceLabels.tokenCountValue", { count: usage.totalTokens })
-                : t("metrics.framework.totalUnknown")
-              : latencyDisplay}
+            {sortField === "total_tokens" &&
+              (usage.hasUsage ? (
+                <CompactTraceUsage usage={usage} showDetails={false} />
+              ) : (
+                emptyUsageText
+              ))}
+            {sortField === "duration_ms" && latencyDisplay}
           </div>
         )}
       </td>
+      {onOpenSession && (
+        <td className={`px-3 align-top text-muted-foreground ${cellPadding}`}>
+          {typeof sessionId === "string" && sessionId.trim() ? (
+            <button
+              type="button"
+              title={sessionId}
+              className="block max-w-40 truncate rounded-sm font-mono text-xs text-primary underline decoration-primary/35 underline-offset-4 hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              onClick={(event) => {
+                event.stopPropagation()
+                onOpenSession(sessionId)
+              }}
+            >
+              {sessionId}
+            </button>
+          ) : (
+            "-"
+          )}
+        </td>
+      )}
       <td
         className={`max-w-[200px] min-w-40 px-3 align-top text-muted-foreground ${cellPadding}`}
       >
@@ -2210,38 +2463,13 @@ function TraceRow({
       <td
         className={`px-3 align-top font-mono text-xs whitespace-nowrap text-foreground ${cellPadding}`}
       >
-        {usage ? (
-          <div className="max-w-80 min-w-56 whitespace-normal">
-            {usage.hasUsage ? (
-              <>
-                <div>{traceUsageText(usage, t)}</div>
-                <div className="mt-1 text-muted-foreground">
-                  {t("nativeSpanUsage.input")}:{" "}
-                  {usage.inputTokens?.toLocaleString() ??
-                    t("traceLabels.unknown")}
-                  {" · "}
-                  {t("nativeSpanUsage.output")}:{" "}
-                  {usage.outputTokens?.toLocaleString() ??
-                    t("traceLabels.unknown")}
-                </div>
-              </>
-            ) : (
-              "-"
-            )}
-          </div>
-        ) : (
-          formatUsage(
-            trace["attributes.gen_ai.usage.input_tokens"],
-            trace["attributes.gen_ai.usage.output_tokens"],
-            trace["attributes.gen_ai.usage.total_tokens"],
-            {
-              input: t("nativeSpanUsage.input"),
-              output: t("nativeSpanUsage.output"),
-              total: t("nativeSpanUsage.total"),
-              unknown: t("traceLabels.unknown"),
-            }
-          )
-        )}
+        <div className="max-w-80 min-w-32 whitespace-normal">
+          {usage.hasUsage ? (
+            <CompactTraceUsage usage={usage} />
+          ) : (
+            emptyUsageText
+          )}
+        </div>
       </td>
       <td
         className={`px-3 text-center align-top text-foreground ${cellPadding}`}
@@ -2322,10 +2550,10 @@ function SessionRow({
   ioLoading: boolean
 }) {
   const { t, i18n } = useTranslation()
-  const duration = formatNanoDuration(
-    session.start_time_unix_nano,
-    session.end_time_unix_nano ?? undefined
-  )
+  const usage = getSessionListUsageSummary(session)
+  const start = session.start_time_unix_nano
+  const end = session.end_time_unix_nano ?? undefined
+  const duration = formatNanoDuration(start, end)
   const inputMessages = session["attributes.gen_ai.input.messages"] as
     | string
     | undefined
@@ -2410,12 +2638,12 @@ function SessionRow({
       <td
         className={`px-3 align-top whitespace-nowrap text-foreground ${cellPadding}`}
       >
-        <div className="max-w-80 min-w-56 whitespace-normal">
-          <div>
-            {session.total_tokens === null || session.total_tokens === undefined
-              ? t("traceLabels.unknown")
-              : Intl.NumberFormat().format(session.total_tokens)}
-          </div>
+        <div className="max-w-80 min-w-32 whitespace-normal">
+          {usage.hasUsage ? (
+            <CompactTraceUsage usage={usage} />
+          ) : (
+            t("traceLabels.unknown")
+          )}
         </div>
       </td>
       <td className={`px-3 align-top whitespace-nowrap ${cellPadding}`}>
@@ -2424,7 +2652,22 @@ function SessionRow({
       <td
         className={`px-3 align-top whitespace-nowrap text-muted-foreground ${cellPadding}`}
       >
-        {duration}
+        {duration === "-" ? (
+          duration
+        ) : (
+          <SessionTimeSpanTooltip
+            trigger={
+              <button
+                type="button"
+                className="cursor-pointer rounded-sm underline decoration-dotted underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              >
+                {duration}
+              </button>
+            }
+          >
+            <SessionTimeSpanDetails start={start} end={end} />
+          </SessionTimeSpanTooltip>
+        )}
       </td>
       <td
         className={`px-3 align-top whitespace-nowrap text-muted-foreground ${cellPadding}`}
@@ -2432,5 +2675,79 @@ function SessionRow({
         {session.environment || "-"}
       </td>
     </tr>
+  )
+}
+
+function SessionTimeSpanTooltip({
+  trigger,
+  children,
+}: {
+  trigger: ReactElement
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const focusedTrigger = useRef<HTMLElement | null>(null)
+  return (
+    <Tooltip
+      open={open}
+      onOpenChange={(nextOpen) => {
+        const focused = focusedTrigger.current
+        if (nextOpen && focused) {
+          // The browser can scroll the table when Tab moves to the trigger.
+          // Open after that scroll so Radix does not immediately dismiss it.
+          requestAnimationFrame(() => {
+            if (focused === focused.ownerDocument.activeElement) setOpen(true)
+          })
+        } else {
+          setOpen(nextOpen)
+        }
+      }}
+    >
+      <TooltipTrigger
+        asChild
+        onFocus={(event) => {
+          focusedTrigger.current = event.currentTarget
+        }}
+        onBlur={() => {
+          focusedTrigger.current = null
+        }}
+      >
+        {trigger}
+      </TooltipTrigger>
+      <TooltipContent
+        sideOffset={6}
+        collisionPadding={12}
+        className="max-w-[min(22rem,calc(100vw-1.5rem))] data-closed:animate-none!"
+      >
+        {children}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+function SessionTimeSpanDetails({
+  start,
+  end,
+}: {
+  start?: string
+  end?: string
+}) {
+  const { t, i18n } = useTranslation()
+  const language = i18n.resolvedLanguage
+  return (
+    <div className="space-y-1 tabular-nums">
+      <div>
+        {t("timeFilter.startTime")}:{" "}
+        {formatNanoTimestamp(start, language, "seconds-offset")}
+      </div>
+      <div>
+        {t("timeFilter.endTime")}:{" "}
+        {formatNanoTimestamp(end, language, "seconds-offset")}
+      </div>
+      <div>
+        {t("sessionFilters.duration")}:{" "}
+        {formatWholeSecondNanoDuration(start, end)}
+      </div>
+    </div>
   )
 }

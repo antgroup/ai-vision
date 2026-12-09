@@ -204,10 +204,20 @@ async function checkSummaryInteractions(
   const source = summary.getByRole("combobox", {
     name: uiText(language, "traceUserInput.source"),
   })
-  await expect(source.locator("option:checked")).toContainText(
-    "请根据这次故障的日志解释根因"
-  )
-  await expect(source).not.toContainText("ChatOpenAI first request")
+  if (compact) {
+    await expect(source).toHaveCount(0)
+    const record = summary.locator("[data-user-input-record] > summary")
+    await expect(record).toContainText("ChatOpenAI first request")
+    await record.click()
+    await expect(source.locator("option:checked")).toContainText(
+      "ChatOpenAI first request"
+    )
+  } else {
+    await expect(source.locator("option:checked")).toContainText(
+      "请根据这次故障的日志解释根因"
+    )
+    await expect(source).not.toContainText("ChatOpenAI first request")
+  }
   await expect(source.locator("option")).toHaveCount(2)
 
   if (!compact) {
@@ -727,7 +737,7 @@ for (const source of ["native", "Langfuse"] as const) {
       "Synthetic last text",
     ])
     expect(requests).toEqual([])
-    await cards.nth(0).getByRole("button", { name: "Load media" }).click()
+    await cards.nth(0).getByRole("button", { name: "Load image" }).click()
     await expect(cards.nth(0).locator("img")).toHaveJSProperty(
       "naturalWidth",
       8
@@ -825,6 +835,111 @@ for (const source of ["native", "Langfuse"] as const) {
   })
 }
 
+for (const source of ["OTel", "Langfuse"] as const) {
+  test(`${source}: mixed-media message preview renders recorded text fields`, async ({
+    page,
+    context,
+  }, testInfo) => {
+    await prepare(page)
+    await context.grantPermissions(["clipboard-read", "clipboard-write"])
+    const message = [
+      {
+        role: "user",
+        content: [
+          { type: "input_text", content: "Describe this image." },
+          {
+            type: "image_url",
+            image_url: { url: "https://media.example/sample.png" },
+          },
+          { type: "text", content: "```js\nconst label = " },
+          { type: "text", text: '"example";\n```' },
+          { type: "custom_payload", content: "Preserve this metadata." },
+        ],
+      },
+    ]
+    let input: Locator
+    if (source === "OTel") {
+      await publicTrace(page, {
+        ...nativeDetail,
+        semantics: { ...nativeDetail.semantics!, input: message },
+      })
+      const section = page.getByTestId("trace-detail-section").filter({
+        has: page.getByRole("heading", {
+          name: uiText("en-US", "traceLabels.originalInput"),
+          exact: true,
+        }),
+      })
+      await section
+        .getByRole("button", {
+          name: uiText("en-US", "traceLabels.expandContent"),
+          exact: true,
+        })
+        .click()
+      input = section.getByTestId("trace-io-input")
+    } else {
+      await sharedLangfuseTrace(page, { ...lfDetail, input: message })
+      input = page
+        .getByRole("heading", {
+          name: uiText("en-US", "nativeSpanUsage.input"),
+          exact: true,
+        })
+        .locator("../..")
+    }
+
+    const preview = input.locator("[data-trace-media-content]")
+    await expect(preview.locator("[data-trace-media]")).toBeVisible()
+    if (source === "OTel") {
+      const showAll = input.getByRole("button", {
+        name: /^Show all \(\d+ characters\)$/,
+      })
+      if (await showAll.isVisible()) await showAll.click()
+    }
+    if (process.env.AIVISION_MEDIA_EVIDENCE_DIR) {
+      await input.screenshot({
+        animations: "disabled",
+        path: testInfo.outputPath(`mixed-media-${source.toLowerCase()}.png`),
+      })
+    }
+
+    const caption = preview.getByText("Describe this image.", { exact: true })
+    const code = preview.locator("[data-trace-code]")
+    await expect(caption).toBeVisible()
+    await expect(code).toHaveAttribute("data-language", "javascript")
+    await expect(code.locator("code")).toHaveText('const label = "example";')
+    const unknown = preview.locator("pre").filter({ hasText: "custom_payload" })
+    await expect(unknown).toBeVisible()
+    expect(JSON.parse((await unknown.textContent())!)).toEqual(
+      message[0].content[4]
+    )
+    await expect(preview).toContainText(
+      /Describe this image\.[\s\S]*Load image[\s\S]*const label = "example";[\s\S]*Preserve this metadata\./
+    )
+
+    await page
+      .getByRole("button", {
+        name: source === "OTel" ? uiText("en-US", "traceView.raw") : "JSON",
+        exact: true,
+      })
+      .click()
+    await expect(preview).toHaveCount(0)
+    await input
+      .getByRole("button", {
+        name: uiText("en-US", "common.copy"),
+        exact: true,
+      })
+      .first()
+      .click()
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      // Raw mode shows the span's recorded input, not the derived message.
+      .toBe(
+        source === "OTel"
+          ? JSON.stringify(rootInput)
+          : JSON.stringify(message, null, 2)
+      )
+  })
+}
+
 for (const [language, theme] of [
   ["zh-CN", "light"],
   ["en-US", "dark"],
@@ -881,7 +996,7 @@ for (const [language, theme] of [
       uiText(language, "traceMedia.invalid")
     )
     const button = card.getByRole("button", {
-      name: uiText(language, "spanContent.loadMedia"),
+      name: uiText(language, "traceMedia.loadImage"),
     })
     await button.focus()
     await expect(button).toBeFocused()
@@ -1020,7 +1135,7 @@ for (const source of ["native", "Langfuse"] as const) {
       page.getByText("Generated artwork", { exact: true })
     ).toBeVisible()
     expect(mediaRequests).toBe(0)
-    await card.getByRole("button", { name: "Load media" }).click()
+    await card.getByRole("button", { name: "Load image" }).click()
     await expect(card.locator("img")).toHaveJSProperty("naturalWidth", 8)
     expect(mediaRequests).toBe(1)
   })
@@ -1106,7 +1221,7 @@ for (const source of ["native", "Langfuse"] as const) {
       "Output ends",
     ])
     expect(requests).toEqual([])
-    await cards.nth(0).getByRole("button", { name: "Load media" }).click()
+    await cards.nth(0).getByRole("button", { name: "Load image" }).click()
     await expect(cards.nth(0).locator("img")).toHaveJSProperty(
       "naturalWidth",
       8
@@ -1177,7 +1292,7 @@ for (const source of ["native", "Langfuse"] as const) {
       .locator("[data-trace-media-content]:visible")
       .first()
       .locator("[data-trace-media]")
-    await cards.nth(0).getByRole("button", { name: "Load media" }).click()
+    await cards.nth(0).getByRole("button", { name: "Load image" }).click()
     await expect(cards.nth(0).locator("img")).toHaveJSProperty(
       "naturalWidth",
       32
@@ -1257,7 +1372,7 @@ for (const source of ["native", "Langfuse"] as const) {
     const card = section.locator("[data-trace-media]").first()
     await expect(card).toBeVisible()
     expect(requests).toBe(0)
-    await card.getByRole("button", { name: "Load media" }).click()
+    await card.getByRole("button", { name: "Load image" }).click()
     await expect(card.locator("img")).toHaveJSProperty("naturalWidth", 8)
     expect(requests).toBe(1)
     await section.locator("summary").first().click()
@@ -1313,7 +1428,7 @@ test("stored media refreshes expired access and remains lazy", async ({
   const card = page.locator("[data-trace-media]").last()
   await expect(card).toBeVisible()
   expect(downloads).toBe(0)
-  await card.getByRole("button", { name: "Load media" }).click()
+  await card.getByRole("button", { name: "Load image" }).click()
   await expect(card.locator("img")).toHaveJSProperty("naturalWidth", 8)
   expect(refreshes).toBe(1)
   expect(downloads).toBe(2)

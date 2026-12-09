@@ -50,7 +50,6 @@ import {
 } from "./traceListThresholds"
 
 interface FacetOptionsState {
-  requestKey: string
   onOpenChange: (open: boolean) => void
   loading: boolean
   error: boolean
@@ -76,6 +75,7 @@ interface TraceListFiltersProps {
   usernameSemantics?: "task" | "collector"
   hasExternalSearch?: boolean
   onClearAll?: () => void
+  facetScope?: string
   environmentOptions?: FacetOptionsState
   usernameOptions?: FacetOptionsState
 }
@@ -161,11 +161,14 @@ function FacetPicker({
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
     {}
   )
-  useEffect(() => () => onOpenChange?.(false), [onOpenChange])
+  useEffect(() => {
+    if (!open || !onOpenChange) return
+    onOpenChange(true)
+    return () => onOpenChange(false)
+  }, [open, onOpenChange])
   const changeOpen = (next: boolean) => {
     setOpen(next)
     setSearch("")
-    onOpenChange?.(next)
   }
   // Search the complete tag candidate set before applying the default collapse.
   const query = search.trim().toLocaleLowerCase()
@@ -195,25 +198,30 @@ function FacetPicker({
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-72 p-0" align="start">
-        {loading ? (
-          <div role="status" className="p-3 text-sm text-muted-foreground">
-            {t("traceFilters.loadingValues", { label })}
-          </div>
-        ) : error ? (
-          <div role="alert" className="space-y-2 p-3 text-sm">
-            <p>{t("traceFilters.loadValuesError", { label })}</p>
-            <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-              {t("common.retry")}
-            </Button>
-          </div>
-        ) : (
-          <Command shouldFilter={!multiple}>
-            <CommandInput
-              aria-label={t("traceFilters.search", { label })}
-              placeholder={t("traceFilters.search", { label })}
-              value={search}
-              onValueChange={setSearch}
-            />
+        <Command shouldFilter={!multiple}>
+          <CommandInput
+            aria-label={t("traceFilters.search", { label })}
+            placeholder={t("traceFilters.search", { label })}
+            value={search}
+            onValueChange={setSearch}
+          />
+          {loading ? (
+            <div role="status" className="p-3 text-sm text-muted-foreground">
+              {t("traceFilters.loadingValues", { label })}
+            </div>
+          ) : error ? (
+            <div role="alert" className="space-y-2 p-3 text-sm">
+              <p>{t("traceFilters.loadValuesError", { label })}</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onRetry}
+              >
+                {t("common.retry")}
+              </Button>
+            </div>
+          ) : (
             <CommandList>
               <CommandEmpty>
                 {t(
@@ -282,8 +290,8 @@ function FacetPicker({
                 )
               })}
             </CommandList>
-          </Command>
-        )}
+          )}
+        </Command>
       </PopoverContent>
     </Popover>
   )
@@ -602,6 +610,7 @@ export function TraceListFilters({
   filters,
   onFilterChange,
   enabledDims,
+  facetScope,
   environmentOptions,
   usernameOptions,
   nativeMetrics = false,
@@ -773,7 +782,7 @@ export function TraceListFilters({
             {enabledDims.includes("username") && (
               <div className="space-y-1.5">
                 <FacetPicker
-                  key={usernameOptions?.requestKey}
+                  key={facetScope}
                   label={usernameLabel}
                   items={facets.username}
                   selected={filters.username ? [filters.username] : []}
@@ -816,7 +825,7 @@ export function TraceListFilters({
             {enabledDims.includes("env") && (
               <div className="space-y-1.5">
                 <FacetPicker
-                  key={environmentOptions?.requestKey}
+                  key={facetScope}
                   label={t("traceFilters.environment")}
                   items={facets.env}
                   selected={filters.env ? [filters.env] : []}

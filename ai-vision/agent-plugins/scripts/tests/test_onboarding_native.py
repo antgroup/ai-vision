@@ -119,6 +119,8 @@ class NativeBundleTests(unittest.TestCase):
                 with patch.object(installer.sys, 'executable', r'C:\Tools\Python 3.12\python.exe'):
                     with config.ConfigTransaction() as transaction:
                         installer.register_native(args, plugin, host_root, hook, managed, host_root, {}, transaction, config)
+                self.assertFalse(installer.native_registered('codex', host_root, hook, managed, args, {}))
+                (managed / 'native_config.py').touch()
                 self.assertTrue(installer.native_registered('codex', host_root, hook, managed, args, {}))
                 hooks_path = host_root / 'hooks.json'
                 doc = json.loads(hooks_path.read_text(encoding='utf-8'))

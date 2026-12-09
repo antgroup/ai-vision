@@ -12,7 +12,7 @@ from product_registry import IMAGE_ROLES, PUBLIC_REPOSITORY, UPSTREAM_SIGNOZ, pr
 from release_assets import DATABASES, assemble
 from release_candidate import freeze, sanitize_smoke, verify_remote_candidate
 from release_plan import IMAGES as BUILT_COMPONENTS
-from release_publish import main as publish, publish_version_tags, validate_bundle
+from release_publish import generate_rolling_notes, main as publish, publish_version_tags, validate_bundle
 from release_reuse import latest_release, prepare
 import test_release as fixtures
 import test_release_candidate as candidate_fixtures
@@ -192,6 +192,24 @@ class PublicReleaseTests(unittest.TestCase):
                 publish_version_tags(self.plan, IMAGES, repository=PUBLIC_REPOSITORY)
             write.assert_not_called()
 
+    def test_daily_cutover_notes_link_the_legacy_download_without_comparing_histories(self):
+        previous_url = "https://github.com/antgroup/ai-vision/releases/tag/v0.6.0-daily.20261123.2"
+        previous = {"body": f"[Versioned assets and exact image manifest]({previous_url})."}
+        with patch("release_publish.api") as github:
+            notes = generate_rolling_notes(self.plan, PUBLIC_REPOSITORY, previous, daily_history_cutover=True)
+        self.assertIn("`develop`", notes)
+        self.assertIn(previous_url, notes)
+        self.assertNotIn("/compare/", notes)
+        github.assert_not_called()
+
+    def test_daily_cutover_notes_reject_an_unexpected_predecessor(self):
+        previous = {"body": "[Versioned assets and exact image manifest]"
+                            "(https://github.com/antgroup/ai-vision/releases/tag/v0.6.0-daily.20261124)."}
+        with patch("release_publish.api") as github:
+            with self.assertRaisesRegex(ValueError, "legacy Daily"):
+                generate_rolling_notes(self.plan, PUBLIC_REPOSITORY, previous, daily_history_cutover=True)
+        github.assert_not_called()
+
     def test_public_inline_publish_reads_back_five_versions_before_moving_five_aliases(self):
         acceptance = self.acceptance()
         path = self.refs / "candidate-acceptance.json"
@@ -214,6 +232,7 @@ class PublicReleaseTests(unittest.TestCase):
             patch("release_publish.inspect_digest", return_value=None),
             patch("release_publish.verify_remote_assets", return_value={}),
             patch("release_publish.run", side_effect=lambda *args, **_: events.append(("write", args))),
+            patch("release_publish.require_daily_dependency"),
             patch("public_registry.verify_public_images", side_effect=lambda images: events.append(("images", images))),
             patch("public_registry.verify_public_tag", side_effect=lambda ref, digest: events.append(("tag", (ref, digest)))),
         ):
@@ -243,6 +262,7 @@ class PublicReleaseTests(unittest.TestCase):
                 patch("release_publish.api", return_value={"full_name": PUBLIC_REPOSITORY,
                                                            "visibility": visibility}) as gh,
                 patch("release_publish.run") as write,
+                patch("release_publish.require_daily_dependency"),
                 patch("public_registry.verify_public_images",
                       side_effect=ValueError("anonymous pull denied")) as anonymous,
             ):

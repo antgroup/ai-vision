@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 from plan import CHECKS, FAMILIES, make_plan
@@ -96,6 +97,10 @@ def call_inputs(job, plan):
             if declarations[name]["type"] != "string" or inputs.get(name) != "full":
                 raise AssertionError("The SDK coverage fallback must be full")
             continue
+        if name == "sdk_candidate_images":
+            if expression != "${{ inputs.sdk_use_data_backend && inputs.public_deploy_images || '' }}":
+                raise AssertionError("Daily SDK acceptance must use the deployment image set")
+            continue
         if expression == "${{ inputs.public_platform_images }}":
             if name != "public_platform_images" or declarations[name]["type"] != "string":
                 raise AssertionError("Candidate fixture override must be a typed workflow input")
@@ -121,6 +126,29 @@ def caller_selected(job, plan):
 
 
 class WorkflowGateTests(unittest.TestCase):
+    def test_scheduled_daily_provenance_precedes_preparation_and_leaves_manual_path_open(self):
+        jobs = workflow("release-images.yml")["jobs"]
+        self.assertIn("check-scheduled-daily", jobs)
+        gate = jobs["check-scheduled-daily"]
+        self.assertEqual(gate["if"], "github.repository == 'antgroup/ai-vision'")
+        self.assertEqual(gate["steps"][0]["if"], "github.event_name == 'schedule'")
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "result"
+            for event in ("workflow_dispatch", "push"):
+                output.write_text("")
+                subprocess.run(["bash", "-c", gate["steps"][-1]["run"]], check=True, cwd=directory,
+                               env={**os.environ, "GITHUB_EVENT_NAME": event, "GITHUB_OUTPUT": str(output)})
+                self.assertEqual(output.read_text(), "skip_candidate=false\n")
+        self.assertEqual(gate["permissions"], {"contents": "read", "actions": "read"})
+        self.assertIn("release_publish.py check-scheduled-daily", str(gate["steps"]))
+        self.assertEqual(jobs["prepare"]["needs"], ["check-scheduled-daily"])
+        conditions = jobs["prepare"]["if"]
+        self.assertIn("!cancelled()", conditions)
+        self.assertIn("needs.check-scheduled-daily.result == 'success'", conditions)
+        self.assertEqual(gate["outputs"]["skip_candidate"], "${{ steps.baseline.outputs.skip_candidate }}")
+        self.assertIn("needs.check-scheduled-daily.outputs.skip_candidate == 'false'", conditions)
+        self.assertNotIn("check-scheduled-daily", jobs["recover-formal"]["needs"])
+
     def test_daily_plan_uses_original_run_date_across_reruns_and_forwards_selection(self):
         images = workflow("release-images.yml")["jobs"]
         step = next(step for step in images["prepare"]["steps"] if step.get("id") == "plan")
@@ -175,6 +203,24 @@ class WorkflowGateTests(unittest.TestCase):
                     result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", command], cwd=root,
                                             env=env, capture_output=True, text=True, timeout=10)
                     self.assertNotEqual(result.returncode, 0)
+            runtime = parent / "scheduled"
+            runtime.mkdir()
+            env.update(DEFAULT_BRANCH="develop", GITHUB_EVENT_NAME="schedule", GITHUB_REF="refs/heads/develop",
+                       INPUT_TAG="", INPUT_CANDIDATE_CHANNEL="", INPUT_DAILY_REVISION="", INPUT_PERSONAL_EDITION="true",
+                       RUNNER_TEMP=str(runtime), GITHUB_OUTPUT=str(runtime / "outputs"),
+                       FIXTURE_CREATED_AT="2000-01-01T18:23:00Z")
+            result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", command], cwd=root,
+                                    env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            daily = json.loads((runtime / "release-plan/release-plan.json").read_text())
+            self.assertEqual(daily["product_version"], "0.0.2-daily.20000102")
+            self.assertEqual(daily["alias"], "daily")
+            self.assertIs(daily["personal_edition"], True)
+            env.update(DEFAULT_BRANCH="main", GITHUB_REF="refs/heads/main")
+            result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", command], cwd=root,
+                                    env=env, capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Scheduled Daily requires develop", result.stdout)
 
     def test_formal_release_requires_both_personal_bundles_and_final_receipt(self):
         document = workflow("release-images.yml")
@@ -192,6 +238,18 @@ class WorkflowGateTests(unittest.TestCase):
             self.assertIn("personal-acceptance", jobs[name]["needs"])
             self.assertIn("!inputs.release_preview", jobs[name]["if"])
 
+    def test_release_cancels_matrix_peers_when_qualification_is_already_blocked(self):
+        jobs = workflow("release-images.yml")["jobs"]
+        critical_jobs = {
+            "build": workflow("release-image-build.yml")["jobs"]["build"],
+            "manifest": jobs["manifest"],
+            "artifact-smoke": jobs["artifact-smoke"],
+            "personal": jobs["personal"],
+        }
+        for name, job in critical_jobs.items():
+            with self.subTest(job=name):
+                self.assertIs(job["strategy"]["fail-fast"], True)
+
     def test_stable_dependency_comes_from_the_versioned_lock(self):
         lock = json.loads((ROOT / "deploy/config/release-dependencies.json").read_text())
         self.assertRegex(lock["product_version"], r"^\d+\.\d+\.\d+$")
@@ -202,9 +260,64 @@ class WorkflowGateTests(unittest.TestCase):
         self.assertIn("deploy/config/release-dependencies.json", pin["run"])
         self.assertIn("AIVISION_SIGNOZ_IMAGE", pin["env"]["DEFAULT_SIGNOZ"])
 
+    def test_scheduled_and_manual_rolling_daily_require_the_version_matched_signoz_lock(self):
+        lock = json.loads((ROOT / "deploy/config/release-dependencies.json").read_text())
+        pin = next(step for step in workflow("release-images.yml")["jobs"]["prepare"]["steps"]
+                   if step.get("name") == "Pin SigNoz before building any product artifact")
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            (runtime / "release-plan").mkdir()
+            docker = runtime / "docker"
+            docker.write_text(f"#!{sys.executable}\n"
+                              "import json, os, sys\n"
+                              "assert sys.argv[1:4] == ['buildx', 'imagetools', 'inspect']\n"
+                              "assert sys.argv[4] == os.environ['EXPECTED_SIGNOZ']\n"
+                              "print(json.dumps({'digest': sys.argv[4].split('@')[1], 'manifests': [\n"
+                              "    {'platform': {'os': 'linux', 'architecture': a}}\n"
+                              "    for a in ('amd64', 'arm64')]}))\n")
+            docker.chmod(0o700)
+            env = dict(os.environ, PATH=str(runtime) + os.pathsep + os.environ["PATH"],
+                       GITHUB_EVENT_NAME="schedule", RELEASE_CHANNEL="daily", RELEASE_ALIAS="daily", RUNNER_TEMP=directory,
+                       PRODUCT_VERSION=lock["product_version"] + "-daily.20261127", INPUT_SIGNOZ="",
+                       DEFAULT_SIGNOZ="ghcr.io/ob-labs/signoz-ob@sha256:" + "b" * 64,
+                       EXPECTED_SIGNOZ=lock["signoz"]["image"])
+            command = ["bash", "-e", "-o", "pipefail", "-c", pin["run"]]
+            result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            output = runtime / "release-plan/signoz-image.txt"
+            self.assertEqual(output.read_text().strip(), lock["signoz"]["image"])
+            output.unlink()
+
+            env["GITHUB_EVENT_NAME"] = "workflow_dispatch"
+            for override in ("", lock["signoz"]["image"]):
+                result = subprocess.run(command, cwd=ROOT, env={**env, "INPUT_SIGNOZ": override},
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output.read_text().strip(), lock["signoz"]["image"])
+                output.unlink()
+            result = subprocess.run(command, cwd=ROOT, env={**env, "INPUT_SIGNOZ": env["DEFAULT_SIGNOZ"]},
+                                    capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("requires the reviewed SigNoz lock", result.stdout)
+            self.assertFalse(output.exists())
+
+            # A unique, candidate-only trial can still qualify a different digest.
+            trial = {**env, "RELEASE_ALIAS": "trial-sdk", "EXPECTED_SIGNOZ": env["DEFAULT_SIGNOZ"]}
+            result = subprocess.run(command, cwd=ROOT, env=trial, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(output.read_text().strip(), env["DEFAULT_SIGNOZ"])
+            output.unlink()
+
+            env["PRODUCT_VERSION"] = "999.0.0-daily.20261127"
+            result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Lock the approved SigNoz digest for 999.0.0", result.stdout)
+            self.assertFalse(output.exists())
+
     def test_public_daily_runs_full_source_checks_with_verified_candidate_images(self):
         jobs = workflow("release-images.yml")["jobs"]
-        self.assertEqual(jobs["prepare"]["if"], "github.repository == 'antgroup/ai-vision'")
+        self.assertIn("github.repository == 'antgroup/ai-vision'", jobs["prepare"]["if"])
+        self.assertIn("!inputs.recover_formal_run_id && !inputs.recover_formal_run_attempt", jobs["prepare"]["if"])
         self.assertNotIn("source-checks", jobs)
         self.assertNotIn("include_openshell", triggers(workflow("release-images.yml"))["workflow_dispatch"]["inputs"])
         full = jobs["public-source-checks"]
@@ -215,6 +328,14 @@ class WorkflowGateTests(unittest.TestCase):
         self.assertEqual(full["with"]["public_deploy_images"],
                          "${{ needs.public-registry.outputs.deployment_images }}")
         self.assertIn("verify", jobs["public-registry"]["steps"][-1]["run"])
+        self.assertEqual(full["with"]["sdk_use_data_backend"], "${{ needs.prepare.outputs.channel == 'daily' }}")
+        guard = next(s for s in workflow("ci.yml")["jobs"]["scope"]["steps"] if "sdk_use_data_backend" in s.get("if", ""))
+        self.assertEqual(guard["if"], "inputs.sdk_use_data_backend && !inputs.public_deploy_images")
+        self.assertIn("exit 1", guard["run"])
+        sdk_step = next(s for s in workflow("framework-e2e.yml")["jobs"]["docker-platform"]["steps"]
+                        if "docker_platform.py" in s.get("run", ""))
+        self.assertEqual(sdk_step["env"]["CANDIDATE_IMAGES"], "${{ inputs.sdk_candidate_images }}")
+        self.assertIn('--candidate-images "$CANDIDATE_IMAGES"', sdk_step["run"])
         projection = jobs["public-registry"]["steps"][-1]["run"]
         self.assertIn("source-fixtures --manifest release/release-manifest.json)", projection)
         self.assertIn("source-fixtures --manifest release/release-manifest.json --use-data-backend)", projection)
@@ -238,7 +359,10 @@ class WorkflowGateTests(unittest.TestCase):
             self.assertTrue(jobs_with_fixtures, filename)
             for job in jobs_with_fixtures:
                 self.assertEqual(job["env"]["AIVISION_E2E_PLATFORM_IMAGES_JSON"], expected_source)
-                self.assertEqual(job["steps"][0]["if"], "env.AIVISION_E2E_PLATFORM_IMAGES_JSON == ''")
+                required = "env.AIVISION_E2E_PLATFORM_IMAGES_JSON == ''"
+                if filename == "framework-e2e.yml" and job is jobs["docker-platform"]:
+                    required = "inputs.sdk_candidate_images == '' && " + required
+                self.assertEqual(job["steps"][0]["if"], required)
         seekdb = workflow("seekdb-deploy-smoke.yml")["jobs"]["deploy"]
         self.assertEqual(seekdb["env"]["AIVISION_E2E_DEPLOY_IMAGES_JSON"],
                          "${{ inputs.public_platform_images || vars.AIVISION_E2E_DEPLOY_IMAGES_JSON }}")
@@ -259,13 +383,61 @@ class WorkflowGateTests(unittest.TestCase):
             self.assertEqual(name, "AIVISION_SEEKDB_SMOKE_IMAGES_JSON")
             self.assertEqual(json.loads(value), {key: ref for key, ref in images.items() if key != "oceanbase"})
 
+    def test_formal_recovery_reuses_the_publication_lock_and_approval(self):
+        document = workflow("release-images.yml")
+        jobs = document["jobs"]
+        normal = jobs["publish-stable"]
+        recovery = jobs["recover-formal"]
+        validation = jobs["validate-formal-recovery"]
+        self.assertEqual(recovery["environment"], normal["environment"])
+        self.assertEqual(recovery["concurrency"], normal["concurrency"])
+        self.assertEqual(recovery["permissions"], normal["permissions"])
+        self.assertEqual(recovery["needs"], "validate-formal-recovery")
+        self.assertNotIn("environment", validation)
+        self.assertIn("github.event_name == 'workflow_dispatch'", validation["if"])
+        inputs = triggers(document)["workflow_dispatch"]["inputs"]
+        for name in ("recover_formal_run_id", "recover_formal_run_attempt"):
+            self.assertIs(inputs[name]["required"], False)
+            self.assertIn(f"inputs.{name}", validation["if"])
+        journal = next(step for step in normal["steps"] if step.get("uses") == "actions/upload-artifact@v4")
+        self.assertEqual(journal["with"]["name"], "formal-publication-${{ github.run_attempt }}")
+        self.assertEqual(journal["with"]["retention-days"], 14)
+        self.assertIn("preflight --directory release", normal["steps"][-3]["run"])
+        self.assertIn("--formal-journal formal-publication.json", normal["steps"][-1]["run"])
+        self.assertIn("--recover-formal", recovery["steps"][-1]["run"])
+
+    def test_formal_recovery_validates_ref_and_inputs_before_approval(self):
+        step = workflow("release-images.yml")["jobs"]["validate-formal-recovery"]["steps"][0]
+        for ref, run_id, attempt, error in (
+            ("refs/heads/develop", "12", "1", "original version tag"),
+            ("refs/tags/v0.6.1", "12", "", "both the original run ID and attempt"),
+            ("refs/tags/v0.6.1", "", "1", "both the original run ID and attempt"),
+            ("refs/tags/v0.6.1", "12", "01", "both the original run ID and attempt"),
+            ("refs/tags/v0.6.1-rc.1", "12", "1", None),
+        ):
+            with self.subTest(ref=ref, run_id=run_id, attempt=attempt), patch.dict(os.environ, GITHUB_REF=ref):
+                result, _ = run_step(step, inputs={"recover_formal_run_id": run_id,
+                                                   "recover_formal_run_attempt": attempt})
+                if error:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(error, result.stdout)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_public_release_candidates_cannot_write_aliases_without_publication(self):
         document = workflow("release-images.yml")
         jobs = document["jobs"]
         self.assertIs(triggers(document)["workflow_dispatch"]["inputs"]["publish"]["default"], False)
-        self.assertEqual(jobs["publish-development"]["if"],
-                         "inputs.publish == true && (needs.prepare.outputs.channel == 'dev' || "
-                         "needs.prepare.outputs.channel == 'daily')")
+        publisher = jobs["publish-development"]
+        required = " && ".join(f"needs.{job}.result == 'success'" for job in publisher["needs"])
+        condition = " ".join(publisher["if"].split())
+        self.assertEqual(condition, f"!cancelled() && {required} && "
+                         "((github.event_name == 'schedule' && needs.prepare.outputs.channel == 'daily') || "
+                         "(github.event_name == 'workflow_dispatch' && inputs.publish == true && "
+                         "(needs.prepare.outputs.channel == 'dev' || needs.prepare.outputs.channel == 'daily')))")
+        plan = next(step for step in jobs["prepare"]["steps"] if step.get("id") == "plan")
+        self.assertEqual(plan["env"]["INPUT_PERSONAL_EDITION"],
+                         "${{ github.event_name == 'schedule' || inputs.personal_edition == true }}")
         stable_gate = (
             "(needs.prepare.outputs.channel == 'stable' || needs.prepare.outputs.channel == 'rc') && "
             "!inputs.release_preview && (github.event_name == 'push' || inputs.publish == true)"
@@ -300,6 +472,85 @@ class WorkflowGateTests(unittest.TestCase):
                            "111", "42", "2", "f" * 40, "20261118")
         self.assertEqual(tagged["channel"], "stable")
         self.assertEqual(tagged["candidate_tag"], "candidate-111-2")
+
+    def test_candidate_manifest_readback_retries_missing_digest_and_fails_closed(self):
+        step = next(step for step in workflow("release-image-build.yml")["jobs"]["build"]["steps"]
+                    if step.get("id") == "native")
+        push_digest = "sha256:" + "a" * 64
+        native_digest = "sha256:" + "b" * 64
+        repository = "ghcr.io/antgroup/ai-vision/backend"
+        for failures, descriptor_digest, identity_status, expected_delays, outcome in (
+            ("missing,unknown", push_digest, 0, ["2", "4"], "success"),
+            ("missing,missing,missing,missing,missing,missing", push_digest, 0,
+             ["2", "4", "8", "16", "32"], "not found"),
+            ("denied", push_digest, 0, [], "unauthorized"),
+            ("", native_digest, 0, [], "differs from the registry descriptor"),
+            ("", push_digest, 42, [], "identity mismatch"),
+        ):
+            with self.subTest(failures=failures, outcome=outcome), tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                manifest = {"digest": descriptor_digest, "manifests": [{
+                    "digest": native_digest,
+                    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                    "platform": {"os": "linux", "architecture": "amd64"},
+                }]}
+                (work / "manifest.json").write_text(json.dumps(manifest))
+                commands = {
+                    "docker": '''#!/bin/bash
+set -eu
+[[ "$1 $2 $3" == 'buildx imagetools inspect' ]]
+printf '%s\\n' "$4" >> "$RUNNER_TEMP/references"
+IFS=, read -r -a failures <<< "$FIXTURE_FAILURES"
+attempt=$(wc -l < "$RUNNER_TEMP/references")
+case ${failures[attempt-1]:-} in
+  missing) echo "ERROR: $4: not found" >&2; exit 1 ;;
+  unknown) echo "ERROR: $4: manifest unknown" >&2; exit 1 ;;
+  denied) echo "ERROR: $4: unauthorized" >&2; exit 1 ;;
+esac
+cat "$RUNNER_TEMP/manifest.json"
+''',
+                    "python3": '''#!/bin/bash
+if [[ "$1" == scripts/ci/release_image.py ]]; then
+  printf '%s\\n' "${@:2}" > "$RUNNER_TEMP/identity-args"
+  if [[ "$FIXTURE_IDENTITY_STATUS" != 0 ]]; then echo 'identity mismatch' >&2; fi
+  exit "$FIXTURE_IDENTITY_STATUS"
+fi
+exec "$FIXTURE_PYTHON" "$@"
+''',
+                    "sleep": '#!/bin/sh\nprintf "%s\\n" "$@" >> "$RUNNER_TEMP/delays"\n',
+                }
+                for name, contents in commands.items():
+                    script = work / name
+                    script.write_text(contents)
+                    script.chmod(0o700)
+                env = dict(os.environ, PATH=str(work) + os.pathsep + os.environ["PATH"],
+                           RUNNER_TEMP=directory, GITHUB_OUTPUT=str(work / "output"),
+                           IMAGE_REPOSITORY=repository, PUSH_DIGEST=push_digest, ARCH="amd64",
+                           IDENTITY="fixture-identity", FIXTURE_FAILURES=failures,
+                           FIXTURE_IDENTITY_STATUS=str(identity_status), FIXTURE_PYTHON=sys.executable)
+                result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]],
+                                        env=env, cwd=ROOT, capture_output=True, text=True, timeout=10)
+                delays = work / "delays"
+                self.assertEqual(delays.read_text().splitlines() if delays.exists() else [],
+                                 expected_delays, result.stderr)
+                self.assertEqual((work / "references").read_text().splitlines(),
+                                 [f"{repository}@{push_digest}"] * (1 + len(expected_delays)))
+                output = work / "output"
+                identity = work / "identity-args"
+                if outcome == "success":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(output.read_text(), f"digest={native_digest}\n")
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(outcome, result.stderr)
+                    self.assertFalse(output.exists())
+                if outcome in {"success", "identity mismatch"}:
+                    self.assertEqual(identity.read_text().splitlines(), [
+                        "--ref", f"{repository}@{native_digest}", "--arch", "amd64",
+                        "--identity", "fixture-identity",
+                    ])
+                else:
+                    self.assertFalse(identity.exists())
 
     def test_public_release_prepare_stops_private_sources_before_candidate_writes(self):
         prepare = workflow("release-images.yml")["jobs"]["prepare"]
@@ -703,6 +954,7 @@ class CallerContractTests(unittest.TestCase):
                     if opt_in in inputs:
                         self.assertIs(inputs.pop(opt_in), False)
                 if "sdk_coverage" in inputs:
+                    self.assertEqual(inputs.pop("sdk_candidate_images"), "")
                     self.assertEqual(inputs.pop("sdk_coverage"), "full")
                     self.assertEqual(declarations["sdk_coverage"]["type"], "string")
                     self.assertEqual(declarations["sdk_coverage"]["default"], "full")

@@ -105,6 +105,7 @@ export interface DiagnoserDTO {
 }
 
 export interface JobDTO {
+  trace_run?: { check_name: string | null; started_at: string | null }
   uuid: string
   space_uuid: string
   agent_uuid: string
@@ -123,6 +124,7 @@ export interface JobDTO {
 }
 
 export interface TaskDTO {
+  source_data_deleted?: boolean
   quick_run?: QuickRunMetadata | null
   judge_request_summary?: JudgeRequestSummary | null
   judge_request_summary_state?: JudgeRequestSummaryState
@@ -336,7 +338,30 @@ export interface DiagnosisStatsCategory {
   diagnosers: DiagnosisStatsDiagnoser[]
 }
 
+export interface CheckIdentity {
+  trace_id: string
+  diagnoser_uuid: string
+}
+
+export interface SkippedCheck extends Omit<CheckIdentity, "trace_id"> {
+  trace_id?: string | null
+  phase: "pre_evaluate" | "applicability" | "evaluate"
+  reason: string
+  evidence: Array<
+    | "current_request"
+    | "final_response"
+    | "executed_artifact"
+    | "observed_fact_comparison"
+    | "provided_context"
+    | "conversation_history"
+  >
+}
+
 export interface DiagnosisStatsTask {
+  check_examples?: {
+    skipped: SkippedCheck[]
+    evaluated: Array<CheckIdentity & { good: number; bad: number }>
+  } | null
   task_uuid: string
   time: string
   target_type: "trace"
@@ -361,6 +386,7 @@ export interface DiagnosisStatsCategoryDefinition {
 export interface DiagnosisStatsResponse {
   categories: DiagnosisStatsCategoryDefinition[]
   tasks: DiagnosisStatsTask[]
+  source_data_deleted_tasks?: string[]
 }
 
 export interface TrendPoint {
@@ -384,6 +410,7 @@ export interface OverviewTraceEvidence {
 /* ── Task (execution record) ── */
 
 export interface TaskRecord {
+  sourceDataDeleted?: boolean
   quickRun?: QuickRunMetadata | null
   judgeRequestSummary?: JudgeRequestSummary | null
   judgeRequestSummaryState?: JudgeRequestSummaryState

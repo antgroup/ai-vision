@@ -15,8 +15,11 @@ import {
 import { reportedTotal } from "../src/components/traces-otel/usage.ts"
 import {
   formatDurationMs,
+  formatNanoDuration,
+  formatWholeSecondNanoDuration,
   nanoDurationMs,
   formatUsage,
+  parseTags,
 } from "../src/components/traces-otel/format.ts"
 import {
   nativeUiHarness as baseNativeUiHarness,
@@ -43,16 +46,97 @@ await traceI18n.init({
 function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
   return baseNativeUiHarness({
     "react-i18next": {
-      useTranslation: () => ({ t: traceI18n.t.bind(traceI18n) }),
+      useTranslation: () => ({
+        t: traceI18n.t.bind(traceI18n),
+        i18n: traceI18n,
+      }),
     },
     ...boundaries,
   })
 }
 
+test("redacted trace tags never count as visible tags", () => {
+  assert.deepEqual(parseTags("[REDACTED]"), [])
+  assert.deepEqual(parseTags('"[REDACTED]"'), [])
+  assert.deepEqual(parseTags('["[REDACTED]", "skill:weather"]'), [
+    "skill:weather",
+  ])
+  assert.deepEqual(
+    parseTags(["[REDACTED]", "skill:weather", "label:[REDACTED]"]),
+    ["skill:weather", "label:[REDACTED]"]
+  )
+  assert.deepEqual(parseTags("mcp:list"), ["mcp:list"])
+})
+
 test("native trace duration carries rounded seconds into the next minute", () => {
   assert.equal(formatDurationMs(419960), "7m")
   assert.equal(formatDurationMs(419400), "6m 59s")
   assert.equal(formatDurationMs(420510), "7m 1s")
+})
+
+test("native trace durations preserve short units and compact long spans", () => {
+  const cases: [number | null, string][] = [
+    [null, "-"],
+    [Number.NaN, "-"],
+    [Infinity, "-"],
+    [-Infinity, "-"],
+    [-1, "-"],
+    [0, "<1ms"],
+    [0.5, "<1ms"],
+    [500, "500ms"],
+    [999.6, "1000ms"],
+    [1000, "1.00s"],
+    [1234, "1.23s"],
+    [59_999, "60.00s"],
+    [60_000, "1m"],
+    [125_000, "2m 5s"],
+    [3_599_499, "59m 59s"],
+    [3_599_600, "1h"],
+    [3_600_000, "1h"],
+    [3_659_999, "1h"],
+    [3_660_000, "1h 1m"],
+    [79_795_000, "22h 9m"],
+    [86_399_000, "23h 59m"],
+    [86_399_999, "23h 59m"],
+    [86_400_000, "1d"],
+    [93_600_000, "1d 2h"],
+    [172_800_000, "2d"],
+    [194_400_000, "2d 6h"],
+  ]
+  for (const [ms, expected] of cases) {
+    assert.equal(formatDurationMs(ms), expected, String(ms))
+  }
+})
+
+test("native timestamp pairs format compact and whole-second durations", () => {
+  const start = "2026-10-16T00:00:00.123456789Z"
+  const numericStart = "1792108800123456789"
+  const cases: [string | undefined, string, string][] = [
+    [undefined, "-", "-"],
+    ["invalid", "-", "-"],
+    ["2026-10-15T23:59:59Z", "-", "-"],
+    [start, "<1ms", "0s"],
+    ["2026-10-16T00:00:00.123456790Z", "<1ms", "<1s"],
+    ["2026-10-16T00:59:59.723456789Z", "1h", "59m 59s"],
+    ["2026-10-16T22:09:55.321456789Z", "22h 9m", "22h 9m 55s"],
+    ["2026-10-17T08:15:10.123456789+06:00", "1d 2h", "1d 2h 15m 10s"],
+    ["1792281600123456790", "2d", "2d"],
+  ]
+  assert.equal(
+    formatWholeSecondNanoDuration(
+      "2026-10-16T00:00:00.9Z",
+      "2026-10-16T00:00:01.1Z"
+    ),
+    "<1s"
+  )
+  assert.equal(formatNanoDuration(undefined, start), "-")
+  assert.equal(formatWholeSecondNanoDuration(undefined, start), "-")
+  for (const [end, compact, precise] of cases) {
+    for (const from of [start, numericStart]) {
+      assert.equal(formatNanoDuration(from, end), compact, end)
+      assert.equal(formatWholeSecondNanoDuration(from, end), precise, end)
+    }
+  }
 })
 
 test("native span durations preserve fractional ISO and nanosecond timestamp precision", () => {
@@ -64,7 +148,13 @@ test("native span durations preserve fractional ISO and nanosecond timestamp pre
     assert.equal(nanoDurationMs(start, end), 13.423)
     assert.equal(nanoDurationMs(end, start), null)
   }
-  assert.equal(nanoDurationMs("2026-11-06T13:58:41.261825Z", "2026-11-06T13:58:41.269488Z"), 7.663)
+  assert.equal(
+    nanoDurationMs(
+      "2026-11-06T13:58:41.261825Z",
+      "2026-11-06T13:58:41.269488Z"
+    ),
+    7.663
+  )
   assert.equal(nanoDurationMs("1793973521220604000", "1793973521220604000"), 0)
   assert.equal(nanoDurationMs("1".repeat(1000), "2026-11-06T13:58:41Z"), null)
   assert.equal(nanoDurationMs("invalid", "2026-11-06T13:58:41Z"), null)
@@ -207,6 +297,144 @@ test("native export converts RFC3339 timestamps without losing nanoseconds and r
 })
 
 type Component = (props: Record<string, unknown>) => unknown
+
+test("queued split restoration respects a new drag, keyboard resize, and cancelled input", (t) => {
+  const storage = new Map([["aivision.trace.split.v1.tree", "41"]])
+  const events = new JSDOM().window
+  t.after(() => events.close())
+  let onResize!: () => void
+  let frame!: () => void
+  let effect!: () => () => void
+  const cleanups: (() => void)[] = []
+  t.after(() => cleanups.forEach((cleanup) => cleanup()))
+  for (const [key, value] of Object.entries({
+    window: events,
+    localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    },
+    ResizeObserver: class {
+      constructor(callback: () => void) {
+        onResize = callback
+      }
+      observe() {}
+      disconnect() {}
+    },
+    requestAnimationFrame: (callback: () => void) => {
+      frame = callback
+      return 1
+    },
+    cancelAnimationFrame: () => {},
+  })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { configurable: true, value })
+    cleanups.push(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous)
+      else Reflect.deleteProperty(globalThis, key)
+    })
+  }
+  const harness = nativeUiHarness({
+    react: {
+      useSyncExternalStore: () => false,
+      useLayoutEffect: (callback: typeof effect) => {
+        effect = callback
+      },
+      useId: () => "split",
+      useRef: (current: unknown) => ({ current }),
+      useState: (init: () => unknown) => [init()],
+    },
+  })
+  const { TraceDetailLayout } = harness.load<{ TraceDetailLayout: Component }>(
+    "components/traces-otel/TraceDetailLayout.tsx"
+  )
+  const pointer = {
+    pointerId: 7,
+    clientX: 250,
+    button: 0,
+    buttons: 1,
+    isPrimary: true,
+  }
+  let width = 41
+  const tree = TraceDetailLayout({ viewMode: "tree", callListOpen: true })
+  const group = uiElements(tree, "ResizablePanelGroup")[0].props as {
+    groupRef: { current: unknown }
+    onLayoutChanged: (layout: Record<string, number>) => void
+  }
+  const handle = uiElements(tree, "ResizableHandle")[0].props as {
+    onPointerDownCapture: (event: typeof pointer) => void
+    onKeyDownCapture: (event: { key: string }) => void
+  }
+  const restored: number[] = []
+  group.groupRef.current = {
+    getLayout: () => ({ "split-navigation": width }),
+    setLayout: (layout: Record<string, number>) =>
+      restored.push(layout["split-navigation"]),
+  }
+  cleanups.unshift(effect())
+  const commit = (percent: number) => {
+    width = percent
+    group.onLayoutChanged({ "split-navigation": percent })
+  }
+  const dispatchPointer = (
+    type: string,
+    clientX: number,
+    pointerId = pointer.pointerId,
+    resizedWidth?: number
+  ) => {
+    if (resizedWidth !== undefined) {
+      events.document.addEventListener(type, () => commit(resizedWidth), {
+        once: true,
+      })
+    }
+    events.document.body.dispatchEvent(
+      Object.assign(new events.Event(type, { bubbles: true }), {
+        ...pointer,
+        pointerId,
+        clientX,
+      })
+    )
+  }
+  for (const [kind, event, percent] of [
+    ["pointer", "pointerup", 50],
+    ["keyboard", "keydown", 55],
+    ["pointer", "pointerup", null],
+    ["pointer", "pointercancel", null],
+  ] as const) {
+    const previous = storage.get("aivision.trace.split.v1.tree")
+    onResize()
+    if (kind === "pointer") handle.onPointerDownCapture(pointer)
+    else handle.onKeyDownCapture({ key: "ArrowRight" })
+    const count = restored.length
+    frame()
+    assert.equal(restored.length, count)
+    if (kind === "pointer") {
+      commit(43)
+      dispatchPointer("pointermove", pointer.clientX)
+      const resizedWidth =
+        event === "pointercancel" ? 42 : (percent ?? undefined)
+      dispatchPointer("pointermove", 300, pointer.pointerId, resizedWidth)
+      dispatchPointer("pointermove", 360, 8)
+      dispatchPointer("pointerup", 360, 8)
+      // A container resize updates the layout even when the pointer stays still.
+      commit(44)
+      dispatchPointer(event, percent === null ? 250 : 300)
+    } else {
+      commit(percent)
+      events.dispatchEvent(new events.Event(event))
+    }
+    frame()
+    assert.equal(
+      storage.get("aivision.trace.split.v1.tree"),
+      percent === null ? previous : String(percent)
+    )
+    assert.equal(
+      restored.at(-1),
+      Number(storage.get("aivision.trace.split.v1.tree"))
+    )
+    commit(44)
+    assert.notEqual(storage.get("aivision.trace.split.v1.tree"), "44")
+  }
+})
 
 async function renderIO(props: Record<string, unknown>) {
   const require = createRequire(import.meta.url)
@@ -503,9 +731,15 @@ function usageUi(
     spans
   )
   const node = uiElements(preview, "UsageBreakdown")[0]
+  const compactText = (tree: unknown) =>
+    uiElements(tree, "CompactTraceUsage")
+      .map(({ type, props }) =>
+        uiText((type as Component)({ ...props, showDetails: false }))
+      )
+      .join(" ")
   return {
-    header: uiText(tree),
-    preview: uiText(preview),
+    header: compactText(tree),
+    preview: compactText(preview),
     breakdown: node ? uiText((node.type as Component)(node.props)) : "",
   }
 }
@@ -525,9 +759,12 @@ test("trace usage consumes backend subtotal and call coverage instead of recompu
       coverage: { billableCalls: 11, knownUsageCalls: 10, knownTokens: 120 },
     }
   )
-  assert.match(ui.header, /Known subtotal: 120 tokens; complete total unknown/)
-  assert.match(ui.preview, /Known subtotal: 120 tokens; complete total unknown/)
-  assert.match(ui.preview, /10 \/ 11 calls reported total tokens/)
+  assert.match(ui.header, /120 tokensKnown subtotal10\/11 reported/)
+  assert.equal(ui.preview, ui.header)
+  assert.match(
+    ui.breakdown,
+    /Known subtotal: 120 tokens; complete total unknown/
+  )
   assert.match(ui.breakdown, /10 \/ 11 calls reported total tokens/)
   assert.match(ui.breakdown, /InputUnknown/)
   assert.match(ui.breakdown, /OutputUnknown/)
@@ -548,12 +785,15 @@ test("nested reported subtotal retains ambiguity even when every call reports us
       coverage: { billableCalls: 2, knownUsageCalls: 2, knownTokens: 40 },
     }
   )
-  for (const text of [ui.header, ui.preview, ui.breakdown]) {
-    assert.match(text, /Known subtotal: 40 tokens; complete total unknown/)
-    assert.match(text, /2 \/ 2 calls reported total tokens/)
-    assert.match(text, /Reported values may overlap/)
-    assert.doesNotMatch(text, /100%/)
-  }
+  assert.match(ui.header, /40 tokensKnown subtotalPossible overlap/)
+  assert.equal(ui.preview, ui.header)
+  assert.match(
+    ui.breakdown,
+    /Known subtotal: 40 tokens; complete total unknown/
+  )
+  assert.match(ui.breakdown, /2 \/ 2 calls reported total tokens/)
+  assert.match(ui.breakdown, /Reported values may overlap/)
+  assert.doesNotMatch(ui.breakdown, /100%/)
 })
 
 test("all unknown usage reports zero coverage without inventing a zero subtotal", () => {
@@ -565,8 +805,8 @@ test("all unknown usage reports zero coverage without inventing a zero subtotal"
       coverage: { billableCalls: 2, knownUsageCalls: 0, knownTokens: 0 },
     }
   )
-  assert.match(ui.preview, /Complete total unknown/)
-  assert.match(ui.preview, /0 \/ 2 calls reported total tokens/)
+  assert.match(ui.preview, /Unknown0\/2 reported/)
+  assert.match(ui.breakdown, /0 \/ 2 calls reported total tokens/)
   assert.doesNotMatch(ui.preview, /Known subtotal|0 tokens/)
 })
 
@@ -604,16 +844,434 @@ test("trace usage preserves zero and refuses ambiguous or unproven subtotals", (
     { total: null, unknownReason: "usage_missing", observationCount: 2 },
   ]) {
     const ui = usageUi(usage)
-    assert.match(ui.header, /Complete total unknown/)
+    assert.match(ui.header, /Unknown/)
     assert.doesNotMatch(ui.header, /23|Known subtotal/)
     assert.doesNotMatch(ui.breakdown, /%/)
   }
 })
 
 test("trace usage retains the legacy numeric path when backend usage semantics are absent", () => {
-  const ui = usageUi()
+  const ui = usageUi(undefined, measuredSpans.slice(0, 2))
   assert.match(ui.header, /23 tokens/)
-  assert.match(ui.breakdown, /Input91\.30%21Output8\.70%2Total tokens100\.00%23/)
+  assert.match(
+    ui.breakdown,
+    /Input91\.30%21Output8\.70%2Total tokens100\.00%23/
+  )
+})
+
+test("legacy trace usage keeps reported zero without showing missing cache counts", () => {
+  const ui = usageUi(undefined, [
+    measuredSpans[0],
+    {
+      ...measuredSpans[1],
+      attributes: {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.usage.total_tokens": 0,
+      },
+    },
+  ])
+  assert.equal(ui.header, "0 tokens")
+  assert.match(ui.breakdown, /InputUnknownOutputUnknownTotal tokens0/)
+  assert.doesNotMatch(ui.breakdown, /cached|written to cache|%/)
+})
+
+test("legacy trace detail preserves an unknown total when only input is reported", () => {
+  const ui = usageUi(undefined, [
+    {
+      ...measuredSpans[1],
+      attributes: {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.usage.input_tokens": 12,
+      },
+    },
+  ])
+  assert.equal(ui.header, "Unknown0/1 reported")
+  assert.match(ui.breakdown, /Input12OutputUnknownTotal tokensUnknown/)
+  assert.doesNotMatch(ui.breakdown, /%/)
+})
+
+test("legacy trace detail preserves reported zero and rejects collector-derived buckets", () => {
+  const ui = usageUi(undefined, [
+    {
+      ...measuredSpans[1],
+      attributes: {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.usage.total_tokens": 0,
+        "gen_ai.usage.input_tokens": 4,
+        "gen_ai.usage.output_tokens": 6,
+        "aivision.normalization.sources": JSON.stringify({
+          "gen_ai.usage.input_tokens": "langfuse.exclusive_input_plus_cache",
+          "gen_ai.usage.output_tokens":
+            "langfuse.exclusive_output_plus_reasoning",
+        }),
+      },
+    },
+  ])
+  assert.equal(ui.header, "0 tokens")
+  assert.match(ui.breakdown, /InputUnknownOutputUnknownTotal tokens0/)
+  assert.doesNotMatch(ui.breakdown, /%/)
+})
+
+test("legacy sibling calls preserve field completeness and known subtotals", () => {
+  const full = {
+    ...measuredSpans[1],
+    attributes: {
+      "gen_ai.operation.name": "chat",
+      "gen_ai.usage.input_tokens": 6,
+      "gen_ai.usage.output_tokens": 4,
+      "gen_ai.usage.total_tokens": 10,
+    },
+  }
+  for (const partial of [{ "gen_ai.usage.input_tokens": 12 }, {}]) {
+    const ui = usageUi(undefined, [
+      measuredSpans[0], // Empty Agent wrappers are not missing model calls.
+      full,
+      {
+        ...measuredSpans[2],
+        attributes: { "gen_ai.operation.name": "chat", ...partial },
+      },
+    ])
+    assert.equal(ui.header, "10 tokensKnown subtotal1/2 reported")
+    assert.equal(ui.preview, ui.header)
+    assert.match(ui.breakdown, /OutputUnknownTotal tokensUnknown/)
+    assert.match(
+      ui.breakdown,
+      /Known subtotal: 10 tokens; complete total unknown/
+    )
+    assert.match(ui.breakdown, /1 \/ 2 calls reported total tokens/)
+    assert.match(
+      ui.breakdown,
+      "gen_ai.usage.input_tokens" in partial ? /Input18/ : /InputUnknown/
+    )
+    assert.doesNotMatch(ui.breakdown, /%/)
+  }
+  const fullControl = usageUi(undefined, [
+    measuredSpans[0],
+    full,
+    {
+      ...full,
+      span_id: "second",
+      attributes: {
+        ...full.attributes,
+        "gen_ai.usage.input_tokens": 12,
+        "gen_ai.usage.output_tokens": 8,
+        "gen_ai.usage.total_tokens": 20,
+      },
+    },
+  ])
+  assert.equal(fullControl.header, "30 tokens")
+  assert.match(
+    fullControl.breakdown,
+    /Input60\.00%18Output40\.00%12Total tokens100\.00%30/
+  )
+  assert.doesNotMatch(fullControl.breakdown, /Known subtotal/)
+})
+
+test("legacy coverage counts unmeasured model-call signals and excludes non-model wrappers", () => {
+  const measuredChat = {
+    ...measuredSpans[1],
+    attributes: {
+      "gen_ai.operation.name": "chat",
+      "gen_ai.usage.input_tokens": 6,
+      "gen_ai.usage.output_tokens": 4,
+      "gen_ai.usage.total_tokens": 10,
+    },
+  }
+  for (const unmeasuredSiblingAttrs of [
+    { "gen_ai.operation.name": "text_completion" },
+    { "openinference.span.kind": "LLM" },
+  ]) {
+    const ui = usageUi(undefined, [
+      measuredSpans[0],
+      measuredChat,
+      {
+        ...measuredSpans[2],
+        name: "unmeasured-sibling",
+        attributes: unmeasuredSiblingAttrs,
+      },
+    ])
+    assert.equal(ui.header, "10 tokensKnown subtotal1/2 reported")
+    assert.equal(ui.preview, ui.header)
+    assert.match(ui.breakdown, /InputUnknownOutputUnknownTotal tokensUnknown/)
+    assert.match(
+      ui.breakdown,
+      /Known subtotal: 10 tokens; complete total unknown/
+    )
+    assert.match(ui.breakdown, /1 \/ 2 calls reported total tokens/)
+    assert.doesNotMatch(ui.breakdown, /%/)
+  }
+
+  for (const wrapperAttrs of [
+    {
+      "gen_ai.operation.name": "invoke_agent",
+      "gen_ai.usage.input_tokens": 6,
+      "gen_ai.usage.output_tokens": 4,
+      "gen_ai.usage.total_tokens": 10,
+    },
+    {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.usage.input_tokens": 6,
+      "gen_ai.usage.output_tokens": 4,
+      "gen_ai.usage.total_tokens": 10,
+    },
+  ]) {
+    const ui = usageUi(undefined, [
+      { ...measuredSpans[0], attributes: wrapperAttrs },
+      measuredChat,
+    ])
+    assert.equal(ui.header, "10 tokens")
+    assert.equal(ui.preview, ui.header)
+    assert.match(
+      ui.breakdown,
+      /Input60\.00%6Output40\.00%4Total tokens100\.00%10/
+    )
+    assert.match(ui.breakdown, /1 \/ 1 call reported total tokens/)
+    assert.doesNotMatch(ui.breakdown, /Known subtotal|Possible overlap|20/)
+  }
+})
+
+test("legacy Trace detail reports token usage for operation-only model calls", () => {
+  for (const operation of ["chat", "generate_content", "realtime_inference"]) {
+    const attributes = {
+      "gen_ai.operation.name": operation,
+      "gen_ai.usage.input_tokens": 120,
+      "gen_ai.usage.output_tokens": 30,
+    }
+    const model = { ...measuredSpans[0], attributes }
+    const usage = usageUi(undefined, [model])
+    assert.equal(usage.header, "150 tokens", operation)
+    assert.equal(usage.preview, usage.header)
+    assert.match(
+      usage.breakdown,
+      /Input80\.00%120Output20\.00%30Total tokens100\.00%150/
+    )
+    const derived = {
+      ...model,
+      attributes: {
+        ...attributes,
+        "gen_ai.span.kind": "CHAIN",
+        "aivision.normalization.sources": {
+          "gen_ai.operation.name": "span.name",
+        },
+      },
+    }
+    assert.doesNotMatch(
+      usageUi(undefined, [derived]).header,
+      /150 tokens/,
+      operation
+    )
+  }
+})
+
+test("legacy nested model spans preserve possible overlap instead of summing an exact total", () => {
+  const parentChat = {
+    ...measuredSpans[1],
+    span_id: "parent-chat",
+    parent_span_id: "root",
+    attributes: {
+      "gen_ai.operation.name": "chat",
+      "gen_ai.usage.input_tokens": 6,
+      "gen_ai.usage.output_tokens": 4,
+      "gen_ai.usage.total_tokens": 10,
+    },
+  }
+  const directNested = usageUi(undefined, [
+    measuredSpans[0],
+    parentChat,
+    {
+      ...parentChat,
+      span_id: "child-chat",
+      parent_span_id: "parent-chat",
+    },
+  ])
+  const indirectNested = usageUi(undefined, [
+    measuredSpans[0],
+    parentChat,
+    {
+      ...measuredSpans[0],
+      span_id: "middle-tool",
+      parent_span_id: "parent-chat",
+      attributes: { "gen_ai.operation.name": "execute_tool" },
+    },
+    {
+      ...parentChat,
+      span_id: "grandchild-chat",
+      parent_span_id: "middle-tool",
+    },
+  ])
+  for (const ui of [directNested, indirectNested]) {
+    assert.equal(ui.header, "20 tokensKnown subtotalPossible overlap")
+    assert.equal(ui.preview, ui.header)
+    assert.match(ui.breakdown, /InputUnknownOutputUnknownTotal tokensUnknown/)
+    assert.match(
+      ui.breakdown,
+      /Known subtotal: 20 tokens; complete total unknown/
+    )
+    assert.match(ui.breakdown, /2 \/ 2 calls reported total tokens/)
+    assert.match(ui.breakdown, /Reported values may overlap/)
+    assert.doesNotMatch(ui.breakdown, /%/)
+  }
+})
+
+test("legacy decision and ordinary spans exclude policy and unattributed rollups while keeping model-backed routing", () => {
+  const responseSpan = {
+    ...measuredSpans[1],
+    span_id: "response",
+    attributes: {
+      "gen_ai.span.kind": "LLM",
+      "gen_ai.request.model": "Qwen/Qwen2.5-7B-Instruct",
+      "gen_ai.usage.input_tokens": 70,
+      "gen_ai.usage.output_tokens": 20,
+      "gen_ai.usage.total_tokens": 90,
+    },
+  }
+  const decisionSpan = (
+    attributes: Record<string, unknown>,
+    name = "decision"
+  ) => ({
+    ...measuredSpans[2],
+    span_id: "decision",
+    name,
+    attributes,
+  })
+  for (const [excludedAttrs, spanName] of [
+    [
+      {
+        "gen_ai.request.model": "jev",
+        "gen_ai.usage.total_tokens": 390,
+      },
+      "ordinary-rollup",
+    ],
+    [
+      {
+        "gen_ai.request.model": "jev",
+        "gen_ai.usage.total_tokens": 390,
+      },
+      "chat jev",
+    ],
+    [
+      {
+        "gen_ai.usage.total_tokens": 390,
+      },
+      "untyped-rollup",
+    ],
+    [
+      {
+        "agentic.decision.type": "heuristic_rule",
+        "gen_ai.request.model": "jev",
+        "gen_ai.usage.total_tokens": 390,
+      },
+      "decision",
+    ],
+    [
+      {
+        "agentic.decision.type": "model_routing",
+        "gen_ai.usage.total_tokens": 390,
+      },
+      "decision",
+    ],
+    [
+      {
+        "agentic.decision.type": "model_routing",
+        "agentic.decision.model": "jev",
+      },
+      "decision",
+    ],
+    [
+      {
+        "agentic.decision.type": "model_routing",
+        "gen_ai.span.kind": "AGENT",
+        "gen_ai.request.model": "jev",
+        "gen_ai.usage.total_tokens": 390,
+      },
+      "decision",
+    ],
+    [
+      {
+        "agentic.decision.type": "tool_approval",
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.request.model": "jev",
+        "gen_ai.usage.total_tokens": 390,
+      },
+      "decision",
+    ],
+  ] as const) {
+    const ui = usageUi(undefined, [
+      measuredSpans[0],
+      decisionSpan(excludedAttrs, spanName),
+      responseSpan,
+    ])
+    assert.equal(ui.header, "90 tokens")
+    assert.equal(ui.preview, ui.header)
+    assert.match(
+      ui.breakdown,
+      /Input77\.78%70Output22\.22%20Total tokens100\.00%90/
+    )
+    assert.match(ui.breakdown, /1 \/ 1 call reported total tokens/)
+    assert.doesNotMatch(
+      ui.breakdown,
+      /480|390|2 \/ 2|Known subtotal|Possible overlap/
+    )
+  }
+
+  const routingControl = usageUi(undefined, [
+    measuredSpans[0],
+    decisionSpan({
+      "agentic.decision.type": "model_routing",
+      "agentic.decision.model": "jev-latest",
+      "gen_ai.request.model": "jev-latest",
+      "gen_ai.usage.input_tokens": 356,
+      "gen_ai.usage.output_tokens": 34,
+    }),
+    responseSpan,
+  ])
+  assert.equal(routingControl.header, "480 tokens")
+  assert.equal(routingControl.preview, routingControl.header)
+  assert.match(
+    routingControl.breakdown,
+    /Input88\.75%426Output11\.25%54Total tokens100\.00%480/
+  )
+  assert.match(routingControl.breakdown, /2 \/ 2 calls reported total tokens/)
+  assert.doesNotMatch(
+    routingControl.breakdown,
+    /Known subtotal|Possible overlap/
+  )
+})
+
+test("traceUsageText formats known subtotals using the provided locale", () => {
+  const { traceUsageText } = nativeUiHarness({
+    "react-i18next": {
+      useTranslation: () => ({
+        t: traceI18n.t.bind(traceI18n),
+        i18n: traceI18n,
+      }),
+    },
+  }).load<{
+    traceUsageText: (
+      usage: Record<string, unknown>,
+      t: typeof traceI18n.t,
+      locale?: string
+    ) => string
+  }>("components/traces-otel/traceUsage.ts")
+  const usage = {
+    inputTokens: null,
+    outputTokens: null,
+    totalTokens: null,
+    cacheReadTokens: null,
+    cacheCreationTokens: null,
+    hasUsage: true,
+    knownSubtotal: 1234,
+    reportedCalls: 1,
+    modelCalls: 2,
+  }
+  assert.match(
+    traceUsageText(usage, traceI18n.t.bind(traceI18n), "de-DE"),
+    /1\.234 tokens/
+  )
+  assert.match(
+    traceUsageText(usage, traceI18n.t.bind(traceI18n), "en-US"),
+    /1,234 tokens/
+  )
 })
 
 test("trace usage stays hidden when the backend confirms there are no model calls or measurements", () => {
@@ -652,7 +1310,7 @@ test("trace usage does not claim a subtotal from obsolete SDK-derived buckets", 
     },
     [measuredSpans[0], derivedUsageSpan]
   )
-  assert.match(ui.header, /Complete total unknown/)
+  assert.match(ui.header, /Unknown/)
   assert.match(ui.breakdown, /Output13/)
   assert.doesNotMatch(
     ui.header + ui.preview + ui.breakdown,
@@ -661,9 +1319,10 @@ test("trace usage does not claim a subtotal from obsolete SDK-derived buckets", 
 })
 
 test("trace subtotal keeps directly copied SDK totals while another call has missing usage", () => {
-  for (const [total, label] of [
-    [0, "Known subtotal: 0 tokens; complete total unknown"],
-    [21758, "Known subtotal: 21,758 tokens; complete total unknown"],
+  for (const [total, compact, exact] of [
+    [0, "0", "0"],
+    [1, "1", "1"],
+    [21758, "21.8K", "21,758"],
   ] as const) {
     const ui = usageUi(
       {
@@ -691,8 +1350,14 @@ test("trace subtotal keeps directly copied SDK totals while another call has mis
         coverage: { billableCalls: 2, knownUsageCalls: 1, knownTokens: total },
       }
     )
-    assert.ok(ui.header.includes(label), ui.header)
-    assert.ok(ui.breakdown.includes(label), ui.breakdown)
+    const unit = total === 1 ? "token" : "tokens"
+    assert.ok(ui.header.includes(`${compact} ${unit}Known subtotal`), ui.header)
+    assert.ok(
+      ui.breakdown.includes(
+        `Known subtotal: ${exact} ${unit}; complete total unknown`
+      ),
+      ui.breakdown
+    )
     assert.doesNotMatch(ui.breakdown, /%/)
   }
 })
@@ -1045,6 +1710,34 @@ test("canonical missing application userId cannot fall back to a legacy or colle
   assert.match(uiText(traceUi(undefined).preview), /User ID:legacy-user/)
 })
 
+test("trace drawer displays scalar identities and respects explicit tag clears", () => {
+  const spans = [
+    {
+      trace_id: "trace",
+      span_id: "root",
+      name: "root",
+      attributes: {
+        "gen_ai.user.id": "old-user",
+        "langfuse.trace.tags": ["old-tag"],
+      },
+    },
+  ]
+  for (const [userId, expected] of [
+    ["9007199254740993", "9007199254740993"],
+    [0, "0"],
+    [false, "false"],
+    [Number.MAX_SAFE_INTEGER + 1, "-"],
+    [{ unexpected: 1 }, "-"],
+    [null, "-"],
+  ] as const) {
+    const preview = traceUi({ ...canonical, userId, tags: [] }, spans).preview
+    const badges = uiElements(preview, "Badge").map(uiText)
+    assert.ok(badges.includes(`User ID:${expected}`))
+    assert.ok(!badges.includes("old-tag"))
+    assert.doesNotMatch(uiText(preview), /old-user/)
+  }
+})
+
 test("native trace and session sharing retain the selected Agent UUID", () => {
   assert.equal(
     uiElements(traceUi(canonical).tree, "ShareDialog")[0].props.agentUuid,
@@ -1238,6 +1931,7 @@ test("selected span detail is isolated inside a boundary while navigation stays 
       useEffect() {},
       useLayoutEffect() {},
       useRef: () => ({ current: null }),
+      useId: () => "fixture-trace-evidence-read",
     },
   })
   const { NativeTraceDetail } = harness.load<{ NativeTraceDetail: Component }>(

@@ -110,6 +110,29 @@ func (a *App) ensureSecrets(ctx context.Context) error {
 			return fmt.Errorf("aivision-secrets is missing %s; restore it instead of generating new credentials", key)
 		}
 	}
+	if a.Config.Values["AIVISION_TRACE_DELETION_EPOCH"] != "" {
+		values, deletion, err := a.secretData(ctx, "aivision-trace-deletion")
+		if err != nil {
+			return err
+		}
+		if deletion == nil {
+			value, err := randomSecret()
+			if err != nil {
+				return err
+			}
+			a.rememberSecret(value)
+			if err := a.createSecret(ctx, "aivision-trace-deletion", map[string]string{"SIGNOZ_TRACE_DELETION_KEY": value}); err != nil {
+				return err
+			}
+			values, deletion, err = a.secretData(ctx, "aivision-trace-deletion")
+			if err != nil {
+				return err
+			}
+		}
+		if !owned(deletion) || values["SIGNOZ_TRACE_DELETION_KEY"] == "" {
+			return fmt.Errorf("aivision-trace-deletion is missing its managed key")
+		}
+	}
 	password := data["OB_TENANT_PASSWORD"]
 	// Passwords created by aiv are URL-safe. Do not insert a manually rotated,
 	// unescaped password into a connection string.

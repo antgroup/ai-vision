@@ -1,6 +1,11 @@
+import asyncio
 from datetime import UTC, datetime
+from threading import Event
+from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import Session
 
 from agentlens.domain.enums import TaskStatus
 from agentlens.domain.task import Task
@@ -53,6 +58,166 @@ class _StubNotifier:
     async def push_execute(self, worker_uuid: str, task_uuid: str, fenced_token: int) -> bool:
         self.calls.append((worker_uuid, task_uuid, fenced_token))
         return self.ok
+
+
+@pytest.mark.asyncio
+async def test_periodic_dispatch_finds_quick_task_without_notification(monkeypatch):
+    batches = iter([[], ["quick-task"]])
+    dispatched = asyncio.Event()
+
+    class Notifier(_StubNotifier):
+        async def push_execute(self, worker_uuid, task_uuid, fenced_token):
+            accepted = await super().push_execute(worker_uuid, task_uuid, fenced_token)
+            dispatched.set()
+            return accepted
+
+    notifier = Notifier()
+    loop = DispatchLoop(
+        task_table=SimpleNamespace(cas_dispatch=lambda uuid, worker: True),
+        heartbeat_table=None,
+        notify=notifier,
+        self_uuid="master",
+        fenced_token_provider=lambda: 7,
+        interval_sec=0.01,
+    )
+    monkeypatch.setattr(loop, "_scan_pending", lambda _: (["worker"], next(batches, []), {}))
+
+    runner = asyncio.create_task(loop.run())
+    try:
+        await asyncio.wait_for(dispatched.wait(), timeout=2)
+        assert notifier.calls == [("worker", "quick-task", 7)]
+    finally:
+        loop.stop()
+        await asyncio.wait_for(runner, timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_canceled_dispatch_waits_for_database_scan_before_rollback(monkeypatch):
+    committing = Event()
+    release = Event()
+    rolled_back = Event()
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False})
+    try:
+        with Session(engine) as session:
+
+            @event.listens_for(session, "before_commit", once=True)
+            def pause_commit(_session):
+                committing.set()
+                assert release.wait(5)
+
+            def scan_pending(_local_slots):
+                # HeartbeatTable.list_alive commits the shared session before scanning.
+                session.commit()
+                return [], [], {}
+
+            def rollback():
+                session.rollback()
+                rolled_back.set()
+
+            loop = DispatchLoop(
+                task_table=SimpleNamespace(s=SimpleNamespace(rollback=rollback)),
+                heartbeat_table=None,
+                notify=_StubNotifier(),
+                self_uuid="master",
+                fenced_token_provider=lambda: 7,
+            )
+            monkeypatch.setattr(loop, "_scan_pending", scan_pending)
+            runner = asyncio.create_task(loop.run())
+            try:
+                assert await asyncio.to_thread(committing.wait, 2)
+                runner.cancel()
+                await asyncio.sleep(0)
+                assert not runner.done()
+                assert not rolled_back.is_set()
+
+                release.set()
+                with pytest.raises(asyncio.CancelledError):
+                    await runner
+                assert rolled_back.is_set()
+            finally:
+                release.set()
+                await asyncio.gather(runner, return_exceptions=True)
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_tick", [False, True])
+async def test_stopped_dispatch_finishes_current_claim_with_old_fence(
+    session, monkeypatch, cancel_tick
+):
+    HeartbeatTable(session).upsert("worker", "1.1.1.1")
+    handed_off, queued = _seed_pending(session, 2)
+    fenced = 7
+    tasks = TaskTable(session)
+    notifier = _StubNotifier()
+    claimed = Event()
+    release = Event()
+    claim = tasks.cas_dispatch
+
+    def pause_after_first_claim(*args, **kwargs):
+        accepted = claim(*args, **kwargs)
+        if accepted and not claimed.is_set():
+            claimed.set()
+            assert release.wait(5)
+        return accepted
+
+    monkeypatch.setattr(tasks, "cas_dispatch", pause_after_first_claim)
+    loop = DispatchLoop(
+        task_table=tasks,
+        heartbeat_table=HeartbeatTable(session),
+        notify=notifier,
+        self_uuid="master",
+        fenced_token_provider=lambda: fenced,
+    )
+    dispatch = asyncio.create_task(loop.tick())
+    try:
+        assert await asyncio.to_thread(claimed.wait, 2)
+        fenced = 8
+        loop.stop()
+        if cancel_tick:
+            dispatch.cancel()
+            await asyncio.sleep(0)
+        release.set()
+        if cancel_tick:
+            with pytest.raises(asyncio.CancelledError):
+                await dispatch
+        else:
+            await dispatch
+    finally:
+        release.set()
+        await asyncio.gather(dispatch, return_exceptions=True)
+
+    assert notifier.calls == [("worker/1.1.1.1", handed_off, 7)]
+    assert tasks.get_by_uuid(handed_off).status == TaskStatus.DISPATCHED
+    assert tasks.get_by_uuid(queued).status == TaskStatus.PENDING
+    assert tasks.get_by_uuid(queued).worker is None
+
+
+@pytest.mark.asyncio
+async def test_stopped_dispatch_keeps_worker_handoff(session):
+    HeartbeatTable(session).upsert("worker", "1.1.1.1")
+    handed_off, queued = _seed_pending(session, 2)
+    tasks = TaskTable(session)
+
+    class Notifier(_StubNotifier):
+        async def push_execute(self, worker_uuid, task_uuid, fenced_token):
+            loop.stop()
+            return await super().push_execute(worker_uuid, task_uuid, fenced_token)
+
+    notifier = Notifier()
+    loop = DispatchLoop(
+        task_table=tasks,
+        heartbeat_table=HeartbeatTable(session),
+        notify=notifier,
+        self_uuid="master",
+        fenced_token_provider=lambda: 7,
+    )
+    await loop.tick()
+
+    assert notifier.calls == [("worker/1.1.1.1", handed_off, 7)]
+    assert tasks.get_by_uuid(handed_off).status == TaskStatus.DISPATCHED
+    assert tasks.get_by_uuid(queued).status == TaskStatus.PENDING
 
 
 @pytest.mark.asyncio

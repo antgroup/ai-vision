@@ -8,6 +8,7 @@ from agentlens.domain.enums import TaskStatus
 from agentlens.domain.task import Task
 from agentlens.domain.task_stats import TaskStats
 from agentlens.infra.ob.models import TaskModel
+from agentlens.infra.ob.trace_write_authority import require_current_trace_writers
 
 
 def _to_domain(m: TaskModel) -> Task:
@@ -85,6 +86,32 @@ class TaskTable:
         m = self.s.scalar(select(TaskModel).where(TaskModel.uuid == uuid))
         return _to_domain(m) if m else None
 
+    def retired_trace_stat_ids(
+        self,
+        job_uuid: str,
+        start: datetime,
+        end: datetime,
+        published_task_ids: list[str] | None = None,
+    ) -> list[str]:
+        retired = select(TaskModel.uuid).where(
+            TaskModel.job_uuid == job_uuid,
+            TaskModel.status == TaskStatus.SUCCEEDED.value,
+            TaskModel.execution_snapshot["source_data_deleted"].as_boolean().is_(True),
+        )
+        ids = dict.fromkeys(
+            self.s.scalars(
+                retired.where(TaskModel.scheduled_at >= start, TaskModel.scheduled_at < end)
+                .order_by(TaskModel.scheduled_at, TaskModel.uuid)
+                .limit(1000)
+            )
+        )
+        # Business time can differ from scheduled time, so check all returned points too.
+        published = list(dict.fromkeys(published_task_ids or []))
+        for offset in range(0, len(published), 250):
+            batch = published[offset : offset + 250]
+            ids.update(dict.fromkeys(self.s.scalars(retired.where(TaskModel.uuid.in_(batch)))))
+        return list(ids)
+
     def list_tasks(
         self,
         status: str | None = None,
@@ -96,6 +123,7 @@ class TaskTable:
         limit: int = 20,
         offset: int = 0,
         job_uuids: list[str] | None = None,
+        sort_by_scheduled_at: bool = False,
     ) -> list[Task]:
         stmt = select(TaskModel)
         if status:
@@ -112,7 +140,8 @@ class TaskTable:
             stmt = stmt.where(TaskModel.scheduled_at >= scheduled_start_time)
         if scheduled_end_time:
             stmt = stmt.where(TaskModel.scheduled_at <= scheduled_end_time)
-        stmt = stmt.order_by(TaskModel.gmt_modified.desc(), TaskModel.id.desc())
+        sort_column = TaskModel.scheduled_at if sort_by_scheduled_at else TaskModel.gmt_modified
+        stmt = stmt.order_by(sort_column.desc(), TaskModel.id.desc())
         stmt = stmt.offset(offset).limit(limit)
         self.s.commit()
         return [_to_domain(m) for m in self.s.scalars(stmt)]
@@ -239,6 +268,36 @@ class TaskTable:
         self.s.commit()
         return r.rowcount > 0
 
+    def defer_dispatched(self, uuid: str, worker: str) -> None:
+        self.s.execute(
+            update(TaskModel)
+            .where(
+                TaskModel.uuid == uuid,
+                TaskModel.worker == worker,
+                TaskModel.status == TaskStatus.DISPATCHED.value,
+            )
+            .values(status=TaskStatus.PENDING.value, worker=None, gmt_modified=datetime.now())
+        )
+        self.s.commit()
+
+    def defer_running(self, uuid: str, worker: str, attempt: int) -> None:
+        self.s.execute(
+            update(TaskModel)
+            .where(
+                TaskModel.uuid == uuid,
+                TaskModel.worker == worker,
+                TaskModel.status == TaskStatus.RUNNING.value,
+                TaskModel.attempt == attempt,
+            )
+            .values(
+                status=TaskStatus.PENDING.value,
+                worker=None,
+                started_at=None,
+                gmt_modified=datetime.now(),
+            )
+        )
+        self.s.commit()
+
     def mark_succeeded(
         self,
         uuid: str,
@@ -248,6 +307,7 @@ class TaskTable:
         stats: TaskStats | None = None,
     ) -> bool:
         """Fence: uuid + worker + attempt + RUNNING → SUCCEEDED."""
+        require_current_trace_writers(self.s)
         now = datetime.now()
         values = {
             "status": TaskStatus.SUCCEEDED.value,
@@ -279,6 +339,7 @@ class TaskTable:
         stats: TaskStats | None = None,
     ) -> bool:
         """Fence: uuid + worker + attempt + RUNNING → FAILED."""
+        require_current_trace_writers(self.s)
         now = datetime.now()
         values = {
             "status": TaskStatus.FAILED.value,

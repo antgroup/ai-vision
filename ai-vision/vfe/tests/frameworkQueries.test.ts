@@ -18,7 +18,8 @@ const shell = new Proxy({}, { get: (_, key) => String(key) })
 function dashboardTransport(
   encryptionEnabled: boolean,
   crypto: unknown,
-  loadCipher = () => require("@noble/ciphers/aes.js")
+  loadCipher = () => require("@noble/ciphers/aes.js"),
+  response?: (input: Record<string, unknown>) => Promise<unknown>
 ) {
   const calls: { kind: string; input: unknown }[] = []
   const key = Buffer.alloc(32)
@@ -38,6 +39,7 @@ function dashboardTransport(
       },
       postAgentDashboardQuery: async (input: Record<string, unknown>) => {
         calls.push({ kind: "query", input })
+        if (response) return response(input)
         return {
           queryKey: "framework.overview.event_stream",
           rows: [{ kind: "model" }],
@@ -95,6 +97,61 @@ function dashboardTransport(
     key,
   }
 }
+
+test("a warm anonymous aggregate keeps the initial computation time", async () => {
+  const key = "codex.tokens.summary"
+  const transport = dashboardTransport(false, {}, undefined, async () => ({
+    queryKey: key,
+    columns: [{ key: "input_tokens", type: "number" }],
+    rows: [{ input_tokens: 7 }],
+    meta: { encrypted: false, query_time_ms: 1 },
+  }))
+  const first = await transport.execute(key)
+  const second = await transport.execute(key)
+  assert.equal(transport.calls.length, 1)
+  assert.equal(first.retainsAggregate, true)
+  assert.equal(typeof first.computedAt, "number")
+  assert.equal(second.computedAt, first.computedAt)
+})
+
+test("content requests never join an old in-flight query or fill the cache", async () => {
+  const key = "framework.overview.event_stream"
+  const completions: ((rows: Record<string, unknown>[]) => void)[] = []
+  const transport = dashboardTransport(false, {}, undefined, async () => ({
+    queryKey: key,
+    columns: [{ key: "trace_id", type: "string" }],
+    rows: await new Promise(
+      (resolve: (rows: Record<string, unknown>[]) => void) => {
+        completions.push(resolve)
+      }
+    ),
+    meta: { encrypted: false, query_time_ms: 1 },
+  }))
+  const old = transport.execute(key)
+  const refresh = transport.execute(key)
+  assert.equal(completions.length, 2)
+  completions[1]([])
+  assert.deepEqual((await refresh).rows, [])
+  completions[0]([{ trace_id: "deleted" }])
+  await old
+  const next = transport.execute(key)
+  assert.equal(completions.length, 3)
+  completions[2]([])
+  assert.deepEqual((await next).rows, [])
+})
+
+test("an aggregate key cannot cache an unexpected content field", async () => {
+  const key = "codex.tokens.summary"
+  const transport = dashboardTransport(false, {}, undefined, async () => ({
+    queryKey: key,
+    columns: [{ key: "input_tokens", type: "number" }],
+    rows: [{ input_tokens: 7, unexpected_text: "old evidence" }],
+    meta: { encrypted: false, query_time_ms: 1 },
+  }))
+  assert.equal((await transport.execute(key)).retainsAggregate, false)
+  await transport.execute(key)
+  assert.equal(transport.calls.length, 2)
+})
 
 test("encrypted dashboard queries fail closed before key retrieval without secure randomness", async () => {
   const transport = dashboardTransport(true, {})
@@ -287,6 +344,7 @@ function setup(sessionPlaceholder = false) {
       useMemo: (fn: () => unknown) => fn(),
       useEffect: () => {},
       useRef: (value: unknown) => ({ current: value }),
+      useId: () => "fixture-dashboard",
     },
     "@/contexts/SourceSystemContext": { useSourceSystem: () => "signoz" },
     "@tanstack/react-query": {
@@ -355,7 +413,15 @@ function setup(sessionPlaceholder = false) {
           })
           return Promise.resolve({
             code: 0,
-            data: { meta: { complete: true } },
+            data: {
+              traceCount: 0,
+              usage: { input: 0, output: 0, total: 0 },
+              coverage: { billableCalls: 0, knownUsageCalls: 0 },
+              latencyMs: {},
+              groups: [],
+              timeseries: [],
+              meta: { complete: true },
+            },
           })
         },
         post: (
@@ -566,11 +632,15 @@ test("Session pagination preserves only same-scope metadata during loading", () 
   const tree = openSessions(h)
   const first = h.query("frameworkDashboardSessions")
   assert.equal(typeof first.placeholderData, "function")
-  const data = { data: { meta: { totalItems: 10000 } } }
+  const data = {
+    data: { data: [{ session_id: "deleted" }], meta: { totalItems: 10000 } },
+  }
   ;(sessionTable(tree).onPageChange as (page: string) => void)("1000")
   const nextTree = h.render()
   const next = h.query("frameworkDashboardSessions")
-  assert.equal(next.placeholderData!(data, first), data)
+  assert.deepEqual(next.placeholderData!(data, first), {
+    data: { data: [], meta: { totalItems: 10000 } },
+  })
   assert.equal(sessionTable(nextTree).loading, true)
   assert.equal(next.placeholderData!(data, undefined), undefined)
   const otherSemantics = [...first.queryKey]
@@ -592,6 +662,21 @@ test("Session pagination preserves only same-scope metadata during loading", () 
       undefined
     )
   }
+})
+
+test("a Framework dashboard refresh opens a separate read for model labels", () => {
+  const h = setup()
+  h.render({ refreshTick: 0 })
+  const old = h.query("frameworkDashboardMetrics")
+  h.render({ refreshTick: 1 })
+  const refreshed = h.query("frameworkDashboardMetrics")
+  assert.notDeepEqual(refreshed.queryKey, old.queryKey)
+  assert.equal(refreshed.placeholderData, undefined)
+  h.render({ agentUuid: "other-agent", refreshTick: 2 })
+  assert.notDeepEqual(
+    h.query("frameworkDashboardMetrics").queryKey,
+    old.queryKey
+  )
 })
 
 test("only canonical framework dashboards opt their Session drawer into canonical semantics", () => {
@@ -700,6 +785,7 @@ test("dashboard entry passes the selected registry semantics and exact Agent to 
       },
       "@/agents/registry/capabilities": {
         resolveCapabilities: () => ({ supportsDashboard: true }),
+        isServiceIdentity: () => false,
       },
       "@/lib/timeFilter": {},
       "@/agents/lib/agent-display": {

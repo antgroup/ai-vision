@@ -32,12 +32,18 @@ Codex、Claude Code 等 Agent 应用推荐对应的 AI Vision 专用采集插件
 | Claude Code / `claude-code` | `CLAUDE_CONFIG_DIR`（默认 `~/.claude`）的 `settings.json` hooks | `cchooks` |
 | Codex / `codex` | `CODEX_HOME`（默认 `~/.codex`）的 `config.toml` 和 `hooks.json` | `cdxhooks` |
 | Kimi / `kimi` | CLI 1.x：`KIMI_SHARE_DIR`（默认 `~/.kimi`）；Code 2.x：`KIMI_CODE_HOME`（默认 `~/.kimi-code`）；均登记 `config.toml` hooks | `kimihooks` |
-| OpenCode / `opencode` | `OPENCODE_CONFIG` 或配置目录中的 `opencode.json` 的 plugin 列表 | `observ-opencode` Node.js 包 |
+| OpenCode / `opencode` | `OPENCODE_CONFIG` 或配置目录中的 `opencode.json`；1.x 使用 `plugin`，2.x 使用 `plugins` | `observ-opencode` Node.js 包 |
 | OpenClaw / `openclaw` | `OPENCLAW_CONFIG_PATH` 或状态目录中的 `openclaw.json` 的插件路径与配置 | `observ-openclaw` Node.js 包 |
 | Pi / `pi` | 使用 `pi install` 登记本地扩展包，配置位于 `PI_CODING_AGENT_DIR`（默认 `~/.pi/agent`） | `observ-pi` Node.js 包 |
 | DeepSeek Harness / `dsh` | 使用 `dsh plugin --profile … add` 登记，并配置 `tui,web` profiles | `observ-dsh` Node.js 包 |
 
-安装不需要独立的 `aivision` 命令或新的 Go 客户端。Python 脚本只负责检查、下载、校验和修改配置。生产包不包含独立 replay 插件或 replay 可执行文件。
+接入使用 `aiv connect`，不需要独立的 `aivision` 命令。Python 脚本负责检查、下载、校验和修改配置。生产包不包含独立 replay 插件或 replay 可执行文件。
+
+Codex 在 Windows 上有两种运行方式。使用原生 Codex CLI 或桌面应用时，在 Agent 市场选择 **Windows 原生**，从 PowerShell 运行生成的 `aiv.exe connect codex` 命令。原生接入需要 Windows x64、Python 3.11 或更高版本，以及能提供源码安装器和 Windows x64 Codex hook 的 AI Vision 部署。Codex 在 WSL2 内运行时，选择 **WSL2**，在同一 WSL2 发行版里安装 Linux 版 `aiv` 并运行 `aiv connect codex`。如果使用桌面应用，在设置中把 Agent 运行环境切换为 WSL 后重启应用。
+
+在所选运行环境中，安装器和 Codex 必须使用同一个 `CODEX_HOME`（默认是该环境用户目录下的 `.codex`）。重启 Codex 后按提示信任 hook，并运行新任务确认 Trace。
+
+`aiv connect opencode` 支持 OpenCode 1.x 和 2.4.3 起的 2.x。安装器按 `PATH` 中的宿主版本选择插件入口。升级宿主后请重新运行接入命令并重启 OpenCode；如果部署仍提供没有 2.x 入口的旧插件包，需先更新部署制品。
 
 Hermes 仅提供[官方 Relay 接入说明](https://aivision.mintlify.site/zh-CN/integrations/hermes)，不需要 AI Vision 源码或上述 CLI 插件安装流程。
 
@@ -86,7 +92,7 @@ cd ../aivision-py-be
 1. 安装并配置好第三方 Agent，确认其本身能调用模型、执行工具。安装脚本需要 Python 3.11+；四类 Node 插件还需要 Node.js。
 2. 进入个人或团队空间的 Agent 市场，打开接入说明，点击“生成安装命令”（需管理员或开发者权限）。选择操作系统，复制命令到 Agent 所在机器执行。
 3. 安装器自动保存上报凭据并确认安装，关闭弹窗后刷新 Agent 状态。命令 15 分钟内有效；过期或安装到另一台机器时重新生成。已安装插件自动续期。
-4. 重启 Agent。Codex 还需进入 `/hooks`，检查并信任 AI Vision hooks；未信任的 hook 不会执行，参见 [Codex 官方说明](https://learn.chatgpt.com/docs/hooks)。
+4. 重启 Agent。Codex CLI 使用 `/hooks` 检查 AI Vision hook，桌面应用使用 `Review hooks` 或 `Settings > Hooks`；按提示信任 hook。未信任的 hook 不会执行，参见 [Codex 官方说明](https://learn.chatgpt.com/docs/hooks)。
 5. 执行一次包含模型调用、工具调用的真实任务，在当前空间的数据看板和 Agent 轨迹确认结果。“已接入”仅表示完成安装登记。
 
 使用自定义目录时追加 `--config-dir "目录路径"`，并确保 Agent 启动时也使用该目录。DSH 可通过 `--profiles tui` 只接入指定 profile。`--dry-run` 检查目标与可用产物，不写配置或交换凭据。
@@ -121,6 +127,6 @@ The release-only `privacy_hook_probe.py --mode` fixture fixes both collection-mo
 
 本机验收记录位于部署状态目录，不保存真实凭据到仓库。Codex 默认目录的验收使用正常启动和已持久化的 hooks 信任，未使用临时 `CODEX_HOME` 或跳过 hooks 信任的参数；链路为 Codex → 采集网关 → OceanBase → SigNoz → AI Vision。网关三类 OTLP 入口均检查了无凭据返回 401、有效凭据返回 200；真实任务的输入、输出、模型与工具 spans 和 token 用量另行逐项核对。
 
-构建成功、原生登记成功、真实任务上报是不同验收项。当前 hook 制品只包含 Linux GNU x64；macOS、Windows、ARM64 尚未构建并验收。Node 插件虽为通用包，也不能据此声明已完成其他操作系统的宿主验收。安装脚本会检查当前系统是否有对应制品。
+构建成功、原生登记成功、真实任务上报是不同验收项。上述验收所用 hook 制品只包含 Linux GNU x64；该次验收未覆盖 macOS、Windows 或 ARM64。Node 插件虽为通用包，也不能据此声明已完成其他操作系统的宿主验收。安装脚本会检查当前系统是否有对应制品。
 
 统一升级/卸载命令、远程启动 Agent、平台托管 Agent 的接入改造不在本轮范围。各插件原有开发入口、语义约定和 replay 工具见对应子目录及 [AGENTS.md](AGENTS.md)。

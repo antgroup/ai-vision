@@ -20,6 +20,10 @@ function setup({
   agentUuid = undefined as string | undefined,
 } = {}) {
   let params = new URLSearchParams(url)
+  const routeLocation = () => ({
+    pathname: "/trace",
+    search: params.size ? `?${params}` : "",
+  })
   const slots: unknown[] = []
   const deps: (readonly unknown[] | undefined)[] = []
   const setters: ((next: unknown) => void)[] = []
@@ -44,6 +48,7 @@ function setup({
   const notices: string[] = []
   const react = {
     ...require("react"),
+    useId: () => "fixture-trace-list-read",
     useState(initial: unknown) {
       const index = cursor++
       if (!(index in slots))
@@ -62,6 +67,7 @@ function setup({
     },
     useMemo: (fn: () => unknown) => fn(),
     useCallback: (fn: unknown) => fn,
+    useLayoutEffect: () => {},
     useEffect(effect: () => unknown, next?: readonly unknown[]) {
       const index = cursor++
       const previous = deps[index]
@@ -87,6 +93,7 @@ function setup({
   const h = nativeUiHarness({
     react,
     "react-router-dom": {
+      useLocation: routeLocation,
       useSearchParams: () => [params, setParams],
       useNavigate: () => () => {},
     },
@@ -215,18 +222,28 @@ function setup({
     setItem() {},
   } as unknown as Storage
   const render = (overrides: Record<string, unknown> = {}) => {
-    let result: unknown
-    let rounds = 0
-    do {
-      dirty = false
-      cursor = 0
-      queries = []
-      effects = []
-      result = Page({ ...base, ...overrides })
-      effects.forEach((fn) => fn())
-      assert.ok(++rounds < 15, "URL effects must settle without a write loop")
-    } while (dirty)
-    return result
+    const previousWindow = globalThis.window
+    globalThis.window = {
+      get location() {
+        return routeLocation()
+      },
+    } as Window & typeof globalThis
+    try {
+      let result: unknown
+      let rounds = 0
+      do {
+        dirty = false
+        cursor = 0
+        queries = []
+        effects = []
+        result = Page({ ...base, ...overrides })
+        effects.forEach((fn) => fn())
+        assert.ok(++rounds < 15, "URL effects must settle without a write loop")
+      } while (dirty)
+      return result
+    } finally {
+      globalThis.window = previousWindow
+    }
   }
   return {
     render,
@@ -707,6 +724,33 @@ for (const external of [false, true]) {
     )[0]
     assert.equal(detail.props.sessionId, "old-session")
     assert.equal(h.params().get("custom"), "keep")
+
+    // A legacy link supplies the drawer window through the list parameters.
+    // Another history entry can reuse the same session ID with its own window.
+    const legacy = { from: "2026-10-01T00:00:00Z", to: "2026-10-02T00:00:00Z" }
+    const other = { from: "2026-10-03T00:00:00Z", to: "2026-10-04T00:00:00Z" }
+    for (const range of [legacy, other, legacy]) {
+      const params = new URLSearchParams({
+        view: "session",
+        sessionId: "old-session",
+        ...legacy,
+      })
+      if (range === other) {
+        params.set("session_from", other.from)
+        params.set("session_to", other.to)
+      }
+      h.navigate(params.toString())
+      const panel = uiElements(
+        h.render(),
+        external ? "DetailDrawer" : "NativeSessionDetailPanel"
+      )[0]
+      const actual = external
+        ? panel.props.sessionTimeRange
+        : { from: panel.props.fromTimestamp, to: panel.props.toTimestamp }
+      assert.deepEqual(actual, range)
+      assert.equal(h.params().get("from"), legacy.from)
+      assert.equal(h.params().get("to"), legacy.to)
+    }
   })
 
   test(`${external ? "Langfuse" : "Native"} explains unsupported filters removed from an initial session URL`, () => {
@@ -952,7 +996,7 @@ test("detail quick check uses the displayed trace instead of list selection", ()
   ])
 })
 
-test("quick result source navigation preserves an old off-page trace timestamp", () => {
+test("quick result source navigation preserves an off-page trace timestamp and target span", () => {
   const h = setup({ traceCount: 1, agentUuid: "agent" })
   const calls: unknown[][] = []
   const onTraceSelect = (...args: unknown[]) => calls.push(args)
@@ -970,5 +1014,9 @@ test("quick result source navigation preserves an old off-page trace timestamp",
   assert.deepEqual(calls.at(-1), [
     "old-off-page",
     Date.parse("2026-10-01T01:02:03Z"),
+    undefined,
+    undefined,
+    "source-step",
+    {},
   ])
 })

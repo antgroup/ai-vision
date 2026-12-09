@@ -66,6 +66,7 @@ const commandBefore = hooks['command.execute.before'] as (input: {
   command: string;
   sessionID: string;
   arguments?: string;
+  __skillCommand?: boolean;
 }) => Promise<void>;
 
 async function createSessionAndTurn(sessionID: string, messageID: string): Promise<void> {
@@ -81,7 +82,7 @@ const mixedSession = 'trace-tags-mixed';
 await event({ event: { type: 'session.created', properties: { info: {
   id: mixedSession, projectID: 'test', directory: '.', title: 'mixed', version: 'test',
 } } } });
-await commandBefore({ command: 'weekly-report', sessionID: mixedSession });
+await commandBefore({ command: 'weekly-report', sessionID: mixedSession, __skillCommand: true });
 await event({ event: { type: 'message.updated', properties: { info: {
   id: 'mixed-user', role: 'user', sessionID: mixedSession, time: { created: Date.now() },
 } } } });

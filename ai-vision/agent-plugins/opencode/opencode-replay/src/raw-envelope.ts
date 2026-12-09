@@ -1,4 +1,4 @@
-import type { CollectionMode } from 'observ-opencode/core';
+import { nativeSkillLoadName, type CollectionMode } from 'observ-opencode/core';
 
 export const OPENCODE_RAW_REPLAY_VERSION = 2 as const;
 
@@ -54,7 +54,7 @@ function normalizedField(key: string | undefined): string {
   return (key ?? '').replace(/[^a-zA-Z0-9]/gu, '').toLowerCase();
 }
 
-function sanitize(value: unknown, collectionMode: CollectionMode): { value: unknown; fields: number } {
+function sanitize(value: unknown, collectionMode: CollectionMode, preserveSkillCommand = false): { value: unknown; fields: number } {
   let fields = 0;
   const seen = new WeakSet<object>();
 
@@ -86,7 +86,8 @@ function sanitize(value: unknown, collectionMode: CollectionMode): { value: unkn
       const childInContent = inContent || PRIVACY_CONTENT_FIELDS.has(normalized);
       if (Array.isArray(nested)) return nested.map(item => visit(item, key, childInContent));
       return Object.fromEntries(Object.entries(nested).map(([childKey, child]) => (
-        [childKey, visit(child, childKey, childInContent)]
+        [childKey, preserveSkillCommand && nested === value && childKey === 'command' && typeof child === 'string'
+          ? child : visit(child, childKey, childInContent)]
       )));
     }
     return nested;
@@ -98,7 +99,17 @@ function sanitize(value: unknown, collectionMode: CollectionMode): { value: unkn
 export function createOpenCodeRawEnvelope(
   options: CreateOpenCodeRawEnvelopeOptions,
 ): OpenCodeRawCallbackEnvelopeV2 {
-  const input = sanitize(options.input, options.collectionMode);
+  const preserveSkillCommand = options.hook === 'command.execute.before'
+    && (options.input as { __skillCommand?: unknown } | null)?.__skillCommand === true;
+  const input = sanitize(options.input, options.collectionMode, preserveSkillCommand);
+  if (options.hook === 'tool.execute.after' && options.collectionMode === 'privacy'
+    && options.input && typeof options.input === 'object' && input.value && typeof input.value === 'object') {
+    const raw = options.input as Record<string, unknown>;
+    const sanitized = input.value as Record<string, unknown>;
+    delete sanitized.__loadedSkill;
+    const name = typeof raw.tool === 'string' ? nativeSkillLoadName(raw.tool, raw.args, options.output) : undefined;
+    if (name) sanitized.__loadedSkill = { name };
+  }
   const context = sanitize(options.context, options.collectionMode);
   const output = sanitize(options.output, options.collectionMode);
   const rawError = options.error instanceof Error

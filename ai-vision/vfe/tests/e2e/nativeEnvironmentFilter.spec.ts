@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import type { NativeTraceListItem } from "../../src/components/traces-otel/types"
 import { mcpPage, prepare, uiText } from "./traceLabs.fixtures"
 
@@ -58,6 +58,7 @@ async function tracePage(
   {
     complete = false,
     failFacets = false,
+    rolling = false,
     language = "en-US",
     theme = "light",
   } = {}
@@ -104,7 +105,7 @@ async function tracePage(
     route.fulfill({ json: { code: 0, data: { data: [] } } })
   )
   await page.route("**/api/v1/spaces/space-a/signoz/traces/facets", (route) => {
-    facets.push(route.request().postDataJSON())
+    const count = facets.push(route.request().postDataJSON())
     return failing
       ? route.fulfill({
           status: 503,
@@ -115,9 +116,9 @@ async function tracePage(
             code: 0,
             data: {
               data: {
-                env: [{ value: "local", count: 1 }],
-                scene: [{ value: "review", count: 1 }],
-                username: [{ value: "reviewer", count: 1 }],
+                env: [{ value: "local", count }],
+                scene: [{ value: "review", count }],
+                username: [{ value: "reviewer", count }],
                 tags: [],
               },
               meta: { complete: true, environmentFacetsComplete: true },
@@ -129,8 +130,7 @@ async function tracePage(
     spaceId: "space-a",
     agent: "Codex",
     agent_uuid: "agent",
-    from,
-    to,
+    ...(rolling ? { range: "3h" } : { from, to }),
     scene: "review",
     username: "reviewer",
     query_traceid: trace.trace_id,
@@ -182,20 +182,39 @@ function expectScopedFacetRequest(
   expect(facet).not.toHaveProperty("limit")
 }
 
-async function openEnvironment(page: Page, language = "en-US") {
+async function openFacet(
+  page: Page,
+  dimension: "environment" | "username",
+  language = "en-US"
+) {
   const more = page.getByRole("button", {
     name: uiText(language, "traceFilters.more"),
     exact: true,
   })
-  const environment = page.getByRole("button", {
-    name: uiText(language, "traceFilters.environment"),
+  const picker = page.getByRole("button", {
+    name: uiText(language, `traceFilters.${dimension}`),
     exact: true,
   })
   // Closing Radix content remains visible during its exit animation. The
-  // trigger state identifies whether its environment picker can be opened.
+  // trigger state identifies whether its facet picker can be opened.
   if ((await more.getAttribute("aria-expanded")) !== "true") await more.click()
   await expect(more).toHaveAttribute("aria-expanded", "true")
-  await environment.click()
+  await picker.click()
+  return picker
+}
+
+async function closeFacet(page: Page, picker: Locator) {
+  // Radix restores focus after the closing layer unmounts. Until then it still
+  // handles Escape, even though its trigger already reports aria-expanded=false.
+  await page.keyboard.press("Escape")
+  await expect(picker).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(
+    page.getByRole("button", {
+      name: uiText("en-US", "traceFilters.more"),
+      exact: true,
+    })
+  ).toBeFocused()
 }
 
 for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
@@ -213,9 +232,12 @@ for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
         )
       const subtotal = uiText(
         language,
-        "metrics.framework.knownSubtotal"
+        "metrics.framework.knownSubtotal_other"
       ).replace("{{tokens}}", "120")
       const coverage = uiText(language, "nativeSpanUsage.reportedCalls_other")
+        .replace("{{reported}}", "10")
+        .replace("{{total}}", "11")
+      const partial = uiText(language, "nativeSpanUsage.partialCoverage")
         .replace("{{reported}}", "10")
         .replace("{{total}}", "11")
       if (theme === "dark")
@@ -224,8 +246,9 @@ for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
       await expect(
         fixture.row.getByRole("cell", { name: "local", exact: true })
       ).toBeVisible()
-      await expect(fixture.row).toContainText(subtotal)
-      await expect(fixture.row).toContainText(coverage)
+      await expect(fixture.row).toContainText(partial)
+      await expect(fixture.row).not.toContainText(coverage)
+      await expect(fixture.row).not.toContainText(subtotal)
       await expect(fixture.row).not.toContainText("prod")
       await expect(fixture.row).not.toContainText("999")
       await expect(fixture.row.locator("[data-cost-summary]")).toHaveCount(0)
@@ -233,21 +256,31 @@ for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
       expect(
         await fixture.row
           .getByRole("cell")
-          .filter({ hasText: subtotal })
+          .filter({ hasText: partial })
           .evaluate((element) => element.clientWidth)
-      ).toBeGreaterThanOrEqual(224)
+      ).toBeGreaterThanOrEqual(128)
       expect(
         await fixture.row.evaluate(
           (element) => element.getBoundingClientRect().height
         )
       ).toBeLessThan(200)
+      await fixture.row
+        .getByRole("button", {
+          name: uiText(language, "nativeSpanUsage.breakdown"),
+        })
+        .focus()
+      const usageDetails = page.locator('[data-slot="tooltip-content"]')
+      await expect(usageDetails).toContainText(subtotal)
+      await expect(usageDetails).toContainText(coverage)
+      await page.keyboard.press("Escape")
+      await expect(usageDetails).toBeHidden()
       expect(fixture.facets).toHaveLength(0)
       const initialList = fixture.lists.at(-1)!
       expect(initialList.fields).not.toContain("costCoverage")
       for (const field of ["environment", "usage", "reportedUsage", "coverage"])
         expect(initialList.fields).toContain(field)
 
-      await openEnvironment(page, language)
+      await openFacet(page, "environment", language)
       const option = page.getByRole("option", { name: /^local/ })
       await expect(option).toBeVisible()
       await expect(page.getByRole("option", { name: /^prod/ })).toHaveCount(0)
@@ -259,7 +292,7 @@ for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
       })
 
       await page.keyboard.press("Escape")
-      await openEnvironment(page, language)
+      await openFacet(page, "environment", language)
       await expect(option).toBeVisible()
       expect(fixture.facets).toHaveLength(1)
       await option.click()
@@ -288,7 +321,7 @@ for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
         .poll(() => fixture.lists.at(-1)?.filters)
         .toEqual([{ field: "userId", op: "=", value: "reviewer" }])
       expect(fixture.facets).toHaveLength(1)
-      await openEnvironment(page, language)
+      await openFacet(page, "environment", language)
       await expect(option).toBeVisible()
       expect(fixture.facets).toHaveLength(2)
       expect(fixture.facets[1].filters).toEqual(fixture.lists.at(-1)?.filters)
@@ -305,7 +338,7 @@ test("lazy environment failures remain visible and retry within the same scope",
 }, testInfo) => {
   const fixture = await tracePage(page, { failFacets: true })
   expect(fixture.facets).toHaveLength(0)
-  await openEnvironment(page)
+  await openFacet(page, "environment")
   await expect(page.getByRole("alert")).toContainText(
     uiText("en-US", "traceFilters.loadValuesError").replace(
       "{{label}}",
@@ -314,7 +347,9 @@ test("lazy environment failures remain visible and retry within the same scope",
   )
   expect(fixture.facets).toHaveLength(1)
   expectScopedFacetRequest(fixture.facets[0], fixture.lists.at(-1)!)
-  await expect(fixture.row).toContainText("Known subtotal: 120 tokens")
+  await expect(fixture.row).toContainText(
+    /120 tokens.*Known subtotal.*10\/11 reported/
+  )
   await page.screenshot({
     animations: "disabled",
     path: testInfo.outputPath("native-environment-error.png"),
@@ -332,8 +367,134 @@ test("complete canonical environment facets remain immediately usable without an
   page,
 }) => {
   const fixture = await tracePage(page, { complete: true })
-  await openEnvironment(page)
+  await openFacet(page, "environment")
   await expect(page.getByRole("option", { name: /^local/ })).toBeVisible()
   expect(fixture.facets).toHaveLength(0)
   expect(fixture.unexpected).toEqual([])
 })
+
+for (const [dimension, value] of [
+  ["environment", "local"],
+  ["username", "reviewer"],
+] as const) {
+  test(`returning to a range reloads interrupted SigNoz ${dimension} options`, async ({
+    page,
+  }) => {
+    const fixture = await tracePage(page)
+    const option = page.getByRole("option", { name: new RegExp(`^${value}`) })
+    const picker = await openFacet(page, dimension)
+    await expect(option).toContainText("(1)")
+    await closeFacet(page, picker)
+    const listCount = fixture.lists.length
+    await page
+      .getByRole("button", {
+        name: uiText("en-US", "common.refresh"),
+        exact: true,
+      })
+      .click()
+    await expect.poll(() => fixture.lists.length).toBeGreaterThan(listCount)
+
+    const facetsUrl = "**/signoz/traces/facets"
+    const release = Promise.withResolvers<void>()
+    await page.route(
+      facetsUrl,
+      async (route) => {
+        await release.promise
+        await route.fallback()
+      },
+      { times: 1 }
+    )
+    try {
+      const started = page.waitForRequest(facetsUrl)
+      await openFacet(page, dimension)
+      await started
+      await closeFacet(page, picker)
+      // The preset picker replaces its history entry. Keep the fixed range for Back.
+      await page.evaluate(() =>
+        history.pushState(history.state, "", location.href)
+      )
+      await page.getByRole("button", { name: /2026-10-.*~/ }).click()
+      await page
+        .getByRole("tab", { name: uiText("en-US", "timeFilter.quickSelect") })
+        .click()
+      await page
+        .getByRole("button", {
+          name: uiText("en-US", "timeFilter.presets.3h"),
+          exact: true,
+        })
+        .click()
+      await expect.poll(() => fixture.lists.at(-1)?.from).not.toBe(from)
+      // SigNoz drains the HTTP response after the query has been cancelled.
+      const drained = page.waitForResponse(facetsUrl)
+      release.resolve()
+      await (await drained).finished()
+      await page.goBack()
+      await expect(page).toHaveURL(
+        (url) => url.searchParams.get("from") === from
+      )
+      await openFacet(page, dimension)
+      await expect(option).toContainText("(3)")
+      expect(fixture.facets).toHaveLength(3)
+      expect(fixture.facets[2]).toEqual(fixture.facets[1])
+    } finally {
+      release.resolve()
+    }
+  })
+
+  for (const range of ["fixed", "rolling"]) {
+    test(`${range} auto-refresh keeps the SigNoz ${dimension} picker open`, async ({
+      page,
+    }) => {
+      await page.clock.install()
+      await page.addInitScript(() =>
+        localStorage.setItem("autoRefreshInterval", "30000")
+      )
+      const fixture = await tracePage(page, { rolling: range === "rolling" })
+      const label = uiText("en-US", `traceFilters.${dimension}`)
+      const picker = await openFacet(page, dimension)
+      const option = page.getByRole("option", { name: new RegExp(`^${value}`) })
+      await expect(option).toBeVisible()
+      const search = page.getByRole("combobox", {
+        name: uiText("en-US", "traceFilters.search").replace(
+          "{{label}}",
+          label
+        ),
+      })
+      await search.fill(value.slice(0, 2))
+      const initialLists = fixture.lists.length
+      const listsUrl = "**/api/v1/spaces/space-a/signoz/traces/list"
+      const releaseList = Promise.withResolvers<void>()
+      await page.route(
+        listsUrl,
+        async (route) => {
+          await releaseList.promise
+          await route.fallback()
+        },
+        { times: 1 }
+      )
+      try {
+        const refreshingList = page.waitForRequest(listsUrl)
+        await page.clock.fastForward(30_000)
+        await refreshingList
+        await expect(picker).toHaveAttribute("aria-expanded", "true")
+        await expect(option).toHaveCount(0)
+        await expect(search).toHaveValue(value.slice(0, 2))
+        await expect(search).toBeFocused()
+        expect(fixture.facets).toHaveLength(1)
+      } finally {
+        releaseList.resolve()
+      }
+      await expect
+        .poll(() => fixture.lists.length)
+        .toBeGreaterThan(initialLists)
+      await expect(picker).toHaveAttribute("aria-expanded", "true")
+      await expect.poll(() => fixture.facets.length).toBe(2)
+      await expect(option).toContainText("(2)")
+      expect(fixture.facets[1].to).toBe(fixture.lists.at(-1)?.to)
+      if (range === "rolling")
+        expect(fixture.facets[1].to).not.toBe(fixture.facets[0].to)
+      await expect(search).toHaveValue(value.slice(0, 2))
+      await expect(search).toBeFocused()
+    })
+  }
+}

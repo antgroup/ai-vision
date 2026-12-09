@@ -69,8 +69,12 @@ async function authFixture(
       })
       if (options.invitation === "expired") {
         return route.fulfill({
-          status: 410,
-          json: { code: "INVITATION_EXPIRED", message: "Invitation expired" },
+          status: 400,
+          json: {
+            code: 4000,
+            message: "INVITATION_INVALID",
+            data: { error_key: "INVITATION_INVALID" },
+          },
         })
       }
       return route.fulfill({ json: success(options.invitation) })
@@ -189,13 +193,31 @@ test("login preserves credentials after an error, sends CSRF, and redirects afte
   await expect(passwordField).toHaveValue(password)
   await page
     .getByRole("button", {
-      name: uiText("en-US", "localAuth.signIn"),
+      name: uiText("en-US", "user.language"),
+      exact: true,
+    })
+    .click()
+  await page
+    .getByRole("menuitem", {
+      name: uiText("en-US", "language.ja"),
+      exact: true,
+    })
+    .click()
+  await expect(page.getByRole("alert")).toContainText(
+    uiText("ja-JP", "localAuth.errors.invalidCredentialsTitle")
+  )
+  await expect(page.getByRole("alert")).toContainText(
+    uiText("ja-JP", "localAuth.errors.invalidCredentials")
+  )
+  await page
+    .getByRole("button", {
+      name: uiText("ja-JP", "localAuth.signIn"),
       exact: true,
     })
     .click()
   await expect(
     page.getByRole("button", {
-      name: uiText("en-US", "localAuth.processing"),
+      name: uiText("ja-JP", "localAuth.processing"),
       exact: true,
     })
   ).toBeDisabled()
@@ -212,6 +234,85 @@ test("login preserves credentials after an error, sends CSRF, and redirects afte
   expect(fixture.csrfRequests).toBeGreaterThan(0)
   expect(fixture.unexpected).toEqual([])
 })
+
+test("an interrupted login shows a localized error after changing language", async ({
+  page,
+}, testInfo) => {
+  await prepare(page)
+  await authFixture(page)
+  await page.route("**/api/v1/auth/login", (route) => route.abort("failed"))
+  await page.goto("/login")
+  await page
+    .getByLabel(uiText("en-US", "localAuth.fields.email"), { exact: true })
+    .fill(email)
+  await page
+    .getByLabel(uiText("en-US", "localAuth.fields.password"), { exact: true })
+    .fill(password)
+  await page
+    .getByRole("button", {
+      name: uiText("en-US", "localAuth.signIn"),
+      exact: true,
+    })
+    .click()
+  const alert = page.getByRole("alert")
+  await expect(alert).toContainText(
+    uiText("en-US", "localAuth.errors.requestFailed")
+  )
+  await page
+    .getByRole("button", {
+      name: uiText("en-US", "user.language"),
+      exact: true,
+    })
+    .click()
+  await page
+    .getByRole("menuitem", {
+      name: uiText("en-US", "language.ja"),
+      exact: true,
+    })
+    .click()
+  await expect(alert).toContainText(
+    uiText("ja-JP", "localAuth.errors.operationFailed")
+  )
+  await expect(alert).toContainText(
+    uiText("ja-JP", "localAuth.errors.requestFailed")
+  )
+  await expect(alert).not.toContainText("Failed to fetch")
+  await alert.screenshot({
+    path: testInfo.outputPath("login-network-error-ja-JP.png"),
+  })
+})
+
+for (const { route, pagePath, title, message } of [
+  {
+    route: "**/api/v1/auth/csrf",
+    pagePath: "/login",
+    title: "operationFailed",
+    message: "authUnavailable",
+  },
+  {
+    route: "**/api/v1/invitations/check",
+    pagePath: `/invitations/accept?token=${invitationToken}`,
+    title: "inviteLoadTitle",
+    message: "requestFailed",
+  },
+]) {
+  test(`auth initialization localizes an interrupted ${route} request`, async ({
+    page,
+  }) => {
+    await prepare(page, "ja-JP")
+    await authFixture(page)
+    await page.route(route, (request) => request.abort("failed"))
+    await page.goto(pagePath)
+    const alert = page.getByRole("alert")
+    await expect(alert).toContainText(
+      uiText("ja-JP", `localAuth.errors.${title}`)
+    )
+    await expect(alert).toContainText(
+      uiText("ja-JP", `localAuth.errors.${message}`)
+    )
+    await expect(alert).not.toContainText("Failed to fetch")
+  })
+}
 
 test("password reveal remains keyboard operable and localized in a narrow dark screen", async ({
   page,
@@ -447,17 +548,21 @@ test("a mismatched invited identity returns through login without accepting as t
   expect(fixture.unexpected).toEqual([])
 })
 
-test("an expired invitation explains the failure and cannot submit acceptance", async ({
-  page,
-}) => {
-  await prepare(page)
-  const fixture = await authFixture(page, { invitation: "expired" })
-  await page.goto(`/invitations/accept?token=${invitationToken}`)
-  await expect(page.getByRole("alert")).toContainText(
-    uiText("en-US", "localAuth.errors.inviteLoadTitle")
-  )
-  await expect(page.getByRole("alert")).toContainText("Invitation expired")
-  await expect(page.locator('form button[type="submit"]')).toBeDisabled()
-  expect(fixture.writes).toEqual([])
-  expect(fixture.unexpected).toEqual([])
-})
+for (const locale of ["zh-CN", "en-US", "ja-JP"]) {
+  test(`an expired invitation shows the localized error in ${locale}`, async ({
+    page,
+  }) => {
+    await prepare(page, locale)
+    const fixture = await authFixture(page, { invitation: "expired" })
+    await page.goto(`/invitations/accept?token=${invitationToken}`)
+    await expect(page.getByRole("alert")).toContainText(
+      uiText(locale, "localAuth.errors.inviteLoadTitle")
+    )
+    await expect(page.getByRole("alert")).toContainText(
+      uiText(locale, "localAuth.errors.invalidInvite")
+    )
+    await expect(page.locator('form button[type="submit"]')).toBeDisabled()
+    expect(fixture.writes).toEqual([])
+    expect(fixture.unexpected).toEqual([])
+  })
+}

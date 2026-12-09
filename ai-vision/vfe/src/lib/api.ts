@@ -5,6 +5,7 @@ let isRedirecting = false
 
 type RequestOptions = RequestInit & {
   skipAuthRedirect?: boolean
+  skipAuthRefresh?: boolean
 }
 
 type TokenRefreshResult =
@@ -34,19 +35,29 @@ export class ApiBusinessError extends Error {
   code: number | string
   statusCode?: number
   data?: unknown
+  retryAfter?: string | null
 
   constructor(
     code: number | string,
     message: string,
     statusCode?: number,
-    data?: unknown
+    data?: unknown,
+    retryAfter?: string | null
   ) {
     super(message || `API business error: code ${code}`)
     this.name = "ApiBusinessError"
     this.code = code
     this.statusCode = statusCode
     this.data = data
+    this.retryAfter = retryAfter
   }
+}
+
+export function isSpaceAccessDenied(error: Error): boolean {
+  return (
+    ("statusCode" in error && error.statusCode === 403) ||
+    (error instanceof ApiBusinessError && Number(error.code) === 3002)
+  )
 }
 
 export function throwOnApiError<
@@ -71,6 +82,33 @@ function csrfToken(): string {
       .find((part) => part.startsWith("csrftoken="))
       ?.slice("csrftoken=".length) ?? ""
   )
+}
+
+let csrfBootstrapInFlight: Promise<string> | null = null
+
+export function ensureCsrfToken(): Promise<string> {
+  const current = csrfToken()
+  if (current) return Promise.resolve(current)
+  if (csrfBootstrapInFlight) return csrfBootstrapInFlight
+
+  const pending = fetch(`${API_BASE}/auth/csrf`, {
+    credentials: "include",
+    headers: { Accept: "application/json" },
+  })
+    .then((response) => {
+      if (!response.ok) {
+        throw new Error(`CSRF initialization failed: HTTP ${response.status}`)
+      }
+      const token = csrfToken()
+      if (!token) throw new Error("CSRF initialization did not set a token")
+      return token
+    })
+    .finally(() => {
+      if (csrfBootstrapInFlight === pending) csrfBootstrapInFlight = null
+    })
+
+  csrfBootstrapInFlight = pending
+  return pending
 }
 
 // Single-flight refresh. A page load fires several panel/list requests at
@@ -135,7 +173,11 @@ export async function fetchWithSession(
   path: string,
   options: RequestOptions = {}
 ): Promise<Response> {
-  const { skipAuthRedirect = false, ...requestOptions } = options
+  const {
+    skipAuthRedirect = false,
+    skipAuthRefresh = false,
+    ...requestOptions
+  } = options
   const send = () => {
     const headers = new Headers(requestOptions.headers)
     if (!headers.has("Content-Type"))
@@ -156,7 +198,7 @@ export async function fetchWithSession(
   }
   let response = await send()
 
-  if (response.status === 401) {
+  if (response.status === 401 && !skipAuthRefresh) {
     requestOptions.signal?.throwIfAborted()
     const refreshResult = await refreshAccessToken()
     requestOptions.signal?.throwIfAborted()
@@ -198,7 +240,8 @@ async function readJsonResponse<T>(response: Response): Promise<T> {
             body.code ?? response.status,
             body.message,
             response.status,
-            body.data
+            body.data,
+            response.headers.get("Retry-After")
           )
         }
       } catch (e) {

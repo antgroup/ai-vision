@@ -23,6 +23,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     useEffect: () => {},
     useLayoutEffect: () => {},
     useRef: () => ({ current: null }),
+    useId: () => "fixture-read",
   }
   const modules: Record<string, unknown> = {
     react: { ...react, default: react },
@@ -36,7 +37,10 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     },
     "@/i18n": { isChineseLocale: () => false },
     "@tanstack/react-query": {
-      useQueryClient: () => ({ removeQueries: () => {} }),
+      useQueryClient: () => ({
+        getQueryData: () => undefined,
+        removeQueries: () => {},
+      }),
       useQuery: () => ({ isLoading: false, error: null, refetch: () => {} }),
     },
     "react-markdown": { default: "markdown" },
@@ -95,6 +99,10 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
   modules["./TraceDocumentPreviews"] =
     modules["@/components/traces/shared/TraceDocumentPreviews"]
   const actualModules: Record<string, string> = {
+    "@/components/traces/shared/TraceDisplaySwitch":
+      "components/traces/shared/TraceDisplaySwitch.tsx",
+    "@/agents/traces/useTraceListRefresh":
+      "agents/traces/useTraceListRefresh.ts",
     "./DshSpanDetails": "components/traces-otel/DshSpanDetails.tsx",
     "@/agents/lib/agent-display": "agents/lib/agent-display.ts",
     "./TraceOverviewExcerpt": "components/traces-otel/TraceOverviewExcerpt.tsx",
@@ -222,6 +230,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
       "components/traces/shared/traceUserInput.ts",
     "./spanContent": "components/traces-otel/spanContent.ts",
     "./spanContent.ts": "components/traces-otel/spanContent.ts",
+    "@/components/traces-otel/spanContent":
+      "components/traces-otel/spanContent.ts",
     "./spanFilters": "components/traces-otel/spanFilters.ts",
     "./spanCostFilter": "components/traces-otel/spanCostFilter.ts",
     "../../features/model-pricing/currency":
@@ -283,6 +293,9 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./spanUsage": "components/traces-otel/spanUsage.ts",
     "./spanKind": "components/traces-otel/spanKind.ts",
     "./traceUsage": "components/traces-otel/traceUsage.ts",
+    "./CompactTraceUsage": "components/traces-otel/CompactTraceUsage.tsx",
+    "@/components/traces-otel/CompactTraceUsage":
+      "components/traces-otel/CompactTraceUsage.tsx",
     "@/components/traces-otel/traceUsage":
       "components/traces-otel/traceUsage.ts",
     "@/lib/clipboard": "lib/clipboard.ts",
@@ -308,12 +321,21 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
       "components/traces/shared/traceMediaOutput.ts",
     "./traceMediaProjection":
       "components/traces/shared/traceMediaProjection.ts",
+    "./TraceImageCard": "components/traces/shared/TraceImageCard.tsx",
+    "./tracePreviewFileName":
+      "components/traces/shared/tracePreviewFileName.ts",
     "./traceMediaText": "components/traces/shared/traceMediaText.ts",
     "./traceEnhancedVisibility":
       "components/traces/shared/traceEnhancedVisibility.ts",
     "../../traces/shared/longJsonString":
       "components/traces/shared/longJsonString.ts",
     "./traceJson": "components/traces/shared/traceJson.ts",
+    "./hermesTurnNotes": "components/traces/shared/hermesTurnNotes.ts",
+    "./hermesTurnNotes.ts": "components/traces/shared/hermesTurnNotes.ts",
+    "../traces/shared/hermesTurnNotes.ts":
+      "components/traces/shared/hermesTurnNotes.ts",
+    "@/components/traces/shared/hermesTurnNotes":
+      "components/traces/shared/hermesTurnNotes.ts",
     "@/components/traces/shared/traceMediaProjection":
       "components/traces/shared/traceMediaProjection.ts",
     "@/components/traces/shared/traceExport":
@@ -323,12 +345,14 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./traceJson.ts": "components/traces/shared/traceJson.ts",
     "./traceIntegrity.ts": "components/traces/shared/traceIntegrity.ts",
     "@/components/traces/ShareDialog": "components/traces/ShareDialog.tsx",
+    "./shared/shareExpiration": "components/traces/shared/shareExpiration.ts",
     "@/lib/formatters": "lib/formatters.ts",
     "./builtinDiagnoserPolicy": "components/diagnose/builtinDiagnoserPolicy.ts",
     "./diagnosisRunLabels": "components/diagnose/diagnosisRunLabels.ts",
   }
   const shells = new Set([
     "lucide-react",
+    "@/components/diagnose/TraceDiagnosisHistory",
     "@/components/product-guide/DemoControls",
     "./DashboardCost",
     "@/components/traces/shared/TraceUserInputSummary",
@@ -363,6 +387,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     if (name.startsWith("@/components/ui/") || shells.has(name)) return shell
     if (
       name === "clsx" ||
+      name === "zod" ||
       name === "tailwind-merge" ||
       name.startsWith("@codemirror/") ||
       name === "@lezer/highlight"

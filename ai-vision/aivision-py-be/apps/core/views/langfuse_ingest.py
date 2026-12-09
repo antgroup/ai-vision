@@ -13,6 +13,7 @@ from django.http import HttpResponse
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
 )
+from opentelemetry.proto.trace.v1.trace_pb2 import Status
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 
@@ -27,6 +28,7 @@ from apps.core.trace_query.semantics.sdk_metadata import (
     OTLP_SDK_LANGUAGE,
     langfuse_metadata_is_json,
 )
+from apps.core.trace_query.semantics.skill_recognition import HERMES_RELAY_SKILL_VIEW
 from apps.core.trace_query.semantics.usage import STANDARD, normalize_usage
 from apps.core.trace_query.config import resolve_configured_agent_product
 from apps.core.trace_query.routing import get_trace_datasource
@@ -649,7 +651,104 @@ def _normalize_billing_metadata(attributes):
             _set_missing_attribute(attributes, target, source=key, string_value=value)
 
 
-def _normalize_langfuse_span(span):
+def _relay_json_object(raw):
+    for _ in range(2):
+        if not isinstance(raw, str):
+            break
+        try:
+            raw = json.loads(raw)
+        except (ValueError, RecursionError):
+            return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _relay_skill_name(value):
+    if (
+        isinstance(value, str)
+        and 0 < len(value) <= 256
+        and value.strip() == value
+        and value.isprintable()
+        and value not in {"[REDACTED]", "[TRUNCATED]"}
+    ):
+        return value
+    return None
+
+
+def _normalize_hermes_skill_view(span):
+    attributes = span.attributes
+    _set_missing_attribute(
+        attributes, "gen_ai.span.kind", source=_OI_SPAN_KIND, string_value="TOOL",
+    )
+    _set_missing_attribute(
+        attributes, "agentic.skill.invocation.source",
+        source=HERMES_RELAY_SKILL_VIEW, string_value=HERMES_RELAY_SKILL_VIEW,
+    )
+    arguments = _relay_json_object(_string_attribute(attributes, _OI_INPUT_VALUE))
+    requested_name = _relay_skill_name(arguments.get("name"))
+    if not requested_name:
+        return
+    file_path = arguments.get("file_path")
+    if file_path is not None and not isinstance(file_path, str):
+        return
+
+    result = {}
+    result_source = "span.status"
+    for key in ("nemo_relay.end.output", "nemo_relay.end.data", _OI_OUTPUT_VALUE):
+        reported = _relay_json_object(_string_attribute(attributes, key))
+        if isinstance(reported.get("success"), bool):
+            result, result_source = reported, key
+            break
+    if result.get("success") is False or span.status.code == Status.STATUS_CODE_ERROR:
+        outcome = "error"
+    elif result.get("success") is True:
+        outcome = "success"
+    else:
+        return
+
+    normalized_result = {"status": outcome}
+    for key in ("content", "error"):
+        if isinstance(result.get(key), str):
+            normalized_result[key] = result[key]
+    _set_missing_attribute(
+        attributes, "gen_ai.tool.call.result", source=result_source,
+        string_value=json.dumps(normalized_result),
+    )
+
+    reported_name = _relay_skill_name(result.get("name"))
+    if file_path:
+        if not reported_name or result.get("file") != file_path or len(file_path) > 1024:
+            return
+        file_path = file_path.removeprefix("./")
+        if (
+            not file_path.isprintable()
+            or file_path.startswith("~")
+            or any(char in file_path for char in "\\:")
+            or any(part in {"", ".", "..", "[REDACTED]", "[TRUNCATED]"} for part in file_path.split("/"))
+        ):
+            return
+        fields = {
+            "gen_ai.skill.name": reported_name,
+            "gen_ai.skill.resource.name": file_path,
+            "agentic.skill.file.action": "read",
+        }
+    elif "file" not in result:
+        fields = {
+            "agentic.tool.type": "skill",
+            "agentic.tool.name": reported_name or requested_name,
+            "agentic.tool.raw_name": "skill_view",
+        }
+        if reported_name and reported_name != requested_name:
+            _set_missing_attribute(
+                attributes, "agentic.skill.requested_name",
+                source=_OI_INPUT_VALUE, string_value=requested_name,
+            )
+    else:
+        return
+    for key, value in fields.items():
+        _set_missing_attribute(attributes, key, source=result_source, string_value=value)
+
+
+def _normalize_langfuse_span(span, *, hermes_relay=False):
     obs_type = _string_attribute(span.attributes, _TYPE_ATTRIBUTE)
     oi_type = (_string_attribute(span.attributes, _OI_SPAN_KIND) or "").strip().lower()
     normalized_type = (obs_type or oi_type).strip().lower()
@@ -715,6 +814,12 @@ def _normalize_langfuse_span(span):
         if obs_type
         else _string_attribute(span.attributes, _OI_TOOL_NAME)
     )
+    tool_name_source = "span.name" if obs_type else _OI_TOOL_NAME
+    if hermes_relay and not obs_type and oi_type == "tool":
+        if not tool_name and span.name == "skill_view":
+            tool_name, tool_name_source = span.name, "span.name"
+        if tool_name == "skill_view":
+            _normalize_hermes_skill_view(span)
     if normalized_type == "tool" and tool_name:
         _set_missing_attribute(
             span.attributes,
@@ -727,7 +832,7 @@ def _normalize_langfuse_span(span):
                 _set_missing_attribute(
                     span.attributes,
                     target,
-                    source="span.name" if obs_type else _OI_TOOL_NAME,
+                    source=tool_name_source,
                     string_value=tool_name,
                 )
         for source, target in (
@@ -823,6 +928,11 @@ def normalize_langfuse_otlp_payload(
         resource_attributes = resource_spans.resource.attributes
         _remove_provenance(resource_attributes)
         sdk_language = _string_attribute(resource_attributes, "telemetry.sdk.language")
+        hermes_relay = (
+            agent is not None
+            and agent.agent_product.casefold() == "hermes"
+            and _string_attribute(resource_attributes, "service.name") == "hermes-agent"
+        )
         if agent_product:
             # The supported storage image indexes this legacy resource key and
             # otherwise defaults a plain SDK resource to Codex. Stamp only the
@@ -842,7 +952,7 @@ def normalize_langfuse_otlp_payload(
                 ):
                     if value:
                         _set_attribute(span.attributes, key, string_value=value)
-                _normalize_langfuse_span(span)
+                _normalize_langfuse_span(span, hermes_relay=hermes_relay)
                 _normalize_guardrails_span(span)
 
     normalized = request.SerializeToString()
@@ -948,10 +1058,14 @@ class LangfuseOtelTraceView(APIView):
             logger.exception("Langfuse OTLP compatibility upstream request failed")
             return _json_response("OTLP upstream unavailable", 502)
 
-        return HttpResponse(
+        response = HttpResponse(
             upstream_response.content,
             status=upstream_response.status_code,
             content_type=upstream_response.headers.get(
                 "Content-Type", "application/x-protobuf"
             ),
         )
+        retry_after = upstream_response.headers.get("Retry-After", "")
+        if upstream_response.status_code == 503 and retry_after.isascii() and retry_after.isdecimal():
+            response["Retry-After"] = retry_after
+        return response

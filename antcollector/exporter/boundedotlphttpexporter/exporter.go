@@ -1,4 +1,5 @@
-// Package boundedotlphttpexporter bounds gateway requests after trace batching.
+// Package boundedotlphttpexporter isolates authenticated scopes and bounds
+// Trace requests after gateway batching.
 package boundedotlphttpexporter
 
 import (
@@ -10,6 +11,7 @@ import (
 	"go.opentelemetry.io/collector/consumer/consumererror"
 	"go.opentelemetry.io/collector/exporter"
 	"go.opentelemetry.io/collector/exporter/otlphttpexporter"
+	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"go.uber.org/zap"
@@ -30,7 +32,13 @@ func NewFactory() exporter.Factory {
 			}
 			return &tracesExporter{Traces: next, encoding: cfg.(*otlphttpexporter.Config).Encoding, maxBytes: maxTraceRequestBytes, logger: set.Logger}, nil
 		}, base.TracesExporterStability()),
-		exporter.WithLogs(base.CreateLogsExporter, base.LogsExporterStability()),
+		exporter.WithLogs(func(ctx context.Context, set exporter.CreateSettings, cfg component.Config) (exporter.Logs, error) {
+			next, err := base.CreateLogsExporter(ctx, set, cfg)
+			if err != nil {
+				return nil, err
+			}
+			return &logsExporter{Logs: next, logger: set.Logger}, nil
+		}, base.LogsExporterStability()),
 		exporter.WithMetrics(base.CreateMetricsExporter, base.MetricsExporterStability()),
 	)
 }
@@ -87,7 +95,9 @@ func (e *tracesExporter) ConsumeTraces(ctx context.Context, td ptrace.Traces) er
 			retryErrors = append(retryErrors, err)
 		}
 	}
-	send(td)
+	for _, part := range tracesByScope(td) {
+		send(part)
+	}
 	if rejected.SpanCount() > 0 && e.logger != nil {
 		e.logger.Warn("Trace spans permanently rejected during bounded export", zap.Int("rejected_spans", rejected.SpanCount()))
 	}
@@ -99,6 +109,55 @@ func (e *tracesExporter) ConsumeTraces(ctx context.Context, td ptrace.Traces) er
 		return consumererror.NewPermanent(consumererror.NewTraces(errors.Join(permanentErrors...), rejected))
 	}
 	return nil
+}
+
+type logsExporter struct {
+	exporter.Logs
+	logger *zap.Logger
+}
+
+func (e *logsExporter) ConsumeLogs(ctx context.Context, ld plog.Logs) error {
+	parts := logsByScope(ld)
+	if len(parts) == 1 {
+		return e.Logs.ConsumeLogs(ctx, ld)
+	}
+	retryable, rejected := plog.NewLogs(), plog.NewLogs()
+	var retryErrors, permanentErrors []error
+	for _, part := range parts {
+		err := e.Logs.ConsumeLogs(ctx, part)
+		if err == nil {
+			continue
+		}
+		failed := part
+		var partial consumererror.Logs
+		if errors.As(err, &partial) {
+			failed = partial.Data()
+		}
+		if consumererror.IsPermanent(err) {
+			appendLogs(rejected, failed)
+			permanentErrors = append(permanentErrors, err)
+		} else {
+			appendLogs(retryable, failed)
+			retryErrors = append(retryErrors, err)
+		}
+	}
+	if rejected.LogRecordCount() > 0 && e.logger != nil {
+		e.logger.Warn("Log records permanently rejected during scoped export", zap.Int("rejected_records", rejected.LogRecordCount()))
+	}
+	if retryable.LogRecordCount() > 0 {
+		return consumererror.NewLogs(errors.Join(retryErrors...), retryable)
+	}
+	if rejected.LogRecordCount() > 0 {
+		return consumererror.NewPermanent(consumererror.NewLogs(errors.Join(permanentErrors...), rejected))
+	}
+	return nil
+}
+
+func appendLogs(destination, source plog.Logs) {
+	resources := source.ResourceLogs()
+	for i := 0; i < resources.Len(); i++ {
+		resources.At(i).CopyTo(destination.ResourceLogs().AppendEmpty())
+	}
 }
 
 func appendTraces(destination, source ptrace.Traces) {

@@ -1,6 +1,7 @@
 import json
 import re
 import time
+from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Any
@@ -13,10 +14,16 @@ from agentlens.domain.diagnosis_record import (
     normalize_record_datetime,
 )
 from agentlens.domain.enums import ExecutionStatus, ReviewStatus, TargetType, Verdict
-from agentlens.domain.errors import ExternalUnavailable
+from agentlens.domain.errors import ExternalUnavailable, NotFound
+from agentlens.domain.trace_source import (
+    SOURCE_REFS_ATTRIBUTE,
+    NativeTraceSource,
+    encode_source_refs,
+)
 from agentlens.infra.antcollector import AntcollectorClient
 from agentlens.infra.signoz.client import SignozClient, SignozQueryError
 from agentlens.infra.signoz.dialect import ColumnDialect, FlatColumnDialect
+from agentlens.service.trace_deletion import NativeTraceDeletion
 
 
 def _strip_prefix(row: dict[str, Any]) -> dict[str, Any]:
@@ -26,6 +33,8 @@ def _strip_prefix(row: dict[str, Any]) -> dict[str, Any]:
 
 def _dict_from_record(r: DiagnosisRecord) -> dict[str, Any]:
     d = asdict(r)
+    if r.source is None:
+        d.pop("source")
     snapshot = d.get("trace_snapshot") or {}
     context = snapshot.pop("context", None)
     if isinstance(context, dict) and context:
@@ -75,7 +84,7 @@ def _promoted_attributes(record: dict[str, Any]) -> dict[str, Any]:
     from agentlens.domain.diagnosis_record import DiagnosisResult, derive_summary, derive_verdict
 
     result = DiagnosisResult(metrics=metrics, execution=execution)
-    return {
+    attributes = {
         # Collector 按 span 属性 space_id 关联到遥测库 space_id 列。
         "space_id": str(record.get("space_uuid") or ""),
         "uuid": str(record.get("uuid", "")),
@@ -96,6 +105,11 @@ def _promoted_attributes(record: dict[str, Any]) -> dict[str, Any]:
         "diagnosed_at": record.get("diagnosed_at") or "",
         "target_created_at": _promoted_target_created_at(record.get("target_created_at")),
     }
+    if "source" in record:
+        attributes[SOURCE_REFS_ATTRIBUTE] = encode_source_refs(
+            [NativeTraceSource(**record["source"])]
+        )
+    return attributes
 
 
 def _legacy_result_metric(result: Any, *, legacy_summary: str) -> Metric:
@@ -212,11 +226,50 @@ def _record_from_row(row: dict[str, Any]) -> DiagnosisRecord:
         exp_ver_id=str(d.get("exp_ver_id") or ""),
         model=str(d.get("model") or ""),
         space_uuid=str(d.get("space_uuid") or ""),
+        source=NativeTraceSource(**d["source"]) if "source" in d else None,
     )
     # Attempt is envelope metadata, not a Domain field.
     rec._attempt = stripped.get("attempt", d.get("attempt", 0))  # type: ignore[attr-defined]
     rec._period = stripped.get("period")  # type: ignore[attr-defined]
     return rec
+
+
+def _history_record(row, check_identities, trace_id, space_uuid):
+    """Verify the winning canonical detail against its envelope and the authorized check."""
+    if any(row.get(key) not in (None, "", space_uuid) for key in ("space_id", "span_space")):
+        return None
+    try:
+        record = _record_from_row(row)
+        identity = (
+            record.job_uuid,
+            record.task_uuid,
+            int(record._attempt or 0),
+            record.diagnoser_uuid,
+        )
+        if (
+            identity not in check_identities
+            or record.target_type != TargetType.TRACE
+            or record.target_id != trace_id
+            or record.space_uuid not in ("", space_uuid)
+            or not _SAFE_ID.fullmatch(record.uuid)
+            or any(
+                row.get("attributes." + key) != getattr(record, key)
+                for key in (
+                    "uuid",
+                    "job_uuid",
+                    "task_uuid",
+                    "diagnoser_uuid",
+                    "target_id",
+                    "target_type",
+                    "verdict",
+                )
+            )
+        ):
+            return None
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError):
+        # A missing or invalid canonical body cannot open standard detail.
+        return None
+    return identity, record
 
 
 def _list_item_from_row(row: dict[str, Any]) -> DiagnosisRecordListItem:
@@ -477,11 +530,13 @@ class DiagnosisRecordStore:
         *,
         table: str,
         dialect: ColumnDialect | None = None,
+        trace_deletion: NativeTraceDeletion | None = None,
     ) -> None:
         self.reader = reader
         self.writer = writer
         self.table = table
         self.dialect = dialect or FlatColumnDialect()
+        self.trace_deletion = trace_deletion
 
     def _c(self, name: str) -> str:
         return self.dialect.col(name)
@@ -571,6 +626,53 @@ class DiagnosisRecordStore:
 
     def _order_by_period_desc(self) -> str:
         return f" ORDER BY {self._c('period')} DESC"
+
+    def trace_history_records(self, check_identities, *, trace_id: str, space_uuid: str) -> dict:
+        """Latest visible Record per authorized (Job, Task, attempt, Diagnoser) identity."""
+        task_uuids = sorted({identity[1] for identity in check_identities})
+        if not task_uuids:
+            return {}
+        parameters = {f"task_{i}": value for i, value in enumerate(task_uuids)}
+        tasks = ", ".join(":" + key for key in parameters)
+        parameters.update(trace_id=trace_id, space_uuid=space_uuid)
+        where = self._detail_where(parameters)
+        uuid = self._c("attributes.uuid")
+        space = self._c("space_id")
+        candidates = (
+            f"SELECT {uuid} FROM {self.table} WHERE {where} "
+            f"AND {self._c('attributes.task_uuid')} IN ({tasks}) "
+            f"AND {self._c('attributes.target_type')} = 'trace' "
+            f"AND {self._c('attributes.target_id')} = :trace_id "
+            f"AND ({space} = :space_uuid OR {space} IS NULL OR {space} = '')"
+        )
+        # A UUID link opens the global latest detail version, even when that
+        # version no longer matches the original task, trace, or recorded Space.
+        attempt = self.dialect.int_col("attributes.attempt")
+        period = self._c("period")
+        span_space = self.dialect.nullable_text_col("attributes.space_id")
+        versions = (
+            # Preserve the detail envelope, including absent legacy attributes.
+            f"SELECT *, {span_space} AS span_space, "
+            f"RANK() OVER (PARTITION BY {uuid} ORDER BY {self._detail_order()}) AS version_rank, "
+            f"COUNT(*) OVER (PARTITION BY {uuid}, {attempt}, {period}) AS version_count "
+            f"FROM {self.table} WHERE {where} AND {uuid} IN ({candidates})"
+        )
+        rows = self.reader.query(
+            f"SELECT * FROM ({versions}) versions WHERE version_rank = 1 AND version_count = 1 "
+            "AND (space_id = :space_uuid OR space_id IS NULL OR space_id = '') "
+            "AND (span_space = :space_uuid OR span_space IS NULL OR span_space = '')",
+            parameters=parameters,
+        )
+        matches = {}
+        for row in rows:
+            match = _history_record(row, check_identities, trace_id, space_uuid)
+            if match is None:
+                continue
+            identity, record = match
+            rank = (_datetime_rank(row["period"]), record.uuid)
+            if identity not in matches or matches[identity][0] < rank:
+                matches[identity] = (rank, record)
+        return {identity: record for identity, (_, record) in matches.items()}
 
     def query_trace_records(
         self,
@@ -778,22 +880,26 @@ class DiagnosisRecordStore:
         rows = self.reader.query(sql)
         return _dedup_latest([_record_from_row(r) for r in rows])
 
-    def get_record(self, uuid: str) -> DiagnosisRecord | None:
-        end = datetime.now().isoformat(timespec="microseconds")
-        start = (datetime.now() - timedelta(days=90)).strftime("%Y-%m-%d %H:%M:%S")
-        parameters = {"record_uuid": _esc(uuid)}
-        uuid_col = self._c("attributes.uuid")
-        where = [
-            *self._base_where(parameters=parameters),
-            f"{uuid_col} = :record_uuid",
-            self.dialect.time_ge("period", _esc(start, _SAFE_TS)),
-            self.dialect.time_lt("period", _esc(end, _SAFE_VERSION_TS)),
+    def _record_detail_window(self) -> list[str]:
+        now = datetime.now()
+        start = (now - timedelta(days=90)).strftime("%Y-%m-%d %H:%M:%S")
+        return [
+            self.dialect.time_ge("period", start),
+            self.dialect.time_lt("period", now.isoformat(timespec="microseconds")),
         ]
-        attempt_col = self.dialect.int_col("attributes.attempt")
-        sql = (
-            self._select_all(where)
-            + f" ORDER BY {attempt_col} DESC, {self._c('period')} DESC LIMIT 1"
+
+    def _detail_where(self, parameters):
+        return " AND ".join(
+            [*self._base_where(parameters=parameters), *self._record_detail_window()]
         )
+
+    def _detail_order(self):
+        return f"{self.dialect.int_col('attributes.attempt')} DESC, {self._c('period')} DESC"
+
+    def get_record(self, uuid: str) -> DiagnosisRecord | None:
+        parameters = {"record_uuid": _esc(uuid)}
+        where = [self._detail_where(parameters), f"{self._c('attributes.uuid')} = :record_uuid"]
+        sql = self._select_all(where) + f" ORDER BY {self._detail_order()} LIMIT 1"
         rows = self.reader.query(sql, parameters=parameters)
         if not rows:
             return None
@@ -829,6 +935,8 @@ class DiagnosisRecordStore:
         return _record_from_row(rows[0]) if rows else None
 
     def write_record(self, record: DiagnosisRecord, *, attempt: int = 0) -> str:
+        if self.trace_deletion:
+            self.trace_deletion.gate.check_publication()
         d = _dict_from_record(record)
         d["attempt"] = attempt
         self.writer.write_span(
@@ -848,6 +956,30 @@ class DiagnosisRecordStore:
         poll_interval_seconds: float = _RECORD_VISIBILITY_POLL_INTERVAL_SECONDS,
     ) -> DiagnosisRecord | None:
         """Write one feedback version and wait until SigNoz returns it."""
+        deletion = self.trace_deletion
+        admission = (
+            deletion.writers(record.space_uuid, [record.source] if record.source else [])
+            if deletion is not None and record.space_uuid
+            else nullcontext()
+        )
+        with admission:
+            if deletion is not None and self.get_record(record.uuid) is None:
+                raise NotFound("diagnosis record source deleted")
+            return self._write_feedback_version(
+                record,
+                attempt=attempt,
+                visibility_timeout_seconds=visibility_timeout_seconds,
+                poll_interval_seconds=poll_interval_seconds,
+            )
+
+    def _write_feedback_version(
+        self,
+        record: DiagnosisRecord,
+        *,
+        attempt: int,
+        visibility_timeout_seconds: float,
+        poll_interval_seconds: float,
+    ) -> DiagnosisRecord | None:
         self.write_record(record, attempt=attempt)
         try:
             flushed = self.writer.force_flush(

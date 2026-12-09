@@ -1,5 +1,6 @@
 """Read-model modes, contract validation and idempotent canonical projection."""
 from copy import deepcopy
+import hashlib
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -7,6 +8,7 @@ from django.test import SimpleTestCase, override_settings
 
 from apps.core.tests.test_native_query import trace
 from apps.core.trace_query.native_query import NativeTraceWindow
+from apps.core.trace_query.semantics.observations import project_trace
 from apps.core.trace_query.signoz.provider import SignozTraceProvider
 from apps.core.trace_query.signoz.read_model import CONTRACT, projection_context, query_read_model
 from apps.core.trace_query.signoz.read_model_projection import ProjectionDeferred, build_projection, project_batch
@@ -204,6 +206,107 @@ class ReadModelTests(SimpleTestCase):
         self.assertEqual(payload['row']['coverage'], NativeTraceWindow([{'traceId': snapshot['trace_id'], 'spans': snapshot['spans']}], project_id='space').rows[0]['coverage'])
         self.assertEqual(payload['source_revision'], 3)
 
+    def test_model_operation_usage_is_filterable_in_raw_and_projected_traces(self):
+        for operation, kind, has_usage, expected in (
+            ('chat', None, True, 150),
+            ('generate_content', None, True, 150),
+            ('realtime_inference', None, True, 150),
+            ('generate_content', 'CHAIN', True, 150),
+            ('realtime_inference', 'LLM', True, 150),
+            ('generate_content', None, False, None),
+            ('realtime_inference', 'LLM', False, None),
+            ('execute_tool', None, True, None),
+            ('custom_operation', None, True, None),
+        ):
+            with self.subTest(operation=operation, kind=kind, has_usage=has_usage):
+                snapshot = self.snapshot()
+                attributes = {'gen_ai.operation.name': operation}
+                if has_usage:
+                    attributes.update({'gen_ai.usage.input_tokens': 120, 'gen_ai.usage.output_tokens': 30})
+                if kind:
+                    attributes['gen_ai.span.kind'] = kind
+                snapshot['spans'][0]['attributes'] = attributes
+                raw = NativeTraceWindow([{'traceId': snapshot['trace_id'], 'spans': snapshot['spans']}], project_id='space')
+                summary = build_projection(snapshot, space_id='space', prices=[])['row']
+                for window in (raw, NativeTraceWindow.from_summary_rows([summary])):
+                    for field in ('total_tokens', 'attributes.gen_ai.usage.total_tokens'):
+                        self.assertEqual(window.list({'fields': [field]})['data'], [{field: expected}])
+                        result = window.list({'filters': [{'field': field, 'op': '>=', 'value': 100}]})
+                        self.assertEqual(result['meta']['totalItems'], int(expected == 150))
+
+    def test_operation_only_usage_does_not_make_legacy_cost_attributable(self):
+        for operation in ('generate_content', 'realtime_inference'):
+            for kind, mode, expected_cost in (
+                (None, None, None), ('CHAIN', None, None), ('LLM', None, '0.125'),
+                (None, 'pay_as_you_go', '0.125'), (None, 'subscription', None),
+            ):
+                with self.subTest(operation=operation, kind=kind, mode=mode):
+                    snapshot = self.snapshot()
+                    attrs = {'gen_ai.operation.name': operation, 'gen_ai.usage.input_tokens': 120,
+                             'gen_ai.usage.output_tokens': 30, 'gen_ai.usage.total_cost': '0.125'}
+                    if kind:
+                        attrs['gen_ai.span.kind'] = kind
+                    if mode:
+                        attrs['aivision.billing.mode'] = mode
+                    snapshot['spans'][0]['attributes'] = attrs
+                    row = build_projection(snapshot, space_id='space', prices=[])['row']
+                    self.assertEqual(row['usage']['total'], 150)
+                    self.assertEqual(row['usage']['cost']['total'], expected_cost)
+                    self.assertEqual(row['usage']['costCoverage']['knownSubtotal'], expected_cost)
+                    detail = {'traceId': snapshot['trace_id'], 'spans': snapshot['spans']}
+                    full = project_trace(detail, project_id='space', prices=[])
+                    snapshot['spans'][0]['outline_pricing_evidence'] = 'complete'
+                    outline = project_trace({**detail, 'view': 'outline'}, project_id='space', prices=[])
+                    self.assertEqual(outline['usage'], full['usage'])
+                    if expected_cost is None:
+                        cost = full['observations'][0]['usage']['cost']
+                        self.assertEqual(cost['reportedCost']['total'], '0.125')
+
+    def test_mixed_reported_cost_matches_raw_and_persisted_pricing(self):
+        snapshot = self.snapshot()
+        snapshot["spans"][0]["attributes"].update({
+            "langfuse.observation.cost_details": {"input": "0.01"},
+            "gen_ai.usage.output_cost": "0.03",
+        })
+        detail = {"traceId": snapshot["trace_id"], "spans": snapshot["spans"]}
+        raw = NativeTraceWindow([detail], project_id="space", prices=[])
+        row = build_projection(snapshot, space_id="space", prices=[])["row"]
+        persisted = NativeTraceWindow.from_summary_rows([row], include_metrics=True)
+        for window in (raw, persisted):
+            usage = window.rows[0]["usage"]
+            self.assertEqual(usage["cost"]["total"], "0.04")
+            self.assertEqual(usage["costCoverage"]["knownSubtotal"], "0.04")
+            self.assertEqual(window.metrics({})["costCoverage"]["knownSubtotal"], "0.04")
+        self.assertEqual(row["_pricingInventoryV1"][0]["values"]["knownSubtotal"], "40000000000")
+
+    def test_projection_context_rejects_summaries_with_old_usage(self):
+        for context in (
+            b'{"prices":[],"semantics":"native-trace-summary-v22-otel-skill-load-tags"}',
+            b'{"prices":[],"semantics":"native-trace-summary-v23-model-operation-usage"}',
+        ):
+            with self.subTest(context=context):
+                self.payload["meta"]["projection_context"] = hashlib.sha256(context).hexdigest()
+                with self.assertRaises(TraceQueryServiceError) as error:
+                    query_read_model(self.provider, self.query)
+                self.assertEqual(error.exception.code, 3035)
+
+    def test_previously_billable_native_model_decisions_keep_pricing(self):
+        for kind, has_usage, expected_cost in (
+            (None, True, '0.125'), ('DECISION', True, '0.125'),
+            ('CHAIN', True, None), ('DECISION', False, None),
+        ):
+            with self.subTest(kind=kind, has_usage=has_usage):
+                snapshot = self.snapshot()
+                attrs = {'gen_ai.operation.name': 'generate_content', 'gen_ai.request.model': 'fixture',
+                         'agentic.decision.type': 'model_routing', 'gen_ai.usage.total_cost': '0.125'}
+                if kind:
+                    attrs['gen_ai.span.kind'] = kind
+                if has_usage:
+                    attrs.update({'gen_ai.usage.input_tokens': 120, 'gen_ai.usage.output_tokens': 30})
+                snapshot['spans'][0]['attributes'] = attrs
+                row = build_projection(snapshot, space_id='space', prices=[])['row']
+                self.assertEqual(row['usage']['cost']['total'], expected_cost)
+
     def test_large_root_content_keeps_metadata_and_preview_without_claiming_full_content(self):
         snapshot = self.snapshot()
         snapshot['spans'][0]['attributes']['langfuse.trace.input'] = 'x' * (17 << 20) + 'END'
@@ -347,6 +450,38 @@ class ReadModelTests(SimpleTestCase):
         self.assertNotEqual(sent['projection_context'], old_context)
         self.assertEqual(sent['limit'], 7)
         self.assertEqual(sent['projection_context'], projection_context([]))
+
+    def test_skill_evidence_upgrade_rejects_and_reprojects_old_tags(self):
+        import hashlib
+        import json
+        old_context = hashlib.sha256(
+            b'{"prices":[],"semantics":"native-trace-summary-v19-final-and-wrapped-skill-read-tags"}'
+        ).hexdigest()
+        self.payload['meta']['projection_context'] = old_context
+        with self.assertRaises(TraceQueryServiceError) as error:
+            query_read_model(self.provider, self.query)
+        self.assertEqual(error.exception.code, 3035)
+
+        snapshot = self.snapshot()
+        root = snapshot['spans'][0]
+        child = {**root, 'span_id': 'entry', 'parent_span_id': root['span_id'],
+                 'status': {'code': 'OK'}, 'attributes': {
+                     'gen_ai.span.kind': 'TOOL', 'gen_ai.tool.call.name': 'bash',
+                     'gen_ai.tool.call.arguments': json.dumps({
+                         'command': "set -e; sh -c 'set -e; cat skills/deploy/SKILL.md'",
+                     }),
+                     'gen_ai.tool.call.result': '[REDACTED]',
+                 }}
+        snapshot.update(spans=[root, child], span_count=2)
+        client = Mock()
+        client.get.return_value = {'supported': True, 'data': []}
+        project_batch(client, space_id='space', prices=[])
+        updated = build_projection(snapshot, space_id='space', prices=[])
+        self.assertNotEqual(updated['projection_context'], old_context)
+        self.assertEqual(client.get.call_args.kwargs['params']['projection_context'], updated['projection_context'])
+        self.assertEqual(updated['tags'], [])
+        child['attributes']['gen_ai.tool.call.result'] = '{"exit_code":0}'
+        self.assertEqual(build_projection(snapshot, space_id='space', prices=[])['tags'], ['skill:deploy'])
 
     def test_caption_projection_preserves_original_io_and_full_search_body(self):
         import json

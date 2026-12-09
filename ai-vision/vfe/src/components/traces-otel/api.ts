@@ -65,7 +65,7 @@ function traceRoutePrefix(sourceSystem?: NativeTraceSourceSystem): string {
 
 export interface NativeTraceListParams {
   fields: string[]
-  purpose?: "diagnosis_input"
+  purpose?: "diagnosis_input" | "session_members"
   page?: number
   limit?: number
   from?: string
@@ -138,14 +138,15 @@ export interface NativeTraceIOBatchResponse {
 
 export function fetchNativeTraceIOBatch(
   spaceId: string,
-  params: NativeTraceIOBatchParams
+  params: NativeTraceIOBatchParams,
+  signal?: AbortSignal
 ) {
   const { sourceSystem, ...payload } = params
   const prefix = traceRoutePrefix(sourceSystem)
   return api
     .post<
       ApiResponse<NativeTraceIOBatchResponse>
-    >(`/spaces/${spaceId}/${prefix}/traces/io`, payload)
+    >(`/spaces/${spaceId}/${prefix}/traces/io`, payload, { signal })
     .then(throwOnApiError)
 }
 
@@ -159,6 +160,8 @@ export function fetchNativeTraceDetail(
     to?: string
     detail?: "0" | "1"
     mediaView?: boolean
+    allowOutline?: boolean
+    smallPreview?: boolean
     sourceSystem?: NativeTraceSourceSystem
     signal?: AbortSignal
   }
@@ -172,10 +175,12 @@ export function fetchNativeTraceDetail(
   if (params?.to) searchParams.set("to", params.to)
   if (params?.detail) searchParams.set("detail", params.detail)
   if (params?.mediaView) searchParams.set("media_view", "1")
+  if (params?.allowOutline) searchParams.set("allow_outline", "1")
+  if (params?.smallPreview) searchParams.set("small_preview", "1")
   const qs = searchParams.toString() ? `?${searchParams.toString()}` : ""
   return api.get<ApiResponse<NativeTraceDetailResponse>>(
     `/spaces/${spaceId}/${prefix}/trace/${traceId}/detail${qs}`,
-    { signal: params?.signal }
+    { signal: params?.signal, cache: "no-store" }
   )
 }
 
@@ -226,6 +231,7 @@ export function fetchNativeSessionDetail(
     to?: string
     sessionSemantics?: "canonical-trace-v1"
     sourceSystem?: NativeTraceSourceSystem
+    signal?: AbortSignal
   }
 ) {
   const prefix = traceRoutePrefix(params?.sourceSystem)
@@ -239,7 +245,8 @@ export function fetchNativeSessionDetail(
     searchParams.set("session_semantics", params.sessionSemantics)
   const qs = searchParams.toString() ? `?${searchParams.toString()}` : ""
   return api.get<ApiResponse<NativeSessionDetailResponse>>(
-    `/spaces/${spaceId}/${prefix}/session/${sessionId}/detail${qs}`
+    `/spaces/${spaceId}/${prefix}/session/${sessionId}/detail${qs}`,
+    { signal: params?.signal, cache: "no-store" }
   )
 }
 
@@ -259,14 +266,15 @@ export interface NativeSessionIOBatchResponse {
 
 export function fetchNativeSessionIOBatch(
   spaceId: string,
-  params: NativeSessionIOBatchParams
+  params: NativeSessionIOBatchParams,
+  signal?: AbortSignal
 ) {
   const { sourceSystem, ...payload } = params
   const prefix = traceRoutePrefix(sourceSystem)
   return api
     .post<
       ApiResponse<NativeSessionIOBatchResponse>
-    >(`/spaces/${spaceId}/${prefix}/sessions/io`, payload)
+    >(`/spaces/${spaceId}/${prefix}/sessions/io`, payload, { signal })
     .then(throwOnApiError)
 }
 
@@ -297,13 +305,14 @@ export interface NativeUsageItem {
 
 export function fetchNativeSessionUsageBatch(
   spaceId: string,
-  params: NativeSessionIOBatchParams
+  params: NativeSessionIOBatchParams,
+  signal?: AbortSignal
 ) {
   const { sourceSystem, ...payload } = params
   return api
     .post<
       ApiResponse<{ data: NativeUsageItem[] }>
-    >(`/spaces/${spaceId}/${traceRoutePrefix(sourceSystem)}/sessions/usage`, payload)
+    >(`/spaces/${spaceId}/${traceRoutePrefix(sourceSystem)}/sessions/usage`, payload, { signal })
     .then(throwOnApiError)
 }
 
@@ -312,6 +321,8 @@ export interface NativeSpanBatchParams {
   from?: string
   to?: string
   agent_product?: string
+  agent_uuid?: string | null
+  skillRelations?: boolean
   sourceSystem?: NativeTraceSourceSystem
 }
 
@@ -322,13 +333,16 @@ export interface NativeSpanBatchResponse {
 export function fetchNativeSpanBatch(
   spaceId: string,
   traceId: string,
-  params: NativeSpanBatchParams
+  params: NativeSpanBatchParams,
+  signal?: AbortSignal
 ) {
-  const { sourceSystem, ...payload } = params
+  const { sourceSystem, skillRelations, ...payload } = params
   const prefix = traceRoutePrefix(sourceSystem)
+  const query = skillRelations ? "?lookup=direct&view=skill_relations" : ""
   return api.post<ApiResponse<NativeSpanBatchResponse>>(
-    `/spaces/${spaceId}/${prefix}/trace/${traceId}/spans/list`,
-    payload
+    `/spaces/${spaceId}/${prefix}/trace/${traceId}/spans/list${query}`,
+    payload,
+    { signal }
   )
 }
 
@@ -340,6 +354,7 @@ export function fetchNativeSpanDetail(
     agentProduct?: string
     agentUuid?: string | null
     mediaView?: boolean
+    direct?: boolean
     from?: string
     to?: string
     sourceSystem?: NativeTraceSourceSystem
@@ -351,6 +366,7 @@ export function fetchNativeSpanDetail(
     searchParams.set("agent_product", params.agentProduct)
   if (params?.agentUuid) searchParams.set("agent_uuid", params.agentUuid)
   if (params?.mediaView) searchParams.set("media_view", "1")
+  if (params?.direct) searchParams.set("lookup", "direct")
   if (params?.from) searchParams.set("from", params.from)
   if (params?.to) searchParams.set("to", params.to)
   const qs = searchParams.toString() ? `?${searchParams.toString()}` : ""

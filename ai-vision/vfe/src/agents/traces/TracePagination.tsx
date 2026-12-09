@@ -23,6 +23,8 @@ export function TracePagination({
   page,
   totalPages,
   totalItems,
+  totalIncomplete = false,
+  canGoNext = page < totalPages,
   limit,
   setPage,
   setLimit,
@@ -31,6 +33,8 @@ export function TracePagination({
   page: number
   totalPages: number
   totalItems: number
+  totalIncomplete?: boolean
+  canGoNext?: boolean
   limit: number
   setPage: (page: number) => void
   setLimit: (limit: number) => void
@@ -58,7 +62,9 @@ export function TracePagination({
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 pt-4">
       <span className="mr-2 hidden text-sm whitespace-nowrap text-muted-foreground sm:inline">
-        {t("common.total", { count: totalItems })}
+        {t(totalIncomplete ? "traceSearch.incompleteTotal" : "common.total", {
+          count: totalItems,
+        })}
       </span>
       <Pagination
         className="mx-0 w-auto max-w-full shrink-0"
@@ -109,17 +115,17 @@ export function TracePagination({
             <PaginationNext
               href="#"
               aria-label={t("common.next")}
-              aria-disabled={page >= totalPages}
-              tabIndex={page >= totalPages ? -1 : undefined}
+              aria-disabled={!canGoNext}
+              tabIndex={canGoNext ? undefined : -1}
               text=""
               size="icon"
               onClick={(e) => {
                 e.preventDefault()
-                if (page < totalPages) setPage(page + 1)
+                if (canGoNext) setPage(page + 1)
               }}
               className={cn(
                 "size-8 p-0! sm:size-9",
-                page >= totalPages && "pointer-events-none opacity-50"
+                !canGoNext && "pointer-events-none opacity-50"
               )}
             />
           </PaginationItem>

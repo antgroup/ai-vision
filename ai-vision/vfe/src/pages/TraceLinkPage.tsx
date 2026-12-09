@@ -1,14 +1,15 @@
 import { useTranslation } from "react-i18next"
 import { useMemo } from "react"
-import { useNavigate, useSearchParams } from "react-router-dom"
-import { useQuery } from "@tanstack/react-query"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
-import { api } from "@/lib/api"
-import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useLinkTheme } from "@/hooks/use-link-theme"
 import { TraceDetailPanel } from "@/components/traces-lf"
 import { NativeTraceDetail } from "@/components/traces-otel/NativeTraceDetail"
+import { SignedLinkMessage } from "@/components/traces/shared/SignedLinkMessage"
+import {
+  isInvalidSignedLinkError,
+  useSignedLinkQuery,
+} from "@/components/traces/shared/signedLink"
 import { TraceLinkShell } from "@/components/traces/shared/TraceLinkShell"
 import type { LangfuseTraceDetail } from "@/agents/types/langfuse"
 import type { NativeTraceDetailResponse } from "@/components/traces-otel/types"
@@ -72,41 +73,17 @@ function TraceLinkLoading({ embedded }: { embedded: boolean }) {
   )
 }
 
-function TraceLinkMessage({
-  title,
-  message,
-  onClose,
-}: {
-  title: string
-  message: string
-  onClose?: () => void
-}) {
-  const { t } = useTranslation()
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-6">
-      <div className="w-full max-w-xl rounded-lg border bg-card p-6 text-center shadow-sm">
-        <h1 className="text-lg font-semibold text-foreground">{title}</h1>
-        <p className="mt-2 text-sm text-muted-foreground">{message}</p>
-        {onClose ? (
-          <div className="mt-4">
-            <Button variant="outline" onClick={onClose}>
-              {t("common.close")}
-            </Button>
-          </div>
-        ) : null}
-      </div>
-    </div>
-  )
+export default function TraceLinkPage() {
+  return <TraceLinkVisit key={useLocation().key} />
 }
 
-export default function TraceLinkPage() {
+function TraceLinkVisit() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const payload = searchParams.get("payload") || ""
   const sig = searchParams.get("sig") || ""
   const embedded = searchParams.get("embed") === "1"
-  useLinkTheme(searchParams.get("theme"))
 
   const queryString = useMemo(() => {
     const params = new URLSearchParams()
@@ -115,16 +92,9 @@ export default function TraceLinkPage() {
     return params.toString()
   }, [payload, sig])
 
-  const { data, isLoading } = useQuery({
-    queryKey: ["traceLinkDetail", payload, sig],
-    queryFn: () =>
-      api.get<ApiResponse<TraceLinkDetailResponse>>(
-        `/trace-link/detail?${queryString}`,
-        { skipAuthRedirect: true }
-      ),
-    enabled: !!payload && !!sig,
-    retry: false,
-  })
+  const { data, error, isLoading, refetch } = useSignedLinkQuery<
+    ApiResponse<TraceLinkDetailResponse>
+  >(payload && sig ? `/trace-link/detail?${queryString}` : null)
 
   const detail = isSuccess<TraceLinkDetailResponse>(data) ? data.data : null
   const trace = detail?.trace ?? null
@@ -143,7 +113,7 @@ export default function TraceLinkPage() {
 
   if (!payload || !sig) {
     return (
-      <TraceLinkMessage
+      <SignedLinkMessage
         title={t("linkPage.invalidTitle")}
         message={t("linkPage.missingSignature")}
       />
@@ -155,10 +125,14 @@ export default function TraceLinkPage() {
   }
 
   if (!detail || !trace) {
+    const invalid = isInvalidSignedLinkError(error)
     return (
-      <TraceLinkMessage
+      <SignedLinkMessage
         title={t("linkPage.failedTitle")}
-        message={data?.message || t("linkPage.invalidDescription")}
+        message={t(
+          invalid ? "linkPage.invalidDescription" : "linkPage.retryDescription"
+        )}
+        onRetry={invalid ? undefined : () => void refetch()}
         onClose={handleClose}
       />
     )

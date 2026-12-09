@@ -40,7 +40,8 @@ export async function listRecords(
     offset?: number
     sort_by?: "target_created_at" | "diagnosed_at"
     sort_order?: "asc" | "desc"
-  }
+  },
+  signal?: AbortSignal
 ): Promise<{ items: DiagnosisRecordListItemDTO[]; total: number }> {
   const qs = new URLSearchParams()
   if (params?.verdict) qs.set("verdict", params.verdict)
@@ -72,16 +73,21 @@ export async function listRecords(
   const qstr = qs.toString()
   const res = await api.get<
     Envelope<{ items: DiagnosisRecordListItemDTO[]; total: number }>
-  >(`${base(spaceId)}/records${qstr ? `?${qstr}` : ""}`)
+  >(`${base(spaceId)}/records${qstr ? `?${qstr}` : ""}`, {
+    cache: "no-store",
+    signal,
+  })
   return res.data
 }
 
 export async function getRecord(
   spaceId: string,
-  uuid: string
+  uuid: string,
+  options?: Pick<RequestInit, "cache" | "signal">
 ): Promise<DiagnosisRecordDTO> {
   const res = await api.get<Envelope<DiagnosisRecordDTO>>(
-    `${base(spaceId)}/records/${uuid}`
+    `${base(spaceId)}/records/${uuid}`,
+    options
   )
   return res.data
 }

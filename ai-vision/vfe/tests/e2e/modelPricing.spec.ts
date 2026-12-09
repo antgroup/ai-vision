@@ -4,6 +4,7 @@ import type {
   CostCoverage,
   PricingCatalogSource,
 } from "../../src/features/model-pricing/types"
+import { localVersionObservation } from "./version.fixtures"
 
 // Controlled API fixtures; these checks do not contact models.dev or a telemetry service.
 const rates = {
@@ -115,6 +116,8 @@ async function pricingPage(
     const path = url.pathname
     const ok = (data: unknown) =>
       route.fulfill({ json: { code: 0, message: "success", data } })
+    if (path === "/api/v1/version" && request.method() === "GET")
+      return ok(localVersionObservation)
     if (path === "/api/v1/auth/me" || path === "/api/v1/user/me")
       return ok({
         user_uuid: "reviewer",
@@ -1764,16 +1767,16 @@ for (const missing of ["provider", "model"] as const) {
         exact: true,
       })
       .click()
+    const chooseAlias = dialog.getByRole("button", {
+      name: uiText(language, "modelPricing.search.alias"),
+      exact: true,
+    })
+    await expect(chooseAlias).toBeEnabled()
     expect(fixture.searches.at(-1)?.searchParams.get("provider")).toBe("openai")
     expect(fixture.searches.at(-1)?.searchParams.get("model")).toBe(
       "catalog-model"
     )
-    await dialog
-      .getByRole("button", {
-        name: uiText(language, "modelPricing.search.alias"),
-        exact: true,
-      })
-      .click()
+    await chooseAlias.click()
     const form = page.getByRole("dialog")
     await expect(form.locator("#pricing-provider")).toHaveValue("openai")
     await expect(form.locator("#pricing-model")).toHaveValue("catalog-model")

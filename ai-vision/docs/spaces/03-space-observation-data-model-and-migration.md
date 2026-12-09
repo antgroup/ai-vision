@@ -148,6 +148,7 @@
 从 Langfuse 获取到 PK/SK 后，按以下规则存储：
 
 - `public_key`：直接存储 Langfuse 返回的 public key
+- `upstream_api_key_id`：保存 Langfuse 返回的 API Key ID，用于轮换时吊销旧 Key
 - `secret_hash = sha256(secret_key)`：用于 Basic Auth 鉴权比对
 - `secret_ciphertext`：对 secret_key 使用应用密钥或 KMS 加密后的密文，用于受控回显和运维恢复
 - Basic Auth 编码格式：`base64(public_key:secret_key)`，与 Langfuse 原生 Basic Auth 一致
@@ -156,9 +157,12 @@
 
 重新生成 Key 时：
 
-1. 通过 `CredentialProvider.regenerate_credential()` 在 Langfuse 创建新 API Key 并吊销旧 Key
-2. 更新 `SpaceObservationCredential` 中的 `public_key`、`secret_hash`、`secret_ciphertext`、`rotated_at`
-3. 旧 Key 在 Langfuse 侧和 AIVision 侧同时失效
+1. 通过 `CredentialProvider` 在 Langfuse 创建新 API Key
+2. 在一个事务中更新 `SpaceObservationCredential` 和 READ `DataSource`，同时写入旧 Key 的 pending 清理记录并提交，确保新 Key 和恢复状态先持久化
+3. 提交成功后吊销旧 Key，避免旧 Key 已吊销但数据库回滚
+4. 如果旧 Key 吊销失败且确认旧 Key 仍存在，恢复原凭证和 `DataSource` 并删除新 Key；清理任务在发送 DELETE 前必须先把清理记录标记为 `status=2`（已发起吊销），此后即使删除或列表校验结果未知，也不再允许恢复旧 Key，而是保留新 Key 并继续重试
+5. 事务回滚或提交结果未知时按持久化状态对账：已提交则继续吊销旧 Key；未提交则清理新 Key；无法确认时保留 `ObservationUpstreamKeyCleanup` 记录，便于后续清理
+6. 新 Key 创建响应缺少 ID 时按 public key 反查；仍无法解析时回滚本地凭证变更，但按 endpoint、upstream project 和 public key 持久化清理记录。重试任务先解析 ID，再执行 DELETE 和列表校验
 
 ## 3. 状态机设计
 

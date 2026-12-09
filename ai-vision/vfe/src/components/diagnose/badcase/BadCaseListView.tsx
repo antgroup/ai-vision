@@ -2,8 +2,8 @@ import {
   historicalExperimentFilter,
   historicalExperimentOptions,
 } from "./historicalExperimentFilter"
-import { useMemo, useState } from "react"
-import { useSearchParams } from "react-router-dom"
+import { useId, useMemo, useState } from "react"
+import { Navigate, useLocation, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { useQuery } from "@tanstack/react-query"
 import {
@@ -110,6 +110,7 @@ export function BadCaseListView({
   refreshTick,
 }: BadCaseListViewProps) {
   const { t } = useTranslation()
+  const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const { currentSpace } = useSpace()
   const { currentAgent } = useAgent()
@@ -117,6 +118,7 @@ export function BadCaseListView({
 
   const spaceId = currentSpace?.id ?? ""
   const agentUuid = currentAgent?.uuid ?? ""
+  const recordsReadId = useId()
 
   const [keywordDraft, setKeywordDraft] = useState("")
   const [sortField, setSortField] = useState<SortField>("detectedAt")
@@ -202,8 +204,16 @@ export function BadCaseListView({
 
   const requestedDiagnoserFilter = searchParams.get("diagnoser")
   const diagnoserFilter = requestedDiagnoserFilter ?? ALL_VALUE
-  const page = Number(searchParams.get("page") ?? "1")
-  const limit = Number(searchParams.get("limit") ?? "10")
+  const requestedPage = Number(searchParams.get("page") ?? 1)
+  const requestedLimit = Number(searchParams.get("limit") ?? 10)
+  const page =
+    Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1
+  const limit =
+    Number.isInteger(requestedLimit) &&
+    requestedLimit > 0 &&
+    requestedLimit <= 200
+      ? requestedLimit
+      : 10
   const sortBy =
     sortField === "traceTime" ? "target_created_at" : "diagnosed_at"
   // A selected Task owns the complete batch, including older source Traces.
@@ -230,26 +240,33 @@ export function BadCaseListView({
       sortBy,
       sortOrder,
       refreshTick,
+      recordsReadId,
     ],
-    queryFn: () =>
-      listRecords(spaceId, {
-        job_uuid: queryJobUuids,
-        owner_id: ownerIdParam,
-        task_uuid: taskUuid,
-        start_time: recordTimeRange?.start_time,
-        end_time: recordTimeRange?.end_time,
-        verdict: verdictParam,
-        review_status: statusFilter === ALL_VALUE ? undefined : statusFilter,
-        diagnoser_uuid:
-          diagnoserFilter === ALL_VALUE ? undefined : diagnoserFilter,
-        exp_ver_id:
-          selectedExperimentIds.length > 0 ? selectedExperimentIds : undefined,
-        keyword: keyword || undefined,
-        limit,
-        offset: (page - 1) * limit,
-        sort_by: sortBy,
-        sort_order: sortOrder,
-      }),
+    queryFn: ({ signal }) =>
+      listRecords(
+        spaceId,
+        {
+          job_uuid: queryJobUuids,
+          owner_id: ownerIdParam,
+          task_uuid: taskUuid,
+          start_time: recordTimeRange?.start_time,
+          end_time: recordTimeRange?.end_time,
+          verdict: verdictParam,
+          review_status: statusFilter === ALL_VALUE ? undefined : statusFilter,
+          diagnoser_uuid:
+            diagnoserFilter === ALL_VALUE ? undefined : diagnoserFilter,
+          exp_ver_id:
+            selectedExperimentIds.length > 0
+              ? selectedExperimentIds
+              : undefined,
+          keyword: keyword || undefined,
+          limit,
+          offset: (page - 1) * limit,
+          sort_by: sortBy,
+          sort_order: sortOrder,
+        },
+        signal
+      ),
     enabled:
       !!spaceId &&
       !!user?.user_uuid &&
@@ -258,6 +275,8 @@ export function BadCaseListView({
       datasetResolved &&
       !experimentFilter.invalid &&
       (!includesUserSharedJob || !!ownerIdParam),
+    gcTime: 0,
+    staleTime: 0,
     retry: false,
   })
 
@@ -280,10 +299,17 @@ export function BadCaseListView({
   })
   const allRecords = useMemo(
     () =>
-      recordsQuery.isError || experimentFilter.invalid
+      recordsQuery.isFetching ||
+      recordsQuery.isError ||
+      experimentFilter.invalid
         ? []
         : (recordsQuery.data?.items ?? []).map((dto) => toRecord(dto, [])),
-    [recordsQuery.data, recordsQuery.isError, experimentFilter.invalid]
+    [
+      recordsQuery.data,
+      recordsQuery.isFetching,
+      recordsQuery.isError,
+      experimentFilter.invalid,
+    ]
   )
   const diagnoserOptions = useMemo(() => {
     const names = new Map<string, string>()
@@ -296,7 +322,13 @@ export function BadCaseListView({
       ))
         names.set(definition.uuid, definition.name)
     }
-    if (!(recordsQuery.isError || experimentFilter.invalid)) {
+    if (
+      !(
+        recordsQuery.isFetching ||
+        recordsQuery.isError ||
+        experimentFilter.invalid
+      )
+    ) {
       for (const record of recordsQuery.data?.items ?? []) {
         if (record.definition_source === "task_snapshot" && record.definition)
           names.set(record.definition.uuid, record.definition.name)
@@ -309,6 +341,7 @@ export function BadCaseListView({
     frozenTaskQuery.data,
     frozenTaskQuery.isError,
     recordsQuery.data,
+    recordsQuery.isFetching,
     recordsQuery.isError,
     experimentFilter.invalid,
     requestedDiagnoserFilter,
@@ -356,7 +389,7 @@ export function BadCaseListView({
 
   const resetFilters = () => {
     const next = new URLSearchParams(searchParams)
-    next.delete("job")
+    if (!taskUuid) next.delete("job")
     next.delete("verdict")
     next.delete("status")
     next.delete("diagnoser")
@@ -379,18 +412,40 @@ export function BadCaseListView({
 
   const totalItems = recordsQuery.data?.total ?? 0
   const totalPages = Math.max(1, Math.ceil(totalItems / limit))
-  const safePage = Math.min(page, totalPages)
+  // A pending, failed or disabled query cannot establish the last page.
+  const resolvedPage =
+    recordsQuery.isEnabled &&
+    recordsQuery.isSuccess &&
+    !recordsQuery.isPlaceholderData &&
+    recordsQuery.fetchStatus === "idle"
+      ? Math.min(page, totalPages)
+      : page
+  if (requestedPage !== resolvedPage || requestedLimit !== limit) {
+    const next = new URLSearchParams(searchParams)
+    if (requestedPage !== resolvedPage) next.set("page", String(resolvedPage))
+    if (requestedLimit !== limit) next.set("limit", String(limit))
+    return (
+      <Navigate
+        replace
+        to={{ search: next.toString(), hash: location.hash }}
+        state={location.state}
+      />
+    )
+  }
   const pageItems = allRecords
 
   const hasAnyFilter =
     verdictFilter !== "bad" ||
-    (jobFilterParam !== null && jobFilterParam !== defaultJobUuid) ||
+    (!taskUuid &&
+      jobFilterParam !== null &&
+      jobFilterParam !== defaultJobUuid) ||
     statusFilter !== ALL_VALUE ||
     diagnoserFilter !== ALL_VALUE ||
     selectedExperimentIds.length > 0 ||
     keyword !== ""
   const isEmpty = totalItems === 0
   const isLoading =
+    recordsQuery.isFetching ||
     recordsQuery.isLoading ||
     frozenTaskQuery.isLoading ||
     jobsQuery.isLoading ||
@@ -463,6 +518,7 @@ export function BadCaseListView({
             value={jobUuid}
             onChange={onJobChange}
             disabled={!!taskUuid}
+            preserveAnchoredValue={!!taskUuid}
             refreshTick={refreshTick}
             groupByStatus
           />
@@ -662,7 +718,7 @@ export function BadCaseListView({
             </div>
 
             <BadCasePagination
-              page={safePage}
+              page={page}
               totalPages={totalPages}
               totalItems={totalItems}
               limit={limit}

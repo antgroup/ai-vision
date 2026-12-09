@@ -12,10 +12,8 @@ import {
 } from "../resourceScopes"
 import type { Diagnoser, JobDTO } from "../types"
 import {
-  formatTraceTimeOffset,
-  formatTraceTimeRange,
+  formatTraceDuration,
   formatNullableAbsoluteTime,
-  getFrequencyLabel,
   type JobFormData,
 } from "./jobFormModel"
 
@@ -47,53 +45,72 @@ export function JobDetailView({
   const selectedDiagnosers = form.diagnoserUuids
     .map((uuid) => diagnoserByUuid.get(uuid))
     .filter((diagnoser): diagnoser is Diagnoser => !!diagnoser)
+  const locale = i18n.resolvedLanguage ?? i18n.language
   const scheduleText =
     job.trigger_type === "manual"
-      ? "手动触发"
-      : `定时触发 · ${getFrequencyLabel(form.frequency)}`
+      ? t("diagnose.job.drawer.manual")
+      : `${t("diagnose.job.drawer.scheduled")} · ${t(
+          `diagnose.job.frequency.${form.frequency}`
+        )}`
 
   return (
     <div className="flex flex-col gap-5">
       <div className="grid grid-cols-2 gap-x-6 gap-y-3">
-        <DetailItem label="创建人">
+        <DetailItem label={t("diagnose.job.detail.creator")}>
           {resolveJobActorName(job, "creator", creatorNameMap)}
         </DetailItem>
-        <DetailItem label="创建时间" className="tabular-nums">
-          {formatNullableAbsoluteTime(job.gmt_create, i18n?.resolvedLanguage)}
+        <DetailItem
+          label={t("diagnose.job.detail.createdAt")}
+          className="tabular-nums"
+        >
+          {formatNullableAbsoluteTime(job.gmt_create, locale)}
         </DetailItem>
-        <DetailItem label="最后修改人">
+        <DetailItem label={t("diagnose.job.detail.modifiedBy")}>
           {resolveJobActorName(job, "modifier", creatorNameMap)}
         </DetailItem>
-        <DetailItem label="最后修改时间" className="tabular-nums">
-          {formatNullableAbsoluteTime(job.gmt_modified, i18n?.resolvedLanguage)}
+        <DetailItem
+          label={t("diagnose.job.detail.modifiedAt")}
+          className="tabular-nums"
+        >
+          {formatNullableAbsoluteTime(job.gmt_modified, locale)}
         </DetailItem>
       </div>
 
       {job.description ? (
         <div className="flex flex-col gap-1">
           <span className="text-xs font-medium text-muted-foreground">
-            描述
+            {t("diagnose.job.detail.description")}
           </span>
           <p className="text-sm text-foreground">{job.description}</p>
         </div>
       ) : null}
 
-      <DetailItem label="调度方式">{scheduleText}</DetailItem>
+      <DetailItem label={t("diagnose.job.detail.trigger")}>
+        {scheduleText}
+      </DetailItem>
 
       <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-        <DetailItem label="最大诊断条数">{form.maxTraceCount}</DetailItem>
-        <DetailItem label="取数时间范围">
-          {formatTraceTimeRange(form.timeRange)}
+        <DetailItem label={t("diagnose.job.drawer.maxTrace")}>
+          {form.maxTraceCount}
         </DetailItem>
-        <DetailItem label="数据延迟">
-          {formatTraceTimeOffset(form.timeOffset)}
+        <DetailItem label={t("diagnose.job.drawer.range")}>
+          {formatTraceDuration(form.timeRange, locale)}
         </DetailItem>
-        <DetailItem label="过滤条件">{form.whereFilter || "全量"}</DetailItem>
+        <DetailItem label={t("diagnose.job.drawer.delay")}>
+          {formatTraceDuration(form.timeOffset, locale)}
+        </DetailItem>
+        <DetailItem label={t("diagnose.job.drawer.filter")}>
+          {form.whereFilter.trim()
+            ? form.whereFilter
+            : t("diagnose.job.detail.allTraces")}
+        </DetailItem>
       </div>
 
       <div className="flex flex-col gap-2">
         <span className="text-xs font-medium text-muted-foreground">
-          已选诊断器（{form.diagnoserUuids.length}）
+          {t("diagnose.job.detail.selectedDiagnosers", {
+            count: form.diagnoserUuids.length,
+          })}
         </span>
         {diagnosersLoading ? (
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -115,7 +132,9 @@ export function JobDetailView({
                       : "bg-[var(--color-bg-success)] text-[var(--color-success)]"
                   )}
                 >
-                  {diagnoser.engine === "llm" ? "LLM" : "规则"}
+                  {diagnoser.engine === "llm"
+                    ? "LLM"
+                    : t("diagnose.diagnoser.engineRule")}
                 </span>
                 {diagnoser.name}
               </span>

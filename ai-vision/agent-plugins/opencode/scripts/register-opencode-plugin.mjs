@@ -80,6 +80,7 @@ export function writeJsonTransaction(updates, options = {}) {
 function pluginModule(entry) {
   if (typeof entry === 'string') return entry;
   if (Array.isArray(entry) && typeof entry[0] === 'string') return entry[0];
+  if (entry && typeof entry.package === 'string') return entry.package;
   return undefined;
 }
 
@@ -121,6 +122,28 @@ export function updatePluginConfig(path, profile, selectedEntry) {
   return config.plugin;
 }
 
+function productionConfig(config, entry, standaloneConfigPath) {
+  if (entry && standaloneConfigPath) {
+    const plugins = config.plugins ?? [];
+    if (!Array.isArray(plugins)) throw new Error('plugins must be an array');
+    return {
+      ...(config.plugin === undefined ? config : pluginConfigWithProfile(config, 'production', undefined)),
+      plugins: [
+        ...plugins.filter(plugin => managedObservabilityProfile(plugin) !== 'production'),
+        { package: entry, options: { standaloneConfigPath } },
+      ],
+    };
+  }
+  const updated = config.plugin !== undefined || entry
+    ? pluginConfigWithProfile(config, 'production', entry)
+    : { ...config };
+  if (Array.isArray(updated.plugins) && updated.plugins.some(plugin => managedObservabilityProfile(plugin) === 'production')) {
+    updated.plugins = updated.plugins.filter(plugin => managedObservabilityProfile(plugin) !== 'production');
+    if (!updated.plugins.length) delete updated.plugins;
+  }
+  return updated;
+}
+
 export function replayConfigWithSession(config, sessionDir) {
   const { enableTelemetry: _legacyEnableTelemetry, ...current } = config;
   return { ...current, captureEnabled: true, sessionDir };
@@ -151,6 +174,9 @@ function main() {
   if (profile !== 'production' && profile !== 'replay') {
     throw new Error('--profile must be production or replay');
   }
+  if (profile !== 'production' && args['standalone-config']) {
+    throw new Error('--standalone-config requires the production profile');
+  }
   const remove = args.remove === 'true';
   if (!args.config || (!remove && !args.entry)) {
     throw new Error('--config is required; --entry is also required unless --remove true is used');
@@ -176,15 +202,22 @@ function main() {
   }
 
   if (legacyConfigPath && legacyConfigPath !== configPath && existsSync(legacyConfigPath)) {
-    const legacyConfig = pluginConfigWithProfile(readJsonObject(legacyConfigPath), profile, undefined);
+    const currentLegacy = readJsonObject(legacyConfigPath);
+    const legacyConfig = profile === 'production'
+      ? productionConfig(currentLegacy)
+      : pluginConfigWithProfile(currentLegacy, profile, undefined);
     updates.push({ path: legacyConfigPath, value: legacyConfig });
   }
-  const primaryConfig = pluginConfigWithProfile(readJsonObject(configPath), profile, selectedEntry);
+  const currentConfig = readJsonObject(configPath);
+  const primaryConfig = profile === 'production'
+    ? productionConfig(currentConfig, selectedEntry, args['standalone-config'])
+    : pluginConfigWithProfile(currentConfig, profile, selectedEntry);
   updates.push({ path: configPath, value: primaryConfig });
   writeJsonTransaction(updates);
 
   console.log(`[opencode] ${remove ? 'removed' : 'registered'} ${profile} plugin${selectedEntry ? `: ${selectedEntry}` : ''}`);
-  console.log(`[opencode] managed profiles in primary config: ${primaryConfig.plugin.filter(isManagedObservabilityPlugin).length}`);
+  const entries = [primaryConfig.plugin, primaryConfig.plugins].filter(Array.isArray).flat();
+  console.log(`[opencode] managed profiles in primary config: ${entries.filter(isManagedObservabilityPlugin).length}`);
 }
 
 const invokedPath = process.argv[1] ? resolve(process.argv[1]) : undefined;

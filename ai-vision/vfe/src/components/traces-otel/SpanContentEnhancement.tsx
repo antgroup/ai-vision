@@ -8,7 +8,13 @@ import {
   type ReactNode,
 } from "react"
 import { useTranslation } from "react-i18next"
-import { ChevronDown, FileDiff, MessageSquareText, Wrench } from "lucide-react"
+import {
+  ArrowDownUp,
+  ChevronDown,
+  FileDiff,
+  MessageSquareText,
+  Wrench,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { TraceRecordControls } from "@/components/traces/shared/TraceRecordControls"
 import { TraceDocumentPreviews } from "@/components/traces/shared/TraceDocumentPreviews"
@@ -138,12 +144,14 @@ function Message({
   heading,
   description,
   initiallyExpanded = false,
+  focusOnMount = false,
   children,
 }: {
   message: ContentMessage
   heading?: string
   description?: string
   initiallyExpanded?: boolean
+  focusOnMount?: boolean
   children?: ReactNode
 }) {
   const { t } = useTranslation()
@@ -151,9 +159,11 @@ function Message({
   const [fullMessage, setFullMessage] = useState(false)
   const fullMessageId = useId()
   const contentId = useId()
-  const [expanded, setExpanded] = useState(!heading || initiallyExpanded)
+  const [expanded, setExpanded] = useState(
+    !heading || initiallyExpanded || focusOnMount
+  )
   const disclosureRef = useRef<HTMLButtonElement>(null)
-  const restoreDisclosureFocus = useRef(initiallyExpanded)
+  const restoreDisclosureFocus = useRef(focusOnMount)
   useLayoutEffect(() => {
     if (restoreDisclosureFocus.current) {
       disclosureRef.current?.focus({ preventScroll: true })
@@ -312,10 +322,13 @@ function InjectedMemoryMessages({ messages }: { messages: ContentMessage[] }) {
 function History({
   messages,
   label,
+  sort,
 }: {
   messages: ContentMessage[]
   label: string
+  sort?: { newestFirst: boolean; toggle: () => void }
 }) {
+  const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const [visible, setVisible] = useState(5)
   if (!messages.length) return null
@@ -330,7 +343,25 @@ function History({
       </summary>
       {expanded && (
         <div className="mt-3 space-y-4">
-          {messages.slice(0, visible).map((message) => (
+          {sort && messages.length > 1 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={sort.toggle}
+            >
+              <ArrowDownUp aria-hidden="true" />
+              {t(
+                sort.newestFirst
+                  ? "spanContent.showOldestInputFirst"
+                  : "spanContent.showNewestInputFirst"
+              )}
+            </Button>
+          )}
+          {(sort?.newestFirst
+            ? messages.slice(-visible).reverse()
+            : messages.slice(0, visible)
+          ).map((message) => (
             <Message key={message.index} message={message} />
           ))}
           <TraceRecordControls
@@ -465,7 +496,7 @@ export function ToolResultBody({
       resolveToolOutcome({ status: field.value }) !== model.outcome
   )
   return (
-    <div className="space-y-3">
+    <div className="trace-output space-y-3">
       {traceMediaParts(model.output) ? (
         <SpanContentExcerpt value={model.output} />
       ) : hasTextResult ? (
@@ -522,6 +553,8 @@ export function SpanContentEnhancement({
   const { t } = useTranslation()
   const active = useContext(TraceEnhancedVisibility) !== false
   const isConversation = model.kind === "conversation"
+  // The Input disclosure unmounts its history when it closes.
+  const [newestInputFirst, setNewestInputFirst] = useState(false)
   const memoryMessages =
     active && model.kind === "conversation"
       ? model.inputHistory.filter(
@@ -548,7 +581,7 @@ export function SpanContentEnhancement({
           >
             <Message
               message={model.user}
-              initiallyExpanded={focusIO === "input"}
+              focusOnMount={focusIO === "input"}
               heading={t("nativeSpanUsage.input")}
               description={t("spanContent.lastUser")}
             >
@@ -559,6 +592,10 @@ export function SpanContentEnhancement({
                   )}
                   <History
                     messages={otherInputHistory}
+                    sort={{
+                      newestFirst: newestInputFirst,
+                      toggle: () => setNewestInputFirst((value) => !value),
+                    }}
                     label={t("spanContent.inputHistory", {
                       count: otherInputHistory.length,
                     })}
@@ -568,14 +605,15 @@ export function SpanContentEnhancement({
             </Message>
           </section>
           <section
-            className="min-w-0"
+            className="trace-output min-w-0"
             data-conversation-io="output"
             aria-label={t("nativeSpanUsage.output")}
           >
             {model.latestOutput ? (
               <Message
                 message={model.latestOutput}
-                initiallyExpanded={focusIO === "output"}
+                initiallyExpanded
+                focusOnMount={focusIO === "output"}
                 heading={t("nativeSpanUsage.output")}
                 description={t("spanContent.latestOutput")}
               >

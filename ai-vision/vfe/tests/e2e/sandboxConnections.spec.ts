@@ -5,6 +5,7 @@ import type {
   InstallationDiagnostic,
   InstallationSession,
 } from "../../src/features/plugins/installationTypes"
+import { localVersionObservation } from "./version.fixtures"
 
 // Synthetic API fixtures verify browser behavior, not a deployed provider/backend.
 async function setup(
@@ -31,6 +32,7 @@ async function setup(
   let connections = initialConnections.map((connection) => ({ ...connection }))
   let installation = initialInstallation
   let enableWait = Promise.resolve()
+  let saveWait = Promise.resolve()
   let binding = {
     space_uuid: "space-a",
     connection_uuid: null as string | null,
@@ -52,6 +54,8 @@ async function setup(
         status: 404,
         json: { code: 1, data: { error_key: "SPACE_NOT_FOUND" } },
       })
+    if (path === "/api/v1/version" && method === "GET")
+      return ok(localVersionObservation)
     if (path === "/api/v1/auth/me" || path === "/api/v1/user/me")
       return ok({
         user_uuid: "reviewer",
@@ -216,17 +220,23 @@ async function setup(
       connections[0] = { ...connections[0], status: "ready" }
       return ok(connections[0])
     }
-    if (path === `${base}/sandbox-connection/sandbox-a` && method === "PATCH") {
-      const { api_key: ignored, ...safe } = request.postDataJSON()
-      void ignored
-      connections[0] = {
-        ...connections[0],
-        ...safe,
-        ...(safe.status
-          ? {}
-          : { config_revision: connections[0].config_revision + 1 }),
+    if (method === "PATCH") {
+      const index = connections.findIndex(
+        (connection) => path === `${base}/sandbox-connection/${connection.uuid}`
+      )
+      if (index >= 0) {
+        await saveWait
+        const { api_key: ignored, ...safe } = request.postDataJSON()
+        void ignored
+        connections[index] = {
+          ...connections[index],
+          ...safe,
+          ...(safe.status
+            ? {}
+            : { config_revision: connections[index].config_revision + 1 }),
+        }
+        return ok(connections[index])
       }
-      return ok(connections[0])
     }
     if (
       path === `${base}/sandbox-connection/sandbox-a` &&
@@ -247,6 +257,11 @@ async function setup(
     writes,
     unexpected,
     requests,
+    holdSave: () => {
+      const gate = Promise.withResolvers<void>()
+      saveWait = gate.promise
+      return () => gate.resolve()
+    },
     holdEnable: () => {
       let release!: () => void
       enableWait = new Promise<void>((resolve) => {
@@ -483,6 +498,99 @@ test("Plugins directory leads to Sandbox policy and OpenShell connection actions
   expect(state.writes.some((w) => w.method === "DELETE")).toBe(true)
   expect(state.unexpected).toEqual([])
 })
+
+for (const reopen of [false, true]) {
+  test(`late sandbox save refreshes the list and preserves ${reopen ? "a reopened editor" : "another editor"}`, async ({
+    page,
+  }, info) => {
+    const secondConnection = {
+      ...savedConnection,
+      uuid: "sandbox-b",
+      name: "OpenShell B",
+    }
+    const { holdSave, writes, unexpected } = await setup(
+      page,
+      true,
+      "/plugins/sandbox/openshell?spaceId=space-a",
+      [savedConnection, secondConnection],
+      "light",
+      "en-US"
+    )
+    const text = (key: string) => uiText("en-US", key)
+    const currentConnection = reopen ? savedConnection : secondConnection
+    const savedName = "Saved OpenShell A"
+    const draft = "Draft OpenShell name"
+    const dialog = page.getByRole("dialog", {
+      name: text("sandbox.editConnection"),
+    })
+    const name = dialog.getByRole("textbox", {
+      name: text("sandbox.name"),
+      exact: true,
+    })
+    const save = dialog.getByRole("button", {
+      name: text("common.save"),
+      exact: true,
+    })
+    const edit = async (connection: SandboxConnection) => {
+      await page
+        .getByRole("article")
+        .filter({
+          has: page.getByRole("heading", {
+            name: connection.name,
+            exact: true,
+          }),
+        })
+        .getByRole("button", { name: text("common.edit"), exact: true })
+        .click()
+      await expect(name).toHaveValue(connection.name)
+    }
+
+    const releaseSave = holdSave()
+    try {
+      await edit(savedConnection)
+      await name.fill(savedName)
+      await save.click()
+      await expect.poll(() => writes.length).toBe(1)
+      await dialog
+        .getByRole("button", { name: text("common.close"), exact: true })
+        .click()
+      await expect(dialog).toBeHidden()
+      await edit(currentConnection)
+      await name.fill(draft)
+    } finally {
+      releaseSave()
+    }
+
+    const savedCard = page
+      .getByTestId("sandbox-connection")
+      .getByText(savedName, { exact: true })
+    await expect(savedCard).toBeVisible()
+    if (!reopen) {
+      await page.screenshot({
+        path: info.outputPath("late-sandbox-save.png"),
+        animations: "disabled",
+      })
+    }
+    await expect(dialog).toBeVisible()
+    await expect(name).toHaveValue(draft)
+    await save.click()
+    await expect(dialog).toBeHidden()
+    await expect(
+      page.getByRole("heading", { name: draft, exact: true })
+    ).toBeVisible()
+    expect(
+      writes.map(({ method, path, body }) => [
+        method,
+        path.split("/").at(-1),
+        body.name,
+      ])
+    ).toEqual([
+      ["PATCH", savedConnection.uuid, savedName],
+      ["PATCH", currentConnection.uuid, draft],
+    ])
+    expect(unexpected).toEqual([])
+  })
+}
 
 test("read-only provider remains usable on a narrow viewport", async ({
   page,

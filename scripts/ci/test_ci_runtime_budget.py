@@ -26,23 +26,28 @@ class RuntimeBudgetTests(unittest.TestCase):
         dispatch = document.get('on', document.get(True))['workflow_dispatch']['inputs']
         self.assertNotIn('include_openshell', dispatch)
         jobs = document['jobs']
-        self.assertEqual(jobs['prepare']['if'], f"github.repository == '{PUBLIC_REPOSITORY}'")
+        self.assertIn(f"github.repository == '{PUBLIC_REPOSITORY}'", jobs['prepare']['if'])
+        self.assertIn("!inputs.recover_formal_run_id && !inputs.recover_formal_run_attempt", jobs['prepare']['if'])
         self.assertNotIn('openshell', jobs)
         self.assertNotIn('source-checks', jobs)
         self.assertIn('public-data-backend', jobs['assets']['needs'])
         self.assertNotIn('if', jobs['assets'])
         self.assertNotIn('openshell-catalog', str(jobs['assets']['steps']))
 
-    def test_only_publication_jobs_share_the_publication_queue(self):
+    def test_candidates_queue_per_ref_while_daily_readback_and_writes_share_a_queue(self):
         images, promote = workflow('release-images.yml'), workflow('promote-release.yml')
         jobs = images['jobs']
-        publishers = (jobs['publish-stable'], jobs['publish-development'], promote['jobs']['promote'])
+        publishers = (jobs['publish-stable'], jobs['recover-formal'],
+                      jobs['publish-development'], promote['jobs']['promote'])
         gates = [job['concurrency'] for job in publishers]
         self.assertTrue(all(gate == gates[0] for gate in gates))
         gate = gates[0]
-        self.assertIs(gate['cancel-in-progress'], False)
-        self.assertNotEqual(images['concurrency']['group'], gate['group'])
-        self.assertIn('github.ref', images['concurrency']['group'])
+        self.assertEqual(images['concurrency'], {'group': 'release-candidate-${{ github.ref }}', 'queue': 'max'})
+        self.assertEqual(gate, {'group': 'release-publication', 'queue': 'max'})
+        self.assertEqual(jobs['check-scheduled-daily']['concurrency'], {
+            'group': "${{ github.event_name == 'schedule' && 'release-publication' || format('release-inputs-{0}', github.run_id) }}",
+            'queue': 'max',
+        })
         self.assertNotEqual(promote.get('concurrency', {}).get('group'), gate['group'])
         for name in ('prepare', 'build-services', 'build-backend', 'manifest', 'artifact-smoke', 'personal'):
             self.assertNotEqual(jobs[name].get('concurrency', {}).get('group'), gate['group'])
@@ -112,6 +117,17 @@ class RuntimeBudgetTests(unittest.TestCase):
         self.assertIn('pnpm exec playwright test --shard=', commands)
         self.assertNotIn('pnpm test:e2e', commands)
         self.assertNotIn('pnpm build', commands)
+
+    def test_browser_shards_use_the_pinned_playwright_runtime(self):
+        browser = workflow('framework-e2e.yml')['jobs']['frontend-browser']
+        lockfile = yaml.safe_load((ROOT / 'ai-vision/vfe/pnpm-lock.yaml').read_text())
+        playwright = lockfile['importers']['.']['devDependencies']['@playwright/test']
+        version = re.escape(playwright['version'].split('(', 1)[0])
+        self.assertRegex(
+            browser.get('container', {}).get('image', ''),
+            rf'^mcr\.microsoft\.com/playwright:v{version}-noble@sha256:[a-f0-9]{{64}}$',
+        )
+        self.assertFalse(any('playwright install' in step.get('run', '') for step in browser['steps']))
 
     def test_expensive_metadata_uses_plan_but_document_contracts_always_run(self):
         job = workflow('ci.yml')['jobs']['metadata']

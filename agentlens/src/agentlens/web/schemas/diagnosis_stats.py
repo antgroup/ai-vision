@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
+from agentlens.domain.check_evidence import CheckExamples, WindowChecks
 from agentlens.web.schemas.common import LocalDateTime
 
 
@@ -66,6 +67,17 @@ class DiagnosisSelectorStats(BaseModel):
     failed_batches: int
 
 
+class WindowStatsEvidence(BaseModel):
+    job_uuid: str
+    task_uuid: str
+    attempt: int
+    owner_id: str
+    space_uuid: str
+    agent_uuid: str
+    source: tuple[str, str] | None = None
+    checks: WindowChecks
+
+
 class DiagnosisTaskStats(BaseModel):
     task_uuid: str
     time: LocalDateTime
@@ -78,10 +90,20 @@ class DiagnosisTaskStats(BaseModel):
         "legacy_current_definition"
     )
     skip_reasons: dict[str, dict[str, int]] = Field(default_factory=dict)
+    check_examples: CheckExamples | None = None
+    window_checks: WindowStatsEvidence | None = None
     selector: DiagnosisSelectorStats | None = None
     global_: DiagnosisGlobalStats = Field(alias="global", serialization_alias="global")
 
 
 class DiagnosisStatsResponse(BaseModel):
+    source_data_deleted_tasks: list[str] | None = None
     categories: list[DiagnosisCategoryDefinition]
     tasks: list[DiagnosisTaskStats] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler):
+        value = handler(self)
+        if self.source_data_deleted_tasks is None:
+            value.pop("source_data_deleted_tasks", None)
+        return value

@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -123,6 +124,7 @@ func TestImageGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := make(chan string, 12)
+	var gateClosed atomic.Bool
 	sink := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Signoz-Ingest-Key") != "runtime-smoke-internal" || r.Header.Get("Content-Encoding") != "" {
 			t.Error("exporter lost its internal key or enabled compression")
@@ -157,6 +159,20 @@ func TestImageGateway(t *testing.T) {
 			}
 		}
 		switch r.URL.Path {
+		case "/v1/trace-deletions/gate":
+			var scope map[string]string
+			if err := json.Unmarshal(body, &scope); err != nil || scope["org_id"] != "smoke-org" ||
+				scope["space_id"] != "smoke-space" || scope["agent_id"] != "smoke-agent" {
+				t.Errorf("invalid storage gate lookup: %v (%v)", scope, err)
+			}
+			if gateClosed.Load() {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"code":"source_busy"}`))
+			} else {
+				w.WriteHeader(http.StatusNotFound)
+			}
+			return
 		case "/v1/traces":
 			req := ptraceotlp.NewExportRequest()
 			if err := req.UnmarshalProto(body); err != nil {
@@ -223,6 +239,7 @@ func TestImageGateway(t *testing.T) {
 		"-e", "TZ=Asia/Shanghai",
 		"-p", "127.0.0.1::4317", "-p", "127.0.0.1::4318", "-p", "127.0.0.1::13133",
 		"-e", "AIVISION_INGEST_SECRET=runtime-smoke-secret",
+		"-e", "AIVISION_TRACE_DELETION_EPOCH=runtime-smoke",
 		"-e", "SIGNOZ_INGEST_INTERNAL_KEY=runtime-smoke-internal",
 		"-e", "SIGNOZ_INGEST_ENDPOINT=https://aiv-slim-sink:" + port}
 	if platform := os.Getenv("AIVISION_COLLECTOR_PLATFORM"); platform != "" {
@@ -329,9 +346,31 @@ func TestImageGateway(t *testing.T) {
 			t.Fatalf("missing forwarded resources: %v", want)
 		}
 	}
+	gateClosed.Store(true)
+	for _, signal := range []string{"traces", "logs"} {
+		body, _ := request(signal, "blocked-http", conn)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, httpURL+"/v1/"+signal, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/x-protobuf")
+		req.Header.Set("Authorization", validToken)
+		response, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusServiceUnavailable || response.Header.Get("Retry-After") == "" {
+			t.Fatalf("closed gate for %s: HTTP status=%d Retry-After=%q", signal, response.StatusCode, response.Header.Get("Retry-After"))
+		}
+		_, export := request(signal, "blocked-grpc", conn)
+		if err := export(metadata.AppendToOutgoingContext(ctx, "authorization", validToken)); status.Code(err) != codes.Unavailable {
+			t.Fatalf("closed gate for %s: unexpected gRPC result %v", signal, err)
+		}
+	}
 	select {
 	case event := <-events:
-		t.Fatalf("unauthorized request was forwarded: %s", event)
+		t.Fatalf("unauthorized or blocked request was forwarded: %s", event)
 	case <-time.After(1200 * time.Millisecond):
 	}
 	docker(t, "stop", "--time", "10", name)

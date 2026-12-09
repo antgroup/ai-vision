@@ -6,7 +6,8 @@
  * 底部：取消按钮（pending/dispatched 状态可点）+ 关闭
  */
 
-import { useState } from "react"
+import { Link } from "react-router-dom"
+import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Loader2, X, Trash2 } from "lucide-react"
@@ -32,6 +33,10 @@ import {
 } from "@/components/ui/dialog"
 import { DialogContent } from "@/components/dialogs/DialogContent"
 
+import { useAgent } from "@/contexts/AgentContext"
+import { ExecutionTraceLinks } from "../ExecutionTraceLinks"
+import { qualityResultsUrl } from "../qualityResultsUrl"
+import type { JobDTO } from "../types"
 import { useUser } from "@/contexts/UserContext"
 import { useSpace } from "@/contexts/SpaceContext"
 
@@ -41,29 +46,35 @@ import { TaskStatsContent } from "./TaskOutcomeContent"
 
 interface TaskDetailDialogProps {
   spaceId: string
+  job: JobDTO | null
   taskUuid: string | null
   onClose: () => void
 }
 
 export function TaskDetailDialog({
   spaceId,
+  job,
   taskUuid,
   onClose,
 }: TaskDetailDialogProps) {
   const { t, i18n } = useTranslation()
   const { user } = useUser()
   const { currentSpace } = useSpace()
+  const { currentAgent } = useAgent()
   const canManage =
     currentSpace?.id === spaceId &&
     currentSpace.permissions.includes("diagnosis.job.manage")
   const queryClient = useQueryClient()
+  const taskReadId = useId()
   const open = !!taskUuid
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
 
   const taskQuery = useQuery({
-    queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid],
-    queryFn: () => getTask(spaceId, taskUuid!),
+    queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid, taskReadId],
+    queryFn: ({ signal }) => getTask(spaceId, taskUuid!, signal),
     enabled: !!taskUuid && !!user?.user_uuid,
+    gcTime: 0,
+    staleTime: 0,
     retry: false,
   })
 
@@ -90,6 +101,19 @@ export function TaskDetailDialog({
   })
 
   const task = taskQuery.isError ? undefined : taskQuery.data
+  const scope =
+    currentSpace?.id === spaceId &&
+    job &&
+    currentAgent?.uuid === job.agent_uuid &&
+    task?.uuid === taskUuid &&
+    task?.job_uuid === job.uuid &&
+    (!task.quick_run || task.quick_run.agent_uuid === job.agent_uuid)
+      ? {
+          spaceId,
+          agentUuid: job.agent_uuid,
+          agentProduct: currentAgent.agent_product,
+        }
+      : null
   const canCancel =
     canManage &&
     !task?.quick_run &&
@@ -152,6 +176,11 @@ export function TaskDetailDialog({
                 <Badge variant="outline" className="text-xs">
                   {t(`diagnose.job.taskStatus.${task.status}`)}
                 </Badge>
+                {!taskQuery.isFetching && task.source_data_deleted ? (
+                  <span role="status" className="ml-2 text-muted-foreground">
+                    {t("diagnose.overview.sourceDataDeleted")}
+                  </span>
+                ) : null}
               </dd>
 
               <dt className="text-muted-foreground">
@@ -198,7 +227,10 @@ export function TaskDetailDialog({
               </dt>
               <dd>{task.attempt}</dd>
 
-              {task.status === "failed" && task.msg ? (
+              {!taskQuery.isFetching &&
+              !task.source_data_deleted &&
+              task.status === "failed" &&
+              task.msg ? (
                 <>
                   <dt className="text-muted-foreground">
                     {t("diagnose.job.task.msg")}
@@ -207,9 +239,20 @@ export function TaskDetailDialog({
                 </>
               ) : null}
 
-              {task.stats ||
-              task.status === "succeeded" ||
-              task.status === "failed" ? (
+              {scope && !taskQuery.isFetching && !task.source_data_deleted ? (
+                <>
+                  <dt className="text-muted-foreground">{t("nav.trace")}</dt>
+                  <dd>
+                    <ExecutionTraceLinks scope={scope} task={task} />
+                  </dd>
+                </>
+              ) : null}
+
+              {!taskQuery.isFetching &&
+              !task.source_data_deleted &&
+              (task.stats ||
+                task.status === "succeeded" ||
+                task.status === "failed") ? (
                 <>
                   <dd className="col-span-full mt-2 min-w-0 text-xs">
                     <TaskStatsContent stats={task.stats} metadata={task} />
@@ -225,6 +268,13 @@ export function TaskDetailDialog({
         </div>
 
         <DialogFooter className="shrink-0">
+          {scope && task ? (
+            <Button asChild size="sm">
+              <Link to={qualityResultsUrl(scope, task.job_uuid, task.uuid)}>
+                {t("diagnose.quick.openQualityResults")}
+              </Link>
+            </Button>
+          ) : null}
           {canCancel ? (
             <Button
               variant="destructive"

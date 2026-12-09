@@ -55,6 +55,9 @@ processors:
   # after memory_limiter.
   spaceauth:
     require_claims: true
+    trace_deletion_gate_endpoint: ${env:SIGNOZ_INGEST_ENDPOINT}/v1/trace-deletions/gate
+    trace_deletion_gate_key: ${env:SIGNOZ_INGEST_INTERNAL_KEY}
+    trace_deletion_gate_requires_epoch: true
 
   modelbilling:
 

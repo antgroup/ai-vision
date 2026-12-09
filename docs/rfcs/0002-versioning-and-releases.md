@@ -43,6 +43,8 @@ The naming convention is the first step. The migration establishes `main` and `d
 
 The original Pride terminology is `PROUD.DEFAULT.SHAME`; this project uses the neutral terms Proud, Regular, and Fix. Maintainers choose the version in the release PR rather than deriving it automatically from commit titles.
 
+See the [tick-tock release cadence](../../GOVERNANCE.md#tick-tock-release-cadence) for how the project plans the scope of each minor release.
+
 Version numbers do not replace compatibility notes. Each release states its supported scope and changes to APIs, telemetry semantics, configuration, data, installation, and upgrades. Announce migration steps before breaking changes. `1.0.0` commits only to capabilities explicitly supported and validated; it does not imply equal maturity across all integrations.
 
 The root `VERSION` file is the source for the product release number, updated by release PRs. The frontend, backend, AgentLens, collector, and companion CLI follow the product release number. Independent SDKs, plugins, and external dependencies retain their native versions. Do not downgrade an already published independent package to align with the initial product release.
@@ -51,7 +53,7 @@ Release records preserve the actual source SHA, artifact checksums or image dige
 
 ## Daily builds and stable releases
 
-After Gitflow is enabled, build Daily from a fixed, full `develop` SHA. Until then, the [product candidate workflow](../../.github/workflows/release-images.yml) uses the selected branch's event SHA for manual runs and reserves the rolling Daily and dev aliases for the default branch. The previous scheduled Daily trigger is paused. The release identifies one fixed source commit. Newly built components use that source; unchanged components may reuse an earlier verified digest and preserve their real historical build identity. All five bundled service images receive the same immutable product-version tag. A component can therefore carry multiple release tags without being rebuilt.
+Build Daily from a fixed, full `develop` SHA. The [product candidate workflow](../../.github/workflows/release-images.yml) schedules Daily at 02:23 Asia/Shanghai with a 13:47 catch-up on the default `develop` branch and uses the event SHA. Manual runs use the selected branch's event SHA and reserve the rolling Daily and dev aliases for the default branch. Newly built components use that source. Unchanged components may reuse an earlier verified digest and preserve their real historical build identity. All five bundled service images receive the same immutable product-version tag. A component can therefore carry multiple release tags without being rebuilt.
 
 Daily versions identify a dated candidate snapshot, for example `0.0.1-daily.20261021`. The first snapshot for a date has no revision suffix; another accepted snapshot for that date uses `.2`, then `.3`. A manual run can fix the snapshot date explicitly, while a scheduled run uses its original creation date in Asia/Shanghai. Keep the selected date and revision across midnight and candidate retries. Workflow reruns do not change the product version; cumulative workflow run numbers and full run ID/attempt belong in operational build metadata. Published versions cannot be overwritten. The numeric base comes from `VERSION`, which is not modified during the build. Manual development builds remain separate from Daily snapshots.
 

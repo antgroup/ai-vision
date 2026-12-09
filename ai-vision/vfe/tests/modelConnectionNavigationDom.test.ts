@@ -294,6 +294,8 @@ async function fixture(
         return { NotificationBanner: () => null }
       if (name === "@/components/layout/AppLogo")
         return { AppLogo: () => createElement("a", { href: "/" }, "AI Vision") }
+      if (name === "@/components/layout/AppThemeLayout")
+        return { AppThemeLayout: routerRuntime.Outlet }
       if (name === "./theme-provider")
         return { useTheme: () => ({ theme: "light", setTheme() {} }) }
       if (name === "./SpaceSelect")
@@ -414,6 +416,7 @@ async function fixture(
         }
       if (
         (name.startsWith("@/pages/") &&
+          name !== "@/pages/receipt/utils/timeRange" &&
           name !== "@/pages/settings/SettingsPage" &&
           name !== "@/pages/diagnose/DiagnoserPage" &&
           name !== "@/pages/SandboxConnectionsPage") ||

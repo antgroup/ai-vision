@@ -46,6 +46,44 @@ const input = { key: "input_tokens", name: "Input excluding cache" }
 const output = { key: "output_tokens", name: "Output" }
 const cache = { key: "cache_read_tokens", name: "Cached input" }
 
+test("trend intervals keep a selectable default for short windows", () => {
+  const { getAvailableSteps, resolveDefaultStep } = load(
+    fileURLToPath(
+      new URL(
+        "../src/components/bizcharts/helpers/timeStep.ts",
+        import.meta.url
+      )
+    )
+  ) as typeof import("../src/components/bizcharts/helpers/timeStep.ts")
+  type Range = Parameters<typeof resolveDefaultStep>[0]
+  const absolute = (span: number): Range => ({
+    type: "absolute",
+    from: windowStart,
+    to: windowStart + span,
+  })
+  const cases: [Range, string, string[]][] = [
+    [{ type: "relative", range: "5m" }, "PT5M", ["PT5M"]],
+    [absolute(1), "PT5M", ["PT5M"]],
+    [absolute(600_000 - 1), "PT5M", ["PT5M"]],
+    [absolute(600_000), "PT5M", ["PT5M"]],
+    [absolute(1_200_000), "PT10M", ["PT5M", "PT10M"]],
+    [{ type: "relative", range: "24h" }, "PT1H", ["PT5M", "PT10M", "PT1H"]],
+    [{ type: "relative", range: "30d" }, "P1D", ["P1D"]],
+    [absolute(0), "P1D", ["P1D"]],
+    [absolute(-1), "P1D", ["P1D"]],
+  ]
+  for (const [range, step, options] of cases) {
+    assert.equal(resolveDefaultStep(range), step, JSON.stringify(range))
+    assert.deepEqual(
+      getAvailableSteps(range)
+        .filter((option) => !option.disabled)
+        .map((option) => option.step),
+      options,
+      JSON.stringify(range)
+    )
+  }
+})
+
 test("Framework Activity marks a single bucket and breaks lines across missing intervals", () => {
   let rows: Record<string, unknown>[] = []
   const { load: loadUi } = nativeUiHarness({
@@ -56,6 +94,7 @@ test("Framework Activity marks a single bucket and breaks lines across missing i
       useMemo: (compute: () => unknown) => compute(),
       useEffect: () => {},
       useRef: (initial: unknown) => ({ current: initial }),
+      useId: () => "fixture-dashboard",
     },
     "./frameworkMetrics": frameworkMetrics,
     "@/agents/shared/hooks/useSectionQuery": {
@@ -94,16 +133,16 @@ test("Framework Activity marks a single bucket and breaks lines across missing i
       "ChartPanel"
     ).find((node) => node.props.title === "metrics.events")!.props
 
-  const bucket = Date.parse("2026-11-11T00:00:00Z")
+  const bucket = Date.parse("2026-11-11T07:20:00Z")
   const from = Date.parse("2026-11-11T07:21:40Z")
-  rows = [{ time: "2026-11-11T00:00:00.000000000Z", kind: "llm", count: 4 }]
+  rows = [{ time: "2026-11-11T07:20:00.000000000Z", kind: "llm", count: 4 }]
   const single = activityChart(from, from + 98_000)
   const singleSeries = single.series as NonNullable<
     ReturnType<typeof helpers.pivotTimeseries>
   >["series"]
   assert.deepEqual(singleSeries.data, [{ timestamp: bucket, llm: 4 }])
   assert.equal(singleSeries.showPoints, true)
-  assert.equal(single.subtitle, "dashboard.granularity dashboard.steps.P1D")
+  assert.equal(single.subtitle, "dashboard.granularity dashboard.steps.PT5M")
 
   const first = Date.parse("2026-11-11T07:20:00Z")
   const later = Date.parse("2026-11-11T09:20:00Z")
@@ -131,7 +170,7 @@ test("Framework Activity marks a single bucket and breaks lines across missing i
   assert.equal(empty.emptyText, "dashboard.emptyEventTrend")
 })
 
-test("latency model isolation survives a reordered refresh with special-character model names", async () => {
+test("chart isolation follows reported metrics across result changes", async (t) => {
   const { createRequire } = await import("node:module")
   const { JSDOM } = await import("jsdom")
   const { act, createElement } = await import("react")
@@ -156,7 +195,7 @@ test("latency model isolation survives a reordered refresh with special-characte
     {},
     {
       get: (_target, key) =>
-        key === "Line"
+        key === "Line" || key === "Bar"
           ? ({ name }: { name: string }) =>
               createElement("div", { "data-model": name })
           : wrap,
@@ -208,34 +247,96 @@ test("latency model isolation survives a reordered refresh with special-characte
   const root = createRoot(dom.window.document.getElementById("root")!)
   const modelA = "vendor/a.b[0]"
   const modelB = "vendor/a_b_0"
-  const rows = [
+  const modelC = "Model C"
+  const initialRows = [
     { time: windowStart, model: modelA, value: 10 },
     { time: windowStart, model: modelB, value: 20 },
   ]
-  const render = async (items: typeof rows) => {
-    const result = helpers.pivotTimeseries(items, "model", "value", {
-      valueSemantics: "measurement",
-    })!
-    await act(async () =>
-      root.render(
-        createElement(ChartPanel, { title: "Latency", series: result.series })
-      )
-    )
-  }
+  const replacementRows = [
+    initialRows[1],
+    { time: windowStart, model: modelC, value: 30 },
+  ]
   const visibleModels = () =>
     [...dom.window.document.querySelectorAll("[data-model]")].map((node) =>
       node.getAttribute("data-model")
     )
-  try {
-    await render(rows)
-    assert.deepEqual(visibleModels(), [modelA, modelB])
-    const button = [...dom.window.document.querySelectorAll("button")].find(
-      (node) => node.textContent?.includes(modelA)
+  const modelButton = (model: string) =>
+    [...dom.window.document.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes(model)
     )!
-    await act(async () => button.click())
-    assert.deepEqual(visibleModels(), [modelA])
-    await render([...rows].reverse())
-    assert.deepEqual(visibleModels(), [modelA])
+
+  try {
+    for (const mode of ["series", "bar"] as const) {
+      await t.test(mode, async () => {
+        const render = async (
+          rows: typeof initialRows,
+          state: { loading?: boolean; error?: string } = {}
+        ) => {
+          const result = helpers.pivotTimeseries(rows, "model", "value", {
+            valueSemantics: "measurement",
+          })
+          const series = result?.series
+          // Use model keys as bar metrics to exercise a changing legend.
+          const chart = mode === "series" ? { series } : { bar: series }
+          await act(async () =>
+            root.render(
+              createElement(ChartPanel, {
+                key: mode,
+                title: "Latency",
+                ...chart,
+                ...state,
+              })
+            )
+          )
+        }
+
+        await render(initialRows)
+        assert.deepEqual(visibleModels(), [modelA, modelB])
+        await act(async () => modelButton(modelA).click())
+        assert.deepEqual(visibleModels(), [modelA])
+
+        await render(initialRows, { loading: true })
+        assert.deepEqual(visibleModels(), [modelA])
+        await render([], { loading: true })
+        assert.deepEqual(visibleModels(), [])
+        await render(initialRows.toReversed())
+        assert.deepEqual(visibleModels(), [modelA])
+        assert.equal(modelButton(modelB).getAttribute("aria-pressed"), "false")
+
+        await render([], { error: "Query failed" })
+        await render(initialRows)
+        assert.deepEqual(visibleModels(), [modelA])
+
+        await render(replacementRows)
+        assert.deepEqual(visibleModels(), [modelB, modelC])
+        for (const model of [modelB, modelC]) {
+          assert.equal(modelButton(model).getAttribute("aria-pressed"), "true")
+        }
+
+        await render(initialRows)
+        assert.deepEqual(visibleModels(), [modelA, modelB])
+        await act(async () => modelButton(modelA).click())
+        assert.deepEqual(visibleModels(), [modelA])
+        await act(async () => modelButton(modelA).click())
+        assert.deepEqual(visibleModels(), [modelA, modelB])
+
+        await act(async () => modelButton(modelA).click())
+        await render(replacementRows, { loading: true })
+        assert.deepEqual(visibleModels(), [modelB, modelC])
+        await render(initialRows)
+        assert.deepEqual(visibleModels(), [modelA])
+
+        await render(replacementRows, { loading: true })
+        await act(async () => modelButton(modelB).click())
+        assert.deepEqual(visibleModels(), [modelB])
+        await render(initialRows)
+        assert.deepEqual(visibleModels(), [modelB])
+
+        await render([])
+        await render(initialRows)
+        assert.deepEqual(visibleModels(), [modelA, modelB])
+      })
+    }
   } finally {
     await act(async () => root.unmount())
     dom.window.close()
@@ -724,3 +825,97 @@ for (const runtime of [
     assert.equal(table.total, 12)
   })
 }
+
+for (const kind of ["counts", "tokens", "latency"] as const) {
+  const step = 300_000
+  function prepare(points: number[][], from: number, to: number) {
+    const range = { type: "absolute", from, to } as const
+    const rows = points.map(([time, value]) => ({ time, value, model: "m" }))
+    const result =
+      kind === "tokens"
+        ? helpers.prepareTimeseriesRows(
+            rows,
+            [{ key: "value", name: "Input" }],
+            range,
+            step,
+            { preserveMissingValues: true }
+          )!
+        : helpers.pivotTimeseries(rows, "model", "value", {
+            timeRange: range,
+            bucketSizeMs: step,
+            valueSemantics: kind === "latency" ? "measurement" : "additive",
+          })!
+    const key = result.series.metrics[0].key
+    assert.deepEqual(result.series.xDomain, [from, to])
+    return result.data.map((row) => [row.timestamp, row[key]])
+  }
+
+  test(`aligned five-minute ${kind} windows preserve only reported endpoint rows`, () => {
+    const from = windowStart
+    const to = from + step
+    const first = [[from, 12]]
+    assert.deepEqual(prepare(first, from, to), first)
+    const withEndpoint = [...first, [to, 21]]
+    assert.deepEqual(prepare(withEndpoint, from, to), withEndpoint)
+  })
+
+  test(`offset five-minute ${kind} padding fills only missing source buckets`, () => {
+    const from = windowStart + 37_000
+    const to = from + 5 * step
+    const points = [
+      [windowStart, 3], // The first source bucket overlaps the selected window.
+      [windowStart + step, 12],
+      [windowStart + 2 * step, 21],
+      [windowStart + 4 * step, 0],
+      [to, 7],
+    ]
+    assert.deepEqual(prepare(points, from, to), [
+      [from, 3],
+      [windowStart + step, 12],
+      [windowStart + 2 * step, 21],
+      [windowStart + 3 * step, kind === "counts" ? 0 : null],
+      [windowStart + 4 * step, 0],
+      [to, 7],
+    ])
+  })
+}
+
+test("an occupied final five-minute bucket has no artificial end point", () => {
+  const step = 300_000
+  const from = windowStart + 37_000
+  const to = from + 2 * step
+  const series = helpers.prepareTimeseriesRows(
+    [{ time: windowStart + 2 * step, input_tokens: 7 }],
+    [input],
+    { type: "absolute", from, to },
+    step,
+    { preserveMissingValues: true }
+  )!.series
+  assert.deepEqual(series.xDomain, [from, to])
+  assert.deepEqual(series.data, [
+    { timestamp: from, input_tokens: null },
+    { timestamp: windowStart + step, input_tokens: null },
+    { timestamp: windowStart + 2 * step, input_tokens: 7 },
+  ])
+})
+
+test("wider count buckets still sum relative to the selected window", () => {
+  const step = 600_000
+  const from = windowStart + 37_000
+  const to = from + 2 * step + 1
+  const result = helpers.pivotTimeseries(
+    [
+      { time: from, event: "request", count: 12 },
+      { time: windowStart + step, event: "request", count: 21 },
+    ],
+    "event",
+    "count",
+    { timeRange: { type: "absolute", from, to }, bucketSizeMs: step }
+  )!
+  assert.deepEqual(result.data, [
+    { timestamp: from, request: 33 },
+    { timestamp: from + step, request: 0 },
+    { timestamp: from + 2 * step, request: 0 },
+    { timestamp: to, request: 0 },
+  ])
+})

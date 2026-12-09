@@ -25,8 +25,30 @@ export function resolveAgentDisplayName(
   const matched = agentTypes.find(
     (at) => at.agent_product === agentProduct || at.agent_name === agentProduct
   )
+  // Catalogs saved before the separate maturity badge included this suffix.
+  if (matched?.config_guide?.preview === true && matched.display_name) {
+    return matched.display_name.replace(/ \(Beta\)$/, "")
+  }
   return (
     matched?.display_name ||
     (LEGACY_CLAUDE_PRODUCTS.has(agentProduct) ? "Claude Code" : agentProduct)
+  )
+}
+
+export function isLangfuseAgentProduct(product?: string | null): boolean {
+  return product?.toLowerCase() === "langfuse"
+}
+
+export function resolveAgentInstanceDisplayName(
+  agent: Agent,
+  agentTypes: AgentType[]
+): string {
+  if (isLangfuseAgentProduct(agent.agent_product)) {
+    const projectName = agent.custom_name?.trim() || agent.name?.trim()
+    if (projectName) return projectName
+  }
+  return resolveAgentDisplayName(
+    agent.agent_product || agent.agent_name || "",
+    agentTypes
   )
 }
