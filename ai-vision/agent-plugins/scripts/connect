@@ -411,10 +411,20 @@ def opencode_host_version(host, root):
 
 def opencode_custom_config():
     if custom := os.environ.get('OPENCODE_CONFIG'):
-        # Keep the logical parent for observ-opencode.json even when the
-        # config file itself is a symlink to another directory.
-        return Path(os.path.abspath(Path(custom).expanduser()))
+        if os.path.basename(custom) in ('', '.', '..'):
+            raise ConnectError('OPENCODE_CONFIG must name a file')
+        # An absolute path can still contain '..'. OpenCode reads it in
+        # filesystem order, including any symlinks before those segments.
+        path = Path(custom).absolute()
+        if '..' in path.parts and not path.parent.is_dir():
+            raise ConnectError('OPENCODE_CONFIG parent is not an accessible directory')
+        return path
     return None
+
+
+def opencode_custom_directory(path):
+    # observ-opencode locates its own settings beside the lexical config path.
+    return Path(os.path.abspath(path)).parent.resolve()
 
 
 def opencode_global_directory():
@@ -453,11 +463,11 @@ def read_opencode_config(path):
 
 def opencode_config_path(root, args, *, v2, saved_custom=None):
     if not args.config_dir and (custom := opencode_custom_config()):
-        return custom.resolve()
+        return custom
     if saved_custom:
         saved_path = Path(saved_custom)
-        if saved_path.is_absolute() and saved_path.parent.resolve() == root:
-            return saved_path.resolve()
+        if saved_path.is_absolute() and opencode_custom_directory(saved_path) == root:
+            return saved_path
 
     # OpenCode loads JSONC last. Keep an inherited list in the file that
     # defines it instead of shadowing it with a collector-only list.
@@ -521,7 +531,7 @@ def host_directory(agent, host_version=None):
         "dsh": ("DSH_HOME", home / ".dsh"),
     }
     if agent == "opencode" and (custom := opencode_custom_config()):
-        return custom.parent.resolve()
+        return opencode_custom_directory(custom)
     key, default = defaults[agent]
     return Path(os.environ.get(key, str(default))).expanduser().resolve()
 
@@ -980,16 +990,21 @@ def register_native(args, plugin, root, installed, managed, support, token, tx, 
     elif agent == "opencode":
         version = opencode_version_parts(plugin.get('host_version', ''))
         v2 = version is not None and version[0] == 2
-        path = opencode_config_path(root, args, v2=v2)
+        path = opencode_config_path(root, args, v2=v2).resolve()
         settings = root / "observ-opencode.json"
         if v2 and not opencode_v2_entry_exists(installed):
             raise ConnectError('This observ-opencode artifact has no OpenCode 2.x entry point; update the deployment plugin artifact')
         tx.watch(path)
         registrar = (support / "register-opencode.mjs").resolve()
         command = ["node", str(registrar), "--profile", "production", "--config", str(path),
+                   "--managed-dir", str(managed),
                    "--entry", str(installed if v2 else installed / "dist/index.js")]
+        custom = opencode_custom_config() if not args.config_dir else None
+        if custom and path.parent != root:
+            # Older installers stored artifacts beside the resolved config.
+            command += ['--previous-managed-dir', str(path.parent / 'aivision/opencode')]
         custom_dir = os.environ.get('OPENCODE_CONFIG_DIR')
-        same_profile = (args.config_dir or not opencode_custom_config() or root == opencode_global_directory()
+        same_profile = (not custom or root == opencode_global_directory()
                         or (custom_dir and Path(custom_dir).expanduser().resolve() == root))
         if same_profile:
             # OpenCode can load two managed versions from distinct file URLs

@@ -73,6 +73,24 @@ class OpenCodeOnboardingTests(unittest.TestCase):
 
 
 class OpenCodeRegistrationTests(unittest.TestCase):
+    def test_explicit_config_path_keeps_shell_literals_and_checks_parent(self):
+        with patch.dict(os.environ, {'OPENCODE_CONFIG': '~/profile.jsonc'}):
+            self.assertEqual(installer.opencode_custom_config(), Path('~/profile.jsonc').absolute())
+        for invalid in ('config.jsonc' + os.sep, 'config.jsonc' + os.sep + '.'):
+            with self.subTest(invalid=invalid), patch.dict(os.environ, {'OPENCODE_CONFIG': invalid}):
+                with self.assertRaisesRegex(installer.ConnectError, 'must name a file'):
+                    installer.opencode_custom_config()
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            (root / 'regular-file').touch()
+            override = root / 'regular-file/../profile.jsonc'
+            if override.parent.is_dir():
+                self.skipTest('Host resolves the parent segment before opening the file')
+            with patch.dict(os.environ, {'OPENCODE_CONFIG': str(override)}):
+                with self.assertRaisesRegex(installer.ConnectError, 'not an accessible directory'):
+                    installer.host_directory('opencode')
+
     def test_directory_selection_uses_effective_plugin_list(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
@@ -130,8 +148,8 @@ class OpenCodeRegistrationTests(unittest.TestCase):
                 config_path.write_bytes(original)
                 registrar = Path(__file__).resolve().parents[2] / 'opencode/scripts/register-opencode-plugin.mjs'
                 shutil.copyfile(registrar, root / 'register-opencode.mjs')
-                installed = root / 'observ-opencode'
-                managed = root / 'managed'
+                managed = root / 'aivision/opencode'
+                installed = managed / 'versions/test-111111111111/observ-opencode'
                 entry = installed / 'dist/index.js'
                 entry.parent.mkdir(parents=True)
                 entry.touch()
@@ -176,7 +194,10 @@ class OpenCodeRegistrationTests(unittest.TestCase):
             root = directory / 'opencode'
             root.mkdir()
             target = directory / 'target.jsonc'
-            target.write_text('{"plugin":["custom-plugin"],}', encoding='utf-8')
+            # A pre-fix install followed the symlink and put the collector
+            # under the resolved target's parent.
+            old_entry = directory / 'aivision/opencode/versions/legacy-aaaaaaaaaaaa/observ-opencode/dist/index.js'
+            target.write_text(json.dumps({'plugin': ['custom-plugin', old_entry.as_uri()]}), encoding='utf-8')
             custom = root / 'custom.jsonc'
             try:
                 custom.symlink_to(target)
@@ -184,7 +205,10 @@ class OpenCodeRegistrationTests(unittest.TestCase):
                 self.skipTest(f'File symlinks are unavailable: {error}')
 
             legacy = root / 'config.json'
-            legacy.write_text('{"plugin":["legacy-plugin","observ-opencode@old"]}', encoding='utf-8')
+            formatter = [(root / 'projects/observ-opencode/formatter.js').as_uri(), {'width': 80}]
+            legacy.write_text(json.dumps({
+                'plugin': ['legacy-plugin', 'observ-opencode@old', formatter],
+            }), encoding='utf-8')
             overlay = root / 'opencode.jsonc'
             overlay.touch()
             shared = directory / 'shared.json'
@@ -192,26 +216,27 @@ class OpenCodeRegistrationTests(unittest.TestCase):
             (root / 'opencode.json').symlink_to(shared)
             registrar = Path(__file__).resolve().parents[2] / 'opencode/scripts/register-opencode-plugin.mjs'
             shutil.copyfile(registrar, root / 'register-opencode.mjs')
-            installed = root / 'observ-opencode'
+            managed = root / 'aivision/opencode'
+            installed = managed / 'versions/test-111111111111/observ-opencode'
             entry = installed / 'dist/index.js'
             entry.parent.mkdir(parents=True)
             entry.touch()
-            managed = root / 'managed'
             args = SimpleNamespace(config_dir=None, collection_mode='full')
             token = {'endpoint': 'https://vision.test/v1/traces', 'product': 'OpenCode'}
             plugin = {'key': 'opencode', 'host_version': '1.18.34'}
 
             with patch.dict(os.environ, {'OPENCODE_CONFIG': str(custom), 'XDG_CONFIG_HOME': str(directory)}):
                 self.assertEqual(installer.host_directory('opencode'), root)
-                with config.ConfigTransaction() as tx:
-                    installer.register_native(args, plugin, root, installed, managed, root, token, tx, config)
+                for _ in range(2):
+                    with config.ConfigTransaction() as tx:
+                        installer.register_native(args, plugin, root, installed, managed, root, token, tx, config)
                 self.assertTrue(installer.native_registered('opencode', root, installed, managed, args, plugin))
 
             self.assertTrue(custom.is_symlink())
             self.assertTrue((root / 'observ-opencode.json').is_file())
             self.assertFalse((directory / 'observ-opencode.json').exists())
             self.assertEqual(installer.read_opencode_config(target)['plugin'], ['custom-plugin', entry.as_uri()])
-            self.assertEqual(installer.read_opencode_config(legacy)['plugin'], ['legacy-plugin'])
+            self.assertEqual(installer.read_opencode_config(legacy)['plugin'], ['legacy-plugin', formatter])
             self.assertEqual(overlay.read_bytes(), b'')
             self.assertEqual(shared.read_bytes(), b'{"plugin":["observ-opencode@shared"]}')
 
@@ -219,12 +244,26 @@ class OpenCodeRegistrationTests(unittest.TestCase):
     def test_custom_jsonc_install_receipt_and_invalid_config(self):
         agent_uuid = '12345678-1234-1234-1234-123456789abc'
         base = 'https://vision.test'
-        for valid in (False, True):
-            with self.subTest(valid=valid), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp).resolve()
-                custom = root / 'custom.jsonc'
+        for case in ('invalid', 'direct', 'symlink-parent'):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temp:
+                valid = case != 'invalid'
+                directory = Path(temp).resolve()
+                root = directory / 'profile'
+                root.mkdir()
+                lexical = root / 'custom.jsonc'
+                custom_path = config_path = lexical
+                if case == 'symlink-parent':
+                    destination = directory / 'target' / 'nested'
+                    destination.mkdir(parents=True)
+                    try:
+                        (root / 'link').symlink_to(destination, target_is_directory=True)
+                    except OSError as error:
+                        self.skipTest(f'Directory symlinks are unavailable: {error}')
+                    lexical.write_bytes(b'{"plugin":["lexical-only"]}')
+                    custom_path = root / 'link/../custom.jsonc'
+                    config_path = destination.parent / 'custom.jsonc'
                 original = b'{"plugin": [/* existing plugins */ "other",],}' if valid else b'{"plugin": [/* invalid */ ,]}'
-                custom.write_bytes(original)
+                config_path.write_bytes(original)
                 package = root / 'fixture.tgz'
                 with tarfile.open(package, 'w:gz') as bundle:
                     for name, data in {'package/package.json': b'{"name":"observ-opencode"}',
@@ -247,7 +286,7 @@ class OpenCodeRegistrationTests(unittest.TestCase):
                 token = {'agent_uuid': agent_uuid, 'space_id': 'space', 'agent_product': 'OpenCode',
                          'endpoint': base + '/v1/traces', 'expires_in': 900}
                 item = {'sha256': '1' * 64, 'platform': 'all', 'arch': 'all'}
-                with (patch.dict(os.environ, {'OPENCODE_CONFIG': str(custom)}),
+                with (patch.dict(os.environ, {'OPENCODE_CONFIG': str(custom_path)}),
                       patch.object(installer, 'preflight', return_value=(
                           'opencode', base, {}, {'version': 'test'}, plugin, root, item)),
                       patch.object(installer, 'install_authorization', return_value=(token, {'space_key': 'test-placeholder'})),
@@ -260,18 +299,23 @@ class OpenCodeRegistrationTests(unittest.TestCase):
                         with self.assertRaises(installer.ConnectError):
                             installer.install(args)
                         request.assert_not_called()
-                        self.assertEqual(custom.read_bytes(), original)
+                        self.assertEqual(config_path.read_bytes(), original)
                     else:
+                        self.assertEqual(installer.host_directory('opencode'), root)
                         installer.install(args)
                         self.assertTrue(request.call_args.args[0].endswith('/installation-complete'))
                         managed = root / 'aivision/opencode'
                         receipt = json.loads((managed / 'installation.json').read_text(encoding='utf-8'))
-                        self.assertEqual(receipt['opencode_config_file'], str(custom))
+                        self.assertEqual(receipt['opencode_config_file'], str(custom_path))
                         # The CLI uses the saved directory for status, even in a new shell.
                         status_args = SimpleNamespace(**{**vars(args), 'config_dir': str(root)})
-                        with patch.object(installer.shutil, 'which', return_value=None):
+                        with (patch.dict(os.environ, {}, clear=True),
+                              patch.object(installer.shutil, 'which', return_value=None)):
                             self.assertEqual(installer.installation_status(status_args)['registration'], 'verified')
-                        self.assertEqual(installer.read_opencode_config(custom)['plugin'][0], 'other')
+                        self.assertEqual(installer.read_opencode_config(config_path)['plugin'][0], 'other')
+                        if case == 'symlink-parent':
+                            self.assertEqual(lexical.read_bytes(), b'{"plugin":["lexical-only"]}')
+                            self.assertFalse((config_path.parent / 'observ-opencode.json').exists())
                     self.assertFalse((root / 'opencode.json').exists())
 
     @unittest.skipUnless(shutil.which('node'), 'Node.js is required for OpenCode registration')
@@ -306,8 +350,8 @@ class OpenCodeRegistrationTests(unittest.TestCase):
             config_path.write_text(json.dumps({'plugin': ['observ-opencode', 'opencode-replay', 'other-plugin']}), encoding='utf-8')
             registrar = Path(__file__).resolve().parents[2] / 'opencode/scripts/register-opencode-plugin.mjs'
             shutil.copyfile(registrar, root / 'register-opencode.mjs')
-            installed = root / 'observ-opencode'
-            managed = root / 'managed'
+            managed = root / 'aivision/opencode'
+            installed = managed / 'versions/test-111111111111/observ-opencode'
             entry = installed / 'dist/index.js'
             entry.parent.mkdir(parents=True)
             entry.touch()

@@ -10,7 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -278,7 +278,33 @@ export function managedObservabilityProfile(entry) {
   return undefined;
 }
 
-export function pluginConfigWithProfile(config, profile, selectedEntry) {
+function hostedManagedProfile(entry, managedDir) {
+  const module = pluginModule(entry);
+  if (!module) return undefined;
+  if (/^observ-opencode(?:@[^@/\\\s?#]+)?$/.test(module)) return 'production';
+
+  let path = module;
+  if (/^file:/i.test(module)) {
+    try {
+      const url = new URL(module);
+      if (/[?#]/.test(url.href)) return undefined;
+      path = fileURLToPath(url);
+    } catch {
+      return undefined;
+    }
+  }
+  if (!isAbsolute(path)) return undefined;
+
+  // The hosted installer owns only these versioned package and entry paths.
+  const [versions, version, packageName, ...entryPath] = relative(managedDir, path).split(sep);
+  if (versions === 'versions' && /^.+-[a-f0-9]{12}$/.test(version) && packageName === 'observ-opencode' &&
+      (entryPath.length === 0 || entryPath.join('/') === 'dist/index.js')) {
+    return 'production';
+  }
+  return undefined;
+}
+
+export function pluginConfigWithProfile(config, profile, selectedEntry, managedProfile = managedObservabilityProfile) {
   const plugins = config.plugin ?? [];
   if (!Array.isArray(plugins)) {
     throw new Error('plugin must be an array');
@@ -286,8 +312,8 @@ export function pluginConfigWithProfile(config, profile, selectedEntry) {
   return {
     ...config,
     plugin: [
-    ...plugins.filter((entry) => managedObservabilityProfile(entry) !== profile),
-    ...(selectedEntry ? [selectedEntry] : []),
+      ...plugins.filter(entry => managedProfile(entry) !== profile),
+      ...(selectedEntry ? [selectedEntry] : []),
     ],
   };
 }
@@ -298,23 +324,24 @@ export function updatePluginConfig(path, profile, selectedEntry) {
   return update.value.plugin;
 }
 
-function productionConfig(config, entry, standaloneConfigPath) {
+function productionConfig(config, managedProfile, entry, standaloneConfigPath) {
+  const isProduction = plugin => managedProfile(plugin) === 'production';
   if (entry && standaloneConfigPath) {
     const plugins = config.plugins ?? [];
     if (!Array.isArray(plugins)) throw new Error('plugins must be an array');
     return {
-      ...(config.plugin === undefined ? config : pluginConfigWithProfile(config, 'production', undefined)),
+      ...(config.plugin === undefined ? config : pluginConfigWithProfile(config, 'production', undefined, managedProfile)),
       plugins: [
-        ...plugins.filter(plugin => managedObservabilityProfile(plugin) !== 'production'),
+        ...plugins.filter(plugin => !isProduction(plugin)),
         { package: entry, options: { standaloneConfigPath } },
       ],
     };
   }
   const updated = config.plugin !== undefined || entry
-    ? pluginConfigWithProfile(config, 'production', entry)
+    ? pluginConfigWithProfile(config, 'production', entry, managedProfile)
     : { ...config };
-  if (Array.isArray(updated.plugins) && updated.plugins.some(plugin => managedObservabilityProfile(plugin) === 'production')) {
-    updated.plugins = updated.plugins.filter(plugin => managedObservabilityProfile(plugin) !== 'production');
+  if (Array.isArray(updated.plugins) && updated.plugins.some(isProduction)) {
+    updated.plugins = updated.plugins.filter(plugin => !isProduction(plugin));
     if (!updated.plugins.length) delete updated.plugins;
   }
   return updated;
@@ -355,6 +382,9 @@ function main() {
   if (profile !== 'production' && args['standalone-config']) {
     throw new Error('--standalone-config requires the production profile');
   }
+  if (args['previous-managed-dir'] && (profile !== 'production' || !args['managed-dir'])) {
+    throw new Error('--previous-managed-dir requires the production profile and --managed-dir');
+  }
   const remove = args.remove === 'true';
   if (!args.config || (!remove && !args.entry)) {
     throw new Error('--config is required; --entry is also required unless --remove true is used');
@@ -368,6 +398,16 @@ function main() {
   const configPath = resolve(args.config);
   const legacyConfigPaths = new Set(args['legacy-config'].filter(Boolean).map(path => resolve(path)));
   legacyConfigPaths.delete(configPath);
+  const managedDir = args['managed-dir'] && resolve(args['managed-dir']);
+  const managedProfile = profile === 'production' && managedDir
+    ? entry => hostedManagedProfile(entry, managedDir)
+    : managedObservabilityProfile;
+  const previousManagedDir = args['previous-managed-dir'] && resolve(args['previous-managed-dir']);
+  // A custom config may have an older registration rooted at its symlink target.
+  // Only that config can migrate entries from the previous install directory.
+  const primaryManagedProfile = previousManagedDir
+    ? entry => managedProfile(entry) ?? hostedManagedProfile(entry, previousManagedDir)
+    : managedProfile;
   const updates = [];
 
   if (profile === 'replay' && !remove) {
@@ -383,11 +423,11 @@ function main() {
   for (const legacyConfigPath of legacyConfigPaths) {
     if (!existsSync(legacyConfigPath)) continue;
     updates.push(prepareHostConfigUpdate(legacyConfigPath, config => profile === 'production'
-      ? productionConfig(config)
+      ? productionConfig(config, managedProfile)
       : pluginConfigWithProfile(config, profile, undefined)));
   }
   const primary = prepareHostConfigUpdate(configPath, config => profile === 'production'
-    ? productionConfig(config, selectedEntry, args['standalone-config'])
+    ? productionConfig(config, primaryManagedProfile, selectedEntry, args['standalone-config'])
     : pluginConfigWithProfile(config, profile, selectedEntry));
   updates.push(primary);
   writeJsonTransaction(updates);
@@ -395,7 +435,7 @@ function main() {
   console.log(`[opencode] ${remove ? 'removed' : 'registered'} ${profile} plugin${selectedEntry ? `: ${selectedEntry}` : ''}`);
   const primaryConfig = primary.value;
   const entries = [primaryConfig.plugin, primaryConfig.plugins].filter(Array.isArray).flat();
-  console.log(`[opencode] managed profiles in primary config: ${entries.filter(isManagedObservabilityPlugin).length}`);
+  console.log(`[opencode] managed profiles in primary config: ${entries.filter(plugin => managedProfile(plugin) !== undefined).length}`);
 }
 
 const invokedPath = process.argv[1] ? resolve(process.argv[1]) : undefined;

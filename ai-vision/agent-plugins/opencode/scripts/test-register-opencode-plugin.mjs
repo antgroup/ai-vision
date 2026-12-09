@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   isManagedObservabilityPlugin,
   managedObservabilityProfile,
@@ -162,15 +162,47 @@ for (const invalid of [
   assert.equal(readFileSync(jsoncPath, 'utf8'), invalid);
 }
 
-const productionDir = join(root, 'observ-opencode');
-mkdirSync(productionDir);
-writeFileSync(configPath, original);
+const managedDir = join(root, 'profile with spaces', 'aivision', 'opencode');
+const productionDir = join(managedDir, 'versions', '0.4.0-0123456789ab', 'observ-opencode');
+mkdirSync(productionDir, { recursive: true });
+const staleDir = join(managedDir, 'versions', '0.3.0-abcdef012345', 'observ-opencode');
+const staleEntry = join(staleDir, 'dist', 'index.js');
+const staleUrl = pathToFileURL(staleEntry).href;
+const previousManagedDir = join(root, 'custom config target', 'aivision', 'opencode');
+const previousDir = join(previousManagedDir, 'versions', '0.3.0-abcdef012345', 'observ-opencode');
+const previousUrl = pathToFileURL(join(previousDir, 'dist', 'index.js')).href;
+const previousServer = { package: pathToFileURL(previousDir).href };
+const previousFormatter = pathToFileURL(join(previousDir, 'formatter.js')).href;
+const projectEntry = 'projects/observ-opencode/formatter.js';
+mkdirSync(dirname(join(root, projectEntry)), { recursive: true });
+writeFileSync(join(root, projectEntry), '');
+const thirdPartyEntry = [projectEntry, { format: true }];
+const thirdPartyServer = { package: pathToFileURL(join(root, projectEntry)).href, options: { format: true } };
+const primaryEntries = [thirdPartyEntry, previousFormatter, previousUrl].map(entry => JSON.stringify(entry));
+const primary = original
+  .replace('"opencode-replay",', `"opencode-replay",\n    ${primaryEntries.join(',\n    ')},`)
+  .replace(/\n}$/, `\n  "plugins": [${JSON.stringify(previousServer)}],\n}`);
+writeFileSync(configPath, primary);
 const extraLegacyPath = join(root, 'opencode-legacy.jsonc');
-writeFileSync(legacyConfigPath, '{"plugin":["observ-opencode","legacy-other"]}');
-writeFileSync(extraLegacyPath, '{/* other version */"plugins":[{"package":"observ-opencode"},{"package":"other-plugin"},],}');
+const legacyPlugins = [
+  thirdPartyEntry,
+  previousUrl,
+  'legacy-other',
+  join(staleDir, 'formatter.js'),
+  join(managedDir, 'versions', 'local-workspace', 'observ-opencode', 'dist', 'index.js'),
+  join(root, 'other-profile', 'aivision', 'opencode', 'versions', '0.3.0-abcdef012345', 'observ-opencode'),
+  `${staleUrl}?debug`,
+  `${staleUrl}#source`,
+  'observ-opencode@alias/nested',
+];
+writeFileSync(legacyConfigPath, JSON.stringify({ plugin: ['observ-opencode', staleUrl, staleEntry, ...legacyPlugins] }));
+const staleServer = { package: pathToFileURL(staleDir).href, options: { standaloneConfigPath: 'old-settings.json' } };
+const legacyServers = [staleServer, thirdPartyServer, previousServer].map(entry => JSON.stringify(entry));
+writeFileSync(extraLegacyPath, `{/* other version */"plugins":[${legacyServers.join(',')},],}`);
 const registerV2Args = [
   script, '--profile', 'production', '--entry', productionDir, '--config', configPath,
-  '--standalone-config', '/tmp/settings.json',
+  '--standalone-config', '/tmp/settings.json', '--managed-dir', managedDir,
+  '--previous-managed-dir', previousManagedDir,
   '--legacy-config', legacyConfigPath, '--legacy-config', extraLegacyPath,
   '--legacy-config', legacyConfigPath, '--legacy-config', configPath,
 ];
@@ -179,12 +211,17 @@ assert.equal(registerV2.status, 0, registerV2.stderr);
 const v2Updated = readFileSync(configPath, 'utf8');
 assert.match(v2Updated, /"plugins":\s*\[.*"standaloneConfigPath":"\/tmp\/settings.json"/);
 assert.ok(v2Updated.includes(otherPlugin));
+assert.ok(v2Updated.includes(JSON.stringify(thirdPartyEntry)));
+assert.ok(v2Updated.includes(JSON.stringify(previousFormatter)));
+assert.ok(!v2Updated.includes(JSON.stringify(previousUrl)));
+assert.ok(!v2Updated.includes(JSON.stringify(previousServer)));
 assert.doesNotMatch(v2Updated, /observ-opencode@0\./);
-assert.deepEqual(JSON.parse(readFileSync(legacyConfigPath, 'utf8')), { plugin: ['legacy-other'] });
+assert.deepEqual(JSON.parse(readFileSync(legacyConfigPath, 'utf8')), { plugin: legacyPlugins });
 const extraLegacyUpdated = readFileSync(extraLegacyPath, 'utf8');
 assert.match(extraLegacyUpdated, /\/\* other version \*\//);
-assert.match(extraLegacyUpdated, /"package":"other-plugin"/);
-assert.doesNotMatch(extraLegacyUpdated, /"package":"observ-opencode"/);
+assert.ok(extraLegacyUpdated.includes(JSON.stringify(thirdPartyServer)));
+assert.ok(extraLegacyUpdated.includes(JSON.stringify(previousServer)));
+assert.ok(!extraLegacyUpdated.includes(JSON.stringify(staleServer)));
 const reinstallV2 = spawnSync(process.execPath, registerV2Args, { encoding: 'utf8' });
 assert.equal(reinstallV2.status, 0, reinstallV2.stderr);
 assert.equal(readFileSync(configPath, 'utf8'), v2Updated);
