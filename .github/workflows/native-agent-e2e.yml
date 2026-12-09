@@ -3,6 +3,10 @@ name: Native Agent E2E
 on:
   workflow_call:
     inputs:
+      skip_macos_source_tests:
+        description: Skip macOS source tests only; Mac builds and compatibility checks still run.
+        type: boolean
+        default: false
       public_platform_images:
         description: Pinned public candidate images from the current release attempt
         type: string
@@ -73,7 +77,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        os: ${{ fromJSON(inputs.tier == 'release' && ((github.repository == 'antgroup/ai-vision' && (github.ref == 'refs/tags/v0.7.1' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/hotfix/v0.7.1'))) && '["ubuntu-24.04","windows-2025"]' || '["ubuntu-24.04","macos-26","windows-2025"]') || '["ubuntu-24.04"]') }}
+        os: ${{ fromJSON(inputs.tier == 'release' && (inputs.skip_macos_source_tests == true && '["ubuntu-24.04","windows-2025"]' || '["ubuntu-24.04","macos-26","windows-2025"]') || '["ubuntu-24.04"]') }}
     concurrency:
       group: >-
         ${{ matrix.os == 'macos-26' && 'aivision-release-macos-arm64' ||
@@ -323,7 +327,7 @@ jobs:
       - name: Check policy documentation and every original OTLP sample
         env:
           TEST_TIER: ${{ inputs.tier }}
-          OMIT_MACOS_SOURCE_TESTS: ${{ (github.repository == 'antgroup/ai-vision' && (github.ref == 'refs/tags/v0.7.1' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/hotfix/v0.7.1'))) }}
+          OMIT_MACOS_SOURCE_TESTS: ${{ inputs.skip_macos_source_tests == true }}
         run: |
           python -m pip install -r ai-vision/agent-plugins/tests/native_agent_e2e/requirements.txt
           make -C ai-vision/agent-plugins/weaver spec-check
@@ -335,6 +339,8 @@ jobs:
           if [ "$TEST_TIER" = release ]; then
             if [ "$OMIT_MACOS_SOURCE_TESTS" != true ]; then
               inputs+=(--input-dir "${{ runner.temp }}/native-source-artifacts/native-source-macos-26-${{ github.run_attempt }}/native-source")
+            else
+              echo 'macOS native source receipt omitted by manual request; Linux and Windows receipts are still required.' >> "$GITHUB_STEP_SUMMARY"
             fi
             inputs+=(--input-dir "${{ runner.temp }}/native-source-artifacts/native-source-windows-2025-${{ github.run_attempt }}/native-source")
           fi

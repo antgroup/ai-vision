@@ -91,6 +91,12 @@ def call_inputs(job, plan):
         if expression == "${{ needs.scope.outputs.tier }}":
             inputs[name] = plan["tier"]
             continue
+        if name == "skip_macos_source_tests":
+            if expression != "${{ github.event_name == 'workflow_dispatch' && inputs.skip_macos_source_tests == true }}":
+                raise AssertionError("Only an explicit manual request may omit macOS source tests")
+            if declarations[name]["type"] != "boolean" or inputs.get(name) is not False:
+                raise AssertionError("The default must retain macOS source tests")
+            continue
         if name == "sdk_coverage":
             if expression != "${{ needs.scope.outputs.tier == 'daily' && inputs.sdk_coverage || 'full' }}":
                 raise AssertionError("Only the Daily CI tier may select the SDK smoke profile")
@@ -950,7 +956,7 @@ class CallerContractTests(unittest.TestCase):
                 self.assertEqual(inputs.pop("tier"), tier)
                 self.assertEqual(inputs.pop("public_platform_images"), "")
                 self.assertNotIn("public_platform_images", triggers(called)["workflow_dispatch"]["inputs"])
-                for opt_in in ("browser_only", "intel_docker"):
+                for opt_in in ("browser_only", "intel_docker", "skip_macos_source_tests"):
                     if opt_in in inputs:
                         self.assertIs(inputs.pop(opt_in), False)
                 if "sdk_coverage" in inputs:
@@ -1064,12 +1070,7 @@ class CallerContractTests(unittest.TestCase):
 
     def test_daily_is_linux_and_release_retains_cross_platform_coverage(self):
         ci = workflow("ci.yml")
-        waiver = (
-            "(github.repository == 'antgroup/ai-vision' && "
-            "(github.ref == 'refs/tags/v0.7.1' || "
-            "(github.event_name == 'workflow_dispatch' && "
-            "github.ref == 'refs/heads/hotfix/v0.7.1')))"
-        )
+        manual_skip = "github.event_name == 'workflow_dispatch' && inputs.skip_macos_source_tests == true"
         windows = {
             "frontend", "backend-contracts", "contracts", "js-contracts",
             "portable-contracts", "native-source",
@@ -1096,18 +1097,50 @@ class CallerContractTests(unittest.TestCase):
                     tier = "needs.scope.outputs.tier" if family == "ci" else "inputs.tier"
                     match = re.fullmatch(
                         r"\$\{\{ fromJSON\(" + re.escape(tier) + r" == 'release' && \("
-                        + re.escape(waiver) + r" && '([^']+)' \|\| '([^']+)'\)"
+                        + re.escape(manual_skip if family == "ci" else "inputs.skip_macos_source_tests == true") + r" && '([^']+)' \|\| '([^']+)'\)"
                         r" \|\| '([^']+)'\) \}\}",
                         matrix["os"],
                     )
                     self.assertIsNotNone(match, matrix["os"])
-                    hotfix, release, default = map(json.loads, match.groups())
+                    without_macos, release, default = map(json.loads, match.groups())
                     self.assertEqual(default, ["ubuntu-24.04"])
                     self.assertIn("ubuntu-24.04", release)
                     self.assertEqual(release.count("macos-26"), 1)
                     if job in windows:
                         self.assertIn("windows-2025", release)
-                    self.assertEqual(hotfix, [platform for platform in release if platform != "macos-26"])
+                    self.assertEqual(without_macos, [platform for platform in release if platform != "macos-26"])
+
+    def test_macos_source_skip_is_manual_and_keeps_release_packaging(self):
+        flag = "skip_macos_source_tests"
+        requested = "${{ github.event_name == 'workflow_dispatch' && inputs.skip_macos_source_tests == true }}"
+        ci = workflow("ci.yml")
+        release = workflow("release-images.yml")
+        for document, trigger in (
+            (ci, "workflow_dispatch"), (ci, "workflow_call"), (release, "workflow_dispatch"),
+        ):
+            spec = triggers(document)[trigger]["inputs"][flag]
+            self.assertEqual(spec["type"], "boolean")
+            self.assertIs(spec["default"], False)
+        self.assertEqual(release["jobs"]["public-source-checks"]["with"][flag], requested)
+        for family in ("framework", "diagnostics", "native"):
+            caller = ci["jobs"][family]
+            child = workflow(Path(caller["uses"]).name)
+            spec = triggers(child)["workflow_call"]["inputs"][flag]
+            self.assertEqual(spec["type"], "boolean")
+            self.assertIs(spec["default"], False)
+            self.assertEqual(caller["with"][flag], requested)
+            self.assertNotIn(flag, triggers(child)["workflow_dispatch"]["inputs"])
+        for name in ("cli", "plugins"):
+            self.assertNotIn(flag, release["jobs"][name]["with"])
+            self.assertEqual(
+                release["jobs"][name]["with"]["use_macos_26_arm64"], "${{ needs.prepare.outputs.tier == 'release' }}",
+            )
+        self.assertEqual(release["jobs"]["publish-stable"]["environment"], "release")
+        native = workflow("native-agent-e2e.yml")["jobs"]
+        step = next(step for job in native.values() for step in job.get("steps", [])
+                    if "OMIT_MACOS_SOURCE_TESTS" in step.get("env", {}))
+        self.assertEqual(step["env"]["OMIT_MACOS_SOURCE_TESTS"], "${{ inputs.skip_macos_source_tests == true }}")
+        self.assertIn('if [ "$OMIT_MACOS_SOURCE_TESTS" != true ]; then', step["run"])
 
     def test_release_macos_source_jobs_share_one_non_canceling_queue(self):
         found = set()
