@@ -33,22 +33,46 @@ export async function listJobs(
   return res.data
 }
 
+interface JobUpdateFields {
+  name?: string
+  description?: string
+  status?: JobStatus
+  trigger_type?: string
+  schedule_cron?: string
+  dataset_uuid?: string
+  diagnoser_uuids?: string[]
+  spec?: Record<string, unknown>
+}
+
 export async function updateJob(
   spaceId: string,
   uuid: string,
-  fields: {
-    name?: string
-    description?: string
-    status?: JobStatus
-    trigger_type?: string
-    schedule_cron?: string
-    dataset_uuid?: string
-    diagnoser_uuids?: string[]
-    spec?: Record<string, unknown>
-  }
+  fields: JobUpdateFields
 ): Promise<JobDTO> {
   const res = await api.patch<Envelope<JobDTO>>(
     `${base(spaceId)}/jobs/${uuid}`,
+    fields
+  )
+  return res.data
+}
+
+export type DatasetScanChanges = Partial<{
+  limit: number
+  time_range: string
+  time_offset: string
+  where: string
+}>
+
+export async function updateJobConfiguration(
+  spaceId: string,
+  uuid: string,
+  fields: JobUpdateFields & {
+    dataset_uuid: string
+    dataset_query: DatasetScanChanges
+  }
+): Promise<{ job: JobDTO; dataset: DatasetDTO }> {
+  const res = await api.patch<Envelope<{ job: JobDTO; dataset: DatasetDTO }>>(
+    `${base(spaceId)}/jobs/${uuid}/configuration`,
     fields
   )
   return res.data

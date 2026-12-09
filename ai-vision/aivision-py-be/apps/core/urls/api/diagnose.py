@@ -8,6 +8,7 @@ from apps.core.views import (
     DiagnoseDatasetDefaultSpecView,
     DiagnoseDatasetDetailView,
     DiagnoseDatasetListView,
+    DiagnoseJobConfigurationView,
     DiagnoseJobDetailView,
     DiagnoseJobListView,
     DiagnoseJobTriggerView,
@@ -180,6 +181,11 @@ urlpatterns = [
         "v1/spaces/<str:space_id>/diagnose/jobs/<str:job_uuid>",
         DiagnoseJobDetailView.as_view(),
         name="diagnose_job_detail",
+    ),
+    path(
+        "v1/spaces/<str:space_id>/diagnose/jobs/<str:job_uuid>/configuration",
+        DiagnoseJobConfigurationView.as_view(),
+        name="diagnose_job_configuration",
     ),
     path(
         "v1/spaces/<str:space_id>/diagnose/jobs/<str:job_uuid>/trigger",

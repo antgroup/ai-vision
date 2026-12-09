@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
-import { mcpPage, prepare } from "./traceLabs.fixtures"
+import { mcpPage, prepare, uiText } from "./traceLabs.fixtures"
 
 const weekdayCron = "30 9 * * 1-5"
 
@@ -28,6 +28,7 @@ async function openEditor(
   }
   const dataset = {
     ...shared,
+    spec: { query: { time_range: "2m" } },
     uuid: "dataset-a",
     type: "signoz",
     name: "Review traces",
@@ -67,8 +68,14 @@ async function openEditor(
       "diagnosers/rule-a": diagnoser,
       "diagnose/tasks": { items: [], total: 0 },
     }
-    if (path === "jobs/job-a" && route.request().method() === "PATCH") {
-      Object.assign(job, route.request().postDataJSON())
+    if (
+      path === "job-a/configuration" &&
+      route.request().method() === "PATCH"
+    ) {
+      const { dataset_query, ...fields } = route.request().postDataJSON()
+      Object.assign(job, fields)
+      Object.assign(dataset.spec.query, dataset_query)
+      return route.fulfill({ json: { code: 0, data: { job, dataset } } })
     }
     return route.fulfill({ json: { code: 0, data: data[path] } })
   })
@@ -82,7 +89,7 @@ async function save(page: Page) {
   const request = page.waitForRequest(
     (request) =>
       request.method() === "PATCH" &&
-      request.url().endsWith("/diagnose/jobs/job-a")
+      request.url().endsWith("/diagnose/jobs/job-a/configuration")
   )
   await page.getByRole("button", { name: "Save", exact: true }).click()
   const payload = (await request).postDataJSON()
@@ -103,6 +110,7 @@ test("renaming a job preserves the saved weekday cron", async ({
     animations: "disabled",
   })
   const patch = await save(page)
+  expect(patch.dataset_query).toEqual({})
   expect(patch.name).toBe("Renamed weekday review")
   expect(patch).not.toHaveProperty("schedule_cron")
   await page.getByRole("cell", { name: patch.name }).click()
@@ -141,4 +149,42 @@ test("enabling scheduling for a manual job sends its first cron", async ({
     trigger_type: "schedule",
     schedule_cron: "0 9 * * *",
   })
+})
+
+test("a failed configuration save retains edits and retries only the joint write", async ({
+  page,
+}) => {
+  const editor = await openEditor(page)
+  const range = editor.getByPlaceholder(
+    uiText("en-US", "diagnose.job.drawer.durationExample30")
+  )
+  await expect(range).toHaveValue("2m")
+  await range.fill("10m")
+  const writes: string[] = []
+  page.on("request", (request) => {
+    if (request.method() !== "GET" && request.url().includes("/diagnose/")) {
+      writes.push(new URL(request.url()).pathname)
+    }
+  })
+  const endpoint = "/api/v1/spaces/space-a/diagnose/jobs/job-a/configuration"
+  await page.route(
+    "**" + endpoint,
+    (route) =>
+      route.fulfill({
+        status: 409,
+        json: { code: 4090, message: "Configuration conflict" },
+      }),
+    { times: 1 }
+  )
+  await editor.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(
+    page.getByText("Configuration conflict", { exact: true })
+  ).toBeVisible()
+  await expect(range).toHaveValue("10m")
+  expect(writes).toEqual([endpoint])
+  expect(await save(page)).toMatchObject({
+    dataset_uuid: "dataset-a",
+    dataset_query: { time_range: "10m" },
+  })
+  expect(writes).toEqual([endpoint, endpoint])
 })

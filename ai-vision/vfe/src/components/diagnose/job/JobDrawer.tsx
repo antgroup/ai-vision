@@ -39,7 +39,6 @@ import {
   listDatasets,
   listDiagnosers,
   toDiagnoser,
-  updateJob,
 } from "../diagnoseApi"
 import type { CreateJobPayload, DatasetDTO, Diagnoser, JobDTO } from "../types"
 import {
@@ -63,13 +62,12 @@ import {
   isValidTraceDuration,
   normalizeDatasetTemplate,
   normalizeTraceDuration,
-  scheduleToCron,
   stepExecTime,
   type DrawerMode,
   type JobFormData,
   type ScheduleFrequency,
 } from "./jobFormModel"
-import { prepareDatasetForSubmit } from "./jobDatasetSubmission"
+import { prepareDatasetForCreate, saveEditedJob } from "./jobDatasetSubmission"
 import {
   DetectorSelector,
   Field,
@@ -323,78 +321,55 @@ export function JobDrawer({
 
   const selectedDiagnoserUuids = form.diagnoserUuids
 
-  useEffect(() => {
-    if (!open) return
-    let cancelled = false
-    queueMicrotask(() => {
-      if (cancelled) return
-      setForm(getInitialForm(job, prefill))
-      setNameError("")
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [job, open, prefill])
+  const boundDataset =
+    linkedDatasetQuery.data ??
+    datasets.find((dataset) => dataset.uuid === job?.dataset_uuid)
+  const [editBaseline, setEditBaseline] = useState<{
+    jobUuid: string
+    dataset: DatasetDTO
+  } | null>(null)
 
-  const defaultDataset = useMemo(
-    () =>
-      datasets.find((dataset) => dataset.name === "default") ??
-      datasets[0] ??
-      null,
-    [datasets]
-  )
-  const selectedDataset =
-    mode === "create"
-      ? null
-      : form.datasetUuid
-        ? (linkedDatasetQuery.data ??
-          datasets.find((dataset) => dataset.uuid === form.datasetUuid) ??
-          null)
-        : defaultDataset
   const defaultDatasetTemplate = useMemo(
     () => normalizeDatasetTemplate(defaultSpecQuery.data),
     [defaultSpecQuery.data]
   )
 
   useEffect(() => {
-    if (!open || mode === "create" || !defaultDataset) return
     let cancelled = false
     queueMicrotask(() => {
       if (cancelled) return
-      setForm((prev) => {
-        if (prev.datasetUuid) return prev
-        return {
-          ...prev,
-          datasetUuid: defaultDataset.uuid,
-          maxTraceCount: getDatasetLimit(defaultDataset),
-          timeRange: getDatasetTimeRange(defaultDataset),
-          timeOffset: getDatasetTimeOffset(defaultDataset),
-          whereFilter: getDatasetWhere(defaultDataset),
-        }
-      })
+      if (!open || mode !== "edit") setEditBaseline(null)
+      if (!open) return
+      if (mode === "edit") {
+        // Keep the original binding and scan values while the user edits,
+        // including when a background refetch discovers a newer configuration.
+        if (
+          !job ||
+          editBaseline?.jobUuid === job.uuid ||
+          !boundDataset ||
+          boundDataset.uuid !== job.dataset_uuid
+        )
+          return
+        setEditBaseline({ jobUuid: job.uuid, dataset: boundDataset })
+      }
+      const initial = getInitialForm(job, prefill)
+      setForm(
+        mode !== "create" && boundDataset
+          ? {
+              ...initial,
+              maxTraceCount: getDatasetLimit(boundDataset),
+              timeRange: getDatasetTimeRange(boundDataset),
+              timeOffset: getDatasetTimeOffset(boundDataset),
+              whereFilter: getDatasetWhere(boundDataset),
+            }
+          : initial
+      )
+      setNameError("")
     })
     return () => {
       cancelled = true
     }
-  }, [defaultDataset, mode, open])
-
-  useEffect(() => {
-    if (!open || mode === "create" || !selectedDataset) return
-    let cancelled = false
-    queueMicrotask(() => {
-      if (cancelled) return
-      setForm((prev) => ({
-        ...prev,
-        maxTraceCount: getDatasetLimit(selectedDataset),
-        timeRange: getDatasetTimeRange(selectedDataset),
-        timeOffset: getDatasetTimeOffset(selectedDataset),
-        whereFilter: getDatasetWhere(selectedDataset),
-      }))
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [mode, open, selectedDataset])
+  }, [job, open, mode, prefill, boundDataset, editBaseline])
 
   useEffect(() => {
     if (!open || mode !== "create" || !defaultDatasetTemplate) return
@@ -433,7 +408,7 @@ export function JobDrawer({
   const hasDatasetConfig =
     mode === "create"
       ? !!defaultDatasetTemplate && !defaultSpecQuery.isError
-      : !!selectedDataset
+      : !!editBaseline && editBaseline.jobUuid === jobUuid
   const canSubmit =
     form.name.trim() !== "" &&
     selectedDiagnoserUuids.length > 0 &&
@@ -444,13 +419,11 @@ export function JobDrawer({
   const createMutation = useMutation({
     mutationFn: async () => {
       if (!canEdit) throw new Error(t("diagnose.job.defaultReadonly"))
-      const dataset = await prepareDatasetForSubmit({
-        mode,
+      const dataset = await prepareDatasetForCreate({
         spaceId,
         agentUuid,
         form,
         defaultDatasetTemplate,
-        selectedDataset,
         usedDatasetUuids: existingJobs.map((job) => job.dataset_uuid),
       })
       return createJob(
@@ -474,29 +447,9 @@ export function JobDrawer({
   const updateMutation = useMutation({
     mutationFn: async () => {
       if (!canEdit) throw new Error(t("diagnose.job.defaultReadonly"))
-      const dataset = await prepareDatasetForSubmit({
-        mode,
-        spaceId,
-        agentUuid,
-        form,
-        defaultDatasetTemplate,
-        selectedDataset,
-        usedDatasetUuids: existingJobs.map((job) => job.dataset_uuid),
-      })
-      const updatedJob = await updateJob(spaceId, jobUuid!, {
-        name: form.name.trim(),
-        description: form.description.trim(),
-        status: form.status,
-        trigger_type: form.triggerType,
-        schedule_cron:
-          form.triggerType === "schedule" && !form.preservedCron
-            ? scheduleToCron(form.frequency, form.firstExecutionTime)
-            : undefined,
-        dataset_uuid: dataset.uuid,
-        diagnoser_uuids: form.diagnoserUuids,
-        spec: { save_badcase_only: form.saveBadcaseOnly },
-      })
-      return { dataset, job: updatedJob }
+      if (!jobUuid || editBaseline?.jobUuid !== jobUuid)
+        throw new Error("暂无可用 Dataset")
+      return saveEditedJob(spaceId, jobUuid, form, editBaseline.dataset)
     },
     onSuccess: ({ dataset, job: updatedJob }) => {
       toast.success(t("diagnose.job.drawer.updated"))

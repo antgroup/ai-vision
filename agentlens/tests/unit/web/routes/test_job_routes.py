@@ -1143,3 +1143,119 @@ async def test_dsh_builtin_job_runs_six_rules_and_writes_results(client, session
     assert len(bodies) == 6
     assert {body["diagnoser_uuid"] for body in bodies} == set(diagnosers)
     assert all(body["task_uuid"] == task_uuid for body in bodies)
+
+
+@pytest.mark.parametrize("name_conflict", [True, False])
+def test_job_configuration_publishes_both_definitions_or_neither(client, session, name_conflict):
+    from agentlens.infra.ob.tables.dataset_table import DatasetTable
+    from agentlens.infra.ob.tables.task_table import TaskTable
+
+    payload = _make_job_payload(client)
+    dataset_uuid = payload["dataset_uuid"]
+    spec = {
+        "runtime_type": "custom-runtime",
+        "model": {"api_key": "fixture-secret"},
+        "query": {"table": "sample_trace", "time_range": "2m", "limit": 37},
+    }
+    assert client.patch(f"/api/v1/dataset/{dataset_uuid}", json={"spec": spec}).is_success
+    uuid = client.post("/api/v1/job", json=payload).json()["uuid"]
+    if name_conflict:
+        # This constraint fails on the Job UPDATE, after the Dataset UPDATE.
+        assert client.post("/api/v1/job", json={**payload, "name": "edited"}).is_success
+    response = client.patch(
+        f"/api/v1/job/{uuid}/configuration",
+        json={
+            "name": "edited",
+            "dataset_uuid": dataset_uuid,
+            "modifier": "editor",
+            "dataset_query": {"time_range": "10m"},
+        },
+    )
+    assert response.status_code == (409 if name_conflict else 200), response.text
+    job = client.get(f"/api/v1/job/{uuid}").json()
+    dataset = client.get(f"/api/v1/dataset/{dataset_uuid}").json()
+    expected_range = "2m" if name_conflict else "10m"
+    assert job["name"] == ("j1" if name_conflict else "edited")
+    assert dataset["spec"]["query"] == {**spec["query"], "time_range": expected_range}
+    if not name_conflict:
+        assert response.json() == {"job": job, "dataset": dataset}
+        assert dataset["spec"]["model"] == {"api_key_configured": True}
+        assert job["modifier"] == dataset["modifier"] == "editor"
+    assert DatasetTable(session).get_by_uuid(dataset_uuid).spec["model"] == spec["model"]
+    run = client.post(f"/api/v1/job/{uuid}/trigger")
+    assert run.status_code == 202, run.text
+    snapshot = TaskTable(session).get_by_uuid(run.json()["task_uuid"]).execution_snapshot
+    assert snapshot["dataset"]["spec"]["query"]["time_range"] == expected_range
+
+
+def test_job_configuration_rejects_stale_binding_and_protected_scan_fields(client):
+    payload = _make_job_payload(client)
+    uuid = client.post("/api/v1/job", json=payload).json()["uuid"]
+    path = f"/api/v1/job/{uuid}"
+    original = payload["dataset_uuid"]
+    other, _ = _make_scoped_bindings(client, name_suffix="new")
+    assert client.patch(path, json={"dataset_uuid": other}).is_success
+    for bound, changes, status in [
+        (original, {"limit": 5}, 409),
+        (other, {"table": "different"}, 422),
+        (other, {"time_range": None}, 422),
+        (other, {"time_range": "0m"}, 422),
+        (other, {"limit": 0}, 422),
+        (other, {"where": "unsupported predicate"}, 422),
+    ]:
+        result = client.patch(
+            path + "/configuration",
+            json={
+                "dataset_uuid": bound,
+                "dataset_query": changes,
+                "name": "not-saved",
+            },
+        )
+        assert result.status_code == status, result.text
+    job = client.get(path).json()
+    assert (job["dataset_uuid"], job["name"]) == (other, "j1")
+    for dataset_uuid in (original, other):
+        assert client.get(f"/api/v1/dataset/{dataset_uuid}").json()["spec"]["query"] == {
+            "table": "sample_trace"
+        }
+    before = client.get(f"/api/v1/dataset/{other}").json()
+    result = client.patch(
+        path + "/configuration",
+        json={
+            "dataset_uuid": other,
+            "dataset_query": {},
+            "name": "only-job",
+            "modifier": "editor",
+        },
+    )
+    assert result.status_code == 200
+    assert result.json()["dataset"] == before
+
+
+@pytest.mark.parametrize(
+    "guard, expected", [("scope", 422), ("managed-dataset", 409), ("managed-job", 409)]
+)
+def test_configuration_rechecks_persisted_resource_guards(client, session, guard, expected):
+    from agentlens.infra.ob.tables.dataset_table import DatasetTable
+    from agentlens.infra.ob.tables.job_table import JobTable
+
+    payload = _make_job_payload(client)
+    uuid = client.post("/api/v1/job", json=payload).json()["uuid"]
+    dataset_uuid = payload["dataset_uuid"]
+    datasets = DatasetTable(session)
+    original = datasets.get_by_uuid(dataset_uuid)
+    if guard == "scope":
+        datasets.update_by_uuid(dataset_uuid, {"agent_uuid": "another-agent"})
+    elif guard == "managed-dataset":
+        datasets.update_by_uuid(
+            dataset_uuid, {"spec": {**original.spec, "managed_by": "aivision.quick_diagnosis"}}
+        )
+    else:
+        JobTable(session).update_by_uuid(uuid, {"spec": {"managed_by": "aivision.quick_diagnosis"}})
+    response = client.patch(
+        f"/api/v1/job/{uuid}/configuration",
+        json={"dataset_uuid": dataset_uuid, "dataset_query": {"limit": 25}, "name": "not-saved"},
+    )
+    assert response.status_code == expected
+    assert datasets.get_by_uuid(dataset_uuid).spec["query"] == original.spec["query"]
+    assert JobTable(session).get_by_uuid(uuid).name == payload["name"]
