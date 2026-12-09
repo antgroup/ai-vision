@@ -12,7 +12,7 @@ from apps.core.services.model_pricing import get_space_model_prices
 
 from ..native_projection import PREVIEW_CHARS, PREVIEW_VERSION
 from ..native_query import (
-    ENVIRONMENT_SEMANTICS, USER_IDENTITY_SEMANTICS, FIELDS, TOTAL_TOKEN_FIELDS, TRACE_FIELDS,
+    AGENT_TRACE_LIST_PURPOSE, ENVIRONMENT_SEMANTICS, USER_IDENTITY_SEMANTICS, FIELDS, TOTAL_TOKEN_FIELDS, TRACE_FIELDS,
     NativeTraceWindow, _decode, requests_input_evidence, validate_params, normalized_agent_params,
 )
 from ..types import TraceListQuery, TraceQueryServiceError
@@ -161,6 +161,8 @@ def query_read_model(provider, query):
     if (isinstance(fields, list) and fields and not content_fields.intersection(fields)
             and not metrics_need_content(params)):
         wire['metadata_only'] = 'true'
+    if params.get("purpose") == AGENT_TRACE_LIST_PURPOSE:
+        wire["purpose"] = AGENT_TRACE_LIST_PURPOSE
     wire["agent_uuid"] = query.agent_uuid
     wire["projection_context"] = projection_context(get_space_model_prices(query.space))
     try:
@@ -184,6 +186,8 @@ def validate_page(payload, query, params, wire):
             or meta.get("environmentSemantics") != ENVIRONMENT_SEMANTICS
             or meta.get("userIdentitySemantics") != USER_IDENTITY_SEMANTICS):
         invalid("missing complete canonical contract")
+    if wire.get("purpose") == AGENT_TRACE_LIST_PURPOSE and meta.get("purpose") != AGENT_TRACE_LIST_PURPOSE:
+        invalid("missing Agent Trace list purpose")
     if wire.get("token_nulls_last") == "true" and meta.get("tokenNullsLast") is not True:
         invalid("missing canonical Token order")
     for key in ("from", "to", "space_id", "agent_product", "user", "agent_uuid", "projection_context"):

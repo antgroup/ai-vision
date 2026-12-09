@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from django.test import SimpleTestCase, override_settings
 
 from apps.core.tests.test_native_query import trace
-from apps.core.trace_query.native_query import NativeTraceWindow
+from apps.core.trace_query.native_query import AGENT_TRACE_LIST_PURPOSE, NativeTraceWindow
 from apps.core.trace_query.semantics.observations import project_trace
 from apps.core.trace_query.signoz.provider import SignozTraceProvider
 from apps.core.trace_query.signoz.read_model import CONTRACT, projection_context, query_read_model
@@ -54,6 +54,20 @@ class ReadModelTests(SimpleTestCase):
         self.assertEqual(sent['agent_product'], 'stored-product')
         self.assertEqual(sent['projection_context'], projection_context([]))
         self.assertNotIn('fields', sent)
+
+    def test_agent_trace_list_and_facets_require_indexed_scope_proof(self):
+        query = TraceListQuery(self.space, None, {**self.query.query_params, 'purpose': AGENT_TRACE_LIST_PURPOSE})
+        with self.assertRaises(TraceQueryServiceError) as error:
+            query_read_model(self.provider, query)
+        self.assertEqual(error.exception.code, 3035)
+
+        self.payload['meta'].update(purpose=AGENT_TRACE_LIST_PURPOSE, windowTotalItems=1)
+        result = self.provider.query_traces(query)
+        self.assertEqual(result['meta']['totalItems'], 1)
+        self.assertEqual(self.client.get.call_args.kwargs['params']['purpose'], AGENT_TRACE_LIST_PURPOSE)
+        self.payload['meta']['limit'] = 1
+        self.assertEqual(self.provider.list_facets(query)['data'], result['facets'])
+        self.assertEqual(self.client.get.call_args.kwargs['params']['purpose'], AGENT_TRACE_LIST_PURPOSE)
 
     def test_projection_requires_and_preserves_shared_maintenance_generation(self):
         snapshot = self.snapshot()

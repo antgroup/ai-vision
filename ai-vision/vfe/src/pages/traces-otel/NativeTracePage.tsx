@@ -638,6 +638,7 @@ export default function NativeTracePage({
   const listEnabled = !!spaceId && !thresholdErrors.length
   // Shared scope keeps the on-demand facet scan identical to the displayed list.
   const tracePredicates = {
+    purpose: "agent_trace_list" as const,
     filters,
     agent_product: agentProduct || undefined,
     agent_uuid: agentUuid || undefined,

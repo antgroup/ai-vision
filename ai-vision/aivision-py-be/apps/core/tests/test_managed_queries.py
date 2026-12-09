@@ -120,6 +120,71 @@ class SnapshotWindowTests(SimpleTestCase):
         with self.assertRaises(TraceQueryServiceError):
             query_snapshot_window(self.provider, self.query, raw=True)
 
+    def test_agent_trace_snapshot_filters_diagnosis_before_counts_pages_and_facets(self):
+        from apps.core.trace_query.native_query import AGENT_TRACE_LIST_PURPOSE
+        from apps.core.trace_query.signoz.snapshot_window import query_snapshot_window
+
+        def detail(identifier, name, env):
+            result = deepcopy(self.detail)
+            span = result['spans'][0]
+            result['traceId'] = span['trace_id'] = identifier
+            span['name'] = name
+            span['resource_attributes']['ant.agent.env'] = env
+            return result
+
+        def output(identifier, name, env):
+            result = detail(identifier, name, env)
+            result['spans'][0]['service_name'] = 'agentlens'
+            result['spans'][0]['attributes'].update({'record.body': 'opaque', 'job_uuid': 'job', 'task_uuid': 'task'})
+            return result
+
+        real = detail('real', 'diagnosis_record', 'agent')
+        mixed = output('mixed', 'diagnosis_record', 'agent')
+        mixed['spans'].append({**real['spans'][0], 'trace_id': 'mixed', 'span_id': 'mixed-agent'})
+        all_output = output('z-internal-record', 'diagnosis_record', 'internal')
+        all_stats = output('z-internal-stats', 'task_stats', 'internal')
+        raw = self.snapshot_payload(raw=[real, mixed, all_output, all_stats], mode=True)
+        self.client.get.side_effect = [self.snapshot_payload(rows=[self.payload['data'][0]]), raw]
+        params = {**self.query.query_params, 'fields': ['trace_id'], 'limit': 1}
+        query = TraceListQuery(self.space, None, {**params, 'purpose': AGENT_TRACE_LIST_PURPOSE})
+
+        with patch.object(self.provider, 'get_trace_detail') as detail_read:
+            window, meta = query_snapshot_window(self.provider, query)
+        detail_read.assert_not_called()
+        hybrid_call, raw_call = self.client.get.call_args_list
+        self.assertEqual(hybrid_call.kwargs['trace_purpose'], AGENT_TRACE_LIST_PURPOSE)
+        self.assertEqual(hybrid_call.kwargs['params']['raw'], 'false')
+        self.assertEqual(raw_call.kwargs['params']['raw'], 'true')
+        self.assertEqual(raw_call.kwargs['trace_purpose'], AGENT_TRACE_LIST_PURPOSE)
+        self.assertEqual(meta['totalItems'], 2)
+        first = window.list(query.query_params)
+        second = window.list({**query.query_params, 'page': 2})
+        self.assertEqual(first['meta']['totalPages'], 2)
+        self.assertEqual([row['trace_id'] for row in first['data'] + second['data']], ['real', 'mixed'])
+        self.assertEqual(window.facets(query.query_params)['env'], [{'value': 'agent', 'count': 2}])
+
+        self.client.get.side_effect = None
+        self.client.get.return_value = raw
+        window, meta = query_snapshot_window(self.provider, TraceListQuery(self.space, None, params), raw=True)
+        self.assertEqual(meta['totalItems'], 4)
+        self.assertEqual([row['trace_id'] for row in window.list(params)['data']], ['z-internal-stats'])
+        self.assertEqual(window.facets(params)['env'], [{'value': 'agent', 'count': 2}, {'value': 'internal', 'count': 2}])
+
+    def test_agent_trace_facets_accept_scoped_hybrid_with_stale_projection(self):
+        from apps.core.trace_query.native_query import AGENT_TRACE_LIST_PURPOSE
+
+        hybrid = self.snapshot_payload(rows=[self.payload['data'][0]])
+        hybrid['meta']['purpose'] = AGENT_TRACE_LIST_PURPOSE
+        self.client.get.side_effect = [{'supported': False, 'reason': 'projection_coverage_stale'}, hybrid]
+        query = TraceListQuery(self.space, None, {**self.query.query_params, 'purpose': AGENT_TRACE_LIST_PURPOSE})
+        result = self.provider.list_facets(query)
+        self.assertEqual(result['meta']['queryMode'], 'hybrid_snapshot')
+        self.assertEqual(result['meta']['totalItems'], 1)
+        self.assertEqual(result['data'], self.payload['facets'])
+        indexed_call, hybrid_call = self.client.get.call_args_list
+        self.assertEqual(indexed_call.kwargs['params']['purpose'], AGENT_TRACE_LIST_PURPOSE)
+        self.assertEqual(hybrid_call.kwargs['trace_purpose'], AGENT_TRACE_LIST_PURPOSE)
+
     def test_incomplete_duplicate_and_scope_mismatch_never_become_empty_success(self):
         from apps.core.trace_query.signoz.snapshot_window import query_snapshot_window
         good = self.snapshot_payload(rows=[self.payload['data'][0]])

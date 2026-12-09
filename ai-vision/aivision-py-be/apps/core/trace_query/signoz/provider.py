@@ -226,9 +226,12 @@ class _SigNozClient:
             raise TraceQueryServiceError("Invalid SigNoz response", 3035)
         return payload
 
-    def get(self, path: str, *, params: dict[str, Any] | None = None, pricing_inventory=False) -> dict[str, Any]:
+    def get(self, path: str, *, params: dict[str, Any] | None = None, pricing_inventory=False,
+            trace_purpose: str | None = None) -> dict[str, Any]:
         admit_query()
         headers = self.headers
+        if trace_purpose:
+            headers = {**headers, "X-AIVision-Trace-Purpose": trace_purpose}
         if pricing_inventory:
             headers = {**headers, 'X-AIVision-Pricing-Inventory': '1'}
             if pricing_inventory == 'observations':
@@ -545,24 +548,27 @@ class SignozTraceProvider:
         }}
 
     def _window(self, query: BaseTraceQuery, *, _snapshot=True, _raw=False, _metrics=False, _pricing_inventory=False):
-        from apps.core.trace_query.native_query import NativeTraceWindow, validate_params
+        from ..native_query import AGENT_TRACE_LIST_PURPOSE, NativeTraceWindow, validate_params
         validate_params(query.query_params)
         # Do not trust a storage backend to implement public filtering semantics.
         # Fetch the authorized time window first, then filter/project/aggregate.
         params = {key: value for key, value in query.query_params.items()
                   if key in {"from", "to", "fromTimestamp", "toTimestamp", "agent_product", "agent_uuid"}}
+        purpose = query.query_params.get("purpose")
+        if purpose == AGENT_TRACE_LIST_PURPOSE:
+            params["purpose"] = purpose
         from .snapshot_window import query_snapshot_window, needs_raw_observations, metrics_need_content
         from .query_control import query_mode
         raw = (_raw or query_mode() == "raw" or needs_raw_observations(query.query_params)
                or _metrics and metrics_need_content(query.query_params))
         snapshot = (query_snapshot_window(self, BaseTraceQuery(query.space, query.user, params), raw=raw, include_metrics=_metrics,
                                           pricing_inventory=_pricing_inventory)
-                    if _snapshot and query.query_params.get("purpose") != "diagnosis_input" else None)
+                    if _snapshot and purpose != "diagnosis_input" else None)
         if snapshot is not None:
             return snapshot
         prices = get_space_model_prices(query.space)
         result = self.collect_traces(BaseTraceQuery(query.space, query.user, params), _prices=prices)
-        if query.query_params.get("purpose") == "diagnosis_input":
+        if purpose in {"diagnosis_input", AGENT_TRACE_LIST_PURPOSE}:
             from apps.core.trace_query.diagnosis_input import is_internal_output_trace
             result = {**result, "data": [detail for detail in result["data"]
                                        if not is_internal_output_trace(detail.get("spans", []))]}

@@ -547,6 +547,7 @@ test("legacy environment facets load only on open and retain the current frozen 
       ([key]) => !["fields", "page", "limit", "orderBy"].includes(key)
     )
   )
+  assert.equal(scope.purpose, "agent_trace_list")
   assert.deepEqual(ui.facetRequests[0], scope)
   assert.deepEqual(
     (

@@ -10,9 +10,10 @@ import math
 
 from apps.core.services.model_pricing import get_space_model_prices
 
+from ..diagnosis_input import is_internal_output_trace
 from ..memory_budget import request_byte_budget_exhausted
 from ..native_query import (
-    ENVIRONMENT_SEMANTICS, SESSION_MEMBERS_PURPOSE, USER_IDENTITY_SEMANTICS, FIELDS,
+    AGENT_TRACE_LIST_PURPOSE, ENVIRONMENT_SEMANTICS, SESSION_MEMBERS_PURPOSE, USER_IDENTITY_SEMANTICS, FIELDS,
     NativeTraceWindow, _decode, requests_input_evidence, selected_trace_ids, validate_params,
 )
 from ..semantics.observations import timestamp_ns
@@ -133,6 +134,9 @@ def _validate_page_payload(
     meta, details, facets = payload.get("meta"), payload.get("data"), payload.get("facets")
     if not isinstance(meta, dict) or meta.get("contract") != CONTRACT or meta.get("complete") is not True:
         _invalid("missing version or completeness proof")
+    agent_trace_list = storage_params.get("purpose") == AGENT_TRACE_LIST_PURPOSE
+    if agent_trace_list and meta.get("purpose") != AGENT_TRACE_LIST_PURPOSE:
+        _invalid("missing Agent Trace list purpose")
     for key in ("page", "limit", "totalItems", "totalPages"):
         if type(meta.get(key)) is not int:
             _invalid(f"{key} must be an integer")
@@ -173,6 +177,8 @@ def _validate_page_payload(
                 or len(set(span_ids)) != count):
             _invalid("duplicate or missing span ID")
         provider._verify_scope(query, spans)
+        if agent_trace_list and is_internal_output_trace(spans):
+            _invalid("Agent Trace list contains internal diagnosis output")
         if complete_window:
             for span in spans:
                 stamp = timestamp_ns(span.get("start_time_unix_nano"))
@@ -440,6 +446,8 @@ def query_trace_page(provider, query, *, complete_window=False):
     if params.get("username"):
         storage_params["username"] = params["username"]
     storage_params.pop("fields", None)
+    if params.get("purpose") == AGENT_TRACE_LIST_PURPOSE:
+        storage_params["purpose"] = AGENT_TRACE_LIST_PURPOSE
     if query.agent_uuid:
         storage_params["agent_uuid"] = query.agent_uuid
     session_members = not complete_window and params.get("purpose") == SESSION_MEMBERS_PURPOSE

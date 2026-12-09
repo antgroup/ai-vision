@@ -44,8 +44,9 @@ PARAMS = {"fields", "filters", "orderBy", "order_by", "page", "limit", "from", "
           "agent_product", "agent_uuid", "searchType", "search_type", "keyword", "input_keyword", "trace_id", "traceId",
           "session_id", "sessionId", "tag", "tags", "env", "scene", "username", "entry_only", "source_system", "sourceSystem",
           "bucket", "groupBy", "purpose", "include_cost"}
+AGENT_TRACE_LIST_PURPOSE = "agent_trace_list"
 SESSION_MEMBERS_PURPOSE = "session_members"
-VALID_PURPOSES = {"diagnosis_input", SESSION_MEMBERS_PURPOSE}
+VALID_PURPOSES = {"diagnosis_input", AGENT_TRACE_LIST_PURPOSE, SESSION_MEMBERS_PURPOSE}
 
 
 def error(message):

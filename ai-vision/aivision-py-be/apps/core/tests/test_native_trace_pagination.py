@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from django.test import SimpleTestCase, override_settings
 
 from apps.core.tests.test_native_query import trace
-from apps.core.trace_query.native_query import NativeTraceWindow
+from apps.core.trace_query.native_query import AGENT_TRACE_LIST_PURPOSE, NativeTraceWindow
 from apps.core.trace_query.signoz.pagination import (
     CONTRACT,
     MEMBER_BATCH_CONTRACT,
@@ -85,6 +85,18 @@ class NativeTracePaginationTests(SimpleTestCase):
         self.assertEqual(result["meta"]["filters"], query.get_param("filters", []))
         self.assertEqual(result["meta"]["from"], self.params["from"])
         self.assertEqual(result["meta"]["to"], self.params["to"])
+
+    def test_agent_trace_page_requires_scope_proof_even_when_empty(self):
+        query = self.query(purpose=AGENT_TRACE_LIST_PURPOSE)
+        payload = self.payload(total=0)
+        self.client.get.return_value = payload
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.provider._query_trace_page(query)
+        self.assertEqual(error.exception.code, 3035)
+
+        payload['meta']['purpose'] = AGENT_TRACE_LIST_PURPOSE
+        self.assertEqual(self.provider._query_trace_page(query)['meta']['totalItems'], 0)
+        self.assertEqual(self.client.get.call_args.kwargs['params']['purpose'], AGENT_TRACE_LIST_PURPOSE)
 
     def test_stale_projection_uses_page_before_oversized_window_recovery(self):
         self.params["to"] = self.params["from"] + 15 * 24 * 60 * 60 * 1000
