@@ -159,19 +159,19 @@ sequenceDiagram
 
 ### 3.2 Frontend
 
-1. **First display.** Evaluate Pending and Connected cards alike on list fetch. Showing a notice leaves the card's connection status intact. When the browser has no display state for this target, show **“This deployment offers a newer collector” / “采集器有新版本”** only for reliable `observed_version < target_version`. Compare stable SemVer components numerically (0.3.10 follows 0.3.9). Record that the notice was shown.
-2. **Popover.** Label the values separately: **Collector version in the latest run** and **Collector version available from this deployment**. A run on 0.3.17 and a target of 0.3.19 can later both read 0.3.19. Use the response on refresh, displaying “Unknown” for a missing observation. Prompt the user to run `aiv agent check-update codex` on the machine where Codex is installed.
+1. **First display.** Evaluate Pending and Connected cards alike on list fetch. Showing a notice leaves the card's connection status intact. When the browser has no display state for this target, show **“This deployment offers a newer AI Vision Codex plugin” / “AI Vision Codex 插件有新版本”** only for reliable `observed_version < target_version`. Compare stable SemVer components numerically (0.3.10 follows 0.3.9). Record that the notice was shown.
+2. **Popover.** Label the values separately: **Collector version in the latest run** and **Collector version available from this deployment**. A run on 0.3.17 and a target of 0.3.19 can later both read 0.3.19. Use the response on refresh, displaying “Unknown” for a missing observation. Display “Check the AI Vision Codex plugin (cdxhooks) on this machine” / “检查本机的 AI Vision Codex 插件（cdxhooks）” above the copyable command `aiv agent check-update codex`.
 3. **Shown and dismissed states.** Use origin-scoped `localStorage`, keyed by user, Space, Agent UUID, plugin key and target version. A previously shown notice stays visible for the currently verified target even after a matching Trace or a temporary lack of run evidence. Dismissal takes precedence and survives reload. If storage is unavailable, use page-session memory.
 4. **Target changes.** Consult only the current verified target's key. Evaluate a different release independently. After rollback, removal or verification failure, hide any obsolete target's badge. A fresh browser evaluates the first-display condition using current evidence.
 5. **Interaction.** Click, Enter and Space open the popover. Copy command copies the full command and shows **Copied** on success. Escape and outside clicks close the popover. **Dismiss notice** hides the badge for this target. Use the existing localization framework for labels and actions.
 
-The [PR description](https://github.com/antgroup/ai-vision/pull/172) shows three local UI prototype states using synthetic run data under **Screenshots and interaction**.
+The [PR description](https://github.com/antgroup/ai-vision/pull/172) shows three local UI prototype states using synthetic run data and earlier wording under **Screenshots and interaction**.
 
 ### 3.3 CLI and installer
 
 1. **Read-only entry point.** Resolve the selected deployment, Space and install directory. Delegate the check to the deployment's Python installer or verified native bundle with `--check-update --format json`. Native-only clients continue to require a native bundle. [Installer selection](../../aivision-cli/internal/cli/connect.go)
 2. **Verify the installed artifact.** Select the download for the host platform and architecture or its declared portable `all/all` package. Verify local version, file digest and binary architecture against the receipt and target as described in section 5.1. On macOS ARM64 check the Mach-O CPU type.
-3. **Report the version comparison.** Return both versions, a status and the reason. The check reads local state and the selected deployment without installing software or issuing credentials.
+3. **Report the version comparison.** For the `codex` target, identify the AI Vision Codex plugin (`cdxhooks`) in command help and in all three results. Use the text heading and the existing JSON `reason` field to name the plugin. Return both versions, a status and the reason. The check reads local state and the selected deployment without installing software or issuing credentials.
 
 ## 4. Database changes
 
@@ -217,11 +217,15 @@ Check the installed file's SHA-256 against its own installation receipt. When ve
 Invalid arguments produce a usage error and exit code 2. For example, a Mac on 0.3.17 can report an available update to 0.3.19 even if that release fixes only Windows.
 
 ```text
+$ aiv agent check-update --help
+[…]
+  codex    Check the AI Vision Codex plugin (cdxhooks) on this machine.
+
 $ aiv agent check-update codex
-Update available (update_available)
-Installed: codex 0.3.17 (darwin/arm64)
+AI Vision Codex plugin (cdxhooks) — update available (update_available)
+Installed: 0.3.17 (darwin/arm64)
 Available from this deployment: 0.3.19
-Reason: The installed file is verified and a newer release is available for this host.
+Reason: The installed AI Vision Codex plugin (cdxhooks) is verified and a newer release is available for this host.
 ```
 
 The same check in JSON format (unavailable values are null):
@@ -229,7 +233,7 @@ The same check in JSON format (unavailable values are null):
 ```json
 {"plugin_key":"codex","platform":"darwin","arch":"arm64",
  "installed_version":"0.3.17","target_version":"0.3.19",
- "status":"update_available","reason":"The installed file is verified and a newer release is available for this host."}
+ "status":"update_available","reason":"The installed AI Vision Codex plugin (cdxhooks) is verified and a newer release is available for this host."}
 ```
 
 ### 5.2 Changed interface
@@ -261,6 +265,7 @@ Generate this reserved key at response time, disregard any caller-supplied value
 | Scenario | Expected result |
 |---|---|
 | Deployment always offers 0.3.19, latest queryable turn used 0.3.17 thirty days ago (exercise both Pending and Connected) | A fresh browser shows a notice on first visit. The popover labels the run and target separately. The request performs no notice-related business writes. |
+| Codex card with multiple setup options | Verify that the badge names the AI Vision Codex plugin in both locales. The popover, CLI help and all three CLI results identify `cdxhooks`, including the reason in JSON output. |
 | A fresh browser sees a matching, newer or unknown run version | No initial badge. A missing observation is null. An absent Trace gives no conclusion about the host installation. |
 | A single Mac upgrades after the notice was shown | Before another Trace, the CLI returns `on_target` and the card can still report the earlier run. After a matching Trace and refresh, both values are 0.3.19. The original browser retains the badge until dismissal. A fresh browser first opened now shows no badge. |
 | Two Agents in one Space or several machines sharing an Agent | Evaluate distinct UUIDs and store their display states independently. One old Agent cannot trigger a fresh notice for an up-to-date Agent. Verify cross-Space isolation. For a shared identity describe only its latest run. |
