@@ -7,6 +7,7 @@ import { Info, Plus, Loader2, Search } from "lucide-react"
 import { toast } from "sonner"
 
 import { SpaceAgentGuard } from "@/components/error/SpaceAgentGuard"
+import { resolveAgentInstanceDisplayName } from "@/agents/lib/agent-display"
 import { PageBreadcrumb } from "@/components/layout/PageBreadcrumb"
 import {
   AlertDialog,
@@ -41,7 +42,6 @@ import {
   builtinRuleSource,
   builtinRuleThreshold,
   canCopyBuiltinRule,
-  displayAgentName,
 } from "@/components/diagnose/builtinDiagnoserPolicy"
 import {
   CreateDiagnoserModal,
@@ -133,7 +133,7 @@ function diagnoserCategory(d: Diagnoser): DimKey {
 export function DiagnoserPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const { currentAgent } = useAgent()
+  const { currentAgent, agentTypes } = useAgent()
   const { currentSpace } = useSpace()
   const { refreshTick } = useTimeFilter()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -173,11 +173,9 @@ export function DiagnoserPage() {
   const spaceId = currentSpace?.id ?? ""
   const agentUuid = currentAgent?.uuid ?? ""
   const agentDisplayName =
-    displayAgentName(
-      currentAgent?.agent_name,
-      currentAgent?.agent_product,
-      currentAgent?.display_name
-    ) || t("diagnose.currentChannel")
+    (currentAgent &&
+      resolveAgentInstanceDisplayName(currentAgent, agentTypes)) ||
+    t("diagnose.currentChannel")
   const canManageDiagnosers =
     !!spaceId &&
     !!agentUuid &&

@@ -1,16 +1,4 @@
-import { resolveAgentDisplayName } from "@/agents/lib/agent-display"
 import type { DiagnoserDTO } from "./types"
-
-export function displayAgentName(
-  agentName?: string | null,
-  agentProduct?: string | null,
-  displayName?: string | null
-): string {
-  return (
-    displayName?.trim() ||
-    resolveAgentDisplayName(agentProduct?.trim() || agentName?.trim() || "", [])
-  )
-}
 
 const BUILTIN_RULE_KEYS = new Set([
   "high_risk_command",
