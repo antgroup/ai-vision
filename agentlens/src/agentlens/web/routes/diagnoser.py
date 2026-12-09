@@ -143,7 +143,24 @@ def _validate_custom_llm_spec(spec: dict, runtime_type: str = "other") -> dict:
     """Validate custom LLM fields beyond the shared metrics contract."""
     if not spec.get("prompt"):
         raise Validation("custom LLM diagnoser spec 缺必填字段：prompt")
-    _validate_prompt_vars(spec.get("prompt", ""), runtime_type)
+    if not isinstance(spec["prompt"], str):
+        raise Validation("prompt must be text")
+    _validate_prompt_vars(spec["prompt"], runtime_type)
+    for key in ("system_prompt", "classification_system_prompt", "classification_user_prompt"):
+        template = spec.get(key)
+        if template is not None:
+            if not isinstance(template, str):
+                raise Validation(f"{key} must be text")
+            _validate_prompt_vars(template, runtime_type)
+    if "classification_enabled" in spec and not isinstance(spec["classification_enabled"], bool):
+        raise Validation("classification_enabled must be boolean")
+    if (
+        spec.get("classification_enabled")
+        and not (spec.get("classification_user_prompt") or "").strip()
+    ):
+        raise Validation("Attribution requires a user prompt")
+    if spec.get("logprobs") is not None and not isinstance(spec["logprobs"], bool):
+        raise Validation("logprobs must be boolean or null")
     normalized = dict(spec)
     _validate_image_vars(normalized, runtime_type)
     return normalized
@@ -211,6 +228,17 @@ def _validate_executor_spec(
     """
     normalized = dict(spec or {})
     _reject_rule_source(normalized)
+    if not (diagnoser_type == DiagnoserType.CUSTOM and mode == DiagnoserMode.LLM) and any(
+        key in normalized
+        for key in (
+            "system_prompt",
+            "classification_enabled",
+            "classification_user_prompt",
+            "classification_system_prompt",
+            "logprobs",
+        )
+    ):
+        raise Validation("Custom LLM settings require a custom LLM diagnoser")
     if "sandbox" in normalized:
         if diagnoser_type != DiagnoserType.CUSTOM or mode != DiagnoserMode.RULE:
             raise Validation("sandbox execution is only supported for Custom Rule")
@@ -1276,7 +1304,7 @@ def _sample_custom_input(rows: list[dict[str, Any]], runtime_type: str) -> dict[
             source_type=DatasetType.SIGNOZ,
         )
     )
-    return trace.to_python_value()
+    return {**trace.to_python_value(), "source_type": DatasetType.SIGNOZ.value}
 
 
 def _sample_trace_query_spec(
@@ -1631,7 +1659,7 @@ def llm_trial(
             _trial_failure(spec, ExecutorFailure("model_unavailable", "模型配置不完整"))
         )
     executor = ExecutorRegistry.create("llm", executor_name, runtime_spec)
-    if trusted_core:
+    if trusted_core or spec.get("classification_enabled"):
         from agentlens.infra.llm_judge.attempts import TrialAttempts
 
         attempts = TrialAttempts()

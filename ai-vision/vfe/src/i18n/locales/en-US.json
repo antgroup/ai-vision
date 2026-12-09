@@ -849,6 +849,22 @@
         "test_execution": "Verification After Changes",
         "rewrite_overlap": "Repeated Edit Clues"
       },
+      "llmExecution": {
+        "advanced": "Advanced settings",
+        "attribution": "Enable attribution",
+        "attributionSystem": "Attribution system prompt",
+        "attributionTitle": "Attribution",
+        "attributionUser": "Attribution user prompt",
+        "logprobs": "Verdict probability",
+        "modelDefault": "Model default",
+        "off": "Off",
+        "on": "On",
+        "system": "System prompt",
+        "temperature": "Temperature",
+        "thinking": "Thinking mode",
+        "unknown": "Unknown",
+        "user": "User prompt"
+      },
       "form": {
         "editTitle": "Edit Diagnoser",
         "ruleUnavailable": "Creating rule diagnosers is not supported yet",
@@ -990,7 +1006,7 @@
         "add": "Add Metric",
         "description": "Metric Description",
         "descriptionPlaceholder": "Describe what this metric evaluates",
-        "llmHelp": "New LLM diagnosers use the default quality (Quality) metric. This form does not support adding, removing, or changing metrics.",
+        "llmHelp": "Each metric has a unique name. The model must return a verdict for every declared name.",
         "llmEditHelp": "Existing metrics are read-only. Editing other settings preserves all metric definitions.",
         "name": "Metric Name",
         "nameDuplicate": "Metric names must be unique",
@@ -1078,7 +1094,9 @@
           "defaultLatency": "With no budget set, the rule only records the measured duration.",
           "toolSuccessHelp": "The rule calculates the success rate using calls with known outcomes and flags rates below the minimum. Unknown outcomes are excluded from the rate, and evidence is kept for every known failure.",
           "latencyHelp": "The rule flags runs whose measured duration exceeds the budget."
-        }
+        },
+        "modelSummary": "Temperature {{temperature}} · Thinking {{thinking}} · Verdict probability {{probability}}",
+        "noPrompt": "No prompt configured"
       },
       "builtinDetails": {
         "rewrite_overlap": {

@@ -26,6 +26,39 @@ def cleanup_client():
         yield client, table
 
 
+def test_custom_prompt_configuration_round_trip(cleanup_client):
+    client, _ = cleanup_client
+    payload = {
+        "space_uuid": "space",
+        "agent_uuid": "agent",
+        "name": "Completeness",
+        "type": "custom",
+        "mode": "llm",
+        "spec": {
+            "prompt": "Check {{trace_id}}",
+            "system_prompt": "Review {{trace_id}}",
+            "metrics": [{"name": "quality"}],
+            "classification_enabled": True,
+            "classification_user_prompt": "Classify the issue",
+            "logprobs": True,
+        },
+    }
+    response = client.post("/api/v1/diagnoser", json=payload)
+    assert response.status_code == 201, response.text
+    saved = response.json()
+    url = "/api/v1/diagnoser/" + saved["uuid"]
+    spec = {**saved["spec"], "system_prompt": "Judge {{trace_id}}"}
+    assert client.patch(url, json={"spec": spec}).status_code == 200
+    assert client.get(url).json()["spec"] == spec
+    for changes in (
+        {"logprobs": "on"},
+        {"classification_user_prompt": " "},
+        {"system_prompt": 123},
+    ):
+        assert client.patch(url, json={"spec": {**spec, **changes}}).status_code in (400, 422)
+        assert client.get(url).json()["spec"] == spec
+
+
 def test_retired_sync_api_is_removed_without_provisioning(cleanup_client):
     client, table = cleanup_client
     response = client.post(

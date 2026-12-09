@@ -153,6 +153,20 @@ AgentLens 自己产生的错误使用 OpenAI 结构：
 
 创建诊断器。
 
+Custom LLM create, update and Trial accept the same prompt options:
+
+| Spec field | Meaning |
+|---|---|
+| `prompt` | Required user template referencing supported Trace expressions. |
+| `system_prompt` | Optional system template. A blank template uses the built-in instructions. |
+| `classification_enabled` | Boolean. Enable a second request when at least one metric is bad. |
+| `classification_user_prompt` | Attribution instructions, required when enabled. |
+| `classification_system_prompt` | Optional system template for attribution. |
+| `logprobs` | Optional boolean or null. Request verdict-token probability from a compatible provider. |
+
+Attribution returns per-metric `status`, `classification` and `classification_reason` under
+`execution.evidence.classification.metrics`. The original metric evidence remains unchanged.
+
 **请求体**：
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -378,6 +392,8 @@ Builtin 的 Definition、Executor、Prompt 和指标声明由系统拥有；此�
 为自定义 LLM/Rule 诊断器编辑器读取参考 Trace。服务先按 dataset 的当前 Agent 数据源取最近
 三条有界代表性样本；传入 `trace_id` 时，读取该 ID 的原始 rows 并按编辑器上限压缩。两种路径都使用相同的
 统一 Trace 编辑器输入：`spans` 始终是原始 rows；存在专用 Projector 时额外带其语义字段。
+实际读取的样本携带 `source_type`（当前为 `signoz`），试跑沿用该来源渲染诊断与归因 Prompt。
+旧版或手工构造的输入可以省略该字段，此时 `{{source_type}}` 渲染为空字符串。
 
 **请求体**：
 

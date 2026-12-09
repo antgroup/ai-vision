@@ -6,6 +6,7 @@
  * 数据全部来自 Diagnoser 和 spec。
  */
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -34,9 +35,60 @@ const CATEGORY_LABEL_KEYS: Record<string, string> = {
 
 function MarkdownBody({ children }: { children: string }) {
   return (
-    <div className="overflow-x-auto text-sm leading-relaxed text-muted-foreground [&_a]:underline [&_code]:rounded-sm [&_code]:bg-muted [&_code]:px-1 [&_code]:py-1 [&_h1]:my-4 [&_h1]:text-xl [&_h1]:font-medium [&_h1]:text-foreground [&_h2]:my-4 [&_h2]:text-base [&_h2]:font-medium [&_h2]:text-foreground [&_h3]:my-3 [&_h3]:text-sm [&_h3]:font-medium [&_h3]:text-foreground [&_h4]:my-2 [&_h4]:text-sm [&_h4]:font-medium [&_h4]:text-foreground [&_li]:my-1 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-xl [&_pre]:bg-muted [&_pre]:p-4 [&_pre]:text-xs [&_pre]:text-foreground [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:p-2 [&_th]:border [&_th]:bg-muted [&_th]:p-2 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5">
+    <div className="overflow-x-auto text-sm leading-relaxed wrap-anywhere text-muted-foreground [&_a]:underline [&_code]:rounded-sm [&_code]:bg-muted [&_code]:px-1 [&_code]:py-1 [&_h1]:my-4 [&_h1]:text-xl [&_h1]:font-medium [&_h1]:text-foreground [&_h2]:my-4 [&_h2]:text-base [&_h2]:font-medium [&_h2]:text-foreground [&_h3]:my-3 [&_h3]:text-sm [&_h3]:font-medium [&_h3]:text-foreground [&_h4]:my-2 [&_h4]:text-sm [&_h4]:font-medium [&_h4]:text-foreground [&_li]:my-1 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_p]:whitespace-pre-line [&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-xl [&_pre]:bg-muted [&_pre]:p-4 [&_pre]:text-xs [&_pre]:text-foreground [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:p-2 [&_th]:border [&_th]:bg-muted [&_th]:p-2 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5">
       <ReactMarkdown remarkPlugins={[remarkGfm]}>{children}</ReactMarkdown>
     </div>
+  )
+}
+
+function PromptReader({ spec }: { spec: Record<string, unknown> }) {
+  const { t } = useTranslation()
+  const tabs = [
+    { key: "system", text: spec.system_prompt },
+    { key: "user", text: spec.prompt },
+    ...(spec.classification_enabled === true
+      ? [
+          { key: "attributionSystem", text: spec.classification_system_prompt },
+          { key: "attributionUser", text: spec.classification_user_prompt },
+        ]
+      : []),
+  ]
+  const title = t("diagnose.diagnoser.form.logic")
+  return (
+    <section className="grid min-w-0 gap-3">
+      <h4 className="text-base font-semibold">{title}</h4>
+      <Tabs defaultValue="user" className="min-w-0 gap-3">
+        <TabsList
+          aria-label={title}
+          className="grid w-full grid-cols-2 rounded-2xl group-data-horizontal/tabs:h-auto sm:flex sm:rounded-full"
+        >
+          {tabs.map(({ key }) => (
+            <TabsTrigger
+              key={key}
+              value={key}
+              className="min-h-8 min-w-0 px-2 text-xs sm:text-sm"
+            >
+              {t(`diagnose.diagnoser.llmExecution.${key}`)}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        {tabs.map(({ key, text }) => (
+          <TabsContent
+            key={key}
+            value={key}
+            className="min-w-0 rounded-xl border px-4 py-3 sm:px-5"
+          >
+            {typeof text === "string" && text.trim() ? (
+              <MarkdownBody>{text}</MarkdownBody>
+            ) : (
+              <p className="my-2 text-sm text-muted-foreground">
+                {t("diagnose.diagnoser.detail.noPrompt")}
+              </p>
+            )}
+          </TabsContent>
+        ))}
+      </Tabs>
+    </section>
   )
 }
 
@@ -81,6 +133,11 @@ export function DiagnoserDetailDrawer({
       : modelConnection?.status === "unavailable" || coreModelKeyMissing
         ? t("diagnose.diagnoser.form.connectionFailed")
         : t("diagnose.diagnoser.form.untested")
+  const executionKey = "diagnose.diagnoser.llmExecution"
+  const optionLabel = (value: unknown) =>
+    t(
+      `${executionKey}.${value === true ? "on" : value === false ? "off" : "modelDefault"}`
+    )
   const categoryKey = CATEGORY_LABEL_KEYS[diagnoser.category ?? ""]
   const dimLabel = categoryKey ? t(categoryKey) : (diagnoser.category ?? "")
 
@@ -204,6 +261,17 @@ export function DiagnoserDetailDrawer({
                   : modelConnectionStatus}
               </Badge>
             )}
+            {diagnoser.engine === "llm" && !coreVariant && spec && (
+              <Badge variant="secondary" className="text-muted-foreground">
+                {t("diagnose.diagnoser.detail.modelSummary", {
+                  temperature: spec.temperature ?? 0,
+                  thinking: optionLabel(
+                    "enable_thinking" in spec ? spec.enable_thinking : false
+                  ),
+                  probability: optionLabel(spec.logprobs),
+                })}
+              </Badge>
+            )}
           </div>
           {(onConfigModel || onConfigure || onCopy || onWritePython) && (
             <div className="mt-3 flex flex-wrap gap-2">
@@ -267,13 +335,9 @@ export function DiagnoserDetailDrawer({
               </div>
             )}
 
-            {diagnoser.engine === "llm" &&
-              !coreVariant &&
-              (prompt ? (
-                <MarkdownBody>{prompt}</MarkdownBody>
-              ) : (
-                <p className="text-sm text-muted-foreground">—</p>
-              ))}
+            {diagnoser.engine === "llm" && !coreVariant && (
+              <PromptReader key={diagnoser.uuid} spec={spec ?? {}} />
+            )}
 
             {diagnoser.engine === "rule" && (
               <>

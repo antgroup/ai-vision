@@ -851,6 +851,22 @@
         "test_execution": "修改后验证",
         "rewrite_overlap": "反复编辑线索"
       },
+      "llmExecution": {
+        "advanced": "高级设置",
+        "attribution": "开启归因",
+        "attributionSystem": "归因系统 Prompt",
+        "attributionTitle": "归因逻辑",
+        "attributionUser": "归因用户 Prompt",
+        "logprobs": "结论概率",
+        "modelDefault": "模型默认",
+        "off": "关闭",
+        "on": "开启",
+        "system": "系统 Prompt",
+        "temperature": "温度",
+        "thinking": "思考模式",
+        "unknown": "未知",
+        "user": "用户 Prompt"
+      },
       "form": {
         "editTitle": "编辑诊断器",
         "ruleUnavailable": "暂不支持新建规则诊断器",
@@ -990,7 +1006,7 @@
         "add": "添加指标",
         "description": "指标说明",
         "descriptionPlaceholder": "说明该指标判断的内容",
-        "llmHelp": "新建 LLM 诊断器默认使用指标 quality（质量），本表单不支持新增、删除或修改指标。",
+        "llmHelp": "指标名称必须唯一。模型需为每个声明的指标返回判定结果。",
         "llmEditHelp": "现有指标仅供查看。编辑其他配置时会保留全部指标定义。",
         "name": "指标名称",
         "nameDuplicate": "指标名称不能重复",
@@ -1078,7 +1094,9 @@
           "defaultLatency": "未设置预算，仅记录实测耗时",
           "toolSuccessHelp": "按可判定的工具调用计算成功率，低于下限时判为异常。未知状态不计入成功率，所有已知失败仍保留证据。",
           "latencyHelp": "实测耗时超过预算时判为异常。"
-        }
+        },
+        "modelSummary": "温度 {{temperature}} · 思考{{thinking}} · 结论概率{{probability}}",
+        "noPrompt": "未配置此 Prompt"
       },
       "builtinDetails": {
         "rewrite_overlap": {

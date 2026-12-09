@@ -80,6 +80,109 @@ async function prepareSpace(
 
 const routeUrl = "/diagnosers?spaceId=space-a&agent=Codex&agent_uuid=agent"
 
+test("a manager saves LLM prompts, attribution and model settings", async ({
+  page,
+}, info) => {
+  await prepareSpace(page, ["diagnosis.read", "diagnosis.manage"])
+  await page.setViewportSize({ width: 1440, height: 960 })
+  let saved: DiagnoserDTO | undefined
+  await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
+    const request = route.request()
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname.endsWith("/diagnosers")
+    ) {
+      saved = { ...latencyRule, ...request.postDataJSON(), uuid: "new-llm" }
+      return route.fulfill({ json: { code: 0, data: saved } })
+    }
+    const existing = {
+      ...latencyRule,
+      spec: latencyRule.spec,
+    }
+    const items = new URL(request.url()).pathname.endsWith("/diagnosers")
+      ? saved
+        ? [existing, saved]
+        : [existing]
+      : []
+    return route.fulfill({
+      json: { code: 0, data: { items, total: items.length } },
+    })
+  })
+  await page.goto(routeUrl)
+  await page.getByRole("button", { name: "新建诊断器", exact: true }).click()
+  const form = page.getByRole("dialog")
+  await form.getByPlaceholder("例如：回答相关性").fill("回答规范")
+  await form
+    .getByPlaceholder("可选，简述诊断目的")
+    .fill("检查回答是否符合表达规范。")
+  const submit = form.getByRole("button", { name: "创建诊断器", exact: true })
+  await form.getByRole("button", { name: "系统 Prompt", exact: true }).click()
+  await form
+    .locator(".cm-content[contenteditable=true]")
+    .fill("遵循给定的判定标准")
+  await form.getByRole("button", { name: "用户 Prompt", exact: true }).click()
+  await form
+    .locator(".cm-content[contenteditable=true]")
+    .fill("检查 {{trace_id}}")
+  await form.getByRole("switch", { name: "开启归因" }).check()
+  await expect(submit).toBeDisabled()
+  await form
+    .getByRole("textbox", { name: /归因用户 Prompt/ })
+    .fill("归纳问题原因")
+  await form
+    .getByRole("textbox", { name: /归因系统 Prompt/ })
+    .fill("## 任务\n\n依据指标给出分类。\n\n- 保留判定理由\n- 引用 `evidence`")
+  await form.getByText("高级设置", { exact: true }).click()
+  await form.getByRole("spinbutton", { name: "温度" }).fill("0.3")
+  await form.getByRole("combobox", { name: "结论概率" }).selectOption("on")
+  await submit.click()
+  await expect(form).toBeHidden()
+  expect(saved?.spec).toMatchObject({
+    system_prompt: "遵循给定的判定标准",
+    prompt: "检查 {{trace_id}}",
+    classification_enabled: true,
+    classification_user_prompt: "归纳问题原因",
+    temperature: 0.3,
+    logprobs: true,
+  })
+  await page.reload()
+  await expect(page.getByRole("heading", { name: "回答规范" })).toBeVisible()
+  await page.getByRole("heading", { name: "回答规范" }).click()
+  const drawer = page.getByRole("dialog", { name: "回答规范" })
+  await expect(drawer.getByText(/温度 0.3.*结论概率开启/)).toBeVisible()
+  const panel = drawer.getByRole("tabpanel")
+  await expect(panel).toHaveText("检查 {{trace_id}}")
+  await expect(drawer.getByRole("tab")).toHaveCount(4)
+  await drawer.getByRole("tab", { name: "系统 Prompt", exact: true }).click()
+  await expect(panel).toHaveText("遵循给定的判定标准")
+  await drawer.getByRole("tab", { name: "归因用户 Prompt" }).click()
+  await expect(panel).toHaveText("归纳问题原因")
+  await drawer.getByRole("tab", { name: "归因系统 Prompt" }).click()
+  await expect(panel.getByRole("heading", { name: "任务" })).toBeVisible()
+  await expect(panel.getByRole("listitem")).toHaveCount(2)
+  await page.emulateMedia({ colorScheme: "dark" })
+  await expect(page.locator("html")).toHaveClass(/dark/)
+  await drawer.screenshot({
+    path: info.outputPath("diagnoser-prompt-details.png"),
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(
+    drawer.getByRole("tab", { name: "归因用户 Prompt" })
+  ).toBeInViewport()
+  expect(
+    await drawer.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)
+  ).toBe(true)
+
+  // Older custom definitions can contain only the user prompt.
+  expect(saved).toBeDefined()
+  saved = { ...saved!, spec: { prompt: "历史诊断要求" } }
+  await page.reload()
+  await expect(drawer.getByRole("tab")).toHaveCount(2)
+  await expect(panel).toHaveText("历史诊断要求")
+  await drawer.getByRole("tab", { name: "系统 Prompt", exact: true }).click()
+  await expect(panel).toHaveText("未配置此 Prompt")
+})
+
 test("a personal-space preset exposes its active rule details on a narrow screen", async ({
   page,
 }, info) => {

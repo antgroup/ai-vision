@@ -365,3 +365,43 @@ def test_enable_validates_fresh_job_bindings_under_same_job_lock_as_migration():
         update_job(current.uuid, JobUpdate(status=JobStatus.ENABLED), jobs, datasets, diagnosers)
     assert locks == [current.uuid]
     assert current.status == JobStatus.DISABLED
+
+
+def test_custom_prompt_retest_uses_frozen_config_and_ignores_directory_metadata():
+    from types import SimpleNamespace
+
+    row = replace(
+        existing(version="v1"),
+        type=DiagnoserType.CUSTOM,
+        mode=DiagnoserMode.LLM,
+        spec={
+            "prompt": "Judge {{trace_id}}",
+            "system_prompt": "Original",
+            "metrics": [{"name": "quality"}],
+            "classification_enabled": True,
+            "classification_user_prompt": "Original attribution",
+            "logprobs": True,
+            "category_path": ["Answers", "Quality"],
+            "status": "调试中",
+            "model_connection_uuid": "model",
+        },
+    )
+    job, dataset = task_inputs(row)
+    connection = SimpleNamespace(
+        uuid="model",
+        space_uuid=job.space_uuid,
+        endpoint="https://example.test/v1",
+        model_name="fixture",
+    )
+    snapshot = build_execution_snapshot(
+        job, dataset, [row], model_connections={"model": connection}
+    )
+    assert snapshot["executor_revision"] == "1.8.0"
+    row.spec.update(system_prompt="Changed", classification_user_prompt="Changed")
+    spec = restore_execution_snapshot(snapshot)[2][0].spec
+    assert (
+        spec["system_prompt"] == "Original"
+        and spec["classification_user_prompt"] == "Original attribution"
+    )
+    assert spec["logprobs"] is True and spec["classification_enabled"] is True
+    assert "status" not in spec and "category_path" not in spec
