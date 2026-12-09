@@ -32,7 +32,7 @@ Codex、Claude Code 等 Agent 应用推荐对应的 AI Vision 专用采集插件
 | Claude Code / `claude-code` | `CLAUDE_CONFIG_DIR`（默认 `~/.claude`）的 `settings.json` hooks | `cchooks` |
 | Codex / `codex` | `CODEX_HOME`（默认 `~/.codex`）的 `config.toml` 和 `hooks.json` | `cdxhooks` |
 | Kimi / `kimi` | CLI 1.x：`KIMI_SHARE_DIR`（默认 `~/.kimi`）；Code 2.x：`KIMI_CODE_HOME`（默认 `~/.kimi-code`）；均登记 `config.toml` hooks | `kimihooks` |
-| OpenCode / `opencode` | `OPENCODE_CONFIG` 或配置目录中的 `opencode.json`；1.x 使用 `plugin`，2.x 使用 `plugins` | `observ-opencode` Node.js 包 |
+| OpenCode / `opencode` | `OPENCODE_CONFIG` 或配置目录中的 `opencode.json` / `opencode.jsonc`；1.x 使用 `plugin`，2.x 使用 `plugins` | `observ-opencode` Node.js 包 |
 | OpenClaw / `openclaw` | `OPENCLAW_CONFIG_PATH` 或状态目录中的 `openclaw.json` 的插件路径与配置 | `observ-openclaw` Node.js 包 |
 | Pi / `pi` | 使用 `pi install` 登记本地扩展包，配置位于 `PI_CODING_AGENT_DIR`（默认 `~/.pi/agent`） | `observ-pi` Node.js 包 |
 | DeepSeek Harness / `dsh` | 使用 `dsh plugin --profile … add` 登记，并配置 `tui,web` profiles | `observ-dsh` Node.js 包 |

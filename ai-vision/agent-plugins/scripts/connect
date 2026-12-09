@@ -409,10 +409,81 @@ def opencode_host_version(host, root):
     return version
 
 
-def opencode_config_path(root, args):
-    if not args.config_dir and (custom := os.environ.get('OPENCODE_CONFIG')):
-        return Path(custom).expanduser().resolve()
-    return root / 'opencode.json'
+def opencode_custom_config():
+    if custom := os.environ.get('OPENCODE_CONFIG'):
+        # Keep the logical parent for observ-opencode.json even when the
+        # config file itself is a symlink to another directory.
+        return Path(os.path.abspath(Path(custom).expanduser()))
+    return None
+
+
+def opencode_global_directory():
+    config_home = os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config'
+    return (Path(config_home).expanduser() / 'opencode').resolve()
+
+
+def opencode_directory_configs(root, v2):
+    filenames = ('opencode.json', 'opencode.jsonc')
+    if not v2 and root == opencode_global_directory():
+        filenames = ('config.json', *filenames)
+    return [root / name for name in filenames if (root / name).exists()]
+
+
+def read_opencode_config(path):
+    """Read JSONC without executing Node or the host during status checks."""
+    text = path.read_text(encoding='utf-8-sig')
+    if not text:
+        return {}
+    pattern = r'"(?:[^"\\]|\\[\s\S])*"|//[^\r\n]*|/\*[\s\S]*?\*/|[{}\[\],:]|[^"/{}\[\],: \t\r\n]+|["/]'
+    tokens = [token for token in re.findall(pattern, text) if not token.startswith(('//', '/*'))]
+    normalized = ' '.join(token for index, token in enumerate(tokens)
+                          if not (token == ',' and 0 < index < len(tokens) - 1
+                                  and tokens[index - 1] not in ('{', '[', ',', ':')
+                                  and tokens[index + 1] in ('}', ']')))
+    try:
+        if any(token in ('NaN', 'Infinity', '-Infinity') for token in tokens):
+            raise ValueError()
+        value = json.loads(normalized)
+        if not isinstance(value, dict):
+            raise ValueError()
+    except ValueError:
+        raise ConnectError(f'{path.name}: expected a valid OpenCode JSON or JSONC object') from None
+    return value
+
+
+def opencode_config_path(root, args, *, v2, saved_custom=None):
+    if not args.config_dir and (custom := opencode_custom_config()):
+        return custom.resolve()
+    if saved_custom:
+        saved_path = Path(saved_custom)
+        if saved_path.is_absolute() and saved_path.parent.resolve() == root:
+            return saved_path.resolve()
+
+    # OpenCode loads JSONC last. Keep an inherited list in the file that
+    # defines it instead of shadowing it with a collector-only list.
+    configs = opencode_directory_configs(root, v2)
+    key = 'plugins' if v2 else 'plugin'
+    for candidate in reversed(configs):
+        if key in read_opencode_config(candidate):
+            return candidate.resolve()
+    return (configs[-1] if configs else root / 'opencode.json').resolve()
+
+
+def opencode_entry_matches(value, entry, *, allow_path=False):
+    if not isinstance(value, str):
+        return False
+    if allow_path and value == str(entry):
+        return True
+    if not value.startswith('file:'):
+        return False
+    try:
+        actual = urllib.parse.urlsplit(value)
+        expected = urllib.parse.urlsplit(entry.as_uri())
+    except ValueError:
+        return False
+    return (actual.scheme == 'file' and actual.netloc.lower() == expected.netloc.lower()
+            and not actual.query and not actual.fragment
+            and urllib.parse.unquote(actual.path) == urllib.parse.unquote(expected.path))
 
 
 def opencode_v2_entry_exists(installed):
@@ -449,8 +520,8 @@ def host_directory(agent, host_version=None):
         "pi": ("PI_CODING_AGENT_DIR", home / ".pi/agent"),
         "dsh": ("DSH_HOME", home / ".dsh"),
     }
-    if agent == "opencode" and os.environ.get("OPENCODE_CONFIG"):
-        return Path(os.environ["OPENCODE_CONFIG"]).expanduser().resolve().parent
+    if agent == "opencode" and (custom := opencode_custom_config()):
+        return custom.parent.resolve()
     key, default = defaults[agent]
     return Path(os.environ.get(key, str(default))).expanduser().resolve()
 
@@ -909,7 +980,7 @@ def register_native(args, plugin, root, installed, managed, support, token, tx, 
     elif agent == "opencode":
         version = opencode_version_parts(plugin.get('host_version', ''))
         v2 = version is not None and version[0] == 2
-        path = opencode_config_path(root, args)
+        path = opencode_config_path(root, args, v2=v2)
         settings = root / "observ-opencode.json"
         if v2 and not opencode_v2_entry_exists(installed):
             raise ConnectError('This observ-opencode artifact has no OpenCode 2.x entry point; update the deployment plugin artifact')
@@ -917,12 +988,22 @@ def register_native(args, plugin, root, installed, managed, support, token, tx, 
         registrar = (support / "register-opencode.mjs").resolve()
         command = ["node", str(registrar), "--profile", "production", "--config", str(path),
                    "--entry", str(installed if v2 else installed / "dist/index.js")]
+        custom_dir = os.environ.get('OPENCODE_CONFIG_DIR')
+        same_profile = (args.config_dir or not opencode_custom_config() or root == opencode_global_directory()
+                        or (custom_dir and Path(custom_dir).expanduser().resolve() == root))
+        if same_profile:
+            # OpenCode can load two managed versions from distinct file URLs
+            # in the same profile. Only clean configs owned by this directory.
+            for sibling in dict.fromkeys(candidate.resolve() for candidate in opencode_directory_configs(root, v2)):
+                if sibling != path and sibling.is_relative_to(root):
+                    tx.watch(sibling)
+                    command += ['--legacy-config', str(sibling)]
         if v2:
             command += ['--standalone-config', str(settings)]
         run(command, env)
         tx.json(settings, plugin_config(config.read_object(settings), ingest, token, args.collection_mode))
-        if v2 and not native_registered(agent, root, installed, managed, args, plugin):
-            raise ConnectError('OpenCode 2.x plugin registration is missing; update the deployment installer and plugin artifact')
+        if not native_registered(agent, root, installed, managed, args, plugin):
+            raise ConnectError('OpenCode plugin registration is missing; update the deployment installer and plugin artifact')
     elif agent == "openclaw":
         path = Path(os.environ.get("OPENCLAW_CONFIG_PATH", str(root / "openclaw.json"))).expanduser() if not args.config_dir else root / "openclaw.json"
         doc = config.read_object(path)
@@ -1225,9 +1306,11 @@ def install(args):
                         launchers.append(managed / 'run.ps1')
                     for launcher in launchers:
                         registration_files[str(launcher)] = hashlib.sha256(launcher.read_bytes()).hexdigest()
+                custom_opencode_config = opencode_custom_config() if agent == 'opencode' and not args.config_dir else None
                 tx.json(managed / 'installation.json', {'agent':agent, 'version':entry['version'], 'sha256':item['sha256'],
                         'host_version': version[0], 'installed_path': str(installed), 'profiles': getattr(args, 'profiles', 'tui,web'),
                         'registration_files': registration_files,
+                        **({'opencode_config_file': str(custom_opencode_config)} if custom_opencode_config else {}),
                         **({'managed_package_files': managed_package_files} if managed_package_files is not None else {}),
                         **({'native_plugin_files': native_files} if native_files else {}),
                         **({'runtime_format': 'native-tar-v1', 'runtime_path': str(native_runtime), 'runtime_sha256': native_runtime.parent.name} if native_runtime else {})})
@@ -1351,18 +1434,24 @@ def native_registered(agent, root, installed, managed, args, installation):
         return doc.get('enableTelemetry') is True and doc.get('ingestConfig') == str(managed / 'ingest.json')
 
     if agent == 'opencode':
-        doc = read_json(opencode_config_path(root, args))
-        settings = root / 'observ-opencode.json'
         version = opencode_version_parts(installation.get('host_version') or '')
-        if version and version[0] == 2:
+        v2 = version is not None and version[0] == 2
+        path = opencode_config_path(root, args, v2=v2, saved_custom=installation.get('opencode_config_file'))
+        doc = read_opencode_config(path)
+        entries = doc.get('plugins' if v2 else 'plugin', [])
+        if not isinstance(entries, list):
+            return False
+        settings = root / 'observ-opencode.json'
+        if v2:
             registered = opencode_v2_entry_exists(installed) and any(
-                isinstance(entry, dict) and entry.get('package') == installed.as_uri()
+                isinstance(entry, dict) and opencode_entry_matches(entry.get('package'), installed)
                 and isinstance(entry.get('options'), dict) and entry['options'].get('standaloneConfigPath') == str(settings)
-                for entry in doc.get('plugins', []))
+                for entry in entries)
         else:
             entry = installed / 'dist/index.js'
-            registered = any((value[0] if isinstance(value, list) and value else value) in (str(entry), entry.as_uri())
-                             for value in doc.get('plugin', []))
+            registered = any(opencode_entry_matches(value[0] if isinstance(value, list) and value else value,
+                                                   entry, allow_path=True)
+                             for value in entries)
         return registered and telemetry_enabled(read_json(settings))
     if agent == 'openclaw':
         path = Path(os.environ.get('OPENCLAW_CONFIG_PATH', str(root / 'openclaw.json'))).expanduser() if not args.config_dir else root / 'openclaw.json'

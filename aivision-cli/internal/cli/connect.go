@@ -277,6 +277,7 @@ func connectRun(args []string) error {
 			return nil
 		}
 	}
+	installConfigDir := opts.configDir
 	if !explicit {
 		var agent struct {
 			UUID    string `json:"agent_uuid"`
@@ -314,7 +315,11 @@ func connectRun(args []string) error {
 			defer cleanupCanonical()
 		}
 		opts.base, opts.agentUUID, opts.token = canonical, agent.UUID, grant.Token
-		// Keep the directory resolved by Python, including host-specific env overrides.
+		// Keep the resolved directory for the profile. An implicit directory
+		// argument would override OPENCODE_CONFIG in the installer.
+		if preflight.Agent != "opencode" || opts.configDir != "" || os.Getenv("OPENCODE_CONFIG") == "" {
+			installConfigDir = preflight.ConfigDir
+		}
 		opts.configDir = preflight.ConfigDir
 	}
 
@@ -323,7 +328,7 @@ func connectRun(args []string) error {
 		passThrough("--space-id", opts.spaceID)...)
 	cmdArgs = append(cmdArgs, passThrough("--agent-uuid", opts.agentUUID)...)
 	cmdArgs = append(cmdArgs, passThrough("--installation-token", opts.token)...)
-	cmdArgs = append(cmdArgs, passThrough("--config-dir", opts.configDir)...)
+	cmdArgs = append(cmdArgs, passThrough("--config-dir", installConfigDir)...)
 	cmdArgs = append(cmdArgs, passThrough("--profiles", opts.profiles)...)
 	cmdArgs = append(cmdArgs, passThrough("--collection-mode", opts.collectionMode)...)
 	if opts.dryRun {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,6 +84,127 @@ const uninstallProduction = spawnSync(process.execPath, [
 assert.equal(uninstallProduction.status, 0, uninstallProduction.stderr);
 assert.deepEqual(JSON.parse(readFileSync(configPath, 'utf8')), { plugins: [otherServerPlugin] });
 assert.deepEqual(JSON.parse(readFileSync(legacyConfigPath, 'utf8')), { plugin: ['legacy-other'] });
+
+const jsoncPath = join(root, 'custom.jsonc');
+for (const prefix of ['', '\uFEFF']) {
+  writeFileSync(jsoncPath, prefix);
+  assert.deepEqual(updatePluginConfig(jsoncPath, 'production', selectedProduction), [selectedProduction]);
+  const updated = readFileSync(jsoncPath, 'utf8');
+  assert.equal(updated.startsWith('\uFEFF'), Boolean(prefix));
+  assert.deepEqual(JSON.parse(updated.slice(prefix.length)), { plugin: [selectedProduction] });
+}
+
+if (process.platform !== 'win32') {
+  writeFileSync(jsoncPath, '{"plugin":[]}');
+  chmodSync(jsoncPath, 0o640);
+  const previousUmask = process.umask(0o077);
+  try {
+    updatePluginConfig(jsoncPath, 'production', selectedProduction);
+  } finally {
+    process.umask(previousUmask);
+  }
+  assert.equal(statSync(jsoncPath).mode & 0o777, 0o640);
+}
+
+for (const { source, existing, preserved } of [
+  { source: '{/* comment only */"plugin":[]}', existing: [], preserved: /\/\* comment only \*\// },
+  { source: '{"plugin":["other-plugin",],}', existing: ['other-plugin'], preserved: /,\s*\],\s*}/ },
+  { source: '{\r\n\t// no plugin property\r\n}', existing: [], preserved: /\r\n\t\/\/ no plugin property\r\n/ },
+  { source: '\uFEFF{"plugin":[]}', existing: [], preserved: /^\uFEFF/ },
+]) {
+  writeFileSync(jsoncPath, source);
+  assert.deepEqual(updatePluginConfig(jsoncPath, 'production', selectedProduction), [...existing, selectedProduction]);
+  const updated = readFileSync(jsoncPath, 'utf8');
+  assert.match(updated, preserved);
+  updatePluginConfig(jsoncPath, 'production', selectedProduction);
+  assert.equal(readFileSync(jsoncPath, 'utf8'), updated);
+}
+
+const overrides = String.raw`{"endpoint":"https://example.test/*path*/,]","value":"quoted \"//\"", "plugin":[true,], "large":9007199254740993,}`;
+const otherPlugin = `[
+      "other-plugin", /* option description */
+      {"url":"https://example.test",},
+    ]`;
+const original = `{
+  // provider settings
+  "overrides": ${overrides},
+  "plugin": [
+    "observ-opencode@0.1.0",
+    // third-party plugin
+    ${otherPlugin},
+    "opencode-replay",
+    "observ-opencode@0.2.0", // collector slot
+  ],
+}`;
+writeFileSync(configPath, original);
+assert.deepEqual(updatePluginConfig(configPath, 'production', selectedProduction), [
+  ['other-plugin', { url: 'https://example.test' }], 'opencode-replay', selectedProduction,
+]);
+const jsoncUpdated = readFileSync(configPath, 'utf8');
+assert.ok(jsoncUpdated.includes(overrides));
+assert.ok(jsoncUpdated.includes(otherPlugin));
+for (const comment of ['provider settings', 'third-party plugin', 'collector slot']) {
+  assert.ok(jsoncUpdated.includes(`// ${comment}`));
+}
+updatePluginConfig(configPath, 'production', selectedProduction);
+assert.equal(readFileSync(configPath, 'utf8'), jsoncUpdated);
+
+for (const invalid of [
+  '{"plugin":[],,}', '{"plugin":[,]}', '{,}',
+  '{"plugin":[1/* comment */2]}', '{"plugin":[]} /* never closed',
+  '{"plugin":["sensitive-sentinel""unseparated"]}', '[]', '{"plugin":true}',
+]) {
+  writeFileSync(jsoncPath, invalid);
+  assert.throws(() => updatePluginConfig(jsoncPath, 'production', selectedProduction), error => {
+    assert.doesNotMatch(error.message, /sensitive-sentinel/);
+    return true;
+  });
+  assert.equal(readFileSync(jsoncPath, 'utf8'), invalid);
+}
+
+const productionDir = join(root, 'observ-opencode');
+mkdirSync(productionDir);
+writeFileSync(configPath, original);
+const extraLegacyPath = join(root, 'opencode-legacy.jsonc');
+writeFileSync(legacyConfigPath, '{"plugin":["observ-opencode","legacy-other"]}');
+writeFileSync(extraLegacyPath, '{/* other version */"plugins":[{"package":"observ-opencode"},{"package":"other-plugin"},],}');
+const registerV2Args = [
+  script, '--profile', 'production', '--entry', productionDir, '--config', configPath,
+  '--standalone-config', '/tmp/settings.json',
+  '--legacy-config', legacyConfigPath, '--legacy-config', extraLegacyPath,
+  '--legacy-config', legacyConfigPath, '--legacy-config', configPath,
+];
+const registerV2 = spawnSync(process.execPath, registerV2Args, { encoding: 'utf8' });
+assert.equal(registerV2.status, 0, registerV2.stderr);
+const v2Updated = readFileSync(configPath, 'utf8');
+assert.match(v2Updated, /"plugins":\s*\[.*"standaloneConfigPath":"\/tmp\/settings.json"/);
+assert.ok(v2Updated.includes(otherPlugin));
+assert.doesNotMatch(v2Updated, /observ-opencode@0\./);
+assert.deepEqual(JSON.parse(readFileSync(legacyConfigPath, 'utf8')), { plugin: ['legacy-other'] });
+const extraLegacyUpdated = readFileSync(extraLegacyPath, 'utf8');
+assert.match(extraLegacyUpdated, /\/\* other version \*\//);
+assert.match(extraLegacyUpdated, /"package":"other-plugin"/);
+assert.doesNotMatch(extraLegacyUpdated, /"package":"observ-opencode"/);
+const reinstallV2 = spawnSync(process.execPath, registerV2Args, { encoding: 'utf8' });
+assert.equal(reinstallV2.status, 0, reinstallV2.stderr);
+assert.equal(readFileSync(configPath, 'utf8'), v2Updated);
+
+const malformedPrimary = '{"plugin":/* sensitive-sentinel */[,]}';
+const legacyJsonc = '{/* legacy settings */"plugin":["opencode-replay",],}';
+const replayBefore = readFileSync(replayConfigPath, 'utf8');
+writeFileSync(configPath, malformedPrimary);
+writeFileSync(legacyConfigPath, legacyJsonc);
+const invalidRegistration = spawnSync(process.execPath, [
+  script, '--profile', 'replay', '--entry', productionDir,
+  '--config', configPath, '--legacy-config', legacyConfigPath,
+  '--replay-config', replayConfigPath, '--session-dir', '/tmp/new-transcripts',
+], { encoding: 'utf8' });
+assert.equal(invalidRegistration.status, 1, invalidRegistration.stderr);
+assert.match(invalidRegistration.stderr, /invalid configuration syntax/);
+assert.doesNotMatch(invalidRegistration.stderr, /sensitive-sentinel/);
+assert.equal(readFileSync(configPath, 'utf8'), malformedPrimary);
+assert.equal(readFileSync(legacyConfigPath, 'utf8'), legacyJsonc);
+assert.equal(readFileSync(replayConfigPath, 'utf8'), replayBefore);
 
 const transactionA = join(root, 'transaction-a.json');
 const transactionB = join(root, 'transaction-b.json');
