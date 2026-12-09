@@ -80,7 +80,7 @@ def run_step(step, *, inputs=None, needs=None, plan=None):
         return result, summary.read_text() if summary.exists() else ""
 
 
-def call_inputs(job, plan):
+def call_inputs(job, plan, *, workflow_inputs=None):
     """Resolve the caller's actual input mappings against a generated plan."""
     called = workflow(Path(job["uses"]).name)
     declarations = triggers(called)["workflow_call"]["inputs"]
@@ -96,6 +96,11 @@ def call_inputs(job, plan):
                 raise AssertionError("Only an explicit manual request may omit macOS source tests")
             if declarations[name]["type"] != "boolean" or inputs.get(name) is not False:
                 raise AssertionError("The default must retain macOS source tests")
+            continue
+        if name == "browser_only":
+            if expression != "${{ inputs.browser_only == true }}" or declarations[name]["type"] != "boolean":
+                raise AssertionError("Browser-only qualification must be an explicit boolean")
+            inputs[name] = (workflow_inputs or {}).get(name) is True
             continue
         if name == "sdk_coverage":
             if expression != "${{ needs.scope.outputs.tier == 'daily' && inputs.sdk_coverage || 'full' }}":
@@ -642,7 +647,7 @@ exec "$FIXTURE_PYTHON" "$@"
             self.assertEqual(declaration["type"], "boolean")
             self.assertIs(declaration["default"], False)
         caller = workflow("ci.yml")["jobs"]["framework"]
-        self.assertNotIn("browser_only", caller["with"])
+        self.assertEqual(caller["with"]["browser_only"], "${{ inputs.browser_only == true }}")
         for tier in ("pr", "daily", "release"):
             plan = make_plan([".github/workflows/framework-e2e.yml"], tier=tier, profile="full")
             inputs, _ = call_inputs(caller, plan)
@@ -655,6 +660,28 @@ exec "$FIXTURE_PYTHON" "$@"
         self.assertIn("inputs.platform && !inputs.browser_only", jobs["docker-platform"]["if"])
         for job in ("browser-platform", "browser-platform-nvidia", "nvidia-result"):
             self.assertNotIn("browser_only", jobs[job]["if"])
+
+    def test_v071_formal_release_omits_only_standalone_docker_sdk_matrix(self):
+        ci = workflow("ci.yml")
+        declaration = triggers(ci)["workflow_call"]["inputs"]["browser_only"]
+        self.assertEqual(declaration["type"], "boolean")
+        self.assertIs(declaration["default"], False)
+        self.assertNotIn("browser_only", triggers(ci)["workflow_dispatch"]["inputs"])
+        release = workflow("release-images.yml")["jobs"]
+        self.assertEqual(
+            release["public-source-checks"]["with"]["browser_only"],
+            "${{ needs.prepare.outputs.tier == 'release' && needs.prepare.outputs.product_version == '0.7.1' }}",
+        )
+        plan = make_plan([".github/workflows/framework-e2e.yml"], tier="release", profile="full")
+        inputs, _ = call_inputs(ci["jobs"]["framework"], plan, workflow_inputs={"browser_only": True})
+        self.assertIs(inputs["browser_only"], True)
+        self.assertIs(inputs["platform"], True)
+        gate = workflow("framework-e2e.yml")["jobs"]["result"]["steps"][0]
+        selected = json.loads(render(gate["env"]["SELECTED_JSON"], inputs=inputs))
+        self.assertTrue(selected["browser-platform"])
+        self.assertFalse(selected["docker-platform"])
+        self.assertEqual(release["artifact-smoke"]["strategy"]["matrix"]["backend"], ["oceanbase", "seekdb"])
+        self.assertIn("artifact-smoke", release["acceptance"]["needs"])
 
     def test_browser_only_gate_executes_the_selected_scope_and_rejects_incomplete_browser(self):
         document = workflow("framework-e2e.yml")

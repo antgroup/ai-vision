@@ -100,6 +100,11 @@ formal release matrix. Review the frozen acceptance before merging. After mergin
 push the matching version tag at the accepted `main` commit. The tag run
 qualifies its own build and then waits for approval in the `release` environment.
 
+For v0.7.1 only, the formal release and its branch preview omit the standalone
+Docker SDK matrix (including its older SDK and Nemo Relay scenarios). They still
+require SDK-to-browser acceptance and both packaged OceanBase and seekdb smokes.
+PR, Daily, other release versions, and the standalone test workflow are unchanged.
+
 Release-tier macOS source tests run by default. If hosted capacity blocks those
 jobs, a maintainer can explicitly set `skip_macos_source_tests=true` when manually
 running **CI** (release tier) or **Release images**. This does not skip Mac

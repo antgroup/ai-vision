@@ -96,6 +96,10 @@ SigNoz 摘要相同且只修改允许范围内的文档或界面时，Daily 运�
 依赖和正式发布矩阵验收。核对冻结回执后合入 `main`，在对应提交推送匹配
 版本的标签。标签运行验收该次构建，通过后在 `release` 环境等待审批。
 
+仅 v0.7.1 正式发布及其分支预演跳过独立的 Docker SDK 矩阵（包括旧版 SDK 与
+Nemo Relay 场景）。SDK 到浏览器验收以及 OceanBase 和 seekdb 制品部署冒烟
+测试仍为必需。PR、Daily、其他发布版本与独立测试工作流保持不变。
+
 正式发布级别默认运行 macOS 源码测试。如果托管 runner 容量不足，维护者可以在手动
 运行 **CI**（release 级别）或 **Release images** 时显式设置
 `skip_macos_source_tests=true`。此选项不跳过 Mac 制品构建、架构和最低系统版本
