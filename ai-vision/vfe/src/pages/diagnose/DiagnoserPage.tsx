@@ -42,7 +42,6 @@ import {
   builtinRuleThreshold,
   canCopyBuiltinRule,
   displayAgentName,
-  hasBuiltinDiagnosers,
 } from "@/components/diagnose/builtinDiagnoserPolicy"
 import {
   CreateDiagnoserModal,
@@ -173,7 +172,6 @@ export function DiagnoserPage() {
   )
   const spaceId = currentSpace?.id ?? ""
   const agentUuid = currentAgent?.uuid ?? ""
-  const noBuiltinDiagnosers = !hasBuiltinDiagnosers(currentAgent?.agent_product)
   const agentDisplayName =
     displayAgentName(
       currentAgent?.agent_name,
@@ -549,16 +547,9 @@ export function DiagnoserPage() {
   }
 
   const noResults = visibleDiagnosers.length === 0
-  const showUnsupportedBanner =
-    noBuiltinDiagnosers &&
-    (currentSpace?.type !== SpaceType.Personal ||
-      (!isLoading &&
-        !diagnosersQuery.data?.items.some(
-          (dto) =>
-            dto.space_uuid === spaceId &&
-            dto.agent_uuid === agentUuid &&
-            !!savedCoreVariant(dto)
-        )))
+  const showNoBuiltins =
+    diagnosersQuery.isSuccess &&
+    !diagnosersQuery.data.items.some((dto) => dto.type === "builtin")
 
   return (
     <SpaceAgentGuard>
@@ -605,13 +596,11 @@ export function DiagnoserPage() {
           </div>
         </div>
 
-        {showUnsupportedBanner && (
+        {showNoBuiltins && (
           <Alert>
             <Info />
             <AlertDescription>
-              {t("diagnose.diagnoser.unsupportedBanner", {
-                defaultValue:
-                  "「{{agent}}」暂未内置诊断器，暂不提供默认诊断任务",
+              {t("diagnose.diagnoser.noBuiltinDiagnosers", {
                 agent: agentDisplayName,
               })}
             </AlertDescription>
