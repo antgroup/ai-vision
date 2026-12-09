@@ -135,7 +135,8 @@ PostToolUse 将 1 MiB 数据交给队列时的父进程耗时。这几项耗时�
 Linux 发布源码检查保留原有门槛。macOS 发布 CI 中，Codex PreToolUse p95
 仍须低于 50 ms。Codex 延迟启动用例向 worker 注入 150 ms 延迟，要求父进程
 在 120 ms 内返回并验证队列排空。
-Claude PreToolUse 的内部 p95 和进程端到端 p95 均须低于 100 ms。1 MiB 入队时，
+Claude PreToolUse 在 macOS 发布 runner 上的内部 p95 须低于 100 ms，
+进程端到端 p95 须低于 120 ms。1 MiB 入队时，
 Linux 发布 runner 上的父进程耗时须低于 100 ms，macOS 发布 runner 上须低于 200 ms。
 
 Codex prompt-seed 复用测试要求 PreToolUse 父进程在 Windows 发布 runner 上

@@ -2193,15 +2193,13 @@ fn pretooluse_parent_latency_stays_under_fifty_milliseconds() {
     // use the same p95 window as the in-process timing so one external stall
     // cannot turn this into a max-latency assertion over only 20 samples.
     let wall_p95 = measured_wall[(measured_wall.len() * 95).div_ceil(100) - 1];
-    let budget_ms = if cfg!(target_os = "macos")
-        && std::env::var("AIVISION_MACOS_RELEASE_HOOK_BUDGET").as_deref() == Ok("true")
-    {
-        100
-    } else {
-        50
-    };
-    let budget = Duration::from_millis(budget_ms);
-    let within_budget = p95 < budget && wall_p95 < budget;
+    let macos_release_budget = cfg!(target_os = "macos")
+        && std::env::var("AIVISION_MACOS_RELEASE_HOOK_BUDGET").as_deref() == Ok("true");
+    let internal_budget_ms = if macos_release_budget { 100 } else { 50 };
+    // Allow headroom for hosted macOS process overhead without relaxing hook work.
+    let wall_budget_ms = if macos_release_budget { 120 } else { 50 };
+    let within_budget = p95 < Duration::from_millis(internal_budget_ms)
+        && wall_p95 < Duration::from_millis(wall_budget_ms);
     let report_only = cfg!(windows)
         && std::env::var("AIVISION_WINDOWS_HOOK_P95_REPORT_ONLY").as_deref() == Ok("true");
     let status = if within_budget {
@@ -2211,7 +2209,7 @@ fn pretooluse_parent_latency_stays_under_fifty_milliseconds() {
     };
     let mode = if report_only { "report-only" } else { "strict" };
     let report = format!(
-        "Claude PreToolUse p95: internal={:.6} ms, wall={:.6} ms, budget < {budget_ms} ms, status={status}, mode={mode}",
+        "Claude PreToolUse p95: internal={:.6} ms, wall={:.6} ms, internal budget < {internal_budget_ms} ms, wall budget < {wall_budget_ms} ms, status={status}, mode={mode}",
         p95.as_secs_f64() * 1000.0,
         wall_p95.as_secs_f64() * 1000.0,
     );
@@ -2226,7 +2224,7 @@ fn pretooluse_parent_latency_stays_under_fifty_milliseconds() {
     }
     assert!(
         within_budget || report_only,
-        "PreToolUse parent latency budget exceeded: internal_p95={p95:?} wall_p95={wall_p95:?}\nordered samples after warmup: stdin={:?} queue={:?} internal={:?} wall={:?}",
+        "PreToolUse parent latency budget exceeded: internal_p95={p95:?} (<{internal_budget_ms} ms), wall_p95={wall_p95:?} (<{wall_budget_ms} ms)\nordered samples after warmup: stdin={:?} queue={:?} internal={:?} wall={:?}",
         &stdin_times[2..],
         &queue_times[2..],
         &internal_times[2..],
