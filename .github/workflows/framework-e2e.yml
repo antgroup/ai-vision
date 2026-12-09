@@ -3,6 +3,10 @@ name: Agent framework E2E
 on:
   workflow_call:
     inputs:
+      skip_macos_source_tests:
+        description: Skip macOS source tests only; Mac builds and compatibility checks still run.
+        type: boolean
+        default: false
       sdk_candidate_images:
         description: Verified deployment images for the Daily SDK matrix
         type: string
@@ -114,7 +118,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        os: ${{ fromJSON(inputs.tier == 'release' && '["ubuntu-24.04","macos-26","windows-2025"]' || '["ubuntu-24.04"]') }}
+        os: ${{ fromJSON(inputs.tier == 'release' && (inputs.skip_macos_source_tests == true && '["ubuntu-24.04","windows-2025"]' || '["ubuntu-24.04","macos-26","windows-2025"]') || '["ubuntu-24.04"]') }}
     concurrency:
       group: >-
         ${{ matrix.os == 'macos-26' && 'aivision-release-macos-arm64' ||
@@ -236,7 +240,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        os: ${{ fromJSON(inputs.tier == 'release' && '["ubuntu-24.04","macos-26","windows-2025"]' || '["ubuntu-24.04"]') }}
+        os: ${{ fromJSON(inputs.tier == 'release' && (inputs.skip_macos_source_tests == true && '["ubuntu-24.04","windows-2025"]' || '["ubuntu-24.04","macos-26","windows-2025"]') || '["ubuntu-24.04"]') }}
     concurrency:
       group: >-
         ${{ matrix.os == 'macos-26' && 'aivision-release-macos-arm64' ||
@@ -305,7 +309,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        os: ${{ fromJSON(inputs.tier == 'release' && '["ubuntu-24.04","macos-26"]' || '["ubuntu-24.04"]') }}
+        os: ${{ fromJSON(inputs.tier == 'release' && (inputs.skip_macos_source_tests == true && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-26"]') || '["ubuntu-24.04"]') }}
     concurrency:
       group: >-
         ${{ matrix.os == 'macos-26' && 'aivision-release-macos-arm64' ||
@@ -344,7 +348,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        os: ${{ fromJSON(inputs.tier == 'release' && '["ubuntu-24.04","macos-26","windows-2025"]' || '["ubuntu-24.04"]') }}
+        os: ${{ fromJSON(inputs.tier == 'release' && (inputs.skip_macos_source_tests == true && '["ubuntu-24.04","windows-2025"]' || '["ubuntu-24.04","macos-26","windows-2025"]') || '["ubuntu-24.04"]') }}
         sdk: [lf3, lf4, lf5]
     concurrency:
       group: >-
@@ -424,7 +428,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        os: ${{ fromJSON(inputs.tier == 'release' && '["ubuntu-24.04","macos-26","windows-2025"]' || '["ubuntu-24.04"]') }}
+        os: ${{ fromJSON(inputs.tier == 'release' && (inputs.skip_macos_source_tests == true && '["ubuntu-24.04","windows-2025"]' || '["ubuntu-24.04","macos-26","windows-2025"]') || '["ubuntu-24.04"]') }}
         sdk: [js, js6]
     concurrency:
       group: >-

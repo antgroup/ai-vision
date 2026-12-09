@@ -100,6 +100,20 @@ formal release matrix. Review the frozen acceptance before merging. After mergin
 push the matching version tag at the accepted `main` commit. The tag run
 qualifies its own build and then waits for approval in the `release` environment.
 
+For v0.7.1 only, the formal release and its branch preview omit the standalone
+Docker SDK matrix (including its older SDK and Nemo Relay scenarios). They still
+require SDK-to-browser acceptance and both packaged OceanBase and seekdb smokes.
+PR, Daily, other release versions, and the standalone test workflow are unchanged.
+
+Release-tier macOS source tests run by default. If hosted capacity blocks those
+jobs, a maintainer can explicitly set `skip_macos_source_tests=true` when manually
+running **CI** (release tier) or **Release images**. This does not skip Mac
+artifact builds, architecture and minimum-OS checks, or release approval.
+For a tagged release, first stop any still-active automatic run for that tag and
+verify the release was not published. Then manually dispatch **Release images**
+on the same tag with `publish=true` and the explicit skip. Review the omission in
+the workflow summary and disclose it in the release notes.
+
 Formal releases and their previews package the ARM64 macOS CLI and Rust hooks
 on `macos-26`. Before uploading, the workflow checks ARM64 architecture and
 the declared deployment target: at most macOS 12.0 for the Go CLI and macOS 11.0

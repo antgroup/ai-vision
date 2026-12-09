@@ -96,6 +96,17 @@ SigNoz 摘要相同且只修改允许范围内的文档或界面时，Daily 运�
 依赖和正式发布矩阵验收。核对冻结回执后合入 `main`，在对应提交推送匹配
 版本的标签。标签运行验收该次构建，通过后在 `release` 环境等待审批。
 
+仅 v0.7.1 正式发布及其分支预演跳过独立的 Docker SDK 矩阵（包括旧版 SDK 与
+Nemo Relay 场景）。SDK 到浏览器验收以及 OceanBase 和 seekdb 制品部署冒烟
+测试仍为必需。PR、Daily、其他发布版本与独立测试工作流保持不变。
+
+正式发布级别默认运行 macOS 源码测试。如果托管 runner 容量不足，维护者可以在手动
+运行 **CI**（release 级别）或 **Release images** 时显式设置
+`skip_macos_source_tests=true`。此选项不跳过 Mac 制品构建、架构和最低系统版本
+校验，也不影响发布审批。正式标签发布时，先停止同标签仍在运行的自动任务，
+并确认版本尚未发布；然后在同一标签手动运行 **Release images**，设置
+`publish=true` 并显式选择跳过。在工作流摘要中核对跳过项，并在发布说明中披露。
+
 正式发布及其预演使用 `macos-26` 打包 macOS ARM64 CLI 和 Rust hook。上传前，
 工作流核验实际交付二进制的 ARM64 架构，并检查部署目标：Go CLI 不高于 macOS 12.0，Rust hooks 不高于 macOS 11.0。Go CLI 需要 macOS 12 Monterey 或更高版本。正式发布的 macOS ARM64 源码检查
 也在 macOS 26 上运行，其中包括 Native 检查及 Weaver 使用的证据。这些源码作业
