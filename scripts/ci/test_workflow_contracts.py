@@ -1064,13 +1064,27 @@ class CallerContractTests(unittest.TestCase):
 
     def test_daily_is_linux_and_release_retains_cross_platform_coverage(self):
         ci = workflow("ci.yml")
-        for tier in ("pr", "daily", "release"):
-            for family in ("framework", "diagnostics", "native"):
-                called = workflow(Path(ci["jobs"][family]["uses"]).name)
-                for job, definition in called["jobs"].items():
-                    matrix = definition.get("strategy", {}).get("matrix")
-                    if not matrix:
-                        continue
+        waiver = (
+            "(github.repository == 'antgroup/ai-vision' && "
+            "(github.ref == 'refs/tags/v0.7.1' || "
+            "(github.event_name == 'workflow_dispatch' && "
+            "github.ref == 'refs/heads/hotfix/v0.7.1')))"
+        )
+        windows = {
+            "frontend", "backend-contracts", "contracts", "js-contracts",
+            "portable-contracts", "native-source",
+        }
+        families = {
+            name: workflow(Path(ci["jobs"][name]["uses"]).name)["jobs"]
+            for name in ("framework", "diagnostics", "native")
+        }
+        families["ci"] = {"collector": ci["jobs"]["collector"]}
+        for family, jobs in families.items():
+            for job, definition in jobs.items():
+                matrix = definition.get("strategy", {}).get("matrix")
+                if not matrix:
+                    continue
+                with self.subTest(family=family, job=job):
                     if job == "frontend-browser":
                         self.assertEqual(definition["runs-on"], "ubuntu-24.04")
                         self.assertEqual(matrix, {"shard": [1, 2, 3, 4]})
@@ -1079,22 +1093,21 @@ class CallerContractTests(unittest.TestCase):
                     if job in {"docker-platform", "docker-database", "owned-database", "owned-platform-quick"}:
                         # Docker runner routing is tested separately from source platform coverage.
                         continue
+                    tier = "needs.scope.outputs.tier" if family == "ci" else "inputs.tier"
                     match = re.fullmatch(
-                        r"\$\{\{ fromJSON\(inputs\.tier == 'release' && '([^']+)'"
+                        r"\$\{\{ fromJSON\(" + re.escape(tier) + r" == 'release' && \("
+                        + re.escape(waiver) + r" && '([^']+)' \|\| '([^']+)'\)"
                         r" \|\| '([^']+)'\) \}\}",
                         matrix["os"],
                     )
-                    self.assertIsNotNone(match, (family, job))
-                    release, default = match.groups()
-                    platforms = json.loads(release if tier == "release" else default)
-                    with self.subTest(tier=tier, family=family, job=job):
-                        self.assertIn("ubuntu-24.04", platforms)
-                        if tier == "release":
-                            self.assertTrue(any(platform.startswith("macos-") for platform in platforms))
-                            if job in {"frontend", "backend-contracts", "contracts", "js-contracts", "portable-contracts", "native-source"}:
-                                self.assertIn("windows-2025", platforms)
-                        else:
-                            self.assertEqual(platforms, ["ubuntu-24.04"])
+                    self.assertIsNotNone(match, matrix["os"])
+                    hotfix, release, default = map(json.loads, match.groups())
+                    self.assertEqual(default, ["ubuntu-24.04"])
+                    self.assertIn("ubuntu-24.04", release)
+                    self.assertEqual(release.count("macos-26"), 1)
+                    if job in windows:
+                        self.assertIn("windows-2025", release)
+                    self.assertEqual(hotfix, [platform for platform in release if platform != "macos-26"])
 
     def test_release_macos_source_jobs_share_one_non_canceling_queue(self):
         found = set()
