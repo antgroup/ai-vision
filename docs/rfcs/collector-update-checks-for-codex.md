@@ -165,7 +165,7 @@ sequenceDiagram
 4. **Target changes.** Consult only the current verified target's key. Evaluate a different release independently. After rollback, removal or verification failure, hide any obsolete target's badge. A fresh browser evaluates the first-display condition using current evidence.
 5. **Interaction.** Click, Enter and Space open the popover. Copy command copies the full command and shows **Copied** on success. Escape and outside clicks close the popover. **Dismiss notice** hides the badge for this target. Use the existing localization framework for labels and actions.
 
-The [PR description](https://github.com/antgroup/ai-vision/pull/172) shows three local UI prototype states using synthetic run data and earlier wording under **Screenshots and interaction**.
+The [PR description](https://github.com/antgroup/ai-vision/pull/172) shows the plugin badge, the open popover and the popover after a new turn in a local preview with synthetic run data under **Screenshots and interaction**.
 
 ### 3.3 CLI and installer
 
