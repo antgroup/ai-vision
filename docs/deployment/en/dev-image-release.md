@@ -153,7 +153,8 @@ p95 must be below 50 ms. The separate Codex delayed-worker fixture requires the
 parent to return in under 120 ms and the queue to drain. The fixture injects
 150 ms of delay into the worker. Claude PreToolUse internal and process wall
 p95 must both be below 100 ms on these runners. The 1 MiB handoff parent
-latency must be below 100 ms on both Linux and macOS release runners.
+latency must be below 100 ms on Linux and below 200 ms on macOS release
+runners.
 
 The Codex prompt-seed reuse test requires the PreToolUse parent to return in
 under 300 ms on Windows release runners and under 50 ms on Linux and macOS.

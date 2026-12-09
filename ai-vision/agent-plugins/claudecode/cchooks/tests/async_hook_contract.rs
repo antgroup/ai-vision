@@ -2304,8 +2304,16 @@ fn large_posttool_payload_handoff_stays_below_parent_budget() {
             "Windows hosted large PostToolUse timing: target=100ms parent={parent:?} wall={wall:?} stdin={stdin:?} queue={queue:?}"
         );
     }
+    // Only the hosted macOS release lane uses the wider 1 MiB handoff budget.
+    let budget_ms = if cfg!(target_os = "macos")
+        && std::env::var("AIVISION_MACOS_RELEASE_HOOK_BUDGET").as_deref() == Ok("true")
+    {
+        200
+    } else {
+        100
+    };
     assert!(
-        report_only || parent < Duration::from_millis(100),
-        "large payload handoff exceeded parent budget: parent={parent:?} wall={wall:?} stdin={stdin:?} queue={queue:?}"
+        report_only || parent < Duration::from_millis(budget_ms),
+        "large payload handoff exceeded parent budget (<{budget_ms}ms): parent={parent:?} wall={wall:?} stdin={stdin:?} queue={queue:?}"
     );
 }

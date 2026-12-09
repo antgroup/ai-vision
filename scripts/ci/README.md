@@ -165,8 +165,9 @@ runs the limit is 50 ms. On macOS release
 runners, the Codex delayed-worker startup test requires the parent to return
 in under 120 ms, ahead of the injected 150 ms delay, and verifies that the
 queue drains. Claude PreToolUse requires internal and process wall p95 below
-100 ms. Codex PreToolUse p95 remains strictly below 50 ms. Both Linux and
-macOS release runners enforce the 1 MiB handoff parent latency below 100 ms.
+100 ms. Codex PreToolUse p95 remains strictly below 50 ms. For the 1 MiB
+handoff, parent latency must be below 100 ms on Linux and below 200 ms on
+macOS release runners.
 
 The diagnostic database gate runs the real `/proc` descendant-cleanup test on
 Linux. On macOS it explicitly deselects that one Linux-only test and records the
