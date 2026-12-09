@@ -971,6 +971,10 @@
       "sourceBuiltin": "平台内置",
       "sourceCustom": "自定义",
       "management": {
+        "changeStatus": "修改状态",
+        "changeStatusTitle": "修改状态 · {{name}}",
+        "actions": "{{name}}的操作",
+        "nameConflict": "此名称已被使用",
         "editDirectory": "编辑分类与状态",
         "attributionTitle": "归因逻辑",
         "status": "状态",

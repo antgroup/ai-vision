@@ -101,6 +101,9 @@ test("a personal-space preset exposes its active rule details on a narrow screen
 
   await page.goto(routeUrl)
   await expect(page.getByText(latencyRule.name, { exact: true })).toBeVisible()
+  await expect(
+    page.getByRole("button", { name: latencyRule.name + "的操作" })
+  ).toHaveCount(0)
   const view = page.getByRole("button", { name: "查看详情", exact: true })
   await expect(view).toBeVisible()
   await page.screenshot({
@@ -913,4 +916,198 @@ test("a manager saves a categorized LLM diagnoser and reopens its prompt setting
   await expect(panel).toHaveText("历史诊断要求")
   await drawer.getByRole("tab", { name: "系统 Prompt", exact: true }).click()
   await expect(panel).toHaveText("未配置此 Prompt")
+})
+
+for (const mode of ["rule", "llm"] as const) {
+  test(`a ${mode} draft is created independently and renaming sends only the name`, async ({
+    page,
+  }, info) => {
+    await prepareSpace(page, ["diagnosis.read", "diagnosis.manage"])
+    await page.setViewportSize({ width: 1440, height: 960 })
+    const source: DiagnoserDTO = {
+      ...latencyRule,
+      name: "原诊断器",
+      uuid: "source",
+      type: "custom",
+      mode,
+      spec: {
+        status: "上线",
+        category_path: ["质量"],
+        metrics: [{ name: "quality", desc: "质量" }],
+        ...(mode === "llm"
+          ? {
+              prompt: "Check {{trace_id}}",
+              classification_enabled: true,
+              classification_user_prompt: "Explain",
+              model_connection_uuid: "model-a",
+            }
+          : { code: "def evaluate(trace): return {}", scenario: "legacy" }),
+      },
+    }
+    const items = [source]
+    const patches: unknown[] = []
+    await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
+      const req = route.request()
+      const path = new URL(req.url()).pathname
+      const ok = (data: unknown) => route.fulfill({ json: { code: 0, data } })
+      if (req.method() === "POST" && path.endsWith("/diagnosers")) {
+        const copied = {
+          ...source,
+          ...req.postDataJSON(),
+          uuid: "copy",
+          creator: "editor-id",
+          modifier: "editor-id",
+        }
+        items.push(copied)
+        return ok(copied)
+      }
+      if (req.method() === "PATCH") {
+        expect(path).toMatch(/\/copy$/)
+        const body = req.postDataJSON()
+        patches.push(body)
+        if (body.name === source.name)
+          return route.fulfill({
+            status: 409,
+            json: { code: 409, message: "Name conflict" },
+          })
+        if (body.name) items[1].name = body.name
+        Object.assign(items[1].spec, body.spec_patch)
+        return ok(items[1])
+      }
+      return ok(
+        path.endsWith("/diagnosers")
+          ? { items, total: items.length }
+          : { items: [], total: 0, samples: [] }
+      )
+    })
+    await page.goto(routeUrl)
+    const menu = async (name: string, action: string) => {
+      await page
+        .getByRole("heading", { name, exact: true })
+        .locator("..")
+        .getByRole("button")
+        .click()
+      await page.getByRole("menuitem", { name: action, exact: true }).click()
+    }
+    const dialog = page.getByRole("dialog")
+    await menu(source.name, "复制")
+    await expect(
+      dialog.getByRole("combobox", { name: "状态", exact: true })
+    ).toHaveText("调试中")
+    const nameInput = dialog.getByPlaceholder("例如：回答相关性")
+    await expect(nameInput).toHaveValue("原诊断器（副本）")
+    await dialog.getByRole("button", { name: "取消", exact: true }).click()
+    expect(items).toHaveLength(1)
+    await menu(source.name, "复制")
+    await nameInput.fill("草稿 A")
+    await dialog
+      .getByRole("button", {
+        name: mode === "rule" ? "创建" : "创建诊断器",
+        exact: true,
+      })
+      .click()
+    await expect(
+      page.getByRole("heading", { name: "草稿 A", exact: true })
+    ).toBeVisible()
+    expect(items[1].spec).toEqual({ ...source.spec, status: "调试中" })
+    expect(source.spec.status).toBe("上线")
+    await menu("草稿 A", "编辑")
+    await nameInput.fill(source.name)
+    await dialog.getByRole("button", { name: "保存", exact: true }).click()
+    await expect(dialog.getByRole("alert")).toHaveText("此名称已被使用")
+    // A second editor publishes the copy while this form is open.
+    items[1].spec.status = "上线"
+    await nameInput.fill("改名后的草稿")
+    await dialog.screenshot({ path: info.outputPath("rename-draft.png") })
+    await dialog.getByRole("button", { name: "保存", exact: true }).click()
+    await expect(
+      page.getByRole("heading", { name: "改名后的草稿", exact: true })
+    ).toBeVisible()
+    expect(patches).toEqual([{ name: source.name }, { name: "改名后的草稿" }])
+    expect(items[1].spec.status).toBe("上线")
+    await page.getByRole("button", { name: "改名后的草稿的操作" }).click()
+    await expect(page.getByRole("menuitem")).toHaveText([
+      "修改状态",
+      "编辑",
+      "复制",
+      "删除",
+    ])
+    await page
+      .getByRole("menu")
+      .screenshot({ path: info.outputPath("diagnoser-actions.png") })
+    await page.getByRole("menuitem", { name: "修改状态" }).click()
+    await expect(dialog).toHaveAccessibleName("修改状态 · 改名后的草稿")
+    await expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled()
+    await dialog.getByRole("combobox", { name: "状态", exact: true }).click()
+    await expect(page.getByRole("option", { selected: true })).toHaveText(
+      "已上线"
+    )
+    await page.screenshot({
+      path: info.outputPath("diagnoser-status-dialog.png"),
+    })
+    await page.getByRole("option", { name: "已下线" }).click()
+    await dialog.getByRole("button", { name: "保存", exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(patches.at(-1)).toEqual({ spec_patch: { status: "下线" } })
+    await page
+      .getByRole("heading", { name: "改名后的草稿", exact: true })
+      .click()
+    await expect(
+      dialog.getByRole("row", { name: "quality 质量" })
+    ).toBeVisible()
+    await expect(dialog.getByText(/^(创建人|最近修改人|修改人)$/)).toHaveCount(
+      0
+    )
+    await dialog.screenshot({ path: info.outputPath("diagnoser-detail.png") })
+  })
+}
+
+test("managed Rule status can be cancelled or retried from the card", async ({
+  page,
+}) => {
+  await prepareSpace(page, ["diagnosis.read", "diagnosis.manage"])
+  const target = structuredClone(latencyRule)
+  const writes: unknown[] = []
+  await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname
+    if (req.method() === "PATCH") {
+      expect(path).toMatch(/\/personal-latency-rule$/)
+      const body = req.postDataJSON()
+      writes.push(body)
+      if (writes.length === 1)
+        return route.fulfill({
+          status: 503,
+          json: { code: 503, message: "暂时无法保存" },
+        })
+      Object.assign(target.spec, body.spec)
+      return route.fulfill({ json: { code: 0, data: target } })
+    }
+    const items = path.endsWith("/diagnosers") ? [target] : []
+    return route.fulfill({
+      json: { code: 0, data: { items, total: items.length } },
+    })
+  })
+  await page.goto(routeUrl)
+  const trigger = page.getByRole("button", { name: target.name + "的操作" })
+  const dialog = page.getByRole("dialog", { name: "修改状态 · " + target.name })
+  const choose = async () => {
+    await trigger.click()
+    await page.getByRole("menuitem", { name: "修改状态" }).click()
+    await dialog.getByRole("combobox", { name: "状态" }).click()
+    await page.getByRole("option", { name: "调试中" }).click()
+  }
+  await choose()
+  await dialog.getByRole("button", { name: "取消" }).click()
+  expect(writes).toHaveLength(0)
+  await choose()
+  await dialog.getByRole("button", { name: "保存" }).click()
+  await expect(dialog.getByRole("alert")).toHaveText(/暂时无法保存/)
+  await dialog.getByRole("button", { name: "保存" }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(writes).toEqual([
+    { spec: { status: "调试中" } },
+    { spec: { status: "调试中" } },
+  ])
+  await expect(page.getByText("调试中", { exact: true })).toBeVisible()
 })

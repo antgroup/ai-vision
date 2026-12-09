@@ -24,6 +24,7 @@ import {
   SelectItem,
   SelectTrigger,
 } from "@/components/ui/select"
+import { DiagnoserStatusDialog } from "@/components/diagnose/diagnoser/DiagnoserStatusDialog"
 import { DirectorySettings } from "@/components/diagnose/diagnoser/DirectorySettings"
 import { SpaceAgentGuard } from "@/components/error/SpaceAgentGuard"
 import { PageBreadcrumb } from "@/components/layout/PageBreadcrumb"
@@ -159,6 +160,10 @@ export function DiagnoserPage() {
       ? editor
       : null
   const [specialistOpen, setSpecialistOpen] = useState(false)
+  const [statusTarget, setStatusTarget] = useState<{
+    target: DiagnoserDTO
+    name: string
+  } | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Diagnoser | null>(null)
   const [ruleDialog, setRuleDialog] = useState<{
     mode: "copy" | "configure"
@@ -182,6 +187,7 @@ export function DiagnoserPage() {
   const [filterScope, setFilterScope] = useState(scope)
   if (filterScope !== scope) {
     setFilterScope(scope)
+    setStatusTarget(null)
     setSelectedPath([])
     setSearch("")
     setSource("")
@@ -300,6 +306,24 @@ export function DiagnoserPage() {
     setStatus("")
     setSearch("")
   }
+  const openCopyDraft = (dto: DiagnoserDTO) => {
+    const nameKey = "diagnose.diagnoser.ruleManagement.copyName"
+    const roomForName = 128 - t(nameKey, { name: "" }).length
+    setEditor({
+      spaceId,
+      agentUuid,
+      editing: {
+        copyAsDraft: true,
+        version: dto.version,
+        mode: dto.mode,
+        uuid: dto.uuid,
+        name: t(nameKey, { name: dto.name.slice(0, roomForName) }),
+        description: dto.description,
+        spec: { ...dto.spec, status: "调试中" },
+      },
+    })
+  }
+
   const openEditLlm = (uuid: string) => {
     const dto = diagnosersQuery.data?.items.find((item) => item.uuid === uuid)
     if (!dto) return
@@ -670,6 +694,21 @@ export function DiagnoserPage() {
                             ? () => openModelConfig(d.uuid)
                             : undefined
                         }
+                        onChangeStatus={
+                          canEdit &&
+                          dto &&
+                          (dto.type === "custom" ||
+                            canCopyBuiltinRule(dto) ||
+                            savedCoreVariant(dto))
+                            ? () =>
+                                setStatusTarget({ target: dto, name: d.name })
+                            : undefined
+                        }
+                        onCopyDraft={
+                          canEdit && dto?.type === "custom" && !isCopy
+                            ? () => openCopyDraft(dto)
+                            : undefined
+                        }
                         onEdit={
                           canEdit && d.type === "custom"
                             ? () => {
@@ -768,6 +807,16 @@ export function DiagnoserPage() {
         }
       />
 
+      {canManageDiagnosers &&
+        statusTarget &&
+        statusTarget.target.space_uuid === spaceId &&
+        statusTarget.target.agent_uuid === agentUuid && (
+          <DiagnoserStatusDialog
+            key={statusTarget.target.uuid}
+            {...statusTarget}
+            onClose={() => setStatusTarget(null)}
+          />
+        )}
       {ruleDialog &&
         ruleDialog.target.space_uuid === spaceId &&
         ruleDialog.target.agent_uuid === agentUuid &&
@@ -781,7 +830,7 @@ export function DiagnoserPage() {
         )}
 
       <CreateDiagnoserModal
-        key={`${spaceId}:${agentUuid}`}
+        key={`${spaceId}:${agentUuid}:${activeEditor?.editing?.uuid ?? "new"}:${activeEditor?.editing?.copyAsDraft ? "copy" : "edit"}`}
         open={canManageDiagnosers && activeEditor !== null}
         editing={activeEditor?.editing}
         spaceId={spaceId}

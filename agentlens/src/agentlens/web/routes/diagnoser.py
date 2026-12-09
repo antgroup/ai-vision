@@ -475,8 +475,8 @@ def create_diagnoser(
         else payload.version,
         gmt_create=datetime.now(),
         gmt_modified=datetime.now(),
-        creator=None,
-        modifier=None,
+        creator=payload.creator,
+        modifier=payload.modifier,
     )
     try:
         table.insert(d)
@@ -530,8 +530,8 @@ def copy_builtin_rule(uuid: str, payload: BuiltinRuleCopy, table: TableDep) -> D
         spec=spec,
         gmt_create=now,
         gmt_modified=now,
-        creator=None,
-        modifier=None,
+        creator=payload.creator,
+        modifier=payload.modifier,
     )
     try:
         table.insert(copied)
@@ -609,6 +609,19 @@ def update_diagnoser(
         fields.pop("version", None)
     elif "name" in fields and fields["name"] is None:
         raise Validation("diagnoser name must not be null")
+    modifier = fields.pop("modifier", None)
+    if "spec_patch" in fields:
+        patch = fields.pop("spec_patch")
+        if not isinstance(patch, dict) or "spec" in fields:
+            raise Validation("supply either a spec object or a spec_patch object")
+        if existing.type != DiagnoserType.CUSTOM or is_copied_rule_spec(existing.spec):
+            raise Validation("spec_patch requires a custom LLM or Python Rule")
+        _reject_rule_source(patch)
+        if patch:
+            merged = {**existing.spec, **patch}
+            if patch.get("model_connection_uuid", "") is None:
+                merged.pop("model_connection_uuid", None)
+            fields["spec"] = merged
     next_spec = fields.get("spec")
     copied_rule = is_copied_rule_spec(existing.spec)
     if copied_rule:
@@ -714,6 +727,8 @@ def update_diagnoser(
         fields["spec"] = next_spec
     if fields:
         try:
+            if modifier is not None:
+                fields["modifier"] = modifier
             table.update_by_uuid(uuid, fields)
         except IntegrityError as exc:
             table.rollback()

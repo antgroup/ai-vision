@@ -141,6 +141,60 @@ function CategoryLevel({
   )
 }
 
+export function ManagementStatusSelect({
+  id,
+  status,
+  onStatus,
+  disabled,
+}: {
+  id?: string
+  status: ManagementStatus | "unknown"
+  onStatus: (value: ManagementStatus) => void
+  disabled?: boolean
+}) {
+  const { t } = useTranslation()
+  return (
+    <Select
+      value={status}
+      disabled={disabled}
+      onValueChange={(value) => onStatus(value as ManagementStatus)}
+    >
+      <SelectTrigger
+        id={id}
+        aria-label={t("diagnose.diagnoser.management.status")}
+        className="w-full rounded-full bg-muted px-3.5 data-[size=default]:h-10"
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent
+        position="popper"
+        align="start"
+        className="w-(--radix-select-trigger-width) rounded-[1.25rem] ring-border dark:ring-border"
+      >
+        <SelectGroup>
+          {(status === "unknown"
+            ? ["unknown" as const, ...statusChoices]
+            : statusChoices
+          ).map((value) => (
+            <SelectItem
+              key={value}
+              value={value}
+              disabled={value === "unknown"}
+              className="min-h-10 data-[state=checked]:bg-accent"
+            >
+              <span
+                className={`inline-flex items-center rounded-md px-2.5 py-0.5 text-xs leading-5 font-semibold ${statusColors[value]}`}
+              >
+                {t(statusKeys[value])}
+              </span>
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  )
+}
+
 export function ManagementFields({
   status,
   onStatus,
@@ -168,42 +222,11 @@ export function ManagementFields({
             text={t("diagnose.diagnoser.management.statusHelp")}
           />
         </div>
-        <Select
-          value={status}
-          onValueChange={(value) => onStatus(value as ManagementStatus)}
-        >
-          <SelectTrigger
-            id={id + "-status"}
-            className="w-full bg-muted px-3.5 data-[size=default]:h-10"
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent
-            position="popper"
-            align="start"
-            className="w-(--radix-select-trigger-width) rounded-[1.25rem] ring-border dark:ring-border"
-          >
-            <SelectGroup>
-              {(status === "unknown"
-                ? ["unknown" as const, ...statusChoices]
-                : statusChoices
-              ).map((value) => (
-                <SelectItem
-                  key={value}
-                  value={value}
-                  disabled={value === "unknown"}
-                  className="min-h-10 data-[state=checked]:bg-accent"
-                >
-                  <span
-                    className={`inline-flex items-center rounded-md px-2.5 py-0.5 text-xs leading-5 font-semibold ${statusColors[value]}`}
-                  >
-                    {t(statusKeys[value])}
-                  </span>
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
+        <ManagementStatusSelect
+          id={id + "-status"}
+          status={status}
+          onStatus={onStatus}
+        />
       </div>
       <div
         role="group"

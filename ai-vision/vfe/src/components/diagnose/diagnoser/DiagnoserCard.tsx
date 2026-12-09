@@ -1,6 +1,13 @@
 import { useId, type CSSProperties } from "react"
 import { useTranslation } from "react-i18next"
-import { MoreHorizontal } from "lucide-react"
+import {
+  MoreHorizontal,
+  Tag,
+  Pencil,
+  Copy,
+  Trash2,
+  Settings2,
+} from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,6 +23,8 @@ interface DiagnoserCardProps {
   diagnoser: Diagnoser
   requireAvailableModel?: boolean
   onConfigModel?: () => void
+  onCopyDraft?: () => void
+  onChangeStatus?: () => void
   onEdit?: () => void
   onDelete?: () => void
   onOpenDetail?: () => void
@@ -25,6 +34,8 @@ export function DiagnoserCard({
   diagnoser,
   requireAvailableModel = false,
   onConfigModel,
+  onCopyDraft,
+  onChangeStatus,
   onEdit,
   onDelete,
   onOpenDetail,
@@ -47,6 +58,7 @@ export function DiagnoserCard({
   const modelAction = onConfigModel ?? (isCustom ? onEdit : undefined)
 
   const hasMenu =
+    onChangeStatus ||
     (requiresLlm && onConfigModel) ||
     (isCustom && onEdit) ||
     (isCustom && onDelete)
@@ -95,27 +107,45 @@ export function DiagnoserCard({
                 <button
                   type="button"
                   onClick={(e) => e.stopPropagation()}
-                  className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground"
+                  aria-label={t("diagnose.diagnoser.management.actions", {
+                    name: diagnoser.name,
+                  })}
+                  className="flex size-8 shrink-0 items-center justify-center rounded-full border border-transparent text-muted-foreground transition-colors hover:bg-muted focus-visible:ring-2 data-[state=open]:border-border data-[state=open]:bg-muted data-[state=open]:text-foreground"
                 >
                   <MoreHorizontal className="size-4" />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-32">
+              <DropdownMenuContent
+                align="end"
+                className="w-60 max-w-[calc(100vw-2rem)] rounded-2xl border border-border p-1.5 shadow-sm [&_[role=menuitem]]:min-h-10"
+              >
+                {onChangeStatus && (
+                  <DropdownMenuItem onSelect={onChangeStatus}>
+                    <Tag />
+                    {t("diagnose.diagnoser.management.changeStatus")}
+                  </DropdownMenuItem>
+                )}
                 {requiresLlm && onConfigModel && (
                   <DropdownMenuItem onSelect={onConfigModel}>
+                    <Settings2 />
                     {t("diagnose.diagnoser.configModel")}
                   </DropdownMenuItem>
                 )}
                 {isCustom && onEdit && (
                   <DropdownMenuItem onSelect={onEdit}>
+                    <Pencil />
                     {t("common.edit")}
                   </DropdownMenuItem>
                 )}
+                {onCopyDraft && (
+                  <DropdownMenuItem onSelect={onCopyDraft}>
+                    <Copy />
+                    {t("common.copy")}
+                  </DropdownMenuItem>
+                )}
                 {isCustom && onDelete && (
-                  <DropdownMenuItem
-                    className="text-destructive"
-                    onSelect={onDelete}
-                  >
+                  <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+                    <Trash2 />
                     {t("common.delete")}
                   </DropdownMenuItem>
                 )}

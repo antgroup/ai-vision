@@ -1631,3 +1631,59 @@ def test_custom_directory_and_prompt_configuration_round_trip(cleanup_client):
     ):
         assert client.patch(url, json={"spec": {**spec, **changes}}).status_code in (400, 422)
         assert client.get(url).json()["spec"] == spec
+
+
+def test_custom_partial_update_renames_and_preserves_independent_edits(cleanup_client):
+    client, _ = cleanup_client
+    body = {
+        "space_uuid": "space",
+        "agent_uuid": "agent",
+        "type": "custom",
+        "mode": "llm",
+        "name": "Original",
+        "creator": "author",
+        "modifier": "author",
+        "spec": {
+            "prompt": "Review {{trace_id}}",
+            "metrics": [{"name": "quality"}],
+            "enable_thinking": False,
+            "category_path": ["Answers"],
+        },
+    }
+    created = client.post("/api/v1/diagnoser", json=body)
+    assert created.status_code == 201
+    saved = created.json()
+    url = f"/api/v1/diagnoser/{saved['uuid']}"
+    assert (
+        client.patch(
+            url, json={"spec_patch": {"status": "上线"}, "modifier": "publisher"}
+        ).status_code
+        == 200
+    )
+    updated = client.patch(
+        url,
+        json={
+            "name": "Renamed",
+            "modifier": "editor",
+            "spec_patch": {"temperature": 0, "enable_thinking": None, "logprobs": False},
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    item = updated.json()
+    assert (item["uuid"], item["name"], item["creator"], item["modifier"]) == (
+        saved["uuid"],
+        "Renamed",
+        "author",
+        "editor",
+    )
+    assert item["spec"] == {
+        **saved["spec"],
+        "status": "上线",
+        "temperature": 0,
+        "enable_thinking": None,
+        "logprobs": False,
+    }
+    for invalid in ({"spec": {}, "spec_patch": {}}, {"spec_patch": {"prompt": ""}}):
+        assert client.patch(url, json=invalid).status_code in (400, 422)
+    assert client.get(url).json() == item
+    assert client.patch(url, json={"modifier": "observer"}).json() == item

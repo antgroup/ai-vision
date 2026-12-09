@@ -30,6 +30,7 @@ scope: Shared HTTP contracts across resources; resource-specific APIs belong to 
 | Diagnoser → HTTP API | [diagnoser/llm-request-limits@20261008-2225](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2225) | 按诊断器配置推理预算和 HTTP 等待上限 |
 | Diagnoser → HTTP API | [diagnoser/llm-temperature@20260902-2044](../diagnoser/llm-temperature.md#diagnoser-llm-temperature20260902-2044) | 以顶层 Spec 字段配置单诊断器采样温度 |
 | Diagnoser → HTTP API | [diagnoser/llm-temperature@20261021-0023](../diagnoser/llm-temperature.md#diagnoser-llm-temperature20261021-0023) | Preserve sampling settings with an official Anthropic transport exception |
+| Diagnoser → HTTP API | [diagnoser/management-edits@20261209-1035](../diagnoser/management-edits.md#diagnoser-management-edits20261209-1035) | Editing and copying custom diagnosers |
 | Diagnoser → HTTP API | [diagnoser/metric-definition@20260823-1933](../diagnoser/metric-definition.md#diagnoser-metric-definition20260823-1933) | Diagnoser metrics 只声明稳定指标身份 |
 | Diagnoser → HTTP API | [diagnoser/specialist-material-policy@20261010-0350](../diagnoser/specialist-material-policy.md#diagnoser-specialist-material-policy20261010-0350) | 五项可选专项的有限政策、真实材料与裁决范围 |
 | Diagnoser → HTTP API | [diagnoser/specialist-material-policy@20261117-1152](../diagnoser/specialist-material-policy.md#diagnoser-specialist-material-policy20261117-1152) | Specialist configuration, evidence, and seven executable checks |

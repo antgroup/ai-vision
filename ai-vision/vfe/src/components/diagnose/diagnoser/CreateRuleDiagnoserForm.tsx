@@ -1,6 +1,7 @@
 import { ManagementFields } from "./ManagementFields"
 import {
   categoryPath,
+  copyDraftSpec,
   managementStatus,
   type ManagementStatus,
 } from "./management"
@@ -117,6 +118,8 @@ interface CreateRuleDiagnoserFormProps {
   agentUuid: string
   editing?: {
     uuid: string
+    version?: string
+    copyAsDraft?: boolean
     name: string
     description?: string
     spec: Record<string, unknown>
@@ -127,6 +130,32 @@ interface CreateRuleDiagnoserFormProps {
 }
 
 /* ── Component ── */
+
+function initialRuleFormSpec(spec: Record<string, unknown>) {
+  const saved = spec.materials as RuleMaterials | undefined
+  const expected = expectedTextFromMaterials(saved)
+  const path = categoryPath(spec)
+  return {
+    ...spec,
+    weight: spec.weight ?? 1,
+    scenario: spec.scenario ?? "common",
+    category: spec.category ?? "outcome",
+    code: typeof spec.code === "string" ? spec.code : DEFAULT_CODE,
+    metrics: metricDefinitionsFromSpec(spec.metrics).map(({ name, desc }) => ({
+      name: name.trim(),
+      desc: desc.trim(),
+    })),
+    ...(path.length ? { category_path: path } : {}),
+    ...(saved
+      ? {
+          materials: {
+            files: saved.files ?? [],
+            ...(expected.trim() ? { expected_json: expected } : {}),
+          },
+        }
+      : {}),
+  }
+}
 
 export function CreateRuleDiagnoserForm({
   open,
@@ -141,11 +170,12 @@ export function CreateRuleDiagnoserForm({
   const { currentSpace } = useSpace()
   const { user, loading: userLoading } = useUser()
   const queryClient = useQueryClient()
-  const isEdit = !!editing
+  const isEdit = !!editing && !editing.copyAsDraft
   const runtimeType = currentAgent?.runtime_type || "other"
 
   /* ── Form state ── */
   const [name, setName] = useState("")
+  const [nameConflict, setNameConflict] = useState(false)
   const [description, setDescription] = useState("")
   const [path, setPath] = useState<string[]>([])
   const [status, setStatus] = useState<ManagementStatus | "unknown">("调试中")
@@ -267,6 +297,7 @@ export function CreateRuleDiagnoserForm({
 
     queueMicrotask(() => {
       if (!active) return
+      setNameConflict(false)
       setSelectedReferenceTraceId("")
       setRequestedTraceId("")
       setTracePickerOpen(false)
@@ -323,7 +354,7 @@ export function CreateRuleDiagnoserForm({
   }, [editing, open, runtimeType])
 
   useEffect(() => {
-    if (!open || isEdit || ruleRuntime || !runtime.manifest) return
+    if (!open || editing || ruleRuntime || !runtime.manifest) return
     const manifest = runtime.manifest
     let active = true
     queueMicrotask(() => {
@@ -332,7 +363,7 @@ export function CreateRuleDiagnoserForm({
     return () => {
       active = false
     }
-  }, [open, isEdit, ruleRuntime, runtime.manifest])
+  }, [open, editing, ruleRuntime, runtime.manifest])
 
   /* ── Spec builder ── */
   const buildSpec = (): Record<string, unknown> => {
@@ -472,15 +503,22 @@ export function CreateRuleDiagnoserForm({
   /* ── Create / Update ── */
   const mutation = useMutation({
     mutationFn: () => {
-      if (editing) {
+      const spec = buildSpec()
+      const initial =
+        editing && !editing.writePython
+          ? initialRuleFormSpec(editing.spec)
+          : undefined
+      if (editing && isEdit) {
         return updateDiagnoser(
           spaceId,
           editing.uuid,
           {
+            ...(name.trim() !== editing.name ? { name: name.trim() } : {}),
             description: description.trim(),
-            spec: buildSpec(),
+            spec,
           },
-          agentUuid
+          agentUuid,
+          initial && { description: editing.description, spec: initial }
         )
       }
       return createDiagnoser(spaceId, agentUuid, {
@@ -488,7 +526,11 @@ export function CreateRuleDiagnoserForm({
         description: description.trim(),
         type: "custom",
         mode: "rule",
-        spec: buildSpec(),
+        ...(editing?.version ? { version: editing.version } : {}),
+        spec:
+          editing && initial
+            ? copyDraftSpec(editing.spec, initial, spec)
+            : spec,
       })
     },
     onSuccess: () => {
@@ -503,7 +545,10 @@ export function CreateRuleDiagnoserForm({
       )
       queryClient.invalidateQueries({ queryKey: ["diagnosers"] })
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (error: Error & { statusCode?: number }) => {
+      if (error.statusCode === 409) setNameConflict(true)
+      else toast.error(error.message)
+    },
   })
 
   const canSubmit =
@@ -545,11 +590,20 @@ export function CreateRuleDiagnoserForm({
             <Field label={t("diagnose.diagnoser.llm.name")} required>
               <Input
                 value={name}
-                disabled={isEdit}
-                onChange={(e) => setName(e.target.value)}
+                maxLength={128}
+                aria-invalid={nameConflict || undefined}
+                onChange={(e) => {
+                  setName(e.target.value)
+                  setNameConflict(false)
+                }}
                 placeholder={t("diagnose.diagnoser.llm.namePlaceholder")}
                 className="text-xs"
               />
+              {nameConflict && (
+                <span role="alert" className="text-xs text-destructive">
+                  {t("diagnose.diagnoser.management.nameConflict")}
+                </span>
+              )}
             </Field>
             <Field
               label={t("diagnose.common.description", {

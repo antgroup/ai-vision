@@ -32,6 +32,10 @@ Selecting a folder includes its descendants. Search, status, source and executio
 narrow the results and folder counts. A legacy definition uses its existing `category`
 as a folder. Missing categories and statuses are displayed as uncategorized and unknown.
 
+Custom LLM and Python Rule definitions can be renamed by UUID. Editing submits only
+the changed fields. Copy as draft opens an independent create form in the same space
+and agent with debugging status. Saving allocates the new UUID. The detail drawer shows the configured diagnostic metrics.
+
 Custom LLM authors can edit system and user templates independently. Both resolve the same
 Trace expressions in Trial and formal runs. The optional attribution stage groups bad metrics
 into one request and adds `classification` and `classification_reason` to their evidence.

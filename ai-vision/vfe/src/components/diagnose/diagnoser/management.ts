@@ -26,3 +26,27 @@ export function categoryPath(spec: Record<string, unknown>): string[] {
 export function pathStartsWith(path: string[], prefix: string[]) {
   return prefix.every((part, index) => part === path[index])
 }
+
+export function changedSpecFields(
+  initial: Record<string, unknown>,
+  next: Record<string, unknown>
+) {
+  const changes: Record<string, unknown> = {}
+  for (const key of new Set([...Object.keys(initial), ...Object.keys(next)])) {
+    if (JSON.stringify(initial[key]) !== JSON.stringify(next[key])) {
+      changes[key] = next[key] ?? null
+    }
+  }
+  return changes
+}
+
+// Keep fields outside the form and the original representation of legacy defaults.
+export function copyDraftSpec(
+  source: Record<string, unknown>,
+  initial: Record<string, unknown>,
+  next: Record<string, unknown>
+) {
+  const spec = { ...source, ...changedSpecFields(initial, next) }
+  if (!next.model_connection_uuid) delete spec.model_connection_uuid
+  return spec
+}

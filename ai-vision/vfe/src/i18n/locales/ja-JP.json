@@ -945,6 +945,10 @@
       "sourceBuiltin": "プラットフォーム組み込み",
       "sourceCustom": "カスタム",
       "management": {
+        "changeStatus": "ステータスを変更",
+        "changeStatusTitle": "ステータスを変更 · {{name}}",
+        "actions": "{{name}}の操作",
+        "nameConflict": "この名前は既に使用されています",
         "editDirectory": "分類とステータスを編集",
         "attributionTitle": "原因分析",
         "status": "状態",

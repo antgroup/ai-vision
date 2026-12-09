@@ -336,7 +336,13 @@ AND agent_uuid = :agent_uuid
 | name | string | Custom 名称；Builtin 忽略 |
 | description | string | Custom 描述；Builtin 忽略 |
 | spec | object | 普通 Custom 完整配置；Builtin 与副本可改对应 Rule 的有限阈值 |
+| spec_patch | object | 普通自定义 LLM 或 Python 规则的配置增量，与 `spec` 互斥 |
+| modifier | string | 可选，供直接调用 AgentLens 的客户端传入 |
 | version | string | Custom 版本号；Builtin 忽略 |
+
+`spec_patch` 在诊断器行锁内合并并校验。省略的键保留最新值。数组和嵌套对象按整个顶层键替换。
+显式传 `model_connection_uuid: null` 清除模型绑定；`enable_thinking: null` 和 `logprobs: null`
+使用模型默认值。修改名称沿用原 UUID，重名返回 409。AI Vision 管理页面创建、复制和编辑诊断器时均省略 `creator` 和 `modifier`。
 
 Builtin 的 Definition、Executor、Prompt 和指标声明由系统拥有；此接口对 Builtin 的 `spec`
 只应用 `model_connection_uuid`、`enable_thinking`、`temperature`、`reasoning_effort`、`max_tokens` 和

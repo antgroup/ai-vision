@@ -1,3 +1,4 @@
+import { changedSpecFields } from "./diagnoser/management"
 import { api } from "@/lib/api"
 import type { DiagnoserDTO } from "./types"
 
@@ -60,14 +61,27 @@ export async function updateDiagnoser(
     name?: string
     description?: string
     spec?: Record<string, unknown>
+    spec_patch?: Record<string, unknown>
     version?: string
   },
-  agentUuid?: string
+  agentUuid?: string,
+  initial?: { description?: string; spec: Record<string, unknown> }
 ): Promise<DiagnoserDTO> {
   const scope = agentUuid ? `?agent_uuid=${encodeURIComponent(agentUuid)}` : ""
+  let body: Record<string, unknown> = fields
+  if (initial && fields.spec) {
+    const specPatch = changedSpecFields(initial.spec, fields.spec)
+    body = {
+      ...(fields.name !== undefined ? { name: fields.name } : {}),
+      ...(fields.description !== (initial.description ?? "").trim()
+        ? { description: fields.description }
+        : {}),
+      ...(Object.keys(specPatch).length ? { spec_patch: specPatch } : {}),
+    }
+  }
   const res = await api.patch<Envelope<DiagnoserDTO>>(
     `${base(spaceId)}/diagnosers/${uuid}${scope}`,
-    fields
+    body
   )
   return res.data
 }

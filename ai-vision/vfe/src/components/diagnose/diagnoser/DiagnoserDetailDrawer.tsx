@@ -209,7 +209,7 @@ export function DiagnoserDetailDrawer({
   }
 
   const ruleCode = typeof spec?.code === "string" ? spec.code : ""
-  const ruleMetrics = Array.isArray(spec?.metrics)
+  const metrics = Array.isArray(spec?.metrics)
     ? (spec.metrics as Array<Record<string, unknown>>)
     : []
 
@@ -513,44 +513,44 @@ export function DiagnoserDetailDrawer({
                     </dl>
                   </section>
                 )}
-
-                {/* 3. 诊断指标 */}
-                <section className="flex flex-col gap-2">
-                  <h4 className="text-base font-medium text-foreground">
-                    {t("diagnose.diagnoser.metrics.title")}
-                  </h4>
-                  {ruleMetrics.length > 0 ? (
-                    <div className="overflow-hidden rounded-xl border border-[var(--color-border)]">
-                      <Table>
-                        <TableHeader>
-                          <TableRow className="hover:bg-transparent">
-                            <TableHead className="bg-[var(--color-bg-subtle)] text-[var(--color-text-secondary)]">
-                              {t("diagnose.diagnoser.metrics.name")}
-                            </TableHead>
-                            <TableHead className="bg-[var(--color-bg-subtle)] text-[var(--color-text-secondary)]">
-                              {t("diagnose.diagnoser.metrics.description")}
-                            </TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {ruleMetrics.map((metric, index) => (
-                            <TableRow key={index}>
-                              <TableCell className="font-mono text-sm">
-                                {(metric.name as string) || "—"}
-                              </TableCell>
-                              <TableCell className="text-sm">
-                                {(metric.desc as string) || "—"}
-                              </TableCell>
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
-                    </div>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">—</p>
-                  )}
-                </section>
               </>
+            )}
+            {(diagnoser.engine === "rule" || metrics.length > 0) && (
+              <section className="flex flex-col gap-2">
+                <h4 className="text-base font-medium text-foreground">
+                  {t("diagnose.diagnoser.metrics.title")}
+                </h4>
+                {metrics.length > 0 ? (
+                  <div className="overflow-hidden rounded-xl border border-[var(--color-border)]">
+                    <Table>
+                      <TableHeader>
+                        <TableRow className="hover:bg-transparent">
+                          <TableHead className="bg-[var(--color-bg-subtle)] text-[var(--color-text-secondary)]">
+                            {t("diagnose.diagnoser.metrics.name")}
+                          </TableHead>
+                          <TableHead className="bg-[var(--color-bg-subtle)] text-[var(--color-text-secondary)]">
+                            {t("diagnose.diagnoser.metrics.description")}
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {metrics.map((metric, index) => (
+                          <TableRow key={index}>
+                            <TableCell className="font-mono text-sm">
+                              {(metric.name as string) || "—"}
+                            </TableCell>
+                            <TableCell className="text-sm">
+                              {(metric.desc as string) || "—"}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">—</p>
+                )}
+              </section>
             )}
           </div>
         </div>

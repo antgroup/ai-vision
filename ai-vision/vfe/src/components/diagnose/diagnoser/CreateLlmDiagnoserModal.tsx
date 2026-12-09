@@ -1,6 +1,7 @@
 import { ManagementFields } from "./ManagementFields"
 import {
   categoryPath,
+  copyDraftSpec,
   managementStatus,
   type ManagementStatus,
 } from "./management"
@@ -50,6 +51,8 @@ import { useDiagnoserReferenceTraceSample } from "./useDiagnoserReferenceTraces"
 /** 编辑模式入参:诊断器 uuid + 现有 spec/name/description(预填用)。 */
 export interface LlmDiagnoserEditTarget {
   uuid: string
+  version?: string
+  copyAsDraft?: boolean
   name: string
   description: string
   spec: Record<string, unknown>
@@ -119,6 +122,31 @@ const DEFAULTS = {
   prompt: DEFAULT_LLM_PROMPT,
 }
 
+function initialLlmFormSpec(
+  spec: Record<string, unknown>,
+  runtimeType: string
+) {
+  const path = categoryPath(spec)
+  return {
+    ...buildLlmDiagnoserSpec({
+      existingSpec: spec,
+      runtimeType,
+      prompt: String(spec.prompt ?? ""),
+      category: String(spec.category ?? "outcome"),
+      scenario: String(spec.scenario ?? "common"),
+      modelConnectionUuid: String(spec.model_connection_uuid ?? ""),
+    }),
+    system_prompt: spec.system_prompt ?? "",
+    classification_enabled: spec.classification_enabled === true,
+    classification_user_prompt: spec.classification_user_prompt ?? "",
+    classification_system_prompt: spec.classification_system_prompt ?? "",
+    enable_thinking: "enable_thinking" in spec ? spec.enable_thinking : false,
+    logprobs: spec.logprobs ?? null,
+    temperature: spec.temperature ?? 0,
+    ...(path.length ? { category_path: path } : {}),
+  }
+}
+
 export function CreateLlmDiagnoserModal({
   open,
   spaceId,
@@ -131,7 +159,7 @@ export function CreateLlmDiagnoserModal({
 }: CreateLlmDiagnoserModalProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const isEdit = !!editing
+  const isEdit = !!editing && !editing.copyAsDraft
   const existingMetrics = useMemo(
     () =>
       editing ? metricDefinitionsFromSpec(editing.spec.metrics) : undefined,
@@ -143,6 +171,7 @@ export function CreateLlmDiagnoserModal({
   > | null>(null)
   const metrics = editedMetrics ?? existingMetrics
   const [name, setName] = useState(DEFAULTS.name)
+  const [nameConflict, setNameConflict] = useState(false)
   const [description, setDescription] = useState(DEFAULTS.description)
   const [prompt, setPrompt] = useState(DEFAULTS.prompt)
   const [promptTab, setPromptTab] = useState<"user" | "system">("user")
@@ -255,6 +284,7 @@ export function CreateLlmDiagnoserModal({
   /* eslint-disable react-hooks/set-state-in-effect -- Dialog 打开时按模式预填表单 */
   useEffect(() => {
     if (!open) return
+    setNameConflict(false)
 
     const s = editing?.spec ?? {}
     setEditedMetrics(null)
@@ -373,16 +403,21 @@ export function CreateLlmDiagnoserModal({
 
   const mutation = useMutation({
     mutationFn: () => {
-      if (editing) {
-        // 编辑:回传完整 spec(后端 update 整体替换 spec,不能只传增量)
+      const spec = buildSpec()
+      const initial = editing
+        ? initialLlmFormSpec(editing.spec, runtimeType)
+        : undefined
+      if (editing && isEdit) {
         return updateDiagnoser(
           spaceId,
           editing.uuid,
           {
+            ...(name.trim() !== editing.name ? { name: name.trim() } : {}),
             description: description.trim(),
-            spec: buildSpec(),
+            spec,
           },
-          agentUuid
+          agentUuid,
+          initial && { description: editing.description, spec: initial }
         )
       }
       return createDiagnoser(spaceId, agentUuid, {
@@ -390,7 +425,11 @@ export function CreateLlmDiagnoserModal({
         description: description.trim(),
         type: "custom",
         mode: "llm",
-        spec: buildSpec(),
+        ...(editing?.version ? { version: editing.version } : {}),
+        spec:
+          editing && initial
+            ? copyDraftSpec(editing.spec, initial, spec)
+            : spec,
       })
     },
     onSuccess: () => {
@@ -401,7 +440,10 @@ export function CreateLlmDiagnoserModal({
       )
       queryClient.invalidateQueries({ queryKey: ["diagnosers"] })
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (error: Error & { statusCode?: number }) => {
+      if (error.statusCode === 409) setNameConflict(true)
+      else toast.error(error.message)
+    },
   })
 
   const canSubmit =
@@ -487,11 +529,20 @@ export function CreateLlmDiagnoserModal({
             <Field label={t("diagnose.diagnoser.llm.name")} required>
               <Input
                 value={name}
-                disabled={isEdit}
-                onChange={(e) => setName(e.target.value)}
+                maxLength={128}
+                aria-invalid={nameConflict || undefined}
+                onChange={(e) => {
+                  setName(e.target.value)
+                  setNameConflict(false)
+                }}
                 placeholder={t("diagnose.diagnoser.llm.namePlaceholder")}
                 className="text-xs"
               />
+              {nameConflict && (
+                <span role="alert" className="text-xs text-destructive">
+                  {t("diagnose.diagnoser.management.nameConflict")}
+                </span>
+              )}
             </Field>
             <Field
               label={t("diagnose.common.description", {

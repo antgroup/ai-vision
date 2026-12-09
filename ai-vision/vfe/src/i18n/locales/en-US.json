@@ -966,6 +966,10 @@
       "sourceBuiltin": "Built-in",
       "sourceCustom": "Custom",
       "management": {
+        "changeStatus": "Change status",
+        "changeStatusTitle": "Change status · {{name}}",
+        "actions": "Actions for {{name}}",
+        "nameConflict": "This name is already in use",
         "editDirectory": "Edit category and status",
         "attributionTitle": "Attribution",
         "status": "Status",

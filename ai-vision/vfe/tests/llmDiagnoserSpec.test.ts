@@ -5,6 +5,10 @@ import { createInstance } from "i18next"
 import { readFileSync } from "node:fs"
 import * as React from "react"
 import * as metricModel from "../src/components/diagnose/diagnoser/metricDefinitionModel.ts"
+import {
+  changedSpecFields,
+  copyDraftSpec,
+} from "../src/components/diagnose/diagnoser/management.ts"
 import { SCENARIO_LABEL_KEYS } from "../src/components/diagnose/types.ts"
 import { nativeUiHarness, uiElements, uiText } from "./nativeUiHarness.ts"
 
@@ -229,6 +233,33 @@ test("removing an LLM model binding leaves the existing scoring definition intac
   assert.deepEqual(spec.metrics, metrics)
   assert.equal(spec.weight, 3)
   assert.equal(Object.hasOwn(spec, "model_connection_uuid"), false)
+})
+
+test("a partial edit can clear a binding and send explicit zero, false and model defaults", () => {
+  const source = {
+    model_connection_uuid: "model",
+    enable_thinking: false,
+    logprobs: true,
+    temperature: 1,
+  }
+  const initial = { ...source, system_prompt: "" }
+  const next = {
+    system_prompt: "",
+    enable_thinking: null,
+    logprobs: false,
+    temperature: 0,
+  }
+  assert.deepEqual(changedSpecFields(initial, next), {
+    model_connection_uuid: null,
+    enable_thinking: null,
+    logprobs: false,
+    temperature: 0,
+  })
+  assert.deepEqual(copyDraftSpec(source, initial, next), {
+    enable_thinking: null,
+    logprobs: false,
+    temperature: 0,
+  })
 })
 
 function metricRows(tree: unknown) {
@@ -606,13 +637,8 @@ for (const scenario of [
           ? "/spaces/space/diagnose/diagnosers/legacy-custom?agent_uuid=agent"
           : "/spaces/space/diagnose/diagnosers?agent_uuid=agent"
       )
-      assert.equal(calls[0].body.spec.runtime_type, scenario.expected)
-      assert.equal(calls[0].body.spec.prompt, rawSpanPrompt)
       if (editing) {
-        for (const [key, value] of Object.entries(original!.spec))
-          assert.deepEqual(calls[0].body.spec[key], value)
-        assert.deepEqual(calls[0].body.spec.category_path, ["process"])
-        assert.equal(Object.hasOwn(calls[0].body.spec, "status"), false)
+        assert.deepEqual(calls[0].body, {})
         assert.deepEqual(editing, original)
         assert.ok(
           Array.from(dom.window.document.querySelectorAll("button")).some(
@@ -620,6 +646,8 @@ for (const scenario of [
           )
         )
       } else {
+        assert.equal(calls[0].body.spec.runtime_type, scenario.expected)
+        assert.equal(calls[0].body.spec.prompt, rawSpanPrompt)
         assert.equal(calls[0].body.type, "custom")
         assert.equal(calls[0].body.mode, "llm")
         assert.equal(calls[0].body.spec.scenario, "common")
