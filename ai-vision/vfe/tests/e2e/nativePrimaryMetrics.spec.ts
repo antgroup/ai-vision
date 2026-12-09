@@ -249,6 +249,115 @@ test("framework first screen loads two business queries and optional modules loa
   expect(fixture.unexpected).toEqual([])
 })
 
+test("Framework refresh withholds previous evidence while keeping the dated numeric result", async ({
+  page,
+}, testInfo) => {
+  await frameworkDashboard(page)
+  const eventsRoute =
+    "**/api/v2/spaces/space-a/agent-products/LangChain/signoz/query?*"
+  await page.route(eventsRoute, (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          queryKey: "framework.overview.event_stream",
+          columns: [],
+          rows: [
+            {
+              name: "deleted-case-operation",
+              trace_id: "00112233445566778899aabbccddeeff",
+              span_id: "0011223344556677",
+              kind: "llm",
+              time: from,
+            },
+          ],
+          meta: { encrypted: false, query_time_ms: 1 },
+        },
+      },
+    })
+  )
+  await page.goto(dashboardPath())
+  const oldEvidence = page.getByText("deleted-case-operation")
+  await expect(oldEvidence).toBeVisible()
+  const traceCount = page
+    .locator('[data-slot="card"]')
+    .filter({
+      has: page.getByRole("heading", {
+        name: uiText("en-US", "metrics.framework.traceCount"),
+        exact: true,
+      }),
+    })
+    .locator("strong")
+  await expect(traceCount).toHaveText("1")
+  const computationTime = page.locator("main time[datetime]").first()
+  await expect(computationTime).toBeVisible()
+  const originalTime = await computationTime.getAttribute("datetime")
+
+  const { promise: deletionVisibility, resolve: finishRefresh } =
+    Promise.withResolvers<void>()
+  let requestedFreshEvents = false
+  await page.route(eventsRoute, async (route) => {
+    requestedFreshEvents = true
+    await deletionVisibility
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          queryKey: "framework.overview.event_stream",
+          columns: [],
+          rows: [],
+          meta: { encrypted: false, query_time_ms: 1 },
+        },
+      },
+    })
+  })
+  await page.route(
+    "**/api/v1/spaces/space-a/signoz/traces/metrics?*",
+    async (route) => {
+      await deletionVisibility
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            traceCount: 0,
+            spanCount: 0,
+            generationCount: 0,
+            toolCount: 0,
+            errorCount: 0,
+            errorRate: null,
+            usage: { input: 0, output: 0, total: 0 },
+            coverage: { billableCalls: 0, knownUsageCalls: 0, knownTokens: 0 },
+            latencyMs: { mean: null, p95: null },
+            timeseries: [],
+            groups: [],
+            meta: { complete: true },
+          },
+        },
+      })
+    }
+  )
+  try {
+    await page
+      .getByRole("button", {
+        name: uiText("en-US", "common.refresh"),
+        exact: true,
+      })
+      .click()
+    await expect.poll(() => requestedFreshEvents).toBe(true)
+    await expect(oldEvidence).toHaveCount(0)
+    await expect(computationTime).toHaveAttribute("datetime", originalTime!)
+    await expect(traceCount).toHaveText("1")
+    await page.screenshot({
+      path: testInfo.outputPath("dashboard-refresh.png"),
+    })
+  } finally {
+    finishRefresh()
+  }
+  await expect(computationTime).not.toHaveAttribute("datetime", originalTime!)
+  await expect(traceCount).toHaveText("0")
+  await expect(oldEvidence).toHaveCount(0)
+})
+
 const reportedCoverage: CostCoverage = {
   billableCalls: 2,
   knownCostCalls: 2,

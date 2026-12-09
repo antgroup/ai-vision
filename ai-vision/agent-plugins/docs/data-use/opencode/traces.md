@@ -104,12 +104,12 @@ Turn root 不写 aggregate token，避免与单次 LLM 调用 token 双计数。
 | `agentic.tool.input.truncated` / `.input.original_length` | bool/int | args snapshot 截断时 | 输入截断元数据 | 内容规模 |
 | `agentic.tool.output.truncated` / `.output.original_length` | bool/int | output 截断时 | 输出截断元数据 | 内容规模 |
 | `agentic.tool.parallel_group` | string | 并发 tool 检测到时 | 同一 response 内并发分组 | 关联键 |
-| `code.tool.exit_code` | int | command metadata exit 可用 | 非零 exit code | 运行状态 |
+| `code.tool.exit_code` | int | command metadata exit 可用 | 实际退出码（含 `0`） | 运行状态 |
 | `gen_ai.agent.id` / `.name` | string | `task` subagent | SyncAgent id/name | 子任务关联 |
 | `agentic.subagent.mode` / `.depth` / `.parent_thread_id` / `.call_id` / `.status` / `.duration_ms` / `.name` | string/int/number | `task` subagent | 同步子 agent 元数据 | 名称/状态可能暴露任务语义 |
 | `agentic.compaction.trigger` / `.sequence` | string/int | compaction close | compaction 触发与序号 | 低风险 |
 
-Tool 分类规则来自 `classifyTool()`：`task` -> `subagent`，`Skill` -> `skill`，已知 OpenCode builtin -> `builtin`，`mcp__server__tool` 或未知 OpenCode tool -> `mcp`。
+Tool 分类规则来自 `classifyTool()`：`task` -> `subagent`，已知 OpenCode builtin（包括不区分大小写的 `skill` 加载器）-> `builtin`，`mcp__server__tool` 或未知 OpenCode tool -> `mcp`。仅当成功回调中的 `metadata.name`、`metadata.dir`、加载标题和 `<skill_content>` 首行符合原生加载器格式时，才将原 span 更新为 `skill`，保留原始工具名和调用 ID。识别在结果正文的采集开关生效之前完成，不要求上报正文。只有 OpenCode 解析为 `source=skill` 的 slash command 才单独计作 Skill；普通同名命令触发的原生工具加载只计原始 span。缺少来源的旧回放不会将 slash command 推断成 Skill。
 
 ## CLIENT api_error
 

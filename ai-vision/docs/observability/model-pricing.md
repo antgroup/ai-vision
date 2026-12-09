@@ -177,7 +177,9 @@ in input usage without double charging.
 Native model-call details receive the server's canonical `usage` and
 `costCoverage` alongside the original span. Per-call coverage retains ownership
 checks from the complete trace; the browser never calculates prices from raw
-attributes. External Langfuse views retain source-provided USD amounts, display
+attributes. For an oversized trace, the native detail reader uses the scoped
+outline and span count to verify the ancestry of an individually loaded call.
+External Langfuse views retain source-provided USD amounts, display
 them in the selected currency with exchange-rate evidence, and preserve explicit
 zero. Catalog price supplementation applies to native records only.
 

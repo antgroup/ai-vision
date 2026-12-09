@@ -62,6 +62,10 @@ OPENINFERENCE = {
     "cacheWriteInput": "llm.token_count.prompt_details.cache_write",
     "reasoning": "llm.token_count.completion_details.reasoning",
 }
+_COST_DIRECTION_ALIASES = {
+    "input": ALIASES["cacheReadInput"] + ALIASES["cacheWriteInput"],
+    "output": ALIASES["reasoning"],
+}
 
 
 class _FrozenPrice(dict):
@@ -222,7 +226,17 @@ def pricing_identity(value: Any) -> str | None:
     return value if value and value.casefold() != "unknown" else None
 
 
-def _cost(attrs, usage, *, model, provider, prices, observed_at):
+def _unattributed_cost(attrs, usage, *, model, provider, observed_at):
+    result = _pay_as_you_go_cost({}, usage, model=model, provider=provider, prices=[], observed_at=observed_at)
+    reported = _pay_as_you_go_cost(attrs, usage, model=model, provider=provider, prices=[], observed_at=observed_at)
+    if any(reported.get(key) is not None for key in ("input", "output", "total")):
+        result["reportedCost"] = {key: reported.get(key) for key in ("input", "output", "total", "currency", "source")}
+        if reported.get("details"):
+            result["reportedCost"]["details"] = reported["details"]
+    return result
+
+
+def _cost(attrs, usage, *, model, provider, prices, observed_at, require_billing_mode=False):
     """Resolve billing basis before interpreting SDK money as a call charge.
 
     Subscription SDKs can report a public token-price equivalent, including
@@ -248,7 +262,7 @@ def _cost(attrs, usage, *, model, provider, prices, observed_at):
         candidates = [item for item in prices if _metered_price(item)
                       and (item.get("provider"), item.get("model")) == lookup]
     markers = [item for item in candidates if item.get("pricingSource") == "subscription"]
-    if mode is None and not markers:
+    if mode is None and not markers and not require_billing_mode:
         return _pay_as_you_go_cost(attrs, usage, model=model, provider=provider, prices=prices, observed_at=observed_at)
     paygo_prices = [item for item in candidates if item.get("pricingSource") != "subscription"] if valid_prices else prices
     if mode == "pay_as_you_go":
@@ -266,7 +280,7 @@ def _cost(attrs, usage, *, model, provider, prices, observed_at):
             error = "pricing_time_missing"
         else:
             effective = [item for item in markers if _price_time(item["effectiveFrom"]) <= _price_time(observed_at)]
-            if not effective and mode is None:
+            if not effective and mode is None and not require_billing_mode:
                 return _pay_as_you_go_cost(attrs, usage, model=model, provider=provider, prices=paygo_prices, observed_at=observed_at)
             effective.sort(key=lambda item: _price_time(item["effectiveFrom"]), reverse=True)
             if len(effective) > 1 and _price_time(effective[0]["effectiveFrom"]) == _price_time(effective[1]["effectiveFrom"]):
@@ -277,7 +291,10 @@ def _cost(attrs, usage, *, model, provider, prices, observed_at):
             # Explicit call billing evidence is sufficient for the safe
             # subscription result even when a broad marker cannot be timed.
             error = None
-    result = _pay_as_you_go_cost({}, usage, model=model, provider=provider, prices=[], observed_at=observed_at)
+    result = _unattributed_cost(attrs, usage, model=model, provider=provider, observed_at=observed_at)
+    if mode is None and marker is None and not error:
+        result["reason"] = "cost_missing"
+        return result
     result.update(reason=error or "subscription_billing", billingMode=None if error else "subscription",
                   pricingSource="subscription" if not error else None,
                   valuationBasis="subscription" if not error else None,
@@ -285,11 +302,6 @@ def _cost(attrs, usage, *, model, provider, prices, observed_at):
                   listPriceEquivalent=None,
                   pricingVersion=marker.get("version") if marker else None,
                   pricingEffectiveFrom=marker.get("effectiveFrom") if marker else None)
-    reported = _pay_as_you_go_cost(attrs, usage, model=model, provider=provider, prices=[], observed_at=observed_at)
-    if any(reported.get(key) is not None for key in ("input", "output", "total")):
-        result["reportedCost"] = {key: reported.get(key) for key in ("input", "output", "total", "currency", "source")}
-        if reported.get("details"):
-            result["reportedCost"]["details"] = reported["details"]
     if not error:
         resolved_model = pricing_identity(attrs.get("gen_ai.response.model")) or model
         result["listPriceEquivalent"] = _official_base_estimate(
@@ -366,6 +378,7 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
             for key, value in raw.items()
             if _decimal(value) is not None
         }
+    standard_costs = {}
     for key, aliases in {
         "input": ("input", "input_cost"),
         "output": ("output", "output_cost"),
@@ -374,6 +387,8 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
         value = next((_decimal(raw[name]) for name in aliases if name in raw), None)
         if value is None:
             value = _decimal(attrs.get(f"gen_ai.usage.{key}_cost"))
+            if value is not None and key != "total":
+                standard_costs[key] = value
         result[key] = _text(value)
     if _decimal(raw.get("input")) is not None:
         result["input"] = _text(
@@ -405,13 +420,23 @@ def _pay_as_you_go_cost(attrs, usage, *, model, provider, prices, observed_at):
         result["pricingSource"] = "reported"
         return result
     if raw:
-        parts = [
-            _decimal(value)
+        parts = {
+            key: _decimal(value)
             for key, value in raw.items()
             if key not in {"total", "total_cost"}
-        ]
-        if parts and all(value is not None for value in parts):
-            result["total"] = _text(sum(parts, Decimal(0)))
+        }
+        if parts and all(value is not None for value in parts.values()):
+            # An inclusive OTel fallback replaces the corresponding Langfuse
+            # sub-buckets in the sum. Their raw amounts remain in cost details.
+            for direction, cost in standard_costs.items():
+                prefix = f"{direction}_"
+                aliases = _COST_DIRECTION_ALIASES[direction]
+                parts = {
+                    key: value for key, value in parts.items()
+                    if not key.startswith(prefix) and key not in aliases
+                }
+                parts[direction] = cost
+            result["total"] = _text(sum(parts.values(), Decimal(0)))
             result["source"] = "reported"
             result["pricingSource"] = "reported"
             return result
@@ -542,6 +567,7 @@ def normalize_usage(
     provider=None,
     prices=None,
     observed_at=None,
+    require_billing_mode=False,
 ) -> dict[str, Any]:
     attrs = attribute_values(attributes)
     raw_usage = _object(attrs.get("langfuse.observation.usage_details"))
@@ -646,6 +672,7 @@ def normalize_usage(
         provider=provider or attrs.get("gen_ai.provider.name"),
         prices=prices,
         observed_at=observed_at,
+        require_billing_mode=require_billing_mode,
     )
     return result
 
@@ -686,20 +713,32 @@ def reported_usage(observations) -> dict[str, dict[str, int | None]]:
     return result
 
 
-def _nested_billable_calls(observations):
+def _nested_billable_calls(observations, *, include_clipped=False):
     nodes = {(item.get("traceId"), item.get("id")): item for item in observations}
+    candidates = {
+        key for key, item in nodes.items()
+        if item.get("type") in {"GENERATION", "EMBEDDING"} and not item.get("pricingEvidenceClipped")
+    }
+    if include_clipped:
+        candidates.update(key for key, item in nodes.items() if item.get("pricingEvidenceClipped"))
+    # Each candidate only needs its nearest candidate ancestor. More distant
+    # ancestors are marked when the nearer candidate is visited in turn.
+    nearest = {key: key for key in candidates}
     ambiguous = set()
-    for item in nodes.values():
-        if item.get("type") not in {"GENERATION", "EMBEDDING"}:
-            continue
-        child = (item.get("traceId"), item.get("id"))
-        parent = (item.get("traceId"), item.get("parentObservationId"))
-        visited = set()
-        while parent in nodes and parent not in visited:
-            if nodes[parent].get("type") in {"GENERATION", "EMBEDDING"}:
-                ambiguous.update((child, parent))
-            visited.add(parent)
+    for child in candidates:
+        parent = (child[0], nodes[child].get("parentObservationId"))
+        path = []
+        while parent in nodes and parent not in nearest:
+            # A path that re-enters itself without reaching a candidate has
+            # no owner. Seeding it here also bounds walks through cycles.
+            nearest[parent] = None
+            path.append(parent)
             parent = (parent[0], nodes[parent].get("parentObservationId"))
+        ancestor = nearest.get(parent)
+        if ancestor is not None:
+            ambiguous.update((child, ancestor))
+            for key in path:
+                nearest[key] = ancestor
     return ambiguous
 
 
@@ -770,14 +809,31 @@ def cost_coverage(observations, *, context=None, _ambiguous_calls=None):
     return result
 
 
+def _unverified_outline_coverage(coverage):
+    return {**coverage, "additive": False, "ownershipReason": "outline_pricing_evidence_clipped",
+            "knownSubtotal": None, "referenceSubtotal": None, "listPriceEquivalentSubtotal": None}
+
+
 def observation_cost_coverages(observations):
-    """Per-call evidence with one ownership scan over the complete trace."""
+    """Per-call evidence from the confirmed and possible owners in a trace."""
     observations = list(observations)
+    calls = [item for item in observations if item.get("type") in {"GENERATION", "EMBEDDING"}]
+    if not calls:
+        return {}
     ambiguous = _nested_billable_calls(observations)
-    return {
+    coverages = {
         item["id"]: cost_coverage([item], _ambiguous_calls=ambiguous)
-        for item in observations if item.get("type") in {"GENERATION", "EMBEDDING"}
+        for item in calls
     }
+    clipped = {(item["traceId"], item["id"]) for item in observations if item.get("pricingEvidenceClipped")}
+    if clipped:
+        # A clipped row might be a model-backed decision. Only its ancestors
+        # and descendants can overlap with it. Sibling calls remain disjoint.
+        unverified = clipped | (_nested_billable_calls(observations, include_clipped=True) - ambiguous)
+        for _, identifier in unverified:
+            if identifier in coverages:
+                coverages[identifier] = _unverified_outline_coverage(coverages[identifier])
+    return coverages
 
 
 def combine_cost_coverage(coverages):
@@ -849,15 +905,18 @@ def aggregate_usage(observations, *, prices=None, context=None) -> dict[str, Any
 
     ambiguous = _nested_billable_calls(context)
 
-    if ambiguous.intersection(unique):
+    clipped = any(item.get("pricingEvidenceClipped") for item in observations)
+    if ambiguous.intersection(unique) or clipped:
         result.update(dict.fromkeys(FIELDS))
-        result["unknownReason"] = "ambiguous_nested_generations"
+        result["unknownReason"] = "outline_pricing_evidence_clipped" if clipped else "ambiguous_nested_generations"
         result["inputIncludesCache"] = None
         result["source"] = {}
     elif result["total"] is None:
         result["unknownReason"] = "usage_missing"
     evidence_calls = [{**item, "usage": usage} for item, usage in zip(unique.values(), usages)]
     result["costCoverage"] = cost_coverage(evidence_calls, _ambiguous_calls=ambiguous)
+    if clipped:
+        result["costCoverage"] = _unverified_outline_coverage(result["costCoverage"])
     costs = [usage["cost"] for usage in usages]
     result["cost"] = {
         "total": None,
@@ -873,7 +932,7 @@ def aggregate_usage(observations, *, prices=None, context=None) -> dict[str, Any
         and all(
             cost["total"] is not None and cost["currency"] == "USD" for cost in costs
         )
-        and result["unknownReason"] != "ambiguous_nested_generations"
+        and not clipped and result["unknownReason"] != "ambiguous_nested_generations"
     ):
         for field in ("total", "input", "output"):
             if all(cost[field] is not None for cost in costs):

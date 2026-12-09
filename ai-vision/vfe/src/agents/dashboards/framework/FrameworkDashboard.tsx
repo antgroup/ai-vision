@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from "react"
+import { useState, useMemo, useEffect, useId } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { ChevronDown, ChevronRight } from "lucide-react"
@@ -17,6 +17,7 @@ import { formatDateTime, formatDuration } from "@/lib/formatters"
 import {
   fetchNativeSessionList,
   fetchNativeTraceMetrics,
+  type NativeTraceMetricsResponse,
 } from "@/components/traces-otel/api"
 import { formatTokens } from "@/components/traces-otel/format"
 import {
@@ -40,6 +41,12 @@ import {
 } from "./frameworkMetrics"
 
 export type FrameworkDashboardProps = DashboardContext
+
+interface FrameworkMetricsRead {
+  data: NativeTraceMetricsResponse
+  window: ReturnType<typeof frameworkWindow>
+  computedAt: number
+}
 
 function value(
   trace: Record<string, unknown>,
@@ -82,6 +89,7 @@ export function FrameworkDashboard({
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const sourceSystem = useSourceSystem()
+  const dashboardReadId = useId()
   const [trend, setTrend] = useState<"usage" | "activity">("usage")
   const [collapsed, setCollapsed] = useState(false)
   const [eventType, setEventType] = useState("all")
@@ -172,23 +180,27 @@ export function FrameworkDashboard({
   const sourceKey = (row: Record<string, unknown>) =>
     `${String(row.trace_id ?? row.session_id ?? "")}:${String(row.span_id ?? row.time ?? "")}`
 
-  const metricsKey = useMemo(
-    () => [
-      "frameworkDashboardMetrics",
-      spaceId,
-      agentProduct,
-      agentUuid,
-      scope,
-      sourceSystem,
-      selectionKey,
-    ],
-    [spaceId, agentProduct, agentUuid, scope, sourceSystem, selectionKey]
-  )
+  const metricsScope = [
+    "frameworkDashboardMetrics",
+    spaceId,
+    agentProduct,
+    agentUuid,
+    scope,
+    sourceSystem,
+    selectionKey,
+    dashboardReadId,
+  ]
+  const metricsScopeKey = JSON.stringify(metricsScope)
+  const [lastAggregate, setLastAggregate] = useState<
+    (FrameworkMetricsRead & { scopeKey: string }) | null
+  >(null)
   const metricsEnabled = Boolean(spaceId && agentProduct)
   const metricsQuery = useQuery({
-    queryKey: metricsKey,
-    queryFn: async ({ signal }) => ({
-      ...(await fetchNativeTraceMetrics(
+    // Grouped model names are source data. Give each read a new key so an
+    // open or refresh does not share an earlier request for those labels.
+    queryKey: [...metricsScope, from, to, refreshTick],
+    queryFn: async ({ signal }) => {
+      const response = await fetchNativeTraceMetrics(
         spaceId,
         {
           agent_product: agentProduct,
@@ -200,42 +212,39 @@ export function FrameworkDashboard({
           include_cost: false,
         },
         signal
-      )),
-      window: queryWindow,
-    }),
+      )
+      const latest = {
+        data: response.data,
+        window: queryWindow,
+        computedAt: Date.now(),
+      }
+      if (latest.data && !signal.aborted) {
+        setLastAggregate({
+          ...latest,
+          data: { ...latest.data, groups: [] },
+          scopeKey: metricsScopeKey,
+        })
+      }
+      return latest
+    },
     enabled: metricsEnabled,
+    gcTime: 0,
+    staleTime: 0,
     refetchOnWindowFocus: false,
   })
-  const { refetch: refetchMetrics } = metricsQuery
-  const requestKey = `${from}:${to}:${refreshTick}`
-  const previousMetricsRequest = useRef({ metricsKey, requestKey })
-  useEffect(() => {
-    const previous = previousMetricsRequest.current
-    previousMetricsRequest.current = { metricsKey, requestKey }
-    // A different selection fetches automatically. For the same selection,
-    // restart the in-flight request without discarding its last success.
-    if (
-      !metricsEnabled ||
-      previous.metricsKey !== metricsKey ||
-      previous.requestKey === requestKey
-    )
-      return
-    let disposed = false
-    void queryClient
-      .cancelQueries({ queryKey: metricsKey, exact: true })
-      .then(() => {
-        if (!disposed) void refetchMetrics()
-      })
-    return () => {
-      disposed = true
-    }
-  }, [metricsEnabled, metricsKey, queryClient, refetchMetrics, requestKey])
 
+  const previousMetrics =
+    lastAggregate?.scopeKey === metricsScopeKey ? lastAggregate : null
+  const metricsRead =
+    metricsQuery.isFetching || metricsQuery.error
+      ? previousMetrics
+      : (metricsQuery.data ?? previousMetrics)
   const metrics = useMemo(
-    () => frameworkMetricsView(metricsQuery.data?.data, unknown),
-    [metricsQuery.data, unknown]
+    () => frameworkMetricsView(metricsRead?.data, unknown),
+    [metricsRead, unknown]
   )
-  const metricsWindow = metricsQuery.data?.window ?? queryWindow
+  const metricsWindow = metricsRead?.window ?? queryWindow
+  const metricsLoading = metricsQuery.isLoading && !metrics
   const summary = metrics?.summary
   const usageDescription = (field: "input" | "output" | "total") => {
     const cell = metrics?.summaryUsage[field]
@@ -273,7 +282,7 @@ export function FrameworkDashboard({
       : metricsQuery.error
         ? t("metrics.loadFailed")
         : undefined
-  const guideMetricsState = metricsQuery.isLoading
+  const guideMetricsState = metricsLoading
     ? "loading"
     : metricsError
       ? "error"
@@ -319,8 +328,18 @@ export function FrameworkDashboard({
       refreshTick,
       "canonical-trace-v1",
       scope,
+      dashboardReadId,
     ],
-    [spaceId, agentProduct, agentUuid, from, to, refreshTick, scope]
+    [
+      spaceId,
+      agentProduct,
+      agentUuid,
+      from,
+      to,
+      refreshTick,
+      scope,
+      dashboardReadId,
+    ]
   )
   const sessionQueryKey = useMemo(
     () => [...sessionQueryScope, sessionCurrent, sessionSize],
@@ -351,19 +370,32 @@ export function FrameworkDashboard({
         signal
       ),
     enabled: Boolean(spaceId && agentProduct) && !sessionCollapsed,
+    gcTime: 0,
+    staleTime: 0,
     refetchOnWindowFocus: false,
-    // Keep the page count stable while paging; never reuse another scope's data.
+    // Retain only pagination counts while loading another page.
     placeholderData: (previousData, previousQuery) =>
+      previousData?.data &&
       sessionQueryScope.every(
         (value, index) => previousQuery?.queryKey[index] === value
       )
-        ? previousData
+        ? { ...previousData, data: { ...previousData.data, data: [] } }
         : undefined,
   })
 
   const sessions = useMemo(
-    () => sessionQuery.data?.data?.data ?? [],
-    [sessionQuery.data]
+    () =>
+      sessionQuery.isFetching ||
+      sessionQuery.error ||
+      sessionQuery.isPlaceholderData
+        ? []
+        : (sessionQuery.data?.data?.data ?? []),
+    [
+      sessionQuery.data,
+      sessionQuery.isFetching,
+      sessionQuery.error,
+      sessionQuery.isPlaceholderData,
+    ]
   )
 
   const sessionColumns: TableColumn[] = [
@@ -779,11 +811,22 @@ export function FrameworkDashboard({
             {new Date(metricsWindow.from).toLocaleString(i18n.language)} —{" "}
             {new Date(metricsWindow.to).toLocaleString(i18n.language)}
           </p>
+          {metrics && metricsRead?.computedAt ? (
+            <p>
+              <time dateTime={new Date(metricsRead.computedAt).toISOString()}>
+                {t("metrics.lastQuerySuccess", {
+                  time: new Date(metricsRead.computedAt).toLocaleString(
+                    i18n.language
+                  ),
+                })}
+              </time>
+            </p>
+          ) : null}
           {metricsError && !metrics ? (
             <p className="text-destructive">
               {t("metrics.loadFailed")}: {metricsError}
             </p>
-          ) : metricsQuery.isLoading ? (
+          ) : metricsLoading ? (
             <p aria-hidden="true" className="flex h-5 items-center">
               <span className="h-3 w-36 rounded bg-muted" />
             </p>
@@ -830,41 +873,39 @@ export function FrameworkDashboard({
             <StatsCard
               title={t("metrics.framework.traceCount")}
               value={
-                metricsQuery.isLoading
-                  ? undefined
-                  : (summary?.traceCount ?? unknown)
+                metricsLoading ? undefined : (summary?.traceCount ?? unknown)
               }
-              loading={metricsQuery.isLoading}
+              loading={metricsLoading}
               error={metricsError}
             />
             <StatsCard
               title={t("metrics.framework.errorRate")}
               value={
-                metricsQuery.isLoading
+                metricsLoading
                   ? undefined
                   : typeof summary?.errorRate === "number"
                     ? `${(summary.errorRate * 100).toFixed(2)}%`
                     : unknown
               }
-              loading={metricsQuery.isLoading}
+              loading={metricsLoading}
               error={metricsError}
             />
             <StatsCard
               title={t("metrics.framework.p95")}
               value={
-                metricsQuery.isLoading
+                metricsLoading
                   ? undefined
                   : typeof summary?.latencyMs.p95 === "number"
                     ? formatDuration(summary.latencyMs.p95)
                     : unknown
               }
-              loading={metricsQuery.isLoading}
+              loading={metricsLoading}
               error={metricsError}
             />
             <StatsCard
               title={t("dashboard.tokenUsage")}
               value={
-                metricsQuery.isLoading
+                metricsLoading
                   ? undefined
                   : (metrics?.summaryUsage.total.value ?? unknown)
               }
@@ -875,7 +916,7 @@ export function FrameworkDashboard({
               }
               description={usageDescription("total")}
               unitType="token"
-              loading={metricsQuery.isLoading}
+              loading={metricsLoading}
               error={metricsError}
             />
           </div>
@@ -908,7 +949,7 @@ export function FrameworkDashboard({
               <div key={label}>
                 <dt className="text-xs text-muted-foreground">{t(label)}</dt>
                 <dd className="mt-1 font-medium tabular-nums">
-                  {metricsQuery.isLoading ? (
+                  {metricsLoading ? (
                     <span
                       aria-hidden="true"
                       className="inline-block h-3 w-10 rounded bg-muted"
@@ -960,7 +1001,7 @@ export function FrameworkDashboard({
                 bar={tokenChart.bar}
                 height={240}
                 valueFormatter={formatTokens}
-                loading={metricsQuery.isLoading}
+                loading={metricsLoading}
                 error={metrics ? undefined : metricsError}
                 showLegend={tokenChart.series.data.length > 0}
                 showFooter={false}
@@ -1128,7 +1169,7 @@ export function FrameworkDashboard({
               defaultMode="bar"
               height={180}
               valueFormatter={formatTokens}
-              loading={metricsQuery.isLoading}
+              loading={metricsLoading}
               error={metricsError}
               showFooter={false}
               emptyText={t("dashboard.emptyModels")}
@@ -1137,7 +1178,7 @@ export function FrameworkDashboard({
             <p className="rounded-lg border px-4 py-3 text-sm text-muted-foreground">
               {metricsError
                 ? t("metrics.loadFailed")
-                : metricsQuery.isLoading
+                : metricsLoading
                   ? t("common.loading")
                   : metrics?.unknownModelCount
                     ? t("metrics.framework.unknownGroups", {
@@ -1177,7 +1218,11 @@ export function FrameworkDashboard({
               columns={sessionColumns}
               rows={sessionRows}
               total={sessionQuery.error ? undefined : sessionTotal}
-              loading={sessionQuery.isLoading || sessionQuery.isPlaceholderData}
+              loading={
+                sessionQuery.isLoading ||
+                sessionQuery.isFetching ||
+                sessionQuery.isPlaceholderData
+              }
               error={sessionQuery.error ? t("metrics.loadFailed") : undefined}
               emptyText={t("dashboard.emptySessions")}
               page={String(sessionCurrent)}

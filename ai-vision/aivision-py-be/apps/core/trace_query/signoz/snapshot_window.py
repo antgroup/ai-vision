@@ -35,7 +35,7 @@ def invalid(message):
 
 
 def needs_raw_observations(params):
-    if params.get("purpose") or params.get("entry_only") or requests_input_evidence(params):
+    if params.get("purpose") == "diagnosis_input" or params.get("entry_only") or requests_input_evidence(params):
         return True
     order = params.get("orderBy", params.get("order_by", "start_time_unix_nano.desc"))
     if not isinstance(order, str) or order.removeprefix("-").removesuffix(".desc").removesuffix(".asc") not in FIELDS:
@@ -74,6 +74,10 @@ def query_snapshot_window(provider, query, *, raw=False, physical_user=None, inc
                                   physical_user=physical_user, include_metrics=include_metrics, prices=prices,
                                   pricing_inventory=pricing_inventory)
     if compact:
+        from apps.core.services.trace_deletion import trace_deletion_visibility_required
+
+        if trace_deletion_visibility_required():
+            return read()
         from .snapshot_inflight import read_once, scope_key
         # Each HTTP consumer retains and processes the shared snapshot. Admit
         # followers too, even when only the owner performs a storage read.

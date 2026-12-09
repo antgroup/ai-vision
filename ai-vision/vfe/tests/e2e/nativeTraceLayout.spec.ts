@@ -217,6 +217,53 @@ test("Graph reset clears a custom width when the desktop panes are constrained",
   expect(unexpected).toEqual([])
 })
 
+test("stationary and clamped drags preserve the saved width, and a drag back records its final width", async ({
+  page,
+}) => {
+  await prepare(page)
+  await page.addInitScript(() =>
+    localStorage.setItem("aivision.trace.split.v1.tree", "60")
+  )
+  const unexpected = await publicTrace(page)
+  const tree = page.getByTestId("trace-tree-pane")
+  const handle = page.locator('[data-trace-detail-resize="true"]')
+  const split = page.locator('[data-trace-detail-split="true"]')
+  const preference = () =>
+    page.evaluate(() => localStorage.getItem("aivision.trace.split.v1.tree"))
+  await handle.hover()
+  const initial = await width(tree)
+  await page.mouse.down()
+  await split.evaluate((el) => {
+    el.style.maxWidth = "730px"
+  })
+  await expect.poll(() => width(tree)).toBeLessThan(325)
+  await page.mouse.up()
+  expect(await preference()).toBe("60")
+  const clamped = await width(tree)
+  await drag(page, 80)
+  expect(await width(tree)).toBe(clamped)
+  expect(await preference()).toBe("60")
+  await split.evaluate((el) => el.style.removeProperty("max-width"))
+  await expect
+    .poll(async () => Math.abs((await width(tree)) - initial))
+    .toBeLessThan(3)
+  await handle.hover()
+  const box = (await handle.boundingBox())!
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x - 90, y)
+  await expect.poll(() => width(tree)).toBeLessThan(initial - 80)
+  await page.mouse.move(x, y)
+  await page.mouse.up()
+  await expect
+    .poll(async () => Math.abs((await width(tree)) - initial))
+    .toBeLessThan(3)
+  expect(Number(await preference())).toBeCloseTo(60, 1)
+  expect(unexpected).toEqual([])
+})
+
 test("resize limits, stacked layout and fullscreen preserve content and desktop preference", async ({
   page,
 }, testInfo) => {
@@ -274,7 +321,17 @@ test("resize limits, stacked layout and fullscreen preserve content and desktop 
   await expect(detail).toBeInViewport({ ratio: 1 })
   await page.screenshot({ path: testInfo.outputPath("narrow.png") })
   await page.getByTestId("trace-call-list-toggle").click()
+  // A busy frame can take the expanding drawer from its minimum split width
+  // to its final width in one resize delivery. Make that last step explicit.
+  const drawer = page.getByTestId("native-trace-detail")
+  await drawer.evaluate((el) => {
+    // 320px tree, 400px detail, 8px handle and 1px drawer border.
+    el.style.setProperty("width", "729px", "important")
+    el.style.setProperty("transition", "none", "important")
+  })
   await page.setViewportSize({ width: 1440, height: 1000 })
+  await expect.poll(() => width(tree)).toBeCloseTo(320, 0)
+  await drawer.evaluate((el) => el.style.removeProperty("width"))
   await expect
     .poll(async () => Math.abs((await width(tree)) - desktop))
     .toBeLessThan(3)

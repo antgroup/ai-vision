@@ -1,5 +1,6 @@
 import json
 import math
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
@@ -1365,6 +1366,28 @@ class MemorySpanCollectionTests(SimpleTestCase):
             )
         self.assertEqual(ctx.exception.code, 3035)
 
+    def test_unsupported_provider_carries_the_memory_capability_reason(self):
+        class UnsupportedProvider:
+            @staticmethod
+            def list_memory_spans(**kwargs):
+                return {
+                    "supported": False,
+                    "reason": (
+                        "Native memory span queries are not supported by this "
+                        "trace data source"
+                    ),
+                    "spans": [],
+                    "spanMeta": {"totalItems": 0, "totalPages": 0},
+                }
+
+        with self.assertRaises(TraceQueryServiceError) as ctx:
+            _collect_memory_spans(
+                UnsupportedProvider(), space="space", user="user", query_params={}
+            )
+
+        self.assertEqual(ctx.exception.code, 3011)
+        self.assertEqual(ctx.exception.reason, "native_memory_unsupported")
+
     def test_rejects_duplicate_span_ids_across_pages(self):
         spans = [_memory_span(trace_id="trace-1", span_id="span-1")] * 3
         service = _MemorySpanService(spans, page_size=2)
@@ -1512,6 +1535,27 @@ class MemoryObservationViewTests(SpaceKeyTestCase):
         self.assertEqual(response.data["code"], 3011)
         self.assertNotIn("overview", response.data.get("data") or {})
 
+    def test_unsupported_native_memory_capability_keeps_a_machine_readable_reason(
+        self,
+    ):
+        service = _MemorySpanService(
+            [],
+            error=TraceQueryServiceError(
+                "Memory operation queries require a data plane with native memory support",
+                3011,
+                reason="native_memory_unsupported",
+            ),
+        )
+
+        response = self._get(service)
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(response.data["code"], 3011)
+        self.assertEqual(
+            response.data["data"],
+            {"reason": "native_memory_unsupported"},
+        )
+
     def test_selected_agent_uuid_and_time_boundaries_reach_the_provider(self):
         self.params.update(agent_product="Codex", agent_uuid="selected-agent")
         service = _MemorySpanService([])
@@ -1525,6 +1569,45 @@ class MemoryObservationViewTests(SpaceKeyTestCase):
         self.assertEqual(evidence["from"], self.params["fromTimestamp"])
         self.assertEqual(evidence["source"], "recorded_memory_spans")
         self.assertTrue(evidence["complete"])
+
+    def test_space_scope_evidence_names_the_default_trace_endpoint(self):
+        datasource = SimpleNamespace(
+            source_system="signoz",
+            agent_type=SimpleNamespace(agent_product="powercontext-server"),
+        )
+
+        with patch(
+            "apps.core.views.labs_memory.resolve_trace_route",
+            return_value=("signoz", datasource),
+        ):
+            response = self._get(_MemorySpanService([]))
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            response.data["data"]["evidence"]["datasource"],
+            {
+                "sourceSystem": "signoz",
+                "agentProduct": "powercontext-server",
+                "coverage": "space_default_trace_endpoint",
+            },
+        )
+
+    def test_space_scope_evidence_follows_the_selected_langfuse_route(self):
+        with patch(
+            "apps.core.views.labs_memory.resolve_trace_route",
+            return_value=("langfuse", None),
+        ):
+            response = self._get(_MemorySpanService([]))
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            response.data["data"]["evidence"]["datasource"],
+            {
+                "sourceSystem": "langfuse",
+                "agentProduct": None,
+                "coverage": "space_default_trace_endpoint",
+            },
+        )
 
     def test_declared_semantics_flow_into_scan(self):
         declared, descriptions = _declared_memory_semantics(self.space)

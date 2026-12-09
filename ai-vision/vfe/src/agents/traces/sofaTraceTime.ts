@@ -18,7 +18,7 @@ export function sessionDetailFromUrl(
   fallback?: TraceQueryTimeRange
 ) {
   const id = params.get("sessionId")
-  if (traceViewFromUrl(params) !== "session" || !id) return null
+  if (!id) return null
   const from = params.get("session_from")
   const to = params.get("session_to")
   const legacyFrom = params.get("from")
@@ -139,19 +139,15 @@ export function syncTraceViewSearchParams(
   const hasPresetTimeRange = params.has("range")
 
   if (isSessionView) params.set("view", "session")
+  else if (selectedSessionId) params.set("view", "trace")
   else params.delete("view")
 
-  if (isSessionView && selectedSessionId) {
+  if (selectedSessionId) {
     params.set("sessionId", selectedSessionId)
   } else {
     params.delete("sessionId")
   }
-  if (
-    isSessionView &&
-    selectedSessionId &&
-    sessionTimeRange?.from &&
-    sessionTimeRange.to
-  ) {
+  if (selectedSessionId && sessionTimeRange?.from && sessionTimeRange.to) {
     params.set("session_from", sessionTimeRange.from)
     params.set("session_to", sessionTimeRange.to)
   } else {
@@ -161,11 +157,7 @@ export function syncTraceViewSearchParams(
 
   if (traceIdKeyword) {
     params.set("query_traceid", traceIdKeyword)
-    if (
-      !hasExplicitTimeRange &&
-      !hasPresetTimeRange &&
-      (!isSessionView || !selectedSessionId)
-    ) {
+    if (!hasExplicitTimeRange && !hasPresetTimeRange && !selectedSessionId) {
       const { from, to } = computeTraceTimeWindow(
         traceIdKeyword,
         fromTimestamp,
@@ -196,6 +188,13 @@ export function syncTraceViewSearchParams(
     params.delete("query_search_keyword")
   }
 
+  syncTraceListFilterParams(params, filters)
+}
+
+export function syncTraceListFilterParams(
+  params: URLSearchParams,
+  filters?: TraceListFilters
+) {
   // 多维筛选同步：env / scene / username 单值，tags 逗号分隔多值
   // （tag 值内含 , 时逐值 encodeURIComponent 后再 join，避免分隔符歧义）。
   syncScalarFilter(params, "env", filters?.env)
@@ -341,11 +340,20 @@ export const TRACE_DETAIL_PADDING_MS = 10 * 60 * 1000
 
 export function computeTraceDetailTimeWindow(
   startMs: number,
-  endMs: number | null | undefined
+  endMs: number | null | undefined,
+  bounds?: Required<TraceQueryTimeRange>
 ): { from: string; to: string } {
   const effectiveEnd = endMs && Number.isFinite(endMs) ? endMs : startMs
-  return {
-    from: new Date(startMs - TRACE_DETAIL_PADDING_MS).toISOString(),
-    to: new Date(effectiveEnd + TRACE_DETAIL_PADDING_MS).toISOString(),
+  let from = startMs - TRACE_DETAIL_PADDING_MS
+  let to = effectiveEnd + TRACE_DETAIL_PADDING_MS
+  if (bounds) {
+    const lower = parseNanoToMs(bounds.from)
+    const upper = parseNanoToMs(bounds.to)
+    if (lower !== null && upper !== null && lower < upper) {
+      from = Math.max(from, lower)
+      to = Math.min(to, upper)
+      if (from >= to) return bounds
+    }
   }
+  return { from: new Date(from).toISOString(), to: new Date(to).toISOString() }
 }

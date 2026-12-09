@@ -36,7 +36,52 @@ numeric parts without leading zeros, optionally followed by prerelease segments
 separated by dots or hyphens (for example, `0.1.0-rc.1`); `+build` is not accepted.
 Unstamped developer builds report `dev`.
 
-## Windows x64 remote client
+## Install on Linux or macOS
+
+Use the versioned [AI Vision Release](https://github.com/antgroup/ai-vision/releases)
+that matches your deployment. Download its `install-aiv.sh` and check its
+SHA-256 against the `install-aiv.sh` entry in that release's `SHA256SUMS`.
+From the download directory, run the installer with the exact tag. For example:
+
+```sh
+sh ./install-aiv.sh --version v0.6.1 && export PATH="$HOME/.local/bin:$PATH" && aiv --version
+```
+
+<details>
+<summary>Download, verify and install the pinned v0.6.1 CLI in one command</summary>
+
+Copy the complete block into Bash or zsh. It downloads the installer from
+`v0.6.1`, checks its published SHA-256, and runs it after verification:
+
+```sh
+( installer=$(mktemp) || exit 1
+  trap 'rm -f "$installer"' EXIT
+  curl -fLsS https://github.com/antgroup/ai-vision/releases/download/v0.6.1/install-aiv.sh -o "$installer" &&
+  printf '%s  %s\n' 6cd8b7559cd3fb2cec6402814646f3bd47ed371b65d72eea8d29ceb34dbf1e7e "$installer" | shasum -a 256 -c - &&
+  sh "$installer" --repository antgroup/ai-vision --version v0.6.1
+) && export PATH="$HOME/.local/bin:$PATH" && aiv --version
+```
+
+On Linux with GNU coreutils, `sha256sum -c -` also verifies this checksum.
+Use the selected release's own installer and checksum when selecting another tag.
+
+</details>
+
+The published `v0.6.1` installer verifies the CLI archive. Its shell setup
+may keep an older CLI first when `~/.local/bin` is already later in PATH.
+The export above applies only to the current terminal. **Open a new terminal**
+and check both values:
+
+```sh
+command -v aiv
+aiv --version
+```
+
+Expect the permanent installation path and `aiv 0.6.1` for this example.
+If a different CLI wins, put the desired directory first in the Bash or zsh
+[startup files](#make-aiv-available-in-new-terminals) and repeat the check.
+
+## Windows x64 client
 
 When a version includes `aiv-windows-x64.zip`, download it together with
 `SHA256SUMS` from the same [AI Vision Release](https://github.com/antgroup/ai-vision/releases).
@@ -49,7 +94,8 @@ assets and run these commands from that directory.
 pwsh -File .\install-windows-cli.ps1 -AssetDirectory .
 ```
 
-Open a new terminal and run `aiv --version` to verify the selected release.
+Open a new PowerShell terminal and run `aiv.exe --version` to verify the
+selected release.
 If your execution policy blocks the script, paste the following commands into
 an interactive PowerShell 7 session in the download directory. This portable
 installation uses a new subdirectory. Run the client using the full path the
@@ -85,8 +131,35 @@ commands print.
 
 The Windows client supports `auth`, `space`, `key`, and `query` against an
 existing AI Vision server. It saves profiles in the current user's config
-folder without modifying Unix shell configuration. Use a Linux or macOS CLI
-for local deployment and Agent installation.
+folder without modifying Unix shell configuration.
+
+For native Windows x64 Codex CLI or the installed Codex App, use a current
+Windows client, Python 3.11+, and a deployment serving the source-compatible
+installer and Windows Codex hook. Sign in to AI Vision and select a space, then
+run `aiv.exe connect codex` in Windows PowerShell, or use the **Windows native**
+option in Agent Market. Reopen Codex, review and trust the AI Vision hooks in `/hooks`
+(CLI) or **Settings → Hooks** (App), and run a task.
+Check its Trace in the linked space. With an AI Vision CLI profile, run
+`aiv.exe agent status codex` for local installation and credential checks.
+CLI and App share hooks when they use the same Codex home. Use `--config-dir`
+when your Codex uses a custom `CODEX_HOME`. Keep the Windows Codex home on
+NTFS so the installer can restrict managed credentials to your Windows user.
+
+If Codex itself runs in WSL2, select **WSL2** in Agent Market, install the
+Linux client inside the same WSL2 distribution, and run `aiv connect codex`
+there. In the Windows Codex App, select WSL as the Agent environment and
+reopen the app. Its integrated terminal has a separate setting.
+
+MiniMax Code CLI onboarding uses `aiv connect minimax-code` and
+`aiv agent status minimax-code` on Windows x64. It requires a configured
+`mcode`, compatible Node.js, Python 3.11+ and a deployment serving the
+source-compatible installer and MiniMax Code telemetry artifact. For the native
+plugin candidate, refresh local plugins in `/plugins`, enable `aivision-minimax`
+and start a new terminal session. For headless `mcode exec` tasks, run the
+`node.exe` command the installer prints. It works under PowerShell's Restricted
+execution policy. Desktop-only users can download the same
+native plugin and bind their space in the Mini App from the Agent Market.
+Use Linux or macOS for local server deployment and other supported Agents.
 
 ## Deployment sources, roles and compatibility
 
@@ -382,19 +455,8 @@ source capability is not a release or platform-qualification claim.
 
 ## Register, connect and query entirely from the CLI
 
-Download `install-aiv.sh` from the versioned GitHub Release used by your
-deployment, then install and verify the client in the same terminal. Public
-product Releases are listed at [antgroup/ai-vision](https://github.com/antgroup/ai-vision/releases).
-
-```bash
-sh install-aiv.sh --version YOUR_RESOLVED_VERSIONED_TAG
-export PATH="$HOME/.local/bin:$PATH"
-command -v aiv
-aiv --version
-```
-
-Replace `YOUR_RESOLVED_VERSIONED_TAG` with the published version used by your
-deployment. `--version vX.Y.Z` pins a stable release; a versioned Daily tag is
+Install the CLI using the [Linux/macOS instructions](#install-on-linux-or-macos)
+or [Windows instructions](#windows-x64-client). `--version vX.Y.Z` pins a stable release; a versioned Daily tag is
 `vX.Y.Z-daily.YYYYMMDD[.REVISION]`: the first accepted snapshot has no revision
 suffix, and later snapshots on that date use `.2`, `.3`, and so on. Resolve the
 `daily` Release's versioned-asset link first: the moving `daily` Release itself
@@ -403,12 +465,13 @@ has no CLI assets. Omitting
 was downloaded. `--version dev` remains a legacy rolling download path.
 Release installers verify SHA-256 and default to `~/.local/bin`; for
 `--install-dir`, use that stable directory and its printed export command.
-Current source installers also configure Bash and zsh startup files by default;
-`--no-modify-path` opts out. These changes apply only to installers containing
-the feature, not already published immutable assets. Older installers may only
-print PATH guidance. Complete the shell setup below in either case, including
-after a manual archive/source installation. A script cannot change its parent
-terminal's environment, so the one-time export above is still needed there.
+The current source installer checks that the staged CLI reports the requested
+numeric Stable, RC or Daily version before replacing an existing executable.
+It also puts the selected CLI first when an older binary shadows it. Published
+`v0.6.1` can leave the destination later in PATH in a fresh shell. Older
+installers may only print PATH guidance. Use `--no-modify-path` with a
+supporting installer to opt out. Verify manual archive/source installations
+with the shell setup below, too.
 See the [CLI installation guide](https://aivision.mintlify.site/en/guides/install-cli)
 for platform downloads. Developers can also build with `make build`.
 
@@ -698,6 +761,12 @@ If cleanup is interrupted, rerun the same command with the original selectors.
 | `query metric query` | Run a timeseries query (`--sql`, raw SQL). |
 | `query metadata [events\|traces]` | Space/agent metadata and available fields. |
 
+### Native Trace deletion
+
+Use [`aiv trace session-ids` and `aiv trace delete`](docs/query.md#native-trace-deletion)
+to review native Trace IDs and submit one explicit deletion batch to an enabled
+deployment. Use the same saved profile, Space and Agent UUID for both actions.
+
 ### Auth (see [`docs/auth.md`](docs/auth.md))
 
 | Command | What it does |
@@ -806,6 +875,70 @@ Release requires access. Before replacing the CLI, check each selected asset's
 checksum and match the CLI version to the manifest. A missing channel is not
 permission to substitute Dev.
 
+On Linux and macOS, check `aiv release prepare --help` on the deployment host.
+If its help lists `--base-vars`, prepare the release for the **existing**
+Docker deployment. For example, for an existing OceanBase CE installation:
+
+```sh
+aiv release prepare --version v0.6.1 --database ce
+```
+
+Use `--database seekdb` for seekdb. The target can be a fixed Stable, RC or
+Daily tag. Use `--output` to choose a fresh directory other than the default
+`aiv-release-v0.6.1/`. The kit includes the checksum-verified publisher vars,
+manifest and CLI. Preparation runs the staged CLI's `--version` and verifies
+its exact release version before making the kit available.
+
+For both original private-file and direct `cast` installations, the private
+`upgrade.vars.yaml` overlays just the five service image digests and
+`AIVISION_RELEASE_MANIFEST_BASE64`. With the original namespace and workdir
+the CLI reads the last cast's effective overrides from
+`<workdir>/<namespace>/state/vars.json`, including subsequent port changes and
+rotated database credentials. Verify this private state exists and belongs to
+the running instance before proceeding. If it is unavailable, first recover
+and verify the current deployment settings from the installation or backup.
+
+To archive the original input privately for reference, check that the flag's
+help mentions `original.vars.yaml`:
+
+```sh
+aiv release prepare --help 2>&1 | grep -F original.vars.yaml
+```
+
+When that filename appears, you may add `--base-vars ./production.vars.yaml`.
+The kit preserves the input bytes in `original.vars.yaml` (0600). If the flag
+instead describes merging the file, omit it. Use only `upgrade.vars.yaml`
+with the existing installation.
+
+Older CLIs can use the target release's verified CLI and vars assets directly.
+Verify the staged CLI's `--version`, create a private six-key overlay from the
+release and use it with the original saved state and selectors.
+
+After checking the upgraded instance and a retained Trace, finish installing
+the target CLI. Inspect `command -v aiv` and confirm the permanent binary
+belongs to your manual installation. If a package manager, symlink manager or
+private distribution owns it, upgrade through that owner and verify the exact
+target version. For a regular, manually installed CLI, use its actual
+permanent path below. The helper checks the staged binary's SHA-256 and
+version, backs up the old executable, prints its location and replaces the
+binary atomically:
+
+```sh
+sh "$AIV_RELEASE_DIR/install-prepared-cli.sh" "$HOME/.local/bin/aiv"
+```
+
+Open a new terminal and check the resolved path and version together.
+Substitute the actual kit and installation paths:
+
+```sh
+command -v aiv
+sh /absolute/path/to/aiv-release-v0.6.1/install-prepared-cli.sh --check "$HOME/.local/bin/aiv"
+```
+
+A shadowing executable or old version exits with a failure and identifies the
+actual path or version. Correct the [shell startup configuration](#make-aiv-available-in-new-terminals)
+and repeat the check.
+
 Select one manifest for the whole stack. The public service packages are
 `frontend`, `backend`, `ingest-gateway`, `diagnosis`, and `data-backend`
 under `ghcr.io/antgroup/ai-vision/`. All five receive product-version and rolling
@@ -821,17 +954,21 @@ blueprint's rolling `latest` tag. Existing custom registry prefixes keep
 their historical image names. Set each service's `*_IMAGE` for mirrors using
 different names or to pin an exact digest.
 
-For Docker, merge all five verified image entries and
-`AIVISION_RELEASE_MANIFEST_BASE64` into the existing private deployment vars
-file, updating keys without duplicates. Retain its datastore, credentials,
-fixed history start, addresses and ports; the CLI takes only one `--vars-file`.
-Update any existing role aliases in the file because they take precedence over
-legacy keys in the same layer. Environment and CLI overrides have higher
-precedence than the vars file.
-External databases retain their existing connection and image settings. Run:
+For an existing managed Docker stack, use the staged CLI and generated
+`upgrade.vars.yaml`. Supply the original namespace, workdir and blueprint as
+applicable so the CLI reads that deployment's saved settings. Preserve other
+original overrides and private credential sources. Reconcile environment and
+flag overrides for service images and the release manifest because these
+layers take priority over the file. Verify the original resources, mounts and
+recoverable backups before running the upgrade. For example, in Bash, with
+the original namespace and workdir set in the environment:
 
 ```bash
-aiv cast --vars-file ./aivision.vars.yaml --var IMAGE_PULL=always
+AIV_RELEASE_DIR="$PWD/aiv-release-v0.6.1"
+selectors=(--namespace "${AIV_NAMESPACE:?}" --workdir "${AIV_WORKDIR:?}")
+test -r "$AIV_WORKDIR/$AIV_NAMESPACE/state/vars.json" &&
+"$AIV_RELEASE_DIR/aiv" gauge "${selectors[@]}" --vars-file "$AIV_RELEASE_DIR/upgrade.vars.yaml" &&
+"$AIV_RELEASE_DIR/aiv" cast "${selectors[@]}" --vars-file "$AIV_RELEASE_DIR/upgrade.vars.yaml"
 ```
 
 Preserve `--namespace`, `--workdir` and `--file` selectors on subsequent commands
@@ -850,13 +987,12 @@ kept; backend and AgentLens run migrations on boot). For backups and rollback
 after schema changes, see
 [database maintenance](../ai-vision/database-design.md#升级与回滚).
 
-After login, open **Help → About** or `/about` to see the installed product
+After login, open **Help → Versions and updates** or `/about` to see the installed product
 version and compare each actual frontend/backend build with its own expected
 identity from the selected manifest. Different historical component commits are
 valid when their expected identities match. Missing release metadata leaves the
-installed product version unknown while build details remain available. Daily
-builds show their full derived version; the update reference and release notes concern the latest stable
-Release. Unknown identity or a failed update check is not proof of currency.
+installed product version unknown while build details remain available. The [version page](../docs/version-info.md) shows channel-specific updates and release history.
+Open an available update to copy instructions for an agent or manual commands for your existing deployment.
 
 The [release workflow](../.github/workflows/release-images.yml) runs source checks,
 builds standard source-compatible candidate images and CLI/plugin assets, and
@@ -915,6 +1051,12 @@ backend + frontend, and `agentlens/`). The monorepo is cloned **once** and each
 component builds/runs from its own `repo.subdir`. See
 the [source blueprint](../deploy/blueprints/aivision-source.yaml) for component settings
 and the [blueprint schema](internal/blueprint/blueprint.go) for supported fields.
+
+When changing `FE_PORT`, use an AI Vision checkout that supports
+`VITE_DEV_API_PRESERVE_HOST=loopback`. In this mode, Vite keeps the browser's
+`Host` for `localhost` and `127.0.0.1` so Django can check same-origin requests
+without replacing any custom `CSRF_TRUSTED_ORIGINS` entries. Non-loopback hosts
+still use the backend target as `Host`.
 
 ### Native health probes
 

@@ -488,12 +488,12 @@
   "sources": {
     "policyTree": {
       "fileCount": 60,
-      "sha256": "586bb2259189db3432df88585df55032b1a61109a1e7ead7af9cfc4add588ca9"
+      "sha256": "c15638532be1f1fd80f6e9114b728cfc61800d038b11048c28438c3152e83176"
     },
     "semconv": [
       {
         "path": "docs/semconv/attribute_groups.yaml",
-        "sha256": "c651839412e42ee9834adfc7227e5ef0094a54b03f9c380a5c42d9b43b8be8d7"
+        "sha256": "f6c3e71bd0329503f24a126d016e5656ec152e9a5688844527e8f5d3fd5d21e6"
       },
       {
         "path": "docs/semconv/entities.yaml",
@@ -509,7 +509,7 @@
       },
       {
         "path": "docs/semconv/spans.yaml",
-        "sha256": "539355c5198b5f6321eaac5e16a4575c43f0f06ad4b607fd2d5ccbde5a5f5673"
+        "sha256": "410a3d6922c9c0026fc678cb99982318e7b19d38eae3a8d691bc160bd76763de"
       }
     ]
   }

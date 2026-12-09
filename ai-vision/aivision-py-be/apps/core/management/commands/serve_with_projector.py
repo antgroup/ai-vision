@@ -1,13 +1,13 @@
-"""Supervise the production API server and managed projector together."""
+"""Supervise the production API server and native Trace workers."""
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
-
 
 # Gunicorn gets its full 45-second graceful timeout, with time left to reap
 # children before the container's 60-second termination grace expires.
@@ -24,7 +24,7 @@ def management_command(backend):
 
 
 class Command(BaseCommand):
-    help = 'Run the API and managed Trace projector, forwarding termination to both children.'
+    help = 'Run the API and native Trace workers, forwarding termination to all children.'
 
     def add_arguments(self, parser):
         parser.add_argument('--address', default='0.0.0.0:8001')
@@ -51,6 +51,11 @@ class Command(BaseCommand):
                     '--timeout', '240', '--graceful-timeout', '45',
                 ],
             ]
+            if (
+                settings.AIVISION_TRACE_DELETION_EPOCH
+                or settings.AIVISION_NATIVE_TRACE_DELETE_ENABLED
+            ):
+                commands.append([*manage, 'recover_native_trace_deletions'])
             for command in commands:
                 if shutdown_signal is not None:
                     break
@@ -101,4 +106,4 @@ class Command(BaseCommand):
                 for signum, handler in previous.items():
                     signal.signal(signum, handler)
         if failed:
-            raise CommandError('API or projector exited; both processes stopped for supervised restart.')
+            raise CommandError('A backend child exited. All processes stopped for supervised restart.')

@@ -365,11 +365,11 @@ test("real diagnosis panel runs a saved rule, locks double click, runs again and
     assert.equal("model_connection_uuid" in bodies[0], false)
     assert.deepEqual(bodies[0].trace_ids, ["trace-a"])
     assert.match(dom.window.document.body.textContent ?? "", /states.signals/)
-    const beforeTask = client.getQueryData([
-      "quick-task",
-      "user:space:agent",
-      "t",
-    ])
+    const taskReads = () =>
+      client.getQueriesData({
+        queryKey: ["quick-task", "user:space:agent", "t"],
+      })
+    assert.ok(taskReads().some(([, task]) => task))
     const runAgain = Array.from(
       dom.window.document.querySelectorAll("button")
     ).find((b) => b.textContent === "diagnose.run.runAgain")!
@@ -397,9 +397,10 @@ test("real diagnosis panel runs a saved rule, locks double click, runs again and
     assert.deepEqual(bodies[1].trace_ids, ["trace-a"])
     assert.equal(bodies[1].diagnoser_uuid, "saved-rule")
     assert.notEqual(bodies[1].request_id, bodies[0].request_id)
-    assert.deepEqual(
-      client.getQueryData(["quick-task", "user:space:agent", "t"]),
-      beforeTask
+    assert.equal(
+      taskReads().length,
+      0,
+      "the previous Task payload leaves the cache when a new run opens"
     )
     denied = true
     await act(async () => {
@@ -1236,13 +1237,18 @@ test("record transcript keeps its saved mask after a delayed unmasked live respo
   })
 })
 
-test("ordinary record detail reuses its fresh body on reopen", async () => {
+test("reopening an ordinary Record checks for deletion before displaying stored evidence", async () => {
   await withQuickDOM(async ({ dom, render }) => {
     let reads = 0
-    globalThis.fetch = async (url) => {
+    globalThis.fetch = async (url, init) => {
       assert.ok(String(url).endsWith("records/record-safe"))
       reads++
-      return success(transcriptRecord())
+      assert.equal(init?.cache, "no-store")
+      return reads === 1
+        ? success(transcriptRecord())
+        : new Response(JSON.stringify({ code: 404, message: "record gone" }), {
+            status: 404,
+          })
     }
     const Drawer = loadTranscriptDrawer()
     const open = () =>
@@ -1256,8 +1262,11 @@ test("ordinary record detail reuses its fresh body on reopen", async () => {
     assert.match(dom.window.document.body.textContent ?? "", /\[PROTECTED\]/)
     await render(null)
     await open()
-    assert.match(dom.window.document.body.textContent ?? "", /\[PROTECTED\]/)
-    assert.equal(reads, 1)
+    assert.doesNotMatch(
+      dom.window.document.body.textContent ?? "",
+      /\[PROTECTED\]/
+    )
+    assert.equal(reads, 2)
   })
 })
 
@@ -1277,9 +1286,7 @@ test("opening a history record starts a new read while an earlier detail request
     const props = { ...transcriptTraceProps, recordUuid: "record-safe" }
     await render(createElement(Drawer, props))
     await render(null)
-    await render(
-      createElement(Drawer, { ...props, revalidateRecordOnOpen: true })
-    )
+    await render(createElement(Drawer, props))
     assert.equal(reads, 2)
     await act(async () => {
       old.resolve(
@@ -1432,6 +1439,47 @@ for (const scenario of [
   })
 }
 
+test("trace-only transcript displays a localized message for a raw projection", async () => {
+  await withQuickDOM(async ({ dom, render }) => {
+    globalThis.fetch = async (url) => {
+      assert.match(String(url), /\/trace\/trace-safe\/projection\?/)
+      return success({
+        projection_kind: "raw",
+        trace_id: "trace-safe",
+        runtime_type: "langfuse-sdk",
+        raw: { spans: [] },
+      })
+    }
+    const Drawer = loadTranscriptDrawer()
+    await render(createElement(Drawer, transcriptTraceProps))
+    assert.match(
+      dom.window.document.body.textContent ?? "",
+      /diagnose\.transcript\.noSemanticSteps/
+    )
+  })
+})
+
+test("trace-only transcript keeps the question and answer when a semantic projection has no steps", async () => {
+  await withQuickDOM(async ({ dom, render }) => {
+    globalThis.fetch = async (url) => {
+      assert.match(String(url), /\/trace\/trace-safe\/projection\?/)
+      return success({
+        ...liveTranscriptFixture,
+        runtime_type: "codex",
+        user_query: "Fixture question without replay steps",
+        agent_output: "Fixture answer without replay steps",
+        steps: [],
+      })
+    }
+    const Drawer = loadTranscriptDrawer()
+    await render(createElement(Drawer, transcriptTraceProps))
+    const body = dom.window.document.body.textContent ?? ""
+    assert.match(body, /Fixture question without replay steps/)
+    assert.match(body, /Fixture answer without replay steps/)
+    assert.match(body, /diagnose\.transcript\.noSemanticSteps/)
+  })
+})
+
 test("trace transcript overview remains live, but its late response cannot enter an opened Record", async () => {
   await withQuickDOM(async ({ dom, client, render, settle }) => {
     const lateLive = deferredResponse()
@@ -1575,7 +1623,7 @@ for (const status of [500, 403]) {
       assert.doesNotMatch(body, /\[PROTECTED\]|INERT_UNMASKED|Saved finding/)
       if (status === 403) assert.ok(closes >= 1)
       else {
-        assert.match(body, /诊断详情加载失败/)
+        assert.match(body, /diagnose\.transcript\.recordLoadError/)
         assert.match(body, /common.retry/)
       }
       assert.equal(projectionReads, 0)
@@ -2462,7 +2510,11 @@ for (const endpoint of ["options", "task"])
         )
       }
       await render(createElement(Host))
-      assert.ok(client.getQueryData(["quick-task", "user:space:agent", "t"]))
+      assert.ok(
+        client
+          .getQueriesData({ queryKey: ["quick-task", "user:space:agent", "t"] })
+          .some(([, task]) => task)
+      )
       unavailable = true
       await act(async () => {
         await client.invalidateQueries({
@@ -2477,18 +2529,18 @@ for (const endpoint of ["options", "task"])
         /private source feedback drawer/
       )
       assert.equal(
-        client.getQueryData(["quick-task", "user:space:agent", "t"]),
-        undefined
+        client
+          .getQueriesData({ queryKey: ["quick-task", "user:space:agent", "t"] })
+          .some(([, task]) => task),
+        false
       )
       assert.equal(
-        client.getQueryData([
-          "quick-records",
-          "user:space:agent",
-          "t",
-          "all",
-          0,
-        ]),
-        undefined
+        client
+          .getQueriesData({
+            queryKey: ["quick-records", "user:space:agent", "t"],
+          })
+          .some(([, records]) => records),
+        false
       )
       const readsAfter = taskReads
       await act(async () => {
@@ -2540,7 +2592,11 @@ for (const kind of ["generic404", "network"])
       })
       await settle()
       assert.equal(denied, 0)
-      assert.ok(client.getQueryData(["quick-task", "user:space:agent", "t"]))
+      assert.ok(
+        client
+          .getQueriesData({ queryKey: ["quick-task", "user:space:agent", "t"] })
+          .some(([, task]) => task)
+      )
     })
   })
 
@@ -2856,13 +2912,11 @@ for (const [status, action] of [
           "actual feedback editor opens"
         )
         assert.ok(
-          client.getQueryData([
-            "diagnosis-record",
-            "space",
-            "r",
-            "agent",
-            "user",
-          ])
+          client
+            .getQueriesData({
+              queryKey: ["diagnosis-record", "space", "r", "agent", "user"],
+            })
+            .some(([, data]) => Boolean(data))
         )
       }
       denied = true
@@ -4042,6 +4096,7 @@ for (const current of [
   "running",
   "failed",
   "canceled",
+  "sourceDeleted",
   "metadata404",
   "metadata503",
   "metadataMissing",
@@ -4072,6 +4127,12 @@ for (const current of [
             })
           if (taskState.startsWith("metadata"))
             return quickError(Number(taskState.slice(8)), "TASK_READ_FAILED")
+          if (taskState === "sourceDeleted")
+            return success({
+              ...privateTask,
+              status: "succeeded",
+              source_data_deleted: true,
+            })
           return success({ ...privateTask, status: taskState })
         }
         if (path.includes("records")) return success({ items: [], total: 0 })
@@ -4107,7 +4168,6 @@ for (const current of [
       await act(async () => {
         await client.invalidateQueries({
           queryKey: ["quick-task", "user:space:agent", "t"],
-          exact: true,
         })
         await tick()
       })
@@ -4125,9 +4185,11 @@ for (const current of [
         status,
         current === "running"
           ? /common.loading/
-          : current.startsWith("metadata")
-            ? /overview.loadError/
-            : /states.failed/
+          : current === "sourceDeleted"
+            ? /overview.sourceDataDeleted/
+            : current.startsWith("metadata")
+              ? /overview.loadError/
+              : /states.failed/
       )
       assert.equal(
         pointReads,
@@ -5288,13 +5350,11 @@ for (const [status, action] of [
           "actual feedback editor opens"
         )
         assert.ok(
-          client.getQueryData([
-            "diagnosis-record",
-            "space",
-            "r",
-            "agent",
-            "user",
-          ])
+          client
+            .getQueriesData({
+              queryKey: ["diagnosis-record", "space", "r", "agent", "user"],
+            })
+            .some(([, data]) => Boolean(data))
         )
       }
       denied = true

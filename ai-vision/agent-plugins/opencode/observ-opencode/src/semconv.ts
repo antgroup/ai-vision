@@ -365,7 +365,7 @@ export function classifyAgenticErrorCategory(errorType: string): AgenticErrorCat
  * Classify a tool by its raw `gen_ai.tool.name`.
  *
  * - `mcp__<server>__<tool>` -> type=mcp, name=server/tool, id=mcp__server__tool  (Claude Code)
- * - `Skill`                 -> type=skill, name=<toolName>, id=skill__<toolName>
+ * - OpenCode `skill` loader -> type=builtin until a successful named load
  * - OpenCode builtins       -> type=builtin, name=<toolName>, id=builtin__<toolName>
  * - everything else         -> type=mcp, name=<toolName>, id=mcp__<toolName>  (OpenCode MCP)
  */
@@ -377,6 +377,10 @@ const OPENCODE_BUILTINS = new Set([
   'background_output', 'background_cancel',
   'invalid',
 ]);
+
+export function isSkillLoaderName(rawToolName: string): boolean {
+  return rawToolName.toLowerCase() === 'skill';
+}
 
 export function classifyTool(rawToolName: string): ToolClassification {
   // Claude Code pattern: mcp__server__tool
@@ -391,14 +395,6 @@ export function classifyTool(rawToolName: string): ToolClassification {
       'agentic.tool.id': rawToolName,
     };
   }
-  if (rawToolName === 'Skill') {
-    return {
-      'agentic.tool.type': 'skill',
-      'agentic.tool.name': rawToolName,
-      'agentic.tool.raw_name': rawToolName,
-      'agentic.tool.id': `skill__${rawToolName}`,
-    };
-  }
   if (rawToolName === 'task') {
     return {
       'agentic.tool.type': 'subagent',
@@ -408,7 +404,7 @@ export function classifyTool(rawToolName: string): ToolClassification {
     };
   }
   // OpenCode: known builtins vs MCP tools (no mcp__ prefix)
-  if (!OPENCODE_BUILTINS.has(rawToolName)) {
+  if (!isSkillLoaderName(rawToolName) && !OPENCODE_BUILTINS.has(rawToolName)) {
     return {
       'agentic.tool.type': 'mcp',
       'agentic.tool.name': rawToolName,

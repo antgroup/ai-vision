@@ -92,6 +92,9 @@ config:
     # on antcollector-gw and signoz-ob. A deployment-internal secret, never a
     # user-facing credential; override per deployment.
     SIGNOZ_INGEST_INTERNAL_KEY: local-dev-signoz-ingest-key
+    SIGNOZ_TRACE_DELETION_KEY: ""
+    AIVISION_TRACE_DELETION_EPOCH: ""
+    AIVISION_NATIVE_TRACE_DELETE_ENABLED: "false"
     # Native query acceleration is standard. These are emergency controls only.
     AIVISION_QUERY_MODE: auto
     SIGNOZ_AIVISION_PROJECTION_MAINTENANCE_ENABLED: "true"
@@ -266,6 +269,8 @@ components:
       - type=bind,source=${SIGNOZ_METASTORE_DIR},target=/var/lib/signoz
       - type=bind,source=${COMPONENT_DIR}/bin/signoz-ob-runtime/signoz-oceanbase,target=/app/signoz,readonly
     env:
+      SIGNOZ_TRACE_DELETION_KEY: ${SIGNOZ_TRACE_DELETION_KEY}
+      AIVISION_TRACE_DELETION_EPOCH: ${AIVISION_TRACE_DELETION_EPOCH}
       SIGNOZ_TELEMETRYSTORE_PROVIDER: oceanbase
       SIGNOZ_TELEMETRYSTORE_OCEANBASE_DSN: ${OCEANBASE_DSN}
       SIGNOZ_WEB_ENABLED: "false"
@@ -322,6 +327,7 @@ components:
     # lives in the same monorepo checkout (${COMPONENT_REPO} = the ai-vision-ob clone).
     envFile: ${COMPONENT_REPO}/ai-vision/aivision-py-be/.env.development
     env:
+      AIVISION_TRACE_DELETION_EPOCH: ${AIVISION_TRACE_DELETION_EPOCH}
       # OTLP forwarding target: signoz-ob's ingest endpoint (container-to-container
       # on the docker network, internal port 8080). The gateway is the sole external
       # writer; signoz-ob owns the storage write.
@@ -402,6 +408,9 @@ components:
     # published host ports. AgentLens stays a HOST process → host.docker.internal.
     envFile: ${COMPONENT_DIR}/.env.development
     env:
+      SIGNOZ_TRACE_DELETION_KEY: ${SIGNOZ_TRACE_DELETION_KEY}
+      AIVISION_TRACE_DELETION_EPOCH: ${AIVISION_TRACE_DELETION_EPOCH}
+      AIVISION_NATIVE_TRACE_DELETE_ENABLED: ${AIVISION_NATIVE_TRACE_DELETE_ENABLED}
       AIVISION_QUERY_MODE: ${AIVISION_QUERY_MODE}
       BE_PORT: ${BE_PORT}
       DB_ENGINE: aivision_backend.db_backends.mysql_connector_oceanbase
@@ -410,19 +419,11 @@ components:
       DB_USER: ${OB_USER}
       DB_PASSWORD: ${OB_TENANT_PASSWORD}
       DB_NAME: aivision
-      # The vite dev-server proxy (fe container) forwards with the be container
-      # name as Host, so Django must accept it alongside the loopback hosts.
       ALLOWED_HOSTS: localhost,127.0.0.1,${BE_CONTAINER}
       # Pin the URL baked into onboarding scripts (install.sh / connect / plugin
-      # downloads). Left unset, Django derives it from request.build_absolute_uri,
-      # which inherits the fe proxy's rewritten Host (aivision-be:8000) — a name
-      # only resolvable inside the docker network, so `curl | bash` on the host
-      # fails with "Could not resolve host: aivision-be". Anchor it to the origin
-      # users actually open — the vite dev-server (FE_PORT), published to 127.0.0.1
-      # and proxying both /api and /openapi to be — so the generated
-      # `aiv connect --base-url` matches the browser address instead of the
-      # raw backend port. catalog.json builds its artifact URLs from this same
-      # value, so connect's same-origin download check stays satisfied.
+      # downloads) to the published Vite origin, even for requests made directly
+      # to the backend. The generated `aiv connect --base-url` and catalog artifact
+      # URLs must use the same origin for connect's download checks.
       AIVISION_PUBLIC_BASE_URL: http://127.0.0.1:${FE_PORT}
       AIVISION_RELEASE_MANIFEST_BASE64: ${AIVISION_RELEASE_MANIFEST_BASE64}
       # Public OTLP ingest endpoint stamped into every Agent's ingest token (the
@@ -544,6 +545,9 @@ components:
           uv sync
     # workdir defaults to ${COMPONENT_DIR} (the agentlens subdir of the monorepo).
     env:
+      SIGNOZ_TRACE_DELETION_KEY: ${SIGNOZ_TRACE_DELETION_KEY}
+      AIVISION_TRACE_DELETION_EPOCH: ${AIVISION_TRACE_DELETION_EPOCH}
+      SIGNOZ_INGEST_ENDPOINT: http://127.0.0.1:${SIGNOZ_PORT}
       AIVISION_ENV: dev
       # Host process → published OB port; '@' in `root@<tenant>` is %40-encoded.
       AGENTLENS_OB_URL: mysql+pymysql://${OB_USER_URL}:${OB_TENANT_PASSWORD}@${OB_HOST_LOCAL}:${OB_PORT_LOCAL}/agentlens?charset=utf8mb4
@@ -609,6 +613,7 @@ components:
       # fe is a container now: the vite dev-server proxy reaches be over the docker
       # network by container name (internal port), not the host loopback.
       VITE_DEV_API_TARGET: http://${BE_CONTAINER}:${BE_PORT}
+      VITE_DEV_API_PRESERVE_HOST: loopback
     health:
       tcp: 127.0.0.1:${FE_PORT}
       retries: 40

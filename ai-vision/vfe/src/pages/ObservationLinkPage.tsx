@@ -1,13 +1,12 @@
 import { useTranslation } from "react-i18next"
 import { useMemo } from "react"
-import { useSearchParams } from "react-router-dom"
-import { useQuery } from "@tanstack/react-query"
+import { useLocation, useSearchParams } from "react-router-dom"
 
 import { Skeleton } from "@/components/ui/skeleton"
 import { SignedLinkMessage } from "@/components/traces/shared/SignedLinkMessage"
 import {
-  getSignedLink,
   isInvalidSignedLinkError,
+  useSignedLinkQuery,
 } from "@/components/traces/shared/signedLink"
 import { TraceLinkShell } from "@/components/traces/shared/TraceLinkShell"
 import { ObservationDetailPanel } from "@/components/traces-lf"
@@ -50,6 +49,10 @@ function ObservationLinkLoading({ embedded }: { embedded: boolean }) {
 }
 
 export default function ObservationLinkPage() {
+  return <ObservationLinkVisit key={useLocation().key} />
+}
+
+function ObservationLinkVisit() {
   const { t } = useTranslation()
   const [searchParams] = useSearchParams()
   const payload = searchParams.get("payload") || ""
@@ -63,17 +66,9 @@ export default function ObservationLinkPage() {
     return params.toString()
   }, [payload, sig])
 
-  const { data, error, isLoading, refetch } = useQuery({
-    queryKey: ["observationLinkDetail", payload, sig],
-    queryFn: ({ signal }) =>
-      getSignedLink<ApiResponse<ObservationLinkDetailResponse>>(
-        `/observation-link/detail?${queryString}`,
-        signal
-      ),
-    enabled: !!payload && !!sig,
-    retry: false,
-    networkMode: "always",
-  })
+  const { data, error, isLoading, refetch } = useSignedLinkQuery<
+    ApiResponse<ObservationLinkDetailResponse>
+  >(payload && sig ? `/observation-link/detail?${queryString}` : null)
 
   const detail = isSuccess<ObservationLinkDetailResponse>(data)
     ? data.data

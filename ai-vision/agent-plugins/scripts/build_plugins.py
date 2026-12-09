@@ -14,9 +14,10 @@ import sys
 import tarfile
 import tempfile
 import tomllib
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-CATALOG = json.loads((ROOT / "agents.json").read_text())
+CATALOG = json.loads((ROOT / "agents.json").read_text(encoding="utf-8"))
 
 
 def run(argv, cwd, **env):
@@ -41,7 +42,8 @@ def target_platform(target):
 def build(plugin, output, target, install_deps):
     source = ROOT / plugin["source"]
     if plugin.get("binary"):
-        version = tomllib.loads((source / "Cargo.toml").read_text())["package"]["version"]
+        with (source / "Cargo.toml").open("rb") as manifest_file:
+            version = tomllib.load(manifest_file)["package"]["version"]
         system, arch = target_platform(target)
         command = ["cargo", "build", "--release", "--no-default-features", "--bin", plugin["binary"]]
         if plugin["features"]:
@@ -56,7 +58,7 @@ def build(plugin, output, target, install_deps):
         compiled = source / "target" / (target or "") / "release" / binary_name
         filename = f"{plugin['binary']}-{version}-{system}-{arch}{ext}"
     else:
-        manifest = json.loads((source / "package.json").read_text())
+        manifest = json.loads((source / "package.json").read_text(encoding="utf-8"))
         version = manifest["version"]
         if install_deps:
             run(["npm", "install", "--package-lock=false", "--ignore-scripts", "--workspaces=false"], source)
@@ -66,6 +68,7 @@ def build(plugin, output, target, install_deps):
     destination = output / plugin["key"] / version
     destination.mkdir(parents=True, exist_ok=True)
     final = destination / filename
+    desktop_download = None
     with tempfile.TemporaryDirectory(dir=destination) as staging:
         staged = Path(staging) / filename
         if plugin.get("binary"):
@@ -74,19 +77,33 @@ def build(plugin, output, target, install_deps):
             package = Path(staging) / "package"
             package.mkdir()
             shutil.copytree(source / "dist", package / "dist")
+            if plugin["key"] == "minimax-code":
+                observer = package / "aivision-minimax"
+                (package / "dist" / observer.name).rename(observer)
+                companion = Path(staging) / "aivision-minimax-desktop"
+                (package / "dist" / companion.name).rename(companion)
+                zip_name = f"{observer.name}-{version}.zip"
+                with zipfile.ZipFile(Path(staging) / zip_name, "w", zipfile.ZIP_DEFLATED) as bundle:
+                    for folder in (observer, companion):
+                        for entry in sorted(folder.rglob("*")):
+                            if entry.is_file():
+                                bundle.write(entry, entry.relative_to(folder.parent))
+                desktop_download = {"filename": zip_name, "sha256": hashlib.sha256(
+                    (Path(staging) / zip_name).read_bytes()).hexdigest()}
+                os.replace(Path(staging) / zip_name, destination / zip_name)
             for name in ("index.js", "openclaw.plugin.json", "opencode.plugin.json", "dsh.plugin.json"):
                 if (source / name).is_file():
                     shutil.copy2(source / name, package / name)
             # Bundles contain their runtime dependencies; clients never build source.
             for field in ("dependencies", "devDependencies", "scripts", "publishConfig", "repository"):
                 manifest.pop(field, None)
-            (package / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
+            (package / "package.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
             with tarfile.open(staged, "w:gz") as archive:
                 archive.add(package, arcname="package")
         checksum = hashlib.sha256(staged.read_bytes()).hexdigest()
         os.replace(staged, final)
     index = output / plugin["key"] / "latest.json"
-    latest = json.loads(index.read_text()) if index.exists() else {}
+    latest = json.loads(index.read_text(encoding="utf-8")) if index.exists() else {}
     downloads = latest.get("downloads", []) if latest.get("version") == version else []
     downloads = [d for d in downloads if (d["platform"], d["arch"]) != (system, arch)]
     downloads.append({"filename": filename, "platform": system, "arch": arch,
@@ -94,7 +111,10 @@ def build(plugin, output, target, install_deps):
                       "label": f"{system} {arch}", "sha256": checksum,
                       "target_filename": binary_name if plugin.get("binary") else f"{plugin['package']}.tgz"})
     temporary = index.with_suffix(".tmp")
-    temporary.write_text(json.dumps({"version": version, "downloads": downloads}, indent=2) + "\n")
+    metadata = {"version": version, "downloads": downloads}
+    if desktop_download is not None:
+        metadata["desktop_download"] = desktop_download
+    temporary.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     os.replace(temporary, index)
     print(f"Ready: {plugin['name']} {version} {system}/{arch}")
 
@@ -113,6 +133,8 @@ def main():
     built, skipped = [], []
     for plugin in CATALOG:
         if args.agent not in {"all", plugin["key"]}:
+            continue
+        if plugin.get("preview") and args.agent == "all":
             continue
         if plugin.get("source_install"):
             if args.agent != "all":

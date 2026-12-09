@@ -4,10 +4,11 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from test_onboarding import installer, config
 from onboarding_test_helpers import executable_fixture
@@ -15,15 +16,96 @@ from verify_plugin_dist import verify
 
 
 class StatusTests(unittest.TestCase):
+    def test_minimax_status_distinguishes_native_authorization_from_an_enabled_hook(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            ingest = root / 'aivision/minimax-code/ingest.json'
+            ingest.parent.mkdir(parents=True)
+            scope = {'agent': 'minimax-code', 'product': 'MiniMaxCode', 'space_id': 'space',
+                     'agent_uuid': 'agent', 'base_url': 'https://vision.test', 'endpoint': 'https://otlp.test'}
+            args = SimpleNamespace(agent='minimax-code', config_dir=str(root), base_url=scope['base_url'],
+                                   space_id=scope['space_id'], agent_uuid=scope['agent_uuid'])
+            token = {**scope, 'agent_product': scope['product']}
+            with patch.object(installer, 'minimax_hook_status', return_value='enabled'), \
+                 patch.object(installer, 'request_data', return_value=token) as mint:
+                for key, auth in [('space_key', 'requires_agent_grant'), ('agent_credential', 'authorized')]:
+                    with self.subTest(credential=key):
+                        ingest.write_text(json.dumps({**scope, key: 'test-credential'}))
+                        status = installer.installation_status(args)
+                        self.assertEqual(status['credential'], 'valid')
+                        self.assertEqual(status['native_hook_status'], 'enabled')
+                        self.assertEqual(status['native_collection_authorization'], auth)
+                        self.assertEqual(installer.MINIMAX_SPACE_KEY_GUIDANCE in status['issues'], key == 'space_key')
+                mint.side_effect = installer.ConnectError('revoked')
+                self.assertEqual(installer.installation_status(args)['native_collection_authorization'], 'unverified')
+
+    def test_minimax_status_leaves_an_uninitialized_profile_untouched(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            args = SimpleNamespace(agent='minimax-code', config_dir=str(root))
+            with patch.object(installer.platform, 'system', return_value='Linux'), \
+                 patch.object(installer.shutil, 'which', return_value='mcode'), \
+                 patch.object(installer, 'run') as invoke:
+                self.assertEqual(installer.installation_status(args)['native_hook_status'], 'not_installed')
+                self.assertEqual(list(root.iterdir()), [])
+                manifest = root / 'plugins/aivision-minimax/.minimax-plugin/plugin.json'
+                manifest.parent.mkdir(parents=True)
+                manifest.write_text('{"name":"aivision-minimax"}')
+                files = set(root.rglob('*'))
+                self.assertEqual(installer.installation_status(args)['native_hook_status'], 'unverified')
+                self.assertEqual(set(root.rglob('*')), files)
+                invoke.assert_not_called()
+
+    def test_minimax_reads_native_host_json_in_utf8_with_a_windows_code_page(self):
+        # Node emits JSON as UTF-8; unrelated local plugins may have localized titles.
+        entries = [{'pluginId': 'helper@local', 'installed': True, 'displayName': '代码助手', 'description': '代码助手，让你写代码。'},
+                   {'pluginId': 'aivision-minimax@local', 'installed': True, 'enabled': True}]
+        encoded = json.dumps({'installed': entries}, ensure_ascii=False).encode('utf-8')
+        command = [sys.executable, '-c', f'import sys;sys.stdout.buffer.write({encoded!r})']
+        run = subprocess.run
+
+        def windows_locale(argv, **kwargs):
+            if kwargs.get('text') and not kwargs.get('encoding'):
+                kwargs['encoding'] = 'cp936'
+            return run(argv, **kwargs)
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            # A locally imported plugin may exist without any aiv installer receipt.
+            manifest = root / 'plugins/imported-observer/.minimax-plugin/plugin.json'
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text('{"name":"aivision-minimax"}')
+            database = root / 'v2/sqlite/runtime-state.sqlite'
+            database.parent.mkdir(parents=True)
+            database.touch()
+            with patch.object(installer.platform, 'system', return_value='Windows'), \
+                 patch.object(installer, 'windows_program_on_path', return_value='mcode.cmd'), \
+                 patch.object(installer, 'minimax_windows_command', return_value=command), \
+                 patch.object(installer.subprocess, 'run', side_effect=windows_locale):
+                self.assertEqual(installer.minimax_hook_status(root), 'enabled')
+                self.assertEqual(installer.minimax_host_plugin(command, root), entries[1])
+
     def test_status_checks_scoped_credentials_and_registration_without_writes(self):
+        self.enterContext(patch.object(installer, 'check_windows_codex_saved_credentials',
+                                       return_value=SimpleNamespace()))
         with tempfile.TemporaryDirectory() as temp:
             # Match the installer's canonical paths, including macOS temp-dir symlinks.
             root = Path(temp).resolve()
             managed = root / 'aivision/codex'
             managed.mkdir(parents=True)
+            fixture_source = 'print("cdxhooks test")\n'
             binary = managed / 'cdxhooks'
-            self.enterContext(executable_fixture(binary, 'print("cdxhooks test")\n'))
+            if os.name == 'nt':
+                # Windows hooks live in the version and digest qualified directory.
+                with executable_fixture(binary, fixture_source):
+                    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+                binary.unlink()
+                binary = managed / 'versions' / ('test-' + digest[:12]) / 'hooks' / 'cdxhooks.exe'
+                binary.parent.mkdir(parents=True)
+            self.enterContext(executable_fixture(binary, fixture_source))
+            self.enterContext(patch.object(installer, 'windows_codex_status_artifact', return_value=binary))
             (managed / 'hook_runtime.py').write_text('runtime')
+            (managed / 'native_config.py').touch()
             saved = {'base_url': 'https://vision.test', 'space_id': 'space', 'agent_uuid': 'uuid', 'agent': 'codex',
                      'product': 'Codex', 'agent_credential': 'aiv-agent-secret'}
             (managed / 'ingest.json').write_text(json.dumps(saved))
@@ -45,12 +127,16 @@ class StatusTests(unittest.TestCase):
                 request.assert_called_once_with('https://vision.test/openapi/v1/ingest-tokens', {'agent_uuid': 'uuid'}, {'Authorization': 'Bearer aiv-agent-secret'})
                 self.assertNotIn('secret', json.dumps(result))
             self.assertEqual(before, {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in root.rglob('*') if p.is_file()})
-            with patch.object(installer, 'request_data', return_value=token), patch.object(installer, 'check_binary_runtime', side_effect=installer.ConnectError('GLIBC_2.34 unavailable')):
+            with patch.object(installer, 'request_data', return_value=token), patch.object(installer, 'check_binary_runtime', side_effect=installer.ConnectError('GLIBC_2.34 unavailable')) as check:
                 result = installer.installation_status(args)
-                self.assertFalse(result['installed'])
                 self.assertEqual(result['registration'], 'verified')
                 self.assertEqual(result['credential'], 'valid')
-                self.assertIn('GLIBC_2.34 unavailable', result['issues'])
+                if os.name == 'nt':
+                    self.assertTrue(result['installed'])
+                    check.assert_not_called()
+                else:
+                    self.assertFalse(result['installed'])
+                    self.assertIn('GLIBC_2.34 unavailable', result['issues'])
             self.assertEqual(before, {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in root.rglob('*') if p.is_file()})
             args.space_id = 'other'
             with patch.object(installer, 'request_data') as request:
@@ -70,6 +156,32 @@ class StatusTests(unittest.TestCase):
                 binary.write_text('damaged')
                 self.assertFalse(installer.installation_status(args)['installed'])
 
+    def test_windows_status_rejects_untrusted_receipt_paths_before_file_access(self):
+        with tempfile.TemporaryDirectory() as temp:
+            managed = Path(temp).resolve() / 'aivision' / 'codex'
+            digest = 'a' * 64
+            expected_dir = managed / 'versions' / ('test-' + digest[:12]) / 'hooks'
+            candidates = [
+                managed.parent / 'outside' / 'cdxhooks.exe',
+                managed / 'cdxhooks.exe',
+                managed / 'versions' / ('test-' + 'b' * 12) / 'hooks' / 'cdxhooks.exe',
+                expected_dir / '..' / 'hooks' / 'cdxhooks.exe',
+            ]
+            for candidate in candidates:
+                with self.subTest(path=candidate):
+                    native = SimpleNamespace(WindowsCredentialStore=Mock())
+                    receipt = {'agent': 'codex', 'version': 'test', 'sha256': digest,
+                               'installed_path': str(candidate)}
+                    with patch.object(Path, 'resolve', side_effect=AssertionError('unexpected file access')), \
+                         patch.object(Path, 'exists', side_effect=AssertionError('unexpected file access')), \
+                         patch.object(Path, 'is_file', side_effect=AssertionError('unexpected file access')), \
+                         patch.object(Path, 'read_bytes', side_effect=AssertionError('unexpected file access')), \
+                         patch.object(Path, 'open', side_effect=AssertionError('unexpected file access')), \
+                         patch.object(Path, 'stat', side_effect=AssertionError('unexpected file access')):
+                        with self.assertRaises(installer.ConnectError):
+                            installer.windows_codex_status_artifact(native, managed, receipt)
+                    native.WindowsCredentialStore.assert_not_called()
+
     def test_host_directory_environment_is_shared_with_status(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {'CODEX_HOME': temp}):
             args = SimpleNamespace(agent='cdx', config_dir=None, base_url=None, space_id=None, agent_uuid=None)
@@ -80,6 +192,14 @@ class StatusTests(unittest.TestCase):
 
 
 class ReleaseArtifactTests(unittest.TestCase):
+    def test_optional_preview_is_not_required_by_release_verification(self):
+        preview = {'key': 'minimax-code', 'package': 'observ-minimax-code', 'preview': True}
+        with tempfile.TemporaryDirectory() as temp:
+            dist = Path(temp)
+            verify(dist, [preview], {('linux-gnu', 'x64')})
+            with self.assertRaises(FileNotFoundError):
+                verify(dist, [preview], {('linux-gnu', 'x64')}, agents=['minimax-code'])
+
     def test_missing_architecture_and_corrupt_binary_fail_release_gate(self):
         with tempfile.TemporaryDirectory() as temp:
             dist = Path(temp)

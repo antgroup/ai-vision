@@ -41,6 +41,17 @@ const readableTrace = () => ({
   },
 })
 
+class ApiBusinessError extends Error {
+  readonly code: number
+  readonly statusCode: number
+
+  constructor(code: number, statusCode: number) {
+    super("Trace API error")
+    this.code = code
+    this.statusCode = statusCode
+  }
+}
+
 async function fixture() {
   const dom = new JSDOM("<div id='root'></div>", {
     url: "https://vision.example",
@@ -101,6 +112,7 @@ async function fixture() {
       useSpace: () => ({ currentSpace: { id: spaceId } }),
     },
     "@/lib/api": {
+      ApiBusinessError,
       api: {
         post: async (url: string, body: Record<string, unknown>) => {
           requests.push({ url, body })
@@ -229,6 +241,129 @@ test("only a readable matching trace can verify the selected project", async () 
     f.setSpace("space-b")
     await f.render("useOnboardingTraceVerification")
     assert.equal(f.state().verified, false)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a capacity error retries the exact scoped Trace with a complete outline", async () => {
+  const f = await fixture()
+  try {
+    await f.render("useOnboardingTraceVerification")
+    await act(async () => f.state().setTraceId(traceId))
+    f.setDetail(async (_space, _trace, params) => {
+      if (!(params as { allowOutline?: boolean }).allowOutline)
+        throw new ApiBusinessError(3036, 413)
+      return {
+        code: 0,
+        data: {
+          ...readableTrace().data,
+          view: "outline",
+          meta: { complete: true, expectedSpanCount: 1 },
+          semantics: {
+            coverage: { billableCalls: 1, knownUsageCalls: 1 },
+            usage: { input: 100, output: 20, total: 120, observationCount: 1 },
+          },
+        },
+      }
+    })
+    await act(async () => f.state().verify())
+    assert.deepEqual(f.detailRequests, [
+      [
+        "space-a",
+        traceId,
+        { agentProduct: "langfuse", agentUuid: "project-a", detail: "1" },
+      ],
+      [
+        "space-a",
+        traceId,
+        {
+          agentProduct: "langfuse",
+          agentUuid: "project-a",
+          allowOutline: true,
+        },
+      ],
+    ])
+    assert.equal(f.state().verified, true)
+    assert.equal(f.state().report?.readState, "complete")
+    assert.equal(f.state().report?.spanCount, 1)
+    assert.deepEqual(f.state().report?.coverage, { known: 1, total: 1 })
+    assert.equal(f.state().report?.usage?.totalTokens, 120)
+    assert.deepEqual(f.requests, [
+      { url: "/spaces/space-a/agents/project-a/mark-connected", body: {} },
+    ])
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("verification rejects incomplete or foreign outline responses and does not retry access errors", async () => {
+  const f = await fixture()
+  try {
+    await f.render("useOnboardingTraceVerification")
+    await act(async () => f.state().setTraceId(traceId))
+    const outline = {
+      ...readableTrace().data,
+      view: "outline",
+      meta: { complete: true, expectedSpanCount: 1 },
+    }
+    for (const detail of [
+      { ...outline, meta: { complete: false, expectedSpanCount: 1 } },
+      { ...outline, meta: { complete: true, expectedSpanCount: 2 } },
+      { ...outline, traceId: "b".repeat(32) },
+      { ...outline, spans: [outline.spans[0], outline.spans[0]] },
+      { ...outline, view: "preview" },
+    ]) {
+      const requestsBefore = f.detailRequests.length
+      f.setDetail(async (_space, _trace, params) => {
+        if (!(params as { allowOutline?: boolean }).allowOutline)
+          throw new ApiBusinessError(3036, 413)
+        return { code: 0, data: detail }
+      })
+      await act(async () => f.state().verify())
+      assert.equal(f.detailRequests.length, requestsBefore + 2)
+      assert.equal(f.state().verified, false)
+      assert.equal(f.state().error, true)
+    }
+    const requestsBefore = f.detailRequests.length
+    f.setDetail(async () => {
+      throw new ApiBusinessError(3002, 403)
+    })
+    await act(async () => f.state().verify())
+    assert.equal(f.detailRequests.length, requestsBefore + 1)
+    assert.equal(f.state().verified, false)
+    assert.equal(f.state().error, true)
+    assert.deepEqual(f.requests, [])
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a late capacity error cannot retry or mark after changing projects", async () => {
+  const f = await fixture()
+  try {
+    await f.render("useOnboardingTraceVerification")
+    await act(async () => f.state().setTraceId(traceId))
+    let rejectDetail!: (error: Error) => void
+    f.setDetail(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectDetail = reject
+        })
+    )
+    let pending!: Promise<void>
+    await act(async () => {
+      pending = f.state().verify()
+    })
+    await f.render("useOnboardingTraceVerification", "project-b")
+    await act(async () => {
+      rejectDetail(new ApiBusinessError(3036, 413))
+      await pending
+    })
+    assert.equal(f.detailRequests.length, 1)
+    assert.equal(f.state().error, false)
+    assert.equal(f.state().verified, false)
+    assert.deepEqual(f.requests, [])
   } finally {
     await f.cleanup()
   }

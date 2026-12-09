@@ -1262,7 +1262,8 @@ Master 推送任务给 Worker 执行。
 
 ### POST /internal/notify
 
-通知 Master 有新任务需要调度。
+通知 Master 有新任务需要调度。Master 记录一次唤醒后立即响应，同一轮扫描期间收到的通知合并处理。
+响应仅确认收到通知，任务状态通过 Task API 查询。
 
 **请求体**：
 
@@ -1275,6 +1276,45 @@ Master 推送任务给 Worker 执行。
 ```json
 {"status": "noted", "task_uuid": "t-a1b2c3d4"}
 ```
+
+### POST /internal/trace-deletion/{action}
+
+The platform coordinates native Trace deletion using `prepare`,
+`validate-receipts`, `withdraw-receipts`, `withdraw`, and `release`. These
+requests require the internal service token and the same
+`org_id`, `space_id`, `agent_id`, `request_id`, and `sources` list. Each source
+contains a canonical `trace_id` and the verified, non-reusable `source_id` returned
+by SigNoz for the command.
+
+`prepare` admits the deletion and records the affected task metadata. A competing
+writer returns `409 source_busy`. Unverifiable legacy evidence or a mismatched
+receipt association returns `409 trace_not_deletable`. Before committing the
+source deletion, the platform calls `validate-receipts` to check stored Job and
+Dataset links under the prepared gate. After SigNoz confirms the commit, the
+platform calls `withdraw-receipts` to retire those selections, including when the
+original Task has expired. Each receipt request carries 1–250 `quick_run_receipts`
+entries with the exact receipt, Dataset, Job, Task, and owning Agent identities.
+The platform selects receipts using the exact frozen source bindings. AgentLens
+checks that every supplied receipt and its stored resources belong to the Agent
+in the deletion manifest before retiring any Dataset in the batch.
+
+After withdrawing the receipt batches, the platform repeats `withdraw` until
+the response is `{"status": "ok"}`. Each call retires frozen selections and
+identifiable statistics for up to 250 captured Tasks and preserves execution
+status and timestamps. `{"status": "pending"}` means more Tasks remain. AgentLens
+saves progress in the same transaction and keeps the gate closed during retries.
+`release` closes the command after withdrawal or after cancellation before the
+source commit. Task detail reports `source_data_deleted` when its content was retired.
+The diagnosis statistics API omits retired points and supplies their task IDs in
+`source_data_deleted_tasks`. A series reports retired successful tasks scheduled
+in the requested interval.
+
+Expired AgentLens writer leases are revoked only after SigNoz confirms that the
+same command holds the source gate. AgentLens checks the current writer authority
+in the transaction that publishes task counters or an exact selection. SigNoz
+checks the source gate and identity again when draining buffered evidence. A
+missing paired-store confirmation leaves the operation closed to recovery until
+the command state can be verified.
 
 ### GET /internal/config
 

@@ -184,6 +184,13 @@ Runner 跳过该 Task 中该诊断器的后续 trace。
 | `ANTCOLLECTOR_ACCESS_ID` | `""` | 未配置凭证接口时使用的 `X-Access-Id` |
 | `ANTCOLLECTOR_ACCESS_TOKEN` | `""` | 未配置凭证接口时使用的 `X-Access-Token` |
 | `ANTCOLLECTOR_FORWARD_SERVICE` | `""` | 旧认证模式的可选 `x-antmonitor-forward-service` |
+| `AIVISION_TRACE_DELETION_EPOCH` | `""` | Native Trace provenance epoch shared with the paired SigNoz deployment |
+| `SIGNOZ_INGEST_ENDPOINT` | `""` | Internal SigNoz endpoint required when a provenance epoch is configured |
+| `SIGNOZ_TRACE_DELETION_KEY` | `""` | Dedicated credential for the native Trace deletion control plane |
+
+Enable the provenance epoch after deploying the paired writer and read paths. Pause new
+deletion requests through the platform grant or admission setting. Preserve the configured
+epoch and credential while replay protection remains in service.
 
 AI Vision 网关部署示例：
 

@@ -466,6 +466,19 @@ class TraceQueryService:
             source_system_override=source_system_override,
         )
 
+    def get_skill_source_spans(
+        self, *, space: Any, user: Any, trace_id: str, span_ids: list[str], query_params: Mapping[str, Any],
+        source_system_override: str | None = None,
+    ) -> dict[str, Any]:
+        def invoke(provider, scoped_query):
+            method = getattr(provider, "get_skill_source_spans", None)
+            if method is None:
+                raise TraceProviderNotConfiguredError("Skill source lookup is not supported by this provider", 3011)
+            return method(scoped_query)
+
+        query = SpanBatchQuery(space, user, query_params, trace_id, span_ids)
+        return self._call_provider(query, "get_skill_source_spans", invoke, source_system_override=source_system_override)
+
     def list_sessions(
         self,
         *,

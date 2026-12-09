@@ -124,6 +124,7 @@ export interface JobDTO {
 }
 
 export interface TaskDTO {
+  source_data_deleted?: boolean
   quick_run?: QuickRunMetadata | null
   judge_request_summary?: JudgeRequestSummary | null
   judge_request_summary_state?: JudgeRequestSummaryState
@@ -385,6 +386,7 @@ export interface DiagnosisStatsCategoryDefinition {
 export interface DiagnosisStatsResponse {
   categories: DiagnosisStatsCategoryDefinition[]
   tasks: DiagnosisStatsTask[]
+  source_data_deleted_tasks?: string[]
 }
 
 export interface TrendPoint {
@@ -408,6 +410,7 @@ export interface OverviewTraceEvidence {
 /* ── Task (execution record) ── */
 
 export interface TaskRecord {
+  sourceDataDeleted?: boolean
   quickRun?: QuickRunMetadata | null
   judgeRequestSummary?: JudgeRequestSummary | null
   judgeRequestSummaryState?: JudgeRequestSummaryState

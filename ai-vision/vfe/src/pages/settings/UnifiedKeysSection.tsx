@@ -2,10 +2,18 @@ import { writeClipboardText } from "@/lib/clipboard"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
-import { Check, Copy, Eye, KeyRound, Plus, Trash2 } from "lucide-react"
+import {
+  Check,
+  Copy,
+  Eye,
+  KeyRound,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react"
 import { toast } from "sonner"
 
-import { api } from "@/lib/api"
+import { ApiBusinessError, api } from "@/lib/api"
 import { useSpace } from "@/contexts/SpaceContext"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -57,6 +65,7 @@ interface SpaceKeyCreateResponse {
 interface UnifiedKeysSectionProps {
   writeKey?: CredentialInfo | null
   readKey?: CredentialInfo | null
+  canCreateKey?: boolean
   canManageKey?: boolean
   canRevealKey?: boolean
   onReveal?: (credentialId: number, title: string) => void
@@ -64,9 +73,29 @@ interface UnifiedKeysSectionProps {
   copyState?: string | null
 }
 
+function regenerateErrorKey(code?: number | string) {
+  switch (Number(code)) {
+    case 3001:
+      return "spaceSettings.keys.regenerateSpaceNotFound"
+    case 3002:
+      return "spaceSettings.keys.regenerateSpaceAccessLost"
+    case 3020:
+      return "spaceSettings.keys.adminOperateOnly"
+    case 3021:
+      return "spaceSettings.keys.credentialNotFound"
+    case 3022:
+      return "spaceSettings.keys.regenerateProviderFailed"
+    case 3023:
+      return "spaceSettings.keys.regenerateRevocationPending"
+    default:
+      return "spaceSettings.keys.regenerateFailed"
+  }
+}
+
 export default function UnifiedKeysSection({
   writeKey,
   readKey,
+  canCreateKey,
   canManageKey = false,
   canRevealKey = false,
   onReveal,
@@ -77,12 +106,17 @@ export default function UnifiedKeysSection({
   const { currentSpace } = useSpace()
   const queryClient = useQueryClient()
   const spaceId = currentSpace?.id ?? ""
+  const canCreateSpaceKey = canCreateKey ?? canManageKey
 
   const [createOpen, setCreateOpen] = useState(false)
   const [keyName, setKeyName] = useState("")
   const [createdKey, setCreatedKey] = useState<string | null>(null)
   const [copiedKey, setCopiedKey] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<SpaceKeyItem | null>(null)
+  const [regenerateTarget, setRegenerateTarget] = useState<{
+    credentialId: number
+    label: string
+  } | null>(null)
   const [copying, setCopying] = useState<string | null>(null)
 
   const { data, isLoading, isError, refetch } = useQuery({
@@ -176,6 +210,7 @@ export default function UnifiedKeysSection({
   const deleteMutation = useMutation({
     mutationFn: (id: number) =>
       api.delete<{ code: number }>(`/spaces/${spaceId}/space-keys/${id}`),
+    networkMode: "always",
     onSuccess: (res) => {
       if (res.code === 0) {
         toast.success(t("spaceSettings.keys.deleted"))
@@ -185,10 +220,36 @@ export default function UnifiedKeysSection({
         toast.error(t("spaceSettings.keys.deleteFailed"))
       }
     },
-    onError: (err) =>
-      toast.error(
-        extractServerMessage(err) || t("spaceSettings.keys.deleteFailed")
-      ),
+    onError: () => toast.error(t("spaceSettings.keys.deleteFailed")),
+  })
+
+  const regenerateMutation = useMutation({
+    mutationFn: ({ credentialId }: { credentialId: number }) =>
+      api.post<{
+        code: number
+        data?: RevealedCredential
+      }>(`/spaces/${spaceId}/credentials/${credentialId}/regenerate`),
+    onSuccess: (response) => {
+      if (response.code === 0 && response.data) {
+        setRegenerateTarget(null)
+        toast.success(t("spaceSettings.keys.regenerated"))
+        queryClient.invalidateQueries({ queryKey: ["settings", spaceId] })
+        queryClient.invalidateQueries({ queryKey: ["space-keys", spaceId] })
+      } else {
+        toast.error(t(regenerateErrorKey(response.code)))
+      }
+    },
+    onError: (err) => {
+      const code = err instanceof ApiBusinessError ? err.code : undefined
+      if (Number(code) === 3023) {
+        setRegenerateTarget(null)
+        queryClient.invalidateQueries({ queryKey: ["settings", spaceId] })
+        queryClient.invalidateQueries({ queryKey: ["space-keys", spaceId] })
+        toast.warning(t("spaceSettings.keys.regenerateRevocationPending"))
+        return
+      }
+      toast.error(t(regenerateErrorKey(code)))
+    },
   })
 
   const handleCopyCredential = async (
@@ -219,7 +280,7 @@ export default function UnifiedKeysSection({
   }
 
   const handleCreate = () => {
-    if (!canManageKey) return
+    if (!canCreateSpaceKey) return
     createMutation.mutate(keyName)
   }
 
@@ -271,7 +332,7 @@ export default function UnifiedKeysSection({
                   <span>
                     <Button
                       size="sm"
-                      disabled={!canManageKey}
+                      disabled={!canCreateSpaceKey}
                       onClick={() => {
                         setCreatedKey(null)
                         setKeyName("")
@@ -283,7 +344,7 @@ export default function UnifiedKeysSection({
                     </Button>
                   </span>
                 </TooltipTrigger>
-                {!canManageKey && (
+                {!canCreateSpaceKey && (
                   <TooltipContent>
                     <p>{t("spaceSettings.keys.adminCreateOnly")}</p>
                   </TooltipContent>
@@ -367,6 +428,20 @@ export default function UnifiedKeysSection({
                           >
                             <Eye className="mr-1 size-3" />
                             {t("spaceSettings.keys.reveal")}
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 rounded-full px-3 text-xs font-normal"
+                            onClick={() =>
+                              setRegenerateTarget({
+                                credentialId: credential.id,
+                                label,
+                              })
+                            }
+                          >
+                            <RefreshCw className="mr-1 size-3" />
+                            {t("spaceSettings.keys.regenerate")}
                           </Button>
                           <Button
                             variant="ghost"
@@ -514,7 +589,7 @@ export default function UnifiedKeysSection({
 
       {/* Create dialog */}
       <Dialog
-        open={createOpen && canManageKey}
+        open={createOpen && canCreateSpaceKey}
         onOpenChange={(open) => !open && handleCloseCreate()}
       >
         <DialogContent size="form">
@@ -573,7 +648,7 @@ export default function UnifiedKeysSection({
                 </Button>
                 <Button
                   onClick={handleCreate}
-                  disabled={!canManageKey || createMutation.isPending}
+                  disabled={!canCreateSpaceKey || createMutation.isPending}
                 >
                   {createMutation.isPending
                     ? t("spaceSettings.keys.creating")
@@ -588,7 +663,11 @@ export default function UnifiedKeysSection({
       {/* Delete confirmation */}
       <AlertDialog
         open={!!deleteTarget && canManageKey}
-        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        onOpenChange={(open) => {
+          if (!open && !deleteMutation.isPending) {
+            setDeleteTarget(null)
+          }
+        }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -602,19 +681,66 @@ export default function UnifiedKeysSection({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleteMutation.isPending}>
+              {t("common.cancel")}
+            </AlertDialogCancel>
             <AlertDialogAction
               className="text-destructive-foreground bg-destructive hover:bg-destructive/90"
-              onClick={() =>
-                canManageKey &&
-                deleteTarget &&
-                deleteMutation.mutate(deleteTarget.id)
-              }
+              onClick={(event) => {
+                event.preventDefault()
+                if (canManageKey && deleteTarget) {
+                  deleteMutation.mutate(deleteTarget.id)
+                }
+              }}
               disabled={!canManageKey || deleteMutation.isPending}
             >
               {deleteMutation.isPending
                 ? t("spaceSettings.keys.deleting")
                 : t("spaceSettings.keys.confirmDelete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Regenerate confirmation */}
+      <AlertDialog
+        open={!!regenerateTarget && canRevealKey}
+        onOpenChange={(open) => {
+          if (!open && !regenerateMutation.isPending) {
+            setRegenerateTarget(null)
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("spaceSettings.keys.regenerateTitle")}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("spaceSettings.keys.regenerateDescription", {
+                scope: regenerateTarget?.label,
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={regenerateMutation.isPending}>
+              {t("common.cancel")}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className="text-destructive-foreground bg-destructive hover:bg-destructive/90"
+              onClick={(event) => {
+                event.preventDefault()
+                if (regenerateTarget) {
+                  regenerateMutation.mutate({
+                    credentialId: regenerateTarget.credentialId,
+                  })
+                }
+              }}
+              disabled={regenerateMutation.isPending}
+            >
+              {regenerateMutation.isPending
+                ? t("spaceSettings.keys.regenerating")
+                : t("spaceSettings.keys.regenerate")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

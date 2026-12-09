@@ -123,6 +123,11 @@ export interface EventCommandExecuted {
   };
 }
 
+export interface EventSkillLoaded {
+  type: 'observ-opencode.skill.loaded';
+  properties: { sessionID: string; name: string; callId: string; timestamp: number };
+}
+
 export interface EventSessionError {
   type: 'session.error';
   properties: {
@@ -145,6 +150,7 @@ export type Event =
   | EventMessageUpdated
   | EventMessagePartUpdated
   | EventCommandExecuted
+  | EventSkillLoaded
   | EventSessionError
   | EventSessionCompacted
   | { type: string; properties: unknown };
@@ -178,6 +184,7 @@ export interface SubagentInvocation {
 export interface PendingCommandInvocation {
   name: string;
   arguments?: string;
+  completionMessageId?: string;
   startedAt: number;
   sequence: number;
   turnId?: string;
@@ -205,8 +212,8 @@ export interface SessionState {
   commandSequence: number;
   /** Command start hooks waiting for their matching command.executed event. */
   pendingCommands: PendingCommandInvocation[];
-  /** Deduplicate repeated command.executed callbacks that carry a message ID. */
-  completedCommandCallIds: Set<string>;
+  /** Deduplicate completed Skill signals with a stable invocation ID. */
+  completedSkillCallIds: Set<string>;
   /** session_start log is emitted once after first turn span exists so logs have trace/span correlation */
   sessionStartEmitted: boolean;
   /** Last real turn whose session_end was emitted; duplicate idle is idempotent. */

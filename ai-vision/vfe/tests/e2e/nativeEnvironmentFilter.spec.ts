@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import type { NativeTraceListItem } from "../../src/components/traces-otel/types"
 import { mcpPage, prepare, uiText } from "./traceLabs.fixtures"
 
@@ -203,6 +203,20 @@ async function openFacet(
   return picker
 }
 
+async function closeFacet(page: Page, picker: Locator) {
+  // Radix restores focus after the closing layer unmounts. Until then it still
+  // handles Escape, even though its trigger already reports aria-expanded=false.
+  await page.keyboard.press("Escape")
+  await expect(picker).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(
+    page.getByRole("button", {
+      name: uiText("en-US", "traceFilters.more"),
+      exact: true,
+    })
+  ).toBeFocused()
+}
+
 for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
   for (const theme of ["light", "dark"] as const) {
     test(`${language} ${theme}: native list canonical usage and scoped environment lifecycle`, async ({
@@ -218,9 +232,12 @@ for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
         )
       const subtotal = uiText(
         language,
-        "metrics.framework.knownSubtotal"
+        "metrics.framework.knownSubtotal_other"
       ).replace("{{tokens}}", "120")
       const coverage = uiText(language, "nativeSpanUsage.reportedCalls_other")
+        .replace("{{reported}}", "10")
+        .replace("{{total}}", "11")
+      const partial = uiText(language, "nativeSpanUsage.partialCoverage")
         .replace("{{reported}}", "10")
         .replace("{{total}}", "11")
       if (theme === "dark")
@@ -229,8 +246,9 @@ for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
       await expect(
         fixture.row.getByRole("cell", { name: "local", exact: true })
       ).toBeVisible()
-      await expect(fixture.row).toContainText(subtotal)
-      await expect(fixture.row).toContainText(coverage)
+      await expect(fixture.row).toContainText(partial)
+      await expect(fixture.row).not.toContainText(coverage)
+      await expect(fixture.row).not.toContainText(subtotal)
       await expect(fixture.row).not.toContainText("prod")
       await expect(fixture.row).not.toContainText("999")
       await expect(fixture.row.locator("[data-cost-summary]")).toHaveCount(0)
@@ -238,14 +256,24 @@ for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
       expect(
         await fixture.row
           .getByRole("cell")
-          .filter({ hasText: subtotal })
+          .filter({ hasText: partial })
           .evaluate((element) => element.clientWidth)
-      ).toBeGreaterThanOrEqual(224)
+      ).toBeGreaterThanOrEqual(128)
       expect(
         await fixture.row.evaluate(
           (element) => element.getBoundingClientRect().height
         )
       ).toBeLessThan(200)
+      await fixture.row
+        .getByRole("button", {
+          name: uiText(language, "nativeSpanUsage.breakdown"),
+        })
+        .focus()
+      const usageDetails = page.locator('[data-slot="tooltip-content"]')
+      await expect(usageDetails).toContainText(subtotal)
+      await expect(usageDetails).toContainText(coverage)
+      await page.keyboard.press("Escape")
+      await expect(usageDetails).toBeHidden()
       expect(fixture.facets).toHaveLength(0)
       const initialList = fixture.lists.at(-1)!
       expect(initialList.fields).not.toContain("costCoverage")
@@ -319,7 +347,9 @@ test("lazy environment failures remain visible and retry within the same scope",
   )
   expect(fixture.facets).toHaveLength(1)
   expectScopedFacetRequest(fixture.facets[0], fixture.lists.at(-1)!)
-  await expect(fixture.row).toContainText("Known subtotal: 120 tokens")
+  await expect(fixture.row).toContainText(
+    /120 tokens.*Known subtotal.*10\/11 reported/
+  )
   await page.screenshot({
     animations: "disabled",
     path: testInfo.outputPath("native-environment-error.png"),
@@ -352,10 +382,9 @@ for (const [dimension, value] of [
   }) => {
     const fixture = await tracePage(page)
     const option = page.getByRole("option", { name: new RegExp(`^${value}`) })
-    await openFacet(page, dimension)
+    const picker = await openFacet(page, dimension)
     await expect(option).toContainText("(1)")
-    await page.keyboard.press("Escape")
-    await page.keyboard.press("Escape")
+    await closeFacet(page, picker)
     const listCount = fixture.lists.length
     await page
       .getByRole("button", {
@@ -379,8 +408,7 @@ for (const [dimension, value] of [
       const started = page.waitForRequest(facetsUrl)
       await openFacet(page, dimension)
       await started
-      await page.keyboard.press("Escape")
-      await page.keyboard.press("Escape")
+      await closeFacet(page, picker)
       // The preset picker replaces its history entry. Keep the fixed range for Back.
       await page.evaluate(() =>
         history.pushState(history.state, "", location.href)
@@ -434,13 +462,34 @@ for (const [dimension, value] of [
       })
       await search.fill(value.slice(0, 2))
       const initialLists = fixture.lists.length
-      await page.clock.fastForward(30_000)
+      const listsUrl = "**/api/v1/spaces/space-a/signoz/traces/list"
+      const releaseList = Promise.withResolvers<void>()
+      await page.route(
+        listsUrl,
+        async (route) => {
+          await releaseList.promise
+          await route.fallback()
+        },
+        { times: 1 }
+      )
+      try {
+        const refreshingList = page.waitForRequest(listsUrl)
+        await page.clock.fastForward(30_000)
+        await refreshingList
+        await expect(picker).toHaveAttribute("aria-expanded", "true")
+        await expect(option).toHaveCount(0)
+        await expect(search).toHaveValue(value.slice(0, 2))
+        await expect(search).toBeFocused()
+        expect(fixture.facets).toHaveLength(1)
+      } finally {
+        releaseList.resolve()
+      }
       await expect
         .poll(() => fixture.lists.length)
         .toBeGreaterThan(initialLists)
       await expect(picker).toHaveAttribute("aria-expanded", "true")
       await expect.poll(() => fixture.facets.length).toBe(2)
-      await expect(option).toContainText("2")
+      await expect(option).toContainText("(2)")
       expect(fixture.facets[1].to).toBe(fixture.lists.at(-1)?.to)
       if (range === "rolling")
         expect(fixture.facets[1].to).not.toBe(fixture.facets[0].to)

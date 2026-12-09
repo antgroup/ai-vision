@@ -72,6 +72,7 @@ function setup(sourceSpans = spans, runEffects = false) {
     },
     useMemo: (fn: () => unknown) => fn(),
     useCallback: (fn: unknown) => fn,
+    useLayoutEffect: () => {},
     useEffect(effect: () => unknown, deps?: readonly unknown[]) {
       const index = effectCursor++
       const previous = dependencies[index]
@@ -83,6 +84,7 @@ function setup(sourceSpans = spans, runEffects = false) {
         effects.push(effect)
     },
     useRef: () => ({ current: null }),
+    useId: () => "fixture-trace-detail-read",
   }
   const h = nativeUiHarness({
     react,

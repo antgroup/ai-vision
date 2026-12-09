@@ -1,4 +1,7 @@
+import hashlib
+import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -9,7 +12,7 @@ from unittest.mock import patch
 
 from test_onboarding import installer
 from onboarding_test_helpers import executable_fixture
-from verify_plugin_dist import verify_glibc, verify_native
+from verify_plugin_dist import verify, verify_glibc, verify_native
 
 
 class BinaryRuntimeTests(unittest.TestCase):
@@ -73,6 +76,38 @@ class BinaryRuntimeTests(unittest.TestCase):
             self.assertEqual(run.call_args.kwargs['timeout'], 10)
             self.assertEqual(run.call_args.kwargs['stdin'], subprocess.DEVNULL)
             self.assertNotIn('secret-example', str(error.exception))
+
+
+class WindowsHookReleaseTests(unittest.TestCase):
+    def test_manifest_requires_a_windows_x64_pe32_plus_hook(self):
+        with tempfile.TemporaryDirectory() as temp:
+            dist = Path(temp)
+            target = ('windows', 'x64')
+            catalog = [{'key': 'codex', 'binary': 'cdxhooks'}]
+            version = '0.3.18'
+            root = dist / 'codex' / version
+            root.mkdir(parents=True)
+            artifact = root / 'cdxhooks-0.3.18-windows-x64.exe'
+            dos = b'MZ' + bytes(58) + struct.pack('<I', 64)
+            options = struct.pack('<H', 0x020b) + bytes(110)
+            for machine, target_filename, valid in (
+                (0x8664, 'cdxhooks.exe', True),
+                (0xaa64, 'cdxhooks.exe', False),
+                (0x8664, 'cdxhooks', False),
+            ):
+                with self.subTest(machine=machine, target_filename=target_filename):
+                    coff = struct.pack('<HHIIIHH', machine, 1, 0, 0, 0, len(options), 0)
+                    artifact.write_bytes(dos + b'PE\0\0' + coff + options)
+                    (root.parent / 'latest.json').write_text(json.dumps({'version': version, 'downloads': [{
+                        'filename': artifact.name, 'platform': target[0], 'arch': target[1],
+                        'target_filename': target_filename,
+                        'sha256': hashlib.sha256(artifact.read_bytes()).hexdigest(),
+                    }]}))
+                    if valid:
+                        verify(dist, catalog, {target})
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'platform/architecture'):
+                            verify(dist, catalog, {target})
 
 
 class GlibcReleaseTests(unittest.TestCase):

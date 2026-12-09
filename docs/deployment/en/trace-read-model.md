@@ -80,11 +80,15 @@ Total Token thresholds, including zero, require known billable usage. Missing us
 | `meta.queryMode=read_model` | Verified indexed page. |
 | `meta.queryMode=hybrid_snapshot` | Complete snapshot combines clean summaries and raw data. |
 | `meta.queryMode=raw_snapshot` | Complete snapshot uses raw Spans. |
+| `meta.queryMode=streamed_session_recovery` | An automatic canonical Session read exceeded the ordinary window response budget and recovered from a bounded stream of complete Traces. |
+| `meta.queryMode=selected_trace_batches` | Explicit `purpose=session_members` recovery assembled from bounded `trace_id` chunks (`queryContract=native-session-member-traces-v1`, `singleSnapshot=false`). |
 | `meta.sessionPageSummaryStrategy=batch` | Standard bounded Session summary batch. |
 | `meta.sessionTokenQueryStrategy=generated_columns` | Verified standard stored Token values. |
 | `meta.readModel.reason` | Why an indexed page was unavailable; it does not imply a failed complete fallback. |
 
-Counts, filters, facets and ordering inside a response share one storage snapshot. Separate requests can observe later completed revisions. Authentication failures, malformed successful responses and transport failures remain visible errors.
+Counts, filters, facets and ordering inside a generic single-snapshot response share one storage snapshot. Explicit `purpose=session_members` batch recovery reads bounded member chunks independently (`singleSnapshot=false`) and never reports `queryMode=storage`. Separate requests can observe later completed revisions. Authentication failures, malformed successful responses and transport failures remain visible errors.
+
+Streaming Session recovery requires a SigNoz data backend that supports `GET /api/v1/ai-vision/traces/read-model/sessions/recovery`. This path is used only after a capacity error in `auto` mode. It retains the original bounds and scope in one repeatable-read transaction. For known Session IDs, the storage engine selects candidate Traces using the supported Session attributes and each candidate's full span set. The application computes exact membership and validates the final record before returning results. Response-size, span, trace and deadline limits still apply. Older data backends retain the original capacity response, so upgrade the data backend to enable recovery.
 
 ## Recovery order
 

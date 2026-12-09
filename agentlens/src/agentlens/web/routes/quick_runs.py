@@ -18,8 +18,15 @@ from agentlens.service.quick_runs import (
     task_context,
     validate_plan_current,
 )
+from agentlens.service.trace_deletion import NativeTraceDeletion
 from agentlens.service.trace_run_history import trace_run_history
-from agentlens.web.deps import SessionDep, SettingsDep, get_record_store, get_trace_store
+from agentlens.web.deps import (
+    SessionDep,
+    SettingsDep,
+    get_native_trace_deletion,
+    get_record_store,
+    get_trace_store,
+)
 from agentlens.web.routes.diagnoser import TableDep, ensure_diagnoser_presets
 from agentlens.web.schemas.common import LocalDateTime
 from agentlens.web.schemas.diagnosis_record import record_detail_out
@@ -27,6 +34,7 @@ from agentlens.web.schemas.diagnosis_record import record_detail_out
 router = APIRouter(prefix="/api/v1/quick-runs", tags=["quick-runs"])
 diagnosis_runs_router = APIRouter(prefix="/api/v1/runs", tags=["diagnosis-runs"])
 TraceDep = Annotated[TraceStore, Depends(get_trace_store)]
+DeletionDep = Annotated[NativeTraceDeletion | None, Depends(get_native_trace_deletion)]
 _task_start_time = TypeAdapter(LocalDateTime | None)
 
 
@@ -86,8 +94,10 @@ def saved_choices(
 
 
 @diagnosis_runs_router.post("/preflight")
-def saved_check(payload: SavedPreflightInput, session: SessionDep, traces: TraceDep):
-    return preflight(session, traces, payload.model_dump())
+def saved_check(
+    payload: SavedPreflightInput, session: SessionDep, traces: TraceDep, deletion: DeletionDep
+):
+    return preflight(session, traces, payload.model_dump(), deletion)
 
 
 @router.get("/catalog")
@@ -96,8 +106,8 @@ def catalog():
 
 
 @router.post("/preflight")
-def check(payload: PreflightInput, session: SessionDep, traces: TraceDep):
-    return preflight(session, traces, payload.model_dump(exclude_none=True))
+def check(payload: PreflightInput, session: SessionDep, traces: TraceDep, deletion: DeletionDep):
+    return preflight(session, traces, payload.model_dump(exclude_none=True), deletion)
 
 
 class TaskSchedulesInput(BaseModel):
@@ -129,8 +139,10 @@ class AcceptedRun(BaseModel):
 
 @router.post("")
 @diagnosis_runs_router.post("")
-def create(payload: RunInput, session: SessionDep, traces: TraceDep) -> AcceptedRun:
-    result = run_quick(session, traces, payload.model_dump())
+def create(
+    payload: RunInput, session: SessionDep, traces: TraceDep, deletion: DeletionDep
+) -> AcceptedRun:
+    result = run_quick(session, traces, payload.model_dump(), deletion)
     scheduled_at = _task_schedules(session, [result["task_uuid"]]).get(result["task_uuid"])
     if scheduled_at is None:
         raise NotFound("QUICK_RESOURCE_EXPIRED")
@@ -151,8 +163,8 @@ class ValidateInput(BaseModel):
 
 @router.post("/validate")
 @diagnosis_runs_router.post("/validate")
-def validate(payload: ValidateInput, session: SessionDep, traces: TraceDep):
-    validate_plan_current(session, traces, payload.plan)
+def validate(payload: ValidateInput, session: SessionDep, traces: TraceDep, deletion: DeletionDep):
+    validate_plan_current(session, traces, payload.plan, deletion)
     return {"valid": True}
 
 

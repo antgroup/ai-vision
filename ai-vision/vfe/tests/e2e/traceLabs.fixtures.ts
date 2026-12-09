@@ -4,6 +4,7 @@ import type {
   NativeTraceDetailResponse,
   OTelSpan,
 } from "../../src/components/traces-otel/types"
+import { localVersionObservation } from "./version.fixtures"
 
 const uiResources = Object.fromEntries(
   ["zh-CN", "en-US", "ja-JP"].map((locale) => [
@@ -26,6 +27,30 @@ export function uiText(language: string, key: string): string {
   if (typeof value !== "string")
     throw new Error(`Missing UI label: ${language} ${key}`)
   return value
+}
+
+export async function dismissSessionOnUrlUpdate(page: Page, sessionId: string) {
+  await page.evaluate((sessionId) => {
+    const replaceState = history.replaceState
+    history.replaceState = function (data, unused, url) {
+      replaceState.call(this, data, unused, url)
+      if (new URLSearchParams(location.search).get("sessionId") !== sessionId)
+        return
+      history.replaceState = replaceState
+      // Close before React Router commits the location written by this call.
+      queueMicrotask(() => {
+        const dismissed = !document.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+            cancelable: true,
+          })
+        )
+        if (dismissed)
+          document.documentElement.dataset.sessionEscapeHandled = "true"
+      })
+    }
+  }, sessionId)
 }
 
 const time = (ms: number) => new Date(Date.UTC(2026, 9, 16) + ms).toISOString()
@@ -259,6 +284,8 @@ export async function mcpPage(
         body: request.postDataJSON(),
         csrf: request.headers()["x-csrftoken"],
       })
+    if (path === "/api/v1/version" && method === "GET")
+      return ok(localVersionObservation)
     if (path === "/api/v1/auth/me" || path === "/api/v1/user/me")
       return ok({
         user_uuid: "reviewer",

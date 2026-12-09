@@ -674,6 +674,55 @@ class TraceUsageSemanticsTests(unittest.TestCase):
         self.assertEqual(result["cost"]["total"], "0.04")
         self.assertEqual(result["cost"]["source"], "reported")
 
+    def test_mixed_reported_cost_counts_each_direction_once(self):
+        cases = (
+            ({"input": "0.01"}, {"output_cost": "0.03"}, "0.04"),
+            ({"output_cost": "0.03"}, {"input_cost": "0.01"}, "0.04"),
+            ({"input": "0.01", "input_cache_read": "0.002", "request_fee": "0.004"},
+             {"output_cost": "0.03"}, "0.046"),
+            ({"input_cache_read": "0.002", "output": "0.03"}, {"input_cost": "0.01"}, "0.04"),
+            ({"input": "0.01", "output_reasoning": "0.002"}, {"output_cost": "0.03"}, "0.04"),
+            ({"input": "0.01", "output": "0.03", "request_fee": "0.004"},
+             {"input_cost": "1", "output_cost": "2"}, "0.044"),
+            ({"input": "0.01", "total": "0"}, {"output_cost": "0.03"}, "0"),
+            ({"input": "0.01"}, {"output_cost": "0.03", "total_cost": "0"}, "0"),
+        )
+        for details, otel, expected in cases:
+            with self.subTest(details=details, otel=otel):
+                cost = normalize_usage({
+                    "langfuse.observation.cost_details": json.dumps(details),
+                    **{f"gen_ai.usage.{key}": value for key, value in otel.items()},
+                })["cost"]
+                self.assertEqual(cost["total"], expected)
+                self.assertEqual(cost["source"], "reported")
+                self.assertEqual(cost["details"], details)
+
+    def test_otel_cost_does_not_count_langfuse_sub_buckets_twice(self):
+        for direction, other, bucket in (
+            ("input", "output", "cached_tokens"),
+            ("input", "output", "input_cached_tokens"),
+            ("input", "output", "input_audio"),
+            ("output", "input", "output_reasoning_tokens"),
+            ("output", "input", "output_audio"),
+        ):
+            with self.subTest(bucket=bucket):
+                cost = normalize_usage({
+                    "langfuse.observation.cost_details": {bucket: "0.005", other: "0.01"},
+                    f"gen_ai.usage.{direction}_cost": "0.03",
+                })["cost"]
+                self.assertEqual(cost["total"], "0.04")
+                self.assertEqual(cost["details"][bucket], "0.005")
+
+    def test_mixed_subscription_cost_remains_reported_evidence(self):
+        cost = normalize_usage({
+            "langfuse.observation.cost_details": {"input": "0.01"},
+            "gen_ai.usage.output_cost": "0.03",
+            "aivision.billing.mode": "subscription",
+        })["cost"]
+        self.assertIsNone(cost["total"])
+        self.assertEqual(cost["reason"], "subscription_billing")
+        self.assertEqual(cost["reportedCost"]["total"], "0.04")
+
     def test_price_version_is_selected_at_observation_time(self):
         common = {
             "model": "m",

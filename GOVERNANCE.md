@@ -36,7 +36,7 @@ Record confirmations only after the people involved consent to the responsibilit
 
 ## Contributions and decisions
 
-- Submit focused PRs for routine fixes, tests, and documentation. Follow the [contribution guide](CONTRIBUTING.md#branches-and-prs) for the current PR target.
+- Submit focused PRs for routine fixes, refactors, tests, and documentation. When triaging a refactor, identify the behavior callers rely on. During review, check that the change preserves it. Follow the [contribution guide](CONTRIBUTING.md#branches-and-prs) for the current PR target, classification, and naming.
 - Before merging, obtain review from at least one relevant maintainer other than the author, using [REVIEW.md](REVIEW.md). For changes spanning components, ask the relevant maintainers to confirm interfaces and impact. One person may review multiple components they understand. Existing maintainers arrange suitable reviewers.
 - Authors provide validation, results, and unverified scope that correspond to the change. Visible UI changes need real screenshots; interaction changes need behavioral assertions or a recording. The contribution guide defines when each applies.
 - Align on cross-component protocols, public compatibility commitments, major architecture changes, or governance changes through an issue or RFC before implementation. Record the decision maker, rationale, scope, and effective conditions in the PR or discussion. Routine changes do not require an RFC.
@@ -48,11 +48,24 @@ CI results are part of the review evidence. A complete PR description, passing c
 
 Each release PR or release record identifies its lead, scope, actual version and artifacts, validation results, and known limitations. Another relevant maintainer must confirm the release. If evidence is insufficient, reduce scope that has not yet been promised or postpone the release. Dates and version numbers do not replace acceptance checks.
 
-Each product version has one GitHub Release body. Stable release notes use English and Simplified Chinese, following the [documentation language policy](CONTRIBUTING.md#documentation-language), and cover user-visible changes, affected components, upgrade considerations, known issues, and one shared contributor section. Follow the [credit guidelines](CONTRIBUTING.md#recognition-and-release-credits) for evidence-based recognition of code and non-code contributions. Independently released SDKs and plugins retain their own versions and changelogs. Future product versioning, Gitflow, and daily-build plans are in [RFC 0002](docs/rfcs/0002-versioning-and-releases.md), subject to separate acceptance and implementation.
+Each product version has one GitHub Release body. Stable release notes use English and Simplified Chinese, following the [documentation language policy](CONTRIBUTING.md#documentation-language), and cover user-visible changes, affected components, upgrade considerations, known issues, and one shared contributor section. Follow the [credit guidelines](CONTRIBUTING.md#recognition-and-release-credits) for evidence-based recognition of code and non-code contributions. Independently released SDKs and plugins retain their own versions and changelogs. [RFC 0002](docs/rfcs/0002-versioning-and-releases.md) records broader versioning, Gitflow, and Daily build proposals, subject to separate acceptance and implementation.
 
 Issue handling should state the next step and responsible scope. Link fixes to their PRs, validation, and the version containing them. When closing an issue, distinguish what maintainers have verified from environments still awaiting user confirmation. Explain why a request is declined or when it could be reopened.
 
 Follow the [Code of Conduct](CODE_OF_CONDUCT.md) in project collaboration. Use the [security reporting guide](SECURITY.md) for vulnerabilities. Both follow this working agreement's acceptance conditions. Private report handlers and contact routes remain pending confirmation above; these documents do not activate a service or appoint recipients. Keep incident details, credentials, and exploit information out of public issues and PRs.
+
+### Tick-tock release cadence
+
+Ant AI Vision follows an Intel-inspired tick-tock cadence for product minor releases. The middle number (`Regular`) in `Proud.Regular.Fix` determines the phase.
+
+- **Tick.** Even-numbered minor releases, such as `0.8.0`, introduce major features.
+- **Tock.** Odd-numbered minor releases refine the preceding even-numbered release line with fixes, stability improvements, and small enhancements. For example, `0.7.0` builds on the `0.6` series.
+
+A patch release such as `0.6.1` increments `Fix` within the same minor line. The cadence advances with the next minor release.
+
+Track planned scope and target dates in [GitHub milestones](https://github.com/antgroup/ai-vision/milestones). Assign concrete standalone issues and sub-issues that can be delivered independently. Keep parent trackers and RFC proposals outside release milestones. Link implementation PRs to the issues they address, following the [contribution guide](CONTRIBUTING.md#create-an-issue-or-pr). Milestone dates are targets subject to the release acceptance checks above.
+
+Refresh the current stable release and next two milestone references across all README editions when release plans change or a new stable release is published.
 
 ## Project Members
 
@@ -83,6 +96,7 @@ Add one entry per approved Member with their GitHub handle, agreed area, effecti
 | Member | Agreed responsibilities | Effective date | Nomination record |
 |---|---|---|---|
 | [@knqiufan](https://github.com/knqiufan) | Web platform: triage user-reported issues and verify fixes against the original reports. | 2026-12-01 | [Approval](https://github.com/antgroup/ai-vision/issues/111#issuecomment-7298394546), [recommendation](https://github.com/antgroup/ai-vision/issues/111#issuecomment-7297688153) |
+| [@XiaoFeiASK](https://github.com/XiaoFeiASK) | Web platform: triage user-reported issues and verify fixes against the original reports, initially in Trace views and Space settings. | 2026-12-08 | [Approval](https://github.com/antgroup/ai-vision/issues/253#issuecomment-7515725888), [sponsorship](https://github.com/antgroup/ai-vision/issues/253#issuecomment-7515451425) |
 
 ## Contributor growth and future governance
 

@@ -48,6 +48,7 @@ function setup({
   const notices: string[] = []
   const react = {
     ...require("react"),
+    useId: () => "fixture-trace-list-read",
     useState(initial: unknown) {
       const index = cursor++
       if (!(index in slots))
@@ -995,7 +996,7 @@ test("detail quick check uses the displayed trace instead of list selection", ()
   ])
 })
 
-test("quick result source navigation preserves an old off-page trace timestamp", () => {
+test("quick result source navigation preserves an off-page trace timestamp and target span", () => {
   const h = setup({ traceCount: 1, agentUuid: "agent" })
   const calls: unknown[][] = []
   const onTraceSelect = (...args: unknown[]) => calls.push(args)
@@ -1013,5 +1014,9 @@ test("quick result source navigation preserves an old off-page trace timestamp",
   assert.deepEqual(calls.at(-1), [
     "old-off-page",
     Date.parse("2026-10-01T01:02:03Z"),
+    undefined,
+    undefined,
+    "source-step",
+    {},
   ])
 })

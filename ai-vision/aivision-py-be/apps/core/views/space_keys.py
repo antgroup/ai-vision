@@ -1,6 +1,7 @@
 import logging
 
 from django.utils import timezone
+from django.db import transaction
 from rest_framework.views import APIView
 
 from ..models import SpaceKey
@@ -11,6 +12,7 @@ from ..permissions.constants import (
 )
 from ..permissions.space import require_space_permission
 from ..serializers import SpaceKeyCreateSerializer, SpaceKeyListSerializer
+from ..services.agent_installation import active_ingest_agents
 from ..services.space_key_policy import (
     atomic_space_key_creation,
     key_count_exceeded,
@@ -95,6 +97,7 @@ class SpaceKeyDetailView(APIView):
     DELETE /api/v1/spaces/{space_id}/space-keys/{key_id} — soft delete
     """
 
+    @transaction.atomic
     def put(self, request, space_id, key_id):
         ctx = require_space_permission(
             user=request.user, space_id=space_id, permission=SPACE_KEY_MANAGE
@@ -102,19 +105,39 @@ class SpaceKeyDetailView(APIView):
         space = ctx.space
 
         try:
-            space_key = SpaceKey.objects.get(id=key_id, space=space)
+            space_key = SpaceKey.objects.select_for_update().get(id=key_id, space=space)
         except SpaceKey.DoesNotExist:
             return error_response("Space Key not found", 3032)
 
+        delete_agents = request.data.get("trace_delete_agent_uuids")
+        fields = []
+        if "trace_delete_agent_uuids" in request.data:
+            if not isinstance(delete_agents, list) or len(delete_agents) > 1000 or any(
+                not isinstance(agent_id, str) or not 1 <= len(agent_id) <= 36
+                for agent_id in delete_agents
+            ):
+                return error_response("Invalid Trace deletion grant", 3031, status=400)
+            delete_agents = list(dict.fromkeys(delete_agents))
+            allowed = set(
+                active_ingest_agents(space).filter(uuid__in=delete_agents)
+                .values_list("uuid", flat=True)
+            )
+            if allowed != set(delete_agents):
+                return error_response("Invalid Trace deletion grant", 3031, status=400)
+            space_key.trace_delete_agent_uuids = delete_agents
+            fields.append("trace_delete_agent_uuids")
         enabled = request.data.get("enabled")
         if enabled is not None:
             space_key.enabled = bool(enabled)
-            space_key.save(update_fields=["enabled", "gmt_modified"])
+            fields.append("enabled")
+        if fields:
+            space_key.save(update_fields=[*fields, "gmt_modified"])
 
         return success_response(
             {
                 "id": space_key.id,
                 "enabled": space_key.enabled,
+                "trace_delete_agent_uuids": space_key.trace_delete_agent_uuids,
             }
         )
 

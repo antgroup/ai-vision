@@ -550,15 +550,30 @@ export function useOnboardingTraceVerification({
       activeKey.current === key && sequence.current === requestSequence
     setAttempt({ key, status: "pending" })
     try {
+      const scope = { agentProduct: product, agentUuid: projectUuid }
+      let outlineRead = false
       const response = await fetchNativeTraceDetail(
         spaceId,
         normalizedTraceId,
         {
-          agentProduct: product,
-          agentUuid: projectUuid,
+          ...scope,
           detail: "1",
         }
-      )
+      ).catch((error: unknown) => {
+        if (
+          !(error instanceof ApiBusinessError) ||
+          error.statusCode !== 413 ||
+          Number(error.code) !== 3036 ||
+          !stillCurrent()
+        ) {
+          throw error
+        }
+        outlineRead = true
+        return fetchNativeTraceDetail(spaceId, normalizedTraceId, {
+          ...scope,
+          allowOutline: true,
+        })
+      })
       if (
         response.code !== 0 ||
         response.data?.traceId !== normalizedTraceId ||
@@ -581,6 +596,12 @@ export function useOnboardingTraceVerification({
         response.data,
         expectedSpanCount(expectedCount)
       )
+      if (
+        outlineRead &&
+        (response.data.view === "preview" || report.readState !== "complete")
+      ) {
+        throw new Error("Trace outline is incomplete in the selected project")
+      }
       try {
         await markConnected({
           spaceId,

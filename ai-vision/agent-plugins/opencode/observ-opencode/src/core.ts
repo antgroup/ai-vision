@@ -2,6 +2,7 @@
 export const OBSERV_OPENCODE_CORE_API_VERSION = 1 as const;
 
 export { createHooks } from './hooks/index.js';
+export { nativeSkillLoadName } from './hooks/tool.js';
 export { resetHookState } from './hooks/state.js';
 export {
   bindRuntimeProfileLease,

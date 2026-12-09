@@ -25,7 +25,7 @@ SEMANTICS_VERSION = 1
 def projection_context(prices=None):
     if prices is None:
         prices = getattr(settings, "AIVISION_MODEL_PRICES", [])
-    data = {"semantics": "native-trace-summary-v17-failed-skill-read-tags", "prices": prices}
+    data = {"semantics": "native-trace-summary-v24-mixed-reported-cost", "prices": prices}
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -37,6 +37,7 @@ def valid_preview(value, root_id):
     return (isinstance(value, dict) and value.get("version") == PREVIEW_VERSION
             and value.get("complete") is True and {"input", "output"} <= set(value) and value.get("rootObservationId") == root_id
             and isinstance(root_id, str) and bool(root_id)
+            and ("rootSelectionReason" not in value or value.get("rootSelectionReason") == "hermes_turn")
             and all(value.get(k) is None or isinstance(value.get(k), str) and len(value[k]) <= PREVIEW_CHARS for k in ("input", "output"))
             and all(type(value.get(k)) is bool for k in ("inputTruncated", "outputTruncated")))
 
@@ -77,7 +78,7 @@ def _validate_summary(row, *, include_content=True):
 def _prepared_params(query):
     params = normalized_agent_params(query.query_params)
     validate_params(params)
-    if params.get("purpose") or params.get("entry_only") or requests_input_evidence(params):
+    if params.get("purpose") == "diagnosis_input" or params.get("entry_only") or requests_input_evidence(params):
         return None
     if params.get("trace_id") and params.get("traceId") and params["trace_id"] != params["traceId"]:
         # Canonical aliases are independent AND predicates; the wire can carry

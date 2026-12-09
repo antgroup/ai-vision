@@ -47,6 +47,7 @@ class SpaceKey(models.Model):
         db_constraint=False,
     )
     enabled = models.BooleanField(default=True)
+    trace_delete_agent_uuids = models.JSONField(default=list, blank=True)
     last_used_at = models.DateTimeField(null=True, blank=True)
     gmt_create = models.DateTimeField(auto_now_add=True)
     gmt_modified = models.DateTimeField(auto_now=True)
@@ -67,6 +68,10 @@ class SpaceKey(models.Model):
 
     def __str__(self):
         return f"{self.key_prefix}... ({self.name or 'Unnamed'})"
+
+    def can_delete_native_trace(self, agent_uuid):
+        grants = self.trace_delete_agent_uuids
+        return isinstance(grants, list) and agent_uuid in grants
 
     def clean(self):
         # 创建策略收敛到 services/space_key_policy，避免散落的空间类型判断。

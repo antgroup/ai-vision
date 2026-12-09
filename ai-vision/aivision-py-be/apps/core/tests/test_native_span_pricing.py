@@ -98,3 +98,47 @@ class NativeSpanPricingTests(SimpleTestCase):
         self.assertEqual(ownership.call_count, 1)
         self.assertEqual(len(coverages), 100)
         self.assertTrue(all(item["knownSubtotal"] == "0" for item in coverages.values()))
+
+    def test_ownership_scan_bounds_parent_reads_in_a_deep_clipped_trace(self):
+        parent_reads = 0
+
+        class Observation(dict):
+            def get(self, key, default=None):
+                nonlocal parent_reads
+                if key == "parentObservationId":
+                    parent_reads += 1
+                return super().get(key, default)
+
+        chain = [Observation(id=str(i), traceId="trace", parentObservationId=str(i - 1),
+                             type="SPAN", pricingEvidenceClipped=True) for i in range(4096)]
+        self.assertEqual(usage_semantics.observation_cost_coverages(chain), {})
+        self.assertEqual(parent_reads, 0)
+        for call in chain[::4]:
+            call.update(type="GENERATION", pricingEvidenceClipped=False)
+        coverages = usage_semantics.observation_cost_coverages(chain)
+        self.assertEqual(len(coverages), 1024)
+        self.assertTrue(all(not coverage["additive"] for coverage in coverages.values()))
+        self.assertLessEqual(parent_reads, 2 * len(chain))
+
+    def test_cost_ownership_with_shared_paths_and_cycles(self):
+        def node(identifier, parent, kind="SPAN", clipped=False):
+            return {"traceId": "trace", "id": identifier, "parentObservationId": parent,
+                    "type": kind, "pricingEvidenceClipped": clipped}
+
+        observations = [
+            node("cycle-call", "cycle-connector", "GENERATION"), node("cycle-connector", "cycle-call"),
+            node("cycle-child", "cycle-connector", "EMBEDDING"),
+            node("generic-x", "generic-y"), node("generic-y", "generic-x"),
+            node("clipped", "generic-x", clipped=True), node("shared", "clipped"),
+            node("left", "shared", "GENERATION"), node("right", "shared", "EMBEDDING"),
+            node("sibling", "generic-x", "GENERATION"),
+        ]
+        for order in (observations, reversed(observations)):
+            coverages = usage_semantics.observation_cost_coverages(order)
+            for identifier in ("cycle-call", "cycle-child"):
+                self.assertFalse(coverages[identifier]["additive"])
+                self.assertNotIn("ownershipReason", coverages[identifier])
+            for identifier in ("left", "right"):
+                self.assertFalse(coverages[identifier]["additive"])
+                self.assertEqual(coverages[identifier]["ownershipReason"], "outline_pricing_evidence_clipped")
+            self.assertTrue(coverages["sibling"]["additive"])

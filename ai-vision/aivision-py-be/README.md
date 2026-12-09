@@ -39,6 +39,15 @@ MySQL 探针使用现有驱动与连接配置创建独立连接，连接、读�
 
 Langfuse 扩展开通接口使用 `LANGFUSE_INTERNAL_AUTH_VALUE`、`LANGFUSE_INTERNAL_API_TIMEOUT`。这些变量只影响配置了该扩展接口的项目，不改变已有 Basic 查询凭证。
 
+观测密钥轮换后，如果上游 Key 删除和列表校验都无法确认旧 Key 已失效，后端保留持久化清理记录，
+`POST /api/v1/spaces/{space_id}/credentials/{credential_id}/regenerate` 返回业务码 `3023`
+而不是成功。运维可运行 `python manage.py retry_upstream_key_cleanup`（可用 `--limit` 限制批量）
+重试删除；只有上游 Key 列表确认旧公钥已不存在时才会清除记录。重试任务会锁住清理记录，
+跳过仍被凭证或轨迹数据源引用的 Key，并在发送删除请求前持久化 `status=2`，避免与凭证恢复并发时
+删除刚恢复的 Key。创建响应缺少 Key ID 时会按 public key 反查；仍无法解析时保留按公钥索引的清理记录，
+由重试任务稍后解析 ID 并删除。Key 列表响应缺少 `apiKeys`、条目格式无效或匹配项没有 ID 时视为撤销未确认，
+不会据此清除清理记录。未解决记录会刷新最后尝试时间并移到队尾，因此有界批量重试不会长期阻塞较新的待清理 Key。
+
 模型连接测试 `POST /api/v1/spaces/{space_id}/diagnose/model-connection/{uuid}/test`
 会同步等待 AgentLens 的单次模型 probe。该操作的上游 timeout 为 195 秒，给模型 probe
 的 180 秒 HTTP 阶段 timeout 留出转发余量；其他诊断代理请求保持 15 秒。HTTP 阶段 timeout
@@ -118,3 +127,80 @@ MCP 配置导入会在后端再次脱敏；密钥通过同步请求中的 `heade
 配置导入、删除和主动同步仅允许空间管理员执行，其他成员可查看配置与统计。HTTP/SSE 会从后端访问配置的地址，因此部署应限制后端可访问的网络，并仅向可信管理员开放此功能；重定向和跨源 SSE 消息地址会被拒绝。
 
 stdio 配置仍可导入和查看，但默认不启动命令。确需在可信单机部署中同步时，设置 `MCP_STDIO_SYNC_ENABLED=true` 并重启后端。进程只继承 PATH、HOME、locale 等基础环境，不继承后端密钥；此开关**不提供进程或文件系统沙箱**，命令仍以后端 OS 账号执行。需要密钥的 stdio 配置不能从已脱敏的配置中恢复凭据，应改用带临时请求头的 HTTP/SSE 服务。
+
+## Native Trace deletion
+
+The native API accepts `DELETE /api/public/traces` with a JSON body containing
+`traceIds` and the same Basic `AgentUUID:SpaceKey` credentials used for native
+ingestion. Send 1–1,000 native hexadecimal IDs. A Space key administrator can
+grant deletion to specific Agent UUIDs on an existing key using
+`PUT /api/v1/spaces/{space_id}/space-keys/{key_id}` with
+`{"trace_delete_agent_uuids":["<agent-uuid>"]}`. An empty list revokes the grant.
+
+Enable this API after upgrading all native ingest, data backend, diagnosis and
+web replicas to versions supporting the same deletion protocol. Set a common
+nonempty `AIVISION_TRACE_DELETION_EPOCH` on Django, SigNoz, AgentLens and the
+gateway to start tracking ownership. Give Django, SigNoz and AgentLens a common private
+`SIGNOZ_TRACE_DELETION_KEY` distinct from the gateway's OTLP ingest secret.
+Enable `AIVISION_NATIVE_TRACE_DELETE_ENABLED` on Django to admit new deletion
+requests. To pause new deletions, disable the admission setting and leave
+the paired services, deletion key and epoch running so they can recover
+committed work and reject stale replays.
+
+Stop reporting the selected Traces and allow buffered data to reach storage
+before deleting. To clean up a Session, stop reporting the entire Session
+before enumerating its IDs. For callers that know only the Session ID, use
+`GET /api/public/sessions/{sessionId}` with the same native Basic credentials.
+Collect `traces[].id` from a complete lookup and match the exact reported
+`userId` when a Session ID is reused across users. The lookup includes a Session
+with a single Trace within configured history and scan limits. For operator
+commands, see the [CLI workflow](../../aivision-cli/docs/query.md#native-trace-deletion).
+
+A missing ID is a no-op and can arrive later if it remains queued. A busy
+Agent returns `409 source_busy` with `Retry-After`. Keep the batch and
+resubmit it after that interval. A batch with mixed or unverified ownership
+returns `409 trace_not_deletable` without deleting any of its members. A
+successful response includes an `X-Request-ID` that operators can use to
+locate the durable command. A new read excludes the deleted content.
+Numerical dashboard summaries refresh on their ordinary schedule.
+
+### Recover an interrupted deletion
+
+When native Trace deletion is configured, the standard backend supervisor
+runs deletion recovery independently of Trace projection maintenance. For
+custom backend startup, supervise `python manage.py recover_native_trace_deletions`
+alongside the API. Keep the recovery worker and the original paired services,
+keys and epoch available when pausing new deletion admission.
+
+`503 deletion_unavailable` means that the server could not confirm safe
+completion. The source may already have committed. Record the `X-Request-ID`
+when present. Keep the Agent gates in place until the captured dependent
+content has been withdrawn. Recovery resumes from recorded checkpoints and
+retries the remaining withdrawal in bounded batches.
+
+Watch the backend log for `Native Trace deletion still pending`. It records
+the request ID, phase, age and, when available, the dependency, operation
+and HTTP status. A paired service returning `401`, `403`, `404` or `422`
+needs attention to its credentials, original routing or supported deletion
+protocol. Restore the original pairing, then let the worker retry or
+resume the exact command from the backend deployment:
+
+```bash
+python manage.py recover_native_trace_deletions --request-id <X-Request-ID>
+```
+
+The command uses the same durable state and driver lease as automatic
+recovery. A persistent error keeps the operation pending for operator repair.
+
+Before enabling deletion, verify that previously acknowledged telemetry from
+other Sessions of the same Agent reaches storage during slow withdrawal and
+interrupted recovery. The Collector's export retry budget is five minutes.
+A batch can exhaust retries earlier when the next backoff would exceed that
+budget. Leave deletion disabled where recovery can outlast the usable retry
+window for those entries.
+
+Finish required deletions before disabling an Agent. Before changing native
+storage, pause new deletion admission, finish in-flight commands on the
+original binding, and reconcile deletion state at the destination before
+switching reads. Keep an older restored store isolated until its deletion
+state can be reconciled against a trusted record that survived the restore.

@@ -4,9 +4,10 @@ import { createTranscriptHooks } from './decorator.js';
 import { transcriptRecorderFromEnvironment } from './transcript.js';
 import { resolveReplayPluginConfig } from './local-config.js';
 import { initLogger } from './logger.js';
+import { isOpenCodeSkillCommand } from '../../command-source.mjs';
 
 export const OpencodeReplayPlugin: Plugin = async (
-  _input: PluginInput,
+  input: PluginInput,
   options?: Record<string, unknown>,
 ): Promise<Hooks> => {
   const resolved = resolveReplayPluginConfig(options);
@@ -14,9 +15,14 @@ export const OpencodeReplayPlugin: Plugin = async (
   if (!resolved.local.captureEnabled) return {};
   assertCoreApiCompatible();
 
-  return createTranscriptHooks(
-    transcriptRecorderFromEnvironment(resolved.local.collectionMode, resolved.local.sessionDir),
-  ) as Hooks;
+  const record = transcriptRecorderFromEnvironment(resolved.local.collectionMode, resolved.local.sessionDir);
+  return {
+    ...createTranscriptHooks(record) as Hooks,
+    'command.execute.before': async (commandInput, output) => {
+      const isSkill = await isOpenCodeSkillCommand(input?.client, input?.directory, commandInput.command);
+      record(commandInput.sessionID, 'command.execute.before', { ...commandInput, __skillCommand: isSkill }, output);
+    },
+  };
 };
 
 export default OpencodeReplayPlugin;

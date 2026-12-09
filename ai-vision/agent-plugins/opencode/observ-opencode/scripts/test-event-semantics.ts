@@ -87,7 +87,7 @@ const session: SessionState = {
   eventSequence: 0,
   commandSequence: 0,
   pendingCommands: [],
-  completedCommandCallIds: new Set(),
+  completedSkillCallIds: new Set(),
   sessionStartEmitted: true,
   subagentInvocation: null,
   compactionSpan: null,

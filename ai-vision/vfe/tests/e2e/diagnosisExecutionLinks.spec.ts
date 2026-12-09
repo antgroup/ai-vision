@@ -231,6 +231,29 @@ async function openExecution(page: Page) {
   return dialog
 }
 
+test("scheduled execution detail keeps metadata when its source data was deleted", async ({
+  page,
+}, info) => {
+  const { task } = await fixture(page, null)
+  await page.route(`**/diagnose/tasks/${task.uuid}`, (route) =>
+    route.fulfill({
+      json: { code: 0, data: { ...task, source_data_deleted: true } },
+    })
+  )
+  const dialog = await openExecution(page)
+  await expect(dialog.getByRole("status")).toHaveText(
+    uiText("en-US", "diagnose.overview.sourceDataDeleted")
+  )
+  await expect(dialog.getByText("worker-1")).toBeVisible()
+  await expect(
+    dialog.getByText(/no saved list of selected trace IDs/)
+  ).toBeHidden()
+  await expect(
+    dialog.getByText("Selected 2 Traces", { exact: true })
+  ).toBeHidden()
+  await page.screenshot({ path: info.outputPath("task-source-deleted.png") })
+})
+
 test("execution history opens the older scheduled result and keeps it on reload", async ({
   page,
 }) => {

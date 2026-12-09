@@ -13,6 +13,7 @@ import {
   emitEventAgentToolCallEvent,
   emitEventAgentToolResultEvent,
   classifyTool,
+  isSkillLoaderName,
   toolDisplayName,
   classifyAgenticErrorCategory,
 } from '../semconv.js';
@@ -31,6 +32,36 @@ import { addToolTraceTag } from './trace-tags.js';
 import { snapshotToolArguments, toolArgumentValueFor } from './tool-arguments.js';
 
 type ToolClassification = ReturnType<typeof classifyTool>;
+
+function toolResultStatus(toolName: string, args: unknown, metadata: unknown) {
+  const metadataHasError = metadata !== null && typeof metadata === 'object' && 'error' in metadata;
+  const isInvalidTool = toolName === 'invalid';
+  const argsHasError = args !== null && typeof args === 'object' && 'error' in args;
+  const reportedExit = metadata !== null && typeof metadata === 'object' && 'exit' in metadata
+    ? metadata.exit : undefined;
+  const exitCode = typeof reportedExit === 'number' && Number.isInteger(reportedExit) ? reportedExit : undefined;
+  const hasNonZeroExit = exitCode !== undefined && exitCode !== 0;
+  return { metadataHasError, isInvalidTool, argsHasError, exitCode, hasNonZeroExit,
+    hasError: metadataHasError || isInvalidTool || argsHasError || hasNonZeroExit };
+}
+
+export function nativeSkillLoadName(
+  toolName: string, args: unknown, result: unknown, source: 'v1' | 'v2' = 'v1',
+): string | undefined {
+  if (!isSkillLoaderName(toolName) || !result || typeof result !== 'object') return;
+  const { metadata, title, output } = result as Record<string, unknown>;
+  if (!metadata || typeof metadata !== 'object' || !('name' in metadata) || typeof metadata.name !== 'string'
+    || toolResultStatus(toolName, args, metadata).hasError) return;
+  const { name } = metadata;
+  if (!name.trim() || name === REDACTED || typeof output !== 'string'
+    || !output.startsWith(`<skill_content name="${name}">\n`)) return;
+  if (source === 'v2') {
+    if (toolName === 'skill' && args && typeof args === 'object' && 'id' in args
+      && typeof args.id === 'string' && args.id.trim() && 'directory' in metadata
+      && typeof metadata.directory === 'string' && metadata.directory.trim()) return name;
+  } else if ('dir' in metadata && typeof metadata.dir === 'string' && metadata.dir.trim()
+    && title === `Loaded skill: ${name}`) return name;
+}
 
 function applyCommonToolSpanAttributes(
   ctx: HookContext,
@@ -209,7 +240,9 @@ export async function handleToolExecuteBefore(
 export async function handleToolExecuteAfter(
   ctx: HookContext,
   input: { tool: string; sessionID: string; callID: string; args: unknown },
-  output: { title: string; output: string; metadata: unknown },
+  output: { title?: string; output: string; metadata: unknown },
+  replayedSkillName?: string,
+  source?: 'v1' | 'v2',
 ): Promise<void> {
   try {
     const { tool: toolName, sessionID, callID } = input;
@@ -243,7 +276,7 @@ export async function handleToolExecuteAfter(
         }
       }
     }
-    const toolClass = classifyTool(toolName);
+    let toolClass = classifyTool(toolName);
     let toolSpan = subagentInvocation?.agentSpan ?? turn.toolSpans.get(callID);
     if (!toolSpan) {
       if (toolClass['agentic.tool.type'] === 'subagent') {
@@ -274,13 +307,11 @@ export async function handleToolExecuteAfter(
     }
 
     // Error detection: check metadata.error, tool name "invalid", input.args.error, or non-zero exit code
-    const metadataHasError = output.metadata && typeof output.metadata === 'object' && 'error' in output.metadata;
-    const isInvalidTool = toolName === 'invalid';
-    const argsHasError = input.args && typeof input.args === 'object' && 'error' in (input.args as Record<string, unknown>);
-    const hasNonZeroExit = output.metadata && typeof output.metadata === 'object'
-      && 'exit' in output.metadata && typeof (output.metadata as Record<string, unknown>).exit === 'number'
-      && ((output.metadata as { exit: number }).exit > 0);
-    const hasError = metadataHasError || isInvalidTool || argsHasError || hasNonZeroExit;
+    const { metadataHasError, isInvalidTool, argsHasError, exitCode, hasNonZeroExit, hasError } =
+      toolResultStatus(toolName, input.args, output.metadata);
+    if (exitCode !== undefined) {
+      toolSpan.setAttribute('code.tool.exit_code', exitCode);
+    }
 
     // Classify error type for Rule 7 dual-channel
     const errorType = isInvalidTool ? 'invalid_tool'
@@ -290,7 +321,7 @@ export async function handleToolExecuteAfter(
     if (hasError) {
       const rawErrorMessage = String(
         metadataHasError ? (output.metadata as { error: unknown }).error
-          : hasNonZeroExit ? `exit code ${(output.metadata as { exit: number }).exit}`
+          : hasNonZeroExit ? `exit code ${exitCode}`
             : argsHasError ? (input.args as { error: unknown }).error
               : output.output || 'unknown error',
       );
@@ -299,11 +330,21 @@ export async function handleToolExecuteAfter(
       toolSpan.setStatus({ code: SpanStatusCode.ERROR, message: errorMessage });
       toolSpan.setAttribute('error.type', errorType);
       turn.hasError = true; // C1.6: propagate to turn span
-      if (hasNonZeroExit) {
-        toolSpan.setAttribute('code.tool.exit_code', (output.metadata as { exit: number }).exit);
-      }
     } else {
       toolSpan.setStatus({ code: SpanStatusCode.OK });
+      const skillName = nativeSkillLoadName(toolName, input.args, output, source)
+        ?? (isPrivacyMode(ctx.config) && isSkillLoaderName(toolName) ? replayedSkillName : undefined);
+      if (skillName?.trim() && skillName !== REDACTED) {
+        const loadedSkill = {
+          'agentic.tool.type': 'skill',
+          'agentic.tool.name': skillName,
+          'agentic.tool.id': callID,
+        } as const;
+        toolClass = { ...toolClass, ...loadedSkill };
+        toolSpan.setAttributes(loadedSkill);
+        toolSpan.updateName(toolDisplayName(toolClass));
+        addToolTraceTag(turn, 'skill', skillName);
+      }
     }
 
     // gen_ai.tool.call.result — required by tool_span.rego (always set; redact when not opted-in)

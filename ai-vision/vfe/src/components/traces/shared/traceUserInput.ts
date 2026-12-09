@@ -1,4 +1,8 @@
 import { parseStructuredTraceJson } from "./traceJson.ts"
+import {
+  isHermesRelayScope,
+  stripHermesSkillsNotice,
+} from "./hermesTurnNotes.ts"
 
 export interface TraceInputSource {
   id: string
@@ -6,6 +10,7 @@ export interface TraceInputSource {
   input?: unknown
   attributes?: Record<string, unknown>
   startTime?: string | null
+  parentId?: string
   isRoot?: boolean
   isTool?: boolean
 }
@@ -93,6 +98,8 @@ function comparableUserContent(content: unknown): unknown {
 
 const OPERATION_KINDS: Record<string, string> = {
   chat: "GENERATION",
+  generate_content: "GENERATION",
+  realtime_inference: "GENERATION",
   text_completion: "GENERATION",
   embeddings: "EMBEDDING",
   embedding: "EMBEDDING",
@@ -101,18 +108,27 @@ const OPERATION_KINDS: Record<string, string> = {
   retrieval: "RETRIEVER",
 }
 
+export function resolveOperationKind(operation: unknown): string | undefined {
+  return typeof operation === "string" &&
+    Object.hasOwn(OPERATION_KINDS, operation)
+    ? OPERATION_KINDS[operation]
+    : undefined
+}
+
+export function hasSynthesizedOperation(
+  attrs: Record<string, unknown>
+): boolean {
+  const provenance = decodeEnvelope(attrs["aivision.normalization.sources"])
+  return (
+    record(provenance) && Object.hasOwn(provenance, "gen_ai.operation.name")
+  )
+}
+
 /** Resolve original SDK evidence before any synthesized operation fallback. */
 export function resolveReportedInputKind(
   attrs: Record<string, unknown>
 ): string | undefined {
-  const operation = attrs["gen_ai.operation.name"]
-  const operationKind =
-    typeof operation === "string" && Object.hasOwn(OPERATION_KINDS, operation)
-      ? OPERATION_KINDS[operation]
-      : undefined
-  const provenance = decodeEnvelope(attrs["aivision.normalization.sources"])
-  const derivedOperation =
-    record(provenance) && Object.hasOwn(provenance, "gen_ai.operation.name")
+  const operationKind = resolveOperationKind(attrs["gen_ai.operation.name"])
   const reportedKind = [
     "langfuse.observation.type",
     "gen_ai.span.kind",
@@ -123,7 +139,7 @@ export function resolveReportedInputKind(
   // Match trace_query/semantics/observations.py: explicit operations win;
   // synthesized operations only fill a missing kind from the original SDK.
   const kind =
-    (!derivedOperation && operationKind) ||
+    (!hasSynthesizedOperation(attrs) && operationKind) ||
     (reportedKind ? String(reportedKind).toUpperCase() : operationKind)
   return kind
 }
@@ -337,7 +353,27 @@ export function collectTraceUserInput(
 ): UserInputSource[] {
   const seen = new Set<string>()
   const result: UserInputSource[] = []
-  for (const source of [...sources].sort(compareSources)) {
+  const byId = new Map(sources.map((source) => [source.id, source]))
+  const belongsTo = (source: TraceInputSource, rootId: string): boolean => {
+    let current: TraceInputSource | undefined = source
+    const visited = new Set<string>()
+    while (current && !visited.has(current.id)) {
+      if (current.id === rootId) return true
+      visited.add(current.id)
+      current = current.parentId ? byId.get(current.parentId) : undefined
+    }
+    return false
+  }
+  const root = sources.find(
+    (source) =>
+      source.isRoot &&
+      source.name === "hermes.turn" &&
+      isHermesRelayScope(source.attributes)
+  )
+  const scopedSources = root
+    ? sources.filter((source) => belongsTo(source, root.id))
+    : sources
+  for (const source of [...scopedSources].sort(compareSources)) {
     if (isOperationInput(source)) continue
     const messages = messageSequence(inputValue(source)).flatMap(
       (value, index): UserInputMessage[] => {
@@ -358,6 +394,21 @@ export function collectTraceUserInput(
       }
     )
     if (messages.length === 0) continue
+    if (isHermesRelayScope(source.attributes)) {
+      for (const message of messages) {
+        if (typeof message.content === "string") {
+          const content = stripHermesSkillsNotice(message.content)
+          message.content = content
+          message.text = content
+          message.copyText = content
+        }
+      }
+      if (source.name === "hermes.turn") {
+        const latest = messages.at(-1)
+        if (latest) messages.splice(0, messages.length, latest)
+      }
+      if (messages.every((message) => message.text === "")) continue
+    }
     const identity = contentIdentity(
       messages.map(({ content }) => comparableUserContent(content))
     )!

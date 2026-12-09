@@ -4,7 +4,14 @@ import {
   DemoExamplesButton,
 } from "@/components/product-guide/DemoControls"
 import { useTranslation } from "react-i18next"
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 import { useQuery } from "@tanstack/react-query"
 import {
   X,
@@ -44,10 +51,13 @@ import {
   fetchNativeTraceIOBatch,
   fetchNativeTraceDetail,
   fetchNativeSessionUsageBatch,
-  type NativeUsageItem,
   type NativeTraceSourceSystem,
 } from "./api"
-import type { NativeTraceListItem, NativeIOItem } from "./types"
+import type {
+  NativeSessionDetailResponse,
+  NativeTraceListItem,
+  NativeIOItem,
+} from "./types"
 import { TRACE_LIST_FIELDS } from "./types"
 import { reportedTotal } from "./usage"
 import {
@@ -360,15 +370,12 @@ export interface NativeSessionDetailPanelProps {
     endMs?: number | null
   ) => void
   showHeaderActions?: boolean
-  sessionData?: {
-    sessionId: string
-    traceCount: number
-    traceIds: string[]
-    traces?: NativeTraceListItem[]
-    io?: NativeIOItem[]
-    timeRange?: { from: string; to: string }
-    usage?: NativeUsageItem
-  } | null
+  sessionData?:
+    | (NativeSessionDetailResponse & {
+        traces?: NativeTraceListItem[]
+        io?: NativeIOItem[]
+      })
+    | null
 }
 
 /* ------------------------------------------------------------------ */
@@ -411,10 +418,12 @@ export function NativeSessionDetailPanel({
     setAllCollapsed((prev) => !prev)
     setCollapseSignal((prev) => prev + 1)
   }, [])
+  const readId = useId()
   // Step 1: Fetch session detail to get traceIds
   const {
     data: sessionResp,
     isLoading: sessionLoading,
+    isFetching: sessionFetching,
     isError,
     error: sessionError,
     refetch,
@@ -429,8 +438,9 @@ export function NativeSessionDetailPanel({
       sourceSystem,
       fromTimestamp,
       toTimestamp,
+      readId,
     ],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       fetchNativeSessionDetail(spaceId, sessionId, {
         sessionSemantics,
         agentProduct,
@@ -438,8 +448,11 @@ export function NativeSessionDetailPanel({
         from: fromTimestamp,
         to: toTimestamp,
         sourceSystem,
+        signal,
       }),
     enabled: !externalSessionData && !!sessionId,
+    gcTime: 0,
+    staleTime: 0,
     meta: { skipGlobalErrorToast: true },
     refetchOnWindowFocus: false,
     ...(externalSessionData
@@ -449,7 +462,9 @@ export function NativeSessionDetailPanel({
 
   const session =
     externalSessionData ??
-    (sessionResp && sessionResp.code === 0 ? sessionResp.data : null)
+    (!sessionFetching && !isError && sessionResp?.code === 0
+      ? sessionResp.data
+      : null)
   const traceIds = useMemo(() => session?.traceIds ?? [], [session])
   const usageQuery = useQuery({
     queryKey: [
@@ -462,23 +477,37 @@ export function NativeSessionDetailPanel({
       sourceSystem,
       fromTimestamp,
       toTimestamp,
+      readId,
+      traceIds.join(","),
     ],
-    queryFn: () =>
-      fetchNativeSessionUsageBatch(spaceId, {
-        sessionIds: [sessionId],
-        session_semantics: sessionSemantics,
-        agent_product: agentProduct || undefined,
-        agent_uuid: agentUuid,
-        sourceSystem,
-        from: fromTimestamp,
-        to: toTimestamp,
-      }),
-    enabled: !externalSessionData && Boolean(sessionId && spaceId),
+    queryFn: ({ signal }) =>
+      fetchNativeSessionUsageBatch(
+        spaceId,
+        {
+          sessionIds: [sessionId],
+          session_semantics: sessionSemantics,
+          agent_product: agentProduct || undefined,
+          agent_uuid: agentUuid,
+          sourceSystem,
+          from: fromTimestamp,
+          to: toTimestamp,
+        },
+        signal
+      ),
+    enabled:
+      !externalSessionData &&
+      !sessionFetching &&
+      !isError &&
+      Boolean(session && !session.usage && sessionId && spaceId),
+    gcTime: 0,
+    staleTime: 0,
     refetchOnWindowFocus: false,
   })
   const usage =
-    externalSessionData?.usage ??
-    usageQuery.data?.data.data.find((item) => item.id === sessionId)
+    session?.usage ??
+    (usageQuery.isFetching || usageQuery.isError
+      ? undefined
+      : usageQuery.data?.data.data.find((item) => item.id === sessionId))
   // 使用 session 真实起止时间查 trace 列表和 IO，避免全局时间过滤器窗口过大
   const detailTimeRange = useMemo(
     () => ({
@@ -497,6 +526,7 @@ export function NativeSessionDetailPanel({
   const {
     data: tracesResp,
     isLoading: tracesLoading,
+    isFetching: tracesFetching,
     error: tracesError,
     refetch: refetchTraces,
   } = useQuery({
@@ -510,10 +540,12 @@ export function NativeSessionDetailPanel({
       sourceSystem,
       detailTimeRange.from,
       detailTimeRange.to,
+      readId,
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const params = {
         fields: TRACE_LIST_FIELDS,
+        purpose: "session_members" as const,
         filters: [{ field: "trace_id", op: "in", value: traceIds }],
         limit: 200,
         orderBy: "start_time_unix_nano.asc",
@@ -524,10 +556,12 @@ export function NativeSessionDetailPanel({
         sourceSystem,
       }
       return loadSessionTraces(traceIds, (page) =>
-        fetchNativeTraceList(spaceId, { ...params, page })
+        fetchNativeTraceList(spaceId, { ...params, page }, signal)
       )
     },
     enabled: !externalSessionData?.traces && !!sessionId && traceIds.length > 0,
+    gcTime: 0,
+    staleTime: 0,
     refetchOnWindowFocus: false,
   })
 
@@ -539,6 +573,7 @@ export function NativeSessionDetailPanel({
         return aTime - bTime
       })
     }
+    if (!session || tracesFetching || tracesError) return []
     const items =
       tracesResp && tracesResp.code === 0 ? (tracesResp.data?.data ?? []) : []
     return [...items].sort((a, b) => {
@@ -546,12 +581,13 @@ export function NativeSessionDetailPanel({
       const bTime = parseNanoToMs(b.start_time_unix_nano) ?? 0
       return aTime - bTime
     })
-  }, [tracesResp, externalSessionData])
+  }, [tracesResp, tracesFetching, tracesError, session, externalSessionData])
 
   // Async IO hydration
   const {
     data: ioData,
     isLoading: ioLoading,
+    isFetching: ioFetching,
     error: ioError,
     refetch: refetchIO,
   } = useQuery({
@@ -565,26 +601,33 @@ export function NativeSessionDetailPanel({
       sourceSystem,
       detailTimeRange.from,
       detailTimeRange.to,
+      readId,
     ],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       loadSessionIO(traceIds, (batch) =>
-        fetchNativeTraceIOBatch(spaceId, {
-          traceIds: batch,
-          from: detailTimeRange.from,
-          to: detailTimeRange.to,
-          agent_product: agentProduct || undefined,
-          agent_uuid: agentUuid || undefined,
-          sourceSystem,
-        })
+        fetchNativeTraceIOBatch(
+          spaceId,
+          {
+            traceIds: batch,
+            from: detailTimeRange.from,
+            to: detailTimeRange.to,
+            agent_product: agentProduct || undefined,
+            agent_uuid: agentUuid || undefined,
+            sourceSystem,
+          },
+          signal
+        )
       ),
     enabled: !externalSessionData?.io && !!sessionId && traceIds.length > 0,
-    staleTime: 60_000,
+    gcTime: 0,
+    staleTime: 0,
     refetchOnWindowFocus: false,
   })
 
   const traces = useMemo(() => {
     const ioItems =
-      externalSessionData?.io ?? (ioData?.code === 0 ? ioData.data.data : null)
+      externalSessionData?.io ??
+      (!ioFetching && !ioError && ioData?.code === 0 ? ioData.data.data : null)
     if (!ioItems) return rawTraces
     const ioMap = new Map<string, NativeIOItem>()
     for (const item of ioItems) {
@@ -600,7 +643,7 @@ export function NativeSessionDetailPanel({
         "attributes.gen_ai.output.messages": io.output ?? undefined,
       }
     })
-  }, [rawTraces, ioData, externalSessionData])
+  }, [rawTraces, ioData, ioFetching, ioError, externalSessionData])
 
   const handleDownload = useCallback(async () => {
     if (isDownloading || traceIds.length === 0) return
@@ -661,6 +704,12 @@ export function NativeSessionDetailPanel({
   ])
 
   const totalTokens = reportedTotal(usage)
+  let usageLabel =
+    totalTokens === null
+      ? t("traceLabels.unknown")
+      : Intl.NumberFormat().format(totalTokens)
+  if (!usage && usageQuery.isLoading) usageLabel = t("common.loading")
+  if (!usage && usageQuery.isError) usageLabel = t("traceLabels.unavailable")
 
   const totalDurationMs = useMemo(() => {
     if (traces.length === 0) return null
@@ -723,14 +772,17 @@ export function NativeSessionDetailPanel({
     if (focusTraceId && traces.length > 0) {
       const turnIndex = traces.findIndex((t) => t.trace_id === focusTraceId)
       if (turnIndex >= 0) {
-        setTimeout(() => scrollToTurn(turnIndex), 300)
+        const timer = setTimeout(() => scrollToTurn(turnIndex), 300)
+        return () => clearTimeout(timer)
       }
     }
   }, [scrollToTurn, traces, focusTraceId])
 
-  const queryError = sessionError || tracesError || ioError
+  const queryError = sessionError || tracesError
   const isLoading =
-    sessionLoading || (traceIds.length > 0 && (tracesLoading || ioLoading))
+    sessionLoading ||
+    (!externalSessionData && sessionFetching) ||
+    (traceIds.length > 0 && (tracesLoading || tracesFetching))
 
   if (isLoading && !queryError) return <SessionLoadingSkeleton />
 
@@ -756,8 +808,7 @@ export function NativeSessionDetailPanel({
               size="sm"
               onClick={() => {
                 if (tracesError) void refetchTraces()
-                if (ioError) void refetchIO()
-                if (!tracesError && !ioError) void refetch()
+                if (!tracesError) void refetch()
               }}
             >
               {t("common.retry")}
@@ -940,12 +991,7 @@ export function NativeSessionDetailPanel({
           </Badge>
         )}
         <Badge variant="secondary" className="gap-1 text-xs font-normal">
-          {t("traceLabels.usage")}:{" "}
-          {usageQuery.isError
-            ? t("traceLabels.unavailable")
-            : totalTokens === null
-              ? t("traceLabels.unknown")
-              : Intl.NumberFormat().format(totalTokens)}
+          {t("traceLabels.usage")}: {usageLabel}
         </Badge>
         {usage?.usage && (
           <>
@@ -1028,6 +1074,31 @@ export function NativeSessionDetailPanel({
             matched: matchedTraceIds.length,
             total: session.traceCount,
           })}
+        </div>
+      )}
+
+      {(ioLoading || ioError) && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-6 py-3 text-sm text-muted-foreground"
+        >
+          <span>
+            {t(
+              ioError
+                ? "traceLabels.sessionIOUnavailable"
+                : "traceLabels.sessionIOLoading"
+            )}
+          </span>
+          {ioError && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={ioFetching}
+              onClick={() => void refetchIO()}
+            >
+              {t("common.retry")}
+            </Button>
+          )}
         </div>
       )}
 
@@ -1205,9 +1276,11 @@ function NativeSessionTurnCard({
             <span className="flex items-center gap-1">
               <Zap className="size-3" />
               {tokens === null
-                ? t("traceLabels.unknown")
-                : Intl.NumberFormat().format(tokens)}{" "}
-              {t("traceLabels.tokenUnit")}
+                ? `${t("traceLabels.unknown")} ${t("traceLabels.tokenUnit")}`
+                : t("nativeSpanUsage.count", {
+                    count: tokens,
+                    tokens: Intl.NumberFormat().format(tokens),
+                  })}
             </span>
           }
           {durationMs !== null && (

@@ -38,6 +38,7 @@ from .platform import (
 # observation
 from .observation import (
     ObservationEndpointConfig,
+    ObservationUpstreamKeyCleanup,
     SpaceObservationProject,
     SpaceDatasourceBinding,
     SpaceObservationCredential,
@@ -66,6 +67,9 @@ from .labs_skill import SkillConfig
 
 from .diagnosis_quick_run import DiagnosisQuickRunRequest as DiagnosisQuickRunRequest
 from .diagnosis_quick_run import DiagnosisRunTrace as DiagnosisRunTrace
+from .trace_deletion import NativeTraceWriter as NativeTraceWriter
+from .trace_deletion import TraceDeleteQuota as TraceDeleteQuota
+from .trace_deletion import TraceDeletionCommand as TraceDeletionCommand
 
 from .model_pricing import ModelPricingCatalogSnapshot, ModelPricingCatalogState, ModelPricingRule
 from .model_exchange_rates import ModelExchangeRateSnapshot, ModelExchangeRateState

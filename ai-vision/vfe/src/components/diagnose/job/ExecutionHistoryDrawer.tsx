@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useQuery } from "@tanstack/react-query"
 import { Loader2 } from "lucide-react"
@@ -51,6 +51,7 @@ export function ExecutionHistoryDrawer({
 }: ExecutionHistoryDrawerProps) {
   const { t } = useTranslation()
   const { user } = useUser()
+  const readId = useId()
   const scopeKey = JSON.stringify([
     open,
     canView,
@@ -86,21 +87,27 @@ export function ExecutionHistoryDrawer({
     user?.user_uuid,
     startTime,
     endTime,
+    readId,
   ]
   const tasksQuery = useQuery({
     queryKey: [...windowKey, page],
-    queryFn: () =>
-      listTasks(spaceId, {
-        job_uuid: job!.uuid,
-        start_time: startTime,
-        end_time: endTime,
-        sort_by: "scheduled_at",
-        limit: PAGE_SIZE,
-        offset: (page - 1) * PAGE_SIZE,
-      }),
+    queryFn: ({ signal }) =>
+      listTasks(
+        spaceId,
+        {
+          job_uuid: job!.uuid,
+          start_time: startTime,
+          end_time: endTime,
+          sort_by: "scheduled_at",
+          limit: PAGE_SIZE,
+          offset: (page - 1) * PAGE_SIZE,
+        },
+        signal
+      ),
     enabled: canLoad,
     retry: false,
     staleTime: 0,
+    gcTime: 0,
     placeholderData: (previousData, previousQuery) =>
       windowKey.every(
         (value, index) => previousQuery?.queryKey[index] === value
@@ -317,9 +324,18 @@ export function ExecutionHistoryDrawer({
                           <td className="px-3 py-2 whitespace-nowrap">
                             <TaskStatusText
                               status={task.status}
-                              message={task.msg}
-                              stats={task.stats}
-                              metadata={task.definitionMetadata}
+                              message={
+                                tasksQuery.isFetching ? undefined : task.msg
+                              }
+                              stats={
+                                tasksQuery.isFetching ? undefined : task.stats
+                              }
+                              metadata={
+                                tasksQuery.isFetching
+                                  ? undefined
+                                  : task.definitionMetadata
+                              }
+                              sourceDataDeleted={task.sourceDataDeleted}
                             />
                           </td>
                         </tr>
@@ -376,11 +392,13 @@ export function TaskStatusText({
   message,
   stats,
   metadata,
+  sourceDataDeleted,
 }: {
   status: TaskStatus
   message?: string | null
   stats?: TaskStats | null
   metadata?: TaskRecord["definitionMetadata"]
+  sourceDataDeleted?: boolean
 }) {
   const { t } = useTranslation()
   const config = {
@@ -426,6 +444,16 @@ export function TaskStatusText({
     ((status === "succeeded" || status === "failed") &&
       (!!stats || metadata?.definition_source === "unsupported_snapshot"))
 
+  if (sourceDataDeleted) {
+    return (
+      <>
+        {content}
+        <span className="ml-2 text-xs text-muted-foreground">
+          {t("diagnose.overview.sourceDataDeleted")}
+        </span>
+      </>
+    )
+  }
   if (!hasTooltipContent) return content
 
   return (

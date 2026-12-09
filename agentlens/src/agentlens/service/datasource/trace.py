@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from agentlens.domain.enums import DatasetType
+from agentlens.domain.trace_source import NativeTraceSource
 
 if TYPE_CHECKING:
     from agentlens.service.datasource.projection.models import Projection
@@ -32,6 +33,7 @@ class Trace:
     projection: Projection | None = None
     projection_error: str | None = None
     projection_failure: str | None = None
+    native_source: NativeTraceSource | None = None
 
     @property
     def timestamp(self) -> str | None:

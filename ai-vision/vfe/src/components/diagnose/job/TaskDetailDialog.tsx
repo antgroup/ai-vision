@@ -7,7 +7,7 @@
  */
 
 import { Link } from "react-router-dom"
-import { useState } from "react"
+import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Loader2, X, Trash2 } from "lucide-react"
@@ -65,13 +65,16 @@ export function TaskDetailDialog({
     currentSpace?.id === spaceId &&
     currentSpace.permissions.includes("diagnosis.job.manage")
   const queryClient = useQueryClient()
+  const taskReadId = useId()
   const open = !!taskUuid
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
 
   const taskQuery = useQuery({
-    queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid],
-    queryFn: () => getTask(spaceId, taskUuid!),
+    queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid, taskReadId],
+    queryFn: ({ signal }) => getTask(spaceId, taskUuid!, signal),
     enabled: !!taskUuid && !!user?.user_uuid,
+    gcTime: 0,
+    staleTime: 0,
     retry: false,
   })
 
@@ -173,6 +176,11 @@ export function TaskDetailDialog({
                 <Badge variant="outline" className="text-xs">
                   {t(`diagnose.job.taskStatus.${task.status}`)}
                 </Badge>
+                {!taskQuery.isFetching && task.source_data_deleted ? (
+                  <span role="status" className="ml-2 text-muted-foreground">
+                    {t("diagnose.overview.sourceDataDeleted")}
+                  </span>
+                ) : null}
               </dd>
 
               <dt className="text-muted-foreground">
@@ -219,7 +227,10 @@ export function TaskDetailDialog({
               </dt>
               <dd>{task.attempt}</dd>
 
-              {task.status === "failed" && task.msg ? (
+              {!taskQuery.isFetching &&
+              !task.source_data_deleted &&
+              task.status === "failed" &&
+              task.msg ? (
                 <>
                   <dt className="text-muted-foreground">
                     {t("diagnose.job.task.msg")}
@@ -228,7 +239,7 @@ export function TaskDetailDialog({
                 </>
               ) : null}
 
-              {scope ? (
+              {scope && !taskQuery.isFetching && !task.source_data_deleted ? (
                 <>
                   <dt className="text-muted-foreground">{t("nav.trace")}</dt>
                   <dd>
@@ -237,9 +248,11 @@ export function TaskDetailDialog({
                 </>
               ) : null}
 
-              {task.stats ||
-              task.status === "succeeded" ||
-              task.status === "failed" ? (
+              {!taskQuery.isFetching &&
+              !task.source_data_deleted &&
+              (task.stats ||
+                task.status === "succeeded" ||
+                task.status === "failed") ? (
                 <>
                   <dd className="col-span-full mt-2 min-w-0 text-xs">
                     <TaskStatsContent stats={task.stats} metadata={task} />

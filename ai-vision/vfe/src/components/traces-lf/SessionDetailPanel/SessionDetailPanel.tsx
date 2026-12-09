@@ -771,10 +771,11 @@ function SessionTurnCard({
   const tokens = getTraceTokens(trace)
 
   const inputPreview = useMemo(() => {
+    if (desensitized) return ""
     const text = extractContent(trace.input, "input").trim()
     if (!text || text === "{}") return ""
     return text.replace(/\s+/g, " ").slice(0, 300)
-  }, [trace.input])
+  }, [desensitized, trace.input])
 
   const handleViewTrace = (event: React.MouseEvent) => {
     event.stopPropagation()
@@ -840,7 +841,10 @@ function SessionTurnCard({
           {tokens > 0 && (
             <span className="flex items-center gap-1">
               <Zap className="size-3" />
-              {formatTokenCount(tokens)} {t("traceLabels.tokenUnit")}
+              {t("nativeSpanUsage.count", {
+                count: tokens,
+                tokens: formatTokenCount(tokens),
+              })}
             </span>
           )}
           {trace.latency !== null && trace.latency !== undefined && (

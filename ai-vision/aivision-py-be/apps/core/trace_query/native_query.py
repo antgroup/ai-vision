@@ -44,20 +44,61 @@ PARAMS = {"fields", "filters", "orderBy", "order_by", "page", "limit", "from", "
           "agent_product", "agent_uuid", "searchType", "search_type", "keyword", "input_keyword", "trace_id", "traceId",
           "session_id", "sessionId", "tag", "tags", "env", "scene", "username", "entry_only", "source_system", "sourceSystem",
           "bucket", "groupBy", "purpose", "include_cost"}
+SESSION_MEMBERS_PURPOSE = "session_members"
+VALID_PURPOSES = {"diagnosis_input", SESSION_MEMBERS_PURPOSE}
 
 
 def error(message):
     raise TraceQueryServiceError(message, 3027)
 
 
+def selected_trace_ids(params):
+    """Return deduplicated target trace IDs when trace_id is finitely constrained."""
+    candidates = None
+    for key in ("trace_id", "traceId"):
+        value = params.get(key)
+        if value not in (None, ""):
+            candidates = [str(value)] if candidates is None else [tid for tid in candidates if tid == str(value)]
+    filters = _decode(params.get("filters") or [])
+    if isinstance(filters, dict):
+        filters = [filters] if "field" in filters else [
+            {"field": field, "op": "=", "value": value} for field, value in filters.items()
+        ]
+    if not isinstance(filters, list):
+        return candidates
+    aliases = {"eq": "=", "IN": "in"}
+    for item in filters:
+        if not isinstance(item, dict) or item.get("field") != "trace_id":
+            continue
+        op = item.get("op", item.get("operator", "="))
+        op = aliases.get(op, op)
+        value = item.get("value")
+        if op == "=":
+            current = [str(value)] if value not in (None, "") else []
+        elif op == "in" and isinstance(value, list):
+            current = list(dict.fromkeys(str(v) for v in value if v not in (None, "")))
+        else:
+            continue
+        if candidates is None:
+            candidates = current
+        else:
+            allowed = set(current)
+            candidates = [tid for tid in candidates if tid in allowed]
+    return candidates
+
+
 def validate_params(params):
-    if "purpose" in params and params["purpose"] != "diagnosis_input":
+    if "purpose" in params and (
+        not isinstance(params["purpose"], str) or params["purpose"] not in VALID_PURPOSES
+    ):
         error("Unknown trace query purpose")
     unknown = set(params) - PARAMS
     if unknown:
         error("Unknown trace query parameter: " + ", ".join(sorted(unknown)))
     from .query_limits import validate_trace_lower_bounds
     validate_trace_lower_bounds(params.get("filters"))
+    if params.get("purpose") == SESSION_MEMBERS_PURPOSE and selected_trace_ids(params) is None:
+        error("session_members purpose requires an explicit trace_id filter")
 
 
 def _decode(value):

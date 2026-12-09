@@ -1,4 +1,4 @@
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import requests
 from django.test import RequestFactory, SimpleTestCase, override_settings
@@ -24,5 +24,20 @@ class UpstreamErrorRedactionTests(SimpleTestCase):
         delete.side_effect = requests.Timeout()
         provider = LangfuseCredentialProvider("https://provider.example.test", "demo", "fixture")
         with self.assertLogs("apps.core.services.credential_provider", "WARNING") as logs:
-            self.assertFalse(provider.delete_api_key("fixture-key-identifier"))
+            self.assertFalse(
+                provider.delete_api_key("project-id", "fixture-key-identifier")
+            )
         self.assertNotIn("fixture-key-identifier", " ".join(logs.output))
+
+    @patch("apps.core.services.credential_provider.http_requests.delete")
+    def test_missing_delete_routes_are_not_treated_as_revocation(self, delete):
+        response = Mock()
+        response.status_code = 404
+        delete.return_value = response
+        provider = LangfuseCredentialProvider(
+            "https://provider.example.test", "demo", "fixture"
+        )
+
+        self.assertFalse(
+            provider.delete_api_key("project-id", "fixture-key-identifier")
+        )

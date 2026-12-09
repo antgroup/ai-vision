@@ -148,6 +148,7 @@ class SpaceObservationCredential(models.Model):
     )
     scope = models.CharField(max_length=16, choices=SCOPE_CHOICES)
     public_key = models.CharField(max_length=256, unique=True)
+    upstream_api_key_id = models.CharField(max_length=256, null=True, blank=True)
     secret_hash = models.CharField(max_length=128)
     secret_ciphertext = models.TextField()
     name = models.CharField(max_length=128, null=True, blank=True)
@@ -168,3 +169,41 @@ class SpaceObservationCredential(models.Model):
 
     def __str__(self):
         return f"{self.scope} - {self.public_key[:16]}..."
+
+
+class ObservationUpstreamKeyCleanup(models.Model):
+    """Durable record for an upstream key whose revocation was not confirmed."""
+
+    STATUS_CHOICES = [
+        (0, "Resolved"),
+        (1, "Pending"),
+        (2, "Revocation claimed"),
+    ]
+
+    endpoint_config = models.ForeignKey(
+        ObservationEndpointConfig,
+        on_delete=models.CASCADE,
+        related_name="upstream_key_cleanups",
+        db_constraint=False,
+    )
+    upstream_project_id = models.CharField(max_length=128)
+    upstream_api_key_id = models.CharField(max_length=256, blank=True)
+    public_key = models.CharField(max_length=256, blank=True)
+    status = models.SmallIntegerField(default=1, choices=STATUS_CHOICES)
+    attempts = models.PositiveIntegerField(default=0)
+    last_error = models.TextField(null=True, blank=True)
+    gmt_create = models.DateTimeField(auto_now_add=True)
+    gmt_modified = models.DateTimeField(auto_now=True)
+    gmt_deleted = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "aivision_observation_upstream_key_cleanup"
+        unique_together = [
+            "endpoint_config",
+            "upstream_project_id",
+            "public_key",
+        ]
+        ordering = ["-gmt_create"]
+
+    def __str__(self):
+        return f"{self.upstream_project_id} / {self.upstream_api_key_id}"

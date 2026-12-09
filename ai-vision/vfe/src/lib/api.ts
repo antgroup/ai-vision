@@ -53,6 +53,13 @@ export class ApiBusinessError extends Error {
   }
 }
 
+export function isSpaceAccessDenied(error: Error): boolean {
+  return (
+    ("statusCode" in error && error.statusCode === 403) ||
+    (error instanceof ApiBusinessError && Number(error.code) === 3002)
+  )
+}
+
 export function throwOnApiError<
   T extends { code: number | string; message?: string; data?: unknown },
 >(resp: T): T {
@@ -75,6 +82,33 @@ function csrfToken(): string {
       .find((part) => part.startsWith("csrftoken="))
       ?.slice("csrftoken=".length) ?? ""
   )
+}
+
+let csrfBootstrapInFlight: Promise<string> | null = null
+
+export function ensureCsrfToken(): Promise<string> {
+  const current = csrfToken()
+  if (current) return Promise.resolve(current)
+  if (csrfBootstrapInFlight) return csrfBootstrapInFlight
+
+  const pending = fetch(`${API_BASE}/auth/csrf`, {
+    credentials: "include",
+    headers: { Accept: "application/json" },
+  })
+    .then((response) => {
+      if (!response.ok) {
+        throw new Error(`CSRF initialization failed: HTTP ${response.status}`)
+      }
+      const token = csrfToken()
+      if (!token) throw new Error("CSRF initialization did not set a token")
+      return token
+    })
+    .finally(() => {
+      if (csrfBootstrapInFlight === pending) csrfBootstrapInFlight = null
+    })
+
+  csrfBootstrapInFlight = pending
+  return pending
 }
 
 // Single-flight refresh. A page load fires several panel/list requests at

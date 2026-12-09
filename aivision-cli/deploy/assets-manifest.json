@@ -2,12 +2,12 @@
   "assets": [
     {
       "destination": "aivision-cli/blueprints/aivision-source.yaml",
-      "sha256": "0559cdfec4a24f86a52ddb9c651a8678ad6d2ab49d93389d222ce3cea40fd780",
+      "sha256": "82ccbb0a3f7d4dc191cfbbdeb0608c971de47e331e8bf3484573239d5c479516",
       "source": "deploy/blueprints/aivision-source.yaml"
     },
     {
       "destination": "aivision-cli/blueprints/aivision.yaml",
-      "sha256": "edb59a045ac28a8bc445f31322d4eb029f2069843e84f0db03c3a18311460270",
+      "sha256": "86245838e06533794f748295f1eec83e729ff56a2a7609dee1370b2667d19967",
       "source": "deploy/blueprints/aivision.yaml"
     },
     {
@@ -52,12 +52,12 @@
     },
     {
       "destination": "aivision-cli/deploy/kubernetes/agentlens.yaml",
-      "sha256": "39f8829d086dbab521271daa7dab2e201104c330f12d054e626dcd97daab9abd",
+      "sha256": "4e4be3df23c5cc8dbf293c35f87fd5a3735d7ff5bca631d8a9e6ebed21e8e487",
       "source": "deploy/kubernetes/base/agentlens.yaml"
     },
     {
       "destination": "aivision-cli/deploy/kubernetes/backend.yaml",
-      "sha256": "96db3faeee743ef81c30f1bc4800521761d6bd1f9665bcdc9dff3355fe5a7060",
+      "sha256": "75d8c1e1a3d35f846ef3943351491aa9ff27ee75cd343f52f2c6dcc945ce9434",
       "source": "deploy/kubernetes/base/backend.yaml"
     },
     {
@@ -72,7 +72,7 @@
     },
     {
       "destination": "aivision-cli/deploy/kubernetes/config.yaml",
-      "sha256": "6a9da5a568a302d44a337f55b7b48399537d7f9926ea3747eaca3030647b899e",
+      "sha256": "323f571df5c85b2a2eee77f119390c6ba20872f7a45220545acb0f7f7b4fd5eb",
       "source": "deploy/kubernetes/base/config.yaml"
     },
     {
@@ -92,7 +92,7 @@
     },
     {
       "destination": "aivision-cli/deploy/kubernetes/gateway.yaml",
-      "sha256": "5a399f8a47cc06935527d9e8af4755bebf9cae71e1aa9992824a9f38bc433add",
+      "sha256": "22d6b21db42da086786db7f2016a160f2ffa56e86bb358f4023e6e6ec6385d4b",
       "source": "deploy/kubernetes/base/gateway.yaml"
     },
     {
@@ -112,7 +112,7 @@
     },
     {
       "destination": "aivision-cli/deploy/kubernetes/signoz.yaml",
-      "sha256": "95f7244f5f3b1d1b5f5707384de1c4feb5b4f8d5a6ec6005afa6e574c51efb83",
+      "sha256": "5f135b6d85e4a4d561cbe4cd0ae9f63c30623ac73de01bb10782f4d797318f96",
       "source": "deploy/kubernetes/base/signoz.yaml"
     },
     {

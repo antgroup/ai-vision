@@ -1,5 +1,4 @@
 import { useEffect, useId, useState, type FormEvent } from "react"
-import type { TFunction } from "i18next"
 import { useTranslation } from "react-i18next"
 import { changeLanguage, getCurrentLocale, languageOptions } from "@/i18n"
 import {
@@ -26,7 +25,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { api } from "@/lib/api"
+import { api, ApiBusinessError } from "@/lib/api"
 import { documentationUrl } from "@/lib/documentation"
 import { AppLogoMark } from "@/components/layout/AppLogo"
 import { useTheme } from "@/components/layout/theme-provider"
@@ -54,21 +53,23 @@ interface ApiResponse<T> {
   data: T
 }
 
-interface AuthError {
-  title: string
-  description: string
+type AuthError = { titleKey: string } & (
+  | { descriptionKey: string }
+  | { description: string }
+)
+
+function authError(
+  descriptionKey: string,
+  titleKey = "localAuth.errors.operationFailed"
+): AuthError {
+  return { titleKey, descriptionKey }
 }
 
-function authError(description: string, title: string): AuthError {
-  return { title, description }
-}
-
-function parseSubmitError(value: unknown, t: TFunction): AuthError {
-  if (!value || typeof value !== "object")
-    return authError(
-      t("localAuth.errors.requestFailed"),
-      t("localAuth.errors.operationFailed")
-    )
+function parseAuthError(
+  value: unknown,
+  fallback = authError("localAuth.errors.requestFailed")
+): AuthError {
+  if (!value || typeof value !== "object") return fallback
 
   const body = value as {
     message?: unknown
@@ -82,44 +83,44 @@ function parseSubmitError(value: unknown, t: TFunction): AuthError {
     (typeof errorKey === "string" && errorKey.startsWith("SPACE_OWNER")) ||
     errorKey === "INVITATION_AUTHORITY_LOST"
   ) {
-    return authError(
-      t(`spaceSettings.owner.errors.${errorKey}`),
-      t("localAuth.errors.operationFailed")
-    )
+    return authError(`spaceSettings.owner.errors.${errorKey}`)
   }
   const fields = Array.isArray(body.data?.fields) ? body.data.fields : []
 
   if (errorKey === "VALIDATION_ERROR" && fields.includes("password")) {
     return authError(
-      t("localAuth.passwordRequirements"),
-      t("localAuth.errors.passwordTitle")
+      "localAuth.passwordRequirements",
+      "localAuth.errors.passwordTitle"
     )
   }
   if (errorKey === "EMAIL_ALREADY_EXISTS") {
     return authError(
-      t("localAuth.errors.emailExists"),
-      t("localAuth.errors.emailExistsTitle")
+      "localAuth.errors.emailExists",
+      "localAuth.errors.emailExistsTitle"
     )
   }
   if (errorKey === "RATE_LIMITED") {
     return authError(
-      t("localAuth.errors.rateLimited"),
-      t("localAuth.errors.rateLimitedTitle")
+      "localAuth.errors.rateLimited",
+      "localAuth.errors.rateLimitedTitle"
     )
   }
   if (errorKey === "INVALID_CREDENTIALS") {
     return authError(
-      t("localAuth.errors.invalidCredentials"),
-      t("localAuth.errors.invalidCredentialsTitle")
+      "localAuth.errors.invalidCredentials",
+      "localAuth.errors.invalidCredentialsTitle"
     )
   }
+  if (errorKey === "INVITATION_INVALID") {
+    return authError("localAuth.errors.invalidInvite")
+  }
 
-  return authError(
-    typeof body.message === "string" && body.message !== errorKey
-      ? body.message
-      : t("localAuth.errors.requestFailed"),
-    t("localAuth.errors.operationFailed")
-  )
+  return typeof body.message === "string" && body.message !== errorKey
+    ? {
+        titleKey: "localAuth.errors.operationFailed",
+        description: body.message,
+      }
+    : fallback
 }
 
 function parseInvitationInfo(value: unknown): InvitationInfo | null {
@@ -181,16 +182,26 @@ export function LocalAuthPage({ mode }: { mode: Mode }) {
 
   useEffect(() => {
     let active = true
+    const titleKey =
+      mode === "invite"
+        ? "localAuth.errors.inviteLoadTitle"
+        : "localAuth.errors.operationFailed"
 
     async function initialize() {
       try {
         const csrfResponse = await fetch("/api/v1/auth/csrf", {
           credentials: "include",
-        })
-        if (!csrfResponse.ok)
-          throw new Error(t("localAuth.errors.authUnavailable"))
+        }).catch(() => null)
+        if (!active) return
+        if (!csrfResponse?.ok) {
+          setError(authError("localAuth.errors.authUnavailable", titleKey))
+          return
+        }
         if (mode !== "invite") return
-        if (!token) throw new Error(t("localAuth.errors.missingInviteToken"))
+        if (!token) {
+          setError(authError("localAuth.errors.missingInviteToken", titleKey))
+          return
+        }
 
         const checked = await api.post<ApiResponse<unknown>>(
           "/invitations/check",
@@ -199,8 +210,12 @@ export function LocalAuthPage({ mode }: { mode: Mode }) {
         )
         if (!active) return
         const invitationInfo = parseInvitationInfo(checked.data)
-        if (!invitationInfo)
-          throw new Error(t("localAuth.errors.invalidInviteResponse"))
+        if (!invitationInfo) {
+          setError(
+            authError("localAuth.errors.invalidInviteResponse", titleKey)
+          )
+          return
+        }
         setInvitation(invitationInfo)
 
         if (invitationInfo.account_exists) {
@@ -214,20 +229,13 @@ export function LocalAuthPage({ mode }: { mode: Mode }) {
           }
         }
       } catch (reason) {
-        if (active) {
-          setError(
-            authError(
-              reason instanceof Error
-                ? reason.message
-                : t("localAuth.errors.invalidInvite"),
-              t(
-                mode === "invite"
-                  ? "localAuth.errors.inviteLoadTitle"
-                  : "localAuth.errors.operationFailed"
-              )
-            )
-          )
-        }
+        if (!active) return
+        const fallback = authError("localAuth.errors.requestFailed", titleKey)
+        setError(
+          reason instanceof ApiBusinessError
+            ? { ...parseAuthError(reason, fallback), titleKey }
+            : fallback
+        )
       } finally {
         if (active) setInviteLoading(false)
       }
@@ -237,7 +245,7 @@ export function LocalAuthPage({ mode }: { mode: Mode }) {
     return () => {
       active = false
     }
-  }, [mode, navigate, t, token])
+  }, [mode, token])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -276,7 +284,7 @@ export function LocalAuthPage({ mode }: { mode: Mode }) {
       })
       const body = await response.json()
       if (!response.ok) {
-        setError(parseSubmitError(body, t))
+        setError(parseAuthError(body))
         return
       }
       const acceptedSpaceId =
@@ -295,15 +303,8 @@ export function LocalAuthPage({ mode }: { mode: Mode }) {
       navigate(redirect.startsWith("/") ? redirect : "/dashboard", {
         replace: true,
       })
-    } catch (reason) {
-      setError(
-        authError(
-          reason instanceof Error
-            ? reason.message
-            : t("localAuth.errors.requestFailed"),
-          t("localAuth.errors.operationFailed")
-        )
-      )
+    } catch {
+      setError(authError("localAuth.errors.requestFailed"))
     } finally {
       setBusy(false)
     }
@@ -555,8 +556,12 @@ export function LocalAuthPage({ mode }: { mode: Mode }) {
                 role="alert"
               >
                 <AlertCircle aria-hidden="true" />
-                <AlertTitle>{error.title}</AlertTitle>
-                <AlertDescription>{error.description}</AlertDescription>
+                <AlertTitle>{t(error.titleKey)}</AlertTitle>
+                <AlertDescription>
+                  {"descriptionKey" in error
+                    ? t(error.descriptionKey)
+                    : error.description}
+                </AlertDescription>
               </Alert>
             )}
             {mode === "invite" &&

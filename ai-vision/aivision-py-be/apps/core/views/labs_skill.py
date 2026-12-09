@@ -8,7 +8,7 @@ descriptions and references across sessions and devices.
 
 import logging
 import math
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from django.db import transaction
 from django.utils import timezone
@@ -22,8 +22,11 @@ from ..services.trace_query_service import (
 )
 from ..trace_query.semantics.normalizers import coerce_datetime
 from ..trace_query.semantics.skill_recognition import (
-    _failed_skill_read,
+    _attribute_text,
+    _is_codex_shell,
     _native_skill_name,
+    _otel_skill_load_name,
+    _skill_read_outcome,
     _skill_span_info,
 )
 from .common import check_space_access_or_error, error_response, success_response
@@ -45,6 +48,10 @@ MAX_SKILL_NAME_LENGTH = 128
 # Storage span page ceiling for the skill scan, mirroring the MCP page size.
 MAX_SKILL_SPAN_PAGE_SIZE = 500
 MAX_SKILL_SCAN_SPANS = 10_000
+MAX_SKILL_SOURCE_BATCH_SIZE = 200
+MAX_SKILL_SOURCE_BATCHES = 200
+SKILL_LINK_LOOKBACK = timedelta(hours=24)
+SKILL_LINK_LOOKAHEAD = timedelta(minutes=6)
 
 
 def _span_parent_id(span: dict) -> str:
@@ -54,6 +61,16 @@ def _span_parent_id(span: dict) -> str:
         if isinstance(value, str) and value:
             return value
     return ""
+
+
+def _has_linked_named_load(span: dict, name: str) -> bool:
+    linked_loads = span.get("linked_skill_loads")
+    return isinstance(linked_loads, list) and any(
+        isinstance(attributes, dict)
+        and _otel_skill_load_name(attributes) == name
+        and _native_skill_name(attributes) == name
+        for attributes in linked_loads
+    )
 
 
 def _span_time_ms(value: object) -> float:
@@ -99,7 +116,9 @@ def _skill_call(
     attributes = span.get("attributes") or {}
     span_status = span.get("status") if isinstance(span.get("status"), dict) else {}
     status_message = str(span_status.get("message") or "")
-    outcome = "error" if failed_read else tool_span_outcome(span)
+    outcome = "error" if failed_read else tool_span_outcome(
+        span, codex_shell=_is_codex_shell(span, attributes, agent_product)
+    )
 
     start_time = coerce_datetime(span.get("start_time_unix_nano"))
     end_time = coerce_datetime(span.get("end_time_unix_nano"))
@@ -114,8 +133,11 @@ def _skill_call(
             pass
     if duration_ms is None and start_time is not None and end_time is not None and end_time >= start_time:
         duration_ms = (end_time - start_time).total_seconds() * 1000
+    reported_version = attributes.get("gen_ai.skill.version")
+    version = reported_version.strip() if isinstance(reported_version, str) else ""
     return {
         "name": name,
+        **({"version": version} if version and not failed_read else {}),
         "derived": derived or failed_read,
         "failedRead": failed_read,
         "traceId": str(span.get("trace_id") or trace_id or ""),
@@ -136,6 +158,34 @@ def _call_time_key(call: dict, *, newest: bool = True) -> tuple:
     return (timestamp is None, -value if newest else value, call["traceId"], call["spanId"])
 
 
+def _skill_version_observations(spans: list, agent_product: str, name: str) -> list[dict]:
+    """Collect explicit version reports independently of the usage merge."""
+    calls = []
+    for span in spans:
+        if not isinstance(span, dict):
+            continue
+        attributes = span.get("attributes")
+        if not isinstance(attributes, dict):
+            continue
+        version = attributes.get("gen_ai.skill.version")
+        if not isinstance(version, str) or not version.strip():
+            continue
+        if not span.get("trace_id") or not span.get("span_id"):
+            continue
+        info = _skill_span_info(span)
+        if not info or info[0] != name:
+            continue
+        if _skill_read_outcome(
+            span,
+            info,
+            reported=_native_skill_name(attributes) is not None,
+            agent_product=agent_product,
+        ) in {"error", "unknown"}:
+            continue
+        calls.append(_skill_call(span, agent_product, "", info))
+    return calls
+
+
 def _percentile(values: list[int], percentile: float) -> int | None:
     if not values:
         return None
@@ -144,12 +194,78 @@ def _percentile(values: list[int], percentile: float) -> int | None:
     return ordered[index]
 
 
+def _linked_span_ids(marker: dict, trace_id: str) -> list[str]:
+    links = marker.get("links")
+    if (
+        not trace_id
+        or not isinstance(links, list)
+        or marker.get("trace_id", trace_id) != trace_id
+    ):
+        return []
+    return list(dict.fromkeys(
+        span_id
+        for link in links
+        if isinstance(link, dict)
+        and (link.get("trace_id") or link.get("traceId")) == trace_id
+        and isinstance(span_id := link.get("span_id") or link.get("spanId"), str)
+        and span_id
+        and span_id != marker.get("span_id")
+    ))
+
+
+def _producer_read_call_id(attributes: dict) -> str | None:
+    call_id = _attribute_text(attributes, "gen_ai.tool.call.id") or ""
+    prefix = "skill-load-"
+    if (
+        attributes.get("gen_ai.tool.name") == "Skill"
+        and attributes.get("agentic.tool.raw_name") == "read"
+        and call_id.startswith(prefix)
+    ):
+        return call_id[len(prefix):] or None
+    return None
+
+
+def _is_producer_read(span: dict, source_call_id: str) -> bool:
+    attributes = span.get("attributes") or {}
+    return (
+        attributes.get("gen_ai.span.kind") == "TOOL"
+        and attributes.get("gen_ai.tool.name") == "read"
+        and attributes.get("agentic.tool.type") == "builtin"
+        and attributes.get("gen_ai.tool.call.id") == source_call_id
+        and tool_span_outcome(span) == "ok"
+    )
+
+
+def _producer_marker_source_call_id(span: dict) -> str | None:
+    attributes = span.get("attributes") or {}
+    source_call_id = _producer_read_call_id(attributes)
+    if (
+        source_call_id
+        and str(attributes.get("agentic.tool.derived")).strip().lower() in {"true", "1"}
+        and _native_skill_name(attributes) is not None
+        and tool_span_outcome(span) == "ok"
+    ):
+        return source_call_id
+    return None
+
+
+def _window_span_start(span: dict) -> datetime | None:
+    value = span.get("start_time_unix_nano")
+    if type(value) is int or isinstance(value, str) and value.isdigit():
+        seconds, nanos = divmod(int(value), 1_000_000_000)
+        return datetime.fromtimestamp(seconds, UTC) + timedelta(microseconds=nanos // 1_000)
+    return coerce_datetime(value)
+
+
 def _scan_skill_window(
     traces: list[dict],
     agent_product: str,
     recent_limit: int | None = 200,
     *,
     summary: bool = False,
+    linked_reads: dict[tuple[str, str], dict] | None = None,
+    time_window: tuple[datetime, datetime] | None = None,
+    lookahead_ids: set[tuple[str, str]] | None = None,
 ) -> dict:
     """Aggregate skill calls and containment edges from a native window.
 
@@ -170,52 +286,138 @@ def _scan_skill_window(
         spans = trace.get("spans")
         if not isinstance(spans, list):
             continue
-        scanned += 1
         trace_id = str(trace.get("trace_id") or "")
         span_by_id: dict[str, dict] = {}
         for span in spans:
             if isinstance(span, dict):
                 span_by_id[str(span.get("span_id") or "")] = span
 
-        # First pass: recognize skill spans and record native/derived usage
-        # intervals per skill, so a native period overlapping its own reads
-        # merges into them instead of counting the same usage twice.
-        recognized: list[tuple[dict, tuple[str, bool], bool, bool]] = []
+        recognized: dict[str, tuple[tuple[str, bool], bool, bool]] = {}
+        merged_markers: set[str] = set()
+        lookahead_markers = {
+            span_id for span_id in span_by_id if lookahead_ids and (trace_id, span_id) in lookahead_ids
+        }
+        linked_names: dict[str, str] = {}
         info_by_id: dict[str, tuple[str, bool]] = {}
         derived_intervals: dict[str, list[tuple[float, float] | None]] = {}
-        for span in spans:
-            if not isinstance(span, dict):
-                continue
+        named_loads: dict[str, str] = {}
+        linked_entries: set[tuple[str, str]] = set()
+        for span_id, span in span_by_id.items():
             info = _skill_span_info(span)
             if not info or not info[0]:
                 continue
             reported = _native_skill_name(span["attributes"]) is not None
-            failed_read = _failed_skill_read(
+            read = _skill_read_outcome(
                 span, info, reported=reported, agent_product=agent_product
             )
-            recognized.append((span, info, reported, failed_read))
-            if failed_read:
+            if read == "unknown":
                 continue
-            info_by_id[str(span.get("span_id") or "")] = info
-            if reported:
-                if not info[1]:
-                    native_seen.add(info[0])
-            else:
-                derived_intervals.setdefault(info[0], []).append(
-                    _span_interval_ms(span)
+            recognized[span_id] = (info, reported, read == "error")
+            if (
+                reported and read != "error" and span_id and span_id not in lookahead_markers
+                and _otel_skill_load_name(span["attributes"]) == info[0]
+            ):
+                named_loads[span_id] = info[0]
+                linked_entries.update(
+                    (target_id, info[0]) for target_id in _linked_span_ids(span, trace_id)
                 )
 
-        for span, info, reported, failed_read in recognized:
-            name, _derived = info
-            # A native period covered by reads is the same usage (the plugin
-            # derives it from the first read); the reads carry the count.
-            if reported and not failed_read:
-                interval = _span_interval_ms(span)
-                if any(
-                    _intervals_overlap(interval, derived)
-                    for derived in derived_intervals.get(name, [])
-                ):
+        for marker_id, (info, reported, failed_read) in recognized.items():
+            name, derived = info
+            if not (reported and derived) or failed_read:
+                continue
+            marker = span_by_id[marker_id]
+            if marker_id in named_loads:
+                continue
+            target_ids = _linked_span_ids(marker, trace_id)
+            source_call_id = _producer_read_call_id(marker["attributes"])
+            matches = []
+            for target_id in target_ids:
+                target = span_by_id.get(target_id)
+                if target is None and linked_reads:
+                    target = linked_reads.get((trace_id, target_id))
+                if not target or target.get("trace_id", trace_id) != trace_id:
                     continue
+                if source_call_id:
+                    matches_read = (
+                        tool_span_outcome(marker) == "ok"
+                        and _is_producer_read(target, source_call_id)
+                    )
+                else:
+                    target_info = recognized.get(target_id)
+                    matches_read = (
+                        target_info == ((name, True), False, False)
+                        and tool_span_outcome(target) == "ok"
+                    )
+                if matches_read:
+                    matches.append(target)
+            if len(matches) != 1:
+                continue
+            target = matches[0]
+            target_id = target["span_id"]
+            if marker_id in lookahead_markers or target_id not in span_by_id:
+                start = _window_span_start(target)
+                marker_start = _window_span_start(marker)
+                if start is None or marker_start is None or time_window is None or start > marker_start:
+                    continue
+                within_lookahead = marker_start - start < SKILL_LINK_LOOKAHEAD
+                if marker_id in lookahead_markers and not within_lookahead:
+                    continue
+                if not time_window[0] <= start < time_window[1]:
+                    if within_lookahead:
+                        merged_markers.add(marker_id)
+                    elif (target_info := _skill_span_info(target)) and target_info[0]:
+                        read_outcome = _skill_read_outcome(
+                            target, target_info, agent_product=agent_product,
+                            reported=_native_skill_name(target["attributes"]) is not None,
+                        )
+                        if read_outcome not in ("unknown", "error"):
+                            merged_markers.add(marker_id)
+                    continue
+            merged_markers.add(marker_id)
+            if source_call_id:
+                linked_names[target_id] = name
+                span_by_id[target_id] = target
+
+        for span_id, name in linked_names.items():
+            recognized[span_id] = ((name, True), False, False)
+
+        if len(span_by_id) > len(lookahead_markers) or not lookahead_markers:
+            scanned += 1
+        owned_entries = set()
+        for span_id, (info, reported, failed_read) in recognized.items():
+            if failed_read or span_id in lookahead_markers:
+                continue
+            span = span_by_id[span_id]
+            name = info[0]
+            info_by_id[span_id] = info
+            if not reported and (
+                _has_linked_named_load(span, name)
+                or (span_id, name) in linked_entries
+                or any(named_loads.get(target_id) == name for target_id in _linked_span_ids(span, trace_id))
+            ):
+                owned_entries.add(span_id)
+                continue
+            if reported:
+                if not info[1]:
+                    native_seen.add(name)
+            else:
+                derived_intervals.setdefault(name, []).append(_span_interval_ms(span))
+
+        for span_id, (info, reported, failed_read) in recognized.items():
+            if span_id in merged_markers or span_id in lookahead_markers or span_id in owned_entries:
+                continue
+            span = span_by_id[span_id]
+            name, derived = info
+            if reported and not failed_read and _otel_skill_load_name(span["attributes"]) != name:
+                links = span.get("links")
+                if not (derived and isinstance(links, list) and links):
+                    interval = _span_interval_ms(span)
+                    if any(
+                        _intervals_overlap(interval, read_interval)
+                        for read_interval in derived_intervals.get(name, [])
+                    ):
+                        continue
             call = _skill_call(span, agent_product, trace_id, info, failed_read=failed_read)
             identity = (call["traceId"], call["spanId"])
             if all(identity) and identity in seen_calls:
@@ -347,10 +549,15 @@ def _span_total(scan: object) -> int:
     return 0
 
 
-def _collect_skill_spans(service, *, space, user, query_params: dict) -> dict:
+def _collect_skill_spans(service, *, space, user, query_params: dict, source_system: str | None = None) -> dict:
     """Read a complete bounded candidate window, refusing inconsistent pages."""
+    def fetch_page(**kwargs):
+        if source_system:
+            kwargs["source_system_override"] = source_system
+        return service.list_skill_spans(**kwargs)
+
     return collect_span_window(
-        service.list_skill_spans,
+        fetch_page,
         space=space,
         user=user,
         query_params=query_params,
@@ -360,6 +567,104 @@ def _collect_skill_spans(service, *, space, user, query_params: dict) -> dict:
         limit_code=3027,
         max_workers=1,
     )
+
+
+def _skill_window_boundary(value: str) -> datetime | None:
+    if value.strip().isdigit():
+        return coerce_datetime(int(value) * 1_000_000)
+    boundary = coerce_datetime(value)
+    if boundary is None:
+        return None
+    return boundary.replace(microsecond=boundary.microsecond // 1000 * 1000)
+
+
+def _collect_skill_lookahead(
+    service, *, space, user, query_params: dict, source_system: str | None, end: datetime,
+) -> list[dict]:
+    """Return only lookahead markers that can still resolve to an earlier read."""
+    now = timezone.now()
+    lookahead_end = min(end + SKILL_LINK_LOOKAHEAD, now.replace(microsecond=now.microsecond // 1000 * 1000))
+    if end >= lookahead_end:
+        return []
+    scan = _collect_skill_spans(
+        service, space=space, user=user, source_system=source_system,
+        query_params={**query_params, "from": _wire_boundary(end), "to": _wire_boundary(lookahead_end)},
+    )
+    recalled = {
+        (span["trace_id"], span["span_id"]): span
+        for span in scan["spans"]
+        if (start := _window_span_start(span)) is not None and end <= start < lookahead_end
+    }
+    markers = []
+    for (trace_id, _), marker in recalled.items():
+        source_call_id = _producer_marker_source_call_id(marker)
+        if not source_call_id:
+            continue
+        targets = _linked_span_ids(marker, trace_id)
+        if not targets or any(
+            (read := recalled.get((trace_id, target))) is not None
+            and _is_producer_read(read, source_call_id)
+            for target in targets
+        ):
+            continue
+        markers.append(marker)
+    return markers
+
+
+def _wire_boundary(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _collect_linked_skill_reads(
+    service, spans: list[dict], *, space, user, query_params: dict, source_system: str | None,
+    time_window: tuple[datetime, datetime], lookahead_ids: set[tuple[str, str]],
+) -> dict[tuple[str, str], dict]:
+    """Resolve missing OpenClaw sources using the same Space and Agent scope."""
+    recalled = {(span["trace_id"], span["span_id"]) for span in spans}
+    pending: dict[tuple[str, datetime, datetime], set[str]] = {}
+    for marker in spans:
+        if not _producer_marker_source_call_id(marker):
+            continue
+        trace_id = marker["trace_id"]
+        missing = {
+            target for target in _linked_span_ids(marker, trace_id)
+            if (trace_id, target) not in recalled
+        }
+        start = _window_span_start(marker)
+        if not missing or start is None:
+            continue
+        end = start.astimezone(UTC).replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        begin = end - SKILL_LINK_LOOKBACK
+        if (trace_id, marker["span_id"]) in lookahead_ids:
+            begin = max(begin, time_window[0], time_window[1] - SKILL_LINK_LOOKAHEAD)
+            end = min(end, time_window[1])
+        if begin < end:
+            pending.setdefault((trace_id, begin, end), set()).update(missing)
+
+    scope = {key: query_params[key] for key in ("agent_product", "agent_uuid") if key in query_params}
+    linked_reads: dict[tuple[str, str], dict] = {}
+    batches = 0
+    for (trace_id, begin, end), targets in pending.items():
+        remaining = sorted(span_id for span_id in targets if (trace_id, span_id) not in linked_reads)
+        for offset in range(0, len(remaining), MAX_SKILL_SOURCE_BATCH_SIZE):
+            if batches >= MAX_SKILL_SOURCE_BATCHES:
+                raise TraceQueryServiceError("Skill source lookup limit exceeded; narrow the time range", 3027)
+            batches += 1
+            batch = remaining[offset:offset + MAX_SKILL_SOURCE_BATCH_SIZE]
+            try:
+                result = service.get_skill_source_spans(
+                    space=space, user=user, trace_id=trace_id, span_ids=batch,
+                    query_params={**scope, "from": _wire_boundary(begin), "to": _wire_boundary(end)},
+                    source_system_override=source_system,
+                )
+            except TraceQueryServiceError as exc:
+                if exc.code != 3019:
+                    raise
+                continue
+            for span in result.get("spans", []):
+                if span.get("trace_id") == trace_id and span.get("span_id") in batch:
+                    linked_reads[(trace_id, span["span_id"])] = span
+    return linked_reads
 
 
 def _serialize_config(config: SkillConfig, *, summary: bool = False) -> dict:
@@ -598,6 +903,9 @@ class SkillObservabilityView(APIView):
         if not from_ts or not to_ts:
             return error_response("fromTimestamp and toTimestamp are required", 3101)
         agent_product = str(request.query_params.get("agent_product", "")).strip()
+        source_system = request.query_params.get("source_system")
+        if source_system and source_system not in {"signoz", "langfuse"}:
+            return error_response("Invalid source_system", 3101)
 
         history_skill = request.query_params.get("history_skill")
         history_options = None
@@ -614,20 +922,41 @@ class SkillObservabilityView(APIView):
                 return error_response("Invalid skill history filters", 3101)
             history_options = (page, limit, status, provenance, order)
 
+        versions_only = history_options is not None and request.query_params.get("history_versions") == "true"
         try:
+            service = get_default_trace_query_service()
+            query_params = {
+                "from": from_ts,
+                "to": to_ts,
+                "page": 1,
+                "limit": MAX_SKILL_SPAN_PAGE_SIZE,
+                **({"agent_product": agent_product} if agent_product else {}),
+                **({"agent_uuid": request.query_params["agent_uuid"]} if request.query_params.get("agent_uuid") else {}),
+            }
             scan = _collect_skill_spans(
-                get_default_trace_query_service(),
+                service,
                 space=space,
                 user=request.user,
-                query_params={
-                    "from": from_ts,
-                    "to": to_ts,
-                    "page": 1,
-                    "limit": MAX_SKILL_SPAN_PAGE_SIZE,
-                    **({"agent_product": agent_product} if agent_product else {}),
-                    **({"agent_uuid": request.query_params["agent_uuid"]} if request.query_params.get("agent_uuid") else {}),
-                },
+                query_params=query_params,
+                source_system=source_system,
             )
+            spans = scan["spans"]
+            if not versions_only:
+                start = _skill_window_boundary(from_ts)
+                end = _skill_window_boundary(to_ts)
+                if start is None or end is None or start >= end:
+                    return error_response("Invalid skill time boundary", 3101)
+                time_window = (start, end)
+                lookahead = _collect_skill_lookahead(
+                    service, space=space, user=request.user, query_params=query_params,
+                    source_system=source_system, end=end,
+                )
+                lookahead_ids = {(span["trace_id"], span["span_id"]) for span in lookahead}
+                spans = [*spans, *lookahead]
+                linked_reads = _collect_linked_skill_reads(
+                    service, spans, space=space, user=request.user, query_params=query_params,
+                    source_system=source_system, time_window=time_window, lookahead_ids=lookahead_ids,
+                )
         except TraceQueryServiceError as exc:
             logger.warning("Skill trace scan failed", exc_info=True)
             return error_response(exc.message, exc.code)
@@ -635,20 +964,32 @@ class SkillObservabilityView(APIView):
             logger.warning("Skill trace scan request failed", exc_info=True)
             return error_response("Failed to scan skill traces", 3111)
 
-        spans = scan["spans"]
-        result = _scan_skill_window(
-            _group_spans_by_trace(spans),
-            agent_product,
-            recent_limit=None if history_options else 200,
-            summary=not history_options and request.query_params.get("view") == "summary",
-        )
+        if versions_only:
+            calls = _skill_version_observations(spans, agent_product, history_skill)
+        else:
+            result = _scan_skill_window(
+                _group_spans_by_trace(spans),
+                agent_product,
+                recent_limit=None if history_options else 200,
+                summary=not history_options and request.query_params.get("view") == "summary",
+                linked_reads=linked_reads,
+                time_window=time_window,
+                lookahead_ids=lookahead_ids,
+            )
         if history_options:
             page, limit, status, provenance, order = history_options
-            skill = next((skill for skill in result["skills"] if skill["name"] == history_skill), None)
-            calls = skill["recentCalls"] if skill else []
+            if not versions_only:
+                skill = next((skill for skill in result["skills"] if skill["name"] == history_skill), None)
+                calls = skill["recentCalls"] if skill else []
             unfiltered_total = len(calls)
             calls = [call for call in calls if (status == "all" or call["status"] == status) and (provenance == "all" or call["derived"] == (provenance == "inferred"))]
-            if order == "oldest":
+            if versions_only:
+                by_version = {}
+                for call in sorted(calls, key=_call_time_key):
+                    by_version.setdefault(call["version"], call)
+                calls = list(by_version.values())
+                unfiltered_total = len(calls)
+            elif order == "oldest":
                 calls.sort(key=lambda call: _call_time_key(call, newest=False))
             elif order == "duration_desc":
                 calls.sort(key=lambda call: (call["durationMs"] is None, -(call["durationMs"] or 0), *_call_time_key(call)))

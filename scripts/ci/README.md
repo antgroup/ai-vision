@@ -6,6 +6,8 @@ During project bootstrap, use ordinary Markdown to record validation and screens
 
 Results appear in the `PR material completeness` job and Actions summary. Maintainers assess the relevance of the linked issue and verify that evidence covers the tested SHA, environment, and behavior. Include failures, unrun checks, and environment limits in the PR.
 
+Once the branch and title agree, the summary flags a missing `refactor` label on a refactor PR or a `refactor` label on another PR type. This is a triage reminder. Contributors can pass the check with read-only repository access, and reviewers verify the behavior described in the issue and PR.
+
 ## Security and initial setup
 
 The workflow runs on `pull_request` with read-only access to contents, issues, and pull requests. It checks out the event's `base.sha` and runs the checkers already present in that target revision. The naming and evidence checker reads `GITHUB_EVENT_PATH`. The issue checker fetches the current PR body for the event's head commit and target branch, then verifies references against the target repository's Issues API. Fork PRs follow GitHub's approval and read-only permission rules.
@@ -14,7 +16,7 @@ A PR introducing or updating a checker runs the policy from its target revision.
 
 After the workflow and both checkers reach each target branch, verify a compliant PR, a PR with no issue or an invalid reference, a corrected body on the same commit, and a fork PR. Refresh checks on open PRs with a body edit or a new commit so their results include the issue validation. To block merges, configure the `PR material completeness` check from GitHub Actions as a [required status check](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-status-checks-to-pass-before-merging) in the branch ruleset. Review changes to the metadata workflow itself as part of code review.
 
-A title or body edit triggers the metadata check without triggering the separate source CI workflow. Automated edits made with the repository's `GITHUB_TOKEN` may not trigger a new run, so review the current title, source branch, body, and checks before merging.
+Title, body, and label edits trigger the metadata check independently of the source CI workflow. Automated edits made with the repository's `GITHUB_TOKEN` may not trigger a new run, so review the current title, source branch, body, labels, and checks before merging.
 
 Branch rulesets and maintainer reviews govern merge requirements. The metadata checker also validates the repository and target for special release, hotfix, and backmerge routes.
 
@@ -85,7 +87,7 @@ For ordinary PRs:
 
 - Prose and Issue forms run the metadata/policy checks. ADR changes also validate the AgentLens records, generated indexes, and English/legacy authoring compatibility. Executable deployment configuration is not treated as prose.
 - Metadata checks validate capability evidence and generated semantic-policy documentation on every PR. They run after scope selection even if planning fails; the final gate still rejects a failed planner. Go setup, compiler-backed build/CI regressions and actionlint run when the plan selects a source, deployment or ADR family. Documentation-only plans retain the lightweight validators.
-- Frontend changes run lint, unit tests, type checking, and the production build once. The Linux job also builds the development-mode fixture bundle once and uploads it under an artifact name containing the workflow run ID and source SHA. Failed browser checks reuse that bundle on retry. Rerunning the producer replaces the bundle for the same source. Four disjoint Playwright shards download that exact bundle and run `pnpm exec playwright test --shard=N/4`, with at most two shards running concurrently; every shard must pass. The local `pnpm test:e2e` command still builds and serves its own fixture bundle through Vite preview. Each test case has a 30-second limit. Each shard gets eight minutes for tests and the runner job has a 20-minute limit including installation.
+- Frontend changes run lint, unit tests, type checking, and the production build once. The Linux job also builds the development-mode fixture bundle once and uploads it under an artifact name containing the workflow run ID and source SHA. Failed browser checks reuse that bundle on retry. Rerunning the producer replaces the bundle for the same source. Four disjoint Playwright shards download that exact bundle, with at most two shards running concurrently. Every shard must pass. The shards use a digest-pinned Playwright Noble image with Chromium, system libraries, and fonts built in. Update the image tag and digest together when upgrading the locked Playwright version. Each CI shard gets 12 minutes for tests within the 20-minute job, which includes image setup and dependency installation. Individual tests retain their own timeouts (30 seconds by default).
 - Backend changes run API contracts and both database backends. Schema, authentication, ingestion, and trace-query changes also record the affected integration checks as deferred.
 - AgentLens changes run diagnostics contracts and database tests; affected platform checks are deferred. Collector changes compile and test the current gateway and select source ingestion contracts.
 - CLI changes run the Go unit suite and installer checks. The same job repeats the destroy, concurrent registry update, and lock tests three times with the Go race detector and shuffled test order. Basic PRs run these checks on Linux. The release tier also runs them on macOS. Blueprints, deployment code, and deployment configuration record deployment smoke as deferred.
@@ -184,7 +186,7 @@ RC, manual default coverage, missing baselines, changed dependencies, and
 unclassified paths retain the full 110-case Docker matrix. Any selected
 platform job that is missing, skipped, or failed blocks qualification.
 
-To reproduce the bounded browser matrix locally, run `pnpm test:e2e --shard=N/4` from `ai-vision/vfe/` for each `N` from 1 through 4. All four results are required; a single shard is partial coverage. The unsharded command shares the eight-minute Playwright ceiling. Use the four shards for complete validation.
+To reproduce the CI browser matrix locally, run `pnpm test:e2e --shard=N/4 --global-timeout=720000` from `ai-vision/vfe/` for each `N` from 1 through 4. This builds the fixture bundle and serves it through Vite preview. Complete validation requires all four shards. Local runs without the override use the eight-minute Playwright default.
 
 Each profile gate requires the plan, metadata checks, and every selected family to succeed. Reusable families reject failure, cancellation, missing results, and unexpected skips. Private-image integration remains an explicit trusted-branch operation; a fork does not receive project secrets or an implied integration pass. A separate manual integration run cannot satisfy the ordinary PR's basic check. Basic database jobs use disposable hosted runners rather than the configurable persistent integration runner.
 

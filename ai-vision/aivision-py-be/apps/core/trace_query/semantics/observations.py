@@ -14,8 +14,10 @@ from .usage import aggregate_usage, indexed_model_prices, normalize_usage, repor
 _TIME = re.compile(
     r"^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)?$"
 )
+_EXPLICIT_BILLING_OPERATIONS = ("generate_content", "realtime_inference")
 _OPERATIONS = {
     "chat": "GENERATION",
+    **dict.fromkeys(_EXPLICIT_BILLING_OPERATIONS, "GENERATION"),
     "text_completion": "GENERATION",
     "embeddings": "EMBEDDING",
     "embedding": "EMBEDDING",
@@ -77,6 +79,18 @@ def _json(value):
 
 def _first(mapping, *keys, default=None):
     return next((mapping[key] for key in keys if mapping.get(key) is not None), default)
+
+
+def _tag_labels(value):
+    # SDKs store a string, a string array, or its JSON encoding. Structured
+    # attributes must remain inspectable by the media filter in the raw span.
+    if isinstance(value, str) and value.lstrip().startswith(("[", "{", '"')):
+        value = _json(value)
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, (list, tuple)):
+        return [tag for tag in value if isinstance(tag, str)]
+    return []
 
 
 def _metadata(attrs, prefix):
@@ -162,7 +176,7 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
         raise ValueError("Observation id is missing")
     parent = _first(merged, "parent_span_id", "parentSpanId", "parentObservationId")
     parent = None if not parent or set(str(parent)) == {"0"} else str(parent)
-    kind = _first(
+    compatibility_kind = _first(
         attrs,
         "langfuse.observation.type",
         "gen_ai.span.kind",
@@ -174,9 +188,10 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
         if not isinstance(sources, dict) or "gen_ai.operation.name" not in sources
         else None
     )
+    compatibility_kind = str(compatibility_kind).upper() if compatibility_kind else None
     kind = _OPERATIONS.get(explicit_operation) or (
-        str(kind).upper()
-        if kind
+        compatibility_kind
+        if compatibility_kind
         else _OPERATIONS.get(attrs.get("gen_ai.operation.name"), "SPAN")
     )
     if kind == "LLM":
@@ -193,22 +208,31 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
             if isinstance(attrs.get(key), str) and attrs[key].strip()
         ), None)
     provider = _first(attrs, "gen_ai.provider.name", "gen_ai.system")
-    usage = normalize_usage(
-        attrs,
-        model=model,
-        provider=provider,
-        prices=prices,
-        observed_at=iso_timestamp(start_ns),
+    # Older gateways did not infer a subscription for these operation-only
+    # spans. A newly counted span's tokens do not establish its billing mode.
+    require_billing_mode = (
+        kind == "GENERATION"
+        and attrs.get("gen_ai.operation.name") in _EXPLICIT_BILLING_OPERATIONS
+        and compatibility_kind not in {"GENERATION", "EMBEDDING", "LLM"}
     )
+    usage_context = {"model": model, "provider": provider, "prices": prices, "observed_at": iso_timestamp(start_ns)}
+    usage = normalize_usage(attrs, **usage_context, require_billing_mode=require_billing_mode)
     # Explicit model-backed decisions are calls, not generic parent rollups.
     # Reuse GENERATION so every usage consumer retains its dedup/ancestry rules.
+    generic_decision = kind in {"SPAN", "DECISION"} or (
+        require_billing_mode and compatibility_kind in {None, "SPAN", "DECISION"}
+    )
     if (
-        kind in {"SPAN", "DECISION"}
+        generic_decision
         and native_decision
         and isinstance(model, str) and model.strip()
         and any(usage[field] is not None for field in ("input", "output", "total"))
     ):
         kind = "GENERATION"
+        if require_billing_mode:
+            # This decision already qualified as a model call before the new
+            # operation mapping. Preserve its established pricing behavior.
+            usage = normalize_usage(attrs, **usage_context)
     metadata = _metadata(attrs, "langfuse.observation.metadata")
     trace_metadata = _metadata(attrs, "langfuse.trace.metadata")
     level = str(attrs.get("langfuse.observation.level") or "DEFAULT").upper()
@@ -270,7 +294,7 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
             default=merged.get("session_id"),
         ),
         "userId": _first(attrs, "gen_ai.user.id", "langfuse.user.id", "user.id"),
-        "tags": _json(attrs.get("langfuse.trace.tags")) or [],
+        "tags": _tag_labels(attrs.get("langfuse.trace.tags")),
         "release": attrs.get("langfuse.release"),
         "promptName": attrs.get("langfuse.observation.prompt.name"),
         "promptVersion": _json(attrs.get("langfuse.observation.prompt.version")),
@@ -280,10 +304,6 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
         "events": merged.get("events") or [],
         "links": merged.get("links") or [],
     }
-    if isinstance(result["tags"], tuple):
-        result["tags"] = list(result["tags"])
-    if not isinstance(result["tags"], list):
-        result["tags"] = [str(result["tags"])]
     return result
 
 
@@ -296,6 +316,13 @@ def project_trace(detail, *, project_id, prices=None):
         )
         for item in detail.get("spans", [])
     ]
+    if detail.get("view") == "outline":
+        for span, item in zip(detail["spans"], observations):
+            # Older outlines can silently omit payload-only usage, kind and
+            # provenance, even when a revision identifies the exact source row.
+            if span.get("outline_pricing_evidence") != "complete":
+                item["pricingEvidenceClipped"] = True
+                item["usage"] = normalize_usage({})
     unique = {item["id"]: item for item in observations}
     observations = sorted(
         unique.values(), key=lambda item: (item["startTime"], item["id"])
@@ -335,15 +362,7 @@ def project_trace(detail, *, project_id, prices=None):
             existing = attrs.get("langfuse.trace.tags")
             if existing is None and (observation["id"] != root["id"] or not skill_tags):
                 continue
-            current = _json(existing)
-            current = (
-                []
-                if current is None
-                else list(current)
-                if isinstance(current, (list, tuple))
-                else [str(current)]
-            )
-            retained = [tag for tag in current if not isinstance(tag, str) or tag not in stale_skill_tags]
+            retained = [tag for tag in observation["tags"] if tag not in stale_skill_tags]
             attrs["langfuse.trace.tags"] = list(dict.fromkeys([*retained, *skill_tags]))
             # The observation-level tags field was snapshotted during
             # projection; keep it identical to the merged attributes value.
@@ -374,14 +393,12 @@ def project_trace(detail, *, project_id, prices=None):
         }.items():
             for key in keys:
                 if key in update:
-                    trace_values[field] = _json(update[key]) if field in {"input", "output", "tags"} else update[key]
+                    trace_values[field] = _json(update[key]) if field in {"input", "output"} else update[key]
                     break
         if any(key == "langfuse.trace.metadata" or key.startswith("langfuse.trace.metadata.") for key in update):
             has_trace_metadata = True
             trace_metadata.update(observation["traceMetadata"])
-    tags = trace_values.get("tags", root["tags"])
-    tags = [] if tags is None else list(tags) if isinstance(tags, (list, tuple)) else [str(tags)]
-    return {
+    trace = {
         "id": trace_id,
         "projectId": str(project_id),
         "timestamp": start,
@@ -392,7 +409,7 @@ def project_trace(detail, *, project_id, prices=None):
         or (session_ids[0] if len(session_ids) == 1 else None),
         "userId": trace_values.get("userId", root["userId"]),
         "metadata": trace_metadata if has_trace_metadata else root["metadata"],
-        "tags": tags,
+        "tags": _tag_labels(trace_values.get("tags", root["tags"])),
         "release": root["release"],
         "version": root["version"],
         "environment": root["environment"],
@@ -412,6 +429,10 @@ def project_trace(detail, *, project_id, prices=None):
         "missingParentIds": sorted({item["parentObservationId"] for item in orphaned}),
         "sessionIds": session_ids,
     }
+    from .hermes import turn_io
+
+    turn_io(trace)
+    return trace
 
 
 def project_native_trace(detail, *, project_id, prices=None):
@@ -422,7 +443,14 @@ def project_native_trace(detail, *, project_id, prices=None):
     observation predicates and provenance remain inspectable.
     """
     trace = project_trace(detail, project_id=project_id, prices=prices)
+    unknown_environments = {
+        span.get("span_id") for span in detail.get("spans", [])
+        if span.get("outline_environment_evidence") != "complete"
+    } if detail.get("view") == "outline" else set()
     for observation in trace["observations"]:
+        if observation["id"] in unknown_environments:
+            observation.update(environment=None, environmentSource=None)
+            continue
         environment, source = "default", None
         for prefix, values, keys in (
             ("attributes.", observation["attributes"], (
@@ -441,10 +469,11 @@ def project_native_trace(detail, *, project_id, prices=None):
                 break
         observation.update(environment=environment, environmentSource=source)
     root = next(item for item in trace["observations"] if item["id"] == trace["rootObservationId"])
+    clipped = trace["usage"]["unknownReason"] == "outline_pricing_evidence_clipped"
     trace.update(
         environment=root["environment"], environmentSource=root["environmentSource"],
-        reportedUsage=reported_usage(trace["observations"]),
-        coverage=usage_coverage(trace["observations"]),
+        reportedUsage=None if clipped else reported_usage(trace["observations"]),
+        coverage=None if clipped else usage_coverage(trace["observations"]),
         costCoverage=trace["usage"]["costCoverage"],
     )
     return trace

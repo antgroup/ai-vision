@@ -2,6 +2,10 @@ import type { OTelSpan } from "./types"
 import { resolveDecisionSpanInfo } from "@/components/labs/decision/decisionDisplay"
 import { resolveMcpSpanInfo } from "@/labs/mcp/mcpDisplay"
 import { resolveSkillSpanInfo } from "@/labs/skill/skillDisplay"
+import {
+  hasSynthesizedOperation,
+  resolveOperationKind,
+} from "../traces/shared/traceUserInput.ts"
 
 const SPAN_KINDS = [
   "generation",
@@ -56,7 +60,6 @@ const GEN_AI_KIND_MAP: Record<string, SpanKind> = {
 const GEN_AI_OP_MAP: Record<string, SpanKind> = {
   invoke_agent: "agent",
   execute_tool: "tool",
-  chat: "generation",
   embed: "embedding",
   embedding: "embedding",
   embeddings: "embedding",
@@ -70,6 +73,11 @@ const OTEL_KIND_MAP: Record<string, SpanKind> = {
   "3": "span", // CLIENT
   "4": "event", // PRODUCER
   "5": "event", // CONSUMER
+}
+
+function genAiSpanKind(value: unknown): SpanKind | undefined {
+  const key = typeof value === "string" ? value.toLowerCase() : ""
+  return Object.hasOwn(GEN_AI_KIND_MAP, key) ? GEN_AI_KIND_MAP[key] : undefined
 }
 
 /** Keep native Chain and Graph classification in the same precedence order. */
@@ -91,27 +99,43 @@ export function resolveSpanKind(span: OTelSpan): SpanKind | null {
     : null
   if (skillInfo) return "skill"
 
-  const opName = span.attributes?.["gen_ai.operation.name"] as
-    | string
-    | undefined
-  if (opName) {
-    const lower = opName.toLowerCase()
-    const mapped = GEN_AI_OP_MAP[lower]
-    if (mapped) return mapped
-    if (SPAN_KINDS.includes(lower as SpanKind)) return lower as SpanKind
-  }
+  const attributes = span.attributes ?? {}
+  const operation = attributes["gen_ai.operation.name"]
+  const opName = typeof operation === "string" ? operation.toLowerCase() : ""
+  const operationKind =
+    resolveOperationKind(opName) === "GENERATION"
+      ? "generation"
+      : Object.hasOwn(GEN_AI_OP_MAP, opName)
+        ? GEN_AI_OP_MAP[opName]
+        : SPAN_KINDS.find((kind) => kind === opName)
+  if (operationKind && !hasSynthesizedOperation(attributes))
+    return operationKind
 
-  const genAiKind = span.attributes?.["gen_ai.span.kind"] as string | undefined
-  if (genAiKind) {
-    const mapped = GEN_AI_KIND_MAP[genAiKind.toLowerCase()]
-    if (mapped) return mapped
-  }
+  const genAiKind = attributes["gen_ai.span.kind"]
+  const lfType = attributes["langfuse.observation.type"]
+  const lfKey = typeof lfType === "string" ? lfType.toUpperCase() : ""
+  const lfKind = Object.hasOwn(LANGFUSE_TYPE_MAP, lfKey)
+    ? LANGFUSE_TYPE_MAP[lfKey]
+    : undefined
 
-  const lfType = span.attributes?.["langfuse.observation.type"] as
-    | string
-    | undefined
-  if (lfType && LANGFUSE_TYPE_MAP[lfType.toUpperCase()])
-    return LANGFUSE_TYPE_MAP[lfType.toUpperCase()]
+  // Follow the projector's SDK evidence order for synthesized operations.
+  // Ordinary native spans keep the existing display order.
+  if (operationKind) {
+    const openInferenceKind = attributes["openinference.span.kind"]
+    const reported = (
+      [
+        [lfType, lfKind],
+        [genAiKind, genAiSpanKind(genAiKind)],
+        [openInferenceKind, genAiSpanKind(openInferenceKind)],
+      ] as const
+    ).find(([value]) => value !== undefined && value !== null)
+    if (!reported?.[0]) return operationKind
+    if (reported[1]) return reported[1]
+    return OTEL_KIND_MAP[String(span.kind)] ?? "span"
+  } else {
+    const knownKind = genAiSpanKind(genAiKind) ?? lfKind
+    if (knownKind) return knownKind
+  }
 
   if (span.kind !== null) {
     const mapped = OTEL_KIND_MAP[String(span.kind)]

@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import ts from "typescript"
 import { TRACE_LIST_FIELDS } from "../src/components/traces-otel/types.ts"
 import { TRACE_COLUMN_LABEL_KEYS } from "../src/components/traces/shared/labels.ts"
-import { nativeUiHarness, uiElements } from "./nativeUiHarness.ts"
+import { nativeUiHarness, uiElements, uiText } from "./nativeUiHarness.ts"
 import {
   formatSpanThreshold,
   parseSpanThreshold,
@@ -68,6 +68,7 @@ function pageUi(
   const shell = new Proxy({}, { get: (_, key) => String(key) })
   const react = {
     ...require("react"),
+    useId: () => "fixture-trace-summary-read",
     useState: (initial: unknown) => {
       const index = cursor++
       if (!(index in state))
@@ -89,6 +90,10 @@ function pageUi(
     react,
     "react-i18next": { useTranslation: () => ({ t: i18n.t.bind(i18n), i18n }) },
     "react-router-dom": {
+      useLocation: () => ({
+        pathname: "/trace",
+        search: `?${options.searchParams ?? "env=local"}`,
+      }),
       useSearchParams: () => [
         new URLSearchParams(options.searchParams ?? "env=local"),
         () => {},
@@ -246,12 +251,8 @@ test("actual list row and environment request use canonical values within the se
   )
   const cells = dataCells(document)
   assert.equal(cells[7].textContent, "local")
-  assert.match(
-    cells[4].textContent!,
-    /Known subtotal: 120 tokens; complete total unknown/
-  )
-  assert.match(cells[4].textContent!, /10 \/ 11 calls reported total tokens/)
-  assert.doesNotMatch(cells[4].textContent!, /999|100%/)
+  assert.match(cells[4].textContent!, /120 tokensKnown subtotal10\/11 reported/)
+  assert.doesNotMatch(cells[4].textContent!, /999|100%|calls reported/)
   assert.deepEqual(requests[0].filters, [
     { field: "environment", op: "=", value: "local" },
   ])
@@ -299,28 +300,28 @@ test("actual list row preserves unknown, reported zero, no calls, and nested amb
   for (const [fixture, required, forbidden] of [
     [
       traceEvidence(null, null, 0, 2, "usage_missing"),
-      /Complete total unknown.*0 \/ 2 calls reported total tokens/,
+      /Unknown.*0\/2 reported/,
       /Known subtotal|0 tokens/,
     ],
     [
       traceEvidence(120, 120, 2, 2),
-      /120 tokens.*2 \/ 2 calls reported total tokens/,
-      /Complete total unknown|Known subtotal|999/,
+      /^120 tokens$/,
+      /Unknown|Known subtotal|999|calls reported/,
     ],
     [
       traceEvidence(0, 0, 1, 1),
-      /0 tokens.*1 \/ 1 call reported total tokens/,
-      /Complete total unknown|Known subtotal/,
+      /^0 tokens$/,
+      /Unknown|Known subtotal|call reported/,
     ],
     [
       traceEvidence(null, 0, 1, 2, "usage_missing"),
-      /Known subtotal: 0 tokens.*1 \/ 2 calls reported total tokens/,
+      /0 tokens.*Known subtotal.*1\/2 reported/,
       /100%/,
     ],
     [
       traceEvidence(null, 40, 2, 2, "ambiguous_nested_generations"),
-      /Known subtotal: 40 tokens.*2 \/ 2 calls reported total tokens.*Reported values may overlap/,
-      /100%/,
+      /40 tokens.*Known subtotal.*Possible overlap/,
+      /100%|calls reported/,
     ],
     [traceEvidence(null, null, 0, 0), /^-$/, /Unknown|0 \/ 0|999/],
   ] as const) {
@@ -337,40 +338,80 @@ test("actual list row retains legacy numeric usage only without canonical eviden
       "attributes.gen_ai.usage.total_tokens": 999,
     }).document
   )[4]!.textContent!
-  assert.match(text, /Total tokens 999/)
+  assert.match(text, /^999 tokens$/)
   assert.doesNotMatch(text, /calls reported|Known subtotal/)
 })
 
-test("actual rows localize subtotal, reported calls, and overlap across supported locales", async () => {
-  for (const [locale, matches] of [
+test("narrow token-sort row matches desktop empty and compact usage states", () => {
+  const { renderToStaticMarkup } = require("react-dom/server")
+  const { createElement } = require("react")
+  for (const [fixture, expected] of [
+    [traceEvidence(null, null, 0, 0), "-"],
+    [{ trace_id: "legacy-empty" }, "Unknown"],
+    [traceEvidence(120, 120, 2, 2), "120 tokens"],
+  ] as const) {
+    const node = uiElements(pageUi(fixture).page, "TraceRow")[0]
+    const row = (node.type as Component)({
+      ...node.props,
+      sortField: "total_tokens",
+    })
+    const doc = new JSDOM(
+      renderToStaticMarkup(
+        createElement("table", null, createElement("tbody", null, row as never))
+      )
+    ).window.document
+    const cells = dataCells(doc)
+    const mobileUsage = cells[1]!.querySelector(".md\\:hidden")?.textContent
+    assert.equal(mobileUsage, expected)
+    assert.equal(cells[4]!.textContent, expected)
+  }
+})
+
+test("actual rows localize compact token usage and reporting states", async () => {
+  for (const [locale, unit, subtotal, partial, overlap, unknown] of [
     [
       "en-US",
-      [
-        /Known subtotal/,
-        /2 \/ 2 calls reported total tokens/,
-        /Reported values may overlap/,
-      ],
+      "tokens",
+      "Known subtotal",
+      "3/5 reported",
+      "Possible overlap",
+      "Unknown",
     ],
-    [
-      "zh-CN",
-      [/已知小计/, /2 \/ 2 次调用已上报总 Token 数/, /上报用量可能重叠/],
-    ],
+    ["zh-CN", "Token", "已知小计", "已上报 3 / 5 次", "用量可能重叠", "未知"],
     [
       "ja-JP",
-      [
-        /既知の小計/,
-        /2 回中 2 回の呼び出しが合計トークン数を報告/,
-        /報告された利用量は重複する可能性があります/,
-      ],
+      "トークン",
+      "既知の小計",
+      "5 回中 3 回報告",
+      "重複の可能性あり",
+      "不明",
     ],
   ] as const) {
     await i18n.changeLanguage(locale)
-    const text = dataCells(
-      pageUi(traceEvidence(null, 40, 2, 2, "ambiguous_nested_generations"))
-        .document
-    )[4]!.textContent!
-    for (const pattern of matches) assert.match(text, pattern)
-    assert.doesNotMatch(text, /nativeSpanUsage\.|metrics\.framework\.|100%/)
+    for (const [fixture, expected] of [
+      [traceEvidence(123_542, 123_542, 5, 5), `123.5K ${unit}`],
+      [traceEvidence(123_542, 123_542, 3, 5), `123.5K ${unit}${partial}`],
+      [
+        traceEvidence(null, 123_542, 3, 5),
+        `123.5K ${unit}${subtotal}${partial}`,
+      ],
+      [
+        traceEvidence(null, 123_542, 5, 5, "ambiguous_nested_generations"),
+        `123.5K ${unit}${subtotal}${overlap}`,
+      ],
+      [traceEvidence(0, 0, 5, 5), `0 ${unit}`],
+      [
+        traceEvidence(null, null, 0, 5),
+        `${unknown}${i18n.t("nativeSpanUsage.partialCoverage", { reported: 0, total: 5 })}`,
+      ],
+    ] as const) {
+      const cell = dataCells(pageUi(fixture).document)[4]!
+      assert.equal(cell.textContent, expected)
+      assert.equal(
+        cell.querySelector("button")?.getAttribute("aria-label"),
+        i18n.t("nativeSpanUsage.breakdown")
+      )
+    }
   }
   await i18n.changeLanguage("en-US")
 })
@@ -737,6 +778,76 @@ test("native enhanced preview puts the result before summaries and keeps exact i
   assert.equal(metadata.props.defaultCollapsed, true)
 })
 
+test("native trace header navigates with the resolved session and current trace", () => {
+  const { NativeTraceDetail } = nativeUiHarness().load<{
+    NativeTraceDetail: Component
+  }>("components/traces-otel/NativeTraceDetail.tsx")
+  const navigateCalls: unknown[][] = []
+  const navigate = (...args: unknown[]) => navigateCalls.push(args)
+
+  for (const { sessionId, rootSessionId, onNavigateToSession, expected } of [
+    {
+      sessionId: "canonical-session",
+      rootSessionId: "span-session",
+      onNavigateToSession: navigate,
+      expected: "canonical-session",
+    },
+    {
+      sessionId: " ",
+      rootSessionId: "span-session",
+      onNavigateToSession: navigate,
+      expected: "span-session",
+    },
+    { rootSessionId: " ", onNavigateToSession: navigate },
+    { sessionId: "read-only-session" },
+  ]) {
+    const detail = NativeTraceDetail({
+      spaceId: "space",
+      traceId: "trace",
+      onClose() {},
+      onNavigateToSession,
+      showHeaderActions: Boolean(onNavigateToSession),
+      traceData: {
+        traceId: "trace",
+        sessionId,
+        spans: [
+          {
+            span_id: "root",
+            attributes: { "gen_ai.conversation.id": rootSessionId },
+          },
+        ],
+      },
+    })
+    const header = uiElements(detail, "div").find(
+      (node) => node.props["data-testid"] === "native-trace-header"
+    )
+    assert.ok(header)
+    const action = uiElements(header, "Button").find(
+      (node) => uiText(node) === "traceLabels.viewSession"
+    )
+    if (expected) {
+      assert.ok(action)
+      assert.ok(
+        uiElements(header, "TooltipContent").some(
+          (node) => uiText(node) === expected
+        )
+      )
+      assert.equal(
+        uiElements(detail, "TracePreview")[0].props.sessionId,
+        expected
+      )
+      const onClick = action.props.onClick as () => void
+      onClick()
+    } else {
+      assert.equal(action, undefined)
+    }
+  }
+  assert.deepEqual(navigateCalls, [
+    ["canonical-session", "trace"],
+    ["span-session", "trace"],
+  ])
+})
+
 /** Keep content state and React Activity real; only private APIs are unavailable. */
 function contentModeModules() {
   const sourceRoot = fileURLToPath(new URL("../src/", import.meta.url))
@@ -1035,13 +1146,35 @@ test("Original round trips retain input source, exception filters and expanded r
     document
       .querySelector(`a[href*="guides/${feature}-observability"]`)!
       .closest("section")!
+  const inputRecord = () =>
+    document.querySelector<HTMLDetailsElement>("[data-user-input-record]")!
+  const recordSelect = () => inputRecord().querySelector("select")!
+  const messageSelect = () =>
+    document.querySelector<HTMLLabelElement>(
+      '[data-testid="trace-user-input"] label'
+    )!.control as HTMLSelectElement
   try {
     await render("enhanced")
-    const select = document.querySelector("select")!
+    assert.equal(inputRecord().open, false)
+    await ui.click(inputRecord().querySelector("summary"))
+    assert.equal(inputRecord().open, true)
+    const select = recordSelect()
     await act(async () => {
       select.value = "b"
       select.dispatchEvent(new ui.dom.window.Event("change", { bubbles: true }))
     })
+    await act(async () => {
+      const message = messageSelect()
+      message.value = "2"
+      message.dispatchEvent(
+        new ui.dom.window.Event("change", { bubbles: true })
+      )
+    })
+    assert.match(
+      document.querySelector('[data-testid="trace-user-input-content"]')!
+        .textContent!,
+      /b-2/
+    )
     assert.equal(
       document.querySelectorAll("[data-user-input-history-message]").length,
       0
@@ -1085,7 +1218,8 @@ test("Original round trips retain input source, exception filters and expanded r
       "Original has no visible enhancement UI"
     )
     await render("enhanced")
-    assert.equal(document.querySelector("select")!.value, "b")
+    assert.equal(recordSelect().value, "b")
+    assert.equal(messageSelect().value, "2")
     assert.equal(
       document.querySelectorAll("[data-user-input-history-message]").length,
       0
@@ -1107,7 +1241,9 @@ test("Original round trips retain input source, exception filters and expanded r
       )
     }
     await render("enhanced", "another-space/source/trace")
-    assert.equal(document.querySelector("select")!.value, "a")
+    assert.equal(recordSelect().value, "a")
+    assert.equal(messageSelect().value, "12")
+    assert.equal(inputRecord().open, false)
     assert.equal(
       document.querySelectorAll("[data-user-input-history-message]").length,
       0

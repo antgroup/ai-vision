@@ -14,9 +14,11 @@ const preload = join(root, 'record-fetch.mjs');
 const session = 'local-report';
 writeFileSync(transcript, [
   { version: 1, timestamp: '2026-01-01T00:00:00.000Z', session, hook: 'event.session.created', collectionMode: 'full', input: { type: 'session.created', properties: { info: { id: session, projectID: 'test', directory: '.', title: 'local', version: 'test' } } } },
+  { version: 1, timestamp: '2026-01-01T00:00:00.009Z', session, hook: 'command.execute.before', collectionMode: 'privacy', input: { sessionID: session, command: '[REDACTED]', arguments: '[REDACTED]', __skillCommand: true } },
   { version: 1, timestamp: '2026-01-01T00:00:00.010Z', session, hook: 'event.message.updated', collectionMode: 'full', input: { type: 'message.updated', properties: { info: { id: 'user', role: 'user', sessionID: session, time: { created: 1767225600010 } } } } },
   { version: 1, timestamp: '2026-01-01T00:00:00.020Z', session, hook: 'event.message.updated', collectionMode: 'full', input: { type: 'message.updated', properties: { info: { id: 'assistant', role: 'assistant', sessionID: session, modelID: 'm', providerID: 'p', tokens: { input: 1, output: 1 }, cost: 0, time: { created: 1767225600020, completed: 1767225600030 }, finish: 'stop' } } } },
   { version: 1, timestamp: '2026-01-01T00:00:00.040Z', session, hook: 'event.session.idle', collectionMode: 'full', input: { type: 'session.idle', properties: { sessionID: session } } },
+  { version: 1, timestamp: '2026-01-01T00:00:00.041Z', session, hook: 'event.command.executed', collectionMode: 'privacy', input: { type: 'command.executed', properties: { sessionID: session, name: 'sunny', messageID: 'assistant', arguments: '[REDACTED]' } } },
 ].map(entry => JSON.stringify(entry)).join('\n') + '\n');
 writeFileSync(preload, [
   "import { appendFileSync } from 'node:fs';",
@@ -115,6 +117,7 @@ try {
   const httpNames = spanNames(requests.map(request => JSON.parse(request.body) as OtlpRequest));
   const fileNames = spanNames(fileRequests);
   assert.ok(fileNames.length > 0, 'file replay emitted no spans');
+  assert.equal(fileNames.filter(name => name === 'execute_tool skill sunny').length, 1, 'old privacy replay must recover the verified Skill');
   assert.deepEqual(httpNames, fileNames, 'local HTTP report and offline file replay must emit the same semantic spans');
   assert.equal(rootMarkerCount(fileRequests), 1, 'offline replay must mark its single owned Turn');
   assert.equal(

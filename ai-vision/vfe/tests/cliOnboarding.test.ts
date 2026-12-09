@@ -23,6 +23,12 @@ const windowsCheck = (host?: string) =>
     "aiv --version",
     ...(host ? [`Get-Command ${host}`, `${host} --version`] : []),
   ].join("\n")
+const windowsCodexCheck = (host?: string) =>
+  [
+    "Get-Command aiv.exe",
+    "aiv.exe --version",
+    ...(host ? [`Get-Command ${host}`, `${host} --version`] : []),
+  ].join("\n")
 
 // An already saved guide has no new CLI installation metadata.
 const savedGuide: ConfigGuideV2 = {
@@ -71,6 +77,7 @@ const knownPlugins = [
   ["opencode", "OpenCode", "opencode"],
   ["openclaw", "OpenClaw", "openclaw"],
   ["pi", "Pi", "pi"],
+  ["minimax-code", "MiniMax Code CLI (Beta)", "mcode"],
   ["dsh", "DSH", "dsh"],
 ] as const
 
@@ -312,6 +319,7 @@ async function fixture(language = "zh-CN", platform = "Linux") {
       import.meta.url
     )
   ) as { onboardingPlatforms: (guide: ConfigGuideV2) => string[] }
+  let selectPlatform: (platform: string) => void = () => {}
   function GuideFixture({
     guide,
     hasInstallationCommand,
@@ -324,6 +332,7 @@ async function fixture(language = "zh-CN", platform = "Linux") {
     const [targetPlatform, setTargetPlatform] = useState(() =>
       detectPlatform(onboardingPlatforms(guide))
     )
+    selectPlatform = setTargetPlatform
     return createElement(OnboardingGuideSections, {
       guide,
       hasInstallationCommand,
@@ -339,6 +348,7 @@ async function fixture(language = "zh-CN", platform = "Linux") {
     copied,
     window: dom.window,
     t: i18n.t.bind(i18n),
+    onboardingPlatforms,
     async render(
       hasInstallationCommand: boolean,
       guide = savedGuide,
@@ -362,6 +372,9 @@ async function fixture(language = "zh-CN", platform = "Linux") {
       await act(async () => {
         await i18n.changeLanguage(nextLanguage)
       })
+    },
+    async selectPlatform(platform: string) {
+      await act(async () => selectPlatform(platform))
     },
     async cleanup() {
       await act(async () => root.unmount())
@@ -523,7 +536,7 @@ test("issuing a plugin command preserves both CLI preparation and the original c
   }
 })
 
-test("saved Windows install commands stay hidden even when the guide has host metadata", async () => {
+test("Windows Codex guides require an explicit installation capability", async () => {
   const ui = await fixture("en-US", "Windows")
   try {
     for (const host of [undefined, "codex"]) {
@@ -531,13 +544,84 @@ test("saved Windows install commands stay hidden even when the guide has host me
       const commands = [...ui.element.querySelectorAll("code")].map(
         (code) => code.textContent
       )
-      assert.deepEqual(commands, [windowsCheck("codex")])
+      assert.deepEqual(commands, [windowsCodexCheck("codex")])
       assert.ok(
         ui.element.textContent?.includes(
           ui.t("agentAccess.cliInstall.windowsRemoteOnly")
         )
       )
     }
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+for (const language of ["zh-CN", "en-US", "ja-JP"]) {
+  test(`${language}: Windows Codex shows the authorized command without requiring a CLI host`, async () => {
+    const ui = await fixture(language, "Windows")
+    const guide = {
+      ...builtinGuide("codex", "Codex"),
+      windows_cli_install: true,
+    }
+    try {
+      await ui.render(true, guide, { agentName: "Codex" })
+      const commands = [...ui.element.querySelectorAll("code")].map(
+        (code) => code.textContent
+      )
+      assert.deepEqual(commands, [
+        windowsCodexCheck(),
+        connectCommand.replace("aiv connect codex", "aiv.exe connect codex"),
+      ])
+      const text = ui.element.textContent ?? ""
+      assert.ok(text.includes(ui.t("agentAccess.cliInstall.codexWindows")))
+      assert.ok(
+        !text.includes(ui.t("agentAccess.cliInstall.windowsRemoteOnly"))
+      )
+      assert.ok(!text.includes("Get-Command codex"))
+      assert.ok(ui.element.textContent?.includes("WSL2"))
+    } finally {
+      await ui.cleanup()
+    }
+  })
+}
+
+test("WSL2 remains available for Codex when Windows native installation is unavailable", async () => {
+  const ui = await fixture("en-US", "Windows")
+  try {
+    await ui.render(true, builtinGuide("codex", "Codex"))
+    const tab = [...ui.element.querySelectorAll('[role="tab"]')].find(
+      (element) => element.textContent?.includes("WSL2")
+    )
+    assert.ok(tab)
+    await ui.selectPlatform("WSL2")
+    assert.ok(
+      ui.element.textContent?.includes(ui.t("agentAccess.cliInstall.codexWsl"))
+    )
+    assert.deepEqual(
+      [...ui.element.querySelectorAll("code")].map((code) => code.textContent),
+      [checkCommand("codex"), connectCommand]
+    )
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test("WSL2 is offered for existing Linux or WSL2 setups only", async () => {
+  const ui = await fixture("en-US", "Windows")
+  try {
+    const guide = builtinGuide("codex", "Codex")
+    const setup = guide.sections.find(
+      (section) => section.type === "setup_steps"
+    )!
+    const linux = setup.platforms["macOS/Linux"]
+    setup.platforms = { Windows: linux }
+    assert.ok(!ui.onboardingPlatforms(guide).includes("WSL2"))
+    setup.platforms.WSL2 = linux
+    assert.ok(ui.onboardingPlatforms(guide).includes("WSL2"))
+    guide.plugin_key = "claude-code"
+    delete setup.platforms.WSL2
+    setup.platforms["macOS/Linux"] = linux
+    assert.ok(!ui.onboardingPlatforms(guide).includes("WSL2"))
   } finally {
     await ui.cleanup()
   }
@@ -557,13 +641,22 @@ test("unsupported Windows CLI steps do not hide valid saved Windows instructions
   })
   modes.other = {
     label: "Unsupported installer",
-    steps: [{ title: "Connect Codex", command: connectCommand }],
+    steps: [
+      { title: "Connect Codex", command: connectCommand },
+      {
+        title: "Connect Codex on Windows",
+        command: connectCommand.replace(
+          "aiv connect codex",
+          "aiv.exe connect codex"
+        ),
+      },
+    ],
   }
   try {
     await ui.render(true, guide)
     assert.deepEqual(
       [...ui.element.querySelectorAll("code")].map((code) => code.textContent),
-      [windowsCheck("codex"), customCommand]
+      [windowsCodexCheck("codex"), customCommand]
     )
     assert.doesNotMatch(ui.element.textContent ?? "", /Unsupported installer/)
   } finally {
@@ -649,12 +742,16 @@ for (const language of ["en-US", "ja-JP"]) {
           "requirements.cli",
           "requirements.agent",
           "requirements.python",
-          "requirements.node",
+          pluginKey === "minimax-code"
+            ? "requirements.minimaxNode"
+            : "requirements.node",
           "setup.installOnHost",
           "setup.nativeMode",
           "setup.runCommand",
           "verificationTitle",
-          "verification.checkData",
+          pluginKey === "minimax-code"
+            ? "verification.minimaxTraces"
+            : "verification.checkData",
           "verification.configDir",
           `verification.${pluginKey === "codex" ? "restartCodex" : "restart"}`,
         ]) {

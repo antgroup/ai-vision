@@ -29,6 +29,8 @@ const (
 	signoz  = "/opt/aivision/signoz"
 )
 
+const traceDeletionKeyEnv = "SIGNOZ_TRACE_DELETION_KEY"
+
 type settings struct {
 	SecretKey         string
 	IngestSecret      string
@@ -95,6 +97,10 @@ func envWith(values map[string]string) []string {
 	var env []string
 	for _, pair := range os.Environ() {
 		key, _, _ := strings.Cut(pair, "=")
+		// The deletion credential is passed only by the service maps that need it.
+		if key == traceDeletionKeyEnv {
+			continue
+		}
 		if _, replaced := values[key]; !replaced {
 			env = append(env, pair)
 		}
@@ -319,6 +325,8 @@ func run(ctx context.Context) (result error) {
 		"SIGNOZ_INSTRUMENTATION_METRICS_ENABLED":         "false",
 		"SIGNOZ_AIVISION_PROJECTION_MAINTENANCE_ENABLED": "true",
 		"SIGNOZ_INGEST_INTERNAL_KEY":                     state.SignozKey,
+		traceDeletionKeyEnv:                              os.Getenv(traceDeletionKeyEnv),
+		"AIVISION_TRACE_DELETION_EPOCH":                  os.Getenv("AIVISION_TRACE_DELETION_EPOCH"),
 	}
 	if err := s.service("SigNoz", signoz, signozEnv, signoz+"/signoz", "server"); err != nil {
 		return err
@@ -329,6 +337,7 @@ func run(ctx context.Context) (result error) {
 	collectorEnv := map[string]string{
 		"AIVISION_INGEST_SECRET": state.IngestSecret, "GOMEMLIMIT": "576MiB",
 		"SIGNOZ_INGEST_ENDPOINT": "http://127.0.0.1:8080", "SIGNOZ_INGEST_INTERNAL_KEY": state.SignozKey,
+		"AIVISION_TRACE_DELETION_EPOCH": os.Getenv("AIVISION_TRACE_DELETION_EPOCH"),
 	}
 	if err := s.service("Collector", "/", collectorEnv, "/opt/aivision/collector/collector", "--config", "/etc/otelcol/config.yaml"); err != nil {
 		return err
@@ -341,9 +350,12 @@ func run(ctx context.Context) (result error) {
 		"PATH":                    backend + "/.venv/bin:" + os.Getenv("PATH"),
 		"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1", "AIVISION_ENV": "container",
 		"AIVISION_AGENT_PLUGINS_DIR": "/agent-plugins", "AIVISION_PLUGIN_ARTIFACTS_DIR": "/agent-plugins/dist",
-		"AIVISION_LOG_DIR":                    dataDir + "/logs/backend",
-		"AIVISION_NATIVE_TRACE_HISTORY_START": state.TraceHistoryStart,
-		"AIVISION_INGEST_SECRET":              state.IngestSecret, "SECRET_KEY": state.SecretKey,
+		"AIVISION_LOG_DIR":                     dataDir + "/logs/backend",
+		"AIVISION_NATIVE_TRACE_HISTORY_START":  state.TraceHistoryStart,
+		"AIVISION_NATIVE_TRACE_DELETE_ENABLED": os.Getenv("AIVISION_NATIVE_TRACE_DELETE_ENABLED"),
+		"AIVISION_TRACE_DELETION_EPOCH":        os.Getenv("AIVISION_TRACE_DELETION_EPOCH"),
+		traceDeletionKeyEnv:                    os.Getenv(traceDeletionKeyEnv),
+		"AIVISION_INGEST_SECRET":               state.IngestSecret, "SECRET_KEY": state.SecretKey,
 		"DB_ENGINE": "aivision_backend.db_backends.mysql_connector_oceanbase",
 		"DB_HOST":   socket, "DB_NAME": "aivision", "DB_USER": "root", "DB_PASSWORD": "", "DB_PORT": "2881",
 		"BE_PORT": "8001", "AGENTLENS_BASE_URL": "http://127.0.0.1:8081", "AGENTLENS_TOKEN": state.AgentLensToken,
@@ -377,9 +389,12 @@ func run(ctx context.Context) (result error) {
 		"AGENTLENS_OB_URL": mysql("agentlens"), "SIGNOZ_OB_URL": mysql("signoz"),
 		"AGENTLENS_LOG_DIR": dataDir + "/logs/agentlens", "AGENTLENS_LOG_STDOUT": "true",
 		"AGENTLENS_PORT": "8081", "AGENTLENS_TOKEN": state.AgentLensToken,
-		"SIGNOZ_ORG_ID_FILE":        runDir + "/org-id",
-		"AIVISION_INGEST_TOKEN_URL": "http://127.0.0.1:8001/api/internal/agentlens/ingest-tokens",
-		"ANTCOLLECTOR_ENDPOINT":     "http://127.0.0.1:4318/v1/traces",
+		"SIGNOZ_INGEST_ENDPOINT":        "http://127.0.0.1:8080",
+		traceDeletionKeyEnv:             os.Getenv(traceDeletionKeyEnv),
+		"AIVISION_TRACE_DELETION_EPOCH": os.Getenv("AIVISION_TRACE_DELETION_EPOCH"),
+		"SIGNOZ_ORG_ID_FILE":            runDir + "/org-id",
+		"AIVISION_INGEST_TOKEN_URL":     "http://127.0.0.1:8001/api/internal/agentlens/ingest-tokens",
+		"ANTCOLLECTOR_ENDPOINT":         "http://127.0.0.1:4318/v1/traces",
 	}
 	if err := s.service("AgentLens", lens, lensEnv, lens+"/agentlens-entrypoint"); err != nil {
 		return err

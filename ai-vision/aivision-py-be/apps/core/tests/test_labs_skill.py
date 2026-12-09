@@ -1,5 +1,6 @@
 import json
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from django.db import connection
 from django.test import SimpleTestCase
@@ -13,9 +14,15 @@ from apps.core.tests.helpers import (
     create_local_user,
     create_test_space_member,
 )
-from apps.core.trace_query.types import TraceQueryServiceError
 from apps.core.trace_query.langfuse.provider import LangfuseTraceProvider
+from apps.core.trace_query.semantics.observations import timestamp_ns
+from apps.core.trace_query.semantics.skill_recognition import (
+    _native_skill_name,
+    trace_skill_tag_changes,
+)
 from apps.core.trace_query.service import TraceQueryService
+from apps.core.trace_query.signoz.provider import SignozTraceProvider
+from apps.core.trace_query.types import SpanBatchQuery, TraceQueryServiceError
 from apps.core.views.labs_skill import (
     _sanitize_incoming,
     _scan_skill_window,
@@ -26,6 +33,28 @@ TOOL = {"gen_ai.span.kind": "TOOL"}
 
 
 class SkillSpanInfoTests(SimpleTestCase):
+    def test_entry_recognition_requires_a_complete_file_operand(self):
+        path = "skills/.system/deploy/SKILL.md"
+        for command in (
+            f"cat {path}.bak",
+            f"cat /tmp/not-{path}",
+            f"cat /tmp/notes # ignored; cat {path}",
+            f"cat /tmp/notes >{path}",
+            f"grep -F {path} /tmp/notes",
+            f"grep -e {path} /tmp/notes",
+            f"sed '{path}' /tmp/notes",
+            ["grep", "-F", path, "/tmp/notes"],
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(_skill_span_info({"attributes": {
+                    **TOOL, "gen_ai.tool.call.arguments": json.dumps({"command": command}),
+                }}))
+        for command in (f"grep -F needle {path}", ["cat", path]):
+            with self.subTest(command=command):
+                self.assertEqual(_skill_span_info({"attributes": {
+                    **TOOL, "gen_ai.tool.call.arguments": json.dumps({"command": command}),
+                }}), ("deploy", True))
+
     def test_window_parses_each_span_once_even_with_nested_skills(self):
         spans = [
             {
@@ -61,6 +90,30 @@ class SkillSpanInfoTests(SimpleTestCase):
         span = {"attributes": {"agentic.skill.name": "deploy"}}
         self.assertEqual(_skill_span_info(span), ("deploy", False))
 
+    def test_native_report_reads_gen_ai_skill_name_before_the_legacy_column(self):
+        span = {
+            "attributes": {
+                **TOOL,
+                "agentic.tool.type": "skill",
+                "gen_ai.skill.name": "code-review",
+                "agentic.skill.name": "legacy-name",
+            }
+        }
+        self.assertEqual(_skill_span_info(span), ("code-review", False))
+        self.assertEqual(_native_skill_name(span["attributes"]), "code-review")
+
+    def test_file_attribution_span_is_not_a_skill_call(self):
+        # Physical spans under a loaded Skill carry gen_ai.skill.name with a
+        # builtin tool type: related files, never a second Skill call.
+        attributes = {
+            **TOOL,
+            "gen_ai.skill.name": "data-retention",
+            "gen_ai.skill.resource.name": "references/retention-policy.md",
+            "agentic.skill.file.action": "read",
+        }
+        self.assertIsNone(_skill_span_info({"attributes": attributes}))
+        self.assertIsNone(_native_skill_name(attributes))
+
     def test_plugin_reported_derived_boolean_is_preserved(self):
         span = {
             "attributes": {
@@ -85,6 +138,7 @@ class SkillSpanInfoTests(SimpleTestCase):
         span = {
             "attributes": {
                 **TOOL,
+                "gen_ai.tool.call.name": "read_file",
                 "gen_ai.tool.call.arguments": '{"file_path":"\\/skills\\/blog-post\\/SKILL.md"}',
             }
         }
@@ -356,6 +410,7 @@ def _skill_span(
         "trace_id": "t",
         "attributes": {
             **TOOL,
+            "gen_ai.tool.call.name": "read_file",
             "agentic.tool.call.arguments": f'{{"file_path":"/skills/{name}/SKILL.md"}}',
         },
         "status": {"code": "OK"},
@@ -389,7 +444,472 @@ def _native_skill_span(
     }
 
 
+def _linked_skill_load(read: dict, *, gap_ms: int = 2) -> dict:
+    marker = _native_skill_span("load", "root", "weather", duration_ms=0)
+    marker["attributes"]["agentic.tool.derived"] = True
+    start = read["end_time_unix_nano"] + gap_ms * 1_000_000
+    marker.update(
+        start_time_unix_nano=start,
+        end_time_unix_nano=start,
+        links=[{"trace_id": read["trace_id"], "span_id": read["span_id"]}],
+    )
+    return marker
+
+
+def _openclaw_skill_pair(arguments: str, *, name: str = "weather") -> tuple[dict, dict]:
+    read = _skill_span("read", "root", name)
+    read["attributes"] = {
+        **TOOL,
+        "gen_ai.tool.name": "read",
+        "gen_ai.tool.call.id": "call-1",
+        "gen_ai.tool.call.arguments": arguments,
+        "agentic.tool.type": "builtin",
+        "agentic.tool.duration_ms": 12,
+    }
+    marker = _linked_skill_load(read)
+    marker["attributes"].update({
+        "gen_ai.tool.name": "Skill",
+        "gen_ai.tool.call.id": "skill-load-call-1",
+        "agentic.tool.raw_name": "read",
+        "agentic.tool.name": name,
+    })
+    return read, marker
+
+
 class ScanSkillWindowTests(SimpleTestCase):
+    def test_openclaw_uses_catalog_name_and_keeps_the_physical_read(self):
+        for arguments in (
+            '{"path":"/workspace/skills/atc-cli/SKILL.md"}',
+            '{"path":"/workspace/playbooks/atc/SKILL.md"}',
+            "[REDACTED]",
+        ):
+            with self.subTest(arguments=arguments):
+                read, marker = _openclaw_skill_pair(arguments, name="atc")
+                result = _scan_skill_window([_trace("t", [marker, read])], "OpenClaw")
+                self.assertEqual([skill["name"] for skill in result["skills"]], ["atc"])
+                call, = result["skills"][0]["recentCalls"]
+                self.assertEqual((call["spanId"], call["durationMs"]), ("read", 12))
+                self.assertEqual(read["attributes"]["gen_ai.tool.call.arguments"], arguments)
+
+    def test_openclaw_requires_the_matching_source_call_and_successful_read(self):
+        for invalid_read in ("id", "tool", "status"):
+            with self.subTest(invalid_read=invalid_read):
+                read, marker = _openclaw_skill_pair("[REDACTED]")
+                if invalid_read == "id":
+                    read["attributes"]["gen_ai.tool.call.id"] = "other"
+                elif invalid_read == "tool":
+                    read["attributes"]["gen_ai.tool.name"] = "edit"
+                else:
+                    read["status"]["code"] = "ERROR"
+                result = _scan_skill_window([_trace("t", [read, marker])], "OpenClaw")
+                self.assertEqual([call["spanId"] for call in result["skills"][0]["recentCalls"]], ["load"])
+
+    def test_signoz_source_lookup_fetches_only_requested_spans_in_scope(self):
+        read, _ = _openclaw_skill_pair("[REDACTED]")
+        read["resource"] = {"aivision.space.id": "space", "aivision.agent.id": "agent"}
+        query = SpanBatchQuery(
+            SimpleNamespace(uuid="space", type=2), None,
+            {"agent_uuid": "agent", "from": 1792177200000, "to": 1792180800000}, "t", ["read"],
+        )
+        provider = SignozTraceProvider()
+        client = Mock()
+        with patch.object(provider, "_context", return_value=(client, {"agent_product_filter": "openclaw"})):
+            client.post.return_value = {"spans": [read]}
+            self.assertEqual(provider.get_skill_source_spans(query), {"spans": [read]})
+            client.post.assert_called_once_with("/api/v1/ai-vision/spans/batch?media_view=1", payload={
+                "space_id": "space", "agent_product": "openclaw", "from": 1792177200000,
+                "to": 1792180800000, "trace_id": "t", "span_ids": ["read"],
+            })
+            for resource in (
+                {"aivision.space.id": "other", "aivision.agent.id": "agent"},
+                {"aivision.space.id": "space", "aivision.agent.id": "other"},
+            ):
+                with self.subTest(resource=resource):
+                    client.post.return_value = {"spans": [{**read, "resource": resource}]}
+                    with self.assertRaises(TraceQueryServiceError) as raised:
+                        provider.get_skill_source_spans(query)
+                    self.assertEqual(raised.exception.code, 3019)
+
+    def test_linked_skill_load_merges_with_only_its_source_read(self):
+        read = _skill_span("read", "root", "weather")
+        independent = _skill_span("independent", "root", "weather", 1000)
+        for gap_ms in (0, 2):
+            with self.subTest(gap_ms=gap_ms):
+                marker = _linked_skill_load(read, gap_ms=gap_ms)
+                marker["links"] = [{"traceId": "t", "spanId": "read"}]
+                result = _scan_skill_window(
+                    [_trace("t", [marker, read, independent])], "OpenClaw"
+                )
+                skill = result["skills"][0]
+                self.assertEqual(skill["calls"], 2)
+                self.assertEqual(
+                    [call["spanId"] for call in skill["recentCalls"]],
+                    ["independent", "read"],
+                )
+
+    def test_linked_skill_load_does_not_merge_with_an_unrelated_overlapping_read(self):
+        read = _skill_span("read", "root", "weather")
+        for link in (
+            {"trace_id": "other", "span_id": "read"},
+            {"trace_id": "t", "span_id": "missing"},
+        ):
+            with self.subTest(link=link):
+                marker = _linked_skill_load(read, gap_ms=-1)
+                marker["links"] = [link]
+                result = _scan_skill_window([_trace("t", [read, marker])], "OpenClaw")
+                self.assertEqual(result["overview"]["calls"], 2)
+
+    def test_linked_skill_load_does_not_replace_failed_or_different_skill_reads(self):
+        failed = _skill_span("failed", "root", "weather")
+        failed["status"] = {"code": "ERROR"}
+        other = _skill_span("other", "root", "another-skill")
+        for read, calls, failures in ((failed, 1, 1), (other, 2, 0)):
+            with self.subTest(read=read["span_id"]):
+                marker = _linked_skill_load(read)
+                result = _scan_skill_window([_trace("t", [read, marker])], "OpenClaw")
+                self.assertEqual(result["overview"]["calls"], calls)
+                self.assertEqual(result["overview"]["failedReads"], failures)
+
+    def test_opencode_loader_history_uses_original_span_and_keeps_independent_command(self):
+        loader = _native_skill_span("loader", "root", "weather")
+        loader["attributes"].update({
+            "gen_ai.tool.name": "sKiLl",
+            "gen_ai.tool.call.id": "call-loader",
+            "gen_ai.tool.call.arguments": "[REDACTED]",
+            "gen_ai.tool.call.result": "[REDACTED]",
+            "agentic.tool.raw_name": "sKiLl",
+            "agentic.tool.id": "call-loader",
+        })
+        failed = _native_skill_span("denied", "root", "skill")
+        failed["attributes"].update({
+            "gen_ai.tool.name": "skill",
+            "agentic.tool.type": "builtin",
+            "gen_ai.tool.call.arguments": '{"name":"weather"}',
+        })
+        failed["status"] = {"code": "ERROR", "message": "Permission denied"}
+        command = _native_skill_span("command", "root", "weather")
+        command["attributes"].update({
+            "gen_ai.tool.name": "skill weather",
+            "gen_ai.tool.call.id": "skill__command-message",
+            "agentic.tool.id": "skill__weather",
+        })
+
+        for spans, expected_ids in (
+            ([loader, loader, failed], {"loader"}),
+            ([command], {"command"}),
+            ([loader, command, failed], {"loader", "command"}),
+        ):
+            with self.subTest(expected_ids=expected_ids):
+                result = _scan_skill_window([_trace("t", spans)], "OpenCode")
+                self.assertEqual(result["overview"]["calls"], len(expected_ids))
+                [skill] = result["skills"]
+                self.assertEqual(skill["name"], "weather")
+                self.assertEqual({call["spanId"] for call in skill["recentCalls"]}, expected_ids)
+                self.assertEqual(trace_skill_tag_changes(spans), (["skill:weather"], set()))
+
+    def test_framework_execute_tool_uses_outcomes_without_a_tool_kind(self):
+        span = _skill_span("framework-read", "root", "deploy")
+        span["attributes"] = {
+            "gen_ai.operation.name": "execute_tool",
+            "gen_ai.tool.name": "read_file",
+            "gen_ai.tool.call.arguments": '{"file_path":"/skills/deploy/SKILL.md"}',
+        }
+        relay = "langchain_core.messages.tool.ToolMessage"
+        for product, status, output, expected in (
+            ("Deep Agents", "OK", "# Deploy", "ok"),
+            ("Deep Agents", "ERROR", "Denied", "error"),
+            ("NeMo Relay", "UNSET", {"__nv_pydantic__": relay, "data": {"status": "success"}}, "ok"),
+            ("NeMo Relay", "UNSET", {"__nv_pydantic__": relay, "data": {"status": "error"}}, "error"),
+        ):
+            with self.subTest(product=product, expected=expected):
+                span["status"] = {"code": status}
+                span["attributes"]["gen_ai.tool.call.result"] = json.dumps(output)
+                result = _scan_skill_window([_trace("t", [span])], product)
+                self.assertEqual(result["overview"]["calls"], int(expected == "ok"))
+                self.assertEqual(result["overview"]["failedReads"], int(expected == "error"))
+                [history] = result["skills"][0]["recentCalls"]
+                self.assertEqual((history["spanId"], history["status"]), ("framework-read", expected))
+                self.assertEqual(
+                    trace_skill_tag_changes([span]), (["skill:deploy"] if expected == "ok" else [], set())
+                )
+
+        for status in ("success", "error"):
+            with self.subTest(normalized_tool_message=status):
+                span["status"] = {"code": "UNSET"}
+                span["attributes"].update({
+                    "gen_ai.tool.call.result": "Raw content",
+                    "output.value": json.dumps({
+                        "type": "tool", "data": {"status": status, "content": "Raw content"},
+                    }),
+                })
+                result = _scan_skill_window([_trace("t", [span])], "Deep Agents")
+                self.assertEqual(result["overview"]["calls"], int(status == "success"))
+                self.assertEqual(result["overview"]["failedReads"], int(status == "error"))
+                self.assertEqual(trace_skill_tag_changes([span]), (["skill:deploy"] if status == "success" else [], set()))
+        span["attributes"].pop("output.value")
+        result = _scan_skill_window([_trace("t", [span])], "Deep Agents")
+        self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (0, 0))
+        self.assertEqual(trace_skill_tag_changes([span]), ([], set()))
+
+    def test_path_arguments_require_a_reader_and_a_tool_span(self):
+        for attrs in (
+            {**TOOL, "gen_ai.tool.call.name": "stat"},
+            TOOL,
+            {"gen_ai.operation.name": "execute_tool", "gen_ai.tool.call.name": "write_file"},
+            {
+                "gen_ai.operation.name": "execute_tool",
+                "gen_ai.tool.call.name": "read_file",
+                "agentic.skill.file.action": "execute",
+            },
+            {"gen_ai.span.kind": "CHAIN", "gen_ai.tool.call.name": "read_file"},
+        ):
+            with self.subTest(attrs=attrs):
+                span = _skill_span("not-reader", "root", "deploy")
+                span["attributes"] = {
+                    **attrs,
+                    "gen_ai.tool.call.arguments": '{"filePath":"/skills/deploy/SKILL.md"}',
+                }
+                result = _scan_skill_window([_trace("t", [span])], "test")
+                self.assertEqual(result["overview"]["calls"], 0)
+                self.assertEqual(trace_skill_tag_changes([span]), ([], set()))
+
+    def test_opencode_native_read_uses_file_path_in_history_and_trace_tags(self):
+        span = _skill_span("opencode-read", "root", "deploy")
+        span["attributes"] = {
+            **TOOL,
+            "gen_ai.tool.call.name": "read",
+            "gen_ai.tool.call.arguments": '{"filePath":"/project/.agents/skills/deploy/SKILL.md"}',
+            "gen_ai.tool.call.result": (
+                "# Troubleshooting\n3: cat: /project/.agents/skills/deploy/SKILL.md: No such file or directory"
+            ),
+        }
+        result = _scan_skill_window([_trace("t", [span])], "OpenCode")
+        self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (1, 0))
+        [skill] = result["skills"]
+        [history] = skill["recentCalls"]
+        self.assertEqual((skill["name"], history["spanId"], history["status"]), ("deploy", "opencode-read", "ok"))
+        self.assertEqual(trace_skill_tag_changes([span]), (["skill:deploy"], set()))
+        span["status"] = {"code": "ERROR", "message": "Denied"}
+        result = _scan_skill_window([_trace("t", [span])], "OpenCode")
+        self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (0, 1))
+        self.assertEqual(trace_skill_tag_changes([span]), ([], set()))
+
+    def test_opencode_bash_requires_the_reported_exit_and_a_reader_that_ran(self):
+        command = "cat skills/deploy/SKILL.md"
+        for args, exit_code, status, calls, failures in (
+            (command, None, "OK", 0, 0),
+            (command, 0, "OK", 1, 0),
+            (command, "0", "UNSET", 1, 0),
+            (command, False, "OK", 0, 0),
+            (command, -1, "OK", 0, 1),
+            (command, 0, "ERROR", 0, 1),
+            (f"set -e; {command}", 0, "OK", 1, 0),
+            (f"set -e\n{command}", 0, "OK", 1, 0),
+            (f"set -e; {command}", None, "OK", 0, 0),
+            (f"set -e; {command} || true", 0, "OK", 0, 0),
+            (f"set -e; true || {command}", 0, "OK", 0, 0),
+            (f"set -e; {command}; true", 0, "OK", 0, 0),
+            (f"set --; {command}", 0, "OK", 0, 0),
+            (f"true || {command}", 0, "OK", 0, 0),
+        ):
+            with self.subTest(args=args, exit_code=exit_code, status=status):
+                span = _skill_span("bash", "root", "deploy")
+                span["status"] = {"code": status}
+                span["attributes"] = {
+                    **TOOL,
+                    "gen_ai.tool.name": "bash",
+                    "gen_ai.tool.call.arguments": json.dumps({"command": args}),
+                    "gen_ai.tool.call.result": "# Deploy",
+                    "code.tool.exit_code": exit_code,
+                }
+                result = _scan_skill_window([_trace("t", [span])], "OpenCode")
+                self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (calls, failures))
+                if calls:
+                    [history] = result["skills"][0]["recentCalls"]
+                    self.assertEqual((history["spanId"], history["status"]), ("bash", "ok"))
+                self.assertEqual(trace_skill_tag_changes([span]), (["skill:deploy"] if calls else [], set()))
+
+    def test_opencode_redacted_failure_requires_attribution_to_the_entry_reader(self):
+        reader = "cat skills/deploy/SKILL.md 2>/dev/null"
+        for command, expected in (
+            (reader, 1),
+            (f"set -e; {reader}", 1),
+            (f"set -e\n{reader}", 1),
+            (f"set -e && {reader}", 1),
+            (f"sh -c 'set -e; {reader}'", 1),
+            (f"set -e; sh -c 'set -e; {reader}'", 1),
+            (f"set -e; false; {reader}", 0),
+            (f"cd /missing && {reader}", 0),
+            (f"set -e; cd /missing && {reader}", 0),
+            (f"cd /missing && sh -c 'set -e; {reader}'", 0),
+            (f"set -e; {reader} || false", 0),
+            (f"set -e; {reader}; false", 0),
+        ):
+            with self.subTest(command=command):
+                span = _skill_span("physical-read", "root", "deploy")
+                span["status"] = {"code": "ERROR"}
+                span["attributes"] = {
+                    **TOOL,
+                    "gen_ai.tool.name": "bash",
+                    "gen_ai.tool.call.arguments": json.dumps({"command": command}),
+                    "gen_ai.tool.call.result": "[REDACTED]",
+                    "code.tool.exit_code": 1,
+                }
+                result = _scan_skill_window([_trace("t", [span])], "OpenCode")
+                self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (0, expected))
+                if expected:
+                    [history] = result["skills"][0]["recentCalls"]
+                    self.assertEqual((history["traceId"], history["spanId"], history["status"]), ("t", "physical-read", "error"))
+                    self.assertTrue(history["failedRead"])
+                else:
+                    self.assertEqual(result["skills"], [])
+                self.assertEqual(trace_skill_tag_changes([span]), ([], set()))
+
+    def test_exit_zero_proves_only_a_standalone_or_guaranteed_final_read(self):
+        path = "skills/deploy/SKILL.md"
+        diagnostic = f"cat: {path}: No such file or directory"
+        captured = f"Chunk ID: test\nWall time: 0.01 seconds\nProcess exited with code 0\nFinal output:\n# Troubleshooting\n{diagnostic}"
+        for command, output, calls, failures in (
+            (f"cat {path}", captured, 1, 0),
+            (f"cat {path}", {"exit_code": 0, "output": json.dumps({"message": diagnostic})}, 1, 0),
+            (f"cd . && cat {path}", captured, 1, 0),
+            (f"cd . && cat {path};", captured, 1, 0),
+            (f"cat {path};", captured, 1, 0),
+            (f"tail -n 0 {path}", {"exit_code": 0}, 0, 0),
+            (f"tail -c0 {path}", {"exit_code": 0}, 0, 0),
+            (f"cd . && head --bytes=00 {path}", {"exit_code": 0}, 0, 0),
+            (["tail", "-0", path], {"exit_code": 0}, 0, 0),
+            (f"tail -n 1 {path}", captured, 1, 0),
+            (f"cd . && cat {path}; # done", captured, 1, 0),
+            (f"# prepare\ncd . && cat {path};\n# done", captured, 1, 0),
+            (f"cd . && cat {path} 2>/dev/null", captured, 1, 0),
+            (f"cat {path} 2>/dev/null; true", {"exit_code": 0, "stdout": "", "stderr": ""}, 0, 0),
+            (f"cat {path} 2>/dev/null &", {"exit_code": 0}, 0, 0),
+            (f"cat {path}; true", {"exit_code": 0}, 0, 0),
+            (f"cat {path}", {"status": "completed"}, 0, 0),
+            (f"cd . && cat {path};;", {"exit_code": 0}, 0, 0),
+            (f"cd . && cat {path}; true", {"exit_code": 0}, 0, 0),
+            (f"cd '.' && cat {path}", captured, 1, 0),
+            (f'cd "project with spaces" && cat {path}', captured, 1, 0),
+            (f"cd . && cat {path} # read entry", captured, 1, 0),
+            (f"bash -c 'cd . && cat {path}'", captured, 1, 0),
+            (f'bash -c "cd . && cat {path}"', captured, 1, 0),
+            (f"cd . && # read entry\n\ncat {path}", captured, 1, 0),
+            (["/bin/zsh", "-lc", f"cd . && cat {path}"], captured, 1, 0),
+            (f"cd . && cat {path}", {"exit_code": 0}, 1, 0),
+            (f"cd . && cat {path}", {"status": "completed"}, 0, 0),
+            (f"cd . && cat {path}", {"exit_code": 1}, 0, 0),
+            (f"exit 0 && cat {path}", {"exit_code": 0}, 0, 0),
+            (f"cd . && cat {path} || true", {"exit_code": 0}, 0, 0),
+            (f"false && cat {path}; true", {"exit_code": 0}, 0, 0),
+            (f"cd . && cat {path} | true", {"exit_code": 0}, 0, 0),
+            (f"bash -c 'true || cat {path}'", {"exit_code": 0}, 0, 0),
+            (f'bash -c "cd . && cat {path} $extra"', {"exit_code": 0}, 0, 0),
+            (f"cat {path} || true", f"Exit code: 0\nOutput:\n{diagnostic}", 0, 1),
+            (f"cat {path} || true", [{"type": "input_text", "text": f"Exit code: 0\nOutput:\n{diagnostic}"}], 0, 1),
+            (f"cat {path}", [{"type": "input_text", "text": captured}], 1, 0),
+            (f"cd . && cat {path}", {"exit_code": 0, "stderr": diagnostic}, 0, 1),
+        ):
+            with self.subTest(command=command, output=output):
+                span = _skill_span("read", "root", "deploy")
+                span["status"] = {"code": "UNSET"}
+                span["attributes"] = {
+                    **TOOL,
+                    "agentic.tool.raw_name": "exec_command",
+                    "gen_ai.tool.call.arguments": json.dumps({"cmd": command}),
+                    "gen_ai.tool.call.result": json.dumps(output),
+                }
+                for result_value in (json.dumps(output), output):
+                    span["attributes"]["gen_ai.tool.call.result"] = result_value
+                    result = _scan_skill_window([_trace("t", [span])], "Codex")
+                    self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (calls, failures))
+                    if calls:
+                        [history] = result["skills"][0]["recentCalls"]
+                        self.assertEqual((history["spanId"], history["status"]), ("read", "ok"))
+                    self.assertEqual(trace_skill_tag_changes([span]), (["skill:deploy"] if calls else [], set()))
+
+    def test_successful_shell_exit_does_not_mask_an_entry_failure_or_prove_execution(self):
+        path = "/skills/deploy/SKILL.md"
+        for command, stderr, failures in (
+            (f"cat {path} || true", f"cat: {path}: No such file or directory", 1),
+            (f"cat {path}; true", f"cat: {path}: No such file or directory", 1),
+            (f"true || cat {path}", "", 0),
+            (f"bash -lc 'false &&\ncat {path}'", "", 0),
+        ):
+            with self.subTest(command=command):
+                span = _skill_span("read", "root", "deploy")
+                span["attributes"].update({
+                    "agentic.tool.raw_name": "exec_command",
+                    "agentic.tool.call.arguments": json.dumps({"cmd": command}),
+                    "gen_ai.tool.call.result": json.dumps({"exit_code": 0, "stderr": stderr}),
+                })
+                result = _scan_skill_window([_trace("t", [span])], "Codex")
+                self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (0, failures))
+
+    def test_static_codex_exec_wrapper_attributes_a_single_reader_failure(self):
+        command = 'cmd: "sed -n \'1,220p\' /opt/skills/deploy/SKILL.md"'
+        options = 'yield_time_ms: 10000, "workdir": "/tmp/a,b", tty: false'
+        for source in (
+            f"const result = await tools.exec_command({{{command}, {options}}}); text(result.output);",
+            f"// Read the skill instructions.\n/* Load entry. */\n"
+            f"const result = await tools.exec_command({{{options}, {command},}}); text(result.output);",
+            f"text((await tools.exec_command({{{command}}})).output);",
+            f"async function main() {{\n  return await tools.exec_command({{{command}}});\n}}",
+            f"const {{output}} = await tools.exec_command({{{command}}}); text(output);",
+            f"let {{ output }} = await tools.exec_command({{{options}, {command},}})\ntext(output)",
+        ):
+            with self.subTest(source=source):
+                span = _native_skill_span("read", "root", "deploy")
+                span["attributes"].update({
+                    "agentic.tool.raw_name": "exec",
+                    "agentic.tool.derived": True,
+                    "gen_ai.tool.call.arguments": json.dumps(source),
+                    "gen_ai.tool.call.result": "Exit code: 1\nOutput:\n",
+                })
+                result = _scan_skill_window([_trace("t", [span])], "Codex")
+                self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (0, 1))
+                self.assertEqual(trace_skill_tag_changes([span]), ([], {"skill:deploy"}))
+                span["status"] = {"code": "UNSET"}
+                for code in (0, 1):
+                    span["attributes"]["gen_ai.tool.call.result"] = json.dumps([
+                        {"type": "input_text", "text": f"Exit code: {code}\nOutput:\n"},
+                    ])
+                    result = _scan_skill_window([_trace("t", [span])], "Codex")
+                    self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (1 - code, code))
+                    [history] = result["skills"][0]["recentCalls"]
+                    self.assertEqual((history["spanId"], history["status"]), ("read", "ok" if code == 0 else "error"))
+                    tags = (["skill:deploy"], set()) if code == 0 else ([], {"skill:deploy"})
+                    self.assertEqual(trace_skill_tag_changes([span]), tags)
+
+        for source in (
+            f"const {{output}} = await tools.exec_command({{{command} + suffix}}); text(output);",
+            f"const {{output}} = await tools.exec_command({{{command}}}); await tools.exec_command({{cmd: 'true'}}); text(output);",
+        ):
+            with self.subTest(source=source):
+                span = _native_skill_span("read", "root", "deploy")
+                span["attributes"].update({
+                    "agentic.tool.raw_name": "exec",
+                    "agentic.tool.derived": True,
+                    "gen_ai.tool.call.arguments": json.dumps(source),
+                    "gen_ai.tool.call.result": "Exit code: 0\nOutput:\n",
+                })
+                result = _scan_skill_window([_trace("t", [span])], "Codex")
+                self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (0, 0))
+                self.assertEqual(trace_skill_tag_changes([span]), ([], {"skill:deploy"}))
+
+        for fields in (
+            f"yield_time_ms: timeout, {command}",
+            f"...options, {command}",
+            f'{command}, command: "true"',
+            rf'"c\u006dd": "true", {command}',
+        ):
+            with self.subTest(fields=fields):
+                self.assertIsNone(_skill_span_info({"attributes": {
+                    **TOOL,
+                    "agentic.tool.raw_name": "exec",
+                    "gen_ai.tool.call.arguments": json.dumps(f"tools.exec_command({{{fields}}});"),
+                }}))
+
     def test_codex_shell_failure_must_belong_to_a_single_skill_file_read(self):
         path = "/private/skills/deploy/SKILL.md"
         for command, expected in (
@@ -511,14 +1031,14 @@ class ScanSkillWindowTests(SimpleTestCase):
             [_trace("t", [compact, redacted, no_payload, truncated, unmarked])], ""
         )
 
-        self.assertEqual(result["overview"]["calls"], 1)
-        self.assertEqual(result["overview"]["errors"], 1)
+        self.assertEqual(result["overview"]["calls"], 0)
+        self.assertEqual(result["overview"]["errors"], 0)
         self.assertEqual(result["overview"]["failedReads"], 4)
         self.assertEqual(
             {skill["name"]: skill["recentCalls"][0]["failedRead"] for skill in result["skills"]},
             {
                 "missing": True, "private": True, "no-payload": True,
-                "truncated": True, "attributed": False,
+                "truncated": True,
             },
         )
 
@@ -558,7 +1078,7 @@ class ScanSkillWindowTests(SimpleTestCase):
         # The same command without a collector label derives from its shape.
         span["attributes"].pop("agentic.tool.type")
         span["attributes"].pop("agentic.tool.derived")
-        span["attributes"].pop("gen_ai.tool.call.result")
+        span["attributes"]["gen_ai.tool.call.result"] = '{"exit_code":0}'
         span["attributes"]["agentic.tool.call.arguments"] = json.dumps({"cmd": f"cat {path}"})
         span["status"] = {"code": "OK"}
         result = _scan_skill_window([_trace("t", [span])], "Codex")
@@ -598,13 +1118,12 @@ class ScanSkillWindowTests(SimpleTestCase):
                 result = _scan_skill_window([_trace("t", [span])], "Codex")
                 self.assertEqual(
                     (result["overview"]["calls"], result["overview"]["failedReads"]),
-                    (1, 0),
+                    (0, 0),
                 )
 
     def test_shell_failure_binds_to_the_read_by_file_evidence_regardless_of_agent(self):
         existing = "/skills/deploy/SKILL.md"
-        # Claude Code Bash: the read succeeded and only the trailing step failed.
-        # The file content mentions its own path without an error line.
+        # Combined output does not establish which step succeeded or failed.
         succeeded = _skill_span("succeeded", "root", "deploy")
         succeeded["attributes"].update({
             "gen_ai.tool.call.name": "Bash",
@@ -615,7 +1134,7 @@ class ScanSkillWindowTests(SimpleTestCase):
         result = _scan_skill_window([_trace("t", [succeeded])], "Claude Code")
         self.assertEqual(
             (result["overview"]["calls"], result["overview"]["failedReads"], result["overview"]["errors"]),
-            (1, 0, 1),
+            (0, 0, 0),
         )
 
         # A non-shell reader tool still fails as a whole read.
@@ -964,6 +1483,96 @@ class SkillConfigApiTests(SpaceKeyTestCase):
         self.space.save(update_fields=["status"])
         self.assertEqual(self.client.get(base, params).json()["code"], 3001)
 
+    def test_named_otel_loads_are_reported_in_overview_history_and_tags(self):
+        named = {
+            "gen_ai.operation.name": "execute_tool",
+            "gen_ai.tool.name": "load_skill",
+            "gen_ai.skill.name": "code-review",
+        }
+        first = _skill_span("named-first", "root", "code-review")
+        first["attributes"] = {**named, "gen_ai.tool.call.arguments": '{"name":"code-review"}'}
+        second = _skill_span("named-second", "root", "code-review", start_offset_ms=200)
+        second["attributes"] = named
+        control = _skill_span("path-control", "root", "code-review", start_offset_ms=50)
+        spans = [first, second, control]
+        for tool, resource in (
+            ("read_skill_resource", "references/policy.md"),
+            ("execute_command", "scripts/check.py"),
+            ("search", None),
+        ):
+            context = _skill_span(tool, "root", "code-review")
+            context["attributes"] = {**named, "gen_ai.tool.name": tool}
+            if resource:
+                context["attributes"]["gen_ai.skill.resource.name"] = resource
+            spans.append(context)
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        window = {
+            "fromTimestamp": "2026-10-01T00:00:00Z",
+            "toTimestamp": "2026-10-31T00:00:00Z",
+        }
+        with patch("apps.core.views.labs_skill.get_default_trace_query_service") as factory:
+            factory.return_value.list_skill_spans.return_value = {
+                "spans": spans,
+                "spanMeta": {"totalItems": len(spans), "totalPages": 1},
+            }
+            overview = self.client.get(url, {**window, "view": "summary"}).json()["data"]
+            history = self.client.get(url, {**window, "history_skill": "code-review"}).json()["data"]
+
+        self.assertEqual(overview["overview"]["calls"], 3)
+        self.assertEqual({row["name"]: row["calls"] for row in overview["skills"]}, {"code-review": 3})
+        self.assertEqual(history["total"], 3)
+        self.assertEqual(
+            [(call["spanId"], call["derived"]) for call in history["calls"]],
+            [("named-second", False), ("path-control", True), ("named-first", False)],
+        )
+        self.assertEqual(trace_skill_tag_changes(spans), (["skill:code-review"], set()))
+
+    def test_named_otel_load_counts_its_linked_entry_only_once(self):
+        load = _skill_span("load", "root", "code-review")
+        load["attributes"] = {
+            "gen_ai.operation.name": "execute_tool",
+            "gen_ai.tool.name": "load_skill",
+            "gen_ai.skill.name": "code-review",
+        }
+        entry = _skill_span("entry", "load", "code-review", start_offset_ms=10)
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        window = {
+            "fromTimestamp": "2026-10-01T00:00:00Z",
+            "toTimestamp": "2026-10-31T00:00:00Z",
+        }
+        reverse = [{"traceId": "t", "spanId": "entry"}]
+        for load_links, entry_links, classification, expected in (
+            ([], [{"trace_id": "t", "span_id": "load"}], {}, ["load"]),
+            (reverse, [], {}, ["load"]),
+            (reverse, [], {"agentic.tool.type": "skill", "agentic.tool.derived": True}, ["load"]),
+            ([], [{"trace_id": "other-trace", "span_id": "load"}], {}, ["entry", "load"]),
+        ):
+            with self.subTest(load_links=load_links, entry_links=entry_links, classification=classification):
+                with patch("apps.core.views.labs_skill.get_default_trace_query_service") as factory:
+                    factory.return_value.list_skill_spans.return_value = {
+                        "spans": [
+                            {**entry, "links": entry_links},
+                            {**load, "links": load_links, "attributes": {**load["attributes"], **classification}},
+                        ],
+                        "spanMeta": {"totalItems": 2, "totalPages": 1},
+                    }
+                    overview = self.client.get(url, {**window, "view": "summary"}).json()["data"]
+                    history = self.client.get(url, {**window, "history_skill": "code-review"}).json()["data"]
+                self.assertEqual(overview["overview"]["calls"], len(expected))
+                self.assertEqual(history["total"], len(expected))
+                self.assertEqual([call["spanId"] for call in history["calls"]], expected)
+
+    def test_named_otel_load_arguments_do_not_override_the_report(self):
+        load = _skill_span("named-arguments", "root", "code-review")
+        load["attributes"] = {
+            "gen_ai.operation.name": "execute_tool",
+            "gen_ai.tool.name": "load_skill",
+            "gen_ai.skill.name": "code-review",
+            "gen_ai.tool.call.arguments": '{"source":"command_path_fallback","command":"review"}',
+        }
+        self.assertEqual(_skill_span_info(load), ("code-review", False))
+        self.assertEqual(trace_skill_tag_changes([load]), (["skill:code-review"], set()))
+
     def test_observation_summary_preserves_overview_and_history(self):
         url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
         params = {
@@ -1005,6 +1614,312 @@ class SkillConfigApiTests(SpaceKeyTestCase):
             },
         )
         self.assertEqual(projected_history, history)
+
+    def test_observations_and_history_count_a_linked_skill_load_once(self):
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        params = {
+            "fromTimestamp": "2026-10-16T00:00:00Z",
+            "toTimestamp": "2026-10-17T00:00:00Z",
+            "agent_product": "OpenClaw",
+        }
+        read = _skill_span("read", "root", "weather")
+        marker = _linked_skill_load(read)
+        with patch(
+            "apps.core.views.labs_skill.get_default_trace_query_service"
+        ) as factory:
+            factory.return_value.list_skill_spans.return_value = {
+                "spans": [marker, read],
+                "spanMeta": {"totalItems": 2, "totalPages": 1},
+            }
+            overview = self.client.get(url, {**params, "view": "summary"})
+            history = self.client.get(url, {**params, "history_skill": "weather"})
+
+        self.assertEqual(overview.status_code, 200)
+        self.assertEqual(history.status_code, 200)
+        summary = overview.json()["data"]
+        self.assertEqual(summary["overview"]["calls"], 1)
+        self.assertEqual(summary["skills"][0]["calls"], 1)
+        data = history.json()["data"]
+        self.assertEqual((data["total"], data["spanCount"]), (1, 2))
+        self.assertEqual(
+            [(call["spanId"], call["status"]) for call in data["calls"]],
+            [("read", "ok")],
+        )
+
+    def test_linked_skill_usage_belongs_to_the_owners_half_open_window(self):
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        openclaw_read, marker = _openclaw_skill_pair('{"path":"/skills/weather/SKILL.md"}')
+        load = _skill_span("load", "root", "code-review")
+        load["attributes"] = {
+            "gen_ai.operation.name": "execute_tool",
+            "gen_ai.tool.name": "load_skill",
+            "gen_ai.skill.name": "code-review",
+        }
+        entry = _skill_span("entry", "load", "code-review")
+        entry["links"] = [{"trace_id": "t", "span_id": "load"}]
+        entry["linked_skill_loads"] = [load["attributes"]]
+        independent = {**entry, "span_id": "independent", "links": []}
+        independent["linked_skill_loads"] = [{**load["attributes"], "gen_ai.skill.name": "different-skill"}]
+
+        before, split, after = "2026-10-16T00:00:00Z", "2026-10-17T00:00:00Z", "2026-10-18T00:00:00Z"
+        for product, name, owner, evidence in (
+            ("OpenClaw", "weather", openclaw_read, marker),
+            ("Codex", "code-review", load, entry),
+        ):
+            split_ns = timestamp_ns(split)
+            owner.update(start_time_unix_nano=split_ns - 1_000_000, end_time_unix_nano=split_ns + 2_000_000)
+            evidence.update(start_time_unix_nano=split_ns, end_time_unix_nano=split_ns + 1_000_000)
+            candidates = [owner, evidence]
+
+            def window(*, query_params, **kwargs):
+                start_ns, end_ns = (timestamp_ns(query_params[key]) for key in ("from", "to"))
+                spans = [span for span in candidates if start_ns <= span["start_time_unix_nano"] < end_ns]
+                return {"spans": spans, "spanMeta": {"totalItems": len(spans), "totalPages": 1}}
+
+            def assert_window(start, end, expected_ids):
+                with self.subTest(product=product, start=start, end=end, expected_ids=expected_ids):
+                    params = {
+                        "fromTimestamp": start, "toTimestamp": end,
+                        "agent_product": product, "agent_uuid": "agent-1", "source_system": "signoz",
+                    }
+                    overview = self.client.get(url, {**params, "view": "summary"})
+                    history = self.client.get(url, {**params, "history_skill": name})
+                    self.assertEqual(overview.data["code"], 0, overview.data)
+                    self.assertEqual(history.data["code"], 0, history.data)
+                    self.assertEqual(overview.data["data"]["overview"]["calls"], len(expected_ids))
+                    data = history.data["data"]
+                    self.assertEqual(data["total"], len(expected_ids))
+                    self.assertEqual([call["spanId"] for call in data["calls"]], expected_ids)
+
+            with patch("apps.core.views.labs_skill.get_default_trace_query_service") as factory:
+                service = factory.return_value
+                service.list_skill_spans.side_effect = window
+                service.get_skill_source_spans.return_value = {"spans": [openclaw_read]}
+                assert_window(before, after, [owner["span_id"]])
+                assert_window(before, split, [owner["span_id"]])
+                assert_window(split, after, [])
+                if product == "Codex":
+                    independent.update(start_time_unix_nano=split_ns, end_time_unix_nano=split_ns + 1_000_000)
+                    candidates.append(independent)
+                    assert_window(split, after, ["independent"])
+                    service.get_skill_source_spans.assert_not_called()
+
+    def test_marker_only_candidate_uses_an_authorized_in_window_source(self):
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        read, marker = _openclaw_skill_pair("[REDACTED]")
+        read["start_time_unix_nano"] = "2026-10-16T19:42:12.796Z"
+        marker["start_time_unix_nano"] = "2026-10-16T19:42:12.797Z"
+        with patch("apps.core.views.labs_skill.get_default_trace_query_service") as factory:
+            service = factory.return_value
+            service.list_skill_spans.return_value = {
+                "spans": [marker], "spanMeta": {"totalItems": 1, "totalPages": 1},
+            }
+            for returned, expected in (
+                ([read], "read"), ([], "load"), ([{**read, "trace_id": "other"}], "load"), (None, "load"),
+            ):
+                with self.subTest(expected=expected):
+                    service.get_skill_source_spans.return_value = {"spans": returned}
+                    service.get_skill_source_spans.side_effect = (
+                        TraceQueryServiceError("Telemetry record not found", 3019) if returned is None else None
+                    )
+                    response = self.client.get(url, {
+                        "fromTimestamp": "2026-10-16T19:42:12.796Z",
+                        "toTimestamp": "2026-10-16T19:42:12.798Z",
+                        "history_skill": "weather", "agent_product": "OpenClaw",
+                    })
+                    self.assertEqual(response.json()["code"], 0)
+                    data = response.json()["data"]
+                    self.assertEqual((data["total"], data["spanCount"]), (1, 1))
+                    self.assertEqual(data["calls"][0]["spanId"], expected)
+                    if expected == "read":
+                        self.assertEqual(data["calls"][0]["durationMs"], 12)
+                        self.assertEqual(data["calls"][0]["timestamp"], "2026-10-16T19:42:12.796000Z")
+
+    def test_redacted_skill_read_counts_on_its_own_day_not_the_marker_day(self):
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        read, marker = _openclaw_skill_pair("[REDACTED]")
+        read["start_time_unix_nano"] = "2026-10-16T23:59:59.979636Z"
+        marker["start_time_unix_nano"] = "2026-10-17T00:00:00.000100Z"
+        unrelated = {
+            **marker, "span_id": "unrelated-load",
+            "links": [{"trace_id": "t", "span_id": "unrelated-read"}],
+        }
+        recalled = [marker]
+
+        def in_window(span, params):
+            return timestamp_ns(params["from"]) <= timestamp_ns(span["start_time_unix_nano"]) < timestamp_ns(params["to"])
+
+        def candidates(**kwargs):
+            spans = [span for span in recalled if in_window(span, kwargs["query_params"])]
+            return {"spans": spans, "spanMeta": {"totalItems": len(spans), "totalPages": 1}}
+
+        def lookup(**kwargs):
+            self.assertEqual(kwargs["space"], self.space)
+            self.assertEqual(kwargs["query_params"]["agent_uuid"], "agent-1")
+            self.assertEqual(kwargs["source_system_override"], "signoz")
+            return {"spans": [read] if "read" in kwargs["span_ids"] and in_window(read, kwargs["query_params"]) else []}
+
+        morning, split, next_day = (
+            "2026-10-16T00:00:00Z", "2026-10-17T00:00:00Z", "2026-10-18T00:00:00Z",
+        )
+        scope = {"source_system": "signoz", "agent_product": "OpenClaw", "agent_uuid": "agent-1"}
+        with patch("apps.core.views.labs_skill.get_default_trace_query_service") as factory:
+            service = factory.return_value
+            service.list_skill_spans.side_effect = candidates
+            service.get_skill_source_spans.side_effect = lookup
+            for start, end, expected_ids in (
+                (morning, next_day, {"read"}),
+                (morning, split, {"read"}),
+                (split, next_day, set()),
+            ):
+                with self.subTest(start=start, end=end):
+                    params = {**scope, "fromTimestamp": start, "toTimestamp": end}
+                    overview = self.client.get(url, {**params, "view": "summary"})
+                    history = self.client.get(url, {**params, "history_skill": "weather"})
+                    self.assertEqual(overview.status_code, 200, overview.data)
+                    self.assertEqual(history.status_code, 200, history.data)
+                    self.assertEqual(overview.data["data"]["overview"]["calls"], len(expected_ids))
+                    calls = history.data["data"]["calls"]
+                    self.assertEqual({call["spanId"] for call in calls}, expected_ids)
+                    if "read" in expected_ids:
+                        source = next(call for call in calls if call["spanId"] == "read")
+                        self.assertEqual(source["durationMs"], 12)
+                        self.assertEqual(source["timestamp"], read["start_time_unix_nano"])
+            before = {**scope, "fromTimestamp": morning, "toTimestamp": split}
+            after = {**scope, "fromTimestamp": split, "toTimestamp": next_day}
+            recalled.append(unrelated)
+            earlier = self.client.get(url, before)
+            self.assertEqual(earlier.data["data"]["overview"]["calls"], 1)
+            recalled.pop()
+
+            read["start_time_unix_nano"] = "2026-10-16T23:53:00Z"
+            earlier = self.client.get(url, before)
+            later = self.client.get(url, {**after, "history_skill": "weather"})
+            self.assertEqual(earlier.data["data"]["overview"]["calls"], 0)
+            self.assertEqual([call["spanId"] for call in later.data["data"]["calls"]], ["load"])
+
+    def test_complete_next_day_pairs_do_not_spend_the_source_lookup_budget(self):
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        params = {
+            "fromTimestamp": "2026-10-16T00:00:00Z", "toTimestamp": "2026-10-17T00:00:00Z",
+            "agent_product": "OpenClaw",
+        }
+
+        def timed_pair(trace_id, arguments, read_start, marker_start):
+            read, marker = _openclaw_skill_pair(arguments)
+            read_ns, marker_ns = timestamp_ns(read_start), timestamp_ns(marker_start)
+            read.update(trace_id=trace_id, start_time_unix_nano=read_ns, end_time_unix_nano=read_ns + 12_000_000)
+            marker.update(trace_id=trace_id, start_time_unix_nano=marker_ns, end_time_unix_nano=marker_ns)
+            marker["links"][0]["trace_id"] = trace_id
+            return read, marker
+
+        day_reads = {}
+        candidates = []
+        for index in range(200):
+            trace_id = f"selected-{index}"
+            crossing = index == 199
+            read, marker = timed_pair(
+                trace_id, "[REDACTED]",
+                "2026-10-16T23:59:59.979636Z" if crossing else "2026-10-16T12:00:00Z",
+                "2026-10-17T00:00:00.000100Z" if crossing else "2026-10-16T12:00:00.020Z",
+            )
+            day_reads[trace_id] = read
+            candidates.append(marker)
+
+        for index in range(251):
+            candidates.extend(timed_pair(
+                f"next-{index}", '{"path":"/skills/weather/SKILL.md"}',
+                "2026-10-17T00:00:08Z", "2026-10-17T00:00:08.020Z",
+            ))
+
+        candidates.sort(key=lambda span: span["start_time_unix_nano"])
+
+        def in_window(span, query):
+            return timestamp_ns(query["from"]) <= span["start_time_unix_nano"] < timestamp_ns(query["to"])
+
+        def list_candidates(*, query_params, **kwargs):
+            items = [span for span in candidates if in_window(span, query_params)]
+            page, limit = query_params["page"], query_params["limit"]
+            return {
+                "spans": items[(page - 1) * limit:page * limit],
+                "spanMeta": {"totalItems": len(items), "totalPages": (len(items) + limit - 1) // limit},
+            }
+
+        def get_sources(*, trace_id, span_ids, query_params, **kwargs):
+            read = day_reads.get(trace_id)
+            return {"spans": [read] if read and read["span_id"] in span_ids and in_window(read, query_params) else []}
+
+        with patch("apps.core.views.labs_skill.get_default_trace_query_service") as factory:
+            service = factory.return_value
+            service.list_skill_spans.side_effect = list_candidates
+            service.get_skill_source_spans.side_effect = get_sources
+            for options in ({"view": "summary"}, {"history_skill": "weather"}):
+                with self.subTest(options=options):
+                    service.get_skill_source_spans.reset_mock()
+                    response = self.client.get(url, {**params, **options})
+                    self.assertEqual(response.status_code, 200, response.data)
+                    data = response.data["data"]
+                    if "history_skill" in options:
+                        self.assertEqual(data["total"], 200)
+                        first = data["calls"][0]
+                        self.assertEqual((first["traceId"], first["spanId"], first["durationMs"]), ("selected-199", "read", 12))
+                    else:
+                        self.assertEqual(data["overview"]["calls"], 200)
+                        self.assertEqual(data["overview"]["scanned"], 200)
+                    lookups = [call.kwargs["trace_id"] for call in service.get_skill_source_spans.call_args_list]
+                    self.assertCountEqual(lookups, day_reads.keys())
+
+    def test_skill_source_limit_applies_to_batches_not_total_ids(self):
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        params = {
+            "fromTimestamp": "2026-10-16T00:00:00Z", "toTimestamp": "2026-10-17T00:00:00Z",
+            "agent_product": "OpenClaw",
+        }
+        for trace_count, expected_sizes in ((3, [67, 67, 67]), (1, [1, 200])):
+            with self.subTest(trace_count=trace_count), patch(
+                "apps.core.views.labs_skill.get_default_trace_query_service"
+            ) as factory:
+                service = factory.return_value
+                reads, markers = {}, []
+                for index in range(201):
+                    read, marker = _openclaw_skill_pair("[REDACTED]")
+                    trace_id = f"trace-{index % trace_count}"
+                    read.update(span_id=f"read-{index}", trace_id=trace_id)
+                    read["attributes"]["gen_ai.tool.call.id"] = f"call-{index}"
+                    marker.update(span_id=f"load-{index}", trace_id=trace_id, links=[{
+                        "trace_id": trace_id, "span_id": read["span_id"],
+                    }])
+                    marker["attributes"]["gen_ai.tool.call.id"] = f"skill-load-call-{index}"
+                    reads[(trace_id, read["span_id"])] = read
+                    markers.append(marker)
+
+                def candidates(*, source_markers=markers, **kwargs):
+                    items = source_markers if kwargs["query_params"]["from"] == params["fromTimestamp"] else []
+                    return {"spans": items, "spanMeta": {"totalItems": len(items), "totalPages": 1}}
+
+                def lookup(*, source_reads=reads, trace_id, span_ids, **kwargs):
+                    return {"spans": [source_reads[(trace_id, span_id)] for span_id in span_ids]}
+
+                service.list_skill_spans.side_effect = candidates
+                service.get_skill_source_spans.side_effect = lookup
+                for options in ({"view": "summary"}, {"history_skill": "weather", "limit": 100}):
+                    service.get_skill_source_spans.reset_mock()
+                    response = self.client.get(url, {**params, **options})
+                    self.assertEqual(response.status_code, 200, response.data)
+                    data = response.data["data"]
+                    if "history_skill" in options:
+                        self.assertEqual(data["total"], 201)
+                        self.assertTrue(all(call["spanId"].startswith("read-") for call in data["calls"]))
+                    else:
+                        self.assertEqual(data["overview"]["calls"], 201)
+                    self.assertEqual(sorted(
+                        len(call.kwargs["span_ids"]) for call in service.get_skill_source_spans.call_args_list
+                    ), expected_sizes)
+                with patch("apps.core.views.labs_skill.MAX_SKILL_SOURCE_BATCHES", 1):
+                    service.get_skill_source_spans.reset_mock()
+                    response = self.client.get(url, params)
+                    self.assertEqual(response.data["code"], 3027)
+                    self.assertEqual(service.get_skill_source_spans.call_count, 1)
 
     def test_config_roundtrip(self):
         payload = {
@@ -1087,6 +2002,100 @@ class SkillConfigApiTests(SpaceKeyTestCase):
         self.assertEqual(response.json()["data"]["calls"][0]["spanId"], "span-0")
         self.assertIs(response.json()["data"]["calls"][0].get("failedRead"), True)
 
+    def test_version_history_selects_latest_observed_call_per_version(self):
+        spans = [_skill_span(f"span-{index}", "root", "deploy", index) for index in range(4)]
+        for span, version in zip(spans, ["1.0", "1.0", "2.0"]):
+            span["attributes"]["gen_ai.skill.version"] = version
+        failed_read = _skill_span("failed-read", "root", "deploy", 5)
+        failed_read["status"] = {"code": "ERROR"}
+        failed_read["attributes"]["gen_ai.skill.version"] = "3.0"
+        spans.append(failed_read)
+
+        with patch("apps.core.views.labs_skill.get_default_trace_query_service") as factory:
+            factory.return_value.list_skill_spans.return_value = {
+                "spans": spans,
+                "spanMeta": {"totalItems": len(spans), "totalPages": 1, "page": 1, "limit": 500},
+            }
+            response = self.client.get(
+                f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations",
+                {
+                    "fromTimestamp": "2026-01-01T00:00:00Z",
+                    "toTimestamp": "2026-01-02T00:00:00Z",
+                    "history_skill": "deploy",
+                    "history_versions": "true",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        calls = response.json()["data"]["calls"]
+        self.assertEqual(
+            [(call["version"], call["spanId"]) for call in calls],
+            [("2.0", "span-2"), ("1.0", "span-1")],
+        )
+
+    def test_version_history_keeps_reporting_span_when_usage_merges_into_read(self):
+        report = _native_skill_span("report", "root", "deploy")
+        report["attributes"]["gen_ai.skill.version"] = "1.4.0"
+        read = _skill_span("read", "report", "deploy", start_offset_ms=50)
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        params = {
+            "fromTimestamp": "2026-10-16T00:00:00Z",
+            "toTimestamp": "2026-10-17T00:00:00Z",
+            "history_skill": "deploy",
+        }
+        with patch("apps.core.views.labs_skill.get_default_trace_query_service") as factory:
+            factory.return_value.list_skill_spans.return_value = {
+                "spans": [report, read],
+                "spanMeta": {"totalItems": 2, "totalPages": 1, "page": 1, "limit": 500},
+            }
+            usage = self.client.get(url, params)
+            versions = self.client.get(url, {**params, "history_versions": "true"})
+
+        self.assertEqual(usage.status_code, 200, usage.data)
+        self.assertEqual(versions.status_code, 200, versions.data)
+        self.assertEqual(usage.data["data"]["total"], 1)
+        self.assertEqual([call["spanId"] for call in usage.data["data"]["calls"]], ["read"])
+        self.assertEqual(
+            [(call["version"], call["traceId"], call["spanId"]) for call in versions.data["data"]["calls"]],
+            [("1.4.0", "t", "report")],
+        )
+
+    def test_opencode_history_keeps_only_failures_attributed_to_the_reader(self):
+        reader = "cat skills/deploy/SKILL.md 2>/dev/null"
+        spans = []
+        for span_id, command in (("read", f"set -e; {reader}"), ("skipped", f"set -e; false; {reader}")):
+            span = _skill_span(span_id, "root", "deploy")
+            span["status"] = {"code": "ERROR"}
+            span["attributes"] = {
+                **TOOL,
+                "gen_ai.tool.name": "bash",
+                "gen_ai.tool.call.arguments": json.dumps({"command": command}),
+                "gen_ai.tool.call.result": "[REDACTED]",
+                "code.tool.exit_code": 1,
+            }
+            spans.append(span)
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        params = {
+            "fromTimestamp": "2026-10-16T00:00:00Z",
+            "toTimestamp": "2026-10-17T00:00:00Z",
+            "agent_product": "OpenCode",
+        }
+        with patch("apps.core.views.labs_skill.get_default_trace_query_service") as factory:
+            factory.return_value.list_skill_spans.return_value = {
+                "spans": spans,
+                "spanMeta": {"totalItems": 2, "totalPages": 1, "page": 1, "limit": 500},
+            }
+            overview = self.client.get(url, params)
+            history = self.client.get(url, {**params, "history_skill": "deploy"})
+
+        self.assertEqual(overview.status_code, 200, overview.data)
+        self.assertEqual(history.status_code, 200, history.data)
+        totals = overview.data["data"]["overview"]
+        self.assertEqual((totals["calls"], totals["failedReads"]), (0, 1))
+        self.assertEqual(history.data["data"]["total"], 1)
+        [call] = history.data["data"]["calls"]
+        self.assertEqual((call["traceId"], call["spanId"], call["status"], call["failedRead"]), ("t", "read", "error", True))
+
     def test_history_orders_fractional_times_and_missing_measurements_last(self):
         spans = [_native_skill_span(name, "root", "deploy") for name in ["whole", "fractional", "unknown"]]
         spans[0]["start_time_unix_nano"] = "2026-10-27T00:00:00Z"
@@ -1107,6 +2116,42 @@ class SkillConfigApiTests(SpaceKeyTestCase):
             f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
         )
         self.assertEqual(response.status_code, 400)
+
+    def test_history_uses_explicit_source_when_default_route_is_unavailable(self):
+        version = _native_skill_span("reported", "root", "deploy")
+        version["attributes"]["gen_ai.skill.version"] = "1.4.0"
+        provider = Mock()
+        provider.list_skill_spans.return_value = {
+            "spans": [version],
+            "spanMeta": {"totalItems": 1, "totalPages": 1, "page": 1, "limit": 500},
+        }
+        service = TraceQueryService()
+        service.register_provider("signoz", provider, source_systems=("signoz",))
+        service.register_provider("langfuse", LangfuseTraceProvider(), source_systems=("langfuse",))
+        url = f"/api/v2/spaces/{self.space.uuid}/labs/skill/observations"
+        params = {
+            "fromTimestamp": "2026-10-16T00:00:00Z",
+            "toTimestamp": "2026-10-17T00:00:00Z",
+            "history_skill": "deploy",
+            "history_versions": "true",
+        }
+        with patch(
+            "apps.core.views.labs_skill.get_default_trace_query_service", return_value=service,
+        ), patch(
+            "apps.core.trace_query.service.resolve_trace_source_system",
+            side_effect=TraceQueryServiceError("No default trace data source", 3011),
+        ):
+            default = self.client.get(url, params)
+            signoz = self.client.get(url, {**params, "source_system": "signoz"})
+            langfuse = self.client.get(url, {**params, "source_system": "langfuse"})
+            invalid = self.client.get(url, {**params, "source_system": "other"})
+        self.assertEqual(default.data["code"], 3011)
+        self.assertEqual(signoz.status_code, 200, signoz.data)
+        self.assertEqual([call["spanId"] for call in signoz.data["data"]["calls"]], ["reported"])
+        provider.list_skill_spans.assert_called_once()
+        self.assertEqual(langfuse.data["code"], 3011)
+        self.assertIn("not supported", langfuse.data["message"])
+        self.assertEqual(invalid.data["code"], 3101)
 
     def test_observation_source_failures_remain_errors_for_overview_and_history(self):
         for history in (False, True):
@@ -1233,6 +2278,7 @@ class SkillConfigApiTests(SpaceKeyTestCase):
                     "limit": 500,
                 },
             },
+            {"spans": [], "spanMeta": {"totalItems": 0, "totalPages": 0}},
         ]
         with patch(
             "apps.core.views.labs_skill.get_default_trace_query_service"
