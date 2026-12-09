@@ -153,8 +153,10 @@ AgentLens 自己产生的错误使用 OpenAI 结构：
 
 创建诊断器。
 
-`spec.category_path` optionally holds an ordered array of 1–8 category names, each
-1–80 characters after trimming. `spec.status` accepts `调试中`, `上线` or `下线`.
+The editor saves the selected directory as a slash-separated `spec.category` string
+(for example, `Safety/Privacy`). Older clients can still send an ordered
+`spec.category_path` array. An explicit category change replaces the old path.
+Renaming or changing status alone preserves the stored directory. `spec.status` accepts `调试中`, `上线` or `下线`.
 Explicit create and copy default to `调试中`. Older rows may omit both fields.
 
 Custom LLM create, update and Trial accept the same prompt options:
@@ -399,6 +401,8 @@ Builtin 的 Definition、Executor、Prompt 和指标声明由系统拥有；此�
 为自定义 LLM/Rule 诊断器编辑器读取参考 Trace。服务先按 dataset 的当前 Agent 数据源取最近
 三条有界代表性样本；传入 `trace_id` 时，读取该 ID 的原始 rows 并按编辑器上限压缩。两种路径都使用相同的
 统一 Trace 编辑器输入：`spans` 始终是原始 rows；存在专用 Projector 时额外带其语义字段。
+实际读取的样本携带 `source_type`（当前为 `signoz`），试跑沿用该来源渲染诊断与归因 Prompt。
+旧版或手工构造的输入可以省略该字段，此时 `{{source_type}}` 渲染为空字符串。
 
 **请求体**：
 

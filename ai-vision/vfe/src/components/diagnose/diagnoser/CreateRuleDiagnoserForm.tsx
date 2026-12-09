@@ -131,21 +131,24 @@ interface CreateRuleDiagnoserFormProps {
 
 /* ── Component ── */
 
+function ruleCategorySpec(spec: Record<string, unknown>, path: string[]) {
+  const next: Record<string, unknown> = { ...spec, category: path.join("/") }
+  delete next.category_path
+  return next
+}
+
 function initialRuleFormSpec(spec: Record<string, unknown>) {
   const saved = spec.materials as RuleMaterials | undefined
   const expected = expectedTextFromMaterials(saved)
-  const path = categoryPath(spec)
   return {
-    ...spec,
+    ...ruleCategorySpec(spec, categoryPath(spec)),
     weight: spec.weight ?? 1,
     scenario: spec.scenario ?? "common",
-    category: spec.category ?? "outcome",
     code: typeof spec.code === "string" ? spec.code : DEFAULT_CODE,
     metrics: metricDefinitionsFromSpec(spec.metrics).map(({ name, desc }) => ({
       name: name.trim(),
       desc: desc.trim(),
     })),
-    ...(path.length ? { category_path: path } : {}),
     ...(saved
       ? {
           materials: {
@@ -367,28 +370,27 @@ export function CreateRuleDiagnoserForm({
 
   /* ── Spec builder ── */
   const buildSpec = (): Record<string, unknown> => {
-    return buildEnhancedRuleSpec(
-      buildSandboxRuleSpec(
-        editing?.spec,
-        {
-          category: editing?.spec.category ?? "outcome",
-          scenario: editing?.spec.scenario ?? "common",
-          ...(path.length && path.every((part) => part.trim())
-            ? { category_path: path.map((part) => part.trim()) }
-            : {}),
-          ...(status === "unknown" ? {} : { status }),
-          weight: editing?.spec.weight ?? 1,
-          code,
-          metrics: metrics.map((metric) => ({
-            name: metric.name.trim(),
-            desc: metric.desc.trim(),
-          })),
-        },
-        sandbox,
-        sandboxChanged
+    return ruleCategorySpec(
+      buildEnhancedRuleSpec(
+        buildSandboxRuleSpec(
+          editing?.spec,
+          {
+            scenario: editing?.spec.scenario ?? "common",
+            ...(status === "unknown" ? {} : { status }),
+            weight: editing?.spec.weight ?? 1,
+            code,
+            metrics: metrics.map((metric) => ({
+              name: metric.name.trim(),
+              desc: metric.desc.trim(),
+            })),
+          },
+          sandbox,
+          sandboxChanged
+        ),
+        ruleRuntime,
+        effectiveMaterials
       ),
-      ruleRuntime,
-      effectiveMaterials
+      path
     )
   }
   const canRunTrial =
@@ -551,6 +553,8 @@ export function CreateRuleDiagnoserForm({
     },
   })
 
+  const categoryRequired =
+    !isEdit || categoryPath(editing?.spec ?? {}).length > 0
   const canSubmit =
     !!name.trim() &&
     !!code.trim() &&
@@ -560,7 +564,7 @@ export function CreateRuleDiagnoserForm({
     !runtimeBlocked &&
     !materialError &&
     !expectedError &&
-    path.length > 0 &&
+    (!categoryRequired || path.length > 0) &&
     path.every((part) => part.trim())
 
   const selectReferenceTrace = (traceId: string) => {
@@ -627,6 +631,7 @@ export function CreateRuleDiagnoserForm({
               </div>
             </Field>
             <ManagementFields
+              categoryRequired={categoryRequired}
               path={path}
               onPath={setPath}
               status={status}

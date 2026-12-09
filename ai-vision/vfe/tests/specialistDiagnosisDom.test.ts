@@ -894,10 +894,7 @@ test("custom Rule editing displays a category path and preserves its legacy scen
       await tick()
     })
     assert.equal(calls.length, 1)
-    assert.deepEqual(calls[0].spec, {
-      ...original.spec,
-      category_path: ["process"],
-    })
+    assert.deepEqual(calls[0].spec, original.spec)
     assert.deepEqual(editing, original)
   } finally {
     await page.close()

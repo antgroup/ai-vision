@@ -139,7 +139,18 @@ def _validate_prompt_vars(prompt: str, runtime_type: str = "other") -> None:
             )
 
 
+_DIRECTORY_FIELDS = ("category", "category_path", "status")
+
+
+def _apply_directory_fields(target: dict, changes: dict) -> None:
+    if "category" in changes and "category_path" not in changes:
+        target.pop("category_path", None)
+    target.update({key: changes[key] for key in _DIRECTORY_FIELDS if key in changes})
+
+
 def _validate_directory_metadata(spec: dict) -> None:
+    if spec.get("category") is not None and not isinstance(spec["category"], str):
+        raise Validation("category must be a string")
     if "status" in spec and spec["status"] not in ("调试中", "上线", "下线"):
         raise Validation("Invalid diagnoser management status")
     if "category_path" in spec:
@@ -372,9 +383,7 @@ def _resolve_builtin_create_spec(
     requested_spec: dict[str, Any],
 ) -> dict[str, Any]:
     resolved = copy.deepcopy(definition_spec)
-    for field in ("category_path", "status"):
-        if field in requested_spec:
-            resolved[field] = requested_spec[field]
+    _apply_directory_fields(resolved, requested_spec)
     if "model_connection_uuid" in requested_spec:
         resolved["model_connection_uuid"] = requested_spec["model_connection_uuid"]
     if "enable_thinking" in requested_spec:
@@ -518,7 +527,7 @@ def copy_builtin_rule(uuid: str, payload: BuiltinRuleCopy, table: TableDep) -> D
         }
     )
     if "category_path" in source.spec:
-        spec["category_path"] = copy.deepcopy(source.spec["category_path"])
+        spec["category"] = "/".join(source.spec["category_path"])
     spec["status"] = "调试中"
     spec[BUILTIN_RULE_SOURCE] = {"key": definition.key, "version": source.version}
     now = datetime.now()
@@ -619,6 +628,7 @@ def update_diagnoser(
         _reject_rule_source(patch)
         if patch:
             merged = {**existing.spec, **patch}
+            _apply_directory_fields(merged, patch)
             if patch.get("model_connection_uuid", "") is None:
                 merged.pop("model_connection_uuid", None)
             fields["spec"] = merged
@@ -634,9 +644,7 @@ def update_diagnoser(
         if existing.type == DiagnoserType.BUILTIN:
             requested_spec = next_spec
             next_spec = copy.deepcopy(existing.spec)
-            for key in ("category_path", "status"):
-                if key in requested_spec:
-                    next_spec[key] = requested_spec[key]
+            _apply_directory_fields(next_spec, requested_spec)
             if "model_connection_uuid" in requested_spec:
                 next_spec["model_connection_uuid"] = requested_spec["model_connection_uuid"]
             if "enable_thinking" in requested_spec:
@@ -668,42 +676,30 @@ def update_diagnoser(
                     raise Validation(
                         "unsupported spec field for replacing a copied Rule with Python"
                     )
+                requested_spec = next_spec
                 next_spec = {
-                    **{
-                        key: existing.spec[key]
-                        for key in (
-                            "category",
-                            "category_path",
-                            "status",
-                            "scenario",
-                            "weight",
-                            "metrics",
-                        )
-                        if key in existing.spec
-                    },
-                    **next_spec,
-                    "score_role": existing.spec["score_role"],
+                    key: existing.spec[key]
+                    for key in (*_DIRECTORY_FIELDS, "scenario", "weight", "metrics", "score_role")
+                    if key in existing.spec
                 }
+                next_spec.update(requested_spec)
+                _apply_directory_fields(next_spec, requested_spec)
                 fields["version"] = "v1"
             else:
-                if set(next_spec) - set(_RULE_THRESHOLD_EXECUTORS) - {"category_path", "status"}:
+                if set(next_spec) - set(_RULE_THRESHOLD_EXECUTORS) - set(_DIRECTORY_FIELDS):
                     raise Validation("copied Rule only supports editing its applicable threshold")
                 requested_spec = next_spec
                 next_spec = copy.deepcopy(existing.spec)
-                next_spec.update(
-                    {
-                        k: requested_spec[k]
-                        for k in ("category_path", "status")
-                        if k in requested_spec
-                    }
-                )
+                _apply_directory_fields(next_spec, requested_spec)
                 next_spec.pop(BUILTIN_RULE_SOURCE)
                 _apply_rule_thresholds(next_spec, requested_spec)
                 spec_type = DiagnoserType.BUILTIN
         else:
-            for key in ("category_path", "status"):
-                if key in existing.spec:
-                    next_spec.setdefault(key, existing.spec[key])
+            directory = {
+                key: existing.spec[key] for key in _DIRECTORY_FIELDS if key in existing.spec
+            }
+            _apply_directory_fields(directory, next_spec)
+            next_spec = {**directory, **next_spec}
             next_spec.pop("model", None)
         if existing.type == DiagnoserType.CUSTOM and existing.mode == DiagnoserMode.LLM:
             runtime_type = next_spec.get("runtime_type") or "other"
@@ -915,9 +911,7 @@ def _sync_builtin(
         # current contract. New provisioning only manages the target type.
         if ensure_only or existing.type != diagnoser_type:
             return existing, "unchanged"
-        for key in ("category_path", "status"):
-            if key in existing.spec:
-                new_spec[key] = existing.spec[key]
+        _apply_directory_fields(new_spec, existing.spec)
         if mode == DiagnoserMode.LLM:
             existing_enable_thinking = existing.spec.get("enable_thinking")
             if "enable_thinking" in existing.spec and (
@@ -1369,7 +1363,7 @@ def _sample_custom_input(rows: list[dict[str, Any]], runtime_type: str) -> dict[
             source_type=DatasetType.SIGNOZ,
         )
     )
-    return trace.to_python_value()
+    return {**trace.to_python_value(), "source_type": DatasetType.SIGNOZ.value}
 
 
 def _sample_trace_query_spec(

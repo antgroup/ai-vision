@@ -258,8 +258,13 @@ export function DiagnoserPage() {
   )
   const pathOf = (d: Diagnoser) =>
     d.categoryPath?.length ? d.categoryPath : [""]
+  // A user folder named "safety" stays distinct from the legacy safety dimension.
+  const folderKeys = (d: Diagnoser, path: string[]) => [
+    (d.legacyCategoryLabelKey ? "legacy:" : "path:") + path[0],
+    ...path.slice(1),
+  ]
   const visibleDiagnosers = filtered.filter((d) =>
-    pathStartsWith(pathOf(d), selectedPath)
+    pathStartsWith(folderKeys(d, pathOf(d)), selectedPath)
   )
   const rootFolder: DirectoryFolder = {
     key: "all",
@@ -272,14 +277,17 @@ export function DiagnoserPage() {
   for (const d of filtered) {
     let parent = rootFolder
     const path = pathOf(d)
+    const keys = folderKeys(d, path)
     for (const [index, part] of path.entries()) {
-      const prefix = path.slice(0, index + 1)
+      const prefix = keys.slice(0, index + 1)
       const children = (parent.children ??= [])
-      let node = children.find((child) => child.key === part)
+      let node = children.find((child) => child.key === keys[index])
       if (!node) {
         node = {
-          key: part,
-          label: part || t("diagnose.diagnoser.management.uncategorized"),
+          key: keys[index],
+          label: d.legacyCategoryLabelKey
+            ? t(d.legacyCategoryLabelKey)
+            : part || t("diagnose.diagnoser.management.uncategorized"),
           count: 0,
           selected:
             prefix.length === selectedPath.length &&

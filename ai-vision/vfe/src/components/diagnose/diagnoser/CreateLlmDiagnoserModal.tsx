@@ -132,7 +132,7 @@ function initialLlmFormSpec(
       existingSpec: spec,
       runtimeType,
       prompt: String(spec.prompt ?? ""),
-      category: String(spec.category ?? "outcome"),
+      category: path.join("/"),
       scenario: String(spec.scenario ?? "common"),
       modelConnectionUuid: String(spec.model_connection_uuid ?? ""),
     }),
@@ -143,7 +143,6 @@ function initialLlmFormSpec(
     enable_thinking: "enable_thinking" in spec ? spec.enable_thinking : false,
     logprobs: spec.logprobs ?? null,
     temperature: spec.temperature ?? 0,
-    ...(path.length ? { category_path: path } : {}),
   }
 }
 
@@ -343,19 +342,13 @@ export function CreateLlmDiagnoserModal({
       existingSpec: editing?.spec,
       prompt,
       runtimeType,
-      category:
-        typeof editing?.spec.category === "string"
-          ? editing.spec.category
-          : "outcome",
+      category: path.join("/"),
       scenario:
         typeof editing?.spec.scenario === "string"
           ? editing.spec.scenario
           : "common",
       modelConnectionUuid,
     }),
-    ...(path.length && path.every((part) => part.trim())
-      ? { category_path: path.map((part) => part.trim()) }
-      : {}),
     ...(status === "unknown" ? {} : { status }),
     ...(editedMetrics
       ? {
@@ -446,11 +439,13 @@ export function CreateLlmDiagnoserModal({
     },
   })
 
+  const categoryRequired =
+    !isEdit || categoryPath(editing?.spec ?? {}).length > 0
   const canSubmit =
     !!name.trim() &&
     logicValid &&
     !mutation.isPending &&
-    path.length > 0 &&
+    (!categoryRequired || path.length > 0) &&
     path.every((part) => part.trim())
 
   const runTrial = async () => {
@@ -566,6 +561,7 @@ export function CreateLlmDiagnoserModal({
               </div>
             </Field>
             <ManagementFields
+              categoryRequired={categoryRequired}
               path={path}
               onPath={setPath}
               status={status}

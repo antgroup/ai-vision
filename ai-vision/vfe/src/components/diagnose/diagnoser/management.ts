@@ -11,17 +11,31 @@ export function managementStatus(value: unknown): ManagementStatus | "unknown" {
   return managementStatuses.find((status) => status === value) ?? "unknown"
 }
 
-export function categoryPath(spec: Record<string, unknown>): string[] {
+const legacyCategoryLabels = new Map([
+  ["outcome", "diagnose.diagnoser.catOutcome"],
+  ["process", "diagnose.diagnoser.catProcess"],
+  ["safety", "diagnose.diagnoser.catSafety"],
+  ["system", "diagnose.diagnoser.catSystem"],
+])
+
+export function directoryCategory(spec: Record<string, unknown>) {
   const path = spec.category_path
   if (
     Array.isArray(path) &&
     path.length &&
     path.every((item) => typeof item === "string" && item.trim())
   )
-    return path.map((item) => item.trim())
-  return typeof spec.category === "string" && spec.category.trim()
-    ? [spec.category.trim()]
-    : []
+    return { categoryPath: path.map((item: string) => item.trim()) }
+  const category = typeof spec.category === "string" ? spec.category.trim() : ""
+  const levels = category.split("/").map((level) => level.trim())
+  return {
+    categoryPath: !category ? [] : levels.every(Boolean) ? levels : [category],
+    legacyCategoryLabelKey: legacyCategoryLabels.get(category),
+  }
+}
+
+export function categoryPath(spec: Record<string, unknown>): string[] {
+  return directoryCategory(spec).categoryPath
 }
 export function pathStartsWith(path: string[], prefix: string[]) {
   return prefix.every((part, index) => part === path[index])
@@ -47,6 +61,8 @@ export function copyDraftSpec(
   next: Record<string, unknown>
 ) {
   const spec = { ...source, ...changedSpecFields(initial, next) }
+  if ("category" in next) spec.category = next.category
+  delete spec.category_path
   if (!next.model_connection_uuid) delete spec.model_connection_uuid
   return spec
 }

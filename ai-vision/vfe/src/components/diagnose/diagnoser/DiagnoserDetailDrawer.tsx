@@ -138,9 +138,10 @@ export function DiagnoserDetailDrawer({
     t(
       `${managementKey}.${value === true ? "on" : value === false ? "off" : "modelDefault"}`
     )
-  const pathLabel =
-    diagnoser.categoryPath?.join(" / ") ||
-    t("diagnose.diagnoser.management.uncategorized")
+  const pathLabel = diagnoser.legacyCategoryLabelKey
+    ? t(diagnoser.legacyCategoryLabelKey)
+    : diagnoser.categoryPath?.join(" / ") ||
+      t("diagnose.diagnoser.management.uncategorized")
 
   const prompt = typeof spec?.prompt === "string" ? spec.prompt : ""
   const attentionPoints = Array.isArray(spec?.attention_points)

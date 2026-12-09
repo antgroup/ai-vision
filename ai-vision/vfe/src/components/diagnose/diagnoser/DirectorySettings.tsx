@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { updateDiagnoser } from "../diagnoseApi"
 import type { DiagnoserDTO } from "../types"
 import { ManagementFields } from "./ManagementFields"
-import { categoryPath, managementStatus } from "./management"
+import { categoryPath, changedSpecFields, managementStatus } from "./management"
 
 export function DirectorySettings({
   target,
@@ -17,38 +17,43 @@ export function DirectorySettings({
 }) {
   const { t } = useTranslation()
   const client = useQueryClient()
-  const [editing, setEditing] = useState(false)
+  // Compare against the values shown when editing began, even after a refetch.
+  const [initial, setInitial] = useState<{
+    category: string
+    status: ReturnType<typeof managementStatus>
+  } | null>(null)
   const [path, setPath] = useState(categoryPath(target.spec))
   const [status, setStatus] = useState(managementStatus(target.spec.status))
+  const changes = changedSpecFields(initial ?? {}, {
+    category: path.join("/"),
+    status,
+  })
   const mutation = useMutation({
     mutationFn: () =>
       updateDiagnoser(
         target.space_uuid,
         target.uuid,
-        {
-          spec: {
-            category_path: path.map((part) => part.trim()),
-            ...(status === "unknown" ? {} : { status }),
-          },
-        },
+        { spec: changes },
         target.agent_uuid
       ),
     onSuccess: () => {
-      setEditing(false)
+      setInitial(null)
       client.invalidateQueries({ queryKey: ["diagnosers"] })
     },
     onError: (error: Error) => toast.error(error.message),
   })
-  if (!editing)
+  if (!initial)
     return (
       <Button
         variant="outline"
         size="sm"
         className="mt-3"
         onClick={() => {
-          setPath(categoryPath(target.spec))
-          setStatus(managementStatus(target.spec.status))
-          setEditing(true)
+          const initialPath = categoryPath(target.spec)
+          const initialStatus = managementStatus(target.spec.status)
+          setInitial({ category: initialPath.join("/"), status: initialStatus })
+          setPath(initialPath)
+          setStatus(initialStatus)
         }}
       >
         {t("diagnose.diagnoser.management.editDirectory")}
@@ -62,13 +67,15 @@ export function DirectorySettings({
         status={status}
         onStatus={setStatus}
         options={options}
+        categoryRequired={initial.category.length > 0}
       />
       <div className="flex gap-2">
         <Button
           size="sm"
           disabled={
             mutation.isPending ||
-            !path.length ||
+            !Object.keys(changes).length ||
+            (!path.length && initial.category.length > 0) ||
             !path.every((part) => part.trim())
           }
           onClick={() => mutation.mutate()}
@@ -79,7 +86,7 @@ export function DirectorySettings({
           size="sm"
           variant="outline"
           disabled={mutation.isPending}
-          onClick={() => setEditing(false)}
+          onClick={() => setInitial(null)}
         >
           {t("common.cancel")}
         </Button>

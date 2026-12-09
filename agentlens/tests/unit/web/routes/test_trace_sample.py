@@ -53,6 +53,7 @@ def test_sample_returns_scoped_source_spans_for_unknown_runtime(client, signoz_i
 
     assert response.status_code == 200
     sample = response.json()["test_input"]
+    assert sample["source_type"] == "signoz"
     assert sample["runtime_type"] == "antigravity"
     assert sample["spans"] == response.json()["samples"][0]["test_input"]["spans"]
     assert sample["spans"][0]["span_id"] == "span-current-user"
@@ -126,6 +127,83 @@ def test_sample_loads_an_explicit_trace_id_with_the_same_custom_input_contract(
     assert body["samples"][0]["test_input"]["spans"] == rows
 
 
+def test_source_type_matches_formal_execution_in_primary_and_attribution_prompts(monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from agentlens.diagnoser.executors.llm.custom.executor import LlmCustomExecutor
+    from agentlens.domain.enums import DatasetType, ModelConnectionStatus
+    from agentlens.web.deps import get_model_connection_table, get_trace_store
+    from agentlens.web.routes.diagnoser import router
+
+    rows = [{"trace_id": "sample", "span_id": "span", "name": "node"}]
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_trace_store] = lambda: SimpleNamespace(
+        read_trace_rows_by_id=lambda *args: rows
+    )
+    client = TestClient(app)
+    sample = client.post(
+        "/api/v1/diagnoser/trace-sample", json={**_request("other"), "trace_id": "sample"}
+    )
+    assert sample.status_code == 200
+    prompts = []
+
+    class Judge:
+        def judge(self, prompt, *, system_prompt, attribution=False, **kwargs):
+            prompts.append((system_prompt, prompt.splitlines()[0]))
+            if attribution:
+                return {
+                    "classifications": [
+                        {
+                            "name": "quality",
+                            "classification": "missing",
+                            "classification_reason": "test",
+                        }
+                    ]
+                }
+            return {"metrics": [{"name": "quality", "verdict": "bad", "reason": "test"}]}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("agentlens.diagnoser.executors.llm.base.LLMJudge", lambda *a, **k: Judge())
+    app.dependency_overrides[get_model_connection_table] = lambda: SimpleNamespace(
+        get_in_space=lambda *_: SimpleNamespace(
+            endpoint="https://judge.test",
+            api_key="fixture",
+            model_name="test",
+            status=ModelConnectionStatus.AVAILABLE,
+        ),
+    )
+    spec = {
+        "metrics": [{"name": "quality"}],
+        "prompt": "Review {{source_type}}",
+        "system_prompt": "Judge {{source_type}}",
+        "classification_enabled": True,
+        "classification_user_prompt": "Classify {{source_type}}",
+        "classification_system_prompt": "Attribute {{source_type}}",
+        "model_connection_uuid": "model",
+    }
+    formal = LlmCustomExecutor(spec, judge=Judge())
+    try:
+        formal.evaluate(Trace("sample", "other", rows, source_type=DatasetType.SIGNOZ))
+    finally:
+        formal.close()
+    expected = [("Judge signoz", "Review signoz"), ("Attribute signoz", "Classify signoz")]
+    assert prompts == expected
+    prompts.clear()
+    response = client.post(
+        "/api/v1/diagnoser/llm-trial",
+        json={"space_uuid": "s", "spec": spec, "test_input": sample.json()["test_input"]},
+    )
+    assert response.status_code == 200
+    assert response.json()["verdict"] == "bad"
+    assert prompts == expected
+
+
 def test_sample_returns_empty_spans_when_no_trace_exists(client):
     response = client.post("/api/v1/diagnoser/trace-sample", json=_request())
 
@@ -176,6 +254,7 @@ def test_sample_keeps_semantics_and_spans_for_dedicated_runtime(client, signoz_i
 
     assert response.status_code == 200
     sample = response.json()["test_input"]
+    assert sample["source_type"] == "signoz"
     assert sample["user_query"] == "real question"
     assert sample["spans"][0]["source_only"] == {"preserve": True}
 

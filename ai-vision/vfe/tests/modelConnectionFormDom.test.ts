@@ -912,8 +912,8 @@ test("inline management keeps a real diagnoser draft and Trace selection, then s
       page.diagnoserSaves[0][2] as { spec: Record<string, unknown> }
     ).spec
     assert.equal(spec.prompt, "Unsaved prompt {{agent_output}}")
-    assert.deepEqual(spec.category_path, ["outcome", "tool-use"])
-    assert.equal(spec.category, "outcome")
+    assert.ok(!("category_path" in spec))
+    assert.equal(spec.category, "outcome/tool-use")
     assert.equal(spec.model_connection_uuid, "new-connection")
     assert.equal(spec.max_tokens, 1234)
     assert.equal(spec.temperature, 0.25)

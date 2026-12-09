@@ -128,7 +128,7 @@ function CategoryLevel({
                   {choice}
                 </CommandItem>
               ))}
-            {name && !choices.includes(name) && (
+            {name && !name.includes("/") && !choices.includes(name) && (
               <CommandItem value={name} onSelect={() => choose(name)}>
                 <Plus />
                 {t("diagnose.diagnoser.management.createCategory", { name })}
@@ -201,11 +201,13 @@ export function ManagementFields({
   path,
   onPath,
   options,
+  categoryRequired = true,
 }: {
   status: ManagementStatus | "unknown"
   onStatus: (value: ManagementStatus) => void
   path: string[]
   onPath: (value: string[]) => void
+  categoryRequired?: boolean
   options: string[][]
 }) {
   const { t } = useTranslation()
@@ -236,7 +238,7 @@ export function ManagementFields({
         <div className="flex items-center gap-1 text-sm font-medium text-muted-foreground">
           <span id={id}>
             {t("diagnose.diagnoser.filterCategory")}{" "}
-            <span className="text-destructive">*</span>
+            {categoryRequired && <span className="text-destructive">*</span>}
           </span>
           <FieldHelp
             title={t("diagnose.diagnoser.filterCategory")}
@@ -244,7 +246,10 @@ export function ManagementFields({
           />
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {(path.length < 8 ? [...path, ""] : path).map((value, index) => {
+          {(path.length < 8 && !path.some((part) => part.includes("/"))
+            ? [...path, ""]
+            : path
+          ).map((value, index) => {
             const prefix = path.slice(0, index)
             const choices = new Set(
               options

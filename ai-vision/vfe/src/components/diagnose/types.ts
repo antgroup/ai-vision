@@ -287,6 +287,7 @@ export interface Diagnoser {
     | import("./diagnoser/management").ManagementStatus
     | "unknown"
   categoryPath?: string[]
+  legacyCategoryLabelKey?: string
   uuid: string
   spaceUuid: string
   name: string

@@ -596,8 +596,7 @@ test("diagnoser directory counts and navigates categories and combines filters",
       name: "测试覆盖检查",
       type: "custom",
       spec: {
-        category: "outcome",
-        category_path: ["回答质量", "验证"],
+        category: "回答质量/验证",
         status: "调试中",
       },
     },
@@ -868,7 +867,7 @@ test("a manager saves a categorized LLM diagnoser and reopens its prompt setting
   await submit.click()
   await expect(form).toBeHidden()
   expect(saved?.spec).toMatchObject({
-    category_path: ["回答质量", "表达规范"],
+    category: "回答质量/表达规范",
     status: "上线",
     system_prompt: "遵循给定的判定标准",
     prompt: "检查 {{trace_id}}",
@@ -1009,7 +1008,13 @@ for (const mode of ["rule", "llm"] as const) {
     await expect(
       page.getByRole("heading", { name: "草稿 A", exact: true })
     ).toBeVisible()
-    expect(items[1].spec).toEqual({ ...source.spec, status: "调试中" })
+    const { category_path, ...originalSpec } = source.spec
+    expect(category_path).toEqual(["质量"])
+    expect(items[1].spec).toEqual({
+      ...originalSpec,
+      category: "质量",
+      status: "调试中",
+    })
     expect(source.spec.status).toBe("上线")
     await menu("草稿 A", "编辑")
     await nameInput.fill(source.name)
@@ -1111,3 +1116,166 @@ test("managed Rule status can be cancelled or retried from the card", async ({
   ])
   await expect(page.getByText("调试中", { exact: true })).toBeVisible()
 })
+
+test("editing only a preset directory preserves a newer status", async ({
+  page,
+}) => {
+  await prepareSpace(page, ["diagnosis.read", "diagnosis.manage"])
+  const target = structuredClone(latencyRule)
+  target.spec.status = "上线"
+  const writes: unknown[] = []
+  await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
+    const req = route.request()
+    if (req.method() === "PATCH") {
+      const body = req.postDataJSON()
+      writes.push(body)
+      Object.assign(target.spec, body.spec)
+      return route.fulfill({ json: { code: 0, data: target } })
+    }
+    const items = new URL(req.url()).pathname.endsWith("/diagnosers")
+      ? [target]
+      : []
+    return route.fulfill({
+      json: { code: 0, data: { items, total: items.length } },
+    })
+  })
+  await page.goto(routeUrl)
+  await page.getByRole("button", { name: "查看详情", exact: true }).click()
+  const drawer = page.getByRole("dialog", { name: target.name })
+  await drawer.getByRole("button", { name: "编辑分类与状态" }).click()
+  const save = drawer.getByRole("button", { name: "保存", exact: true })
+  await expect(save).toBeDisabled()
+  target.spec.status = "下线" // Another editor takes the rule offline.
+  await drawer.getByRole("button", { name: "添加下级分类" }).click()
+  await page.getByRole("combobox", { name: "搜索或输入分类名称" }).fill("耗时")
+  await page.getByRole("option", { name: "新建「耗时」" }).click()
+  await save.click()
+  await expect(
+    drawer.getByRole("button", { name: "编辑分类与状态" })
+  ).toBeVisible()
+  expect(writes).toEqual([{ spec: { category: "system/耗时" } }])
+  expect(target.spec.status).toBe("下线")
+})
+
+for (const mode of ["rule", "llm"] as const) {
+  test(`uncategorized legacy ${mode} can be renamed but its copy requires a category`, async ({
+    page,
+  }) => {
+    await prepareSpace(page, ["diagnosis.read", "diagnosis.manage"])
+    const target = {
+      ...latencyRule,
+      type: "custom",
+      mode,
+      name: "旧诊断器",
+      spec: {
+        metrics: [{ name: "quality", desc: "质量" }],
+        ...(mode === "llm"
+          ? { prompt: "Check {{trace_id}}" }
+          : { code: "def evaluate(trace): return {}" }),
+      },
+    }
+    const writes: unknown[] = []
+    await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
+      const req = route.request()
+      if (req.method() === "PATCH") {
+        const body = req.postDataJSON()
+        writes.push(body)
+        target.name = body.name
+        return route.fulfill({ json: { code: 0, data: target } })
+      }
+      const items = new URL(req.url()).pathname.endsWith("/diagnosers")
+        ? [target]
+        : []
+      return route.fulfill({
+        json: { code: 0, data: { items, total: items.length } },
+      })
+    })
+    await page.goto(routeUrl)
+    await page.getByRole("button", { name: "旧诊断器的操作" }).click()
+    await page.getByRole("menuitem", { name: "编辑", exact: true }).click()
+    const form = page.getByRole("dialog")
+    await form.getByPlaceholder("例如：回答相关性").fill("新名称")
+    await form.getByRole("button", { name: "保存", exact: true }).click()
+    await expect(form).toBeHidden()
+    expect(writes).toEqual([{ name: "新名称" }])
+    await page.getByRole("button", { name: "新名称的操作" }).click()
+    await page.getByRole("menuitem", { name: "复制", exact: true }).click()
+    const create = form.getByRole("button", {
+      name: mode === "llm" ? "创建诊断器" : "创建",
+      exact: true,
+    })
+    await expect(create).toBeDisabled()
+    await form.getByRole("button", { name: "选择第一级分类" }).click()
+    await page
+      .getByRole("combobox", { name: "搜索或输入分类名称" })
+      .fill("质量")
+    await page.getByRole("option", { name: "新建「质量」" }).click()
+    await expect(create).toBeEnabled()
+  })
+}
+
+for (const language of ["zh-CN", "en-US", "ja-JP"]) {
+  test(`directory localizes legacy dimensions and preserves custom paths in ${language}`, async ({
+    page,
+  }, info) => {
+    await prepareSpace(page, ["diagnosis.read"], { language })
+    await page.setViewportSize({ width: 1440, height: 960 })
+    const legacy = ["safety", "outcome", "process", "system"].map(
+      (category) => ({
+        ...latencyRule,
+        type: "custom",
+        name: `legacy-${category}`,
+        uuid: `legacy-${category}`,
+        spec: { category },
+      })
+    )
+    const items = [
+      ...legacy,
+      {
+        ...latencyRule,
+        type: "custom",
+        uuid: "custom-path",
+        name: "custom-path",
+        spec: { category_path: ["safety", "process"] },
+      },
+    ]
+    await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
+      const rows = new URL(route.request().url()).pathname.endsWith(
+        "/diagnosers"
+      )
+        ? items
+        : []
+      return route.fulfill({
+        json: { code: 0, data: { items: rows, total: rows.length } },
+      })
+    })
+    await page.goto(routeUrl)
+    const directory = page.getByRole("navigation", {
+      name: uiText(language, "diagnose.diagnoser.directory"),
+    })
+    const folder = (label: string) =>
+      directory.getByRole("button", { name: label + " 1", exact: true })
+    const labels = ["Safety", "Outcome", "Process", "System"].map((key) =>
+      uiText(language, "diagnose.diagnoser.cat" + key)
+    )
+    for (const label of labels) await expect(folder(label)).toBeVisible()
+    if (language === "zh-CN")
+      await directory.screenshot({
+        path: info.outputPath("localized-legacy-directory.png"),
+      })
+    await folder(labels[0]).click()
+    await expect(
+      page.getByRole("heading", { name: "legacy-safety", exact: true })
+    ).toBeVisible()
+    await expect(
+      page.getByRole("heading", { name: "custom-path", exact: true })
+    ).toHaveCount(0)
+    await folder("process").click()
+    await expect(
+      page.getByRole("heading", { name: "custom-path", exact: true })
+    ).toBeVisible()
+    await expect(
+      page.getByRole("heading", { name: "legacy-safety", exact: true })
+    ).toHaveCount(0)
+  })
+}

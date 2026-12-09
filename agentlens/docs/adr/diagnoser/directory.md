@@ -12,8 +12,8 @@ title: Directory paths and management status
 
 ```yaml
 record_id: diagnoser/directory@20261208-1751
-decision_status: accepted
-implementation_status: implemented
+decision_status: superseded
+implementation_status: retired
 proposed_at: 2026-12-08T17:51+08:00
 decided_at: 2026-12-08T17:51+08:00
 implemented_at: 2026-12-08T17:51+08:00
@@ -46,3 +46,44 @@ Check create, update, copy, scope changes and legacy reads. Exercise folder coun
 ### Implementation notes
 
 The directory is derived from visible definitions. Category paths and status are excluded from execution snapshots.
+
+## diagnoser-directory@20261209-1543
+
+**Use the category string for the diagnoser directory**
+
+```yaml
+record_id: diagnoser/directory@20261209-1543
+decision_status: accepted
+implementation_status: implemented
+proposed_at: 2026-12-09T15:43+08:00
+decided_at: 2026-12-09T15:43+08:00
+implemented_at: 2026-12-09T15:43+08:00
+supersedes: [diagnoser/directory@20261208-1751]
+related_records: []
+affected_objects: [http-api]
+canonical_doc: docs/diagnoser/README.md
+```
+
+### Background
+
+The directory editor and AgentLens clients need one representation for user-selected categories.
+
+### Decision
+
+Creating, copying or moving a diagnoser in the editor writes its path to `spec.category` with a slash between levels. The editor supports up to eight levels of up to 80 characters each. A folder includes all descendants. Old arrays in `category_path` take precedence for existing rows and older clients. A new category write removes the old array. Other edits preserve it. The management statuses remain 调试中, 上线 and 下线. Newly created diagnosers and copies start in 调试中 by default.
+
+### Unchanged
+
+Ownership and execution permissions remain in force. Management status does not control execution. Frozen task snapshots and the four supported scoring codes retain their existing semantics.
+
+### Impact and risks
+
+There is no bulk migration. Older frontends may display a slash-separated string as a single folder. Future task snapshots map unrecognized directory names to the existing outcome dimension. They do not infer a dimension from the first folder name.
+
+### Validation
+
+Exercise mixed-format directory counts and subtree selection, legacy edits, copies and managed definition updates. Verify that an independent status update survives a category move.
+
+### Implementation notes
+
+Keep the array reader for older data and callers. Missing categories and statuses remain visible as uncategorized and unknown.

@@ -27,10 +27,17 @@ Formal 与 Trial 在完整共享投影后先运行适用性门禁；稳定原因
 
 ## Directory and custom LLM configuration
 
-The management page builds its directory from each visible definition's `category_path`.
-Selecting a folder includes its descendants. Search, status, source and execution mode
-narrow the results and folder counts. A legacy definition uses its existing `category`
-as a folder. Missing categories and statuses are displayed as uncategorized and unknown.
+The editor stores the selected directory in `spec.category`, for example
+`Safety/Privacy`. Each slash starts a child folder. Selecting a parent includes its
+descendants. Search, status, source and execution mode narrow the results and folder
+counts. When an older definition has a valid `category_path` array, the directory
+reads that array first. Moving it or saving a copy writes the string format. Changing
+only its name or status preserves the original fields. Missing categories and statuses
+are displayed as uncategorized and unknown.
+
+Task snapshots continue to recognize the four scoring codes `outcome`, `process`,
+`safety` and `system`. Other category values use the existing `outcome` fallback.
+Editing a directory does not update historical task snapshots.
 
 Custom LLM and Python Rule definitions can be renamed by UUID. Editing submits only
 the changed fields. Copy as draft opens an independent create form in the same space
