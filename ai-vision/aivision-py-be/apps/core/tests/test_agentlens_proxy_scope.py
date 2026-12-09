@@ -793,6 +793,8 @@ class AgentLensAuthorizationTests(TestCase):
                         "name": "Personal custom diagnoser",
                         "type": "custom",
                         "mode": mode,
+                        "creator": "untrusted",
+                        "modifier": "untrusted",
                         "space_uuid": self.other_space.uuid,
                         "agent_uuid": self.other_agent.uuid,
                     },
@@ -866,7 +868,7 @@ class AgentLensAuthorizationTests(TestCase):
         update = {"description": "Updated custom rule"}
         response = self.client.patch(
             f"/api/v1/spaces/{self.space.uuid}/diagnose/diagnosers/d-custom",
-            update,
+            {**update, "creator": "untrusted", "modifier": "untrusted"},
             format="json",
         )
         self.assertEqual(response.status_code, 200, response.data)

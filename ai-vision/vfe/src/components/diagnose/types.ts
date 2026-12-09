@@ -283,6 +283,11 @@ export interface BusinessImpactData {
 }
 
 export interface Diagnoser {
+  managementStatus?:
+    | import("./diagnoser/management").ManagementStatus
+    | "unknown"
+  categoryPath?: string[]
+  legacyCategoryLabelKey?: string
   uuid: string
   spaceUuid: string
   name: string

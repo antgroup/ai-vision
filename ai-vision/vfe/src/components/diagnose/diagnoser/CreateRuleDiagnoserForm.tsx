@@ -1,12 +1,10 @@
-/**
- * 新建 / 编辑自定义 Rule 诊断器表单。
- *
- * 用户编写 evaluate(trace) 函数并配置单指标，
- * 可试运行查看结果后再提交。
- * - 创建: createDiagnoser(type=custom, mode=rule, spec)
- * - 编辑(传 editing): updateDiagnoser,回传完整 spec
- */
-
+import { ManagementFields } from "./ManagementFields"
+import {
+  categoryPath,
+  copyDraftSpec,
+  managementStatus,
+  type ManagementStatus,
+} from "./management"
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
@@ -25,17 +23,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 
 import { createDiagnoser, updateDiagnoser } from "../diagnoseApi"
-import { SCENARIO_LABEL_KEYS } from "../types"
 import { LazyCodeMirrorEditor } from "./LazyCodeMirrorEditor"
 import { DiagnoserFormSection } from "./DiagnoserFormSection"
 import { TrialResultView } from "./TrialResultView"
@@ -74,7 +63,6 @@ import {
 
 /* ── Constants ── */
 
-const NEW_SCENARIO = "__new__"
 const DEFAULT_CODE = `def evaluate(trace):
     # 诊断示例：诊断 Agent 是否生成了输出。
     # 未生成输出时返回 bad，已生成输出时返回 good。
@@ -122,13 +110,6 @@ function defaultTestInput(runtimeType: string) {
   return JSON.stringify({ runtime_type: runtimeType, spans: [] }, null, 2)
 }
 
-type Category = "outcome" | "process" | "safety" | "system"
-
-function defaultScenarioSel(existing: string[]): string {
-  if (existing.includes("common")) return "common"
-  return existing[0] ?? NEW_SCENARIO
-}
-
 /* ── Props ── */
 
 interface CreateRuleDiagnoserFormProps {
@@ -137,23 +118,54 @@ interface CreateRuleDiagnoserFormProps {
   agentUuid: string
   editing?: {
     uuid: string
+    version?: string
+    copyAsDraft?: boolean
     name: string
     description?: string
     spec: Record<string, unknown>
     writePython?: boolean
   } | null
-  existingScenarios: string[]
+  categoryOptions: string[][]
   onClose: () => void
 }
 
 /* ── Component ── */
+
+function ruleCategorySpec(spec: Record<string, unknown>, path: string[]) {
+  const next: Record<string, unknown> = { ...spec, category: path.join("/") }
+  delete next.category_path
+  return next
+}
+
+function initialRuleFormSpec(spec: Record<string, unknown>) {
+  const saved = spec.materials as RuleMaterials | undefined
+  const expected = expectedTextFromMaterials(saved)
+  return {
+    ...ruleCategorySpec(spec, categoryPath(spec)),
+    weight: spec.weight ?? 1,
+    scenario: spec.scenario ?? "common",
+    code: typeof spec.code === "string" ? spec.code : DEFAULT_CODE,
+    metrics: metricDefinitionsFromSpec(spec.metrics).map(({ name, desc }) => ({
+      name: name.trim(),
+      desc: desc.trim(),
+    })),
+    ...(saved
+      ? {
+          materials: {
+            files: saved.files ?? [],
+            ...(expected.trim() ? { expected_json: expected } : {}),
+          },
+        }
+      : {}),
+  }
+}
 
 export function CreateRuleDiagnoserForm({
   open,
   spaceId,
   agentUuid,
   editing,
-  existingScenarios,
+  categoryOptions,
   onClose,
 }: CreateRuleDiagnoserFormProps) {
   const { t } = useTranslation()
@@ -161,19 +173,15 @@ export function CreateRuleDiagnoserForm({
   const { currentSpace } = useSpace()
   const { user, loading: userLoading } = useUser()
   const queryClient = useQueryClient()
-  const isEdit = !!editing
+  const isEdit = !!editing && !editing.copyAsDraft
   const runtimeType = currentAgent?.runtime_type || "other"
-  const scenarioOptionsRef = useRef(existingScenarios)
-  useEffect(() => {
-    scenarioOptionsRef.current = existingScenarios
-  }, [existingScenarios])
 
   /* ── Form state ── */
   const [name, setName] = useState("")
+  const [nameConflict, setNameConflict] = useState(false)
   const [description, setDescription] = useState("")
-  const [category, setCategory] = useState<Category>("outcome")
-  const [scenarioSel, setScenarioSel] = useState<string>(NEW_SCENARIO)
-  const [customScenario, setCustomScenario] = useState("")
+  const [path, setPath] = useState<string[]>([])
+  const [status, setStatus] = useState<ManagementStatus | "unknown">("调试中")
   const [code, setCode] = useState(DEFAULT_CODE)
   const [metrics, setMetrics] = useState<MetricDefinitionDraft[]>(() => [
     createDefaultMetricDefinitionDraft(),
@@ -287,11 +295,12 @@ export function CreateRuleDiagnoserForm({
   /* ── Pre-fill on open / edit ── */
   useEffect(() => {
     if (!open) return
-    const scenarios = scenarioOptionsRef.current
+
     let active = true
 
     queueMicrotask(() => {
       if (!active) return
+      setNameConflict(false)
       setSelectedReferenceTraceId("")
       setRequestedTraceId("")
       setTracePickerOpen(false)
@@ -327,33 +336,15 @@ export function CreateRuleDiagnoserForm({
               : DEFAULT_CODE
         )
         setMetrics(metricDefinitionsFromSpec(s.metrics))
-        setCategory(
-          (["outcome", "process", "safety", "system"] as const).includes(
-            s.category as Category
-          )
-            ? (s.category as Category)
-            : "outcome"
-        )
-        const sc = typeof s.scenario === "string" ? s.scenario.trim() : ""
-        if (sc && scenarios.includes(sc)) {
-          setScenarioSel(sc)
-          setCustomScenario("")
-        } else if (sc) {
-          setScenarioSel(NEW_SCENARIO)
-          setCustomScenario(sc)
-        } else {
-          setScenarioSel(defaultScenarioSel(scenarios))
-          setCustomScenario("")
-        }
-
+        setStatus(managementStatus(s.status))
+        setPath(categoryPath(s))
         return
       }
 
       setName("")
       setDescription("")
-      setCategory("outcome")
-      setScenarioSel(defaultScenarioSel(scenarios))
-      setCustomScenario("")
+      setPath([])
+      setStatus("调试中")
       setCode(DEFAULT_CODE)
       setMetrics([createDefaultMetricDefinitionDraft()])
       setSyntheticTestInput(defaultTestInput(runtimeType))
@@ -366,7 +357,7 @@ export function CreateRuleDiagnoserForm({
   }, [editing, open, runtimeType])
 
   useEffect(() => {
-    if (!open || isEdit || ruleRuntime || !runtime.manifest) return
+    if (!open || editing || ruleRuntime || !runtime.manifest) return
     const manifest = runtime.manifest
     let active = true
     queueMicrotask(() => {
@@ -375,29 +366,31 @@ export function CreateRuleDiagnoserForm({
     return () => {
       active = false
     }
-  }, [open, isEdit, ruleRuntime, runtime.manifest])
+  }, [open, editing, ruleRuntime, runtime.manifest])
 
   /* ── Spec builder ── */
   const buildSpec = (): Record<string, unknown> => {
-    return buildEnhancedRuleSpec(
-      buildSandboxRuleSpec(
-        editing?.spec,
-        {
-          category,
-          scenario:
-            scenarioSel === NEW_SCENARIO ? customScenario.trim() : scenarioSel,
-          weight: editing?.spec.weight ?? 1,
-          code,
-          metrics: metrics.map((metric) => ({
-            name: metric.name.trim(),
-            desc: metric.desc.trim(),
-          })),
-        },
-        sandbox,
-        sandboxChanged
+    return ruleCategorySpec(
+      buildEnhancedRuleSpec(
+        buildSandboxRuleSpec(
+          editing?.spec,
+          {
+            scenario: editing?.spec.scenario ?? "common",
+            ...(status === "unknown" ? {} : { status }),
+            weight: editing?.spec.weight ?? 1,
+            code,
+            metrics: metrics.map((metric) => ({
+              name: metric.name.trim(),
+              desc: metric.desc.trim(),
+            })),
+          },
+          sandbox,
+          sandboxChanged
+        ),
+        ruleRuntime,
+        effectiveMaterials
       ),
-      ruleRuntime,
-      effectiveMaterials
+      path
     )
   }
   const canRunTrial =
@@ -512,15 +505,22 @@ export function CreateRuleDiagnoserForm({
   /* ── Create / Update ── */
   const mutation = useMutation({
     mutationFn: () => {
-      if (editing) {
+      const spec = buildSpec()
+      const initial =
+        editing && !editing.writePython
+          ? initialRuleFormSpec(editing.spec)
+          : undefined
+      if (editing && isEdit) {
         return updateDiagnoser(
           spaceId,
           editing.uuid,
           {
+            ...(name.trim() !== editing.name ? { name: name.trim() } : {}),
             description: description.trim(),
-            spec: buildSpec(),
+            spec,
           },
-          agentUuid
+          agentUuid,
+          initial && { description: editing.description, spec: initial }
         )
       }
       return createDiagnoser(spaceId, agentUuid, {
@@ -528,7 +528,11 @@ export function CreateRuleDiagnoserForm({
         description: description.trim(),
         type: "custom",
         mode: "rule",
-        spec: buildSpec(),
+        ...(editing?.version ? { version: editing.version } : {}),
+        spec:
+          editing && initial
+            ? copyDraftSpec(editing.spec, initial, spec)
+            : spec,
       })
     },
     onSuccess: () => {
@@ -543,9 +547,14 @@ export function CreateRuleDiagnoserForm({
       )
       queryClient.invalidateQueries({ queryKey: ["diagnosers"] })
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (error: Error & { statusCode?: number }) => {
+      if (error.statusCode === 409) setNameConflict(true)
+      else toast.error(error.message)
+    },
   })
 
+  const categoryRequired =
+    !isEdit || categoryPath(editing?.spec ?? {}).length > 0
   const canSubmit =
     !!name.trim() &&
     !!code.trim() &&
@@ -555,7 +564,8 @@ export function CreateRuleDiagnoserForm({
     !runtimeBlocked &&
     !materialError &&
     !expectedError &&
-    (scenarioSel !== NEW_SCENARIO || !!customScenario.trim())
+    (!categoryRequired || path.length > 0) &&
+    path.every((part) => part.trim())
 
   const selectReferenceTrace = (traceId: string) => {
     setSyntheticInput(false)
@@ -584,11 +594,20 @@ export function CreateRuleDiagnoserForm({
             <Field label={t("diagnose.diagnoser.llm.name")} required>
               <Input
                 value={name}
-                disabled={isEdit}
-                onChange={(e) => setName(e.target.value)}
+                maxLength={128}
+                aria-invalid={nameConflict || undefined}
+                onChange={(e) => {
+                  setName(e.target.value)
+                  setNameConflict(false)
+                }}
                 placeholder={t("diagnose.diagnoser.llm.namePlaceholder")}
                 className="text-xs"
               />
+              {nameConflict && (
+                <span role="alert" className="text-xs text-destructive">
+                  {t("diagnose.diagnoser.management.nameConflict")}
+                </span>
+              )}
             </Field>
             <Field
               label={t("diagnose.common.description", {
@@ -611,85 +630,14 @@ export function CreateRuleDiagnoserForm({
                 </span>
               </div>
             </Field>
-            <div className="@container">
-              <div className="grid grid-cols-1 gap-x-6 gap-y-5 @min-[640px]:grid-cols-2">
-                <Field label={t("diagnose.diagnoser.llm.dimension")} required>
-                  <Select
-                    value={category}
-                    onValueChange={(v) => setCategory(v as Category)}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent position="popper">
-                      <SelectGroup>
-                        <SelectItem value="outcome">
-                          {t("diagnose.diagnoser.llm.dimensionOutcome")}
-                        </SelectItem>
-                        <SelectItem value="process">
-                          {t("diagnose.diagnoser.llm.dimensionProcess")}
-                        </SelectItem>
-                        <SelectItem value="safety">
-                          {t("diagnose.diagnoser.llm.dimensionSafety")}
-                        </SelectItem>
-                        <SelectItem value="system">
-                          {t("diagnose.diagnoser.llm.dimensionSystem")}
-                        </SelectItem>
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </Field>
-                <Field
-                  label={t("diagnose.diagnoser.llm.scenario", {
-                    defaultValue: "业务场景",
-                  })}
-                  required
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Select
-                      value={scenarioSel}
-                      onValueChange={(v) => {
-                        setScenarioSel(v)
-                        if (v !== NEW_SCENARIO) setCustomScenario("")
-                      }}
-                    >
-                      <SelectTrigger className="min-w-0 flex-1">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent position="popper">
-                        <SelectGroup>
-                          {existingScenarios.map((sc) => (
-                            <SelectItem key={sc} value={sc}>
-                              {Object.hasOwn(SCENARIO_LABEL_KEYS, sc)
-                                ? t(SCENARIO_LABEL_KEYS[sc])
-                                : sc}
-                            </SelectItem>
-                          ))}
-                          <SelectItem value={NEW_SCENARIO}>
-                            {t("diagnose.diagnoser.llm.scenarioCustom", {
-                              defaultValue: "自定义场景",
-                            })}
-                          </SelectItem>
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                    {scenarioSel === NEW_SCENARIO ? (
-                      <Input
-                        value={customScenario}
-                        onChange={(event) =>
-                          setCustomScenario(event.target.value)
-                        }
-                        placeholder={t(
-                          "diagnose.diagnoser.llm.scenarioCustomPlaceholder",
-                          { defaultValue: "输入自定义场景名" }
-                        )}
-                        className="min-w-0 flex-1 text-xs"
-                      />
-                    ) : null}
-                  </div>
-                </Field>
-              </div>
-            </div>
+            <ManagementFields
+              categoryRequired={categoryRequired}
+              path={path}
+              onPath={setPath}
+              status={status}
+              onStatus={setStatus}
+              options={categoryOptions}
+            />
           </div>
         </DiagnoserFormSection>
 

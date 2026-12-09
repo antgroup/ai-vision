@@ -249,6 +249,11 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/components/traces/shared/modelSpanPresentation":
       "components/traces/shared/modelSpanPresentation.ts",
     "./diagnosisScope": "components/diagnose/diagnosisScope.ts",
+    "./ManagementFields": "components/diagnose/diagnoser/ManagementFields.tsx",
+    "./management": "components/diagnose/diagnoser/management.ts",
+    "./diagnoser/management": "components/diagnose/diagnoser/management.ts",
+    "@/components/diagnose/diagnoser/management":
+      "components/diagnose/diagnoser/management.ts",
     "./TrialResultView": "components/diagnose/diagnoser/TrialResultView.tsx",
     "./RuleTrialEvidence":
       "components/diagnose/diagnoser/RuleTrialEvidence.tsx",

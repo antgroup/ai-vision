@@ -153,6 +153,12 @@ AgentLens 自己产生的错误使用 OpenAI 结构：
 
 创建诊断器。
 
+The editor saves the selected directory as a slash-separated `spec.category` string
+(for example, `Safety/Privacy`). Older clients can still send an ordered
+`spec.category_path` array. An explicit category change replaces the old path.
+Renaming or changing status alone preserves the stored directory. `spec.status` accepts `调试中`, `上线` or `下线`.
+Explicit create and copy default to `调试中`. Older rows may omit both fields.
+
 **请求体**：
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -321,7 +327,13 @@ AND agent_uuid = :agent_uuid
 | name | string | Custom 名称；Builtin 忽略 |
 | description | string | Custom 描述；Builtin 忽略 |
 | spec | object | 普通 Custom 完整配置；Builtin 与副本可改对应 Rule 的有限阈值 |
+| spec_patch | object | 普通自定义 LLM 或 Python 规则的配置增量，与 `spec` 互斥 |
+| modifier | string | 可选，供直接调用 AgentLens 的客户端传入 |
 | version | string | Custom 版本号；Builtin 忽略 |
+
+`spec_patch` 在诊断器行锁内合并并校验。省略的键保留最新值。数组和嵌套对象按整个顶层键替换。
+显式传 `model_connection_uuid: null` 清除模型绑定；`enable_thinking: null`
+使用模型默认值。修改名称沿用原 UUID，重名返回 409。AI Vision 管理页面创建、复制和编辑诊断器时均省略 `creator` 和 `modifier`。
 
 Builtin 的 Definition、Executor、Prompt 和指标声明由系统拥有；此接口对 Builtin 的 `spec`
 只应用 `model_connection_uuid`、`enable_thinking`、`temperature`、`reasoning_effort`、`max_tokens` 和

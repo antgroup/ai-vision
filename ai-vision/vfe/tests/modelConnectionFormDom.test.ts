@@ -557,7 +557,7 @@ async function mount({
         spaceId,
         agentUuid: "agent-one",
         editing: consumerEditing,
-        existingScenarios: ["common"],
+        categoryOptions: [["outcome", "tool-use"]],
         modelConnections: connections.data?.items ?? [],
         onClose: () => {},
       }
@@ -848,11 +848,8 @@ test("inline management keeps a real diagnoser draft and Trace selection, then s
       )!,
       "trace-two"
     )
-    await change(
-      page.dom,
-      page.dom.window.document.querySelector("select")!,
-      "process"
-    )
+    await click(page.dom, "diagnose.diagnoser.management.addLevel")
+    await click(page.dom, "tool-use")
     await click(page.dom, "diagnose.diagnoser.form.manageModels")
     assert.equal(
       lastDialog().querySelector('a[href*="/model-connections/"]'),
@@ -903,11 +900,7 @@ test("inline management keeps a real diagnoser draft and Trace selection, then s
       )!.value,
       "trace-two"
     )
-    assert.equal(
-      page.dom.window.document.querySelector<HTMLSelectElement>("select")!
-        .value,
-      "process"
-    )
+    assert.ok(button(page.dom, "diagnose.diagnoser.management.removeLevel"))
     assert.ok(
       Array.from(page.dom.window.document.querySelectorAll("select")).some(
         (select) => select.value === "new-connection"
@@ -919,7 +912,8 @@ test("inline management keeps a real diagnoser draft and Trace selection, then s
       page.diagnoserSaves[0][2] as { spec: Record<string, unknown> }
     ).spec
     assert.equal(spec.prompt, "Unsaved prompt {{agent_output}}")
-    assert.equal(spec.category, "process")
+    assert.ok(!("category_path" in spec))
+    assert.equal(spec.category, "outcome/tool-use")
     assert.equal(spec.model_connection_uuid, "new-connection")
     assert.equal(spec.max_tokens, 1234)
     assert.equal(spec.temperature, 0.25)

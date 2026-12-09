@@ -207,6 +207,9 @@ async function mount(
   const dom = new JSDOM("<div id='root'></div>", {
     url: "https://test.invalid",
   })
+  Object.defineProperty(dom.window, "matchMedia", {
+    value: () => ({ matches: true }),
+  })
   const original = new Map<string, PropertyDescriptor | undefined>()
   for (const [key, value] of Object.entries({
     window: dom.window,
@@ -799,7 +802,7 @@ test("actual advanced modal makes separate Specialist configuration reachable", 
     },
     {
       ...props,
-      existingScenarios: [],
+      categoryOptions: [],
       canCreateRuleDiagnoser: true,
       onClose: () => {},
     }
@@ -811,7 +814,7 @@ test("actual advanced modal makes separate Specialist configuration reachable", 
     await page.close()
   }
 })
-test("custom Rule editing preserves saved scenario names and request values", async () => {
+test("custom Rule editing displays a category path and preserves its legacy scenario", async () => {
   const editing = {
     uuid: "saved-rule",
     name: "Saved rule",
@@ -873,12 +876,12 @@ test("custom Rule editing preserves saved scenario names and request values", as
         useDiagnoserReferenceTraceSample: () => ({ data: { samples: [] } }),
       },
     },
-    { ...props, editing, existingScenarios: ["coding"], onClose: () => {} }
+    { ...props, editing, categoryOptions: [["Review"]], onClose: () => {} }
   )
   try {
     assert.ok(
-      Array.from(page.dom.window.document.querySelectorAll("input")).some(
-        (input) => input.value === "legacy-scenario"
+      Array.from(page.dom.window.document.querySelectorAll("button")).some(
+        (button) => button.textContent === "process"
       )
     )
     const save = Array.from(
@@ -946,7 +949,7 @@ async function mountRuleTrial(
     open: true,
     spaceId: "space",
     agentUuid: "agent",
-    existingScenarios: ["coding"],
+    categoryOptions: [["Review"]],
     editing: {
       uuid: "saved-rule",
       name: "Saved rule",

@@ -31,6 +31,7 @@ export function buildLlmDiagnoserSpec({
         weight: 1,
       }
   delete spec.model
+  delete spec.category_path
   Object.assign(spec, {
     prompt: prompt.trim(),
     runtime_type: runtimeType,

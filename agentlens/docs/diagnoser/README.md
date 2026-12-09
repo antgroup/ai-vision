@@ -25,6 +25,24 @@ Formal 与 Trial 在完整共享投影后先运行适用性门禁；稳定原因
 诊断器的当前行为文档统一在这里；架构决策记录仍按对象保留在 `docs/adr/diagnoser*` 与
 `docs/adr/executor/` 等 ADR 目录中，由 ADR 索引工具维护，不与行为文档混放。
 
+## Directory and management
+
+The editor stores the selected directory in `spec.category`, for example
+`Safety/Privacy`. Each slash starts a child folder. Selecting a parent includes its
+descendants. Search, status, source and execution mode narrow the results and folder
+counts. When an older definition has a valid `category_path` array, the directory
+reads that array first. Moving it or saving a copy writes the string format. Changing
+only its name or status preserves the original fields. Missing categories and statuses
+are displayed as uncategorized and unknown.
+
+Task snapshots continue to recognize the four scoring codes `outcome`, `process`,
+`safety` and `system`. Other category values use the existing `outcome` fallback.
+Editing a directory does not update historical task snapshots.
+
+Custom LLM and Python Rule definitions can be renamed by UUID. Editing submits only
+the changed fields. Copy as draft opens an independent create form in the same space
+and agent with debugging status. Saving allocates the new UUID. The detail drawer shows the configured diagnostic metrics.
+
 ## 架构概览
 
 ```
