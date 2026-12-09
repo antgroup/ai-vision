@@ -28,7 +28,7 @@ interface CreateDiagnoserModalProps {
   onClose: () => void
   spaceId: string
   agentUuid: string
-  existingScenarios: string[]
+  categoryOptions: string[][]
   modelConnections: ModelConnection[]
   canCreateRuleDiagnoser: boolean
   editing?: DiagnoserEditTarget | null
@@ -39,7 +39,7 @@ export function CreateDiagnoserModal({
   onClose,
   spaceId,
   agentUuid,
-  existingScenarios,
+  categoryOptions,
   modelConnections,
   canCreateRuleDiagnoser,
   editing,
@@ -140,7 +140,7 @@ export function CreateDiagnoserModal({
               spaceId={spaceId}
               agentUuid={agentUuid}
               editing={editing?.mode === "llm" ? editing : null}
-              existingScenarios={existingScenarios}
+              categoryOptions={categoryOptions}
               modelConnections={modelConnections}
               onClose={onClose}
             />
@@ -154,7 +154,7 @@ export function CreateDiagnoserModal({
               spaceId={spaceId}
               agentUuid={agentUuid}
               editing={editing?.mode === "rule" ? editing : null}
-              existingScenarios={existingScenarios}
+              categoryOptions={categoryOptions}
               onClose={onClose}
             />
           </TabsContent>

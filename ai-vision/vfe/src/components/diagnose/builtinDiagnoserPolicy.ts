@@ -1,29 +1,6 @@
 import { resolveAgentDisplayName } from "@/agents/lib/agent-display"
 import type { DiagnoserDTO } from "./types"
 
-const BUILTIN_DIAGNOSER_AGENT_KEYS = new Set([
-  "antcc",
-  "codex",
-  "deepseekharness",
-  // Framework products (standard OTLP / gen_ai reporting) map to the backend
-  // "common" built-in diagnoser scenario; enable their quality overview so
-  // diagnosis scores and badcase surface like the coding channels do.
-  "langfuse",
-  "nvidianemorelay",
-])
-
-function normalizeAgentKey(value: string | null | undefined): string {
-  return (value ?? "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "")
-}
-
-/** Checks the telemetry product keys eligible for built-in diagnosers. */
-export function hasBuiltinDiagnosers(agentProduct?: string | null): boolean {
-  return BUILTIN_DIAGNOSER_AGENT_KEYS.has(normalizeAgentKey(agentProduct))
-}
-
 export function displayAgentName(
   agentName?: string | null,
   agentProduct?: string | null,

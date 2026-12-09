@@ -139,11 +139,44 @@ def _validate_prompt_vars(prompt: str, runtime_type: str = "other") -> None:
             )
 
 
+def _validate_directory_metadata(spec: dict) -> None:
+    if "status" in spec and spec["status"] not in ("调试中", "上线", "下线"):
+        raise Validation("Invalid diagnoser management status")
+    if "category_path" in spec:
+        path = spec["category_path"]
+        if (
+            not isinstance(path, list)
+            or not 1 <= len(path) <= 8
+            or any(not isinstance(part, str) or not 1 <= len(part.strip()) <= 80 for part in path)
+        ):
+            raise Validation(
+                "category_path requires 1–8 non-empty category names of up to 80 characters"
+            )
+        spec["category_path"] = [part.strip() for part in path]
+
+
 def _validate_custom_llm_spec(spec: dict, runtime_type: str = "other") -> dict:
     """Validate custom LLM fields beyond the shared metrics contract."""
     if not spec.get("prompt"):
         raise Validation("custom LLM diagnoser spec 缺必填字段：prompt")
-    _validate_prompt_vars(spec.get("prompt", ""), runtime_type)
+    if not isinstance(spec["prompt"], str):
+        raise Validation("prompt must be text")
+    _validate_prompt_vars(spec["prompt"], runtime_type)
+    for key in ("system_prompt", "classification_system_prompt", "classification_user_prompt"):
+        template = spec.get(key)
+        if template is not None:
+            if not isinstance(template, str):
+                raise Validation(f"{key} must be text")
+            _validate_prompt_vars(template, runtime_type)
+    if "classification_enabled" in spec and not isinstance(spec["classification_enabled"], bool):
+        raise Validation("classification_enabled must be boolean")
+    if (
+        spec.get("classification_enabled")
+        and not (spec.get("classification_user_prompt") or "").strip()
+    ):
+        raise Validation("Attribution requires a user prompt")
+    if spec.get("logprobs") is not None and not isinstance(spec["logprobs"], bool):
+        raise Validation("logprobs must be boolean or null")
     normalized = dict(spec)
     _validate_image_vars(normalized, runtime_type)
     return normalized
@@ -211,6 +244,18 @@ def _validate_executor_spec(
     """
     normalized = dict(spec or {})
     _reject_rule_source(normalized)
+    _validate_directory_metadata(normalized)
+    if not (diagnoser_type == DiagnoserType.CUSTOM and mode == DiagnoserMode.LLM) and any(
+        key in normalized
+        for key in (
+            "system_prompt",
+            "classification_enabled",
+            "classification_user_prompt",
+            "classification_system_prompt",
+            "logprobs",
+        )
+    ):
+        raise Validation("Custom LLM settings require a custom LLM diagnoser")
     if "sandbox" in normalized:
         if diagnoser_type != DiagnoserType.CUSTOM or mode != DiagnoserMode.RULE:
             raise Validation("sandbox execution is only supported for Custom Rule")
@@ -327,6 +372,9 @@ def _resolve_builtin_create_spec(
     requested_spec: dict[str, Any],
 ) -> dict[str, Any]:
     resolved = copy.deepcopy(definition_spec)
+    for field in ("category_path", "status"):
+        if field in requested_spec:
+            resolved[field] = requested_spec[field]
     if "model_connection_uuid" in requested_spec:
         resolved["model_connection_uuid"] = requested_spec["model_connection_uuid"]
     if "enable_thinking" in requested_spec:
@@ -395,6 +443,7 @@ def create_diagnoser(
         # 按 spec.runtime_type 校验 prompt 变量集（不同 agent 投影器变量不同）。
         runtime_type = (spec or {}).get("runtime_type") or "other"
         spec = _validate_custom_llm_spec(spec or {}, runtime_type)
+    spec.setdefault("status", "调试中")
     _validate_model_connection_reference(
         spec,
         payload.mode,
@@ -468,6 +517,9 @@ def copy_builtin_rule(uuid: str, payload: BuiltinRuleCopy, table: TableDep) -> D
             if key in source.spec
         }
     )
+    if "category_path" in source.spec:
+        spec["category_path"] = copy.deepcopy(source.spec["category_path"])
+    spec["status"] = "调试中"
     spec[BUILTIN_RULE_SOURCE] = {"key": definition.key, "version": source.version}
     now = datetime.now()
     copied = replace(
@@ -569,6 +621,9 @@ def update_diagnoser(
         if existing.type == DiagnoserType.BUILTIN:
             requested_spec = next_spec
             next_spec = copy.deepcopy(existing.spec)
+            for key in ("category_path", "status"):
+                if key in requested_spec:
+                    next_spec[key] = requested_spec[key]
             if "model_connection_uuid" in requested_spec:
                 next_spec["model_connection_uuid"] = requested_spec["model_connection_uuid"]
             if "enable_thinking" in requested_spec:
@@ -586,6 +641,8 @@ def update_diagnoser(
         elif copied_rule:
             if "code" in next_spec:
                 allowed = {
+                    "category_path",
+                    "status",
                     "category",
                     "scenario",
                     "weight",
@@ -601,7 +658,14 @@ def update_diagnoser(
                 next_spec = {
                     **{
                         key: existing.spec[key]
-                        for key in ("category", "scenario", "weight", "metrics")
+                        for key in (
+                            "category",
+                            "category_path",
+                            "status",
+                            "scenario",
+                            "weight",
+                            "metrics",
+                        )
                         if key in existing.spec
                     },
                     **next_spec,
@@ -609,14 +673,24 @@ def update_diagnoser(
                 }
                 fields["version"] = "v1"
             else:
-                if set(next_spec) - set(_RULE_THRESHOLD_EXECUTORS):
+                if set(next_spec) - set(_RULE_THRESHOLD_EXECUTORS) - {"category_path", "status"}:
                     raise Validation("copied Rule only supports editing its applicable threshold")
                 requested_spec = next_spec
                 next_spec = copy.deepcopy(existing.spec)
+                next_spec.update(
+                    {
+                        k: requested_spec[k]
+                        for k in ("category_path", "status")
+                        if k in requested_spec
+                    }
+                )
                 next_spec.pop(BUILTIN_RULE_SOURCE)
                 _apply_rule_thresholds(next_spec, requested_spec)
                 spec_type = DiagnoserType.BUILTIN
         else:
+            for key in ("category_path", "status"):
+                if key in existing.spec:
+                    next_spec.setdefault(key, existing.spec[key])
             next_spec.pop("model", None)
         if existing.type == DiagnoserType.CUSTOM and existing.mode == DiagnoserMode.LLM:
             runtime_type = next_spec.get("runtime_type") or "other"
@@ -826,6 +900,9 @@ def _sync_builtin(
         # current contract. New provisioning only manages the target type.
         if ensure_only or existing.type != diagnoser_type:
             return existing, "unchanged"
+        for key in ("category_path", "status"):
+            if key in existing.spec:
+                new_spec[key] = existing.spec[key]
         if mode == DiagnoserMode.LLM:
             existing_enable_thinking = existing.spec.get("enable_thinking")
             if "enable_thinking" in existing.spec and (
@@ -874,6 +951,7 @@ def _sync_builtin(
             raise RuntimeError(f"diagnoser {existing.uuid!r} disappeared after update")
         return updated, "updated"
 
+    new_spec.setdefault("status", "调试中")
     now = datetime.now()
     d = Diagnoser(
         uuid=new_diagnoser_uuid(),
@@ -1631,7 +1709,7 @@ def llm_trial(
             _trial_failure(spec, ExecutorFailure("model_unavailable", "模型配置不完整"))
         )
     executor = ExecutorRegistry.create("llm", executor_name, runtime_spec)
-    if trusted_core:
+    if trusted_core or spec.get("classification_enabled"):
         from agentlens.infra.llm_judge.attempts import TrialAttempts
 
         attempts = TrialAttempts()

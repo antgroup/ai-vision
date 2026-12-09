@@ -233,3 +233,90 @@ def test_metric_definitions_require_object_items():
 
     with pytest.raises(ValueError, match="metrics items must be objects"):
         metric_definitions({"metrics": ["quality"]})
+
+
+@pytest.mark.parametrize(
+    "verdict,secondary", [("good", None), ("bad", "ok"), ("bad", "error"), ("bad", "no_budget")]
+)
+def test_custom_prompt_transport_and_optional_attribution(verdict, secondary):
+    import json
+    import math
+
+    import httpx
+
+    from agentlens.infra.llm_judge import LLMJudge
+    from agentlens.infra.llm_judge.attempts import TrialAttempts
+
+    spec = {
+        "system_prompt": "Review {{trace_id}}",
+        "prompt": "Read {{trace_id}}",
+        "classification_enabled": True,
+        "classification_user_prompt": "Categorize {{trace_id}}",
+        "metrics": [{"name": "quality"}],
+        "logprobs": True,
+    }
+    requests = []
+
+    def post(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        if len(requests) == 1:
+            content = json.dumps(
+                {"metrics": [{"name": "quality", "verdict": verdict, "reason": "finding"}]}
+            )
+            prefix, suffix = content.split(verdict)
+            tokens = [
+                {"bytes": list(part.encode()), "logprob": -0.5}
+                for part in (prefix, verdict, suffix)
+            ]
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": content}, "logprobs": {"content": tokens}}]
+                },
+            )
+        if secondary == "error":
+            return httpx.Response(503)
+        assert secondary == "ok"
+        content = json.dumps(
+            {
+                "classifications": [
+                    {
+                        "name": "quality",
+                        "classification": "content",
+                        "classification_reason": "missing topic",
+                    }
+                ]
+            }
+        )
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    attempts = TrialAttempts()
+    if secondary == "no_budget":
+        attempts.reserved = 2
+    executor = LlmCustomExecutor(
+        spec,
+        judge=LLMJudge(
+            "https://example.test/v1", "fixture", "m", transport=httpx.MockTransport(post)
+        ),
+    )
+    executor.attempt_hooks_for = lambda _: attempts
+    try:
+        result = executor.evaluate(_trace())
+    finally:
+        executor.close()
+    assert result.verdict.value == verdict
+    assert requests[0]["messages"][0]["content"].startswith("Review trace-1")
+    assert requests[0]["logprobs"] is True
+    assert result.execution.evidence["label_probability"]["value"] == pytest.approx(math.exp(-0.5))
+    assert len(requests) == (2 if secondary in ("ok", "error") else 1)
+    if verdict == "good":
+        assert "classification" not in result.metrics[0].evidence
+    else:
+        assert result.metrics[0].evidence["classification"] == (
+            "content" if secondary == "ok" else "unknown"
+        )
+        assert result.metrics[0].reason == "finding"
+        if len(requests) == 2:
+            assert "Categorize trace-1" in requests[1]["messages"][1]["content"]
+            assert "logprobs" not in requests[1]

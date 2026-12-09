@@ -6,6 +6,8 @@
  * 数据全部来自 Diagnoser 和 spec。
  */
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { X } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -25,18 +27,64 @@ import type { Diagnoser } from "../types"
 import { builtinRuleSource } from "../builtinDiagnoserPolicy"
 import { LazyCodeMirrorEditor } from "./LazyCodeMirrorEditor"
 
-const CATEGORY_LABEL_KEYS: Record<string, string> = {
-  outcome: "diagnose.diagnoser.catOutcome",
-  process: "diagnose.diagnoser.catProcess",
-  safety: "diagnose.diagnoser.catSafety",
-  system: "diagnose.diagnoser.catSystem",
-}
+import { statusKeys } from "./management"
 
 function MarkdownBody({ children }: { children: string }) {
   return (
-    <div className="overflow-x-auto text-sm leading-relaxed text-muted-foreground [&_a]:underline [&_code]:rounded-sm [&_code]:bg-muted [&_code]:px-1 [&_code]:py-1 [&_h1]:my-4 [&_h1]:text-xl [&_h1]:font-medium [&_h1]:text-foreground [&_h2]:my-4 [&_h2]:text-base [&_h2]:font-medium [&_h2]:text-foreground [&_h3]:my-3 [&_h3]:text-sm [&_h3]:font-medium [&_h3]:text-foreground [&_h4]:my-2 [&_h4]:text-sm [&_h4]:font-medium [&_h4]:text-foreground [&_li]:my-1 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-xl [&_pre]:bg-muted [&_pre]:p-4 [&_pre]:text-xs [&_pre]:text-foreground [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:p-2 [&_th]:border [&_th]:bg-muted [&_th]:p-2 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5">
+    <div className="overflow-x-auto text-sm leading-relaxed wrap-anywhere text-muted-foreground [&_a]:underline [&_code]:rounded-sm [&_code]:bg-muted [&_code]:px-1 [&_code]:py-1 [&_h1]:my-4 [&_h1]:text-xl [&_h1]:font-medium [&_h1]:text-foreground [&_h2]:my-4 [&_h2]:text-base [&_h2]:font-medium [&_h2]:text-foreground [&_h3]:my-3 [&_h3]:text-sm [&_h3]:font-medium [&_h3]:text-foreground [&_h4]:my-2 [&_h4]:text-sm [&_h4]:font-medium [&_h4]:text-foreground [&_li]:my-1 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_p]:whitespace-pre-line [&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-xl [&_pre]:bg-muted [&_pre]:p-4 [&_pre]:text-xs [&_pre]:text-foreground [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:p-2 [&_th]:border [&_th]:bg-muted [&_th]:p-2 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5">
       <ReactMarkdown remarkPlugins={[remarkGfm]}>{children}</ReactMarkdown>
     </div>
+  )
+}
+
+function PromptReader({ spec }: { spec: Record<string, unknown> }) {
+  const { t } = useTranslation()
+  const tabs = [
+    { key: "system", text: spec.system_prompt },
+    { key: "user", text: spec.prompt },
+    ...(spec.classification_enabled === true
+      ? [
+          { key: "attributionSystem", text: spec.classification_system_prompt },
+          { key: "attributionUser", text: spec.classification_user_prompt },
+        ]
+      : []),
+  ]
+  const title = t("diagnose.diagnoser.form.logic")
+  return (
+    <section className="grid min-w-0 gap-3">
+      <h4 className="text-base font-semibold">{title}</h4>
+      <Tabs defaultValue="user" className="min-w-0 gap-3">
+        <TabsList
+          aria-label={title}
+          className="grid w-full grid-cols-2 rounded-2xl group-data-horizontal/tabs:h-auto sm:flex sm:rounded-full"
+        >
+          {tabs.map(({ key }) => (
+            <TabsTrigger
+              key={key}
+              value={key}
+              className="min-h-8 min-w-0 px-2 text-xs sm:text-sm"
+            >
+              {t(`diagnose.diagnoser.management.${key}`)}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        {tabs.map(({ key, text }) => (
+          <TabsContent
+            key={key}
+            value={key}
+            className="min-w-0 rounded-xl border px-4 py-3 sm:px-5"
+          >
+            {typeof text === "string" && text.trim() ? (
+              <MarkdownBody>{text}</MarkdownBody>
+            ) : (
+              <p className="my-2 text-sm text-muted-foreground">
+                {t("diagnose.diagnoser.detail.noPrompt")}
+              </p>
+            )}
+          </TabsContent>
+        ))}
+      </Tabs>
+    </section>
   )
 }
 
@@ -44,6 +92,7 @@ export interface DiagnoserDetailDrawerProps {
   open: boolean
   onClose: () => void
   diagnoser: Diagnoser | null
+  directorySettings?: React.ReactNode
   version?: string
   coreVariant?: string | null
   onConfigModel?: () => void
@@ -59,6 +108,7 @@ export function DiagnoserDetailDrawer({
   onClose,
   diagnoser,
   version,
+  directorySettings,
   coreVariant,
   onConfigModel,
   onConfigure,
@@ -81,8 +131,16 @@ export function DiagnoserDetailDrawer({
       : modelConnection?.status === "unavailable" || coreModelKeyMissing
         ? t("diagnose.diagnoser.form.connectionFailed")
         : t("diagnose.diagnoser.form.untested")
-  const categoryKey = CATEGORY_LABEL_KEYS[diagnoser.category ?? ""]
-  const dimLabel = categoryKey ? t(categoryKey) : (diagnoser.category ?? "")
+  const modelLabel =
+    modelConnection?.name || modelConnection?.modelName || modelConnectionStatus
+  const managementKey = "diagnose.diagnoser.management"
+  const optionLabel = (value: unknown) =>
+    t(
+      `${managementKey}.${value === true ? "on" : value === false ? "off" : "modelDefault"}`
+    )
+  const pathLabel =
+    diagnoser.categoryPath?.join(" / ") ||
+    t("diagnose.diagnoser.management.uncategorized")
 
   const prompt = typeof spec?.prompt === "string" ? spec.prompt : ""
   const attentionPoints = Array.isArray(spec?.attention_points)
@@ -161,50 +219,108 @@ export function DiagnoserDetailDrawer({
         showCloseButton={false}
         className="flex flex-col gap-0 overflow-hidden p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[clamp(600px,50vw,900px)]"
       >
-        {/* Header */}
-        <div className="shrink-0 border-b px-4 py-4 sm:px-6">
-          <div className="flex items-start justify-between gap-2">
-            <SheetTitle className="min-w-0 text-xl font-medium wrap-anywhere">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3 sm:px-6">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+            <SheetTitle className="min-w-0 text-lg font-semibold wrap-anywhere">
               {diagnoser.name}
             </SheetTitle>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="shrink-0"
-              onClick={onClose}
-            >
-              {t("common.close")}
-            </Button>
+            <span className="font-mono text-xs wrap-anywhere text-muted-foreground">
+              {diagnoser.uuid}
+            </span>
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            {dimLabel && <Badge variant="secondary">{dimLabel}</Badge>}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={t("common.close")}
+            onClick={onClose}
+          >
+            <X />
+          </Button>
+        </div>
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+          <div className="flex flex-wrap items-center gap-2 [&_[data-slot=badge]]:h-auto [&_[data-slot=badge]]:min-h-6 [&_[data-slot=badge]]:max-w-full [&_[data-slot=badge]]:rounded-md [&_[data-slot=badge]]:wrap-anywhere [&_[data-slot=badge]]:whitespace-normal">
             <Badge
               variant="secondary"
               className={cn(
-                diagnoser.engine === "rule"
-                  ? "bg-[var(--color-bg-success)] text-[var(--color-success)]"
-                  : "bg-[var(--color-bg-auxiliary)] text-[var(--color-auxiliary)]"
+                diagnoser.managementStatus === "上线" &&
+                  "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400",
+                diagnoser.managementStatus === "调试中" &&
+                  "bg-amber-500/15 text-amber-700 dark:text-amber-400"
               )}
+            >
+              {t(statusKeys[diagnoser.managementStatus ?? "unknown"])}
+            </Badge>
+            <Badge
+              variant="secondary"
+              className={
+                diagnoser.engine === "rule"
+                  ? "bg-sky-500/10 text-sky-700 dark:text-sky-400"
+                  : "bg-violet-500/10 text-violet-700 dark:text-violet-400"
+              }
             >
               {diagnoser.engine === "rule"
                 ? t("diagnose.diagnoser.engineRule")
                 : "LLM"}
             </Badge>
-            <Badge variant="secondary">
+            <Badge
+              variant="secondary"
+              className={
+                isBuiltin
+                  ? "text-muted-foreground"
+                  : "bg-cyan-500/10 text-cyan-700 dark:text-cyan-400"
+              }
+            >
               {t(
                 isBuiltin
                   ? "diagnose.diagnoser.sourceBuiltin"
                   : "diagnose.diagnoser.sourceCustom"
               )}
             </Badge>
+            <Badge
+              variant="secondary"
+              className="bg-sky-500/10 text-sky-700 dark:text-sky-300"
+            >
+              {pathLabel}
+            </Badge>
             {diagnoser.engine === "llm" && (
-              <Badge variant="secondary">
-                {modelConnection
-                  ? `${modelConnection.name} · ${modelConnection.modelName} · ${modelConnectionStatus}`
-                  : modelConnectionStatus}
+              <Badge
+                variant="secondary"
+                title={[modelConnection?.modelName, modelConnectionStatus]
+                  .filter(Boolean)
+                  .join(" · ")}
+                className="text-muted-foreground"
+              >
+                <span
+                  aria-hidden
+                  className={cn(
+                    "size-2 shrink-0 rounded-full bg-muted-foreground",
+                    modelConnection?.status === "available" &&
+                      !coreModelKeyMissing &&
+                      "bg-emerald-500",
+                    (modelConnection?.status === "unavailable" ||
+                      coreModelKeyMissing) &&
+                      "bg-red-500"
+                  )}
+                />
+                {modelLabel}
+                {modelConnection && (
+                  <span className="sr-only">{modelConnectionStatus}</span>
+                )}
+              </Badge>
+            )}
+            {diagnoser.engine === "llm" && !coreVariant && spec && (
+              <Badge variant="secondary" className="text-muted-foreground">
+                {t("diagnose.diagnoser.detail.modelSummary", {
+                  temperature: spec.temperature ?? 0,
+                  thinking: optionLabel(
+                    "enable_thinking" in spec ? spec.enable_thinking : false
+                  ),
+                  probability: optionLabel(spec.logprobs),
+                })}
               </Badge>
             )}
           </div>
+          {directorySettings}
           {(onConfigModel || onConfigure || onCopy || onWritePython) && (
             <div className="mt-3 flex flex-wrap gap-2">
               {onConfigModel && (
@@ -233,11 +349,7 @@ export function DiagnoserDetailDrawer({
               )}
             </div>
           )}
-        </div>
-
-        {/* Content */}
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
-          <div className="flex flex-col gap-6">
+          <div className="mt-6 flex flex-col gap-6">
             {coreVariant && (
               <div className="flex flex-col gap-4 text-sm">
                 <p>{diagnoser.description}</p>
@@ -267,13 +379,21 @@ export function DiagnoserDetailDrawer({
               </div>
             )}
 
-            {diagnoser.engine === "llm" &&
-              !coreVariant &&
-              (prompt ? (
-                <MarkdownBody>{prompt}</MarkdownBody>
-              ) : (
-                <p className="text-sm text-muted-foreground">—</p>
-              ))}
+            {diagnoser.engine === "llm" && !coreVariant && (
+              <>
+                {diagnoser.description && (
+                  <section className="grid gap-2">
+                    <h4 className="text-base font-semibold">
+                      {t("diagnose.common.description")}
+                    </h4>
+                    <p className="text-sm leading-relaxed whitespace-pre-line text-muted-foreground">
+                      {diagnoser.description}
+                    </p>
+                  </section>
+                )}
+                <PromptReader key={diagnoser.uuid} spec={spec ?? {}} />
+              </>
+            )}
 
             {diagnoser.engine === "rule" && (
               <>

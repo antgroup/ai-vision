@@ -1,8 +1,3 @@
-/**
- * 诊断器卡片 — 对齐 demo(DetectorsPage.DetectorCard)。
- * 结构：圆角卡片 + 引擎色淡底头部(规则=绿、LLM=紫)、
- * 标题 + 更多菜单、两行描述、底栏标签(规则/LLM + 内置/自定义 + 场景 + 模型)。
- */
 import { useId, type CSSProperties } from "react"
 import { useTranslation } from "react-i18next"
 import { MoreHorizontal } from "lucide-react"
@@ -13,7 +8,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
-import { SCENARIO_LABEL_KEYS, type Diagnoser } from "../types"
+import { statusKeys } from "./management"
+import { type Diagnoser } from "../types"
 import { getDimensionTheme } from "./diagnoserColors"
 
 interface DiagnoserCardProps {
@@ -159,18 +155,17 @@ export function DiagnoserCard({
               ? t("diagnose.diagnoser.sourceBuiltin")
               : t("diagnose.diagnoser.sourceCustom")}
           </span>
-          {diagnoser.scenario && (
-            <span
-              key="scenario"
-              className="inline-flex h-5 items-center rounded bg-muted/50 px-1.5 text-xs text-muted-foreground"
-            >
-              {Object.hasOwn(SCENARIO_LABEL_KEYS, diagnoser.scenario)
-                ? t(SCENARIO_LABEL_KEYS[diagnoser.scenario])
-                : isBuiltin
-                  ? t("diagnose.diagnoser.scenario.legacyBuiltin")
-                  : diagnoser.scenario}
-            </span>
-          )}
+          <span
+            className={cn(
+              "rounded bg-muted px-1.5 text-xs",
+              diagnoser.managementStatus === "上线" &&
+                "text-emerald-700 dark:text-emerald-400",
+              diagnoser.managementStatus === "调试中" &&
+                "text-amber-700 dark:text-amber-400"
+            )}
+          >
+            {t(statusKeys[diagnoser.managementStatus ?? "unknown"])}
+          </span>
           {requiresLlm &&
             (modelConnection ? (
               <span

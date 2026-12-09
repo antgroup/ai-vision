@@ -96,6 +96,11 @@ export function TrialResultView({
     )
   }
 
+  const probability = result.execution.evidence?.label_probability
+  const score =
+    probability && typeof probability === "object" && "value" in probability
+      ? probability.value
+      : undefined
   return (
     <div className="grid gap-3 rounded-md border bg-muted/10 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -108,6 +113,12 @@ export function TrialResultView({
           </span>
         ) : null}
       </div>
+      {typeof score === "number" && (
+        <p className="text-xs text-muted-foreground">
+          {t("diagnose.diagnoser.management.logprobs")} ·{" "}
+          {(score * 100).toFixed(1)}%
+        </p>
+      )}
       {ruleEvidence &&
         result.execution.evidence &&
         Object.keys(result.execution.evidence).length > 0 && (
@@ -173,6 +184,22 @@ export function TrialResultView({
               </p>
             </div>
           ) : null}
+          {!!result.execution.evidence?.classification &&
+            typeof metric.evidence?.classification === "string" && (
+              <div className="text-sm">
+                <p className="text-xs text-muted-foreground">
+                  {t("diagnose.diagnoser.management.attributionTitle")}
+                </p>
+                <p>
+                  {metric.evidence.classification === "unknown"
+                    ? t("diagnose.diagnoser.management.unknown")
+                    : metric.evidence.classification}
+                </p>
+                {typeof metric.evidence.classification_reason === "string" && (
+                  <p>{metric.evidence.classification_reason}</p>
+                )}
+              </div>
+            )}
           {ruleEvidence && <RuleTrialEvidence evidence={metric.evidence} />}
           {showEvidence &&
             (metric.verdict === "good" || metric.verdict === "bad") && (

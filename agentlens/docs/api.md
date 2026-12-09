@@ -153,6 +153,21 @@ AgentLens 自己产生的错误使用 OpenAI 结构：
 
 创建诊断器。
 
+`spec.category_path` optionally holds an ordered array of 1–8 category names, each
+1–80 characters after trimming. `spec.status` accepts `调试中`, `上线` or `下线`.
+Explicit create and copy default to `调试中`. Older rows may omit both fields.
+
+Custom LLM create, update and Trial accept the same prompt options:
+
+| Spec field | Meaning |
+|---|---|
+| `prompt` | Required user template referencing supported Trace expressions. |
+| `system_prompt` | Optional system template. A blank template uses the built-in instructions. |
+| `classification_enabled` | Boolean. Enable a second request when at least one metric is bad. |
+| `classification_user_prompt` | Attribution instructions, required when enabled. |
+| `classification_system_prompt` | Optional system template for attribution. |
+| `logprobs` | Optional boolean or null. Request verdict-token probability from a compatible provider. |
+
 **请求体**：
 
 | 字段 | 类型 | 必填 | 说明 |

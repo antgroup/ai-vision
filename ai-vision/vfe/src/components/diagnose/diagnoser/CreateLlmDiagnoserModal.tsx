@@ -1,13 +1,9 @@
-/**
- * 新建 / 编辑 自定义 LLM 诊断器表单。
- *
- * 通用：用户写诊断 prompt,选输出类型(布尔/数值)、
- * 绑定 dataset、采样。prompt 中用 {{var}} 引用 trace 字段,自动按需取值。
- * - 创建:createDiagnoser(type=custom, mode=llm, spec)
- * - 编辑(传 editing):updateDiagnoser,回传**完整 spec**(避免后端整体替换丢字段)
- * 后端契约见 agentlens docs/llm;必填 prompt/metrics[]。
- */
-
+import { ManagementFields } from "./ManagementFields"
+import {
+  categoryPath,
+  managementStatus,
+  type ManagementStatus,
+} from "./management"
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
@@ -34,22 +30,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 
 import { ModelValidationSummary } from "../ModelValidationSummary"
 import { createDiagnoser, updateDiagnoser, runLlmTrial } from "../diagnoseApi"
-import {
-  SCENARIO_LABEL_KEYS,
-  type LlmTrialResponse,
-  type ModelConnection,
-} from "../types"
+import { type LlmTrialResponse, type ModelConnection } from "../types"
 import { LazyCodeMirrorEditor } from "./LazyCodeMirrorEditor"
 import { DiagnoserFormSection } from "./DiagnoserFormSection"
 import { TrialResultView as LlmTrialResultView } from "./TrialResultView"
@@ -57,6 +41,7 @@ import { isValidatedTrial } from "./trialResult"
 import { MetricDefinitionEditor } from "./MetricDefinitionEditor"
 import {
   buildLlmDiagnoserSpec,
+  areMetricDefinitionsValid,
   metricDefinitionsFromSpec,
 } from "./metricDefinitionModel"
 import { RawTraceVariablePicker, TraceIdInput } from "./RawTraceVariablePicker"
@@ -79,16 +64,20 @@ interface CreateLlmDiagnoserModalProps {
   editing?: LlmDiagnoserEditTarget | null
   /** 内联模式:不套 Dialog,只渲染表单内容(供统一新建弹窗嵌入)。 */
   inline?: boolean
-  /** 空间已存在的业务场景（新建诊断器选项来源，去重 trim）。 */
-  existingScenarios?: string[]
+  /** Existing directory paths in the current scope. */
+  categoryOptions?: string[][]
   /** 当前空间可复用的模型连接。连接为空时允许保存，但不能试跑。 */
   modelConnections?: ModelConnection[]
 }
 
-type Category = "outcome" | "process" | "safety" | "system"
-
-/** 自定义场景哨兵值：选中它表示用户要新建一个场景名（走 customScenario 输入框）。 */
-const NEW_SCENARIO = "__new__"
+const management = "diagnose.diagnoser.management"
+type ModelOption = "default" | "on" | "off"
+function modelOption(value: unknown): ModelOption {
+  return value === true ? "on" : value === false ? "off" : "default"
+}
+function optionalBoolean(value: ModelOption) {
+  return value === "default" ? null : value === "on"
+}
 
 const DEFAULT_LLM_PROMPT = `## 诊断任务
 <!--【编写完成后必须删除本注释】
@@ -118,21 +107,16 @@ const DEFAULT_LLM_PROMPT = `## 诊断任务
 2. 判定为 bad：【填写问题条件及其必要证据】。
 3. 判定为 good：【填写通过条件】。
 4. 材料不足时判定为 good，并说明缺少的关键材料。
-5. 说明判定理由并引用关键材料；判定为 bad 时指出具体问题。`
+5. 说明判定理由并引用关键材料；判定为 bad 时指出具体问题。
 
-/** 新建默认选中：空间有"通用"则选通用，否则第一个已有场景，都没有则进入自定义。 */
-function defaultScenarioSel(existing: string[]): string {
-  if (existing.includes("common")) return "common"
-  return existing[0] ?? NEW_SCENARIO
-}
+## 指标证据
+请在指标的 evidence 中返回：
+- 【字段名】：【含义、类型、取值要求，以及材料缺失时的填写规则】。`
 
 const DEFAULTS = {
   name: "",
   description: "",
   prompt: DEFAULT_LLM_PROMPT,
-  category: "outcome" as Category,
-  scenarioSel: NEW_SCENARIO,
-  customScenario: "",
 }
 
 export function CreateLlmDiagnoserModal({
@@ -142,7 +126,7 @@ export function CreateLlmDiagnoserModal({
   onClose,
   editing,
   inline = false,
-  existingScenarios = [],
+  categoryOptions = [],
   modelConnections = [],
 }: CreateLlmDiagnoserModalProps) {
   const { t } = useTranslation()
@@ -153,19 +137,31 @@ export function CreateLlmDiagnoserModal({
       editing ? metricDefinitionsFromSpec(editing.spec.metrics) : undefined,
     [editing]
   )
-  const scenarioOptionsRef = useRef(existingScenarios)
-  useEffect(() => {
-    scenarioOptionsRef.current = existingScenarios
-  }, [existingScenarios])
 
+  const [editedMetrics, setEditedMetrics] = useState<ReturnType<
+    typeof metricDefinitionsFromSpec
+  > | null>(null)
+  const metrics = editedMetrics ?? existingMetrics
   const [name, setName] = useState(DEFAULTS.name)
   const [description, setDescription] = useState(DEFAULTS.description)
   const [prompt, setPrompt] = useState(DEFAULTS.prompt)
-  const [category, setCategory] = useState<Category>(DEFAULTS.category)
-  const [scenarioSel, setScenarioSel] = useState<string>(DEFAULTS.scenarioSel)
-  const [customScenario, setCustomScenario] = useState<string>(
-    DEFAULTS.customScenario
-  )
+  const [promptTab, setPromptTab] = useState<"user" | "system">("user")
+  const [systemPrompt, setSystemPrompt] = useState("")
+  const [attribution, setAttribution] = useState(false)
+  const [attributionSystem, setAttributionSystem] = useState("")
+  const [attributionUser, setAttributionUser] = useState("")
+  const [temperature, setTemperature] = useState("0.1")
+  const [thinking, setThinking] = useState<ModelOption>("default")
+  const [logprobs, setLogprobs] = useState<ModelOption>("default")
+  const logicValid =
+    (!metrics || areMetricDefinitionsValid(metrics)) &&
+    !!prompt.trim() &&
+    (!attribution || !!attributionUser.trim()) &&
+    temperature.trim() !== "" &&
+    Number(temperature) >= 0 &&
+    Number(temperature) <= 2
+  const [path, setPath] = useState<string[]>([])
+  const [status, setStatus] = useState<ManagementStatus | "unknown">("调试中")
   const [modelConnectionUuid, setModelConnectionUuid] = useState("")
   const [modelManagerOpen, setModelManagerOpen] = useState(false)
   const [tracePickerOpen, setTracePickerOpen] = useState(false)
@@ -241,6 +237,7 @@ export function CreateLlmDiagnoserModal({
     currentSpace?.id === spaceId &&
     currentSpace.permissions.includes("diagnosis.execute") &&
     modelAvailable &&
+    logicValid &&
     (!activeReferenceTraceId ||
       activeReferenceSample?.trace_id === activeReferenceTraceId)
 
@@ -258,30 +255,35 @@ export function CreateLlmDiagnoserModal({
   /* eslint-disable react-hooks/set-state-in-effect -- Dialog 打开时按模式预填表单 */
   useEffect(() => {
     if (!open) return
-    const scenarios = scenarioOptionsRef.current
+
+    const s = editing?.spec ?? {}
+    setEditedMetrics(null)
+    setPromptTab("user")
+    setSystemPrompt(typeof s.system_prompt === "string" ? s.system_prompt : "")
+    setAttribution(s.classification_enabled === true)
+    setAttributionSystem(
+      typeof s.classification_system_prompt === "string"
+        ? s.classification_system_prompt
+        : ""
+    )
+    setAttributionUser(
+      typeof s.classification_user_prompt === "string"
+        ? s.classification_user_prompt
+        : ""
+    )
+    setTemperature(String(s.temperature ?? (editing ? 0 : 0.1)))
+    setThinking(
+      modelOption(
+        editing && !("enable_thinking" in s) ? false : s.enable_thinking
+      )
+    )
+    setLogprobs(modelOption(s.logprobs))
     if (editing) {
-      const s = editing.spec ?? {}
       setName(editing.name ?? "")
       setDescription(editing.description ?? "")
       setPrompt(typeof s.prompt === "string" ? s.prompt : "")
-      const dim = s.category
-      setCategory(
-        dim === "process" || dim === "safety" || dim === "system"
-          ? dim
-          : "outcome"
-      )
-      // scenario：已有场景直选；旧自定义场景名进输入框；空则默认
-      const sc = typeof s.scenario === "string" ? s.scenario.trim() : ""
-      if (sc && scenarios.includes(sc)) {
-        setScenarioSel(sc)
-        setCustomScenario("")
-      } else if (sc) {
-        setScenarioSel(NEW_SCENARIO)
-        setCustomScenario(sc)
-      } else {
-        setScenarioSel(defaultScenarioSel(scenarios))
-        setCustomScenario("")
-      }
+      setStatus(managementStatus(s.status))
+      setPath(categoryPath(s))
       setModelConnectionUuid(
         typeof s.model_connection_uuid === "string"
           ? s.model_connection_uuid
@@ -295,9 +297,8 @@ export function CreateLlmDiagnoserModal({
       setName(DEFAULTS.name)
       setDescription(DEFAULTS.description)
       setPrompt(DEFAULTS.prompt)
-      setCategory(DEFAULTS.category)
-      setScenarioSel(defaultScenarioSel(scenarios))
-      setCustomScenario(DEFAULTS.customScenario)
+      setPath([])
+      setStatus("调试中")
       setModelConnectionUuid("")
       setTracePickerOpen(false)
       setActiveReferenceTraceId("")
@@ -307,16 +308,41 @@ export function CreateLlmDiagnoserModal({
   }, [editing, open])
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  const buildSpec = () =>
-    buildLlmDiagnoserSpec({
+  const buildSpec = () => ({
+    ...buildLlmDiagnoserSpec({
       existingSpec: editing?.spec,
       prompt,
       runtimeType,
-      category,
+      category:
+        typeof editing?.spec.category === "string"
+          ? editing.spec.category
+          : "outcome",
       scenario:
-        scenarioSel === NEW_SCENARIO ? customScenario.trim() : scenarioSel,
+        typeof editing?.spec.scenario === "string"
+          ? editing.spec.scenario
+          : "common",
       modelConnectionUuid,
-    })
+    }),
+    ...(path.length && path.every((part) => part.trim())
+      ? { category_path: path.map((part) => part.trim()) }
+      : {}),
+    ...(status === "unknown" ? {} : { status }),
+    ...(editedMetrics
+      ? {
+          metrics: editedMetrics.map((metric) => ({
+            name: metric.name.trim(),
+            desc: metric.desc.trim(),
+          })),
+        }
+      : {}),
+    system_prompt: systemPrompt,
+    classification_enabled: attribution,
+    classification_system_prompt: attributionSystem,
+    classification_user_prompt: attributionUser,
+    enable_thinking: optionalBoolean(thinking),
+    logprobs: optionalBoolean(logprobs),
+    temperature: Number(temperature),
+  })
 
   const trialFingerprint = JSON.stringify([
     open,
@@ -378,12 +404,12 @@ export function CreateLlmDiagnoserModal({
     onError: (e: Error) => toast.error(e.message),
   })
 
-  // 自定义场景模式且未填名 → 阻断提交
   const canSubmit =
     !!name.trim() &&
-    !!prompt.trim() &&
+    logicValid &&
     !mutation.isPending &&
-    (scenarioSel !== NEW_SCENARIO || !!customScenario.trim())
+    path.length > 0 &&
+    path.every((part) => part.trim())
 
   const runTrial = async () => {
     const testInput = referenceTestInput
@@ -488,85 +514,13 @@ export function CreateLlmDiagnoserModal({
                 </span>
               </div>
             </Field>
-            <div className="@container">
-              <div className="grid grid-cols-1 gap-x-6 gap-y-5 @min-[640px]:grid-cols-2">
-                <Field label={t("diagnose.diagnoser.llm.dimension")} required>
-                  <Select
-                    value={category}
-                    onValueChange={(v) => setCategory(v as Category)}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent position="popper">
-                      <SelectGroup>
-                        <SelectItem value="outcome">
-                          {t("diagnose.diagnoser.llm.dimensionOutcome")}
-                        </SelectItem>
-                        <SelectItem value="process">
-                          {t("diagnose.diagnoser.llm.dimensionProcess")}
-                        </SelectItem>
-                        <SelectItem value="safety">
-                          {t("diagnose.diagnoser.llm.dimensionSafety")}
-                        </SelectItem>
-                        <SelectItem value="system">
-                          {t("diagnose.diagnoser.llm.dimensionSystem")}
-                        </SelectItem>
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </Field>
-                <Field
-                  label={t("diagnose.diagnoser.llm.scenario", {
-                    defaultValue: "业务场景",
-                  })}
-                  required
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Select
-                      value={scenarioSel}
-                      onValueChange={(v) => {
-                        setScenarioSel(v)
-                        if (v !== NEW_SCENARIO) setCustomScenario("")
-                      }}
-                    >
-                      <SelectTrigger className="min-w-0 flex-1">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent position="popper">
-                        <SelectGroup>
-                          {existingScenarios.map((sc) => (
-                            <SelectItem key={sc} value={sc}>
-                              {Object.hasOwn(SCENARIO_LABEL_KEYS, sc)
-                                ? t(SCENARIO_LABEL_KEYS[sc])
-                                : sc}
-                            </SelectItem>
-                          ))}
-                          <SelectItem value={NEW_SCENARIO}>
-                            {t("diagnose.diagnoser.llm.scenarioCustom", {
-                              defaultValue: "自定义场景",
-                            })}
-                          </SelectItem>
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                    {scenarioSel === NEW_SCENARIO ? (
-                      <Input
-                        value={customScenario}
-                        onChange={(event) =>
-                          setCustomScenario(event.target.value)
-                        }
-                        placeholder={t(
-                          "diagnose.diagnoser.llm.scenarioCustomPlaceholder",
-                          { defaultValue: "输入自定义场景名" }
-                        )}
-                        className="min-w-0 flex-1 text-xs"
-                      />
-                    ) : null}
-                  </div>
-                </Field>
-              </div>
-            </div>
+            <ManagementFields
+              path={path}
+              onPath={setPath}
+              status={status}
+              onStatus={setStatus}
+              options={categoryOptions}
+            />
           </div>
         </DiagnoserFormSection>
 
@@ -574,9 +528,25 @@ export function CreateLlmDiagnoserModal({
           title={t("diagnose.diagnoser.form.logic")}
           help={t("diagnose.diagnoser.form.logicHelp")}
         >
+          <div className="flex rounded-xl bg-muted p-1">
+            {(["system", "user"] as const).map((tab) => (
+              <Button
+                key={tab}
+                type="button"
+                size="sm"
+                variant={promptTab === tab ? "secondary" : "ghost"}
+                aria-pressed={promptTab === tab}
+                className={`flex-1 ${promptTab === tab ? "bg-background shadow-sm" : ""}`}
+                onClick={() => setPromptTab(tab)}
+              >
+                {t(`${management}.${tab}`)}
+              </Button>
+            ))}
+          </div>
           <LazyCodeMirrorEditor
-            value={prompt}
-            onChange={setPrompt}
+            key={promptTab}
+            value={promptTab === "user" ? prompt : systemPrompt}
+            onChange={promptTab === "user" ? setPrompt : setSystemPrompt}
             label="Markdown"
             language="markdown"
             height="420px"
@@ -587,23 +557,47 @@ export function CreateLlmDiagnoserModal({
           />
         </DiagnoserFormSection>
 
+        <DiagnoserFormSection title={t(`${management}.attributionTitle`)}>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={attribution}
+              onChange={(event) => setAttribution(event.target.checked)}
+            />
+            {t(`${management}.attribution`)}
+          </label>
+          {attribution && (
+            <div className="grid gap-3">
+              <label className="grid gap-1 text-sm">
+                {t(`${management}.attributionSystem`)}
+                <Textarea
+                  value={attributionSystem}
+                  onChange={(event) => setAttributionSystem(event.target.value)}
+                />
+              </label>
+              <label className="grid gap-1 text-sm">
+                {t(`${management}.attributionUser`)} *
+                <Textarea
+                  required
+                  value={attributionUser}
+                  onChange={(event) => setAttributionUser(event.target.value)}
+                />
+              </label>
+            </div>
+          )}
+        </DiagnoserFormSection>
         <DiagnoserFormSection
           title={t("diagnose.diagnoser.metrics.title", {
             defaultValue: "诊断指标",
           })}
-          help={
-            isEdit
-              ? t("diagnose.diagnoser.metrics.llmEditHelp", {
-                  defaultValue:
-                    "现有指标仅供查看。编辑其他配置时会保留全部指标定义。",
-                })
-              : t("diagnose.diagnoser.metrics.llmHelp", {
-                  defaultValue:
-                    "新建 LLM 诊断器默认使用指标 quality（质量），本表单不支持新增、删除或修改指标。",
-                })
-          }
+          help={t("diagnose.diagnoser.metrics.llmHelp")}
         >
-          <MetricDefinitionEditor mode="llm" metrics={existingMetrics} />
+          <MetricDefinitionEditor
+            mode="llm"
+            metrics={metrics}
+            onChange={setEditedMetrics}
+          />
         </DiagnoserFormSection>
 
         <DiagnoserFormSection
@@ -635,6 +629,49 @@ export function CreateLlmDiagnoserModal({
                 {t("diagnose.diagnoser.form.manageConnections")}
               </Button>
             </div>
+            <details>
+              <summary className="cursor-pointer text-sm text-muted-foreground">
+                {t(`${management}.advanced`)}
+              </summary>
+              <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                <label className="grid gap-1 text-xs">
+                  {t(`${management}.temperature`)}
+                  <Input
+                    type="number"
+                    min={0}
+                    max={2}
+                    step="any"
+                    value={temperature}
+                    onChange={(event) => setTemperature(event.target.value)}
+                  />
+                </label>
+                {(
+                  [
+                    { key: "thinking", value: thinking, change: setThinking },
+                    { key: "logprobs", value: logprobs, change: setLogprobs },
+                  ] as const
+                ).map(({ key, value, change }) => (
+                  <label key={key} className="grid gap-1 text-xs">
+                    {t(`${management}.${key}`)}
+                    <select
+                      className="rounded-md border bg-background px-2"
+                      value={value}
+                      onChange={(event) =>
+                        change(event.target.value as ModelOption)
+                      }
+                    >
+                      {(["default", "on", "off"] as const).map((v) => (
+                        <option key={v} value={v}>
+                          {t(
+                            `${management}.${v === "default" ? "modelDefault" : v}`
+                          )}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+              </div>
+            </details>
           </div>
         </DiagnoserFormSection>
 

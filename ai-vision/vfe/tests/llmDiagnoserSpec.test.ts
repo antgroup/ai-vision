@@ -85,6 +85,7 @@ function modalPayload(editing?: EditTarget, modelConnections: unknown[] = []) {
     "../types": { SCENARIO_LABEL_KEYS },
     "./LazyCodeMirrorEditor": { LazyCodeMirrorEditor: "prompt-editor" },
     "./DiagnoserFormSection": { DiagnoserFormSection: "section" },
+    "./ManagementFields": { ManagementFields: "management-fields" },
     "./MetricDefinitionEditor": metricEditor,
     "./metricDefinitionModel": metricModel,
     "./RawTraceVariablePicker": {
@@ -106,7 +107,7 @@ function modalPayload(editing?: EditTarget, modelConnections: unknown[] = []) {
       agentUuid: "agent",
       onClose: () => {},
       editing,
-      existingScenarios: ["coding"],
+      categoryOptions: [["Reviews"]],
       modelConnections,
     })
     initializing = false
@@ -163,11 +164,11 @@ test("editing other LLM fields preserves all metrics, weight and generation cont
         value: string
       ) => void
     )(" Updated {{agent_output}} ")
-    const selections = uiElements(tree, "Select")
-    ;(
-      selections.find((node) => node.props.value === "outcome")!.props
-        .onValueChange as (value: string) => void
-    )("process")
+    const fields = uiElements(tree, "management-fields")[0]
+    ;(fields.props.onPath as (value: string[]) => void)([
+      "Review",
+      "Completeness",
+    ])
     ;(
       uiElements(tree, "model-select").find(
         (node) => node.props.value === "old-connection"
@@ -179,7 +180,12 @@ test("editing other LLM fields preserves all metrics, weight and generation cont
       spec: {
         ...original.spec,
         prompt: "Updated {{agent_output}}",
-        category: "process",
+        category_path: ["Review", "Completeness"],
+        system_prompt: "",
+        classification_enabled: false,
+        classification_system_prompt: "",
+        classification_user_prompt: "",
+        logprobs: null,
         model_connection_uuid: "new-connection",
       },
     })
@@ -194,7 +200,8 @@ test("new LLM diagnosers retain the default quality metric and unit weight", () 
   assert.deepEqual(spec.metrics, [{ name: "quality", desc: "质量" }])
   assert.equal(spec.weight, 1)
   assert.equal(spec.runtime_type, "codex")
-  assert.equal(spec.scenario, "coding")
+  assert.equal(spec.scenario, "common")
+  assert.equal(spec.status, "调试中")
   assert.equal(Object.hasOwn(spec, "model_connection_uuid"), false)
 })
 
@@ -232,12 +239,12 @@ function metricRows(tree: unknown) {
     editor.props
   )
   const fields = uiElements(rendered, "Input")
-  assert.ok(fields.every((field) => field.props.disabled === true))
+  assert.ok(fields.every((field) => !field.props.disabled))
   assert.equal(uiElements(rendered, "Button").length, 0)
   return fields.map((field) => field.props.value)
 }
 
-test("editing a multi-metric LLM diagnoser renders every existing name and description read-only", () => {
+test("editing a multi-metric LLM diagnoser renders every existing name and description for editing", () => {
   const modal = modalPayload({
     uuid: "judge",
     name: "Code quality",
@@ -260,7 +267,7 @@ test("editing a multi-metric LLM diagnoser renders every existing name and descr
   ])
 })
 
-test("creating an LLM diagnoser renders only its default quality metric read-only", () => {
+test("creating an LLM diagnoser renders only its default quality metric", () => {
   const fields = metricRows(modalPayload().render())
   assert.equal(fields.length, 2)
   assert.equal(fields[0], "quality")
@@ -269,7 +276,7 @@ test("creating an LLM diagnoser renders only its default quality metric read-onl
 const rawSpanPrompt =
   "Judge only {{spans[0].attributes.answer}} from {{trace_id}}."
 
-test("scenario cards preserve custom names and localize supported scenes without rewriting values", () => {
+test("cards localize management status including legacy records", () => {
   for (const language of ["zh-CN", "en-US"]) {
     const i18n = createInstance()
     i18n.init({
@@ -296,20 +303,26 @@ test("scenario cards preserve custom names and localize supported scenes without
     const { DiagnoserCard } = harness.load<{
       DiagnoserCard: (props: Record<string, unknown>) => unknown
     }>("components/diagnose/diagnoser/DiagnoserCard.tsx")
-    for (const [scenario, expected] of [
-      ["legacy-runtime", "legacy-runtime"],
-      ["support-desk", "support-desk"],
-      ["__proto__", "__proto__"],
-      ["common", language === "zh-CN" ? "通用" : "General"],
-      ["coding", language === "zh-CN" ? "编程" : "Coding"],
-      ["openclaw", "OpenClaw"],
-      ["specialist", language === "zh-CN" ? "专项检查" : "Specialist checks"],
-    ]) {
+    for (const managementStatus of [
+      "上线",
+      "调试中",
+      "下线",
+      undefined,
+    ] as const) {
+      const key =
+        managementStatus === "上线"
+          ? "online"
+          : managementStatus === "调试中"
+            ? "debugging"
+            : managementStatus === "下线"
+              ? "offline"
+              : "unknown"
+      const expected = i18n.t(`diagnose.diagnoser.management.${key}`)
       const diagnoser = {
         name: "Historical custom diagnoser",
         type: "custom",
         engine: "rule",
-        scenario,
+        managementStatus,
       }
       const original = structuredClone(diagnoser)
       const text = uiText(DiagnoserCard({ diagnoser }))
@@ -492,6 +505,24 @@ for (const scenario of [
         Textarea: (props: Record<string, unknown>) =>
           React.createElement("textarea", props),
       },
+      "@/components/ui/popover": new Proxy({}, { get: () => wrap }),
+      "@/components/ui/command": {
+        Command: wrap,
+        CommandList: wrap,
+        CommandInput: blank,
+        CommandItem: ({
+          children,
+          onSelect,
+        }: {
+          children: React.ReactNode
+          onSelect: () => void
+        }) =>
+          React.createElement(
+            "button",
+            { type: "button", onClick: onSelect },
+            children
+          ),
+      },
       "@/components/ui/select": new Proxy({}, { get: () => wrap }),
       "@/components/ui/tooltip": new Proxy({}, { get: () => wrap }),
       "@/components/ui/dialog": new Proxy({}, { get: () => wrap }),
@@ -524,7 +555,7 @@ for (const scenario of [
             inline: true,
             spaceId: "space",
             agentUuid: "agent",
-            existingScenarios: ["coding"],
+            categoryOptions: [["Reviews"]],
             onClose: () => {},
             editing,
           })
@@ -543,6 +574,11 @@ for (const scenario of [
             "value"
           )!.set!.call(name, "Raw custom")
           name.dispatchEvent(new dom.window.Event("input", { bubbles: true }))
+          const category = Array.from(
+            dom.window.document.querySelectorAll("button")
+          ).find((button) => button.textContent === "Reviews")
+          assert.ok(category)
+          category.click()
           Object.getOwnPropertyDescriptor(
             dom.window.HTMLTextAreaElement.prototype,
             "value"
@@ -573,17 +609,21 @@ for (const scenario of [
       assert.equal(calls[0].body.spec.runtime_type, scenario.expected)
       assert.equal(calls[0].body.spec.prompt, rawSpanPrompt)
       if (editing) {
-        assert.deepEqual(calls[0].body.spec, original?.spec)
+        for (const [key, value] of Object.entries(original!.spec))
+          assert.deepEqual(calls[0].body.spec[key], value)
+        assert.deepEqual(calls[0].body.spec.category_path, ["process"])
+        assert.equal(Object.hasOwn(calls[0].body.spec, "status"), false)
         assert.deepEqual(editing, original)
         assert.ok(
-          Array.from(dom.window.document.querySelectorAll("input")).some(
-            (input) => input.value === editing.spec.scenario
+          Array.from(dom.window.document.querySelectorAll("button")).some(
+            (button) => button.textContent === editing.spec.category
           )
         )
       } else {
         assert.equal(calls[0].body.type, "custom")
         assert.equal(calls[0].body.mode, "llm")
-        assert.equal(calls[0].body.spec.scenario, "coding")
+        assert.equal(calls[0].body.spec.scenario, "common")
+        assert.deepEqual(calls[0].body.spec.category_path, ["Reviews"])
         assert.deepEqual(calls[0].body.spec.metrics, [
           { name: "quality", desc: "质量" },
         ])
@@ -737,7 +777,7 @@ async function llmTrialDOM() {
     inline: true,
     spaceId: context.space,
     agentUuid: context.agent,
-    existingScenarios: ["common"],
+    categoryOptions: [["common"]],
     onClose: () => {},
     editing: {
       uuid: "saved-llm",

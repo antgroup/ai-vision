@@ -509,3 +509,408 @@ test("a Team schedule has no personal notice and keeps its job management action
     })
   ).toBeEnabled()
 })
+
+test("Pi notices follow the returned diagnosers and jobs", async ({
+  page,
+}, info) => {
+  await prepareSpace(page, ["diagnosis.read"])
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await page.route("**/api/v2/spaces/space-a/agents", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          agents: [
+            {
+              uuid: "agent",
+              agent_name: "Pi",
+              agent_product: "Pi",
+              runtime_type: "pi",
+              category: "agent",
+            },
+          ],
+          agent_types: [],
+        },
+      },
+    })
+  )
+  let items = [latencyRule]
+  await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
+    const path = new URL(route.request().url()).pathname
+    const rows = path.endsWith("/diagnosers")
+      ? items
+      : path.endsWith("/jobs")
+        ? [schedule]
+        : []
+    return route.fulfill({
+      json: { code: 0, data: { items: rows, total: rows.length } },
+    })
+  })
+  await page.goto("/diagnosers?spaceId=space-a&agent=Pi&agent_uuid=agent")
+  await expect(
+    page.getByRole("heading", { name: latencyRule.name })
+  ).toBeVisible()
+  const noBuiltins = page.getByText(/暂未内置诊断器|暂无可见的平台内置诊断器/)
+  await expect(noBuiltins).toHaveCount(0)
+  await page.screenshot({
+    path: info.outputPath("pi-builtins.png"),
+    animations: "disabled",
+  })
+  await page.getByRole("combobox", { name: "来源" }).click()
+  await page.getByRole("option", { name: "自定义", exact: true }).click()
+  await expect(
+    page.getByRole("heading", { name: latencyRule.name })
+  ).toHaveCount(0)
+  await expect(noBuiltins).toHaveCount(0)
+  items = []
+  await page.reload()
+  await expect(noBuiltins).toHaveText("「Pi」当前暂无可见的平台内置诊断器。")
+  await page.goto("/diagnose-jobs?spaceId=space-a&agent=Pi&agent_uuid=agent")
+  await expect(page.getByText(schedule.name, { exact: true })).toBeVisible()
+  await expect(
+    page.getByText(uiText("zh-CN", "diagnose.job.personalScheduleHint"))
+  ).toBeVisible()
+  await expect(noBuiltins).toHaveCount(0)
+})
+
+test("diagnoser directory counts and navigates categories and combines filters", async ({
+  page,
+}, info) => {
+  await prepareSpace(page, ["diagnosis.read"])
+  await page.setViewportSize({ width: 1440, height: 960 })
+  const fixtures = [
+    {
+      ...latencyRule,
+      spec: {
+        ...latencyRule.spec,
+        category_path: ["回答质量", "响应时间"],
+        status: "上线",
+      },
+    },
+    {
+      ...latencyRule,
+      uuid: "rule-tests",
+      name: "测试覆盖检查",
+      type: "custom",
+      spec: {
+        category: "outcome",
+        category_path: ["回答质量", "验证"],
+        status: "调试中",
+      },
+    },
+    {
+      ...latencyRule,
+      uuid: "rule-answer",
+      name: "回答完整性检查",
+      type: "custom",
+      mode: "llm",
+      spec: {
+        category: "outcome",
+        category_path: ["回答质量", "内容相关性"],
+        status: "上线",
+      },
+    },
+    {
+      ...latencyRule,
+      uuid: "rule-legacy",
+      name: "历史规则",
+      type: "custom",
+      spec: {},
+    },
+  ]
+  await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
+    const items = new URL(route.request().url()).pathname.endsWith(
+      "/diagnosers"
+    )
+      ? fixtures
+      : []
+    return route.fulfill({
+      json: { code: 0, data: { items, total: items.length } },
+    })
+  })
+  await page.goto(routeUrl)
+  const directory = page.getByRole("navigation", { name: "分类目录" })
+  const root = directory.getByRole("button", {
+    name: "全部诊断器 4",
+    exact: true,
+  })
+  await expect(root).toHaveAttribute("aria-current", "true")
+  const outcome = directory.getByRole("button", {
+    name: "回答质量 3",
+    exact: true,
+  })
+  const view = page.getByRole("button", { name: "查看详情", exact: true })
+  const statusFilter = page.getByRole("combobox", { name: "状态", exact: true })
+  const sourceFilter = page.getByRole("combobox", { name: "来源", exact: true })
+  const typeFilter = page.getByRole("combobox", { name: "类型", exact: true })
+  await expect(statusFilter).toHaveText("状态：全部")
+  await expect(sourceFilter).toHaveText("来源：全部")
+  await expect(typeFilter).toHaveText("类型：全部")
+  await expect(view).toHaveCount(4)
+  await page.screenshot({
+    path: info.outputPath("diagnoser-directory.png"),
+    animations: "disabled",
+  })
+  await outcome.click()
+  await expect(view).toHaveCount(3)
+  const branch = outcome.locator("xpath=ancestor::li[1]")
+  await branch
+    .getByRole("button", { name: "内容相关性 1", exact: true })
+    .click()
+  await expect(view).toHaveCount(1)
+  await expect(
+    page.getByRole("heading", { name: "回答完整性检查" })
+  ).toBeVisible()
+  await directory.getByRole("button", { name: "收起「回答质量」" }).click()
+  await expect(
+    branch.getByRole("button", { name: "内容相关性 1", exact: true })
+  ).toHaveCount(0)
+  await expect(view).toHaveCount(1)
+  const list = page.locator("section").filter({ has: view })
+  const listWidth = () => list.evaluate((element) => element.clientWidth)
+  const openWidth = await listWidth()
+  await page.getByRole("button", { name: "隐藏分类目录" }).click()
+  await expect(directory).toBeHidden()
+  await expect(view).toHaveCount(1)
+  expect(await listWidth()).toBeGreaterThan(openWidth)
+  await page.screenshot({
+    path: info.outputPath("diagnoser-directory-hidden.png"),
+    animations: "disabled",
+  })
+  await page.getByRole("button", { name: "显示分类目录" }).click()
+  await expect(
+    directory.getByRole("button", { name: "展开「回答质量」" })
+  ).toBeVisible()
+  await directory.getByRole("button", { name: "展开「回答质量」" }).click()
+  await expect(
+    branch.getByRole("button", { name: "内容相关性 1", exact: true })
+  ).toHaveAttribute("aria-current", "true")
+  await root.click()
+  await expect(view).toHaveCount(4)
+  await sourceFilter.click()
+  await page.getByRole("option", { name: "自定义", exact: true }).click()
+  await expect(sourceFilter).toHaveText("来源：自定义")
+  await expect(
+    directory.getByRole("button", { name: "全部诊断器 3", exact: true })
+  ).toBeVisible()
+  await expect(view).toHaveCount(3)
+  await statusFilter.click()
+  await page.getByRole("option", { name: "未知", exact: true }).click()
+  await expect(statusFilter).toHaveText("状态：未知")
+  await expect(page.getByRole("heading", { name: "历史规则" })).toBeVisible()
+  await expect(view).toHaveCount(1)
+  await page.getByRole("button", { name: "清除筛选", exact: true }).click()
+  await typeFilter.click()
+  await page.getByRole("option", { name: "LLM", exact: true }).click()
+  await expect(typeFilter).toHaveText("类型：LLM")
+  await page.getByRole("searchbox", { name: "搜索诊断器名称" }).fill("完整")
+  await expect(view).toHaveCount(1)
+  await page.getByRole("button", { name: "清除筛选", exact: true }).click()
+  await expect(view).toHaveCount(4)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.reload()
+  await expect(
+    directory.getByRole("button", { name: "展开「全部诊断器」" })
+  ).toBeVisible()
+  await directory.getByRole("button", { name: "展开「全部诊断器」" }).click()
+  await outcome.click()
+  await expect(view).toHaveCount(3)
+  await page.getByRole("button", { name: "隐藏分类目录" }).click()
+  await expect(directory).toBeHidden()
+  await expect(view).toHaveCount(3)
+  await page.getByRole("button", { name: "显示分类目录" }).click()
+  await expect(outcome).toHaveAttribute("aria-current", "true")
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth
+    )
+  ).toBe(true)
+})
+
+test("a manager saves a categorized LLM diagnoser and reopens its prompt settings", async ({
+  page,
+}, info) => {
+  await prepareSpace(page, ["diagnosis.read", "diagnosis.manage"])
+  await page.setViewportSize({ width: 1440, height: 960 })
+  let saved: DiagnoserDTO | undefined
+  await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
+    const request = route.request()
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname.endsWith("/diagnosers")
+    ) {
+      saved = { ...latencyRule, ...request.postDataJSON(), uuid: "new-llm" }
+      return route.fulfill({ json: { code: 0, data: saved } })
+    }
+    const existing = {
+      ...latencyRule,
+      spec: { ...latencyRule.spec, category_path: ["回答质量", "响应时间"] },
+    }
+    const items = new URL(request.url()).pathname.endsWith("/diagnosers")
+      ? saved
+        ? [existing, saved]
+        : [existing]
+      : []
+    return route.fulfill({
+      json: { code: 0, data: { items, total: items.length } },
+    })
+  })
+  await page.goto(routeUrl)
+  await page.getByRole("button", { name: "新建诊断器", exact: true }).click()
+  const form = page.getByRole("dialog")
+  await form.getByPlaceholder("例如：回答相关性").fill("回答规范")
+  await form
+    .getByPlaceholder("可选，简述诊断目的")
+    .fill("检查回答是否符合表达规范。")
+  const submit = form.getByRole("button", { name: "创建诊断器", exact: true })
+  await expect(submit).toBeDisabled()
+  const status = form.getByRole("combobox", { name: "状态", exact: true })
+  await expect(status).toHaveText("调试中")
+  const trigger = (await status.boundingBox())!
+  await status.click()
+  const menu = page.getByRole("listbox")
+  await expect(menu.getByRole("option")).toHaveText([
+    "调试中",
+    "已上线",
+    "已下线",
+  ])
+  await expect(menu.getByRole("option", { selected: true })).toHaveText(
+    "调试中"
+  )
+  for (const theme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme: theme })
+    await expect(page.locator("html")).toHaveClass(new RegExp(theme))
+    const box = (await menu.boundingBox())!
+    expect(Math.abs(box.width - trigger.width)).toBeLessThan(2)
+    await page.screenshot({
+      path: info.outputPath(`diagnoser-status-${theme}.png`),
+      clip: {
+        x: trigger.x - 4,
+        y: trigger.y - 30,
+        width: trigger.width + 8,
+        height: box.y + box.height - trigger.y + 34,
+      },
+      animations: "disabled",
+    })
+  }
+  await page.keyboard.press("ArrowDown")
+  await expect(menu.getByRole("option", { name: "已上线" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(status).toHaveText("已上线")
+  await page.emulateMedia({ colorScheme: "dark" })
+  await form.getByRole("button", { name: "状态 说明" }).hover()
+  await expect(page.getByRole("tooltip")).toHaveText(
+    "仅作管理标记，不影响试跑、任务执行或调度。"
+  )
+  await form.getByPlaceholder("例如：回答相关性").hover()
+  await expect(page.getByRole("tooltip")).toBeHidden()
+  const category = form.getByRole("group", { name: "分类" })
+  await category.getByRole("button", { name: "分类 说明" }).hover()
+  const tip = page.getByRole("tooltip")
+  await expect(tip).toHaveText(
+    "逐级选择已有分类或输入新名称，选中后可继续下一级；点击已选层级可修改。"
+  )
+  const bubble = (await page
+    .locator('[data-slot="tooltip-content"]')
+    .boundingBox())!
+  const first = category.getByRole("button", { name: "选择第一级分类" })
+  const button = (await first.boundingBox())!
+  const top = Math.min(bubble.y, button.y) - 8
+  const left = Math.min(bubble.x, button.x) - 8
+  await page.screenshot({
+    path: info.outputPath("diagnoser-category-help.png"),
+    clip: {
+      x: left,
+      y: top,
+      width:
+        Math.max(bubble.x + bubble.width, button.x + button.width) - left + 8,
+      height:
+        Math.max(bubble.y + bubble.height, button.y + button.height) - top + 8,
+    },
+    animations: "disabled",
+  })
+  await first.click()
+  await page.getByRole("option", { name: "回答质量", exact: true }).click()
+  await category.getByRole("button", { name: "添加下级分类" }).click()
+  await page.getByRole("option", { name: "响应时间", exact: true }).click()
+  await category.getByRole("button", { name: "响应时间", exact: true }).click()
+  const search = page.getByRole("combobox", { name: "搜索或输入分类名称" })
+  await search.fill("表达规范")
+  await page.getByRole("option", { name: "新建「表达规范」" }).click()
+  await expect(category.getByRole("button", { name: "表达规范" })).toBeVisible()
+  await page.emulateMedia({ colorScheme: "light" })
+  await page.screenshot({
+    path: info.outputPath("diagnoser-create.png"),
+    animations: "disabled",
+  })
+  await form.getByRole("button", { name: "系统 Prompt", exact: true }).click()
+  await form
+    .locator(".cm-content[contenteditable=true]")
+    .fill("遵循给定的判定标准")
+  await form.getByRole("button", { name: "用户 Prompt", exact: true }).click()
+  await form
+    .locator(".cm-content[contenteditable=true]")
+    .fill("检查 {{trace_id}}")
+  await form.getByRole("switch", { name: "开启归因" }).check()
+  await expect(submit).toBeDisabled()
+  await form
+    .getByRole("textbox", { name: /归因用户 Prompt/ })
+    .fill("归纳问题原因")
+  await form
+    .getByRole("textbox", { name: /归因系统 Prompt/ })
+    .fill("## 任务\n\n依据指标给出分类。\n\n- 保留判定理由\n- 引用 `evidence`")
+  await form.getByText("高级设置", { exact: true }).click()
+  await form.getByRole("spinbutton", { name: "温度" }).fill("0.3")
+  await form.getByRole("combobox", { name: "结论概率" }).selectOption("on")
+  await submit.click()
+  await expect(form).toBeHidden()
+  expect(saved?.spec).toMatchObject({
+    category_path: ["回答质量", "表达规范"],
+    status: "上线",
+    system_prompt: "遵循给定的判定标准",
+    prompt: "检查 {{trace_id}}",
+    classification_enabled: true,
+    classification_user_prompt: "归纳问题原因",
+    temperature: 0.3,
+    logprobs: true,
+  })
+  await page.reload()
+  await page.getByRole("button", { name: "表达规范 1", exact: true }).click()
+  await expect(page.getByRole("heading", { name: "回答规范" })).toBeVisible()
+  await page.getByRole("button", { name: "查看详情", exact: true }).click()
+  const drawer = page.getByRole("dialog", { name: "回答规范" })
+  await expect(drawer.getByText("检查回答是否符合表达规范。")).toBeVisible()
+  await expect(drawer.getByText("new-llm")).toBeVisible()
+  await expect(drawer.getByText(/温度 0.3.*结论概率开启/)).toBeVisible()
+  const panel = drawer.getByRole("tabpanel")
+  await expect(panel).toHaveText("检查 {{trace_id}}")
+  await expect(drawer.getByRole("tab")).toHaveCount(4)
+  await drawer.getByRole("tab", { name: "系统 Prompt", exact: true }).click()
+  await expect(panel).toHaveText("遵循给定的判定标准")
+  await drawer.getByRole("tab", { name: "归因用户 Prompt" }).click()
+  await expect(panel).toHaveText("归纳问题原因")
+  await drawer.getByRole("tab", { name: "归因系统 Prompt" }).click()
+  await expect(panel.getByRole("heading", { name: "任务" })).toBeVisible()
+  await expect(panel.getByRole("listitem")).toHaveCount(2)
+  await page.emulateMedia({ colorScheme: "dark" })
+  await expect(page.locator("html")).toHaveClass(/dark/)
+  await drawer.screenshot({
+    path: info.outputPath("diagnoser-prompt-details.png"),
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(
+    drawer.getByRole("tab", { name: "归因用户 Prompt" })
+  ).toBeInViewport()
+  expect(
+    await drawer.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)
+  ).toBe(true)
+
+  // Older custom definitions can contain only the user prompt.
+  expect(saved).toBeDefined()
+  saved = { ...saved!, spec: { prompt: "历史诊断要求" } }
+  await page.reload()
+  await expect(drawer.getByRole("tab")).toHaveCount(2)
+  await expect(panel).toHaveText("历史诊断要求")
+  await drawer.getByRole("tab", { name: "系统 Prompt", exact: true }).click()
+  await expect(panel).toHaveText("未配置此 Prompt")
+})
