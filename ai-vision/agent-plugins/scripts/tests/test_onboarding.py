@@ -350,6 +350,8 @@ class InstallerTests(unittest.TestCase):
                     if os.name == 'nt' else contextlib.nullcontext()
                 )
                 with (
+                    # This fixture uses a POSIX hook and an injected glibc error.
+                    patch.object(installer.platform, 'system', return_value='Linux'),
                     patch.object(installer, 'request_bytes', side_effect=request),
                     patch.object(installer.shutil, 'which', return_value='/bin/codex'),
                     patch.object(installer, 'run', return_value='hooks enabled true'),

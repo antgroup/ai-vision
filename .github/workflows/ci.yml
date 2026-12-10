@@ -7,6 +7,10 @@ on:
     branches: [main, develop, 'release/**', 'hotfix/**']
   workflow_dispatch:
     inputs:
+      skip_macos_source_tests:
+        description: Skip macOS source tests only; Mac builds and compatibility checks still run.
+        type: boolean
+        default: false
       tier:
         description: Use pr for basic/integration checks; full daily/release does not publish.
         type: choice
@@ -19,6 +23,14 @@ on:
         default: basic
   workflow_call:
     inputs:
+      browser_only:
+        description: Skip the standalone Docker SDK matrix; retain SDK browser acceptance.
+        type: boolean
+        default: false
+      skip_macos_source_tests:
+        description: Skip macOS source tests only; Mac builds and compatibility checks still run.
+        type: boolean
+        default: false
       sdk_coverage:
         description: SDK Docker acceptance coverage selected from the previous release
         type: string
@@ -65,6 +77,9 @@ jobs:
       adr: ${{ steps.plan.outputs.adr }}
       deployment: ${{ steps.plan.outputs.deployment }}
     steps:
+      - name: Record the manual macOS source-test skip
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_macos_source_tests == true && inputs.tier == 'release' }}
+        run: echo 'macOS source tests skipped by manual request; Linux and Windows release checks remain required.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -128,10 +143,12 @@ jobs:
     if: needs.scope.outputs.framework == 'true'
     uses: ./.github/workflows/framework-e2e.yml
     with:
+      browser_only: ${{ inputs.browser_only == true }}
       sdk_candidate_images: ${{ inputs.sdk_use_data_backend && inputs.public_deploy_images || '' }}
       sdk_coverage: ${{ needs.scope.outputs.tier == 'daily' && inputs.sdk_coverage || 'full' }}
       public_platform_images: ${{ inputs.public_platform_images }}
       tier: ${{ needs.scope.outputs.tier }}
+      skip_macos_source_tests: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_macos_source_tests == true }}
       frontend: ${{ fromJSON(needs.scope.outputs.plan).frontend }}
       backend: ${{ fromJSON(needs.scope.outputs.plan).backend }}
       cli: ${{ fromJSON(needs.scope.outputs.plan).cli }}
@@ -146,6 +163,7 @@ jobs:
     with:
       public_platform_images: ${{ inputs.public_platform_images }}
       tier: ${{ needs.scope.outputs.tier }}
+      skip_macos_source_tests: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_macos_source_tests == true }}
       portable: ${{ fromJSON(needs.scope.outputs.plan).diagnostics_portable }}
       application: ${{ fromJSON(needs.scope.outputs.plan).diagnostics_application }}
       database: ${{ fromJSON(needs.scope.outputs.plan).diagnostics_database }}
@@ -158,6 +176,7 @@ jobs:
     with:
       public_platform_images: ${{ inputs.public_platform_images }}
       tier: ${{ needs.scope.outputs.tier }}
+      skip_macos_source_tests: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_macos_source_tests == true }}
       units: ${{ fromJSON(needs.scope.outputs.plan).native_units }}
       unit_scope: ${{ toJSON(fromJSON(needs.scope.outputs.plan).native_unit_groups) }}
       source: ${{ fromJSON(needs.scope.outputs.plan).native_source }}
@@ -170,7 +189,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        os: ${{ fromJSON(needs.scope.outputs.tier == 'release' && '["ubuntu-24.04","macos-26"]' || '["ubuntu-24.04"]') }}
+        os: ${{ fromJSON(needs.scope.outputs.tier == 'release' && (github.event_name == 'workflow_dispatch' && inputs.skip_macos_source_tests == true && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-26"]') || '["ubuntu-24.04"]') }}
     concurrency:
       group: >-
         ${{ matrix.os == 'macos-26' && 'aivision-release-macos-arm64' ||

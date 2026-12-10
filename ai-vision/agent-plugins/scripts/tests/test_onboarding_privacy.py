@@ -57,15 +57,22 @@ class CollectionModeTests(unittest.TestCase):
                 installer.saved_collection_mode('pi', root, args)
 
     def test_preflight_rejects_unsupported_privacy_without_registration_or_writes(self):
-        with tempfile.TemporaryDirectory() as temp:
-            args = SimpleNamespace(agent='codex', base_url='https://example.test', config_dir=temp, collection_mode='privacy')
-            entry = {'key': 'codex', 'plugin': {'host': 'codex', 'name': 'Codex', 'binary': 'cdxhooks'}, 'downloads': []}
-            with patch.object(installer, 'request_data', return_value={'agents': [entry]}) as request, patch.object(installer, 'platform_download', return_value={}):
-                with self.assertRaisesRegex(installer.ConnectError, 'does not support'):
-                    installer.preflight(args)
-                self.assertEqual(request.call_count, 1)
-                self.assertEqual(request.call_args.args, ('https://example.test/api/public/onboarding/catalog.json',))
-                self.assertEqual(list(Path(temp).iterdir()), [])
+        for system in ('Linux', 'Windows'):
+            with self.subTest(system=system), tempfile.TemporaryDirectory() as temp:
+                args = SimpleNamespace(agent='codex', base_url='https://example.test', config_dir=temp, collection_mode='privacy')
+                entry = {'key': 'codex', 'plugin': {'host': 'codex', 'name': 'Codex', 'binary': 'cdxhooks'}, 'downloads': []}
+                with (
+                    patch.object(installer.platform, 'system', return_value=system),
+                    patch.object(installer, 'request_data', return_value={'agents': [entry]}) as request,
+                    patch.object(installer, 'platform_download', return_value={}),
+                    patch.object(installer, 'windows_codex_host', return_value=Path(temp) / 'codex.exe'),
+                    patch.object(installer, 'check_windows_codex_preflight', return_value=({}, 'fixture', 'hooks')) as windows_preflight,
+                ):
+                    with self.assertRaisesRegex(installer.ConnectError, 'does not support'):
+                        installer.preflight(args)
+                    self.assertEqual(windows_preflight.call_count, int(system == 'Windows'))
+                    request.assert_called_once_with('https://example.test/api/public/onboarding/catalog.json')
+                    self.assertEqual(list(Path(temp).iterdir()), [])
 
     def test_launcher_priority_invalid_modes_and_session_stability(self):
         with tempfile.TemporaryDirectory() as temp:

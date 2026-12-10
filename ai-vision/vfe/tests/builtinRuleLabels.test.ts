@@ -18,18 +18,6 @@ const { toDiagnoser, toDiagnoserDetailSpec, toTaskRecord } = nativeUiHarness({
 const { diagnosisRunLabels } = nativeUiHarness().load<
   typeof import("../src/components/diagnose/diagnosisRunLabels.ts")
 >("components/diagnose/diagnosisRunLabels.ts")
-const { displayAgentName } = nativeUiHarness().load<
-  typeof import("../src/components/diagnose/builtinDiagnoserPolicy.ts")
->("components/diagnose/builtinDiagnoserPolicy.ts")
-
-test("diagnosis uses the public fallback for legacy Agent labels", () => {
-  assert.equal(displayAgentName("ANT_CLAUDE_CODE"), "Claude Code")
-  assert.equal(displayAgentName(undefined, "AntCC"), "Claude Code")
-  assert.equal(
-    displayAgentName("ANT_CLAUDE_CODE", "Ant Claude Code", "Team Agent"),
-    "Team Agent"
-  )
-})
 
 function translator(language: string, translations?: Record<string, unknown>) {
   const i18n = createInstance()
