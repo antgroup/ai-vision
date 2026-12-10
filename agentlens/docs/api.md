@@ -905,6 +905,17 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 **错误**：`404` Job 不存在；`422` 合并后的 cron 不合法或超过 7 天，或 Dataset/Diagnoser 不存在或
 不属于 Job scope
 
+### PATCH /api/v1/job/{uuid}/configuration
+
+编辑已有 Job 时，任务配置和扫描参数在同一个事务中保存。请求包含上表中要修改的 Job 字段、
+打开编辑器时绑定的 `dataset_uuid`，以及 `dataset_query`。后者只接受实际改动的
+`limit`、`time_range`、`time_offset`、`where`。传入 `{}` 时保留 Dataset 的全部字段和修改时间。
+此接口不允许更换绑定、数据源或作用域。
+
+成功返回 `{"job": JobOut, "dataset": DatasetOut}`。若 Job 已绑定其他 Dataset，返回 `409`。
+保存失败时两者均保持原样。已创建的 Task 继续使用其执行快照。部署时先更新 AgentLens 和平台代理，
+再启用新版编辑器。
+
 ### DELETE /api/v1/job/{uuid}
 
 按 Job UUID 删除 Job，不需要 `space_uuid`、`agent_uuid` 查询参数。服务端会先删除

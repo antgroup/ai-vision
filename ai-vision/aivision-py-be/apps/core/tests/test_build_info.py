@@ -1,4 +1,4 @@
-"""Public build metadata remains bounded, local and independent of the database."""
+"""Public build metadata and session-protected source checkout details."""
 
 import base64
 import json
@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.test import Client, SimpleTestCase
+
+from apps.core.authentication import LocalSessionAuthentication
 
 UNKNOWN_BUILD = {
     "schema_version": 1,
@@ -135,6 +137,46 @@ class BuildInfoHTTPTests(SimpleTestCase):
                 self.assertEqual(response.status_code, 405)
                 self.assertEqual(response["Allow"], "GET")
                 self.assertIn("no-store", response["Cache-Control"])
+
+
+class SourceCheckoutHTTPTests(SimpleTestCase):
+    public_url = "/api/v1/version"
+    details_url = public_url + "?view=checkout"
+
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.record = Path(directory.name) / "source-checkout"
+        self.enterContext(patch("aivision_backend.build_info.SOURCE_CHECKOUT_PATH", self.record))
+        self.enterContext(patch.dict(os.environ, {"AIVISION_RELEASE_MANIFEST_BASE64": ""}))
+
+    def test_public_source_marker_needs_no_database(self):
+        self.record.write_text(f"feature/private\n{'a' * 40}\n")
+        for path in (self.public_url, self.details_url):
+            response = self.client.get(path)
+            self.assertEqual(response.json()["data"]["source_checkout"], {})
+            self.assertIn("no-store", response["Cache-Control"])
+            self.assertIn("Cookie", response["Vary"])
+
+    def test_checkout_coordinates_are_optional_and_separate_from_release_identity(self):
+        # Exercise record parsing in the database-free contract suite. Real
+        # session and revocation checks live in test_local_auth.
+        self.enterContext(patch.object(LocalSessionAuthentication, "authenticate", return_value=(object(), object())))
+        for raw, branch, commit in (
+            (f"feature/issue#283=fix\n{'a' * 40}\n", "feature/issue#283=fix", "a" * 40),
+            (f"\n{'b' * 64}\n", None, "b" * 64),
+            ("", None, None),
+            ("https://example.invalid/repo\nnot-a-commit\n", None, None),
+        ):
+            with self.subTest(raw=raw):
+                self.record.write_text(raw)
+                data = self.client.get(self.details_url).json()["data"]
+                self.assertIsNone(data["expected"])
+                self.assertEqual(data["source_checkout"], {"branch": branch, "commit": commit})
+        os.environ["AIVISION_RELEASE_MANIFEST_BASE64"] = encode_manifest(public_release_manifest())
+        data = self.client.get(self.details_url).json()["data"]
+        self.assertEqual(data["expected"]["product_version"], "0.1.0")
+        self.assertNotIn("source_checkout", data)
 
 
 class BuildInfoFileTests(SimpleTestCase):

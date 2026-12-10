@@ -112,11 +112,13 @@ for (const { label, input, expected } of [
       route.fulfill(list([job]))
     )
     const detailPath = `/api/v1/spaces/space-a/diagnose/jobs/${job.uuid}`
-    await page.route(`**${detailPath}`, (route) => {
-      if (route.request().method() === "PATCH") {
-        Object.assign(job, route.request().postDataJSON())
-      }
-      return route.fulfill(ok(job))
+    await page.route(`**${detailPath}`, (route) => route.fulfill(ok(job)))
+    const savePath = `${detailPath}/configuration`
+    await page.route(`**${savePath}`, (route) => {
+      const { dataset_query, ...fields } = route.request().postDataJSON()
+      Object.assign(job, fields)
+      Object.assign(dataset.spec.query, dataset_query)
+      return route.fulfill(ok({ job, dataset }))
     })
 
     await page.goto(
@@ -142,7 +144,7 @@ for (const { label, input, expected } of [
     await description.fill(input)
     const patch = page.waitForRequest(
       (req) =>
-        new URL(req.url()).pathname === detailPath && req.method() === "PATCH"
+        new URL(req.url()).pathname === savePath && req.method() === "PATCH"
     )
     await drawer
       .getByRole("button", {

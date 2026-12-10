@@ -38,6 +38,8 @@ Unstamped developer builds report `dev`.
 
 ## Install on Linux or macOS
 
+On macOS, the CLI requires macOS 12 Monterey or later.
+
 Use the versioned [AI Vision Release](https://github.com/antgroup/ai-vision/releases)
 that matches your deployment. Download its `install-aiv.sh` and check its
 SHA-256 against the `install-aiv.sh` entry in that release's `SHA256SUMS`.
@@ -1057,6 +1059,27 @@ When changing `FE_PORT`, use an AI Vision checkout that supports
 `Host` for `localhost` and `127.0.0.1` so Django can check same-origin requests
 without replacing any custom `CSRF_TRUSTED_ORIGINS` entries. Non-loopback hosts
 still use the backend target as `Host`.
+
+### Update a source deployment
+
+1. On the deployment host, locate the existing AI Vision checkout using the
+   original source blueprint's `sourceRoot` and `AIVISION_MONOREPO`. Run
+   `git status --short --branch` and `git rev-parse HEAD` there. Confirm the
+   intended branch and upstream, save local work, and back up the instance's
+   databases before updating.
+2. For a clean checkout on a tracking branch, run `git pull --ff-only` and
+   record the new commit with `git rev-parse --short=8 HEAD`. If the checkout
+   is detached or has diverged, select the intended revision before continuing.
+3. Re-run the original `aiv cast -f <source-blueprint>` command with the same
+   namespace, workdir, datastore, and private configuration. A normal cast reuses
+   existing build artifacts. When compiled components or dependencies also need
+   rebuilding, first confirm that **both** source checkouts have no local edits
+   or unpushed commits to keep and that their configured remote branches point
+   to the revisions you intend to deploy. Repeating the cast with `--force`
+   resets both checkouts to those branches and rebuilds their artifacts.
+4. Run `aiv status` with the same blueprint and instance selectors. Open
+   **Help → Versions and updates** and compare the displayed commit with the
+   checkout you deployed. The updated source blueprint records it at startup.
 
 ### Native health probes
 

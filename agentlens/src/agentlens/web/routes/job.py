@@ -6,6 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from agentlens.diagnoser.registry import is_copied_rule_spec, is_specialist_builtin
+from agentlens.domain.dataset import Dataset
 from agentlens.domain.enums import DiagnoserType, TaskStatus
 from agentlens.domain.errors import Conflict, NotFound, Validation
 from agentlens.domain.job import Job, effective_job_spec
@@ -34,8 +35,17 @@ from agentlens.web.deps import (
     get_job_table,
     get_task_table,
 )
+from agentlens.web.routes.dataset import _out as dataset_out
+from agentlens.web.routes.dataset import _validate_dataset_spec
 from agentlens.web.schemas.common import ListResponse
-from agentlens.web.schemas.job import JobCreate, JobOut, JobTriggerResponse, JobUpdate
+from agentlens.web.schemas.job import (
+    JobConfigurationOut,
+    JobConfigurationUpdate,
+    JobCreate,
+    JobOut,
+    JobTriggerResponse,
+    JobUpdate,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["job"])
 JobsDep = Annotated[JobTable, Depends(get_job_table)]
@@ -53,7 +63,7 @@ def _validate_job_bindings(
     diagnosers: DiagnoserTable,
     *,
     lock_resources: bool = False,
-) -> None:
+) -> Dataset:
     """Validate exact-scope Dataset and Diagnoser bindings.
 
     Raises Validation (422) — this is caller-provided-binding rejection, not
@@ -104,6 +114,7 @@ def _validate_job_bindings(
         raise Validation(
             f"runtime_type {runtime_type!r} 不适用内置诊断器：" + ", ".join(unsupported_builtins)
         )
+    return dataset
 
 
 def _out(j: Job) -> JobOut:
@@ -199,27 +210,8 @@ def update_job(
     datasets: DatasetsDep,
     diagnosers: DiagnosersDep,
 ) -> JobOut:
-    # Share the Job lock with trigger/schedule and retirement phases, then use
-    # the fresh bindings while Dataset/Diagnoser locks remain in this transaction.
-    current = table.get_by_uuid_for_update(uuid)
-    if current is None:
-        raise NotFound(f"job {uuid!r} not found")
-    if (current.spec or {}).get("managed_by") == "aivision.quick_diagnosis":
-        raise Conflict("managed quick Job cannot be edited")
-    fields: dict = {}
-    for k, v in payload.model_dump(exclude_unset=True).items():
-        if k == "spec":
-            if v:
-                fields[k] = {**current.spec, **v}
-            continue
-        if k == "status" and v is not None:
-            fields[k] = v.value if hasattr(v, "value") else v
-        else:
-            fields[k] = v
-    validate_job_schedule(
-        fields.get("trigger_type", current.trigger_type),
-        fields.get("schedule_cron", current.schedule_cron),
-    )
+    current = _lock_editable_job(table, uuid)
+    fields = _job_update_fields(current, payload)
     # A status-only enable is also execution authorization, including old saved Jobs.
     if "dataset_uuid" in fields or "diagnoser_uuids" in fields or fields.get("status") == "enabled":
         next_dataset_uuid = fields.get("dataset_uuid", current.dataset_uuid)
@@ -233,11 +225,92 @@ def update_job(
             diagnosers,
             lock_resources=True,
         )
-    if fields.get("modifier") and not current.creator:
-        fields["creator"] = fields["modifier"]
     if fields:
         table.update_by_uuid(uuid, fields)
     return _out(table.get_by_uuid(uuid))
+
+
+def _lock_editable_job(table: JobTable, uuid: str) -> Job:
+    # Share the Job lock with trigger/schedule and retirement phases, then use
+    # the fresh bindings while Dataset/Diagnoser locks remain in this transaction.
+    current = table.get_by_uuid_for_update(uuid)
+    if current is None:
+        raise NotFound(f"job {uuid!r} not found")
+    if (current.spec or {}).get("managed_by") == "aivision.quick_diagnosis":
+        raise Conflict("managed quick Job cannot be edited")
+    return current
+
+
+def _job_update_fields(current: Job, payload: JobUpdate) -> dict:
+    fields: dict = {}
+    for k, v in payload.model_dump(exclude_unset=True, exclude={"dataset_query"}).items():
+        if k == "spec":
+            if v:
+                fields[k] = {**current.spec, **v}
+            continue
+        if k == "status" and v is not None:
+            fields[k] = v.value if hasattr(v, "value") else v
+        else:
+            fields[k] = v
+    validate_job_schedule(
+        fields.get("trigger_type", current.trigger_type),
+        fields.get("schedule_cron", current.schedule_cron),
+    )
+    if fields.get("modifier") and not current.creator:
+        fields["creator"] = fields["modifier"]
+    return fields
+
+
+@router.patch("/job/{uuid}/configuration", response_model=JobConfigurationOut)
+def update_job_configuration(
+    uuid: str,
+    payload: JobConfigurationUpdate,
+    table: JobsDep,
+    datasets: DatasetsDep,
+    diagnosers: DiagnosersDep,
+) -> JobConfigurationOut:
+    try:
+        current = _lock_editable_job(table, uuid)
+        if current.dataset_uuid != payload.dataset_uuid:
+            raise Conflict("job dataset binding changed; reload before saving")
+        fields = _job_update_fields(current, payload)
+        fields.pop("dataset_uuid")  # A precondition, never a rebind.
+        dataset = _validate_job_bindings(
+            current.space_uuid,
+            current.agent_uuid,
+            current.dataset_uuid,
+            fields.get("diagnoser_uuids", current.diagnoser_uuids),
+            datasets,
+            diagnosers,
+            lock_resources=True,
+        )
+        if dataset.spec.get("managed_by") == "aivision.quick_diagnosis":
+            raise Conflict("managed quick Dataset cannot be edited")
+        if payload.dataset_query:
+            spec = {
+                **dataset.spec,
+                "query": {**dataset.spec.get("query", {}), **payload.dataset_query},
+            }
+            changes = {"spec": _validate_dataset_spec(spec, dataset.type)}
+            if payload.modifier:
+                changes["modifier"] = payload.modifier
+                if not dataset.creator:
+                    changes["creator"] = payload.modifier
+            datasets.update_by_uuid(dataset.uuid, changes, commit=False)
+        if fields:
+            table.update_by_uuid(uuid, fields, commit=False)
+        result = JobConfigurationOut(
+            job=_out(table.get_by_uuid(uuid)),
+            dataset=dataset_out(datasets.get_by_uuid(dataset.uuid)),
+        )
+        table.s.commit()
+        return result
+    except IntegrityError as exc:
+        table.s.rollback()
+        raise Conflict("job configuration conflicts with an existing record") from exc
+    except Exception:
+        table.s.rollback()
+        raise
 
 
 @router.delete("/job/{uuid}", status_code=204)

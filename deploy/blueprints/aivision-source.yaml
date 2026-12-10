@@ -378,6 +378,24 @@ components:
           PY="$(uv python find --no-project '>=3.11' 2>/dev/null || command -v python3.11 || command -v python3)"
           if [ -z "$PY" ]; then echo "aiv: warn: no Python >=3.11 on host, skipping plugin build"; exit 0; fi
           "$PY" scripts/build_plugins.py || echo "aiv: warn: plugin build incomplete (some agents unavailable)"
+    # Capture the checkout actually mounted by this cast, including reused worktrees.
+    preStart:
+      - name: record the source checkout for the version page
+        workdir: ${COMPONENT_REPO}
+        env:
+          CHECKOUT_RECORD: ${ARTIFACT_DIR}/source-checkout
+        shell: |
+          record=$$(mktemp "$$CHECKOUT_RECORD.XXXXXX") || exit 1
+          trap 'rm -f "$$record"' EXIT
+          {
+            if test -e .git; then
+              # An invoking Git hook may have exported a different repository.
+              unset "$${!GIT_@}"
+              ref=$$(git symbolic-ref --quiet HEAD 2>/dev/null) || ref=''
+              printf '%s\n' "$${ref#refs/heads/}"
+              git rev-parse --verify HEAD 2>/dev/null || echo
+            fi
+          } > "$$record" && chmod 644 "$$record" && mv -f "$$record" "$$CHECKOUT_RECORD"
     image: ${BE_IMAGE}
     containerName: ${BE_CONTAINER}
     network: ${DOCKER_NETWORK}
@@ -396,6 +414,7 @@ components:
       # Source tree (incl. the linux .venv) + the host log dir at the SAME absolute
       # path, so AIVISION_LOG_DIR below resolves identically inside the container.
       - type=bind,source=${COMPONENT_DIR},target=/app
+      - type=bind,source=${ARTIFACT_DIR}/source-checkout,target=/run/aivision/source-checkout,readonly
       - type=bind,source=${LOG_DIR},target=${LOG_DIR}
       # The Agent market catalog + onboarding install scripts live in the sibling
       # agent-plugins dir (agents.json is the source of truth). Mount it so the

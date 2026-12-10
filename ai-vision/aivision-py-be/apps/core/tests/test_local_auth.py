@@ -1,3 +1,8 @@
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
@@ -53,6 +58,26 @@ class LocalAuthAPITests(TestCase):
         self.assertNotIn("access", response.data["data"])
         self.assertNotIn("refresh", response.data["data"])
         self.assertEqual(self.client.get("/api/v1/auth/me").status_code, 200)
+
+    def test_source_checkout_details_require_a_current_browser_session(self):
+        public = "/api/v1/version"
+        details = public + "?view=checkout"
+        with TemporaryDirectory() as directory:
+            record = Path(directory) / "source-checkout"
+            record.write_text(f"feature/private\n{'a' * 40}\n")
+            self.enterContext(patch("aivision_backend.build_info.SOURCE_CHECKOUT_PATH", record))
+            self.enterContext(patch.dict(os.environ, {"AIVISION_RELEASE_MANIFEST_BASE64": ""}))
+            self.assertEqual(self.client.get(details).json()["data"]["source_checkout"], {})
+            self.register_account()
+            self.assertEqual(self.client.get(public).json()["data"]["source_checkout"], {})
+            self.assertEqual(
+                self.client.get(details).json()["data"]["source_checkout"],
+                {"branch": "feature/private", "commit": "a" * 40},
+            )
+            session = AuthSession.objects.get()
+            session.status = AuthSession.STATUS_REVOKED
+            session.save(update_fields=["status"])
+            self.assertEqual(self.client.get(details).json()["data"]["source_checkout"], {})
 
     def test_registration_localizes_only_the_generated_space_name(self):
         for i, (language, expected) in enumerate(

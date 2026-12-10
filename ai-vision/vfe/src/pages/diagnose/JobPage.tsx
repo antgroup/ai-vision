@@ -84,10 +84,6 @@ import {
   PLATFORM_MANAGED_ACTOR_NAME,
 } from "@/components/diagnose/resourceScopes"
 import {
-  displayAgentName,
-  hasBuiltinDiagnosers,
-} from "@/components/diagnose/builtinDiagnoserPolicy"
-import {
   ExecutionHistoryDrawer,
   TaskStatusText,
 } from "@/components/diagnose/job/ExecutionHistoryDrawer"
@@ -127,13 +123,6 @@ export function JobPage() {
   const { t } = useTranslation()
   const spaceId = currentSpace?.id ?? ""
   const agentUuid = currentAgent?.uuid ?? ""
-  const noBuiltinDiagnosers = !hasBuiltinDiagnosers(currentAgent?.agent_product)
-  const agentDisplayName =
-    displayAgentName(
-      currentAgent?.agent_name,
-      currentAgent?.agent_product,
-      currentAgent?.display_name
-    ) || t("diagnose.currentChannel")
   const isPersonal = currentSpace?.type === SpaceType.Personal
   const canCreateDiagnosisJob =
     currentSpace?.permissions.includes("diagnosis.job.manage") ?? false
@@ -182,7 +171,6 @@ export function JobPage() {
   const jobs = useMemo(() => jobsQuery.data?.items ?? [], [jobsQuery.data])
   const hasPersonalSchedule =
     isPersonal &&
-    !noBuiltinDiagnosers &&
     jobsQuery.isSuccess &&
     jobs.some(
       (job) =>
@@ -355,19 +343,6 @@ export function JobPage() {
             agent={currentAgent}
           />
         </div>
-
-        {noBuiltinDiagnosers && (
-          <Alert>
-            <Info />
-            <AlertDescription>
-              {t("diagnose.job.unsupportedBanner", {
-                defaultValue:
-                  "「{{agent}}」暂未内置诊断器，暂不提供默认诊断任务",
-                agent: agentDisplayName,
-              })}
-            </AlertDescription>
-          </Alert>
-        )}
 
         {hasPersonalSchedule && (
           <Alert>

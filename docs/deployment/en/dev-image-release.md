@@ -100,9 +100,24 @@ formal release matrix. Review the frozen acceptance before merging. After mergin
 push the matching version tag at the accepted `main` commit. The tag run
 qualifies its own build and then waits for approval in the `release` environment.
 
+For v0.7.1 only, the formal release and its branch preview omit the standalone
+Docker SDK matrix (including its older SDK and Nemo Relay scenarios). They still
+require SDK-to-browser acceptance and both packaged OceanBase and seekdb smokes.
+PR, Daily, other release versions, and the standalone test workflow are unchanged.
+
+Release-tier macOS source tests run by default. If hosted capacity blocks those
+jobs, a maintainer can explicitly set `skip_macos_source_tests=true` when manually
+running **CI** (release tier) or **Release images**. This does not skip Mac
+artifact builds, architecture and minimum-OS checks, or release approval.
+For a tagged release, first stop any still-active automatic run for that tag and
+verify the release was not published. Then manually dispatch **Release images**
+on the same tag with `publish=true` and the explicit skip. Review the omission in
+the workflow summary and disclose it in the release notes.
+
 Formal releases and their previews package the ARM64 macOS CLI and Rust hooks
-on `macos-26`. The workflow checks the shipped binaries for ARM64 and a declared
-deployment target at or below macOS 11.0 before uploading them. Release-tier
+on `macos-26`. Before uploading, the workflow checks ARM64 architecture and
+the declared deployment target: at most macOS 12.0 for the Go CLI and macOS 11.0
+for the Rust hooks. The Go CLI requires macOS 12 Monterey or later. Release-tier
 macOS ARM64 source checks also run on macOS 26, including the Native
 checks and the evidence consumed by Weaver. These source jobs share a
 `queue: max` group and request one hosted macOS ARM64 runner at a time. A failed packaged
@@ -150,12 +165,13 @@ and x64 CLI artifact acceptance remain required. Linux release source jobs
 enforce their original thresholds. On macOS release runners, Codex PreToolUse
 p95 must be below 50 ms. The separate Codex delayed-worker fixture requires the
 parent to return in under 120 ms and the queue to drain. The fixture injects
-150 ms of delay into the worker. Claude PreToolUse internal and process wall
-p95 must both be below 100 ms on these runners. The 1 MiB handoff parent
-latency must be below 100 ms on both Linux and macOS release runners.
+150 ms of delay into the worker. On these macOS runners, Claude PreToolUse
+internal p95 must be below 100 ms and process wall p95 below 120 ms. The 1 MiB
+handoff parent latency must be below 100 ms on Linux and below 200 ms on
+macOS release runners.
 
 The Codex prompt-seed reuse test requires the PreToolUse parent to return in
-under 200 ms on Windows release runners and under 50 ms on Linux and macOS.
+under 300 ms on Windows release runners and under 50 ms on Linux and macOS.
 The test checks the hook control response and worker state on all three
 platforms.
 

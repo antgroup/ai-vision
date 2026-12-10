@@ -96,8 +96,19 @@ SigNoz 摘要相同且只修改允许范围内的文档或界面时，Daily 运�
 依赖和正式发布矩阵验收。核对冻结回执后合入 `main`，在对应提交推送匹配
 版本的标签。标签运行验收该次构建，通过后在 `release` 环境等待审批。
 
+仅 v0.7.1 正式发布及其分支预演跳过独立的 Docker SDK 矩阵（包括旧版 SDK 与
+Nemo Relay 场景）。SDK 到浏览器验收以及 OceanBase 和 seekdb 制品部署冒烟
+测试仍为必需。PR、Daily、其他发布版本与独立测试工作流保持不变。
+
+正式发布级别默认运行 macOS 源码测试。如果托管 runner 容量不足，维护者可以在手动
+运行 **CI**（release 级别）或 **Release images** 时显式设置
+`skip_macos_source_tests=true`。此选项不跳过 Mac 制品构建、架构和最低系统版本
+校验，也不影响发布审批。正式标签发布时，先停止同标签仍在运行的自动任务，
+并确认版本尚未发布；然后在同一标签手动运行 **Release images**，设置
+`publish=true` 并显式选择跳过。在工作流摘要中核对跳过项，并在发布说明中披露。
+
 正式发布及其预演使用 `macos-26` 打包 macOS ARM64 CLI 和 Rust hook。上传前，
-工作流核验实际交付二进制的 ARM64 架构，并检查其声明的最低 macOS 版本不高于 11.0。正式发布的 macOS ARM64 源码检查
+工作流核验实际交付二进制的 ARM64 架构，并检查部署目标：Go CLI 不高于 macOS 12.0，Rust hooks 不高于 macOS 11.0。Go CLI 需要 macOS 12 Monterey 或更高版本。正式发布的 macOS ARM64 源码检查
 也在 macOS 26 上运行，其中包括 Native 检查及 Weaver 使用的证据。这些源码作业
 共用一个 `queue: max` 队列，每次只申请一台托管 macOS ARM64 runner。数据库制品 smoke 失败时，
 Actions 记录最后观测到的部署阶段和固定错误类别，原始日志留在 runner 内。
@@ -135,11 +146,12 @@ PostToolUse 将 1 MiB 数据交给队列时的父进程耗时。这几项耗时�
 Linux 发布源码检查保留原有门槛。macOS 发布 CI 中，Codex PreToolUse p95
 仍须低于 50 ms。Codex 延迟启动用例向 worker 注入 150 ms 延迟，要求父进程
 在 120 ms 内返回并验证队列排空。
-Claude PreToolUse 的内部 p95 和进程端到端 p95 均须低于 100 ms。Linux 和 macOS
-发布源码检查均要求 1 MiB 入队时父进程耗时低于 100 ms。
+Claude PreToolUse 在 macOS 发布 runner 上的内部 p95 须低于 100 ms，
+进程端到端 p95 须低于 120 ms。1 MiB 入队时，
+Linux 发布 runner 上的父进程耗时须低于 100 ms，macOS 发布 runner 上须低于 200 ms。
 
 Codex prompt-seed 复用测试要求 PreToolUse 父进程在 Windows 发布 runner 上
-耗时低于 200 ms，在 Linux 和 macOS 上低于 50 ms。三个平台均校验钩子的控制响应
+耗时低于 300 ms，在 Linux 和 macOS 上低于 50 ms。三个平台均校验钩子的控制响应
 和 worker 状态。
 
 [Windows 性能工作流](../../../.github/workflows/windows-native-performance.yml)进入

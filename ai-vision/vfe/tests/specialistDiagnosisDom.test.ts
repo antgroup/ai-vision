@@ -1523,6 +1523,7 @@ test("actual DiagnoserPage scopes the personal Core model editor and blocks the 
       "@/contexts/AgentContext": {
         useAgent: () => ({
           currentAgent: { uuid: currentAgentUuid, agent_product: "Codex" },
+          agentTypes: [],
         }),
       },
       "@/contexts/SpaceContext": {
@@ -1879,6 +1880,7 @@ for (const scenario of [
         "@/contexts/AgentContext": {
           useAgent: () => ({
             currentAgent: { uuid: "agent", agent_product: "Codex" },
+            agentTypes: [],
           }),
         },
         "@/contexts/SpaceContext": {
