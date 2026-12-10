@@ -251,59 +251,57 @@ export function DiagnoserPage() {
   const detailCore = detailDto ? savedCoreVariant(detailDto) : null
 
   const categoryOptions = diagnosers.map((d) => d.categoryPath ?? [])
-  const filtered = diagnosers.filter(
+  const pathOf = (d: Diagnoser) =>
+    d.categoryPath?.length ? d.categoryPath : [""]
+  const activePath = diagnosers.some((d) =>
+    pathStartsWith(pathOf(d), selectedPath)
+  )
+    ? selectedPath
+    : []
+  const visibleDiagnosers = diagnosers.filter(
     (d) =>
+      pathStartsWith(pathOf(d), activePath) &&
       (!source || d.type === source) &&
       (!engine || d.engine === engine) &&
       (!status || d.managementStatus === status) &&
       d.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())
   )
-  const pathOf = (d: Diagnoser) =>
-    d.categoryPath?.length ? d.categoryPath : [""]
-  // A user folder named "safety" stays distinct from the legacy safety dimension.
-  const folderKeys = (d: Diagnoser, path: string[]) => [
-    (d.legacyCategoryLabelKey ? "legacy:" : "path:") + path[0],
-    ...path.slice(1),
-  ]
-  const visibleDiagnosers = filtered.filter((d) =>
-    pathStartsWith(folderKeys(d, pathOf(d)), selectedPath)
-  )
   const rootFolder: DirectoryFolder = {
     key: "all",
     label: t("diagnose.diagnoser.directoryAll"),
-    count: filtered.length,
-    selected: !selectedPath.length,
+    count: diagnosers.length,
+    selected: !activePath.length,
     onSelect: () => setSelectedPath([]),
     children: [],
   }
-  for (const d of filtered) {
+  for (const d of diagnosers) {
     let parent = rootFolder
     const path = pathOf(d)
-    const keys = folderKeys(d, path)
     for (const [index, part] of path.entries()) {
-      const prefix = keys.slice(0, index + 1)
+      const prefix = path.slice(0, index + 1)
       const children = (parent.children ??= [])
-      let node = children.find((child) => child.key === keys[index])
+      let node = children.find((child) => child.key === part)
       if (!node) {
         node = {
-          key: keys[index],
-          label: d.legacyCategoryLabelKey
-            ? t(d.legacyCategoryLabelKey)
-            : part || t("diagnose.diagnoser.management.uncategorized"),
+          key: part,
+          label: part || t("diagnose.diagnoser.management.uncategorized"),
           count: 0,
           selected:
-            prefix.length === selectedPath.length &&
-            pathStartsWith(selectedPath, prefix),
+            prefix.length === activePath.length &&
+            pathStartsWith(activePath, prefix),
           onSelect: () => setSelectedPath(prefix),
         }
         children.push(node)
+      }
+      if (index === 0 && d.legacyCategoryLabelKey) {
+        node.label = t(d.legacyCategoryLabelKey)
       }
       node.count++
       parent = node
     }
   }
   const hasFilters = !!(
-    selectedPath.length ||
+    activePath.length ||
     source ||
     engine ||
     status ||

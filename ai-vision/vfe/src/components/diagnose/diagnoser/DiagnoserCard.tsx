@@ -60,6 +60,7 @@ export function DiagnoserCard({
   const hasMenu =
     onChangeStatus ||
     (requiresLlm && onConfigModel) ||
+    onCopyDraft ||
     (isCustom && onEdit) ||
     (isCustom && onDelete)
 

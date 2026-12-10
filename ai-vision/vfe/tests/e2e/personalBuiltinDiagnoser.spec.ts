@@ -629,14 +629,17 @@ test("diagnoser directory counts and navigates categories and combines filters",
   await sourceFilter.click()
   await page.getByRole("option", { name: "自定义", exact: true }).click()
   await expect(sourceFilter).toHaveText("来源：自定义")
-  await expect(
-    directory.getByRole("button", { name: "全部诊断器 3", exact: true })
-  ).toBeVisible()
+  await expect(root).toBeVisible()
   await expect(view).toHaveCount(3)
   await statusFilter.click()
   await page.getByRole("option", { name: "未知", exact: true }).click()
   await expect(statusFilter).toHaveText("状态：未知")
   await expect(page.getByRole("heading", { name: "历史规则" })).toBeVisible()
+  await expect(view).toHaveCount(1)
+  await outcome.click()
+  await expect(outcome).toHaveAttribute("aria-current", "true")
+  await expect(view).toHaveCount(0)
+  await root.click()
   await expect(view).toHaveCount(1)
   await page.getByRole("button", { name: "清除筛选", exact: true }).click()
   await typeFilter.click()
@@ -1001,7 +1004,9 @@ test("editing only a preset directory preserves a newer status", async ({
   page,
 }) => {
   await prepareSpace(page, ["diagnosis.read", "diagnosis.manage"])
+  await page.setViewportSize({ width: 1440, height: 960 })
   const target = structuredClone(latencyRule)
+  target.spec.category = "system/原目录"
   target.spec.status = "上线"
   const writes: unknown[] = []
   await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
@@ -1020,13 +1025,20 @@ test("editing only a preset directory preserves a newer status", async ({
     })
   })
   await page.goto(routeUrl)
+  const directory = page.getByRole("navigation", { name: "分类目录" })
+  const original = directory.getByRole("button", {
+    name: "原目录 1",
+    exact: true,
+  })
+  await original.click()
+  await expect(original).toHaveAttribute("aria-current", "true")
   await page.getByRole("button", { name: "查看详情", exact: true }).click()
   const drawer = page.getByRole("dialog", { name: target.name })
   await drawer.getByRole("button", { name: "编辑分类与状态" }).click()
   const save = drawer.getByRole("button", { name: "保存", exact: true })
   await expect(save).toBeDisabled()
   target.spec.status = "下线" // Another editor takes the rule offline.
-  await drawer.getByRole("button", { name: "添加下级分类" }).click()
+  await drawer.getByRole("button", { name: "原目录", exact: true }).click()
   await page.getByRole("combobox", { name: "搜索或输入分类名称" }).fill("耗时")
   await page.getByRole("option", { name: "新建「耗时」" }).click()
   await save.click()
@@ -1035,6 +1047,16 @@ test("editing only a preset directory preserves a newer status", async ({
   ).toBeVisible()
   expect(writes).toEqual([{ spec: { category: "system/耗时" } }])
   expect(target.spec.status).toBe("下线")
+  await drawer
+    .getByRole("button", { name: uiText("zh-CN", "common.close") })
+    .click()
+  await expect(original).toHaveCount(0)
+  await expect(
+    directory.getByRole("button", { name: "全部诊断器 1" })
+  ).toHaveAttribute("aria-current", "true")
+  await expect(
+    page.getByRole("button", { name: "查看详情", exact: true })
+  ).toBeVisible()
 })
 
 for (const mode of ["rule", "llm"] as const) {
@@ -1110,7 +1132,6 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
       })
     )
     const items = [
-      ...legacy,
       {
         ...latencyRule,
         type: "custom",
@@ -1118,6 +1139,14 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
         name: "custom-path",
         spec: { category_path: ["safety", "process"] },
       },
+      {
+        ...latencyRule,
+        type: "custom",
+        uuid: "nested-system",
+        name: "nested-system",
+        spec: { category: "system/耗时" },
+      },
+      ...legacy,
     ]
     await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
       const rows = new URL(route.request().url()).pathname.endsWith(
@@ -1133,23 +1162,31 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
     const directory = page.getByRole("navigation", {
       name: uiText(language, "diagnose.diagnoser.directory"),
     })
-    const folder = (label: string) =>
-      directory.getByRole("button", { name: label + " 1", exact: true })
+    const folder = (label: string, count = 1) =>
+      directory.getByRole("button", { name: label + " " + count, exact: true })
     const labels = ["Safety", "Outcome", "Process", "System"].map((key) =>
       uiText(language, "diagnose.diagnoser.cat" + key)
     )
-    for (const label of labels) await expect(folder(label)).toBeVisible()
+    for (const label of labels.slice(1, 3))
+      await expect(folder(label)).toBeVisible()
+    await folder(labels[3], 2).click()
+    await expect(
+      page.getByRole("heading", { name: "nested-system", exact: true })
+    ).toBeVisible()
+    await expect(
+      page.getByRole("heading", { name: "legacy-system", exact: true })
+    ).toBeVisible()
     if (language === "zh-CN")
       await directory.screenshot({
         path: info.outputPath("localized-legacy-directory.png"),
       })
-    await folder(labels[0]).click()
+    await folder(labels[0], 2).click()
     await expect(
       page.getByRole("heading", { name: "legacy-safety", exact: true })
     ).toBeVisible()
     await expect(
       page.getByRole("heading", { name: "custom-path", exact: true })
-    ).toHaveCount(0)
+    ).toBeVisible()
     await folder("process").click()
     await expect(
       page.getByRole("heading", { name: "custom-path", exact: true })

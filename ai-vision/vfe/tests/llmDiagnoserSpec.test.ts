@@ -302,6 +302,25 @@ test("creating an LLM diagnoser renders only its default quality metric read-onl
 const rawSpanPrompt =
   "Judge only {{spans[0].attributes.answer}} from {{trace_id}}."
 
+test("a copy-only diagnoser card exposes its copy action", () => {
+  const { DiagnoserCard } = nativeUiHarness({
+    "@/lib/utils": { cn: () => "" },
+    "./diagnoserColors": { getDimensionTheme: () => ({}) },
+  }).load<{ DiagnoserCard: (props: Record<string, unknown>) => unknown }>(
+    "components/diagnose/diagnoser/DiagnoserCard.tsx"
+  )
+  const onCopyDraft = () => {}
+  const card = DiagnoserCard({
+    diagnoser: { type: "custom", engine: "rule", name: "Copy me" },
+    onCopyDraft,
+  })
+  assert.equal(uiElements(card, "DropdownMenuTrigger").length, 1)
+  assert.deepEqual(
+    uiElements(card, "DropdownMenuItem").map((item) => item.props.onSelect),
+    [onCopyDraft]
+  )
+})
+
 test("cards localize management status including legacy records", () => {
   for (const language of ["zh-CN", "en-US"]) {
     const i18n = createInstance()
