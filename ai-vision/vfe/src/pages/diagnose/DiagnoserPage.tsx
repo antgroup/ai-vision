@@ -64,7 +64,7 @@ import { savedCoreVariant } from "@/components/diagnose/diagnosisRunLabels"
 import {
   builtinRuleSource,
   builtinRuleThreshold,
-  canCopyBuiltinRule,
+  isManagedBuiltinRule,
   displayAgentName,
   hasBuiltinDiagnosers,
 } from "@/components/diagnose/builtinDiagnoserPolicy"
@@ -168,7 +168,6 @@ export function DiagnoserPage() {
   } | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Diagnoser | null>(null)
   const [ruleDialog, setRuleDialog] = useState<{
-    mode: "copy" | "configure"
     target: DiagnoserDTO
     displayName: string
   } | null>(null)
@@ -243,24 +242,26 @@ export function DiagnoserPage() {
     canManageDiagnosers &&
     detailDto?.space_uuid === spaceId &&
     detailDto.agent_uuid === agentUuid
-  const canCopyDetail = canManageDetail && canCopyBuiltinRule(detailDto)
+  const managedBuiltinRule = canManageDetail && isManagedBuiltinRule(detailDto)
   const copiedRule = canManageDetail && !!builtinRuleSource(detailDto.spec)
   const canConfigureDetail =
     copiedRule ||
-    (canCopyDetail && !!builtinRuleThreshold(detailDto.spec.executor))
+    (managedBuiltinRule && !!builtinRuleThreshold(detailDto.spec.executor))
   const detailCore = detailDto ? savedCoreVariant(detailDto) : null
 
   const categoryOptions = diagnosers.map((d) => d.categoryPath ?? [])
   const pathOf = (d: Diagnoser) =>
     d.categoryPath?.length ? d.categoryPath : [""]
-  const activePath = diagnosers.some((d) =>
-    pathStartsWith(pathOf(d), selectedPath)
-  )
-    ? selectedPath
-    : []
+  if (
+    selectedPath.length &&
+    diagnosersQuery.isSuccess &&
+    !diagnosers.some((d) => pathStartsWith(pathOf(d), selectedPath))
+  ) {
+    setSelectedPath([])
+  }
   const visibleDiagnosers = diagnosers.filter(
     (d) =>
-      pathStartsWith(pathOf(d), activePath) &&
+      pathStartsWith(pathOf(d), selectedPath) &&
       (!source || d.type === source) &&
       (!engine || d.engine === engine) &&
       (!status || d.managementStatus === status) &&
@@ -270,7 +271,7 @@ export function DiagnoserPage() {
     key: "all",
     label: t("diagnose.diagnoser.directoryAll"),
     count: diagnosers.length,
-    selected: !activePath.length,
+    selected: !selectedPath.length,
     onSelect: () => setSelectedPath([]),
     children: [],
   }
@@ -287,8 +288,8 @@ export function DiagnoserPage() {
           label: part || t("diagnose.diagnoser.management.uncategorized"),
           count: 0,
           selected:
-            prefix.length === activePath.length &&
-            pathStartsWith(activePath, prefix),
+            prefix.length === selectedPath.length &&
+            pathStartsWith(selectedPath, prefix),
           onSelect: () => setSelectedPath(prefix),
         }
         children.push(node)
@@ -301,7 +302,7 @@ export function DiagnoserPage() {
     }
   }
   const hasFilters = !!(
-    activePath.length ||
+    selectedPath.length ||
     source ||
     engine ||
     status ||
@@ -384,39 +385,29 @@ export function DiagnoserPage() {
     })
   }
 
-  const openRuleDialog = (mode: "copy" | "configure") => {
+  const openRuleDialog = () => {
     if (!detailDto || !detailDiagnoser) return
     setRuleDialog({
-      mode,
       target: detailDto,
       displayName: detailDiagnoser.name,
     })
   }
 
   const onRuleSaved = (row: DiagnoserDTO) => {
-    const isCopy = ruleDialog?.mode === "copy"
     queryClient.setQueryData<{ items: DiagnoserDTO[]; total: number }>(
       diagnosersQueryKey,
       (previous) => {
         const items = previous?.items ?? []
-        return items.some((item) => item.uuid === row.uuid)
-          ? {
-              items: items.map((item) => (item.uuid === row.uuid ? row : item)),
-              total: previous?.total ?? items.length,
-            }
-          : {
-              items: [...items, row],
-              total: (previous?.total ?? items.length) + 1,
-            }
+        return (
+          previous && {
+            ...previous,
+            items: items.map((item) => (item.uuid === row.uuid ? row : item)),
+          }
+        )
       }
     )
     setRuleDialog(null)
-    if (isCopy) {
-      setDetailUuid(row.uuid)
-      toast.success(t("diagnose.diagnoser.ruleManagement.copied"))
-    } else {
-      toast.success(t("diagnose.diagnoser.rule.updateSuccess"))
-    }
+    toast.success(t("diagnose.diagnoser.rule.updateSuccess"))
     void queryClient.invalidateQueries({
       queryKey: ["diagnosers", spaceId, agentUuid],
     })
@@ -704,7 +695,7 @@ export function DiagnoserPage() {
                           canEdit &&
                           dto &&
                           (dto.type === "custom" ||
-                            canCopyBuiltinRule(dto) ||
+                            isManagedBuiltinRule(dto) ||
                             savedCoreVariant(dto))
                             ? () =>
                                 setStatusTarget({ target: dto, name: d.name })
@@ -720,7 +711,6 @@ export function DiagnoserPage() {
                             ? () => {
                                 if (isCopy && dto)
                                   setRuleDialog({
-                                    mode: "configure",
                                     target: dto,
                                     displayName: d.name,
                                   })
@@ -790,7 +780,8 @@ export function DiagnoserPage() {
         version={detailDto?.version}
         spec={detailSpec}
         directorySettings={
-          canManageDetail && (canCopyDetail || copiedRule || detailCore) ? (
+          canManageDetail &&
+          (managedBuiltinRule || copiedRule || detailCore) ? (
             <DirectorySettings
               key={detailDto.uuid}
               target={detailDto}
@@ -804,10 +795,7 @@ export function DiagnoserPage() {
             ? () => openModelConfig(detailDto.uuid)
             : undefined
         }
-        onConfigure={
-          canConfigureDetail ? () => openRuleDialog("configure") : undefined
-        }
-        onCopy={canCopyDetail ? () => openRuleDialog("copy") : undefined}
+        onConfigure={canConfigureDetail ? openRuleDialog : undefined}
       />
 
       {canManageDiagnosers &&
@@ -825,7 +813,7 @@ export function DiagnoserPage() {
         ruleDialog.target.agent_uuid === agentUuid &&
         canManageDiagnosers && (
           <BuiltinRuleConfigurationDialog
-            key={`${ruleDialog.mode}:${ruleDialog.target.uuid}`}
+            key={ruleDialog.target.uuid}
             {...ruleDialog}
             onClose={() => setRuleDialog(null)}
             onSaved={onRuleSaved}

@@ -23,7 +23,7 @@ scope: Diagnoser types, modes, metric definitions, and runtime configuration sou
 | [model-reference](model-reference.md) | [diagnoser/model-reference@20261009-1945](model-reference.md#diagnoser-model-reference20261009-1945) | [diagnoser/model-reference@20261009-1945](model-reference.md#diagnoser-model-reference20261009-1945) |
 | [specialist-material-policy](specialist-material-policy.md) | [diagnoser/specialist-material-policy@20261117-1152](specialist-material-policy.md#diagnoser-specialist-material-policy20261117-1152) | [diagnoser/specialist-material-policy@20261117-1152](specialist-material-policy.md#diagnoser-specialist-material-policy20261117-1152) |
 | [trial-execution](trial-execution.md) | [diagnoser/trial-execution@20261012-2310](trial-execution.md#diagnoser-trial-execution20261012-2310) | [diagnoser/trial-execution@20261012-2310](trial-execution.md#diagnoser-trial-execution20261012-2310) |
-| [type-and-mode](type-and-mode.md) | [diagnoser/type-and-mode@20261117-1056](type-and-mode.md#diagnoser-type-and-mode20261117-1056) | [diagnoser/type-and-mode@20261117-1056](type-and-mode.md#diagnoser-type-and-mode20261117-1056) |
+| [type-and-mode](type-and-mode.md) | [diagnoser/type-and-mode@20261210-1427](type-and-mode.md#diagnoser-type-and-mode20261210-1427) | [diagnoser/type-and-mode@20261210-1427](type-and-mode.md#diagnoser-type-and-mode20261210-1427) |
 <!-- adr-index:end -->
 
 ## 相关跨对象决策

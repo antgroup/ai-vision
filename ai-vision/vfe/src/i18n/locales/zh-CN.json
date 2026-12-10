@@ -1048,15 +1048,12 @@
         "high_risk_command": "检测 Agent 是否成功执行了明确的破坏性命令或高风险操作"
       },
       "ruleManagement": {
-        "copy": "复制为自定义",
         "copyName": "{{name}}（副本）",
-        "copyDescription": "副本沿用这条预置规则的判定逻辑和当前配置，可以独立编辑。",
         "editThreshold": "编辑阈值",
         "reset": "恢复默认",
         "defaultValue": "使用默认设置",
         "percentUnit": "（%）",
         "millisecondsUnit": "（毫秒）",
-        "copied": "已创建自定义诊断器",
         "copySource": "沿用预置规则「{{name}}」的判定逻辑",
         "saving": "正在保存…"
       },

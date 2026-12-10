@@ -91,7 +91,6 @@ from agentlens.web.deps import (
 )
 from agentlens.web.schemas.common import ListResponse
 from agentlens.web.schemas.diagnoser import (
-    BuiltinRuleCopy,
     BuiltinSyncRequest,
     BuiltinSyncResponse,
     DiagnoserBulkDeleteResponse,
@@ -143,6 +142,9 @@ _DIRECTORY_FIELDS = ("category", "category_path", "status")
 
 
 def _apply_directory_fields(target: dict, changes: dict) -> None:
+    # Older rows could store null for an unset status. Explicit changes still go through validation.
+    if target.get("status") is None:
+        target.pop("status", None)
     # Legacy clients move directories by changing the slash-delimited category.
     # Echoing the existing scoring category in a full spec is not a move.
     if (
@@ -170,7 +172,8 @@ def _validate_directory_metadata(spec: dict, previous: dict | None = None) -> No
         spec.pop("category", None)
     elif not isinstance(category, str):
         raise Validation("category must be a string")
-    elif previous is None or previous.get("category") != category:
+    elif "category_path" not in spec and (previous is None or previous.get("category") != category):
+        # Only the legacy directory representation needs path normalization.
         spec["category"] = "/".join(_directory_levels("category", category.split("/")))
     if "status" in spec and spec["status"] not in ("调试中", "上线", "下线"):
         raise Validation("Invalid diagnoser management status")
@@ -330,7 +333,7 @@ def _validate_executor_spec(
 
 def _reject_rule_source(spec: dict[str, Any]) -> None:
     if BUILTIN_RULE_SOURCE in spec:
-        raise Validation("builtin_rule_source is set only by the builtin Rule copy endpoint")
+        raise Validation("builtin_rule_source is reserved for existing managed Rule copies")
 
 
 def _apply_rule_thresholds(spec: dict[str, Any], requested_spec: dict[str, Any]) -> None:
@@ -477,65 +480,6 @@ def create_diagnoser(
     except IntegrityError as e:
         raise Conflict(f"diagnoser {payload.name!r} already exists in this space") from e
     return _out(d)
-
-
-@router.post(
-    "/diagnoser/{uuid}/copy", status_code=status.HTTP_201_CREATED, response_model=DiagnoserOut
-)
-def copy_builtin_rule(uuid: str, payload: BuiltinRuleCopy, table: TableDep) -> DiagnoserOut:
-    source = table.get_by_uuid_for_update(uuid)
-    scope = payload.space_uuid, payload.agent_uuid
-    if (
-        source is None
-        or not is_concrete_scope(*scope)
-        or (source.space_uuid, source.agent_uuid) != scope
-    ):
-        raise NotFound(f"diagnoser {uuid!r} not found")
-    executor = source.spec.get("executor")
-    definition = BuiltinRuleRegistry.get(executor) if isinstance(executor, str) else None
-    if (
-        source.type != DiagnoserType.BUILTIN
-        or source.mode != DiagnoserMode.RULE
-        or definition is None
-        or definition.scenario not in _COMMON_BUILTIN_SCENARIOS
-        or source.spec.get("scenario") != definition.scenario
-        or source.version != definition.version
-        or is_retired_builtin(source.type, source.spec)
-    ):
-        raise Validation("only a current managed Common/Coding Rule can be copied")
-    validate_current_managed_rules([source])
-    spec = copy.deepcopy(
-        {
-            key: source.spec[key]
-            for key in {
-                *definition.to_builtin_definition()["spec"],
-                *_RULE_THRESHOLD_EXECUTORS,
-                "category_path",
-            }
-            if key in source.spec
-        }
-    )
-    spec["status"] = "调试中"
-    _validate_directory_metadata(spec)
-    spec[BUILTIN_RULE_SOURCE] = {"key": definition.key, "version": source.version}
-    now = datetime.now()
-    copied = replace(
-        source,
-        uuid=new_diagnoser_uuid(),
-        name=payload.name,
-        type=DiagnoserType.CUSTOM,
-        spec=spec,
-        gmt_create=now,
-        gmt_modified=now,
-        creator=payload.creator,
-        modifier=payload.modifier,
-    )
-    try:
-        table.insert(copied)
-    except IntegrityError as exc:
-        table.rollback()
-        raise Conflict(f"diagnoser {payload.name!r} already exists in this scope") from exc
-    return _out(copied)
 
 
 @router.get("/diagnoser/available-vars")
@@ -900,6 +844,10 @@ def _sync_builtin(
         # current contract. New provisioning only manages the target type.
         if ensure_only or existing.type != diagnoser_type:
             return existing, "unchanged"
+        # Management and runtime settings may have changed since the identity lookup.
+        existing = table.get_by_uuid_for_update(existing.uuid)
+        if existing is None:
+            raise Conflict("builtin disappeared during sync; retry")
         _apply_directory_fields(new_spec, existing.spec)
         if mode == DiagnoserMode.LLM:
             existing_enable_thinking = existing.spec.get("enable_thinking")

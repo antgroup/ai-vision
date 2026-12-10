@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
 from agentlens.domain.enums import (
     DatasetType,
@@ -34,14 +34,6 @@ class DiagnoserUpdate(BaseModel):
     description: str | None = None
     spec: dict[str, Any] | None = None
     version: str | None = None
-
-
-class BuiltinRuleCopy(ResourceScopeCreate):
-    creator: str | None = Field(None, max_length=64)
-    modifier: str | None = Field(None, max_length=64)
-    model_config = ConfigDict(extra="forbid")
-
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 
 
 class BuiltinSyncRequest(ResourceScopeCreate):

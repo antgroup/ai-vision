@@ -152,12 +152,23 @@ test("a personal-space preset exposes its active rule details on a narrow screen
   expect(diagnoseRequests.every(({ method }) => method === "GET")).toBe(true)
 })
 
-test("a personal-space manager can restore a threshold and copy its rule", async ({
+test("a manager can configure a preset and open a previously saved rule copy", async ({
   page,
 }, info) => {
   await prepareSpace(page, ["diagnosis.read", "diagnosis.manage"])
   let preset = structuredClone(latencyRule)
-  let copy: DiagnoserDTO | undefined
+  const copyName = "我的耗时诊断"
+  const copy: DiagnoserDTO = {
+    ...structuredClone(preset),
+    uuid: "legacy-custom-latency",
+    type: "custom",
+    name: copyName,
+    spec: {
+      ...preset.spec,
+      latency_budget_ms: 2500,
+      builtin_rule_source: { key: "total_latency", version: "3.0.0" },
+    },
+  }
   const writes: { method: string; agent: string | null; body: unknown }[] = []
   await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
     const request = route.request()
@@ -172,26 +183,7 @@ test("a personal-space manager can restore a threshold and copy its rule", async
       else preset.spec.latency_budget_ms = body.spec.latency_budget_ms
       return route.fulfill({ json: { code: 0, data: preset } })
     }
-    if (method === "POST" && url.pathname.endsWith("/copy")) {
-      const body = request.postDataJSON()
-      writes.push({ method, agent: url.searchParams.get("agent_uuid"), body })
-      copy = {
-        ...preset,
-        uuid: "custom-latency-rule",
-        type: "custom",
-        name: body.name,
-        spec: {
-          ...preset.spec,
-          builtin_rule_source: { key: "total_latency", version: "3.0.0" },
-        },
-      }
-      return route.fulfill({ json: { code: 0, data: copy } })
-    }
-    const items = url.pathname.endsWith("/diagnosers")
-      ? copy
-        ? [preset, copy]
-        : [preset]
-      : []
+    const items = url.pathname.endsWith("/diagnosers") ? [preset, copy] : []
     return route.fulfill({
       json: { code: 0, data: { items, total: items.length } },
     })
@@ -200,7 +192,10 @@ test("a personal-space manager can restore a threshold and copy its rule", async
   await page.goto(routeUrl)
   const create = page.getByRole("button", { name: "新建诊断器", exact: true })
   await expect(create).toBeEnabled()
-  await page.getByRole("button", { name: "查看详情", exact: true }).click()
+  await page.getByRole("button", { name: preset.name + "的操作" }).click()
+  await expect(page.getByRole("menuitem", { name: /复制/ })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await page.getByRole("heading", { name: preset.name, exact: true }).click()
   const presetDrawer = page.getByRole("dialog", {
     name: preset.name,
     exact: true,
@@ -220,13 +215,13 @@ test("a personal-space manager can restore a threshold and copy its rule", async
   })
   await settings.getByRole("button", { name: "保存", exact: true }).click()
   await expect(presetDrawer.getByText("2,500 毫秒")).toBeVisible()
-  await presetDrawer.getByRole("button", { name: "复制为自定义" }).click()
-  const copyDialog = page.getByRole("dialog", { name: "复制为自定义" })
-  const copyName = "我的耗时诊断"
-  await copyDialog.getByRole("textbox", { name: "名称" }).fill(copyName)
-  await copyDialog
-    .getByRole("button", { name: "复制为自定义", exact: true })
+  await expect(presetDrawer.getByRole("button", { name: /复制/ })).toHaveCount(
+    0
+  )
+  await presetDrawer
+    .getByRole("button", { name: uiText("zh-CN", "common.close") })
     .click()
+  await page.getByRole("heading", { name: copyName, exact: true }).click()
   const copyDrawer = page.getByRole("dialog", { name: copyName, exact: true })
   await expect(copyDrawer.getByText("2,500 毫秒")).toBeVisible()
   await expect(
@@ -253,7 +248,6 @@ test("a personal-space manager can restore a threshold and copy its rule", async
       agent: "agent",
       body: { spec: { latency_budget_ms: 2500 } },
     },
-    { method: "POST", agent: "agent", body: { name: copyName } },
   ])
 })
 
@@ -1006,6 +1000,13 @@ test("editing only a preset directory preserves a newer status", async ({
   const target = structuredClone(latencyRule)
   target.spec.category_path = ["system", "原目录"]
   target.spec.status = "上线"
+  const other = {
+    ...latencyRule,
+    uuid: "other-rule",
+    name: "其他诊断器",
+    type: "custom",
+    spec: { category_path: ["Other"], metrics: [{ name: "quality" }] },
+  }
   const writes: unknown[] = []
   await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
     const req = route.request()
@@ -1016,7 +1017,7 @@ test("editing only a preset directory preserves a newer status", async ({
       return route.fulfill({ json: { code: 0, data: target } })
     }
     const items = new URL(req.url()).pathname.endsWith("/diagnosers")
-      ? [target]
+      ? [target, other]
       : []
     return route.fulfill({
       json: { code: 0, data: { items, total: items.length } },
@@ -1055,11 +1056,33 @@ test("editing only a preset directory preserves a newer status", async ({
     .click()
   await expect(original).toHaveCount(0)
   await expect(
-    directory.getByRole("button", { name: "全部诊断器 1" })
+    directory.getByRole("button", { name: "全部诊断器 2" })
   ).toHaveAttribute("aria-current", "true")
+  const otherCard = page.getByRole("heading", { name: other.name })
+  await expect(otherCard).toBeVisible()
+
+  // Moving the rule back recreates the folder after the selection fell back to All.
+  await page.getByRole("heading", { name: target.name }).click()
+  await drawer.getByRole("button", { name: "编辑分类与状态" }).click()
+  await drawer
+    .getByRole("button", { name: "耗时/Latency", exact: true })
+    .click()
+  await page
+    .getByRole("combobox", { name: "搜索或输入分类名称" })
+    .fill("原目录")
+  await page.getByRole("option", { name: "新建「原目录」" }).click()
+  await save.click()
   await expect(
-    page.getByRole("button", { name: "查看详情", exact: true })
+    drawer.getByRole("button", { name: "编辑分类与状态" })
   ).toBeVisible()
+  await drawer
+    .getByRole("button", { name: uiText("zh-CN", "common.close") })
+    .click()
+  await expect(original).toBeVisible()
+  await expect(otherCard).toBeVisible()
+  await expect(
+    directory.getByRole("button", { name: "全部诊断器 2" })
+  ).toHaveAttribute("aria-current", "true")
 })
 
 for (const mode of ["rule", "llm"] as const) {

@@ -86,19 +86,6 @@ export async function updateDiagnoser(
   return res.data
 }
 
-export async function copyBuiltinDiagnoser(
-  spaceId: string,
-  agentUuid: string,
-  uuid: string,
-  name: string
-): Promise<DiagnoserDTO> {
-  const res = await api.post<Envelope<DiagnoserDTO>>(
-    `${base(spaceId)}/diagnosers/${uuid}/copy?agent_uuid=${encodeURIComponent(agentUuid)}`,
-    { name }
-  )
-  return res.data
-}
-
 export async function deleteDiagnoser(
   spaceId: string,
   uuid: string,

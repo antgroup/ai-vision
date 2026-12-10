@@ -1027,15 +1027,12 @@
         "user_interruption": "エージェントのセッションがユーザーに中断されずに完了したか確認します"
       },
       "ruleManagement": {
-        "copy": "カスタムとして複製",
         "copyName": "{{name}}（複製）",
-        "copyDescription": "複製はプリセットの判定ロジックと現在の設定を引き継ぎ、個別に編集できます。",
         "editThreshold": "しきい値を編集",
         "reset": "既定値に戻す",
         "defaultValue": "既定値を使用",
         "percentUnit": "（%）",
         "millisecondsUnit": "（ミリ秒）",
-        "copied": "カスタム診断器を作成しました",
         "copySource": "プリセット「{{name}}」の判定ロジックを使用します",
         "saving": "保存中…"
       },

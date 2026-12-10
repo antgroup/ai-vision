@@ -37,6 +37,7 @@ scope: Shared HTTP contracts across resources; resource-specific APIs belong to 
 | Diagnoser → HTTP API | [diagnoser/specialist-material-policy@20261117-1152](../diagnoser/specialist-material-policy.md#diagnoser-specialist-material-policy20261117-1152) | Specialist configuration, evidence, and seven executable checks |
 | Diagnoser → HTTP API | [diagnoser/type-and-mode@20260823-0234](../diagnoser/type-and-mode.md#diagnoser-type-and-mode20260823-0234) | 以 type、mode 与系统 Executor key 定位执行能力 |
 | Diagnoser → HTTP API | [diagnoser/type-and-mode@20261117-1056](../diagnoser/type-and-mode.md#diagnoser-type-and-mode20261117-1056) | Preserve builtin Rule execution when creating a custom copy |
+| Diagnoser → HTTP API | [diagnoser/type-and-mode@20261210-1427](../diagnoser/type-and-mode.md#diagnoser-type-and-mode20261210-1427) | Limit copying to user-authored diagnosers |
 | Diagnosis Record → HTTP API | [diagnosis-record/query-contract@20260823-0234](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20260823-0234) | 按逻辑记录去重并统一列表与详情职责 |
 | Diagnosis Record → HTTP API | [diagnosis-record/query-contract@20260823-1933](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20260823-1933) | 以派生列表属性和最小 Metric body 查询记录 |
 | Diagnosis Record → HTTP API | [diagnosis-record/query-contract@20260823-2329](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20260823-2329) | 临时兼容旧 body 的最小 Metric 查询合同 |

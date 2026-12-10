@@ -36,6 +36,7 @@ scope: Lifecycle, attempt ownership, and retention of one task execution
 | Diagnoser → Task | [diagnoser/specialist-material-policy@20261010-0350](../diagnoser/specialist-material-policy.md#diagnoser-specialist-material-policy20261010-0350) | 五项可选专项的有限政策、真实材料与裁决范围 |
 | Diagnoser → Task | [diagnoser/specialist-material-policy@20261117-1152](../diagnoser/specialist-material-policy.md#diagnoser-specialist-material-policy20261117-1152) | Specialist configuration, evidence, and seven executable checks |
 | Diagnoser → Task | [diagnoser/type-and-mode@20261117-1056](../diagnoser/type-and-mode.md#diagnoser-type-and-mode20261117-1056) | Preserve builtin Rule execution when creating a custom copy |
+| Diagnoser → Task | [diagnoser/type-and-mode@20261210-1427](../diagnoser/type-and-mode.md#diagnoser-type-and-mode20261210-1427) | Limit copying to user-authored diagnosers |
 | Executor → Task | [executor/sandbox-backend@20261103-1505](../executor/sandbox-backend.md#executor-sandbox-backend20261103-1505) | Enhanced Python runtime on the existing sandbox backend |
 | Job → Task | [job/quick-request-receipt@20261009-2200](../job/quick-request-receipt.md#job-quick-request-receipt20261009-2200) | 可信 quick Job 永久保留原 Task 身份 |
 | Job → Task | [job/retirement-migration@20261010-0350](../job/retirement-migration.md#job-retirement-migration20261010-0350) | 退役资源迁移遵守授权、排空与回读边界 |
@@ -61,6 +62,7 @@ scope: Lifecycle, attempt ownership, and retention of one task execution
 | Diagnoser ↔ Task | [diagnoser/specialist-material-policy@20261010-0350](../diagnoser/specialist-material-policy.md#diagnoser-specialist-material-policy20261010-0350) | 五项可选专项的有限政策、真实材料与裁决范围 |
 | Diagnoser ↔ Task | [diagnoser/specialist-material-policy@20261117-1152](../diagnoser/specialist-material-policy.md#diagnoser-specialist-material-policy20261117-1152) | Specialist configuration, evidence, and seven executable checks |
 | Diagnoser ↔ Task | [diagnoser/type-and-mode@20261117-1056](../diagnoser/type-and-mode.md#diagnoser-type-and-mode20261117-1056) | Preserve builtin Rule execution when creating a custom copy |
+| Diagnoser ↔ Task | [diagnoser/type-and-mode@20261210-1427](../diagnoser/type-and-mode.md#diagnoser-type-and-mode20261210-1427) | Limit copying to user-authored diagnosers |
 | Executor ↔ Task | [executor/sandbox-backend@20261103-1505](../executor/sandbox-backend.md#executor-sandbox-backend20261103-1505) | Enhanced Python runtime on the existing sandbox backend |
 | Job ↔ Task | [job/quick-request-receipt@20261009-2200](../job/quick-request-receipt.md#job-quick-request-receipt20261009-2200) | 可信 quick Job 永久保留原 Task 身份 |
 | Job ↔ Task | [job/retirement-migration@20261010-0350](../job/retirement-migration.md#job-retirement-migration20261010-0350) | 退役资源迁移遵守授权、排空与回读边界 |

@@ -11,7 +11,6 @@ from apps.core.views import (
     DiagnoseJobDetailView,
     DiagnoseJobListView,
     DiagnoseJobTriggerView,
-    DiagnoserCopyView,
     DiagnoserDetailView,
     DiagnoseRecordDetailView,
     DiagnoseRecordFeedbackView,
@@ -155,11 +154,6 @@ urlpatterns = [
         "v1/spaces/<str:space_id>/diagnose/diagnosers/<str:diagnoser_uuid>",
         DiagnoserDetailView.as_view(),
         name="diagnose_diagnoser_detail",
-    ),
-    path(
-        "v1/spaces/<str:space_id>/diagnose/diagnosers/<str:diagnoser_uuid>/copy",
-        DiagnoserCopyView.as_view(),
-        name="diagnose_diagnoser_copy",
     ),
     path(
         "v1/spaces/<str:space_id>/diagnose/jobs",
