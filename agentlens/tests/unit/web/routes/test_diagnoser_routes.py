@@ -1571,6 +1571,25 @@ def test_retired_sync_api_removed_and_active_sync_keeps_common_coding(client):
     assert {d["uuid"] for d in second.json()["diagnosers"]} == {d["uuid"] for d in rows}
 
 
+@pytest.mark.parametrize("family", ["common", "core"])
+def test_builtin_resync_normalizes_legacy_null_status(cleanup_client, family):
+    client, table = cleanup_client
+    url = f"/api/v1/diagnosers/sync-{family}-builtins"
+    scope = {"space_uuid": "space", "agent_uuid": "agent"}
+    initial = client.post(url, json=scope)
+    assert initial.status_code == 200, initial.text
+    uuid = initial.json()["diagnosers"][0]["uuid"]
+    table.get_by_uuid(uuid).spec.update(status=None, category_path=["Ops"])
+
+    synced = client.post(url, json=scope)
+    assert synced.status_code == 200, synced.text
+    assert synced.json()["updated"] == 1
+    saved = client.get(f"/api/v1/diagnoser/{uuid}").json()["spec"]
+    assert "status" not in saved
+    assert saved["category_path"] == ["Ops"]
+    assert client.post(url, json=scope).json()["updated"] == 0
+
+
 @pytest.mark.parametrize("name", ["文本回应检查", "实际交付检查", "执行声明核对", "资料支持检查"])
 def test_core_resync_preserves_model_connection_uuid_and_temperature(client, name):
     space_uuid = "core-resync-space"

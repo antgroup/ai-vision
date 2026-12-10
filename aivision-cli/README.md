@@ -38,6 +38,8 @@ Unstamped developer builds report `dev`.
 
 ## Install on Linux or macOS
 
+On macOS, the CLI requires macOS 12 Monterey or later.
+
 Use the versioned [AI Vision Release](https://github.com/antgroup/ai-vision/releases)
 that matches your deployment. Download its `install-aiv.sh` and check its
 SHA-256 against the `install-aiv.sh` entry in that release's `SHA256SUMS`.

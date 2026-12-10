@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import type { DiagnoserDTO } from "../../src/components/diagnose/types"
 import { mcpPage, prepare, uiText } from "./traceLabs.fixtures"
 
 const language = "en-US"
@@ -276,6 +277,49 @@ for (const { path, endpoints, emptyStateKey } of [
     expect(unexpected).toEqual([])
   })
 }
+
+test("the missing built-ins notice names the selected Langfuse project", async ({
+  page,
+}, info) => {
+  const { unexpected } = await fixture(page)
+  await page.route("**/diagnose/diagnosers?**", (route) => {
+    const uuid = new URL(route.request().url()).searchParams.get("agent_uuid")
+    const isBilling = uuid === billing.uuid
+    const rule: DiagnoserDTO = {
+      uuid: isBilling ? "billing-check" : "support-check",
+      agent_uuid: isBilling ? billing.uuid : support.uuid,
+      space_uuid: "space-a",
+      type: isBilling ? "custom" : "builtin",
+      mode: "rule",
+      name: isBilling ? "Billing check" : "Support check",
+      description: "",
+      spec: {},
+      version: "1.0.0",
+      gmt_create: "2026-12-01T09:00:00Z",
+      gmt_modified: "2026-12-01T09:00:00Z",
+      creator: null,
+      modifier: null,
+    }
+    return route.fulfill({
+      json: { code: 0, data: { items: [rule], total: 1 } },
+    })
+  })
+
+  await page.goto(`/diagnosers?spaceId=space-a&agent_uuid=${billing.uuid}`)
+  const notice = page
+    .getByRole("alert")
+    .filter({ hasText: "No built-in diagnosers" })
+  await expect(page.getByText("Billing check", { exact: true })).toBeVisible()
+  await expect(notice).toHaveText(
+    "No built-in diagnosers are currently visible for Billing Assistant."
+  )
+  await page.screenshot({ path: info.outputPath("billing-notice.png") })
+
+  await selectAgent(page, support.custom_name)
+  await expect(page.getByText("Support check", { exact: true })).toBeVisible()
+  await expect(notice).toHaveCount(0)
+  expect(unexpected).toEqual([])
+})
 
 test("Langfuse falls back to its instance or catalog label and Eino keeps its catalog label", async ({
   page,

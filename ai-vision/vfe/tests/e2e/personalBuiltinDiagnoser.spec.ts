@@ -430,6 +430,66 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
   })
 }
 
+test("Pi notices follow the returned diagnosers and jobs", async ({
+  page,
+}, info) => {
+  await prepareSpace(page, ["diagnosis.read"])
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await page.route("**/api/v2/spaces/space-a/agents", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          agents: [
+            {
+              uuid: "agent",
+              agent_name: "Pi",
+              agent_product: "Pi",
+              runtime_type: "pi",
+              category: "agent",
+            },
+          ],
+          agent_types: [],
+        },
+      },
+    })
+  )
+  let items = [latencyRule]
+  await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
+    const path = new URL(route.request().url()).pathname
+    const rows = path.endsWith("/diagnosers")
+      ? items
+      : path.endsWith("/jobs")
+        ? [schedule]
+        : []
+    return route.fulfill({
+      json: { code: 0, data: { items: rows, total: rows.length } },
+    })
+  })
+  await page.goto("/diagnosers?spaceId=space-a&agent=Pi&agent_uuid=agent")
+  await expect(
+    page.getByRole("heading", { name: latencyRule.name })
+  ).toBeVisible()
+  const noBuiltins = page.getByText(/暂未内置诊断器|暂无可见的平台内置诊断器/)
+  await expect(noBuiltins).toHaveCount(0)
+  await page.screenshot({
+    path: info.outputPath("pi-builtins.png"),
+    animations: "disabled",
+  })
+  items = [{ ...latencyRule, type: "custom", name: "Pi custom rule" }]
+  await page.reload()
+  await expect(
+    page.getByRole("heading", { name: "Pi custom rule" })
+  ).toBeVisible()
+  await expect(noBuiltins).toHaveText("「Pi」当前暂无可见的平台内置诊断器。")
+  await page.goto("/diagnose-jobs?spaceId=space-a&agent=Pi&agent_uuid=agent")
+  await expect(page.getByText(schedule.name, { exact: true })).toBeVisible()
+  await expect(
+    page.getByText(uiText("zh-CN", "diagnose.job.personalScheduleHint"))
+  ).toBeVisible()
+  await expect(noBuiltins).toHaveCount(0)
+})
+
 test("the personal schedule notice follows an enabled managed job across result-page changes", async ({
   page,
 }, info) => {

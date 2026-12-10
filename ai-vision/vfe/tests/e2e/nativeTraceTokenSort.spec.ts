@@ -7,7 +7,7 @@ const records = [
   { id: "old-slow", tokens: 4000, ms: 7500 },
   { id: "new-moderate", tokens: 2000, ms: 2500 },
   { id: "new-short", tokens: 1800, ms: 800 },
-  { id: "no-usage", tokens: null, ms: 9000 },
+  { id: "no-usage", name: "no-usage display name", tokens: null, ms: 9000 },
 ]
 type Predicate = { field: string; op: string; value: number | string }
 type TraceRequest = {
@@ -95,7 +95,7 @@ for (const [language, width] of [
         )
         .map((record) => ({
           trace_id: record.id,
-          name: record.id,
+          name: record.name ?? record.id,
           span_count: 2,
           status_code: 1,
           start_time_unix_nano: "2026-11-13T00:00:00.000Z",
@@ -139,6 +139,22 @@ for (const [language, width] of [
       page.getByRole("row").filter({ hasText: name })
     await page.goto(`/trace?${query}`)
     await expect(row("no-usage")).toBeVisible()
+
+    if (width === 1440) {
+      const nameHeader = page.getByRole("columnheader", {
+        name: label("traceLabels.name"),
+        exact: true,
+      })
+      await expect(nameHeader).toBeVisible()
+      await expect(nameHeader.getByRole("button")).toHaveCount(0)
+      await expect(
+        row("no-usage").getByRole("cell", {
+          name: "no-usage display name",
+          exact: true,
+        })
+      ).toBeVisible()
+      expect(requests.at(-1)?.orderBy).toBe("start_time_unix_nano.desc")
+    }
 
     const tokens = page.getByRole("button", {
       name: label("sessionFilters.tokens"),

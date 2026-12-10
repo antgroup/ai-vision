@@ -270,6 +270,7 @@ async function fixture(
           AgentProvider: pass,
           useAgent: () => ({
             currentAgent: { uuid: "agent-a", agent_product: "Codex" },
+            agentTypes: [],
           }),
         }
       if (name === "@/contexts/TimeFilterContext")

@@ -976,7 +976,7 @@
       "emptyNoMatch": "No matching diagnosers",
       "modelConfigDesc": "Configure an LLM model for \"{{name}}\"; the diagnoser can be enabled once configured.",
       "createDesc": "Custom diagnosers can be created and enabled directly in-page",
-      "unsupportedBanner": "No built-in diagnosers for \"{{agent}}\"; no default diagnosis job is provided for this channel.",
+      "noBuiltinDiagnosers": "No built-in diagnosers are currently visible for {{agent}}.",
       "personalCreateDisabled": "Custom diagnosers are unavailable in personal spaces. Switch to a team space.",
       "createPermissionDenied": "You do not have permission to create diagnosers.",
       "recentSection": "Recent Diagnoses",
@@ -1287,7 +1287,6 @@
         "search": "Search diagnoser names",
         "statusHelp": "Status is a management label only. It does not affect trial runs, task execution, or scheduling.",
         "filterSelection": "{{label}}: {{value}}",
-        "level": "Category level {{count}}",
         "addLevel": "Add subcategory",
         "online": "Online",
         "actions": "Actions for {{name}}",
@@ -1307,7 +1306,6 @@
         "removeLevel": "Remove last level",
         "all": "All"
       },
-      "filters": "Filters",
       "directoryAll": "All diagnosers"
     },
     "job": {
@@ -1499,7 +1497,6 @@
       "noJobsDescReadonly": "Please contact the administrator to configure Jobs",
       "noDatasetsDesc": "No Datasets available",
       "emptyTitle": "No diagnosis jobs",
-      "unsupportedBanner": "No built-in diagnosers for \"{{agent}}\"; no default diagnosis job is provided for this channel.",
       "createCta": "Create Job",
       "statusFilterLabel": "Status: ",
       "noMatch": "No matching jobs",

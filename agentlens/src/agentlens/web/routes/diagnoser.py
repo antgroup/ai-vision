@@ -813,6 +813,7 @@ _MANAGED_SPEC_KEYS = (
     "prompt_version",
     "metric_key",
     "category",
+    "status",
     "label",
     "weight",
     "sampling",
@@ -917,6 +918,8 @@ def _sync_builtin(
         if existing is None:
             raise Conflict("builtin disappeared during sync; retry")
         _apply_directory_fields(new_spec, existing.spec)
+        if new_spec.get("status") is None:
+            new_spec.pop("status", None)
         if mode == DiagnoserMode.LLM:
             existing_enable_thinking = existing.spec.get("enable_thinking")
             if "enable_thinking" in existing.spec and (

@@ -979,7 +979,7 @@
       "filterScenario": "业务场景",
       "clearFilter": "清除筛选",
       "emptyNoMatch": "没有匹配的诊断器",
-      "unsupportedBanner": "「{{agent}}」暂未内置诊断器，暂不提供默认诊断任务",
+      "noBuiltinDiagnosers": "「{{agent}}」当前暂无可见的平台内置诊断器。",
       "personalCreateDisabled": "个人空间不支持新增诊断器，请切换到团队空间",
       "createPermissionDenied": "当前成员没有新增诊断器的权限",
       "createTab": {
@@ -1279,7 +1279,6 @@
         "search": "搜索诊断器名称",
         "statusHelp": "仅作管理标记，不影响试跑、任务执行或调度。",
         "filterSelection": "{{label}}：{{value}}",
-        "level": "第{{count}}级分类",
         "addLevel": "添加下级分类",
         "online": "已上线",
         "actions": "{{name}}的操作",
@@ -1299,7 +1298,6 @@
         "removeLevel": "移除末级分类",
         "all": "全部"
       },
-      "filters": "筛选条件",
       "directoryAll": "全部诊断器"
     },
     "job": {
@@ -1491,7 +1489,6 @@
       "deleteDesc": "删除诊断任务后无法恢复，其全部执行记录也将删除，相关数据将无法查看。",
       "deleteSuccess": "诊断任务已删除",
       "emptyTitle": "暂无诊断任务",
-      "unsupportedBanner": "「{{agent}}」暂未内置诊断器，暂不提供默认诊断任务",
       "createCta": "创建诊断任务",
       "statusFilterLabel": "状态：",
       "noMatch": "没有匹配的诊断任务",

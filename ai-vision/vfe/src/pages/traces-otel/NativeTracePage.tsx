@@ -81,7 +81,7 @@ import { TraceRowDensityToggle } from "@/pages/traces-lf/TraceRowDensityToggle"
 import type { TraceRowDensity } from "@/pages/traces-lf/TraceRowDensityToggle"
 
 type TraceViewMode = "trace" | "session"
-type SortField = "timestamp" | "name" | "total_tokens" | "duration_ms"
+type SortField = "timestamp" | "total_tokens" | "duration_ms"
 type SortOrder = "asc" | "desc"
 type ContentSearchErrorKind = "configuration" | "request"
 
@@ -162,7 +162,6 @@ const TRACE_ROW_DENSITY_CONFIG: Record<
 
 const SORTABLE_COLUMNS: Record<string, SortField | undefined> = {
   Timestamp: "timestamp",
-  Name: "name",
   Usage: "total_tokens",
   Latency: "duration_ms",
 }
@@ -568,10 +567,8 @@ export default function NativeTracePage({
   ])
 
   const serverSortField =
-    sortField === "timestamp" || sortField === "name"
-      ? "start_time_unix_nano"
-      : sortField
-  const serverOrderBy = `${serverSortField}.${sortField === "name" ? "desc" : sortOrder}`
+    sortField === "timestamp" ? "start_time_unix_nano" : sortField
+  const serverOrderBy = `${serverSortField}.${sortOrder}`
 
   const listWindow: TraceListWindow = [fromTimestamp, toTimestamp, refreshTick]
   const timeSelectionKey = listRefresh?.timeSelectionKey ?? pageTimeKey
@@ -1123,16 +1120,6 @@ export default function NativeTracePage({
     [rawSessions, sessionIoMap]
   )
 
-  const sortedTraces = useMemo(() => {
-    if (sortField !== "name") return traces
-    const sorted = [...traces]
-    sorted.sort((a, b) => {
-      const comparison = (a.name ?? "").localeCompare(b.name ?? "")
-      return sortOrder === "asc" ? comparison : -comparison
-    })
-    return sorted
-  }, [traces, sortField, sortOrder])
-
   const openListTrace = (trace: NativeTraceListItem) => {
     // Pin the window that produced this row, even during a rolling refresh.
     const bounds = { from: rowWindowFrom, to: rowWindowTo }
@@ -1198,12 +1185,7 @@ export default function NativeTracePage({
       setSortField(field)
       setSortOrder("desc")
     }
-    if (
-      field !== "name" ||
-      sortField === "total_tokens" ||
-      sortField === "duration_ms"
-    )
-      setPage(1)
+    setPage(1)
   }
 
   const sortOptions = [
@@ -1231,8 +1213,7 @@ export default function NativeTracePage({
   const activeMeta = view === "trace" ? meta : sessionMeta
   const activeListLoading = view === "trace" ? isLoading : sessionsLoading
   const activeListError = view === "trace" ? tracesError : sessionsError
-  const activeRowCount =
-    view === "trace" ? sortedTraces.length : sessions.length
+  const activeRowCount = view === "trace" ? traces.length : sessions.length
   // Same-selection placeholder data retains pagination metadata only.
   const hasPaginationMeta =
     !!activeMeta &&
@@ -1520,9 +1501,7 @@ export default function NativeTracePage({
                   <select
                     aria-label={t("traceFilters.sort")}
                     className="h-8 max-w-full rounded-md border border-input bg-background px-2 text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:hidden"
-                    value={
-                      sortField === "name" ? "" : `${sortField}.${sortOrder}`
-                    }
+                    value={`${sortField}.${sortOrder}`}
                     onChange={(event) => {
                       const [field, direction] = event.target.value.split(".")
                       setSortField(field as SortField)
@@ -1530,11 +1509,6 @@ export default function NativeTracePage({
                       setPage(1)
                     }}
                   >
-                    {sortField === "name" && (
-                      <option value="" disabled>
-                        {t("traceFilters.sort")}
-                      </option>
-                    )}
                     {sortOptions.flatMap(([field, label]) =>
                       (["desc", "asc"] as const).map((direction) => (
                         <option
@@ -1730,14 +1704,14 @@ export default function NativeTracePage({
                   <Skeleton key={i} className="h-10 w-full" />
                 ))}
               </div>
-            ) : sortedTraces.length === 0 ? (
+            ) : traces.length === 0 ? (
               hasActiveContentSearch ? (
                 <div className="flex min-h-72 flex-col items-center justify-center gap-3 px-6 text-center">
                   <p className="sr-only" role="status" aria-live="polite">
                     {t("traceSearch.completed", {
                       type: activeContentSearchType,
                       keyword: traceSearch.keyword,
-                      count: meta?.totalItems ?? sortedTraces.length,
+                      count: meta?.totalItems ?? traces.length,
                     })}
                   </p>
                   <div className="flex size-12 items-center justify-center rounded-full bg-muted">
@@ -1895,7 +1869,7 @@ export default function NativeTracePage({
                       </tr>
                     </thead>
                     <tbody>
-                      {sortedTraces.map((trace) => {
+                      {traces.map((trace) => {
                         const traceId = trace.trace_id
                         return (
                           <TraceRow

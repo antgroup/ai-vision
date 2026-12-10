@@ -860,9 +860,11 @@ test("custom Rule editing displays a category path and preserves its legacy scen
         updateDiagnoser: async (
           _space: string,
           _id: string,
-          value: Record<string, unknown>
+          value: Record<string, unknown>,
+          _agent: string,
+          initial: { spec: Record<string, unknown> }
         ) => {
-          calls.push(value)
+          calls.push({ spec: value.spec, initialSpec: initial.spec })
         },
       },
       "./LazyCodeMirrorEditor": { LazyCodeMirrorEditor: blank },
@@ -894,7 +896,8 @@ test("custom Rule editing displays a category path and preserves its legacy scen
       await tick()
     })
     assert.equal(calls.length, 1)
-    assert.deepEqual(calls[0].spec, original.spec)
+    const expected = { ...original.spec, category_path: ["process"] }
+    assert.deepEqual(calls[0], { spec: expected, initialSpec: expected })
     assert.deepEqual(editing, original)
   } finally {
     await page.close()
@@ -1526,6 +1529,7 @@ test("actual DiagnoserPage scopes the personal Core model editor and blocks the 
       "@/contexts/AgentContext": {
         useAgent: () => ({
           currentAgent: { uuid: currentAgentUuid, agent_product: "Codex" },
+          agentTypes: [],
         }),
       },
       "@/contexts/SpaceContext": {
@@ -1882,6 +1886,7 @@ for (const scenario of [
         "@/contexts/AgentContext": {
           useAgent: () => ({
             currentAgent: { uuid: "agent", agent_product: "Codex" },
+            agentTypes: [],
           }),
         },
         "@/contexts/SpaceContext": {
