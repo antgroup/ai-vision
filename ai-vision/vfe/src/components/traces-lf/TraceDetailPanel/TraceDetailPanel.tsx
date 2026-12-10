@@ -830,8 +830,11 @@ export function TraceDetailPanel({
   return (
     <div className="flex h-full flex-col">
       {/* Header */}
-      <div className="flex shrink-0 items-center justify-between border-b p-4">
-        <div className="min-w-0 flex-1">
+      <div
+        data-testid="langfuse-trace-header"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b p-4"
+      >
+        <div className="min-w-0 flex-1 basis-48">
           <HoverCard openDelay={200} closeDelay={100}>
             <HoverCardTrigger asChild>
               <h3 className="cursor-default truncate text-base font-medium text-foreground">
@@ -842,35 +845,46 @@ export function TraceDetailPanel({
               <p className="text-sm">{trace.name || t("traceLabels.trace")}</p>
             </HoverCardContent>
           </HoverCard>
-          <p className="mt-1 flex items-center gap-1 font-mono text-xs text-muted-foreground">
-            {trace.id || "-"}
-            {trace.id && (
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await writeClipboardText(trace.id!)
-                  } catch {
-                    setCopied(false)
-                    toast.error(t("common.copyFailed"))
-                    return
-                  }
-                  setCopied(true)
-                  setTimeout(() => setCopied(false), 2000)
-                }}
-                className="inline-flex items-center rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
-                title={t("traceLabels.copyTraceId")}
-              >
-                {copied ? (
-                  <Check className="size-3 text-emerald-500" />
-                ) : (
-                  <Copy className="size-3" />
-                )}
-              </button>
-            )}
-          </p>
+          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <p className="flex max-w-full min-w-0 items-center gap-1 font-mono text-xs text-muted-foreground">
+              <span className="truncate">{trace.id || "-"}</span>
+              {trace.id && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await writeClipboardText(trace.id!)
+                    } catch {
+                      setCopied(false)
+                      toast.error(t("common.copyFailed"))
+                      return
+                    }
+                    setCopied(true)
+                    setTimeout(() => setCopied(false), 2000)
+                  }}
+                  className="inline-flex shrink-0 items-center rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+                  title={t("traceLabels.copyTraceId")}
+                >
+                  {copied ? (
+                    <Check className="size-3 text-emerald-500" />
+                  ) : (
+                    <Copy className="size-3" />
+                  )}
+                </button>
+              )}
+            </p>
+            <TraceContentIndex
+              key={traceId}
+              groups={contentIndex.groups}
+              listMatches={contentIndex.listMatches}
+              selectedTopic={contentSelection?.source.topic}
+              sourceHidden={sourceHidden}
+              onChoose={selectContent}
+              onReveal={revealContent}
+            />
+          </div>
         </div>
-        <div className="ml-4 flex items-center gap-2">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
           {showLangfuseLink && langfuseProjectUrl && (
             <HeaderIconButton
               label={t("traceLabels.openTrace")}
@@ -1023,14 +1037,6 @@ export function TraceDetailPanel({
               </Tooltip>
             </div>
           )}
-          <TraceContentIndex
-            groups={contentIndex.groups}
-            listMatches={contentIndex.listMatches}
-            selectedTopic={contentSelection?.source.topic}
-            sourceHidden={sourceHidden}
-            onChoose={selectContent}
-            onReveal={revealContent}
-          />
           {viewMode === "chain" && (
             <div className="flex-1 overflow-auto">
               <TraceChainDiagram

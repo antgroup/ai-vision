@@ -39,6 +39,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
       }),
     },
     "@/i18n": { isChineseLocale: () => false },
+    "@/hooks/use-mobile": { useIsMobile: () => false },
     "@tanstack/react-query": {
       useQueryClient: () => ({
         getQueryData: () => undefined,
@@ -106,8 +107,10 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./traceContentFilter": "agents/traces/traceContentFilter.ts",
     "./traceContentFilter.ts": "agents/traces/traceContentFilter.ts",
     "./TraceContentPicker": "agents/traces/TraceContentPicker.tsx",
-    "@/agents/traces/TraceContentPicker":
-      "agents/traces/TraceContentPicker.tsx",
+    "./traceContentIcons": "components/traces/shared/traceContentIcons.ts",
+    "@/components/traces/shared/traceContentIcons": "components/traces/shared/traceContentIcons.ts",
+    "@/components/traces/shared/TraceContentMarker":
+      "components/traces/shared/TraceContentMarker.tsx",
     "./traceContent": "components/traces-otel/traceContent.ts",
     "./TraceContentIndex": "components/traces-otel/TraceContentIndex.tsx",
     "./traceContentIndexData":
@@ -377,6 +380,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./SpanTree",
     "./SpanContentEnhancement",
     "./SpanFilterBar",
+    "./SpanFilterHelp",
     "./SpanTimeline",
     "./graph",
     "./SpanDetailPanel",

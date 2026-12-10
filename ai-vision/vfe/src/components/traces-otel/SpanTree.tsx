@@ -51,6 +51,14 @@ import {
   formatTokenCount,
   type ReportedSpanUsage,
 } from "./spanUsage"
+import {
+  MatchedTraceNodeIcon,
+  TraceContentMarker,
+} from "@/components/traces/shared/TraceContentMarker"
+import {
+  matchingNodeContentType,
+  useTraceContentMarkerLabels,
+} from "@/components/traces/shared/traceContentIcons"
 import { cn } from "@/lib/utils"
 import { getNativeSpanScene, type NativeSpanSearchMatch } from "./spanSearch"
 import { ErrorBadge, ModelBadge, TraceBadge } from "./shared/TraceBadge"
@@ -399,6 +407,7 @@ export function SpanTree({
   enhanced = true,
 }: SpanTreeProps) {
   const { t } = useTranslation()
+  const markerLabels = useTraceContentMarkerLabels(t)
   const rowRefs = useRef(new Map<string, HTMLDivElement>())
   const spanMap = useMemo(
     () => new Map(spans.map((s) => [s.span_id, s])),
@@ -654,13 +663,14 @@ export function SpanTree({
             !!matchingSpanIds && !matchingSpanIds.has(spanId)
           const isSelected = spanId === selectedSpanId
           const searchMatch = searchMatchMap.get(spanId)
-          const spanContentBadges = contentBadges?.get(spanId)
+          const contentTopics = contentBadges?.get(spanId)
           const isSearchMatch = !!searchMatch
           const isActiveSearchMatch = spanId === activeSearchSpanId
           const scene = searchMatch?.fields.includes("scene")
             ? getNativeSpanScene(span)
             : ""
           const TypeIcon = span ? getSpanTypeIcon(span) : Layers
+          const primaryTopic = matchingNodeContentType(TypeIcon, contentTopics)
           const typeColor = span
             ? getSpanTypeColor(span)
             : "var(--muted-foreground)"
@@ -876,7 +886,14 @@ export function SpanTree({
                       style={{ minHeight: ROW1_HEIGHT }}
                     >
                       <div className="shrink-0" style={{ color: typeColor }}>
-                        <TypeIcon size={15} strokeWidth={1.8} />
+                        {primaryTopic ? (
+                          <MatchedTraceNodeIcon
+                            type={primaryTopic}
+                            labels={markerLabels}
+                          />
+                        ) : (
+                          <TypeIcon size={15} strokeWidth={1.8} />
+                        )}
                       </div>
 
                       <span
@@ -896,6 +913,14 @@ export function SpanTree({
                       >
                         {displayName}
                       </span>
+                      {contentTopics &&
+                        contentTopics.size > (primaryTopic ? 1 : 0) && (
+                          <TraceContentMarker
+                            types={contentTopics}
+                            labels={markerLabels}
+                            representedByNode={primaryTopic}
+                          />
+                        )}
 
                       {powerContext && (
                         <TraceBadge className="shrink-0">
@@ -969,19 +994,6 @@ export function SpanTree({
                     </div>
 
                     {wrapLabels && metadata}
-
-                    {!!spanContentBadges?.size && (
-                      <div className="flex flex-wrap gap-1 pl-5.5">
-                        {[...spanContentBadges].map((topic) => (
-                          <TraceBadge
-                            key={topic}
-                            className="border-[var(--color-border-labs)] bg-[var(--color-bg-labs-tag)] text-[var(--color-labs)]"
-                          >
-                            {t(`traceContent.topics.${topic}`)}
-                          </TraceBadge>
-                        ))}
-                      </div>
-                    )}
 
                     {showTimingBars &&
                       traceWindow.spanMs > 0 &&

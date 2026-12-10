@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useRef,
   useState,
   type ComponentProps,
 } from "react"
@@ -634,6 +635,9 @@ export function TraceListFilters({
 }: TraceListFiltersProps) {
   const { t } = useTranslation()
   const content = contentFilters ? filters.content : undefined
+  const [morePanel, setMorePanel] = useState<"filters" | "content" | null>(null)
+  const moreTrigger = useRef<HTMLButtonElement>(null)
+  const editTrigger = useRef<HTMLButtonElement | null>(null)
   const active =
     hasExternalSearch ||
     !!(
@@ -680,7 +684,10 @@ export function TraceListFilters({
     (tokens === undefined ? undefined : formatSpanThreshold(tokens, "tokens"))
   const duration = filters.minDurationMs
   const showRunFilters = nativeMetrics || sessionMetrics
-  const showMore = showRunFilters || enabledDims.some((dim) => dim !== "scene")
+  const showMore =
+    contentFilters ||
+    showRunFilters ||
+    enabledDims.some((dim) => dim !== "scene")
   const usernameLabel = t(
     usernameSemantics === "collector"
       ? "traceFilters.collectorLabel"
@@ -734,9 +741,13 @@ export function TraceListFilters({
         />
       )}
       {showMore && (
-        <Popover>
+        <Popover
+          open={morePanel !== null}
+          onOpenChange={(open) => setMorePanel(open ? "filters" : null)}
+        >
           <PopoverTrigger asChild>
             <Button
+              ref={moreTrigger}
               type="button"
               variant="outline"
               size="sm"
@@ -747,13 +758,36 @@ export function TraceListFilters({
             </Button>
           </PopoverTrigger>
           <PopoverContent
+            aria-label={t("traceFilters.more")}
+            collisionPadding={8}
+            onInteractOutside={() => {
+              editTrigger.current = null
+            }}
+            onCloseAutoFocus={(event) => {
+              const target = editTrigger.current
+              editTrigger.current = null
+              if (target?.isConnected) {
+                event.preventDefault()
+                target.focus()
+              }
+            }}
             className={cn(
               "w-80 max-w-[calc(100vw-2rem)]",
-              (tokenMetrics || sessionMetrics) &&
-                "max-h-[min(70vh,640px)] overflow-y-auto [scrollbar-gutter:stable]"
+              (contentFilters || tokenMetrics || sessionMetrics) &&
+                "max-h-[min(70dvh,640px,var(--radix-popover-content-available-height))] overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"
             )}
             align="start"
           >
+            {contentFilters && (
+              <TraceContentPicker
+                filter={content}
+                expanded={morePanel === "content"}
+                onExpandedChange={(expanded) =>
+                  setMorePanel(expanded ? "content" : "filters")
+                }
+                onChange={changeContent}
+              />
+            )}
             {sessionMetrics && (
               <div className="mb-3 space-y-4 border-b border-border pb-3">
                 <ThresholdField
@@ -865,43 +899,57 @@ export function TraceListFilters({
           </PopoverContent>
         </Popover>
       )}
-      {contentFilters && (
-        <TraceContentPicker filter={content} onChange={changeContent} />
-      )}
       {content && (
         <div
           role="group"
           aria-label={t("traceContentFilter.selected")}
-          className="flex min-w-0 flex-wrap items-center gap-1"
+          className={cn(traceToolbarActiveClassName, "max-w-48")}
         >
-          {content.types.length > 1 && (
-            <span className="text-xs text-muted-foreground">
+          <Button
+            variant="outline"
+            size="sm"
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={morePanel !== null}
+            className={cn(
+              traceToolbarControlClassName,
+              traceToolbarSplitTriggerClassName,
+              "min-w-0 shrink"
+            )}
+            onClick={(event) => {
+              editTrigger.current = event.currentTarget
+              setMorePanel("content")
+            }}
+          >
+            <span className="shrink-0 text-muted-foreground">
               {t(
-                content.mode === "any"
-                  ? "traceContentFilter.any"
-                  : "traceContentFilter.all"
+                content.types.length
+                  ? "traceContentFilter.label"
+                  : "traceContentFilter.direction"
               )}
+              :
             </span>
-          )}
-          {content.types.map((type) => (
-            <FilterChip
-              key={type}
-              label={t(`traceContent.topics.${type}`)}
-              onClear={() =>
-                changeContent({
-                  ...content,
-                  types: content.types.filter((value) => value !== type),
-                })
-              }
-            />
-          ))}
-          {content.direction !== "any" && (
-            <FilterChip
-              label={t("traceContentFilter.direction")}
-              value={t(`traceContentFilter.directions.${content.direction}`)}
-              onClear={() => changeContent({ ...content, direction: "any" })}
-            />
-          )}
+            <span className="truncate">
+              {content.types.length > 1
+                ? t("traceContentFilter.typeCount", {
+                    count: content.types.length,
+                  })
+                : content.types.length === 1
+                  ? t(`traceContent.topics.${content.types[0]}`)
+                  : t(`traceContentFilter.directions.${content.direction}`)}
+            </span>
+          </Button>
+          <button
+            type="button"
+            aria-label={t("traceContentFilter.clear")}
+            className={traceToolbarRemoveClassName}
+            onClick={() => {
+              changeContent(undefined)
+              moreTrigger.current?.focus()
+            }}
+          >
+            <X aria-hidden="true" className="size-3" />
+          </button>
         </div>
       )}
       {sessionMetrics && filters.minTraceCount !== undefined && (

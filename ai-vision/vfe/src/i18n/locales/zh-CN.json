@@ -5115,7 +5115,9 @@
       "memory": "记忆"
     },
     "indexTitle": "本条 Trace 的内容",
-    "indexHint": "点标签定位到对应的 Span。",
+    "indexHelp": "内容定位说明",
+    "indexHint": "选择内容类型可定位到来源。再次选择可跳转到下一个来源。",
+    "indexSpanAction": "定位来源 Span（{{topic}}）",
     "indexPartial": "快捷标签仅覆盖部分内容。选择 Span 可查看详情。",
     "indexTraceAction": "查看 Trace 级的{{topic}}",
     "indexAction_one": "定位{{topic}}（{{count}} 个 Span）",
@@ -5123,17 +5125,21 @@
     "indexHidden": "当前 Span 筛选隐藏了来源节点。清除筛选后即可查看。"
   },
   "traceContentFilter": {
+    "typeCount": "{{count}} 种类型",
     "label": "内容",
-    "picker": "查找 Trace 中包含的内容",
+    "picker": "内容类型",
+    "files": "文件",
+    "activity": "活动",
+    "clearShort": "清除",
     "direction": "文件方向",
     "directions": {
       "any": "全部",
       "input": "输入",
       "output": "输出"
     },
-    "combine": "多选规则",
-    "all": "包含全部所选",
-    "any": "包含任一所选",
+    "combine": "匹配规则",
+    "all": "匹配全部",
+    "any": "匹配任一",
     "hint": "所选内容可出现在同一条 Trace 的不同 Span。",
     "clear": "清除内容筛选",
     "selected": "已选内容",

@@ -1,4 +1,4 @@
-export const TRACE_CONTENT_TYPES = [
+export const TRACE_FILE_TYPES = [
   "image",
   "audio",
   "video",
@@ -6,10 +6,18 @@ export const TRACE_CONTENT_TYPES = [
   "markdown",
   "html",
   "powerpoint",
+] as const
+
+export const TRACE_ACTIVITY_TYPES = [
   "conversation",
   "mcp",
   "skill",
   "memory",
+] as const
+
+export const TRACE_CONTENT_TYPES = [
+  ...TRACE_FILE_TYPES,
+  ...TRACE_ACTIVITY_TYPES,
 ] as const
 
 export type TraceContentType = (typeof TRACE_CONTENT_TYPES)[number]

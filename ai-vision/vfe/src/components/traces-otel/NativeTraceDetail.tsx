@@ -1723,21 +1723,33 @@ export function NativeTraceDetail({
                   </HoverCard>
                   {demoCost && <DemoDataBadge />}
                 </div>
-                <p className="mt-1 flex items-center gap-1 font-mono text-xs text-muted-foreground">
-                  <span className="truncate">{traceId}</span>
-                  <button
-                    type="button"
-                    onClick={handleCopyTraceId}
-                    className="inline-flex items-center rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
-                    title={t("traceLabels.copyTraceId")}
-                  >
-                    {copied ? (
-                      <Check className="size-3 text-emerald-500" />
-                    ) : (
-                      <Copy className="size-3" />
-                    )}
-                  </button>
-                </p>
+                <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                  <p className="flex max-w-full min-w-0 items-center gap-1 font-mono text-xs text-muted-foreground">
+                    <span className="truncate">{traceId}</span>
+                    <button
+                      type="button"
+                      onClick={handleCopyTraceId}
+                      className="inline-flex shrink-0 items-center rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+                      title={t("traceLabels.copyTraceId")}
+                    >
+                      {copied ? (
+                        <Check className="size-3 text-emerald-500" />
+                      ) : (
+                        <Copy className="size-3" />
+                      )}
+                    </button>
+                  </p>
+                  <TraceContentIndex
+                    key={traceId}
+                    groups={contentIndex.groups}
+                    listMatches={contentIndex.listMatches}
+                    partial={outline}
+                    selectedTopic={contentSource?.topic}
+                    sourceHidden={contentSourceHidden}
+                    onChoose={chooseContentTopic}
+                    onReveal={revealContentSource}
+                  />
+                </div>
               </div>
               <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2">
                 <span className="max-w-full text-xs [overflow-wrap:anywhere] text-muted-foreground">
@@ -1884,7 +1896,6 @@ export function NativeTraceDetail({
                 viewMode={viewMode}
                 callListOpen={callListOpen}
                 filtersExpanded={filtersExpanded}
-                hasContentIndex={outline || contentIndex.groups.size > 0}
                 navigation={
                   <div
                     className={cn(
@@ -2155,15 +2166,6 @@ export function NativeTraceDetail({
                           candidate: branchCandidate,
                           onChange: handleBranchScopeChange,
                         }}
-                      />
-                      <TraceContentIndex
-                        groups={contentIndex.groups}
-                        listMatches={contentIndex.listMatches}
-                        partial={outline}
-                        selectedTopic={contentSource?.topic}
-                        sourceHidden={contentSourceHidden}
-                        onChoose={chooseContentTopic}
-                        onReveal={revealContentSource}
                       />
                       {selectedSpanId &&
                         filterActive &&

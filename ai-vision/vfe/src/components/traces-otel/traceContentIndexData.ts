@@ -1,18 +1,16 @@
 import {
   TRACE_CONTENT_TYPES,
+  TRACE_FILE_TYPES,
   type TraceContentFilter,
 } from "@/agents/traces/traceContentFilter"
 import { parseTimestampNs } from "./format"
 import type { TraceContentSource, TraceContentTopic } from "./traceContent"
 import type { NativeTraceContentMatch, OTelSpan } from "./types"
 
+const fileContentTopics = new Set<TraceContentTopic>(TRACE_FILE_TYPES)
+
 export function isFileContentTopic(topic: TraceContentTopic): boolean {
-  return (
-    topic !== "conversation" &&
-    topic !== "mcp" &&
-    topic !== "skill" &&
-    topic !== "memory"
-  )
+  return fileContentTopics.has(topic)
 }
 
 export function outlineContentMatches(

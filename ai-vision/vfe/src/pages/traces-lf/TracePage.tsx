@@ -77,7 +77,8 @@ import {
 import { UsageBadge } from "@/components/traces-lf"
 import { TraceTagsCell } from "./TraceTagsCell"
 import { TraceListFilters as TraceListFiltersBar } from "@/agents/traces/TraceListFilters"
-import { TraceContentMatchBadges } from "@/agents/traces/TraceContentPicker"
+import { TraceContentMarker } from "@/components/traces/shared/TraceContentMarker"
+import { useTraceContentMarkerLabels } from "@/components/traces/shared/traceContentIcons"
 import { traceContentQuery } from "@/agents/traces/traceContentFilter"
 import { parseTraceListFilters } from "@/agents/traces/sofaTraceTime"
 import { useDetailNavigation } from "@/agents/traces/useDetailNavigation"
@@ -355,6 +356,7 @@ export default function TracePage({
   onTraceDeselect,
 }: TracePageContext & { listRefresh?: TraceListRefresh }) {
   const { t } = useTranslation()
+  const markerLabels = useTraceContentMarkerLabels(t)
   const { currentSpace } = useSpace()
   const { user } = useUser()
   const fromTimestamp = timeRangeProp.fromTimestamp
@@ -1557,16 +1559,21 @@ export default function TracePage({
                           <td
                             className={`max-w-[150px] px-3 align-top text-foreground ${densityConfig.cellPaddingClassName}`}
                           >
-                            <ClampedCellText
-                              className="break-words"
-                              lines={densityConfig.textLines}
-                              value={trace.name || "-"}
-                            />
-                            {!desensitized && (
-                              <TraceContentMatchBadges
-                                types={trace.matchedContentTypes}
+                            <div className="flex min-w-0 items-start gap-1.5">
+                              <ClampedCellText
+                                className="min-w-0 break-words"
+                                lines={densityConfig.textLines}
+                                value={trace.name || "-"}
                               />
-                            )}
+                              {!desensitized &&
+                                !!trace.matchedContentTypes?.length && (
+                                  <TraceContentMarker
+                                    types={trace.matchedContentTypes}
+                                    labels={markerLabels}
+                                    showDetails
+                                  />
+                                )}
+                            </div>
                           </td>
                           <td
                             className={`max-w-[200px] px-3 align-top text-muted-foreground ${densityConfig.cellPaddingClassName}`}

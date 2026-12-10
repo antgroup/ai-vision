@@ -142,7 +142,11 @@ import {
 } from "@/agents/traces/sofaTraceTime"
 import type { TraceListFilters, TraceFacets } from "@/agents/types/langfuse"
 import { TraceListFilters as TraceListFiltersBar } from "@/agents/traces/TraceListFilters"
-import { TraceContentMatchBadges } from "@/agents/traces/TraceContentPicker"
+import { TraceContentMarker } from "@/components/traces/shared/TraceContentMarker"
+import {
+  useTraceContentMarkerLabels,
+  type MarkerLabels,
+} from "@/components/traces/shared/traceContentIcons"
 import { traceContentQuery } from "@/agents/traces/traceContentFilter"
 import {
   restoreTraceListThresholdInputs,
@@ -204,6 +208,7 @@ export default function NativeTracePage({
   demoCost,
 }: NativeTracePageProps) {
   const { t } = useTranslation()
+  const markerLabels = useTraceContentMarkerLabels(t)
   const { user } = useUser()
   const queryClient = useQueryClient()
   // URL params for trace/session linking
@@ -1948,6 +1953,7 @@ export default function NativeTracePage({
                           <TraceRow
                             key={traceId}
                             trace={trace}
+                            markerLabels={markerLabels}
                             onOpenSession={
                               showSessionColumn
                                 ? (sessionId) =>
@@ -2343,6 +2349,7 @@ export default function NativeTracePage({
 
 function TraceRow({
   trace,
+  markerLabels,
   sortField,
   isSelected,
   onClick,
@@ -2354,6 +2361,7 @@ function TraceRow({
   diagnosisSelection,
 }: {
   trace: NativeTraceListItem
+  markerLabels: MarkerLabels
   sortField: SortField
   isSelected: boolean
   onClick: () => void
@@ -2443,10 +2451,14 @@ function TraceRow({
               {t("traceLabels.error")}
             </span>
           )}
+          {!desensitized && !!trace.matchedContentTypes?.length && (
+            <TraceContentMarker
+              types={trace.matchedContentTypes}
+              labels={markerLabels}
+              showDetails
+            />
+          )}
         </div>
-        {!desensitized && (
-          <TraceContentMatchBadges types={trace.matchedContentTypes} />
-        )}
         {(sortField === "total_tokens" || sortField === "duration_ms") && (
           <div className="mt-1 text-xs text-muted-foreground tabular-nums md:hidden">
             {sortField === "total_tokens" &&

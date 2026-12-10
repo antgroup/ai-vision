@@ -12,9 +12,14 @@ import type { LangfuseObservation } from "@/agents/types/langfuse"
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty"
 import { getModelSpanPresentation } from "@/components/traces/shared/modelSpanPresentation"
 import {
-  ModelBadge,
-  TraceBadge,
-} from "@/components/traces-otel/shared/TraceBadge"
+  MatchedTraceNodeIcon,
+  TraceContentMarker,
+} from "@/components/traces/shared/TraceContentMarker"
+import {
+  matchingNodeContentType,
+  useTraceContentMarkerLabels,
+} from "@/components/traces/shared/traceContentIcons"
+import { ModelBadge } from "@/components/traces-otel/shared/TraceBadge"
 import type { TraceContentTopic } from "@/components/traces-otel/traceContent"
 import {
   formatLatency,
@@ -135,6 +140,7 @@ export function TraceChainDiagram({
   contentBadges?: ReadonlyMap<string, ReadonlySet<TraceContentTopic>>
 }) {
   const { t } = useTranslation()
+  const markerLabels = useTraceContentMarkerLabels(t)
   const rowRefs = useRef(new Map<string, HTMLDivElement>())
   const tree = useMemo(() => buildObsTree(observations), [observations])
   const flat = useMemo(() => flattenTree(tree), [tree])
@@ -259,8 +265,9 @@ export function TraceChainDiagram({
             hiddenCount,
           } = row
           const isSelected = selectedObsId === obs.id
-          const spanContentBadges = contentBadges?.get(obs.id)
+          const contentTopics = contentBadges?.get(obs.id)
           const TypeIcon = getObsTypeIcon(obs.type)
+          const primaryTopic = matchingNodeContentType(TypeIcon, contentTopics)
           const typeColor = getObsTypeColor(obs.type)
           const presentation = getModelSpanPresentation({
             name: obs.name,
@@ -339,7 +346,14 @@ export function TraceChainDiagram({
                           : typeColor,
                     }}
                   >
-                    <TypeIcon size={15} strokeWidth={1.8} />
+                    {primaryTopic ? (
+                      <MatchedTraceNodeIcon
+                        type={primaryTopic}
+                        labels={markerLabels}
+                      />
+                    ) : (
+                      <TypeIcon size={15} strokeWidth={1.8} />
+                    )}
                   </div>
                   <div className="flex min-w-0 flex-1 items-center gap-1.5">
                     <Tooltip delayDuration={200}>
@@ -362,6 +376,14 @@ export function TraceChainDiagram({
                         {originalNameTitle ?? displayName}
                       </TooltipContent>
                     </Tooltip>
+                    {contentTopics &&
+                      contentTopics.size > (primaryTopic ? 1 : 0) && (
+                        <TraceContentMarker
+                          types={contentTopics}
+                          labels={markerLabels}
+                          representedByNode={primaryTopic}
+                        />
+                      )}
                     {presentation.operation && presentation.model && (
                       <ModelBadge
                         model={presentation.model}
@@ -425,19 +447,6 @@ export function TraceChainDiagram({
                     <div className="size-6 shrink-0" />
                   )}
                 </div>
-
-                {!!spanContentBadges?.size && (
-                  <div className="flex flex-wrap gap-1 pr-2 pl-8">
-                    {[...spanContentBadges].map((topic) => (
-                      <TraceBadge
-                        key={topic}
-                        className="border-[var(--color-border-labs)] bg-[var(--color-bg-labs-tag)] text-[var(--color-labs)]"
-                      >
-                        {t(`traceContent.topics.${topic}`)}
-                      </TraceBadge>
-                    ))}
-                  </div>
-                )}
 
                 {/* Row 2: latency */}
                 {latencyText && (

@@ -57,7 +57,11 @@ test("content shortcuts locate sources without a list filter and respect local n
           ...trace.spans[4].attributes,
           ...(index === 0
             ? { "input.value": [htmlOutput] }
-            : { "output.value": [htmlOutput, htmlOutput] }),
+            : {
+                "gen_ai.span.kind": "LLM",
+                "gen_ai.request.model": "briefing-model",
+                "output.value": [htmlOutput, htmlOutput],
+              }),
         },
       })),
     ],
@@ -70,7 +74,9 @@ test("content shortcuts locate sources without a list filter and respect local n
   const url = "/trace?spaceId=space-a&agent=Codex&traceId=labs-trace"
   await page.goto(url)
 
-  const index = page.getByTestId("trace-content-index")
+  const index = page
+    .getByTestId("native-trace-header")
+    .getByTestId("trace-content-index")
   const html = index.getByRole("button", { name: "Jump to HTML (2 spans)" })
   const mcp = index.getByRole("button", { name: "Jump to MCP (1 span)" })
   const row = (id: string) =>
@@ -78,10 +84,36 @@ test("content shortcuts locate sources without a list filter and respect local n
   const panel = page.getByTestId("native-span-detail")
   await expect(html).toBeVisible({ timeout: 15_000 })
   await expect(mcp).toBeVisible()
+  const help = index.getByRole("button", {
+    name: uiText("en-US", "traceContent.indexHelp"),
+  })
+  await help.press("Enter")
+  await expect(page.getByRole("tooltip")).toContainText(
+    uiText("en-US", "traceContent.indexHint")
+  )
+  await help.press("Escape")
+  await expect(page.getByRole("tooltip")).toBeHidden()
   await expect(html).not.toHaveAttribute("data-list-content-match", "true")
   await page.screenshot({
     path: testInfo.outputPath("content-index-default.png"),
   })
+  const report = row("report-second")
+  const measureReport = async () => {
+    const model = report.getByText("briefing-model", { exact: true })
+    const duration = report.getByText("100ms", { exact: true })
+    await expect(model).toBeVisible()
+    const [rowBox, modelBox, durationBox] = await Promise.all(
+      [report, model, duration].map((item) => item.boundingBox())
+    )
+    return {
+      height: rowBox!.height,
+      modelOffset: Math.round(modelBox!.y - rowBox!.y),
+      durationInset: Math.round(
+        rowBox!.x + rowBox!.width - durationBox!.x - durationBox!.width
+      ),
+    }
+  }
+  const unmarkedLayout = await measureReport()
   await row("branch").getByRole("button").click()
   await expect(row("report-first")).toHaveCount(0)
   await html.click()
@@ -89,6 +121,7 @@ test("content shortcuts locate sources without a list filter and respect local n
   await expect(panel).toHaveAttribute("data-span-id", "report-first")
   await page.screenshot({
     path: testInfo.outputPath("content-index-html-source.png"),
+    animations: "disabled",
   })
   await html.click()
   await expect(panel).toHaveAttribute("data-span-id", "report-second")
@@ -121,14 +154,48 @@ test("content shortcuts locate sources without a list filter and respect local n
   await page.goto(url + "&content_types=html%2Cmcp&content_direction=output")
   await expect(html).toHaveAttribute("data-list-content-match", "true")
   await expect(mcp).toHaveAttribute("data-list-content-match", "true")
-  await expect(row("report-second")).toContainText("HTML")
-  await expect(row("report-first")).not.toContainText("HTML")
-  await expect(row("mcp")).toContainText("MCP")
+  const marker = report.getByRole("img", { name: /HTML/ })
+  await expect(marker).toBeVisible()
+  await expect(
+    row("report-first").getByRole("img", { name: /HTML/ })
+  ).toHaveCount(0)
+  const mcpMarker = row("mcp").getByRole("img", { name: /MCP/ })
+  await expect(mcpMarker.locator("svg.lucide-plug")).toBeVisible()
+  await expect(row("mcp").locator("svg.lucide-plug")).toHaveCount(1)
+  await expect.poll(measureReport).toEqual(unmarkedLayout)
+  const markerBox = (await marker.boundingBox())!
+  const nameBox = (await report
+    .getByText("report-second", { exact: true })
+    .boundingBox())!
+  expect(markerBox.x).toBeGreaterThanOrEqual(nameBox.x + nameBox.width)
+  expect(markerBox.y + markerBox.height / 2).toBeCloseTo(
+    nameBox.y + nameBox.height / 2,
+    0
+  )
   await html.click()
   await expect(panel).toHaveAttribute("data-span-id", "report-second")
   await expect(html).toHaveAttribute("aria-pressed", "true")
+  await page.screenshot({
+    path: testInfo.outputPath("content-model-row.png"),
+    animations: "disabled",
+  })
   await page.locator("[data-return-trace]").click()
   await expect(html).toHaveAttribute("aria-pressed", "false")
+
+  await page.setViewportSize({ width: 390, height: 640 })
+  await html.click()
+  await expect(page.getByTestId("trace-call-list-toggle")).toHaveAttribute(
+    "aria-expanded",
+    "false"
+  )
+  await expect(panel).toHaveAttribute("data-span-id", "report-second")
+  await html.press("Enter")
+  await expect(panel).toHaveAttribute("data-span-id", "report-first")
+  await expect(html).toBeInViewport({ ratio: 1 })
+  await page.screenshot({
+    path: testInfo.outputPath("content-index-folded-call-list.png"),
+    animations: "disabled",
+  })
 })
 
 test("the Conversation shortcut opens recorded Trace messages independently of primary span IO", async ({

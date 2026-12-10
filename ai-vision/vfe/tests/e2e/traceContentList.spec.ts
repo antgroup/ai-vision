@@ -52,17 +52,24 @@ for (const source of ["signoz", "langfuse"] as const) {
         tags: [],
         matchedContentTypes,
       })
-      const combined = trace("combined", "Quarterly briefing", ["html", "mcp"])
-      const toolOnly = trace("tool", "Tool activity", ["mcp"])
-      const rows =
-        request.content_types === "html,mcp"
-          ? request.content_mode === "any"
-            ? [combined, toolOnly]
-            : [combined]
-          : [combined, toolOnly].map((row) => ({
-              ...row,
-              matchedContentTypes: [],
-            }))
+      const requested = request.content_types?.split(",") ?? []
+      const rows = [
+        trace("combined", "Quarterly briefing", ["html", "mcp", "skill"]),
+        trace("tool", "Tool activity", ["mcp"]),
+      ]
+        .map((row) => ({
+          ...row,
+          matchedContentTypes: row.matchedContentTypes.filter((type) =>
+            requested.includes(type)
+          ),
+        }))
+        .filter(
+          ({ matchedContentTypes }) =>
+            !requested.length ||
+            (request.content_mode === "any"
+              ? matchedContentTypes.length > 0
+              : matchedContentTypes.length === requested.length)
+        )
       return route.fulfill({
         json: {
           code: 0,
@@ -87,8 +94,36 @@ for (const source of ["signoz", "langfuse"] as const) {
       "/trace?spaceId=space-a&agent=Codex&agent_uuid=agent&from=2026-10-16T00%3A00%3A00Z&to=2026-10-16T01%3A00%3A00Z"
     )
     await expect(page.getByText("Tool activity", { exact: true })).toBeVisible()
-    const content = page.getByRole("button", { name: /^Content(?:\s+\d+)?$/ })
-    await content.click()
+    const combinedRow = page
+      .getByRole("row")
+      .filter({ hasText: "Quarterly briefing" })
+    const rowHeight = () =>
+      combinedRow.evaluate((element) => element.getBoundingClientRect().height)
+    const baselineHeight = await rowHeight()
+    const more = page.getByRole("button", {
+      name: uiText("en-US", "traceFilters.more"),
+      exact: true,
+    })
+    const picker = page.getByRole("dialog", {
+      name: uiText("en-US", "traceFilters.more"),
+    })
+    const content = picker.getByRole("button", {
+      name: uiText("en-US", "traceContentFilter.picker"),
+      exact: true,
+    })
+    await more.click()
+    await expect(content).toHaveAttribute("aria-expanded", "false")
+    await page.screenshot({
+      path: testInfo.outputPath("more-filters.png"),
+      animations: "disabled",
+    })
+    await content.press("Enter")
+    await expect(content).toHaveAttribute("aria-expanded", "true")
+    await expect(page.getByRole("dialog")).toHaveCount(1)
+    await page.keyboard.press("Tab")
+    await expect(
+      picker.getByRole("checkbox", { name: "Image", exact: true })
+    ).toBeFocused()
     await expect(
       page.getByRole("checkbox", { name: "PowerPoint", exact: true })
     ).toBeVisible()
@@ -111,16 +146,18 @@ for (const source of ["signoz", "langfuse"] as const) {
       0
     )
 
-    await page
-      .getByRole("radio", {
+    const matchRule = picker.getByRole("radiogroup", {
+      name: uiText("en-US", "traceContentFilter.combine"),
+    })
+    await matchRule
+      .getByRole("radio", { name: uiText("en-US", "traceContentFilter.all") })
+      .press("ArrowRight")
+    await expect(
+      matchRule.getByRole("radio", {
         name: uiText("en-US", "traceContentFilter.any"),
-        exact: true,
       })
-      .check()
+    ).toBeChecked()
     await expect.poll(() => requests.at(-1)?.content_mode).toBe("any")
-    const picker = page
-      .getByRole("dialog")
-      .filter({ hasText: "File direction" })
     const pickerBox = await picker.boundingBox()
     expect(pickerBox).not.toBeNull()
     expect((pickerBox?.y ?? 0) + (pickerBox?.height ?? 0)).toBeLessThanOrEqual(
@@ -130,16 +167,16 @@ for (const source of ["signoz", "langfuse"] as const) {
       path: testInfo.outputPath("content-filter-menu.png"),
     })
     await page.keyboard.press("Escape")
-    await expect(content).toBeFocused()
+    await expect(more).toBeFocused()
 
     const toolRow = page.getByRole("row").filter({ hasText: "Tool activity" })
     await expect(
-      toolRow.getByRole("group", {
-        name: uiText("en-US", "traceContentFilter.matched"),
-      })
-    ).toHaveText("MCP")
+      toolRow.getByRole("button", { name: /Matching content.*MCP/ })
+    ).toBeVisible()
+    await expect.poll(rowHeight).toBe(baselineHeight)
     await page.screenshot({
       path: testInfo.outputPath("content-filter-results.png"),
+      animations: "disabled",
     })
     await page.reload()
     await expect(toolRow).toBeVisible()
@@ -150,24 +187,54 @@ for (const source of ["signoz", "langfuse"] as const) {
         content_mode: "any",
         content_direction: "output",
       })
+    const selected = page.getByRole("group", {
+      name: uiText("en-US", "traceContentFilter.selected"),
+    })
+    const edit = selected.getByRole("button", { name: /^Content:/ })
+    await expect(edit).toHaveAccessibleName(/2 types/)
+    await more.click()
+    await expect(content).toHaveAttribute("aria-expanded", "false")
+    await page.keyboard.press("Escape")
+    await edit.press("Enter")
+    await expect(content).toHaveAttribute("aria-expanded", "true")
+    await picker.getByRole("checkbox", { name: "Skill", exact: true }).check()
+    await page.keyboard.press("Escape")
+    await expect(edit).toBeFocused()
+    await expect(edit).toHaveAccessibleName(/3 types/)
+    const matchMarker = combinedRow.getByRole("button", {
+      name: /Matching content.*HTML.*MCP.*Skill/,
+    })
+    await expect(matchMarker).toBeVisible()
+    const listURL = page.url()
+    await matchMarker.press("Enter")
+    const matches = page.getByRole("dialog", {
+      name: uiText("en-US", "traceContentFilter.matched"),
+    })
+    for (const topic of ["HTML", "MCP", "Skill"]) {
+      await expect(matches.getByText(topic, { exact: true })).toBeVisible()
+    }
+    await expect(page).toHaveURL(listURL)
+    await page.keyboard.press("Escape")
+    await expect(matchMarker).toBeFocused()
+    await edit.click()
+    await picker.getByRole("checkbox", { name: "Skill", exact: true }).uncheck()
+    await picker.getByRole("checkbox", { name: "HTML", exact: true }).uncheck()
+    await expect.poll(() => requests.at(-1)?.content_types).toBe("mcp")
+    await picker.getByRole("checkbox", { name: "MCP", exact: true }).uncheck()
+    await expect.poll(() => requests.at(-1)?.content_types).toBeUndefined()
+    await expect.poll(() => requests.at(-1)?.content_direction).toBe("output")
+    await page.keyboard.press("Escape")
     await expect(
-      page.getByRole("group", {
-        name: uiText("en-US", "traceContentFilter.selected"),
-      })
-    ).toContainText("HTML")
-    await content.click()
-    await page
+      selected.getByRole("button", { name: /File direction:.*Output/ })
+    ).toBeFocused()
+    await selected
       .getByRole("button", {
         name: uiText("en-US", "traceContentFilter.clear"),
-        exact: true,
       })
       .click()
-    await expect.poll(() => requests.at(-1)?.content_types).toBeUndefined()
-    await expect(
-      page.getByRole("group", {
-        name: uiText("en-US", "traceContentFilter.selected"),
-      })
-    ).toHaveCount(0)
+    await expect(selected).toHaveCount(0)
+    await expect.poll(() => requests.at(-1)?.content_direction).toBeUndefined()
+    await expect(more).toBeFocused()
     await expect(page).toHaveURL(/agent_uuid=agent/)
   })
 }

@@ -60,14 +60,12 @@ export function TraceDetailLayout({
   viewMode,
   callListOpen,
   filtersExpanded,
-  hasContentIndex,
   navigation,
   children,
 }: {
   viewMode: ViewMode
   callListOpen: boolean
   filtersExpanded: boolean
-  hasContentIndex: boolean
   navigation: ReactNode
   children: ReactNode
 }) {
@@ -176,16 +174,12 @@ export function TraceDetailLayout({
       resizeTargetMinimumSize={{ fine: 8, coarse: 24 }}
       className={cn(
         "min-h-0 min-w-0 flex-1 max-lg:touch-auto!",
-        // Reserve room for span rows after the controls and content tags,
-        // while keeping the detail visible in a short window.
-        callListOpen && [
-          filtersExpanded &&
-            "max-lg:[&>[data-trace-detail-pane=navigation]]:min-h-[min(22rem,45dvh,50%)]!",
-          !filtersExpanded &&
-            (hasContentIndex
-              ? "max-lg:[&>[data-trace-detail-pane=navigation]]:min-h-[min(20rem,45dvh,55%)]!"
-              : "max-lg:[&>[data-trace-detail-pane=navigation]]:min-h-[min(16rem,35dvh,50%)]!"),
-        ]
+        // Keep space for span rows after the toolbar. Cap this minimum so
+        // crowded headers cannot squeeze the detail out of a short window.
+        callListOpen &&
+          (filtersExpanded
+            ? "max-lg:[&>[data-trace-detail-pane=navigation]]:min-h-[min(22rem,45dvh,50%)]!"
+            : "max-lg:[&>[data-trace-detail-pane=navigation]]:min-h-[min(16rem,35dvh,50%)]!")
       )}
       data-trace-detail-split="true"
     >

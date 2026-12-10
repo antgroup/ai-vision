@@ -5128,7 +5128,9 @@
       "memory": "メモリ"
     },
     "indexTitle": "このトレースのコンテンツ",
-    "indexHint": "タグを選択すると、対応するスパンに移動します。",
+    "indexHelp": "コンテンツから移動する方法",
+    "indexHint": "種類を選ぶと記録元に移動します。もう一度選ぶと次の記録元に移動します。",
+    "indexSpanAction": "{{topic}} のスパンに移動",
     "indexPartial": "ショートカットに表示されるコンテンツは一部です。スパンを選択すると詳細を確認できます。",
     "indexTraceAction": "トレースの{{topic}}を開く",
     "indexAction_one": "{{topic}}に移動（{{count}} 件のスパン）",
@@ -5136,17 +5138,21 @@
     "indexHidden": "現在のスパンフィルターでこのスパンは非表示です。フィルターを解除して表示できます。"
   },
   "traceContentFilter": {
+    "typeCount": "{{count}} 種類",
     "label": "コンテンツ",
-    "picker": "トレース内のコンテンツを検索",
+    "picker": "コンテンツの種類",
+    "files": "ファイル",
+    "activity": "アクティビティ",
+    "clearShort": "解除",
     "direction": "ファイルの方向",
     "directions": {
       "any": "すべて",
       "input": "入力",
       "output": "出力"
     },
-    "combine": "選択したコンテンツの一致条件",
-    "all": "選択したすべてを含む",
-    "any": "選択したいずれかを含む",
+    "combine": "一致条件",
+    "all": "すべてに一致",
+    "any": "いずれかに一致",
     "hint": "同じトレース内の異なるスパンにあるコンテンツも一致します。",
     "clear": "コンテンツフィルターを解除",
     "selected": "選択したコンテンツ",

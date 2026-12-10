@@ -5128,7 +5128,9 @@
       "memory": "Memory"
     },
     "indexTitle": "Content in this trace",
-    "indexHint": "Select a tag to jump to its source span.",
+    "indexHelp": "About content shortcuts",
+    "indexHint": "Select a content type to open its source. Select it again to move to the next source.",
+    "indexSpanAction": "Jump to the {{topic}} span",
     "indexPartial": "Some content is missing from these shortcuts. Select a span to view its details.",
     "indexTraceAction": "Open trace-level {{topic}}",
     "indexAction_one": "Jump to {{topic}} ({{count}} span)",
@@ -5136,17 +5138,21 @@
     "indexHidden": "This source span is hidden by the current span filters. Clear the filters to reveal it."
   },
   "traceContentFilter": {
+    "typeCount": "{{count}} types",
     "label": "Content",
-    "picker": "Find content in a trace",
+    "picker": "Content type",
+    "files": "Files",
+    "activity": "Activity",
+    "clearShort": "Clear",
     "direction": "File direction",
     "directions": {
       "any": "Any",
       "input": "Input",
       "output": "Output"
     },
-    "combine": "Match selected content",
-    "all": "Contains all selected",
-    "any": "Contains any selected",
+    "combine": "Match rule",
+    "all": "Match all",
+    "any": "Match any",
     "hint": "Matches can come from different spans in the same trace.",
     "clear": "Clear content filters",
     "selected": "Selected content",

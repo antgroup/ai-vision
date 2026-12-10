@@ -211,6 +211,9 @@ test("Langfuse content shortcuts reveal an observation or open trace-level IO", 
         ...root,
         id: "report-source",
         name: "Render report",
+        type: "GENERATION",
+        model: "briefing-model",
+        latency: 0.125,
         parentObservationId: root.id,
         input: null,
         output: media("report.html", "text/html"),
@@ -218,11 +221,19 @@ test("Langfuse content shortcuts reveal an observation or open trace-level IO", 
       },
     ],
   })
-  const index = page.getByTestId("trace-content-index")
+  const index = page
+    .getByTestId("langfuse-trace-header")
+    .getByTestId("trace-content-index")
   const html = index.getByRole("button", { name: "Jump to HTML (1 span)" })
   const pdf = index.getByRole("button", { name: "Open trace-level PDF" })
   const source = page.locator('[data-observation-id="report-source"]')
   const rootRow = page.locator('[data-observation-id="root"]')
+  const more = index.getByRole("button", { name: /^Show \d+ more$/ })
+  await expect(pdf).toHaveCount(0)
+  await more.click()
+  await expect(
+    index.getByRole("button", { name: "Show less" })
+  ).toHaveAttribute("aria-expanded", "true")
   await expect(html).toBeVisible()
   await expect(pdf).toBeVisible()
   for (const label of ["MCP", "Memory", "Skill"]) {
@@ -230,10 +241,29 @@ test("Langfuse content shortcuts reveal an observation or open trace-level IO", 
       index.getByRole("button", { name: `Jump to ${label} (1 span)` })
     ).toBeVisible()
   }
+  const model = source.getByText("briefing-model", { exact: true })
+  const duration = source.getByText("125ms", { exact: true })
+  await expect(model).toBeVisible()
+  await expect(duration).toBeVisible()
+  const unmarkedHeight = (await source.boundingBox())!.height
+  const durationOffset =
+    (await duration.boundingBox())!.y - (await source.boundingBox())!.y
   await rootRow.getByRole("button").click()
   await expect(source).toHaveCount(0)
   await html.click()
   await expect(source).toBeVisible()
+  const marker = source.getByRole("img", { name: /HTML/ })
+  const markerBox = (await marker.boundingBox())!
+  const modelBox = (await model.boundingBox())!
+  expect(markerBox.x + markerBox.width).toBeLessThanOrEqual(modelBox.x)
+  expect(markerBox.y + markerBox.height / 2).toBeCloseTo(
+    modelBox.y + modelBox.height / 2,
+    0
+  )
+  expect((await source.boundingBox())!.height).toBe(unmarkedHeight)
+  expect(
+    (await duration.boundingBox())!.y - (await source.boundingBox())!.y
+  ).toBeCloseTo(durationOffset, 0)
   const back = page.getByRole("button", { name: "Back to trace", exact: true })
   await expect(back).toBeVisible()
   await expect
@@ -242,6 +272,9 @@ test("Langfuse content shortcuts reveal an observation or open trace-level IO", 
   await pdf.click()
   await expect(back).toHaveCount(0)
   await expect(page.getByText("overview.pdf", { exact: true })).toBeVisible()
+  await index.getByRole("button", { name: "Show less" }).click()
+  await expect(more).toHaveAttribute("aria-expanded", "false")
+  await expect(pdf).toHaveAttribute("aria-pressed", "true")
   expect(unexpected).toEqual([])
 })
 
