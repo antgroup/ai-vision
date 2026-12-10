@@ -8,11 +8,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from django.test import Client, SimpleTestCase, TestCase
+from django.test import Client, SimpleTestCase
 
-from apps.core.auth_cookies import ACCESS_COOKIE
-from apps.core.services.local_session_service import create_session, revoke_session
-from apps.core.tests.helpers import create_local_user
+from apps.core.authentication import LocalSessionAuthentication
 
 UNKNOWN_BUILD = {
     "schema_version": 1,
@@ -141,7 +139,7 @@ class BuildInfoHTTPTests(SimpleTestCase):
                 self.assertIn("no-store", response["Cache-Control"])
 
 
-class SourceCheckoutHTTPTests(TestCase):
+class SourceCheckoutHTTPTests(SimpleTestCase):
     public_url = "/api/v1/version"
     details_url = public_url + "?view=checkout"
 
@@ -152,29 +150,18 @@ class SourceCheckoutHTTPTests(TestCase):
         self.enterContext(patch("aivision_backend.build_info.SOURCE_CHECKOUT_PATH", self.record))
         self.enterContext(patch.dict(os.environ, {"AIVISION_RELEASE_MANIFEST_BASE64": ""}))
 
-    def sign_in(self):
-        tokens = create_session(create_local_user("checkout-reader"))
-        self.client.cookies[ACCESS_COOKIE] = tokens.access_token
-        return tokens.session
-
-    def test_only_a_verified_session_can_request_checkout_coordinates(self):
+    def test_public_source_marker_needs_no_database(self):
         self.record.write_text(f"feature/private\n{'a' * 40}\n")
         for path in (self.public_url, self.details_url):
             response = self.client.get(path)
             self.assertEqual(response.json()["data"]["source_checkout"], {})
             self.assertIn("no-store", response["Cache-Control"])
             self.assertIn("Cookie", response["Vary"])
-        session = self.sign_in()
-        self.assertEqual(self.client.get(self.public_url).json()["data"]["source_checkout"], {})
-        self.assertEqual(
-            self.client.get(self.details_url).json()["data"]["source_checkout"],
-            {"branch": "feature/private", "commit": "a" * 40},
-        )
-        revoke_session(session)
-        self.assertEqual(self.client.get(self.details_url).json()["data"]["source_checkout"], {})
 
     def test_checkout_coordinates_are_optional_and_separate_from_release_identity(self):
-        self.sign_in()
+        # Exercise record parsing in the database-free contract suite. Real
+        # session and revocation checks live in test_local_auth.
+        self.enterContext(patch.object(LocalSessionAuthentication, "authenticate", return_value=(object(), object())))
         for raw, branch, commit in (
             (f"feature/issue#283=fix\n{'a' * 40}\n", "feature/issue#283=fix", "a" * 40),
             (f"\n{'b' * 64}\n", None, "b" * 64),
