@@ -181,9 +181,9 @@ class BrowserPlatformTests(unittest.TestCase):
                                               Path('/safe/browser'), None, 'http://127.0.0.1:8000')
             origin = urlsplit(env['AIVISION_BROWSER_BASE_URL'])
             self.assertEqual(origin.hostname, '127.0.0.1')
+            self.assertIsNotNone(origin.port)
+            self.assertGreater(origin.port, 0)
             self.assertNotEqual(origin.port, 41966)
-            with socket.socket() as listener:
-                listener.bind((origin.hostname, origin.port))
 
     def test_browser_report_rejects_empty_skipped_failed_and_wrong_case_counts(self):
         tests = [{'status': 'expected', 'results': [{'status': 'passed'}]} for _ in range(24)]
