@@ -2,7 +2,7 @@
 
 This reference applies to matching AI Vision and SigNoz source builds containing managed projection maintenance. Older released images may not contain these commands or contracts. External Langfuse retains its own query path. Raw Spans remain the source of truth; derived summaries can be rebuilt.
 
-The native Agent Traces page sends `purpose=agent_trace_list` for both its list and facets. The matching SigNoz image applies that scope before pagination, totals, and facet aggregation on indexed pages, compact pages, and hybrid snapshots. A trace is excluded only when every span in the authorized query window has the AgentLens diagnosis output markers. The stored records remain available to diagnosis views. Older images use a bounded raw snapshot, so deploy the matching data backend with this change to keep the paginated path available for large windows.
+The native Agent Traces page sends `purpose=agent_trace_list` for both its list and facets. The matching SigNoz image applies that scope before pagination, totals, and facet aggregation on indexed pages, compact pages, and hybrid snapshots. A trace is excluded only when every span in the authorized query window has the AgentLens diagnosis output markers. The stored records remain available to diagnosis views. When an older SigNoz page endpoint explicitly rejects the scope parameter, AI Vision retries with the previous query behavior. Pagination remains available, and Agent Traces may still include AgentLens output until the data backend is upgraded.
 
 ## Two emergency controls
 

@@ -113,6 +113,30 @@ class NativeTracePaginationTests(SimpleTestCase):
         self.assertEqual(result["meta"]["readModel"]["reason"], "projection_coverage_stale")
         snapshot.assert_not_called()
 
+    @override_settings(AIVISION_QUERY_MODE='auto')
+    def test_old_compact_page_preserves_pagination_when_index_is_unavailable(self):
+        query = self.query(purpose=AGENT_TRACE_LIST_PURPOSE, page=2, limit=1)
+
+        def storage(path, *, params):
+            if path.endswith('/read-model/page'):
+                return {'supported': False, 'reason': 'read_model_disabled'}
+            self.assertEqual(path, '/api/v1/ai-vision/traces/page')
+            if 'purpose' in params:
+                return {'supported': False, 'reason': 'unsupported trace page parameter: purpose'}
+            return self.payload(total=10_000, page=2, limit=1)
+
+        self.client.get.side_effect = storage
+        with patch.object(self.provider, '_window') as window:
+            result = self.provider.query_traces(query)
+        window.assert_not_called()
+        self.assertEqual(result['meta']['queryMode'], 'storage')
+        self.assertEqual(result['meta']['totalItems'], 10_000)
+        self.assertEqual(result['meta']['page'], 2)
+        scoped, retried = [call.kwargs['params'] for call in self.client.get.call_args_list
+                           if call.args == ('/api/v1/ai-vision/traces/page',)]
+        self.assertEqual(scoped['purpose'], AGENT_TRACE_LIST_PURPOSE)
+        self.assertEqual(retried, {key: value for key, value in scoped.items() if key != 'purpose'})
+
     def test_stale_projection_status_filters_keep_root_status_semantics(self):
         detail = self.detail(0)
         child = deepcopy(detail["spans"][0])

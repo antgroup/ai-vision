@@ -583,17 +583,30 @@ class SignozTraceProvider:
 
     def _query_trace_page(self, query: TraceListQuery) -> dict[str, Any] | None:
         from .pagination import query_trace_page
-        return query_trace_page(self, query)
+        from .query_control import AgentTraceListScopeUnsupported, query_mode
+        try:
+            return query_trace_page(self, query)
+        except AgentTraceListScopeUnsupported:
+            if query_mode() != "raw":
+                raise
+            return None
 
     def query_traces(self, query: TraceListQuery) -> dict[str, Any]:
-        from .read_model import query_read_model
-        from .query_control import query_mode
-        mode = query_mode()
-        from ..native_query import SESSION_MEMBERS_PURPOSE, normalized_agent_params, validate_params
+        from .query_control import AgentTraceListScopeUnsupported, query_mode, without_agent_trace_list_purpose
+        from ..native_query import normalized_agent_params, validate_params
         frozen = TraceListQuery(query.space, query.user, normalized_agent_params(self._freeze_window_params(query)))
         validate_params(frozen.query_params)
+        mode = query_mode()
         if mode == "raw":
             return self._query_traces_legacy(frozen)
+        try:
+            return self._query_traces_auto(frozen, mode)
+        except AgentTraceListScopeUnsupported:
+            return self._query_traces_auto(without_agent_trace_list_purpose(frozen), mode)
+
+    def _query_traces_auto(self, frozen: TraceListQuery, mode: str) -> dict[str, Any]:
+        from .read_model import query_read_model
+        from ..native_query import SESSION_MEMBERS_PURPOSE
         try:
             candidate, diagnostic = query_read_model(self, frozen)
         except TraceQueryServiceError as exc:
@@ -671,13 +684,19 @@ class SignozTraceProvider:
                 "agent_uuid": query.agent_uuid, "agent_product": query.agent_product}}
 
     def list_facets(self, query: TraceListQuery) -> dict[str, Any]:
-        from .read_model import facet_result, query_read_model
-        from .query_control import query_mode
+        from .query_control import AgentTraceListScopeUnsupported, query_mode, without_agent_trace_list_purpose
         mode = query_mode()
         frozen = TraceListQuery(query.space, query.user, self._freeze_window_params(query))
         if mode == "raw":
             return self._list_facets_legacy(frozen)
-        witness = TraceListQuery(query.space, query.user,
+        try:
+            return self._list_facets_auto(frozen, mode)
+        except AgentTraceListScopeUnsupported:
+            return self._list_facets_auto(without_agent_trace_list_purpose(frozen), mode)
+
+    def _list_facets_auto(self, frozen: TraceListQuery, mode: str) -> dict[str, Any]:
+        from .read_model import facet_result, query_read_model
+        witness = TraceListQuery(frozen.space, frozen.user,
             {**frozen.query_params, "page": 1, "limit": 1, "fields": ["trace_id"]})
         candidate, diagnostic = query_read_model(self, witness)
         if candidate is not None:

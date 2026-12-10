@@ -69,6 +69,35 @@ class ReadModelTests(SimpleTestCase):
         self.assertEqual(self.provider.list_facets(query)['data'], result['facets'])
         self.assertEqual(self.client.get.call_args.kwargs['params']['purpose'], AGENT_TRACE_LIST_PURPOSE)
 
+    @override_settings(AIVISION_QUERY_MODE='auto')
+    def test_old_signoz_preserves_indexed_trace_pages_and_facets(self):
+        query = TraceListQuery(self.space, None, {
+            **self.query.query_params, 'purpose': AGENT_TRACE_LIST_PURPOSE, 'page': 100, 'limit': 1,
+        })
+        total = 10_000
+        payload = deepcopy(self.payload)
+        payload['meta'].update(limit=1, totalItems=total, totalPages=total, windowTotalItems=total)
+        payload['facets']['env'][0]['count'] = total
+
+        def storage(path, *, params):
+            self.assertEqual(path, '/api/v1/ai-vision/traces/read-model/page')
+            if 'purpose' in params:
+                return {'supported': False, 'reason': 'unsupported_parameter:purpose'}
+            return {**payload, 'meta': {**payload['meta'], 'page': params['page']}}
+
+        self.client.get.side_effect = storage
+        result = self.provider.query_traces(query)
+        facets = self.provider.list_facets(query)
+        self.assertEqual(result['meta']['page'], 100)
+        self.assertEqual(result['meta']['totalItems'], total)
+        self.assertEqual(facets['data']['env'], payload['facets']['env'])
+        self.assertEqual(facets['meta']['totalItems'], total)
+        sent = [call.kwargs['params'] for call in self.client.get.call_args_list]
+        self.assertEqual(len(sent), 4)
+        for scoped, retried in (sent[:2], sent[2:]):
+            self.assertEqual(scoped['purpose'], AGENT_TRACE_LIST_PURPOSE)
+            self.assertEqual(retried, {key: value for key, value in scoped.items() if key != 'purpose'})
+
     def test_projection_requires_and_preserves_shared_maintenance_generation(self):
         snapshot = self.snapshot()
         payload = build_projection(snapshot, space_id='space', prices=[])

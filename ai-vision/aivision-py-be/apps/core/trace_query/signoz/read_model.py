@@ -16,6 +16,7 @@ from ..native_query import (
     NativeTraceWindow, _decode, requests_input_evidence, validate_params, normalized_agent_params,
 )
 from ..types import TraceListQuery, TraceQueryServiceError
+from .query_control import AgentTraceListScopeUnsupported
 
 PATH = "/api/v1/ai-vision/traces/read-model"
 CONTRACT = "native-trace-read-model-v1"
@@ -172,9 +173,12 @@ def query_read_model(provider, query):
             return None, {"state": "fallback", "reason": "capability_unavailable"}
         raise
     if payload.get("supported") is False:
-        if not isinstance(payload.get("reason"), str) or not payload["reason"]:
+        reason = payload.get("reason")
+        if not isinstance(reason, str) or not reason:
             invalid("unsupported response needs reason")
-        return None, {"state": "fallback", "reason": payload["reason"]}
+        if wire.get("purpose") == AGENT_TRACE_LIST_PURPOSE and reason == "unsupported_parameter:purpose":
+            raise AgentTraceListScopeUnsupported
+        return None, {"state": "fallback", "reason": reason}
     result = validate_page(payload, query, params, wire)
     return result, {"state": "ready", "elapsedMs": round((time.perf_counter() - started) * 1000, 3)}
 

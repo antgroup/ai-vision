@@ -127,8 +127,13 @@ def _validate_page_payload(
     provider, query, params, storage_params, payload, *, complete_window=False, prices=None,
 ):
     if payload.get("supported") is False:
-        if not isinstance(payload.get("reason"), str) or not payload["reason"]:
+        reason = payload.get("reason")
+        if not isinstance(reason, str) or not reason:
             _invalid("unsupported response lacks a reason")
+        if (storage_params.get("purpose") == AGENT_TRACE_LIST_PURPOSE
+                and reason == "unsupported trace page parameter: purpose"):
+            from .query_control import AgentTraceListScopeUnsupported
+            raise AgentTraceListScopeUnsupported
         return None
 
     meta, details, facets = payload.get("meta"), payload.get("data"), payload.get("facets")
