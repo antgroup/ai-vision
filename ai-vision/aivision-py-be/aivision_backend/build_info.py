@@ -16,6 +16,7 @@ from django.views.decorators.http import require_GET
 from aivision_backend.releases import update_check_enabled
 
 BUILD_INFO_PATH = Path(__file__).resolve().with_name("build-info.json")
+SOURCE_CHECKOUT_PATH = Path("/run/aivision/source-checkout")
 MAX_BUILD_INFO_BYTES = 16 * 1024
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:+-]{0,127}")
 VERSION_PATTERN = re.compile(
@@ -283,11 +284,29 @@ def read_installed_release():
     }
 
 
+def read_source_checkout():
+    """The source blueprint mounts this two-line record before starting the backend."""
+    try:
+        with SOURCE_CHECKOUT_PATH.open("rb") as record:
+            raw = record.read(1025)
+    except OSError:
+        return None
+    branch, commit = None, None
+    if len(raw) <= 1024:
+        fields = raw.decode("utf-8", errors="replace").split("\n")
+        if len(fields) == 3 and fields[-1] == "":
+            branch = fields[0] if re.fullmatch(r"[\w./+@-]{1,255}", fields[0]) else None
+            commit = fields[1].lower() if SOURCE_SHA.fullmatch(fields[1]) else None
+    return {"branch": branch, "commit": commit}
+
+
 @csrf_exempt
 @never_cache
 @require_GET
 def version_info(request):
     """Report the responding build and the separately configured installed release."""
+    expected = read_installed_release()
+    checkout = None if expected else read_source_checkout()
     return JsonResponse(
         {
             "code": 0,
@@ -298,7 +317,8 @@ def version_info(request):
                 .isoformat()
                 .replace("+00:00", "Z"),
                 "scope": "responding_instance",
-                "expected": read_installed_release(),
+                "expected": expected,
+                **({"source_checkout": checkout} if checkout is not None else {}),
                 "update_check_enabled": update_check_enabled(),
             },
         }

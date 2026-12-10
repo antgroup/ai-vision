@@ -127,6 +127,32 @@ class BuildInfoHTTPTests(SimpleTestCase):
             abs(datetime.now(observed.tzinfo) - observed), timedelta(seconds=5)
         )
 
+    def test_source_checkout_coordinates_are_optional_and_separate_from_release_identity(self):
+        with TemporaryDirectory() as directory, patch.dict(
+            os.environ, {"AIVISION_RELEASE_MANIFEST_BASE64": ""}
+        ):
+            record = Path(directory) / "source-checkout"
+            with patch("aivision_backend.build_info.SOURCE_CHECKOUT_PATH", record):
+                for raw, branch, commit in (
+                    (f"feature/c++\n{'a' * 40}\n", "feature/c++", "a" * 40),
+                    (f"\n{'b' * 64}\n", None, "b" * 64),
+                    ("", None, None),
+                    ("https://example.invalid/repo\nnot-a-commit\n", None, None),
+                ):
+                    with self.subTest(raw=raw):
+                        record.write_text(raw)
+                        data = self.client.get("/api/v1/version").json()["data"]
+                        self.assertIsNone(data["expected"])
+                        self.assertEqual(
+                            data["source_checkout"], {"branch": branch, "commit": commit}
+                        )
+                os.environ["AIVISION_RELEASE_MANIFEST_BASE64"] = encode_manifest(
+                    public_release_manifest()
+                )
+                data = self.client.get("/api/v1/version").json()["data"]
+                self.assertEqual(data["expected"]["product_version"], "0.1.0")
+                self.assertNotIn("source_checkout", data)
+
     def test_other_methods_are_rejected_without_csrf_or_login(self):
         client = Client(enforce_csrf_checks=True)
         for method in ("HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"):

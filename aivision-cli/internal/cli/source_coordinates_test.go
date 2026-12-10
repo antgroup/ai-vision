@@ -1,10 +1,56 @@
 package cli
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/antgroup/ai-vision/aivision-cli/internal/blueprint"
 )
+
+func TestSourceBlueprintRecordsActualCheckoutAtStart(t *testing.T) {
+	app, err := buildApp(&globalOpts{file: "../../../deploy/blueprints/aivision-source.yaml", workdir: t.TempDir(), sourceRoot: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	be := *app.BP.Component("be")
+	repo := app.RepoDir(be)
+	if err := os.MkdirAll(repo, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.State.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		if err := app.RunSteps(be, be.PreStart, app.ComponentVars(be), "prestart"); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(app.State.ArtifactDir, "source-checkout"))
+		if err != nil || string(got) != want {
+			t.Fatalf("checkout record = %q, %v; want %q", got, err, want)
+		}
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s: %v", args, output, err)
+		}
+		return strings.TrimSpace(string(output))
+	}
+	check("") // Source archive without .git.
+	git("init", "-b", "feature/local")
+	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath="+t.TempDir(), "commit", "--allow-empty", "-m", "fixture")
+	sha := git("rev-parse", "HEAD")
+	check("feature/local\n" + sha + "\n")
+	git("checkout", "--detach", "HEAD")
+	check("\n" + sha + "\n")
+}
 
 func TestPublicSourceBlueprintCoordinatesAndExplicitForkOverrides(t *testing.T) {
 	for _, file := range []string{"../../blueprints/aivision-source.yaml", "../../../deploy/blueprints/aivision-source.yaml"} {

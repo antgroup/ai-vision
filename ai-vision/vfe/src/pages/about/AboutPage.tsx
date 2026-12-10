@@ -86,6 +86,7 @@ export default function AboutPage() {
   const { release, auto, setAuto, check } = useReleaseUpdates({ enabled })
   const comparison = compareBuilds(frontend, backend)
   const installed = installedRelease(backend)
+  const checkout = !installed ? backend.observation?.source_checkout : undefined
   const { status: suggestedStatus, target } = selectUpdate(installed, release)
   const identityWarning =
     installed &&
@@ -97,7 +98,9 @@ export default function AboutPage() {
   const status =
     suggestedStatus === "current" && identityWarning
       ? "manifestCurrent"
-      : suggestedStatus
+      : suggestedStatus === "unknown" && checkout
+        ? "source"
+        : suggestedStatus
   const upgrade = status === "update" || status === "graduated" ? target : null
   const guideRef = useRef<HTMLDetailsElement | null>(null)
   // A saved catalog may identify a useful guide without confirming today's update status.
@@ -214,7 +217,8 @@ export default function AboutPage() {
               </h2>
               <div className="flex flex-wrap items-center gap-2.5">
                 <p className="min-w-0 font-mono text-xl font-semibold tracking-tighter [overflow-wrap:anywhere] sm:text-3xl">
-                  {installed?.product_version ?? t("about.unknown")}
+                  {installed?.product_version ??
+                    t(checkout ? "about.sourceDeployment" : "about.unknown")}
                 </p>
                 {installed && (
                   <Badge
@@ -230,6 +234,29 @@ export default function AboutPage() {
                   </Badge>
                 )}
               </div>
+              {checkout && (
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  {checkout.branch && (
+                    <span className="[overflow-wrap:anywhere]">
+                      {t("about.checkoutBranch", { branch: checkout.branch })}
+                    </span>
+                  )}
+                  {checkout.commit && (
+                    <code title={checkout.commit}>
+                      {checkout.commit.slice(0, 8)}
+                    </code>
+                  )}
+                  <a
+                    href="https://github.com/antgroup/ai-vision/blob/develop/aivision-cli/README.md#update-a-source-deployment"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-primary hover:underline"
+                  >
+                    {t("about.sourceInstructions")}
+                    <ExternalLink aria-hidden="true" className="size-3" />
+                  </a>
+                </div>
+              )}
               {installedRecord && (
                 <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-muted-foreground">
                   <time dateTime={installedRecord.published_at}>
@@ -256,7 +283,7 @@ export default function AboutPage() {
                     {t("about.installedNotesMissing")}
                   </p>
                 )}
-              {backend.status !== "loading" && !installed && (
+              {backend.status !== "loading" && !installed && !checkout && (
                 <p className="text-xs text-muted-foreground">
                   {t("about.installedUnknown")}{" "}
                   <a
@@ -352,6 +379,7 @@ export default function AboutPage() {
                     release.status === "loading"
                   }
                   onClick={hasAccount ? check : refreshUser}
+                  aria-describedby="manual-update-hint"
                 >
                   <RefreshCw
                     aria-hidden="true"
@@ -382,6 +410,12 @@ export default function AboutPage() {
                   </time>
                 )}
               </div>
+              <p
+                id="manual-update-hint"
+                className="text-xs text-muted-foreground"
+              >
+                {t("about.checkHint")}
+              </p>
             </section>
           </div>
           {guide && (

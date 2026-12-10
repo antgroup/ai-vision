@@ -21,6 +21,7 @@ export interface InstalledRelease {
 }
 
 export interface VersionObservation {
+  source_checkout?: { branch: string | null; commit: string | null }
   update_check_enabled?: boolean
   backend: BuildInfo
   observed_at: string
@@ -206,7 +207,22 @@ export function parseVersionObservation(value: unknown): VersionObservation {
   ) {
     throw new Error("Invalid version response")
   }
+  const checkout = object(data.source_checkout)
   return {
+    source_checkout: checkout
+      ? {
+          branch:
+            typeof checkout.branch === "string" &&
+            /^[\p{L}\p{N}_./+@-]{1,255}$/u.test(checkout.branch)
+              ? checkout.branch
+              : null,
+          commit:
+            typeof checkout.commit === "string" &&
+            /^(?:[a-f\d]{40}|[a-f\d]{64})$/.test(checkout.commit)
+              ? checkout.commit
+              : null,
+        }
+      : undefined,
     backend: sanitizeBuildInfo(backend, "aivision-be"),
     observed_at: observedAt,
     scope: "responding_instance",
