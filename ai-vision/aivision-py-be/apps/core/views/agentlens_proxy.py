@@ -1621,17 +1621,9 @@ class DiagnoseJobListView(QuickGuardedAPIView):
         return _forward_post("/api/v1/job", body)
 
 
-class DiagnoseJobDetailView(QuickGuardedAPIView):
+class _JobUpdateView(QuickGuardedAPIView):
     quick_mutation_permission = DIAGNOSIS_JOB_MANAGE
-
-    def get(self, request, space_id, job_uuid):
-        _, err = _check_space(request, space_id)
-        if err:
-            return err
-        response, error = _get_scoped_remote_resource(
-            f"/api/v1/job/{job_uuid}", space_id
-        )
-        return error if error is not None else response
+    update_suffix = ""
 
     def patch(self, request, space_id, job_uuid):
         _, err = _check_space(request, space_id, DIAGNOSIS_JOB_MANAGE)
@@ -1653,7 +1645,22 @@ class DiagnoseJobDetailView(QuickGuardedAPIView):
             target=f"job/{job_uuid}",
             detail=f"status={new_status}" if new_status else "",
         )
-        return _forward_patch(f"/api/v1/job/{job_uuid}", body)
+        return _forward_patch(f"/api/v1/job/{job_uuid}{self.update_suffix}", body)
+
+
+class DiagnoseJobConfigurationView(_JobUpdateView):
+    update_suffix = "/configuration"
+
+
+class DiagnoseJobDetailView(_JobUpdateView):
+    def get(self, request, space_id, job_uuid):
+        _, err = _check_space(request, space_id)
+        if err:
+            return err
+        response, error = _get_scoped_remote_resource(
+            f"/api/v1/job/{job_uuid}", space_id
+        )
+        return error if error is not None else response
 
     def delete(self, request, space_id, job_uuid):
         _, err = _check_space(request, space_id, DIAGNOSIS_JOB_MANAGE)

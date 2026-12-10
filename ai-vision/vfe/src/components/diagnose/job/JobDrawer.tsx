@@ -39,7 +39,6 @@ import {
   listDatasets,
   listDiagnosers,
   toDiagnoser,
-  updateJob,
 } from "../diagnoseApi"
 import type { CreateJobPayload, DatasetDTO, Diagnoser, JobDTO } from "../types"
 import {
@@ -63,13 +62,12 @@ import {
   isValidTraceDuration,
   normalizeDatasetTemplate,
   normalizeTraceDuration,
-  scheduleToCron,
   stepExecTime,
   type DrawerMode,
   type JobFormData,
   type ScheduleFrequency,
 } from "./jobFormModel"
-import { prepareDatasetForSubmit } from "./jobDatasetSubmission"
+import { prepareDatasetForCreate, saveEditedJob } from "./jobDatasetSubmission"
 import {
   DetectorSelector,
   Field,
@@ -205,6 +203,16 @@ function FormSwitch({
   )
 }
 
+function formFromJob(job: JobDTO, dataset: DatasetDTO): JobFormData {
+  return {
+    ...getInitialForm(job),
+    maxTraceCount: getDatasetLimit(dataset),
+    timeRange: getDatasetTimeRange(dataset),
+    timeOffset: getDatasetTimeOffset(dataset),
+    whereFilter: getDatasetWhere(dataset),
+  }
+}
+
 export function JobDrawer({
   open,
   mode,
@@ -221,7 +229,7 @@ export function JobDrawer({
   const queryClient = useQueryClient()
   const { t } = useTranslation()
   const readonly = mode === "view" || !canEdit
-  const enabled = open && mode !== "create" && !!jobUuid
+  const enabled = open && mode === "view" && !!jobUuid
 
   const jobQuery = useQuery({
     queryKey: ["diagnose-job", spaceId, jobUuid],
@@ -301,7 +309,7 @@ export function JobDrawer({
   const linkedDatasetQuery = useQuery({
     queryKey: ["diagnose-dataset", spaceId, job?.dataset_uuid],
     queryFn: () => getDataset(spaceId, job!.dataset_uuid),
-    enabled: open && mode !== "create" && !!spaceId && !!job?.dataset_uuid,
+    enabled: open && mode === "view" && !!spaceId && !!job?.dataset_uuid,
   })
 
   const diagnosers: Diagnoser[] = useMemo(() => {
@@ -323,78 +331,70 @@ export function JobDrawer({
 
   const selectedDiagnoserUuids = form.diagnoserUuids
 
-  useEffect(() => {
-    if (!open) return
-    let cancelled = false
-    queueMicrotask(() => {
-      if (cancelled) return
-      setForm(getInitialForm(job, prefill))
-      setNameError("")
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [job, open, prefill])
+  const boundDataset =
+    linkedDatasetQuery.data ??
+    datasets.find((dataset) => dataset.uuid === job?.dataset_uuid)
+  const [editBaseline, setEditBaseline] = useState<{
+    jobUuid: string
+    initial: JobFormData
+  } | null>(null)
+  const [editLoadError, setEditLoadError] = useState<Error | null>(null)
 
-  const defaultDataset = useMemo(
-    () =>
-      datasets.find((dataset) => dataset.name === "default") ??
-      datasets[0] ??
-      null,
-    [datasets]
-  )
-  const selectedDataset =
-    mode === "create"
-      ? null
-      : form.datasetUuid
-        ? (linkedDatasetQuery.data ??
-          datasets.find((dataset) => dataset.uuid === form.datasetUuid) ??
-          null)
-        : defaultDataset
   const defaultDatasetTemplate = useMemo(
     () => normalizeDatasetTemplate(defaultSpecQuery.data),
     [defaultSpecQuery.data]
   )
 
   useEffect(() => {
-    if (!open || mode === "create" || !defaultDataset) return
+    if (!open || mode !== "edit" || !jobUuid) return
     let cancelled = false
-    queueMicrotask(() => {
-      if (cancelled) return
-      setForm((prev) => {
-        if (prev.datasetUuid) return prev
-        return {
-          ...prev,
-          datasetUuid: defaultDataset.uuid,
-          maxTraceCount: getDatasetLimit(defaultDataset),
-          timeRange: getDatasetTimeRange(defaultDataset),
-          timeOffset: getDatasetTimeOffset(defaultDataset),
-          whereFilter: getDatasetWhere(defaultDataset),
-        }
+
+    async function loadEditForm(uuid: string) {
+      const freshJob = await queryClient.fetchQuery({
+        queryKey: ["diagnose-job", spaceId, uuid],
+        queryFn: () => getJob(spaceId, uuid),
+        staleTime: 0,
       })
+      if (cancelled) return
+      const dataset = await queryClient.fetchQuery({
+        queryKey: ["diagnose-dataset", spaceId, freshJob.dataset_uuid],
+        queryFn: () => getDataset(spaceId, freshJob.dataset_uuid),
+        staleTime: 0,
+      })
+      if (cancelled) return
+      const initial = formFromJob(freshJob, dataset)
+      setForm(initial)
+      setEditBaseline({ jobUuid: uuid, initial })
+      setNameError("")
+    }
+
+    void loadEditForm(jobUuid).catch((error: Error) => {
+      if (!cancelled) setEditLoadError(error)
     })
     return () => {
       cancelled = true
     }
-  }, [defaultDataset, mode, open])
+  }, [open, mode, spaceId, jobUuid, queryClient])
 
   useEffect(() => {
-    if (!open || mode === "create" || !selectedDataset) return
+    if (open && mode === "edit") return
     let cancelled = false
     queueMicrotask(() => {
       if (cancelled) return
-      setForm((prev) => ({
-        ...prev,
-        maxTraceCount: getDatasetLimit(selectedDataset),
-        timeRange: getDatasetTimeRange(selectedDataset),
-        timeOffset: getDatasetTimeOffset(selectedDataset),
-        whereFilter: getDatasetWhere(selectedDataset),
-      }))
+      setEditBaseline(null)
+      setEditLoadError(null)
+      if (!open) return
+      setForm(
+        job && boundDataset && mode === "view"
+          ? formFromJob(job, boundDataset)
+          : getInitialForm(job, prefill)
+      )
+      setNameError("")
     })
     return () => {
       cancelled = true
     }
-  }, [mode, open, selectedDataset])
+  }, [job, open, mode, prefill, boundDataset])
 
   useEffect(() => {
     if (!open || mode !== "create" || !defaultDatasetTemplate) return
@@ -433,7 +433,7 @@ export function JobDrawer({
   const hasDatasetConfig =
     mode === "create"
       ? !!defaultDatasetTemplate && !defaultSpecQuery.isError
-      : !!selectedDataset
+      : !!editBaseline && editBaseline.jobUuid === jobUuid
   const canSubmit =
     form.name.trim() !== "" &&
     selectedDiagnoserUuids.length > 0 &&
@@ -444,13 +444,11 @@ export function JobDrawer({
   const createMutation = useMutation({
     mutationFn: async () => {
       if (!canEdit) throw new Error(t("diagnose.job.defaultReadonly"))
-      const dataset = await prepareDatasetForSubmit({
-        mode,
+      const dataset = await prepareDatasetForCreate({
         spaceId,
         agentUuid,
         form,
         defaultDatasetTemplate,
-        selectedDataset,
         usedDatasetUuids: existingJobs.map((job) => job.dataset_uuid),
       })
       return createJob(
@@ -474,29 +472,9 @@ export function JobDrawer({
   const updateMutation = useMutation({
     mutationFn: async () => {
       if (!canEdit) throw new Error(t("diagnose.job.defaultReadonly"))
-      const dataset = await prepareDatasetForSubmit({
-        mode,
-        spaceId,
-        agentUuid,
-        form,
-        defaultDatasetTemplate,
-        selectedDataset,
-        usedDatasetUuids: existingJobs.map((job) => job.dataset_uuid),
-      })
-      const updatedJob = await updateJob(spaceId, jobUuid!, {
-        name: form.name.trim(),
-        description: form.description.trim(),
-        status: form.status,
-        trigger_type: form.triggerType,
-        schedule_cron:
-          form.triggerType === "schedule" && !form.preservedCron
-            ? scheduleToCron(form.frequency, form.firstExecutionTime)
-            : undefined,
-        dataset_uuid: dataset.uuid,
-        diagnoser_uuids: form.diagnoserUuids,
-        spec: { save_badcase_only: form.saveBadcaseOnly },
-      })
-      return { dataset, job: updatedJob }
+      if (!jobUuid || editBaseline?.jobUuid !== jobUuid)
+        throw new Error("暂无可用 Dataset")
+      return saveEditedJob(spaceId, jobUuid, form, editBaseline.initial)
     },
     onSuccess: ({ dataset, job: updatedJob }) => {
       toast.success(t("diagnose.job.drawer.updated"))
@@ -583,7 +561,12 @@ export function JobDrawer({
         </div>
 
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
-          {jobQuery.isLoading && mode !== "create" ? (
+          {mode === "edit" && editLoadError ? (
+            <Alert variant="destructive">
+              <AlertDescription>{editLoadError.message}</AlertDescription>
+            </Alert>
+          ) : (mode === "edit" && !hasDatasetConfig) ||
+            (mode === "view" && jobQuery.isLoading) ? (
             <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
               <Loader2 className="size-4 animate-spin" />
               {t("diagnose.job.drawer.loading")}

@@ -139,12 +139,15 @@ class JobTable:
         uuid: str,
         fields: dict[str, Any],
         modifier: str | None = None,
+        *,
+        commit: bool = True,
     ) -> bool:
         if modifier is not None:
             fields = {**fields, "modifier": modifier}
         fields = {**fields, "gmt_modified": datetime.now()}
         r = self.s.execute(update(JobModel).where(JobModel.uuid == uuid).values(**fields))
-        self.s.commit()
+        if commit:
+            self.s.commit()
         return r.rowcount > 0
 
     def delete_by_uuid(self, uuid: str) -> bool:
