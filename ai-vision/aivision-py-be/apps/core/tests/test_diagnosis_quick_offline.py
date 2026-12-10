@@ -50,6 +50,12 @@ class QuickOfflineTests(unittest.TestCase):
             ),
             (proxy.DiagnoserListView, "post", {}, DIAGNOSIS_MANAGE),
             (
+                proxy.DiagnoserCopyView,
+                "post",
+                {"diagnoser_uuid": "d-source"},
+                DIAGNOSIS_MANAGE,
+            ),
+            (
                 proxy.DiagnoseRecordDetailView,
                 "get",
                 {"record_uuid": "record"},

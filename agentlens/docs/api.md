@@ -163,8 +163,10 @@ without supplying an array. Sending the same category preserves the stored path.
 An explicit null removes the legacy category and preserves the array.
 `spec.status` accepts `调试中`, `上线` or `下线`. New diagnosers and copies
 default to `调试中`. Older rows may omit both directory and status.
-When a spec update omits status, a stored legacy null is treated as unset.
-Explicitly submitting a null status returns HTTP 422.
+For rows with a stored null status, an update can omit status or echo the null
+in a full `spec`. Both forms save the spec with status unset. Introducing a null
+status on create or update, or explicitly sending `{"spec_patch":{"status":null}}`,
+returns HTTP 422.
 
 **请求体**：
 
@@ -312,7 +314,17 @@ AND agent_uuid = :agent_uuid
 
 **响应 200**：`{"items": [DiagnoserOut, ...], "total": int}`
 
-自定义 LLM 和 Python 规则可以复制为草稿，保存时调用普通创建接口并分配新 UUID。平台内置诊断器不支持复制。历史内置规则副本保留原 UUID、执行器和任务引用。
+### POST /api/v1/diagnoser/{uuid}/copy
+
+此接口供已有客户端复制内置规则。新版管理页面只提供自定义 LLM 和 Python 规则的草稿复制，保存草稿时调用普通创建接口。
+
+请求体为 `{"space_uuid": "...", "agent_uuid": "...", "name": "..."}`，名称去除首尾空白后长度为 1–128。
+源诊断器必须属于请求的精确 Space/Agent，并且是版本仍可执行的 Common/Coding 内置 Rule。
+返回 `201` 和独立 UUID 的 `type=custom, mode=rule` 诊断器。副本保存当前规则配置、指标和评分角色，
+`spec.builtin_rule_source` 记录服务端设置的 `{key, version}`，按该版本使用同一内置执行器。
+常规创建、修改和试运行请求不接受客户端提供 `builtin_rule_source`。复制不变更 Job 的绑定。
+
+**错误**：`404` 不存在或超出精确作用域；`422` 源规则不支持复制；`409` 目标名称已存在。
 
 ### PATCH /api/v1/diagnoser/{uuid}
 
@@ -1535,6 +1547,7 @@ READ。空的精确点响应不缓存，非空点可沿用 30 秒缓存；省略
 | POST | `/api/v1/diagnoser` | 201 | 是 | 创建诊断器 |
 | GET | `/api/v1/diagnoser/available-vars` | 200 | 是 | 查询 runtime_type 可用 Prompt 变量 |
 | GET | `/api/v1/diagnoser/{uuid}` | 200 | 是 | 获取诊断器 |
+| POST | `/api/v1/diagnoser/{uuid}/copy` | 201 | 是 | 复制同 Scope 的当前内置 Rule |
 | GET | `/api/v1/diagnosers` | 200 | 是 | 列出诊断器 |
 | PATCH | `/api/v1/diagnoser/{uuid}` | 200 | 是 | 更新诊断器 |
 | DELETE | `/api/v1/diagnoser/{uuid}` | 204 | 是 | 删除诊断器 |

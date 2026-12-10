@@ -824,11 +824,29 @@ class AgentLensAuthorizationTests(TestCase):
         self.assertEqual(response.status_code, 403)
         forward_post.assert_not_called()
 
-    def test_builtin_rule_copy_route_is_removed(self):
-        from django.urls import Resolver404, resolve
-
-        with self.assertRaises(Resolver404):
-            resolve(f"/api/v1/spaces/{self.space.uuid}/diagnose/diagnosers/d-rule/copy")
+    @patch("apps.core.views.agentlens_proxy._forward_post")
+    @patch("apps.core.views.agentlens_proxy._forward_get")
+    def test_personal_copy_passes_only_verified_scope_and_name(self, get, post):
+        self._sign_in_personal_admin()
+        scope = {"space_uuid": self.space.uuid, "agent_uuid": self.agent.uuid}
+        get.return_value = Response({"code": 0, "data": {**scope, "uuid": "d-rule"}})
+        post.return_value = Response({"code": 0, "data": {**scope, "uuid": "d-copy"}})
+        url = (
+            f"/api/v1/spaces/{self.space.uuid}/diagnose/diagnosers/d-rule/copy"
+            f"?agent_uuid={self.agent.uuid}"
+        )
+        response = self.client.post(url, {"name": "My rule"}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["data"]["uuid"], "d-copy")
+        post.assert_called_once_with(
+            "/api/v1/diagnoser/d-rule/copy", {**scope, "name": "My rule"}
+        )
+        post.reset_mock()
+        response = self.client.post(
+            url, {"name": "My rule", "space_uuid": self.other_space.uuid}, format="json"
+        )
+        self.assertEqual(response.status_code, 422)
+        post.assert_not_called()
 
     @patch("apps.core.views.agentlens_proxy._forward_patch")
     @patch("apps.core.views.agentlens_proxy._forward_get")

@@ -64,6 +64,7 @@ Job / Dataset 的增删改、Job 手动触发、Task 取消和删除要求 `diag
 | `getDiagnosisRunOptions` / `createDiagnosisRun` | `GET .../runs/options`、`POST .../runs` | 对 1–10 条显式 Trace 运行一个已保存诊断器或专项检查；旧 `quick-runs` 接口保留兼容 |
 | `listRecords` / `getRecord` / `submitFeedback` | `.../records[/{uuid}][/feedback]` | BadCase 记录 |
 | `listDiagnosers` / `createDiagnoser` / `updateDiagnoser` / `deleteDiagnoser` | `.../diagnosers[/{uuid}]` | 诊断器；仍被同 Scope Job 引用时不能删除 |
+| — | `POST .../diagnosers/{uuid}/copy?agent_uuid={agent_uuid}` | 兼容旧客户端，按名称复制当前 Space 和 Agent 下的 Common/Coding 内置规则 |
 | `listJobs` / `createJob` / `updateJob` / `deleteJob` / `triggerJob` | `.../jobs[/{uuid}][/trigger]` | Job |
 | `listDatasets` / `createDataset` / `updateDataset` / `deleteDataset` | `.../datasets[/{uuid}]` | Dataset |
 | — | `GET .../tasks/{task_uuid}/traces/{trace_id}/source-window?agent_uuid={agent_uuid}` | 校验固定选择和当前访问权限，按原数据集和任务 Agent UUID（span 资源属性 `aivision.agent.id`）查询首末 span 时间。来源已过期或无匹配实例时返回 `window: null`。 |
@@ -145,7 +146,7 @@ LLM 试运行的代理等待预算按最多三次模型请求计算：`3 × requ
 `latency_budget_ms` 设为 `null` 时恢复平台默认判定。专项检查使用各自的有限政策，见
 [专项指南](../../../agentlens/docs/diagnoser/specialists.md)。
 
-平台内置诊断器不提供复制。历史规则副本保留其 UUID、配置和执行逻辑，已有任务继续按原绑定执行。
+管理页面只对用户编写的诊断器显示「复制」。旧客户端仍可通过复制接口创建内置规则副本，副本保留源规则的版本、阈值和执行逻辑，已有任务继续引用原诊断器。
 要编写自己的 Python 规则，在「新建诊断器」中选择「规则诊断器」。合同细节见[开发指南](../../../agentlens/docs/diagnoser/README.md)
 和[当前 Rule 指南](../../../agentlens/docs/diagnoser/rule/README.md)。
 

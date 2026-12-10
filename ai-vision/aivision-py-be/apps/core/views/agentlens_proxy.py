@@ -1048,6 +1048,43 @@ class DiagnoserListView(QuickGuardedAPIView):
         return _forward_post("/api/v1/diagnoser", body)
 
 
+class DiagnoserCopyView(QuickGuardedAPIView):
+    def post(self, request, space_id, diagnoser_uuid):
+        space, err = _check_space(request, space_id, DIAGNOSIS_MANAGE)
+        if err:
+            return err
+        agent_uuid, err = _require_scoped_agent(request, space)
+        if err:
+            return err
+
+        body = request.data
+        name = body.get("name") if isinstance(body, dict) else None
+        if (
+            not isinstance(name, str)
+            or not 1 <= len(name.strip()) <= 128
+            or set(body) != {"name"}
+        ):
+            return error_response("请提供有效的诊断器名称", 4220, status=422)
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", diagnoser_uuid):
+            return _scope_error()
+
+        path = f"/api/v1/diagnoser/{diagnoser_uuid}"
+        _, err = _get_scoped_remote_resource(path, space_id, agent_uuid)
+        if err:
+            return err
+        _audit_log(
+            request,
+            space_id=space_id,
+            action="diagnoser.copy",
+            target=f"diagnoser/{diagnoser_uuid}",
+            extra={"agent_uuid": agent_uuid},
+        )
+        return _forward_post(
+            f"{path}/copy",
+            {"space_uuid": space_id, "agent_uuid": agent_uuid, "name": name.strip()},
+        )
+
+
 class DiagnoserDetailView(QuickGuardedAPIView):
     def _get_diagnoser(
         self, request, space, space_id, diagnoser_uuid, *, mutation=False

@@ -210,9 +210,7 @@ def _custom_rule_spec(metric_name: str = "quality") -> dict:
     }
 
 
-def test_legacy_managed_rule_copy_keeps_execution_and_edits(cleanup_client, monkeypatch):
-    from dataclasses import replace
-
+def test_managed_rule_copy_preserves_execution_and_edits_independently(cleanup_client, monkeypatch):
     from agentlens.diagnoser.base import ApplicabilitySkipped, execute_with_applicability
     from agentlens.diagnoser.registry import ExecutorRegistry, resolve_executor_name
     from agentlens.domain.enums import Verdict
@@ -233,21 +231,22 @@ def test_legacy_managed_rule_copy_keeps_execution_and_edits(cleanup_client, monk
     table.insert(source)
     url = f"/api/v1/diagnoser/{source.uuid}"
     scope = {"space_uuid": "space", "agent_uuid": "agent"}
-    assert client.post(f"{url}/copy", json={**scope, "name": "New copy"}).status_code == 404
-    assert list(table.rows) == [source.uuid]
+    for cross_scope in (dict(scope, space_uuid="elsewhere"), dict(scope, agent_uuid="elsewhere")):
+        failed = client.post(f"{url}/copy", json={**cross_scope, "name": "wrong scope"})
+        assert failed.status_code == 404, failed.text
+    response = client.post(f"{url}/copy", json={**scope, "name": "Latency copy"})
+    assert response.status_code == 201, response.text
+    data = response.json()
+    assert data["type"] == "custom"
+    assert data["mode"] == "rule"
+    assert data["uuid"] != source.uuid
+    assert data["version"] == source.version
+    assert data["spec"] == source.spec | {
+        "status": "调试中",
+        "builtin_rule_source": {"key": "total_latency", "version": "3.0.0"},
+    }
 
-    copied = replace(
-        source,
-        uuid="legacy-copy",
-        name="Latency copy",
-        type=DiagnoserType.CUSTOM,
-        spec={
-            **source.spec,
-            "status": "调试中",
-            "builtin_rule_source": {"key": "total_latency", "version": "3.0.0"},
-        },
-    )
-    table.insert(copied)
+    copied = table.get_by_uuid(data["uuid"])
     import agentlens.service.quick_runs as quick_runs
 
     monkeypatch.setattr(quick_runs, "DiagnoserTable", lambda session: table)
@@ -1612,8 +1611,10 @@ def test_core_resync_preserves_model_connection_uuid_and_temperature(client, nam
     assert updated["spec"]["category"] == "Reviews/Quality"
 
 
+@pytest.mark.parametrize("full_spec", [False, True], ids=["partial-patch", "legacy-full-spec"])
 def test_prompt_patch_accepts_inherited_null_status_but_rejects_explicit_invalid_status(
     cleanup_client,
+    full_spec,
 ):
     client, table = cleanup_client
     body = {
@@ -1643,15 +1644,24 @@ def test_prompt_patch_accepts_inherited_null_status_but_rejects_explicit_invalid
         )
         assert response.status_code == 422, response.text
 
-    updated = client.patch(url, json={"spec_patch": {"prompt": "Inspect {{trace_id}}"}})
+    initial = client.get(url).json()["spec"]
+    assert initial["status"] is None
+    changes = {"prompt": "Inspect {{trace_id}}"}
+    payload = {"spec": {**initial, **changes}} if full_spec else {"spec_patch": changes}
+    updated = client.patch(url, json=payload)
     assert updated.status_code == 200, updated.text
     saved = client.get(url).json()["spec"]
     assert saved["prompt"] == "Inspect {{trace_id}}"
     assert "status" not in saved
+    if full_spec:
+        assert client.patch(url, json=payload).status_code == 422
 
     published = client.patch(url, json={"spec_patch": {"status": "上线"}})
     assert published.status_code == 200, published.text
     assert published.json()["spec"]["status"] == "上线"
+    if full_spec:
+        assert client.patch(url, json=payload).status_code == 422
+        assert client.get(url).json()["spec"]["status"] == "上线"
 
 
 def test_custom_directory_configuration_round_trip(cleanup_client):

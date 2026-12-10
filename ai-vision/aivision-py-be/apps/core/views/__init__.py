@@ -219,6 +219,7 @@ from .agentlens_proxy import (
     TraceProjectionView,
     DiagnosisStatsView,
     DiagnoserListView,
+    DiagnoserCopyView,
     DiagnoserDetailView,
     ModelConnectionListView,
     ModelConnectionDiscoverView,

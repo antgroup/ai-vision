@@ -128,8 +128,8 @@ validate it before selecting the registered executor.
 
 ```yaml
 record_id: diagnoser/type-and-mode@20261210-1427
-decision_status: accepted
-implementation_status: implemented
+decision_status: superseded
+implementation_status: retired
 proposed_at: 2026-12-10T14:27+08:00
 decided_at: 2026-12-10T14:27+08:00
 implemented_at: 2026-12-10T14:27+08:00
@@ -162,3 +162,46 @@ Check the retired route in both HTTP layers, ordinary custom Rule and LLM copyin
 ### Implementation notes
 
 Keep provenance resolution in the execution path for existing records. The editor offers copy on user-authored definitions.
+
+## diagnoser-type-and-mode@20261210-1457
+
+**Retain the managed Rule copy API for existing clients**
+
+```yaml
+record_id: diagnoser/type-and-mode@20261210-1457
+decision_status: accepted
+implementation_status: implemented
+proposed_at: 2026-12-10T14:57+08:00
+decided_at: 2026-12-10T14:57+08:00
+implemented_at: 2026-12-10T14:57+08:00
+supersedes: [diagnoser/type-and-mode@20261210-1427]
+related_records: [task/execution-snapshot@20261028-1611]
+affected_objects: [executor, http-api, task]
+canonical_doc: docs/diagnoser/rule/README.md
+```
+
+### Background
+
+Clients released with v0.7.1 already use the managed Rule copy API. The directory editor can limit its own copy action independently.
+
+### Decision
+
+Both HTTP layers continue to support copying a current Common or Coding builtin Rule in its exact Space and Agent. AI Vision verifies management permission and scope. AgentLens creates an independent custom Rule and pins its executor to the source definition and version. Generic writes and trials reject client-supplied provenance.
+
+The editor offers Copy for user-authored Python Rules and LLM diagnosers. It opens a draft and creates a new UUID on save.
+
+### Unchanged
+
+The registry uses mode and executor identity. Ordinary custom Rules and LLMs run their custom executors. Managed copies retain source applicability, metrics, evidence, scoring role and snapshot ABI. Their thresholds can be edited independently. Saving valid Python code converts a managed copy under the existing sandbox policy. An unavailable pinned version blocks execution.
+
+### Impact and risks
+
+Existing clients can keep using both endpoints. Any retirement requires a separate versioned compatibility change. Copying leaves existing job bindings intact.
+
+### Validation
+
+Exercise the released HTTP request, scope and permission checks, copied thresholds, and equivalent execution from a restored snapshot.
+
+### Implementation notes
+
+The compatibility route takes a locked snapshot of the source. The copy receives a new UUID, keeps the source directory, and starts in debugging status.

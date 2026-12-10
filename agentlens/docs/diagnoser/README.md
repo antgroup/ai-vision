@@ -83,7 +83,7 @@ Custom 创建、编辑和 Trial 必须显式提供至少一个指标；指标 `n
 Custom 请求中携带的 `spec.executor` 不参与路由也不落库；Builtin 通用 PATCH 只应用模型配置及对应 Rule 的有限高级策略，并忽略
 客户端提交的 description、version 和其他 Definition 内容。通用 MetricDefinition 只保存稳定标识
 `name` 和展示说明 `desc`；诊断器专属参数由各 Executor 自行定义，不使用通用 threshold 合同。
-历史内置 Rule 副本保持源判定、跳过条件、证据与评分角色。副本可以独立修改阈值或
+通过复制端点创建的内置 Rule 副本保持源判定、跳过条件、证据与评分角色。副本可以独立修改阈值或
 显式保存自定义 Python 代码来替换判定逻辑，见 [Rule 诊断器](rule/README.md)。
 一次性 LLM 的正式执行与 `POST /api/v1/diagnoser/llm-trial` 共享同一个 Custom Executor，包括 Prompt
 解析、图片附件解析、声明指标 key 注入、Judge 调用和结果解析；
