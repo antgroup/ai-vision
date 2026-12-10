@@ -1,0 +1,138 @@
+ai-vision/vfe/src/pages/AgentsPage.tsx
+  s_509f4bcbae7d6b::t_da0847b15389b4 58-61,78,851-856,864-866,871,1094-1095,1190-1191,1196,1206,1238-1252
+ai-vision/vfe/tests/e2e/hermesOnboarding.spec.ts
+  s_509f4bcbae7d6b::t_da0847b15389b4 217-224
+scripts/ci/test_candidate_workflow.py
+  s_509f4bcbae7d6b::t_da0847b15389b4 126,129
+VERSION
+  s_509f4bcbae7d6b::t_da0847b15389b4 1
+ai-vision/aivision-py-be/apps/core/tests/test_third_party_onboarding.py
+  s_509f4bcbae7d6b::t_9a8ae90963019e 310-311,315-319
+  s_509f4bcbae7d6b::t_da0847b15389b4 410,414-415
+ai-vision/vfe/src/components/agents/guidance/pluginHosts.ts
+  s_509f4bcbae7d6b::t_a5825aa28e506f 12
+  s_509f4bcbae7d6b::t_da0847b15389b4 1-11,13
+scripts/ci/test_release.py
+  s_509f4bcbae7d6b::t_da0847b15389b4 432,434-457,495,500-504,516,543,554-555,559,565-569,1217-1223,1238-1243,1249-1254,1258-1267,1270-1271,1308-1319,1321,1323,1330-1389,1476-1537,1830-1840,1877,1887-1888
+ai-vision/vfe/tests/e2e/skillLocalImport.spec.ts
+  s_509f4bcbae7d6b::t_da0847b15389b4 190,200,237
+ai-vision/vfe/src/contexts/SpaceContext.tsx
+  s_509f4bcbae7d6b::t_da0847b15389b4 201,207
+ai-vision/vfe/tests/e2e/traceCompareLinkage.spec.ts
+  s_509f4bcbae7d6b::t_da0847b15389b4 125-321
+deploy/all-in-one/test_personal_smoke.py
+  s_509f4bcbae7d6b::t_da0847b15389b4 11,13-14,21-23,35-127
+  s_509f4bcbae7d6b::t_1868dacc744830 128-129
+scripts/ci/test_release_recovery.py
+  s_509f4bcbae7d6b::t_da0847b15389b4 1-80
+deploy/all-in-one/smoke.py
+  s_509f4bcbae7d6b::t_da0847b15389b4 14,21,42-44,214-220
+scripts/ci/test_workflow_contracts.py
+  s_509f4bcbae7d6b::t_da0847b15389b4 13,179-196,224-257,260-262,317-357,362-368
+scripts/ci/release_publish.py
+  s_509f4bcbae7d6b::t_da0847b15389b4 28,35-41,333,335-343,345,348,403-404,436,439,448-453,469-470,473,476-480,503-749,760-764,772-773,776-779,787-795,800,803-805,808-813,815-818,834-835,843-876,883-902,906-907,919,929-937,939,981-982,984,1002,1011,1023-1025,1106
+scripts/ci/test_formal_release_recovery.py
+  s_509f4bcbae7d6b::t_da0847b15389b4 1-307
+ai-vision/vfe/tests/cliOnboarding.test.ts
+  s_509f4bcbae7d6b::t_da0847b15389b4 7,18-25,68-73,75,301-302,307-335,353,356,391,404-492,507,514-516,527,530-539,541-595,597-614
+  s_509f4bcbae7d6b::t_a9935cf222cd00 74
+ai-vision/vfe/tests/onboardingPagesDom.test.ts
+  s_509f4bcbae7d6b::t_da0847b15389b4 627-630,715-718,720-730
+ai-vision/vfe/tests/skillImportDom.test.ts
+  s_509f4bcbae7d6b::t_da0847b15389b4 80-83,250-290,298,304-306
+ai-vision/aivision-py-be/apps/core/tests/test_framework_onboarding_guides.py
+  s_509f4bcbae7d6b::t_da0847b15389b4 46-54,56-64
+  s_509f4bcbae7d6b::t_a5825aa28e506f 55
+ai-vision/vfe/src/pages/traces-otel/TraceComparePage.tsx
+  s_509f4bcbae7d6b::t_da0847b15389b4 31-35,1548,1632-1655,1740
+  s_509f4bcbae7d6b::t_6c311e1a3d2ab3 30
+ai-vision/vfe/tests/e2e/agentApplicationConnection.spec.ts
+  s_509f4bcbae7d6b::t_da0847b15389b4 9,11-15,17-24,41-63,83-104,111,116-117,128-131,160-167,187-304
+  s_509f4bcbae7d6b::t_b4c3a6cdd01333 305
+ai-vision/vfe/src/contexts/TimeFilterContext.tsx
+  s_509f4bcbae7d6b::t_da0847b15389b4 11-16,144,159,162
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_509f4bcbae7d6b::t_da0847b15389b4 2682,2685-2686,2688-2694,5926-5927
+ai-vision/vfe/src/labs/skill/skillConfigImport.ts
+  s_509f4bcbae7d6b::t_da0847b15389b4 60,166-169,192-199,219-221,224-225,228,262-297,454-455,462
+ai-vision/vfe/src/components/agents/guidance/types.ts
+  s_509f4bcbae7d6b::t_da0847b15389b4 43,84,86-90
+ai-vision/agent-plugins/codex/cdxhooks/tests/async_parent_integration.rs
+  s_509f4bcbae7d6b::t_da0847b15389b4 991-995,997-998,1092-1094
+ai-vision/vfe/tests/skillConfigImport.test.ts
+  s_509f4bcbae7d6b::t_da0847b15389b4 77-119
+ai-vision/aivision-py-be/apps/core/management/commands/configure_third_party_agents.py
+  s_509f4bcbae7d6b::t_da0847b15389b4 31-32,56,93-95
+deploy/all-in-one/install-all-in-one.py
+  s_509f4bcbae7d6b::t_da0847b15389b4 5,12,57-58,438-523,528-529,540,549-551,602-603
+deploy/config/release-dependencies.json
+  s_509f4bcbae7d6b::t_da0847b15389b4 2
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_509f4bcbae7d6b::t_da0847b15389b4 2640,2643-2644,2646-2652,5923-5924
+docs/deployment/en/dev-image-release.md
+  s_509f4bcbae7d6b::t_da0847b15389b4 5,7,13,19,21-23,35-36,40-41,43,53,55,60,66,93-94,157-162,180,184,241-264,268-269,272-284
+  s_509f4bcbae7d6b::t_75de3a2b83eb33 285
+ai-vision/vfe/src/components/agents/guidance/SetupStepsSection.tsx
+  s_509f4bcbae7d6b::t_da0847b15389b4 16-17,65-69,75-76,85-86,139-141
+ai-vision/vfe/src/components/agents/guidance/localizeGuideSections.ts
+  s_509f4bcbae7d6b::t_a9935cf222cd00 17
+  s_509f4bcbae7d6b::t_da0847b15389b4 2-7,20-75,160,165
+docs/deployment/zh-CN/dev-image-release.md
+  s_509f4bcbae7d6b::t_da0847b15389b4 5,7,13,19,21-23,35-36,40-41,43,53,55,60,66,88,139-140,157,161,213,215,217-238,242-258
+  s_509f4bcbae7d6b::t_9832808a6ddd83 259
+docs/version-info.md
+  s_509f4bcbae7d6b::t_da0847b15389b4 3,79
+scripts/ci/test_public_release.py
+  s_509f4bcbae7d6b::t_da0847b15389b4 15,195-211
+  s_509f4bcbae7d6b::t_97823edba066f5 212
+scripts/ci/test_ci_runtime_budget.py
+  s_509f4bcbae7d6b::t_da0847b15389b4 29-31,38,41-42,46-47
+ai-vision/vfe/src/components/agents/guidance/OnboardingGuideSections.tsx
+  s_509f4bcbae7d6b::t_da0847b15389b4 5-15,20-21,27-32,36-37,44-46,48-61,79-80,84-104,107-108,112-114,116,118-134,139-150,152-153
+ai-vision/vfe/src/labs/skill/skillImportRemote.ts
+  s_509f4bcbae7d6b::t_da0847b15389b4 58-62
+scripts/ci/README.md
+  s_509f4bcbae7d6b::t_da0847b15389b4 199-204,214,273-276,280-292,309,317-329,357-359
+docs/rfcs/0002-versioning-and-releases.md
+  s_509f4bcbae7d6b::t_da0847b15389b4 54
+.github/workflows/promote-release.yml
+  s_509f4bcbae7d6b::t_da0847b15389b4 3,8,12,20-23,32,52,61,82,87
+.github/actionlint.yaml
+  s_509f4bcbae7d6b::t_da0847b15389b4 2,5
+scripts/ci/test_formal_tag_ancestry.py
+  s_509f4bcbae7d6b::t_da0847b15389b4 1-97
+.github/workflows/release-images.yml
+  s_509f4bcbae7d6b::t_da0847b15389b4 6,8-9,57-64,69,77-79,106,121-124,134-138,161,170,772,774,799-883,891,893-896
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_509f4bcbae7d6b::t_da0847b15389b4 2640,2643-2644,2646-2652,5926-5927
+scripts/ci/test_release_candidate.py
+  s_509f4bcbae7d6b::t_da0847b15389b4 250-442
+ai-vision/agent-plugins/claudecode/cchooks/tests/async_hook_contract.rs
+  s_509f4bcbae7d6b::t_da0847b15389b4 2023,2025-2026
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_509f4bcbae7d6b::t_da0847b15389b4 1901-1906,1914-1921
+ai-vision/vfe/src/contexts/AgentContext.tsx
+  s_509f4bcbae7d6b::t_da0847b15389b4 296,309-339,430,438,463,518,564,574,585
+scripts/ci/release_candidate.py
+  s_509f4bcbae7d6b::t_da0847b15389b4 9,21,118-133,136,138-139,147-153,160-171,176-195,198,201,204-227,237-238,248-249,255-256,275-277,297-298,300-301
+ai-vision/vfe/src/pages/onboarding/HermesRelayGuide.tsx
+  s_509f4bcbae7d6b::t_da0847b15389b4 104-106,108-120
+scripts/ci/release_recovery.py
+  s_509f4bcbae7d6b::t_da0847b15389b4 1-98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "065cfac16f27df7e849ca0f16d75ec58ed74c401",
+  "prompts": {},
+  "sessions": {
+    "s_509f4bcbae7d6b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2158c-1004-7981-95d7-0fc4b42cd708",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

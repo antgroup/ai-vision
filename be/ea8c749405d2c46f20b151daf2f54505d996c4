@@ -1,0 +1,19 @@
+ai-vision/agent-plugins/hermes/tests/fixtures/semconv_policy_inventory_v4.json
+  s_509f4bcbae7d6b::t_a323985f24315f 491,496
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "beea8c749405d2c46f20b151daf2f54505d996c4",
+  "prompts": {},
+  "sessions": {
+    "s_509f4bcbae7d6b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2158c-1004-7981-95d7-0fc4b42cd708",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

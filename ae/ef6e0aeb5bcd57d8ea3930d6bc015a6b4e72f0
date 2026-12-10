@@ -1,0 +1,21 @@
+ai-vision/agent-plugins/tests/native_agent_e2e/minimax_windows_desktop.py
+  s_e5225aa329b3fd::t_8d08ccc961d51c 5,73-75,83-102,172-175
+.github/workflows/minimax-code-desktop.yml
+  s_e5225aa329b3fd::t_8f8e02c5cfee65 44,64-76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "aeef6e0aeb5bcd57d8ea3930d6bc015a6b4e72f0",
+  "prompts": {},
+  "sessions": {
+    "s_e5225aa329b3fd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22ba9-19fd-7263-895d-540d786cfb13",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

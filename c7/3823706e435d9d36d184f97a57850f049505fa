@@ -1,0 +1,21 @@
+ai-vision/vfe/src/contexts/TimeFilterContext.tsx
+  s_e5225aa329b3fd::t_fc1d90f7254aa9 154-159,161
+ai-vision/vfe/tests/e2e/traceAutoRefresh.spec.ts
+  s_e5225aa329b3fd::t_fc1d90f7254aa9 1005-1011,1027
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c73823706e435d9d36d184f97a57850f049505fa",
+  "prompts": {},
+  "sessions": {
+    "s_e5225aa329b3fd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22ba9-19fd-7263-895d-540d786cfb13",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

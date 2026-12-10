@@ -1,0 +1,77 @@
+ai-vision/vfe/tests/e2e/traceConversation.spec.ts
+  s_a666501686550d::t_0144ce04489a51 77,79-84
+ai-vision/vfe/src/components/traces-otel/SpanContentEnhancement.tsx
+  s_a666501686550d::t_7a4f76c089d1cd 472,575
+  s_a666501686550d::t_0144ce04489a51 141,148,156-158,160,555,582-583
+ai-vision/vfe/src/components/traces/shared/TraceMediaSummary.tsx
+  s_a666501686550d::t_7a4f76c089d1cd 123
+ai-vision/vfe/tests/e2e/qualityTraceSession.spec.ts
+  s_a666501686550d::t_b735637dbd024f 58,72-73
+  s_a666501686550d::t_3055f16dfc52ff 59-62,69-71
+  s_a666501686550d::t_be9bc6b7b7770c 1-20,22-28,32-46,53-57,63-68,74-76,80-101
+  s_a666501686550d::t_f154eac3a43b1d 29-31,47-52,77-79
+  s_a666501686550d::t_8abb5676c296e4 21
+ai-vision/vfe/src/pages/diagnose/BadCasePage.tsx
+  s_a666501686550d::t_b735637dbd024f 134-136,625-634,638,664,669,671
+  s_a666501686550d::t_125b9b0757c86d 395-396,643-645,657-659
+  s_a666501686550d::t_14650c3d1f7cd1 39,41,126-133,137-138,231,236,279,295,355,357,393-394,401-408,414,422,623-624,635-637,639,653-656,660-663,665-668,670
+ai-vision/vfe/src/components/traces/shared/MarkdownMedia.tsx
+  s_a666501686550d::t_3055f16dfc52ff 185,224,254
+ai-vision/vfe/src/components/traces-otel/NativeSessionDetailPanel.tsx
+  s_a666501686550d::t_7a4f76c089d1cd 1258
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_a666501686550d::t_b735637dbd024f 1898,2076,2080-2081,2086-2088,2092
+  s_a666501686550d::t_3055f16dfc52ff 2082-2085,2089-2091
+ai-vision/vfe/tests/e2e/traceOutputPreview.spec.ts
+  s_a666501686550d::t_2d0ef5574e0290 55-87
+ai-vision/vfe/tests/e2e/traceMediaCollections.spec.ts
+  s_a666501686550d::t_3055f16dfc52ff 130,178-183
+ai-vision/vfe/tests/e2e/traceDocuments.spec.ts
+  s_a666501686550d::t_3055f16dfc52ff 146,165-172
+  s_a666501686550d::t_0144ce04489a51 256-257,1200-1201
+ai-vision/vfe/src/components/traces/shared/TraceMedia.tsx
+  s_a666501686550d::t_b735637dbd024f 264-265,314-315
+  s_a666501686550d::t_3055f16dfc52ff 302-305
+  s_a666501686550d::t_7a4f76c089d1cd 254
+ai-vision/vfe/src/index.css
+  s_a666501686550d::t_7a4f76c089d1cd 560,565-566,568-570
+  s_a666501686550d::t_b735637dbd024f 558-559,567
+  s_a666501686550d::t_3055f16dfc52ff 561-564
+ai-vision/vfe/src/components/traces-otel/TraceProcessView.tsx
+  s_a666501686550d::t_3055f16dfc52ff 397,437
+ai-vision/vfe/src/components/traces-otel/TraceRootIO.tsx
+  s_a666501686550d::t_2d0ef5574e0290 13,17,20,23
+  s_a666501686550d::t_b735637dbd024f 3
+  s_a666501686550d::t_3055f16dfc52ff 58-64
+ai-vision/vfe/src/components/traces-otel/SpanDetailPanel.tsx
+  s_a666501686550d::t_2d0ef5574e0290 351,377
+ai-vision/vfe/src/components/traces-otel/shared/MetadataTree.tsx
+  s_a666501686550d::t_3055f16dfc52ff 1076-1079
+ai-vision/vfe/tests/spanContentDom.test.ts
+  s_a666501686550d::t_0144ce04489a51 1468,1482-1483
+  s_a666501686550d::t_f3651d8e00c656 1484-1487
+ai-vision/vfe/src/components/traces/shared/TraceDocumentPreviewContent.tsx
+  s_a666501686550d::t_b735637dbd024f 80
+  s_a666501686550d::t_3055f16dfc52ff 85
+  s_a666501686550d::t_7a4f76c089d1cd 3,39
+ai-vision/vfe/src/components/traces-otel/TraceOverviewValue.tsx
+  s_a666501686550d::t_7a4f76c089d1cd 84
+ai-vision/vfe/tests/e2e/traceConversationComplex.spec.ts
+  s_a666501686550d::t_0144ce04489a51 498-499,619-620,624,637
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6edd0801ea347e7e6aaef342472800899205b96f",
+  "prompts": {},
+  "sessions": {
+    "s_a666501686550d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2315c-b064-7ac2-929d-aa79197480f4",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

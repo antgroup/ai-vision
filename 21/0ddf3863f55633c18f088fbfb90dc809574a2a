@@ -1,0 +1,44 @@
+ai-vision/vfe/tests/e2e/receiptTimeRange.spec.ts
+  s_44239678e911df::t_10b7e62e8962d6 20-27,66
+  s_44239678e911df::t_61a934ea3e4b8a 62-65
+ai-vision/vfe/tests/e2e/traceAutoRefresh.spec.ts
+  s_44239678e911df::t_41ca93c92547de 1082-1086
+  s_44239678e911df::t_39005ae5f78e2c 71,172-184,186-189,218,802,805-810,814,823-829,835-840,844,869-874,881-882,895,929,1017,1048-1052,1054-1063,1092
+  s_44239678e911df::t_232af561598ec4 464-465,468-473,477,491-492,496-500,503-507,537-543,557-563,572,586-592,596,600-604,607-612,622-626
+  s_44239678e911df::t_cfb65a3cd2bda9 1071-1077,1081,1087-1089
+  s_44239678e911df::t_13e88aa8de0654 474-476,493-495,597-599,811-813,841-843,884-894,897-903,905-917,919-927
+  s_44239678e911df::t_7240accd0aad27 365-369,374,508
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_44239678e911df::t_0210c6fb09c46c 1198
+  s_44239678e911df::t_9851c2b899cd7f 1194-1195,1199-1202,2034-2046
+  s_44239678e911df::t_13e88aa8de0654 1196-1197
+  s_44239678e911df::t_a5b18550ea5101 2047
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "210ddf3863f55633c18f088fbfb90dc809574a2a",
+  "prompts": {},
+  "sessions": {
+    "s_44239678e911df": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24544-cc3c-7fe3-b169-6887160ff95f",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0210c6fb09c46c": 6,
+    "t_10b7e62e8962d6": 6,
+    "t_13e88aa8de0654": 6,
+    "t_232af561598ec4": 6,
+    "t_39005ae5f78e2c": 6,
+    "t_41ca93c92547de": 6,
+    "t_61a934ea3e4b8a": 6,
+    "t_7240accd0aad27": 6,
+    "t_9851c2b899cd7f": 6,
+    "t_cfb65a3cd2bda9": 6
+  }
+}

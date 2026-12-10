@@ -1,0 +1,61 @@
+ai-vision/vfe/tests/e2e/traceAutoRefresh.spec.ts
+  s_0764602e863f85::t_894efca6f2ab29 1302
+  s_0764602e863f85::t_110d597d4fc41c 3-9
+.github/workflows/native-agent-e2e.yml
+  s_0764602e863f85::t_504a3df2c0137b 99-101
+ai-vision/vfe/tests/e2e-platform/collection.spec.ts
+  s_0764602e863f85::t_72933b3a0b821d 66-68,202-203,212,276,350-352,451
+  s_0764602e863f85::t_d3d7bdf1253fc0 27-32
+ai-vision/vfe/tests/e2e/nativeEnvironmentFilter.spec.ts
+  s_0764602e863f85::t_f79c43df413e9b 1,206-219,369,371,395
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_0764602e863f85::t_2b654dbb593efe 7,205,427-433,490-491
+ai-vision/vfe/tests/e2e/nativeTraceSessionNavigation.spec.ts
+  s_0764602e863f85::t_7c44c6112337f4 209
+  s_0764602e863f85::t_894efca6f2ab29 3,202,204-207
+ai-vision/vfe/tests/browserIOAssertions.ts
+  s_0764602e863f85::t_b4601361c44015 3,281,283-285
+ai-vision/vfe/tests/nativeTraceSummaryDom.test.ts
+  s_0764602e863f85::t_2b654dbb593efe 92
+ai-vision/vfe/tests/e2e/traceLabs.fixtures.ts
+  s_0764602e863f85::t_894efca6f2ab29 32-55
+ai-vision/vfe/tests/nativeTracePreviewDom.test.ts
+  s_0764602e863f85::t_2b654dbb593efe 114
+scripts/ci/test_native_workflow_scope.py
+  s_0764602e863f85::t_ceacbd7f435241 47,50-51,214-218
+ai-vision/agent-plugins/hermes/tests/fixtures/semconv_policy_inventory_v4.json
+  s_0764602e863f85::t_501558dcd117a0 496,512
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "acf40e1684041c767b1ff07494452d8a6587a81e",
+  "prompts": {},
+  "sessions": {
+    "s_0764602e863f85": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a236f4-9255-72f3-8a3e-91074446213f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_07bc7f47384cc6": 1,
+    "t_110d597d4fc41c": 1,
+    "t_20c75352116d1b": 1,
+    "t_2b654dbb593efe": 1,
+    "t_4d5fc27343d01c": 1,
+    "t_501558dcd117a0": 1,
+    "t_504a3df2c0137b": 20,
+    "t_5a445e5d4e3cbf": 1,
+    "t_72933b3a0b821d": 1,
+    "t_7c44c6112337f4": 1,
+    "t_894efca6f2ab29": 1,
+    "t_b4601361c44015": 1,
+    "t_ceacbd7f435241": 20,
+    "t_d3d7bdf1253fc0": 1,
+    "t_f79c43df413e9b": 1
+  }
+}

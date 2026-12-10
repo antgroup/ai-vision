@@ -1,0 +1,49 @@
+scripts/ci/daily_release_notes.py
+  s_3a9cad66530e89::t_db6fa152e7fde6 18,52,54-55,59-64
+  s_3a9cad66530e89::t_5bcf073537f6f3 1-17,19-51,53,56-58
+scripts/ci/test_daily_retention.py
+  s_3a9cad66530e89::t_3e50d4936aedfd 1-36,39-61,64-70,72-78,82-94
+  s_3a9cad66530e89::t_87915e185bfd19 79-81
+  s_3a9cad66530e89::t_3957b079328401 71
+  s_3a9cad66530e89::t_6b455808e5de0e 37-38,62-63
+.github/actionlint.yaml
+  s_3a9cad66530e89::t_28b5410f677717 2
+docs/deployment/en/dev-image-release.md
+  s_3a9cad66530e89::t_3957b079328401 29
+  s_3a9cad66530e89::t_e003d1c442acb5 27-28,30
+.github/release.yml
+  s_3a9cad66530e89::t_5bcf073537f6f3 14-17
+scripts/ci/test_daily_release_notes.py
+  s_3a9cad66530e89::t_7de47b46de8ffa 1-2,4-6,9-18,25-65
+  s_3a9cad66530e89::t_8ed021a21143fb 3,7-8,19-24
+.github/workflows/daily-retention.yml
+  s_3a9cad66530e89::t_f45eedd8ead5df 1-24
+scripts/ci/daily_retention.py
+  s_3a9cad66530e89::t_f45eedd8ead5df 1-70
+.github/workflows/promote-release.yml
+  s_3a9cad66530e89::t_f45eedd8ead5df 30-31,79,95,102-108
+docs/deployment/zh-CN/dev-image-release.md
+  s_3a9cad66530e89::t_3957b079328401 29
+  s_3a9cad66530e89::t_deece4f4c61dc4 27-28,30
+scripts/ci/release_publish.py
+  s_3a9cad66530e89::t_5bcf073537f6f3 17,356-357
+.github/workflows/release-images.yml
+  s_3a9cad66530e89::t_f45eedd8ead5df 957-958,960,965-967
+  s_3a9cad66530e89::t_87915e185bfd19 959,961-964
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "45b3c6bb2087cf3dc3d6b041e8c879f155b77d86",
+  "prompts": {},
+  "sessions": {
+    "s_3a9cad66530e89": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f8f-e178-79b3-8919-74d95ded242b",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

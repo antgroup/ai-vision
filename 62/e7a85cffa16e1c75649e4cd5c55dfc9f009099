@@ -1,0 +1,14 @@
+ai-vision/aivision-py-be/apps/core/tests/test_pricing_inventory_snapshot.py
+  h_1c39a7acc7d677 410-419
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "62e7a85cffa16e1c75649e4cd5c55dfc9f009099",
+  "prompts": {},
+  "humans": {
+    "h_1c39a7acc7d677": {
+      "author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

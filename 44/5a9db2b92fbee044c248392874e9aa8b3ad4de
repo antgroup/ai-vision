@@ -1,0 +1,41 @@
+scripts/ci/test_daily_release_notes.py
+  s_3f95d11796853c::t_0645647530dd16 24-25,33,35,39
+docs/deployment/en/dev-image-release.md
+  s_3f95d11796853c::t_fc73c22f9d2462 27
+CONTRIBUTING.md
+  s_3f95d11796853c::t_b08f4bf2e2c454 54,57-59
+  s_3f95d11796853c::t_2c7b9f87e4207c 71
+  s_3f95d11796853c::t_5aa02cb83b1973 9
+scripts/ci/pr_evidence.py
+  s_3f95d11796853c::t_07bde22bcbab8a 81-90,158,169-170,181-182
+scripts/ci/README.md
+  s_3f95d11796853c::t_07bde22bcbab8a 9-10,19
+.github/ISSUE_TEMPLATE/4-refactor.yml
+  s_3f95d11796853c::t_b08f4bf2e2c454 1-23
+.github/release.yml
+  s_3f95d11796853c::t_0645647530dd16 17
+docs/deployment/zh-CN/dev-image-release.md
+  s_3f95d11796853c::t_fc73c22f9d2462 27
+GOVERNANCE.md
+  s_3f95d11796853c::t_eb38d81f3f30b9 39
+scripts/ci/test_pr_evidence.py
+  s_3f95d11796853c::t_07bde22bcbab8a 91-116
+.github/workflows/pr-evidence.yml
+  s_3f95d11796853c::t_07bde22bcbab8a 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "445a9db2b92fbee044c248392874e9aa8b3ad4de",
+  "prompts": {},
+  "sessions": {
+    "s_3f95d11796853c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a236db-5dfd-7ce1-b950-69c541f427b4",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

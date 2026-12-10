@@ -1,0 +1,22 @@
+ai-vision/vfe/tests/e2e/nativeTraceSessionNavigation.spec.ts
+  s_0764602e863f85::t_9cbceb81cf163b 232-255
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ded883305a282a4d8f5d172d688ae44397d6e1bc",
+  "prompts": {},
+  "sessions": {
+    "s_0764602e863f85": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a236f4-9255-72f3-8a3e-91074446213f",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_9cbceb81cf163b": 29
+  }
+}

@@ -1,0 +1,19 @@
+.github/workflows/windows-native-performance.yml
+  s_91e649b5b306e4::t_23c81b13741a6c 1,3,9-11,16-19,21,23,26,30-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7096226de642a67c98961c9e8632e25f9456781a",
+  "prompts": {},
+  "sessions": {
+    "s_91e649b5b306e4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21276-2e4d-7fa1-90dc-ef05e22c0ab7",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

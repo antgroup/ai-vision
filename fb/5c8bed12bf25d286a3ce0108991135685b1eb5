@@ -1,0 +1,24 @@
+ai-vision/aivision-py-be/apps/core/views/labs_skill.py
+  s_91e649b5b306e4::t_99ec30bda50cfe 96
+ai-vision/vfe/tests/e2e/skillFailedRead.spec.ts
+  s_91e649b5b306e4::t_bd806b7758de94 6-21,23-37,39-43,189
+  s_91e649b5b306e4::t_fa264aba946dd1 44-116,119-186
+ai-vision/aivision-py-be/apps/core/tests/test_labs_tool_outcomes.py
+  s_91e649b5b306e4::t_99ec30bda50cfe 61,131-142,156-161
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fb5c8bed12bf25d286a3ce0108991135685b1eb5",
+  "prompts": {},
+  "sessions": {
+    "s_91e649b5b306e4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21276-2e4d-7fa1-90dc-ef05e22c0ab7",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}
