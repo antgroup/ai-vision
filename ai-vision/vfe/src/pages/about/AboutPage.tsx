@@ -78,7 +78,7 @@ export default function AboutPage() {
   const { user, loading: userLoading, refreshUser } = useUser()
   const hasAccount = Boolean(user?.user_uuid)
   const [frontend] = useState(frontendBuildInfo)
-  const { backend, refreshBackend } = useVersionObservation()
+  const { backend, refreshBackend } = useVersionObservation("checkout")
   const enabled =
     backend.status === "ready"
       ? backend.observation.update_check_enabled !== false

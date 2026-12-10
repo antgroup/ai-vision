@@ -213,7 +213,9 @@ export function parseVersionObservation(value: unknown): VersionObservation {
       ? {
           branch:
             typeof checkout.branch === "string" &&
-            /^[\p{L}\p{N}_./+@-]{1,255}$/u.test(checkout.branch)
+            checkout.branch.length > 0 &&
+            [...checkout.branch].length <= 255 &&
+            !/[\p{C}\p{Z}~^:?*[\\]/u.test(checkout.branch)
               ? checkout.branch
               : null,
           commit:

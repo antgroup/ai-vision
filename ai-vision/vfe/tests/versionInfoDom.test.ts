@@ -320,7 +320,7 @@ test("build identities stay in collapsed diagnostics and preserve report copy", 
     assert.doesNotMatch(f.text(), /AgentLens|Release manifest not connected/)
     assert.deepEqual(
       requests.map((request) => request.url),
-      ["/api/v1/version"]
+      ["/api/v1/version?view=checkout"]
     )
     assert.equal(requests[0].options?.credentials, "same-origin")
     assert.equal(requests[0].options?.cache, "no-store")
@@ -997,7 +997,10 @@ test("a source checkout offers host instructions and can refresh the release cat
     autoOff: true,
     fetch: async () => {
       const payload = await response(backend, undefined, null).json()
-      payload.data.source_checkout = { branch: "feature/source", commit: sha }
+      payload.data.source_checkout = {
+        branch: "feature/issue#283=fix",
+        commit: sha,
+      }
       return new Response(JSON.stringify(payload))
     },
     releaseFetch: async () => {
@@ -1008,7 +1011,7 @@ test("a source checkout offers host instructions and can refresh the release cat
   try {
     const current = f.region("Current version")!
     assert.match(current.textContent ?? "", /Source deployment/)
-    assert.match(current.textContent ?? "", /feature\/source/)
+    assert.match(current.textContent ?? "", /feature\/issue#283=fix/)
     assert.equal(current.querySelector("code")?.textContent, sha.slice(0, 8))
     assert.match(
       current.querySelector("a")?.href ?? "",

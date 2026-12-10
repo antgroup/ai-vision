@@ -389,7 +389,10 @@ components:
           trap 'rm -f "$$record"' EXIT
           {
             if test -e .git; then
-              git symbolic-ref --quiet --short HEAD 2>/dev/null || echo
+              # An invoking Git hook may have exported a different repository.
+              unset "$${!GIT_@}"
+              ref=$$(git symbolic-ref --quiet HEAD 2>/dev/null) || ref=''
+              printf '%s\n' "$${ref#refs/heads/}"
               git rev-parse --verify HEAD 2>/dev/null || echo
             fi
           } > "$$record" && chmod 644 "$$record" && mv -f "$$record" "$$CHECKOUT_RECORD"

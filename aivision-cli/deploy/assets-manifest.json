@@ -2,7 +2,7 @@
   "assets": [
     {
       "destination": "aivision-cli/blueprints/aivision-source.yaml",
-      "sha256": "26f5e0247449de280ec6bc9cb93eef3bb1de461cc2a6880fee2f9c0940e142f2",
+      "sha256": "dcf769f5e75af263e811f1c875b74b5a7862184218d5c5ba295d9f902064534a",
       "source": "deploy/blueprints/aivision-source.yaml"
     },
     {

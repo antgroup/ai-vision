@@ -23,7 +23,7 @@ func TestSourceBlueprintRecordsActualCheckoutAtStart(t *testing.T) {
 	if err := app.State.EnsureDirs(); err != nil {
 		t.Fatal(err)
 	}
-	check := func(want string) {
+	check := func(t *testing.T, want string) {
 		t.Helper()
 		if err := app.RunSteps(be, be.PreStart, app.ComponentVars(be), "prestart"); err != nil {
 			t.Fatal(err)
@@ -43,13 +43,19 @@ func TestSourceBlueprintRecordsActualCheckoutAtStart(t *testing.T) {
 		}
 		return strings.TrimSpace(string(output))
 	}
-	check("") // Source archive without .git.
+	check(t, "") // Source archive without .git.
 	git("init", "-b", "feature/local")
 	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath="+t.TempDir(), "commit", "--allow-empty", "-m", "fixture")
 	sha := git("rev-parse", "HEAD")
-	check("feature/local\n" + sha + "\n")
+	check(t, "feature/local\n" + sha + "\n")
+	t.Run("inherited Git directory", func(t *testing.T) {
+		other := filepath.Join(t.TempDir(), "other.git")
+		git("init", "--bare", "-b", "other", other)
+		t.Setenv("GIT_DIR", other)
+		check(t, "feature/local\n" + sha + "\n")
+	})
 	git("checkout", "--detach", "HEAD")
-	check("\n" + sha + "\n")
+	check(t, "\n" + sha + "\n")
 }
 
 func TestPublicSourceBlueprintCoordinatesAndExplicitForkOverrides(t *testing.T) {

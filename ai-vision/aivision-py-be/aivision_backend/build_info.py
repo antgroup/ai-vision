@@ -8,15 +8,20 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+from django.db import DatabaseError
 from django.http import JsonResponse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET
+from django.views.decorators.vary import vary_on_cookie
+from rest_framework.exceptions import AuthenticationFailed
 
 from aivision_backend.releases import update_check_enabled
+from apps.core.authentication import LocalSessionAuthentication
 
 BUILD_INFO_PATH = Path(__file__).resolve().with_name("build-info.json")
 SOURCE_CHECKOUT_PATH = Path("/run/aivision/source-checkout")
+MAX_CHECKOUT_BYTES = 255 * 4 + 64 + 2  # UTF-8 branch, hex commit and two newlines.
 MAX_BUILD_INFO_BYTES = 16 * 1024
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:+-]{0,127}")
 VERSION_PATTERN = re.compile(
@@ -284,29 +289,44 @@ def read_installed_release():
     }
 
 
-def read_source_checkout():
+def read_source_checkout(request):
     """The source blueprint mounts this two-line record before starting the backend."""
     try:
         with SOURCE_CHECKOUT_PATH.open("rb") as record:
-            raw = record.read(1025)
+            if request.GET.get("view") != "checkout":
+                return {}
+            try:
+                if LocalSessionAuthentication().authenticate(request) is None:
+                    return {}
+            except (AuthenticationFailed, DatabaseError):
+                return {}
+            raw = record.read(MAX_CHECKOUT_BYTES + 1)
     except OSError:
         return None
     branch, commit = None, None
-    if len(raw) <= 1024:
-        fields = raw.decode("utf-8", errors="replace").split("\n")
-        if len(fields) == 3 and fields[-1] == "":
-            branch = fields[0] if re.fullmatch(r"[\w./+@-]{1,255}", fields[0]) else None
-            commit = fields[1].lower() if SOURCE_SHA.fullmatch(fields[1]) else None
+    if len(raw) <= MAX_CHECKOUT_BYTES:
+        fields = raw.split(b"\n")
+        if len(fields) == 3 and fields[-1] == b"":
+            name = fields[0].decode("utf-8", errors="surrogateescape")
+            if (
+                0 < len(name) <= 255
+                and name.isprintable()
+                and not re.search(r"[ ~^:?*\[\\]", name)
+            ):
+                branch = name
+            sha = fields[1].decode("ascii", errors="replace")
+            commit = sha.lower() if SOURCE_SHA.fullmatch(sha) else None
     return {"branch": branch, "commit": commit}
 
 
 @csrf_exempt
 @never_cache
+@vary_on_cookie
 @require_GET
 def version_info(request):
     """Report the responding build and the separately configured installed release."""
     expected = read_installed_release()
-    checkout = None if expected else read_source_checkout()
+    checkout = None if expected else read_source_checkout(request)
     return JsonResponse(
         {
             "code": 0,
