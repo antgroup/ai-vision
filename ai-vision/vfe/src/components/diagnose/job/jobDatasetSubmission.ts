@@ -8,6 +8,56 @@ import {
   type JobFormData,
 } from "./jobFormModel"
 
+/**
+ * Deferred dataset write for the edit flow (fixes #232).
+ *
+ * The editor used to update the job's existing dataset first and save the
+ * job in a separate request. When the dataset write succeeded and the job
+ * write failed, the editor reported a failure but the job still pointed at
+ * a dataset already carrying the new Trace window — a later run (AgentLens
+ * resolves the job's dataset for the execution snapshot) selected a
+ * different set of traces than the configured job.
+ *
+ * For an existing job the dataset uuid does not change, so the job update
+ * has no dependency on the dataset write. The plan below defers that write:
+ * the job is saved first and the dataset spec only lands after the job
+ * write succeeds. Any failed save therefore keeps the previous window in
+ * the dataset — nothing is written ahead of the step that can fail.
+ *
+ * The create flow keeps its original order: a new job references the new
+ * dataset's uuid, so the dataset must exist first (a failed create leaves
+ * an orphan that the name-conflict reuse in prepareDatasetForSubmit picks
+ * up on the next attempt — an existing, intentional design).
+ */
+export interface EditDatasetPlan {
+  /** Dataset the job continues to reference (uuid is unchanged). */
+  dataset: DatasetDTO
+  /**
+   * Applies the new window/spec via the injected dataset writer. Test seam:
+   * production callers pass the real update-bound writer; tests swap in an
+   * in-memory store to assert write timing.
+   */
+  applyWith(
+    writeDataset: (fields: {
+      spec: Record<string, unknown>
+    }) => Promise<DatasetDTO>
+  ): Promise<DatasetDTO>
+}
+
+export function planEditDatasetWrite({
+  form,
+  selectedDataset,
+}: {
+  form: JobFormData
+  selectedDataset: DatasetDTO
+}): EditDatasetPlan {
+  const spec = buildDatasetSpec(selectedDataset.spec ?? {}, form)
+  return {
+    dataset: selectedDataset,
+    applyWith: (writeDataset) => writeDataset({ spec }),
+  }
+}
+
 export async function prepareDatasetForSubmit({
   mode,
   spaceId,

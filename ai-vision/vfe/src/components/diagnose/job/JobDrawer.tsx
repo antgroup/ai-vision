@@ -39,6 +39,7 @@ import {
   listDatasets,
   listDiagnosers,
   toDiagnoser,
+  updateDataset,
   updateJob,
 } from "../diagnoseApi"
 import type { CreateJobPayload, DatasetDTO, Diagnoser, JobDTO } from "../types"
@@ -69,7 +70,10 @@ import {
   type JobFormData,
   type ScheduleFrequency,
 } from "./jobFormModel"
-import { prepareDatasetForSubmit } from "./jobDatasetSubmission"
+import {
+  planEditDatasetWrite,
+  prepareDatasetForSubmit,
+} from "./jobDatasetSubmission"
 import {
   DetectorSelector,
   Field,
@@ -474,15 +478,27 @@ export function JobDrawer({
   const updateMutation = useMutation({
     mutationFn: async () => {
       if (!canEdit) throw new Error(t("diagnose.job.defaultReadonly"))
-      const dataset = await prepareDatasetForSubmit({
-        mode,
-        spaceId,
-        agentUuid,
-        form,
-        defaultDatasetTemplate,
-        selectedDataset,
-        usedDatasetUuids: existingJobs.map((job) => job.dataset_uuid),
-      })
+      // Deferred dataset write (#232): the job is saved first and the
+      // dataset spec only lands after that write succeeds, so a failed job
+      // update cannot leave the dataset carrying the new Trace window that
+      // the next run would silently resolve. In edit mode the dataset uuid
+      // is unchanged; in the rarer create-in-edit corner (mode !== edit but
+      // a jobUuid exists) prepareDatasetForSubmit still resolves eagerly.
+      const datasetPlan =
+        mode === "edit" && selectedDataset
+          ? planEditDatasetWrite({ form, selectedDataset })
+          : null
+      const dataset = datasetPlan
+        ? datasetPlan.dataset
+        : await prepareDatasetForSubmit({
+            mode,
+            spaceId,
+            agentUuid,
+            form,
+            defaultDatasetTemplate,
+            selectedDataset,
+            usedDatasetUuids: existingJobs.map((job) => job.dataset_uuid),
+          })
       const updatedJob = await updateJob(spaceId, jobUuid!, {
         name: form.name.trim(),
         description: form.description.trim(),
@@ -496,7 +512,12 @@ export function JobDrawer({
         diagnoser_uuids: form.diagnoserUuids,
         spec: { save_badcase_only: form.saveBadcaseOnly },
       })
-      return { dataset, job: updatedJob }
+      const savedDataset = datasetPlan
+        ? await datasetPlan.applyWith((fields) =>
+            updateDataset(spaceId, datasetPlan.dataset.uuid, fields)
+          )
+        : dataset
+      return { dataset: savedDataset, job: updatedJob }
     },
     onSuccess: ({ dataset, job: updatedJob }) => {
       toast.success(t("diagnose.job.drawer.updated"))
