@@ -11,14 +11,14 @@ export function buildLlmDiagnoserSpec({
   existingSpec,
   prompt,
   runtimeType,
-  category,
+  path,
   scenario,
   modelConnectionUuid,
 }: {
   existingSpec?: Record<string, unknown> | null
   prompt: string
   runtimeType: string
-  category: string
+  path: string[]
   scenario: string
   modelConnectionUuid: string
 }): Record<string, unknown> {
@@ -31,11 +31,11 @@ export function buildLlmDiagnoserSpec({
         weight: 1,
       }
   delete spec.model
-  delete spec.category_path
+  if (path.length) spec.category_path = path
+  else delete spec.category_path
   Object.assign(spec, {
     prompt: prompt.trim(),
     runtime_type: runtimeType,
-    category,
     scenario,
   })
   if (modelConnectionUuid.trim()) {

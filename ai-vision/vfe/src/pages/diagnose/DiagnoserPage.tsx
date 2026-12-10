@@ -368,10 +368,9 @@ export function DiagnoserPage() {
     })
   }
 
-  const openEditRule = (uuid: string, writePython = false) => {
+  const openEditRule = (uuid: string) => {
     const dto = diagnosersQuery.data?.items.find((item) => item.uuid === uuid)
     if (!dto) return
-    if (writePython) setDetailUuid(null)
     setEditor({
       spaceId,
       agentUuid,
@@ -380,17 +379,7 @@ export function DiagnoserPage() {
         uuid: dto.uuid,
         name: dto.name,
         description: dto.description,
-        spec: writePython
-          ? {
-              category_path: dto.spec.category_path,
-              status: dto.spec.status,
-              category: dto.spec.category,
-              scenario: dto.spec.scenario,
-              weight: dto.spec.weight,
-              metrics: dto.spec.metrics,
-            }
-          : dto.spec,
-        writePython,
+        spec: dto.spec,
       },
     })
   }
@@ -819,9 +808,6 @@ export function DiagnoserPage() {
           canConfigureDetail ? () => openRuleDialog("configure") : undefined
         }
         onCopy={canCopyDetail ? () => openRuleDialog("copy") : undefined}
-        onWritePython={
-          copiedRule ? () => openEditRule(detailDto.uuid, true) : undefined
-        }
       />
 
       {canManageDiagnosers &&

@@ -25,6 +25,7 @@ scope: Shared HTTP contracts across resources; resource-specific APIs belong to 
 | Diagnoser → HTTP API | [diagnoser/builtin-definition-source@20261117-1340](../diagnoser/builtin-definition-source.md#diagnoser-builtin-definition-source20261117-1340) | Provision four Core presets on demand in personal Spaces |
 | Diagnoser → HTTP API | [diagnoser/directory@20261208-1751](../diagnoser/directory.md#diagnoser-directory20261208-1751) | Directory paths and management status |
 | Diagnoser → HTTP API | [diagnoser/directory@20261209-1543](../diagnoser/directory.md#diagnoser-directory20261209-1543) | Use the category string for the diagnoser directory |
+| Diagnoser → HTTP API | [diagnoser/directory@20261210-1120](../diagnoser/directory.md#diagnoser-directory20261210-1120) | Preserve scoring categories when editing directories |
 | Diagnoser → HTTP API | [diagnoser/llm-request-limits@20261008-2207](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2207) | 按诊断器配置可选推理强度与输出上限 |
 | Diagnoser → HTTP API | [diagnoser/llm-request-limits@20261008-2220](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2220) | 保留字符串预算并支持数值推理强度 |
 | Diagnoser → HTTP API | [diagnoser/llm-request-limits@20261008-2225](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2225) | 按诊断器配置推理预算和 HTTP 等待上限 |

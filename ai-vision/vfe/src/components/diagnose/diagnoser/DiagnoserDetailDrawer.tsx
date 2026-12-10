@@ -46,7 +46,6 @@ export interface DiagnoserDetailDrawerProps {
   onConfigModel?: () => void
   onConfigure?: () => void
   onCopy?: () => void
-  onWritePython?: () => void
   /** 展示用 spec，内置规则的说明已按当前语言转换。 */
   spec: Record<string, unknown> | null
 }
@@ -61,7 +60,6 @@ export function DiagnoserDetailDrawer({
   onConfigModel,
   onConfigure,
   onCopy,
-  onWritePython,
   spec,
 }: DiagnoserDetailDrawerProps) {
   const { t, i18n } = useTranslation()
@@ -254,7 +252,7 @@ export function DiagnoserDetailDrawer({
             )}
           </div>
           {directorySettings}
-          {(onConfigModel || onConfigure || onCopy || onWritePython) && (
+          {(onConfigModel || onConfigure || onCopy) && (
             <div className="mt-3 flex flex-wrap gap-2">
               {onConfigModel && (
                 <Button variant="outline" size="sm" onClick={onConfigModel}>
@@ -273,11 +271,6 @@ export function DiagnoserDetailDrawer({
               {onCopy && (
                 <Button variant="outline" size="sm" onClick={onCopy}>
                   {t("diagnose.diagnoser.ruleManagement.copy")}
-                </Button>
-              )}
-              {onWritePython && (
-                <Button variant="outline" size="sm" onClick={onWritePython}>
-                  {t("diagnose.diagnoser.ruleManagement.writePython")}
                 </Button>
               )}
             </div>

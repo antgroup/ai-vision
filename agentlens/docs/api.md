@@ -153,11 +153,15 @@ AgentLens 自己产生的错误使用 OpenAI 结构：
 
 创建诊断器。
 
-The editor saves the selected directory as a slash-separated `spec.category` string
-(for example, `Safety/Privacy`). Older clients can still send an ordered
-`spec.category_path` array. An explicit category change replaces the old path.
-Renaming or changing status alone preserves the stored directory. `spec.status` accepts `调试中`, `上线` or `下线`.
-Explicit create and copy default to `调试中`. Older rows may omit both fields.
+The editor writes the directory as an ordered `spec.category_path` array, for
+example `["Safety", "Privacy"]`. It accepts one to eight nonblank names of at
+most 80 characters each. A slash inside an array element is part of its name.
+Moving a diagnoser preserves its scoring category. Clients using the legacy
+`spec.category` string can still move a diagnoser by changing that string
+without supplying an array. Sending the same category preserves the stored path.
+An explicit null removes the legacy category and preserves the array.
+`spec.status` accepts `调试中`, `上线` or `下线`. New diagnosers and copies
+default to `调试中`. Older rows may omit both directory and status.
 
 **请求体**：
 

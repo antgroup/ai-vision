@@ -123,7 +123,6 @@ interface CreateRuleDiagnoserFormProps {
     name: string
     description?: string
     spec: Record<string, unknown>
-    writePython?: boolean
   } | null
   categoryOptions: string[][]
   onClose: () => void
@@ -132,8 +131,9 @@ interface CreateRuleDiagnoserFormProps {
 /* ── Component ── */
 
 function ruleCategorySpec(spec: Record<string, unknown>, path: string[]) {
-  const next: Record<string, unknown> = { ...spec, category: path.join("/") }
-  delete next.category_path
+  const next = { ...spec }
+  if (path.length) next.category_path = path
+  else delete next.category_path
   return next
 }
 
@@ -328,13 +328,7 @@ export function CreateRuleDiagnoserForm({
         const s = editing.spec ?? {}
         setName(editing.name ?? "")
         setDescription(editing.description ?? "")
-        setCode(
-          editing.writePython
-            ? ""
-            : typeof s.code === "string"
-              ? s.code
-              : DEFAULT_CODE
-        )
+        setCode(typeof s.code === "string" ? s.code : DEFAULT_CODE)
         setMetrics(metricDefinitionsFromSpec(s.metrics))
         setStatus(managementStatus(s.status))
         setPath(categoryPath(s))
@@ -506,10 +500,7 @@ export function CreateRuleDiagnoserForm({
   const mutation = useMutation({
     mutationFn: () => {
       const spec = buildSpec()
-      const initial =
-        editing && !editing.writePython
-          ? initialRuleFormSpec(editing.spec)
-          : undefined
+      const initial = editing ? initialRuleFormSpec(editing.spec) : undefined
       if (editing && isEdit) {
         return updateDiagnoser(
           spaceId,
@@ -584,11 +575,6 @@ export function CreateRuleDiagnoserForm({
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto px-6 py-5">
-        {editing?.writePython && (
-          <p className="text-sm text-muted-foreground">
-            {t("diagnose.diagnoser.ruleManagement.writePythonHelp")}
-          </p>
-        )}
         <DiagnoserFormSection title={t("diagnose.diagnoser.form.basic")}>
           <div className="flex min-w-0 flex-col gap-4">
             <Field label={t("diagnose.diagnoser.llm.name")} required>

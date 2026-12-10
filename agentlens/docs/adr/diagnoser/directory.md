@@ -53,8 +53,8 @@ The directory is derived from visible definitions. Category paths and status are
 
 ```yaml
 record_id: diagnoser/directory@20261209-1543
-decision_status: accepted
-implementation_status: implemented
+decision_status: superseded
+implementation_status: retired
 proposed_at: 2026-12-09T15:43+08:00
 decided_at: 2026-12-09T15:43+08:00
 implemented_at: 2026-12-09T15:43+08:00
@@ -87,3 +87,44 @@ Exercise mixed-format directory counts and subtree selection, legacy edits, copi
 ### Implementation notes
 
 Keep the array reader for older data and callers. Missing categories and statuses remain visible as uncategorized and unknown.
+
+## diagnoser-directory@20261210-1120
+
+**Preserve scoring categories when editing directories**
+
+```yaml
+record_id: diagnoser/directory@20261210-1120
+decision_status: accepted
+implementation_status: implemented
+proposed_at: 2026-12-10T11:20+08:00
+decided_at: 2026-12-10T11:20+08:00
+implemented_at: 2026-12-10T11:20+08:00
+supersedes: [diagnoser/directory@20261209-1543]
+related_records: []
+affected_objects: [http-api]
+canonical_doc: docs/diagnoser/README.md
+```
+
+### Background
+
+Writing a folder path into the scoring category changed the dimension in subsequent task snapshots. Joining path elements with slashes also split names containing literal slashes when the copy was reopened.
+
+### Decision
+
+Editors write directories as ordered `category_path` arrays. Copies retain both the scoring category and the individual folder names. The service merges directory edits with the current definition under its update lock.
+
+### Unchanged
+
+The existing scoring fallback, management statuses, scope checks and frozen snapshots retain their semantics.
+
+### Impact and risks
+
+Older rows remain readable through the legacy string. A legacy client can replace a directory by explicitly changing the string without supplying an array. Sending an unchanged string preserves the stored path. Existing slash-delimited values cannot reliably identify a former scoring dimension.
+
+### Validation
+
+Check future snapshots after a move, copying folder names containing slashes, legacy full updates and concurrent directory and status edits. Validate both directory representations against the eight-level and 80-character limits.
+
+### Implementation notes
+
+The directory tree prefers the array and falls back to splitting the legacy string. No database migration is required.

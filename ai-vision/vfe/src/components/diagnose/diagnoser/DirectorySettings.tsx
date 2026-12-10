@@ -19,13 +19,13 @@ export function DirectorySettings({
   const client = useQueryClient()
   // Compare against the values shown when editing began, even after a refetch.
   const [initial, setInitial] = useState<{
-    category: string
+    category_path: string[]
     status: ReturnType<typeof managementStatus>
   } | null>(null)
   const [path, setPath] = useState(categoryPath(target.spec))
   const [status, setStatus] = useState(managementStatus(target.spec.status))
   const changes = changedSpecFields(initial ?? {}, {
-    category: path.join("/"),
+    category_path: path,
     status,
   })
   const mutation = useMutation({
@@ -51,7 +51,7 @@ export function DirectorySettings({
         onClick={() => {
           const initialPath = categoryPath(target.spec)
           const initialStatus = managementStatus(target.spec.status)
-          setInitial({ category: initialPath.join("/"), status: initialStatus })
+          setInitial({ category_path: initialPath, status: initialStatus })
           setPath(initialPath)
           setStatus(initialStatus)
         }}
@@ -67,7 +67,7 @@ export function DirectorySettings({
         status={status}
         onStatus={setStatus}
         options={options}
-        categoryRequired={initial.category.length > 0}
+        categoryRequired={initial.category_path.length > 0}
       />
       <div className="flex gap-2">
         <Button
@@ -75,7 +75,7 @@ export function DirectorySettings({
           disabled={
             mutation.isPending ||
             !Object.keys(changes).length ||
-            (!path.length && initial.category.length > 0) ||
+            (!path.length && initial.category_path.length > 0) ||
             !path.every((part) => part.trim())
           }
           onClick={() => mutation.mutate()}

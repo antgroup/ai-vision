@@ -22,7 +22,6 @@ export type DiagnoserEditTarget = {
   spec: Record<string, unknown>
   version?: string
   copyAsDraft?: boolean
-  writePython?: boolean
 }
 
 interface CreateDiagnoserModalProps {
@@ -66,11 +65,9 @@ export function CreateDiagnoserModal({
       >
         <div className="shrink-0 border-b px-6 py-4 pr-14">
           <SheetTitle>
-            {editing?.writePython
-              ? t("diagnose.diagnoser.ruleManagement.writePython")
-              : editing && !editing.copyAsDraft
-                ? t("diagnose.diagnoser.form.editTitle")
-                : t("diagnose.diagnoser.createTitle")}
+            {editing && !editing.copyAsDraft
+              ? t("diagnose.diagnoser.form.editTitle")
+              : t("diagnose.diagnoser.createTitle")}
           </SheetTitle>
         </div>
         <Tabs

@@ -1037,8 +1037,6 @@
         "millisecondsUnit": "（ミリ秒）",
         "copied": "カスタム診断器を作成しました",
         "copySource": "プリセット「{{name}}」の判定ロジックを使用します",
-        "writePython": "Python ルールを作成",
-        "writePythonHelp": "保存すると、この複製は作成した Python ルールで実行されます。保存する前に試行して指標と判定を確認できます。",
         "saving": "保存中…"
       },
       "detail": {

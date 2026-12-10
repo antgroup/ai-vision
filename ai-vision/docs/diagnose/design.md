@@ -147,8 +147,8 @@ LLM 试运行的代理等待预算按最多三次模型请求计算：`3 × requ
 [专项指南](../../../agentlens/docs/diagnoser/specialists.md)。
 
 「复制为自定义」生成同 Space 和 Agent 下的新诊断器。副本初始保留原规则版本、判定逻辑、配置阈值、
-指标、跳过条件和证据。副本可从 Trace 手动运行，也可转为用户维护的 Python 规则，使用自定义 Rule
-的输入和结果合同。现有 Job 继续引用原诊断器。合同细节见[开发指南](../../../agentlens/docs/diagnoser/README.md)
+指标、跳过条件和证据。副本可从 Trace 手动运行，现有 Job 继续引用原诊断器。
+要编写自己的 Python 规则，在「新建诊断器」中选择「规则诊断器」。合同细节见[开发指南](../../../agentlens/docs/diagnoser/README.md)
 和[当前 Rule 指南](../../../agentlens/docs/diagnoser/rule/README.md)。
 
 ## 8. 前端结构

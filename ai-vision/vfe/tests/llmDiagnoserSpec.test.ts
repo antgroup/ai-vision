@@ -184,7 +184,7 @@ test("editing other LLM fields preserves all metrics, weight and generation cont
       spec: {
         ...original.spec,
         prompt: "Updated {{agent_output}}",
-        category: "Review/Completeness",
+        category_path: ["Review", "Completeness"],
         model_connection_uuid: "new-connection",
       },
     })
@@ -665,8 +665,8 @@ for (const scenario of [
         assert.equal(calls[0].body.type, "custom")
         assert.equal(calls[0].body.mode, "llm")
         assert.equal(calls[0].body.spec.scenario, "common")
-        assert.equal(calls[0].body.spec.category, "Reviews")
-        assert.ok(!("category_path" in calls[0].body.spec))
+        assert.deepEqual(calls[0].body.spec.category_path, ["Reviews"])
+        assert.ok(!("category" in calls[0].body.spec))
         assert.deepEqual(calls[0].body.spec.metrics, [
           { name: "quality", desc: "质量" },
         ])

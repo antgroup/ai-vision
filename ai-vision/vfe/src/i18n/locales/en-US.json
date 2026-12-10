@@ -1058,8 +1058,6 @@
         "millisecondsUnit": "(ms)",
         "copied": "Custom diagnoser created",
         "copySource": "Uses the decision logic from the {{name}} preset",
-        "writePython": "Write a Python rule",
-        "writePythonHelp": "Once saved, this copy will run the Python rule you write. Use a trial run to check the metrics and decisions before saving.",
         "saving": "Saving…"
       },
       "detail": {

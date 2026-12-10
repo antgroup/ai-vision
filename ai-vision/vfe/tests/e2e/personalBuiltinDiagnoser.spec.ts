@@ -237,7 +237,7 @@ test("a personal-space manager can restore a threshold and copy its rule", async
   ).toBeVisible()
   await expect(
     copyDrawer.getByRole("button", { name: "编写 Python 规则" })
-  ).toBeVisible()
+  ).toHaveCount(0)
   await page.screenshot({
     path: info.outputPath("personal-preset-copy.png"),
     animations: "disabled",
@@ -788,7 +788,7 @@ test("a manager creates a nested category and reopens the saved diagnoser", asyn
   await submit.click()
   await expect(form).toBeHidden()
   expect(saved?.spec).toMatchObject({
-    category: "回答质量/表达规范",
+    category_path: ["回答质量", "表达规范"],
     status: "上线",
   })
   await page.reload()
@@ -814,7 +814,8 @@ for (const mode of ["rule", "llm"] as const) {
       mode,
       spec: {
         status: "上线",
-        category_path: ["质量"],
+        category: "safety",
+        category_path: ["On-call/Incident", "质量"],
         metrics: [{ name: "quality", desc: "质量" }],
         ...(mode === "llm"
           ? {
@@ -891,11 +892,8 @@ for (const mode of ["rule", "llm"] as const) {
     await expect(
       page.getByRole("heading", { name: "草稿 A", exact: true })
     ).toBeVisible()
-    const { category_path, ...originalSpec } = source.spec
-    expect(category_path).toEqual(["质量"])
     expect(items[1].spec).toEqual({
-      ...originalSpec,
-      category: "质量",
+      ...source.spec,
       status: "调试中",
     })
     expect(source.spec.status).toBe("上线")
@@ -1006,7 +1004,7 @@ test("editing only a preset directory preserves a newer status", async ({
   await prepareSpace(page, ["diagnosis.read", "diagnosis.manage"])
   await page.setViewportSize({ width: 1440, height: 960 })
   const target = structuredClone(latencyRule)
-  target.spec.category = "system/原目录"
+  target.spec.category_path = ["system", "原目录"]
   target.spec.status = "上线"
   const writes: unknown[] = []
   await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
@@ -1039,13 +1037,18 @@ test("editing only a preset directory preserves a newer status", async ({
   await expect(save).toBeDisabled()
   target.spec.status = "下线" // Another editor takes the rule offline.
   await drawer.getByRole("button", { name: "原目录", exact: true }).click()
-  await page.getByRole("combobox", { name: "搜索或输入分类名称" }).fill("耗时")
-  await page.getByRole("option", { name: "新建「耗时」" }).click()
+  await page
+    .getByRole("combobox", { name: "搜索或输入分类名称" })
+    .fill("耗时/Latency")
+  await page.getByRole("option", { name: "新建「耗时/Latency」" }).click()
   await save.click()
   await expect(
     drawer.getByRole("button", { name: "编辑分类与状态" })
   ).toBeVisible()
-  expect(writes).toEqual([{ spec: { category: "system/耗时" } }])
+  expect(writes).toEqual([
+    { spec: { category_path: ["system", "耗时/Latency"] } },
+  ])
+  expect(target.spec.category).toBe("system")
   expect(target.spec.status).toBe("下线")
   await drawer
     .getByRole("button", { name: uiText("zh-CN", "common.close") })

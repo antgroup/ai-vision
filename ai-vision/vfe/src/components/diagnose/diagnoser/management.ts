@@ -61,8 +61,7 @@ export function copyDraftSpec(
   next: Record<string, unknown>
 ) {
   const spec = { ...source, ...changedSpecFields(initial, next) }
-  if ("category" in next) spec.category = next.category
-  delete spec.category_path
+  if (next.category_path) spec.category_path = next.category_path
   if (!next.model_connection_uuid) delete spec.model_connection_uuid
   return spec
 }

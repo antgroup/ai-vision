@@ -128,7 +128,7 @@ function CategoryLevel({
                   {choice}
                 </CommandItem>
               ))}
-            {name && !name.includes("/") && !choices.includes(name) && (
+            {name && !choices.includes(name) && (
               <CommandItem value={name} onSelect={() => choose(name)}>
                 <Plus />
                 {t("diagnose.diagnoser.management.createCategory", { name })}
@@ -246,10 +246,7 @@ export function ManagementFields({
           />
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {(path.length < 8 && !path.some((part) => part.includes("/"))
-            ? [...path, ""]
-            : path
-          ).map((value, index) => {
+          {(path.length < 8 ? [...path, ""] : path).map((value, index) => {
             const prefix = path.slice(0, index)
             const choices = new Set(
               options

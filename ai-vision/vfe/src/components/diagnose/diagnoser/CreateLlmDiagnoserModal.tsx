@@ -118,7 +118,7 @@ function initialLlmFormSpec(
       existingSpec: spec,
       runtimeType,
       prompt: String(spec.prompt ?? ""),
-      category: path.join("/"),
+      path,
       scenario: String(spec.scenario ?? "common"),
       modelConnectionUuid: String(spec.model_connection_uuid ?? ""),
     }),
@@ -280,7 +280,7 @@ export function CreateLlmDiagnoserModal({
       existingSpec: editing?.spec,
       prompt,
       runtimeType,
-      category: path.join("/"),
+      path,
       scenario:
         typeof editing?.spec.scenario === "string"
           ? editing.spec.scenario

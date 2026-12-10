@@ -27,20 +27,18 @@ Formal 与 Trial 在完整共享投影后先运行适用性门禁；稳定原因
 
 ## Directory and management
 
-The editor stores the selected directory in `spec.category`, for example
-`Safety/Privacy`. Each slash starts a child folder. Selecting a parent includes its
-descendants. Folder counts include all diagnosers in the current scope. Search,
-status, source and execution mode filter the cards. If the selected folder is
-removed, the directory returns to All diagnosers.
+The editor stores each folder name as one element of `spec.category_path`.
+Selecting a parent includes its descendants. Folder counts include all diagnosers
+in the current scope. Search, status, source and execution mode filter the cards.
+If the selected folder disappears, the directory returns to All diagnosers.
 
-When an older definition has a valid `category_path` array, the directory reads
-that array first. Moving it or saving a copy writes the string format. Changing
-only its name or status preserves the original fields. Missing categories and statuses
-are displayed as uncategorized and unknown.
+Rows without an array use the slash-delimited legacy `spec.category` for display.
+Copies preserve the path, including literal slashes inside individual folder names.
+Missing categories and statuses appear as uncategorized and unknown.
 
-Task snapshots continue to recognize the four scoring codes `outcome`, `process`,
-`safety` and `system`. Other category values use the existing `outcome` fallback.
-Editing a directory does not update historical task snapshots.
+Task snapshots use `spec.category` for scoring. They recognize `outcome`,
+`process`, `safety` and `system`, with `outcome` as the fallback. Moving a
+diagnoser in the editor preserves the scoring category for future tasks.
 
 Custom LLM and Python Rule definitions can be renamed by UUID. Editing submits only
 the changed fields. Copy as draft opens an independent create form in the same space

@@ -1058,8 +1058,6 @@
         "millisecondsUnit": "（毫秒）",
         "copied": "已创建自定义诊断器",
         "copySource": "沿用预置规则「{{name}}」的判定逻辑",
-        "writePython": "编写 Python 规则",
-        "writePythonHelp": "保存后，此副本会改用你编写的 Python 规则。你可以先试运行，确认规则返回的指标和判定。",
         "saving": "正在保存…"
       },
       "detail": {

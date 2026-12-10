@@ -143,27 +143,39 @@ _DIRECTORY_FIELDS = ("category", "category_path", "status")
 
 
 def _apply_directory_fields(target: dict, changes: dict) -> None:
-    if "category" in changes and "category_path" not in changes:
+    # Legacy clients move directories by changing the slash-delimited category.
+    # Echoing the existing scoring category in a full spec is not a move.
+    if (
+        changes.get("category") is not None
+        and changes["category"] != target.get("category")
+        and "category_path" not in changes
+    ):
         target.pop("category_path", None)
     target.update({key: changes[key] for key in _DIRECTORY_FIELDS if key in changes})
 
 
-def _validate_directory_metadata(spec: dict) -> None:
-    if spec.get("category") is not None and not isinstance(spec["category"], str):
+def _directory_levels(field: str, path: object) -> list[str]:
+    if (
+        not isinstance(path, list)
+        or not 1 <= len(path) <= 8
+        or any(not isinstance(part, str) or not 1 <= len(part.strip()) <= 80 for part in path)
+    ):
+        raise Validation(f"{field} requires 1–8 non-empty category names of up to 80 characters")
+    return [part.strip() for part in path]
+
+
+def _validate_directory_metadata(spec: dict, previous: dict | None = None) -> None:
+    category = spec.get("category")
+    if category is None:
+        spec.pop("category", None)
+    elif not isinstance(category, str):
         raise Validation("category must be a string")
+    elif previous is None or previous.get("category") != category:
+        spec["category"] = "/".join(_directory_levels("category", category.split("/")))
     if "status" in spec and spec["status"] not in ("调试中", "上线", "下线"):
         raise Validation("Invalid diagnoser management status")
     if "category_path" in spec:
-        path = spec["category_path"]
-        if (
-            not isinstance(path, list)
-            or not 1 <= len(path) <= 8
-            or any(not isinstance(part, str) or not 1 <= len(part.strip()) <= 80 for part in path)
-        ):
-            raise Validation(
-                "category_path requires 1–8 non-empty category names of up to 80 characters"
-            )
-        spec["category_path"] = [part.strip() for part in path]
+        spec["category_path"] = _directory_levels("category_path", spec["category_path"])
 
 
 def _validate_custom_llm_spec(spec: dict, runtime_type: str = "other") -> dict:
@@ -230,6 +242,7 @@ def _validate_executor_spec(
     mode: DiagnoserMode,
     *,
     runtime_type: str | None = None,
+    previous_spec: dict | None = None,
 ) -> dict[str, Any]:
     """One public validator for executor identity and metric shape.
 
@@ -238,7 +251,7 @@ def _validate_executor_spec(
     """
     normalized = dict(spec or {})
     _reject_rule_source(normalized)
-    _validate_directory_metadata(normalized)
+    _validate_directory_metadata(normalized, previous_spec)
     if "sandbox" in normalized:
         if diagnoser_type != DiagnoserType.CUSTOM or mode != DiagnoserMode.RULE:
             raise Validation("sandbox execution is only supported for Custom Rule")
@@ -494,13 +507,16 @@ def copy_builtin_rule(uuid: str, payload: BuiltinRuleCopy, table: TableDep) -> D
     spec = copy.deepcopy(
         {
             key: source.spec[key]
-            for key in {*definition.to_builtin_definition()["spec"], *_RULE_THRESHOLD_EXECUTORS}
+            for key in {
+                *definition.to_builtin_definition()["spec"],
+                *_RULE_THRESHOLD_EXECUTORS,
+                "category_path",
+            }
             if key in source.spec
         }
     )
-    if "category_path" in source.spec:
-        spec["category"] = "/".join(source.spec["category_path"])
     spec["status"] = "调试中"
+    _validate_directory_metadata(spec)
     spec[BUILTIN_RULE_SOURCE] = {"key": definition.key, "version": source.version}
     now = datetime.now()
     copied = replace(
@@ -599,8 +615,8 @@ def update_diagnoser(
             raise Validation("spec_patch requires a custom LLM or Python Rule")
         _reject_rule_source(patch)
         if patch:
-            merged = {**existing.spec, **patch}
-            _apply_directory_fields(merged, patch)
+            merged = {k: v for k, v in existing.spec.items() if k not in _DIRECTORY_FIELDS}
+            merged.update(patch)
             if patch.get("model_connection_uuid", "") is None:
                 merged.pop("model_connection_uuid", None)
             fields["spec"] = merged
@@ -654,8 +670,8 @@ def update_diagnoser(
                     for key in (*_DIRECTORY_FIELDS, "scenario", "weight", "metrics", "score_role")
                     if key in existing.spec
                 }
-                next_spec.update(requested_spec)
                 _apply_directory_fields(next_spec, requested_spec)
+                next_spec.update(requested_spec)
                 fields["version"] = "v1"
             else:
                 if set(next_spec) - set(_RULE_THRESHOLD_EXECUTORS) - set(_DIRECTORY_FIELDS):
@@ -687,6 +703,7 @@ def update_diagnoser(
             spec_type,
             existing.mode,
             runtime_type=str(next_spec.get("runtime_type") or "other"),
+            previous_spec=existing.spec,
         )
         if copied_rule and spec_type == DiagnoserType.BUILTIN:
             next_spec[BUILTIN_RULE_SOURCE] = copy.deepcopy(existing.spec[BUILTIN_RULE_SOURCE])
@@ -910,7 +927,9 @@ def _sync_builtin(
             for key in ("tool_success_min_rate", "latency_budget_ms"):
                 if key in existing.spec:
                     new_spec[key] = existing.spec[key]
-            new_spec = _validate_executor_spec(new_spec, diagnoser_type, mode)
+            new_spec = _validate_executor_spec(
+                new_spec, diagnoser_type, mode, previous_spec=existing.spec
+            )
         if (
             _managed_spec_signature(existing.spec) == _managed_spec_signature(new_spec)
             and existing.description == description
