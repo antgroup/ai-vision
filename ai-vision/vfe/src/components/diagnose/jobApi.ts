@@ -33,7 +33,7 @@ export async function listJobs(
   return res.data
 }
 
-interface JobUpdateFields {
+export interface JobUpdateFields {
   name?: string
   description?: string
   status?: JobStatus

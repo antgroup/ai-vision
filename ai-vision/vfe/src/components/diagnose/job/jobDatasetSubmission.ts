@@ -6,14 +6,11 @@ import {
   updateDataset,
   updateJobConfiguration,
   type DatasetScanChanges,
+  type JobUpdateFields,
 } from "../jobApi"
 import type { DatasetDTO } from "../types"
 import {
   type DatasetTemplate,
-  getDatasetLimit,
-  getDatasetTimeOffset,
-  getDatasetTimeRange,
-  getDatasetWhere,
   normalizeTraceDuration,
   scheduleToCron,
   type JobFormData,
@@ -64,30 +61,41 @@ export function saveEditedJob(
   spaceId: string,
   jobUuid: string,
   form: JobFormData,
-  originalDataset: DatasetDTO
+  initial: JobFormData
 ) {
   const changes: DatasetScanChanges = {}
-  if (form.maxTraceCount !== getDatasetLimit(originalDataset))
+  if (form.maxTraceCount !== initial.maxTraceCount)
     changes.limit = form.maxTraceCount
-  if (form.timeRange !== getDatasetTimeRange(originalDataset))
+  if (form.timeRange !== initial.timeRange)
     changes.time_range = normalizeTraceDuration(form.timeRange)
-  if (form.timeOffset !== getDatasetTimeOffset(originalDataset))
+  if (form.timeOffset !== initial.timeOffset)
     changes.time_offset = normalizeTraceDuration(form.timeOffset)
-  if (form.whereFilter.trim() !== getDatasetWhere(originalDataset).trim())
+  if (form.whereFilter.trim() !== initial.whereFilter.trim())
     changes.where = form.whereFilter.trim()
+  const fields: JobUpdateFields = {}
+  if (form.name.trim() !== initial.name.trim()) fields.name = form.name.trim()
+  if (form.description.trim() !== initial.description.trim())
+    fields.description = form.description.trim()
+  if (form.status !== initial.status) fields.status = form.status
+  if (form.triggerType !== initial.triggerType)
+    fields.trigger_type = form.triggerType
+  if (form.triggerType === "schedule" && !form.preservedCron) {
+    const cron = scheduleToCron(form.frequency, form.firstExecutionTime)
+    if (cron !== initial.preservedCron) fields.schedule_cron = cron
+  }
+  if (
+    form.diagnoserUuids.length !== initial.diagnoserUuids.length ||
+    form.diagnoserUuids.some(
+      (uuid, index) => uuid !== initial.diagnoserUuids[index]
+    )
+  )
+    fields.diagnoser_uuids = form.diagnoserUuids
+  if (form.saveBadcaseOnly !== initial.saveBadcaseOnly)
+    fields.spec = { save_badcase_only: form.saveBadcaseOnly }
   return updateJobConfiguration(spaceId, jobUuid, {
-    name: form.name.trim(),
-    description: form.description.trim(),
-    status: form.status,
-    trigger_type: form.triggerType,
-    schedule_cron:
-      form.triggerType === "schedule" && !form.preservedCron
-        ? scheduleToCron(form.frequency, form.firstExecutionTime)
-        : undefined,
-    dataset_uuid: originalDataset.uuid,
+    ...fields,
+    dataset_uuid: initial.datasetUuid,
     dataset_query: changes,
-    diagnoser_uuids: form.diagnoserUuids,
-    spec: { save_badcase_only: form.saveBadcaseOnly },
   })
 }
 
