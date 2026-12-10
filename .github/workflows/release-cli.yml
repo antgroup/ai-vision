@@ -116,7 +116,7 @@ jobs:
           tar -xzf "dist/aiv-${{ matrix.os }}-${{ matrix.arch }}.tar.gz" -C dist aiv
           test "$(dist/aiv --version)" = "aiv $PRODUCT_VERSION"
           if [[ "$VERIFY_MACOS_ARM64_BASELINE" == true ]]; then
-            python3 ../scripts/ci/check_macos_arm64_release.py dist/aiv
+            python3 ../scripts/ci/check_macos_arm64_release.py --artifact cli dist/aiv
           fi
           rm dist/aiv
       - if: inputs.plugin_dist

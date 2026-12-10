@@ -100,7 +100,8 @@ test(
     )
     const ok = verify(expected)
     assert.equal(ok.status, 0, ok.stderr)
-    assert.match(ok.stdout, /manifest: OK 0\.6\.1\nbackend: OK older\.1/)
+    // Native Windows jq writes CRLF; compare the output as logical lines.
+    assert.match(ok.stdout, /manifest: OK 0\.6\.1\r?\nbackend: OK older\.1/)
     assert.equal(verify(expected, backend, true).status, 0)
     const mixed = verify(expected, { ...backend, build_id: "other.2" })
     assert.notEqual(mixed.status, 0)

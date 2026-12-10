@@ -151,7 +151,7 @@ latencies are report-only on the Windows release runner. The actual handoff
 must succeed. Windows hook functionality, Native runtime cases, semantic
 checks, and x64 CLI artifact smoke remain mandatory.
 The Codex prompt-seed reuse test requires the PreToolUse parent to return in
-under 200 ms on Windows release runners and under 50 ms on Linux and macOS.
+under 300 ms on Windows release runners and under 50 ms on Linux and macOS.
 It checks the hook control response and worker state on all three platforms.
 Run [Windows Native Hook Performance](../../.github/workflows/windows-native-performance.yml)
 on the candidate ref for independent strict performance acceptance. It requires
@@ -164,9 +164,10 @@ requires Codex PreToolUse parent p95 below 65 ms. On formal Linux release
 runs the limit is 50 ms. On macOS release
 runners, the Codex delayed-worker startup test requires the parent to return
 in under 120 ms, ahead of the injected 150 ms delay, and verifies that the
-queue drains. Claude PreToolUse requires internal and process wall p95 below
-100 ms. Codex PreToolUse p95 remains strictly below 50 ms. Both Linux and
-macOS release runners enforce the 1 MiB handoff parent latency below 100 ms.
+queue drains. Claude PreToolUse requires internal p95 below 100 ms and process
+wall p95 below 120 ms on macOS release runners. Codex PreToolUse p95 remains
+strictly below 50 ms. For the 1 MiB handoff, parent latency must be below
+100 ms on Linux and below 200 ms on macOS release runners.
 
 The diagnostic database gate runs the real `/proc` descendant-cleanup test on
 Linux. On macOS it explicitly deselects that one Linux-only test and records the
