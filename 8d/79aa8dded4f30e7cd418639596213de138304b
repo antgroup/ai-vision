@@ -1,0 +1,17 @@
+ai-vision/vfe/tests/e2e/nativeTraceTokenSort.spec.ts
+  h_84b25c2fba2fa1 143-158
+  h_84b25c2fba2fa1 10,98
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  h_84b25c2fba2fa1 84,771,1197-1198,1504,1671-1675,1678
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8d79aa8dded4f30e7cd418639596213de138304b",
+  "prompts": {},
+  "humans": {
+    "h_84b25c2fba2fa1": {
+      "author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

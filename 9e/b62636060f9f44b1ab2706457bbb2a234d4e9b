@@ -1,0 +1,16 @@
+ai-vision/agent-plugins/scripts/native_config.py
+  h_771b3f7e7712ad 480-486,490,519-529
+ai-vision/agent-plugins/scripts/tests/test_onboarding.py
+  h_771b3f7e7712ad 68-97
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9eb62636060f9f44b1ab2706457bbb2a234d4e9b",
+  "prompts": {},
+  "humans": {
+    "h_771b3f7e7712ad": {
+      "author": "haojincheng.hjc <haojincheng.hjc@oceanbase.com>"
+    }
+  }
+}

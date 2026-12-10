@@ -1,0 +1,42 @@
+ai-vision/aivision-py-be/apps/core/tests/test_managed_queries.py
+  h_84b25c2fba2fa1 123-187
+ai-vision/aivision-py-be/apps/core/tests/test_native_read_model.py
+  h_84b25c2fba2fa1 10,58-71
+ai-vision/aivision-py-be/apps/core/tests/test_native_trace_pagination.py
+  h_84b25c2fba2fa1 11,89-100
+ai-vision/aivision-py-be/apps/core/trace_query/native_query.py
+  h_84b25c2fba2fa1 47,49
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/pagination.py
+  h_84b25c2fba2fa1 13,16,137-139,180-181,449-450
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  h_84b25c2fba2fa1 229-230,233-234,551,557-559,566,571
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py
+  h_84b25c2fba2fa1 15,164-165,189-190
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/snapshot_window.py
+  h_84b25c2fba2fa1 11,13-15,99,102-103,114,144-151,231-234
+ai-vision/vfe/src/components/traces-otel/api.ts
+  h_84b25c2fba2fa1 68
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  h_84b25c2fba2fa1 641
+ai-vision/vfe/tests/e2e/nativeEnvironmentFilter.spec.ts
+  h_84b25c2fba2fa1 156-157
+ai-vision/vfe/tests/nativeTraceSummaryDom.test.ts
+  h_84b25c2fba2fa1 550
+ai-vision/vfe/tests/traceListPageState.test.ts
+  h_84b25c2fba2fa1 929
+docs/deployment/en/trace-read-model.md
+  h_84b25c2fba2fa1 5-6
+docs/deployment/zh-CN/trace-read-model.md
+  h_84b25c2fba2fa1 5-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5e202918ce1136d1ba94a819d39f7352b502e848",
+  "prompts": {},
+  "humans": {
+    "h_84b25c2fba2fa1": {
+      "author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}
