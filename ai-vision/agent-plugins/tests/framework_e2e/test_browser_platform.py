@@ -183,7 +183,7 @@ class BrowserPlatformTests(unittest.TestCase):
             self.assertEqual(origin.hostname, '127.0.0.1')
             self.assertNotEqual(origin.port, 41966)
             with socket.socket() as listener:
-                listener.bind((origin.hostname, origin.port))
+                listener.bind(('127.0.0.1', origin.port))
 
     def test_browser_report_rejects_empty_skipped_failed_and_wrong_case_counts(self):
         tests = [{'status': 'expected', 'results': [{'status': 'passed'}]} for _ in range(24)]
