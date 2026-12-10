@@ -320,7 +320,7 @@ test("build identities stay in collapsed diagnostics and preserve report copy", 
     assert.doesNotMatch(f.text(), /AgentLens|Release manifest not connected/)
     assert.deepEqual(
       requests.map((request) => request.url),
-      ["/api/v1/version"]
+      ["/api/v1/version?view=checkout"]
     )
     assert.equal(requests[0].options?.credentials, "same-origin")
     assert.equal(requests[0].options?.cache, "no-store")
@@ -659,7 +659,7 @@ test("the page renders Chinese status and actions", async () => {
   try {
     assert.match(f.element.querySelector("h1")?.textContent ?? "", /版本与更新/)
     assert.match(f.text(), /当前安装版本/)
-    await f.click("检查更新")
+    await f.click("检查新版本")
     await f.click("复制版本报告")
     assert.match(
       f.element.querySelector('[role="status"]')?.textContent ?? "",
@@ -821,7 +821,7 @@ test("an unknown frontend identity does not erase the installed release", async 
   }
 })
 
-test("a failed release check can recover through Check for updates", async () => {
+test("a failed release check can recover through Check for new releases", async () => {
   let attempt = 0
   const f = await fixture({
     releaseFetch: async () =>
@@ -835,7 +835,7 @@ test("a failed release check can recover through Check for updates", async () =>
       /Unable to check for updates/
     )
     assert.doesNotMatch(f.text(), /private provider detail/)
-    await f.click("Check for updates")
+    await f.click("Check for new releases")
     assert.match(
       f.region("Update status")?.textContent ?? "",
       /Update available/
@@ -986,6 +986,49 @@ test("the installed release is independent of unchanged component builds", async
     )
     assert.equal(report.backend.source_sha, historicalBackend.source_sha)
     assert.doesNotMatch(copied, /release-secret|private\.example/)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a source checkout offers host instructions and can refresh the release catalog", async () => {
+  let checks = 0
+  const f = await fixture({
+    autoOff: true,
+    fetch: async () => {
+      const payload = await response(backend, undefined, null).json()
+      payload.data.source_checkout = {
+        branch: "feature/issue#283=fix",
+        commit: sha,
+      }
+      return new Response(JSON.stringify(payload))
+    },
+    releaseFetch: async () => {
+      checks++
+      return newerRelease()
+    },
+  })
+  try {
+    const current = f.region("Current version")!
+    assert.match(current.textContent ?? "", /Source deployment/)
+    assert.match(current.textContent ?? "", /feature\/issue#283=fix/)
+    assert.equal(current.querySelector("code")?.textContent, sha.slice(0, 8))
+    assert.match(
+      current.querySelector("a")?.href ?? "",
+      /#update-a-source-deployment$/
+    )
+    assert.equal(checks, 0)
+    await f.click("Check for new releases")
+    assert.equal(checks, 1)
+    assert.match(
+      f.region("Update status")?.textContent ?? "",
+      /Browse published releases/
+    )
+    assert.doesNotMatch(
+      f.text(),
+      /Upgrade to 0\.1\.0|Check the release manifest/
+    )
+    assert.match(f.text(), /0\.1\.0/)
   } finally {
     await f.cleanup()
   }
@@ -1283,7 +1326,7 @@ test("administrator policy blocks automatic and manual requests while the instal
     assert.equal(toggle.disabled, true)
     assert.equal(toggle.getAttribute("aria-checked"), "false")
     assert.match(f.region("Current version")?.textContent ?? "", /0\.0\.1/)
-    await f.click("Check for updates")
+    await f.click("Check for new releases")
     assert.equal(count, 0)
   } finally {
     await f.cleanup()
@@ -1304,7 +1347,7 @@ test("a saved opt-out survives opening the page and still permits manual checks"
       f.element.querySelector<HTMLButtonElement>('[role="switch"]')!
     assert.equal(toggle.getAttribute("aria-checked"), "false")
     assert.equal(count, 0)
-    await f.click("Check for updates")
+    await f.click("Check for new releases")
     assert.equal(count, 1)
     assert.match(
       f.region("Update status")?.textContent ?? "",
@@ -1318,7 +1361,7 @@ test("a saved opt-out survives opening the page and still permits manual checks"
       document.dispatchEvent(new window.Event("visibilitychange"))
     })
     assert.equal(count, 1)
-    await f.click("Check for updates")
+    await f.click("Check for new releases")
     assert.equal(count, 2)
   } finally {
     await f.cleanup()
@@ -1370,7 +1413,7 @@ test("yesterday's successful check remains readable but cannot declare the insta
       /Faster trace search/
     )
     assert.match(f.text(), /last available release history/)
-    await f.click("Check for updates")
+    await f.click("Check for new releases")
     assert.equal(calls, 1)
     assert.match(
       f.region("Update status")?.textContent ?? "",
@@ -1445,11 +1488,11 @@ test("a previous disabled response from a legacy backend allows a manual policy 
     },
   })
   try {
-    await f.click("Check for updates")
+    await f.click("Check for new releases")
     assert.match(f.region("Update status")?.textContent ?? "", /disabled/)
     await f.hide()
     await f.show()
-    await f.click("Check for updates")
+    await f.click("Check for new releases")
     assert.equal(calls, 2)
     assert.match(
       f.region("Update status")?.textContent ?? "",
@@ -1596,7 +1639,7 @@ test("a verified cached Daily has both offline upgrade methods, while older rele
     },
   })
   try {
-    await f.click("Check for updates")
+    await f.click("Check for new releases")
     assert.match(
       f.region("Update status")?.textContent ?? "",
       /Unable to check for updates/
@@ -1646,7 +1689,7 @@ test("a late successful check cannot roll back a newer API timestamp from anothe
       }),
   })
   try {
-    await f.click("Check for updates")
+    await f.click("Check for new releases")
     window.localStorage.setItem(
       storagePrefix + "result",
       JSON.stringify({ day: new Date().toDateString(), release: newer })
@@ -1700,7 +1743,7 @@ test("simultaneous writes converge when the newer success lands between a stale 
       }
       return setItem.call(this, key, value)
     }
-    await f.click("Check for updates")
+    await f.click("Check for new releases")
     assert.equal(raced, true)
     assert.match(f.region("Update status")!.textContent!, /Update available/)
     assert.deepEqual(
@@ -1744,10 +1787,10 @@ test("a one-catalog quota persists refreshed full history and keeps it when a la
   })
   let snapshot: [string, string][]
   try {
-    await first.click("Check for updates")
-    await first.click("Check for updates")
+    await first.click("Check for new releases")
+    await first.click("Check for new releases")
     assert.match(first.region("Update status")!.textContent!, /0\.2\.16/)
-    await first.click("Check for updates")
+    await first.click("Check for new releases")
     assert.match(first.region("Update status")!.textContent!, /0\.3\.31/)
     snapshot = Object.entries(window.localStorage)
     assert.equal(
@@ -1798,7 +1841,7 @@ test("a writer waiting for the catalog lock rechecks the winning timestamp befor
       new Response(JSON.stringify({ code: 0, data: older })),
   })
   try {
-    await f.click("Check for updates")
+    await f.click("Check for new releases")
     const key = storagePrefix + "result"
     const encoded = JSON.stringify({
       day: new Date().toDateString(),
@@ -1824,7 +1867,7 @@ test("a delayed failure keeps a successful release catalog written by another ta
       }),
   })
   try {
-    await f.click("Check for updates")
+    await f.click("Check for new releases")
     const catalog = (await newerRelease().json()).data
     const encoded = JSON.stringify({
       day: new Date().toDateString(),
