@@ -979,7 +979,7 @@
       "filterScenario": "业务场景",
       "clearFilter": "清除筛选",
       "emptyNoMatch": "没有匹配的诊断器",
-      "unsupportedBanner": "「{{agent}}」暂未内置诊断器，暂不提供默认诊断任务",
+      "noBuiltinDiagnosers": "「{{agent}}」当前暂无可见的平台内置诊断器。",
       "personalCreateDisabled": "个人空间不支持新增诊断器，请切换到团队空间",
       "createPermissionDenied": "当前成员没有新增诊断器的权限",
       "createTab": {
@@ -1465,7 +1465,6 @@
       "deleteDesc": "删除诊断任务后无法恢复，其全部执行记录也将删除，相关数据将无法查看。",
       "deleteSuccess": "诊断任务已删除",
       "emptyTitle": "暂无诊断任务",
-      "unsupportedBanner": "「{{agent}}」暂未内置诊断器，暂不提供默认诊断任务",
       "createCta": "创建诊断任务",
       "statusFilterLabel": "状态：",
       "noMatch": "没有匹配的诊断任务",
