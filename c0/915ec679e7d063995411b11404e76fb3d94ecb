@@ -1,0 +1,22 @@
+ai-vision/vfe/tests/observationTraceProcess.test.ts
+  s_68f3f4759d36d1::t_bf5f00a8142431 288
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c0915ec679e7d063995411b11404e76fb3d94ecb",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_bf5f00a8142431": 1019
+  }
+}

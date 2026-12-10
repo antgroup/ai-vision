@@ -1,0 +1,25 @@
+.github/workflows/framework-e2e.yml
+  s_68f3f4759d36d1::t_7f0f1a73068654 167-169,184-198
+deploy/config/release-dependencies.json
+  s_68f3f4759d36d1::t_b9e8f1a1cd96f1 4-6
+scripts/ci/README.md
+  s_68f3f4759d36d1::t_38ce2ddf519955 90
+scripts/ci/test_ci_runtime_budget.py
+  s_68f3f4759d36d1::t_e8e7c3fa820d10 121-131
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1046ca936b341ce0f899e3de785519aab6219a48",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

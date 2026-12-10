@@ -1,0 +1,38 @@
+ai-vision/aivision-py-be/apps/core/trace_query/langfuse/provider.py
+  s_68f3f4759d36d1::t_84859b96fa1553 265
+  s_68f3f4759d36d1::t_a3611087ceda96 314-320
+  s_68f3f4759d36d1::t_7b72607995e113 3,5-6,13,15,46,255-256,274,279-284,286-298,302,305-308,325-326,335,339,346,348-349,354-361,363,395,398-409
+ai-vision/aivision-py-be/apps/core/tests/test_trace.py
+  s_68f3f4759d36d1::t_a3611087ceda96 3,5-6,8,519-522,539,561,563,599-605,607-656
+  s_68f3f4759d36d1::t_f0a56719e91ec6 1,4,12-13,451-453,515-517,658,692-695,705,725-740
+  s_68f3f4759d36d1::t_0b66e3740d9758 659-689,691
+  s_68f3f4759d36d1::t_91b6e5c1b53588 606
+  s_68f3f4759d36d1::t_84859b96fa1553 555
+  s_68f3f4759d36d1::t_6920ade5178107 657
+ai-vision/aivision-py-be/apps/core/tests/test_trace_content_filter.py
+  s_68f3f4759d36d1::t_21ad9285be53b0 5,8,179-180,182-183,191-193,197-198,200
+ai-vision/aivision-py-be/pyproject.toml
+  s_68f3f4759d36d1::t_bd99006ac1acba 25
+ai-vision/vfe/tests/e2e/langfuseTracePagination.spec.ts
+  s_68f3f4759d36d1::t_7d0abb51d09a34 218-221
+ai-vision/aivision-py-be/aivision_backend/settings.py
+  s_68f3f4759d36d1::t_bd99006ac1acba 410-411
+ai-vision/aivision-py-be/uv.lock
+  s_68f3f4759d36d1::t_50992b4e1e50e4 77,119,141-153,758-794,1530,1532,1534
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "31724a62d73c1a0424a9c4a182523f0ae5f7ac3f",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

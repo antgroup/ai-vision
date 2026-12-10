@@ -1,0 +1,23 @@
+ai-vision/aivision-py-be/apps/core/views/native_memory.py
+  s_68f3f4759d36d1::t_2f525fad16ba1f 144,167-168,177,213
+ai-vision/aivision-py-be/apps/core/tests/test_native_memory.py
+  s_68f3f4759d36d1::t_41efc3168085ab 83-110
+ai-vision/aivision-py-be/apps/core/views/labs_memory.py
+  s_68f3f4759d36d1::t_2f525fad16ba1f 497-501,534-536,725-727
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "715e79e8e6f5e42b13fe23417a9e37ec9802317e",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

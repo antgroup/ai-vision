@@ -1,0 +1,19 @@
+ai-vision/vfe/tests/nativeUiHarness.ts
+  s_8ee806b515191f::t_d2901ddf9f95a6 39-42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "be37780d574fe501c8c4b58bd6dab1d5211b6b70",
+  "prompts": {},
+  "sessions": {
+    "s_8ee806b515191f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a57f-fb18-7542-b1e4-399633467ad0",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

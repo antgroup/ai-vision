@@ -1,0 +1,42 @@
+ai-vision/aivision-py-be/apps/core/tests/test_signoz_trace_provider.py
+  s_68f3f4759d36d1::t_3007e46e38d41d 123-130
+  s_68f3f4759d36d1::t_1a972c981217c2 368-369,393,506-528,530-538
+  s_68f3f4759d36d1::t_534f9c3fa8a483 51-77,477-478
+  s_68f3f4759d36d1::t_25213b863d6480 479-505,529,539
+  s_68f3f4759d36d1::t_267f7cc270dc66 49-50,78-122
+ai-vision/vfe/tests/e2e/largeTraceOutline.spec.ts
+  s_68f3f4759d36d1::t_8a2806c0abaf0f 281-287,290-295,297,312-314,330-337,357,360,375,385,393-417,452,490,492,503-564
+  s_68f3f4759d36d1::t_066b9e40be8fce 276-280,565-567
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_68f3f4759d36d1::t_de9fb3e27163c3 636-641,643,659,695
+  s_68f3f4759d36d1::t_a5734e31da9c1e 668-670,672
+ai-vision/aivision-py-be/apps/core/tests/test_native_trace_summary.py
+  s_68f3f4759d36d1::t_2c6d8253c1eaf1 7,118-146
+  s_68f3f4759d36d1::t_8ea408eb6f470f 147
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_68f3f4759d36d1::t_e5172fcf4a64cf 2284,2287
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_68f3f4759d36d1::t_309fc297516196 1049-1050,1054
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_68f3f4759d36d1::t_e5172fcf4a64cf 36-39
+  s_68f3f4759d36d1::t_6dd90cf04a5604 62-66
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/observations.py
+  s_68f3f4759d36d1::t_e5172fcf4a64cf 432-435,437-439
+  s_68f3f4759d36d1::t_1a972c981217c2 301-303
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "aeaf12241ba073f889c7ee60cc3261a5d99b4531",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

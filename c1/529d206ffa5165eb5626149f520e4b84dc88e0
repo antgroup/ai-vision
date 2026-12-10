@@ -1,0 +1,28 @@
+ai-vision/vfe/tests/traceEvidence.test.ts
+  s_68f3f4759d36d1::t_5af6dcf7f97208 140,284-312,314-332,340-341,343-345,347-377,786
+  s_68f3f4759d36d1::t_9dedb7950da74c 137-139
+  s_68f3f4759d36d1::t_cddfa2ddaee208 313
+  s_68f3f4759d36d1::t_d6b3e0d5510fe7 333-335,337-339
+  s_68f3f4759d36d1::t_f327d17fd6f41f 342
+  s_68f3f4759d36d1::t_e6895f11fa2a0f 346
+  s_68f3f4759d36d1::t_8a5891c2abfd0b 783-785
+ai-vision/vfe/src/components/traces-otel/TraceDetailLayout.tsx
+  s_68f3f4759d36d1::t_ea3641b19605d1 74,80,93-95,97-102,106-109,111-112,128,176,184
+  s_68f3f4759d36d1::t_aa796c71b133f5 103-105,113-115,119-121
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c1529d206ffa5165eb5626149f520e4b84dc88e0",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

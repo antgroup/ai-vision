@@ -1,0 +1,38 @@
+ai-vision/aivision-py-be/apps/core/tests/test_trace_content_filter.py
+  s_68f3f4759d36d1::t_e5565629117b76 127,139-142,166-184
+  s_68f3f4759d36d1::t_ac175de35a98df 185
+ai-vision/aivision-py-be/apps/core/trace_query/langfuse/provider.py
+  s_68f3f4759d36d1::t_5b5e1fe576c0fa 405
+ai-vision/vfe/src/components/traces-otel/traceContent.ts
+  s_68f3f4759d36d1::t_5b5e1fe576c0fa 475-477
+ai-vision/vfe/tests/traceContentSources.test.ts
+  s_68f3f4759d36d1::t_e5565629117b76 22-44
+ai-vision/aivision-py-be/apps/core/tests/test_signoz_exact_content_trace.py
+  s_68f3f4759d36d1::t_e5565629117b76 143-170
+ai-vision/aivision-py-be/apps/core/trace_query/content.py
+  s_68f3f4759d36d1::t_5b5e1fe576c0fa 78-81,331-332,337-342,346,362-370,372-373,452
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/content_trace.py
+  s_68f3f4759d36d1::t_5b5e1fe576c0fa 147-148,169
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/observations.py
+  s_68f3f4759d36d1::t_5b5e1fe576c0fa 139,146
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "64f87fdb45d8b99b789c77707f66ac4adf858094",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5b5e1fe576c0fa": 1019,
+    "t_e5565629117b76": 1019
+  }
+}

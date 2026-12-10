@@ -1,0 +1,22 @@
+ai-vision/aivision-py-be/apps/core/views/trace_lf.py
+  s_68f3f4759d36d1::t_7e65506ec4649e 22,68-69,83-84
+ai-vision/aivision-py-be/apps/core/tests/test_trace.py
+  s_68f3f4759d36d1::t_7e65506ec4649e 32,692-716
+  s_68f3f4759d36d1::t_32e2381c846286 717
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "40728a14218211847ad2bbab6474d8373600d891",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}
