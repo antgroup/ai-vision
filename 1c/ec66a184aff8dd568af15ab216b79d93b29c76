@@ -1,0 +1,24 @@
+ai-vision/agent-plugins/tests/native_agent_e2e/minimax_candidate.py
+  s_509f4bcbae7d6b::t_94b5375e82461f 257-258
+  s_509f4bcbae7d6b::t_416512ee807d63 11,16,23-25,72,111-177,251-255,263
+ai-vision/agent-plugins/scripts/tests/test_onboarding.py
+  s_509f4bcbae7d6b::t_af16ed80bf7457 93-94,149-152,155,157,159,164,168
+ai-vision/agent-plugins/scripts/connect
+  s_509f4bcbae7d6b::t_64d923241b4f2a 918,994-1004
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1cec66a184aff8dd568af15ab216b79d93b29c76",
+  "prompts": {},
+  "sessions": {
+    "s_509f4bcbae7d6b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2158c-1004-7981-95d7-0fc4b42cd708",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

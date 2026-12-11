@@ -1,0 +1,33 @@
+ai-vision/vfe/tests/onboardingVerification.test.ts
+  s_1396641bcd6528::t_f53e7b3581a005 336-339,341-370
+  s_1396641bcd6528::t_296fcbf6b0f375 45-48,50-51
+  s_1396641bcd6528::t_4a55c5e8cbc292 44,49,52-54,115,249-281,283-335
+  s_1396641bcd6528::t_48bd2003943394 282,340
+ai-vision/vfe/src/pages/onboarding/traceVerificationReport.ts
+  s_1396641bcd6528::t_7834325cd91add 33-36,56
+ai-vision/vfe/src/pages/onboarding/useOnboarding.ts
+  s_1396641bcd6528::t_6471900f268514 553-554,559,562-576,599-604
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b881ed9ce75b5abc6723fa56fb76e307e69fb5f4",
+  "prompts": {},
+  "sessions": {
+    "s_1396641bcd6528": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24931-5059-7840-8eba-0a42e1802f87",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_296fcbf6b0f375": 7,
+    "t_4a55c5e8cbc292": 7,
+    "t_6471900f268514": 7,
+    "t_7834325cd91add": 7,
+    "t_f53e7b3581a005": 7
+  }
+}

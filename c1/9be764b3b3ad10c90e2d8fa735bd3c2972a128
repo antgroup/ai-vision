@@ -1,0 +1,41 @@
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_1396641bcd6528::t_a70c8730434b03 4439
+ai-vision/aivision-py-be/apps/core/tests/test_native_trace_pagination.py
+  s_1396641bcd6528::t_ca8e8e29393353 104-164
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_1396641bcd6528::t_a70c8730434b03 4452
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_1396641bcd6528::t_a70c8730434b03 173-183,771,1205-1215,1696-1697,1699,1702
+  s_1396641bcd6528::t_dd34bdc820b7e8 580-581,1197,1731,1738,1896
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_1396641bcd6528::t_a70c8730434b03 438-440
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_1396641bcd6528::t_a70c8730434b03 4452
+ai-vision/vfe/tests/e2e/nativeTraceNameSort.spec.ts
+  s_1396641bcd6528::t_49d8a2ca404853 114-195,197-207,209
+  s_1396641bcd6528::t_cf7e2dfabd8217 1-113
+  s_1396641bcd6528::t_2553e657d0a603 196,208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c19be764b3b3ad10c90e2d8fa735bd3c2972a128",
+  "prompts": {},
+  "sessions": {
+    "s_1396641bcd6528": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24931-5059-7840-8eba-0a42e1802f87",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_2553e657d0a603": 7,
+    "t_49d8a2ca404853": 7,
+    "t_a70c8730434b03": 7,
+    "t_ca8e8e29393353": 7,
+    "t_dd34bdc820b7e8": 7
+  }
+}

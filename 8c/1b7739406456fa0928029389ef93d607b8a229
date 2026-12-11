@@ -1,0 +1,27 @@
+deploy/all-in-one/smoke.py
+  s_68f3f4759d36d1::t_ac1eae43f99ab6 21,215
+  s_68f3f4759d36d1::t_354d1be252cd23 14,42,212-214,216
+deploy/all-in-one/install-all-in-one.py
+  s_68f3f4759d36d1::t_f83beba1cf0f45 437-462,464-468,470-484,489-490,501,512,563-564
+  s_68f3f4759d36d1::t_ac1eae43f99ab6 463,469,510-511
+deploy/all-in-one/test_personal_smoke.py
+  s_68f3f4759d36d1::t_354d1be252cd23 12,31-55,62-75
+  s_68f3f4759d36d1::t_ac1eae43f99ab6 56-61
+  s_68f3f4759d36d1::t_d38bdaa3944a6c 76-77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "8c1b7739406456fa0928029389ef93d607b8a229",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

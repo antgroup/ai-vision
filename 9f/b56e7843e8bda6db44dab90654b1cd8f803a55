@@ -1,0 +1,58 @@
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_e5225aa329b3fd::t_4fe19e4bf6b820 2611-2612
+ai-vision/vfe/tests/e2e/agentApplicationConnection.spec.ts
+  s_e5225aa329b3fd::t_cb37999c9fba20 238-239
+  s_e5225aa329b3fd::t_7e23d078576b37 21
+ai-vision/agent-plugins/agents.json
+  s_e5225aa329b3fd::t_7e23d078576b37 96
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_e5225aa329b3fd::t_4fe19e4bf6b820 2594-2595
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_e5225aa329b3fd::t_4fe19e4bf6b820 2611-2612
+ai-vision/agent-plugins/minimax-code/miniapp/client/index.html
+  s_e5225aa329b3fd::t_7e23d078576b37 66
+  s_e5225aa329b3fd::t_4fe19e4bf6b820 28
+aivision-cli/internal/cli/connect.go
+  s_e5225aa329b3fd::t_7e23d078576b37 482
+ai-vision/agent-plugins/minimax-code/telemetry.mjs
+  s_e5225aa329b3fd::t_d7fd5cfdff49cf 149-152,156,163-168
+ai-vision/agent-plugins/scripts/tests/test_onboarding.py
+  s_e5225aa329b3fd::t_7e23d078576b37 84,119
+ai-vision/vfe/tests/cliOnboarding.test.ts
+  s_e5225aa329b3fd::t_7e23d078576b37 74
+ai-vision/agent-plugins/minimax-code/README.md
+  s_e5225aa329b3fd::t_4fe19e4bf6b820 7,16,33-35,38
+  s_e5225aa329b3fd::t_7e23d078576b37 1,14,20,36
+  s_e5225aa329b3fd::t_824ced555c58c9 15
+ai-vision/agent-plugins/tests/native_agent_e2e/minimax_windows_desktop.py
+  s_e5225aa329b3fd::t_7e23d078576b37 16
+ai-vision/agent-plugins/minimax-code/.minimax-plugin/plugin.json
+  s_e5225aa329b3fd::t_7e23d078576b37 4
+ai-vision/agent-plugins/minimax-code/miniapp/client/app.js
+  s_e5225aa329b3fd::t_4fe19e4bf6b820 36
+  s_e5225aa329b3fd::t_7e23d078576b37 54
+ai-vision/agent-plugins/minimax-code/build.mjs
+  s_e5225aa329b3fd::t_7e23d078576b37 29
+ai-vision/agent-plugins/scripts/connect
+  s_e5225aa329b3fd::t_7e23d078576b37 922,928
+ai-vision/agent-plugins/minimax-code/run.mjs
+  s_e5225aa329b3fd::t_7e23d078576b37 197
+ai-vision/agent-plugins/minimax-code/tests/telemetry.test.mjs
+  s_e5225aa329b3fd::t_7049886814e5e8 108-141
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9fb56e7843e8bda6db44dab90654b1cd8f803a55",
+  "prompts": {},
+  "sessions": {
+    "s_e5225aa329b3fd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22ba9-19fd-7263-895d-540d786cfb13",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

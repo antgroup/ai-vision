@@ -1,0 +1,40 @@
+ai-vision/agent-plugins/opencode/scripts/register-opencode-plugin.mjs
+  s_1396641bcd6528::t_616fe06e4446f6 14,115,128,130,132-135,143-145
+  s_1396641bcd6528::t_41a1ba4f8b8579 25-91,99-114,116-127,129,131,136-142,146-148,155,163,245-247,330-338,342
+  s_1396641bcd6528::t_13495610ad7a18 92-98
+ai-vision/agent-plugins/opencode/scripts/test-register-opencode-plugin.mjs
+  s_1396641bcd6528::t_2a8e50bf6da661 43-67
+ai-vision/agent-plugins/scripts/connect
+  s_1396641bcd6528::t_249b6e70c4c606 447,453-467,913,916-918,923-924,1317
+  s_1396641bcd6528::t_616fe06e4446f6 446,448-452
+  s_1396641bcd6528::t_13495610ad7a18 914-915
+ai-vision/agent-plugins/scripts/tests/test_onboarding_opencode.py
+  s_1396641bcd6528::t_a8ca8d428a0cd8 101-104,113-126
+  s_1396641bcd6528::t_3aea2a62d88db6 76-100,105-112,127
+  s_1396641bcd6528::t_cfba1ab2ea7e24 75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1886646b6560b536c77b05430a34e86cd02665d3",
+  "prompts": {},
+  "sessions": {
+    "s_1396641bcd6528": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24931-5059-7840-8eba-0a42e1802f87",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_13495610ad7a18": 7,
+    "t_249b6e70c4c606": 7,
+    "t_2a8e50bf6da661": 7,
+    "t_3aea2a62d88db6": 7,
+    "t_41a1ba4f8b8579": 7,
+    "t_616fe06e4446f6": 7,
+    "t_a8ca8d428a0cd8": 7
+  }
+}

@@ -1,0 +1,21 @@
+ai-vision/aivision-py-be/apps/core/tests/test_pricing_inventory_snapshot.py
+  s_60d6b35c840a77::t_17f69c81c481d1 319,321-329
+ai-vision/aivision-py-be/apps/core/views/model_pricing.py
+  s_60d6b35c840a77::t_32e63d3608086f 103-111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8178735a4640548f0d88c910a9d8317969d8c29c",
+  "prompts": {},
+  "sessions": {
+    "s_60d6b35c840a77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f80-8a5f-7652-980a-712946a6f798",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

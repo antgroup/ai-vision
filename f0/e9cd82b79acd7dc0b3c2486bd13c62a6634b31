@@ -1,0 +1,26 @@
+ai-vision/vfe/tests/e2e/traceCompareLinkage.spec.ts
+  s_68f3f4759d36d1::t_c241a93a6ef7a8 125-149
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_68f3f4759d36d1::t_c241a93a6ef7a8 1910-1911
+  s_68f3f4759d36d1::t_0b5fd250d40699 1901-1902
+ai-vision/vfe/src/contexts/TimeFilterContext.tsx
+  s_68f3f4759d36d1::t_a94426ca6b3a17 11-16,144,159,162
+ai-vision/vfe/src/pages/traces-otel/TraceComparePage.tsx
+  s_68f3f4759d36d1::t_c241a93a6ef7a8 30,1543,1627-1635,1720
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "f0e9cd82b79acd7dc0b3c2486bd13c62a6634b31",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": null
+    }
+  }
+}

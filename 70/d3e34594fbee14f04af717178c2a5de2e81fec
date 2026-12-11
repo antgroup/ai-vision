@@ -1,0 +1,38 @@
+docs/testing/evidence/trace-list-capacity-20261211/recovered-page-5.json
+  s_7a9926dd12ea45::t_5e94c3d76c014b 1-491
+docs/testing/trace-list-capacity-20261211.md
+  s_7a9926dd12ea45::t_5dd6dcef51fce6 6-18,167-226,228-231,233-236
+ai-vision/vfe/tests/e2e/nativeTraceCapacityRecovery.spec.ts
+  s_7a9926dd12ea45::t_0296d00074245c 1-139
+docs/testing/evidence/trace-list-capacity-20261211/browser-states.log
+  s_7a9926dd12ea45::t_f77c921d3cb745 1-19
+docs/testing/evidence/trace-list-capacity-20261211/capture-recovery.py
+  s_7a9926dd12ea45::t_5404d4bbf18a90 1-42
+docs/testing/evidence/trace-list-capacity-20261211/recovered-page-20.json
+  s_7a9926dd12ea45::t_5e94c3d76c014b 1-1826
+docs/testing/evidence/trace-list-capacity-20261211/capture.log
+  s_7a9926dd12ea45::t_5e94c3d76c014b 1-12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "70d3e34594fbee14f04af717178c2a5de2e81fec",
+  "prompts": {},
+  "sessions": {
+    "s_7a9926dd12ea45": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26566-c1f6-7460-abb4-0044f36205c0",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0296d00074245c": 4,
+    "t_5404d4bbf18a90": 4,
+    "t_5dd6dcef51fce6": 4,
+    "t_5e94c3d76c014b": 4,
+    "t_f77c921d3cb745": 4
+  }
+}

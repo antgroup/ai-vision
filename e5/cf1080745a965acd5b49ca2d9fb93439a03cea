@@ -1,0 +1,19 @@
+ai-vision/vfe/tests/nativeQueryTransport.test.ts
+  s_60d6b35c840a77::t_85f2ac6003e730 5,465,468
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e5cf1080745a965acd5b49ca2d9fb93439a03cea",
+  "prompts": {},
+  "sessions": {
+    "s_60d6b35c840a77": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f80-8a5f-7652-980a-712946a6f798",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

@@ -1,0 +1,19 @@
+ai-vision/vfe/tests/nativeTraceFilters.test.ts
+  s_68f3f4759d36d1::t_7ef5cb5838efb6 75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "60e5a75aec6672d122954ded10094da227f1b6d0",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

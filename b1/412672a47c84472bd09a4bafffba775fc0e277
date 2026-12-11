@@ -1,0 +1,32 @@
+ai-vision/agent-plugins/opencode/opencode-replay/README.md
+  s_5c4a55397bbeac::t_66731142f80607 63-65
+ai-vision/agent-plugins/opencode/opencode-replay/src/decoder.ts
+  s_5c4a55397bbeac::t_c4de75b64f30d7 209
+ai-vision/agent-plugins/opencode/opencode-replay/scripts/test-cli-boundary.ts
+  s_5c4a55397bbeac::t_f8dfe30a6d940f 39-47,54-65,76,80-100
+ai-vision/agent-plugins/opencode/opencode-replay/scripts/test-local-report.ts
+  s_5c4a55397bbeac::t_c4de75b64f30d7 17,21,120
+ai-vision/agent-plugins/opencode/opencode-replay/src/replay.ts
+  s_5c4a55397bbeac::t_c4de75b64f30d7 9,54
+ai-vision/agent-plugins/opencode/opencode-replay/src/report.ts
+  s_5c4a55397bbeac::t_c4de75b64f30d7 35,123
+ai-vision/agent-plugins/opencode/opencode-replay/scripts/test-decoder.ts
+  s_5c4a55397bbeac::t_c4de75b64f30d7 2,64
+  s_5c4a55397bbeac::t_66731142f80607 61-62,68-70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "b1412672a47c84472bd09a4bafffba775fc0e277",
+  "prompts": {},
+  "sessions": {
+    "s_5c4a55397bbeac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a93-3413-79d1-a320-db28685c38f5",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

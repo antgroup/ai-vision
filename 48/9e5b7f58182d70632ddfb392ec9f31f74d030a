@@ -1,0 +1,173 @@
+ai-vision/.gitignore
+  s_68f3f4759d36d1::t_8b2a6ec20081fe 58-60
+ai-vision/agent-plugins/docs/data-use/opencode/traces.md
+  s_68f3f4759d36d1::t_004e87d322ffdd 112
+ai-vision/agent-plugins/opencode/capabilities/B6.md
+  s_68f3f4759d36d1::t_c573b3c0ed5328 7,9-11,13-15
+ai-vision/agent-plugins/opencode/command-source.d.mts
+  s_68f3f4759d36d1::t_9429a210a96b27 1-13
+ai-vision/agent-plugins/opencode/command-source.mjs
+  s_68f3f4759d36d1::t_dcdf7c0d15dd9f 1-8
+ai-vision/agent-plugins/opencode/observ-opencode/scripts/test-command-skill.ts
+  s_68f3f4759d36d1::t_3efa482562ebfe 4,41-48,56-59,122-155
+ai-vision/agent-plugins/opencode/observ-opencode/scripts/test-desktop-loader.ts
+  s_68f3f4759d36d1::t_6d26bda9981ad6 41-61
+ai-vision/agent-plugins/opencode/observ-opencode/scripts/test-tool-call-event.ts
+  s_68f3f4759d36d1::t_2639c0a90000f8 219-262,287-325
+ai-vision/agent-plugins/opencode/observ-opencode/scripts/test-trace-tags.ts
+  s_68f3f4759d36d1::t_f41a5e70670cff 69,85
+ai-vision/agent-plugins/opencode/observ-opencode/src/core.ts
+  s_68f3f4759d36d1::t_42d8f5791c5278 5
+ai-vision/agent-plugins/opencode/observ-opencode/src/hooks/index.ts
+  s_68f3f4759d36d1::t_ca6c4158485893 58,162,298,304-306,310-312,314,319-320,353-361,363,365-367,372,374,378,382,409,801,803
+ai-vision/agent-plugins/opencode/observ-opencode/src/hooks/tool.ts
+  s_68f3f4759d36d1::t_a6da7fd99ac74f 16,36-58,237,271,302-303,327-339
+ai-vision/agent-plugins/opencode/observ-opencode/src/hooks/types.ts
+  s_68f3f4759d36d1::t_bcd3041beb9c58 181
+ai-vision/agent-plugins/opencode/observ-opencode/src/index.ts
+  s_68f3f4759d36d1::t_78005db8a733ac 44,161-162,167,185,190-214
+ai-vision/agent-plugins/opencode/observ-opencode/src/semconv.ts
+  s_68f3f4759d36d1::t_8f63bd68e89ab3 368,381-384,407
+ai-vision/agent-plugins/opencode/opencode-replay/README.md
+  s_68f3f4759d36d1::t_c0b8a83949d6df 59-68
+ai-vision/agent-plugins/opencode/opencode-replay/package.json
+  s_68f3f4759d36d1::t_21665281b08f71 33-35
+ai-vision/agent-plugins/opencode/opencode-replay/scripts/test-cli-boundary.ts
+  s_68f3f4759d36d1::t_b2cbf601892b38 39-47,54-65,76,80-100
+ai-vision/agent-plugins/opencode/opencode-replay/scripts/test-decoder.ts
+  s_68f3f4759d36d1::t_b065652455f36e 2,40-71
+ai-vision/agent-plugins/opencode/opencode-replay/scripts/test-local-report.ts
+  s_68f3f4759d36d1::t_2b643da4eaf1ba 17,21,120
+ai-vision/agent-plugins/opencode/opencode-replay/scripts/test-plugin-coexistence.ts
+  s_68f3f4759d36d1::t_1ed350811f4ec4 41-46,61-63,66,68-71
+ai-vision/agent-plugins/opencode/opencode-replay/scripts/test-privacy-mode.ts
+  s_68f3f4759d36d1::t_6c5e5ac5db6399 31-32,294-298,347-351,393-397,420-428,587,623-626,639-647
+ai-vision/agent-plugins/opencode/opencode-replay/scripts/test-raw-envelope.ts
+  s_68f3f4759d36d1::t_edd9191f2dae0c 58-90
+ai-vision/agent-plugins/opencode/opencode-replay/src/decoder.ts
+  s_68f3f4759d36d1::t_2d7bfa9e9a7710 196-269,304-309
+ai-vision/agent-plugins/opencode/opencode-replay/src/index.ts
+  s_68f3f4759d36d1::t_1a93ec8965ffcd 7,10,18-25
+ai-vision/agent-plugins/opencode/opencode-replay/src/raw-envelope.ts
+  s_68f3f4759d36d1::t_00bbe6d3eb44a0 1,57,89-90,102-112
+ai-vision/agent-plugins/opencode/opencode-replay/src/replay.ts
+  s_68f3f4759d36d1::t_2d514b933089b5 9,54
+ai-vision/agent-plugins/opencode/opencode-replay/src/report.ts
+  s_68f3f4759d36d1::t_2157d660dda446 35,123
+ai-vision/aivision-py-be/apps/core/management/commands/configure_powercontext_server.py
+  s_68f3f4759d36d1::t_317d651e68866e 1-187
+ai-vision/aivision-py-be/apps/core/tests/test_agent_scope_authorization.py
+  s_68f3f4759d36d1::t_a4dfef6ba4abed 30-36,374-416
+ai-vision/aivision-py-be/apps/core/tests/test_configure_powercontext_server.py
+  s_68f3f4759d36d1::t_42c108a228bb0a 1-265
+ai-vision/aivision-py-be/apps/core/tests/test_labs_memory.py
+  s_68f3f4759d36d1::t_e07b45b62c4987 3,1369-1390,1538-1558,1573-1611
+ai-vision/aivision-py-be/apps/core/tests/test_labs_skill.py
+  s_68f3f4759d36d1::t_3d9828663d4f77 442-478
+ai-vision/aivision-py-be/apps/core/trace_query/routing.py
+  s_68f3f4759d36d1::t_6a8c4409a5e0e6 136-187,271-275,295,302-303
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_68f3f4759d36d1::t_5bf7277336ab86 781-783
+ai-vision/aivision-py-be/apps/core/views/labs_memory.py
+  s_68f3f4759d36d1::t_b9aba185347934 26-27,904,959-966,985-990,1011-1023
+ai-vision/aivision-py-be/apps/core/views/labs_scan.py
+  s_68f3f4759d36d1::t_26f9c1fa58cff4 54,86
+ai-vision/docs/native-memory-observability.md
+  s_68f3f4759d36d1::t_048dd137ff884c 17-94,119-121,129-130
+ai-vision/vfe/public/assets/agents/NOTICE.md
+  s_68f3f4759d36d1::t_64a903d97d1447 5,15-19
+ai-vision/vfe/src/agents/dashboards/DashboardEntry.tsx
+  s_68f3f4759d36d1::t_b2770adcd836ec 43-46,346-352,409
+ai-vision/vfe/src/agents/lib/agentDashboardRoute.ts
+  s_68f3f4759d36d1::t_27546ff7344d96 120-121,123-126
+ai-vision/vfe/src/agents/registry/capabilities.ts
+  s_68f3f4759d36d1::t_d69517247f8ed6 18-29
+ai-vision/vfe/src/agents/registry/index.ts
+  s_68f3f4759d36d1::t_bfe3b409a3e214 24
+ai-vision/vfe/src/agents/registry/registry.ts
+  s_68f3f4759d36d1::t_5307b345bd92ca 89
+ai-vision/vfe/src/components/agents/guidance/PrerequisitesSection.tsx
+  s_68f3f4759d36d1::t_99464cd346abe2 19-22,26-28
+ai-vision/vfe/src/components/agents/guidance/VerificationSection.tsx
+  s_68f3f4759d36d1::t_38d42ea4b69397 17,19-21
+ai-vision/vfe/src/components/agents/guidance/localizeGuideSections.ts
+  s_68f3f4759d36d1::t_57f3d9413a99b6 20-21,133-168,178-181
+ai-vision/vfe/src/components/header/agentselector/AgentSelector.tsx
+  s_68f3f4759d36d1::t_a38bfa3d9e2e1d 27,33,54-58,96-100,111,156-160
+ai-vision/vfe/src/components/labs/shared/LabsCatalogueLayout.tsx
+  s_68f3f4759d36d1::t_83867791668c5a 39,92,99-107
+ai-vision/vfe/src/components/traces-otel/SpanDetailPanel.tsx
+  s_68f3f4759d36d1::t_39831b17961620 15,244-248,271-273,291-295,304,613
+ai-vision/vfe/src/components/traces-otel/format.ts
+  s_68f3f4759d36d1::t_446185cb5d035a 264-270,274,278-279,284,286
+ai-vision/vfe/src/contexts/AgentContext.tsx
+  s_68f3f4759d36d1::t_e7b94a2fd0cda6 160-184,338,381
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_68f3f4759d36d1::t_dda459b5f09c29 651,2511,2821-2833,2855,2862,3518,3816,3838-3878
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_68f3f4759d36d1::t_04d8eb4fefd135 634,2494,2804-2816,2822,2829,3518,3816,3838-3878
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_68f3f4759d36d1::t_29361d602dc99a 652,1184,1208,1218,1252,2503,2813-2825,2847,2854,3507,3805,3827-3867
+ai-vision/vfe/src/labs/memory/MemoryPage.tsx
+  s_68f3f4759d36d1::t_8a452c5a8b7912 1,3-4,22-29,43-45,49-55,61-69,76,81-95,114-211,215-216,223-224,232-233,241-243,379,383-385,387-391,393-414,417,428-480,511-517,614-787
+ai-vision/vfe/src/labs/memory/MemoryServiceSetup.tsx
+  s_68f3f4759d36d1::t_09bd3a483e6050 1-470
+ai-vision/vfe/src/labs/memory/memoryApi.ts
+  s_68f3f4759d36d1::t_4a5c3473a2d5d6 72-116,130-131,133-152
+ai-vision/vfe/src/labs/memory/memoryServiceApi.ts
+  s_68f3f4759d36d1::t_6662baab646e97 1-20
+ai-vision/vfe/src/labs/memory/types.ts
+  s_68f3f4759d36d1::t_67904b2d9eb748 151-155
+ai-vision/vfe/src/labs/skill/SkillSpanCard.tsx
+  s_68f3f4759d36d1::t_7a40fb26ef01db 77,102,187-189,349-354
+ai-vision/vfe/src/labs/skill/skillDisplay.ts
+  s_68f3f4759d36d1::t_37ee39c97076d3 7,833-863
+ai-vision/vfe/src/lib/api.ts
+  s_68f3f4759d36d1::t_c855bf7cebbbec 87-113
+ai-vision/vfe/src/pages/AgentsPage.tsx
+  s_68f3f4759d36d1::t_51145495977d19 81,302-303,305-307,310,314-317,321,465,1161-1162
+ai-vision/vfe/src/pages/onboarding/ApplicationConnectionDetails.tsx
+  s_68f3f4759d36d1::t_eefdaa43692264 12,16,44-54
+ai-vision/vfe/src/pages/onboarding/integrations.ts
+  s_68f3f4759d36d1::t_c28e406a09e7ab 32,164-166
+ai-vision/vfe/src/pages/settings/SettingsPage.tsx
+  s_68f3f4759d36d1::t_d244d48423eab4 172-176,545-546,664-665
+ai-vision/vfe/src/pages/settings/UnifiedKeysSection.tsx
+  s_68f3f4759d36d1::t_ed4acd68ee5fe8 60,71,82,225,277,289,520,579
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_68f3f4759d36d1::t_2f02e1f237b96e 69,1410-1412,1518-1520
+ai-vision/vfe/tests/agentIntegrations.test.ts
+  s_68f3f4759d36d1::t_ee94b3032cf141 117-148
+ai-vision/vfe/tests/enhancedCallEvidenceDom.test.ts
+  s_68f3f4759d36d1::t_3ae4d0e9e178b1 302-399
+ai-vision/vfe/tests/frameworkQueries.test.ts
+  s_68f3f4759d36d1::t_4597fa8d105325 703
+ai-vision/vfe/tests/hermesDashboardIdentityDom.test.ts
+  s_68f3f4759d36d1::t_837914e3ff5586 106
+ai-vision/vfe/tests/mcpDom.test.ts
+  s_68f3f4759d36d1::t_39ca6b326dc8ab 329-331,422-429,473-480,517,530,3943-3974,3976-3989,3995-4078,4080-4082,4084-4090,4092-4093,4095-4110,4116-4156,4158-4163,4165-4187,4189-4191,4193-4201,4203-4205,4212-5483,5608-5610,5664-5667,6152-6159,6218-6224,6228-6239,6271-6273,6281-6283,6285-6290,6295-6298,6308-6323,6325-6345,6347-6359,6362-6376,6379-6388,6390-6414,6416-6427,6437-6457,6459-6461,6468-6470,6472-6474,6480-6493,6495-6506,6511-6521,6523-6547,6550-6554,6558-6560,6565-6566,6569-6573,6586-6587
+ai-vision/vfe/tests/traceEvidence.test.ts
+  s_68f3f4759d36d1::t_d3942735f14bcb 22,55-67
+ai-vision/vfe/tests/traceSourceSwitchDom.test.ts
+  s_68f3f4759d36d1::t_283c4e084dcfab 95
+deploy/tests/powercontext_server_acceptance.py
+  s_68f3f4759d36d1::t_bfb365bcaab61f 1-1269
+deploy/tests/test_powercontext_server_acceptance.py
+  s_68f3f4759d36d1::t_98ec6a85b37561 1-1387
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "489e5b7f58182d70632ddfb392ec9f31f74d030a",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

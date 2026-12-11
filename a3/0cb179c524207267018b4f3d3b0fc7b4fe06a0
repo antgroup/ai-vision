@@ -1,0 +1,35 @@
+.github/workflows/minimax-code-candidate.yml
+  s_e5225aa329b3fd::t_15b862eea31739 16
+  s_e5225aa329b3fd::t_f6523823b16380 8,236-242
+  s_e5225aa329b3fd::t_07d73d8c7bcc12 243
+ai-vision/agent-plugins/minimax-code/tests/native.test.mjs
+  s_e5225aa329b3fd::t_1eab6a0bafb2c4 125
+ai-vision/agent-plugins/minimax-code/native.mjs
+  s_e5225aa329b3fd::t_78722370a9278a 64-65,67
+  s_e5225aa329b3fd::t_1eab6a0bafb2c4 28-35,42,76,180
+ai-vision/agent-plugins/tests/native_agent_e2e/minimax_candidate.py
+  s_e5225aa329b3fd::t_8bbf21844ac15d 260-262,269
+ai-vision/agent-plugins/tests/native_agent_e2e/minimax_windows_desktop.py
+  s_e5225aa329b3fd::t_9a7d2b48189876 1-159
+.github/workflows/minimax-code-desktop.yml
+  s_e5225aa329b3fd::t_5d5fd9c3ca5610 1-70,72-88
+  s_e5225aa329b3fd::t_a86080541656f3 71
+ai-vision/agent-plugins/minimax-code/README.md
+  s_e5225aa329b3fd::t_9e9b42de8734ce 38-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a30cb179c524207267018b4f3d3b0fc7b4fe06a0",
+  "prompts": {},
+  "sessions": {
+    "s_e5225aa329b3fd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22ba9-19fd-7263-895d-540d786cfb13",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

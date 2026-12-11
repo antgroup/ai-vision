@@ -1,0 +1,20 @@
+ai-vision/vfe/src/components/traces-lf/ObservationDetailPanel/ObservationDetailPanel.tsx
+  h_84b25c2fba2fa1 24,28,45,58,232-234,237,242-246,252,257-261
+ai-vision/vfe/src/components/traces-lf/TraceDetailPanel/TraceDetailPanel.tsx
+  h_84b25c2fba2fa1 45,48,68,72,190,192,305,324,326,348,355-379,381-385,387-393,469-502,590,607,667,684,750-753,759-764,771-776,1019
+ai-vision/vfe/src/components/traces-lf/shared/MetadataTree.tsx
+  h_84b25c2fba2fa1 7-14,16,733-763,769,775,782-801,821,829-831,855-856,867
+ai-vision/vfe/tests/e2e/traceUserInput.spec.ts
+  h_84b25c2fba2fa1 285-424
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3ab21d4facff478efe01d71abba633e7ef6e48dc",
+  "prompts": {},
+  "humans": {
+    "h_84b25c2fba2fa1": {
+      "author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

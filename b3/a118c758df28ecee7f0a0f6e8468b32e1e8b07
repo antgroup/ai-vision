@@ -1,0 +1,18 @@
+REVIEW.md
+  h_84b25c2fba2fa1 3
+docs/README.md
+  h_84b25c2fba2fa1 10
+docs/problem-finding-playbook.md
+  h_84b25c2fba2fa1 1-108
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b3a118c758df28ecee7f0a0f6e8468b32e1e8b07",
+  "prompts": {},
+  "humans": {
+    "h_84b25c2fba2fa1": {
+      "author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

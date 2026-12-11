@@ -1,0 +1,25 @@
+.github/ISSUE_TEMPLATE/3-member-nomination.yml
+  s_1d380d724d5ee7::t_da9f7a559a310e 1-29
+CONTRIBUTING.md
+  s_1d380d724d5ee7::t_da9f7a559a310e 9
+  s_1d380d724d5ee7::t_66b9b188e6f3f5 67
+GOVERNANCE.md
+  s_1d380d724d5ee7::t_da9f7a559a310e 12,39,57-58,61-72,74-78
+  s_1d380d724d5ee7::t_260078b7032ec5 59-60,73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fe0999b77e8dce83c37e108dd0c5022a8be89119",
+  "prompts": {},
+  "sessions": {
+    "s_1d380d724d5ee7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22b35-9b3d-7860-b221-043833283b99",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

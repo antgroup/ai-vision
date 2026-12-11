@@ -1,0 +1,127 @@
+ai-vision/aivision-py-be/apps/core/services/plugin_artifacts.py
+  s_f52a4337e589c7::t_cf0a73770efaaf 218-233,235-236
+aivision-cli/onboarding_windows_test.go
+  s_f52a4337e589c7::t_302df7d35a03a4 1,78
+aivision-cli/README.md
+  s_f52a4337e589c7::t_01d0dcce259274 135-138,141-146
+  s_f52a4337e589c7::t_7558a54e449ae1 139-140
+aivision-cli/internal/cli/onboarding_source_windows.go
+  s_f52a4337e589c7::t_302df7d35a03a4 7-8,10-11,28,31,35,38-46,53,56-57
+ai-vision/aivision-py-be/apps/core/tests/test_native_onboarding_provider.py
+  s_f52a4337e589c7::t_7558a54e449ae1 114-115,118,127
+  s_f52a4337e589c7::t_f4d49d91659baf 130
+  s_f52a4337e589c7::t_6cf1d21c7a7059 9,100-113,116-117,119-126,128-129
+scripts/ci/codex_windows_app_server_probe.py
+  s_f52a4337e589c7::t_e47bd7fc49b42c 326,341-357,359-380,384-392,396,398-404,406-411,414-415,418,428,431,433,449-451,454-456,462-463,465-466,469,473-482
+  s_f52a4337e589c7::t_e88b972f57c588 1,24,26,30,35-37,39,54,57-58,61-62,69,71,76-104,112,116-117,120-121,126-129,131,133,136-137
+  s_f52a4337e589c7::t_d3e9c0bb7b6a5f 5,7,12,19,23,25,31-34,42,44,141-290,292-324,327-338,358,381-383,393-395,397,416-417,419-427,429-430,432,434,436-446,448,452-453,467,470-472,483-491
+.github/workflows/release-cli.yml
+  s_f52a4337e589c7::t_1e3d6508036838 10,182-191
+.github/workflows/framework-e2e.yml
+  s_f52a4337e589c7::t_0803b4bb85ffd8 212-219
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_f52a4337e589c7::t_2134941f29efe6 2903
+  s_f52a4337e589c7::t_b88dd814f739d6 2801
+ai-vision/vfe/src/components/agents/guidance/OnboardingGuideSections.tsx
+  s_f52a4337e589c7::t_870976b18ff8d6 47,51,56,60,126-130,134
+  s_f52a4337e589c7::t_028837203c80ea 48-50
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_f52a4337e589c7::t_b88dd814f739d6 2822
+  s_f52a4337e589c7::t_2134941f29efe6 2863
+ai-vision/agent-plugins/scripts/connect
+  s_f52a4337e589c7::t_7558a54e449ae1 1253
+  s_f52a4337e589c7::t_c2eb5791d89de1 525-554,1029-1038
+scripts/ci/qualify_windows_cli.py
+  s_f52a4337e589c7::t_b9bf5ba6e24b2c 1,135-136,158
+ai-vision/vfe/tests/e2e/agentApplicationConnection.spec.ts
+  s_f52a4337e589c7::t_75447205af8641 10,31,171-173,628-630,643-647,652-653
+  s_f52a4337e589c7::t_028837203c80ea 32-33,631-642,648-651,654-659
+  s_f52a4337e589c7::t_ac30f9281b33e0 660-661
+ai-vision/vfe/src/components/agents/guidance/localizeGuideSections.ts
+  s_f52a4337e589c7::t_0399201fd47abf 129
+  s_f52a4337e589c7::t_8664e2d4b163eb 130-132
+  s_f52a4337e589c7::t_870976b18ff8d6 27-29,34
+  s_f52a4337e589c7::t_75447205af8641 37-40
+ai-vision/aivision-py-be/apps/core/management/commands/configure_third_party_agents.py
+  s_f52a4337e589c7::t_0803b4bb85ffd8 50,52-56
+ai-vision/agent-plugins/README.md
+  s_f52a4337e589c7::t_62e39a603d0d92 41
+  s_f52a4337e589c7::t_b88dd814f739d6 93
+  s_f52a4337e589c7::t_8664e2d4b163eb 40
+  s_f52a4337e589c7::t_50dda7c251426c 42,128
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_f52a4337e589c7::t_2134941f29efe6 2855
+  s_f52a4337e589c7::t_b88dd814f739d6 2814
+.github/workflows/release-plugins.yml
+  s_f52a4337e589c7::t_1e3d6508036838 7-8,148-185,224-228,257-260
+ai-vision/agent-plugins/scripts/verify_plugin_dist.py
+  s_f52a4337e589c7::t_1e3d6508036838 18,66-68,71-72,75-78,81,103-104,147-148,185
+  s_f52a4337e589c7::t_bf05f23ff4e37e 69-70,73-74
+scripts/ci/test_plugin_build_scope.py
+  s_f52a4337e589c7::t_590a5aad581ea2 108-109
+  s_f52a4337e589c7::t_187c3ab831c4db 248
+  s_f52a4337e589c7::t_bf05f23ff4e37e 83,100-102,106-107,110,112-114,117-118,197,204-208
+  s_f52a4337e589c7::t_5809b299b99ac5 209
+ai-vision/vfe/tests/cliOnboarding.test.ts
+  s_f52a4337e589c7::t_028837203c80ea 550-553,562-564
+  s_f52a4337e589c7::t_330b8de8920353 527,547-549,554-561,565-570
+  s_f52a4337e589c7::t_79edec9bcf45ea 571
+.github/workflows/codex-windows.yml
+  s_f52a4337e589c7::t_c906a47aab226e 38,79,90,118
+  s_f52a4337e589c7::t_84f5d1270843b3 1,6-10,12,20-22,28,35,41-42,46,60-61,64,66,68-70,73-77,80,84-86,133-136,138,140-141,148,150,152-154,156-162,164,167-168
+  s_f52a4337e589c7::t_df579f1739a1d1 32-33,36-37,55-56,72,78,83,88-89,91-117,119-120,123-132,139,142-143,145-147,149,151,155,166
+ai-vision/agent-plugins/scripts/tests/test_onboarding.py
+  s_f52a4337e589c7::t_46362b8e2f3579 84-103
+ai-vision/agent-plugins/scripts/tests/test_onboarding_runtime.py
+  s_f52a4337e589c7::t_bf05f23ff4e37e 1-2,4,15,81-110
+  s_f52a4337e589c7::t_4a071d0209da8b 111-112
+scripts/ci/codex_windows_desktop_probe.ps1
+  s_f52a4337e589c7::t_d3e9c0bb7b6a5f 1-22,24-48,52-115
+  s_f52a4337e589c7::t_494b6e617b9631 23,49-51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2178e271f839b87c22c85d9a40a9b5aa2af6efcf",
+  "prompts": {},
+  "sessions": {
+    "s_f52a4337e589c7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23605-1167-77b1-9c8c-38211a3838b9",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_01d0dcce259274": 18,
+    "t_028837203c80ea": 3,
+    "t_0803b4bb85ffd8": 18,
+    "t_187c3ab831c4db": 1,
+    "t_1e3d6508036838": 1,
+    "t_2134941f29efe6": 3,
+    "t_302df7d35a03a4": 18,
+    "t_330b8de8920353": 3,
+    "t_46362b8e2f3579": 18,
+    "t_494b6e617b9631": 1,
+    "t_50dda7c251426c": 3,
+    "t_590a5aad581ea2": 1,
+    "t_6cf1d21c7a7059": 18,
+    "t_75447205af8641": 3,
+    "t_7558a54e449ae1": 18,
+    "t_84f5d1270843b3": 1,
+    "t_8664e2d4b163eb": 3,
+    "t_870976b18ff8d6": 3,
+    "t_b88dd814f739d6": 3,
+    "t_b9bf5ba6e24b2c": 1,
+    "t_bf05f23ff4e37e": 1,
+    "t_c2eb5791d89de1": 18,
+    "t_c906a47aab226e": 1,
+    "t_cf0a73770efaaf": 18,
+    "t_d3e9c0bb7b6a5f": 1,
+    "t_df579f1739a1d1": 1,
+    "t_e47bd7fc49b42c": 1,
+    "t_e88b972f57c588": 1
+  }
+}

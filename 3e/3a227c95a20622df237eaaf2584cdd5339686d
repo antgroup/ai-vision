@@ -1,0 +1,21 @@
+ai-vision/vfe/src/agents/traces/TraceEntry.tsx
+  s_68f3f4759d36d1::t_e7165271efbabf 226-230
+ai-vision/vfe/tests/e2e/traceAutoRefresh.spec.ts
+  s_68f3f4759d36d1::t_47413091dbf427 700-706,709-712
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3e3a227c95a20622df237eaaf2584cdd5339686d",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

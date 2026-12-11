@@ -1,0 +1,62 @@
+aivision-cli/internal/cli/help_test.go
+  s_44239678e911df::t_4cab18c3219db9 47
+aivision-cli/internal/cli/trace_test.go
+  s_44239678e911df::t_0c50e325320156 268-297
+  s_44239678e911df::t_c8ac21157233d5 1-11,13-61,63-66,68-75,77-124,127-142,144-154,156-164,166-196,199-267
+  s_44239678e911df::t_e0e53e5928f021 12,62,67,76,125-126,143,155,165,197-198
+aivision-cli/docs/query.md
+  s_44239678e911df::t_4db2c096267dc5 186-221
+agentlens/tests/unit/service/test_trace_deletion.py
+  s_44239678e911df::t_01872236929ac0 1,5,18,26,29,32,34-35,293-301,310-312,324-326,330-334,341,356-357,368-391,401-405,409-418,426-429,439-446
+  s_44239678e911df::t_2ad3d8a67a669f 13-17,302-309,313-323,327-329,336-338,340,342-355,358-367,392-400,419-422
+  s_44239678e911df::t_a23a4e390cbd45 335,339,423-425
+  s_44239678e911df::t_04eb2e052c924f 406-408,430-438
+  s_44239678e911df::t_c91180f079596e 447-448
+ai-vision/aivision-py-be/README.md
+  s_44239678e911df::t_5b1f0f218ae970 144-159,164-169
+  s_44239678e911df::t_d33512ef02ef78 141-143
+  s_44239678e911df::t_b3f9b22f6f47fb 160-163
+aivision-cli/internal/cli/trace.go
+  s_44239678e911df::t_e0e53e5928f021 91,109-111,197-198,374-376
+  s_44239678e911df::t_e028e3a56279c3 1-90,92-108,112-196,199-373,377-406
+aivision-cli/internal/cli/dispatch.go
+  s_44239678e911df::t_c8136ae3f77033 34-35
+aivision-cli/README.md
+  s_44239678e911df::t_4db2c096267dc5 747-752
+aivision-cli/internal/cli/commands_windows.go
+  s_44239678e911df::t_c8136ae3f77033 32
+aivision-cli/internal/cli/commands.go
+  s_44239678e911df::t_c8136ae3f77033 769-772
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c832eceb885facc0280e82405f9da8f95727ff00",
+  "prompts": {},
+  "sessions": {
+    "s_44239678e911df": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24544-cc3c-7fe3-b169-6887160ff95f",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_01872236929ac0": 10,
+    "t_04eb2e052c924f": 10,
+    "t_0c50e325320156": 10,
+    "t_2ad3d8a67a669f": 25,
+    "t_4cab18c3219db9": 10,
+    "t_4db2c096267dc5": 10,
+    "t_5b1f0f218ae970": 25,
+    "t_a23a4e390cbd45": 10,
+    "t_b3f9b22f6f47fb": 25,
+    "t_c8136ae3f77033": 10,
+    "t_c8ac21157233d5": 10,
+    "t_d33512ef02ef78": 25,
+    "t_e028e3a56279c3": 10,
+    "t_e0e53e5928f021": 10
+  }
+}
