@@ -130,7 +130,9 @@ is neither a cluster-wide quota nor two requests per second.
 Before stream output, capacity failures return HTTP 413. After output starts,
 SigNoz may retain HTTP 200 but emit a terminal capacity-error record without
 completion; Django discards the whole result and returns HTTP 413 / `3036`.
-Incomplete/invalid proof is `3035`; admission rejection is HTTP 429 / `3037`
+Normal EOF without completion or invalid proof is `3035`; explicit capacity
+records map to `3036`, while transport failures retain their transport-error path.
+Admission rejection is HTTP 429 / `3037`
 with `Retry-After: 1`. No successful page is returned before verified completion
 and normal EOF. Cancellation/deadline failures also release transactions/slots.
 

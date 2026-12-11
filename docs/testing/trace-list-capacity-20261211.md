@@ -115,8 +115,10 @@ end-to-end queries. Neither layer provides per-user fairness or a global queue.
 failure returns HTTP 413. Once headers/body have started, the storage HTTP status
 remains 200 and capacity exhaustion emits an NDJSON error record without
 completion; Django discards the entire stream and returns HTTP 413 / 3036.
-An ended stream without completion, mismatched scope/counts or invalid identities
-fails validation (`3035`, currently HTTP 400). Admission rejection returns HTTP 429 / 3037 with
+Normal EOF without completion, mismatched scope/counts or invalid identities
+fails validation (`3035`, currently HTTP 400). An explicit capacity-error record
+maps to `3036`; transport failures follow the existing transport-error path.
+Admission rejection returns HTTP 429 / 3037 with
 `Retry-After: 1`. Cancellation/deadline failures close the stream and release
 transactions/admission; they are not successful pages or guaranteed 3036 errors.
 
