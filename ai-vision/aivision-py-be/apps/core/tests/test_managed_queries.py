@@ -232,9 +232,13 @@ class SnapshotWindowTests(SimpleTestCase):
         # Pinned backend: the compact endpoint rejects the scope, so the list
         # keeps pagination unscoped and the facet request repeats unscoped too.
         self.client.get.return_value = self.snapshot_payload(raw=executions + outputs, mode=True)
-        with patch.object(self.provider, '_query_trace_page', side_effect=page):
+        with patch.object(self.provider, '_query_trace_page', side_effect=page) as page_call:
             listed = self.provider.query_traces(query)
             facets = self.provider.list_facets(query)
+        scoped_call, retried_call = page_call.call_args_list
+        self.assertEqual(scoped_call.args[0].query_params['purpose'], AGENT_TRACE_LIST_PURPOSE)
+        self.assertEqual(retried_call.args[0].query_params,
+                         {key: value for key, value in scoped_call.args[0].query_params.items() if key != 'purpose'})
         self.assertEqual(len(listed['data']), 4)
         self.assertEqual({row['trace_id'] for row in listed['data']},
                          {'exec-a', 'exec-b', 'out-record', 'out-stats'})
