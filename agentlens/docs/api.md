@@ -163,6 +163,9 @@ without supplying an array. Sending the same category preserves the stored path.
 An explicit null removes the legacy category and preserves the array.
 `spec.status` accepts `调试中`, `上线` or `下线`. New diagnosers and copies
 default to `调试中`. Older rows may omit both directory and status.
+Edits preserve an unrecognized stored status when the client omits it or echoes
+it unchanged in a full `spec`. Creating a diagnoser, replacing its status, or
+explicitly setting `spec_patch.status` requires a supported value.
 For rows with a stored null status, an update can omit status or echo the null
 in a full `spec`. Both forms save the spec with status unset. Introducing a null
 status on create or update, or explicitly sending `{"spec_patch":{"status":null}}`,

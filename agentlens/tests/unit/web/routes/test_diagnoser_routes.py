@@ -1683,6 +1683,51 @@ def test_prompt_patch_accepts_inherited_null_status_but_rejects_explicit_invalid
         assert client.get(url).json()["spec"]["status"] == "上线"
 
 
+@pytest.mark.parametrize("mode", ["llm", "rule"])
+def test_edits_preserve_legacy_status_until_replaced(cleanup_client, mode):
+    client, table = cleanup_client
+    spec = (
+        _custom_rule_spec()
+        if mode == "rule"
+        else {"prompt": "Review {{trace_id}}", "metrics": [{"name": "quality"}]}
+    )
+    body = {
+        "space_uuid": "s",
+        "agent_uuid": "a",
+        "name": "Legacy",
+        "type": "custom",
+        "mode": mode,
+        "spec": spec,
+    }
+    rejected = client.post("/api/v1/diagnoser", json={**body, "spec": {**spec, "status": "draft"}})
+    assert rejected.status_code == 422
+    created = client.post("/api/v1/diagnoser", json=body)
+    assert created.status_code == 201, created.text
+    uuid = created.json()["uuid"]
+    table.get_by_uuid(uuid).spec["status"] = "draft"
+    url = f"/api/v1/diagnoser/{uuid}"
+
+    logic_change = {"weight": 2} if mode == "rule" else {"prompt": "Inspect {{trace_id}}"}
+    for change in ({"category_path": ["Reviews"]}, logic_change):
+        edited = client.patch(url, json={"spec_patch": change})
+        assert edited.status_code == 200, edited.text
+        saved = edited.json()["spec"]
+        assert saved["status"] == "draft"
+        for key, value in change.items():
+            assert saved[key] == value
+
+    full = {**client.get(url).json()["spec"], "category_path": ["Reviews", "Daily"]}
+    edited = client.patch(url, json={"spec": full})
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["spec"] == full
+    for invalid in ({"spec_patch": {"status": "draft"}}, {"spec": {**full, "status": "archived"}}):
+        assert client.patch(url, json=invalid).status_code == 422
+    published = client.patch(url, json={"spec_patch": {"status": "上线"}})
+    assert published.status_code == 200, published.text
+    assert client.patch(url, json={"spec": full}).status_code == 422
+    assert client.get(url).json()["spec"]["status"] == "上线"
+
+
 def test_custom_directory_configuration_round_trip(cleanup_client):
     client, _ = cleanup_client
     payload = {

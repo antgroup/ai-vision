@@ -167,6 +167,17 @@ def _directory_levels(field: str, path: object) -> list[str]:
     return [part.strip() for part in path]
 
 
+def _validate_management_status(spec: dict, previous: dict | None = None) -> None:
+    if "status" not in spec or spec["status"] in ("调试中", "上线", "下线"):
+        return
+    value = spec["status"]
+    if value is not None and previous is not None and "status" in previous:
+        # Older clients could store any JSON value. Compare JSON types as well as values.
+        if json.dumps(value, sort_keys=True) == json.dumps(previous["status"], sort_keys=True):
+            return
+    raise Validation("Invalid diagnoser management status")
+
+
 def _validate_directory_metadata(spec: dict, previous: dict | None = None) -> None:
     category = spec.get("category")
     if category is None:
@@ -176,8 +187,7 @@ def _validate_directory_metadata(spec: dict, previous: dict | None = None) -> No
     elif "category_path" not in spec and (previous is None or previous.get("category") != category):
         # Only the legacy directory representation needs path normalization.
         spec["category"] = "/".join(_directory_levels("category", category.split("/")))
-    if "status" in spec and spec["status"] not in ("调试中", "上线", "下线"):
-        raise Validation("Invalid diagnoser management status")
+    _validate_management_status(spec, previous)
     if "category_path" in spec:
         spec["category_path"] = _directory_levels("category_path", spec["category_path"])
 
@@ -618,6 +628,7 @@ def update_diagnoser(
         if existing.type != DiagnoserType.CUSTOM or is_copied_rule_spec(existing.spec):
             raise Validation("spec_patch requires a custom LLM or Python Rule")
         _reject_rule_source(patch)
+        _validate_management_status(patch)
         if patch:
             merged = {k: v for k, v in existing.spec.items() if k not in _DIRECTORY_FIELDS}
             merged.update(patch)
