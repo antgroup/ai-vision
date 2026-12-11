@@ -1,0 +1,27 @@
+ai-vision/vfe/src/features/version-updates/useReleaseUpdates.ts
+  s_045c954dc08e15::t_b7c00bf2be73eb 94-110,133,181,184-190,192-197,201-207,209-210,218-219,221-231,234-235,237-239,245-252,255,263,304-305,359-361,409,448
+ai-vision/vfe/src/pages/about/upgradePreflight.ts
+  s_045c954dc08e15::t_3d9f7759a3aaf8 178-179,187-210,212-213,328-337,382-390,391-393,410-431,440,442-447,449-450,478-482,531-540,550-554,575-576,639-640,644-650,1050,1054-1056
+ai-vision/vfe/tests/fixtures/upgrade-host.py
+  s_045c954dc08e15::t_c2e1a2f4287fbc 9,15,292-293,387-392,394-396,399,439,592,597-605,610-619,627-629,654,656,658-659,661-662,712-713,758,761,763,842,844-845,862-865,870-878,913,917-920,928-934,935,1037,1043,1158-1163,1165-1168,1176-1178,1223-1224,1326,1343,1348,1362-1363
+ai-vision/vfe/tests/versionInfoDom.test.ts
+  s_045c954dc08e15::t_0d6ddd10e84ff5 1329-1336,1396,1399-1402,1498-1500,1635-1719
+deploy/tests/release_upgrade_smoke.py
+  s_045c954dc08e15::t_56a8e6ae6487f0 86-96,118,137-140,147-148,201,207-208,216-217
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6c52746cdcda01813805330a9143c301a443a5df",
+  "prompts": {},
+  "sessions": {
+    "s_045c954dc08e15": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23493-869f-72e2-b2f4-ff8dcb900663",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

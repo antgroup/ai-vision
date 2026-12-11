@@ -1,0 +1,21 @@
+ai-vision/vfe/tests/fixtures/upgrade-host.py
+  s_045c954dc08e15::t_1d4e4a6930cca6 4,44-55,75,233,235-253,276-278,280,282-293,477-485,491-495,561-564,593-596,1201-1203
+ai-vision/vfe/src/pages/about/upgradePreflight.ts
+  s_045c954dc08e15::t_6d9ba796318eb0 585,589-592,596,655-684,686-709,711-715
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "087244185a0ae2cd5d4d87d4a69eecd1bae87946",
+  "prompts": {},
+  "sessions": {
+    "s_045c954dc08e15": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23493-869f-72e2-b2f4-ff8dcb900663",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}
