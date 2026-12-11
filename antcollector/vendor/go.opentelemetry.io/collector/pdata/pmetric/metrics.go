@@ -82,8 +82,6 @@ func (ms Metrics) DataPointCount() (dataPointCount int) {
 					dataPointCount += m.ExponentialHistogram().DataPoints().Len()
 				case MetricTypeSummary:
 					dataPointCount += m.Summary().DataPoints().Len()
-				case MetricTypeTable:
-					dataPointCount += m.Table().DataRows().Len()
 				}
 			}
 		}

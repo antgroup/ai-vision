@@ -83,9 +83,6 @@ func httpContentDecompressor(h http.Handler, maxRequestBodySize int64, eh func(w
 		errHandler = eh
 	}
 
-	// Allow the window used by default encoders, while bounding it by the
-	// server's request size for larger payloads.
-	zstdWindow := uint64(min(max(maxRequestBodySize, 8<<20), zstd.MaxWindowSize))
 	d := &decompressor{
 		maxRequestBodySize: maxRequestBodySize,
 		errHandler:         errHandler,
@@ -110,7 +107,6 @@ func httpContentDecompressor(h http.Handler, maxRequestBodySize int64, eh func(w
 					// Disabling async improves performance (I benchmarked it previously when working
 					// on https://github.com/open-telemetry/opentelemetry-collector-contrib/pull/23257).
 					zstd.WithDecoderConcurrency(1),
-					zstd.WithDecoderMaxWindow(zstdWindow),
 				)
 				if err != nil {
 					return nil, err
@@ -125,10 +121,16 @@ func httpContentDecompressor(h http.Handler, maxRequestBodySize int64, eh func(w
 				return zr, nil
 			},
 			"snappy": func(body io.ReadCloser) (io.ReadCloser, error) {
-				return struct {
-					io.Reader
-					io.Closer
-				}{Reader: snappy.NewReader(body), Closer: body}, nil
+				sr := snappy.NewReader(body)
+				sb := new(bytes.Buffer)
+				_, err := io.Copy(sb, sr)
+				if err != nil {
+					return nil, err
+				}
+				if err = body.Close(); err != nil {
+					return nil, err
+				}
+				return io.NopCloser(sb), nil
 			},
 		},
 	}

@@ -27,15 +27,9 @@ package m1cpu
 // char global_brand[32];
 //
 // UInt64 getFrequency(CFTypeRef typeRef) {
-// if (typeRef == NULL || CFGetTypeID(typeRef) != CFDataGetTypeID()) {
-//   return 0;
-// }
 // CFDataRef cfData = typeRef;
 //
 // CFIndex size = CFDataGetLength(cfData);
-// if (size < 8) {
-//   return 0;
-// }
 // UInt8 buf[size];
 // CFDataGetBytes(cfData, CFRangeMake(0, size), buf);
 //

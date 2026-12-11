@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/gorilla/mux"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 
@@ -123,41 +122,26 @@ func (r *otlpReceiver) startHTTPServer(ctx context.Context, host component.Host)
 		return nil
 	}
 
-	httpMux := mux.NewRouter()
-	// AI Vision keeps the standard routes available alongside configured aliases.
-	// Use the same handler and authentication middleware for both paths.
-	register := func(standard, alias string, handler http.HandlerFunc) error {
-		httpMux.HandleFunc(standard, handler)
-		if alias == "" || alias == standard {
-			return nil
-		}
-		return httpMux.HandleFunc(alias, handler).GetError()
-	}
+	httpMux := http.NewServeMux()
 	if r.nextTraces != nil {
 		httpTracesReceiver := trace.New(r.nextTraces, r.obsrepHTTP)
-		if err := register(defaultTracesURLPath, r.cfg.HTTP.TracesURLPath, func(resp http.ResponseWriter, req *http.Request) {
+		httpMux.HandleFunc(r.cfg.HTTP.TracesURLPath, func(resp http.ResponseWriter, req *http.Request) {
 			handleTraces(resp, req, httpTracesReceiver)
-		}); err != nil {
-			return err
-		}
+		})
 	}
 
 	if r.nextMetrics != nil {
 		httpMetricsReceiver := metrics.New(r.nextMetrics, r.obsrepHTTP)
-		if err := register(defaultMetricsURLPath, r.cfg.HTTP.MetricsURLPath, func(resp http.ResponseWriter, req *http.Request) {
+		httpMux.HandleFunc(r.cfg.HTTP.MetricsURLPath, func(resp http.ResponseWriter, req *http.Request) {
 			handleMetrics(resp, req, httpMetricsReceiver)
-		}); err != nil {
-			return err
-		}
+		})
 	}
 
 	if r.nextLogs != nil {
 		httpLogsReceiver := logs.New(r.nextLogs, r.obsrepHTTP)
-		if err := register(defaultLogsURLPath, r.cfg.HTTP.LogsURLPath, func(resp http.ResponseWriter, req *http.Request) {
+		httpMux.HandleFunc(r.cfg.HTTP.LogsURLPath, func(resp http.ResponseWriter, req *http.Request) {
 			handleLogs(resp, req, httpLogsReceiver)
-		}); err != nil {
-			return err
-		}
+		})
 	}
 
 	var err error

@@ -10,7 +10,6 @@ import (
 	"net/http"
 
 	spb "google.golang.org/genproto/googleapis/rpc/status"
-	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"go.opentelemetry.io/collector/internal/httphelper"
@@ -44,7 +43,7 @@ func handleTraces(resp http.ResponseWriter, req *http.Request, tracesReceiver *t
 
 	otlpResp, err := tracesReceiver.Export(req.Context(), otlpReq)
 	if err != nil {
-		writeExportError(resp, enc, err)
+		writeError(resp, enc, err, http.StatusInternalServerError)
 		return
 	}
 
@@ -75,7 +74,7 @@ func handleMetrics(resp http.ResponseWriter, req *http.Request, metricsReceiver 
 
 	otlpResp, err := metricsReceiver.Export(req.Context(), otlpReq)
 	if err != nil {
-		writeExportError(resp, enc, err)
+		writeError(resp, enc, err, http.StatusInternalServerError)
 		return
 	}
 
@@ -106,7 +105,7 @@ func handleLogs(resp http.ResponseWriter, req *http.Request, logsReceiver *logs.
 
 	otlpResp, err := logsReceiver.Export(req.Context(), otlpReq)
 	if err != nil {
-		writeExportError(resp, enc, err)
+		writeError(resp, enc, err, http.StatusInternalServerError)
 		return
 	}
 
@@ -146,22 +145,6 @@ func readAndCloseBody(resp http.ResponseWriter, req *http.Request, enc encoder) 
 		return nil, false
 	}
 	return body, true
-}
-
-// AI Vision keeps transient consumer refusals retryable for OTLP/HTTP clients.
-// Other export failures retain the previous HTTP status, including when the
-// upstream gRPC-to-HTTP mapping would choose a different status.
-func writeExportError(w http.ResponseWriter, enc encoder, err error) {
-	code := http.StatusInternalServerError
-	if status.Code(err) == codes.Unavailable {
-		w.Header().Set("Retry-After", "1")
-		code = http.StatusServiceUnavailable
-	}
-	s, ok := status.FromError(err)
-	if !ok {
-		s = httphelper.NewStatusFromMsgAndHTTPCode(err.Error(), code)
-	}
-	writeStatusResponse(w, enc, code, s.Proto())
 }
 
 // writeError encodes the HTTP error inside a rpc.Status message as required by the OTLP protocol.
