@@ -1,0 +1,204 @@
+name: Mirror release to Docker Hub
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Exact published release with both All-in-One architectures
+        type: string
+        required: true
+        default: v0.7.1
+      dockerhub_namespace:
+        description: Docker Hub account or organization owning the six public repositories
+        type: string
+        required: true
+        default: antaivision
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dockerhub-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.repository == 'antgroup/ai-vision'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      DOCKERHUB_NAMESPACE: ${{ inputs.dockerhub_namespace }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Require Docker Hub credentials
+        env:
+          HUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          test -n "$HUB_USER" && test -n "$HUB_TOKEN" || {
+            echo '::error::Configure DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (read/write).'
+            exit 1
+          }
+      - name: Install checksum-verified regctl
+        run: |
+          bin="$RUNNER_TEMP/registry-bin"
+          mkdir -p "$bin"
+          curl --fail --location --retry 3 \
+            https://github.com/regclient/regclient/releases/download/v0.11.3/regctl-linux-amd64 \
+            --output "$bin/regctl"
+          printf '%s  %s\n' ac9223101f1fad7beda29c4236d5119d72561a7258f0fd77ce4805bf6d86ab32 "$bin/regctl" | sha256sum --check
+          chmod 0755 "$bin/regctl"
+          echo "$bin" >> "$GITHUB_PATH"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/login-action@v3
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Verify exact published release metadata and helpers
+        run: |
+          python3 scripts/ci/dockerhub_mirror.py prepare \
+            --release-tag "$RELEASE_TAG" --directory "$RUNNER_TEMP/release"
+      - name: Import released All-in-One bytes into GHCR when absent
+        run: python3 scripts/ci/dockerhub_mirror.py bootstrap --directory "$RUNNER_TEMP/release"
+      - name: Copy six indexes and verify anonymous Docker Hub access
+        run: |
+          python3 scripts/ci/dockerhub_mirror.py copy --directory "$RUNNER_TEMP/release" \
+            --dockerhub-namespace "$DOCKERHUB_NAMESPACE" --receipt "$RUNNER_TEMP/mirror.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dockerhub-release
+          path: |
+            ${{ runner.temp }}/release/*
+            ${{ runner.temp }}/mirror.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+  distributed-smoke:
+    needs: mirror
+    runs-on: ${{ vars.AIVISION_E2E_DOCKER_LINUX_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        backend: [oceanbase, seekdb]
+    env:
+      DOCKER_DEFAULT_PLATFORM: linux/amd64
+      TEST_BACKEND: ${{ matrix.backend }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Reclaim unused hosted runner disk space when needed
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux' && runner.arch == 'X64'
+        run: python scripts/ci/prepare_platform_disk.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: dockerhub-release
+          path: mirror
+      - name: Deploy exact Docker Hub digests with the released CLI
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, subprocess, sys
+          from pathlib import Path
+          from runpy import run_path
+          install = run_path('deploy/all-in-one/install-all-in-one.py')
+          folder = Path('mirror/release').resolve()
+          manifest, _ = install['preview_manifest'](folder, None, 'linux/amd64')
+          selection = install['select_cli'](folder, manifest, 'linux/amd64', {}, False)
+          install['install_cli'](folder, selection, Path(os.environ['RUNNER_TEMP']) / 'bin', False)
+          product = json.loads((folder / 'release-manifest.json').read_text())
+          receipt = json.loads(Path('mirror/mirror.json').read_text())
+          env = dict(os.environ,
+              AIVISION_SEEKDB_SMOKE_IMAGES_JSON=json.dumps(receipt['deployment_images']),
+              AIVISION_RELEASE_MANIFEST_BASE64=base64.b64encode(json.dumps(product).encode()).decode(),
+              OCEANBASE_IMAGE=product['databases']['oceanbase'], SEEKDB_IMAGE=product['databases']['seekdb'])
+          subprocess.run([sys.executable, 'deploy/tests/seekdb_deploy_smoke.py',
+              '--aiv', str(Path(os.environ['RUNNER_TEMP']) / 'bin/aiv'),
+              '--backend', os.environ['TEST_BACKEND'], '--require-pinned-images', '--require-native-memory',
+              '--out', os.environ['RUNNER_TEMP'] + '/smoke', '--runtime-base', os.environ['RUNNER_TEMP']],
+              env=env, check=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dockerhub-distributed-${{ matrix.backend }}
+          path: ${{ runner.temp }}/smoke/*.json
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 14
+
+  all-in-one-smoke:
+    needs: mirror
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      TARGET_ARCH: ${{ matrix.architecture }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: dockerhub-release
+          path: mirror
+      - name: Pull Docker Hub image and verify signup, telemetry, diagnosis and recreation
+        run: |
+          reference=$(python3 -c 'import json; print(json.load(open("mirror/mirror.json"))["all_in_one"])')
+          python3 deploy/all-in-one/smoke.py --directory mirror/release --architecture "$TARGET_ARCH" \
+            --registry-reference "$reference" --receipt "$RUNNER_TEMP/all-in-one.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dockerhub-all-in-one-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/all-in-one.json
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 14
+
+  result:
+    if: always()
+    needs: [mirror, distributed-smoke, all-in-one-smoke]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require copy and every smoke job to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          results = json.loads(os.environ['RESULTS'])
+          if any(job['result'] != 'success' for job in results.values()):
+              raise SystemExit('Copy or Docker Hub smoke failed/skipped; this run is not qualified.')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              out.write('Six images mirrored; both distributed database smokes and both native All-in-One smokes passed.\n')
+          PY

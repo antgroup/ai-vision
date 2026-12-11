@@ -23,6 +23,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 REPO = "antgroup/ai-vision"
+DOCKERHUB_NAMESPACE = "antaivision"
 PRODUCT_PROFILE = "all-in-one"
 LEGACY_PROFILE = "all-in-one-preview"
 DAILY_VERSION = r"\d+\.\d+\.\d+-daily\.\d{8}(?:\.\d+)?"
@@ -588,6 +589,11 @@ def install(args, manifest, archive, labels, image=None):
 
 def deploy(args, folder, tag, manifest, assets, zstd_supported):
     labels = check_resources(args.name, manifest)
+    source = args.image_source
+    if source != "archive":
+        image = pull_registry_image(manifest, source, args.dockerhub_namespace, args.image_reference)
+        install(args, manifest, None, labels, image=image)
+        return
     loaded = local_image(manifest)
     if tag and "agent_cli" in manifest:
         client = manifest["agent_cli"]
@@ -601,6 +607,28 @@ def deploy(args, folder, tag, manifest, assets, zstd_supported):
     else:
         print(f"Using verified local image {loaded}.", flush=True)
     install(args, manifest, archive, labels, image=loaded)
+
+
+def registry_image(manifest, source, namespace=DOCKERHUB_NAMESPACE, reference=None):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{2,29}", namespace):
+        raise ValueError("Invalid Docker Hub namespace.")
+    roots = {"dockerhub": f"docker.io/{namespace}", "ghcr": "ghcr.io/antgroup/ai-vision"}
+    if source not in roots or not PRODUCT_TAG.fullmatch(manifest["release_tag"]):
+        raise ValueError("Registry pulls require a versioned product Release and dockerhub or ghcr.")
+    repository = roots[source] + "/all-in-one"
+    if reference is not None:
+        if not re.fullmatch(re.escape(repository) + r"@sha256:[a-f0-9]{64}", reference):
+            raise ValueError("The image reference must pin the selected registry's all-in-one repository.")
+        return reference
+    return repository + ":" + manifest["release_tag"][1:]
+
+
+def pull_registry_image(manifest, source, namespace=DOCKERHUB_NAMESPACE, reference=None):
+    reference = registry_image(manifest, source, namespace, reference)
+    print(f"Pulling {reference} ({manifest['platform']})...", flush=True)
+    subprocess.run(["docker", "pull", "--platform", manifest["platform"], reference], check=True)
+    # A version tag alone is not provenance: bind its config to the verified Release.
+    return verified_image(manifest, reference=reference)
 
 
 def sample_instance(name):
@@ -659,6 +687,10 @@ def main():
     operation.add_argument("--install-cli", action="store_true", help="Install the matching Agent CLI without Docker.")
     operation.add_argument("--sample-trace", action="store_true", help="Send a synthetic Trace to a running local instance.")
     parser.add_argument("--install-dir", type=Path, default=Path("~/.local/bin"), help="Directory for --install-cli.")
+    parser.add_argument("--image-source", choices=("dockerhub", "ghcr", "archive"), default="archive",
+                        help="Pull from a registry or use the Release archive (default).")
+    parser.add_argument("--dockerhub-namespace", default=DOCKERHUB_NAMESPACE)
+    parser.add_argument("--image-reference", help="Optional exact registry digest, still verified against the Release config.")
     parser.add_argument("--archive-format", choices=("auto", "gzip", "zstd"), default="auto",
                         help="Image archive format. Auto prefers zstd on compatible Docker servers.")
     parser.add_argument("--cache-dir", type=Path, default=Path(os.environ.get("XDG_CACHE_HOME") or "~/.cache") / "aivision/all-in-one",
@@ -685,6 +717,10 @@ def main():
             sample_trace(args, target)
             return 0
         deploying = not (args.resolve or args.resolve_cli or args.install_cli)
+        if args.image_reference and args.image_source not in ("dockerhub", "ghcr"):
+            raise ValueError("--image-reference requires --image-source dockerhub or ghcr.")
+        if args.archive_format != "auto" and args.image_source in ("dockerhub", "ghcr"):
+            raise ValueError("--archive-format requires the archive image source.")
         zstd_supported = preflight(args, target) if deploying else False
         if args.from_dir:
             tag = None

@@ -810,6 +810,22 @@ for (const source of ["signoz", "langfuse"] as const) {
     })
     await expect(turn).toBeVisible()
     await page.clock.fastForward(refreshInterval)
+    // The session URL can rearm polling as the drawer opens. Drive the fake
+    // clock until the list request is observed, allowing one extra interval.
+    const advanceStep = 1_000
+    let remaining = refreshInterval
+    await expect
+      .poll(
+        async () => {
+          if (!listRequests[1] && remaining > 0) {
+            remaining -= advanceStep
+            await page.clock.fastForward(advanceStep)
+          }
+          return listRequests.length
+        },
+        { intervals: [100] }
+      )
+      .toBe(2)
     await expect(resultRow(page, 2, true)).toBeAttached()
     await expect(resultRow(page, 1, true)).toHaveCount(0)
     expect(Date.parse(listRequests[1].from)).toBeGreaterThan(
