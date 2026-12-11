@@ -14,7 +14,7 @@ from ..native_projection import canonical_trace
 from ..native_query import NativeTraceWindow
 from ..semantics.observations import timestamp_ns
 from ..semantics.usage import indexed_model_prices
-from ..types import BaseTraceQuery, TraceQueryServiceError
+from ..types import TraceQueryServiceError
 from .read_model import PATH
 from .snapshot_window import MAX_TRACES
 
@@ -76,12 +76,10 @@ def decode_frames(response):
         invalid("unterminated record")
 
 
-def _verified_traces(provider, query, session_ids=(), *, span_frames=False):
+def _verified_traces(provider, query, session_ids=()):
     client, config = provider._context(query)
     # A public SDK username filters the canonical results, never their scope.
-    scope = BaseTraceQuery(query.space, query.user,
-                          {key: value for key, value in query.query_params.items() if key != "username"})
-    params = provider._params(scope, config, agent_filter=False)
+    params = provider._params(query, config, agent_filter=False)
     wire = {key: params[key] for key in ("from", "to", "space_id", "user", "agent_product") if key in params}
     if query.agent_uuid:
         wire["agent_uuid"] = query.agent_uuid
@@ -101,8 +99,7 @@ def _verified_traces(provider, query, session_ids=(), *, span_frames=False):
     status = "cancelled"
     admit_query()
     try:
-        options = {"span_frames": True} if span_frames else {}
-        with closing(client.session_recovery(params=wire, **options)) as stream:
+        with closing(client.session_recovery(params=wire)) as stream:
             while True:
                 # Count upstream reads and decoding, excluding validation and projection between reads.
                 started = time.monotonic()
@@ -116,8 +113,7 @@ def _verified_traces(provider, query, session_ids=(), *, span_frames=False):
                     invalid("unexpected record after completion")
                 kind = frame.get("kind")
                 if kind == "complete":
-                    _verify_completion(frame, wire, len(seen), span_count,
-                                       contract="native-trace-recovery-v1" if span_frames else CONTRACT)
+                    _verify_completion(frame, wire, len(seen), span_count)
                     complete = True
                     continue
                 if kind == "error" and frame.get("code") == "capacity":
@@ -157,14 +153,14 @@ def _verified_traces(provider, query, session_ids=(), *, span_frames=False):
         status = "error"
         raise
     finally:
-        attrs = {"service": "signoz", "operation": PATH + "/recovery" if span_frames else RECOVERY_PATH}
+        attrs = {"service": "signoz", "operation": RECOVERY_PATH}
         metrics.external_call_duration.record(duration, {**attrs, "status": status})
         if status in {"capacity", "invalid", "error"}:
             metrics.external_call_errors.add(1, attrs)
 
 
-def _verify_completion(frame, wire, trace_count, span_count, *, contract=CONTRACT):
-    if frame.get("contract") != contract:
+def _verify_completion(frame, wire, trace_count, span_count):
+    if frame.get("contract") != CONTRACT:
         invalid("unsupported contract")
     for key, expected in (("from", wire.get("from")), ("to", wire.get("to")),
                           ("traceCount", trace_count), ("spanCount", span_count)):

@@ -1,4 +1,4 @@
-"""The list boundary must read one complete page, independent of window size."""
+"""Legacy page semantics and ordinary summary-list routing stay independent."""
 
 from copy import deepcopy
 import json
@@ -88,22 +88,19 @@ class NativeTracePaginationTests(SimpleTestCase):
         self.assertEqual(result["meta"]["from"], self.params["from"])
         self.assertEqual(result["meta"]["to"], self.params["to"])
 
-    def test_stale_projection_uses_page_before_oversized_window_recovery(self):
+    def test_legacy_adapter_uses_page_before_oversized_window_recovery(self):
         self.params["to"] = self.params["from"] + 15 * 24 * 60 * 60 * 1000
         self.client.get.return_value = self.payload(total=72, limit=1)
         query = self.query(limit=1, fields=["trace_id"])
-        with patch("apps.core.trace_query.signoz.read_model.query_read_model",
-                   return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})), \
-             patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window",
+        with patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window",
                    side_effect=TraceQueryServiceError("window exceeds 512 MiB", 3012)) as snapshot:
-            result = self.provider.query_traces(query)
+            result = self.provider._query_traces_legacy(query)
         self.assertEqual(result["meta"]["queryMode"], "storage")
         self.assertEqual(result["meta"]["totalItems"], 72)
         self.assertEqual(len(result["data"]), 1)
-        self.assertEqual(result["meta"]["readModel"]["reason"], "projection_coverage_stale")
         snapshot.assert_not_called()
 
-    def test_stale_projection_status_filters_keep_root_status_semantics(self):
+    def test_legacy_adapter_status_filters_keep_root_status_semantics(self):
         detail = self.detail(0)
         child = deepcopy(detail["spans"][0])
         child.update(span_id="failed-tool", parent_span_id=child["span_id"], status={"code": "2"})
@@ -122,17 +119,15 @@ class NativeTracePaginationTests(SimpleTestCase):
                 payload["data"] = [deepcopy(detail)] if storage_matches else []
                 self.client.get.return_value = payload
                 query = self.query(filters=filters, fields=["trace_id", "status_code"])
-                with patch("apps.core.trace_query.signoz.read_model.query_read_model",
-                           return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})), \
-                     patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window",
+                with patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window",
                            return_value=(window, {"queryMode": "hybrid_snapshot"})):
-                    result = self.provider.query_traces(query)
+                    result = self.provider._query_traces_legacy(query)
                 expected = window.list(query.query_params)
                 self.assertEqual(result["data"], expected["data"])
                 self.assertEqual(result["meta"]["totalItems"], expected["meta"]["totalItems"])
                 self.assertEqual(result["facets"], window.facets(query.query_params))
 
-    def test_stale_projection_status_sort_keeps_global_root_status_order(self):
+    def test_legacy_adapter_status_sort_keeps_global_root_status_order(self):
         failed, recovered = self.detail(0), self.detail(1)
         failed["spans"][0]["status"] = {"code": "2"}
         child = deepcopy(recovered["spans"][0])
@@ -151,16 +146,14 @@ class NativeTracePaginationTests(SimpleTestCase):
                     payload["data"] = [deepcopy(storage_order[page - 1])]
                     self.client.get.return_value = payload
                     query = self.query(orderBy=order, page=page, limit=1, fields=["trace_id", "status_code"])
-                    with patch("apps.core.trace_query.signoz.read_model.query_read_model",
-                               return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})), \
-                         patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window",
+                    with patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window",
                                return_value=(window, {"queryMode": "hybrid_snapshot"})):
-                        result = self.provider.query_traces(query)
+                        result = self.provider._query_traces_legacy(query)
                     expected = window.list(query.query_params)
                     self.assertEqual(result["data"], expected["data"])
                     self.assertEqual(result["meta"]["totalItems"], 2)
 
-    def test_token_threshold_and_order_use_canonical_totals_across_pages(self):
+    def test_legacy_adapter_token_threshold_and_order_use_canonical_totals_across_pages(self):
         details = [self.detail(index, usage=False) for index in (4, 1, 5, 2, 0, 3)]
         for detail, total, seconds in zip(details, (100, 150, None, 99, 0, 150), (2, 0, 5, 4, 3, 1)):
             span = detail["spans"][0]
@@ -171,16 +164,14 @@ class NativeTracePaginationTests(SimpleTestCase):
         fields = ["trace_id", "total_tokens"]
         threshold = [{"field": "total_tokens", "op": ">=", "value": 100}]
 
-        with patch("apps.core.trace_query.signoz.read_model.query_read_model",
-                   return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})), \
-             patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window",
+        with patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window",
                    return_value=(window, {"queryMode": "hybrid_snapshot"})) as snapshot:
             for direction, expected in (
                 ("asc", [(4, 100), (1, 150), (3, 150)]),
                 ("desc", [(3, 150), (1, 150), (4, 100)]),
             ):
                 with self.subTest(direction=direction):
-                    pages = [self.provider.query_traces(self.query(
+                    pages = [self.provider._query_traces_legacy(self.query(
                         orderBy=f"total_tokens.{direction}", page=page, limit=2,
                         fields=fields, filters=threshold,
                     )) for page in (1, 2)]
@@ -195,7 +186,7 @@ class NativeTracePaginationTests(SimpleTestCase):
 
             for op, value, expected_id in (("=", 0, "trace-000000"), ("IS_NULL", None, "trace-000005")):
                 with self.subTest(op=op):
-                    result = self.provider.query_traces(self.query(
+                    result = self.provider._query_traces_legacy(self.query(
                         fields=fields, filters=[{"field": "total_tokens", "op": op, "value": value}],
                     ))
                     self.assertEqual(result["meta"]["totalItems"], 1)
@@ -210,7 +201,7 @@ class NativeTracePaginationTests(SimpleTestCase):
                 ("attributes.gen_ai.usage.total_tokens.desc", [150, 150, 100, 99, 0, None]),
             ):
                 with self.subTest(order=order):
-                    pages = [self.provider.query_traces(self.query(
+                    pages = [self.provider._query_traces_legacy(self.query(
                         orderBy=order, page=page, limit=3, fields=fields,
                     )) for page in (1, 2)]
                     self.assertEqual(
@@ -221,7 +212,7 @@ class NativeTracePaginationTests(SimpleTestCase):
             combined = [*threshold, {"field": "duration_ms", "op": ">=", "value": 1000}]
             for direction, expected_durations in (("asc", [1000, 2000]), ("desc", [2000, 1000])):
                 with self.subTest(duration_order=direction):
-                    pages = [self.provider.query_traces(self.query(
+                    pages = [self.provider._query_traces_legacy(self.query(
                         orderBy=f"duration_ms.{direction}", page=page, limit=1,
                         fields=[*fields, "duration_ms"], filters=combined,
                     )) for page in (1, 2)]
@@ -231,14 +222,14 @@ class NativeTracePaginationTests(SimpleTestCase):
                         self.assertEqual(page["facets"]["env"], [{"value": "prod", "count": 2}])
 
             with self.assertRaisesMessage(TraceQueryServiceError, "total_tokens minimum must be from 100"):
-                self.provider.query_traces(self.query(
+                self.provider._query_traces_legacy(self.query(
                     filters=[{"field": "total_tokens", "op": ">=", "value": 99}],
                 ))
 
         self.assertEqual(snapshot.call_count, 16)
         self.client.get.assert_not_called()
 
-    def test_root_status_projection_still_uses_page_before_window_recovery(self):
+    def test_legacy_root_status_projection_uses_page_before_window_recovery(self):
         payload = self.payload(total=1, limit=1)
         root = payload["data"][0]["spans"][0]
         child = deepcopy(root)
@@ -246,11 +237,9 @@ class NativeTracePaginationTests(SimpleTestCase):
         payload["data"][0]["spans"].append(child)
         payload["data"][0]["spanCount"] = 2
         self.client.get.return_value = payload
-        with patch("apps.core.trace_query.signoz.read_model.query_read_model",
-                   return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})), \
-             patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window",
+        with patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window",
                    side_effect=TraceQueryServiceError("window exceeds 512 MiB", 3036)) as snapshot:
-            result = self.provider.query_traces(self.query(limit=1, fields=["trace_id", "status_code"]))
+            result = self.provider._query_traces_legacy(self.query(limit=1, fields=["trace_id", "status_code"]))
         self.assertEqual(result["data"][0]["status_code"], 1)
         self.assertEqual(result["meta"]["queryMode"], "storage")
         snapshot.assert_not_called()
@@ -958,26 +947,31 @@ class NativeTracePaginationTests(SimpleTestCase):
         self.assertIs(result["meta"]["singleSnapshot"], False)
         self.assertEqual(result["meta"]["readModel"], {"mode": "auto", "state": "fallback", "reason": "page_capacity"})
 
-    def test_read_model_capacity_propagates_when_streaming_recovery_is_unavailable(self):
+    def test_ordinary_read_model_capacity_requests_preparation_without_raw_recovery(self):
         capacity = TraceQueryServiceError("read model page exceeds capacity", 3036)
+        preparing = TraceQueryServiceError("Trace summaries are being prepared", 3039, reason="preparing")
         for overrides in (
             {"fields": ["trace_id"]},
             {"filters": [{"field": "trace_id", "op": "in", "value": ["trace-000000"]}], "fields": ["trace_id"]},
         ):
             with self.subTest(overrides=overrides):
                 with patch("apps.core.trace_query.signoz.read_model.query_read_model", side_effect=capacity), \
-                     patch.object(self.provider, "_query_traces_legacy") as legacy:
+                     patch.object(self.provider, "_query_traces_legacy") as legacy, \
+                     patch("apps.core.trace_query.signoz.list_preparation.query_prepared_list",
+                           side_effect=preparing) as prepared:
                     with self.assertRaises(TraceQueryServiceError) as raised:
                         self.provider.query_traces(self.query(**overrides))
-                self.assertIs(raised.exception, capacity)
+                self.assertIs(raised.exception, preparing)
+                prepared.assert_called_once_with(self.provider, self.query(**overrides))
                 legacy.assert_not_called()
+                self.client.get.assert_not_called()
 
     def test_session_members_purpose_requires_explicit_trace_id_filter(self):
         with self.assertRaises(TraceQueryServiceError) as raised:
             self.provider.query_traces(self.query(purpose="session_members", fields=["trace_id"]))
         self.assertEqual(raised.exception.code, 3027)
 
-    def test_single_snapshot_preserved_for_generic_page_and_explicit_contract_for_session_members_on_chunk_change(self):
+    def test_legacy_generic_page_preserves_snapshot_and_session_members_declare_chunk_change(self):
         first_before, second_before = self.detail(0, usage=False), self.detail(1, usage=False)
         for item in (first_before, second_before):
             item["spans"][0]["attributes"].update({
@@ -1037,10 +1031,8 @@ class NativeTracePaginationTests(SimpleTestCase):
             orderBy="start_time_unix_nano.asc",
             fields=["trace_id", "total_tokens"],
         )
-        with patch("apps.core.trace_query.signoz.read_model.query_read_model",
-                   return_value=(None, {"state": "fallback", "reason": "projection_coverage_stale"})), \
-             self.assertRaises(TraceQueryServiceError) as generic_err:
-            self.provider.query_traces(generic_query)
+        with self.assertRaises(TraceQueryServiceError) as generic_err:
+            self.provider._query_traces_legacy(generic_query)
         self.assertEqual(generic_err.exception.code, 3036)
         self.assertEqual(chunk_reads, 0)
 

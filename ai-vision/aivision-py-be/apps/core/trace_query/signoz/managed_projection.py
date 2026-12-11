@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 import hashlib
 import json
 import logging
+import uuid
 
 import requests
 from apps.core.services.model_pricing import get_space_model_prices
@@ -63,6 +64,7 @@ class ManagedProjector:
     def __init__(self, *, limit=500):
         self.limit = limit
         self.cursors = {}
+        self.worker_id = uuid.uuid4().hex
 
     def resume_maintenance(self, internal_key):
         """Explicit operator recovery only; ordinary iterations never resume."""
@@ -89,6 +91,15 @@ class ManagedProjector:
         self.cursors = {key: cursor for key, cursor in self.cursors.items() if key in active}
         results = []
         for target in targets:
+            # Pending list work is independent of optional global projection
+            # supplements. A deferred ordinary projection cannot starve it.
+            from .list_preparation import process_prepared_list_batch
+            try:
+                process_prepared_list_batch(target.client, space_id=target.space_id,
+                    prices=target.prices, limit=min(self.limit, 25), worker_id=self.worker_id)
+            except (TraceQueryServiceError, requests.RequestException, ValueError) as exc:
+                logger.warning('Trace list preparation will retry: space=%s error=%s',
+                               target.space_id, type(exc).__name__)
             try:
                 result = project_batch(target.client, space_id=target.space_id,
                                        prices=target.prices, limit=self.limit,

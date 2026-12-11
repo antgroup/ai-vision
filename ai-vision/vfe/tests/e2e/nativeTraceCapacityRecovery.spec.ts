@@ -7,7 +7,7 @@ import { mcpPage, prepare, uiText } from "./traceLabs.fixtures"
 const recovered = JSON.parse(
   readFileSync(
     new URL(
-      "../../../../docs/testing/evidence/trace-list-capacity-20261211/recovered-page-20.json",
+      "../../../../docs/testing/evidence/trace-summary-pagination-20261212/recovered-page-20.json",
       import.meta.url
     ),
     "utf8"
@@ -19,10 +19,10 @@ for (const language of ["en-US", "zh-CN"] as const) {
     page,
   }, testInfo) => {
     expect(recovered.meta).toMatchObject({
-      totalItems: 40,
+      totalItems: 42,
       complete: true,
       singleSnapshot: true,
-      queryMode: "streamed_trace_recovery",
+      queryMode: "prepared_summary",
     })
     expect(recovered.data).toHaveLength(20)
     expect(recovered.data[0]).toMatchObject({
@@ -88,7 +88,7 @@ for (const language of ["en-US", "zh-CN"] as const) {
     })
     const label = (key: string) => uiText(language, key)
     const rows = page.getByRole("row").filter({ hasText: "fixture" })
-    const total = label("common.total").replace("{{count}}", "40")
+    const total = label("common.total").replace("{{count}}", "42")
     const capacity = page.getByText(label("traceFilters.queryCapacity"))
     const loadFailure = page.getByText(label("traceLabels.dataLoadFailed"))
     await page.goto(`/trace?${query}`)

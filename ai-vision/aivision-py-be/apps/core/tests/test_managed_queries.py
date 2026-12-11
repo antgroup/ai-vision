@@ -247,7 +247,10 @@ class BatchProjectorTests(SimpleTestCase):
 class ManagedProjectorTests(SimpleTestCase):
     def target(self, key, client=None):
         from apps.core.trace_query.signoz.managed_projection import ProjectionTarget
-        return ProjectionTarget(key=key, space_id=key, client=client or Mock())
+        if client is None:
+            client = Mock()
+            client.get.return_value = {'supported': False, 'reason': 'preparation_unavailable'}
+        return ProjectionTarget(key=key, space_id=key, client=client)
 
     def test_new_routes_and_context_changes_are_discovered_each_iteration(self):
         from apps.core.trace_query.signoz.managed_projection import ManagedProjector
@@ -300,6 +303,10 @@ class ProjectionDiscoveryTests(TransactionTestCase):
     # The worker refreshes database connections between iterations. TestCase's
     # enclosing transaction makes Django close the still-needed connection.
     def setUp(self):
+        preparation = patch('apps.core.trace_query.signoz.list_preparation.process_prepared_list_batch',
+                            return_value={'claimed': 0, 'published': 0, 'failed': 0, 'conflicts': 0})
+        preparation.start()
+        self.addCleanup(preparation.stop)
         from apps.core.models import AgentTypeConfig, DataSource, Space
         from apps.core.tests.helpers import create_local_user, create_test_agent
         self.user = create_local_user('projection-discovery@example.test')
@@ -357,3 +364,21 @@ class ProjectionDiscoveryTests(TransactionTestCase):
         self.datasource.enabled = 0
         self.datasource.save(update_fields=['enabled'])
         self.assertEqual(discover_targets(), [])
+
+    def test_optional_agent_queries_use_discovered_route_and_no_agent_cannot_enqueue(self):
+        from apps.core.trace_query.signoz.managed_projection import discover_targets
+        from apps.core.trace_query.types import BaseTraceQuery
+        provider = SignozTraceProvider()
+        client, config = provider._context(BaseTraceQuery(self.space, None, {}))
+        target = discover_targets()[0]
+        self.assertEqual((client.endpoint, client.api_key), (target.client.endpoint, target.client.api_key))
+        self.assertNotIn('agent_product_filter', config)
+        self.agent.delete()
+        self.assertEqual(discover_targets(), [])
+        for params in ({}, {'agent_product': 'public-product'}):
+            with self.subTest(params=params), patch('apps.core.trace_query.signoz.provider._SigNozClient.post') as post:
+                with self.assertRaises(TraceQueryServiceError) as error:
+                    provider.query_traces(TraceListQuery(self.space, None,
+                        {'from': 0, 'to': 1, 'fields': ['trace_id'], **params}))
+                self.assertEqual(error.exception.code, 3011)
+                post.assert_not_called()

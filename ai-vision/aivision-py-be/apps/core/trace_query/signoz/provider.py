@@ -246,7 +246,7 @@ class _SigNozClient:
             )
             return self._decode(response)
 
-    def session_recovery(self, *, params, span_frames=False):
+    def session_recovery(self, *, params):
         from .session_recovery import (
             CONTENT_TYPE,
             RECOVERY_PATH,
@@ -255,9 +255,8 @@ class _SigNozClient:
             invalid,
         )
 
-        path = RECOVERY_PATH.removesuffix("sessions/recovery") + "recovery" if span_frames else RECOVERY_PATH
         with requests.get(
-            f"{self.endpoint}{path}", params=params, headers={**self.headers, "Accept": CONTENT_TYPE},
+            f"{self.endpoint}{RECOVERY_PATH}", params=params, headers={**self.headers, "Accept": CONTENT_TYPE},
             timeout=30, stream=True,
         ) as response:
             if response.status_code == 404:
@@ -268,11 +267,7 @@ class _SigNozClient:
                 if result.get("supported") is False and isinstance(result.get("reason"), str) and result["reason"]:
                     raise SessionRecoveryUnavailable
                 invalid("unexpected response media type")
-            if span_frames:
-                from .trace_recovery import trace_frames
-                yield from trace_frames(decode_frames(response))
-            else:
-                yield from decode_frames(response)
+            yield from decode_frames(response)
 
     def post(self, path: str, *, payload: dict[str, Any], headers: dict[str, str] | None = None) -> dict[str, Any]:
         # Explicit operator cleanup has a bounded four-minute maintenance budget.
@@ -585,22 +580,12 @@ class SignozTraceProvider:
         return query_trace_page(self, query)
 
     def query_traces(self, query: TraceListQuery) -> dict[str, Any]:
-        from .trace_recovery import recover_list, supports_recovery
-        from .session_recovery import SessionRecoveryUnavailable
         from .query_control import query_mode
         frozen = replace(query, query_params=self._freeze_window_params(query))
-        try:
-            return self._query_traces(frozen)
-        except TraceQueryServiceError as exc:
-            if (exc.code != 3036 or query_mode() == "raw" or request_byte_budget_exhausted()
-                    or not supports_recovery(frozen.query_params)):
-                raise
-            try:
-                result = recover_list(self, frozen)
-            except SessionRecoveryUnavailable:
-                raise exc from None
-            result["meta"]["readModel"] = {"mode": query_mode(), "state": "fallback", "reason": "window_capacity"}
-            return result
+        from .list_preparation import ordinary_list, summary_params
+        if query_mode() != 'raw' and ordinary_list(frozen.query_params):
+            frozen = replace(frozen, query_params=summary_params(frozen.query_params))
+        return self._query_traces(frozen)
 
     def _query_traces(self, query: TraceListQuery) -> dict[str, Any]:
         from .read_model import query_read_model
@@ -611,19 +596,26 @@ class SignozTraceProvider:
         validate_params(frozen.query_params)
         if mode == "raw":
             return self._query_traces_legacy(frozen)
+        from .list_preparation import ordinary_list
+        bounded = ordinary_list(frozen.query_params)
         try:
-            candidate, diagnostic = query_read_model(self, frozen)
+            candidate, diagnostic = query_read_model(self, frozen, bounded_summary=bounded)
         except TraceQueryServiceError as exc:
             if (
                 exc.code != 3036
                 or request_byte_budget_exhausted()
-                or frozen.query_params.get("purpose") != SESSION_MEMBERS_PURPOSE
+                or (not bounded and frozen.query_params.get("purpose") != SESSION_MEMBERS_PURPOSE)
             ):
                 raise
             candidate, diagnostic = None, {"state": "fallback", "reason": "page_capacity"}
         if candidate is not None:
             candidate["meta"]["readModel"] = {"mode": mode, **diagnostic}
             return candidate
+        from .list_preparation import ordinary_list, query_prepared_list
+        if ordinary_list(frozen.query_params):
+            result = query_prepared_list(self, frozen)
+            result['meta']['readModel'] = {'mode': mode, **diagnostic}
+            return result
         result = self._query_traces_legacy(frozen)
         result["meta"]["readModel"] = {"mode": mode, **diagnostic}
         return result
@@ -696,14 +688,15 @@ class SignozTraceProvider:
             return self._list_facets_legacy(frozen)
         witness = TraceListQuery(query.space, query.user,
             {**frozen.query_params, "page": 1, "limit": 1, "fields": ["trace_id"]})
-        candidate, diagnostic = query_read_model(self, witness)
+        candidate, diagnostic = query_read_model(self, witness, bounded_summary=True)
         if candidate is not None:
             projected = facet_result(candidate)
             if projected is not None:
                 projected["meta"]["readModel"] = {"mode": mode, **diagnostic}
                 return projected
             diagnostic = {"state": "fallback", "reason": "facet_window_count_unavailable"}
-        result = self._list_facets_legacy(frozen)
+        from .list_preparation import query_prepared_list
+        result = facet_result(query_prepared_list(self, witness))
         result["meta"]["readModel"] = {"mode": mode, **diagnostic}
         return result
 

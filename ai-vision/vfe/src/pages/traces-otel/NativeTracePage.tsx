@@ -14,6 +14,7 @@ import {
   ArrowUpDown,
   GitCompareArrows,
   Info,
+  LoaderCircle,
   OctagonAlert,
   SearchX,
   Play,
@@ -171,6 +172,14 @@ const traceHeaderCellClassName =
 
 function isTraceCapacityError(error: unknown): boolean {
   return error instanceof ApiBusinessError && Number(error.code) === 3036
+}
+
+function isTracePreparationError(error: unknown): boolean {
+  return error instanceof ApiBusinessError && Number(error.code) === 3039
+}
+
+function isTracePreparationFailed(error: unknown): boolean {
+  return error instanceof ApiBusinessError && Number(error.code) === 3040
 }
 
 type NativeTracePageProps = TracePageContext & {
@@ -719,6 +728,7 @@ export default function NativeTracePage({
     isLoading: traceQueryLoading,
     isError: tracesError,
     error: tracesQueryError,
+    failureReason: tracesFailureReason,
     refetch: refetchTraces,
     fetchStatus: traceFetchStatus,
     dataUpdatedAt: traceReadAt,
@@ -758,7 +768,20 @@ export default function NativeTracePage({
     gcTime: 0,
     refetchOnWindowFocus: false,
     retry: (failureCount, error) =>
-      !isTraceCapacityError(error) && failureCount < 1,
+      isTracePreparationError(error)
+        ? failureCount < 15
+        : !isTraceCapacityError(error) &&
+          !isTracePreparationFailed(error) &&
+          failureCount < 1,
+    retryDelay: (attempt, error) => {
+      if (isTracePreparationError(error)) return 2_000
+      const configured =
+        queryClient.getQueryDefaults(traceQueryKey).retryDelay ??
+        queryClient.getDefaultOptions().queries?.retryDelay
+      return typeof configured === "function"
+        ? configured(attempt, error)
+        : (configured ?? Math.min(1_000 * 2 ** attempt, 30_000))
+    },
   })
   const sessionsLoading =
     sessionQueryLoading || sessionFetchStatus === "fetching"
@@ -1194,6 +1217,9 @@ export default function NativeTracePage({
     ["duration_ms", "traceFilters.duration"],
   ] as const
   const traceCapacityExceeded = isTraceCapacityError(tracesQueryError)
+  const tracePreparationError = tracesFailureReason ?? tracesQueryError
+  const tracePreparing = isTracePreparationError(tracePreparationError)
+  const tracePreparationFailed = isTracePreparationFailed(tracePreparationError)
   const tokenSortCapacityExceeded =
     traceCapacityExceeded && sortField === "total_tokens"
 
@@ -1484,7 +1510,9 @@ export default function NativeTracePage({
                     error={
                       !!tracesError &&
                       !hasActiveContentSearch &&
-                      !traceCapacityExceeded
+                      !traceCapacityExceeded &&
+                      !tracePreparing &&
+                      !tracePreparationFailed
                     }
                     onRetry={() => void refetchTraces()}
                     filters={listFilters}
@@ -1614,7 +1642,43 @@ export default function NativeTracePage({
               </Button>
             </div>
           ) : view === "trace" ? (
-            tracesError ? (
+            tracePreparing || tracePreparationFailed ? (
+              <div
+                role={tracePreparationFailed ? "alert" : "status"}
+                aria-live="polite"
+                className="flex flex-col items-center gap-3 py-16 text-center"
+              >
+                {tracePreparing && traceFetchStatus === "fetching" ? (
+                  <LoaderCircle
+                    className="size-5 animate-spin text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Info
+                    className="size-5 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                )}
+                <p className="max-w-xl text-sm text-muted-foreground">
+                  {t(
+                    tracePreparationFailed
+                      ? "traceLabels.listPreparationFailed"
+                      : traceFetchStatus === "fetching"
+                        ? "traceLabels.listPreparing"
+                        : "traceLabels.listPreparationDelayed"
+                  )}
+                </p>
+                {traceFetchStatus !== "fetching" && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void refetchTraces()}
+                  >
+                    {t("common.retry")}
+                  </Button>
+                )}
+              </div>
+            ) : tracesError ? (
               contentSearchError ? (
                 <div className="flex min-h-72 flex-col items-center justify-center gap-3 px-6 text-center">
                   <p className="sr-only" role="alert" aria-live="assertive">

@@ -131,7 +131,7 @@ def _prepared_params(query):
     return params
 
 
-def query_read_model(provider, query):
+def query_read_model(provider, query, *, bounded_summary=False):
     started = time.perf_counter()
     params = _prepared_params(query)
     if params is None or not query.agent_uuid:
@@ -158,7 +158,9 @@ def query_read_model(provider, query):
     content_fields = {'attributes.gen_ai.input.messages', 'attributes.gen_ai.output.messages',
                       'attributes.gen_ai.tool.call.arguments', 'attributes.gen_ai.tool.call.result'}
     from .snapshot_window import metrics_need_content
-    if (isinstance(fields, list) and fields and not content_fields.intersection(fields)
+    if bounded_summary and metrics_need_content(params):
+        return None, {'state': 'fallback', 'reason': 'content_predicate_preparation'}
+    if bounded_summary or (isinstance(fields, list) and fields and not content_fields.intersection(fields)
             and not metrics_need_content(params)):
         wire['metadata_only'] = 'true'
     wire["agent_uuid"] = query.agent_uuid
@@ -174,6 +176,10 @@ def query_read_model(provider, query):
             invalid("unsupported response needs reason")
         return None, {"state": "fallback", "reason": payload["reason"]}
     result = validate_page(payload, query, params, wire)
+    if bounded_summary:
+        from .list_preparation import ROW_BYTES
+        if any(len(json.dumps(row, ensure_ascii=False).encode()) > ROW_BYTES for row in result['data']):
+            raise TraceQueryServiceError('Trace summary exceeds row capacity', 3036)
     return result, {"state": "ready", "elapsedMs": round((time.perf_counter() - started) * 1000, 3)}
 
 
