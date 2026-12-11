@@ -1,0 +1,43 @@
+ai-vision/vfe/tests/e2e/hermesOnboarding.spec.ts
+  s_045c954dc08e15::t_c48b727361edd3 3
+  s_045c954dc08e15::t_640b9b4b4c523b 26-27
+ai-vision/vfe/tests/e2e/traceLabs.fixtures.ts
+  s_045c954dc08e15::t_640b9b4b4c523b 263-264
+  s_045c954dc08e15::t_c48b727361edd3 7
+ai-vision/vfe/tests/e2e/version.fixtures.ts
+  s_045c954dc08e15::t_640b9b4b4c523b 1-20
+ai-vision/vfe/tests/e2e/clipboard.spec.ts
+  s_045c954dc08e15::t_c48b727361edd3 3,40-42,44
+  s_045c954dc08e15::t_640b9b4b4c523b 43
+ai-vision/vfe/tests/e2e/modelPricing.spec.ts
+  s_045c954dc08e15::t_c48b727361edd3 7
+  s_045c954dc08e15::t_640b9b4b4c523b 119-120
+ai-vision/vfe/tests/e2e/qualityOverview.fixtures.ts
+  s_045c954dc08e15::t_640b9b4b4c523b 54-55
+  s_045c954dc08e15::t_c48b727361edd3 9
+ai-vision/vfe/tests/e2e/sandboxConnections.spec.ts
+  s_045c954dc08e15::t_c48b727361edd3 8
+  s_045c954dc08e15::t_640b9b4b4c523b 57-58
+ai-vision/vfe/tests/e2e/productGuide.fixtures.ts
+  s_045c954dc08e15::t_640b9b4b4c523b 281-282
+  s_045c954dc08e15::t_c48b727361edd3 3
+ai-vision/vfe/tests/e2e/upgradeGuide.spec.ts
+  s_045c954dc08e15::t_753d57639f9185 21,23-24,66-68,70-103,105,110-116,120-122,126-129
+  s_045c954dc08e15::t_699677f5d34aae 3-7,117-119,123-125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0bf15fccc6c143e201bdde2a7f024958b379df7e",
+  "prompts": {},
+  "sessions": {
+    "s_045c954dc08e15": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23493-869f-72e2-b2f4-ff8dcb900663",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

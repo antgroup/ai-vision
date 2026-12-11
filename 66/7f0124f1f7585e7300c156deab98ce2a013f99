@@ -1,0 +1,49 @@
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_045c954dc08e15::t_113198d93c90b2 42
+  s_045c954dc08e15::t_3785712265fdda 41,43
+ai-vision/vfe/tests/e2e/upgradeGuide.spec.ts
+  s_045c954dc08e15::t_887a79b789b4ef 138-140
+  s_045c954dc08e15::t_c7f7cc967cce85 190-196
+  s_045c954dc08e15::t_727d891c3020cd 21,47,52-59,90,141-162,255-257,260
+  s_045c954dc08e15::t_31594c15d1c98a 163-164
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_045c954dc08e15::t_113198d93c90b2 42
+  s_045c954dc08e15::t_3785712265fdda 41,43
+ai-vision/vfe/src/pages/about/ReleaseHistory.tsx
+  s_045c954dc08e15::t_113198d93c90b2 85
+docs/version-info.md
+  s_045c954dc08e15::t_8ad60edcbc27eb 9,38
+ai-vision/vfe/tests/releaseUpdates.test.ts
+  s_045c954dc08e15::t_a12d5f0985ee37 112-116,134-137,144-145
+  s_045c954dc08e15::t_c5cda9efb40058 117-133
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_045c954dc08e15::t_113198d93c90b2 42
+  s_045c954dc08e15::t_3785712265fdda 41,43
+ai-vision/vfe/src/pages/about/UpgradeGuide.tsx
+  s_045c954dc08e15::t_3785712265fdda 162-169
+  s_045c954dc08e15::t_42fa7ee67c7436 352,377,389
+  s_045c954dc08e15::t_0922c9db43894c 353-360
+ai-vision/aivision-py-be/apps/core/tests/test_releases.py
+  s_045c954dc08e15::t_cd0b9e49b4eaf2 425-430
+  s_045c954dc08e15::t_0359f503475cc0 420-424,431-438
+ai-vision/aivision-py-be/aivision_backend/releases.py
+  s_045c954dc08e15::t_0e0a467d508a82 37,40,42,70-71,74-83
+ai-vision/vfe/src/features/version-updates/releaseInfo.ts
+  s_045c954dc08e15::t_8ad60edcbc27eb 47-49,143-144,146,149-158,160
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "667f0124f1f7585e7300c156deab98ce2a013f99",
+  "prompts": {},
+  "sessions": {
+    "s_045c954dc08e15": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23493-869f-72e2-b2f4-ff8dcb900663",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

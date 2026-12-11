@@ -1,0 +1,30 @@
+deploy/tests/release_upgrade_smoke.py
+  s_045c954dc08e15::t_5f3c61c4741d82 165-167
+  s_045c954dc08e15::t_d0cf1702bfc929 149-151,183-186
+ai-vision/vfe/tests/fixtures/upgrade-host.py
+  s_045c954dc08e15::t_9bde52b332ebc5 230-231,949-950,1121,1156
+  s_045c954dc08e15::t_501d57cb309459 693-695,817-819,944-948,1120
+  s_045c954dc08e15::t_f0f7949d3311f5 49-50,62-70,270-274,472-473,516,559,684-689,696-697,803,807-812,820-822
+  s_045c954dc08e15::t_82c1c4004ba57e 51-52,690-692,804-806,813-816
+docs/version-info.md
+  s_045c954dc08e15::t_f0af188834e19e 69
+ai-vision/vfe/src/pages/about/upgradePreflight.ts
+  s_045c954dc08e15::t_ba2c603943f6b3 247,263-264,326,340-342
+  s_045c954dc08e15::t_36fd9110600665 243,246,255-256,259-262,265-277,432-439,441,448
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "86d78b93632fa07e180f06eeba4821446a4aebee",
+  "prompts": {},
+  "sessions": {
+    "s_045c954dc08e15": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23493-869f-72e2-b2f4-ff8dcb900663",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}
