@@ -15,6 +15,7 @@ from ..native_query import (
 )
 from ..semantics.observations import timestamp_ns
 from ..types import BaseTraceQuery, TraceQueryServiceError
+from .query_control import AgentTraceListScopeUnsupported
 from .read_model import PATH, _validate_summary, projection_context, valid_preview
 
 CONTRACT = "native-trace-window-v1"
@@ -111,7 +112,11 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
     if payload.get("supported") is False:
         if not isinstance(payload.get("reason"), str) or not payload["reason"]:
             invalid("unsupported response needs a reason")
-        if compact or (agent_trace_list and not raw):
+        if agent_trace_list:
+            # The scope is opt-in. A backend that cannot honor it must not leave
+            # the list and the independent facet request on different scopes.
+            raise AgentTraceListScopeUnsupported
+        if compact:
             return raw_snapshot()
         return None
     if compact and pricing_inventory is True:
@@ -145,10 +150,9 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
     if agent_trace_list and not scoped:
         if "purpose" in meta:
             invalid("unexpected Agent Trace list purpose")
-        # Older servers ignore the header. Only their raw window carries
-        # all the spans needed for local classification.
-        if not raw:
-            return raw_snapshot()
+        # Older servers ignore the header. A page cannot filter after
+        # pagination, so a locally filtered facet would disagree with the list.
+        raise AgentTraceListScopeUnsupported
     omitted = meta.get("omittedAgentTraceCount")
     if type(omitted) is not int or omitted < 0 or not query.agent_uuid and omitted:
         invalid("invalid omitted Agent count")
@@ -228,9 +232,7 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
     known_span_count = span_count + sum(row["span_count"] for row in rows)
     if (meta["spanCount"] < known_span_count or not omitted and meta["spanCount"] != known_span_count):
         invalid("incomplete total Span collection")
-    if agent_trace_list and not scoped:
-        selected = [detail for detail in selected if not is_internal_output_trace(detail["spans"])]
-    elif agent_trace_list and any(is_internal_output_trace(detail["spans"]) for detail in selected):
+    if agent_trace_list and any(is_internal_output_trace(detail["spans"]) for detail in selected):
         invalid("Agent Trace list contains internal diagnosis output")
     fields = _decode(query.query_params.get('fields'))
     if isinstance(fields, str):

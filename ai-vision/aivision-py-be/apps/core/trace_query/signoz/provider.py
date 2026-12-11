@@ -566,9 +566,15 @@ class SignozTraceProvider:
                     if _snapshot and purpose != "diagnosis_input" else None)
         if snapshot is not None:
             return snapshot
+        if purpose == AGENT_TRACE_LIST_PURPOSE:
+            # A complete local scan cannot stand in for the paginated scope: the
+            # list page would keep the rows this filter drops, so ask the caller
+            # to repeat the request without the scope instead.
+            from .query_control import AgentTraceListScopeUnsupported
+            raise AgentTraceListScopeUnsupported
         prices = get_space_model_prices(query.space)
         result = self.collect_traces(BaseTraceQuery(query.space, query.user, params), _prices=prices)
-        if purpose in {"diagnosis_input", AGENT_TRACE_LIST_PURPOSE}:
+        if purpose == "diagnosis_input":
             from apps.core.trace_query.diagnosis_input import is_internal_output_trace
             result = {**result, "data": [detail for detail in result["data"]
                                        if not is_internal_output_trace(detail.get("spans", []))]}
@@ -583,13 +589,7 @@ class SignozTraceProvider:
 
     def _query_trace_page(self, query: TraceListQuery) -> dict[str, Any] | None:
         from .pagination import query_trace_page
-        from .query_control import AgentTraceListScopeUnsupported, query_mode
-        try:
-            return query_trace_page(self, query)
-        except AgentTraceListScopeUnsupported:
-            if query_mode() != "raw":
-                raise
-            return None
+        return query_trace_page(self, query)
 
     def query_traces(self, query: TraceListQuery) -> dict[str, Any]:
         from .query_control import AgentTraceListScopeUnsupported, query_mode, without_agent_trace_list_purpose
@@ -597,12 +597,15 @@ class SignozTraceProvider:
         frozen = TraceListQuery(query.space, query.user, normalized_agent_params(self._freeze_window_params(query)))
         validate_params(frozen.query_params)
         mode = query_mode()
+        try:
+            return self._query_traces_scoped(frozen, mode)
+        except AgentTraceListScopeUnsupported:
+            return self._query_traces_scoped(without_agent_trace_list_purpose(frozen), mode)
+
+    def _query_traces_scoped(self, frozen: TraceListQuery, mode: str) -> dict[str, Any]:
         if mode == "raw":
             return self._query_traces_legacy(frozen)
-        try:
-            return self._query_traces_auto(frozen, mode)
-        except AgentTraceListScopeUnsupported:
-            return self._query_traces_auto(without_agent_trace_list_purpose(frozen), mode)
+        return self._query_traces_auto(frozen, mode)
 
     def _query_traces_auto(self, frozen: TraceListQuery, mode: str) -> dict[str, Any]:
         from .read_model import query_read_model
@@ -687,12 +690,15 @@ class SignozTraceProvider:
         from .query_control import AgentTraceListScopeUnsupported, query_mode, without_agent_trace_list_purpose
         mode = query_mode()
         frozen = TraceListQuery(query.space, query.user, self._freeze_window_params(query))
+        try:
+            return self._list_facets_scoped(frozen, mode)
+        except AgentTraceListScopeUnsupported:
+            return self._list_facets_scoped(without_agent_trace_list_purpose(frozen), mode)
+
+    def _list_facets_scoped(self, frozen: TraceListQuery, mode: str) -> dict[str, Any]:
         if mode == "raw":
             return self._list_facets_legacy(frozen)
-        try:
-            return self._list_facets_auto(frozen, mode)
-        except AgentTraceListScopeUnsupported:
-            return self._list_facets_auto(without_agent_trace_list_purpose(frozen), mode)
+        return self._list_facets_auto(frozen, mode)
 
     def _list_facets_auto(self, frozen: TraceListQuery, mode: str) -> dict[str, Any]:
         from .read_model import facet_result, query_read_model
