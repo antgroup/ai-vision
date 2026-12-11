@@ -31,6 +31,8 @@ class NativeTracePaginationTests(SimpleTestCase):
             "page": 1, "limit": 20,
         }
         self.client = Mock()
+        from apps.core.trace_query.signoz.session_recovery import SessionRecoveryUnavailable
+        self.client.session_recovery.side_effect = SessionRecoveryUnavailable
         context = patch.object(SignozTraceProvider, "_context", return_value=(
             self.client, {"agent_product_filter": "stored-product"},
         ))
@@ -956,7 +958,7 @@ class NativeTracePaginationTests(SimpleTestCase):
         self.assertIs(result["meta"]["singleSnapshot"], False)
         self.assertEqual(result["meta"]["readModel"], {"mode": "auto", "state": "fallback", "reason": "page_capacity"})
 
-    def test_unfiltered_read_model_capacity_error_still_propagates(self):
+    def test_read_model_capacity_propagates_when_streaming_recovery_is_unavailable(self):
         capacity = TraceQueryServiceError("read model page exceeds capacity", 3036)
         for overrides in (
             {"fields": ["trace_id"]},

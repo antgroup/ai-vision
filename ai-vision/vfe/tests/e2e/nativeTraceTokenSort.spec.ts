@@ -323,10 +323,18 @@ for (const [language, width] of [
     await input.fill("2K")
     await input.press("Enter")
     const capacityMessage = {
-      "en-US": "Too many traces to query. Shorten the time range.",
-      "zh-CN": "轨迹过多，无法完成查询。请缩小时间范围。",
+      "en-US": "Trace data exceeds the query capacity. Shorten the time range.",
+      "zh-CN": "轨迹数据超出查询容量。请缩小时间范围。",
     }
     await expect(page.getByText(capacityMessage[language])).toBeVisible()
+    if ((await tokens.getAttribute("aria-expanded")) === "true")
+      await tokens.click()
+    await expect(tokens).toHaveAttribute("aria-expanded", "false")
+    await page.screenshot({
+      path: testInfo.outputPath(`trace-query-capacity-${language}.png`),
+      fullPage: true,
+      animations: "disabled",
+    })
     expect(requests.slice(previousRequestCount)).toEqual([
       expect.objectContaining({
         orderBy: "start_time_unix_nano.desc",

@@ -81,6 +81,7 @@ Token 下限包含零阈值，也要求模型用量完整可知。缺失用量�
 | `meta.queryMode=hybrid_snapshot` | 可信摘要与原始数据组成的完整快照。 |
 | `meta.queryMode=raw_snapshot` | 只使用原始 Span 的完整快照。 |
 | `meta.queryMode=streamed_session_recovery` | 规范 Session 查询超过普通窗口的响应预算，已通过有界的完整 Trace 流恢复。 |
+| `meta.queryMode=streamed_trace_recovery` | 普通 Trace 列表通过单个快照中的有界 Span 记录恢复（`queryContract=native-trace-recovery-v1`，`singleSnapshot=true`）。 |
 | `meta.queryMode=selected_trace_batches` | 显式 `purpose=session_members` 按有限 `trace_id` 分块恢复（`queryContract=native-session-member-traces-v1`，`singleSnapshot=false`）。 |
 | `meta.sessionPageSummaryStrategy=batch` | 标准会话摘要批量读取。 |
 | `meta.sessionTokenQueryStrategy=generated_columns` | 使用校验后的标准 Token 生成值。 |
@@ -89,6 +90,8 @@ Token 下限包含零阈值，也要求模型用量完整可知。缺失用量�
 通用单快照响应中的数量、筛选、候选值和排序来自同一存储快照；显式 `purpose=session_members` 分块恢复按成员分块独立读取（`singleSnapshot=false`），不会冒用 `queryMode=storage`。不同请求可能看到之后完成的新修订。认证失败、格式错误及通信失败保持可见。
 
 流式恢复需要 SigNoz 数据后端支持 `GET /api/v1/ai-vision/traces/read-model/sessions/recovery`。仅当 `auto` 模式下规范 Session 查询遇到容量限制时使用该接口。存储在同一个可重复读事务中保留原有时间窗和授权范围。已知 Session ID 时，存储按支持的 Session 属性筛选候选 Trace，并读取候选的全部 Span。应用后端计算准确的会话归属，并在确认结束记录后返回结果。响应字节数、Span 数、Trace 数及超时限制继续生效。旧版数据后端仍返回原有的容量错误，需要升级数据后端后才能使用流式恢复。
+
+普通 Trace 列表遇到容量错误后，还可通过 `GET /api/v1/ai-vision/traces/read-model/recovery` 恢复。这需要配套的 SigNoz 实现，当前依赖锁尚未包含此能力。与 Session 的完整 Trace 记录不同，每条记录承载一个完整 Span，大型多 Span Trace 无需装入单条 JSON 记录。所有列表行、数量、筛选、候选值和排序仍来自同一个可重复读快照。Django 校验权限范围、时间边界、唯一标识和最终数量后才返回页面，并在生成每条 Trace 的列表信息后释放原始观测数据；完整内容筛选在释放内容前执行。原有的单记录 16 MiB、流总量 64 MiB 和累计请求预算继续生效，单个 Span 过大或总预算耗尽时仍返回容量错误。raw 模式、诊断及输入证据查询、Session 成员分批读取和动态字段筛选保持原有路径。旧版数据后端不支持此接口时保留原有容量错误。此恢复不提高容量配置，也不修改存储的遥测数据。
 
 ## 应急恢复顺序
 

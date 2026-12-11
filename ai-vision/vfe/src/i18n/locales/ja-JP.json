@@ -4457,7 +4457,7 @@
       "asc": "{{field}} ↑"
     },
     "tokenSortCapacity": "トレースが多すぎて Token 使用量で並べ替えられません。期間を短くしてください。",
-    "queryCapacity": "トレースが多すぎて検索できません。期間を短くしてください。",
+    "queryCapacity": "トレースデータがクエリの容量上限を超えています。期間を短くしてください。",
     "invalidDuration": "1msから{{maximum}}msまでの所要時間を入力してください（例：500ms、1.5s）。",
     "invalidNodes": "1から{{maximum}}までの整数を入力してください。",
     "apply": "適用",

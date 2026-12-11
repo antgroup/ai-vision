@@ -1,0 +1,5 @@
+INFO 2026-12-11 22:33:51,067 cache [trace_id=- span_id=-] Cache signals connected for: ['AgentTypeConfig', 'DataSource', 'AgentDashboardPanel'] (initial version=0)
+Differential recovery/native comparisons passed: 210
+9847c175abc91a8a2c2a2b8347d5760556a91e529eaa4884f9e2f6b0f54ef404 apps/core/trace_query/signoz/provider.py
+f7d576e6fa51854eb9628e7930777698f59f9955a46932c767f9c34242dfc0fe apps/core/trace_query/signoz/session_recovery.py
+ff2109bc2d444e37aa03411550dafb83338669333536074e3b8be441a994019b apps/core/trace_query/signoz/trace_recovery.py

@@ -4444,7 +4444,7 @@
       "asc": "{{field}} ↑"
     },
     "tokenSortCapacity": "轨迹过多，无法按 Token 用量排序。请缩小时间范围。",
-    "queryCapacity": "轨迹过多，无法完成查询。请缩小时间范围。",
+    "queryCapacity": "轨迹数据超出查询容量。请缩小时间范围。",
     "invalidDuration": "请输入 1ms 至 {{maximum}}ms 的耗时，例如 500ms 或 1.5s。",
     "invalidNodes": "请输入 1 至 {{maximum}} 之间的整数。",
     "apply": "应用",

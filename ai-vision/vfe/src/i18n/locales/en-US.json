@@ -4457,7 +4457,7 @@
       "asc": "{{field}} ↑"
     },
     "tokenSortCapacity": "Too many traces to sort by Token usage. Shorten the time range.",
-    "queryCapacity": "Too many traces to query. Shorten the time range.",
+    "queryCapacity": "Trace data exceeds the query capacity. Shorten the time range.",
     "invalidDuration": "Enter a duration from 1ms to {{maximum}}ms, such as 500ms or 1.5s.",
     "invalidNodes": "Enter a whole number from 1 to {{maximum}}.",
     "apply": "Apply",

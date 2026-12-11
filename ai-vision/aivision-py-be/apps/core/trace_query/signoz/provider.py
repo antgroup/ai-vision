@@ -246,7 +246,7 @@ class _SigNozClient:
             )
             return self._decode(response)
 
-    def session_recovery(self, *, params):
+    def session_recovery(self, *, params, span_frames=False):
         from .session_recovery import (
             CONTENT_TYPE,
             RECOVERY_PATH,
@@ -255,8 +255,9 @@ class _SigNozClient:
             invalid,
         )
 
+        path = RECOVERY_PATH.removesuffix("sessions/recovery") + "recovery" if span_frames else RECOVERY_PATH
         with requests.get(
-            f"{self.endpoint}{RECOVERY_PATH}", params=params, headers={**self.headers, "Accept": CONTENT_TYPE},
+            f"{self.endpoint}{path}", params=params, headers={**self.headers, "Accept": CONTENT_TYPE},
             timeout=30, stream=True,
         ) as response:
             if response.status_code == 404:
@@ -267,7 +268,11 @@ class _SigNozClient:
                 if result.get("supported") is False and isinstance(result.get("reason"), str) and result["reason"]:
                     raise SessionRecoveryUnavailable
                 invalid("unexpected response media type")
-            yield from decode_frames(response)
+            if span_frames:
+                from .trace_recovery import trace_frames
+                yield from trace_frames(decode_frames(response))
+            else:
+                yield from decode_frames(response)
 
     def post(self, path: str, *, payload: dict[str, Any], headers: dict[str, str] | None = None) -> dict[str, Any]:
         # Explicit operator cleanup has a bounded four-minute maintenance budget.
@@ -580,6 +585,24 @@ class SignozTraceProvider:
         return query_trace_page(self, query)
 
     def query_traces(self, query: TraceListQuery) -> dict[str, Any]:
+        from .trace_recovery import recover_list, supports_recovery
+        from .session_recovery import SessionRecoveryUnavailable
+        from .query_control import query_mode
+        frozen = replace(query, query_params=self._freeze_window_params(query))
+        try:
+            return self._query_traces(frozen)
+        except TraceQueryServiceError as exc:
+            if (exc.code != 3036 or query_mode() == "raw" or request_byte_budget_exhausted()
+                    or not supports_recovery(frozen.query_params)):
+                raise
+            try:
+                result = recover_list(self, frozen)
+            except SessionRecoveryUnavailable:
+                raise exc from None
+            result["meta"]["readModel"] = {"mode": query_mode(), "state": "fallback", "reason": "window_capacity"}
+            return result
+
+    def _query_traces(self, query: TraceListQuery) -> dict[str, Any]:
         from .read_model import query_read_model
         from .query_control import query_mode
         mode = query_mode()
