@@ -3,6 +3,19 @@
 This local source validation addresses [#299](https://github.com/antgroup/ai-vision/issues/299).
 It uses synthetic data, not the reporter's deployment or private telemetry.
 
+## What succeeds and what remains protected
+
+| Scenario | Final API outcome | Expected visible result |
+| --- | --- | --- |
+| The 40-Trace fixture, including the 360-Span / 23.55 MiB Trace | Success after automatic Span-stream recovery | A populated list, 40 total Traces, and input/output previews; no capacity error |
+| A query that still exceeds a record, stream or cumulative byte budget | HTTP 413 / 3036 | The capacity message asks the user to shorten the time range |
+| More concurrent queries than the admitted slots | HTTP 429 / 3037, `Retry-After: 1` | After one automatic retry, the existing load-error message and Retry button; retry succeeds once capacity is available |
+
+The first row is the behavior fixed by this change. The two error states below
+are deliberately injected browser protection cases, not the outcome of querying
+the repaired 23.55 MiB fixture. Byte capacity and concurrent admission are
+different protections; the 8-worker stress results exercise the latter.
+
 ## Cause and previous fixes
 
 The list fallback asks `/api/v1/ai-vision/traces/page` for complete Span contents
@@ -151,14 +164,76 @@ as `trace_recovery_failures_test.go` in the companion SigNoz change.
 
 ## Browser evidence
 
-These screenshots show the shared Trace list's generic capacity message with
-fixture API responses, not the real SQL stress fixture or original deployment.
-The existing browser scenario uses a Langfuse-labelled Agent to exercise the
-shared native Trace list. The query-capacity copy applies to OpenCode as well.
+### A. Normal result: the large Trace is visible
 
-![English capacity message at 1440 px](evidence/trace-list-capacity-20261211/trace-query-capacity-en-US.png)
+The frontend renders a captured response from the real SeekDB fixture through
+the SigNoz HTTP handlers and Django provider. The response was replayed for
+these browser screenshots; browser authentication/configuration remain fixtures.
+This is not a browser connected to the original deployment.
 
-![Chinese capacity message at 390 px](evidence/trace-list-capacity-20261211/trace-query-capacity-zh-CN.png)
+The UI shows **40 total Traces**, the first row has **360 Spans**, and
+**Show inputs and outputs is enabled**. The response contains 20 rows and the
+test verifies `complete=true`, `singleSnapshot=true`,
+`queryMode=streamed_trace_recovery` and a truncated input preview. The synthetic
+message text and usage-overlap badges come from the fixture.
+
+![Recovered OpenCode list, English](evidence/trace-list-capacity-20261211/recovered-list-en-US.png)
+
+![Recovered OpenCode list, Chinese](evidence/trace-list-capacity-20261211/recovered-list-zh-CN.png)
+
+The [captured 20-row response](evidence/trace-list-capacity-20261211/recovered-page-20.json)
+and [five-row response](evidence/trace-list-capacity-20261211/recovered-page-5.json)
+are unmodified provider results using the frontend's list fields plus
+`ioPreview`. The earlier response-size measurements used the smaller field
+selection in the functional/stress test. See the
+[capture log](evidence/trace-list-capacity-20261211/capture.log).
+
+### B. Byte-budget protection: HTTP 413 / 3036
+
+This negative browser case injects HTTP 413 / 3036. It demonstrates the message
+when recovery cannot fit within the remaining limits, such as an individually
+oversized Span or an exhausted total byte budget. It does **not** show the
+normal large-Trace fixture failing. The page uses time ordering, shows no
+partial rows and does not automatically retry. The Go/Python regressions test
+the actual record and cumulative-byte rejection separately.
+
+![Injected byte-capacity protection, English](evidence/trace-list-capacity-20261211/byte-capacity-en-US.png)
+
+[Chinese byte-capacity screenshot](evidence/trace-list-capacity-20261211/byte-capacity-zh-CN.png).
+
+### C. Concurrent admission: HTTP 429 / 3037
+
+This negative browser case injects HTTP 429 / 3037 with `Retry-After: 1`.
+After one automatic retry, the current UI displays its generic load-error
+message and a **Retry** button; it does not have dedicated busy wording.
+The test then restores the successful captured response, clicks **Retry** and
+verifies that all 20 rows, including the 360-Span Trace, reappear. The real
+8-worker stress test separately verifies server-side rejection and slot reuse.
+
+![Injected concurrent admission protection, English](evidence/trace-list-capacity-20261211/concurrency-busy-en-US.png)
+
+[Chinese concurrent-admission screenshot](evidence/trace-list-capacity-20261211/concurrency-busy-zh-CN.png).
+
+Both English and Chinese browser sequences passed; the
+[state-test log](evidence/trace-list-capacity-20261211/browser-states.log) records
+the run of `nativeTraceCapacityRecovery.spec.ts`. The earlier generic-copy
+screenshots remain as historical fixture evidence, not the primary fix result.
+
+### Capture and replay
+
+The [capture helper](evidence/trace-list-capacity-20261211/capture-recovery.py)
+creates a temporary Go test overlay, adding only response export to the real SQL
+fixture. It leaves the SigNoz checkout unchanged:
+
+```sh
+python3 docs/testing/evidence/trace-list-capacity-20261211/capture-recovery.py \
+  '<SigNoz checkout>' '<temporary output directory>'
+```
+
+Pass the resulting `overlay.json` via `go test -overlay ...` to the short
+functional command below. Copy the exported JSON into this evidence directory,
+then run `nativeTraceCapacityRecovery.spec.ts` against the fixture frontend build.
+The recorded successful responses do not contain the raw 23.55 MiB telemetry.
 
 The [backend log](evidence/trace-list-capacity-20261211/backend-regression.log),
 [SigNoz log](evidence/trace-list-capacity-20261211/signoz.log),

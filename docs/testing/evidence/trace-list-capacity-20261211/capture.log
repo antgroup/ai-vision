@@ -1,0 +1,12 @@
+=== RUN   TestOceanBaseLargeTraceListRecovery
+    trace_recovery_integration_test.go:124: recovery HTTP requests: 5
+    trace_recovery_integration_test.go:125: 40 Traces / 1261 Spans / 5 Sessions; largest encoded attributes 23.55 MiB
+        INFO 2026-12-11 23:02:47,182 cache [trace_id=- span_id=-] Cache signals connected for: ['AgentTypeConfig', 'DataSource', 'AgentDashboardPanel'] (initial version=0)
+        {"limit": 20, "total": 40, "rows": 20, "responseBytes": 27985, "seconds": 0.639}
+        {"limit": 5, "total": 40, "rows": 5, "responseBytes": 7569, "seconds": 0.556}
+        global Token ordering, filtering and facets: passed
+        Captured real provider response: recovered-page-20.json
+        Captured real provider response: recovered-page-5.json
+--- PASS: TestOceanBaseLargeTraceListRecovery (13.42s)
+PASS
+ok  	github.com/SigNoz/signoz/pkg/modules/aivision	16.555s
