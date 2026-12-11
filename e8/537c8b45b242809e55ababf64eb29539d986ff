@@ -1,0 +1,71 @@
+deploy/all-in-one/smoke.py
+  s_28c4d7a852f39f::t_d8ccc03879cfc9 90,123,133-134,189,196-200,414,420-421,510,515-520,526-528,535-538
+  s_28c4d7a852f39f::t_abfa0264e0330f 423-425,477,530-534
+scripts/ci/dockerhub_mirror.py
+  s_28c4d7a852f39f::t_6a6d1454d44388 22,198
+  s_28c4d7a852f39f::t_7f2571abe90988 49,51-52
+  s_28c4d7a852f39f::t_3aa4240c388040 1-21,23-48,50,53-197,199-220
+scripts/ci/test_dockerhub_mirror.py
+  s_28c4d7a852f39f::t_59c6df4926a9ea 1-30,32-52,54-114
+  s_28c4d7a852f39f::t_6a6d1454d44388 31,53
+.github/workflows/dockerhub-mirror.yml
+  s_28c4d7a852f39f::t_d8ccc03879cfc9 1-14,16-36,39-87,89-96,98-104,107-109,113-145,147-164,167-184,186-204
+  s_28c4d7a852f39f::t_5c401a5a5d5c16 110-112
+  s_28c4d7a852f39f::t_6a6d1454d44388 15,37-38,88,97,105-106,146,165-166,185
+docs/deployment/zh-CN/dev-image-release.md
+  s_28c4d7a852f39f::t_fa0925d6bf9247 3-4
+deploy/all-in-one/install-all-in-one.py
+  s_28c4d7a852f39f::t_6a6d1454d44388 26,592,594,612,626,692,722-723
+  s_28c4d7a852f39f::t_f0520a295f11e1 690-691
+  s_28c4d7a852f39f::t_9e170ef5656a45 593,595-596,613-625,627-633,693,720-721
+docs/deployment/en/dockerhub-mirror.md
+  s_28c4d7a852f39f::t_f0520a295f11e1 71-74
+  s_28c4d7a852f39f::t_6a6d1454d44388 14
+  s_28c4d7a852f39f::t_17b77286f6cd52 1-13,15-52,58-70,75-96
+  s_28c4d7a852f39f::t_abfa0264e0330f 53-55
+  s_28c4d7a852f39f::t_5c401a5a5d5c16 56-57
+deploy/scripts/image_source.py
+  s_28c4d7a852f39f::t_9e170ef5656a45 1-4,6-8,11-13,17-25,27-35,37-49,51-52,75-80,83-88,93-103
+  s_28c4d7a852f39f::t_6a6d1454d44388 14,26,36,50,81
+  s_28c4d7a852f39f::t_abfa0264e0330f 5,9-10,15-16,53-74,82,89-92
+docs/deployment/en/dev-image-release.md
+  s_28c4d7a852f39f::t_17b77286f6cd52 3-5
+deploy/AGENTS.md
+  s_28c4d7a852f39f::t_17b77286f6cd52 19-23
+scripts/ci/test_prepare_platform_disk.py
+  s_28c4d7a852f39f::t_5c401a5a5d5c16 206,231
+docs/deployment/zh-CN/dockerhub-mirror.md
+  s_28c4d7a852f39f::t_fa0925d6bf9247 13
+  s_28c4d7a852f39f::t_17b77286f6cd52 1-12,14-40,43-52,56-74
+  s_28c4d7a852f39f::t_abfa0264e0330f 41-42
+  s_28c4d7a852f39f::t_f0520a295f11e1 53-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e8537c8b45b242809e55ababf64eb29539d986ff",
+  "prompts": {},
+  "sessions": {
+    "s_28c4d7a852f39f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26566-0892-7cf2-958e-d6323d4bfc9e",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_17b77286f6cd52": 5,
+    "t_3aa4240c388040": 2,
+    "t_59c6df4926a9ea": 3,
+    "t_5c401a5a5d5c16": 6,
+    "t_6a6d1454d44388": 6,
+    "t_7f2571abe90988": 4,
+    "t_9e170ef5656a45": 2,
+    "t_abfa0264e0330f": 6,
+    "t_d8ccc03879cfc9": 3,
+    "t_f0520a295f11e1": 6,
+    "t_fa0925d6bf9247": 6
+  }
+}
