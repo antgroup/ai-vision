@@ -13,7 +13,11 @@ const sample = JSON.parse(
   )
 )
 
-async function preparationPage(page: Page, language = "en-US") {
+async function preparationPage(
+  page: Page,
+  language = "en-US",
+  options: { query?: Record<string, string>; navigate?: boolean } = {}
+) {
   await page.clock.install()
   await prepare(page, language)
   await mcpPage(page, { navigate: false })
@@ -86,11 +90,13 @@ async function preparationPage(page: Page, language = "en-US") {
     agent_uuid: "agent",
     from: "2026-12-11T00:00:00.000Z",
     to: "2026-12-11T00:01:00.000Z",
+    ...options.query,
   })
   const label = (key: string) => uiText(language, key)
   const rows = page.getByRole("row").filter({ hasText: "fixture" })
-  await page.goto(`/trace?${query}`)
-  return { state, requests, ioRequests, detailRequests, rows, label }
+  const url = `/trace?${query}`
+  if (options.navigate !== false) await page.goto(url)
+  return { state, requests, ioRequests, detailRequests, rows, label, url }
 }
 
 for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
@@ -197,4 +203,120 @@ test("changing the Trace filter cancels pending preparation retries", async ({
   await expect(
     page.getByText(label("traceLabels.listPreparing"), { exact: true })
   ).toHaveCount(0)
+})
+
+test("prepared pagination and filter changes retain scope and discard an in-flight older list", async ({
+  page,
+}) => {
+  const { ioRequests, detailRequests, rows, label, url } =
+    await preparationPage(page, "en-US", {
+      navigate: false,
+      query: { env: "prod", min_duration_ms: "1000" },
+    })
+  const requests: Record<string, unknown>[] = []
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let delayPageTwo = false
+  const target = sample.data[0].trace_id
+  const endpoint = "**/signoz/traces/list"
+  // Reuse captured bounded summaries, with distinct names to identify which
+  // fixture response the real list displays. This is an interaction test.
+  await page.route(endpoint, async (route) => {
+    const params = route.request().postDataJSON()
+    requests.push(params)
+    const filtered = params.keyword === target
+    const delayed = delayPageTwo && params.page === 2 && !filtered
+    const result = structuredClone(sample)
+    result.meta.page = params.page
+    if (filtered) {
+      result.data = result.data.slice(0, 1)
+      result.meta.totalItems = 1
+      result.meta.totalPages = 1
+    }
+    const name = filtered
+      ? "filtered fixture"
+      : delayed
+        ? "stale fixture"
+        : `page ${params.page} fixture`
+    for (const row of result.data) row.name = name
+    if (delayed) {
+      started.resolve()
+      await release.promise
+    }
+    await route.fulfill({ json: { code: 0, data: result } })
+  })
+  const noDetailReads = () => {
+    expect(ioRequests).toEqual([])
+    expect(detailRequests).toEqual([])
+  }
+  try {
+    await page.goto(url)
+    await expect(rows).toHaveCount(20)
+    await expect(rows.first()).toContainText("page 1 fixture")
+    const first = requests[0]
+    expect(first).toMatchObject({
+      page: 1,
+      limit: 20,
+      agent_uuid: "agent",
+      from: "2026-12-11T00:00:00.000Z",
+      to: "2026-12-11T00:01:00.000Z",
+      filters: expect.arrayContaining([
+        { field: "environment", op: "=", value: "prod" },
+        { field: "duration_ms", op: ">=", value: 1000 },
+      ]),
+    })
+    noDetailReads()
+    const pagination = page.getByRole("navigation", {
+      name: label("dashboard.selectPage"),
+    })
+    await pagination
+      .getByRole("link", { name: label("common.next"), exact: true })
+      .click()
+    await expect(rows.first()).toContainText("page 2 fixture")
+    expect(requests[1]).toEqual({ ...first, page: 2 })
+    noDetailReads()
+
+    delayPageTwo = true
+    await page
+      .getByRole("button", { name: label("common.refresh"), exact: true })
+      .click()
+    await started.promise
+    expect(requests[2]).toEqual(requests[1])
+    const search = page.getByRole("textbox", {
+      name: label("traceSearch.types.traceId"),
+      exact: true,
+    })
+    await search.fill(target)
+    await search.press("Enter")
+    await expect(rows).toHaveCount(1)
+    await expect(rows.first()).toContainText("filtered fixture")
+    expect(requests[3]).toEqual({ ...first, keyword: target, page: 1 })
+    await expect(
+      pagination.getByRole("link", {
+        name: label("common.page").replace("{{page}}", "1"),
+        exact: true,
+      })
+    ).toHaveAttribute("aria-current", "page")
+    noDetailReads()
+
+    // Logical cancellation must discard the old result even though its HTTP
+    // response still drains to release the shared native-query slot.
+    const drained = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/signoz/traces/list") &&
+        response.request().postDataJSON().page === 2
+    )
+    release.resolve()
+    await (await drained).finished()
+    await page.clock.fastForward(10_000)
+    await expect(rows).toHaveCount(1)
+    await expect(rows.first()).toContainText("filtered fixture")
+    await expect(page.getByText("stale fixture", { exact: true })).toHaveCount(
+      0
+    )
+    expect(requests).toHaveLength(4)
+    noDetailReads()
+  } finally {
+    release.resolve()
+  }
 })

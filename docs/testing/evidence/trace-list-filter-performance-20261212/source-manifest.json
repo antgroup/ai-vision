@@ -1,0 +1,63 @@
+{
+  "ai-vision": {
+    "baseline": "9be8608de4fa2a76814ae6a5aa4402926c0548ad",
+    "head_at_sql_test": "8fa87f49a0276f10cbee4401c8b1de5010186335",
+    "files": {
+      "ai-vision/aivision-py-be/apps/core/query/errors.py": "b606b5c10dee5166749b957bab6dc945137307893d138ac8390caceb1ccc3129",
+      "ai-vision/aivision-py-be/apps/core/tests/test_diagnosis_input_purpose.py": "78deea19c845c27b37a7dbcfba55867db6b4cda62fb8eea9bccad89d22675b26",
+      "ai-vision/aivision-py-be/apps/core/tests/test_managed_queries.py": "ee085ceaf4974cbc064849a33ea3431dfde19f21fb0b363473c3eebc09e31b68",
+      "ai-vision/aivision-py-be/apps/core/tests/test_native_list_preparation.py": "3c2652dd968a61193f2754d58c7158c267dfd9012710679a5d43b3a548c99f7e",
+      "ai-vision/aivision-py-be/apps/core/tests/test_native_read_model.py": "0eacaffe1f04f9b333a341de5c3c739dfec49aff7e2770231fe5795bfb9d262b",
+      "ai-vision/aivision-py-be/apps/core/tests/test_native_trace_facets.py": "add36211a9334226d512ae3abf846c16cde4e4e6eedb97bd13f9c993b676e950",
+      "ai-vision/aivision-py-be/apps/core/tests/test_native_trace_pagination.py": "e1f34af6feab6e836689f74f97bfab9f2fec964dbbd8663a34c11663b32291e5",
+      "ai-vision/aivision-py-be/apps/core/tests/test_native_user_identity.py": "78e3bbb5b9cdafacfcc30b16d96e53647003e86ba4ef7356cef47d7a0670ed48",
+      "ai-vision/aivision-py-be/apps/core/tests/test_openapi_trace.py": "1586159878b339e0221cd5b64af47b9df2eb31867aac96b67d9c268d9f852f7d",
+      "ai-vision/aivision-py-be/apps/core/tests/test_signoz_trace_provider.py": "f296c000cfc125726c86ff0e592e86795e7e9b505264b35575430ce9d172fc8f",
+      "ai-vision/aivision-py-be/apps/core/tests/test_v2_query.py": "a895ceb5efeba2d66e6ccf0b1901b42a34e48217868dee1b3421b99739638415",
+      "ai-vision/aivision-py-be/apps/core/trace_query/signoz/list_preparation.py": "04f15898b7090b9bc5df4fcbdf7365d68d941176d95dc229a6752eebbc41d20b",
+      "ai-vision/aivision-py-be/apps/core/trace_query/signoz/managed_projection.py": "6dd5614644db1937e9d12bec5da8def78eff5b72a12f8684ed851c025db35da9",
+      "ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py": "e217d7cbe1127ed187ac6f10ee99ed499ba3359d65c0fb0743f2d2e6655e8a7f",
+      "ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py": "ec1349e67f7abaed0077d93733f89d3a21ce35cbe82c0b4cf26b2d97ceaf517b",
+      "ai-vision/aivision-py-be/apps/core/trace_query/types.py": "7084780db06bff1f23f4f722ab1313207f8ea1fc02ae1577c2586aae47327d5d",
+      "ai-vision/aivision-py-be/apps/core/views/trace_handlers.py": "49731fdf825d1f52a6c58124c8377e7a8ca4f479af3a609db73bd70d13468018",
+      "ai-vision/aivision-py-be/apps/core/views/v2_query.py": "bb7f235197a3bfdae6b0479a43e6080cc6ff4336b1ab92fc33069d1a0bcd2142",
+      "ai-vision/vfe/src/i18n/locales/en-US.json": "4f75bab86c252a7c575e15afe3bc1b7a9d146d575f51c3db19653e2954f4fc5b",
+      "ai-vision/vfe/src/i18n/locales/ja-JP.json": "53afbbce7565563514f51fdcced01fe95fba01aa5474f2fd0d08a651161ce6b4",
+      "ai-vision/vfe/src/i18n/locales/zh-CN.json": "26f2e1d44c05a32ec4edde58e24066892cc0a6d3c9a73dfeb2b1c502eebca661",
+      "ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx": "d555b9f3178767763ab380ba82739eae91ee46bdf500c5856d652d7a733532ce",
+      "ai-vision/vfe/tests/e2e/nativeTraceCapacityRecovery.spec.ts": "2a0c71075f8e686c541f0bf058efe0981f0404d0d2400388185b1a96a0d42d1f",
+      "ai-vision/vfe/tests/e2e/nativeTracePreparation.spec.ts": "579e447bdafe1a33bf05ca579ae04c88fd457659b66252c9971aa9106aa9c6aa",
+      "ai-vision/vfe/tests/e2e/nativeTraceTokenSort.spec.ts": "b9e6dedfb9cd8e2d9ae447c83d3b16f55354ef5eea8bffbdc23a3f214a9b0896",
+      "aivision-cli/internal/cli/trace_preparation_test.go": "e8bf2430f881d9b8f6ee34a3a0bab87d331344c5c6a444229fbe524053e426ef",
+      "aivision-cli/internal/query/client.go": "93d87a9871ddb175ea66abbfe8446e6c2d2bba136028be1fc3fe6f637b0a116a",
+      "aivision-cli/internal/query/preparation.go": "935f6cc630aff62bfa3052c28fee67db755a838778927f2f8a76a17abf8fc359",
+      "aivision-cli/internal/query/preparation_test.go": "5c7f61e616797d3f7809fd612390268f7ab67824f4efa6563dfe74f43d70715d"
+    }
+  },
+  "signoz": {
+    "baseline": "541454b1892598a60fb468052d94271f2ff9b2f5",
+    "head_at_sql_test": "bd2175aa49c654fb8eb24ec8af47b4793d6fc894",
+    "files": {
+      "pkg/apiserver/signozapiserver/aivision.go": "5deba5b4ba404ec024f8cc0d8f0fd80bec00f0105608ce58c316e13ba2df99c6",
+      "pkg/apiserver/signozapiserver/aivision_source_page_test.go": "351216661505323241cf30d601c05c252ed2b4cb8cce9e2246c5f8d22c5d96cc",
+      "pkg/ingest/ingest.go": "e20c0cb75828c9dc89a183a0daf13dcd747ed0e07b9a557e3bd4919f64f291ee",
+      "pkg/ingest/trace_list_preparation.go": "b3e0b462eeb1f3c69846cb3e16045d720edb27674755e2ea8b3e1e13604fee2e",
+      "pkg/modules/aivision/read_model.go": "f93e501e3490ccc1704dad6f7ec74e7a43cf77016ebb46c8725a8ea17a565774",
+      "pkg/modules/aivision/read_model_capabilities_test.go": "58393123e0a9f81c358dc6bd8389646d1c41ccb7c9ce2df406fb8ca2491289a1",
+      "pkg/modules/aivision/testdata/trace_list_filter_probe.py": "175c7bea8b32a3ab87da50308d9c718304d0e4b2c1e3934c46a2db62b5ad4b9a",
+      "pkg/modules/aivision/testdata/trace_list_preparation_probe.py": "f2f5a607177afb24fc650ddcb5907c8de6ce337c76c60f87c11104ccae745808",
+      "pkg/modules/aivision/trace_list_preparation_integration_test.go": "655a0e91ca47de9ffe4e5b69cb0c1836876b04688fdff9494ed003ab4d562fd9",
+      "pkg/modules/aivision/trace_list_prepared.go": "cb1e8d075484e2f2aecca71644f4b39b7bef170a2873d4d2f229d2545a23c720",
+      "pkg/modules/aivision/trace_list_prepared_test.go": "ef1006cea4b37408e116ec645853fb5167d7881793ff715a3cc4391d38fda694",
+      "pkg/telemetrystore/oceanbasetelemetrystore/projection_lifecycle_test.go": "a3ab056ed1a880434de02e92f488c288bbb86e938bc4c589b90addc9e219e5ec",
+      "pkg/telemetrystore/oceanbasetelemetrystore/provider.go": "82e939a4e0ae7247654900cdece1833fb45840cbbf137814ec9d78c3d3e68ad1"
+    }
+  },
+  "note": "The AI Vision browser regression was tested from the working tree; its hash is included. Production AI Vision bytes remain at 8fa87f49. SQL metrics use the committed SigNoz head and the actual production providers.",
+  "earlier_16_case_confirmation": {
+    "ai-vision": "8fa87f49a0276f10cbee4401c8b1de5010186335",
+    "signoz": "92e3c1c661afa8c516267933aa7755d99ab769d5",
+    "helper_sha256": "e937e6dd741688acf957c7a57753a39345ca9bfcd4139dc5f6c140be2b98732a",
+    "log": "filter-16-confirmation.log"
+  }
+}

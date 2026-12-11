@@ -2,6 +2,8 @@
 
 Local source validation for [AI Vision #299](https://github.com/antgroup/ai-vision/issues/299), paired with [AI Vision #301](https://github.com/antgroup/ai-vision/pull/301) and [SigNoz #33](https://github.com/ob-labs/signoz/pull/33). Synthetic telemetry; the reporter's exact deployed revision and original environment remain unknown.
 
+The [CI and filter-performance follow-up](trace-list-filter-performance-20261212.md) records the later CI fixes, metadata-filter regression, actual UI request shapes and final filter measurements. The measurements and screenshots on this page retain their original tested pair: AI Vision `33206e96de5da2bdc3cbe9cc9acbbc52a376f190` and SigNoz `b78edf1819f4c2ff73fe1ab587b64e461854f429`.
+
 ## Result and the pagination gap
 
 Both ordinary paths now return a page of summaries and at most 1,024 Unicode characters per IO preview field. A ready canonical index serves the page directly. Its fallback prepares query-bound summaries in a background process and then reads the selected summary page. List rendering does not fetch full Trace details; opening a Trace uses the existing detail/selected-IO endpoints.
@@ -79,7 +81,7 @@ To insert the single 20 MiB source value, the **isolated fixture database's** SQ
 
 Data includes the original 40 Traces / 1,261 Spans / 5 Sessions, a 360-Span / 23.55 MiB Trace, a >20 MiB single-Span input with a unique tail match, a Trace crossing the selected boundary, another Agent in the same Space, and another Space. An additional 2,100 Traces each carry a 256 KiB input over 14 days. The selected wide query has **2,142 Traces**, the physical scope has **2,143 candidates**, and measured source footprint is **592.94 MiB** (selected source columns plus the existing per-Span allowance).
 
-Final measurements are recorded in [the paired SQL/stress log](evidence/trace-summary-pagination-20261212/stress.log). The source identity is recorded by [SHA-256 manifest](evidence/trace-summary-pagination-20261212/source-manifest.json); it lists tested implementations, not generated docs or screenshots.
+Measurements for that original pair are recorded in [the paired SQL/stress log](evidence/trace-summary-pagination-20261212/stress.log). The source identity is recorded by [SHA-256 manifest](evidence/trace-summary-pagination-20261212/source-manifest.json); it lists tested implementations, not generated docs or screenshots.
 
 | Phase | Result | Transfer / time / memory |
 | --- | --- | --- |
