@@ -1,20 +1,19 @@
 aivision-cli/README.md
-  s_045c954dc08e15::t_20467fa2389845 835-838,844-888,905-912,915-918
-aivision-cli/internal/cli/install-prepared-cli.sh
-  s_045c954dc08e15::t_20467fa2389845 1-42
-aivision-cli/internal/cli/release.go
-  s_045c954dc08e15::t_20467fa2389845 10,30-32,44,53,108,112-113,127,172-177,180-181,184-185,189-195,266,297
+  s_045c954dc08e15::t_c8dfcb8d88d679 835-838,844-888,905-912,915-918
 aivision-cli/internal/cli/commands.go
-  s_045c954dc08e15::t_20467fa2389845 299-302,304
+  s_045c954dc08e15::t_8ce40555ea980b 299-302,304
+aivision-cli/internal/cli/install-prepared-cli.sh
+  s_045c954dc08e15::t_80d0bc19313839 1-42
+aivision-cli/internal/cli/release.go
+  s_045c954dc08e15::t_62137000142ada 10,30-32,44,53,108,112-113,127,172-177,180-181,184-185,189-195,266,297
 aivision-cli/internal/cli/release_test.go
-  s_045c954dc08e15::t_20467fa2389845 10-11,16,21-23,108-119,122-123,135,162-170,178-284
-  s_045c954dc08e15::t_ced44088679939 285
+  s_045c954dc08e15::t_b9ddb10975a6a1 10-11,16,21-23,108-119,122-123,135,162-170,178-285
 aivision-cli/internal/cli/release_vars.go
-  s_045c954dc08e15::t_20467fa2389845 1-102
+  s_045c954dc08e15::t_8b90f62264b4d5 1-102
 ---
 {
   "schema_version": "authorship/3.0.0",
-  "git_ai_version": "1.7.5",
+  "git_ai_version": "1.7.8",
   "base_commit_sha": "558b831c04e40213e6be8b0eb5eaf61c9aa6f587",
   "prompts": {},
   "sessions": {
