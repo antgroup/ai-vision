@@ -269,44 +269,67 @@ class SnapshotWindowTests(SimpleTestCase):
 
         SigNoz reports ``diagnosis_output_exclusion_limit`` when the window would
         exclude more than 10,000 traces. That is not a rejection of the scope: the
-        compact page still classifies output-only groups in SQL.
+        compact page still classifies output-only groups in SQL. The facet request
+        may use that page only when the page proves canonical facet semantics.
         """
-        from apps.core.trace_query.native_query import AGENT_TRACE_LIST_PURPOSE, NativeTraceWindow
+        from apps.core.trace_query.native_query import (
+            AGENT_TRACE_LIST_PURPOSE, ENVIRONMENT_SEMANTICS, USER_IDENTITY_SEMANTICS,
+        )
+        from apps.core.trace_query.signoz.pagination import CONTRACT as PAGE_CONTRACT
         from apps.core.trace_query.types import TraceQueryServiceError
 
-        def detail(identifier):
+        def detail(identifier, start_ns):
             result = deepcopy(self.detail)
             span = result['spans'][0]
             result['traceId'] = span['trace_id'] = identifier
             span['name'] = 'run'
+            span['start_time_unix_nano'] = str(start_ns)
             span['resource_attributes'].update({'ant.agent.env': 'prod', 'ant.agent.scene': 'workshop'})
+            result['spanCount'] = len(result['spans'])
             return result
 
-        executions = [detail('exec-a'), detail('exec-b')]
+        executions = [detail('exec-a', 1790980000000000000 + 8 * 10 ** 12),
+                      detail('exec-b', 1790980000000000000 + 2 * 10 ** 12)]
         query = TraceListQuery(self.space, None, {
             **self.query.query_params, 'purpose': AGENT_TRACE_LIST_PURPOSE,
             'filters': [{'field': 'resource.attributes.ant.agent.scene', 'op': '=', 'value': 'workshop'}],
         })
-        self.client.get.return_value = {'supported': False, 'reason': 'diagnosis_output_exclusion_limit'}
 
-        def page(request):
-            window = NativeTraceWindow(executions, project_id='space', include_previews=True)
-            listed = window.list(request.query_params)
-            return {**listed, 'facets': window.facets(request.query_params)}
+        def page_payload(*, canonical):
+            meta = {
+                'contract': PAGE_CONTRACT, 'complete': True, 'purpose': AGENT_TRACE_LIST_PURPOSE,
+                'page': 1, 'limit': 20, 'totalItems': len(executions), 'totalPages': 1,
+                'from': self.query.get_param('from'), 'to': self.query.get_param('to'),
+                'space_id': 'space', 'agent_product': 'stored-product', 'user': '', 'agent_uuid': 'agent-a',
+            }
+            if canonical:
+                meta.update(environmentSemantics=ENVIRONMENT_SEMANTICS,
+                            userIdentitySemantics=USER_IDENTITY_SEMANTICS)
+            return {'supported': True, 'data': executions, 'meta': meta, 'facets': {
+                'env': [{'value': 'prod', 'count': len(executions)}], 'scene': [], 'username': [], 'tags': []}}
 
-        with patch.object(self.provider, '_query_trace_page', side_effect=page):
-            listed = self.provider.query_traces(query)
-            facets = self.provider.list_facets(query)
+        state = {'canonical': True}
+
+        def storage(path, *, params=None, **kwargs):
+            if path.endswith('/api/v1/ai-vision/traces/page'):
+                return page_payload(canonical=state['canonical'])
+            return {'supported': False, 'reason': 'diagnosis_output_exclusion_limit'}
+
+        self.client.get.side_effect = storage
+        listed = self.provider.query_traces(query)
+        facets = self.provider.list_facets(query)
         self.assertEqual({row['trace_id'] for row in listed['data']}, {'exec-a', 'exec-b'})
         self.assertEqual(facets['data']['env'], [{'value': 'prod', 'count': 2}])
         self.assertEqual(facets['meta']['totalItems'], 2)
         self.assertEqual(facets['meta']['readModel']['reason'], 'diagnosis_output_exclusion_limit')
+        self.assertTrue(facets['meta']['environmentFacetsComplete'])
 
-        # Without a scoped page the capacity error surfaces rather than a count
-        # that includes diagnosis outputs the list does not show.
-        with patch.object(self.provider, '_query_trace_page', return_value=None):
-            with self.assertRaises(TraceQueryServiceError) as error:
-                self.provider.list_facets(query)
+        # The real SigNoz page metadata declares no canonical facet semantics.
+        # Counting that page would return facets the client rejects, so the
+        # capacity error has to surface instead.
+        state['canonical'] = False
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.provider.list_facets(query)
         self.assertEqual(error.exception.code, 3036)
 
     def test_agent_trace_facets_accept_scoped_hybrid_with_stale_projection(self):

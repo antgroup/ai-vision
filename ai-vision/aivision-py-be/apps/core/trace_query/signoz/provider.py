@@ -703,6 +703,7 @@ class SignozTraceProvider:
     def _list_facets_auto(self, frozen: TraceListQuery, mode: str) -> dict[str, Any]:
         from .read_model import facet_result, query_read_model
         from .query_control import AgentTraceListScopeCapacity
+        from ..native_query import ENVIRONMENT_SEMANTICS, USER_IDENTITY_SEMANTICS
         witness = TraceListQuery(frozen.space, frozen.user,
             {**frozen.query_params, "page": 1, "limit": 1, "fields": ["trace_id"]})
         candidate, diagnostic = query_read_model(self, witness)
@@ -716,10 +717,17 @@ class SignozTraceProvider:
             result = self._list_facets_legacy(frozen)
         except AgentTraceListScopeCapacity as exc:
             # A compatible backend cannot exclude this window's outputs from a
-            # snapshot, but its page still classifies them in SQL. Counting the
-            # visible rows matters more than the window shape.
+            # snapshot, but its page still classifies them in SQL. The facet
+            # endpoint needs canonical semantics, so a page that only carries raw
+            # counts cannot stand in for the declined window.
             page = self._query_trace_page(frozen)
-            if page is None or not isinstance(page.get("facets"), dict):
+            meta = page.get("meta") if isinstance(page, dict) else None
+            if (not isinstance(meta, dict) or meta.get("complete") is not True
+                    or meta.get("environmentFacetsComplete") is not True
+                    or meta.get("environmentSemantics") != ENVIRONMENT_SEMANTICS
+                    or meta.get("userIdentityFacetsComplete") is not True
+                    or meta.get("userIdentitySemantics") != USER_IDENTITY_SEMANTICS
+                    or "env" not in page.get("facets", {})):
                 raise
             return self._facet_result_from_page(page, mode, exc.reason)
         result["meta"]["readModel"] = {"mode": mode, **diagnostic}
