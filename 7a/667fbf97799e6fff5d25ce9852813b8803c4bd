@@ -1,11 +1,11 @@
-aivision-cli/internal/cli/release_test.go
-  s_045c954dc08e15::t_3ee228e230d081 31-61,85-88,91,115-117
 aivision-cli/internal/cli/release.go
-  s_045c954dc08e15::t_3ee228e230d081 29-33,57,60-65,121
+  s_045c954dc08e15::t_0c720858af7009 29-33,57,60-65,121
+aivision-cli/internal/cli/release_test.go
+  s_045c954dc08e15::t_21061f1ba14c97 31-61,85-88,91,115-117
 ---
 {
   "schema_version": "authorship/3.0.0",
-  "git_ai_version": "1.7.5",
+  "git_ai_version": "1.7.8",
   "base_commit_sha": "7a667fbf97799e6fff5d25ce9852813b8803c4bd",
   "prompts": {},
   "sessions": {
@@ -13,7 +13,7 @@ aivision-cli/internal/cli/release.go
       "agent_id": {
         "tool": "codex",
         "id": "01a23493-869f-72e2-b2f4-ff8dcb900663",
-        "model": "gpt-6.2-sol"
+        "model": "gpt-6.2-astra"
       },
       "human_author": "Haili Zhang <haili.zhang@outlook.com>"
     }
