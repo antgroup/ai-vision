@@ -1,5 +1,7 @@
 # 开发构建与版本发布验证
 
+手动同步 v0.7.1 和用 Docker Hub 镜像冒烟，请参阅 [Docker Hub 镜像同步](dockerhub-mirror.md)。
+
 [部署文档](../README.md) · 简体中文 | [English](../en/dev-image-release.md)
 
 [`Release images`](../../../.github/workflows/release-images.yml) 构建并验收固定的产品候选版。手动运行默认 **`publish=false`**，保留可审阅的制品和验收记录，不创建产品 Release，也不移动滚动标签。标准公开渠道使用源码兼容的服务镜像和普通 CLI，GitHub 仓库为 `antgroup/ai-vision`。当前产品目标为 `0.6.1`，实际可下载版本以 Releases 页面为准。

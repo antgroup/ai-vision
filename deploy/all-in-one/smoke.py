@@ -87,7 +87,7 @@ def file_at(directory, name):
     return member
 
 
-def read_candidate(directory, architecture, source_sha, build_id):
+def read_candidate(directory, architecture, source_sha, build_id, *, registry=False):
     manifest_path = file_at(directory, MANIFESTS[architecture])
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     identity = manifest["source_candidate"]
@@ -120,7 +120,7 @@ def read_candidate(directory, architecture, source_sha, build_id):
     for name in (manifest_path.name, "release-manifest.json", *HELPERS):
         require(entries.get(name) == digest_file(file_at(directory, name)),
                 f"Candidate checksum mismatch for {name}.")
-    require(entries["sample-trace.py"] == digest_file(Path(__file__).with_name("sample_trace.py")),
+    require(registry or entries["sample-trace.py"] == digest_file(Path(__file__).with_name("sample_trace.py")),
             "The candidate sample helper differs from the source under test.")
 
     for name, expected_name, size, sha256 in (
@@ -130,7 +130,8 @@ def read_candidate(directory, architecture, source_sha, build_id):
     ):
         require(name == expected_name and type(size) is int and size > 0
                 and re.fullmatch(SHA256, sha256) and entries.get(name) == sha256
-                and file_at(directory, name).stat().st_size == size,
+                and ((registry and name.endswith((".tar.gz", ".tar.zst")) and name != cli_name)
+                     or file_at(directory, name).stat().st_size == size),
                 f"Manifest and candidate inventory disagree for {expected_name}.")
 
     # The exact candidate installer rehashes both archives during the two actual loads.
@@ -185,13 +186,18 @@ def verify_cli_installation(directory, version):
                 "The installed CLI did not report the expected product version.")
 
 
-def run_installer(directory, name, web, otlp, archive_format):
+def run_installer(directory, name, web, otlp, archive_format, registry_reference=None):
     print(f"Installing candidate via {archive_format} on the native Docker host.", flush=True)
     args = [
         str(directory / "install-all-in-one.py"), "--from-dir", str(directory), "--name", name,
         "--web-port", str(web), "--otlp-port", str(otlp), "--archive-format", archive_format,
         "--timeout", "420",
     ]
+    if registry_reference:
+        namespace = registry_reference.split("/")[1]
+        args[0] = str(Path(__file__).with_name("install-all-in-one.py"))
+        args.extend(("--image-source", "dockerhub", "--dockerhub-namespace", namespace,
+                     "--image-reference", registry_reference))
     try:
         command([sys.executable, *args], name="Candidate installer", timeout=900)
     except QualificationError:
@@ -405,15 +411,18 @@ def cleanup(name):
     require(not errors, "Could not remove all owned Docker resources.")
 
 
-def qualify(directory, name, manifest, entries):
+def qualify(directory, name, manifest, entries, registry_reference=None):
     web, otlp = two_free_ports()
     for kind, resource in (("container", name), ("volume", name + "-data"), ("network", name + "-network")):
         require(inspect(kind, resource, ".", missing_ok=True) is None, "Smoke resource already exists.")
 
     try:
-        require_archive_parity(directory, manifest)
+        if not registry_reference:
+            require_archive_parity(directory, manifest)
         verify_cli_installation(directory, manifest["agent_cli"]["version"])
-        run_installer(directory, name, web, otlp, "zstd")
+        installer = (partial(run_installer, registry_reference=registry_reference)
+                     if registry_reference else run_installer)
+        installer(directory, name, web, otlp, "auto" if registry_reference else "zstd")
         first_container = verify_running(name, manifest, web, otlp)
         email, password = name + "@example.invalid", secrets.token_urlsafe(32) + "!9"
         client = Platform(web)
@@ -465,7 +474,7 @@ def qualify(directory, name, manifest, entries):
 
         stop_container(name)
         docker("container", "rm", name, name="Remove stopped candidate container")
-        run_installer(directory, name, web, otlp, "gzip")
+        installer(directory, name, web, otlp, "auto" if registry_reference else "gzip")
         second_container = verify_running(name, manifest, web, otlp)
         require(second_container != first_container, "The installer did not recreate the container.")
         restored = Platform(web)
@@ -498,19 +507,35 @@ def main(argv=None):
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--architecture", choices=MANIFESTS, required=True)
     parser.add_argument("--receipt", type=Path, required=True)
+    parser.add_argument("--registry-reference", help="Docker Hub all-in-one digest; run registry smoke instead of archive qualification.")
     parser.add_argument("--build-id", default=f"{os.environ.get('GITHUB_RUN_ID', '')}.{os.environ.get('GITHUB_RUN_ATTEMPT', '')}")
     args = parser.parse_args(argv)
 
     try:
+        directory = args.directory.resolve()
+        if args.registry_reference:
+            require(re.fullmatch(r"docker\.io/[a-z0-9][a-z0-9_-]{2,29}/all-in-one@sha256:" + SHA256,
+                                 args.registry_reference), "Registry smoke requires a Docker Hub digest.")
+            frozen = json.loads((directory / "release-manifest.json").read_text())
+            args.build_id = frozen["build_id"]
         require(re.fullmatch(r"[1-9][0-9]*\.[1-9][0-9]*", args.build_id),
                 "Provide the candidate's exact run and attempt with --build-id.")
         require(not args.receipt.exists() and not args.receipt.is_symlink(), "Use a new qualification receipt path.")
         source_sha = command(["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parents[2],
                              name="Read checked-out candidate source")
-        directory = args.directory.resolve()
-        manifest, entries = read_candidate(directory, args.architecture, source_sha, args.build_id)
+        tested_source = frozen["source_sha"] if args.registry_reference else source_sha
+        manifest, entries = read_candidate(directory, args.architecture, tested_source, args.build_id,
+                                           registry=bool(args.registry_reference))
         ensure_native(args.architecture)
-        result = qualify(directory, "aiv-aio-smoke-" + secrets.token_hex(8), manifest, entries)
+        name = "aiv-aio-smoke-" + secrets.token_hex(8)
+        if args.registry_reference:
+            result = qualify(directory, name, manifest, entries, args.registry_reference)
+        else:
+            result = qualify(directory, name, manifest, entries)
+        if args.registry_reference:
+            result.update(scope="dockerhub-registry-smoke", registry_reference=args.registry_reference,
+                          smoke_source_sha=source_sha, archive_formats_tested=False,
+                          installer_sha256=digest_file(Path(__file__).with_name("install-all-in-one.py")))
         args.receipt.parent.mkdir(parents=True, exist_ok=True)
         with args.receipt.open("x", encoding="utf-8") as stream:
             json.dump(result, stream, indent=2, sort_keys=True)
