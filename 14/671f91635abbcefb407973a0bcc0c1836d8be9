@@ -1,0 +1,27 @@
+ai-vision/vfe/src/components/product-guide/ProductGuide.tsx
+  s_28c4d7a852f39f::t_ebdaefd2b7470e 1200,1204-1205,1212-1216
+ai-vision/vfe/tests/e2e/productGuide.spec.ts
+  s_28c4d7a852f39f::t_ff298dd4dbce84 794-805,814-817
+  s_28c4d7a852f39f::t_471b61091ac978 810,813,819,821-823
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "14671f91635abbcefb407973a0bcc0c1836d8be9",
+  "prompts": {},
+  "sessions": {
+    "s_28c4d7a852f39f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26566-0892-7cf2-958e-d6323d4bfc9e",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_471b61091ac978": 9,
+    "t_ebdaefd2b7470e": 9,
+    "t_ff298dd4dbce84": 9
+  }
+}
