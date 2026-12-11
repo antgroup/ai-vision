@@ -15,7 +15,9 @@ from ..native_query import (
 )
 from ..semantics.observations import timestamp_ns
 from ..types import BaseTraceQuery, TraceQueryServiceError
-from .query_control import AgentTraceListScopeUnsupported
+from .query_control import (
+    AgentTraceListScopeCapacity, AgentTraceListScopeUnsupported, rejects_agent_trace_list_scope,
+)
 from .read_model import PATH, _validate_summary, projection_context, valid_preview
 
 CONTRACT = "native-trace-window-v1"
@@ -110,14 +112,19 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
             return None
         raise
     if payload.get("supported") is False:
-        if not isinstance(payload.get("reason"), str) or not payload["reason"]:
+        reason = payload.get("reason")
+        if not isinstance(reason, str) or not reason:
             invalid("unsupported response needs a reason")
-        if agent_trace_list:
-            # The scope is opt-in. A backend that cannot honor it must not leave
-            # the list and the independent facet request on different scopes.
+        if agent_trace_list and rejects_agent_trace_list_scope(reason):
+            # The scope is opt-in. A backend that refuses the parameter must not
+            # leave the list and the independent facet request on different scopes.
             raise AgentTraceListScopeUnsupported
-        if compact:
+        if compact or (agent_trace_list and not raw):
             return raw_snapshot()
+        if agent_trace_list:
+            # The backend supports the scope but cannot finish this window. Never
+            # count unscoped rows behind a scoped page.
+            raise AgentTraceListScopeCapacity(reason)
         return None
     if compact and pricing_inventory is True:
         from ..pricing_inventory import CONTRACT as PRICING_CONTRACT, MIXED_CONTRACT, decode_pricing_inventory, read_mixed_pricing

@@ -263,6 +263,52 @@ class SnapshotWindowTests(SimpleTestCase):
         self.assertEqual(listed['facets']['env'], [{'value': 'prod', 'count': 2}])
         self.assertEqual(facets_of(facets)['env'], [{'value': 'prod', 'count': 2}])
 
+    @override_settings(AIVISION_QUERY_MODE='auto')
+    def test_exclusion_limit_keeps_facets_on_the_scoped_page(self):
+        """A supported backend that cannot exclude must not be counted unscoped.
+
+        SigNoz reports ``diagnosis_output_exclusion_limit`` when the window would
+        exclude more than 10,000 traces. That is not a rejection of the scope: the
+        compact page still classifies output-only groups in SQL.
+        """
+        from apps.core.trace_query.native_query import AGENT_TRACE_LIST_PURPOSE, NativeTraceWindow
+        from apps.core.trace_query.types import TraceQueryServiceError
+
+        def detail(identifier):
+            result = deepcopy(self.detail)
+            span = result['spans'][0]
+            result['traceId'] = span['trace_id'] = identifier
+            span['name'] = 'run'
+            span['resource_attributes'].update({'ant.agent.env': 'prod', 'ant.agent.scene': 'workshop'})
+            return result
+
+        executions = [detail('exec-a'), detail('exec-b')]
+        query = TraceListQuery(self.space, None, {
+            **self.query.query_params, 'purpose': AGENT_TRACE_LIST_PURPOSE,
+            'filters': [{'field': 'resource.attributes.ant.agent.scene', 'op': '=', 'value': 'workshop'}],
+        })
+        self.client.get.return_value = {'supported': False, 'reason': 'diagnosis_output_exclusion_limit'}
+
+        def page(request):
+            window = NativeTraceWindow(executions, project_id='space', include_previews=True)
+            listed = window.list(request.query_params)
+            return {**listed, 'facets': window.facets(request.query_params)}
+
+        with patch.object(self.provider, '_query_trace_page', side_effect=page):
+            listed = self.provider.query_traces(query)
+            facets = self.provider.list_facets(query)
+        self.assertEqual({row['trace_id'] for row in listed['data']}, {'exec-a', 'exec-b'})
+        self.assertEqual(facets['data']['env'], [{'value': 'prod', 'count': 2}])
+        self.assertEqual(facets['meta']['totalItems'], 2)
+        self.assertEqual(facets['meta']['readModel']['reason'], 'diagnosis_output_exclusion_limit')
+
+        # Without a scoped page the capacity error surfaces rather than a count
+        # that includes diagnosis outputs the list does not show.
+        with patch.object(self.provider, '_query_trace_page', return_value=None):
+            with self.assertRaises(TraceQueryServiceError) as error:
+                self.provider.list_facets(query)
+        self.assertEqual(error.exception.code, 3036)
+
     def test_agent_trace_facets_accept_scoped_hybrid_with_stale_projection(self):
         from apps.core.trace_query.native_query import AGENT_TRACE_LIST_PURPOSE
 

@@ -702,6 +702,7 @@ class SignozTraceProvider:
 
     def _list_facets_auto(self, frozen: TraceListQuery, mode: str) -> dict[str, Any]:
         from .read_model import facet_result, query_read_model
+        from .query_control import AgentTraceListScopeCapacity
         witness = TraceListQuery(frozen.space, frozen.user,
             {**frozen.query_params, "page": 1, "limit": 1, "fields": ["trace_id"]})
         candidate, diagnostic = query_read_model(self, witness)
@@ -711,9 +712,25 @@ class SignozTraceProvider:
                 projected["meta"]["readModel"] = {"mode": mode, **diagnostic}
                 return projected
             diagnostic = {"state": "fallback", "reason": "facet_window_count_unavailable"}
-        result = self._list_facets_legacy(frozen)
+        try:
+            result = self._list_facets_legacy(frozen)
+        except AgentTraceListScopeCapacity as exc:
+            # A compatible backend cannot exclude this window's outputs from a
+            # snapshot, but its page still classifies them in SQL. Counting the
+            # visible rows matters more than the window shape.
+            page = self._query_trace_page(frozen)
+            if page is None or not isinstance(page.get("facets"), dict):
+                raise
+            return self._facet_result_from_page(page, mode, exc.reason)
         result["meta"]["readModel"] = {"mode": mode, **diagnostic}
         return result
+
+    def _facet_result_from_page(self, page: dict[str, Any], mode: str, reason: str) -> dict[str, Any]:
+        meta = {**page["meta"], "supported": True,
+                "readModel": {"mode": mode, "state": "fallback", "reason": reason}}
+        for key in ("page", "limit", "totalPages", "ioPreviewComplete"):
+            meta.pop(key, None)
+        return {"data": page["facets"], "meta": meta}
 
     def _list_facets_legacy(self, query: TraceListQuery) -> dict[str, Any]:
         window, meta = self._window(query)
