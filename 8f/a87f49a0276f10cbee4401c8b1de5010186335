@@ -1,0 +1,33 @@
+ai-vision/aivision-py-be/apps/core/tests/test_diagnosis_input_purpose.py
+  s_7a9926dd12ea45::t_dacc4078380ec0 66
+ai-vision/aivision-py-be/apps/core/tests/test_native_user_identity.py
+  s_7a9926dd12ea45::t_dacc4078380ec0 7,107-108
+ai-vision/aivision-py-be/apps/core/tests/test_native_list_preparation.py
+  s_7a9926dd12ea45::t_73e700ce77ca94 109-111
+  s_7a9926dd12ea45::t_42d19539aed5c8 83-84,99-108
+  s_7a9926dd12ea45::t_f0f7a888e414c9 112
+ai-vision/aivision-py-be/apps/core/tests/test_native_trace_facets.py
+  s_7a9926dd12ea45::t_dacc4078380ec0 6,45-46,50-51
+ai-vision/aivision-py-be/apps/core/tests/test_signoz_trace_provider.py
+  s_7a9926dd12ea45::t_dacc4078380ec0 1122,1124
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_7a9926dd12ea45::t_dacc4078380ec0 584-585
+ai-vision/aivision-py-be/apps/core/tests/test_openapi_trace.py
+  s_7a9926dd12ea45::t_26762679425503 718,720-759,775,777-785
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8fa87f49a0276f10cbee4401c8b1de5010186335",
+  "prompts": {},
+  "sessions": {
+    "s_7a9926dd12ea45": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26566-c1f6-7460-abb4-0044f36205c0",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}
