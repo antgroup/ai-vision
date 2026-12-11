@@ -1,0 +1,96 @@
+ai-vision/vfe/tests/e2e/nativeTraceTokenSort.spec.ts
+  s_7a9926dd12ea45::t_6312df81ca43cf 326-327
+  s_7a9926dd12ea45::t_c2eb6856eb0123 336
+  s_7a9926dd12ea45::t_b7d54223c8eab1 330-332
+  s_7a9926dd12ea45::t_804a66ebae6bd7 333-335,337
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_7a9926dd12ea45::t_6312df81ca43cf 4460
+docs/deployment/en/trace-read-model.md
+  s_7a9926dd12ea45::t_c8a008d9500c19 84,94
+  s_7a9926dd12ea45::t_7c55a7dc3e3097 95
+docs/testing/evidence/trace-list-capacity-20261211/browser.log
+  s_7a9926dd12ea45::t_55a08605daa9ac 1,6,8,10-11,13-14,16-17,19
+  s_7a9926dd12ea45::t_4e01ed21979a12 2-5,7,9,12,15,18
+ai-vision/aivision-py-be/apps/core/tests/test_trace_capacity_recovery.py
+  s_7a9926dd12ea45::t_73ba051fbccc91 1-35,37-51,53-83,85-107,109-158,189-200
+  s_7a9926dd12ea45::t_85592edd07bc4e 36,84,108,159-188
+  s_7a9926dd12ea45::t_f01cb848789bde 52
+docs/testing/evidence/trace-list-capacity-20261211/recovery-differential.py
+  s_7a9926dd12ea45::t_1a37ced259192b 1-72
+docs/testing/evidence/trace-list-capacity-20261211/signoz.log
+  s_7a9926dd12ea45::t_55a08605daa9ac 1-2
+ai-vision/aivision-py-be/apps/core/tests/test_native_trace_pagination.py
+  s_7a9926dd12ea45::t_838c6364dfcc98 34-35
+  s_7a9926dd12ea45::t_c8a008d9500c19 961
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/trace_recovery.py
+  s_7a9926dd12ea45::t_838c6364dfcc98 40-41
+  s_7a9926dd12ea45::t_85592edd07bc4e 8-11,93
+  s_7a9926dd12ea45::t_ee180591e6f651 1-7,12-27,29-39,42-92,94-100
+  s_7a9926dd12ea45::t_30ee7b2b1c0da6 28
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_7a9926dd12ea45::t_6312df81ca43cf 4447
+docs/deployment/zh-CN/trace-read-model.md
+  s_7a9926dd12ea45::t_c8a008d9500c19 84,94
+  s_7a9926dd12ea45::t_c06e60d9fc8fd6 95
+docs/testing/trace-list-capacity-20261211.md
+  s_7a9926dd12ea45::t_c2eb6856eb0123 1-51,56-70,73-84,89-97,168-176,178-180,183-186
+  s_7a9926dd12ea45::t_d0e7c9f483db3b 53-55,85-88,164
+  s_7a9926dd12ea45::t_c4956b2abf53a5 71-72
+  s_7a9926dd12ea45::t_49f6ca65b8685f 52,129-163,165-167,177,181-182
+  s_7a9926dd12ea45::t_ce361dbb2fa67f 98-128
+docs/testing/evidence/trace-list-capacity-20261211/backend-regression.log
+  s_7a9926dd12ea45::t_4e01ed21979a12 1-29
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/session_recovery.py
+  s_7a9926dd12ea45::t_ee180591e6f651 79,82-84,104-105,119-120,160,166-167
+  s_7a9926dd12ea45::t_85592edd07bc4e 17
+docs/testing/evidence/trace-list-capacity-20261211/stress.log
+  s_7a9926dd12ea45::t_3cee37f6727a06 1-14
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_7a9926dd12ea45::t_6312df81ca43cf 4460
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_7a9926dd12ea45::t_ee180591e6f651 249,258,260,271-275,588-605
+docs/testing/evidence/trace-list-capacity-20261211/recovery-differential.log
+  s_7a9926dd12ea45::t_1a37ced259192b 1-5
+docs/testing/evidence/trace-list-capacity-20261211/i18n.log
+  s_7a9926dd12ea45::t_4e01ed21979a12 1-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c8d4ed6c99a9b50e4cf25494a59409895ab741bb",
+  "prompts": {},
+  "sessions": {
+    "s_7a9926dd12ea45": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26566-c1f6-7460-abb4-0044f36205c0",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1a37ced259192b": 3,
+    "t_30ee7b2b1c0da6": 2,
+    "t_3cee37f6727a06": 3,
+    "t_49f6ca65b8685f": 3,
+    "t_4e01ed21979a12": 3,
+    "t_55a08605daa9ac": 3,
+    "t_629a50a19d2e29": 3,
+    "t_6312df81ca43cf": 2,
+    "t_73ba051fbccc91": 2,
+    "t_804a66ebae6bd7": 2,
+    "t_838c6364dfcc98": 2,
+    "t_84c5328777a07e": 2,
+    "t_85592edd07bc4e": 2,
+    "t_b7d54223c8eab1": 3,
+    "t_c2eb6856eb0123": 2,
+    "t_c4956b2abf53a5": 2,
+    "t_c8a008d9500c19": 2,
+    "t_ce361dbb2fa67f": 3,
+    "t_d0e7c9f483db3b": 3,
+    "t_ee180591e6f651": 2,
+    "t_f01cb848789bde": 2,
+    "t_f4984396f803dc": 2
+  }
+}
