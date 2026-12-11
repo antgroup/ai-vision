@@ -665,6 +665,10 @@ export function TraceListFilters({
           ? next
           : undefined,
     })
+  const removeContentCondition = (next: TraceContentFilter) => {
+    changeContent(next)
+    moreTrigger.current?.focus()
+  }
   const changeThreshold = (
     field: TraceListThresholdField,
     value: number | undefined
@@ -903,53 +907,75 @@ export function TraceListFilters({
         <div
           role="group"
           aria-label={t("traceContentFilter.selected")}
-          className={cn(traceToolbarActiveClassName, "max-w-48")}
+          className="flex max-w-full min-w-0 flex-wrap items-center gap-1.5"
         >
-          <Button
-            variant="outline"
-            size="sm"
-            type="button"
-            aria-haspopup="dialog"
-            aria-expanded={morePanel !== null}
-            className={cn(
-              traceToolbarControlClassName,
-              traceToolbarSplitTriggerClassName,
-              "min-w-0 shrink"
-            )}
-            onClick={(event) => {
-              editTrigger.current = event.currentTarget
-              setMorePanel("content")
-            }}
-          >
-            <span className="shrink-0 text-muted-foreground">
-              {t(
-                content.types.length
-                  ? "traceContentFilter.label"
-                  : "traceContentFilter.direction"
+          <div className={traceToolbarActiveClassName}>
+            <Button
+              variant="outline"
+              size="sm"
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={morePanel !== null}
+              className={cn(
+                traceToolbarControlClassName,
+                traceToolbarSplitTriggerClassName,
+                "min-w-0 shrink"
               )}
-              :
-            </span>
-            <span className="truncate">
-              {content.types.length > 1
-                ? t("traceContentFilter.typeCount", {
-                    count: content.types.length,
-                  })
-                : content.types.length === 1
-                  ? t(`traceContent.topics.${content.types[0]}`)
+              onClick={(event) => {
+                editTrigger.current = event.currentTarget
+                setMorePanel("content")
+              }}
+            >
+              <span className="shrink-0 text-muted-foreground">
+                {t(
+                  content.types.length
+                    ? "traceContentFilter.label"
+                    : "traceContentFilter.direction"
+                )}
+                :
+              </span>
+              <span>
+                {content.types.length
+                  ? t(`traceContentFilter.${content.mode}`)
                   : t(`traceContentFilter.directions.${content.direction}`)}
-            </span>
-          </Button>
-          <button
-            type="button"
-            aria-label={t("traceContentFilter.clear")}
-            className={traceToolbarRemoveClassName}
-            onClick={() => {
-              changeContent(undefined)
-              moreTrigger.current?.focus()
-            }}
-          >
-            <X aria-hidden="true" className="size-3" />
-          </button>
+              </span>
+            </Button>
+            {!content.types.length && (
+              <button
+                type="button"
+                aria-label={t("traceFilters.clear", {
+                  label: t("traceContentFilter.direction"),
+                })}
+                className={traceToolbarRemoveClassName}
+                onClick={() =>
+                  removeContentCondition({ ...content, direction: "any" })
+                }
+              >
+                <X aria-hidden="true" className="size-3" />
+              </button>
+            )}
+          </div>
+          {content.types.map((type) => (
+            <FilterChip
+              key={type}
+              label={t(`traceContent.topics.${type}`)}
+              onClear={() =>
+                removeContentCondition({
+                  ...content,
+                  types: content.types.filter((value) => value !== type),
+                })
+              }
+            />
+          ))}
+          {content.types.length > 0 && content.direction !== "any" && (
+            <FilterChip
+              label={t("traceContentFilter.direction")}
+              value={t(`traceContentFilter.directions.${content.direction}`)}
+              onClear={() =>
+                removeContentCondition({ ...content, direction: "any" })
+              }
+            />
+          )}
         </div>
       )}
       {sessionMetrics && filters.minTraceCount !== undefined && (
