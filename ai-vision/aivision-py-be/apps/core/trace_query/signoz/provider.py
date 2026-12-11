@@ -581,6 +581,8 @@ class SignozTraceProvider:
 
     def query_traces(self, query: TraceListQuery) -> dict[str, Any]:
         from .query_control import query_mode
+        from ..native_query import validate_params
+        validate_params(query.query_params)
         frozen = replace(query, query_params=self._freeze_window_params(query))
         from .list_preparation import ordinary_list, summary_params
         if query_mode() != 'raw' and ordinary_list(frozen.query_params):

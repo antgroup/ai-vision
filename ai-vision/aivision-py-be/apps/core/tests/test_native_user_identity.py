@@ -4,7 +4,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 
 from apps.core.tests.test_native_query import trace
 from apps.core.trace_query.native_query import NativeTraceWindow
@@ -104,7 +104,8 @@ class NativeUserIdentityTests(SimpleTestCase):
             with self.subTest(params=params):
                 self.assertIsNone(page_params(TraceListQuery(space, None, params)))
 
-    def test_standalone_facets_identify_canonical_identity_contract(self):
+    @override_settings(AIVISION_QUERY_MODE="raw")
+    def test_raw_standalone_facets_identify_canonical_identity_contract(self):
         detail = trace(1)
         detail["spans"][0]["attributes"]["gen_ai.user.id"] = "customer-42"
         provider = SignozTraceProvider()

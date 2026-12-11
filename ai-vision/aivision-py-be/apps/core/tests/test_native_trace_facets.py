@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 
 from apps.core.tests.test_native_trace_summary import environment_trace
 from apps.core.trace_query.native_query import NativeTraceWindow
@@ -42,18 +42,13 @@ class NativeTraceFacetsTests(SimpleTestCase):
             {"field": "resource.attributes.ant.agent.env", "op": "=", "value": "local"},
         ])
 
-    def test_standalone_facets_identify_canonical_complete_environment(self):
+    @override_settings(AIVISION_QUERY_MODE="raw")
+    def test_raw_standalone_facets_identify_canonical_complete_environment(self):
         provider = SignozTraceProvider()
         query = TraceListQuery(SimpleNamespace(uuid="space", type=2), None, {"agent_uuid": "agent-a"})
         window = NativeTraceWindow([environment_trace({"langfuse.environment": "local"})], project_id="space")
-        # Negotiate an old storage server at the HTTP boundary, then exercise
-        # the existing complete-window facet aggregation below it.
-        with (
-            patch("apps.core.trace_query.signoz.provider.resolve_signoz_runtime_config",
-                  return_value={"endpoint": "http://signoz-query.invalid"}),
-            patch("apps.core.trace_query.signoz.provider.requests.get", return_value=Mock(status_code=404)),
-            patch.object(provider, "_window", return_value=(window, {"complete": True, "from": 1000, "to": 2000})),
-        ):
+        # Explicit raw mode retains the complete-window canonical contract.
+        with patch.object(provider, "_window", return_value=(window, {"complete": True, "from": 1000, "to": 2000})):
             result = provider.list_facets(query)
         self.assertIs(result["meta"].get("environmentFacetsComplete"), True)
         self.assertEqual(result["meta"].get("environmentSemantics"), "root-span-resource-v1")

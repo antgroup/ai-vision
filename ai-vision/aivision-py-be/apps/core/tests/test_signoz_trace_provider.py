@@ -1119,8 +1119,9 @@ class SigNozTraceProviderTests(SimpleTestCase):
         self.assertEqual(params["scene"], "coding")
         self.assertEqual(params["username"], "alice")
 
+    @override_settings(AIVISION_QUERY_MODE="raw")
     @patch.object(SignozTraceProvider, "collect_traces")
-    def test_list_facets_uses_complete_authorized_window(self, collect):
+    def test_raw_list_facets_uses_complete_authorized_window(self, collect):
         collect.return_value = {"data": [{"traceId": "t", "spans": [{
             "span_id": "s", "name": "root", "start_time_unix_nano": "1788930000000000000",
             "resource": {"ant.agent.env": "prod"}, "attributes": {},

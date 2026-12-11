@@ -80,7 +80,8 @@ class PreparedListTests(SimpleTestCase):
             result = {**deepcopy(envelope), 'data': [deepcopy(row)], 'facets': window.facets({}),
                 'meta': {**envelope['scope'], 'query_spec': envelope['query_spec'], 'query_id': envelope['query_id'],
                     'complete': True, 'singleSnapshot': True, 'queryContract': list_preparation.CONTRACT,
-                    'page': 1, 'limit': 20, 'totalItems': 1, 'windowTotalItems': 40, 'totalPages': 1}}
+                    'environmentSemantics': 'root-span-resource-v1', 'userIdentitySemantics': 'trace-sdk-user-id-v1',
+                    'page': params['page'], 'limit': params['limit'], 'totalItems': 1, 'windowTotalItems': 40, 'totalPages': 1}}
             if mutate:
                 mutate(result)
             return result
@@ -94,6 +95,20 @@ class PreparedListTests(SimpleTestCase):
         self.assertEqual(result['meta']['totalItems'], 1)
         self.assertEqual(set(result['data'][0]), {'trace_id', 'usage', 'ioPreview'})
         self.assertEqual(result['data'][0]['usage']['total'], 12)
+
+    def test_prepared_facets_preserve_complete_canonical_contract(self):
+        self.ready_storage()
+        with patch.object(self.provider, '_window', side_effect=AssertionError('raw read')):
+            result = self.provider.list_facets(self.query)
+        self.assertIs(result['meta']['environmentFacetsComplete'], True)
+        self.assertEqual(result['meta']['environmentSemantics'], 'root-span-resource-v1')
+        self.assertIs(result['meta']['userIdentityFacetsComplete'], True)
+        self.assertEqual(result['meta']['userIdentitySemantics'], 'trace-sdk-user-id-v1')
+        self.assertEqual(result['meta']['totalItems'], 40)
+        self.assertEqual(result['meta']['queryMode'], 'prepared_summary')
+        self.assertEqual(result['data'], {
+            'env': [{'value': 'default', 'count': 1}], 'scene': [], 'username': [], 'tags': [],
+        })
 
     def test_prepared_full_content_match_is_not_replayed_against_preview(self):
         self.ready_storage()

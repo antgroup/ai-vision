@@ -63,7 +63,7 @@ class DiagnosisInputPurposeTests(TestCase):
         # storage pagination boundary has separate request/response tests.
         with (patch.object(provider, "_query_trace_page", return_value=None),
               patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window", return_value=None)):
-            raw = provider.query_traces(self.query(limit=10, page=1))
+            raw = provider._query_traces_legacy(self.query(limit=10, page=1))
         self.assertEqual(raw["meta"]["totalItems"], 27)
         self.assertTrue(
             all(r["name"] in {"diagnosis_record", "task_stats"} for r in raw["data"])
