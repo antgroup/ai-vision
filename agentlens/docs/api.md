@@ -424,6 +424,7 @@ with diagnosis-execute permission and authoritative Space injection. No lease is
 and no submitted code runs. A successful sandbox check returns `valid: true`, `mode: sandbox`,
 `request_bytes`, `worker_input_bytes`, `max_input_bytes`, and `transport` (`unary` or `streaming`).
 Local restricted rules return `valid: true, mode: local` without sandbox measurements.
+Custom Rule input preview and trials for custom Rule and LLM diagnosers ignore `spec.status`, including legacy values.
 A failed check returns `valid: false`, a safe `code` and `details`; size failures include
 `stage`, `actual_bytes`, and `allowed_bytes`. A measurement not reached remains null.
 Static rule-validation failures additionally provide bounded `validation_message` and optional

@@ -1516,6 +1516,11 @@ def trace_sample(
     )
 
 
+def _custom_trial_spec(spec: dict[str, Any]) -> dict[str, Any]:
+    """Management status belongs to the saved diagnoser and does not affect a trial."""
+    return {key: value for key, value in spec.items() if key != "status"}
+
+
 def _prepare_rule_trial(payload: RuleTrialRequest, session):
     """Resolve identical source facts, runtime and scope for preview and execution."""
     from dataclasses import replace
@@ -1527,7 +1532,9 @@ def _prepare_rule_trial(payload: RuleTrialRequest, session):
     )
     from agentlens.diagnoser.executors.rule.custom.trial import project_trial_input
 
-    spec = _validate_executor_spec(dict(payload.spec), DiagnoserType.CUSTOM, DiagnoserMode.RULE)
+    spec = _validate_executor_spec(
+        _custom_trial_spec(payload.spec), DiagnoserType.CUSTOM, DiagnoserMode.RULE
+    )
     policy = validate_sandbox_policy(spec.get("sandbox"))
     sf = None
     if payload.space_uuid is not None:
@@ -1681,7 +1688,7 @@ def llm_trial(
     else:
         if payload.canonical_variant is not None:
             raise Validation("canonical_variant requires builtin_key")
-        spec = dict(payload.spec)
+        spec = _custom_trial_spec(payload.spec)
         diagnoser_type = DiagnoserType.CUSTOM
     try:
         trace = project_trial_input(test_input)
