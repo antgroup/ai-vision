@@ -1,5 +1,5 @@
 ---
-rfc: null
+rfc: "0005"
 title: "Import historical traces from external Langfuse deployments"
 kind: feature
 status: draft
