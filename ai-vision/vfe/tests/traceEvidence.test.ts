@@ -14,6 +14,11 @@ import {
 } from "../src/components/traces/shared/traceExport.ts"
 import { reportedTotal } from "../src/components/traces-otel/usage.ts"
 import {
+  compactTraceUsage,
+  getSessionListUsageSummary,
+  traceUsageNotes,
+} from "../src/components/traces-otel/traceUsage.ts"
+import {
   formatDurationMs,
   formatNanoDuration,
   formatWholeSecondNanoDuration,
@@ -1979,4 +1984,63 @@ test("formatted IO distinguishes nested empty arrays from empty objects", async 
   } finally {
     await ui.cleanup()
   }
+})
+
+test("session list usage summary shows known token subtotal and partial coverage", () => {
+  const partial = getSessionListUsageSummary({
+    session_id: "session-partial",
+    trace_count: 3,
+    span_count: 25,
+    total_tokens: null,
+    usage: {
+      input: null,
+      output: null,
+      total: null,
+      observationCount: 21,
+      unknownReason: "usage_missing",
+    },
+    coverage: {
+      billableCalls: 21,
+      knownUsageCalls: 20,
+      knownTokens: 1_217_881,
+      knownCostCalls: 0,
+    },
+  })
+  assert.equal(partial.hasUsage, true)
+  assert.equal(partial.totalTokens, null)
+  assert.equal(partial.knownSubtotal, 1_217_881)
+  assert.equal(partial.reportedCalls, 20)
+  assert.equal(partial.modelCalls, 21)
+  const compact = compactTraceUsage(partial, traceI18n.t.bind(traceI18n))
+  assert.equal(compact.amount, "1.2M tokens")
+  assert.deepEqual(compact.indicators, ["Known subtotal", "20/21 reported"])
+  assert.deepEqual(traceUsageNotes(partial, traceI18n.t.bind(traceI18n)), [
+    "20 / 21 calls reported total tokens",
+  ])
+
+  const allUnknown = getSessionListUsageSummary({
+    session_id: "session-unknown",
+    trace_count: 1,
+    span_count: 3,
+    total_tokens: null,
+    usage: {
+      input: null,
+      output: null,
+      total: null,
+      observationCount: 2,
+      unknownReason: "usage_missing",
+    },
+    coverage: {
+      billableCalls: 2,
+      knownUsageCalls: 0,
+      knownTokens: 0,
+      knownCostCalls: 0,
+    },
+  })
+  assert.equal(allUnknown.hasUsage, true)
+  assert.equal(allUnknown.knownSubtotal, null)
+  assert.deepEqual(compactTraceUsage(allUnknown, traceI18n.t.bind(traceI18n)), {
+    amount: "Unknown",
+    indicators: ["0/2 reported"],
+  })
 })
