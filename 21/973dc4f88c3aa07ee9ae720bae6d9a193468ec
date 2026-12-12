@@ -1,0 +1,24 @@
+ai-vision/aivision-py-be/pyproject.toml
+  s_045c954dc08e15::t_9352d3b8747ca0 14-15
+ai-vision/aivision-py-be/uv.lock
+  s_045c954dc08e15::t_d29c59d44c8d05 69-70,109-110,537,547,549,554,566,568,577-578,608-609,621-622
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "21973dc4f88c3aa07ee9ae720bae6d9a193468ec",
+  "prompts": {},
+  "sessions": {
+    "s_045c954dc08e15": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23493-869f-72e2-b2f4-ff8dcb900663",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_9352d3b8747ca0": 37
+  }
+}
