@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from django.test import SimpleTestCase, override_settings
 
 from apps.core.tests.test_native_query import trace
-from apps.core.trace_query.native_query import NativeTraceWindow
+from apps.core.trace_query.native_query import AGENT_TRACE_LIST_PURPOSE, NativeTraceWindow
 from apps.core.trace_query.semantics.observations import project_trace
 from apps.core.trace_query.signoz.provider import SignozTraceProvider
 from apps.core.trace_query.signoz.read_model import CONTRACT, projection_context, query_read_model
@@ -54,6 +54,49 @@ class ReadModelTests(SimpleTestCase):
         self.assertEqual(sent['agent_product'], 'stored-product')
         self.assertEqual(sent['projection_context'], projection_context([]))
         self.assertNotIn('fields', sent)
+
+    def test_agent_trace_list_and_facets_require_indexed_scope_proof(self):
+        query = TraceListQuery(self.space, None, {**self.query.query_params, 'purpose': AGENT_TRACE_LIST_PURPOSE})
+        with self.assertRaises(TraceQueryServiceError) as error:
+            query_read_model(self.provider, query)
+        self.assertEqual(error.exception.code, 3035)
+
+        self.payload['meta'].update(purpose=AGENT_TRACE_LIST_PURPOSE, windowTotalItems=1)
+        result = self.provider.query_traces(query)
+        self.assertEqual(result['meta']['totalItems'], 1)
+        self.assertEqual(self.client.get.call_args.kwargs['params']['purpose'], AGENT_TRACE_LIST_PURPOSE)
+        self.payload['meta']['limit'] = 1
+        self.assertEqual(self.provider.list_facets(query)['data'], result['facets'])
+        self.assertEqual(self.client.get.call_args.kwargs['params']['purpose'], AGENT_TRACE_LIST_PURPOSE)
+
+    @override_settings(AIVISION_QUERY_MODE='auto')
+    def test_old_signoz_preserves_indexed_trace_pages_and_facets(self):
+        query = TraceListQuery(self.space, None, {
+            **self.query.query_params, 'purpose': AGENT_TRACE_LIST_PURPOSE, 'page': 100, 'limit': 1,
+        })
+        total = 10_000
+        payload = deepcopy(self.payload)
+        payload['meta'].update(limit=1, totalItems=total, totalPages=total, windowTotalItems=total)
+        payload['facets']['env'][0]['count'] = total
+
+        def storage(path, *, params):
+            self.assertEqual(path, '/api/v1/ai-vision/traces/read-model/page')
+            if 'purpose' in params:
+                return {'supported': False, 'reason': 'unsupported_parameter:purpose'}
+            return {**payload, 'meta': {**payload['meta'], 'page': params['page']}}
+
+        self.client.get.side_effect = storage
+        result = self.provider.query_traces(query)
+        facets = self.provider.list_facets(query)
+        self.assertEqual(result['meta']['page'], 100)
+        self.assertEqual(result['meta']['totalItems'], total)
+        self.assertEqual(facets['data']['env'], payload['facets']['env'])
+        self.assertEqual(facets['meta']['totalItems'], total)
+        sent = [call.kwargs['params'] for call in self.client.get.call_args_list]
+        self.assertEqual(len(sent), 4)
+        for scoped, retried in (sent[:2], sent[2:]):
+            self.assertEqual(scoped['purpose'], AGENT_TRACE_LIST_PURPOSE)
+            self.assertEqual(retried, {key: value for key, value in scoped.items() if key != 'purpose'})
 
     def test_projection_requires_and_preserves_shared_maintenance_generation(self):
         snapshot = self.snapshot()

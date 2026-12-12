@@ -120,6 +120,233 @@ class SnapshotWindowTests(SimpleTestCase):
         with self.assertRaises(TraceQueryServiceError):
             query_snapshot_window(self.provider, self.query, raw=True)
 
+    def test_agent_trace_snapshot_filters_diagnosis_before_counts_pages_and_facets(self):
+        from apps.core.trace_query.native_query import AGENT_TRACE_LIST_PURPOSE
+        from apps.core.trace_query.signoz.query_control import AgentTraceListScopeUnsupported
+        from apps.core.trace_query.signoz.snapshot_window import query_snapshot_window
+
+        def detail(identifier, name, env):
+            result = deepcopy(self.detail)
+            span = result['spans'][0]
+            result['traceId'] = span['trace_id'] = identifier
+            span['name'] = name
+            span['resource_attributes']['ant.agent.env'] = env
+            return result
+
+        def output(identifier, name, env):
+            result = detail(identifier, name, env)
+            result['spans'][0]['service_name'] = 'agentlens'
+            result['spans'][0]['attributes'].update({'record.body': 'opaque', 'job_uuid': 'job', 'task_uuid': 'task'})
+            return result
+
+        real = detail('real', 'diagnosis_record', 'agent')
+        mixed = output('mixed', 'diagnosis_record', 'agent')
+        mixed['spans'].append({**real['spans'][0], 'trace_id': 'mixed', 'span_id': 'mixed-agent'})
+        all_output = output('z-internal-record', 'diagnosis_record', 'internal')
+        all_stats = output('z-internal-stats', 'task_stats', 'internal')
+        params = {**self.query.query_params, 'fields': ['trace_id'], 'limit': 1}
+        query = TraceListQuery(self.space, None, {**params, 'purpose': AGENT_TRACE_LIST_PURPOSE})
+
+        # A pinned server ignores the header. Claiming a local filter here would
+        # leave the facet count and the paginated list on different scopes.
+        raw = self.snapshot_payload(raw=[real, mixed, all_output, all_stats], mode=True)
+        self.client.get.side_effect = [self.snapshot_payload(rows=[self.payload['data'][0]]), raw]
+        with self.assertRaises(AgentTraceListScopeUnsupported):
+            query_snapshot_window(self.provider, query)
+
+        # A compatible server echoes the scope and only exposes executions.
+        from apps.core.trace_query.native_query import NativeTraceWindow
+        fixture = NativeTraceWindow([real, mixed], project_id='space', prices=[], include_previews=True)
+        rows = [{**row, '_traceTags': fixture.traces[index]['tags'], '_sceneValues': [], 'sourceRevision': 1}
+                for index, row in enumerate(fixture.rows)]
+        hybrid = self.snapshot_payload(rows=rows)
+        hybrid['meta']['purpose'] = AGENT_TRACE_LIST_PURPOSE
+        self.client.get.side_effect = None
+        self.client.get.return_value = hybrid
+        self.client.get.reset_mock()
+
+        with patch.object(self.provider, 'get_trace_detail') as detail_read:
+            window, meta = query_snapshot_window(self.provider, query)
+        detail_read.assert_not_called()
+        self.client.get.assert_called_once()
+        hybrid_call = self.client.get.call_args
+        self.assertEqual(hybrid_call.kwargs['trace_purpose'], AGENT_TRACE_LIST_PURPOSE)
+        self.assertEqual(hybrid_call.kwargs['params']['raw'], 'false')
+        self.assertEqual(meta['totalItems'], 2)
+        first = window.list(query.query_params)
+        second = window.list({**query.query_params, 'page': 2})
+        self.assertEqual(first['meta']['totalPages'], 2)
+        self.assertEqual([row['trace_id'] for row in first['data'] + second['data']], ['real', 'mixed'])
+        self.assertEqual(window.facets(query.query_params)['env'], [{'value': 'agent', 'count': 2}])
+
+        self.client.get.side_effect = None
+        self.client.get.return_value = self.snapshot_payload(raw=[real, mixed, all_output, all_stats], mode=True)
+        window, meta = query_snapshot_window(self.provider, TraceListQuery(self.space, None, params), raw=True)
+        self.assertEqual(meta['totalItems'], 4)
+        self.assertEqual([row['trace_id'] for row in window.list(params)['data']], ['z-internal-stats'])
+        self.assertEqual(window.facets(params)['env'], [{'value': 'agent', 'count': 2}, {'value': 'internal', 'count': 2}])
+
+    @override_settings(AIVISION_QUERY_MODE='auto')
+    def test_scene_predicate_keeps_list_and_environment_facets_on_one_scope(self):
+        """The list and the independent facet request must report one scope.
+
+        A scene predicate is declined by the indexed adapter, so both requests
+        reach the legacy paths. On a pinned backend the list can only paginate
+        unscoped, and the facet request must agree.
+        """
+        from apps.core.trace_query.native_query import AGENT_TRACE_LIST_PURPOSE, NativeTraceWindow
+        from apps.core.trace_query.signoz.query_control import AgentTraceListScopeUnsupported
+
+        def detail(identifier, name):
+            result = deepcopy(self.detail)
+            span = result['spans'][0]
+            result['traceId'] = span['trace_id'] = identifier
+            span['name'] = name
+            span['resource_attributes'].update({'ant.agent.env': 'prod', 'ant.agent.scene': 'workshop'})
+            return result
+
+        def output(identifier, name):
+            result = detail(identifier, name)
+            span = result['spans'][0]
+            span['service_name'] = 'agentlens'
+            span['attributes'].update({'record.body': 'opaque', 'job_uuid': 'job', 'task_uuid': 'task'})
+            return result
+
+        executions = [detail('exec-a', 'run'), detail('exec-b', 'run')]
+        outputs = [output('out-record', 'diagnosis_record'), output('out-stats', 'task_stats')]
+        query = TraceListQuery(self.space, None, {
+            **self.query.query_params, 'purpose': AGENT_TRACE_LIST_PURPOSE,
+            'filters': [{'field': 'resource.attributes.ant.agent.scene', 'op': '=', 'value': 'workshop'}],
+        })
+
+        def page(request):
+            if request.query_params.get('purpose') == AGENT_TRACE_LIST_PURPOSE:
+                raise AgentTraceListScopeUnsupported
+            window = NativeTraceWindow(executions + outputs, project_id='space', include_previews=True)
+            listed = window.list(request.query_params)
+            return {**listed, 'facets': window.facets(request.query_params)}
+
+        def facets_of(result):
+            return result['facets'] if 'facets' in result else result['data']
+
+        # Pinned backend: the compact endpoint rejects the scope, so the list
+        # keeps pagination unscoped and the facet request repeats unscoped too.
+        self.client.get.return_value = self.snapshot_payload(raw=executions + outputs, mode=True)
+        with patch.object(self.provider, '_query_trace_page', side_effect=page) as page_call:
+            listed = self.provider.query_traces(query)
+            facets = self.provider.list_facets(query)
+        scoped_call, retried_call = page_call.call_args_list
+        self.assertEqual(scoped_call.args[0].query_params['purpose'], AGENT_TRACE_LIST_PURPOSE)
+        self.assertEqual(retried_call.args[0].query_params,
+                         {key: value for key, value in scoped_call.args[0].query_params.items() if key != 'purpose'})
+        self.assertEqual(len(listed['data']), 4)
+        self.assertEqual({row['trace_id'] for row in listed['data']},
+                         {'exec-a', 'exec-b', 'out-record', 'out-stats'})
+        self.assertEqual(listed['facets']['env'], [{'value': 'prod', 'count': 4}])
+        self.assertEqual(facets['data']['env'], listed['facets']['env'])
+        self.assertEqual(facets['meta']['totalItems'], 4)
+
+        # Compatible backend: both paths see the same scoped rows and counts.
+        scoped = self.snapshot_payload(raw=executions, mode=True)
+        scoped['meta']['purpose'] = AGENT_TRACE_LIST_PURPOSE
+        self.client.get.return_value = scoped
+
+        def scoped_page(request):
+            window = NativeTraceWindow(executions, project_id='space', include_previews=True)
+            listed = window.list(request.query_params)
+            return {**listed, 'facets': window.facets(request.query_params)}
+
+        with patch.object(self.provider, '_query_trace_page', side_effect=scoped_page):
+            listed = self.provider.query_traces(query)
+            facets = self.provider.list_facets(query)
+        self.assertEqual({row['trace_id'] for row in listed['data']}, {'exec-a', 'exec-b'})
+        self.assertEqual(listed['facets']['env'], [{'value': 'prod', 'count': 2}])
+        self.assertEqual(facets_of(facets)['env'], [{'value': 'prod', 'count': 2}])
+
+    @override_settings(AIVISION_QUERY_MODE='auto')
+    def test_exclusion_limit_keeps_facets_on_the_scoped_page(self):
+        """A supported backend that cannot exclude must not be counted unscoped.
+
+        SigNoz reports ``diagnosis_output_exclusion_limit`` when the window would
+        exclude more than 10,000 traces. That is not a rejection of the scope: the
+        compact page still classifies output-only groups in SQL. The facet request
+        may use that page only when the page proves canonical facet semantics.
+        """
+        from apps.core.trace_query.native_query import (
+            AGENT_TRACE_LIST_PURPOSE, ENVIRONMENT_SEMANTICS, USER_IDENTITY_SEMANTICS,
+        )
+        from apps.core.trace_query.signoz.pagination import CONTRACT as PAGE_CONTRACT
+        from apps.core.trace_query.types import TraceQueryServiceError
+
+        def detail(identifier, start_ns):
+            result = deepcopy(self.detail)
+            span = result['spans'][0]
+            result['traceId'] = span['trace_id'] = identifier
+            span['name'] = 'run'
+            span['start_time_unix_nano'] = str(start_ns)
+            span['resource_attributes'].update({'ant.agent.env': 'prod', 'ant.agent.scene': 'workshop'})
+            result['spanCount'] = len(result['spans'])
+            return result
+
+        executions = [detail('exec-a', 1790980000000000000 + 8 * 10 ** 12),
+                      detail('exec-b', 1790980000000000000 + 2 * 10 ** 12)]
+        query = TraceListQuery(self.space, None, {
+            **self.query.query_params, 'purpose': AGENT_TRACE_LIST_PURPOSE,
+            'filters': [{'field': 'resource.attributes.ant.agent.scene', 'op': '=', 'value': 'workshop'}],
+        })
+
+        def page_payload(*, canonical):
+            meta = {
+                'contract': PAGE_CONTRACT, 'complete': True, 'purpose': AGENT_TRACE_LIST_PURPOSE,
+                'page': 1, 'limit': 20, 'totalItems': len(executions), 'totalPages': 1,
+                'from': self.query.get_param('from'), 'to': self.query.get_param('to'),
+                'space_id': 'space', 'agent_product': 'stored-product', 'user': '', 'agent_uuid': 'agent-a',
+            }
+            if canonical:
+                meta.update(environmentSemantics=ENVIRONMENT_SEMANTICS,
+                            userIdentitySemantics=USER_IDENTITY_SEMANTICS)
+            return {'supported': True, 'data': executions, 'meta': meta, 'facets': {
+                'env': [{'value': 'prod', 'count': len(executions)}], 'scene': [], 'username': [], 'tags': []}}
+
+        state = {'canonical': True}
+
+        def storage(path, *, params=None, **kwargs):
+            if path.endswith('/api/v1/ai-vision/traces/page'):
+                return page_payload(canonical=state['canonical'])
+            return {'supported': False, 'reason': 'diagnosis_output_exclusion_limit'}
+
+        self.client.get.side_effect = storage
+        listed = self.provider.query_traces(query)
+        facets = self.provider.list_facets(query)
+        self.assertEqual({row['trace_id'] for row in listed['data']}, {'exec-a', 'exec-b'})
+        self.assertEqual(facets['data']['env'], [{'value': 'prod', 'count': 2}])
+        self.assertEqual(facets['meta']['totalItems'], 2)
+        self.assertEqual(facets['meta']['readModel']['reason'], 'diagnosis_output_exclusion_limit')
+        self.assertTrue(facets['meta']['environmentFacetsComplete'])
+
+        # The real SigNoz page metadata declares no canonical facet semantics.
+        # Counting that page would return facets the client rejects, so the
+        # capacity error has to surface instead.
+        state['canonical'] = False
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.provider.list_facets(query)
+        self.assertEqual(error.exception.code, 3036)
+
+    def test_agent_trace_facets_accept_scoped_hybrid_with_stale_projection(self):
+        from apps.core.trace_query.native_query import AGENT_TRACE_LIST_PURPOSE
+
+        hybrid = self.snapshot_payload(rows=[self.payload['data'][0]])
+        hybrid['meta']['purpose'] = AGENT_TRACE_LIST_PURPOSE
+        self.client.get.side_effect = [{'supported': False, 'reason': 'projection_coverage_stale'}, hybrid]
+        query = TraceListQuery(self.space, None, {**self.query.query_params, 'purpose': AGENT_TRACE_LIST_PURPOSE})
+        result = self.provider.list_facets(query)
+        self.assertEqual(result['meta']['queryMode'], 'hybrid_snapshot')
+        self.assertEqual(result['meta']['totalItems'], 1)
+        self.assertEqual(result['data'], self.payload['facets'])
+        indexed_call, hybrid_call = self.client.get.call_args_list
+        self.assertEqual(indexed_call.kwargs['params']['purpose'], AGENT_TRACE_LIST_PURPOSE)
+        self.assertEqual(hybrid_call.kwargs['trace_purpose'], AGENT_TRACE_LIST_PURPOSE)
+
     def test_incomplete_duplicate_and_scope_mismatch_never_become_empty_success(self):
         from apps.core.trace_query.signoz.snapshot_window import query_snapshot_window
         good = self.snapshot_payload(rows=[self.payload['data'][0]])

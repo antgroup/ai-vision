@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from django.test import SimpleTestCase, override_settings
 
 from apps.core.tests.test_native_query import trace
-from apps.core.trace_query.native_query import NativeTraceWindow
+from apps.core.trace_query.native_query import AGENT_TRACE_LIST_PURPOSE, NativeTraceWindow
 from apps.core.trace_query.signoz.pagination import (
     CONTRACT,
     MEMBER_BATCH_CONTRACT,
@@ -86,6 +86,18 @@ class NativeTracePaginationTests(SimpleTestCase):
         self.assertEqual(result["meta"]["from"], self.params["from"])
         self.assertEqual(result["meta"]["to"], self.params["to"])
 
+    def test_agent_trace_page_requires_scope_proof_even_when_empty(self):
+        query = self.query(purpose=AGENT_TRACE_LIST_PURPOSE)
+        payload = self.payload(total=0)
+        self.client.get.return_value = payload
+        with self.assertRaises(TraceQueryServiceError) as error:
+            self.provider._query_trace_page(query)
+        self.assertEqual(error.exception.code, 3035)
+
+        payload['meta']['purpose'] = AGENT_TRACE_LIST_PURPOSE
+        self.assertEqual(self.provider._query_trace_page(query)['meta']['totalItems'], 0)
+        self.assertEqual(self.client.get.call_args.kwargs['params']['purpose'], AGENT_TRACE_LIST_PURPOSE)
+
     def test_stale_projection_uses_page_before_oversized_window_recovery(self):
         self.params["to"] = self.params["from"] + 15 * 24 * 60 * 60 * 1000
         self.client.get.return_value = self.payload(total=72, limit=1)
@@ -100,6 +112,30 @@ class NativeTracePaginationTests(SimpleTestCase):
         self.assertEqual(len(result["data"]), 1)
         self.assertEqual(result["meta"]["readModel"]["reason"], "projection_coverage_stale")
         snapshot.assert_not_called()
+
+    @override_settings(AIVISION_QUERY_MODE='auto')
+    def test_old_compact_page_preserves_pagination_when_index_is_unavailable(self):
+        query = self.query(purpose=AGENT_TRACE_LIST_PURPOSE, page=2, limit=1)
+
+        def storage(path, *, params):
+            if path.endswith('/read-model/page'):
+                return {'supported': False, 'reason': 'read_model_disabled'}
+            self.assertEqual(path, '/api/v1/ai-vision/traces/page')
+            if 'purpose' in params:
+                return {'supported': False, 'reason': 'unsupported trace page parameter: purpose'}
+            return self.payload(total=10_000, page=2, limit=1)
+
+        self.client.get.side_effect = storage
+        with patch.object(self.provider, '_window') as window:
+            result = self.provider.query_traces(query)
+        window.assert_not_called()
+        self.assertEqual(result['meta']['queryMode'], 'storage')
+        self.assertEqual(result['meta']['totalItems'], 10_000)
+        self.assertEqual(result['meta']['page'], 2)
+        scoped, retried = [call.kwargs['params'] for call in self.client.get.call_args_list
+                           if call.args == ('/api/v1/ai-vision/traces/page',)]
+        self.assertEqual(scoped['purpose'], AGENT_TRACE_LIST_PURPOSE)
+        self.assertEqual(retried, {key: value for key, value in scoped.items() if key != 'purpose'})
 
     def test_stale_projection_status_filters_keep_root_status_semantics(self):
         detail = self.detail(0)

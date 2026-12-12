@@ -153,6 +153,8 @@ function expectScopedFacetRequest(
   facet: Record<string, unknown>,
   list: Record<string, unknown>
 ) {
+  expect(list.purpose).toBe("agent_trace_list")
+  expect(facet.purpose).toBe(list.purpose)
   expect(facet.from).toBe(from)
   expect(facet.to).toBe(to)
   expect(facet.agent_product).toBe("Codex")

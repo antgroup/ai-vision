@@ -926,7 +926,7 @@ test("quick checks use checked list IDs without opening details or querying cand
   ])
   await h.query().queryFn({})
   assert.equal(h.requests.length, 1)
-  assert.equal(h.requests[0].purpose, undefined)
+  assert.equal(h.requests[0].purpose, "agent_trace_list")
 })
 
 test("quick-check selection caps at ten and is discarded with its source scope", () => {

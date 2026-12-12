@@ -8,10 +8,16 @@ from __future__ import annotations
 
 from apps.core.services.model_pricing import get_space_model_prices
 
-from ..native_query import NativeTraceWindow, FIELDS, TRACE_FIELDS, _decode, requests_input_evidence
+from ..diagnosis_input import is_internal_output_trace
 from ..memory_budget import admit_query
+from ..native_query import (
+    AGENT_TRACE_LIST_PURPOSE, FIELDS, TRACE_FIELDS, NativeTraceWindow, _decode, requests_input_evidence,
+)
 from ..semantics.observations import timestamp_ns
 from ..types import BaseTraceQuery, TraceQueryServiceError
+from .query_control import (
+    AgentTraceListScopeCapacity, AgentTraceListScopeUnsupported, rejects_agent_trace_list_scope,
+)
 from .read_model import PATH, _validate_summary, projection_context, valid_preview
 
 CONTRACT = "native-trace-window-v1"
@@ -93,8 +99,11 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
         return query_snapshot_window(provider, query, raw=True, physical_user=physical_user,
                                      include_metrics=include_metrics, _prices=prices, pricing_inventory=pricing_inventory)
 
+    agent_trace_list = query.get_param("purpose") == AGENT_TRACE_LIST_PURPOSE
     try:
         options = {'pricing_inventory': pricing_inventory} if pricing_inventory else {}
+        if agent_trace_list:
+            options["trace_purpose"] = AGENT_TRACE_LIST_PURPOSE
         payload = client.get(PATH + ('/metrics-window' if compact else '/window'), params=wire, **options)
     except TraceQueryServiceError as exc:
         if exc.code == 3019:
@@ -103,10 +112,19 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
             return None
         raise
     if payload.get("supported") is False:
-        if not isinstance(payload.get("reason"), str) or not payload["reason"]:
+        reason = payload.get("reason")
+        if not isinstance(reason, str) or not reason:
             invalid("unsupported response needs a reason")
-        if compact:
+        if agent_trace_list and rejects_agent_trace_list_scope(reason):
+            # The scope is opt-in. A backend that refuses the parameter must not
+            # leave the list and the independent facet request on different scopes.
+            raise AgentTraceListScopeUnsupported
+        if compact or (agent_trace_list and not raw):
             return raw_snapshot()
+        if agent_trace_list:
+            # The backend supports the scope but cannot finish this window. Never
+            # count unscoped rows behind a scoped page.
+            raise AgentTraceListScopeCapacity(reason)
         return None
     if compact and pricing_inventory is True:
         from ..pricing_inventory import CONTRACT as PRICING_CONTRACT, MIXED_CONTRACT, decode_pricing_inventory, read_mixed_pricing
@@ -135,6 +153,13 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
             invalid("authorized scope/context differs from request")
     if type(meta.get("raw")) is not bool or raw and (not meta["raw"] or rows):
         invalid("raw recovery used derived summaries")
+    scoped = meta.get("purpose") == AGENT_TRACE_LIST_PURPOSE
+    if agent_trace_list and not scoped:
+        if "purpose" in meta:
+            invalid("unexpected Agent Trace list purpose")
+        # Older servers ignore the header. A page cannot filter after
+        # pagination, so a locally filtered facet would disagree with the list.
+        raise AgentTraceListScopeUnsupported
     omitted = meta.get("omittedAgentTraceCount")
     if type(omitted) is not int or omitted < 0 or not query.agent_uuid and omitted:
         invalid("invalid omitted Agent count")
@@ -214,6 +239,8 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
     known_span_count = span_count + sum(row["span_count"] for row in rows)
     if (meta["spanCount"] < known_span_count or not omitted and meta["spanCount"] != known_span_count):
         invalid("incomplete total Span collection")
+    if agent_trace_list and any(is_internal_output_trace(detail["spans"]) for detail in selected):
+        invalid("Agent Trace list contains internal diagnosis output")
     fields = _decode(query.query_params.get('fields'))
     if isinstance(fields, str):
         fields = [key.strip() for key in fields.split(',')]

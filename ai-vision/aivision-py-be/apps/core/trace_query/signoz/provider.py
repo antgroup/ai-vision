@@ -226,9 +226,12 @@ class _SigNozClient:
             raise TraceQueryServiceError("Invalid SigNoz response", 3035)
         return payload
 
-    def get(self, path: str, *, params: dict[str, Any] | None = None, pricing_inventory=False) -> dict[str, Any]:
+    def get(self, path: str, *, params: dict[str, Any] | None = None, pricing_inventory=False,
+            trace_purpose: str | None = None) -> dict[str, Any]:
         admit_query()
         headers = self.headers
+        if trace_purpose:
+            headers = {**headers, "X-AIVision-Trace-Purpose": trace_purpose}
         if pricing_inventory:
             headers = {**headers, 'X-AIVision-Pricing-Inventory': '1'}
             if pricing_inventory == 'observations':
@@ -545,24 +548,33 @@ class SignozTraceProvider:
         }}
 
     def _window(self, query: BaseTraceQuery, *, _snapshot=True, _raw=False, _metrics=False, _pricing_inventory=False):
-        from apps.core.trace_query.native_query import NativeTraceWindow, validate_params
+        from ..native_query import AGENT_TRACE_LIST_PURPOSE, NativeTraceWindow, validate_params
         validate_params(query.query_params)
         # Do not trust a storage backend to implement public filtering semantics.
         # Fetch the authorized time window first, then filter/project/aggregate.
         params = {key: value for key, value in query.query_params.items()
                   if key in {"from", "to", "fromTimestamp", "toTimestamp", "agent_product", "agent_uuid"}}
+        purpose = query.query_params.get("purpose")
+        if purpose == AGENT_TRACE_LIST_PURPOSE:
+            params["purpose"] = purpose
         from .snapshot_window import query_snapshot_window, needs_raw_observations, metrics_need_content
         from .query_control import query_mode
         raw = (_raw or query_mode() == "raw" or needs_raw_observations(query.query_params)
                or _metrics and metrics_need_content(query.query_params))
         snapshot = (query_snapshot_window(self, BaseTraceQuery(query.space, query.user, params), raw=raw, include_metrics=_metrics,
                                           pricing_inventory=_pricing_inventory)
-                    if _snapshot and query.query_params.get("purpose") != "diagnosis_input" else None)
+                    if _snapshot and purpose != "diagnosis_input" else None)
         if snapshot is not None:
             return snapshot
+        if purpose == AGENT_TRACE_LIST_PURPOSE:
+            # A complete local scan cannot stand in for the paginated scope: the
+            # list page would keep the rows this filter drops, so ask the caller
+            # to repeat the request without the scope instead.
+            from .query_control import AgentTraceListScopeUnsupported
+            raise AgentTraceListScopeUnsupported
         prices = get_space_model_prices(query.space)
         result = self.collect_traces(BaseTraceQuery(query.space, query.user, params), _prices=prices)
-        if query.query_params.get("purpose") == "diagnosis_input":
+        if purpose == "diagnosis_input":
             from apps.core.trace_query.diagnosis_input import is_internal_output_trace
             result = {**result, "data": [detail for detail in result["data"]
                                        if not is_internal_output_trace(detail.get("spans", []))]}
@@ -580,14 +592,24 @@ class SignozTraceProvider:
         return query_trace_page(self, query)
 
     def query_traces(self, query: TraceListQuery) -> dict[str, Any]:
-        from .read_model import query_read_model
-        from .query_control import query_mode
-        mode = query_mode()
-        from ..native_query import SESSION_MEMBERS_PURPOSE, normalized_agent_params, validate_params
+        from .query_control import AgentTraceListScopeUnsupported, query_mode, without_agent_trace_list_purpose
+        from ..native_query import normalized_agent_params, validate_params
         frozen = TraceListQuery(query.space, query.user, normalized_agent_params(self._freeze_window_params(query)))
         validate_params(frozen.query_params)
+        mode = query_mode()
+        try:
+            return self._query_traces_scoped(frozen, mode)
+        except AgentTraceListScopeUnsupported:
+            return self._query_traces_scoped(without_agent_trace_list_purpose(frozen), mode)
+
+    def _query_traces_scoped(self, frozen: TraceListQuery, mode: str) -> dict[str, Any]:
         if mode == "raw":
             return self._query_traces_legacy(frozen)
+        return self._query_traces_auto(frozen, mode)
+
+    def _query_traces_auto(self, frozen: TraceListQuery, mode: str) -> dict[str, Any]:
+        from .read_model import query_read_model
+        from ..native_query import SESSION_MEMBERS_PURPOSE
         try:
             candidate, diagnostic = query_read_model(self, frozen)
         except TraceQueryServiceError as exc:
@@ -665,13 +687,24 @@ class SignozTraceProvider:
                 "agent_uuid": query.agent_uuid, "agent_product": query.agent_product}}
 
     def list_facets(self, query: TraceListQuery) -> dict[str, Any]:
-        from .read_model import facet_result, query_read_model
-        from .query_control import query_mode
+        from .query_control import AgentTraceListScopeUnsupported, query_mode, without_agent_trace_list_purpose
         mode = query_mode()
         frozen = TraceListQuery(query.space, query.user, self._freeze_window_params(query))
+        try:
+            return self._list_facets_scoped(frozen, mode)
+        except AgentTraceListScopeUnsupported:
+            return self._list_facets_scoped(without_agent_trace_list_purpose(frozen), mode)
+
+    def _list_facets_scoped(self, frozen: TraceListQuery, mode: str) -> dict[str, Any]:
         if mode == "raw":
             return self._list_facets_legacy(frozen)
-        witness = TraceListQuery(query.space, query.user,
+        return self._list_facets_auto(frozen, mode)
+
+    def _list_facets_auto(self, frozen: TraceListQuery, mode: str) -> dict[str, Any]:
+        from .read_model import facet_result, query_read_model
+        from .query_control import AgentTraceListScopeCapacity
+        from ..native_query import ENVIRONMENT_SEMANTICS, USER_IDENTITY_SEMANTICS
+        witness = TraceListQuery(frozen.space, frozen.user,
             {**frozen.query_params, "page": 1, "limit": 1, "fields": ["trace_id"]})
         candidate, diagnostic = query_read_model(self, witness)
         if candidate is not None:
@@ -680,9 +713,32 @@ class SignozTraceProvider:
                 projected["meta"]["readModel"] = {"mode": mode, **diagnostic}
                 return projected
             diagnostic = {"state": "fallback", "reason": "facet_window_count_unavailable"}
-        result = self._list_facets_legacy(frozen)
+        try:
+            result = self._list_facets_legacy(frozen)
+        except AgentTraceListScopeCapacity as exc:
+            # A compatible backend cannot exclude this window's outputs from a
+            # snapshot, but its page still classifies them in SQL. The facet
+            # endpoint needs canonical semantics, so a page that only carries raw
+            # counts cannot stand in for the declined window.
+            page = self._query_trace_page(frozen)
+            meta = page.get("meta") if isinstance(page, dict) else None
+            if (not isinstance(meta, dict) or meta.get("complete") is not True
+                    or meta.get("environmentFacetsComplete") is not True
+                    or meta.get("environmentSemantics") != ENVIRONMENT_SEMANTICS
+                    or meta.get("userIdentityFacetsComplete") is not True
+                    or meta.get("userIdentitySemantics") != USER_IDENTITY_SEMANTICS
+                    or "env" not in page.get("facets", {})):
+                raise
+            return self._facet_result_from_page(page, mode, exc.reason)
         result["meta"]["readModel"] = {"mode": mode, **diagnostic}
         return result
+
+    def _facet_result_from_page(self, page: dict[str, Any], mode: str, reason: str) -> dict[str, Any]:
+        meta = {**page["meta"], "supported": True,
+                "readModel": {"mode": mode, "state": "fallback", "reason": reason}}
+        for key in ("page", "limit", "totalPages", "ioPreviewComplete"):
+            meta.pop(key, None)
+        return {"data": page["facets"], "meta": meta}
 
     def _list_facets_legacy(self, query: TraceListQuery) -> dict[str, Any]:
         window, meta = self._window(query)
