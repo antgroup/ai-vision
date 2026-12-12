@@ -1027,18 +1027,13 @@
         "user_interruption": "エージェントのセッションがユーザーに中断されずに完了したか確認します"
       },
       "ruleManagement": {
-        "copy": "カスタムとして複製",
         "copyName": "{{name}}（複製）",
-        "copyDescription": "複製はプリセットの判定ロジックと現在の設定を引き継ぎ、個別に編集できます。",
         "editThreshold": "しきい値を編集",
         "reset": "既定値に戻す",
         "defaultValue": "既定値を使用",
         "percentUnit": "（%）",
         "millisecondsUnit": "（ミリ秒）",
-        "copied": "カスタム診断器を作成しました",
         "copySource": "プリセット「{{name}}」の判定ロジックを使用します",
-        "writePython": "Python ルールを作成",
-        "writePythonHelp": "保存すると、この複製は作成した Python ルールで実行されます。保存する前に試行して指標と判定を確認できます。",
         "saving": "保存中…"
       },
       "detail": {
@@ -1261,7 +1256,36 @@
         "user_interruption": "明示的な中断、中断なし、未収集を区別します。中断の有無だけでは、タスクの完了や品質は判断できません",
         "test_execution": "最新のコードや設定変更後の検証を確認し、未実行・失敗・合格・不明を区別します。失敗した検証を合格とはみなしません",
         "rewrite_overlap": "同じファイル領域への繰り返し編集の組み合わせ数とファイルの証拠を示し、通常の反復作業などの確認を支援します。タスクの品質を直接判定するものではありません"
-      }
+      },
+      "directory": "カテゴリ一覧",
+      "collapseFolder": "{{name}}を折りたたむ",
+      "hideDirectory": "カテゴリ一覧を非表示",
+      "expandFolder": "{{name}}を展開",
+      "showDirectory": "カテゴリ一覧を表示",
+      "management": {
+        "search": "診断器名で検索",
+        "statusHelp": "状態は管理用のラベルです。試行、タスクの実行、スケジュールには影響しません。",
+        "filterSelection": "{{label}}：{{value}}",
+        "addLevel": "サブカテゴリを追加",
+        "online": "公開中",
+        "actions": "{{name}}の操作",
+        "offline": "公開停止",
+        "debugging": "デバッグ中",
+        "changeStatus": "ステータスを変更",
+        "categoryHelp": "階層ごとに既存のカテゴリを選ぶか、新しい名前を入力します。選択後は次の階層を追加でき、選択済みの階層をクリックすると変更できます。",
+        "editDirectory": "分類とステータスを編集",
+        "status": "状態",
+        "nameConflict": "この名前は既に使用されています",
+        "unknown": "不明",
+        "findCategory": "カテゴリ名を検索または入力",
+        "changeStatusTitle": "ステータスを変更 · {{name}}",
+        "createCategory": "「{{name}}」を作成",
+        "uncategorized": "未分類",
+        "selectFirst": "第1階層のカテゴリを選択",
+        "removeLevel": "末尾のカテゴリを削除",
+        "all": "すべて"
+      },
+      "directoryAll": "すべての診断器"
     },
     "job": {
       "durationUnit": {

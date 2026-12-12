@@ -23,16 +23,22 @@ scope: Shared HTTP contracts across resources; resource-specific APIs belong to 
 |---|---|---|
 | Dataset → HTTP API | [dataset/diagnosis-input-purpose@20261010-0350](../dataset/diagnosis-input-purpose.md#dataset-diagnosis-input-purpose20261010-0350) | 中性 AUTH scope exact Trace readonly lift；保留 whole-output 边界 |
 | Diagnoser → HTTP API | [diagnoser/builtin-definition-source@20261117-1340](../diagnoser/builtin-definition-source.md#diagnoser-builtin-definition-source20261117-1340) | Provision four Core presets on demand in personal Spaces |
+| Diagnoser → HTTP API | [diagnoser/directory@20261208-1751](../diagnoser/directory.md#diagnoser-directory20261208-1751) | Directory paths and management status |
+| Diagnoser → HTTP API | [diagnoser/directory@20261209-1543](../diagnoser/directory.md#diagnoser-directory20261209-1543) | Use the category string for the diagnoser directory |
+| Diagnoser → HTTP API | [diagnoser/directory@20261210-1120](../diagnoser/directory.md#diagnoser-directory20261210-1120) | Preserve scoring categories when editing directories |
 | Diagnoser → HTTP API | [diagnoser/llm-request-limits@20261008-2207](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2207) | 按诊断器配置可选推理强度与输出上限 |
 | Diagnoser → HTTP API | [diagnoser/llm-request-limits@20261008-2220](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2220) | 保留字符串预算并支持数值推理强度 |
 | Diagnoser → HTTP API | [diagnoser/llm-request-limits@20261008-2225](../diagnoser/llm-request-limits.md#diagnoser-llm-request-limits20261008-2225) | 按诊断器配置推理预算和 HTTP 等待上限 |
 | Diagnoser → HTTP API | [diagnoser/llm-temperature@20260902-2044](../diagnoser/llm-temperature.md#diagnoser-llm-temperature20260902-2044) | 以顶层 Spec 字段配置单诊断器采样温度 |
 | Diagnoser → HTTP API | [diagnoser/llm-temperature@20261021-0023](../diagnoser/llm-temperature.md#diagnoser-llm-temperature20261021-0023) | Preserve sampling settings with an official Anthropic transport exception |
+| Diagnoser → HTTP API | [diagnoser/management-edits@20261209-1035](../diagnoser/management-edits.md#diagnoser-management-edits20261209-1035) | Editing and copying custom diagnosers |
 | Diagnoser → HTTP API | [diagnoser/metric-definition@20260823-1933](../diagnoser/metric-definition.md#diagnoser-metric-definition20260823-1933) | Diagnoser metrics 只声明稳定指标身份 |
 | Diagnoser → HTTP API | [diagnoser/specialist-material-policy@20261010-0350](../diagnoser/specialist-material-policy.md#diagnoser-specialist-material-policy20261010-0350) | 五项可选专项的有限政策、真实材料与裁决范围 |
 | Diagnoser → HTTP API | [diagnoser/specialist-material-policy@20261117-1152](../diagnoser/specialist-material-policy.md#diagnoser-specialist-material-policy20261117-1152) | Specialist configuration, evidence, and seven executable checks |
 | Diagnoser → HTTP API | [diagnoser/type-and-mode@20260823-0234](../diagnoser/type-and-mode.md#diagnoser-type-and-mode20260823-0234) | 以 type、mode 与系统 Executor key 定位执行能力 |
 | Diagnoser → HTTP API | [diagnoser/type-and-mode@20261117-1056](../diagnoser/type-and-mode.md#diagnoser-type-and-mode20261117-1056) | Preserve builtin Rule execution when creating a custom copy |
+| Diagnoser → HTTP API | [diagnoser/type-and-mode@20261210-1427](../diagnoser/type-and-mode.md#diagnoser-type-and-mode20261210-1427) | Limit copying to user-authored diagnosers |
+| Diagnoser → HTTP API | [diagnoser/type-and-mode@20261210-1457](../diagnoser/type-and-mode.md#diagnoser-type-and-mode20261210-1457) | Retain the managed Rule copy API for existing clients |
 | Diagnosis Record → HTTP API | [diagnosis-record/query-contract@20260823-0234](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20260823-0234) | 按逻辑记录去重并统一列表与详情职责 |
 | Diagnosis Record → HTTP API | [diagnosis-record/query-contract@20260823-1933](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20260823-1933) | 以派生列表属性和最小 Metric body 查询记录 |
 | Diagnosis Record → HTTP API | [diagnosis-record/query-contract@20260823-2329](../diagnosis-record/query-contract.md#diagnosis-record-query-contract20260823-2329) | 临时兼容旧 body 的最小 Metric 查询合同 |

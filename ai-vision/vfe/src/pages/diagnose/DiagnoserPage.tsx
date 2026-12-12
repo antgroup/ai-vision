@@ -1,11 +1,31 @@
+import {
+  pathStartsWith,
+  managementStatuses,
+  statusKeys,
+} from "@/components/diagnose/diagnoser/management"
 import { genericBuiltinModelConfigAllowed } from "@/components/diagnose/specialistPolicy"
 import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useSearchParams } from "react-router-dom"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
-import { Info, Plus, Loader2, Search } from "lucide-react"
+import {
+  Info,
+  Plus,
+  Loader2,
+  Search,
+  PanelLeftClose,
+  PanelLeftOpen,
+} from "lucide-react"
 import { toast } from "sonner"
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+} from "@/components/ui/select"
+import { DiagnoserStatusDialog } from "@/components/diagnose/diagnoser/DiagnoserStatusDialog"
+import { DirectorySettings } from "@/components/diagnose/diagnoser/DirectorySettings"
 import { SpaceAgentGuard } from "@/components/error/SpaceAgentGuard"
 import { resolveAgentInstanceDisplayName } from "@/agents/lib/agent-display"
 import { PageBreadcrumb } from "@/components/layout/PageBreadcrumb"
@@ -33,6 +53,10 @@ import { useTimeFilter } from "@/contexts/TimeFilterContext"
 import { SpaceType } from "@/lib/schemas/space"
 
 import { SpecialistConfigurationForm } from "@/components/diagnose/diagnoser/SpecialistConfigurationForm"
+import {
+  DiagnoserDirectory,
+  type DirectoryFolder,
+} from "@/components/diagnose/diagnoser/DiagnoserDirectory"
 import { DiagnoserCard } from "@/components/diagnose/diagnoser/DiagnoserCard"
 import { DiagnoserDetailDrawer } from "@/components/diagnose/diagnoser/DiagnoserDetailDrawer"
 import { BuiltinRuleConfigurationDialog } from "@/components/diagnose/diagnoser/BuiltinRuleConfigurationDialog"
@@ -41,7 +65,7 @@ import { savedCoreVariant } from "@/components/diagnose/diagnosisRunLabels"
 import {
   builtinRuleSource,
   builtinRuleThreshold,
-  canCopyBuiltinRule,
+  isManagedBuiltinRule,
 } from "@/components/diagnose/builtinDiagnoserPolicy"
 import {
   CreateDiagnoserModal,
@@ -57,78 +81,21 @@ import {
   toDiagnoserDetailSpec,
 } from "@/components/diagnose/diagnoseApi"
 import {
-  SCENARIO_LABEL_KEYS,
   type Diagnoser,
   type DiagnoserDTO,
   type JobDTO,
   type ModelConnection,
 } from "@/components/diagnose/types"
 
-const DIM_ORDER = ["outcome", "process", "safety", "system"] as const
-type DimKey = (typeof DIM_ORDER)[number]
-
-const ENGINE_OPTIONS = [{ value: "rule" }, { value: "llm" }] as const
-type EngineValue = (typeof ENGINE_OPTIONS)[number]["value"]
-
-const SOURCE_OPTIONS = [{ value: "builtin" }, { value: "custom" }] as const
-type SourceValue = (typeof SOURCE_OPTIONS)[number]["value"]
-
+const filterColors: Record<string, string> = {
+  上线: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+  调试中: "bg-amber-500/10 text-amber-700 dark:text-amber-400",
+  custom: "bg-cyan-500/10 text-cyan-700 dark:text-cyan-400",
+  rule: "bg-sky-500/10 text-sky-700 dark:text-sky-400",
+  llm: "bg-violet-500/10 text-violet-700 dark:text-violet-400",
+}
 const CARD_GRID =
   "grid grid-cols-[repeat(auto-fill,minmax(min(100%,_340px),1fr))] gap-5"
-
-function toggleSetItem<T>(set: Set<T>, value: T): Set<T> {
-  const next = new Set(set)
-  if (next.has(value)) next.delete(value)
-  else next.add(value)
-  return next
-}
-
-function FilterChipGroup<T extends string>({
-  title,
-  options,
-  labels,
-  selected,
-  onChange,
-}: {
-  title: string
-  options: readonly T[]
-  labels?: Record<string, string>
-  selected: Set<T>
-  onChange: (next: Set<T>) => void
-}) {
-  return (
-    <div className="flex items-center gap-2">
-      <span className="text-xs font-medium text-foreground/70">{title}</span>
-      <div className="flex flex-wrap gap-1.5">
-        {options.map((opt) => {
-          const checked = selected.has(opt)
-          const label = labels?.[opt] ?? opt
-          return (
-            <button
-              key={opt}
-              type="button"
-              onClick={() => onChange(toggleSetItem(selected, opt))}
-              className={
-                "inline-flex h-7 items-center rounded-full px-2.5 text-xs font-medium transition-all " +
-                (checked
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "border border-border/80 bg-background text-muted-foreground hover:border-border hover:text-foreground")
-              }
-            >
-              {label}
-            </button>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
-
-function diagnoserCategory(d: Diagnoser): DimKey {
-  const dim = d.category ?? "outcome"
-  if (DIM_ORDER.includes(dim as DimKey)) return dim as DimKey
-  return "outcome"
-}
 
 export function DiagnoserPage() {
   const { t } = useTranslation()
@@ -150,26 +117,6 @@ export function DiagnoserPage() {
     )
   }
 
-  const dimLabels = useMemo<Record<string, string>>(
-    () => ({
-      outcome: t("diagnose.diagnoser.catOutcome"),
-      process: t("diagnose.diagnoser.catProcess"),
-      safety: t("diagnose.diagnoser.catSafety"),
-      system: t("diagnose.diagnoser.catSystem"),
-    }),
-    [t]
-  )
-  const engineLabels = useMemo<Record<string, string>>(
-    () => ({ rule: t("diagnose.diagnoser.engineRule"), llm: "LLM" }),
-    [t]
-  )
-  const sourceLabels = useMemo<Record<string, string>>(
-    () => ({
-      builtin: t("diagnose.diagnoser.sourceOfficial"),
-      custom: t("diagnose.diagnoser.sourceCustom"),
-    }),
-    [t]
-  )
   const spaceId = currentSpace?.id ?? ""
   const agentUuid = currentAgent?.uuid ?? ""
   const agentDisplayName =
@@ -211,27 +158,39 @@ export function DiagnoserPage() {
       ? editor
       : null
   const [specialistOpen, setSpecialistOpen] = useState(false)
+  const [statusTarget, setStatusTarget] = useState<{
+    target: DiagnoserDTO
+    name: string
+  } | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Diagnoser | null>(null)
   const [ruleDialog, setRuleDialog] = useState<{
-    mode: "copy" | "configure"
     target: DiagnoserDTO
     displayName: string
   } | null>(null)
 
-  // 多选筛选：分类 / 来源 / 类型 / 业务场景（空 Set = 不筛）
-  const [selectedCategories, setSelectedCategories] = useState<Set<DimKey>>(
-    new Set()
+  const [directoryVisible, setDirectoryVisible] = useState(true)
+  const DirectoryIcon = directoryVisible ? PanelLeftClose : PanelLeftOpen
+  const directoryToggleLabel = t(
+    directoryVisible
+      ? "diagnose.diagnoser.hideDirectory"
+      : "diagnose.diagnoser.showDirectory"
   )
-  const [selectedSources, setSelectedSources] = useState<Set<SourceValue>>(
-    new Set()
-  )
-  const [selectedEngines, setSelectedEngines] = useState<Set<EngineValue>>(
-    new Set()
-  )
-  const [selectedScenarios, setSelectedScenarios] = useState<Set<string>>(
-    new Set()
-  )
-
+  const [selectedPath, setSelectedPath] = useState<string[]>([])
+  const [source, setSource] = useState("")
+  const [engine, setEngine] = useState("")
+  const [status, setStatus] = useState("")
+  const [search, setSearch] = useState("")
+  const scope = JSON.stringify([spaceId, agentUuid])
+  const [filterScope, setFilterScope] = useState(scope)
+  if (filterScope !== scope) {
+    setFilterScope(scope)
+    setStatusTarget(null)
+    setSelectedPath([])
+    setSearch("")
+    setSource("")
+    setEngine("")
+    setStatus("")
+  }
   const diagnosersQueryKey = ["diagnosers", spaceId, agentUuid, refreshTick]
   const diagnosersQuery = useQuery({
     queryKey: diagnosersQueryKey,
@@ -264,27 +223,6 @@ export function DiagnoserPage() {
     )
   }, [diagnosersQuery.data, modelConnections, t])
 
-  const scenarioLabels = useMemo<Record<string, string>>(
-    () =>
-      Object.fromEntries([
-        ...diagnosers
-          .filter(
-            (d) =>
-              d.type === "builtin" &&
-              !Object.hasOwn(SCENARIO_LABEL_KEYS, d.scenario)
-          )
-          .map((d) => [
-            d.scenario,
-            t("diagnose.diagnoser.scenario.legacyBuiltin"),
-          ]),
-        ...Object.entries(SCENARIO_LABEL_KEYS).map(([scenario, key]) => [
-          scenario,
-          t(key),
-        ]),
-      ]),
-    [diagnosers, t]
-  )
-
   // 详情翻译仅用于展示，编辑与执行继续使用原始 DTO。
   const detailDiagnoser = detailUuid
     ? (diagnosers.find((d) => d.uuid === detailUuid) ?? null)
@@ -300,104 +238,95 @@ export function DiagnoserPage() {
     canManageDiagnosers &&
     detailDto?.space_uuid === spaceId &&
     detailDto.agent_uuid === agentUuid
-  const canCopyDetail = canManageDetail && canCopyBuiltinRule(detailDto)
+  const managedBuiltinRule = canManageDetail && isManagedBuiltinRule(detailDto)
   const copiedRule = canManageDetail && !!builtinRuleSource(detailDto.spec)
   const canConfigureDetail =
     copiedRule ||
-    (canCopyDetail && !!builtinRuleThreshold(detailDto.spec.executor))
+    (managedBuiltinRule && !!builtinRuleThreshold(detailDto.spec.executor))
   const detailCore = detailDto ? savedCoreVariant(detailDto) : null
 
-  // 业务场景仅从当前已加载的诊断器中提取，避免展示没有对应诊断器的固定选项。
-  const scenarioOptions = useMemo(() => {
-    const seen: string[] = []
-    for (const d of diagnosers) {
-      const sc = (d.scenario ?? "").trim()
-      if (sc && !seen.includes(sc)) seen.push(sc)
-    }
-    return seen
-  }, [diagnosers])
-
-  const existingScenarios = scenarioOptions
-
-  const visibleDiagnosers = useMemo(() => {
-    return diagnosers.filter((d) => {
-      if (
-        selectedCategories.size > 0 &&
-        !selectedCategories.has(diagnoserCategory(d))
-      )
-        return false
-      if (
-        selectedSources.size > 0 &&
-        !selectedSources.has(d.type as SourceValue)
-      )
-        return false
-      if (
-        selectedEngines.size > 0 &&
-        !selectedEngines.has(d.engine as EngineValue)
-      )
-        return false
-      if (selectedScenarios.size > 0 && !selectedScenarios.has(d.scenario))
-        return false
-      return true
-    })
-  }, [
-    diagnosers,
-    selectedCategories,
-    selectedSources,
-    selectedEngines,
-    selectedScenarios,
-  ])
-
-  const groupedByCategory = useMemo(() => {
-    const groups: Record<string, Diagnoser[]> = {}
-    for (const dim of DIM_ORDER) groups[dim] = []
-    for (const d of visibleDiagnosers) {
-      const dim = diagnoserCategory(d)
-      groups[dim]?.push(d)
-    }
-    return groups
-  }, [visibleDiagnosers])
-
-  const categoriesToShow = DIM_ORDER.filter(
-    (dim) => (groupedByCategory[dim]?.length ?? 0) > 0
+  const categoryOptions = diagnosers.map((d) => d.categoryPath ?? [])
+  const pathOf = (d: Diagnoser) =>
+    d.categoryPath?.length ? d.categoryPath : [""]
+  if (
+    selectedPath.length &&
+    diagnosersQuery.isSuccess &&
+    !diagnosers.some((d) => pathStartsWith(pathOf(d), selectedPath))
+  ) {
+    setSelectedPath([])
+  }
+  const visibleDiagnosers = diagnosers.filter(
+    (d) =>
+      pathStartsWith(pathOf(d), selectedPath) &&
+      (!source || d.type === source) &&
+      (!engine || d.engine === engine) &&
+      (!status || d.managementStatus === status) &&
+      d.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())
   )
-
-  // 当前筛选 tag 列表
-  const activeFilters = useMemo(() => {
-    const tags: { dimension: string; value: string; label: string }[] = []
-    for (const v of selectedCategories)
-      tags.push({ dimension: "category", value: v, label: dimLabels[v] })
-    for (const v of selectedSources) {
-      tags.push({ dimension: "source", value: v, label: sourceLabels[v] ?? v })
+  const rootFolder: DirectoryFolder = {
+    key: "all",
+    label: t("diagnose.diagnoser.directoryAll"),
+    count: diagnosers.length,
+    selected: !selectedPath.length,
+    onSelect: () => setSelectedPath([]),
+    children: [],
+  }
+  for (const d of diagnosers) {
+    let parent = rootFolder
+    const path = pathOf(d)
+    for (const [index, part] of path.entries()) {
+      const prefix = path.slice(0, index + 1)
+      const children = (parent.children ??= [])
+      let node = children.find((child) => child.key === part)
+      if (!node) {
+        node = {
+          key: part,
+          label: part || t("diagnose.diagnoser.management.uncategorized"),
+          count: 0,
+          selected:
+            prefix.length === selectedPath.length &&
+            pathStartsWith(selectedPath, prefix),
+          onSelect: () => setSelectedPath(prefix),
+        }
+        children.push(node)
+      }
+      if (index === 0 && d.legacyCategoryLabelKey) {
+        node.label = t(d.legacyCategoryLabelKey)
+      }
+      node.count++
+      parent = node
     }
-    for (const v of selectedEngines) {
-      tags.push({ dimension: "engine", value: v, label: engineLabels[v] ?? v })
-    }
-    for (const v of selectedScenarios)
-      tags.push({
-        dimension: "scenario",
-        value: v,
-        label: scenarioLabels[v] ?? v,
-      })
-    return tags
-  }, [
-    selectedCategories,
-    selectedSources,
-    selectedEngines,
-    selectedScenarios,
-    dimLabels,
-    engineLabels,
-    sourceLabels,
-    scenarioLabels,
-  ])
-
-  const hasFilters = activeFilters.length > 0
-
+  }
+  const hasFilters = !!(
+    selectedPath.length ||
+    source ||
+    engine ||
+    status ||
+    search
+  )
   const clearAll = () => {
-    setSelectedCategories(new Set())
-    setSelectedSources(new Set())
-    setSelectedEngines(new Set())
-    setSelectedScenarios(new Set())
+    setSelectedPath([])
+    setSource("")
+    setEngine("")
+    setStatus("")
+    setSearch("")
+  }
+  const openCopyDraft = (dto: DiagnoserDTO) => {
+    const nameKey = "diagnose.diagnoser.ruleManagement.copyName"
+    const roomForName = 128 - t(nameKey, { name: "" }).length
+    setEditor({
+      spaceId,
+      agentUuid,
+      editing: {
+        copyAsDraft: true,
+        version: dto.version,
+        mode: dto.mode,
+        uuid: dto.uuid,
+        name: t(nameKey, { name: dto.name.slice(0, roomForName) }),
+        description: dto.description,
+        spec: { ...dto.spec, status: "调试中" },
+      },
+    })
   }
 
   const openEditLlm = (uuid: string) => {
@@ -436,10 +365,9 @@ export function DiagnoserPage() {
     })
   }
 
-  const openEditRule = (uuid: string, writePython = false) => {
+  const openEditRule = (uuid: string) => {
     const dto = diagnosersQuery.data?.items.find((item) => item.uuid === uuid)
     if (!dto) return
-    if (writePython) setDetailUuid(null)
     setEditor({
       spaceId,
       agentUuid,
@@ -448,52 +376,34 @@ export function DiagnoserPage() {
         uuid: dto.uuid,
         name: dto.name,
         description: dto.description,
-        spec: writePython
-          ? {
-              category: dto.spec.category,
-              scenario: dto.spec.scenario,
-              weight: dto.spec.weight,
-              metrics: dto.spec.metrics,
-            }
-          : dto.spec,
-        writePython,
+        spec: dto.spec,
       },
     })
   }
 
-  const openRuleDialog = (mode: "copy" | "configure") => {
+  const openRuleDialog = () => {
     if (!detailDto || !detailDiagnoser) return
     setRuleDialog({
-      mode,
       target: detailDto,
       displayName: detailDiagnoser.name,
     })
   }
 
   const onRuleSaved = (row: DiagnoserDTO) => {
-    const isCopy = ruleDialog?.mode === "copy"
     queryClient.setQueryData<{ items: DiagnoserDTO[]; total: number }>(
       diagnosersQueryKey,
       (previous) => {
         const items = previous?.items ?? []
-        return items.some((item) => item.uuid === row.uuid)
-          ? {
-              items: items.map((item) => (item.uuid === row.uuid ? row : item)),
-              total: previous?.total ?? items.length,
-            }
-          : {
-              items: [...items, row],
-              total: (previous?.total ?? items.length) + 1,
-            }
+        return (
+          previous && {
+            ...previous,
+            items: items.map((item) => (item.uuid === row.uuid ? row : item)),
+          }
+        )
       }
     )
     setRuleDialog(null)
-    if (isCopy) {
-      setDetailUuid(row.uuid)
-      toast.success(t("diagnose.diagnoser.ruleManagement.copied"))
-    } else {
-      toast.success(t("diagnose.diagnoser.rule.updateSuccess"))
-    }
+    toast.success(t("diagnose.diagnoser.rule.updateSuccess"))
     void queryClient.invalidateQueries({
       queryKey: ["diagnosers", spaceId, agentUuid],
     })
@@ -611,47 +521,91 @@ export function DiagnoserPage() {
             {t("common.loading")}
           </div>
         ) : (
-          <>
-            {/* 横向 chip 筛选条 */}
-            <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
-              <FilterChipGroup
-                title={t("diagnose.diagnoser.filterCategory", {
-                  defaultValue: "分类",
-                })}
-                options={DIM_ORDER}
-                labels={dimLabels}
-                selected={selectedCategories}
-                onChange={setSelectedCategories}
+          <div
+            className={`grid min-w-0 grid-cols-1 items-start gap-4 ${directoryVisible ? "lg:grid-cols-[clamp(13rem,19vw,17rem)_minmax(0,1fr)]" : ""}`}
+          >
+            <div className="flex min-w-0 flex-wrap items-center gap-3">
+              <Button
+                variant="outline"
+                size="icon"
+                className="size-8 rounded-full"
+                aria-controls="diagnoser-directory"
+                aria-expanded={directoryVisible}
+                aria-label={directoryToggleLabel}
+                title={directoryToggleLabel}
+                onClick={() => setDirectoryVisible((visible) => !visible)}
+              >
+                <DirectoryIcon className="size-4" />
+              </Button>
+              <input
+                type="search"
+                className="h-8 min-w-0 rounded-full border bg-background px-3 text-sm"
+                placeholder={t("diagnose.diagnoser.management.search")}
+                aria-label={t("diagnose.diagnoser.management.search")}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
               />
-              <FilterChipGroup
-                title={t("diagnose.diagnoser.filterSource", {
-                  defaultValue: "来源",
-                })}
-                options={SOURCE_OPTIONS.map((o) => o.value)}
-                labels={sourceLabels}
-                selected={selectedSources}
-                onChange={setSelectedSources}
-              />
-              <FilterChipGroup
-                title={t("diagnose.diagnoser.filterType", {
-                  defaultValue: "类型",
-                })}
-                options={ENGINE_OPTIONS.map((o) => o.value)}
-                labels={engineLabels}
-                selected={selectedEngines}
-                onChange={setSelectedEngines}
-              />
-              {scenarioOptions.length > 0 && (
-                <FilterChipGroup
-                  title={t("diagnose.diagnoser.filterScenario", {
-                    defaultValue: "业务场景",
-                  })}
-                  options={scenarioOptions}
-                  labels={scenarioLabels}
-                  selected={selectedScenarios}
-                  onChange={setSelectedScenarios}
-                />
-              )}
+              {[
+                {
+                  label: t("diagnose.diagnoser.management.status"),
+                  value: status,
+                  set: setStatus,
+                  choices: [...managementStatuses, "unknown" as const].map(
+                    (key) => [key, t(statusKeys[key])]
+                  ),
+                },
+                {
+                  label: t("diagnose.diagnoser.filterSource"),
+                  value: source,
+                  set: setSource,
+                  choices: [
+                    ["builtin", t("diagnose.diagnoser.sourceBuiltin")],
+                    ["custom", t("diagnose.diagnoser.sourceCustom")],
+                  ],
+                },
+                {
+                  label: t("diagnose.diagnoser.filterType"),
+                  value: engine,
+                  set: setEngine,
+                  choices: [
+                    ["rule", t("diagnose.diagnoser.engineRule")],
+                    ["llm", "LLM"],
+                  ],
+                },
+              ].map(({ label, value, set, choices }) => (
+                <Select
+                  key={label}
+                  value={value || "all"}
+                  onValueChange={(v) => set(v === "all" ? "" : v)}
+                >
+                  <SelectTrigger size="sm" aria-label={label}>
+                    {t("diagnose.diagnoser.management.filterSelection", {
+                      label,
+                      value:
+                        choices.find(([key]) => key === value)?.[1] ??
+                        t("diagnose.diagnoser.management.all"),
+                    })}
+                  </SelectTrigger>
+                  <SelectContent
+                    position="popper"
+                    align="start"
+                    className="p-1"
+                  >
+                    <SelectItem value="all">
+                      {t("diagnose.diagnoser.management.all")}
+                    </SelectItem>
+                    {choices.map(([key, name]) => (
+                      <SelectItem key={key} value={key}>
+                        <span
+                          className={`rounded px-2 py-0.5 text-xs font-medium ${filterColors[key] ?? "bg-muted text-muted-foreground"}`}
+                        >
+                          {name}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ))}
               <div className="flex items-baseline gap-2 pl-2">
                 <p className="text-sm text-muted-foreground">
                   {t("diagnose.diagnoser.count", {
@@ -672,94 +626,100 @@ export function DiagnoserPage() {
               </div>
             </div>
 
-            {/* 按维度分组的卡片 */}
-            {noResults ? (
-              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-[var(--color-bg-subtle)] py-20">
-                <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-muted/60">
-                  <Search className="size-7 text-muted-foreground/40" />
+            <DiagnoserDirectory
+              key={JSON.stringify([spaceId, agentUuid])}
+              visible={directoryVisible}
+              root={rootFolder}
+            />
+            <div className="flex min-w-0 flex-col gap-4">
+              {noResults ? (
+                <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-[var(--color-bg-subtle)] py-20">
+                  <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-muted/60">
+                    <Search className="size-7 text-muted-foreground/40" />
+                  </div>
+                  <p className="text-sm font-medium text-muted-foreground">
+                    {t("diagnose.diagnoser.emptyNoMatch", {
+                      defaultValue: "没有匹配的诊断器",
+                    })}
+                  </p>
                 </div>
-                <p className="text-sm font-medium text-muted-foreground">
-                  {t("diagnose.diagnoser.emptyNoMatch", {
-                    defaultValue: "没有匹配的诊断器",
-                  })}
-                </p>
-              </div>
-            ) : (
-              categoriesToShow.map((dim) => {
-                const ops = groupedByCategory[dim] ?? []
-                if (ops.length === 0) return null
-                return (
-                  <section key={dim} className="flex flex-col gap-3">
-                    <h3 className="text-sm font-medium text-foreground">
-                      {dimLabels[dim]}
-                      <span className="ml-1.5 text-muted-foreground">
-                        ({ops.length})
-                      </span>
-                    </h3>
-                    <div className={CARD_GRID}>
-                      {ops.map((d) => {
-                        const dto = diagnosersQuery.data?.items.find(
-                          (value) => value.uuid === d.uuid
-                        )
-                        const canEdit =
-                          canManageDiagnosers &&
-                          dto?.space_uuid === spaceId &&
-                          dto.agent_uuid === agentUuid
-                        const isCopy = !!builtinRuleSource(dto?.spec ?? null)
-                        const canDelete =
+              ) : (
+                <section className={CARD_GRID}>
+                  {visibleDiagnosers.map((d) => {
+                    const dto = diagnosersQuery.data?.items.find(
+                      (value) => value.uuid === d.uuid
+                    )
+                    const canEdit =
+                      canManageDiagnosers &&
+                      dto?.space_uuid === spaceId &&
+                      dto.agent_uuid === agentUuid
+                    const isCopy = !!builtinRuleSource(dto?.spec ?? null)
+                    const canDelete =
+                      canEdit &&
+                      (canManageJobs ||
+                        (jobsQuery.isSuccess &&
+                          !jobsQuery.data.items.some((job) =>
+                            job.diagnoser_uuids.includes(d.uuid)
+                          )))
+                    return (
+                      <DiagnoserCard
+                        key={d.uuid}
+                        diagnoser={d}
+                        requireAvailableModel={
+                          !!dto &&
+                          currentSpace?.type === SpaceType.Personal &&
+                          !!savedCoreVariant(dto)
+                        }
+                        onConfigModel={
                           canEdit &&
-                          (canManageJobs ||
-                            (jobsQuery.isSuccess &&
-                              !jobsQuery.data.items.some((job) =>
-                                job.diagnoser_uuids.includes(d.uuid)
-                              )))
-                        return (
-                          <DiagnoserCard
-                            key={d.uuid}
-                            diagnoser={d}
-                            requireAvailableModel={
-                              !!dto &&
-                              currentSpace?.type === SpaceType.Personal &&
-                              !!savedCoreVariant(dto)
-                            }
-                            onConfigModel={
-                              canEdit &&
-                              d.engine === "llm" &&
-                              d.type === "builtin" &&
-                              genericBuiltinModelConfigAllowed(dto?.spec)
-                                ? () => openModelConfig(d.uuid)
-                                : undefined
-                            }
-                            onEdit={
-                              canEdit && d.type === "custom"
-                                ? () => {
-                                    if (isCopy && dto)
-                                      setRuleDialog({
-                                        mode: "configure",
-                                        target: dto,
-                                        displayName: d.name,
-                                      })
-                                    else if (d.engine === "rule")
-                                      openEditRule(d.uuid)
-                                    else openEditLlm(d.uuid)
-                                  }
-                                : undefined
-                            }
-                            onDelete={
-                              canDelete && d.type === "custom"
-                                ? () => handleDelete(d)
-                                : undefined
-                            }
-                            onOpenDetail={() => setDetailUuid(d.uuid)}
-                          />
-                        )
-                      })}
-                    </div>
-                  </section>
-                )
-              })
-            )}
-          </>
+                          d.engine === "llm" &&
+                          d.type === "builtin" &&
+                          genericBuiltinModelConfigAllowed(dto?.spec)
+                            ? () => openModelConfig(d.uuid)
+                            : undefined
+                        }
+                        onChangeStatus={
+                          canEdit &&
+                          dto &&
+                          (dto.type === "custom" ||
+                            isManagedBuiltinRule(dto) ||
+                            savedCoreVariant(dto))
+                            ? () =>
+                                setStatusTarget({ target: dto, name: d.name })
+                            : undefined
+                        }
+                        onCopyDraft={
+                          canEdit && dto?.type === "custom" && !isCopy
+                            ? () => openCopyDraft(dto)
+                            : undefined
+                        }
+                        onEdit={
+                          canEdit && d.type === "custom"
+                            ? () => {
+                                if (isCopy && dto)
+                                  setRuleDialog({
+                                    target: dto,
+                                    displayName: d.name,
+                                  })
+                                else if (d.engine === "rule")
+                                  openEditRule(d.uuid)
+                                else openEditLlm(d.uuid)
+                              }
+                            : undefined
+                        }
+                        onDelete={
+                          canDelete && d.type === "custom"
+                            ? () => handleDelete(d)
+                            : undefined
+                        }
+                        onOpenDetail={() => setDetailUuid(d.uuid)}
+                      />
+                    )
+                  })}
+                </section>
+              )}
+            </div>
+          </div>
         )}
       </div>
 
@@ -806,27 +766,41 @@ export function DiagnoserPage() {
         diagnoser={detailDiagnoser}
         version={detailDto?.version}
         spec={detailSpec}
+        directorySettings={
+          canManageDetail &&
+          (managedBuiltinRule || copiedRule || detailCore) ? (
+            <DirectorySettings
+              key={detailDto.uuid}
+              target={detailDto}
+              options={categoryOptions}
+            />
+          ) : undefined
+        }
         coreVariant={detailCore}
         onConfigModel={
           canManageDetail && detailCore
             ? () => openModelConfig(detailDto.uuid)
             : undefined
         }
-        onConfigure={
-          canConfigureDetail ? () => openRuleDialog("configure") : undefined
-        }
-        onCopy={canCopyDetail ? () => openRuleDialog("copy") : undefined}
-        onWritePython={
-          copiedRule ? () => openEditRule(detailDto.uuid, true) : undefined
-        }
+        onConfigure={canConfigureDetail ? openRuleDialog : undefined}
       />
 
+      {canManageDiagnosers &&
+        statusTarget &&
+        statusTarget.target.space_uuid === spaceId &&
+        statusTarget.target.agent_uuid === agentUuid && (
+          <DiagnoserStatusDialog
+            key={statusTarget.target.uuid}
+            {...statusTarget}
+            onClose={() => setStatusTarget(null)}
+          />
+        )}
       {ruleDialog &&
         ruleDialog.target.space_uuid === spaceId &&
         ruleDialog.target.agent_uuid === agentUuid &&
         canManageDiagnosers && (
           <BuiltinRuleConfigurationDialog
-            key={`${ruleDialog.mode}:${ruleDialog.target.uuid}`}
+            key={ruleDialog.target.uuid}
             {...ruleDialog}
             onClose={() => setRuleDialog(null)}
             onSaved={onRuleSaved}
@@ -834,12 +808,12 @@ export function DiagnoserPage() {
         )}
 
       <CreateDiagnoserModal
-        key={`${spaceId}:${agentUuid}`}
+        key={`${spaceId}:${agentUuid}:${activeEditor?.editing?.uuid ?? "new"}:${activeEditor?.editing?.copyAsDraft ? "copy" : "edit"}`}
         open={canManageDiagnosers && activeEditor !== null}
         editing={activeEditor?.editing}
         spaceId={spaceId}
         agentUuid={agentUuid}
-        existingScenarios={existingScenarios}
+        categoryOptions={categoryOptions}
         modelConnections={modelConnections}
         canCreateRuleDiagnoser={canManageDiagnosers}
         onClose={() =>

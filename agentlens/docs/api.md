@@ -153,6 +153,24 @@ AgentLens 自己产生的错误使用 OpenAI 结构：
 
 创建诊断器。
 
+The editor writes the directory as an ordered `spec.category_path` array, for
+example `["Safety", "Privacy"]`. It accepts one to eight nonblank names of at
+most 80 characters each. A slash inside an array element is part of its name.
+When a path is supplied, the API preserves the exact scoring category string,
+including on copies of legacy diagnosers. Clients using the legacy
+`spec.category` string can still move a diagnoser by changing that string
+without supplying an array. Sending the same category preserves the stored path.
+An explicit null removes the legacy category and preserves the array.
+`spec.status` accepts `调试中`, `上线` or `下线`. New diagnosers and copies
+default to `调试中`. Older rows may omit both directory and status.
+Edits preserve an unrecognized stored status when the client omits it or echoes
+it unchanged in a full `spec`. Creating a diagnoser, replacing its status, or
+explicitly setting `spec_patch.status` requires a supported value.
+For rows with a stored null status, an update can omit status or echo the null
+in a full `spec`. Both forms save the spec with status unset. Introducing a null
+status on create or update, or explicitly sending `{"spec_patch":{"status":null}}`,
+returns HTTP 422.
+
 **请求体**：
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -301,6 +319,8 @@ AND agent_uuid = :agent_uuid
 
 ### POST /api/v1/diagnoser/{uuid}/copy
 
+此接口供已有客户端复制内置规则。新版管理页面只提供自定义 LLM 和 Python 规则的草稿复制，保存草稿时调用普通创建接口。
+
 请求体为 `{"space_uuid": "...", "agent_uuid": "...", "name": "..."}`，名称去除首尾空白后长度为 1–128。
 源诊断器必须属于请求的精确 Space/Agent，并且是版本仍可执行的 Common/Coding 内置 Rule。
 返回 `201` 和独立 UUID 的 `type=custom, mode=rule` 诊断器。副本保存当前规则配置、指标和评分角色，
@@ -321,7 +341,13 @@ AND agent_uuid = :agent_uuid
 | name | string | Custom 名称；Builtin 忽略 |
 | description | string | Custom 描述；Builtin 忽略 |
 | spec | object | 普通 Custom 完整配置；Builtin 与副本可改对应 Rule 的有限阈值 |
+| spec_patch | object | 普通自定义 LLM 或 Python 规则的配置增量，与 `spec` 互斥 |
+| modifier | string | 可选，供直接调用 AgentLens 的客户端传入 |
 | version | string | Custom 版本号；Builtin 忽略 |
+
+`spec_patch` 在诊断器行锁内合并并校验。省略的键保留最新值。数组和嵌套对象按整个顶层键替换。
+显式传 `model_connection_uuid: null` 清除模型绑定；`enable_thinking: null`
+使用模型默认值。修改名称沿用原 UUID，重名返回 409。AI Vision 管理页面创建、复制和编辑诊断器时均省略 `creator` 和 `modifier`。
 
 Builtin 的 Definition、Executor、Prompt 和指标声明由系统拥有；此接口对 Builtin 的 `spec`
 只应用 `model_connection_uuid`、`enable_thinking`、`temperature`、`reasoning_effort`、`max_tokens` 和
@@ -398,6 +424,7 @@ with diagnosis-execute permission and authoritative Space injection. No lease is
 and no submitted code runs. A successful sandbox check returns `valid: true`, `mode: sandbox`,
 `request_bytes`, `worker_input_bytes`, `max_input_bytes`, and `transport` (`unary` or `streaming`).
 Local restricted rules return `valid: true, mode: local` without sandbox measurements.
+Custom Rule input preview and trials for custom Rule and LLM diagnosers ignore `spec.status`, including legacy values.
 A failed check returns `valid: false`, a safe `code` and `details`; size failures include
 `stage`, `actual_bytes`, and `allowed_bytes`. A measurement not reached remains null.
 Static rule-validation failures additionally provide bounded `validation_message` and optional

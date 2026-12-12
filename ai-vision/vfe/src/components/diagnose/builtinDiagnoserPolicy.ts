@@ -11,7 +11,7 @@ const BUILTIN_RULE_KEYS = new Set([
   "user_interruption",
 ])
 
-export function canCopyBuiltinRule(dto: DiagnoserDTO): boolean {
+export function isManagedBuiltinRule(dto: DiagnoserDTO): boolean {
   return (
     dto.type === "builtin" &&
     dto.mode === "rule" &&

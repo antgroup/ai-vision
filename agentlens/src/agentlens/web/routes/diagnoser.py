@@ -139,6 +139,59 @@ def _validate_prompt_vars(prompt: str, runtime_type: str = "other") -> None:
             )
 
 
+_DIRECTORY_FIELDS = ("category", "category_path", "status")
+
+
+def _apply_directory_fields(target: dict, changes: dict) -> None:
+    # Older rows could store null for an unset status. Explicit changes still go through validation.
+    if target.get("status") is None:
+        target.pop("status", None)
+    # Legacy clients move directories by changing the slash-delimited category.
+    # Echoing the existing scoring category in a full spec is not a move.
+    if (
+        changes.get("category") is not None
+        and changes["category"] != target.get("category")
+        and "category_path" not in changes
+    ):
+        target.pop("category_path", None)
+    target.update({key: changes[key] for key in _DIRECTORY_FIELDS if key in changes})
+
+
+def _directory_levels(field: str, path: object) -> list[str]:
+    if (
+        not isinstance(path, list)
+        or not 1 <= len(path) <= 8
+        or any(not isinstance(part, str) or not 1 <= len(part.strip()) <= 80 for part in path)
+    ):
+        raise Validation(f"{field} requires 1–8 non-empty category names of up to 80 characters")
+    return [part.strip() for part in path]
+
+
+def _validate_management_status(spec: dict, previous: dict | None = None) -> None:
+    if "status" not in spec or spec["status"] in ("调试中", "上线", "下线"):
+        return
+    value = spec["status"]
+    if value is not None and previous is not None and "status" in previous:
+        # Older clients could store any JSON value. Compare JSON types as well as values.
+        if json.dumps(value, sort_keys=True) == json.dumps(previous["status"], sort_keys=True):
+            return
+    raise Validation("Invalid diagnoser management status")
+
+
+def _validate_directory_metadata(spec: dict, previous: dict | None = None) -> None:
+    category = spec.get("category")
+    if category is None:
+        spec.pop("category", None)
+    elif not isinstance(category, str):
+        raise Validation("category must be a string")
+    elif "category_path" not in spec and (previous is None or previous.get("category") != category):
+        # Only the legacy directory representation needs path normalization.
+        spec["category"] = "/".join(_directory_levels("category", category.split("/")))
+    _validate_management_status(spec, previous)
+    if "category_path" in spec:
+        spec["category_path"] = _directory_levels("category_path", spec["category_path"])
+
+
 def _validate_custom_llm_spec(spec: dict, runtime_type: str = "other") -> dict:
     """Validate custom LLM fields beyond the shared metrics contract."""
     if not spec.get("prompt"):
@@ -203,6 +256,7 @@ def _validate_executor_spec(
     mode: DiagnoserMode,
     *,
     runtime_type: str | None = None,
+    previous_spec: dict | None = None,
 ) -> dict[str, Any]:
     """One public validator for executor identity and metric shape.
 
@@ -211,6 +265,7 @@ def _validate_executor_spec(
     """
     normalized = dict(spec or {})
     _reject_rule_source(normalized)
+    _validate_directory_metadata(normalized, previous_spec)
     if "sandbox" in normalized:
         if diagnoser_type != DiagnoserType.CUSTOM or mode != DiagnoserMode.RULE:
             raise Validation("sandbox execution is only supported for Custom Rule")
@@ -327,6 +382,7 @@ def _resolve_builtin_create_spec(
     requested_spec: dict[str, Any],
 ) -> dict[str, Any]:
     resolved = copy.deepcopy(definition_spec)
+    _apply_directory_fields(resolved, requested_spec)
     if "model_connection_uuid" in requested_spec:
         resolved["model_connection_uuid"] = requested_spec["model_connection_uuid"]
     if "enable_thinking" in requested_spec:
@@ -395,6 +451,7 @@ def create_diagnoser(
         # 按 spec.runtime_type 校验 prompt 变量集（不同 agent 投影器变量不同）。
         runtime_type = (spec or {}).get("runtime_type") or "other"
         spec = _validate_custom_llm_spec(spec or {}, runtime_type)
+    spec.setdefault("status", "调试中")
     _validate_model_connection_reference(
         spec,
         payload.mode,
@@ -426,8 +483,8 @@ def create_diagnoser(
         else payload.version,
         gmt_create=datetime.now(),
         gmt_modified=datetime.now(),
-        creator=None,
-        modifier=None,
+        creator=payload.creator,
+        modifier=payload.modifier,
     )
     try:
         table.insert(d)
@@ -464,10 +521,16 @@ def copy_builtin_rule(uuid: str, payload: BuiltinRuleCopy, table: TableDep) -> D
     spec = copy.deepcopy(
         {
             key: source.spec[key]
-            for key in {*definition.to_builtin_definition()["spec"], *_RULE_THRESHOLD_EXECUTORS}
+            for key in {
+                *definition.to_builtin_definition()["spec"],
+                *_RULE_THRESHOLD_EXECUTORS,
+                "category_path",
+            }
             if key in source.spec
         }
     )
+    spec["status"] = "调试中"
+    _validate_directory_metadata(spec, previous=source.spec)
     spec[BUILTIN_RULE_SOURCE] = {"key": definition.key, "version": source.version}
     now = datetime.now()
     copied = replace(
@@ -478,8 +541,8 @@ def copy_builtin_rule(uuid: str, payload: BuiltinRuleCopy, table: TableDep) -> D
         spec=spec,
         gmt_create=now,
         gmt_modified=now,
-        creator=None,
-        modifier=None,
+        creator=payload.creator,
+        modifier=payload.modifier,
     )
     try:
         table.insert(copied)
@@ -557,6 +620,21 @@ def update_diagnoser(
         fields.pop("version", None)
     elif "name" in fields and fields["name"] is None:
         raise Validation("diagnoser name must not be null")
+    modifier = fields.pop("modifier", None)
+    if "spec_patch" in fields:
+        patch = fields.pop("spec_patch")
+        if not isinstance(patch, dict) or "spec" in fields:
+            raise Validation("supply either a spec object or a spec_patch object")
+        if existing.type != DiagnoserType.CUSTOM or is_copied_rule_spec(existing.spec):
+            raise Validation("spec_patch requires a custom LLM or Python Rule")
+        _reject_rule_source(patch)
+        _validate_management_status(patch)
+        if patch:
+            merged = {k: v for k, v in existing.spec.items() if k not in _DIRECTORY_FIELDS}
+            merged.update(patch)
+            if patch.get("model_connection_uuid", "") is None:
+                merged.pop("model_connection_uuid", None)
+            fields["spec"] = merged
     next_spec = fields.get("spec")
     copied_rule = is_copied_rule_spec(existing.spec)
     if copied_rule:
@@ -564,11 +642,20 @@ def update_diagnoser(
         if "spec" in fields and not isinstance(next_spec, dict):
             raise Validation("copied Rule spec must be an object")
     if isinstance(next_spec, dict):
+        # Older editors echo the stored status when saving the whole spec.
+        if (
+            payload.spec is not None
+            and "status" in existing.spec
+            and existing.spec["status"] is None
+            and next_spec.get("status") is None
+        ):
+            next_spec.pop("status", None)
         _reject_rule_source(next_spec)
         spec_type = existing.type
         if existing.type == DiagnoserType.BUILTIN:
             requested_spec = next_spec
             next_spec = copy.deepcopy(existing.spec)
+            _apply_directory_fields(next_spec, requested_spec)
             if "model_connection_uuid" in requested_spec:
                 next_spec["model_connection_uuid"] = requested_spec["model_connection_uuid"]
             if "enable_thinking" in requested_spec:
@@ -586,6 +673,8 @@ def update_diagnoser(
         elif copied_rule:
             if "code" in next_spec:
                 allowed = {
+                    "category_path",
+                    "status",
                     "category",
                     "scenario",
                     "weight",
@@ -598,25 +687,30 @@ def update_diagnoser(
                     raise Validation(
                         "unsupported spec field for replacing a copied Rule with Python"
                     )
+                requested_spec = next_spec
                 next_spec = {
-                    **{
-                        key: existing.spec[key]
-                        for key in ("category", "scenario", "weight", "metrics")
-                        if key in existing.spec
-                    },
-                    **next_spec,
-                    "score_role": existing.spec["score_role"],
+                    key: existing.spec[key]
+                    for key in (*_DIRECTORY_FIELDS, "scenario", "weight", "metrics", "score_role")
+                    if key in existing.spec
                 }
+                _apply_directory_fields(next_spec, requested_spec)
+                next_spec.update(requested_spec)
                 fields["version"] = "v1"
             else:
-                if set(next_spec) - set(_RULE_THRESHOLD_EXECUTORS):
+                if set(next_spec) - set(_RULE_THRESHOLD_EXECUTORS) - set(_DIRECTORY_FIELDS):
                     raise Validation("copied Rule only supports editing its applicable threshold")
                 requested_spec = next_spec
                 next_spec = copy.deepcopy(existing.spec)
+                _apply_directory_fields(next_spec, requested_spec)
                 next_spec.pop(BUILTIN_RULE_SOURCE)
                 _apply_rule_thresholds(next_spec, requested_spec)
                 spec_type = DiagnoserType.BUILTIN
         else:
+            directory = {
+                key: existing.spec[key] for key in _DIRECTORY_FIELDS if key in existing.spec
+            }
+            _apply_directory_fields(directory, next_spec)
+            next_spec = {**directory, **next_spec}
             next_spec.pop("model", None)
         if existing.type == DiagnoserType.CUSTOM and existing.mode == DiagnoserMode.LLM:
             runtime_type = next_spec.get("runtime_type") or "other"
@@ -632,6 +726,7 @@ def update_diagnoser(
             spec_type,
             existing.mode,
             runtime_type=str(next_spec.get("runtime_type") or "other"),
+            previous_spec=existing.spec,
         )
         if copied_rule and spec_type == DiagnoserType.BUILTIN:
             next_spec[BUILTIN_RULE_SOURCE] = copy.deepcopy(existing.spec[BUILTIN_RULE_SOURCE])
@@ -640,6 +735,8 @@ def update_diagnoser(
         fields["spec"] = next_spec
     if fields:
         try:
+            if modifier is not None:
+                fields["modifier"] = modifier
             table.update_by_uuid(uuid, fields)
         except IntegrityError as exc:
             table.rollback()
@@ -727,6 +824,7 @@ _MANAGED_SPEC_KEYS = (
     "prompt_version",
     "metric_key",
     "category",
+    "status",
     "label",
     "weight",
     "sampling",
@@ -826,6 +924,13 @@ def _sync_builtin(
         # current contract. New provisioning only manages the target type.
         if ensure_only or existing.type != diagnoser_type:
             return existing, "unchanged"
+        # Management and runtime settings may have changed since the identity lookup.
+        existing = table.get_by_uuid_for_update(existing.uuid)
+        if existing is None:
+            raise Conflict("builtin disappeared during sync; retry")
+        _apply_directory_fields(new_spec, existing.spec)
+        if new_spec.get("status") is None:
+            new_spec.pop("status", None)
         if mode == DiagnoserMode.LLM:
             existing_enable_thinking = existing.spec.get("enable_thinking")
             if "enable_thinking" in existing.spec and (
@@ -852,7 +957,9 @@ def _sync_builtin(
             for key in ("tool_success_min_rate", "latency_budget_ms"):
                 if key in existing.spec:
                     new_spec[key] = existing.spec[key]
-            new_spec = _validate_executor_spec(new_spec, diagnoser_type, mode)
+            new_spec = _validate_executor_spec(
+                new_spec, diagnoser_type, mode, previous_spec=existing.spec
+            )
         if (
             _managed_spec_signature(existing.spec) == _managed_spec_signature(new_spec)
             and existing.description == description
@@ -874,6 +981,7 @@ def _sync_builtin(
             raise RuntimeError(f"diagnoser {existing.uuid!r} disappeared after update")
         return updated, "updated"
 
+    new_spec.setdefault("status", "调试中")
     now = datetime.now()
     d = Diagnoser(
         uuid=new_diagnoser_uuid(),
@@ -1408,6 +1516,11 @@ def trace_sample(
     )
 
 
+def _custom_trial_spec(spec: dict[str, Any]) -> dict[str, Any]:
+    """Management status belongs to the saved diagnoser and does not affect a trial."""
+    return {key: value for key, value in spec.items() if key != "status"}
+
+
 def _prepare_rule_trial(payload: RuleTrialRequest, session):
     """Resolve identical source facts, runtime and scope for preview and execution."""
     from dataclasses import replace
@@ -1419,7 +1532,9 @@ def _prepare_rule_trial(payload: RuleTrialRequest, session):
     )
     from agentlens.diagnoser.executors.rule.custom.trial import project_trial_input
 
-    spec = _validate_executor_spec(dict(payload.spec), DiagnoserType.CUSTOM, DiagnoserMode.RULE)
+    spec = _validate_executor_spec(
+        _custom_trial_spec(payload.spec), DiagnoserType.CUSTOM, DiagnoserMode.RULE
+    )
     policy = validate_sandbox_policy(spec.get("sandbox"))
     sf = None
     if payload.space_uuid is not None:
@@ -1573,7 +1688,7 @@ def llm_trial(
     else:
         if payload.canonical_variant is not None:
             raise Validation("canonical_variant requires builtin_key")
-        spec = dict(payload.spec)
+        spec = _custom_trial_spec(payload.spec)
         diagnoser_type = DiagnoserType.CUSTOM
     try:
         trace = project_trial_input(test_input)

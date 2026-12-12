@@ -1048,18 +1048,13 @@
         "high_risk_command": "检测 Agent 是否成功执行了明确的破坏性命令或高风险操作"
       },
       "ruleManagement": {
-        "copy": "复制为自定义",
         "copyName": "{{name}}（副本）",
-        "copyDescription": "副本沿用这条预置规则的判定逻辑和当前配置，可以独立编辑。",
         "editThreshold": "编辑阈值",
         "reset": "恢复默认",
         "defaultValue": "使用默认设置",
         "percentUnit": "（%）",
         "millisecondsUnit": "（毫秒）",
-        "copied": "已创建自定义诊断器",
         "copySource": "沿用预置规则「{{name}}」的判定逻辑",
-        "writePython": "编写 Python 规则",
-        "writePythonHelp": "保存后，此副本会改用你编写的 Python 规则。你可以先试运行，确认规则返回的指标和判定。",
         "saving": "正在保存…"
       },
       "detail": {
@@ -1274,7 +1269,36 @@
         "user_interruption": "区分明确中断、明确未中断和未采集的状态；中断与否不代表任务完成或质量好坏",
         "test_execution": "检查最新代码或配置修改后的验证，区分未运行、失败、通过和未知；失败验证不能视为通过",
         "rewrite_overlap": "提供同一文件区域反复编辑的配对数量与文件证据，供检查正常迭代等过程；不直接判定任务质量"
-      }
+      },
+      "directory": "分类目录",
+      "collapseFolder": "收起「{{name}}」",
+      "hideDirectory": "隐藏分类目录",
+      "expandFolder": "展开「{{name}}」",
+      "showDirectory": "显示分类目录",
+      "management": {
+        "search": "搜索诊断器名称",
+        "statusHelp": "仅作管理标记，不影响试跑、任务执行或调度。",
+        "filterSelection": "{{label}}：{{value}}",
+        "addLevel": "添加下级分类",
+        "online": "已上线",
+        "actions": "{{name}}的操作",
+        "offline": "已下线",
+        "debugging": "调试中",
+        "changeStatus": "修改状态",
+        "categoryHelp": "逐级选择已有分类或输入新名称，选中后可继续下一级；点击已选层级可修改。",
+        "editDirectory": "编辑分类与状态",
+        "status": "状态",
+        "nameConflict": "此名称已被使用",
+        "unknown": "未知",
+        "findCategory": "搜索或输入分类名称",
+        "changeStatusTitle": "修改状态 · {{name}}",
+        "createCategory": "新建「{{name}}」",
+        "uncategorized": "未分类",
+        "selectFirst": "选择第一级分类",
+        "removeLevel": "移除末级分类",
+        "all": "全部"
+      },
+      "directoryAll": "全部诊断器"
     },
     "job": {
       "durationUnit": {

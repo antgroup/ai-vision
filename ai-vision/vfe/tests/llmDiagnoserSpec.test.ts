@@ -5,6 +5,10 @@ import { createInstance } from "i18next"
 import { readFileSync } from "node:fs"
 import * as React from "react"
 import * as metricModel from "../src/components/diagnose/diagnoser/metricDefinitionModel.ts"
+import {
+  changedSpecFields,
+  copyDraftSpec,
+} from "../src/components/diagnose/diagnoser/management.ts"
 import { SCENARIO_LABEL_KEYS } from "../src/components/diagnose/types.ts"
 import { nativeUiHarness, uiElements, uiText } from "./nativeUiHarness.ts"
 
@@ -85,6 +89,7 @@ function modalPayload(editing?: EditTarget, modelConnections: unknown[] = []) {
     "../types": { SCENARIO_LABEL_KEYS },
     "./LazyCodeMirrorEditor": { LazyCodeMirrorEditor: "prompt-editor" },
     "./DiagnoserFormSection": { DiagnoserFormSection: "section" },
+    "./ManagementFields": { ManagementFields: "management-fields" },
     "./MetricDefinitionEditor": metricEditor,
     "./metricDefinitionModel": metricModel,
     "./RawTraceVariablePicker": {
@@ -106,7 +111,7 @@ function modalPayload(editing?: EditTarget, modelConnections: unknown[] = []) {
       agentUuid: "agent",
       onClose: () => {},
       editing,
-      existingScenarios: ["coding"],
+      categoryOptions: [["Reviews"]],
       modelConnections,
     })
     initializing = false
@@ -163,11 +168,11 @@ test("editing other LLM fields preserves all metrics, weight and generation cont
         value: string
       ) => void
     )(" Updated {{agent_output}} ")
-    const selections = uiElements(tree, "Select")
-    ;(
-      selections.find((node) => node.props.value === "outcome")!.props
-        .onValueChange as (value: string) => void
-    )("process")
+    const fields = uiElements(tree, "management-fields")[0]
+    ;(fields.props.onPath as (value: string[]) => void)([
+      "Review",
+      "Completeness",
+    ])
     ;(
       uiElements(tree, "model-select").find(
         (node) => node.props.value === "old-connection"
@@ -179,7 +184,7 @@ test("editing other LLM fields preserves all metrics, weight and generation cont
       spec: {
         ...original.spec,
         prompt: "Updated {{agent_output}}",
-        category: "process",
+        category_path: ["Review", "Completeness"],
         model_connection_uuid: "new-connection",
       },
     })
@@ -194,7 +199,8 @@ test("new LLM diagnosers retain the default quality metric and unit weight", () 
   assert.deepEqual(spec.metrics, [{ name: "quality", desc: "质量" }])
   assert.equal(spec.weight, 1)
   assert.equal(spec.runtime_type, "codex")
-  assert.equal(spec.scenario, "coding")
+  assert.equal(spec.scenario, "common")
+  assert.equal(spec.status, "调试中")
   assert.equal(Object.hasOwn(spec, "model_connection_uuid"), false)
 })
 
@@ -222,6 +228,33 @@ test("removing an LLM model binding leaves the existing scoring definition intac
   assert.deepEqual(spec.metrics, metrics)
   assert.equal(spec.weight, 3)
   assert.equal(Object.hasOwn(spec, "model_connection_uuid"), false)
+})
+
+test("a partial edit can clear a binding and send explicit zero, false and model defaults", () => {
+  const source = {
+    model_connection_uuid: "model",
+    enable_thinking: false,
+    logprobs: true,
+    temperature: 1,
+  }
+  const initial = { ...source, system_prompt: "" }
+  const next = {
+    system_prompt: "",
+    enable_thinking: null,
+    logprobs: false,
+    temperature: 0,
+  }
+  assert.deepEqual(changedSpecFields(initial, next), {
+    model_connection_uuid: null,
+    enable_thinking: null,
+    logprobs: false,
+    temperature: 0,
+  })
+  assert.deepEqual(copyDraftSpec(source, initial, next), {
+    enable_thinking: null,
+    logprobs: false,
+    temperature: 0,
+  })
 })
 
 function metricRows(tree: unknown) {
@@ -269,7 +302,26 @@ test("creating an LLM diagnoser renders only its default quality metric read-onl
 const rawSpanPrompt =
   "Judge only {{spans[0].attributes.answer}} from {{trace_id}}."
 
-test("scenario cards preserve custom names and localize supported scenes without rewriting values", () => {
+test("a copy-only diagnoser card exposes its copy action", () => {
+  const { DiagnoserCard } = nativeUiHarness({
+    "@/lib/utils": { cn: () => "" },
+    "./diagnoserColors": { getDimensionTheme: () => ({}) },
+  }).load<{ DiagnoserCard: (props: Record<string, unknown>) => unknown }>(
+    "components/diagnose/diagnoser/DiagnoserCard.tsx"
+  )
+  const onCopyDraft = () => {}
+  const card = DiagnoserCard({
+    diagnoser: { type: "custom", engine: "rule", name: "Copy me" },
+    onCopyDraft,
+  })
+  assert.equal(uiElements(card, "DropdownMenuTrigger").length, 1)
+  assert.deepEqual(
+    uiElements(card, "DropdownMenuItem").map((item) => item.props.onSelect),
+    [onCopyDraft]
+  )
+})
+
+test("cards localize management status including legacy records", () => {
   for (const language of ["zh-CN", "en-US"]) {
     const i18n = createInstance()
     i18n.init({
@@ -296,20 +348,26 @@ test("scenario cards preserve custom names and localize supported scenes without
     const { DiagnoserCard } = harness.load<{
       DiagnoserCard: (props: Record<string, unknown>) => unknown
     }>("components/diagnose/diagnoser/DiagnoserCard.tsx")
-    for (const [scenario, expected] of [
-      ["legacy-runtime", "legacy-runtime"],
-      ["support-desk", "support-desk"],
-      ["__proto__", "__proto__"],
-      ["common", language === "zh-CN" ? "通用" : "General"],
-      ["coding", language === "zh-CN" ? "编程" : "Coding"],
-      ["openclaw", "OpenClaw"],
-      ["specialist", language === "zh-CN" ? "专项检查" : "Specialist checks"],
-    ]) {
+    for (const managementStatus of [
+      "上线",
+      "调试中",
+      "下线",
+      undefined,
+    ] as const) {
+      const key =
+        managementStatus === "上线"
+          ? "online"
+          : managementStatus === "调试中"
+            ? "debugging"
+            : managementStatus === "下线"
+              ? "offline"
+              : "unknown"
+      const expected = i18n.t(`diagnose.diagnoser.management.${key}`)
       const diagnoser = {
         name: "Historical custom diagnoser",
         type: "custom",
         engine: "rule",
-        scenario,
+        managementStatus,
       }
       const original = structuredClone(diagnoser)
       const text = uiText(DiagnoserCard({ diagnoser }))
@@ -492,6 +550,24 @@ for (const scenario of [
         Textarea: (props: Record<string, unknown>) =>
           React.createElement("textarea", props),
       },
+      "@/components/ui/popover": new Proxy({}, { get: () => wrap }),
+      "@/components/ui/command": {
+        Command: wrap,
+        CommandList: wrap,
+        CommandInput: blank,
+        CommandItem: ({
+          children,
+          onSelect,
+        }: {
+          children: React.ReactNode
+          onSelect: () => void
+        }) =>
+          React.createElement(
+            "button",
+            { type: "button", onClick: onSelect },
+            children
+          ),
+      },
       "@/components/ui/select": new Proxy({}, { get: () => wrap }),
       "@/components/ui/tooltip": new Proxy({}, { get: () => wrap }),
       "@/components/ui/dialog": new Proxy({}, { get: () => wrap }),
@@ -524,7 +600,7 @@ for (const scenario of [
             inline: true,
             spaceId: "space",
             agentUuid: "agent",
-            existingScenarios: ["coding"],
+            categoryOptions: [["Reviews"]],
             onClose: () => {},
             editing,
           })
@@ -543,6 +619,11 @@ for (const scenario of [
             "value"
           )!.set!.call(name, "Raw custom")
           name.dispatchEvent(new dom.window.Event("input", { bubbles: true }))
+          const category = Array.from(
+            dom.window.document.querySelectorAll("button")
+          ).find((button) => button.textContent === "Reviews")
+          assert.ok(category)
+          category.click()
           Object.getOwnPropertyDescriptor(
             dom.window.HTMLTextAreaElement.prototype,
             "value"
@@ -570,20 +651,22 @@ for (const scenario of [
           ? "/spaces/space/diagnose/diagnosers/legacy-custom?agent_uuid=agent"
           : "/spaces/space/diagnose/diagnosers?agent_uuid=agent"
       )
-      assert.equal(calls[0].body.spec.runtime_type, scenario.expected)
-      assert.equal(calls[0].body.spec.prompt, rawSpanPrompt)
       if (editing) {
-        assert.deepEqual(calls[0].body.spec, original?.spec)
+        assert.deepEqual(calls[0].body, {})
         assert.deepEqual(editing, original)
         assert.ok(
-          Array.from(dom.window.document.querySelectorAll("input")).some(
-            (input) => input.value === editing.spec.scenario
+          Array.from(dom.window.document.querySelectorAll("button")).some(
+            (button) => button.textContent === editing.spec.category
           )
         )
       } else {
+        assert.equal(calls[0].body.spec.runtime_type, scenario.expected)
+        assert.equal(calls[0].body.spec.prompt, rawSpanPrompt)
         assert.equal(calls[0].body.type, "custom")
         assert.equal(calls[0].body.mode, "llm")
-        assert.equal(calls[0].body.spec.scenario, "coding")
+        assert.equal(calls[0].body.spec.scenario, "common")
+        assert.deepEqual(calls[0].body.spec.category_path, ["Reviews"])
+        assert.ok(!("category" in calls[0].body.spec))
         assert.deepEqual(calls[0].body.spec.metrics, [
           { name: "quality", desc: "质量" },
         ])
@@ -737,7 +820,7 @@ async function llmTrialDOM() {
     inline: true,
     spaceId: context.space,
     agentUuid: context.agent,
-    existingScenarios: ["common"],
+    categoryOptions: [["common"]],
     onClose: () => {},
     editing: {
       uuid: "saved-llm",
