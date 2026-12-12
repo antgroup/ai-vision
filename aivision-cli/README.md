@@ -663,6 +663,67 @@ rejects changing backend within an existing namespace. Use a new deployment and
 migrate data explicitly; changing backend is not a data migration. The fixed
 Kubernetes path uses the OceanBase Kubernetes Operator and does not support seekdb.
 
+### Install before external OceanBase is available
+
+For Docker image deployments, prepare an installation with an explicit pending
+database state. This prepares application images and persists the deployment
+settings on the host. It starts no database or business service containers.
+
+```bash
+aiv cast --namespace example --workdir /srv/aiv --defer-db
+aiv status --namespace example --workdir /srv/aiv
+# Database configuration required (DB_CONFIG_REQUIRED)
+```
+
+Supply a reachable OceanBase MySQL tenant once it is ready. Set `OB_PW` through
+the execution environment or use `--ob-password-file`. The current connection
+templates require passwords made of letters, digits, underscores or hyphens.
+
+```bash
+aiv cast --namespace example --workdir /srv/aiv --configure-db \
+  --ob-host db.example.internal --ob-port 2881 --ob-tenant aivision \
+  --ob-user root --ob-password-env OB_PW
+```
+
+Initialization creates application databases, runs migrations and bootstraps
+the integration before publishing business HTTP and OTLP endpoints. The
+persisted phases are `DB_CONFIG_REQUIRED`, `DB_INITIALIZING`, `DB_INIT_FAILED`,
+`DB_INITIALIZED`, `SERVICES_STARTING`, and `READY`.
+
+After a failed initialization, correct the permissions or credentials and repeat
+the configuration command. Once database writes may have started, the recorded
+host, port and tenant stay fixed. Existing databases and data are retained.
+A partially applied migration that cannot safely resume requires operator
+inspection. Before removing failed bootstrap containers, the CLI retains a
+sanitized stage, the last reported migration revision when available, and an
+error category in the deployment state. Run `aiv status` to read this diagnostic.
+Existing databases and migration checkpoints are preserved.
+
+The installation records a fingerprint of the product blueprint, required
+components and non-connection settings. Resume with the same blueprint and
+configuration. Independent `OCEANBASE_DSN` overrides are rejected. All consumers
+must use the configured host, tenant account and application database names.
+SQL probe containers have an installation identity and are reconciled on retry
+and teardown, including after an abnormal CLI exit.
+
+After initialization succeeds, a service startup failure or CLI interruption can
+be resumed with `aiv cast --namespace example --workdir /srv/aiv`. The existing
+image entrypoints still perform their ordinary migration-version checks during
+service startup. The database bootstrap phase is skipped.
+
+Use the same namespace and host workdir across invocations. Status combines the
+saved initialization phase with actual service health. The host state directory
+contains a separate `secrets/` directory with mode 0700 and secret files with
+mode 0600. Failed setup credentials are not committed. Database passwords are
+forwarded through container environment variables, so Docker administrators can
+read them through container inspection. Same-instance cast,
+redeploy and destroy operations take a deployment lock released by the OS on
+process exit.
+
+Standalone Compose and Kubernetes support can follow separately. The existing
+bundled and immediately configured external database commands are available as
+documented below.
+
 <a id="existing-oceanbase"></a>
 
 Already running an OceanBase? Skip the bundled container and connect to yours:

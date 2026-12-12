@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/antgroup/ai-vision/aivision-cli/internal/pathguard"
+	"github.com/antgroup/ai-vision/aivision-cli/internal/state"
 )
 
 // App is the shared execution context threaded through every command.
@@ -32,8 +33,12 @@ type App struct {
 	// previously persisted) layered over the blueprint defaults; Cast persists
 	// it so later commands reuse the same configuration. VarSources records
 	// where each override came from, for `aiv status`.
-	Overrides  map[string]string
-	VarSources map[string]string
+	Overrides             map[string]string
+	VarSources            map[string]string
+	Deferred              *state.DeferredDeployment
+	deferredBootstrap     bool
+	bootstrapFailureRole  string
+	bootstrapFailureStage string
 }
 
 // NewApp wires up state, docker and the global substitution variables.
@@ -247,7 +252,7 @@ func (a *App) RunSteps(comp Component, steps []Step, vars map[string]string, pha
 		for k, val := range st.Env {
 			env[k] = val
 		}
-		if err := a.Log.RunShell(a.Ctx, st.Shell, RunOpts{Workdir: wd, Env: env, Stream: a.Verbose}); err != nil {
+		if err := a.Log.RunShell(a.Ctx, st.Shell, RunOpts{Workdir: wd, Env: env, Stream: a.Verbose && a.Deferred == nil, Quiet: a.Deferred != nil}); err != nil {
 			return fmt.Errorf("[%s] step %q failed: %w", phase, label, err)
 		}
 		if st.Once {
