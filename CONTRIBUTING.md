@@ -4,6 +4,7 @@ Contributions through usage feedback, issues, reproductions, documentation, test
 
 ## Start with the problem
 
+- Not sure what to work on, or which record an observation needs? Follow [finding contribution opportunities](docs/contributing/finding-opportunities.md) to establish the evidence and bound the contribution, then use the matching path below. A defect is one kind of contribution; capability gaps, documentation, verification, and maintainability also count.
 - Usage questions or defects: check existing [issues](https://github.com/antgroup/ai-vision/issues), then use the [bug report form](https://github.com/antgroup/ai-vision/issues/new?template=1-bug-report.yml) to describe the scenario, minimal reproduction, expected and actual results, environment, and actual version. If the version cannot be determined, write `unknown` and explain why.
 - Feature requests: use the [feature request form](https://github.com/antgroup/ai-vision/issues/new?template=2-feature-request.yml) to explain the use case and desired outcome. Blank issues remain available for questions and other feedback; reporting does not commit you to implementing a fix.
 - For a change to the internal structure that preserves observable behavior, use the [refactor form](https://github.com/antgroup/ai-vision/issues/new?template=4-refactor.yml). Describe what makes the code hard to maintain and how reviewers can verify that callers get the same results. If the work also changes behavior, use `enhancement` for a new or improved capability and `bug` for a correction to expected behavior.
