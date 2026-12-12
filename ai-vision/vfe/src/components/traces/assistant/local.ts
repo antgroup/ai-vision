@@ -1,6 +1,9 @@
 import { formatDurationMs } from "../../traces-otel/format.ts"
 import {
+  callFailures,
   localTopic,
+  requestedCallType,
+  requestedMedia,
   type Analysis,
   type Scope,
   type Topic,
@@ -84,13 +87,6 @@ function localAnswer(
   }
 }
 
-const mediaPatterns = {
-  image: /image|photo|图片|图像|照片|画像|写真/i,
-  audio: /audio|音频|语音|音声/i,
-  video: /video|视频|動画/i,
-  document: /document|pdf|文档|文書/i,
-}
-
 // Only resolve a follow-up to an unambiguous citation in this snapshot.
 // Ref numbers are local positions, never a database key or a span id.
 export function answerLocally({
@@ -111,6 +107,8 @@ export function answerLocally({
   t: Translate
 }): Answer {
   const topic = suggestion ?? localTopic(question, scope)
+  const callType =
+    !suggestion && topic === "errors" ? requestedCallType(question) : null
   const asksWhy = /\bwhy\b|cause|原因|为什么|为何|なぜ|根因/i.test(question)
   const missing = (key: string): Answer => ({
     question,
@@ -119,6 +117,7 @@ export function answerLocally({
     topic: null,
     supported: false,
   })
+  if (callType && scope !== "spans") return missing("rootStatus")
   if (!suggestion) {
     const pattern =
       scope === "session"
@@ -152,6 +151,8 @@ export function answerLocally({
       const ref = explicit.values().next().value ?? previous!.refs[0]
       const row = rows[ref - 1]
       if (!row) return missing("unknownRef")
+      if (callType && row.callType !== callType)
+        return missing("callTypeMismatch")
       const status = t("traceAssistant.status." + row.status)
       const tokens =
         row.tokens?.toLocaleString() ?? t("traceAssistant.unreported")
@@ -181,14 +182,31 @@ export function answerLocally({
     }
   }
   if (!topic) return missing("unsupported")
+  if (callType) {
+    const { total, measured, errors, unknown, refs } = callFailures(
+      rows,
+      callType
+    )
+    const text = [
+      t(
+        callType === "tool"
+          ? "traceAssistant.toolFailures"
+          : "traceAssistant.modelFailures",
+        { total, measured, errors }
+      ),
+      unknown && t("traceAssistant.unknownCallTypes", { unknown }),
+      asksWhy && t("traceAssistant.causeLimit"),
+    ]
+      .filter(Boolean)
+      .join("\n")
+    return { question, text, topic, refs, supported: measured > 0 && !asksWhy }
+  }
   const canCompare = !!stats.okMeasured && !!stats.errorMeasured
   let refs = topic === "overview" ? [] : stats[topic]
   if (topic === "compare" && !canCompare) refs = []
   let text = localAnswer(topic, stats, scope, rows.length, t)
   if (topic === "media" && !suggestion) {
-    const requested = (
-      Object.keys(mediaPatterns) as (keyof typeof mediaPatterns)[]
-    ).filter((kind) => mediaPatterns[kind].test(question))
+    const requested = requestedMedia(question)
     if (requested.length) {
       const hits = rows.flatMap((row, i) =>
         row.media?.some((kind) => requested.includes(kind)) ? [i + 1] : []

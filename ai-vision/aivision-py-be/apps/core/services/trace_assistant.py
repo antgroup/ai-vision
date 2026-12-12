@@ -15,6 +15,9 @@ Scope session covers only the loaded traces of one session in start order.
 Trace status describes the root only and cannot rule out child failures.
 Scope spans covers the loaded calls of one trace in start order. Both session
 and spans may be incomplete. Missing timestamps cannot establish order.
+For tool questions, use only rows with call_type "tool". A model error is
+not a tool failure. If call_type is missing or unknown, explain that limit
+instead of inferring a tool from the name. The same rule applies to models.
 The summary covers total_rows. Rows may be a subset. Explain relevant limits.
 Null, unknown or absent evidence does not mean zero, success or non-occurrence.
 status_count excludes unknown statuses. duration_count and tokens_count count
@@ -80,7 +83,13 @@ The answer will be shown directly in a non-CJK conversation. Write reason
 in the language of the question. Use English for English questions. Never
 switch to Chinese to match the evaluation protocol. For example, a concise
 English answer could read "The call [9] under [1] failed after 52 ms."
-Copy actual cite links from the matching rows. Keep original labels."""
+Copy actual cite links from the matching rows. Keep original labels.
+For a simple lookup the citation itself explains the verdict. Use just
+the name, the requested fact and the citation. Never narrate the data
+structure or repeat the question. Use the style of these examples with
+the actual names and citations from this snapshot:
+"inventory.lookup failed [9]."
+"transcribe included audio [12]." """
 
 _FOLLOWUP_RULE = """
 last_referenced_row is the one row cited in the previous answer, refreshed
@@ -164,7 +173,9 @@ def _validate_snapshot(snapshot):
     for row in rows:
         _require(
             isinstance(row, dict)
-            and _ROW_FIELDS <= row.keys() <= _ROW_FIELDS | {"skill", "media"}
+            and _ROW_FIELDS
+            <= row.keys()
+            <= _ROW_FIELDS | {"skill", "media", "call_type"}
         )
         ref, parent = row["ref"], row["parent_ref"]
         _require(type(ref) is int and 1 <= ref <= total and ref not in refs)
@@ -173,6 +184,11 @@ def _validate_snapshot(snapshot):
         _require(isinstance(row["name"], str) and len(row["name"]) <= 120)
         model = row["model"]
         _require(model is None or (isinstance(model, str) and len(model) <= 120))
+        if "call_type" in row:
+            _require(
+                snapshot["scope"] == "spans"
+                and row["call_type"] in ("tool", "model", "other", "unknown")
+            )
         if "skill" in row:
             skill = row["skill"]
             _require(isinstance(skill, str) and len(skill) <= 120 and skill.strip())
@@ -232,6 +248,7 @@ def build_trace_trial(space_id, payload):
         {
             "ref": row["ref"],
             "parent_ref": row["parent_ref"] if row["parent_ref"] in refs else None,
+            **({"call_type": row["call_type"]} if "call_type" in row else {}),
         }
         for row in snapshot["rows"]
         if row["status"] == "error"

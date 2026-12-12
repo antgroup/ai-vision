@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import type { OTelSpan } from "../../src/components/traces-otel/types"
 import { mcpPage, prepare, trace } from "./traceLabs.fixtures"
 
@@ -99,9 +99,7 @@ const spans = [
   call("confirm", "review", "确认发布结果", 8000, 8150),
 ]
 
-test("multi-branch trace preserves Skill and media evidence through AVA and model sampling", async ({
-  page,
-}, info) => {
+async function openAssistant(page: Page, spans: OTelSpan[], answer: string) {
   await prepare(page, "zh-CN")
   const fixture = await mcpPage(page, {
     traceDetail: true,
@@ -141,7 +139,7 @@ test("multi-branch trace preserves Skill and media evidence through AVA and mode
         code: 0,
         data: {
           supported: true,
-          answer: "加载审查规范 [104] 后，调用 [107] 记录了四类媒体。",
+          answer,
         },
       },
     })
@@ -156,7 +154,35 @@ test("multi-branch trace preserves Skill and media evidence through AVA and mode
     await composer.fill(question)
     await composer.press("Enter")
   }
+  return {
+    ask,
+    panel,
+    detail,
+    citations,
+    requests,
+    fixture,
+    connection,
+    remote,
+  }
+}
 
+test("multi-branch trace preserves Skill and media evidence through AVA and model sampling", async ({
+  page,
+}, info) => {
+  const {
+    ask,
+    panel,
+    detail,
+    citations,
+    requests,
+    fixture,
+    connection,
+    remote,
+  } = await openAssistant(
+    page,
+    spans,
+    "加载审查规范 [104] 后，调用 [107] 记录了四类媒体。"
+  )
   await panel.getByTestId("ask-skills").click()
   await expect(citations).toHaveText([/\[104\]/, /\[106\]/])
   await expect(panel).toContainText("code-review")
@@ -205,6 +231,78 @@ test("multi-branch trace preserves Skill and media evidence through AVA and mode
   await expect(citations.last()).toContainText("[107]")
   await citations.last().click()
   await expect(detail).toHaveAttribute("data-guide-selected", "media")
+  expect(remote).toEqual([])
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("late tool errors and requested audio stay discoverable after five unrelated matches", async ({
+  page,
+}) => {
+  const audio = {
+    type: "input_audio",
+    input_audio: { format: "wav", data: "AAAA" },
+  }
+  const calls = [
+    call("root", undefined, "review", 0, 12000, {}, "UNSET"),
+    ...Array.from({ length: 119 }, (_, i) => {
+      const ref = i + 2
+      if (ref === 108)
+        return call(
+          "publish",
+          "root",
+          "publish_review",
+          ref * 10,
+          ref * 10 + 5,
+          {
+            ...publish,
+            "gen_ai.tool.call.result": JSON.stringify({
+              status: "error",
+              message: "private-tool-output",
+            }),
+          }
+        )
+      const media = ref <= 6 ? image : ref === 107 ? audio : null
+      return call(
+        String(ref),
+        "root",
+        `review-${ref}`,
+        ref * 10,
+        ref * 10 + 5,
+        {
+          "gen_ai.span.kind": "LLM",
+          ...(media
+            ? { "gen_ai.input.messages": [{ role: "user", content: [media] }] }
+            : {}),
+        },
+        ref <= 6 ? "ERROR" : "OK"
+      )
+    }),
+  ]
+  const { ask, panel, citations, requests, fixture, connection, remote } =
+    await openAssistant(page, calls, "音频出现在调用 [107]。")
+  await ask("Which tool failed?")
+  await expect(citations).toHaveText([/\[108\].*publish_review/])
+  await expect(panel).toContainText(
+    "识别出 1 次工具调用，其中 1 次有明确状态，1 次报告了错误"
+  )
+  await panel.getByTestId("trace-assistant-model").selectOption(connection.uuid)
+  await ask("Which call included audio?")
+  await expect(panel).toContainText("音频出现在调用 [107]")
+  expect(requests).toHaveLength(1)
+  expect(requests[0].rows).toHaveLength(100)
+  expect(requests[0]).toMatchObject({
+    total_rows: 120,
+    summary: { error_count: 6, media_count: 6 },
+    rows: expect.arrayContaining([
+      expect.objectContaining({ ref: 2, call_type: "model", status: "error" }),
+      expect.objectContaining({ ref: 107, media: ["audio"] }),
+      expect.objectContaining({ ref: 108, call_type: "tool", status: "error" }),
+    ]),
+  })
+  expect(JSON.stringify(requests)).not.toMatch(
+    /private-tool-output|private-token|AAAA/
+  )
+  await expect(citations.last()).toContainText("[107]")
   expect(remote).toEqual([])
   expect(fixture.unexpected).toEqual([])
 })

@@ -1145,10 +1145,7 @@ export default function TracePage({
         assistantOpen &&
         view === "trace" && (
           <TraceAssistant
-            key={JSON.stringify([
-              spaceId,
-              agentProduct,
-              agentUuid,
+            snapshotKey={JSON.stringify([
               timeSelectionKey,
               pageTimeKey,
               refreshTick,

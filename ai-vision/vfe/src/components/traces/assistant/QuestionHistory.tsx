@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button"
 import { formatDurationMs } from "@/components/traces-otel/format"
 import { cn } from "@/lib/utils"
 import type { EvidenceRow } from "./evidence"
+import type { Topic } from "./analysis"
 import { SaveRun, SavedRuns } from "./SavedRuns"
 import { ExecutionLink } from "./ExecutionLink"
 import { useExecutionPanel } from "./observability/panel"
@@ -38,7 +39,7 @@ export function QuestionHistory({
   conversation: symbol
   rows: EvidenceRow[]
   onInspect: (id: string) => void
-  onReuse: (question: string) => void
+  onReuse: (question: string, suggestion?: Topic | null) => void
 }) {
   const { t, i18n } = useTranslation()
   const { runs, clear, savedPath } = useQuestionRuns()
@@ -300,7 +301,9 @@ export function QuestionHistory({
                           <Button
                             size="xs"
                             variant="outline"
-                            onClick={() => onReuse(run.question!)}
+                            onClick={() =>
+                              onReuse(run.question!, run.suggestion ?? null)
+                            }
                           >
                             {t("traceAssistant.journal.reuse")}
                           </Button>

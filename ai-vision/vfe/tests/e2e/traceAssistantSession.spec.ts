@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import {
   mcpPage,
   prepare,
@@ -19,10 +19,8 @@ const list = (data: unknown[]) => ({
   },
 })
 
-test("session questions keep chronological citations across a failed turn and recovery", async ({
-  page,
-}, info) => {
-  await prepare(page, "zh-CN")
+async function openSession(page: Page, language: string) {
+  await prepare(page, language)
   const fixture = await mcpPage(page, { traceDetail: true, navigate: false })
   // The API order deliberately differs from both chronological and usage order.
   const turns = [
@@ -86,13 +84,43 @@ test("session questions keep chronological citations across a failed turn and re
   await page.goto(sessionUrl)
   const drawer = page.locator("#native-session-detail-sheet")
   await expect(drawer.getByTestId("native-session-turn")).toHaveCount(4)
+  await drawer.getByTestId("trace-assistant-open").click()
+  return { drawer, fixture }
+}
+
+test("reusing the recovery starter still finds the first success after failure", async ({
+  page,
+}) => {
+  const { drawer } = await openSession(page, "en-US")
+  const panel = drawer.getByTestId("trace-assistant")
+  await panel.getByTestId("ask-recovery").click()
+  const log = panel.getByRole("log")
+  const answer = "Turn 2 failed. Turn 3 was the next to report success"
+  await expect(log).toContainText(answer)
+  await panel.getByTestId("question-history-open").click()
+  const run = panel.getByTestId("question-run").first()
+  await run.locator("summary").click()
+  await run.getByText(uiText("en-US", "traceAssistant.journal.reuse")).click()
+  await panel.locator("textarea").press("Enter")
+  await expect(log.getByText(answer, { exact: false })).toHaveCount(2)
+  await expect(log.getByTestId("trace-evidence")).toHaveText([
+    /\[2\]/,
+    /\[3\]/,
+    /\[2\]/,
+    /\[3\]/,
+  ])
+})
+
+test("session questions keep chronological citations across a failed turn and recovery", async ({
+  page,
+}, info) => {
+  const { drawer, fixture } = await openSession(page, "zh-CN")
   await expect(drawer.getByTestId("native-session-turn").first()).toContainText(
     "42 Token"
   )
   await expect(drawer.getByTestId("native-session-turn").nth(2)).toContainText(
     "0 Token"
   )
-  await drawer.getByTestId("trace-assistant-open").click()
   const panel = drawer.getByTestId("trace-assistant")
   await expect(panel.getByTestId("ask-errors")).toBeVisible()
   await expect(panel.getByTestId("ask-tokens")).toBeVisible()

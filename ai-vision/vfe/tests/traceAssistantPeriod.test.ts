@@ -21,6 +21,23 @@ test("the adjacent window preserves elapsed time across DST and rejects invalid 
   }
 })
 
+test("framework links accept epoch milliseconds on either boundary", () => {
+  const from = "1792108800000"
+  const to = "1792112400000"
+  const expected = {
+    from: "2026-10-15T23:00:00.000Z",
+    to: "2026-10-16T00:00:00.000Z",
+  }
+  assert.deepEqual(previousRange({ from, to }), expected)
+  assert.deepEqual(
+    previousRange({ from, to: "2026-10-16T03:00:00+02:00" }),
+    expected
+  )
+  assert.deepEqual(previousRange({ from: expected.to, to }), expected)
+  assert.equal(previousRange({ from: to, to: from }), null)
+  assert.equal(previousRange({ from: "8640000000000001", to }), null)
+})
+
 test("AVA compares only reported measurements and keeps previous IO out of the result", async () => {
   const controller = new AbortController()
   const request: PeriodRequest = {

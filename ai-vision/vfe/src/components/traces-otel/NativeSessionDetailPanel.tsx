@@ -882,9 +882,8 @@ export function NativeSessionDetailPanel({
               sourceSystem,
               agentProduct,
               agentUuid,
-              detailTimeRange,
-              tracesUpdatedAt,
             ])}
+            snapshotKey={JSON.stringify([detailTimeRange, tracesUpdatedAt])}
             session
             source="nativeTraces"
             items={rawTraces}

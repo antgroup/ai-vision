@@ -827,13 +827,8 @@ export function TraceDetailPanel({
               hidden={!assistantOpen}
               masked={desensitized}
               preview={desensitized ? undefined : trace}
-              key={JSON.stringify([
-                traceId,
-                agentUuid,
-                agentProduct,
-                traceTimeRange,
-                dataUpdatedAt,
-              ])}
+              key={JSON.stringify([spaceId, traceId, agentUuid, agentProduct])}
+              snapshotKey={JSON.stringify([traceTimeRange, dataUpdatedAt])}
               source="langfuseSpans"
               items={observations}
               spaceId={spaceId}

@@ -1981,15 +1981,18 @@ export function NativeTraceDetail({
                           : undefined
                       }
                       key={JSON.stringify([
+                        spaceId,
                         traceId,
                         sourceSystem,
                         agentUuid,
                         agentProduct,
+                      ])}
+                      snapshotKey={JSON.stringify([
                         fromTimestamp,
                         toTimestamp,
                         dataUpdatedAt,
                         traceDetail.view,
-                        preview.dataUpdatedAt,
+                        preview.data ? preview.dataUpdatedAt : null,
                       ])}
                       source="nativeSpans"
                       items={spans}

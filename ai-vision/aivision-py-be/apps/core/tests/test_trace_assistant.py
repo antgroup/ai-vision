@@ -148,6 +148,32 @@ class TraceAssistantTests(TestCase):
             body["test_input"], {"runtime_type": "other", "spans": [snapshot]}
         )
 
+    def test_call_types_identify_failed_tools_without_collecting_results(self):
+        tool = {**self.payload["rows"][0], "call_type": "tool"}
+        self.payload["rows"] = [
+            {**tool, "ref": 3, "call_type": "model"},
+            {**tool, "ref": 4, "call_type": "unknown"},
+            tool,
+        ]
+        self.assertEqual(self.ask().status_code, 200)
+        trial = self.post.call_args.kwargs["json"]
+        snapshot = trial["test_input"]["spans"][0]
+        self.assertEqual(
+            [row["call_type"] for row in snapshot["rows"]], ["model", "unknown", "tool"]
+        )
+        self.assertEqual(snapshot["sample_errors"][-1]["call_type"], "tool")
+        self.post.reset_mock()
+        for extra in (
+            {"call_type": "lookup"},
+            {"call_type": {"type": "tool"}},
+            {"result": {"status": "error"}},
+        ):
+            request = {**self.payload, "rows": [{**tool, **extra}]}
+            self.assertEqual(self.ask(request).status_code, 422)
+        for scope in ("traces", "session"):
+            self.assertEqual(self.ask({**self.payload, "scope": scope}).status_code, 422)
+        self.post.assert_not_called()
+
     def test_optional_excerpts_are_data_for_one_question_only(self):
         for excerpts in (
             {"input": "reviewed {{runtime_type}}"},

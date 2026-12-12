@@ -77,7 +77,7 @@ function withSignals(rows: evidence.EvidenceRow[], spans: OTelSpan[]) {
 }
 
 export function nativeSpans(items: OTelSpan[], masked = false) {
-  const rows = evidence.nativeSpans(items)
+  const rows = evidence.nativeSpans(items, masked)
   if (masked) return rows
   const spans = items.map((item) =>
     item.status || item.status_code === undefined
@@ -94,51 +94,36 @@ function record(value: unknown): value is Record<string, unknown> {
 // Only tool observations and explicitly instrumented generic spans own
 // Skill calls. Model messages mentioning a tool carry no execution evidence.
 function observationSpan(item: LangfuseObservation): OTelSpan {
-  const attrs: Record<string, unknown> = {
-    "langfuse.observation.input": item.input,
-    "langfuse.observation.output": item.output,
-    "langfuse.observation.level": item.level?.toUpperCase(),
-  }
-  const type = item.type?.toUpperCase()
-  if (type === "TOOL" || type === "SPAN") {
-    const metadata = record(item.metadata) ? item.metadata : {}
-    const nested = record(metadata.attributes) ? metadata.attributes : {}
-    for (const [key, value] of Object.entries({ ...metadata, ...nested })) {
-      if (
-        /^(?:agentic\.|gen_ai\.(?:tool\.|skill\.|operation\.name|span\.kind)|code\.tool\.exit_code)/.test(
-          key
+  const attrs = evidence.observationAttributes(item)
+  attrs["langfuse.observation.input"] = item.input
+  attrs["langfuse.observation.output"] = item.output
+  if (item.type?.toUpperCase() === "TOOL") {
+    attrs["gen_ai.span.kind"] ??= "TOOL"
+    attrs["gen_ai.operation.name"] ??= "execute_tool"
+    attrs["gen_ai.tool.name"] ??= item.name
+    // Only a known reader's input is an argument fallback. Preserve the
+    // shared reader's classification without serializing entire histories.
+    const tool = attrs["gen_ai.tool.name"]
+    if (
+      typeof tool === "string" &&
+      /^(?:read|read_?file|bash|shell_command|exec_command|exec)$/i.test(tool)
+    ) {
+      if (record(item.input)) {
+        const { path, file_path, filePath, cmd, command } = item.input
+        const file = [path, file_path, filePath].find(
+          (v) => typeof v === "string"
         )
-      )
-        attrs[key] = value
-    }
-    if (type === "TOOL") {
-      attrs["gen_ai.span.kind"] ??= "TOOL"
-      attrs["gen_ai.operation.name"] ??= "execute_tool"
-      attrs["gen_ai.tool.name"] ??= item.name
-      // Only a known reader's input is an argument fallback. Preserve the
-      // shared reader's classification without serializing entire histories.
-      const tool = attrs["gen_ai.tool.name"]
-      if (
-        typeof tool === "string" &&
-        /^(?:read|read_?file|bash|shell_command|exec_command|exec)$/i.test(tool)
-      ) {
-        if (record(item.input)) {
-          const { path, file_path, filePath, cmd, command } = item.input
-          const file = [path, file_path, filePath].find(
-            (v) => typeof v === "string"
-          )
-          const script = command ?? cmd
-          if (typeof script === "string")
-            attrs["gen_ai.tool.call.arguments"] ??= JSON.stringify({
-              command: script,
-            })
-          else if (file)
-            attrs["gen_ai.tool.call.arguments"] ??= JSON.stringify({
-              path: file,
-            })
-        } else if (typeof item.input === "string")
-          attrs["gen_ai.tool.call.arguments"] ??= item.input
-      }
+        const script = command ?? cmd
+        if (typeof script === "string")
+          attrs["gen_ai.tool.call.arguments"] ??= JSON.stringify({
+            command: script,
+          })
+        else if (file)
+          attrs["gen_ai.tool.call.arguments"] ??= JSON.stringify({
+            path: file,
+          })
+      } else if (typeof item.input === "string")
+        attrs["gen_ai.tool.call.arguments"] ??= item.input
     }
   }
   return {
@@ -153,6 +138,6 @@ function observationSpan(item: LangfuseObservation): OTelSpan {
 }
 
 export function langfuseSpans(items: LangfuseObservation[], masked = false) {
-  const rows = evidence.langfuseSpans(items)
+  const rows = evidence.langfuseSpans(items, masked)
   return masked ? rows : withSignals(rows, items.map(observationSpan))
 }

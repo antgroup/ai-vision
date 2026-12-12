@@ -12,9 +12,22 @@ export type PeriodRequest = Range & { meta: PageMeta } & (
     | { source: "langfuse"; load: Loader<TraceListResponse> }
   )
 
+// Framework dashboard links carry epoch milliseconds. Preserve ISO offsets
+// and precision from other callers, including the shared window boundary.
+function periodBound(value: string): string {
+  if (!/^-?\d+$/.test(value)) return value
+  const date = new Date(Number(value))
+  return Number.isFinite(date.getTime()) ? date.toISOString() : ""
+}
+
+export function periodWindow({ from, to }: Range): Range {
+  return { from: periodBound(from), to: periodBound(to) }
+}
+
 // Use the loaded window, including its timezone offset. Calendar arithmetic
 // would silently compare periods of unequal length across DST transitions.
-export function previousRange({ from, to }: Range): Range | null {
+export function previousRange(range: Range): Range | null {
+  const { from, to } = periodWindow(range)
   const start = Date.parse(from)
   const duration = Date.parse(to) - start
   const previous = new Date(start - duration)

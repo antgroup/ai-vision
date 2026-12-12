@@ -1,10 +1,11 @@
 import { createContext, useContext, useState } from "react"
-import type { Analysis, Scope } from "./analysis"
+import type { Analysis, Scope, Topic } from "./analysis"
 import type { Answer } from "./answers"
 import type { AssistantTrace, TraceReceipt } from "./execution"
 
 export type RunState = "answered" | "insufficient" | "failed" | "stopped"
 export type QuestionRun = {
+  suggestion?: Topic
   receipt?: TraceReceipt
   savedId?: string
   conversation: symbol
@@ -58,7 +59,10 @@ export function useQuestionRuns(): Store {
 }
 
 export function recordQuestion(
-  start: Pick<QuestionRun, "scope" | "count" | "model" | "conversation">,
+  start: Pick<
+    QuestionRun,
+    "scope" | "count" | "model" | "conversation" | "suggestion"
+  >,
   question: string,
   privateTurn: boolean,
   signal: AbortSignal,

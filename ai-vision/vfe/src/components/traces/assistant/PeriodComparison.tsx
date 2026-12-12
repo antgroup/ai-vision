@@ -7,6 +7,7 @@ import type { AssistantTrace, TraceReceipt } from "./execution"
 import { ExecutionLink } from "./ExecutionLink"
 import {
   comparePeriods,
+  periodWindow,
   previousRange,
   type Comparison,
   type PeriodRequest,
@@ -240,7 +241,8 @@ export function PeriodComparison({
         >
           <div className="space-y-1 text-muted-foreground">
             {(["previous", "current"] as const).map((key) => {
-              const { from, to } = key === "current" ? request : previous
+              const { from, to } =
+                key === "current" ? periodWindow(request) : previous
               return (
                 <p key={key} title={`${from} – ${to}`}>
                   <span className="mr-2 font-medium text-foreground">

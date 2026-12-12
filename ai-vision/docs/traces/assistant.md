@@ -4,7 +4,8 @@ Open **Trace assistant** on a SigNoz or Langfuse trace list to compare the curre
 page. Select a result to open its trace. In trace detail, ask about the trajectory
 and select a citation to inspect the original span or observation. The
 [panel](../../vfe/src/components/traces/assistant/TraceAssistant.tsx) keeps each
-conversation in memory. A change to the data snapshot resets the conversation
+conversation in memory. A background refresh keeps the unsent draft in the
+same view. A new evidence snapshot clears pending excerpts and old citations
 so a citation cannot open a different row after a refresh. Open an individual
 session to ask about its turns. Public shares and signed trace links have no
 assistant entry.
@@ -22,6 +23,12 @@ trace totals by adding call durations or token counts. Native turn cards and
 answers share canonical usage, including explicit unknown totals. The Langfuse
 session adapter uses reported usage details because its compatibility response
 can synthesize a total or fill a missing value with zero.
+
+For tools, the assistant checks available structured results locally with
+the detail view's outcome resolver. An explicit failure can override a successful
+transport status. A question about tool or model failures filters by the recorded
+call type before taking the first five matches. The assistant reports gaps in
+type coverage and keeps the original citation numbers.
 
 ## Local analysis
 
@@ -60,6 +67,8 @@ request. The [comparison](../../vfe/src/components/traces/assistant/period.ts)
 uses the previous equal-duration window, with the same Space, source, agent,
 predicates, sort, page and limit. The list stays in place. Langfuse's exact
 trace ID lookup bypasses time filtering, so it has no comparison action.
+Both ISO timestamps and epoch milliseconds from dashboard links work for
+the range calculation and the displayed dates.
 
 The two samples can have different sizes. Each mean, P95 and root error
 rate shows its own denominator. Error-rate differences use percentage points.
@@ -149,7 +158,10 @@ completed, insufficient, failed or stopped turns in memory on the current agent
 page. It writes no new business traces or chat database entries. Changing user,
 Space, permissions, agent or data source resets it, as does leaving or reloading
 the page. Starting a new conversation retains history and disables prior source
-links. Reusing a question fills the composer without submitting. Clearing history
+links. Standalone trace and session drawers share a journal within their
+agent and source. Reusing a question fills the composer without submitting.
+An unchanged starter keeps its original topic. Editing it switches back to
+free-form interpretation. Clearing history
 preserves the active chat. A turn with excerpts retains only operational metadata,
 excluding its question, answer, excerpts and references.
 
@@ -161,7 +173,9 @@ only on demand. The confirmation covers the visible question, answer, scope,
 mode, outcome, row count, citation count and elapsed time. A saved entry has
 no trace snapshot, source identifiers, model credentials or executable links.
 Reusing its question fills the editor for the current sample. Historical
-citations stay inert. Search and filter by helpful, unhelpful or unrated.
+citations stay inert. Local token and latency rankings include the measured
+values next to the reference numbers in the confirmation and saved text.
+Search and filter by helpful, unhelpful or unrated.
 
 The [owner-scoped API](../../aivision-py-be/apps/core/views/trace_assistant_runs.py)
 uses `/api/v1/spaces/{space_id}/trace-assistant/agents/{agent_uuid}/{source}/runs`.
@@ -199,16 +213,17 @@ and retains the provider credentials.
 | --- | --- |
 | `connection_uuid`, `scope`, `question` | Saved connection, scope above and up to 1,000 question characters |
 | `total_rows`, optional `summary` | Full loaded count, P95 and counts of durations, known statuses, errors and token measurements. Optional `skill_count` and `media_count` count records with evidence. |
-| `rows` | 1–100 records with `ref`, `parent_ref`, `name`, `model`, `status`, `start_ms`, `duration_ms` and `tokens`. Optional `skill` and `media` carry a label and unique media types. Names and labels have a 120-character limit. |
+| `rows` | 1–100 records with `ref`, `parent_ref`, `name`, `model`, `status`, `start_ms`, `duration_ms` and `tokens`. Span rows can include `call_type` (`tool`, `model`, `other` or `unknown`). Optional `skill` and `media` carry a label and unique media types. Names and labels have a 120-character limit. |
 | Optional `history` | Up to three previous question/answer pairs for that connection, excluding turns with excerpts |
 | Optional `excerpts` | Only for `spans`. Trace-level `input`, `output` or both, each up to 1,500 characters |
 
 The [client](../../vfe/src/components/traces/assistant/answers.ts) prioritizes
 extremes, errors, skill and media evidence, and the beginning and end of long
-trajectories. It reserves room for a measured P95 example, explicit references,
-recent model citations, adjacent session turns and parent branches where
-possible. It replaces
-source IDs with numeric references. Names and questions can still contain sensitive text.
+trajectories. It reserves up to five matches per requested media type and
+prioritizes failures of the requested call type. It also retains a measured
+P95 example, explicit references, recent model citations, adjacent session turns
+and parent branches where possible. It replaces source IDs with numeric
+references. Names and questions can still contain sensitive text.
 For unmasked detail with `telemetry.trace.read_sensitive`, users can
 [preview and select](../../vfe/src/components/traces/assistant/TraceExcerpts.tsx)
 plain-text prefixes for one question. Selection resets on send. Excerpts can be
@@ -236,6 +251,7 @@ comparison, follow-up, media citations and feedback controls on synthetic data.
 | Local fixture | Expected behavior |
 | --- | --- |
 | [Assistant project](../../vfe/tests/e2e/traceAssistantProject.spec.ts) | Reopen the assistant after a reload, inspect server and browser spans for an unsaved turn, filter the session and verify feedback, access loss and an unchanged business URL. |
+| [Drawer and refresh](../../vfe/tests/e2e/traceAssistantScope.spec.ts) | Share a scoped journal across standalone trace and session drawers. Retain drafts through background reads while invalidating links to changed snapshots. |
 | [Native trace and list](../../vfe/tests/e2e/traceAssistant.spec.ts) | Rank 8 rows, open the slowest trace, find the failed tool and follow its citation. Clear or reuse questions without forwarding private turns. |
 | [Multi-branch trace](../../vfe/tests/e2e/traceAssistantComplex.spec.ts) | Among 110 calls, count two distinct Skill records including a linked load/read pair. Find four media types in one call, retain late references in the 100-row model sample and check for unintended network requests. |
 | [Sessions](../../vfe/tests/e2e/traceAssistantSession.spec.ts) | Order four shuffled turns. Check failure at turn 2, a six-second duration, subsequent success at turn 3, zero versus unknown tokens and mixed-session isolation. |

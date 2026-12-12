@@ -107,6 +107,93 @@ test("local questions cover supported topics and refuse unknown requests", () =>
   assert.equal(localTopic("what caused this?", "traces"), null)
 })
 
+test("type-specific failures use all calls before capping citations and preserve unknown kinds", async () => {
+  const rows = nativeSpans(
+    Array.from({ length: 6 }, (_, i) => ({
+      trace_id: "trace",
+      span_id: String(i + 1),
+      name: i === 5 ? "lookup" : "chat",
+      status_code: i === 5 ? 1 : 2,
+      attributes:
+        i === 5
+          ? {
+              "gen_ai.operation.name": "execute_tool",
+              "gen_ai.tool.call.result": {
+                status: "error",
+                message: "private",
+              },
+            }
+          : { "gen_ai.span.kind": "LLM" },
+    }))
+  )
+  const stats = await run(rows)
+  const ask = (question: string) =>
+    answerLocally({
+      question,
+      rows,
+      stats,
+      scope: "spans",
+      t: (key, values) => key + JSON.stringify(values),
+    })
+  assert.equal(stats.summary.error_count, 6)
+  assert.deepEqual(ask("Which calls failed?").refs, [1, 2, 3, 4, 5])
+  assert.deepEqual(ask("哪些模型调用失败了？").refs, [1, 2, 3, 4, 5])
+  for (const question of [
+    "Which tool failed?",
+    "哪个工具出错了？",
+    "失敗したツールは？",
+  ]) {
+    const result = ask(question)
+    assert.deepEqual(result.refs, [6])
+    assert.match(result.text, /"total":1,"measured":1,"errors":1/)
+    assert.equal(result.supported, true)
+  }
+  assert.equal(ask("Did tool [1] fail?").supported, false)
+  const sample = modelRows(rows, stats, "Which tool failed?")
+  assert.equal(sample[0].call_type, "model")
+  assert.equal(sample[5].call_type, "tool")
+  assert.equal(sample[5].status, "error")
+  assert.doesNotMatch(JSON.stringify(sample), /private/)
+  rows[5].callType = "unknown"
+  const unknown = ask("Which tool failed?")
+  assert.equal(unknown.supported, false)
+  assert.deepEqual(unknown.refs, [])
+  assert.match(unknown.text, /unknownCallTypes.*"unknown":1/)
+})
+
+test("requested media and tool errors survive unrelated early matches in a 100-row model sample", async () => {
+  const rows: EvidenceRow[] = Array.from({ length: 120 }, (_, i) => ({
+    ...empty,
+    id: String(i + 1),
+    status: "error",
+    callType: i === 110 ? "tool" : "model",
+    media: i >= 1 && i <= 5 ? ["image"] : i === 106 ? ["audio"] : undefined,
+  }))
+  const stats = await run(rows)
+  assert.deepEqual(stats.media, [2, 3, 4, 5, 6])
+  const question = "Which call included audio?"
+  const answer = answerLocally({
+    question,
+    rows,
+    stats,
+    scope: "spans",
+    t: (k) => k,
+  })
+  assert.deepEqual(answer.refs, [107])
+  for (const prompt of [
+    question,
+    "哪些调用包含图片或音频？",
+    "音声のある呼び出しは？",
+  ]) {
+    const sample = modelRows(rows, stats, prompt)
+    assert.equal(sample.length, 100)
+    assert.deepEqual(sample.find((r) => r.ref === 107)?.media, ["audio"])
+  }
+  const tools = modelRows(rows, stats, "Which tool failed?")
+  assert.equal(tools.length, 100)
+  assert.equal(tools.find((r) => r.ref === 111)?.call_type, "tool")
+})
+
 test("session status, latency cohorts and follow-ups do not conflate unknown and zero", async () => {
   const rows: EvidenceRow[] = [
     { ...empty, id: "a", durationMs: 6000, startMs: 0, status: "error" },

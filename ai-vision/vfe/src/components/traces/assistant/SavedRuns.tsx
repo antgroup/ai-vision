@@ -89,6 +89,12 @@ export function SaveRun({ run }: { run: QuestionRun }) {
   return confirm ? (
     <div className="w-full space-y-2 rounded-lg border p-3 text-xs">
       <p className="leading-relaxed">{t("traceAssistant.saved.consent")}</p>
+      <p
+        data-testid="save-preview"
+        className="max-h-40 overflow-y-auto rounded-md bg-muted/50 p-2 leading-relaxed wrap-anywhere whitespace-pre-wrap"
+      >
+        {run.text}
+      </p>
       {failure && (
         <p role="alert" className="text-destructive">
           {t("traceAssistant.saved." + failure)}

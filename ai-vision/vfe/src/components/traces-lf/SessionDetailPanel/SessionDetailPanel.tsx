@@ -601,14 +601,8 @@ export function SessionDetailPanel({
         canAsk &&
         assistantOpen && (
           <TraceAssistant
-            key={JSON.stringify([
-              spaceId,
-              sessionId,
-              agentProduct,
-              agentUuid,
-              sessionTimeRange,
-              dataUpdatedAt,
-            ])}
+            key={JSON.stringify([spaceId, sessionId, agentProduct, agentUuid])}
+            snapshotKey={JSON.stringify([sessionTimeRange, dataUpdatedAt])}
             session
             source="langfuseTraces"
             items={assistantRows}

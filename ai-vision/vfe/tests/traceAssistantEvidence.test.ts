@@ -10,11 +10,12 @@ import {
   langfuseTraces,
   nativeSpans,
   nativeTraces,
+  observationAttributes,
 } from "../src/components/traces/assistant/evidence.ts"
 import { nativeUiHarness } from "./nativeUiHarness.ts"
 
 const signals = nativeUiHarness({
-  "./evidence": { nativeSpans, langfuseSpans },
+  "./evidence": { nativeSpans, langfuseSpans, observationAttributes },
   "@/components/traces-otel/spanMessageProjection": { recordedMessageSequence },
 }).load<typeof import("../src/components/traces/assistant/signals.ts")>(
   "components/traces/assistant/signals.ts"
@@ -102,6 +103,7 @@ test("native calls sort by time, retain source identities and exclude raw payloa
   assert.deepEqual(child, {
     id: "child",
     name: "chat custom",
+    callType: "unknown",
     parentId: "root",
     status: "error",
     durationMs: 0.25,
@@ -111,6 +113,70 @@ test("native calls sort by time, retain source identities and exclude raw payloa
   })
   assert.equal(missing.startMs, null)
   assert.equal(missing.tokens, null)
+})
+
+test("structured tool failures override OK locally, without interpreting model content or masked IO", () => {
+  const call = { trace_id: "trace", name: "lookup", status_code: 1 }
+  const failed = { status: "error", error: "private" }
+  const [tool, sdk, model, prose, untyped] = signals.nativeSpans([
+    {
+      ...call,
+      span_id: "tool",
+      attributes: {
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.tool.call.result": JSON.stringify(failed),
+      },
+    },
+    {
+      ...call,
+      span_id: "sdk",
+      attributes: { "openinference.span.kind": "TOOL", "output.value": failed },
+    },
+    {
+      ...call,
+      span_id: "model",
+      attributes: { "gen_ai.operation.name": "chat", "output.value": failed },
+    },
+    {
+      ...call,
+      span_id: "prose",
+      attributes: { "gen_ai.tool.call.result": "An error occurred" },
+    },
+    {
+      ...call,
+      span_id: "untyped",
+      name: "failed tool",
+      attributes: { "output.value": failed },
+    },
+  ])
+  const rows = [tool, sdk, model, prose, untyped]
+  assert.deepEqual(
+    rows.map((r) => [r.callType, r.status]),
+    [
+      ["tool", "error"],
+      ["tool", "error"],
+      ["model", "ok"],
+      ["tool", "ok"],
+      ["unknown", "ok"],
+    ]
+  )
+  assert.doesNotMatch(JSON.stringify(rows), /private|occurred/)
+  const [masked] = signals.nativeSpans(
+    [
+      {
+        ...call,
+        span_id: "masked",
+        attributes: {
+          "gen_ai.span.kind": "TOOL",
+          get "gen_ai.tool.call.result"() {
+            throw new Error("masked result read")
+          },
+        },
+      },
+    ],
+    true
+  )
+  assert.equal(masked.status, "ok")
 })
 
 test("Langfuse list does not infer success or turn missing latency and usage into zeros", () => {
@@ -387,6 +453,27 @@ test("Langfuse tool evidence respects observation types, source status and maski
     { ...script, id: "quoted", name: "send_message" },
   ]
   const rows = signals.langfuseSpans(items)
+  assert.equal(rows[0].callType, "tool")
+  assert.equal(rows[3].callType, "model")
+  const failed = {
+    ...item,
+    statusCode: "OK",
+    output: { status: "error", message: "private" },
+  }
+  const results = signals.langfuseSpans([
+    failed,
+    { ...failed, id: "nested", type: "SPAN" },
+    { ...failed, id: "model", type: "GENERATION" },
+  ])
+  assert.deepEqual(
+    results.map((r) => [r.callType, r.status]),
+    [
+      ["tool", "error"],
+      ["tool", "error"],
+      ["model", "ok"],
+    ]
+  )
+  assert.doesNotMatch(JSON.stringify(results), /private/)
   assert.deepEqual(
     rows.map((row) => row.skill),
     ["code-review", "other", undefined, undefined, "check", undefined]
@@ -409,6 +496,22 @@ test("Langfuse tool evidence respects observation types, source status and maski
     signals.langfuseSpans([masked], true),
     langfuseSpans([generation])
   )
+  const [hidden] = signals.langfuseSpans(
+    [
+      {
+        ...item,
+        statusCode: "OK",
+        get output() {
+          throw new Error("masked result read")
+        },
+        get metadata() {
+          throw new Error("masked metadata read")
+        },
+      },
+    ],
+    true
+  )
+  assert.equal(hidden.status, "ok")
 })
 
 test("session card evidence respects canonical unknown and uses legacy totals only without canonical usage", () => {

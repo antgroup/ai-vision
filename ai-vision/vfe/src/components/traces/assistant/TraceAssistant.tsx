@@ -46,6 +46,8 @@ import type {
   NativeTraceListItem,
 } from "@/components/traces-otel/types"
 import { cn } from "@/lib/utils"
+import { languageOptions } from "@/i18n/locales"
+import { formatDurationMs } from "@/components/traces-otel/format"
 import { nativeTraces, langfuseTraces, type EvidenceRow } from "./evidence"
 import {
   analyze,
@@ -160,12 +162,14 @@ type Actions = {
 
 export function TraceAssistant({
   source,
+  snapshotKey,
   items,
   preview,
   session = false,
   masked = false,
   ...props
-}: Source & Actions & { session?: boolean; masked?: boolean }) {
+}: Source &
+  Actions & { snapshotKey: string; session?: boolean; masked?: boolean }) {
   const rows = useMemo(() => {
     switch (source) {
       case "nativeTraces":
@@ -201,9 +205,8 @@ export function TraceAssistant({
         canAsk,
         masked,
         session,
-        canAttach,
-        rows.length,
       ])}
+      snapshotKey={JSON.stringify([snapshotKey, canAttach, rows.length])}
       preview={canAttach ? preview : undefined}
       {...props}
       onInspect={(id) => {
@@ -238,16 +241,33 @@ const icons = {
   overview: ChartNoAxesCombined,
 }
 
-function AssistantSession(props: ComponentProps<typeof Conversation>) {
+type Draft = { text: string; suggestion?: Topic }
+
+function AssistantSession({
+  snapshotKey,
+  ...props
+}: Omit<ComponentProps<typeof Conversation>, "draft" | "setDraft"> & {
+  snapshotKey: string
+}) {
+  // Draft text belongs to this viewer and route. References, attachments
+  // and pending requests belong to the current evidence snapshot only.
+  const [draft, setDraft] = useState<Draft>({ text: "" })
   const panel = usePanelState(props.spaceId)
   return (
     <ExecutionPanel.Provider value={props.traceSource ? panel : null}>
-      <Conversation {...props} />
+      <Conversation
+        key={snapshotKey}
+        {...props}
+        draft={draft}
+        setDraft={setDraft}
+      />
     </ExecutionPanel.Provider>
   )
 }
 
 function Conversation({
+  draft,
+  setDraft,
   period,
   spaceId,
   hidden,
@@ -259,6 +279,8 @@ function Conversation({
   onInspect,
   onClose,
 }: Actions & {
+  draft: Draft
+  setDraft: (draft: Draft) => void
   rows: EvidenceRow[]
   scope: Scope
   canAsk: boolean
@@ -272,8 +294,7 @@ function Conversation({
   const returnToChat = inspecting ? !browsing : browsing
   const [conversation, setConversation] = useState(createConversation)
   const [answers, setAnswers] = useState<Answer[]>([])
-  const [draft, setDraft] = useState("")
-  const [pending, setPending] = useState("")
+  const [pending, setPending] = useState<Draft>()
   const [problem, setProblem] = useState<
     "modelFailure" | "analysisFailure" | null
   >(null)
@@ -309,8 +330,8 @@ function Conversation({
   function stop() {
     request.current?.abort()
     request.current = null
-    setDraft(pending)
-    setPending("")
+    if (pending) setDraft(pending)
+    setPending(undefined)
     input.current?.focus()
   }
 
@@ -320,10 +341,10 @@ function Conversation({
     const controller = new AbortController()
     const { signal } = controller
     request.current = controller
-    setPending(question)
+    setPending({ text: question, suggestion })
     setExcerpts({})
     setProblem(null)
-    setDraft("")
+    setDraft({ text: "" })
     const attached = !!connection && !!Object.keys(excerpts).length
     const trace =
       traceSource &&
@@ -345,6 +366,7 @@ function Conversation({
         count: rows.length,
         model: connection?.modelName,
         conversation: conversation.key,
+        suggestion,
       },
       question,
       attached,
@@ -385,9 +407,27 @@ function Conversation({
         })
       }
       if (!signal.aborted) {
+        // Freeze the measured ranking before the source rows can change.
+        // Historical references are plain text. Never copy row names or IDs.
+        const ranking = answer.refs.flatMap((ref) => {
+          const row = rows[ref - 1]
+          if (!row || answer.model) return []
+          if (answer.topic === "tokens" && row.tokens !== null)
+            return [
+              "[" +
+                ref +
+                "] · " +
+                t("traceLabels.tokenCountValue", { count: row.tokens }),
+            ]
+          if (answer.topic === "latency" && row.durationMs !== null)
+            return ["[" + ref + "] · " + formatDurationMs(row.durationMs)]
+          return []
+        })
         const receipt = run.finish(
           answer.supported === false ? "insufficient" : "answered",
-          answer
+          ranking.length
+            ? { ...answer, text: [answer.text, ...ranking].join("\n") }
+            : answer
         )
         setAnswers((prev) => [...prev, { ...answer, receipt }])
       }
@@ -395,21 +435,27 @@ function Conversation({
       if (!signal.aborted) {
         run.finish("failed")
         setProblem(modelStarted ? "modelFailure" : "analysisFailure")
-        setDraft(question)
+        setDraft({ text: question, suggestion })
       }
     } finally {
       if (request.current === controller) {
         request.current = null
-        setPending("")
+        setPending(undefined)
         input.current?.focus()
       }
     }
   }
   const suggestions = useMemo(() => topics(rows, scope), [rows, scope])
-  const promptFor = (topic: Topic) =>
+  const promptFor = (topic: Topic, lng?: string) =>
     scope === "session" && topic === "sequence"
-      ? t("traceAssistant.sessionOrder")
-      : t("traceAssistant.prompts." + topic)
+      ? t("traceAssistant.sessionOrder", { lng })
+      : t("traceAssistant.prompts." + topic, { lng })
+  // Previously saved answers contain only plain text. Match a complete
+  // localized starter on reuse, never a substring of a custom question.
+  const savedStarter = (text: string) =>
+    (Object.keys(icons) as Topic[]).find((topic) =>
+      languageOptions.some(({ locale }) => promptFor(topic, locale) === text)
+    )
   const scopeText = t(`traceAssistant.${scope}`, { count: rows.length })
   const welcome = !answers.length && !pending && !problem
   return (
@@ -456,7 +502,7 @@ function Conversation({
                 setAnswers([])
                 setConversation(createConversation())
                 setExcerpts({})
-                setDraft("")
+                setDraft({ text: "" })
                 setProblem(null)
                 input.current?.focus()
               }}
@@ -487,10 +533,16 @@ function Conversation({
           hidden={inspecting}
           conversation={conversation.key}
           {...{ rows, onInspect }}
-          onReuse={(question) => {
+          onReuse={(question, starter) => {
             setBrowsing(false)
             setExcerpts({})
-            setDraft(question)
+            setDraft({
+              text: question,
+              suggestion:
+                starter === undefined
+                  ? savedStarter(question)
+                  : (starter ?? undefined),
+            })
             setProblem(null)
             requestAnimationFrame(() => input.current?.focus())
           }}
@@ -587,7 +639,7 @@ function Conversation({
             {pending && (
               <div className="space-y-3 text-sm">
                 <p className="ml-auto w-fit max-w-[90%] rounded-2xl bg-muted px-3 py-2 [overflow-wrap:anywhere]">
-                  {pending}
+                  {pending.text}
                 </p>
                 <p className="flex items-center gap-2 text-muted-foreground">
                   <Loader2 className="size-4 motion-safe:animate-spin" />
@@ -674,8 +726,8 @@ function Conversation({
             disabled={!rows.length}
             readOnly={!!pending}
             rows={2}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            value={draft.text}
+            onChange={(e) => setDraft({ text: e.target.value })}
             placeholder={t(
               connection
                 ? "traceAssistant.modelPlaceholder"
@@ -691,7 +743,7 @@ function Conversation({
                 !e.nativeEvent.isComposing
               ) {
                 e.preventDefault()
-                void ask(draft)
+                void ask(draft.text, draft.suggestion)
               }
             }}
           />
@@ -738,8 +790,8 @@ function Conversation({
                 type="button"
                 size="icon-sm"
                 aria-label={t("traceAssistant.send")}
-                disabled={!draft.trim() || !rows.length}
-                onClick={() => void ask(draft)}
+                disabled={!draft.text.trim() || !rows.length}
+                onClick={() => void ask(draft.text, draft.suggestion)}
               >
                 <ArrowUp />
               </Button>

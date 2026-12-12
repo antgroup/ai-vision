@@ -113,6 +113,47 @@ export async function analyze(rows: EvidenceRow[], signal: AbortSignal) {
   }
 }
 
+const mediaPatterns = {
+  image: /image|photo|图片|图像|照片|画像|写真/i,
+  audio: /audio|音频|语音|音声/i,
+  video: /video|视频|動画/i,
+  document: /document|pdf|文档|文書/i,
+}
+
+export function requestedMedia(question: string) {
+  return (Object.keys(mediaPatterns) as (keyof typeof mediaPatterns)[]).filter(
+    (kind) => mediaPatterns[kind].test(question)
+  )
+}
+
+export function requestedCallType(question: string) {
+  const tool = /\btools?\b|工具|ツール/i.test(question)
+  const model = /\b(?:llms?|models?)\b|模型|モデル/i.test(question)
+  if (tool === model) return null
+  return tool ? "tool" : "model"
+}
+
+// The overall error list is already capped. Filter the full snapshot before
+// limiting citations and keep the original references for drill-down.
+export function callFailures(rows: EvidenceRow[], type: "tool" | "model") {
+  let total = 0,
+    measured = 0,
+    errors = 0,
+    unknown = 0
+  const refs: number[] = []
+  rows.forEach((row, i) => {
+    if (!row.callType || row.callType === "unknown") unknown++
+    if (row.callType !== type) return
+    total++
+    if (row.status !== "unknown") measured++
+    if (row.status === "error") {
+      errors++
+      if (refs.length < 5) refs.push(i + 1)
+    }
+  })
+  return { total, measured, errors, unknown, refs }
+}
+
 export function localTopic(question: string, scope: Scope): Topic | null {
   if (
     scope === "session" &&
@@ -128,9 +169,8 @@ export function localTopic(question: string, scope: Scope): Topic | null {
     return "compare"
   if (/skill|技能|スキル/i.test(question)) return "skills"
   if (
-    /\bmedia\b|image|photo|audio|video|pdf|document|attachment|图片|图像|照片|写真|文書|多媒体|音频|语音|视频|文档|附件|画像|音声|動画|添付|メディア/i.test(
-      question
-    )
+    requestedMedia(question).length ||
+    /\bmedia\b|attachment|多媒体|附件|添付|メディア/i.test(question)
   )
     return "media"
   if (
@@ -186,6 +226,20 @@ export function modelRows(
     rows.length,
   ])
   if (rows.length > MODEL_ROW_LIMIT) {
+    // Reserve each requested kind independently: five early images must not
+    // exhaust the budget for the only audio clip in a later branch.
+    for (const kind of requestedMedia(question)) {
+      let matched = 0
+      for (let i = 0; i < rows.length && matched < 5; i++) {
+        if (!rows[i].media?.includes(kind)) continue
+        priority.add(i + 1)
+        matched++
+      }
+    }
+    const type = requestedCallType(question)
+    if (type) {
+      for (const ref of callFailures(rows, type).refs) priority.add(ref)
+    }
     const p95 = analysis.summary.duration_p95_ms
     if (p95 !== null) {
       const index = rows.findIndex((row) => row.durationMs === p95)
@@ -242,6 +296,7 @@ export function modelRows(
         name: bounded(row.name),
         parent_ref: row.parentId ? (refs.get(row.parentId) ?? null) : null,
         status: row.status,
+        ...(row.callType ? { call_type: row.callType } : {}),
         duration_ms: row.durationMs,
         tokens: row.tokens,
         model: row.model ? bounded(row.model) : null,

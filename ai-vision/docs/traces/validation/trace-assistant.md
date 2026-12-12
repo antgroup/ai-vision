@@ -1,5 +1,23 @@
 # Trace assistant runtime checks
 
+## Finding a late tool failure and audio
+
+This Chromium capture uses the review fixes on top of `c824ea08`. The
+[120-call fixture](../../../vfe/tests/e2e/traceAssistantComplex.spec.ts)
+has five failed model calls with images at positions 2–6, one audio label
+at 107 and a tool at 108. The tool reports an error in its structured
+result even though its OTel status is OK.
+
+The local AVA answer linked to tool 108. For a separate live check, a local
+Django test client and the AgentLens trial function sent two questions to
+GPT-4.1 mini through the OpenAI API. The browser sent 100 rows per question.
+The checked sample excluded the raw tool result, media URL and audio bytes.
+The answers cited only 108 for the failed tool and 107 for the audio.
+The model still used the field name `call_type` in its first answer.
+These two examples check evidence selection and citation accuracy.
+
+![Two questions about a 120-call trace with a 100-row sample](trace-assistant/review-120.png)
+
 ## Automatic tracing with a live model
 
 These two Chromium captures used a production build of the project changes

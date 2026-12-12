@@ -6,6 +6,56 @@ const to = "2026-10-16T01:00:00Z"
 const url = `/trace?spaceId=space-a&agent=Codex&from=${from}&to=${to}&env=production&tags=review`
 const previous = { from: "2026-10-15T23:00:00.000Z", to: from }
 
+test("dashboard epoch bounds show both windows and request the adjacent hour", async ({
+  page,
+}) => {
+  await prepare(page)
+  const fixture = await mcpPage(page, {
+    traceDetail: true,
+    navigate: false,
+    spacePermissions: ["telemetry.trace.read"],
+  })
+  const requests: Record<string, unknown>[] = []
+  await page.route("**/spaces/space-a/signoz/traces/list", (route) => {
+    requests.push(route.request().postDataJSON())
+    const meta = { page: 1, limit: 20, totalItems: 1, totalPages: 1 }
+    const trace = {
+      trace_id: "run",
+      name: "Dashboard trace",
+      status_code: 1,
+      ioPreview: {
+        input: null,
+        output: null,
+        inputTruncated: false,
+        outputTruncated: false,
+        rootObservationId: "root",
+        complete: true,
+        version: "native-trace-preview-v1",
+      },
+    }
+    return route.fulfill({ json: { code: 0, data: { data: [trace], meta } } })
+  })
+  await page.goto(
+    url.replace(from, "1792108800000").replace(to, "1792112400000")
+  )
+  await page.getByTestId("trace-assistant-open").click()
+  const panel = page.getByTestId("trace-assistant")
+  await panel.getByTestId("ask-period").click()
+  await expect(panel.getByTestId("period-result")).toBeVisible()
+  const boundary = "2026-10-16T00:00:00.000Z"
+  await expect(panel.getByTitle(`${previous.from} – ${boundary}`)).toBeVisible()
+  await expect(
+    panel.getByTitle(`${boundary} – 2026-10-16T01:00:00.000Z`)
+  ).toBeVisible()
+  expect(requests).toHaveLength(2)
+  expect(requests[1]).toEqual({
+    ...requests[0],
+    from: previous.from,
+    to: boundary,
+  })
+  expect(fixture.unexpected).toEqual([])
+})
+
 test("SigNoz compares just one filtered page on demand and keeps the list intact", async ({
   page,
 }, info) => {

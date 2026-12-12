@@ -1370,7 +1370,7 @@ export default function NativeTracePage({
         assistantOpen &&
         view === "trace" && (
           <TraceAssistant
-            key={JSON.stringify([
+            snapshotKey={JSON.stringify([
               diagnosisScope,
               pageTimeKey,
               refreshTick,

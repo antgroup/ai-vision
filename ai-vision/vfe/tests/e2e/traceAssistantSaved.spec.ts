@@ -1,5 +1,130 @@
 import { expect, test } from "@playwright/test"
-import { mcpPage, prepare, trace } from "./traceLabs.fixtures"
+import { mcpPage, prepare, trace, uiText } from "./traceLabs.fixtures"
+
+test("saved rankings include measured values and inert references after reload", async ({
+  page,
+}) => {
+  await prepare(page)
+  await mcpPage(page, {
+    traceDetail: true,
+    navigate: false,
+    spacePermissions: ["telemetry.trace.read"],
+  })
+  const saved: Record<string, unknown>[] = []
+  await page.route("**/trace-assistant/agents/agent/signoz/runs", (route) => {
+    const request = route.request()
+    if (request.method() === "POST") {
+      const item = {
+        ...request.postDataJSON(),
+        uuid: "saved-" + saved.length,
+        created_at: new Date().toISOString(),
+        helpful: null,
+      }
+      saved.push(item)
+      return route.fulfill({ json: { code: 0, data: item } })
+    }
+    return route.fulfill({
+      json: { code: 0, data: { items: saved, limit: 40 } },
+    })
+  })
+  await page.goto("/trace?spaceId=space-a&agent=Codex&traceId=" + trace.traceId)
+  const drawer = page.getByTestId("native-trace-detail")
+  const panel = drawer.getByTestId("trace-assistant")
+  const open = drawer.getByTestId("trace-assistant-open")
+  const history = panel.getByTestId("question-history-open")
+  await open.click()
+  const checks = [
+    ["tokens", "[3] · 15 tokens"],
+    ["latency", "[1] · 6.00s"],
+  ]
+  for (const [index, [topic, result]] of checks.entries()) {
+    await panel.getByTestId("ask-" + topic).click()
+    await expect(panel.getByTestId("trace-evidence").first()).toBeVisible()
+    await history.click()
+    const recent = panel.getByTestId("question-run").first()
+    await recent.locator("summary").click()
+    await recent.getByTestId("save-run").click()
+    await expect(recent.getByTestId("save-preview")).toContainText(result)
+    await recent.getByTestId("confirm-save-run").click()
+    await expect.poll(() => saved[index]?.answer).toContain(result)
+    expect(saved[index].answer).not.toMatch(
+      /github.search|chat-model|labs-trace/
+    )
+    await history.click()
+    await panel
+      .getByRole("button", { name: uiText("en-US", "traceAssistant.clear") })
+      .click()
+  }
+  await page.reload()
+  await open.click()
+  await history.click()
+  await panel.getByTestId("saved-runs-tab").click()
+  for (const [index, [, result]] of checks.entries()) {
+    const item = panel.getByTestId("saved-run").nth(index)
+    await item.locator("summary").click()
+    await expect(item).toContainText(result)
+    await expect(item.locator("a, [data-testid=trace-evidence]")).toHaveCount(0)
+  }
+})
+
+test("reusing a media starter preserves its scope until the question changes", async ({
+  page,
+}) => {
+  await prepare(page)
+  await mcpPage(page, {
+    traceDetail: true,
+    navigate: false,
+    spacePermissions: ["telemetry.trace.read"],
+  })
+  const spans = trace.spans.map((span, index) =>
+    index !== 2
+      ? span
+      : {
+          ...span,
+          attributes: {
+            ...span.attributes,
+            "gen_ai.input.messages": [
+              {
+                role: "user",
+                content: [
+                  {
+                    type: "image_url",
+                    image_url: { url: "https://media.invalid/example" },
+                  },
+                ],
+              },
+            ],
+          },
+        }
+  )
+  await page.route(`**/signoz/trace/${trace.traceId}/detail?*`, (route) =>
+    route.fulfill({ json: { code: 0, data: { ...trace, spans } } })
+  )
+  await page.goto("/trace?spaceId=space-a&agent=Codex&traceId=" + trace.traceId)
+  const drawer = page.getByTestId("native-trace-detail")
+  await drawer.getByTestId("trace-assistant-open").click()
+  const panel = drawer.getByTestId("trace-assistant")
+  await panel.getByTestId("ask-media").click()
+  const evidence = panel.getByTestId("trace-evidence")
+  await expect(evidence).toHaveCount(1)
+  const input = panel.locator("textarea")
+  for (const changed of [false, true]) {
+    await panel.getByTestId("question-history-open").click()
+    const item = panel.getByTestId("question-run").first()
+    await item.locator("summary").click()
+    await item
+      .getByText(uiText("en-US", "traceAssistant.journal.reuse"))
+      .click()
+    await expect(input).toHaveValue(
+      uiText("en-US", "traceAssistant.prompts.media")
+    )
+    if (changed) await input.fill("Which calls contain documents?")
+    await input.press("Enter")
+    await expect(evidence).toHaveCount(2)
+    await expect(evidence.last()).toContainText("[3]")
+  }
+  await expect(panel.getByRole("log")).toContainText("Matching records for")
+})
 
 test("explicitly save a local answer, revisit it after reload, rate and delete it", async ({
   page,
