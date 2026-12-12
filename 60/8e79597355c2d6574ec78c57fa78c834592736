@@ -1,0 +1,22 @@
+ai-vision/vfe/pnpm-workspace.yaml
+  s_25eddfee2590f0::t_d953d3e8dc872d 5,8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "608e79597355c2d6574ec78c57fa78c834592736",
+  "prompts": {},
+  "sessions": {
+    "s_25eddfee2590f0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2684e-17bd-7943-ab4f-797c1942841e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_d953d3e8dc872d": 7
+  }
+}
