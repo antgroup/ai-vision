@@ -1,0 +1,168 @@
+ai-vision/vfe/src/components/traces/assistant/answers.ts
+  s_25eddfee2590f0::t_281019e7a14036 1-2,9,31,42,60-80
+  s_25eddfee2590f0::t_3f4ecb6e1d304d 81-82,86
+ai-vision/vfe/tests/e2e/traceAssistant.spec.ts
+  s_25eddfee2590f0::t_e1bbac761c4fc9 166,173-178,256-263,454
+  s_25eddfee2590f0::t_762f20fa1d8928 264-275,345-357,427-453,455-463
+ai-vision/vfe/src/components/traces/assistant/ExecutionLink.tsx
+  s_25eddfee2590f0::t_a0f82cf98a05d7 3,5,17,20-21,28-30,37,45-51,54-55,57-58,61-98
+  s_25eddfee2590f0::t_7aae3d671bbaed 1-2,4,6-16,18-19,22-27,31-36,38-44,52-53,56,59-60,99-101
+ai-vision/vfe/src/components/traces/assistant/QuestionHistory.tsx
+  s_25eddfee2590f0::t_a0f82cf98a05d7 4,20,31,37,45,62,65,67,70-82
+  s_25eddfee2590f0::t_8968ba84983db8 19,296
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_25eddfee2590f0::t_bb46f10c305182 4592,4596,4598-4599,4601-4671,4767
+  s_25eddfee2590f0::t_1c934d7e1c02c7 4593-4595,4597,4600
+ai-vision/docs/traces/validation/.gitignore
+  s_25eddfee2590f0::t_a754b443dbc70d 10-11
+ai-vision/docs/traces/assistant.md
+  s_25eddfee2590f0::t_ca2f68f276e855 73-83,238
+  s_25eddfee2590f0::t_a754b443dbc70d 71-72,84-138,249
+ai-vision/aivision-py-be/apps/core/services/assistant_project.py
+  s_25eddfee2590f0::t_de4400032681fe 34-41,126-130,133-137,164-166,173-174,181-182,211-218,220-227,236-245,261-271,274-281,287-295,303
+  s_25eddfee2590f0::t_cfe2c1fbee24e7 1-33,42-125,131-132,138-163,167-172,175,177-180,183-202,206-210,219,228-233,246-260,272-273,282-286,296-302,304-309
+  s_25eddfee2590f0::t_8d21727a2e2261 176,203-205,234-235
+ai-vision/docs/traces/validation/trace-assistant.md
+  s_25eddfee2590f0::t_a754b443dbc70d 3-12,19-23,25-31
+  s_25eddfee2590f0::t_07adc8cc7d1ba0 24
+  s_25eddfee2590f0::t_ca2f68f276e855 13-18
+ai-vision/vfe/src/components/traces/assistant/observability/ExecutionHistory.tsx
+  s_25eddfee2590f0::t_b2bbae730aa945 1-40,42-50,52-66,68-106,108-111,113-115,117-163
+  s_25eddfee2590f0::t_f47a5689244010 41,51,112
+  s_25eddfee2590f0::t_4d11ea42522455 67,107,116
+ai-vision/vfe/src/components/traces/assistant/period.ts
+  s_25eddfee2590f0::t_8968ba84983db8 61-62,84
+ai-vision/aivision-py-be/apps/core/urls/api/diagnose.py
+  s_25eddfee2590f0::t_906809b813162c 39-42,63,69-74
+ai-vision/aivision-py-be/apps/core/migrations/0051_trace_assistant_trace.py
+  s_25eddfee2590f0::t_75c621f2e828a2 1-48
+ai-vision/aivision-py-be/apps/core/views/agentlens_proxy.py
+  s_25eddfee2590f0::t_906809b813162c 18,38,2109-2111,2121,2125,2129-2131,2134-2137
+  s_25eddfee2590f0::t_8d21727a2e2261 2132-2133
+ai-vision/vfe/tests/e2e/traceAssistantPeriod.spec.ts
+  s_25eddfee2590f0::t_e1bbac761c4fc9 13-17,102
+  s_25eddfee2590f0::t_7c706850d13e9a 103-117,144-148,194-202
+ai-vision/vfe/src/components/traces/assistant/TraceAnswer.tsx
+  s_25eddfee2590f0::t_8968ba84983db8 9,157
+ai-vision/aivision-py-be/apps/core/tests/test_assistant_project.py
+  s_25eddfee2590f0::t_8d21727a2e2261 314,323,334-345,362
+  s_25eddfee2590f0::t_de4400032681fe 1-313,315-322,324-333,346-361,363-450
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_25eddfee2590f0::t_bb46f10c305182 4592,4595-4596,4598-4599,4601-4671,4767
+  s_25eddfee2590f0::t_0da0079cefee1e 4593-4594,4597,4600
+ai-vision/vfe/src/components/traces/assistant/observability/TraceInspector.tsx
+  s_25eddfee2590f0::t_b2bbae730aa945 1-17,19-233,235-397
+  s_25eddfee2590f0::t_7abc3a5049ee5f 18,234
+ai-vision/vfe/src/components/traces/assistant/PeriodComparison.tsx
+  s_25eddfee2590f0::t_8968ba84983db8 6-7,140,144,151,178-179,185-186,188-196
+  s_25eddfee2590f0::t_257c92fdf86c8b 197,199-202,276
+ai-vision/vfe/src/components/traces/assistant/runs.ts
+  s_25eddfee2590f0::t_5328734e11c835 92-93
+  s_25eddfee2590f0::t_281019e7a14036 4,8,37,65-66,72,74-77,80,90
+  s_25eddfee2590f0::t_2d1a7fb923ddfd 91
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_25eddfee2590f0::t_185f98777a154c 4755,4759
+  s_25eddfee2590f0::t_bb46f10c305182 4579,4583,4585-4586,4588-4658,4754
+  s_25eddfee2590f0::t_cf2b75499bfadf 4580-4582,4584,4587
+ai-vision/vfe/src/components/traces/assistant/observability/panel.ts
+  s_25eddfee2590f0::t_a0f82cf98a05d7 1-26
+ai-vision/vfe/tests/e2e/traceAssistantProject.spec.ts
+  s_25eddfee2590f0::t_5acd67cb4a2529 1-4,6-8,11,19-20,22-42,49-50,56-57,63-64,70-78,80-88,90-101,105-107,110-116,128,137-140,149-152,154-159,165-178,180-183,185-187,189,194-199,230,234-236,241-242,262-264,274-277,286,293-294,297,301-302,312-313,319,327-328,332,346-348,373-376,380-381,392-395,405,407-408
+  s_25eddfee2590f0::t_517b79e97664af 12-18,153,184,188,193,200,204-208,211-212,216-217,222-223,229,240,278-285,287,292,296,298-300,306-307,311,318,326,329-331,333-339,343-345,353,359,366,372,377,387-391,396-400,404,406
+  s_25eddfee2590f0::t_cc5756f7de4a2e 213-215
+  s_25eddfee2590f0::t_26878050648bb5 352,370-371
+  s_25eddfee2590f0::t_abba1136a0ef3c 354-358,360-365,367-369
+  s_25eddfee2590f0::t_bf17d33a373de0 43-48,51-55,58-62,65-69,102-104,117-127,129-136,141-148,160-164,190-192,231-233,237-239,243-257,259-261,265-273,288-291,303-305,310,314-317,320-325,349-351,378-379
+  s_25eddfee2590f0::t_f117adccef47ad 108-109
+  s_25eddfee2590f0::t_c813e1f6a2eb2b 21,79,295
+  s_25eddfee2590f0::t_edd787b34a6aeb 89
+  s_25eddfee2590f0::t_5ec2b30b886a11 201-203,308-309
+  s_25eddfee2590f0::t_789f1f4e4b1901 179,258
+  s_25eddfee2590f0::t_f47a5689244010 209-210,218-221,224-228
+  s_25eddfee2590f0::t_a8011bec156042 5
+  s_25eddfee2590f0::t_ddd0b21f9f6392 9-10,340-342,382-386,401-403
+ai-vision/aivision-py-be/apps/core/views/assistant_project.py
+  s_25eddfee2590f0::t_8d21727a2e2261 97,100-101,110
+  s_25eddfee2590f0::t_de4400032681fe 9,77-85,102-109,111-113,124,127-131
+  s_25eddfee2590f0::t_906809b813162c 1-8,10-76,86-96,98-99,114-123,125-126,132-158
+ai-vision/aivision-py-be/apps/core/models/__init__.py
+  s_25eddfee2590f0::t_75c621f2e828a2 71
+ai-vision/aivision-py-be/apps/core/models/trace_assistant.py
+  s_25eddfee2590f0::t_75c621f2e828a2 1,39-79
+ai-vision/vfe/src/components/traces/assistant/TraceAssistant.tsx
+  s_25eddfee2590f0::t_a0f82cf98a05d7 50-56,59-62,64,195,200,218-224,241-247,270-271,328-341,343-348,435-438,440,442,447,479-484,487,500,559-581,629,663
+  s_25eddfee2590f0::t_8968ba84983db8 57-58,258,265,273,327,350,352-353,360,374,388,392,457,488-489,661-662,664
+  s_25eddfee2590f0::t_5692953c0687e1 63,248-249,272,665
+ai-vision/vfe/src/components/traces/assistant/execution.ts
+  s_25eddfee2590f0::t_f47a5689244010 36-38,78-83,110-118
+  s_25eddfee2590f0::t_281019e7a14036 1-35,39-77,84-109,119-143
+ai-vision/aivision-py-be/aivision_backend/settings.py
+  s_25eddfee2590f0::t_10789e42daf3e5 321
+ai-vision/vfe/src/components/traces/assistant/observability/TraceList.tsx
+  s_25eddfee2590f0::t_aa0c5ee3d46b70 1-158
+ai-vision/vfe/src/components/traces/assistant/observability/api.ts
+  s_25eddfee2590f0::t_2cd49c5f4f92a7 1-99
+ai-vision/vfe/tests/e2e/traceLabs.fixtures.ts
+  s_25eddfee2590f0::t_c2771540eb59a3 296-301
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c824ea0844ec01c49e91d36fae058b3a67d36863",
+  "prompts": {},
+  "sessions": {
+    "s_25eddfee2590f0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2684e-17bd-7943-ab4f-797c1942841e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_00e1ab4a956518": 1,
+    "t_02cdfe4aa78977": 8,
+    "t_06541c2fa48bb1": 1,
+    "t_07adc8cc7d1ba0": 9,
+    "t_0d154c67c55792": 1,
+    "t_185f98777a154c": 1,
+    "t_25a197332e67ab": 1,
+    "t_26878050648bb5": 8,
+    "t_281019e7a14036": 8,
+    "t_3a1e22d0d690fe": 1,
+    "t_45524d60dcaf47": 8,
+    "t_517b79e97664af": 1,
+    "t_5328734e11c835": 8,
+    "t_573046f46fe54c": 9,
+    "t_5acd67cb4a2529": 1,
+    "t_5ec2b30b886a11": 1,
+    "t_642254d7952c5c": 8,
+    "t_75c621f2e828a2": 1,
+    "t_789f1f4e4b1901": 1,
+    "t_7aae3d671bbaed": 8,
+    "t_8968ba84983db8": 8,
+    "t_8d21727a2e2261": 1,
+    "t_906809b813162c": 1,
+    "t_9895f716771ed2": 8,
+    "t_a0f82cf98a05d7": 9,
+    "t_a754b443dbc70d": 8,
+    "t_a8011bec156042": 1,
+    "t_a988a72d096f49": 1,
+    "t_abba1136a0ef3c": 8,
+    "t_b2bbae730aa945": 9,
+    "t_bb46f10c305182": 1,
+    "t_bf17d33a373de0": 1,
+    "t_c67d76d2d7a318": 1,
+    "t_c813e1f6a2eb2b": 1,
+    "t_ca2f68f276e855": 9,
+    "t_cc5756f7de4a2e": 1,
+    "t_cfe2c1fbee24e7": 1,
+    "t_ddd0b21f9f6392": 1,
+    "t_de4400032681fe": 1,
+    "t_e1bbac761c4fc9": 8,
+    "t_edd787b34a6aeb": 1,
+    "t_f117adccef47ad": 9,
+    "t_f47a5689244010": 9
+  }
+}
