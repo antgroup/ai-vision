@@ -2,8 +2,10 @@ packages:
   - '.'
 allowBuilds:
   core-js: false
+  cpu-features: false
   esbuild: true
   msw: false
+  ssh2: false
 
 overrides:
   # Newer releases of these consumers still resolve minimatch 10.
