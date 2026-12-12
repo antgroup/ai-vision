@@ -43,7 +43,7 @@ async function preparationPage(
   const requests: Record<string, unknown>[] = []
   const ioRequests: string[] = []
   const detailRequests: string[] = []
-  const state = { code: 3039, filteredReady: false }
+  const state = { code: 3039, filteredReady: false, retryAfter: "2" }
   await page.route("**/signoz/traces/list", (route) => {
     const params = route.request().postDataJSON()
     requests.push(params)
@@ -52,11 +52,12 @@ async function preparationPage(
     if (code) {
       return route.fulfill({
         status: code === 3039 ? 503 : 409,
-        headers: code === 3039 ? { "Retry-After": "2" } : {},
+        headers: code === 3039 ? { "Retry-After": state.retryAfter } : {},
         json: { code, message: "Injected preparation state" },
       })
     }
     const result = structuredClone(sample)
+    result.meta.page = params.page
     result.meta.queryMode = "prepared_summary"
     result.meta.queryContract = "native-trace-list-prepared-v1"
     if (filtered) {
@@ -88,8 +89,10 @@ async function preparationPage(
     spaceId: "space-a",
     agent: "OpenCode",
     agent_uuid: "agent",
-    from: "2026-12-11T00:00:00.000Z",
-    to: "2026-12-11T00:01:00.000Z",
+    ...(!options.query?.range && {
+      from: "2026-12-11T00:00:00.000Z",
+      to: "2026-12-11T00:01:00.000Z",
+    }),
     ...options.query,
   })
   const label = (key: string) => uiText(language, key)
@@ -111,7 +114,7 @@ for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
     await expect(preparing).toBeVisible()
     await expect(rows).toHaveCount(0)
     await expect(
-      page.getByText(label("traceLabels.noTraces"), { exact: true })
+      page.getByText(label("traceSearch.emptyRangeTitle"), { exact: true })
     ).toHaveCount(0)
     expect(ioRequests).toEqual([])
     expect(detailRequests).toEqual([])
@@ -144,6 +147,69 @@ for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
   })
 }
 
+test("a content search releases the dialog and recovers on the same rolling window after a minute", async ({
+  page,
+}, testInfo) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("autoRefreshInterval", "30000")
+  )
+  const { state, requests, rows, label, url, ioRequests, detailRequests } =
+    await preparationPage(page, "zh-CN", {
+      navigate: false,
+      query: { range: "3h", env: "prod" },
+    })
+  state.code = 0
+  await page.goto(url)
+  await expect(rows).toHaveCount(20)
+  await page
+    .getByRole("button", { name: label("traceSearch.openContentAria") })
+    .click()
+  const dialog = page.getByRole("dialog")
+  const keyword = dialog.getByRole("textbox", {
+    name: label("traceSearch.contentKeywordAria"),
+  })
+  await keyword.fill("fixture")
+  state.code = 3039
+  await keyword.press("Enter")
+  await expect(dialog).toBeHidden()
+  await expect(page.getByText(label("traceLabels.listPreparing"))).toBeVisible()
+  await expect(rows).toHaveCount(0)
+  const search = requests[1]
+  expect(search).toMatchObject({
+    keyword: "fixture",
+    searchType: "input",
+    page: 1,
+    filters: [{ field: "environment", op: "=", value: "prod" }],
+    from: expect.any(String),
+    to: expect.any(String),
+  })
+  for (const [index, delay] of [2, 2, 4, 6, 8, 10, 10, 10].entries()) {
+    await page.clock.fastForward(delay * 1_000)
+    await expect.poll(() => requests.length).toBe(index + 3)
+  }
+  await expect(
+    page.getByRole("status").filter({
+      hasText: label("traceLabels.listPreparingLong"),
+    })
+  ).toBeVisible()
+  await expect(
+    page.getByText(label("traceSearch.combinedNoResultsTitle"))
+  ).toHaveCount(0)
+  await page.screenshot({
+    path: testInfo.outputPath("summary-long-search-zh-CN.png"),
+    animations: "disabled",
+  })
+  state.code = 0
+  // An extra refresh tick at 60s must not replace the pending 3h window.
+  await page.clock.fastForward(8_000)
+  expect(requests).toHaveLength(10)
+  await page.clock.fastForward(2_000)
+  await expect(rows).toHaveCount(20)
+  expect(requests.slice(1)).toEqual(Array(10).fill(search))
+  expect(ioRequests).toEqual([])
+  expect(detailRequests).toEqual([])
+})
+
 test("preparation retries stop, terminal failures do not auto-retry, and manual retry succeeds", async ({
   page,
 }, testInfo) => {
@@ -152,7 +218,7 @@ test("preparation retries stop, terminal failures do not auto-retry, and manual 
     page.getByText(label("traceLabels.listPreparing"), { exact: true })
   ).toBeVisible()
   for (let attempt = 1; attempt <= 15; attempt++) {
-    await page.clock.fastForward(2_000)
+    await page.clock.fastForward(10_000)
     await expect.poll(() => requests.length).toBe(attempt + 1)
   }
   await expect(
@@ -180,6 +246,161 @@ test("preparation retries stop, terminal failures do not auto-retry, and manual 
   await retry.click()
   await expect(rows).toHaveCount(20)
   expect(requests).toHaveLength(18)
+  expect(requests).toEqual(Array(18).fill(requests[0]))
+})
+
+for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
+  test(`stop waiting keeps the query for retry across refresh and reconnect (${language}, narrow dark)`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.addInitScript(() => {
+      localStorage.setItem("theme", "dark")
+      localStorage.setItem("autoRefreshInterval", "30000")
+    })
+    const { state, requests, rows, label, url } = await preparationPage(
+      page,
+      language,
+      {
+        navigate: false,
+        query: { range: "3h", status: "error" },
+      }
+    )
+    state.retryAfter = "5"
+    await page.goto(url)
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/)
+    const stop = page.getByRole("button", {
+      name: label("traceLabels.stopWaiting"),
+    })
+    await expect(stop).toBeVisible()
+    await page.clock.fastForward(3_000)
+    expect(requests).toHaveLength(1)
+    for (const [index, delay] of [2, 5, 5, 6].entries()) {
+      await page.clock.fastForward(delay * 1_000)
+      await expect.poll(() => requests.length).toBe(index + 2)
+    }
+    const status = page
+      .getByRole("status")
+      .filter({ hasText: label("traceLabels.listPreparingLong") })
+    for (const element of [status, stop]) {
+      await expect(element).toBeInViewport({ ratio: 1 })
+      expect(
+        await element.evaluate((node) => node.scrollWidth <= node.clientWidth)
+      ).toBe(true)
+    }
+    await page.screenshot({
+      path: testInfo.outputPath(`summary-waiting-dark-${language}.png`),
+      animations: "disabled",
+    })
+    // A queued refresh from before Stop must not silently restart polling.
+    await page
+      .getByRole("button", { name: label("common.refresh"), exact: true })
+      .click()
+    await stop.press("Enter")
+    const stopped = page.getByText(label("traceLabels.listPreparationDelayed"))
+    await expect(stopped).toBeVisible()
+    await page.context().setOffline(true)
+    await page.context().setOffline(false)
+    await page.clock.fastForward(60_000)
+    await expect(stopped).toBeVisible()
+    await expect(rows).toHaveCount(0)
+    expect(requests).toHaveLength(5)
+    state.code = 0
+    await page
+      .getByRole("button", { name: label("common.retry"), exact: true })
+      .click()
+    await expect(rows).toHaveCount(20)
+    expect(requests).toEqual(Array(6).fill(requests[0]))
+  })
+}
+
+test("paging during preparation stops retries for the previous page", async ({
+  page,
+}) => {
+  const { state, requests, rows, label, url } = await preparationPage(
+    page,
+    "en-US",
+    { navigate: false }
+  )
+  state.code = 0
+  await page.goto(url)
+  await expect(rows).toHaveCount(20)
+  state.code = 3039
+  await page
+    .getByRole("button", { name: label("common.refresh"), exact: true })
+    .click()
+  await expect(page.getByText(label("traceLabels.listPreparing"))).toBeVisible()
+  await expect(rows).toHaveCount(0)
+  state.code = 0
+  await page
+    .getByRole("link", { name: label("common.next"), exact: true })
+    .click()
+  await expect(rows).toHaveCount(20)
+  await page.clock.fastForward(30_000)
+  expect(requests).toEqual([
+    requests[0],
+    requests[0],
+    { ...requests[0], page: 2 },
+  ])
+})
+
+test("switching to Sessions stops preparation even when the filters stay the same", async ({
+  page,
+}) => {
+  const { requests, label } = await preparationPage(page)
+  await expect(page.getByText(label("traceLabels.listPreparing"))).toBeVisible()
+  const sessions = page.getByRole("button", {
+    name: label("traceLabels.session"),
+    exact: true,
+  })
+  await sessions.click()
+  await expect(sessions).toHaveAttribute("aria-pressed", "true")
+  await page.clock.fastForward(30_000)
+  await expect(page.getByText(label("traceLabels.listPreparing"))).toHaveCount(
+    0
+  )
+  expect(requests).toHaveLength(1)
+})
+
+test("switching to Traces prevents a late Session failure from retrying in the background", async ({
+  page,
+}) => {
+  const { state, requests, rows, label, url } = await preparationPage(
+    page,
+    "en-US",
+    {
+      navigate: false,
+      query: { view: "session", env: "prod" },
+    }
+  )
+  state.code = 0
+  const release = Promise.withResolvers<void>()
+  let sessionReads = 0
+  await page.route("**/signoz/sessions/list", async (route) => {
+    sessionReads++
+    await release.promise
+    await route.fulfill({
+      status: 503,
+      json: { code: 3012, message: "Session list temporarily unavailable" },
+    })
+  })
+  try {
+    await page.goto(url)
+    await expect.poll(() => sessionReads).toBe(1)
+    await page
+      .getByRole("button", { name: label("traceLabels.trace"), exact: true })
+      .click()
+    await expect(rows).toHaveCount(20)
+    const drained = page.waitForResponse("**/signoz/sessions/list")
+    release.resolve()
+    await (await drained).finished()
+    await page.clock.fastForward(30_000)
+    await expect(rows).toHaveCount(20)
+    expect(sessionReads).toBe(1)
+    expect(requests).toHaveLength(1)
+  } finally {
+    release.resolve()
+  }
 })
 
 test("changing the Trace filter cancels pending preparation retries", async ({
@@ -204,6 +425,109 @@ test("changing the Trace filter cancels pending preparation retries", async ({
     page.getByText(label("traceLabels.listPreparing"), { exact: true })
   ).toHaveCount(0)
 })
+
+for (const view of ["trace", "session"] as const) {
+  test(`an offline ${view} read waits for the network and resumes once without showing an empty list`, async ({
+    page,
+  }, testInfo) => {
+    const { state, rows, requests, label, url } = await preparationPage(
+      page,
+      "en-US",
+      {
+        navigate: false,
+      }
+    )
+    const sessionRequests: Record<string, unknown>[] = []
+    await page.route("**/signoz/sessions/list", (route) => {
+      sessionRequests.push(route.request().postDataJSON())
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            data: [
+              {
+                session_id: "session-fixture",
+                trace_count: 1,
+                last_activity: "2026-12-11T00:00:30Z",
+              },
+            ],
+            meta: { totalItems: 1, totalPages: 1, page: 1, limit: 20 },
+          },
+        },
+      })
+    })
+    await page.route("**/signoz/sessions/io", (route) =>
+      route.fulfill({ json: { code: 0, data: { data: [] } } })
+    )
+    const stop = page.getByRole("button", {
+      name: label("traceLabels.stopWaiting"),
+    })
+    const retry = page.getByRole("button", {
+      name: label("common.retry"),
+      exact: true,
+    })
+    if (view === "session") state.code = 0
+    await page.goto(url)
+    if (view === "trace") {
+      await stop.click()
+      await expect(retry).toBeVisible()
+    } else {
+      await expect(rows).toHaveCount(20)
+    }
+    await page.context().setOffline(true)
+    await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false)
+    if (view === "trace") {
+      await retry.click()
+      await expect(retry).toHaveCount(0)
+    } else {
+      await page
+        .getByRole("button", {
+          name: label("traceLabels.session"),
+          exact: true,
+        })
+        .click()
+    }
+    await expect(
+      page.getByText(
+        label(
+          view === "trace"
+            ? "traceSearch.emptyRangeTitle"
+            : "sessionFilters.emptyTitle"
+        )
+      )
+    ).toHaveCount(0)
+    const offline = page
+      .getByRole("status")
+      .filter({ hasText: label("traceLabels.listOffline") })
+    await expect(offline).toBeVisible()
+    await page.screenshot({
+      path: testInfo.outputPath(`${view}-offline-en-US.png`),
+      animations: "disabled",
+    })
+    await stop.click()
+    await retry.click()
+    await expect(offline).toBeVisible()
+    await page.clock.fastForward(30_000)
+    expect(requests).toHaveLength(1)
+    expect(sessionRequests).toHaveLength(0)
+    state.code = 0
+    await page.context().setOffline(false)
+    await expect(rows).toHaveCount(view === "trace" ? 20 : 1)
+    await expect(offline).toHaveCount(0)
+    await page.clock.fastForward(30_000)
+    if (view === "trace") {
+      expect(requests).toEqual([requests[0], requests[0]])
+    } else {
+      expect(requests).toHaveLength(1)
+      expect(sessionRequests).toHaveLength(1)
+      expect(sessionRequests[0]).toMatchObject({
+        from: requests[0].from,
+        to: requests[0].to,
+        page: 1,
+      })
+    }
+  })
+}
 
 test("prepared pagination and filter changes retain scope and discard an in-flight older list", async ({
   page,

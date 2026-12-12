@@ -213,6 +213,45 @@ class ReadModelTests(SimpleTestCase):
             self.assertEqual(diagnostic['state'], 'fallback')
         self.client.get.assert_not_called()
 
+    def test_scene_equality_uses_all_projected_observations_and_preserves_filter_echo(self):
+        from apps.core.views.trace_handlers import merge_trace_list_params
+        field = 'resource.attributes.ant.agent.scene'
+        row = self.payload['data'][0]
+        row.update({field: 'root', '_sceneValues': ['root', 'child'], 'span_count': 2})
+        for extra in ({'filters': [{'field': field, 'operator': 'eq', 'value': 'child'}]},
+                      merge_trace_list_params({'scene': 'child'}, {})):
+            query = TraceListQuery(self.space, None, {**self.query.query_params, **extra})
+            result, _ = query_read_model(self.provider, query, bounded_summary=True)
+            self.assertIsNotNone(result)
+            self.assertEqual(result['meta']['filters'], extra['filters'])
+            self.assertEqual(self.client.get.call_args.kwargs['params']['scene'], 'child')
+
+    def test_scene_conjunctions_and_inequalities_keep_complete_observation_semantics(self):
+        field = 'resource.attributes.ant.agent.scene'
+        for op, value in [('=', 'other'), ('=', ''), ('=', None), ('in', ['other']), ('!=', 'child')]:
+            query = TraceListQuery(self.space, None, {**self.query.query_params, 'scene': 'root',
+                'filters': [{'field': field, 'op': op, 'value': value}]})
+            self.assertIsNone(query_read_model(self.provider, query, bounded_summary=True)[0])
+        self.client.get.assert_not_called()
+
+    def test_structured_scene_requires_raw_observation_values(self):
+        from apps.core.trace_query.signoz.list_preparation import _normalized_params
+        from apps.core.trace_query.signoz.snapshot_window import needs_raw_observations
+        field = 'resource.attributes.ant.agent.scene'
+        child = deepcopy(self.detail['spans'][0])
+        child.update(span_id='child', parent_span_id=self.detail['spans'][0]['span_id'])
+        child['resource_attributes']['ant.agent.scene'] = ['child', 'other']
+        self.detail['spans'].append(child)
+        window = NativeTraceWindow([self.detail], project_id='space', prices=[])
+        for value, count in [('["child", "other"]', 1), ("['child', 'other']", 0)]:
+            for extra in ({'scene': value}, {'filters': [{'field': field, 'value': value}]}):
+                params = {**self.query.query_params, **extra}
+                self.assertIsNone(query_read_model(self.provider, TraceListQuery(self.space, None, params))[0])
+                normalized = _normalized_params(params)
+                self.assertTrue(needs_raw_observations(normalized))
+                self.assertEqual(len(window._filtered(normalized)), count)
+        self.client.get.assert_not_called()
+
     def test_projector_reuses_canonical_identity_usage_and_full_search(self):
         snapshot = self.snapshot()
         snapshot['spans'][0]['attributes'].update({'langfuse.trace.input': '中' * 2048 + 'END', 'gen_ai.user.id': None})

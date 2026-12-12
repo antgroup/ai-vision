@@ -14,7 +14,7 @@ const recovered = JSON.parse(
   )
 )
 
-for (const language of ["en-US", "zh-CN"] as const) {
+for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
   test(`recovered Trace list and separate capacity protections (${language})`, async ({
     page,
   }, testInfo) => {
@@ -91,6 +91,9 @@ for (const language of ["en-US", "zh-CN"] as const) {
     const total = label("common.total").replace("{{count}}", "42")
     const capacity = page.getByText(label("traceFilters.queryCapacity"))
     const loadFailure = page.getByText(label("traceLabels.dataLoadFailed"))
+    const busy = page
+      .getByRole("alert")
+      .filter({ hasText: label("traceLabels.listBusy") })
     await page.goto(`/trace?${query}`)
     await expect(rows).toHaveCount(20)
     await expect(page.getByText(total, { exact: true }).first()).toBeVisible()
@@ -116,7 +119,8 @@ for (const language of ["en-US", "zh-CN"] as const) {
     failureCode = 3037
     responses.length = 0
     await page.reload()
-    await expect(loadFailure).toBeVisible()
+    await expect(busy).toBeVisible()
+    await expect(loadFailure).toHaveCount(0)
     await expect(capacity).toHaveCount(0)
     await expect(rows).toHaveCount(0)
     expect(responses).toEqual([3037, 3037])
@@ -134,6 +138,7 @@ for (const language of ["en-US", "zh-CN"] as const) {
     await expect(rows).toHaveCount(20)
     await expect(rows.first()).toContainText("360")
     await expect(loadFailure).toHaveCount(0)
+    await expect(busy).toHaveCount(0)
     expect(responses).toEqual([3037, 3037, 0])
   })
 }

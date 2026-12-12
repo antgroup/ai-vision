@@ -46,6 +46,27 @@ class PreparedListTests(SimpleTestCase):
         self.assertNotIn('page', request['query_spec'])
         self.assertNotIn('limit', request['query_spec'])
 
+    def test_same_job_for_facet_witness_and_different_column_sets(self):
+        bodies = []
+        for fields in [['trace_id'], ['name', 'usage'], ['trace_id', 'ioPreview']]:
+            query = TraceListQuery(self.space, None, {**self.query.query_params, 'fields': fields,
+                'filters': [{'field': 'resource.attributes.ant.agent.scene', 'value': 'child'}]})
+            with self.assertRaises(TraceQueryServiceError) as caught:
+                self.provider.query_traces(query)
+            self.assertEqual(caught.exception.code, 3039)
+            bodies.append(self.client.post.call_args.kwargs['payload'])
+        self.assertEqual(bodies, [bodies[0]] * 3)
+        self.assertEqual(bodies[0]['query_spec']['scene'], 'child')
+        self.assertEqual(bodies[0]['query_spec']['filters'], [])
+
+    def test_escaped_query_capacity_is_checked_before_registration(self):
+        query = TraceListQuery(self.space, None, {**self.query.query_params, 'searchType': 'input',
+            'keyword': '<&>' * 4000})
+        with self.assertRaises(TraceQueryServiceError) as caught:
+            self.provider.query_traces(query)
+        self.assertEqual(caught.exception.code, 3036)
+        self.client.post.assert_not_called()
+
     def test_old_server_returns_terminal_state_without_raw_reads(self):
         self.client.get.side_effect = TraceQueryServiceError('not found', 3019)
         self.client.post.side_effect = TraceQueryServiceError('not found', 3019)
@@ -325,6 +346,133 @@ class PreparedWorkerTests(SimpleTestCase):
         result = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
         self.assertEqual(result['published'], 1)
         self.assertTrue(client.post.call_args.kwargs['payload']['rows'][0]['matches'])
+
+    def proof_batch(self, *matches):
+        client = self.storage_client(projected=True)
+        job = client.get('/list-work', params={})['job']
+        original = job['candidates'][0]
+        row = original['projection']
+        for field in list_preparation.CONTENT_FIELDS:
+            row.pop(field, None)
+        job['candidates'] = [dict(original, trace_id=str(i), projection_content_complete=False,
+            projection_keyword_match=matched, projection=dict(row, trace_id=str(i), _contentComplete=True))
+            for i, matched in enumerate(matches)]
+        return client, job
+
+    def test_full_keyword_proof_combines_with_other_predicates_in_one_publication(self):
+        client, job = self.proof_batch(True, False, True)
+        job['query_spec'].update(keyword='0', searchType='traceId', input_keyword='outside-preview')
+        result = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+        self.assertEqual(result['published'], 3)
+        client.post.assert_called_once()
+        rows = client.post.call_args.kwargs['payload']['rows']
+        self.assertEqual([item['matches'] for item in rows], [True, False, False])
+        self.assertTrue(all(item['eligible'] for item in rows))
+        self.assertTrue(all(not list_preparation.CONTENT_FIELDS.intersection(item['row']) for item in rows))
+        self.assertTrue(all('facets' not in item and 'sort_key' not in item for item in rows[1:]))
+        self.assertEqual(job['query_spec']['input_keyword'], 'outside-preview')
+
+    def test_keyword_proof_requires_complete_content_and_cannot_replace_other_filters(self):
+        client, job = self.proof_batch(True)
+        candidate = job['candidates'][0]
+        self.assertTrue(list_preparation._projected_candidate(candidate, job)['matches'])
+        for value in (None, False, 1, 'true'):
+            projection = dict(candidate['projection'], _contentComplete=value)
+            self.assertIsNone(list_preparation._projected_candidate(dict(candidate, projection=projection), job))
+        for value in (None, 1, 'false'):
+            self.assertIsNone(list_preparation._projected_candidate(dict(candidate, projection_keyword_match=value), job))
+        job['query_spec']['filters'] = [{'field': 'attributes.gen_ai.request.model', 'op': '=', 'value': 'other'}]
+        self.assertFalse(list_preparation._projected_candidate(candidate, job)['matches'])
+        candidate['projection']['span_count'] = 2
+        for field in ('attributes.gen_ai.input.messages', 'attributes.gen_ai.request.model', 'ioPreview'):
+            job['query_spec']['filters'] = [{'field': field, 'op': '=', 'value': 'body'}]
+            self.assertIsNone(list_preparation._projected_candidate(candidate, job))
+
+    def test_model_filter_uses_only_a_single_proven_observation(self):
+        model = 'attributes.gen_ai.request.model'
+        client, job = self.proof_batch(True)
+        candidate = job['candidates'][0]
+        job['query_spec'] = {'fields': ['trace_id'], 'filters': [{'field': model, 'op': '=', 'value': 'model-b'}]}
+        row = candidate['projection']
+        for value in (None, '', 1):
+            row[model] = value
+            self.assertIsNone(list_preparation._projected_candidate(candidate, job))
+        for value in ('model-a', 'model-b'):
+            row[model] = value
+            self.assertEqual(list_preparation._projected_candidate(candidate, job)['matches'], value == 'model-b')
+        row[model] = 'model-a'
+        row['span_count'] = 2
+        self.assertIsNone(list_preparation._projected_candidate(candidate, job))
+        self.job['query_spec'] = job['query_spec']
+        root = self.snapshot['spans'][0]
+        root['attributes']['gen_ai.request.model'] = 'model-a'
+        child = deepcopy(root)
+        child.update(span_id='child', parent_span_id=root['span_id'])
+        child['attributes']['gen_ai.request.model'] = 'model-b'
+        self.snapshot.update(span_count=2, spans=[root, child])
+        self.assertTrue(self.build()['matches'])
+
+    def test_html_expansion_counts_and_nonmatches_skip_sort_key(self):
+        client, job = self.proof_batch(False)
+        candidate = job['candidates'][0]
+        job['query_spec']['orderBy'] = 'name.asc'
+        candidate['projection']['name'] = 'x' * 3000
+        self.assertFalse(list_preparation._projected_candidate(candidate, job)['matches'])
+        candidate['projection_keyword_match'] = True
+        job['query_spec']['orderBy'] = 'start_time_unix_nano.desc'
+        candidate['projection']['name'] = '<&>' * 4000
+        with self.assertRaises(TraceQueryServiceError) as error:
+            list_preparation._projected_candidate(candidate, job)
+        self.assertEqual(error.exception.reason, 'summary_row_capacity')
+
+    def test_publication_uses_the_validated_utf8_bytes_for_multilingual_rows(self):
+        import json
+        from apps.core.trace_query.signoz.provider import _SigNozClient
+
+        client = _SigNozClient({'endpoint': 'http://localhost'})
+        _, job = self.proof_batch(True)
+        candidate = job['candidates'][0]
+        candidate['projection']['name'] = '中文😀' * 3400
+        item = list_preparation._projected_candidate(candidate, job)
+        payload = {'rows': [item]}
+        self.assertGreater(len(json.dumps(item)), list_preparation.ROW_BYTES)
+        with (patch('apps.core.trace_query.signoz.provider.requests.post') as send,
+              patch.object(client, '_decode', return_value={'supported': True})):
+            client.post(list_preparation.PATH + '/list-publish', payload=payload)
+        wire = send.call_args.kwargs
+        self.assertEqual(wire['headers']['Content-Type'], 'application/json')
+        self.assertEqual(json.loads(wire['data']), payload)
+        self.assertLess(len(wire['data']), list_preparation.ROW_BYTES)
+
+    def test_slow_batch_publishes_early_and_transport_errors_are_not_source_failures(self):
+        client, job = self.proof_batch(True, True, True)
+        with patch.object(list_preparation, 'time') as clock:
+            clock.monotonic.side_effect = [0, 41, 41, 45, 45]
+            counts = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+        self.assertEqual(counts['published'], 3)
+        self.assertEqual([len(call.kwargs['payload']['rows']) for call in client.post.call_args_list], [1, 2])
+        client.reset_mock()
+        client.post.side_effect = TraceQueryServiceError('invalid receipt', 3035)
+        with self.assertRaises(TraceQueryServiceError):
+            list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+        client.post.assert_called_once()
+
+    def test_failed_batch_never_reports_an_unconfirmed_prefix(self):
+        for reply, key in [({'supported': False}, 'conflicts'),
+                           ({'supported': True, 'published': True, 'state': 'failed'}, 'failed')]:
+            client, job = self.proof_batch(True, False)
+            client.post.return_value = reply
+            result = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+            self.assertEqual(result[key], 1)
+            self.assertEqual(result['published'], 0)
+            self.assertEqual(len(client.post.call_args.kwargs['payload']['rows']), 2)
+        client, job = self.proof_batch(True, False)
+        job['candidates'][1]['projection']['sourceRevision'] = 10
+        self.assertEqual(list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])['failed'], 1)
+        client.post.assert_called_once()
+        payload = client.post.call_args.kwargs['payload']
+        self.assertEqual(payload['rows'], [])
+        self.assertEqual(payload['failure']['trace_id'], '1')
 
     def test_managed_iteration_progresses_preparation_before_regular_projection(self):
         from apps.core.trace_query.signoz.managed_projection import ManagedProjector, ProjectionTarget

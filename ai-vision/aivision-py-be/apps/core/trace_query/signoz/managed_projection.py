@@ -6,10 +6,12 @@ CAS publication. Lost in-memory cursors only repeat bounded idempotent work.
 """
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 import hashlib
 import json
 import logging
+from time import monotonic
 import uuid
 
 import requests
@@ -44,6 +46,7 @@ def discover_targets():
                       agent_type__datasources__gmt_deleted__isnull=True)
               .order_by('space_id', 'id').distinct())
     targets = {}
+    pricing = {}
     for agent in agents.iterator(chunk_size=200):
         try:
             client, _ = SignozTraceProvider._context(BaseTraceQuery(agent.space, None, {
@@ -53,10 +56,15 @@ def discover_targets():
             # making progress. Never log credential-bearing config or errors.
             logger.warning('Projection route unavailable: agent=%s code=%s', agent.uuid, exc.code)
             continue
-        prices = get_space_model_prices(agent.space)
-        identity = [str(agent.space.uuid), client.endpoint, client.api_key, projection_context(prices)]
+        # Keep one consistent price snapshot per Space for this discovery only.
+        space_id = str(agent.space.uuid)
+        if space_id not in pricing:
+            prices = get_space_model_prices(agent.space)
+            pricing[space_id] = prices, projection_context(prices)
+        prices, context = pricing[space_id]
+        identity = [space_id, client.endpoint, client.api_key, context]
         key = hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
-        targets.setdefault(key, ProjectionTarget(key, str(agent.space.uuid), client, prices))
+        targets.setdefault(key, ProjectionTarget(key, space_id, client, prices))
     return list(targets.values())
 
 
@@ -65,6 +73,8 @@ class ManagedProjector:
         self.limit = limit
         self.cursors = {}
         self.worker_id = uuid.uuid4().hex
+        self._pending = deque()
+        self._last_served = None
 
     def resume_maintenance(self, internal_key):
         """Explicit operator recovery only; ordinary iterations never resume."""
@@ -84,22 +94,37 @@ class ManagedProjector:
             resumed += 1
         return resumed
 
+    def _prepare_batch(self, target, remaining):
+        """Return unused capacity only when this route made full progress."""
+        from .list_preparation import process_prepared_list_batch
+
+        limit = min(remaining, 25)
+        try:
+            result = process_prepared_list_batch(target.client, space_id=target.space_id,
+                prices=target.prices, limit=limit, worker_id=self.worker_id)
+        except (ProjectionDeferred, TraceQueryServiceError, requests.RequestException, ValueError) as exc:
+            logger.warning('Trace list preparation will retry: space=%s error=%s',
+                           target.space_id, type(exc).__name__)
+            return 0
+        if result['claimed'] != limit or result['published'] != limit or result['conflicts'] or result['failed']:
+            return 0
+        return remaining - limit
+
     def iteration(self):
+        # Never continue a previous route after a failed discovery or refresh.
+        self._pending.clear()
         close_old_connections()
         targets = discover_targets()
         active = {target.key for target in targets}
         self.cursors = {key: cursor for key, cursor in self.cursors.items() if key in active}
+        pending = deque()
+        # Give every route one list batch before any optional supplements.
+        for target in targets:
+            remaining = self._prepare_batch(target, self.limit)
+            if remaining:
+                pending.append((target, remaining))
         results = []
         for target in targets:
-            # Pending list work is independent of optional global projection
-            # supplements. A deferred ordinary projection cannot starve it.
-            from .list_preparation import process_prepared_list_batch
-            try:
-                process_prepared_list_batch(target.client, space_id=target.space_id,
-                    prices=target.prices, limit=min(self.limit, 25), worker_id=self.worker_id)
-            except (TraceQueryServiceError, requests.RequestException, ValueError) as exc:
-                logger.warning('Trace list preparation will retry: space=%s error=%s',
-                               target.space_id, type(exc).__name__)
             try:
                 result = project_batch(target.client, space_id=target.space_id,
                                        prices=target.prices, limit=self.limit,
@@ -110,4 +135,24 @@ class ManagedProjector:
                 results.append({'space_id': target.space_id, 'state': 'retry', 'error': type(exc).__name__})
                 logger.warning('Projection maintenance will retry: space=%s error=%s',
                                target.space_id, type(exc).__name__)
+        self._pending = pending
         return results
+
+    def wait_for_next_iteration(self, stopped, interval):
+        """Use the existing discovery interval for bounded, round-robin list work."""
+        deadline = monotonic() + interval
+        pending, self._pending = self._pending, deque()
+        # Even if only one extra batch fits, rotate the first route next time.
+        for index, (target, _) in enumerate(pending):
+            if target.key == self._last_served:
+                pending.rotate(-index - 1)
+                break
+        while pending and not stopped.is_set() and monotonic() < deadline:
+            target, remaining = pending.popleft()
+            self._last_served = target.key
+            remaining = self._prepare_batch(target, remaining)
+            if remaining:
+                pending.append((target, remaining))
+        delay = deadline - monotonic()
+        if delay > 0 and not stopped.is_set():
+            stopped.wait(delay)

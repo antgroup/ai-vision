@@ -75,6 +75,30 @@ def _validate_summary(row, *, include_content=True):
         invalid("invalid canonical root evidence")
 
 
+def fold_scene_equality(params, filters):
+    """Use the indexed set of all nonempty observation scenes for one exact value."""
+    field = "resource.attributes.ant.agent.scene"
+    scene = None
+    if params.get("scene"):
+        filters = [*filters, {"field": field, "op": "=", "value": params.pop("scene")}]
+    remaining = []
+    for item in filters:
+        value = item.get("value")
+        # Older projections stringify structured scene values using str(),
+        # while the canonical predicate uses JSON. Neither spelling is proof.
+        if (item.get("field") == field
+                and item.get("op", item.get("operator", "=")) in ("=", "eq")
+                and isinstance(value, str) and value and not value.startswith(("[", "{"))
+                and (not scene or scene == value)):
+            scene = value
+        else:
+            # Distinct equalities can be satisfied by different child spans.
+            remaining.append(item)
+    if scene:
+        params["scene"] = scene
+    return remaining
+
+
 def _prepared_params(query):
     params = normalized_agent_params(query.query_params)
     validate_params(params)
@@ -99,7 +123,8 @@ def _prepared_params(query):
         filters = [filters] if "field" in filters else [{"field": key, "op": "=", "value": value} for key, value in filters.items()]
     if not isinstance(filters, list) or any(not isinstance(item, dict) for item in filters):
         raise TraceQueryServiceError("filters must be an array of objects", 3027)
-    # The storage contract deliberately does not claim any-observation semantics.
+    filters = fold_scene_equality(params, filters)
+    # Other any-observation predicates require the complete source.
     if any(not isinstance(item.get("field"), str) or item["field"] not in TRACE_FIELDS for item in filters):
         return None
     validator = NativeTraceWindow([], project_id=str(query.space.uuid))
@@ -136,6 +161,9 @@ def query_read_model(provider, query, *, bounded_summary=False):
     params = _prepared_params(query)
     if params is None or not query.agent_uuid:
         return None, {"state": "fallback", "reason": "unsupported_query"}
+    from .snapshot_window import metrics_need_content
+    if bounded_summary and metrics_need_content(params):
+        return None, {'state': 'fallback', 'reason': 'content_predicate_preparation'}
     params = provider._freeze_window_params(TraceListQuery(query.space, query.user, params))
     frozen = TraceListQuery(query.space, query.user, params)
     client, config = provider._context(frozen)
@@ -157,9 +185,6 @@ def query_read_model(provider, query, *, bounded_summary=False):
         fields = [field.strip() for field in fields.split(',')]
     content_fields = {'attributes.gen_ai.input.messages', 'attributes.gen_ai.output.messages',
                       'attributes.gen_ai.tool.call.arguments', 'attributes.gen_ai.tool.call.result'}
-    from .snapshot_window import metrics_need_content
-    if bounded_summary and metrics_need_content(params):
-        return None, {'state': 'fallback', 'reason': 'content_predicate_preparation'}
     if bounded_summary or (isinstance(fields, list) and fields and not content_fields.intersection(fields)
             and not metrics_need_content(params)):
         wire['metadata_only'] = 'true'
@@ -177,8 +202,8 @@ def query_read_model(provider, query, *, bounded_summary=False):
         return None, {"state": "fallback", "reason": payload["reason"]}
     result = validate_page(payload, query, params, wire)
     if bounded_summary:
-        from .list_preparation import ROW_BYTES
-        if any(len(json.dumps(row, ensure_ascii=False).encode()) > ROW_BYTES for row in result['data']):
+        from .list_preparation import ROW_BYTES, storage_json_size
+        if any(storage_json_size(row) > ROW_BYTES for row in result['data']):
             raise TraceQueryServiceError('Trace summary exceeds row capacity', 3036)
     return result, {"state": "ready", "elapsedMs": round((time.perf_counter() - started) * 1000, 3)}
 

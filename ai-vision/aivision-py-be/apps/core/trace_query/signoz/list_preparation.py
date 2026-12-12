@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import struct
+import time
 import uuid
 from contextlib import closing
 from types import SimpleNamespace
@@ -13,14 +14,24 @@ from ..native_query import (FIELDS, NativeTraceWindow, _decode, normalized_agent
                             requests_input_evidence, validate_params, TOTAL_TOKEN_FIELDS)
 from ..types import TraceListQuery, TraceQueryServiceError
 from ..semantics.observations import timestamp_ns
-from .read_model import PATH, projection_context, _validate_summary, valid_preview
+from .read_model import PATH, fold_scene_equality, projection_context, _validate_summary, valid_preview
 
 CONTRACT = 'native-trace-list-prepared-v1'
 ROW_BYTES = 64 * 1024
 CONTENT_FIELDS = {'attributes.gen_ai.input.messages', 'attributes.gen_ai.output.messages',
                   'attributes.gen_ai.tool.call.arguments', 'attributes.gen_ai.tool.call.result'}
 SUMMARY_FIELDS = [field for field in FIELDS if field not in CONTENT_FIELDS | {'inputEvidence'}]
+PREPARED_FIELDS = frozenset(SUMMARY_FIELDS) | {
+    'rootObservationId', 'rootSelectionReason', 'missingParentIds', 'resource.attributes.aivision.space.id'}
+MODEL_FIELD = 'attributes.gen_ai.request.model'
 _WORKER_ID = uuid.uuid4().hex
+
+
+def storage_json_size(value):
+    """Compact UTF-8 with the HTML and line-separator escapes used by encoding/json."""
+    encoded = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+    return (len(encoded.encode()) + 5 * sum(encoded.count(c) for c in '<>&')
+            + 3 * sum(encoded.count(c) for c in '\u2028\u2029'))
 
 
 def ordinary_list(params):
@@ -76,7 +87,7 @@ def _normalized_params(params):
                'is_null': 'IS_NULL', 'is_not_null': 'IS_NOT_NULL'}
     params['filters'] = [{'field': item['field'],
         'op': aliases.get(item.get('op', item.get('operator', '=')), item.get('op', item.get('operator', '='))),
-        'value': item.get('value')} for item in filters]
+        'value': item.get('value')} for item in fold_scene_equality(params, filters)]
     order = params.pop('order_by', params.get('orderBy', 'start_time_unix_nano.desc'))
     order = params.get('orderBy', order)
     descending = order.startswith('-') or order.endswith('.desc')
@@ -148,7 +159,10 @@ def query_prepared_list(provider, query):
     body['query_spec'] = {key: value for key, value in params.items() if key not in {
         'page', 'limit', 'from', 'to', 'fromTimestamp', 'toTimestamp', 'agent_uuid', 'agent_product',
         'source_system', 'sourceSystem'}}
-    if len(json.dumps(body, ensure_ascii=False).encode('utf-8')) > 64 * 1024:
+    # Workers persist the same validated summary for every column selection.
+    # A facet witness and a list page can therefore share one preparation slot.
+    body['query_spec']['fields'] = SUMMARY_FIELDS
+    if storage_json_size(body['query_spec']) > 64 * 1024:
         raise TraceQueryServiceError('Trace query specification exceeds preparation capacity', 3036)
     try:
         prepared = client.post(PATH + '/list-prepare', payload=body)
@@ -185,7 +199,7 @@ def validate_prepared_page(payload, query, params, body):
         invalid('incomplete page')
     ids = set()
     for row in rows:
-        if not isinstance(row, dict) or len(json.dumps(row, ensure_ascii=False).encode()) > ROW_BYTES:
+        if not isinstance(row, dict) or storage_json_size(row) > ROW_BYTES:
             invalid('summary exceeds row bound')
         _validate_summary(row, include_content=False)
         identifier = row.get('trace_id')
@@ -306,26 +320,27 @@ def build_prepared_row(snapshot, job, *, prices):
     return _prepared_window_row(window, job, revision)
 
 
-def _prepared_window_row(window, job, revision):
+def _prepared_window_row(window, job, revision, *, keyword_match=True):
     trace_id = window.rows[0]['trace_id']
     item = {'trace_id': trace_id, 'source_revision': revision}
     params = {**job['query_spec'], 'agent_uuid': job['agent_uuid']}
-    matches = bool(window._filtered(params))
+    matches = keyword_match and bool(window._filtered(params))
     canonical = window.rows[0]
-    fields = summary_params(params)['fields']
-    # Keep the stable metadata contract and explicitly selected dynamic fields;
-    # arbitrary source attributes never inflate a list response accidentally.
-    selected_fields = set(SUMMARY_FIELDS) | set(fields) | {
-        'rootObservationId', 'rootSelectionReason', 'missingParentIds', 'resource.attributes.aivision.space.id'}
-    row = {key: value for key, value in canonical.items() if key in selected_fields}
+    row = {key: value for key, value in canonical.items() if key in PREPARED_FIELDS}
     scenes = sorted({str(value) for value in window.observation_values[0].get('resource.attributes.ant.agent.scene', [])
                      if value not in (None, '')})
     row.update(sourceRevision=revision, _traceTags=window.traces[0]['tags'], _sceneValues=scenes)
     _validate_summary(row, include_content=False)
-    facets = {name: [value['value'] for value in values] for name, values in window.facets(params).items()}
-    item.update(eligible=True, matches=matches, row=row, facets=facets,
-                sort_key=encode_sort_key(window, 0, params))
-    if len(json.dumps(item, ensure_ascii=False, allow_nan=False).encode('utf-8')) > ROW_BYTES:
+    # Each window contains one Trace. Avoid searching its full IO a second time.
+    facets = {}
+    if matches:
+        facets = {name: [value['value'] for value in values] for name, values in window.facets({}).items()}
+        if any(len(values) > 1000 or any(len(v.encode()) > 1024 for v in values) for values in facets.values()):
+            raise TraceQueryServiceError('Trace facets exceed preparation capacity', 3036, reason='summary_row_capacity')
+    item.update(eligible=True, matches=matches, row=row)
+    if matches:
+        item.update(facets=facets, sort_key=encode_sort_key(window, 0, params))
+    if storage_json_size(item) > ROW_BYTES:
         raise TraceQueryServiceError('Trace summary exceeds preparation row capacity', 3036, reason='summary_row_capacity')
     return item
 
@@ -333,16 +348,42 @@ def _prepared_window_row(window, job, revision):
 def _projected_candidate(candidate, job):
     from .snapshot_window import metrics_need_content, needs_raw_observations
     row = candidate.get('projection')
-    if row is None or needs_raw_observations(job['query_spec']):
+    if row is None:
         return None
     if not isinstance(row, dict):
         invalid('invalid reusable projection')
+    single_model = needs_raw_observations(job['query_spec'])
+    if single_model:
+        # A single observation proves its model. A multi-span Trace may carry
+        # another model on a child even if the displayed model differs.
+        filters = job['query_spec'].get('filters')
+        if (type(row.get('span_count')) is not int or row['span_count'] != 1
+                or not isinstance(row.get(MODEL_FIELD), str) or not row[MODEL_FIELD]
+                or not isinstance(filters, list) or needs_raw_observations({
+                    **job['query_spec'], 'filters': [f for f in filters if f['field'] != MODEL_FIELD]})):
+            return None
     needs_content = metrics_need_content(job['query_spec'])
-    if needs_content and (row.get('_contentComplete') is False
-                          or candidate.get('projection_content_complete') is not True):
-        return None
-    if needs_content and any(key not in row for key in ('attributes.gen_ai.input.messages', 'attributes.gen_ai.output.messages')):
-        return None
+    keyword_match = True
+    if needs_content:
+        if candidate.get('projection_content_complete') is True:
+            if (row.get('_contentComplete', True) is not True or any(key not in row for key in (
+                    'attributes.gen_ai.input.messages', 'attributes.gen_ai.output.messages'))):
+                return None
+        else:
+            # SigNoz can check both literal keywords against the complete,
+            # lowercased index. A preview cannot prove a match or a miss.
+            keyword_match = candidate.get('projection_keyword_match')
+            if (type(keyword_match) is not bool or row.get('_contentComplete') is not True
+                    or candidate.get('projection_content_complete') is not False):
+                return None
+            remaining = dict(job['query_spec'])
+            remaining.pop('input_keyword', None)
+            if remaining.get('searchType', remaining.get('search_type')) in ('input', 'output'):
+                remaining.pop('keyword', None)
+            if metrics_need_content(remaining):
+                return None
+            job = {**job, 'query_spec': remaining}
+            needs_content = False
     _validate_summary(row, include_content=needs_content)
     if (row.get('trace_id') != candidate['trace_id'] or row.get('sourceRevision') != candidate['source_revision']
             or row.get('resource.attributes.aivision.space.id') != job['space_id']
@@ -352,8 +393,10 @@ def _projected_candidate(candidate, job):
     if job['agent_uuid'] and row.get('resource.attributes.aivision.agent.id') != job['agent_uuid']:
         return {'trace_id': candidate['trace_id'], 'source_revision': candidate['source_revision'],
                 'eligible': False, 'matches': False}
-    return _prepared_window_row(NativeTraceWindow.from_summary_rows([row], include_previews=True),
-                                job, candidate['source_revision'])
+    window = NativeTraceWindow.from_summary_rows([row], include_previews=True)
+    if single_model:
+        window.observation_values[0][MODEL_FIELD] = [row[MODEL_FIELD]]
+    return _prepared_window_row(window, job, candidate['source_revision'], keyword_match=keyword_match)
 
 
 def process_prepared_list_batch(client, *, space_id, prices, limit=25, worker_id=None):
@@ -362,9 +405,11 @@ def process_prepared_list_batch(client, *, space_id, prices, limit=25, worker_id
     if type(limit) is not int or not 1 <= limit <= 25:
         raise ValueError('Preparation limit must be between 1 and 25')
     counts = {'claimed': 0, 'published': 0, 'conflicts': 0, 'failed': 0}
+    context = projection_context(prices)
+    last_publish = time.monotonic()
     try:
         response = client.get(PATH + '/list-work', params={'space_id': str(space_id),
-            'projection_context': projection_context(prices), 'worker_id': worker_id or _WORKER_ID, 'limit': limit})
+            'projection_context': context, 'worker_id': worker_id or _WORKER_ID, 'limit': limit})
     except TraceQueryServiceError as exc:
         if exc.code == 3019:
             return counts
@@ -377,7 +422,7 @@ def process_prepared_list_batch(client, *, space_id, prices, limit=25, worker_id
     if job is None:
         return counts
     if (not isinstance(job, dict) or job.get('space_id') != str(space_id)
-            or job.get('projection_context') != projection_context(prices)
+            or job.get('projection_context') != context
             or not isinstance(job.get('query_id'), str) or len(job['query_id']) != 64
             or not isinstance(job.get('lease_token'), str) or not job['lease_token']
             or type(job.get('maintenance_generation')) is not int or job['maintenance_generation'] < 1
@@ -386,12 +431,19 @@ def process_prepared_list_batch(client, *, space_id, prices, limit=25, worker_id
         invalid('invalid work lease or scope')
     envelope = {key: job[key] for key in ('space_id', 'query_id', 'lease_token', 'maintenance_generation')}
     counts['claimed'] = len(job['candidates'])
+    seen = set()
     for candidate in job['candidates']:
         if (not isinstance(candidate, dict) or not isinstance(candidate.get('trace_id'), str)
+                or not candidate['trace_id'] or candidate['trace_id'] in seen
                 or type(candidate.get('source_revision')) is not int or candidate['source_revision'] < 1):
             invalid('invalid work candidate')
+        seen.add(candidate['trace_id'])
+    pending = []
+    for index, candidate in enumerate(job['candidates']):
         item = snapshot = None
         try:
+            if index == 0:
+                summary_params(job['query_spec'])
             item = _projected_candidate(candidate, job)
             if item is None:
                 with closing(_bounded_snapshot_chunks(client, str(space_id), [candidate['trace_id']])) as batches:
@@ -408,15 +460,7 @@ def process_prepared_list_batch(client, *, space_id, prices, limit=25, worker_id
                         item = build_prepared_row(snapshot, job, prices=prices)
                         snapshots[0] = None
                         snapshot = None
-            receipt = client.post(PATH + '/list-publish', payload={**envelope, 'rows': [item]})
-            if not isinstance(receipt, dict):
-                invalid('invalid publication receipt')
-            if receipt.get('supported') is False:
-                counts['conflicts'] += 1
-                return counts
-            if receipt.get('supported') is not True or receipt.get('published') is not True:
-                invalid('incomplete publication receipt')
-            counts['published'] += 1
+            pending.append(item)
         except TraceQueryServiceError as exc:
             if exc.code not in (3027, 3035, 3036, 3019):
                 raise
@@ -434,6 +478,24 @@ def process_prepared_list_batch(client, *, space_id, prices, limit=25, worker_id
             return counts
         finally:
             item = snapshot = None
+        # Keep at most 25 bounded summaries. Renew the 120 s lease early when
+        # large raw sources take time. Never attribute a transport error to a row.
+        if index + 1 < counts['claimed'] and time.monotonic() - last_publish < 40:
+            continue
+        last_publish = time.monotonic()
+        receipt = client.post(PATH + '/list-publish', payload={**envelope, 'rows': pending})
+        if not isinstance(receipt, dict):
+            invalid('invalid publication receipt')
+        if receipt.get('supported') is False:
+            counts['conflicts'] += 1
+            return counts
+        if receipt.get('supported') is not True or receipt.get('published') is not True:
+            invalid('incomplete publication receipt')
+        if receipt.get('state') == 'failed':
+            counts['failed'] += 1
+            return counts
+        counts['published'] += len(pending)
+        pending = []
     return counts
 
 
