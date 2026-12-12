@@ -1,8 +1,11 @@
 # Trace assistant runtime checks
 
+See **Screenshots and interaction** in [PR #308](https://github.com/antgroup/ai-vision/pull/308)
+for the English screenshots from these checks.
+
 ## Finding a late tool failure and audio
 
-This Chromium capture uses the review fixes on top of `c824ea08`. The
+This Chromium check used the review fixes on top of `c824ea08`. The
 [120-call fixture](../../../vfe/tests/e2e/traceAssistantComplex.spec.ts)
 has five failed model calls with images at positions 2–6, one audio label
 at 107 and a tool at 108. The tool reports an error in its structured
@@ -16,11 +19,9 @@ The answers cited only 108 for the failed tool and 107 for the audio.
 The model still used the field name `call_type` in its first answer.
 These two examples check evidence selection and citation accuracy.
 
-![Two questions about a 120-call trace with a 100-row sample](trace-assistant/review-120.png)
-
 ## Automatic tracing with a live model
 
-These two Chromium captures used a production build of the project changes
+This Chromium check used a production build of the project changes
 on top of `608e7959`. Synthetic business records and a fixture Space
 connection fed the browser. An authenticated Django test client with CSRF
 checks handled question, project and feedback requests against migrated
@@ -35,18 +36,14 @@ the same assistant panel. The rating survived the reload and the business
 URL stayed unchanged. The project received no question, answer or business
 trace text.
 
-![One session with three automatically recorded turns](trace-assistant/automatic-session.png)
-
 The local trace contained three spans. Each model trace contained six,
 including server measurements of the trial and citation validation.
 The last turn took 2.93 s in the browser. The answer cited the two-second
 failed child call. These timings describe different executions.
 
-![Browser and server steps of the last model question](trace-assistant/automatic-trace.png)
-
 ## Browser fixtures
 
-The following four screenshots show the [assistant](../assistant.md) in Chromium at
+The following four checks exercised the [assistant](../assistant.md) in Chromium at
 1440 × 1000 using the English UI. Playwright ran against a local production
 build of `874ec5fc2d6507766fee98cb7de2d3ad36dc8b8b`. AVA ran in the browser.
 The platform responses, traces and model replies were fixtures. There was no
@@ -58,14 +55,10 @@ The browser queried a fixture list twice with identical filters, sort and page.
 AVA computed the sample P95 locally. It rose from 1.90 s to 3.80 s. The root
 error rate rose by 15 percentage points. Each page contains 20 measurements.
 
-![Comparing the same page of filtered traces](trace-assistant/period-comparison.png)
-
 ## Following a failed call
 
 The first question identified the failed search tool. The follow-up asked
 how long it took. Both answers link to call 4, which took 2 s. The root took 6 s.
-
-![Tool failure and a follow-up on the same call](trace-assistant/followup-dark.png)
 
 ## Finding skills and attachments in a long trace
 
@@ -73,15 +66,11 @@ Local analysis covered 110 calls. The answers linked two skill loads or reads
 to calls 104 and 106 and four media types to call 107. Selecting the last
 citation opened the attachment call. The browser made no media request.
 
-![Skill and media evidence in a branched trace](trace-assistant/complex-signals.png)
-
 ## Reviewing a saved answer
 
 After confirmation the user reloaded the page, reopened the saved answer,
 marked it helpful and removed it. The archived citation could not open
 a record from the new sample.
-
-![A private saved answer with helpful feedback](trace-assistant/saved-runs.png)
 
 ## Separate live model check
 

@@ -245,8 +245,8 @@ or the model's conclusions. Stopping the browser request may leave inference run
 
 ## Verification
 
-The following [runtime captures](validation/trace-assistant.md) show the
-comparison, follow-up, media citations and feedback controls on synthetic data.
+The [runtime checks](validation/trace-assistant.md) cover period comparisons,
+follow-up questions, media citations and feedback on synthetic data.
 
 | Local fixture | Expected behavior |
 | --- | --- |
