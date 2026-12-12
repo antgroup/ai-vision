@@ -84,41 +84,22 @@ func (a *App) Deploy() error {
 	}
 
 	for _, c := range a.BP.OrderedComponents() {
-		a.Log.Step("start %s (%s)", components.Canonical(c.Name), c.Kind)
-		vars := a.ComponentVars(c)
-		// preStart hooks run after dependencies are healthy but BEFORE this
-		// component's own process/container starts. Use them for datastore
-		// schema migrations the app expects to exist at boot (alembic / django
-		// migrate). postStart runs after the component is healthy instead.
-		if len(c.PreStart) > 0 {
-			if err := a.RunSteps(c, c.PreStart, vars, "prestart"); err != nil {
-				return err
+		if a.Deferred != nil {
+			if c.Name == "signoz-ob" {
+				steps := make([]Step, 0, len(c.PreStart))
+				for _, step := range c.PreStart {
+					if step.Name != "external-ob-preflight" {
+						steps = append(steps, step)
+					}
+				}
+				c.PreStart = steps
+			}
+			if c.Name == "be" {
+				c.PostStart, c.Discover = nil, nil
 			}
 		}
-		if err := a.startComponent(c, vars); err != nil {
+		if err := a.deployComponent(c, meta.Discovered); err != nil {
 			return err
-		}
-		if c.Health != nil {
-			a.Log.Info("waiting for %s health…", components.Canonical(c.Name))
-			if err := a.Log.WaitHealthy(a.Ctx, components.Canonical(c.Name), a.componentHealth(c, vars)); err != nil {
-				a.dumpLogs(c)
-				return err
-			}
-			a.Log.OK("%s healthy", components.Canonical(c.Name))
-		}
-		if len(c.PostStart) > 0 {
-			if err := a.RunSteps(c, c.PostStart, vars, "bootstrap"); err != nil {
-				return err
-			}
-		}
-		// discover hooks run last: the component is healthy and bootstrapped, so
-		// values they reveal (e.g. the system-produced org id) are exported into
-		// a.Vars for downstream components' env resolution.
-		if len(c.Discover) > 0 {
-			if err := a.runDiscovery(c, vars, meta.Discovered); err != nil {
-				a.dumpLogs(c)
-				return err
-			}
 		}
 		meta.Components[c.Name] = c.Kind
 		if c.Kind == "container" {
@@ -132,10 +113,75 @@ func (a *App) Deploy() error {
 	}
 	// Persist the override set so status/destroy/redeploy in this namespace
 	// resolve the same containers, ports and datastore without re-passing --var.
-	if err := a.State.SaveVars(a.Overrides); err != nil {
-		a.Log.Warn("could not persist variable overrides: %v", err)
+	if a.Deferred == nil {
+		if err := a.State.SaveVars(a.Overrides); err != nil {
+			a.Log.Warn("could not persist variable overrides: %v", err)
+		}
 	}
 	a.Log.OK("deploy complete — AI Vision stack is up")
+	return nil
+}
+
+func (a *App) deployComponent(c Component, discovered map[string]string) error {
+	if a.deferredBootstrap {
+		a.bootstrapFailureStage = "container_start"
+	}
+	a.Log.Step("start %s (%s)", components.Canonical(c.Name), c.Kind)
+	vars := a.ComponentVars(c)
+	// preStart hooks run after dependencies are healthy but BEFORE this
+	// component's own process/container starts. Use them for datastore
+	// schema migrations the app expects to exist at boot (alembic / django
+	// migrate). postStart runs after the component is healthy instead.
+	if len(c.PreStart) > 0 {
+		if err := a.RunSteps(c, c.PreStart, vars, "prestart"); err != nil {
+			return err
+		}
+	}
+	if err := a.startComponent(c, vars); err != nil {
+		return err
+	}
+	if c.Health != nil {
+		if a.deferredBootstrap {
+			a.bootstrapFailureStage = "migration_and_application_initialization"
+		}
+		a.Log.Info("waiting for %s health…", components.Canonical(c.Name))
+		h := a.componentHealth(c, vars)
+		var err error
+		if a.deferredBootstrap {
+			err = a.waitBootstrapHealth(c, h)
+		} else {
+			err = a.Log.WaitHealthy(a.Ctx, components.Canonical(c.Name), h)
+		}
+		if err != nil {
+			if a.Deferred == nil {
+				a.dumpLogs(c)
+			}
+			return err
+		}
+		a.Log.OK("%s healthy", components.Canonical(c.Name))
+	}
+	if len(c.PostStart) > 0 {
+		if a.deferredBootstrap {
+			a.bootstrapFailureStage = "integration_bootstrap"
+		}
+		if err := a.RunSteps(c, c.PostStart, vars, "bootstrap"); err != nil {
+			return err
+		}
+	}
+	// discover hooks run last: the component is healthy and bootstrapped, so
+	// values they reveal (e.g. the system-produced org id) are exported into
+	// a.Vars for downstream components' env resolution.
+	if len(c.Discover) > 0 {
+		if a.deferredBootstrap {
+			a.bootstrapFailureStage = "organization_discovery"
+		}
+		if err := a.runDiscovery(c, vars, discovered); err != nil {
+			if a.Deferred == nil {
+				a.dumpLogs(c)
+			}
+			return err
+		}
+	}
 	return nil
 }
 
@@ -261,6 +307,11 @@ func (a *App) startContainer(c Component, vars map[string]string) error {
 	// created here so a missing artifact fails loudly instead of mounting an
 	// empty directory over it.
 	a.ensureManagedBindSources(c.Mounts, vars)
+	if a.Deferred != nil {
+		if _, _, err := a.deferredContainer(c); err != nil {
+			return err
+		}
+	}
 	if err := a.removeContainer(c); err != nil {
 		return fmt.Errorf("remove stale container %s: %w", name, err)
 	}
@@ -284,6 +335,12 @@ func (a *App) startContainer(c Component, vars map[string]string) error {
 		args = append(args, "--label", "io.aivision.product=aivision",
 			"--label", "io.aivision.component="+components.Canonical(c.Name))
 	}
+	if a.Deferred != nil {
+		args = append(args, "--label", deferredIDLabel+"="+a.Deferred.ID)
+		if a.deferredBootstrap {
+			args = append(args, "--label", bootstrapLabel+"=true")
+		}
+	}
 	if a.managedOceanbase(c) {
 		args = append(args, "--label", oceanbaseLifecycleLabel+"=ce-v1")
 	} else if a.managedDatastore(c) {
@@ -292,6 +349,9 @@ func (a *App) startContainer(c Component, vars map[string]string) error {
 	if a.managedDatastore(c) {
 		args = append(args, "--stop-timeout", "120")
 	} else if budget, signal, enabled := a.productContainerStop(c); enabled {
+		if a.deferredBootstrap {
+			signal = "SIGTERM"
+		}
 		args = append(args, "--stop-timeout", strconv.Itoa(int(budget/time.Second)), "--stop-signal", signal)
 	}
 	if len(c.Entrypoint) > 0 {
@@ -306,8 +366,12 @@ func (a *App) startContainer(c Component, vars map[string]string) error {
 	for _, v := range c.Volumes {
 		args = append(args, "-v", expand(v, vars))
 	}
-	for k, val := range a.ResolveEnv(c, vars) {
-		args = append(args, "-e", k+"="+val)
+	env := a.ResolveEnv(c, vars)
+	for k, val := range env {
+		if a.Deferred == nil {
+			k += "=" + val
+		}
+		args = append(args, "-e", k)
 	}
 	args = append(args, expand(c.Image, vars))
 	// command (and extra entrypoint args) go last
@@ -319,7 +383,10 @@ func (a *App) startContainer(c Component, vars map[string]string) error {
 	// Every application may carry credentials in -e arguments. Verbose output
 	// describes the operation without printing environment values or commands.
 	a.Log.Debug("docker run: container=%s image=%s network=%s", name, expand(c.Image, vars), net)
-	if _, err := a.Docker.Run(a.Ctx, false, args...); err != nil {
+	if a.Deferred == nil {
+		env = nil
+	}
+	if _, err := a.Docker.RunEnv(a.Ctx, a.Deferred != nil, env, args...); err != nil {
 		return fmt.Errorf("start container %s: %w", name, err)
 	}
 	a.Log.Info("%s container started", components.Canonical(c.Name))

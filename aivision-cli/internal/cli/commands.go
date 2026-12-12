@@ -89,6 +89,9 @@ type globalOpts struct {
 
 	// --ob-* sugar (cast/redeploy only): connect to an existing OceanBase
 	// instead of starting the bundled container.
+	deferDB        bool
+	configureDB    bool
+	obUser         string
 	obHost         string
 	obPort         string
 	obTenant       string
@@ -155,6 +158,21 @@ func buildApp(g *globalOpts) (*runtime.App, error) {
 		return nil, err
 	}
 	bp.Config.Vars = components.NormalizeVars(bp.Config.Vars)
+	deploymentState := runtime.NewState(bp.Config.Workdir, bp.Metadata.Namespace)
+	deferred, err := deploymentState.LoadDeferred()
+	if err != nil {
+		return nil, err
+	}
+	if deferred != nil && (g.resetVars || len(g.vars) != 0 || g.varsFile != "" || g.sourceRoot != "") {
+		return nil, fmt.Errorf("deferred deployments reuse the installation settings recorded at --defer-db")
+	}
+	if deferred != nil && g.hasOBFlags() && !g.configureDB {
+		return nil, fmt.Errorf("use --configure-db to supply database settings for a deferred deployment")
+	}
+	if deferred != nil && deferred.DatabaseInitialized() && g.hasOBFlags() {
+		return nil, fmt.Errorf("database initialization is already complete; run aiv cast without database flags to start services")
+	}
+
 	savedOnly := false
 	if g.observeSaved {
 		owner, err := compose.Ownership(runtime.NewState(bp.Config.Workdir, bp.Metadata.Namespace).StateDir)
@@ -174,14 +192,14 @@ func buildApp(g *globalOpts) (*runtime.App, error) {
 	}
 
 	// 1. overrides persisted by the previous cast in this namespace
-	if !g.resetVars || savedOnly {
+	if deferred == nil && (!g.resetVars || savedOnly) {
 		saved, err := runtime.NewState(bp.Config.Workdir, bp.Metadata.Namespace).LoadVars()
 		if err != nil {
 			return nil, err
 		}
 		layer("saved", saved)
 	}
-	if !savedOnly {
+	if deferred == nil && !savedOnly {
 		// 2. --vars-file
 		if g.varsFile != "" {
 			fileVars, err := loadVarsFile(g.varsFile)
@@ -220,6 +238,35 @@ func buildApp(g *globalOpts) (*runtime.App, error) {
 		layer("flag", obVars)
 	}
 
+	if deferred != nil {
+		bp.Config.SourceRoot = deferred.BlueprintSourceRoot
+		layer("installation", deferred.Overrides)
+		installation, err := deploymentState.DeferredSecrets(false)
+		if err != nil {
+			return nil, err
+		}
+		layer("installation", installation)
+		layer("deferred", map[string]string{"OB_MANAGED": "false", "OB_BACKEND": "oceanbase"})
+		if deferred.DatabaseInitialized() {
+			password, err := deploymentState.DeferredSecrets(true)
+			if err != nil {
+				return nil, err
+			}
+			layer("database", password)
+			layer("database", map[string]string{
+				"OB_HOST": deferred.Target.Host, "OB_HOST_LOCAL": deferred.Target.Host,
+				"OB_HOST_PORT": deferred.Target.Port, "OB_PORT_LOCAL": deferred.Target.Port,
+				"OB_TENANT": deferred.Target.Tenant, "OB_USER": deferred.User,
+			})
+		} else if g.configureDB {
+			_, database, err := g.deferredCredentials()
+			if err != nil {
+				return nil, err
+			}
+			layer("database", database)
+		}
+	}
+
 	if bp.Config.Vars == nil {
 		bp.Config.Vars = map[string]string{}
 	}
@@ -230,13 +277,20 @@ func buildApp(g *globalOpts) (*runtime.App, error) {
 	if err := bp.Validate(); err != nil {
 		return nil, err
 	}
-	app, err := runtime.NewApp(bp, runner.NewLogger(g.verbose), g.verbose, g.force)
+	verbose := g.verbose && deferred == nil
+	app, err := runtime.NewApp(bp, runner.NewLogger(verbose), verbose, g.force)
 	if err != nil {
 		return nil, err
 	}
 	app.Vars["BLUEPRINT_PATH"] = path
 	app.Overrides = overrides
 	app.VarSources = sources
+	app.Deferred = deferred
+	if deferred != nil {
+		if err := app.ValidateDeferredDeployment(); err != nil {
+			return nil, err
+		}
+	}
 	return app, nil
 }
 
@@ -381,6 +435,9 @@ func cmdSimple(command string, args []string, fn func(*runtime.App) error) error
 		}
 		return runComposeProject(app, action, compose.Options{})
 	}
+	if app.Deferred != nil && command != "status" {
+		return fmt.Errorf("use aiv cast or aiv cast --configure-db for a deferred deployment")
+	}
 	return fn(app)
 }
 
@@ -389,6 +446,9 @@ func cmdCast(args []string) error {
 	g := registerGlobal(fs)
 	registerTarget(fs, g)
 	registerOBFlags(fs, g)
+	fs.BoolVar(&g.deferDB, "defer-db", false, "install with no database or running services")
+	fs.BoolVar(&g.configureDB, "configure-db", false, "configure OceanBase and start a deferred deployment")
+	fs.StringVar(&g.obUser, "ob-user", "", "OceanBase account within the selected tenant (--configure-db)")
 	noGauge := fs.Bool("no-gauge", false, "skip Docker runtime gauge; mandatory Compose prerequisites and ownership checks still run")
 	noForge := fs.Bool("no-forge", false, "skip source/custom clone/build (product Compose uses released images)")
 	if err := fs.Parse(args); err != nil {
@@ -397,12 +457,26 @@ func cmdCast(args []string) error {
 	if err := validateTarget("cast", fs, g); err != nil {
 		return err
 	}
+	if g.deferDB && (g.configureDB || g.hasOBFlags()) {
+		return fmt.Errorf("--defer-db cannot be combined with database connection flags")
+	}
+	if g.obUser != "" && !g.configureDB {
+		return fmt.Errorf("--ob-user requires --configure-db")
+	}
+	if (g.deferDB || g.configureDB) && (g.target == "compose" || g.target == "kubernetes" || g.composeFile != "") {
+		return fmt.Errorf("deferred database setup requires the Docker target")
+	}
 	if g.target == "kubernetes" {
 		return runKubernetes("cast", g, "", 0, false)
 	}
 	if g.composeFile != "" {
 		return runComposeFile(g, "up", compose.Options{})
 	}
+	release, err := lockDeployment(g)
+	if err != nil {
+		return err
+	}
+	defer release()
 	app, err := buildApp(g)
 	if err != nil {
 		return err
@@ -411,6 +485,9 @@ func cmdCast(args []string) error {
 		return err
 	} else if use {
 		return runComposeProject(app, "up", compose.Options{})
+	}
+	if g.deferDB || g.configureDB || app.Deferred != nil {
+		return runDeferredCast(app, g)
 	}
 	// The user plane authenticates with an aivision SpaceKey they supply via
 	// `aiv auth login`; there is no post-deploy credential bootstrap.
@@ -437,6 +514,11 @@ func cmdRedeploy(args []string) error {
 		}
 		return runComposeFile(g, "up", compose.Options{})
 	}
+	release, err := lockDeployment(g)
+	if err != nil {
+		return err
+	}
+	defer release()
 	app, err := buildApp(g)
 	if err != nil {
 		return err
@@ -448,6 +530,12 @@ func cmdRedeploy(args []string) error {
 			return fmt.Errorf("Compose redeploy --purge is unsupported: retained metadata and deployment identity require an explicit migration/reset plan; no resources changed")
 		}
 		return runComposeProject(app, "up", compose.Options{})
+	}
+	if app.Deferred != nil {
+		if *purge {
+			return fmt.Errorf("use aiv destroy --purge to explicitly remove the deferred deployment before installing again")
+		}
+		return runDeferredCast(app, g)
 	}
 	if *purge {
 		if err := app.Destroy(runtime.DestroyOpts{Purge: true}); err != nil {
@@ -491,6 +579,11 @@ func cmdDestroy(args []string) error {
 		return runComposeFile(g, "down", compose.Options{Purge: *purge})
 	}
 	g.observeSaved = g.target == "compose"
+	release, err := lockDeployment(g)
+	if err != nil {
+		return err
+	}
+	defer release()
 	app, err := buildApp(g)
 	if err != nil {
 		return err
@@ -548,6 +641,9 @@ func cmdDestroy(args []string) error {
 	}
 	if useCompose {
 		return runComposeProject(app, "down", compose.Options{Purge: opts.Purge})
+	}
+	if app.Deferred != nil {
+		return app.DestroyDeferred(opts)
 	}
 	return app.Destroy(opts)
 }
@@ -777,6 +873,7 @@ Deploy:
   forge       Docker: clone/update repos and build declared source artifacts
   generate    Render deployment materials: --target compose|kubernetes|systemd
   cast        Deploy/update the stack (default Docker; optional Compose/Kubernetes)
+              Docker: --defer-db installs before OceanBase is available; --configure-db activates it
   status      Show selected target state; Compose uses its exact saved project
   logs        Tail a component's logs: aiv logs <component> [-n N] [-f|-F|--follow]
   redeploy    Docker: destroy + cast; Compose: reapply its guarded lifecycle

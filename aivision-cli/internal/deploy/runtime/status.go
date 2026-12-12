@@ -10,11 +10,20 @@ import (
 	"time"
 
 	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/components"
+	"github.com/antgroup/ai-vision/aivision-cli/internal/state"
 )
 
 // Status prints a per-component health table without mutating anything.
 func (a *App) Status() error {
 	a.Log.Step("status: namespace %s", a.BP.Metadata.Namespace)
+	if a.Deferred != nil && !a.Deferred.DatabaseInitialized() {
+		a.Log.Info("Database configuration required (%s)", a.Deferred.Phase)
+		if d := a.Deferred.Failure; d != nil {
+			a.Log.Info("Initialization diagnostic: stage=%s revision=%s category=%s. Inspect the retained database before retrying.", d.Stage, d.Revision, d.Category)
+		}
+		return nil
+	}
+
 	meta, _ := a.State.LoadMeta()
 	if meta != nil && meta.DeployedAt != "" {
 		a.Log.Info("last deploy: %s", meta.DeployedAt)
@@ -31,6 +40,7 @@ func (a *App) Status() error {
 	widths := []int{9, 9, 5, 6, 8}
 	ctx, cancel := context.WithTimeout(a.Ctx, 30*time.Second)
 	defer cancel()
+	allHealthy := true
 	for _, c := range a.BP.OrderedComponents() {
 		vars := a.ComponentVars(c)
 		state := "-"
@@ -73,6 +83,9 @@ func (a *App) Status() error {
 				endpoint = h.HTTP
 			}
 		}
+		if state != "running" || (c.Health != nil && health != "ok") {
+			allHealthy = false
+		}
 		rows = append(rows, []string{components.Canonical(c.Name), c.Kind, state, health, endpoint})
 	}
 	for _, row := range rows {
@@ -94,6 +107,13 @@ func (a *App) Status() error {
 		}
 		// colorize health column
 		a.Log.Raw("%s", strings.TrimRight(line, " "))
+	}
+	if a.Deferred != nil {
+		phase := a.Deferred.Phase
+		if phase == state.DeploymentReady && !allHealthy {
+			phase = state.ServicesStarting
+		}
+		a.Log.Info("Deployment phase: %s", phase)
 	}
 	return nil
 }

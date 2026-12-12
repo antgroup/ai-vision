@@ -42,7 +42,7 @@ func (a *App) printOverrides() {
 
 func isSecretKey(k string) bool {
 	u := strings.ToUpper(k)
-	for _, marker := range []string{"PASSWORD", "SECRET", "TOKEN", "_KEY"} {
+	for _, marker := range []string{"PASSWORD", "SECRET", "TOKEN", "_KEY", "DSN", "DATABASE_URL", "OB_URL"} {
 		if strings.Contains(u, marker) {
 			return true
 		}
@@ -62,10 +62,10 @@ const (
 // obPreflightCommand returns a shell snippet that runs the probe inside a
 // throwaway container attached to the stack network. It is exported to
 // blueprints as ${OB_PREFLIGHT_CMD} (so a preStart step can call it) and run
-// directly by gauge. The password travels via the container environment,
-// never on the command line. Empty when the vars do not describe an OceanBase
+// directly by gauge. Deferred callers supply credentials in the child process
+// environment instead of embedding shell assignments. Empty when the vars do not describe an OceanBase
 // target (legacy blueprints).
-func obPreflightCommand(vars map[string]string, attempts int) string {
+func obPreflightCommand(vars map[string]string, attempts int, inlineCredentials ...bool) string {
 	image := vars[obPreflightImageVar]
 	if image == "" || vars["OB_HOST"] == "" {
 		return ""
@@ -73,12 +73,33 @@ func obPreflightCommand(vars map[string]string, attempts int) string {
 	env := []string{"OB_HOST", "OB_HOST_PORT", "OB_TENANT", "OB_USER", "OB_TENANT_PASSWORD"}
 	var b strings.Builder
 	b.WriteString("set -e\n")
-	b.WriteString(fmt.Sprintf("if [ %s = always ] || ! docker image inspect %s >/dev/null 2>&1; then docker pull %s; fi\n", shq(vars["IMAGE_PULL"]), shq(image), shq(image)))
-	for _, k := range env {
-		b.WriteString(fmt.Sprintf("%s=%s ", k, shq(vars[k])))
+	// Deferred callers already prepared the image in the parent process.
+	// Replace the shell directly with the probe client so a surviving image
+	// pull cannot later launch SQL after the installation was destroyed.
+	inline := len(inlineCredentials) == 0 || inlineCredentials[0]
+	if inline {
+		b.WriteString(fmt.Sprintf("if [ %s = always ] || ! docker image inspect %s >/dev/null 2>&1; then docker pull %s; fi\n", shq(vars["IMAGE_PULL"]), shq(image), shq(image)))
+	}
+	if inline {
+		for _, k := range env {
+			b.WriteString(fmt.Sprintf("%s=%s ", k, shq(vars[k])))
+		}
 	}
 	b.WriteString(fmt.Sprintf("OB_DATABASES=%s OB_ATTEMPTS=%d ", shq("aivision,signoz,agentlens"), attempts))
+	if !inline {
+		b.WriteString("exec ")
+	}
 	b.WriteString("docker run --rm -i")
+	if name := vars["DEFERRED_PROBE_NAME"]; name != "" {
+		b.WriteString(" --name " + shq(name))
+		for key, value := range map[string]string{
+			deferredIDLabel:            vars["DEFERRED_INSTALLATION_ID"],
+			"aivision.forge.namespace": vars["NAMESPACE"],
+			"io.aivision.component":    "database-probe",
+		} {
+			b.WriteString(" --label " + shq(key+"="+value))
+		}
+	}
 	for _, k := range env {
 		b.WriteString(" -e " + k)
 	}
@@ -106,6 +127,9 @@ func obPreflightCommand(vars map[string]string, attempts int) string {
 
 // OBPreflight runs the external-OceanBase probe (gauge / cast entry point).
 func (a *App) OBPreflight() error {
+	if a.Deferred != nil {
+		return a.deferredPreflight()
+	}
 	cmd := obPreflightCommand(a.Vars, 5)
 	if cmd == "" {
 		return fmt.Errorf("blueprint does not define OB_HOST/%s; cannot probe an external OceanBase", obPreflightImageVar)
