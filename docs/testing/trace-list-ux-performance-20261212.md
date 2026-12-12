@@ -79,7 +79,9 @@ Warm queries use 30 measured requests after three warm-ups for each of pages 1 a
 
 ## Additional checks
 
-Local Chromium passed 77 cases using fixture responses, including both view-switch directions, a late Session failure, offline recovery, manual retry, tab changes, stop by keyboard and narrow dark layouts. The 72 focused component and state checks and 16 localization checks passed. Both builds, type and changed-file lint checks passed.
+At `e3284b99`, local Chromium passed 77 cases using fixture responses, including both view-switch directions, a late Session failure, offline recovery, manual retry, tab changes, stop by keyboard and narrow dark layouts. The 72 focused component and state checks and 16 localization checks passed. Both builds, type and changed-file lint checks passed.
+
+[Hosted browser shard 2](https://github.com/antgroup/ai-vision/actions/runs/48951359384/job/150561611652) exposed a timing race in the test. It advanced the clock after the request arrived but before the browser processed its 503 response. Delaying response 11 by 250 ms reproduced the missing twelfth request. The test now waits for response completion and observes registration of the next retry at the expected delay before advancing. Retry limits and application code are unchanged. The delayed fixture passed 15/15 checks across three workers, then the unmodified fixture passed 60/60 across four workers. The [repeated Chromium results](evidence/trace-list-ux-performance-20261212/clock-regression.txt) cover the updated test.
 
 The Django suite on the isolated seekdb completed 2,259 tests with 20 skips before the structured-scene guard. The targeted suite including that guard passed all 115 tests. The paired SQL run uses the final guard. The four relevant Go packages and incremental lint checks passed. A dedicated Go regression exercises a generation change at 50,001 candidates followed by recovery below the limit. The large SQL fixture does not generate 50,001 Traces.
 

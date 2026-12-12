@@ -102,6 +102,46 @@ async function preparationPage(
   return { state, requests, ioRequests, detailRequests, rows, label, url }
 }
 
+const pollSeconds = [2, 2, 4, 6, 8, ...Array<number>(10).fill(10)]
+type RetryClock = Window & { nextPollScheduled?: boolean }
+
+// A request reaching the route does not mean the browser has consumed its
+// response. Observe the next retry being scheduled on Playwright's clock
+// before advancing again. The last 3039 ends in the stopped state instead.
+async function advancePreparation(
+  page: Page,
+  seconds: number,
+  nextSeconds?: number
+) {
+  if (nextSeconds !== undefined) {
+    await page.evaluate((expectedDelay) => {
+      const clock = window as RetryClock
+      const schedule = clock.setTimeout
+      clock.nextPollScheduled = false
+      clock.setTimeout = (handler, delay, ...args) => {
+        const timer = schedule.call(clock, handler, delay, ...args)
+        if (delay === expectedDelay) {
+          clock.nextPollScheduled = true
+          clock.setTimeout = schedule
+        }
+        return timer
+      }
+    }, nextSeconds * 1_000)
+  }
+  const response = page.waitForResponse("**/signoz/traces/list", {
+    timeout: 5_000,
+  })
+  await page.clock.fastForward(seconds * 1_000)
+  const reply = await response
+  expect(reply.status()).toBe(503)
+  await reply.finished()
+  if (nextSeconds !== undefined) {
+    await expect
+      .poll(() => page.evaluate(() => (window as RetryClock).nextPollScheduled))
+      .toBe(true)
+  }
+}
+
 for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
   test(`preparing list becomes a bounded preview page; details load on demand (${language})`, async ({
     page,
@@ -183,9 +223,9 @@ test("a content search releases the dialog and recovers on the same rolling wind
     from: expect.any(String),
     to: expect.any(String),
   })
-  for (const [index, delay] of [2, 2, 4, 6, 8, 10, 10, 10].entries()) {
-    await page.clock.fastForward(delay * 1_000)
-    await expect.poll(() => requests.length).toBe(index + 3)
+  for (const [index, delay] of pollSeconds.slice(0, 8).entries()) {
+    await advancePreparation(page, delay, pollSeconds[index + 1])
+    expect(requests).toHaveLength(index + 3)
   }
   await expect(
     page.getByRole("status").filter({
@@ -218,8 +258,12 @@ test("preparation retries stop, terminal failures do not auto-retry, and manual 
     page.getByText(label("traceLabels.listPreparing"), { exact: true })
   ).toBeVisible()
   for (let attempt = 1; attempt <= 15; attempt++) {
-    await page.clock.fastForward(10_000)
-    await expect.poll(() => requests.length).toBe(attempt + 1)
+    await advancePreparation(
+      page,
+      pollSeconds[attempt - 1],
+      pollSeconds[attempt]
+    )
+    expect(requests).toHaveLength(attempt + 1)
   }
   await expect(
     page.getByText(label("traceLabels.listPreparationDelayed"))
@@ -275,9 +319,10 @@ for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
     await expect(stop).toBeVisible()
     await page.clock.fastForward(3_000)
     expect(requests).toHaveLength(1)
-    for (const [index, delay] of [2, 5, 5, 6].entries()) {
-      await page.clock.fastForward(delay * 1_000)
-      await expect.poll(() => requests.length).toBe(index + 2)
+    const delays = [2, 5, 5, 6, 8]
+    for (const [index, delay] of delays.slice(0, 4).entries()) {
+      await advancePreparation(page, delay, delays[index + 1])
+      expect(requests).toHaveLength(index + 2)
     }
     const status = page
       .getByRole("status")

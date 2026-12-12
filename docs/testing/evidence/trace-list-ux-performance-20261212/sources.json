@@ -17,6 +17,9 @@
       "ai-vision/vfe/src/i18n/locales/zh-CN.json": "c65d938f59a225574f75a82e4502003352ff3525b65f245692eac328e6e457f7",
       "ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx": "ae89aeba8364bb6631b3c85a3dc3f2aac5ba7f49f535e534adb4ca3dfb4c3749",
       "ai-vision/vfe/tests/e2e/nativeTraceCapacityRecovery.spec.ts": "f2bacfb8c5c1b7a892a482a9051071b801d6963554d7f4415b30dd7e1f0b8b5c",
+      "ai-vision/vfe/tests/e2e/nativeTracePreparation.spec.ts": "2218b1ad7c7369fd6dbec2b0b40742a9a747ba405731322f95d9bc4c70730d02"
+    },
+    "original_browser_fixture_at_e3284b99": {
       "ai-vision/vfe/tests/e2e/nativeTracePreparation.spec.ts": "c4507642a00ba5f90a9e02a64c04c466bff07adfa1d1ccfcd704222129478d51"
     }
   },
