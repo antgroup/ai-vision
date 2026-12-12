@@ -247,7 +247,118 @@ class BatchProjectorTests(SimpleTestCase):
 class ManagedProjectorTests(SimpleTestCase):
     def target(self, key, client=None):
         from apps.core.trace_query.signoz.managed_projection import ProjectionTarget
-        return ProjectionTarget(key=key, space_id=key, client=client or Mock())
+        if client is None:
+            client = Mock()
+            client.get.return_value = {'supported': False, 'reason': 'preparation_unavailable'}
+        return ProjectionTarget(key=key, space_id=key, client=client)
+
+    def test_continuous_worker_fills_idle_interval_fairly_within_route_limit(self):
+        from threading import Event
+        from apps.core.management.commands import maintain_trace_read_model as command
+
+        targets = [self.target(name) for name in ('first', 'second', 'short')]
+        requests = []
+        stopped = Event()
+        stopped.wait = Mock(side_effect=lambda seconds: stopped.set())
+
+        def prepare(client, *, space_id, limit, **kwargs):
+            requests.append((space_id, limit))
+            count = 1 if space_id == 'short' else limit
+            return {'claimed': count, 'published': count, 'failed': 0, 'conflicts': 0}
+
+        with (patch.object(command, 'threading') as threads,
+              patch('apps.core.trace_query.signoz.managed_projection.monotonic', lambda: len(requests) / 8),
+              patch('apps.core.trace_query.signoz.managed_projection.discover_targets', side_effect=[targets, targets]),
+              patch('apps.core.trace_query.signoz.managed_projection.project_batch',
+                    return_value={'afterTraceId': ''}) as project,
+              patch('apps.core.trace_query.signoz.list_preparation.process_prepared_list_batch', prepare)):
+            threads.Event.return_value = stopped
+            options = {'limit': 58, 'interval': 2, 'resume_maintenance': False}
+            command.Command(stdout=Mock()).handle(**options, once=True)
+            first_round = [('first', 25), ('second', 25), ('short', 25)]
+            self.assertEqual(requests, first_round)
+            stopped.wait.assert_not_called()
+            requests.clear()
+            command.Command(stdout=Mock()).handle(**options, once=False)
+        self.assertEqual(requests, first_round + [('first', 25), ('second', 25), ('first', 8), ('second', 8)])
+        self.assertEqual(project.call_count, 6)
+        stopped.wait.assert_called_once_with(1.5)
+
+    def test_idle_work_stops_at_deadline_and_resumes_fairly_after_rediscovery(self):
+        from apps.core.trace_query.signoz.managed_projection import ManagedProjector
+
+        worker = ManagedProjector()
+        targets = [self.target(name) for name in ('first', 'second')]
+        stopped = Mock()
+        stopped.is_set.return_value = False
+        requests = []
+        now = 0
+
+        def prepare(client, *, space_id, limit, **kwargs):
+            nonlocal now
+            requests.append(space_id)
+            now += 2
+            return {'claimed': limit, 'published': limit, 'failed': 0, 'conflicts': 0}
+
+        with (patch('apps.core.trace_query.signoz.managed_projection.discover_targets', return_value=targets),
+              patch('apps.core.trace_query.signoz.managed_projection.project_batch', return_value={'afterTraceId': ''}),
+              patch('apps.core.trace_query.signoz.list_preparation.process_prepared_list_batch', prepare),
+              patch('apps.core.trace_query.signoz.managed_projection.monotonic', lambda: now)):
+            for _ in range(2):
+                worker.iteration()
+                worker.wait_for_next_iteration(stopped, 2)
+            self.assertEqual(requests, ['first', 'second', 'first', 'first', 'second', 'second'])
+            worker.iteration()
+            stopped.is_set.return_value = True
+            worker.wait_for_next_iteration(stopped, 2)
+        self.assertEqual(len(requests), 8)
+        stopped.wait.assert_not_called()
+
+    def test_idle_work_does_not_spin_on_failed_short_or_conflicting_batches(self):
+        from apps.core.trace_query.signoz.managed_projection import ManagedProjector, ProjectionDeferred
+
+        worker = ManagedProjector()
+        targets = [self.target(str(i)) for i in range(5)]
+        stopped = Mock()
+        stopped.is_set.return_value = False
+        outcomes = [
+            {'claimed': 0, 'published': 0, 'failed': 0, 'conflicts': 0},
+            {'claimed': 25, 'published': 24, 'failed': 0, 'conflicts': 1},
+            {'claimed': 25, 'published': 24, 'failed': 1, 'conflicts': 0},
+            ProjectionDeferred('unavailable'),
+            {'claimed': 25, 'published': 25, 'failed': 0, 'conflicts': 0},
+            TraceQueryServiceError('busy', 3037),
+        ]
+        with (patch('apps.core.trace_query.signoz.managed_projection.discover_targets', return_value=targets),
+              patch('apps.core.trace_query.signoz.managed_projection.project_batch', return_value={'afterTraceId': ''}),
+              patch('apps.core.trace_query.signoz.list_preparation.process_prepared_list_batch',
+                    side_effect=outcomes) as prepare):
+            self.assertEqual(len(worker.iteration()), 5)
+            worker.wait_for_next_iteration(stopped, 2)
+        self.assertEqual([call.kwargs['space_id'] for call in prepare.call_args_list], ['0', '1', '2', '3', '4', '4'])
+        stopped.wait.assert_called_once()
+
+    def test_unsuccessful_refresh_discards_previous_route_credentials(self):
+        from django.db import DatabaseError
+        from apps.core.trace_query.signoz.managed_projection import ManagedProjector
+
+        worker = ManagedProjector()
+        stopped = Mock()
+        stopped.is_set.return_value = False
+        full = {'claimed': 25, 'published': 25, 'failed': 0, 'conflicts': 0}
+        with (patch('apps.core.trace_query.signoz.managed_projection.discover_targets',
+                    side_effect=[[self.target('old')], DatabaseError(), [self.target('new')]]),
+              patch('apps.core.trace_query.signoz.managed_projection.project_batch',
+                    side_effect=[{'afterTraceId': ''}, DatabaseError()]),
+              patch('apps.core.trace_query.signoz.list_preparation.process_prepared_list_batch',
+                    return_value=full) as prepare):
+            worker.iteration()
+            for _ in range(2):
+                with self.assertRaises(DatabaseError):
+                    worker.iteration()
+                worker.wait_for_next_iteration(stopped, 2)
+        self.assertEqual([call.kwargs['space_id'] for call in prepare.call_args_list], ['old', 'new'])
+        self.assertEqual(stopped.wait.call_count, 2)
 
     def test_new_routes_and_context_changes_are_discovered_each_iteration(self):
         from apps.core.trace_query.signoz.managed_projection import ManagedProjector
@@ -300,6 +411,10 @@ class ProjectionDiscoveryTests(TransactionTestCase):
     # The worker refreshes database connections between iterations. TestCase's
     # enclosing transaction makes Django close the still-needed connection.
     def setUp(self):
+        preparation = patch('apps.core.trace_query.signoz.list_preparation.process_prepared_list_batch',
+                            return_value={'claimed': 0, 'published': 0, 'failed': 0, 'conflicts': 0})
+        preparation.start()
+        self.addCleanup(preparation.stop)
         from apps.core.models import AgentTypeConfig, DataSource, Space
         from apps.core.tests.helpers import create_local_user, create_test_agent
         self.user = create_local_user('projection-discovery@example.test')
@@ -309,6 +424,22 @@ class ProjectionDiscoveryTests(TransactionTestCase):
         self.datasource = DataSource.objects.create(agent_type=self.agent_type, datasource_type='traces',
             source_system='signoz', enabled=1, config={'endpoint': 'http://private-query', 'api_key': 'fixture-key',
                                                      'agent_product_filter': 'stored-product'})
+
+    def test_agents_in_one_space_share_a_price_snapshot_only_until_rediscovery(self):
+        from apps.core.models import Space
+        from apps.core.tests.helpers import create_test_agent
+        from apps.core.trace_query.signoz.managed_projection import discover_targets
+
+        other = Space.objects.create(name='other', type=2, creator=self.user)
+        for space in (self.space, other):
+            create_test_agent(space=space, agent_type=self.agent_type, agent_product='public-product', status=1)
+        versions = iter(range(1, 7))
+        with patch('apps.core.trace_query.signoz.managed_projection.get_space_model_prices',
+                   side_effect=lambda space: [{'version': next(versions)}]):
+            first = discover_targets()
+            second = discover_targets()
+        self.assertEqual([target.prices for target in first], [[{'version': 1}], [{'version': 2}]])
+        self.assertEqual([target.prices for target in second], [[{'version': 3}], [{'version': 4}]])
 
     def test_caption_context_upgrade_restarts_managed_cursor_for_the_same_route(self):
         import hashlib
@@ -357,3 +488,21 @@ class ProjectionDiscoveryTests(TransactionTestCase):
         self.datasource.enabled = 0
         self.datasource.save(update_fields=['enabled'])
         self.assertEqual(discover_targets(), [])
+
+    def test_optional_agent_queries_use_discovered_route_and_no_agent_cannot_enqueue(self):
+        from apps.core.trace_query.signoz.managed_projection import discover_targets
+        from apps.core.trace_query.types import BaseTraceQuery
+        provider = SignozTraceProvider()
+        client, config = provider._context(BaseTraceQuery(self.space, None, {}))
+        target = discover_targets()[0]
+        self.assertEqual((client.endpoint, client.api_key), (target.client.endpoint, target.client.api_key))
+        self.assertNotIn('agent_product_filter', config)
+        self.agent.delete()
+        self.assertEqual(discover_targets(), [])
+        for params in ({}, {'agent_product': 'public-product'}):
+            with self.subTest(params=params), patch('apps.core.trace_query.signoz.provider._SigNozClient.post') as post:
+                with self.assertRaises(TraceQueryServiceError) as error:
+                    provider.query_traces(TraceListQuery(self.space, None,
+                        {'from': 0, 'to': 1, 'fields': ['trace_id'], **params}))
+                self.assertEqual(error.exception.code, 3011)
+                post.assert_not_called()

@@ -84,16 +84,25 @@ class ReadModelTests(SimpleTestCase):
         self.client.get.assert_not_called()
 
     @override_settings(AIVISION_QUERY_MODE='auto')
-    def test_explicit_stale_disabled_and_old_api_fall_back(self):
-        for reason in ('read_model_disabled', 'coverage_incomplete', 'source_revision_changed', 'boundary_trace'):
+    def test_explicit_stale_disabled_and_old_api_use_prepared_summary(self):
+        for reason in ('read_model_disabled', 'coverage_incomplete', 'projection_coverage_stale',
+                       'source_revision_changed', 'boundary_trace'):
             self.client.get.return_value = {'supported': False, 'reason': reason}
-            with patch.object(self.provider, '_query_traces_legacy', return_value={'data': [], 'meta': {}}) as legacy:
+            with patch.object(self.provider, '_query_traces_legacy') as legacy, \
+                 patch('apps.core.trace_query.signoz.list_preparation.query_prepared_list',
+                       return_value={'data': [], 'meta': {'queryMode': 'prepared_summary'}}) as prepared:
                 result = self.provider.query_traces(self.query)
-            legacy.assert_called_once()
+            legacy.assert_not_called()
+            prepared.assert_called_once_with(self.provider, self.query)
+            self.assertEqual(result['meta']['queryMode'], 'prepared_summary')
             self.assertEqual(result['meta']['readModel']['reason'], reason)
         self.client.get.side_effect = TraceQueryServiceError('not found', 3019)
-        with patch.object(self.provider, '_query_traces_legacy', return_value={'data': [], 'meta': {}}):
+        with patch.object(self.provider, '_query_traces_legacy') as legacy, \
+             patch('apps.core.trace_query.signoz.list_preparation.query_prepared_list',
+                   return_value={'data': [], 'meta': {'queryMode': 'prepared_summary'}}) as prepared:
             self.assertEqual(self.provider.query_traces(self.query)['meta']['readModel']['reason'], 'capability_unavailable')
+        legacy.assert_not_called()
+        prepared.assert_called_once_with(self.provider, self.query)
 
     @override_settings(AIVISION_QUERY_MODE='auto')
     def test_malformed_success_and_auth_errors_never_hide_in_fallback(self):
@@ -109,14 +118,21 @@ class ReadModelTests(SimpleTestCase):
                 payload = deepcopy(self.payload)
                 mutation(payload)
                 self.client.get.return_value = payload
-                with patch.object(self.provider, '_query_traces_legacy') as legacy, self.assertRaises(TraceQueryServiceError) as error:
+                with patch.object(self.provider, '_query_traces_legacy') as legacy, \
+                     patch('apps.core.trace_query.signoz.list_preparation.query_prepared_list') as prepared, \
+                     self.assertRaises(TraceQueryServiceError) as error:
                     self.provider.query_traces(self.query)
                 self.assertEqual(error.exception.code, 3035)
                 legacy.assert_not_called()
+                prepared.assert_not_called()
         self.client.get.side_effect = TraceQueryServiceError('permission denied', 3013)
-        with patch.object(self.provider, '_query_traces_legacy') as legacy, self.assertRaises(TraceQueryServiceError):
+        with patch.object(self.provider, '_query_traces_legacy') as legacy, \
+             patch('apps.core.trace_query.signoz.list_preparation.query_prepared_list') as prepared, \
+             self.assertRaises(TraceQueryServiceError) as error:
             self.provider.query_traces(self.query)
+        self.assertEqual(error.exception.code, 3013)
         legacy.assert_not_called()
+        prepared.assert_not_called()
 
     def test_metadata_page_accepts_bounded_storage_row_without_full_io_aliases(self):
         from apps.core.trace_query.types import TraceListQuery
@@ -164,15 +180,17 @@ class ReadModelTests(SimpleTestCase):
         self.assertEqual(self.client.get.call_args.kwargs['params']['keyword'], 'İ_%\\'.lower())
 
     @override_settings(AIVISION_QUERY_MODE='auto')
-    def test_conflicting_trace_aliases_keep_legacy_conjunction(self):
+    def test_conflicting_trace_aliases_keep_conjunction_in_prepared_query(self):
         query = TraceListQuery(self.space, None, {**self.query.query_params,
             'trace_id': self.detail['traceId'], 'traceId': 'another-trace'})
         expected = NativeTraceWindow([self.detail], project_id='space', prices=[], include_previews=True).list(query.query_params)
-        with patch.object(self.provider, '_query_traces_legacy', return_value=expected) as legacy:
+        with patch.object(self.provider, '_query_traces_legacy') as legacy, \
+             patch('apps.core.trace_query.signoz.list_preparation.query_prepared_list', return_value=expected) as prepared:
             result = self.provider.query_traces(query)
         self.assertEqual(result['meta']['totalItems'], 0)
         self.assertEqual(result['meta']['readModel']['reason'], 'unsupported_query')
-        legacy.assert_called_once()
+        legacy.assert_not_called()
+        prepared.assert_called_once_with(self.provider, query)
         self.client.get.assert_not_called()
 
     def test_only_exact_authorized_agent_equality_is_removed_for_old_page_clients(self):
@@ -193,6 +211,45 @@ class ReadModelTests(SimpleTestCase):
             result, diagnostic = query_read_model(self.provider, TraceListQuery(self.space, None, {**self.query.query_params, **extra}))
             self.assertIsNone(result)
             self.assertEqual(diagnostic['state'], 'fallback')
+        self.client.get.assert_not_called()
+
+    def test_scene_equality_uses_all_projected_observations_and_preserves_filter_echo(self):
+        from apps.core.views.trace_handlers import merge_trace_list_params
+        field = 'resource.attributes.ant.agent.scene'
+        row = self.payload['data'][0]
+        row.update({field: 'root', '_sceneValues': ['root', 'child'], 'span_count': 2})
+        for extra in ({'filters': [{'field': field, 'operator': 'eq', 'value': 'child'}]},
+                      merge_trace_list_params({'scene': 'child'}, {})):
+            query = TraceListQuery(self.space, None, {**self.query.query_params, **extra})
+            result, _ = query_read_model(self.provider, query, bounded_summary=True)
+            self.assertIsNotNone(result)
+            self.assertEqual(result['meta']['filters'], extra['filters'])
+            self.assertEqual(self.client.get.call_args.kwargs['params']['scene'], 'child')
+
+    def test_scene_conjunctions_and_inequalities_keep_complete_observation_semantics(self):
+        field = 'resource.attributes.ant.agent.scene'
+        for op, value in [('=', 'other'), ('=', ''), ('=', None), ('in', ['other']), ('!=', 'child')]:
+            query = TraceListQuery(self.space, None, {**self.query.query_params, 'scene': 'root',
+                'filters': [{'field': field, 'op': op, 'value': value}]})
+            self.assertIsNone(query_read_model(self.provider, query, bounded_summary=True)[0])
+        self.client.get.assert_not_called()
+
+    def test_structured_scene_requires_raw_observation_values(self):
+        from apps.core.trace_query.signoz.list_preparation import _normalized_params
+        from apps.core.trace_query.signoz.snapshot_window import needs_raw_observations
+        field = 'resource.attributes.ant.agent.scene'
+        child = deepcopy(self.detail['spans'][0])
+        child.update(span_id='child', parent_span_id=self.detail['spans'][0]['span_id'])
+        child['resource_attributes']['ant.agent.scene'] = ['child', 'other']
+        self.detail['spans'].append(child)
+        window = NativeTraceWindow([self.detail], project_id='space', prices=[])
+        for value, count in [('["child", "other"]', 1), ("['child', 'other']", 0)]:
+            for extra in ({'scene': value}, {'filters': [{'field': field, 'value': value}]}):
+                params = {**self.query.query_params, **extra}
+                self.assertIsNone(query_read_model(self.provider, TraceListQuery(self.space, None, params))[0])
+                normalized = _normalized_params(params)
+                self.assertTrue(needs_raw_observations(normalized))
+                self.assertEqual(len(window._filtered(normalized)), count)
         self.client.get.assert_not_called()
 
     def test_projector_reuses_canonical_identity_usage_and_full_search(self):
@@ -690,14 +747,26 @@ class ReadModelTests(SimpleTestCase):
         self.assertEqual(client.post.call_count, 1)
 
     @override_settings(AIVISION_QUERY_MODE='auto')
-    def test_facet_fallback_does_not_run_an_unused_legacy_list(self):
+    def test_facet_fallback_uses_one_summary_witness_without_legacy_reads(self):
         self.client.get.return_value = {'supported': False, 'reason': 'read_model_disabled'}
+        prepared_page = {'data': [{'trace_id': self.detail['traceId']}],
+            'facets': self.payload['facets'], 'meta': {'queryMode': 'prepared_summary',
+                'page': 1, 'limit': 1, 'totalItems': 1, 'totalPages': 1, 'windowTotalItems': 7}}
         with patch.object(self.provider, '_query_traces_legacy') as listing, \
-             patch.object(self.provider, '_list_facets_legacy', return_value={'data': {'env': []}, 'meta': {}}) as facets:
+             patch.object(self.provider, '_list_facets_legacy') as facets, \
+             patch('apps.core.trace_query.signoz.list_preparation.query_prepared_list',
+                   return_value=prepared_page) as prepared:
             result = self.provider.list_facets(self.query)
         listing.assert_not_called()
-        facets.assert_called_once()
-        self.assertEqual(result['data'], {'env': []})
+        facets.assert_not_called()
+        prepared.assert_called_once_with(self.provider, TraceListQuery(self.space, None,
+            {**self.query.query_params, 'page': 1, 'limit': 1, 'fields': ['trace_id']}))
+        self.assertEqual(result['data'], self.payload['facets'])
+        self.assertEqual(result['meta']['totalItems'], 7)
+        self.assertEqual(result['meta']['queryMode'], 'prepared_summary')
+        self.assertEqual(result['meta']['readModel']['reason'], 'read_model_disabled')
+        for key in ('page', 'limit', 'totalPages', 'ioPreviewComplete'):
+            self.assertNotIn(key, result['meta'])
 
     @override_settings(AIVISION_QUERY_MODE='auto')
     def test_facet_metadata_keeps_window_count_without_witness_pagination(self):

@@ -1,0 +1,28 @@
+
+> vfe@0.0.1 test:i18n
+> node --experimental-strip-types --test tests/i18n.test.ts
+
+✔ legacy Claude Code aliases use the public label and keep saved display names (0.433084ms)
+✔ trace diagnosis localizes known specialist defaults while preserving renamed and future definitions (260.479417ms)
+✔ explicit supported preferences override browser languages (0.112625ms)
+✔ first visit follows the first supported browser language across regional variants (0.113375ms)
+✔ startup applies browser language even when preference storage is unavailable (42.072167ms)
+✔ Japanese covers English resources, arrays, placeholders and rich-text tags (63.371875ms)
+✔ saved languages and unsupported storage values initialize deterministically (24.94575ms)
+✔ language switching updates actual translations, document language and storage (12.9765ms)
+✔ blocked browser storage still permits language selection in the current session (2.687875ms)
+✔ Japanese falls back to English then Chinese; existing English fallback stays Chinese (4.47275ms)
+✔ all Japanese leaves resolve without fallback, with real interpolation and arrays (71.108292ms)
+✔ calendar locale includes Japanese month, weekday and accessible navigation labels (553.29975ms)
+✔ Japanese uses English compact numeric and duration conventions without changing values (11.602708ms)
+✔ Japanese builtin labels preserve versioned meaning and leave user descriptions intact (15.714417ms)
+✔ Japanese MCP and decision counts use Japanese grammar for zero, one and multiple items (5.07375ms)
+✔ English onboarding uses singular and plural trace counts (3.703417ms)
+ℹ tests 16
+ℹ suites 0
+ℹ pass 16
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1346.892958

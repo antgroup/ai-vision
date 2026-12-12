@@ -85,7 +85,12 @@ func (c *Client) Get(ctx context.Context, fullURL string, q url.Values) (json.Ra
 }
 
 // Post issues a POST with a JSON body and returns the envelope's `data` payload.
+// Ordinary Trace list preparation is retried within a finite budget. Its map
+// body retains server-frozen from/to values for subsequent pages and details.
 func (c *Client) Post(ctx context.Context, fullURL string, body any) (json.RawMessage, error) {
+	if params, ok := body.(map[string]any); ok && params != nil && fullURL == c.AgentURL("traces/list") {
+		return c.postTraceList(ctx, fullURL, params, defaultTracePreparationRetry)
+	}
 	return c.do(ctx, http.MethodPost, fullURL, body)
 }
 
@@ -115,12 +120,20 @@ func (c *Client) do(ctx context.Context, method, fullURL string, body any) (json
 		return nil, fmt.Errorf("cannot reach %s: %w", fullURL, err)
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, (64<<20)+1))
+	if err != nil {
+		return nil, fmt.Errorf("cannot read query response: %w", err)
+	}
+	if len(raw) > 64<<20 {
+		return nil, fmt.Errorf("query response exceeds 64 MiB")
+	}
 
 	var env envelope
-	_ = json.Unmarshal(raw, &env)
+	if err := json.Unmarshal(raw, &env); err != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return nil, fmt.Errorf("invalid query response (HTTP %d): %w", resp.StatusCode, err)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 || env.Code != 0 {
-		return nil, apiError(resp.StatusCode, env, snippet(raw))
+		return nil, &APIError{Status: resp.StatusCode, Code: env.Code, Data: env.Data, cause: apiError(resp.StatusCode, env, snippet(raw))}
 	}
 	return env.Data, nil
 }

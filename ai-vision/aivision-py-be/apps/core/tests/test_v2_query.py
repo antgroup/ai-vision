@@ -383,6 +383,8 @@ class AgentDashboardQueryViewTests(TestCase):
         for code, status, kind in (
             (3036, 413, "AGENT_QUERY_RESOURCE_LIMIT"),
             (3037, 429, "AGENT_QUERY_BUSY"),
+            (3039, 503, "AGENT_QUERY_PREPARING"),
+            (3040, 409, "AGENT_QUERY_PREPARATION_FAILED"),
             (3035, 500, "AGENT_QUERY_EXECUTION_FAILED"),
         ):
             with self.subTest(code=code), patch(
@@ -400,7 +402,7 @@ class AgentDashboardQueryViewTests(TestCase):
                 self.assertEqual(response.data["error"]["type"], kind)
                 self.assertEqual(
                     response.data["error"]["details"],
-                    {"trace_query_code": code} if code in (3036, 3037) else {},
+                    {"trace_query_code": code} if code in (3036, 3037, 3039, 3040) else {},
                 )
 
     @override_settings(AGENT_QUERY_ALLOW_PLAIN=True)
@@ -411,6 +413,8 @@ class AgentDashboardQueryViewTests(TestCase):
         for code, status, kind in (
             (3036, 413, "AGENT_QUERY_RESOURCE_LIMIT"),
             (3037, 429, "AGENT_QUERY_BUSY"),
+            (3039, 503, "AGENT_QUERY_PREPARING"),
+            (3040, 409, "AGENT_QUERY_PREPARATION_FAILED"),
         ):
             with self.subTest(code=code), patch(
                 "apps.core.query.framework.query_framework",

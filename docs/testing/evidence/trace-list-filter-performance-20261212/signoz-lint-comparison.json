@@ -1,0 +1,9 @@
+{
+  "platform": "darwin/arm64",
+  "tool_version": "2.13.2",
+  "scope": "four affected packages",
+  "current_findings": 496,
+  "baseline_matched_findings": 496,
+  "new_findings": 0,
+  "new": []
+}

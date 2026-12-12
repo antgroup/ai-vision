@@ -49,7 +49,7 @@ class Command(BaseCommand):
                         raise CommandError('Projection discovery unavailable') from exc
                 if options['once']:
                     return
-                stopped.wait(options['interval'])
+                worker.wait_for_next_iteration(stopped, options['interval'])
         finally:
             close_old_connections()
             for signum, handler in previous.items():

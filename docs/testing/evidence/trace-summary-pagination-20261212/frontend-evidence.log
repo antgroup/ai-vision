@@ -1,0 +1,392 @@
+
+> vfe@0.0.1 test:trace-evidence
+> node --experimental-strip-types --test tests/traceEvidence.test.ts tests/spanDetailRecovery.test.ts tests/nativeTraceSummaryDom.test.ts tests/nativeTracePreviewDom.test.ts tests/traceUserInput.test.ts tests/traceUserInputDom.test.ts tests/traceMediaProjection.test.ts tests/traceMediaText.test.ts tests/traceDocuments.test.ts tests/traceHtmlLinks.test.ts tests/traceCodeFences.test.ts tests/traceCodeTextParts.test.ts tests/longJsonString.test.ts tests/contextCompaction.test.ts tests/contextCompactionDom.test.ts tests/privacyEvidence.test.ts tests/privacyEvidenceDom.test.ts tests/powerContextSpans.test.ts tests/powerContextRun.test.ts
+
+✔ Relay projected compaction retains exact measurements and event provenance (0.979708ms)
+✔ reported false, zero and null remain distinct without deriving missing token savings (0.745542ms)
+✔ duplicate attempts count once while preserving every distinct source event (0.27025ms)
+✔ failed, skipped, aborted and blocked attempts never become committed rewrites (1.938542ms)
+✔ conflicting projections cannot turn an attempt into an unqualified success (0.150917ms)
+✔ attempt identity is scoped to trace and session; absent IDs use the Relay mark (0.395208ms)
+✔ contradictory measurements on committed projections disclose a conflict (0.100084ms)
+✔ ordinary names, raw log payloads, missing mark identity and non-structured data stay out (0.111083ms)
+✔ unknown outcomes remain unknown and category profiles are optional provenance (0.082958ms)
+✔ fact ordering follows reported event time before limiting records, retaining source indexes (0.531083ms)
+✔ skipped compaction explains its reason while technical records stay in details: zh-CN (338.586834ms)
+✔ skipped compaction explains its reason while technical records stay in details: en-US (48.499583ms)
+✔ skipped compaction explains its reason while technical records stay in details: ja-JP (45.30125ms)
+✔ method, trigger and unfamiliar technical values remain in collapsed details (40.830375ms)
+✔ partial comparison retains the reported count and exact source without inventing savings (52.693875ms)
+✔ only a compatible decrease earns a savings claim (51.240041ms)
+✔ an unreported committed comparison does not substitute zero (40.463917ms)
+✔ malformed token counts cannot advertise a rounded saving (44.852542ms)
+✔ noncommitted and conflicting attempts keep reported numbers out of the comparison (60.68925ms)
+✔ record window is bounded and reversible and resets for a different trace (74.772917ms)
+✔ duplicate source histories also use a reversible five-event window (34.5665ms)
+✔ large JSON source strings avoid regex stack exhaustion and preserve every character (145.316709ms)
+✔ optional session column opens only the session for the clicked trace (457.2425ms)
+✔ complete canonical list previews render without a follow-up IO request (151.452666ms)
+✔ display-safe wrappers preserve the legacy last user after a long system prompt (140.032792ms)
+✔ display-safe wrappers retain message-shaped JSON literal text without a second extraction (87.871625ms)
+✔ mixed pages request only missing or malformed previews and show verified values while IO waits (106.685ms)
+✔ explicit null and empty previews replace legacy attributes without skeletons or refetching (97.835041ms)
+✔ backend rollback with absent or null previews restores the full legacy IO batch (97.019292ms)
+✔ preview schema validation falls back for unknown versions, missing flags, invalid values, or roots (91.872875ms)
+✔ content search remains server controlled even when a truncated preview lacks the search keyword (84.258708ms)
+✔ pagination does not leak delayed IO into a page covered by previews (104.218791ms)
+✔ scope changes never display delayed IO from another space, agent, or time range (128.010458ms)
+✔ list query failures keep the existing visible retry state (85.835833ms)
+✔ missing and unrecognized session statuses stay unknown instead of manufacturing UNSET (111.683167ms)
+✔ mixed session state uses complete root counts rather than the matched turn subset (79.225334ms)
+✔ unverified root counts do not fabricate a mixed state or breakdown (79.441334ms)
+✔ complete session root counts distinguish all unknown, some errors and all errors (81.00875ms)
+✔ canonical session previews render complete counts and matching subset without an IO follow-up (72.758833ms)
+✔ mixed session preview pages hydrate only incomplete rows and retain explicit null or empty (75.030208ms)
+✔ same-product Agent instance switches cannot retain session list or IO cache (75.27375ms)
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Info /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+React does not recognize the `shouldFilter` prop on a DOM element. If you intentionally want it to appear in the DOM as a custom attribute, spell it as lowercase `shouldfilter` instead. If you accidentally passed it from a parent component, remove it from the DOM element.
+<Command /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<CommandInput /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Command /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<CommandInput /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Command /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<CommandInput /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Command /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<CommandInput /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Command /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<CommandInput /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Command /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<CommandInput /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<TraceMediaOutputs /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+The tag <TraceMediaOutputs> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+Unknown event handler property `onViewSource`. It will be ignored.
+<MemoryTraceSummary /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+The tag <MemoryTraceSummary> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+React does not recognize the `spaceId` prop on a DOM element. If you intentionally want it to appear in the DOM as a custom attribute, spell it as lowercase `spaceid` instead. If you accidentally passed it from a parent component, remove it from the DOM element.
+Unknown event handler property `onSelectSpan`. It will be ignored.
+React does not recognize the `overviewLinks` prop on a DOM element. If you intentionally want it to appear in the DOM as a custom attribute, spell it as lowercase `overviewlinks` instead. If you accidentally passed it from a parent component, remove it from the DOM element.
+(node:64519) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ actual list row and environment request use canonical values within the selected scope (441.663625ms)
+✔ actual trace list row retains token evidence and leaves monetary cost to details (151.753791ms)
+✔ actual list row preserves unknown, reported zero, no calls, and nested ambiguity (520.732791ms)
+✔ actual list row retains legacy numeric usage only without canonical evidence (66.8695ms)
+✔ narrow token-sort row matches desktop empty and compact usage states (218.886458ms)
+✔ actual rows localize compact token usage and reporting states (1088.744917ms)
+✔ native usage keeps a small reported output visible with two decimal percentage places (332.986083ms)
+✔ native usage omits percentages for unknown or zero totals without hiding measured zero (445.240417ms)
+✔ native cache rows expose focusable shared help and retain reported counts (217.090333ms)
+✔ legacy environment facets load only on open and retain the current frozen query (61.513292ms)
+✔ canonical environment facets do not schedule another query (56.112666ms)
+✔ lazy environment failure and loading remain distinct from a successful empty facet (130.32675ms)
+✔ canonical facet API retains scoped payload, drains native transport and rejects incomplete results (5.303833ms)
+✔ environment dropdown renders localized loading and failure feedback without disabling its trigger (23.618208ms)
+✔ native enhanced preview puts the result before summaries and keeps exact input in a closed original-data section (217.216875ms)
+✔ native trace header navigates with the resolved session and current trace (215.187083ms)
+<Button /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Button /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Button /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Copy /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+The tag <Copy> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+<Button /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<ArrowUpRight /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+The tag <ArrowUpRight> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+<Button /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<ExternalLink /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+The tag <ExternalLink> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+<Button /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<TraceMediaOutputs /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<ExternalLink /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Button /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<MemoryTraceSummary /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+✔ Original legacy IO copies literal escapes and JSON-looking strings without changing Enhanced decoding (505.8625ms)
+<ExternalLink /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Button /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<TraceMediaOutputs /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<ExternalLink /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<Button /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<MemoryTraceSummary /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<MemorySpanCard /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+The tag <MemorySpanCard> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+React does not recognize the `statusInContent` prop on a DOM element. If you intentionally want it to appear in the DOM as a custom attribute, spell it as lowercase `statusincontent` instead. If you accidentally passed it from a parent component, remove it from the DOM element.
+React does not recognize the `contentModel` prop on a DOM element. If you intentionally want it to appear in the DOM as a custom attribute, spell it as lowercase `contentmodel` instead. If you accidentally passed it from a parent component, remove it from the DOM element.
+React does not recognize the `traceId` prop on a DOM element. If you intentionally want it to appear in the DOM as a custom attribute, spell it as lowercase `traceid` instead. If you accidentally passed it from a parent component, remove it from the DOM element.
+Unknown event handler property `onNavigateToTrace`. It will be ignored.
+Unknown event handler property `onBackToTrace`. It will be ignored.
+React does not recognize the `labsApi` prop on a DOM element. If you intentionally want it to appear in the DOM as a custom attribute, spell it as lowercase `labsapi` instead. If you accidentally passed it from a parent component, remove it from the DOM element.
+✔ Original round trips retain input source, exception filters and expanded record windows in real components (462.641041ms)
+<MemorySpanCard /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+✔ Original selected tool IO copies its exact recorded JSON string (530.449291ms)
+<TraceMediaOutputs /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+<MemoryTraceSummary /> is using incorrect casing. Use PascalCase for React components, or lowercase for HTML elements.
+✔ Original removes authorized media and aborts file loads while preserving the selected file view (589.237084ms)
+Received `false` for a non-boolean attribute `exclude`.
+
+If you want to write it to the DOM, pass a string instead: exclude="false" or exclude={value.toString()}.
+
+If you used to conditionally omit it with exclude={condition && value}, pass exclude={condition ? value : undefined} instead.
+✔ Original legacy IO retains explicit null and falsy source values (352.181584ms)
+✔ run navigation uses same-trace parents and reported search evidence (1.740792ms)
+✔ search cannot link a recall body through a different recorded scope (0.236084ms)
+✔ a search result belongs only to its closest recall (0.121375ms)
+✔ capture reports source count without inventing a sibling recall link (0.071125ms)
+✔ comparison recall counts only its selected native search evidence (0.110125ms)
+✔ ambiguous, failed, skipped and unmeasured counts remain unknown (0.091166ms)
+✔ known zero stays zero and an unrelated model error does not erase successful recall (0.058625ms)
+✔ unknown run outcomes stay unknown and explicit errors win (0.070459ms)
+✔ SDK context references retain the reported ancestor without changing IO or counts (0.188917ms)
+✔ scope binding can reference its recall but never borrows the prepared output (0.087083ms)
+✔ references never cross traces, missing parents, MCP identities or scope conflicts (0.107ms)
+✔ only one successful SDK preparation can reference the recall result (0.118291ms)
+✔ nested recalls own their references and unrelated preparations do not add ambiguity (0.096209ms)
+✔ the real 24-span trace distinguishes 19 native operations and leaves five callback spans unchanged (1.473625ms)
+✔ standalone SDK operations use their native scope without requiring LangChain GenAI attributes (0.078958ms)
+✔ names, provider metadata and resource scope alone cannot claim PowerContext semantics (0.074833ms)
+✔ unsupported and conflicting operation-unit-scope combinations keep generic presentation (0.362875ms)
+✔ middleware recall requires the adapter scope and complete explicit retrieval identity (0.117042ms)
+✔ all existing MCP markers retain MCP ownership even when native metadata is also present (0.1345ms)
+✔ reported outcomes remain unmodified and absent status, duration or hits are never invented (0.092041ms)
+✔ classification never reads model or memory bodies, metrics, status, or timestamps (0.076209ms)
+✔ privacy marking preserves every source character and only marks explicit placeholders (1.129958ms)
+✔ only explicit Relay and LangChain replacement markers produce content hints (0.148583ms)
+✔ received placeholders are visibly marked without modifying text or copied values (529.7ms)
+✔ Markdown placeholders retain paragraphs, emphasis, links and code semantics (68.366417ms)
+✔ an explicit producer policy explains field exclusions without claiming removal receipts (47.835583ms)
+✔ long exclusion declarations keep a short preview and reveal every full path on demand (51.435958ms)
+✔ detail boundary contains persistent errors, retries, and resets on a new selection (286.931375ms)
+✔ code fence boundaries preserve raw source and ignore shorter inner fences (0.580417ms)
+✔ fences retain exact empty and partial source, and require a line boundary (1.776709ms)
+✔ bare carriage returns are preserved in a multiline fence (0.241333ms)
+✔ scanning is capped for very large text (0.12ms)
+✔ explicit fence labels map to language grammars and unknown labels remain plain (0.254917ms)
+✔ language highlighting retains exact offsets, including CRLF and literal URLs (1.889ms)
+✔ language inference is bounded and ambiguous source remains plain (0.63575ms)
+✔ only explicit code fields and typed code sources carry recorded languages (0.145084ms)
+✔ only the parts a recognized fence crosses are joined with their exact bytes (0.947042ms)
+✔ closed and plain parts remain separate, and partial fences never cross recorded nontext boundaries (0.148167ms)
+✔ text extraction is limited to explicitly typed content parts (0.077666ms)
+✔ media and unknown parts preserve their order as boundaries (0.111875ms)
+✔ only a readable URL basename is used to identify a preview (2.014583ms)
+✔ keeps exact HTML when an attribute mentions a closing document tag (1.00125ms)
+✔ keeps fenced examples inside an HTML report and finds a following Markdown document (0.199375ms)
+✔ keeps a Markdown code fence and a later HTML report distinct (0.117125ms)
+✔ bounds preview discovery on a large report and keeps adjacent small documents (0.238084ms)
+✔ recovers HTML and body attributes from the complete report (0.28575ms)
+✔ offers partial HTML documents and standalone fragments without rewriting the source (0.233667ms)
+✔ offers partial fenced HTML and Markdown up to the received end (0.12975ms)
+✔ offers a heading-only Markdown draft and a table before its first row (0.098291ms)
+✔ keeps Markdown with an indented HTML example as one preview (0.085667ms)
+✔ keeps an unfinished HTML report separate from a following document (0.068417ms)
+✔ same-message continuation replaces covered partial previews (0.168084ms)
+✔ preserves a report at the inclusive discovery boundary (0.422209ms)
+✔ does not read unfinished tag examples across a Markdown fence (0.051542ms)
+✔ recovers a report spanning three typed parts from the same assistant output (0.075166ms)
+✔ recovers Markdown from adjacent typed user input parts without inserting whitespace (0.070458ms)
+✔ does not extend a partial preview across a separate message, tool call, or media block (0.121ms)
+✔ keeps a standalone document alongside a reconstructed document (0.050292ms)
+✔ limits reconstruction while keeping the bounded partial preview and adjacent fields (1.482042ms)
+✔ retains two standalone Markdown documents as separate previews (0.186417ms)
+✔ orders recovered reports between standalone HTML in the same record (0.199166ms)
+✔ recovers mixed supported part shapes at the inclusive document boundary (2.942333ms)
+(node:64537) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ redacted trace tags never count as visible tags (0.973166ms)
+✔ native trace duration carries rounded seconds into the next minute (0.090666ms)
+✔ native trace durations preserve short units and compact long spans (0.095541ms)
+✔ native timestamp pairs format compact and whole-second durations (0.257042ms)
+✔ native span durations preserve fractional ISO and nanosecond timestamp precision (0.070166ms)
+✔ native trace rows preserve the reported total and unknown differs from zero (9.7905ms)
+✔ session total includes cached input, preserves zero and unknown (0.085958ms)
+✔ Langfuse export preserves nanoseconds and separates level from OTel status (0.476083ms)
+✔ partial session export contains failed IDs and query outside the page (0.407875ms)
+✔ missing parents remain explicit and cycles do not lose every span (0.150042ms)
+✔ native export converts RFC3339 timestamps without losing nanoseconds and requires completeness evidence (0.112709ms)
+✔ queued split restoration respects a new drag, keyboard resize, and cancelled input (276.901667ms)
+✔ trace preview respects canonical environment while preserving conflicting raw attributes (1194.164667ms)
+✔ native user input keeps trace updates separate from root observation input (291.941333ms)
+✔ native trace input uses the canonical update while retaining original root messages (665.712125ms)
+✔ native user input honors original SDK kind and normalization provenance (216.432ms)
+✔ trace usage consumes backend subtotal and call coverage instead of recomputing spans (214.367333ms)
+✔ nested reported subtotal retains ambiguity even when every call reports usage (211.6235ms)
+✔ all unknown usage reports zero coverage without inventing a zero subtotal (211.248167ms)
+✔ embedding trace usage preserves reported total while absent output stays unknown (205.548417ms)
+✔ trace usage preserves zero and refuses ambiguous or unproven subtotals (849.176375ms)
+✔ trace usage retains the legacy numeric path when backend usage semantics are absent (208.587792ms)
+✔ legacy trace usage keeps reported zero without showing missing cache counts (202.735667ms)
+✔ legacy trace detail preserves an unknown total when only input is reported (211.964458ms)
+✔ legacy trace detail preserves reported zero and rejects collector-derived buckets (211.172916ms)
+✔ legacy sibling calls preserve field completeness and known subtotals (612.399666ms)
+✔ legacy coverage counts unmeasured model-call signals and excludes non-model wrappers (827.171125ms)
+✔ legacy Trace detail reports token usage for operation-only model calls (1146.106583ms)
+✔ legacy nested model spans preserve possible overlap instead of summing an exact total (390.756875ms)
+✔ legacy decision and ordinary spans exclude policy and unattributed rollups while keeping model-backed routing (1721.073ms)
+✔ traceUsageText formats known subtotals using the provided locale (9.736875ms)
+✔ trace usage stays hidden when the backend confirms there are no model calls or measurements (199.090208ms)
+✔ trace usage does not claim a subtotal from obsolete SDK-derived buckets (187.30625ms)
+✔ trace subtotal keeps directly copied SDK totals while another call has missing usage (573.159417ms)
+✔ tree badges do not retain obsolete derived usage on model or parent rows (82.51725ms)
+✔ root preview uses a known response model instead of placeholder or requested models (615.1155ms)
+✔ span tree usage keeps leaf measurements nullable and labels parent rollups as subtotals (84.175458ms)
+✔ actual numeric table renderers distinguish unknown measurements from reported zero (2.830583ms)
+✔ typed IOSection preserves literal escapes in the default copy action (183.60625ms)
+✔ canonical unknown output stays absent from the overview while original input null remains exact (434.014875ms)
+✔ real span error badge includes Langfuse ERROR level and standard OTel error codes (994.966625ms)
+✔ real span IO component preserves one SDK decode for 0 (164.267292ms)
+✔ real span IO component preserves one SDK decode for false (169.173959ms)
+✔ real span IO component preserves one SDK decode for "" (170.269833ms)
+✔ real span IO component preserves one SDK decode for null (162.594708ms)
+✔ real span IO component preserves one SDK decode for "123" (166.529125ms)
+✔ real span IO component preserves one SDK decode for "false" (159.240417ms)
+✔ real span IO component preserves one SDK decode for "null" (171.885292ms)
+✔ real span IO component preserves one SDK decode for "{\"x\":1}" (165.820291ms)
+✔ real span IO component preserves one SDK decode for "C:\\new\\trace.txt" (157.32825ms)
+✔ real span IO component preserves one SDK decode for {"nested":"{\"x\":1}"} (163.856833ms)
+✔ real span IO component preserves one SDK decode for [false,"0",null] (164.447208ms)
+✔ real span IO keeps canonical precedence, explicit null, and missing fields distinct (654.3855ms)
+✔ formatted span IO distinguishes explicit null, empty, zero and false when displayed and copied (817.90075ms)
+✔ canonical unknown IO keeps its Unknown label without explicit presence (42.17625ms)
+✔ real span IO prefers original SDK values over derived message projections (530.311292ms)
+✔ real span IO skips absent fallback attributes but preserves explicit OTel null (484.3095ms)
+✔ canonical missing application userId cannot fall back to a legacy or collector identity (556.012083ms)
+✔ trace drawer displays scalar identities and respects explicit tag clears (1108.049208ms)
+✔ native trace and session sharing retain the selected Agent UUID (227.691834ms)
+✔ share generation keys and HTTP payload distinguish instances of the same product (4.181958ms)
+✔ absent shared IO is safe and cannot copy a fabricated value: json/false (40.614333ms)
+✔ absent shared IO is safe and cannot copy a fabricated value: json/true (39.129042ms)
+✔ shared IO preserves explicit null in json (70.346208ms)
+✔ shared IO preserves explicit "" in json (45.961458ms)
+✔ shared IO preserves explicit false in json (45.517292ms)
+✔ shared IO preserves explicit 0 in json (46.556208ms)
+✔ shared IO preserves explicit [] in json (48.497791ms)
+✔ shared IO preserves explicit {} in json (42.921708ms)
+✔ absent shared IO is safe and cannot copy a fabricated value: formatted/false (42.218334ms)
+✔ absent shared IO is safe and cannot copy a fabricated value: formatted/true (37.656792ms)
+✔ shared IO preserves explicit null in formatted (51.393084ms)
+✔ shared IO preserves explicit "" in formatted (45.420959ms)
+✔ shared IO preserves explicit false in formatted (45.714958ms)
+✔ shared IO preserves explicit 0 in formatted (60.551ms)
+✔ shared IO preserves explicit [] in formatted (50.475041ms)
+✔ shared IO preserves explicit {} in formatted (44.742625ms)
+✔ missing span content explains the absent side without marking a successful call as failed (477.8525ms)
+✔ missing content help points to attributes only when attributes are available (309.046375ms)
+✔ explicit empty and falsy span content never gets a missing-content notice (1841.630125ms)
+✔ selected span detail is isolated inside a boundary while navigation stays outside (201.692417ms)
+✔ formatted IO distinguishes nested empty arrays from empty objects (51.280917ms)
+✔ discovers explicit HTTPS HTML links in order and deduplicates exact source URLs (2.013458ms)
+✔ discovers report links in prose that starts with Select and contains from (0.36525ms)
+✔ keeps HTML links in SQL expressions, comments and indented SQL inert (0.152ms)
+✔ only offers previews for explicit HTML URL pathnames with a valid HTTPS authority (0.106875ms)
+✔ links inside code and HTML markup stay inert alongside an eligible link (0.188875ms)
+✔ discovers links in recorded JSON envelopes while skipping typed media and code fields (0.107458ms)
+✔ ignores quoted and list-nested fenced code without hiding adjacent prose (0.059834ms)
+✔ keeps explicit destination punctuation and tolerates prose punctuation (0.051542ms)
+✔ carries code boundaries and explicit destinations across typed text parts (0.098416ms)
+✔ bounds the number of URL previews and skips oversized values (0.208833ms)
+✔ keeps inferred code inert and discovers eligible links after a long malformed URL (6.452791ms)
+✔ file labels preserve declared names across inline, remote and stored media (1.568959ms)
+✔ explicit media preserves order and rejects filtered, invalid, unsupported and oversized data (0.687625ms)
+✔ only known text blocks use string content and keep text precedence (0.171084ms)
+✔ SDK private media references remain unavailable and are never loaded (0.06325ms)
+✔ large valid inline media reports its budget without exhausting the call stack (5.733375ms)
+✔ typed tool output URLs are recognized without guessing untyped URLs (0.128042ms)
+✔ typed input and output fields share the same media types (0.138208ms)
+✔ HTML file bodies and declared URLs reach the static preview path (0.157625ms)
+✔ server-side unavailable media renders an error without parsing source Base64 (0.067916ms)
+✔ decodes Chinese UTF-8 split across network chunks (17.14175ms)
+✔ invalid UTF-8 cancels the stream and releases its reader (0.618416ms)
+✔ enforces 16 MiB including responses without Content-Length (6.410708ms)
+✔ an HTML preview can impose a lower byte limit on streamed content (0.182583ms)
+✔ finds user messages behind system prompts without replacing structured root IO (1.176791ms)
+✔ accepts only explicit user roles and known human message types (0.126375ms)
+✔ recognizes JSON wrappers and observed LangChain serialization without inspecting arbitrary kwargs (0.450667ms)
+✔ never invents user messages from strings, params, arbitrary nested objects or unknown constructors (0.139833ms)
+✔ explicit standard messages win while synthesized messages defer to original SDK params (0.178125ms)
+✔ reads original input.value messages and preserves explicit input null or empty (0.101208ms)
+✔ reads explicit OpenInference message roles behind Relay display text (0.193958ms)
+✔ OpenInference history preserves dedicated business input and structured input.value (0.089541ms)
+✔ OpenInference requires reported content and preserves explicit empty content (0.095334ms)
+✔ extracts only text blocks while copying complete multimodal content (0.167458ms)
+✔ retains an empty or nontext final user message rather than selecting historical text (0.096167ms)
+✔ excludes tool sources even when their parameters contain user-role messages (0.062292ms)
+✔ orders root, known timestamps, and IDs deterministically and deduplicates complete sequences (0.227042ms)
+✔ deduplication compares the complete history and nontext content, not the last readable text (0.083959ms)
+✔ equivalent text-only snapshots across turn, logical call and model share one input record (1.823541ms)
+✔ Hermes turn preview selects its latest user text and removes only the skills notice (0.796041ms)
+✔ Hermes skills notice is not stripped without Relay runtime evidence (0.052541ms)
+✔ text snapshot deduplication retains attachments, annotations and different user histories (0.081417ms)
+✔ earliest timestamp keeps nanosecond ordering for ISO and native timestamps (0.050166ms)
+✔ does not mutate source arrays, nested content, or attribute payloads (0.078042ms)
+✔ JSON key ordering cannot bypass provenance or split identical content sequences (0.082416ms)
+✔ excludes backend tool, retriever and embedding kinds without caller classification (0.062209ms)
+✔ excludes explicit backend tool, retrieval and embedding operations (0.049917ms)
+✔ matches backend kind precedence and distinguishes explicit operations from derived ones (0.0985ms)
+✔ Relay LangChain message envelopes retain human roles, source order and exact content (0.105792ms)
+✔ explicit Relay LLM request envelopes retain separate raw and middleware-processed user inputs (0.175375ms)
+✔ Relay request unwrapping requires the reported LLM scope and does not guess from business content objects (0.115625ms)
+✔ unwrapped Relay requests still deduplicate identical root user content (0.047792ms)
+✔ stored copies with the same media hash share one input summary without changing source payloads (0.183666ms)
+✔ masked observation summary never reads root or child message payloads (9.697792ms)
+✔ masking hides content, source names, history and copy even if a caller supplies sources (1.465959ms)
+✔ observation summary finds child users without turning root parameters or tools into questions (46.83675ms)
+✔ an image-only last user message remains selected instead of showing historical text (6.186208ms)
+✔ enhanced-view documentation maps regional locales and falls back to English (0.198083ms)
+✔ en-US: enhancement markers safely link to feature documentation outside the heading (48.02675ms)
+✔ zh-CN: enhancement markers safely link to feature documentation outside the heading (15.150583ms)
+✔ ja-JP: enhancement markers safely link to feature documentation outside the heading (14.236375ms)
+✔ feature maturity can be omitted without removing the enhanced-view marker or documentation (2.850667ms)
+✔ compact source actions copy full structured/empty messages and keep duplicate sources navigable (39.563125ms)
+✔ visual-line previews react to width changes, preserve exact copy and isolate their controls (49.926042ms)
+✔ compact identifier previews keep exact copy and collapse available after expanding and resizing (27.237291ms)
+✔ user message history progresses in source order and copies the final original record (26.957583ms)
+✔ Relay request-envelope user inputs expose middleware processing alongside the original root input (9.477833ms)
+✔ one optional privacy hint follows the selected source without repeating in history (7.956709ms)
+✔ trace media input merges repeated content across spans and preserves distinct files and sources (6.176334ms)
+✔ media outputs render direct lazy cards without requiring source navigation (74.643208ms)
+✔ media collections retain text, unknown values and errors between adjacent runs (71.332375ms)
+✔ assistant output envelopes expose all four media types lazily and keep their original payloads (104.705916ms)
+✔ equal adjacent unavailable-media notices collapse while distinct reasons and text remain (65.45725ms)
+✔ supplemental media omits a status already visible in the canonical output and retains new content (69.594583ms)
+✔ compact user input does not reuse a message index from a different source (18.992333ms)
+ℹ tests 281
+ℹ suites 0
+ℹ pass 281
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 24034.284458

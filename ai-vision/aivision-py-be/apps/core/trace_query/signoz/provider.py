@@ -279,14 +279,21 @@ class _SigNozClient:
             # The normal API middleware defaults to 60 seconds. Use its existing
             # seconds-valued override only for the bounded maintenance action.
             request_headers["timeout"] = "240"
+        body = {"json": payload}
+        if path == "/api/v1/ai-vision/traces/read-model/list-publish":
+            # Go retains the raw JSON of each published row. Default ASCII
+            # escapes would inflate multilingual previews beyond the byte check.
+            request_headers["Content-Type"] = "application/json"
+            body = {"data": json.dumps(payload, ensure_ascii=False, allow_nan=False,
+                                       separators=(",", ":")).encode("utf-8")}
         admit_query()
         with external_call_timer("signoz", path):
             response = requests.post(
                 f"{self.endpoint}{path}",
-                json=payload,
                 headers=request_headers,
                 timeout=timeout,
                 stream=True,
+                **body,
             )
             return self._decode(response)
 
@@ -580,6 +587,16 @@ class SignozTraceProvider:
         return query_trace_page(self, query)
 
     def query_traces(self, query: TraceListQuery) -> dict[str, Any]:
+        from .query_control import query_mode
+        from ..native_query import validate_params
+        validate_params(query.query_params)
+        frozen = replace(query, query_params=self._freeze_window_params(query))
+        from .list_preparation import ordinary_list, summary_params
+        if query_mode() != 'raw' and ordinary_list(frozen.query_params):
+            frozen = replace(frozen, query_params=summary_params(frozen.query_params))
+        return self._query_traces(frozen)
+
+    def _query_traces(self, query: TraceListQuery) -> dict[str, Any]:
         from .read_model import query_read_model
         from .query_control import query_mode
         mode = query_mode()
@@ -588,19 +605,26 @@ class SignozTraceProvider:
         validate_params(frozen.query_params)
         if mode == "raw":
             return self._query_traces_legacy(frozen)
+        from .list_preparation import ordinary_list
+        bounded = ordinary_list(frozen.query_params)
         try:
-            candidate, diagnostic = query_read_model(self, frozen)
+            candidate, diagnostic = query_read_model(self, frozen, bounded_summary=bounded)
         except TraceQueryServiceError as exc:
             if (
                 exc.code != 3036
                 or request_byte_budget_exhausted()
-                or frozen.query_params.get("purpose") != SESSION_MEMBERS_PURPOSE
+                or (not bounded and frozen.query_params.get("purpose") != SESSION_MEMBERS_PURPOSE)
             ):
                 raise
             candidate, diagnostic = None, {"state": "fallback", "reason": "page_capacity"}
         if candidate is not None:
             candidate["meta"]["readModel"] = {"mode": mode, **diagnostic}
             return candidate
+        from .list_preparation import ordinary_list, query_prepared_list
+        if ordinary_list(frozen.query_params):
+            result = query_prepared_list(self, frozen)
+            result['meta']['readModel'] = {'mode': mode, **diagnostic}
+            return result
         result = self._query_traces_legacy(frozen)
         result["meta"]["readModel"] = {"mode": mode, **diagnostic}
         return result
@@ -673,14 +697,15 @@ class SignozTraceProvider:
             return self._list_facets_legacy(frozen)
         witness = TraceListQuery(query.space, query.user,
             {**frozen.query_params, "page": 1, "limit": 1, "fields": ["trace_id"]})
-        candidate, diagnostic = query_read_model(self, witness)
+        candidate, diagnostic = query_read_model(self, witness, bounded_summary=True)
         if candidate is not None:
             projected = facet_result(candidate)
             if projected is not None:
                 projected["meta"]["readModel"] = {"mode": mode, **diagnostic}
                 return projected
             diagnostic = {"state": "fallback", "reason": "facet_window_count_unavailable"}
-        result = self._list_facets_legacy(frozen)
+        from .list_preparation import query_prepared_list
+        result = facet_result(query_prepared_list(self, witness))
         result["meta"]["readModel"] = {"mode": mode, **diagnostic}
         return result
 

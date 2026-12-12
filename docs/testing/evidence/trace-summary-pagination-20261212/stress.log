@@ -1,0 +1,32 @@
+=== RUN   TestOceanBasePreparedTraceList
+    trace_list_preparation_integration_test.go:125: source footprint 592.94 MiB; original large Trace attributes 23.55 MiB; giant root input >20 MiB; 2142 target Traces
+    trace_list_preparation_integration_test.go:155: INFO 2026-12-12 00:21:19,516 cache [trace_id=- span_id=-] Cache signals connected for: ['AgentTypeConfig', 'DataSource', 'AgentDashboardPanel'] (initial version=0)
+        {"phase": "background-preparation", "claimed": 43, "published": 43, "conflicts": 0, "failed": 0, "seconds": 4.313, "workerPeakRssMiB": 208.8}
+        {"page": 1, "limit": 5, "mode": "prepared_summary", "rows": 5, "total": 42, "readBytes": 25831, "responseBytes": 16295, "seconds": 0.0261}
+        {"page": 1, "limit": 20, "mode": "prepared_summary", "rows": 20, "total": 42, "readBytes": 77507, "responseBytes": 59601, "seconds": 0.0457}
+        {"page": 1, "limit": 200, "mode": "prepared_summary", "rows": 42, "total": 42, "readBytes": 152266, "responseBytes": 122190, "seconds": 0.0413}
+        {"page": 2, "limit": 20, "mode": "prepared_summary", "rows": 20, "total": 42, "readBytes": 71415, "responseBytes": 58661, "seconds": 0.0301}
+        {"phase": "background-preparation", "claimed": 43, "published": 43, "conflicts": 0, "failed": 0, "seconds": 3.0, "workerPeakRssMiB": 208.0}
+        {"phase": "background-preparation", "claimed": 43, "published": 43, "conflicts": 0, "failed": 0, "seconds": 3.047, "workerPeakRssMiB": 198.3}
+        {"phase": "background-preparation", "claimed": 43, "published": 43, "conflicts": 0, "failed": 0, "seconds": 3.06, "workerPeakRssMiB": 204.8}
+        {"phase": "background-preparation", "claimed": 43, "published": 43, "conflicts": 0, "failed": 0, "seconds": 2.734, "workerPeakRssMiB": 196.6}
+        {"phase": "background-preparation", "claimed": 43, "published": 43, "conflicts": 0, "failed": 0, "seconds": 3.019, "workerPeakRssMiB": 188.5}
+        {"phase": "background-preparation", "claimed": 192, "published": 192, "conflicts": 0, "failed": 0, "seconds": 6.388, "workerPeakRssMiB": 196.7}
+        {"phase": "optional-agent-and-frozen-default-window", "unscopedTotal": 43, "implicitContentMatches": 1}
+        {"phase": "background-preparation", "claimed": 2143, "published": 2143, "conflicts": 0, "failed": 0, "seconds": 47.308, "workerPeakRssMiB": 192.1}
+        {"page": 1, "limit": 5, "mode": "prepared_summary", "rows": 5, "total": 2142, "readBytes": 25851, "responseBytes": 16307, "seconds": 0.0326}
+        {"page": 1, "limit": 20, "mode": "prepared_summary", "rows": 20, "total": 2142, "readBytes": 77527, "responseBytes": 59613, "seconds": 0.0342}
+        {"page": 1, "limit": 200, "mode": "prepared_summary", "rows": 200, "total": 2142, "readBytes": 698474, "responseBytes": 584980, "seconds": 0.0575}
+        {"phase": "background-indexing", "published": 2143, "seconds": 69.613, "workerPeakRssMiB": 275.0}
+        {"page": 1, "limit": 20, "mode": "read_model", "rows": 20, "total": 2142, "readBytes": 84742, "responseBytes": 58750, "seconds": 0.1102}
+        {"phase": "background-preparation", "claimed": 2143, "published": 2143, "conflicts": 0, "failed": 0, "seconds": 20.377, "workerPeakRssMiB": 68.8}
+        {"phase": "steady-2-workers-indexed-and-prepared", "requests": 600, "success": 600, "busy3037": 0, "elapsedSeconds": 9.352, "p50Seconds": 0.0334, "p95Seconds": 0.0508, "maxSeconds": 0.1009, "foregroundPeakRssMiB": 65.4}
+        {"phase": "application-burst-8", "requests": 40, "success": 10, "busy3037": 30, "elapsedSeconds": 0.272, "p50Seconds": 0.0256, "p95Seconds": 0.1027, "maxSeconds": 0.1027, "foregroundPeakRssMiB": 65.4}
+        {"phase": "storage-burst-8", "requests": 24, "success": 6, "busy3037": 18, "elapsedSeconds": 0.117, "p50Seconds": 0.037, "p95Seconds": 0.0401, "maxSeconds": 0.0401, "foregroundPeakRssMiB": 65.4}
+        {"phase": "after-overload", "requests": 6, "success": 6, "busy3037": 0, "elapsedSeconds": 0.121, "p50Seconds": 0.0324, "p95Seconds": 0.0611, "maxSeconds": 0.0611, "foregroundPeakRssMiB": 65.4}
+        {"phase": "foreground-complete", "foregroundPeakRssMiB": 65.4, "measuredPages": 8, "wideTargetTraces": 2142}
+
+    trace_list_preparation_integration_test.go:160: foreground paths: map[/api/v1/ai-vision/traces/read-model/list-page:349 /api/v1/ai-vision/traces/read-model/list-prepare:336 /api/v1/ai-vision/traces/read-model/page:639]
+--- PASS: TestOceanBasePreparedTraceList (225.96s)
+PASS
+ok  	github.com/SigNoz/signoz/pkg/modules/aivision	229.143s

@@ -5,7 +5,12 @@ import { setAgentProductInSearch } from "@/agents/lib/agentDashboardRoute"
 import { useState, useMemo, useEffect, useRef, useCallback, useId } from "react"
 import type { ReactElement, ReactNode } from "react"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  CancelledError,
+  useQuery,
+  useQueryClient,
+  type FetchStatus,
+} from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import {
@@ -14,6 +19,7 @@ import {
   ArrowUpDown,
   GitCompareArrows,
   Info,
+  LoaderCircle,
   OctagonAlert,
   SearchX,
   Play,
@@ -171,6 +177,54 @@ const traceHeaderCellClassName =
 
 function isTraceCapacityError(error: unknown): boolean {
   return error instanceof ApiBusinessError && Number(error.code) === 3036
+}
+
+function isTracePreparationError(error: unknown): error is ApiBusinessError {
+  return error instanceof ApiBusinessError && Number(error.code) === 3039
+}
+
+// Check short jobs promptly, then ease off. The usual 2s server minimum
+// gives 122s of scheduled waits without increasing the 15-poll request cap.
+const MAX_PREPARATION_DELAY = 10_000
+function preparationDelay(attempt: number, error: ApiBusinessError) {
+  const seconds = error.retryAfter?.trim() ?? ""
+  const minimum = /^\d+$/.test(seconds) ? Number(seconds) * 1_000 : 0
+  return Math.max(
+    minimum,
+    2_000,
+    Math.min(MAX_PREPARATION_DELAY, attempt * 2_000)
+  )
+}
+
+function isTracePreparationFailed(error: unknown): boolean {
+  return error instanceof ApiBusinessError && Number(error.code) === 3040
+}
+
+function nativeListNotice(
+  error: Error | null,
+  fetchStatus: FetchStatus = "idle",
+  attempts = 0
+) {
+  if (fetchStatus === "paused")
+    return { kind: "waiting", label: "traceLabels.listOffline" }
+  if (!error) return null
+  if (fetchStatus === "fetching") {
+    if (!isTracePreparationError(error)) return null
+    return {
+      kind: "waiting",
+      label:
+        attempts >= 5
+          ? "traceLabels.listPreparingLong"
+          : "traceLabels.listPreparing",
+    }
+  }
+  if (isTracePreparationError(error) || error instanceof CancelledError)
+    return { kind: "stopped", label: "traceLabels.listPreparationDelayed" }
+  if (isTracePreparationFailed(error))
+    return { kind: "error", label: "traceLabels.listPreparationFailed" }
+  if (error instanceof ApiBusinessError && Number(error.code) === 3037)
+    return { kind: "error", label: "traceLabels.listBusy" }
+  return null
 }
 
 type NativeTracePageProps = TracePageContext & {
@@ -573,6 +627,8 @@ export default function NativeTracePage({
   const listWindow: TraceListWindow = [fromTimestamp, toTimestamp, refreshTick]
   const timeSelectionKey = listRefresh?.timeSelectionKey ?? pageTimeKey
   const readId = useId()
+  // Include the active view in both keys to detach from pending requests
+  // and retries when switching tabs, even with identical filters.
   const buildTraceQueryKey = (
     searchValue: TraceSearchValue,
     targetPage: number
@@ -598,6 +654,7 @@ export default function NativeTracePage({
       listFilters.minSpanCount,
       listFilters.minTotalTokens,
       readId,
+      view,
       listWindow,
     ] as const
 
@@ -626,6 +683,7 @@ export default function NativeTracePage({
       listFilters.minTraceCount,
       listFilters.minTotalTokens,
       readId,
+      view,
       listWindow,
     ] as const
 
@@ -657,6 +715,7 @@ export default function NativeTracePage({
     data: sessionsData,
     isLoading: sessionQueryLoading,
     isError: sessionsError,
+    error: sessionsQueryError,
     refetch: refetchSessions,
     fetchStatus: sessionFetchStatus,
     dataUpdatedAt: sessionReadAt,
@@ -712,6 +771,7 @@ export default function NativeTracePage({
     staleTime: 0,
     gcTime: 0,
     refetchOnWindowFocus: false,
+    refetchOnReconnect: ({ state }) => !nativeListNotice(state.error),
   })
 
   const {
@@ -719,6 +779,8 @@ export default function NativeTracePage({
     isLoading: traceQueryLoading,
     isError: tracesError,
     error: tracesQueryError,
+    failureReason: tracesFailureReason,
+    failureCount: traceFailureCount,
     refetch: refetchTraces,
     fetchStatus: traceFetchStatus,
     dataUpdatedAt: traceReadAt,
@@ -757,19 +819,56 @@ export default function NativeTracePage({
     staleTime: 0,
     gcTime: 0,
     refetchOnWindowFocus: false,
+    refetchOnReconnect: ({ state }) =>
+      !nativeListNotice(state.error) && !isTraceCapacityError(state.error),
     retry: (failureCount, error) =>
-      !isTraceCapacityError(error) && failureCount < 1,
+      isTracePreparationError(error)
+        ? failureCount < 15 &&
+          preparationDelay(failureCount, error) <= MAX_PREPARATION_DELAY
+        : !isTraceCapacityError(error) &&
+          !isTracePreparationFailed(error) &&
+          failureCount < 1,
+    retryDelay: (attempt, error) => {
+      if (isTracePreparationError(error))
+        return preparationDelay(attempt, error)
+      const configured =
+        queryClient.getQueryDefaults(traceQueryKey).retryDelay ??
+        queryClient.getDefaultOptions().queries?.retryDelay
+      return typeof configured === "function"
+        ? configured(attempt, error)
+        : (configured ?? Math.min(1_000 * 2 ** attempt, 30_000))
+    },
   })
   const sessionsLoading =
-    sessionQueryLoading || sessionFetchStatus === "fetching"
-  const isLoading = traceQueryLoading || traceFetchStatus === "fetching"
+    sessionQueryLoading ||
+    sessionFetchStatus === "fetching" ||
+    sessionFetchStatus === "paused"
+  const isLoading =
+    traceQueryLoading ||
+    traceFetchStatus === "fetching" ||
+    traceFetchStatus === "paused"
+  const traceCapacityExceeded = isTraceCapacityError(tracesQueryError)
+  const activeListKey = view === "trace" ? traceQueryKey : sessionQueryKey
+  const refetchList = view === "trace" ? refetchTraces : refetchSessions
+  const activeListError = view === "trace" ? tracesError : sessionsError
+  const notice =
+    view === "trace"
+      ? nativeListNotice(
+          tracesFailureReason ?? tracesQueryError,
+          traceFetchStatus,
+          traceFailureCount
+        )
+      : nativeListNotice(sessionsQueryError, sessionFetchStatus)
 
   useTraceListRefresh({
     refresh: listRefresh,
-    queryKey: view === "trace" ? traceQueryKey : sessionQueryKey,
+    queryKey: activeListKey,
     fetchStatus: view === "trace" ? traceFetchStatus : sessionFetchStatus,
     localSort: view === "trace" ? `${sortField}.${sortOrder}` : undefined,
     enabled: listEnabled,
+    suspendTimer:
+      activeListError &&
+      (!!notice || (view === "trace" && traceCapacityExceeded)),
   })
 
   const submitContentSearch = (value: TraceSearchValue): Promise<void> => {
@@ -799,11 +898,17 @@ export default function NativeTracePage({
         const state = queryClient.getQueryState(targetQueryKey)
         if (!state) return
 
-        if (state.fetchStatus === "fetching") {
+        // Once background preparation starts, the page owns the wait. Let
+        // the user see its status, change filters or stop waiting immediately.
+        const waiting =
+          state.fetchStatus === "paused" ||
+          (view === "trace" &&
+            isTracePreparationError(state.fetchFailureReason))
+        if (state.fetchStatus === "fetching" && !waiting) {
           sawFetching = true
           return
         }
-        if (!sawFetching || state.fetchStatus !== "idle") return
+        if (!waiting && (!sawFetching || state.fetchStatus !== "idle")) return
 
         unsubscribe()
         if (
@@ -838,7 +943,6 @@ export default function NativeTracePage({
       setPage(1)
 
       if (reusingCurrentQuery) {
-        const refetchList = view === "session" ? refetchSessions : refetchTraces
         void refetchList({ cancelRefetch: false })
       }
     })
@@ -882,9 +986,9 @@ export default function NativeTracePage({
     []
   )
 
-  const tracesResp = (
-    tracesError || traceFetchStatus === "fetching" ? undefined : data?.data
-  ) as NativeTraceListResponse | undefined
+  const tracesResp = (tracesError || isLoading ? undefined : data?.data) as
+    | NativeTraceListResponse
+    | undefined
   const facets: TraceFacets | undefined = tracesResp?.facets ?? undefined
   const needsEnvironmentFacets =
     tracesResp?.meta.environmentFacetsComplete === false
@@ -929,9 +1033,7 @@ export default function NativeTracePage({
   // Session-level facets: from session list response
   const sessionFacets = useMemo(() => {
     const resp =
-      sessionsError || sessionFetchStatus === "fetching"
-        ? undefined
-        : sessionsData?.data
+      sessionsError || sessionsLoading ? undefined : sessionsData?.data
     return (
       resp?.facets ?? {
         env: undefined,
@@ -940,7 +1042,7 @@ export default function NativeTracePage({
         tags: undefined,
       }
     )
-  }, [sessionsData?.data, sessionsError, sessionFetchStatus])
+  }, [sessionsData?.data, sessionsError, sessionsLoading])
 
   const response = tracesResp ?? null
   const rawTraces = useMemo<NativeTraceListItem[]>(
@@ -1033,9 +1135,7 @@ export default function NativeTracePage({
   )
 
   const sessionResponse =
-    sessionsError || sessionFetchStatus === "fetching"
-      ? null
-      : (sessionsData?.data ?? null)
+    sessionsError || sessionsLoading ? null : (sessionsData?.data ?? null)
   const rawSessions = useMemo<NativeSessionListItem[]>(
     () => sessionResponse?.data ?? [],
     [sessionResponse]
@@ -1193,7 +1293,6 @@ export default function NativeTracePage({
     ["total_tokens", "traceLabels.usage"],
     ["duration_ms", "traceFilters.duration"],
   ] as const
-  const traceCapacityExceeded = isTraceCapacityError(tracesQueryError)
   const tokenSortCapacityExceeded =
     traceCapacityExceeded && sortField === "total_tokens"
 
@@ -1212,7 +1311,6 @@ export default function NativeTracePage({
 
   const activeMeta = view === "trace" ? meta : sessionMeta
   const activeListLoading = view === "trace" ? isLoading : sessionsLoading
-  const activeListError = view === "trace" ? tracesError : sessionsError
   const activeRowCount = view === "trace" ? traces.length : sessions.length
   // Same-selection placeholder data retains pagination metadata only.
   const hasPaginationMeta =
@@ -1484,7 +1582,8 @@ export default function NativeTracePage({
                     error={
                       !!tracesError &&
                       !hasActiveContentSearch &&
-                      !traceCapacityExceeded
+                      !traceCapacityExceeded &&
+                      !notice
                     }
                     onRetry={() => void refetchTraces()}
                     filters={listFilters}
@@ -1560,7 +1659,7 @@ export default function NativeTracePage({
                       ),
                     }}
                     loading={sessionsLoading}
-                    error={sessionsError}
+                    error={sessionsError && !notice}
                     onRetry={() => void refetchSessions()}
                     filters={listFilters}
                     sessionMetrics
@@ -1612,6 +1711,50 @@ export default function NativeTracePage({
               >
                 {t("traceFilters.clearAll")}
               </Button>
+            </div>
+          ) : notice ? (
+            <div className="flex flex-col items-center gap-3 py-16 text-center">
+              {notice.kind === "waiting" ? (
+                <LoaderCircle
+                  className="size-5 text-muted-foreground motion-safe:animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Info
+                  className="size-5 text-muted-foreground"
+                  aria-hidden="true"
+                />
+              )}
+              <p
+                role={notice.kind === "error" ? "alert" : "status"}
+                className="max-w-xl text-sm text-muted-foreground"
+              >
+                {t(notice.label)}
+              </p>
+              {notice.kind === "waiting" ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    void queryClient.cancelQueries(
+                      { queryKey: activeListKey, exact: true },
+                      // Show the stopped state instead of reverting to a
+                      // placeholder page or a previous successful result.
+                      { revert: false }
+                    )
+                  }
+                >
+                  {t("traceLabels.stopWaiting")}
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void refetchList()}
+                >
+                  {t("common.retry")}
+                </Button>
+              )}
             </div>
           ) : view === "trace" ? (
             tracesError ? (

@@ -6,7 +6,7 @@ This reference applies to matching AI Vision and SigNoz source builds containing
 
 | Process | Setting | Default | Effect |
 |---|---|---|---|
-| AI Vision backend | `AIVISION_QUERY_MODE` | `auto` | `auto` uses verified indexed pages, then a complete hybrid/raw snapshot when needed. `raw` bypasses derived summaries for Trace lists, canonical Session lists and their facets. Filters retain the same meaning. |
+| AI Vision backend | `AIVISION_QUERY_MODE` | `auto` | `auto` uses verified indexed pages; ordinary Trace lists fall back to background-prepared summary pages. Session and metrics reads retain complete hybrid/raw recovery. `raw` bypasses derived summaries for Trace lists, canonical Session lists and their facets. Filters retain the same meaning. |
 | SigNoz | `SIGNOZ_AIVISION_PROJECTION_MAINTENANCE_ENABLED` | `true` | `false` durably suspends derived maintenance and serving across instances before untracked raw writes. Returning the process setting to `true` does not clear that suspension; explicit recovery is required. |
 
 Environment changes require restarting the affected process. The Docker image blueprint, source blueprint and Kubernetes manifests forward both controls. Bounded list previews, batched Session summaries and Token query acceleration are standard implementation paths; they have no separate switches. Retired Trace/Session `legacy`/`shadow`/`prefer` and individual SQL strategy variables no longer select runtime behavior.
@@ -39,9 +39,15 @@ Clean summaries in the dedicated metrics window exclude message bodies and IO pr
 
 The additional facts keep the existing canonical/price projection context, so ready Trace and Session pages stay eligible during backfill. Matching data planes accept the worker's optional `required_supplement` predicate and refresh summaries missing the requested facts in bounded batches. Populating this JSON supplement does not require a table migration or switch; the optional typed statistics schema below is migrated separately. `supplementSupported=false` in worker output identifies an older data plane: ordinary dirty maintenance continues, but historical facts are not proactively added until the data plane is upgraded. During catch-up, dashboards missing facts select a complete raw snapshot; authentication, transport and malformed data remain errors. `AIVISION_QUERY_MODE=raw` also bypasses the compact dashboard path. Existing deployment aliases and the two emergency controls are unchanged.
 
-A ready page uses SQL grouping/filtering over canonical summaries. A dirty, unprojectable or boundary-crossing Trace does not require fetching every Trace separately. The fallback reads trustworthy summaries and the remaining authorized raw spans in one repeatable-read transaction. Python applies the same canonical semantics to the merged window. Raw mode reads the complete authorized window without consulting projections. Recovery preflights summary bytes and selects the complete raw window in the same transaction if summary transport exceeds the response budget. It retains the same limits and fails explicitly if raw recovery also exceeds them.
+Ordinary Trace lists read only a SQL page of canonical summaries and bounded IO previews. If an indexed page cannot answer the query, the foreground registers a preparation for the frozen authorized scope, time window, predicates, ordering and price context. Page number, page size and the selected summary columns share the same job. Each caller still receives its own selected fields and the bounded preview. A background worker reuses eligible clean projections or reads bounded per-Trace source pages, evaluates complete-content predicates, then publishes only bounded rows. It never sends the whole raw window to the list request.
 
-The recovery contract supports at most 50,000 Traces and 500,000 raw Spans, with 512 MiB of selected source fields, 16 MiB per Span, and a 256 MiB compact response. Duplicated transport copies are removed without truncating canonical IO or attributes; rows are checked while streaming. An exceeded resource bound fails explicitly and asks for a narrower range. It never returns a truncated successful list. This covers the 30,000-Trace test window underlying 10,000 Sessions; it is not an unbounded scan or a production latency guarantee. Older data planes lacking the snapshot capability retain their existing bounded compatibility path.
+A single nonempty scene equality can use the index of all scenes, including child Spans. For input/output keyword searches the worker accepts a literal match or miss only from a complete content index covering the entire Trace inside the window. Matching uses the stored lowercase text, including content beyond the preview. A model filter can reuse a single Span with a known model. Multiple Spans, missing proof, partial windows or stale projections retain source verification as appropriate.
+
+The managed worker starts one batch per route, runs regular projection maintenance, then rotates among routes that finished a full batch during the remaining discovery interval. Each batch has at most 25 candidates. At the default settings the worker starts extra batches for up to two seconds and processes at most 500 preparation candidates per route per iteration. An in-flight batch can finish later. Short batches, conflicts and failures stop extra work for that route. `--once` retains a single preparation batch per route. Unmatched rows keep only identity, revision and eligibility for progress and counts after validation.
+
+Before serving a prepared page, SigNoz verifies candidate membership, each source revision and the maintenance generation in one repeatable-read transaction. Counts, facets, ordering and the selected page use that verified set; changed sources invalidate only the affected prepared rows. No partially prepared result is returned. The initial request can report that preparation is in progress. Complete Trace details and selected IO load through their existing endpoints when requested.
+
+This requires both matching backends and the managed projection worker. A standalone source web server must also run `maintain_trace_read_model`. An older data backend or suspended maintenance produces an explicit failure, not a raw foreground fallback. `raw` mode, diagnosis/input-evidence requests and explicit Session member reads retain their existing bounded contracts. Ordinary summary lists accept the standard typed fields; full IO field selection and untyped dynamic attribute selection/filtering/ordering return `3027`. Use detail/IO endpoints for complete content and explicit raw mode for dynamic predicates.
 
 Ready Session pages retain limits of 50 Sessions, 5,000 selected Traces and 16 MiB. Exceeding these ready-page bounds selects complete snapshot recovery. List previews contain at most 1,024 Unicode characters per serialized IO field; content search and detail/export use the complete recorded canonical content.
 
@@ -81,6 +87,7 @@ Total Token thresholds, including zero, require known billable usage. Missing us
 | `meta.queryMode=hybrid_snapshot` | Complete snapshot combines clean summaries and raw data. |
 | `meta.queryMode=raw_snapshot` | Complete snapshot uses raw Spans. |
 | `meta.queryMode=streamed_session_recovery` | An automatic canonical Session read exceeded the ordinary window response budget and recovered from a bounded stream of complete Traces. |
+| `meta.queryMode=prepared_summary` | A verified page of background-prepared summaries (`queryContract=native-trace-list-prepared-v1`, `singleSnapshot=true`); original content was evaluated in the background. |
 | `meta.queryMode=selected_trace_batches` | Explicit `purpose=session_members` recovery assembled from bounded `trace_id` chunks (`queryContract=native-session-member-traces-v1`, `singleSnapshot=false`). |
 | `meta.sessionPageSummaryStrategy=batch` | Standard bounded Session summary batch. |
 | `meta.sessionTokenQueryStrategy=generated_columns` | Verified standard stored Token values. |
@@ -89,6 +96,39 @@ Total Token thresholds, including zero, require known billable usage. Missing us
 Counts, filters, facets and ordering inside a generic single-snapshot response share one storage snapshot. Explicit `purpose=session_members` batch recovery reads bounded member chunks independently (`singleSnapshot=false`) and never reports `queryMode=storage`. Separate requests can observe later completed revisions. Authentication failures, malformed successful responses and transport failures remain visible errors.
 
 Streaming Session recovery requires a SigNoz data backend that supports `GET /api/v1/ai-vision/traces/read-model/sessions/recovery`. This path is used only after a capacity error in `auto` mode. It retains the original bounds and scope in one repeatable-read transaction. For known Session IDs, the storage engine selects candidate Traces using the supported Session attributes and each candidate's full span set. The application computes exact membership and validates the final record before returning results. Response-size, span, trace and deadline limits still apply. Older data backends retain the original capacity response, so upgrade the data backend to enable recovery.
+
+### Ordinary-list limits and states
+
+These are query protections, not ingestion or retention quotas. **1 MiB = 1,048,576 bytes.** They describe matching source builds; the current deployment lock must be updated separately after the companion SigNoz change is published.
+
+| Guard | Value | Boundary |
+| --- | --- | --- |
+| Returned page | 1–200 rows; API default 50, browser default 20 | Both ready and prepared ordinary lists |
+| IO preview | 1,024 Unicode characters per serialized field | Display only; complete-content predicates execute before truncation |
+| Prepared row | 64 KiB encoded publication envelope; 2,048-byte binary sort key | JSON escaping counts; arbitrary raw attributes and complete IO are excluded |
+| Query specification | 64 KiB | Bound query registration; not a raw telemetry allowance |
+| Prepared candidates | 50,000 physical candidate Traces per job | Authorized source timestamp overlap, before canonical Agent/content filtering |
+| Prepared cache | 256 MiB encoded row envelopes per job; 8 cached jobs per organization/Space | Logical payload, not total disk size; completed/expired jobs may be evicted for a new query. Eight active preparations cause busy rejection |
+| Preparation lifecycle | 15-minute idle expiry; 120-second worker lease | New row publication renews idle expiry. Expired unfinished results remain eligible for retry-tombstone retention for one hour unless evicted; cleanup runs on registration, not a timer; page reads do not extend a lease |
+| Background batch | At most 25 candidates | Reusable content at most 2 MiB per projection and below 16 MiB per batch; otherwise use bounded per-Trace source reads |
+| Background source | 2 MiB source page, 1,280 KiB fragment budget, 128 Spans/page; 128 MiB complete Trace; 32 MiB raw Span; 100,000 Spans/Trace | Existing source-reader protections; a single oversized Trace can still fail preparation. These are not whole-window byte caps |
+| Prepared page | 16 MiB encoded response, including metadata/facets | A large facet set or bounded rows can still hit the limit; this producer terminal state maps to public HTTP 409 / `3040` (`preparation_page_payload_limit`), not direct `3036` |
+| Django upstream JSON / request | Default 32 MiB per response / 64 MiB cumulative request | `AIVISION_TRACE_RESPONSE_MAX_BYTES` / `AIVISION_TRACE_REQUEST_MAX_BYTES`; `AIVISION_TRACE_PROJECTION_MAX_BYTES` defaults to 192 MiB per background source batch (one Trace here), counting decoded upstream JSON/base64/framing; resets between Traces and never overrides an existing HTTP budget |
+| Foreground admission | Default 2 active queries per Python process (`AIVISION_TRACE_QUERY_CONCURRENCY`); fixed 2 participating reads per SigNoz process | Shared pools across requests/tenants, not cluster-wide quotas or requests per second; busy requests are rejected without queueing |
+| Deadline / range | Default 30-second storage query; prepared fallback range `min(configured range, 31 days)` | Ready indexed pages retain the configured range (default 93 days). Client connection/read inactivity timeout is 30 seconds; preparation is multiple bounded requests, not one 30-second operation |
+
+The old complete-window limits (24 MiB encoded response, 512 MiB source footprint and 16 MiB source Span) are no longer the ordinary foreground fallback contract. Pagination now bounds transferred rows and previews; it does not make exact filtering/counting over arbitrary data free. Background work still has candidate, per-Trace, cache and time bounds. Byte limits do not bound process RSS, and a page below these limits is not a latency guarantee.
+
+| Public result | Meaning / client behavior |
+| --- | --- |
+| Success | Complete page, exact counts/facets, bounded previews; no detail read needed to render the list |
+| HTTP 503 / `3039`, `Retry-After: 2` | The browser keeps the same query and waits 2, 2, 4, 6, 8, then 10 seconds between checks. At most 15 retries add 122 seconds of scheduled delay by default, plus request and suspension time. A longer integer server minimum is respected up to 10 seconds. Beyond that, use manual Retry. Stop waiting ends polling on this page. The shared background job continues |
+| HTTP 409 / `3040` | Preparation cannot complete, with a reason such as unavailable capability, source bound or expiry; no automatic retry and no partial page |
+| HTTP 413 / `3036` | Direct request/response byte protection; no partial successful page |
+| HTTP 429 / `3037` | Query/preparation admission busy; `Retry-After: 1` and one ordinary UI retry before manual Retry |
+| `3035` | Invalid scope, revision, count or completion contract; never treated as an empty list |
+
+Full-content matches can occur beyond the displayed preview. A matching list row does not imply the searched text is visible in its 1,024-character preview. Refreshing a changing source can return preparation pending again; prepared rows are reusable cache, not an immutable historical snapshot across requests. See the [paired large-Trace/window validation](../../testing/trace-list-capacity-20261211.md) for measured page bytes, foreground/background memory, stress results and explicit unverified scope.
 
 ## Recovery order
 

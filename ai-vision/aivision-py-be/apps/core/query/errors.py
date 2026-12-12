@@ -104,3 +104,20 @@ class AgentQueryBusyError(AgentQueryError):
     http_status = 429
     type_str = "AGENT_QUERY_BUSY"
     default_message = "Query capacity is busy; retry shortly"
+
+
+class AgentQueryPreparingError(AgentQueryError):
+    http_status = 503
+    type_str = "AGENT_QUERY_PREPARING"
+    default_message = "Trace summaries are being prepared"
+
+    def to_response(self):
+        response = super().to_response()
+        response['Retry-After'] = '2'
+        return response
+
+
+class AgentQueryPreparationFailedError(AgentQueryError):
+    http_status = 409
+    type_str = "AGENT_QUERY_PREPARATION_FAILED"
+    default_message = "Trace summaries could not be prepared"

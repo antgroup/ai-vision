@@ -105,12 +105,14 @@ export function useTraceListRefresh({
   fetchStatus,
   localSort,
   enabled,
+  suspendTimer = false,
 }: {
   refresh?: TraceListRefresh
   queryKey: QueryKey
   fetchStatus: FetchStatus
   localSort?: string
   enabled: boolean
+  suspendTimer?: boolean
 }) {
   const queryClient = useQueryClient()
   const selection = JSON.stringify([traceListSelection(queryKey), localSort])
@@ -137,6 +139,9 @@ export function useTraceListRefresh({
     }
 
     if (!enabled || !sameSelection) return
+    // Stop also supersedes any refresh queued before the stop. A new
+    // explicit refresh can still admit a new window.
+    if (suspendTimer && !manual) return
     const pendingManual = manual || previous.pendingManual
     if (!timer && !pendingManual) return
     // The cache may have started a fetch since the observer rendered.
@@ -150,5 +155,13 @@ export function useTraceListRefresh({
       return
     }
     admit()
-  }, [enabled, fetchStatus, queryClient, queryKey, refresh, selection])
+  }, [
+    enabled,
+    fetchStatus,
+    queryClient,
+    queryKey,
+    refresh,
+    selection,
+    suspendTimer,
+  ])
 }

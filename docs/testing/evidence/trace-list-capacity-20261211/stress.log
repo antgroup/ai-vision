@@ -1,0 +1,14 @@
+=== RUN   TestOceanBaseLargeTraceListRecovery
+    trace_recovery_integration_test.go:124: recovery HTTP requests: 643
+    trace_recovery_integration_test.go:125: 40 Traces / 1261 Spans / 5 Sessions; largest encoded attributes 23.55 MiB
+        INFO 2026-12-11 22:34:29,716 cache [trace_id=- span_id=-] Cache signals connected for: ['AgentTypeConfig', 'DataSource', 'AgentDashboardPanel'] (initial version=0)
+        {"limit": 20, "total": 40, "rows": 20, "responseBytes": 27985, "seconds": 0.651}
+        {"limit": 5, "total": 40, "rows": 5, "responseBytes": 7569, "seconds": 0.568}
+        global Token ordering, filtering and facets: passed
+        {"phase": "steady-2-workers", "requests": 600, "success": 600, "busy3037": 0, "elapsedSeconds": 191.316, "successfulQps": 3.136, "p50Seconds": 0.638, "p95Seconds": 0.687, "maxSeconds": 0.763, "pythonPeakRssMiB": 196.7}
+        {"phase": "application-burst-8-workers", "requests": 40, "success": 10, "busy3037": 30, "elapsedSeconds": 3.417, "successfulQps": 2.927, "p50Seconds": 0.673, "p95Seconds": 0.717, "maxSeconds": 0.717, "pythonPeakRssMiB": 198.5}
+        {"phase": "storage-burst-8-workers", "requests": 24, "success": 6, "busy3037": 18, "elapsedSeconds": 0.682, "successfulQps": 8.8, "p50Seconds": 0.223, "p95Seconds": 0.234, "maxSeconds": 0.234, "pythonPeakRssMiB": 198.8}
+        {"phase": "after-overload-2-workers", "requests": 6, "success": 6, "busy3037": 0, "elapsedSeconds": 1.905, "successfulQps": 3.15, "p50Seconds": 0.636, "p95Seconds": 0.654, "maxSeconds": 0.654, "pythonPeakRssMiB": 198.8}
+--- PASS: TestOceanBaseLargeTraceListRecovery (208.52s)
+PASS
+ok  	github.com/SigNoz/signoz/pkg/modules/aivision	209.049s

@@ -1,0 +1,25 @@
+(node:12913) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+
+Running 8 tests using 2 workers
+
+(node:13016) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:13015) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:13016) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(node:13016) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:13015) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(node:13015) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  1 tests/e2e/nativeTraceCapacityRecovery.spec.ts:18:3 › recovered Trace list and separate capacity protections (en-US) (4.0s)
+  ✓  2 tests/e2e/nativeTraceCapacityRecovery.spec.ts:18:3 › recovered Trace list and separate capacity protections (zh-CN) (4.5s)
+  ✓  3 tests/e2e/nativeTracePreparation.spec.ts:103:3 › preparing list becomes a bounded preview page; details load on demand (en-US) (1.7s)
+  ✓  4 tests/e2e/nativeTracePreparation.spec.ts:103:3 › preparing list becomes a bounded preview page; details load on demand (zh-CN) (1.8s)
+  ✓  5 tests/e2e/nativeTracePreparation.spec.ts:103:3 › preparing list becomes a bounded preview page; details load on demand (ja-JP) (1.7s)
+  ✓  7 tests/e2e/nativeTracePreparation.spec.ts:185:1 › changing the Trace filter cancels pending preparation retries (1.4s)
+  ✓  6 tests/e2e/nativeTracePreparation.spec.ts:147:1 › preparation retries stop, terminal failures do not auto-retry, and manual retry succeeds (3.1s)
+  ✓  8 tests/e2e/nativeTracePreparation.spec.ts:208:1 › prepared pagination and filter changes retain scope and discard an in-flight older list (1.6s)
+
+  8 passed (11.8s)
