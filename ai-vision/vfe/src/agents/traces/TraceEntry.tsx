@@ -25,6 +25,7 @@ import { useQuery } from "@tanstack/react-query"
 import { toast } from "sonner"
 
 import { OriginalTraceDestination } from "@/components/diagnose/OriginalTraceDestination"
+import { RunScope } from "@/components/traces/assistant/RunScope"
 import { Button } from "@/components/ui/button"
 import { Hint } from "@/components/error/Hint"
 import { SpaceAgentGuard } from "@/components/error/SpaceAgentGuard"
@@ -604,24 +605,30 @@ function TraceContent() {
   ) : null
 
   return (
-    <div className="flex min-w-0 flex-col overflow-x-clip">
-      <Suspense fallback={<TraceLoadingFallback />}>
-        {source === "signoz" ? (
-          <NativeTracePage
-            key={`${spaceId}:${agentProduct}:${currentAgent?.uuid ?? ""}:${source}`}
-            {...tracePageProps}
-            sourceSystem="signoz"
-            demoCost={isOnboardingDemoAgent(currentAgent)}
-            sourceToggle={sourceToggle}
-          />
-        ) : (
-          <LfTracePage
-            key={`${spaceId}:${agentProduct}:${currentAgent?.uuid ?? ""}:langfuse`}
-            {...tracePageProps}
-            sourceToggle={sourceToggle}
-          />
-        )}
-      </Suspense>
-    </div>
+    <RunScope
+      agentUuid={currentAgent?.uuid}
+      source={source}
+      key={JSON.stringify([agentProduct, currentAgent?.uuid, source])}
+    >
+      <div className="h-full min-w-0 overflow-x-clip">
+        <Suspense fallback={<TraceLoadingFallback />}>
+          {source === "signoz" ? (
+            <NativeTracePage
+              key={`${spaceId}:${agentProduct}:${currentAgent?.uuid ?? ""}:${source}`}
+              {...tracePageProps}
+              sourceSystem="signoz"
+              demoCost={isOnboardingDemoAgent(currentAgent)}
+              sourceToggle={sourceToggle}
+            />
+          ) : (
+            <LfTracePage
+              key={`${spaceId}:${agentProduct}:${currentAgent?.uuid ?? ""}:langfuse`}
+              {...tracePageProps}
+              sourceToggle={sourceToggle}
+            />
+          )}
+        </Suspense>
+      </div>
+    </RunScope>
   )
 }

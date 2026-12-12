@@ -1,0 +1,255 @@
+import { formatDurationMs } from "../../traces-otel/format.ts"
+import {
+  callFailures,
+  localTopic,
+  requestedCallType,
+  requestedMedia,
+  type Analysis,
+  type Scope,
+  type Topic,
+} from "./analysis.ts"
+import type { Answer } from "./answers"
+import type { EvidenceRow } from "./evidence"
+
+type Translate = (key: string, values?: Record<string, unknown>) => string
+
+function localAnswer(
+  topic: Topic | null,
+  stats: Analysis,
+  scope: Scope,
+  total: number,
+  t: Translate
+) {
+  const summary = stats.summary
+  const duration = summary.duration_count
+    ? t("traceAssistant.duration", {
+        measured: summary.duration_count,
+        total,
+        p95: formatDurationMs(summary.duration_p95_ms),
+        mean: formatDurationMs(stats.meanMs),
+      })
+    : t("traceAssistant.noDuration")
+  const errors = summary.status_count
+    ? t("traceAssistant.failures", {
+        measured: summary.status_count,
+        total,
+        errors: summary.error_count,
+      })
+    : t("traceAssistant.noStatus")
+  switch (topic) {
+    case "latency":
+      return duration
+    case "errors":
+      return errors
+    case "tokens":
+      return summary.tokens_count
+        ? t("traceAssistant.usage", { measured: summary.tokens_count, total })
+        : t("traceAssistant.noUsage")
+    case "sequence":
+      return stats.timed
+        ? t(
+            scope === "session"
+              ? "traceAssistant.sessionTimeline"
+              : "traceAssistant.timeline",
+            {
+              measured: stats.timed,
+              total,
+              shown: stats.sequence.length,
+            }
+          )
+        : t("traceAssistant.noTime")
+    case "skills":
+    case "media":
+      return t("traceAssistant." + topic, {
+        matched: topic === "skills" ? summary.skill_count : summary.media_count,
+        total,
+      })
+    case "recovery":
+      return stats.recovery.length
+        ? t("traceAssistant.recovery", {
+            failed: stats.recovery[0],
+            later: stats.recovery[1],
+          })
+        : t("traceAssistant.noRecovery")
+    case "compare":
+      return stats.okMeasured && stats.errorMeasured
+        ? t("traceAssistant.comparison", {
+            ok: stats.okMeasured,
+            failed: stats.errorMeasured,
+            okMean: formatDurationMs(stats.okMean),
+            failedMean: formatDurationMs(stats.errorMean),
+          })
+        : t("traceAssistant.noComparison")
+    case "overview":
+      return [duration, errors].join("\n")
+    default:
+      return t("traceAssistant.unsupported")
+  }
+}
+
+// Only resolve a follow-up to an unambiguous citation in this snapshot.
+// Ref numbers are local positions, never a database key or a span id.
+export function answerLocally({
+  question,
+  suggestion,
+  scope,
+  rows,
+  stats,
+  previous,
+  t,
+}: {
+  question: string
+  suggestion?: Topic
+  scope: Scope
+  rows: EvidenceRow[]
+  stats: Analysis
+  previous?: Answer
+  t: Translate
+}): Answer {
+  const topic = suggestion ?? localTopic(question, scope)
+  const callType =
+    !suggestion && topic === "errors" ? requestedCallType(question) : null
+  const asksWhy = /\bwhy\b|cause|原因|为什么|为何|なぜ|根因/i.test(question)
+  const missing = (key: string): Answer => ({
+    question,
+    text: t("traceAssistant." + key),
+    refs: [],
+    topic: null,
+    supported: false,
+  })
+  if (callType && scope !== "spans") return missing("rootStatus")
+  if (!suggestion) {
+    const pattern =
+      scope === "session"
+        ? /\[(\d+)\]|第\s*(\d+)\s*轮|\bturn\s*#?(\d+)|(\d+)\s*ターン目/gi
+        : /\[(\d+)\]/g
+    const explicit = new Set(
+      Array.from(question.matchAll(pattern), (match) =>
+        Number(match[1] ?? match[2] ?? match[3] ?? match[4])
+      )
+    )
+    const asksStatus = /状态|status|状態/i.test(question)
+    const followUp =
+      /它|这次调用|这一轮|这条记录|\bit\b|\bthat (call|turn|span)\b|その呼び出し|そのターン/i.test(
+        question
+      )
+    const metric =
+      topic === "latency" || topic === "tokens" || topic === "errors"
+    if (explicit.size > 1) return missing("singleRecord")
+    if (
+      explicit.size ||
+      (followUp &&
+        (metric || asksStatus || topic === "skills" || topic === "media"))
+    ) {
+      if (
+        !metric &&
+        (topic || (!asksStatus && !/详情|情况|detail|詳細/i.test(question)))
+      )
+        return missing("singleRecord")
+      if (!explicit.size && previous?.refs.length !== 1)
+        return missing("ambiguous")
+      const ref = explicit.values().next().value ?? previous!.refs[0]
+      const row = rows[ref - 1]
+      if (!row) return missing("unknownRef")
+      if (callType && row.callType !== callType)
+        return missing("callTypeMismatch")
+      const status = t("traceAssistant.status." + row.status)
+      const tokens =
+        row.tokens?.toLocaleString() ?? t("traceAssistant.unreported")
+      const duration =
+        row.durationMs === null
+          ? t("traceAssistant.unreported")
+          : formatDurationMs(row.durationMs)
+      const text =
+        t("traceAssistant.detail", { ref, status, tokens, duration }) +
+        (asksWhy ? "\n" + t("traceAssistant.causeLimit") : "")
+      const supported =
+        topic === "latency"
+          ? row.durationMs !== null
+          : topic === "tokens"
+            ? row.tokens !== null
+            : topic === "errors"
+              ? row.status !== "unknown"
+              : true
+      return {
+        question,
+        text,
+        topic: null,
+        refs: [ref],
+        supported:
+          supported && !asksWhy && (!asksStatus || row.status !== "unknown"),
+      }
+    }
+  }
+  if (!topic) return missing("unsupported")
+  if (callType) {
+    const { total, measured, errors, unknown, refs } = callFailures(
+      rows,
+      callType
+    )
+    const text = [
+      t(
+        callType === "tool"
+          ? "traceAssistant.toolFailures"
+          : "traceAssistant.modelFailures",
+        { total, measured, errors }
+      ),
+      unknown && t("traceAssistant.unknownCallTypes", { unknown }),
+      asksWhy && t("traceAssistant.causeLimit"),
+    ]
+      .filter(Boolean)
+      .join("\n")
+    return { question, text, topic, refs, supported: measured > 0 && !asksWhy }
+  }
+  const canCompare = !!stats.okMeasured && !!stats.errorMeasured
+  let refs = topic === "overview" ? [] : stats[topic]
+  if (topic === "compare" && !canCompare) refs = []
+  let text = localAnswer(topic, stats, scope, rows.length, t)
+  if (topic === "media" && !suggestion) {
+    const requested = requestedMedia(question)
+    if (requested.length) {
+      const hits = rows.flatMap((row, i) =>
+        row.media?.some((kind) => requested.includes(kind)) ? [i + 1] : []
+      )
+      refs = hits.slice(0, 5)
+      text = t("traceAssistant.mediaMatch", {
+        matched: hits.length,
+        kinds: requested
+          .map((kind) => t("traceAssistant.kinds." + kind))
+          .join(" / "),
+      })
+    }
+  }
+  if (asksWhy) text += "\n" + t("traceAssistant.causeLimit")
+  const supported =
+    topic === "overview"
+      ? !!(stats.summary.duration_count || stats.summary.status_count)
+      : topic === "errors"
+        ? !!stats.summary.status_count
+        : !!refs.length
+  return { question, text, topic, refs, supported: supported && !asksWhy }
+}
+
+export function topics(rows: EvidenceRow[], scope: Scope): Topic[] {
+  const available: Topic[] = []
+  const failure = rows.some((r) => r.status === "error")
+  if (failure) available.push("errors")
+  if (scope === "session" && rows.some((r) => r.startMs !== null))
+    available.push("sequence")
+  if (rows.some((row) => row.durationMs !== null)) available.push("latency")
+  if (rows.some((r) => r.skill)) available.push("skills")
+  if (rows.some((r) => r.media?.length)) available.push("media")
+  if (scope === "spans" && rows.some((r) => r.startMs !== null))
+    available.push("sequence")
+  if (rows.some((r) => r.tokens !== null)) available.push("tokens")
+  if (
+    rows.some((r) => r.status === "error" && r.durationMs !== null) &&
+    rows.some((r) => r.status === "ok" && r.durationMs !== null)
+  )
+    available.push("compare")
+  if (!failure && rows.some((r) => r.status === "ok")) available.push("errors")
+  if (scope === "session" && failure && rows.some((r) => r.status === "ok"))
+    available.push("recovery")
+  if (available.length < 3) available.push("overview")
+  return available
+}

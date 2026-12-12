@@ -318,6 +318,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "space_key": "1000/min",
         "external_api": "1000/min",
+        "ava_trace_write": "120/min",
         "local_register": "10/hour",
         "local_login": "10/min",
         "local_refresh": "30/min",

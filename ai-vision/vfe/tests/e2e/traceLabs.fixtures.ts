@@ -294,6 +294,12 @@ export async function mcpPage(
       })
     if (path === "/api/v1/platform/notify") return ok({})
     if (
+      method === "POST" &&
+      spacePermissions.includes("telemetry.trace.read") &&
+      path === "/api/v1/spaces/space-a/trace-assistant/project/traces"
+    )
+      return ok({ trace_id: request.postDataJSON().trace_id })
+    if (
       method === "GET" &&
       path === "/api/v1/spaces/space-a/model-pricing/exchange-rates"
     )

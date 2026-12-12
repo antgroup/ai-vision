@@ -84,6 +84,14 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     },
     "@/lib/api": { api: {}, ApiBusinessError: class extends Error {} },
     "@/contexts/UserContext": { useUser: () => ({ user: null }) },
+    "@/components/traces/assistant/RunScope": {
+      RunScope: ({ children }: { children: unknown }) => children,
+    },
+    "@/components/traces/assistant/TraceAssistant": {
+      TraceListWorkspace: "div",
+      TraceAssistantButton: "TraceAssistantButton",
+      TraceAssistant: "TraceAssistant",
+    },
     "@/components/diagnose/TraceDiagnosisDialog": {
       TraceDiagnosisDialog: "TraceDiagnosisDialog",
     },

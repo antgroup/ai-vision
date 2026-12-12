@@ -1,3 +1,8 @@
+import {
+  TraceAssistant,
+  TraceAssistantButton,
+  TraceListWorkspace,
+} from "@/components/traces/assistant/TraceAssistant"
 import { ReportedCost } from "@/features/model-pricing/ReportedCost"
 import { TracePagination } from "@/agents/traces/TracePagination"
 import { TRACE_COLUMN_LABEL_KEYS } from "@/components/traces/shared/labels"
@@ -372,6 +377,7 @@ export default function TracePage({
   // View state
   const [view, setView] = useState<TraceViewMode>(initialView)
   const [page, setPage] = useState(1)
+  const [assistantOpen, setAssistantOpen] = useState(false)
   const pageTimeKey = `${fromTimestamp}/${toTimestamp}`
   const [previousPageTimeKey, setPreviousPageTimeKey] = useState(pageTimeKey)
   if (previousPageTimeKey !== pageTimeKey) {
@@ -602,6 +608,34 @@ export default function TracePage({
     listWindow,
   ] as const
 
+  function loadTracePage(
+    range: { from: string; to: string },
+    signal: AbortSignal
+  ) {
+    const body: Record<string, unknown> = {
+      page,
+      limit,
+      from: range.from,
+      orderBy: serverOrderBy,
+    }
+    if (range.to) body.to = range.to
+    if (agentProduct) body.agent_product = agentProduct
+    if (agentUuid) body.agent_uuid = agentUuid
+    if (inputKeyword) body.input_keyword = inputKeyword
+    if (traceIdKeyword) body.trace_id = traceIdKeyword
+    if (view === "trace" && listFilters.env) body.env = listFilters.env
+    if (view === "trace" && listFilters.scene) body.scene = listFilters.scene
+    if (view === "trace" && listFilters.username)
+      body.username = listFilters.username
+    if (view === "trace" && listFilters.tags && listFilters.tags.length > 0)
+      body.tags = listFilters.tags
+    return api
+      .post<
+        ListResponse<TraceListResponse>
+      >(`/spaces/${spaceId}/lf/traces/list`, body, { signal })
+      .then(throwOnApiError)
+  }
+
   // Trace query
   const {
     data: tracesData,
@@ -609,38 +643,19 @@ export default function TracePage({
     isError: tracesError,
     refetch: refetchTraces,
     fetchStatus: traceFetchStatus,
+    dataUpdatedAt: traceUpdatedAt,
   } = useQuery<
     ListResponse<TraceListResponse> & { listWindow: TraceListWindow }
   >({
     queryKey: traceQueryKey,
     placeholderData: (previousData, previousQuery) =>
       keepTraceListPage(traceQueryKey, previousData, previousQuery?.queryKey),
-    queryFn: ({ signal }) => {
-      const body: Record<string, unknown> = {
-        page: page,
-        limit: limit,
-        from: fromTimestamp,
-        orderBy: serverOrderBy,
-      }
-      if (toTimestamp) body.to = toTimestamp
-      if (agentProduct) body.agent_product = agentProduct
-      if (agentUuid) body.agent_uuid = agentUuid
-      if (inputKeyword) body.input_keyword = inputKeyword
-      if (traceIdKeyword) body.trace_id = traceIdKeyword
-      if (view === "trace" && listFilters.env) body.env = listFilters.env
-      if (view === "trace" && listFilters.scene) body.scene = listFilters.scene
-      if (view === "trace" && listFilters.username)
-        body.username = listFilters.username
-      if (view === "trace" && listFilters.tags && listFilters.tags.length > 0)
-        body.tags = listFilters.tags
-      return api
-        .post<ListResponse<TraceListResponse>>(
-          `/spaces/${spaceId}/lf/traces/list`,
-          body,
-          { signal }
-        )
-        .then(throwOnApiError)
-        .then((response) => ({ ...response, listWindow }))
+    queryFn: async ({ signal }) => {
+      const response = await loadTracePage(
+        { from: fromTimestamp, to: toTimestamp },
+        signal
+      )
+      return { ...response, listWindow }
     },
     enabled: !!spaceId && view === "trace",
     refetchOnWindowFocus: false,
@@ -1103,8 +1118,76 @@ export default function TracePage({
       ? `${langfuseProjectUrl}/users/${encodeURIComponent(userUuid)}?dateRange=${encodeURIComponent(`${fromTimestamp}...${toTimestamp}`)}`
       : `${langfuseProjectUrl}/users/${encodeURIComponent(userUuid)}?tab=Sessions`
 
+  const openListTrace = (trace: LangfuseTrace) => {
+    const startMs = new Date(trace.timestamp).getTime()
+    const latencyMs =
+      typeof trace.latency === "number" && trace.latency > 0
+        ? trace.latency * 1000
+        : 0
+    detailNavigation.openFromList({
+      kind: "trace",
+      id: trace.id,
+    })
+    onTraceSelect?.(trace.id, startMs, startMs + latencyMs)
+  }
+
+  // Keep the visible order without using legacy hydration's inferred totals.
+  const assistantRows = useMemo(() => {
+    if (!assistantOpen || tracesError || traceFetchStatus === "fetching")
+      return []
+    const originals = new Map(rawTraces.map((item) => [item.id, item]))
+    return sortedTraces.map((item) => originals.get(item.id)!)
+  }, [assistantOpen, tracesError, traceFetchStatus, rawTraces, sortedTraces])
+
   return (
-    <div className="flex min-w-0 flex-col gap-4 overflow-hidden px-4 pt-3 pb-6">
+    <TraceListWorkspace
+      assistant={
+        assistantOpen &&
+        view === "trace" && (
+          <TraceAssistant
+            snapshotKey={JSON.stringify([
+              timeSelectionKey,
+              pageTimeKey,
+              refreshTick,
+              inputKeyword,
+              traceIdKeyword,
+              listFilters,
+              page,
+              limit,
+              sortField,
+              sortOrder,
+              traceUpdatedAt,
+            ])}
+            source="langfuseTraces"
+            items={assistantRows}
+            period={
+              // Langfuse's direct ID lookup bypasses the time filter.
+              !traceIdKeyword &&
+              traceFetchStatus === "idle" &&
+              !tracesError &&
+              traceMeta?.page === page &&
+              traceMeta.limit === limit
+                ? {
+                    source: "langfuse",
+                    from: fromTimestamp,
+                    to: toTimestamp,
+                    meta: traceMeta,
+                    load: loadTracePage,
+                  }
+                : undefined
+            }
+            spaceId={spaceId}
+            onClose={() => setAssistantOpen(false)}
+            onInspect={(id) => {
+              const trace = rawTraces.find((row) => row.id === id)
+              if (trace) openListTrace(trace)
+            }}
+          />
+        )
+      }
+      onDismiss={() => setAssistantOpen(false)}
+      className="flex min-w-0 flex-col gap-4 overflow-hidden px-4 pt-3 pb-6"
+    >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="max-w-full min-w-0 [overflow-wrap:anywhere]">
           <PageBreadcrumb
@@ -1149,6 +1232,12 @@ export default function TracePage({
               </Button>
             )}
           {sourceToggle}
+          {view === "trace" && (
+            <TraceAssistantButton
+              open={assistantOpen}
+              onClick={() => setAssistantOpen((v) => !v)}
+            />
+          )}
         </div>
       </div>
 
@@ -1501,23 +1590,7 @@ export default function TracePage({
                       {sortedTraces.map((trace) => (
                         <tr
                           key={trace.id}
-                          onClick={() => {
-                            const startMs = new Date(trace.timestamp).getTime()
-                            const latencyMs =
-                              typeof trace.latency === "number" &&
-                              trace.latency > 0
-                                ? trace.latency * 1000
-                                : 0
-                            detailNavigation.openFromList({
-                              kind: "trace",
-                              id: trace.id,
-                            })
-                            onTraceSelect?.(
-                              trace.id,
-                              startMs,
-                              startMs + latencyMs
-                            )
-                          }}
+                          onClick={() => openListTrace(trace)}
                           className={`cursor-pointer border-b border-border transition-colors hover:bg-accent ${
                             selectedTraceId === trace.id ? "bg-accent" : ""
                           }`}
@@ -1813,6 +1886,6 @@ export default function TracePage({
           })
         }}
       />
-    </div>
+    </TraceListWorkspace>
   )
 }

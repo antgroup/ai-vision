@@ -271,6 +271,7 @@ function loadPanel(family: "traces-lf" | "traces-otel") {
         createElement("button", { type: "button", onClick }, children as never),
     },
     "@/components/ui/input": { Input: () => null },
+    "@/components/traces/assistant/TraceAssistant": shells,
     "@/components/traces/shared/TraceUserInputSummary": shells,
     "@/components/traces/shared/TraceMediaSummary": shells,
     "@/features/model-pricing/ReportedCost": nativeUiHarness().load(

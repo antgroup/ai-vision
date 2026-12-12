@@ -221,6 +221,16 @@ export function getLegacyTraceDetailUsageSummary(
   }
 }
 
+/** Session rows can predate canonical usage. An explicit unknown in the
+ * current contract takes precedence over legacy fields, including zeroes. */
+export function getSessionTurnTokens(trace: NativeTraceListItem) {
+  if (trace.usage)
+    return getCanonicalTraceUsageSummary(trace)?.totalTokens ?? null
+  return measurementNumber(
+    trace.total_tokens ?? trace["attributes.gen_ai.usage.total_tokens"]
+  )
+}
+
 export function getTraceListUsageSummary(
   trace: NativeTraceListItem
 ): TraceUsageSummary {
