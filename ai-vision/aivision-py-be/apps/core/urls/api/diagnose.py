@@ -35,6 +35,7 @@ from apps.core.views import (
     RuleTrialView,
     TraceProjectionView,
 )
+from apps.core.views.agentlens_proxy import TraceAssistantView
 from apps.core.views.diagnosis_quick_run import (
     DiagnosisTraceHistoryView,
     DiagnosisRunOptionsView,
@@ -50,8 +51,31 @@ from apps.core.views.diagnosis_specialist import (
     SpecialistTrialView,
 )
 from apps.core.views.ingest_tokens import AgentLensIngestTokenView
+from apps.core.views.trace_assistant_runs import (
+    TraceAssistantRunDetailView,
+    TraceAssistantRunListView,
+)
+
+_ASSISTANT_RUNS = (
+    "v1/spaces/<str:space_id>/trace-assistant/agents/<str:agent_uuid>/<str:source>/runs"
+)
 
 urlpatterns = [
+    path(
+        _ASSISTANT_RUNS,
+        TraceAssistantRunListView.as_view(),
+        name="trace_assistant_runs",
+    ),
+    path(
+        f"{_ASSISTANT_RUNS}/<str:run_uuid>",
+        TraceAssistantRunDetailView.as_view(),
+        name="trace_assistant_run",
+    ),
+    path(
+        "v1/spaces/<str:space_id>/trace-assistant/ask",
+        TraceAssistantView.as_view(),
+        name="trace_assistant_ask",
+    ),
     path(
         "v1/spaces/<str:space_id>/diagnose/diagnosers/rule/input-preview",
         RuleInputPreviewView.as_view(),

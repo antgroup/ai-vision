@@ -1,4 +1,8 @@
 import {
+  TraceAssistant,
+  TraceAssistantButton,
+} from "@/components/traces/assistant/TraceAssistant"
+import {
   ApiBusinessError,
   isSpaceAccessDenied,
   throwOnApiError,
@@ -215,6 +219,7 @@ interface NativeTraceDetailProps {
   /** Labs MCP/decision APIs are reachable; public trace links must pass false. */
   labsApi?: boolean
   showHeaderActions?: boolean
+  allowAssistantExcerpts?: boolean
   shareBanner?: React.ReactNode
 }
 
@@ -348,6 +353,7 @@ export function NativeTraceDetail({
   traceData: externalTraceData,
   labsApi = true,
   showHeaderActions = true,
+  allowAssistantExcerpts = false,
   shareBanner,
 }: NativeTraceDetailProps) {
   const { t, i18n } = useTranslation()
@@ -376,6 +382,7 @@ export function NativeTraceDetail({
   const effectiveFormat = contentMode === "enhanced" ? "formatted" : formatMode
   const [copied, setCopied] = useState(false)
   const [globalCollapsed, setGlobalCollapsed] = useState(false)
+  const [assistantOpen, setAssistantOpen] = useState<boolean | null>(null)
   const [showTimingBars, setShowTimingBars] = useChainPreference(
     "trace-chain-timing-bars",
     false
@@ -416,6 +423,7 @@ export function NativeTraceDetail({
   )
   /* eslint-disable react-hooks/set-state-in-effect -- active conditions belong to the current trace, preferences do not */
   useEffect(() => {
+    setAssistantOpen(null)
     setFilters(createSpanFilters())
     setFiltersExpanded(false)
     setBranchSpanId(null)
@@ -739,6 +747,7 @@ export function NativeTraceDetail({
       setSelectedIO(undefined)
       setSelectedEventSource(null)
       setSelectedSpanId(spanId)
+      setAssistantOpen((open) => (open === null ? null : false))
       setCallListOpen(false)
     },
     [spanById, selectedSpanId]
@@ -1272,6 +1281,11 @@ export function NativeTraceDetail({
             )
             return
           }
+          if (assistantOpen) {
+            event.preventDefault()
+            setAssistantOpen(false)
+            return
+          }
           // Field-level Escape cancels editing before dismissing the trace.
           if (
             event.target instanceof Element &&
@@ -1471,6 +1485,19 @@ export function NativeTraceDetail({
                 )}
                 {showHeaderActions && (
                   <>
+                    {!externalTraceData && (
+                      <TraceAssistantButton
+                        open={!!assistantOpen}
+                        onClick={() => {
+                          setAssistantOpen((v) => !v)
+                          if (
+                            !assistantOpen &&
+                            window.matchMedia("(max-width: 1023px)").matches
+                          )
+                            setCallListOpen(false)
+                        }}
+                      />
+                    )}
                     {demoCost && <DemoExamplesButton />}
                     {onRunDiagnosis ? (
                       <Button
@@ -1942,7 +1969,40 @@ export function NativeTraceDetail({
                   </div>
                 }
               >
-                {renderRightPanel()}
+                {assistantOpen !== null &&
+                  !externalTraceData &&
+                  showHeaderActions && (
+                    <TraceAssistant
+                      hidden={!assistantOpen}
+                      masked={!allowAssistantExcerpts}
+                      preview={
+                        allowAssistantExcerpts
+                          ? traceDetail.semantics
+                          : undefined
+                      }
+                      key={JSON.stringify([
+                        traceId,
+                        sourceSystem,
+                        agentUuid,
+                        agentProduct,
+                        fromTimestamp,
+                        toTimestamp,
+                        dataUpdatedAt,
+                        traceDetail.view,
+                        preview.dataUpdatedAt,
+                      ])}
+                      source="nativeSpans"
+                      items={spans}
+                      spaceId={spaceId}
+                      onClose={() => setAssistantOpen(false)}
+                      onInspect={(id) => {
+                        setAssistantOpen(false)
+                        if (visibleSpanIds.has(id)) selectVisibleSpan(id)
+                        else revealSpan(id)
+                      }}
+                    />
+                  )}
+                {!assistantOpen && renderRightPanel()}
               </TraceDetailLayout>
             </div>
           </div>

@@ -1,0 +1,515 @@
+import { expect, test, type Page } from "@playwright/test"
+import {
+  mcpPage,
+  prepare,
+  publicTrace,
+  sharedTrace,
+  trace,
+  uiText,
+} from "./traceLabs.fixtures"
+
+// Run the real AVA browser engine. Only the platform APIs are fixtures.
+const traceUrl =
+  "/trace?spaceId=space-a&agent=Codex&from=2026-10-16T00:00:00Z&to=2026-10-16T01:00:00Z"
+
+test("local analysis ranks the current page and opens the failing call in its trace", async ({
+  page,
+}, info) => {
+  await prepare(page, "zh-CN")
+  const fixture = await mcpPage(page, { traceDetail: true, navigate: false })
+  const rows = [
+    ["Quick lookup", "查找配置文件", "找到 2 个文件", 150, 334],
+    ["Review changes", "检查本次变更", "发现 1 个问题", 3300, 3240],
+    ["Run tests", "运行单元测试", "测试超时", 4500, 682],
+    ["Plan edits", "制定修复计划", "列出 3 个步骤", 1200, 1250],
+    ["Read logs", "查看运行日志", "读取最近 10 条", 400, 472],
+    ["Summarize", "总结最近的提交", "共 3 次提交", 2250, 1930],
+    ["Read files", "读取项目说明", "已读取 README", 650, 185],
+    [
+      "MCP decision workflow",
+      trace.semantics!.input,
+      trace.semantics!.output,
+      6000,
+      15,
+    ],
+  ].map(([name, input, output, elapsed, tokens], i) => {
+    const start = Date.UTC(2026, 9, 16, 0, 7 - i)
+    return {
+      trace_id: i === 7 ? trace.traceId : "row-" + i,
+      name,
+      status_code: i === 2 ? 2 : 1,
+      usage: { total: tokens },
+      start_time_unix_nano: new Date(start).toISOString(),
+      end_time_unix_nano: new Date(start + Number(elapsed)).toISOString(),
+      ioPreview: {
+        input,
+        output,
+        inputTruncated: false,
+        outputTruncated: false,
+        rootObservationId: "root",
+        complete: true,
+        version: "native-trace-preview-v1",
+      },
+    }
+  })
+  await page.route("**/signoz/traces/list", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          data: rows,
+          meta: { page: 1, limit: 20, totalItems: rows.length, totalPages: 1 },
+        },
+      },
+    })
+  )
+  await page.goto(traceUrl)
+  await page.getByTestId("trace-assistant-open").click()
+  const list = page.getByTestId("trace-assistant")
+  await expect(list.getByTestId("ask-latency")).toBeVisible()
+  expect((await list.boundingBox())?.height).toBeGreaterThan(780)
+  await page.screenshot({
+    path: info.outputPath("welcome.png"),
+    animations: "disabled",
+  })
+  await list.getByTestId("ask-latency").click()
+  const ranked = list.getByTestId("trace-evidence")
+  await expect(ranked).toHaveText([
+    /MCP decision workflow/,
+    /Run tests/,
+    /Review changes/,
+    /Summarize/,
+    /Plan edits/,
+  ])
+  await expect(list).toContainText("P95 为 6.00s")
+  await page.screenshot({
+    path: info.outputPath("list-latency.png"),
+    animations: "disabled",
+  })
+  await ranked.first().click()
+  const drawer = page.getByTestId("native-trace-detail")
+  await expect(drawer).toHaveAttribute("data-guide-trace", trace.traceId)
+  await drawer.getByTestId("trace-assistant-open").click()
+  const detail = drawer.getByTestId("trace-assistant")
+  await detail.getByTestId("ask-errors").click()
+  const failed = detail.getByTestId("trace-evidence")
+  await expect(failed).toContainText("github.search")
+  await page.screenshot({
+    path: info.outputPath("trace-failures.png"),
+    animations: "disabled",
+  })
+  await failed.click()
+  await expect(drawer).toHaveAttribute("data-guide-selected", "mcp")
+  await expect(drawer.getByTestId("native-span-detail")).toBeVisible()
+  await drawer.getByTestId("trace-assistant-open").click()
+  await expect(failed).toBeVisible()
+  await detail
+    .getByRole("button", { name: uiText("zh-CN", "traceAssistant.clear") })
+    .click()
+  await expect(failed).toHaveCount(0)
+  await detail.getByTestId("question-history-open").click()
+  const archived = detail.getByTestId("question-run")
+  await expect(archived).toHaveCount(2)
+  await archived.first().locator("summary").click()
+  await expect(archived.first()).toContainText(
+    uiText("zh-CN", "traceAssistant.journal.archived")
+  )
+  await expect(
+    archived.first().getByRole("button", { name: /github.search/ })
+  ).toHaveCount(0)
+  await detail.getByTestId("question-history-open").click()
+  await detail.getByTestId("ask-sequence").click()
+  await expect(detail.getByTestId("trace-evidence").nth(3)).toContainText(
+    "+400ms"
+  )
+  await page.screenshot({
+    path: info.outputPath("trajectory.png"),
+    animations: "disabled",
+  })
+  expect(fixture.unexpected).toEqual([])
+})
+
+const connection = {
+  uuid: "connection-a",
+  space_uuid: "space-a",
+  name: "Trace review",
+  endpoint: "https://example.invalid/v1",
+  model_name: "review-model",
+  api_key_configured: true,
+  status: "available",
+}
+async function mockModels(page: Page) {
+  await page.route("**/spaces/space-a/diagnose/model-connections", (route) =>
+    route.fulfill({
+      json: { code: 0, data: { items: [connection], total: 1 } },
+    })
+  )
+}
+
+test("model follow-ups link citations and only share approved excerpts once", async ({
+  page,
+}, info) => {
+  await prepare(page)
+  await page.addInitScript(() => localStorage.setItem("theme", "dark"))
+  const fixture = await mcpPage(page, {
+    traceDetail: true,
+    navigate: false,
+    spacePermissions: [
+      "telemetry.trace.read",
+      "telemetry.trace.read_sensitive",
+      "model_connection.read",
+      "diagnosis.execute",
+    ],
+  })
+  await mockModels(page)
+  const requests: unknown[] = []
+  const question = "Which tool failed?"
+  const answer = "The search tool failed [4]."
+  await page.route("**/spaces/space-a/trace-assistant/ask", (route) => {
+    const request = route.request()
+    expect(request.method()).toBe("POST")
+    expect(request.headers()["x-csrftoken"]).toBe("fixture-csrf")
+    requests.push(request.postDataJSON())
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          supported: true,
+          answer: [
+            answer,
+            "It took 2 s [4].",
+            "Trace input says Find the issue.",
+            "Five calls are recorded.",
+          ][requests.length - 1],
+        },
+      },
+    })
+  })
+  await page.goto(`${traceUrl}&traceId=${trace.traceId}`)
+  const drawer = page.getByTestId("native-trace-detail")
+  await drawer.getByTestId("trace-assistant-open").click()
+  const panel = drawer.getByTestId("trace-assistant")
+  await panel.getByTestId("trace-assistant-model").selectOption(connection.uuid)
+  const composer = panel.locator("textarea")
+  await composer.fill(question)
+  await composer.press("Enter")
+  await expect(panel).toContainText("The search tool failed")
+  expect(requests[0]).toMatchObject({
+    question,
+    connection_uuid: connection.uuid,
+    scope: "spans",
+    total_rows: 5,
+    summary: { duration_p95_ms: 6000, error_count: 1, duration_count: 5 },
+    rows: expect.arrayContaining([
+      expect.objectContaining({
+        ref: 4,
+        parent_ref: 1,
+        status: "error",
+        duration_ms: 2000,
+        name: "github.search",
+      }),
+    ]),
+  })
+  const followUp = "How long did it take?"
+  await composer.fill(followUp)
+  await composer.press("Enter")
+  await expect(panel).toContainText("It took 2 s")
+  expect(requests).toHaveLength(2)
+  expect(requests[1]).toMatchObject({
+    question: followUp,
+    history: [{ question, answer }],
+  })
+  expect(JSON.stringify(requests)).not.toMatch(
+    /labs-trace|Find the issue|Verified answer|Search repository issues|attributes|span_id|api_key|example\.invalid/
+  )
+  await page.screenshot({
+    path: info.outputPath("followup-dark.png"),
+    animations: "disabled",
+  })
+  await panel.getByTestId("trace-excerpts").click()
+  await expect(page.getByText("Find the issue", { exact: true })).toBeVisible()
+  await page
+    .getByRole("checkbox", {
+      name: uiText("en-US", "traceSearch.types.input"),
+      exact: true,
+    })
+    .check()
+  await composer.click()
+  await composer.fill("What did the user ask?")
+  await composer.press("Enter")
+  await expect(panel).toContainText("Trace input says Find the issue.")
+  expect(requests[2]).toMatchObject({ excerpts: { input: "Find the issue" } })
+  expect(JSON.stringify(requests[2])).not.toContain("Verified answer")
+  await composer.fill("How many calls?")
+  await composer.press("Enter")
+  await expect(panel).toContainText("Five calls are recorded.")
+  expect(JSON.stringify(requests[3])).not.toMatch(
+    /excerpts|Find the issue|What did the user ask/
+  )
+  const history = panel.getByTestId("question-history")
+  await panel.getByTestId("question-history-open").click()
+  await expect(history.getByTestId("question-run")).toHaveCount(4)
+  await expect(history).toContainText(
+    uiText("en-US", "traceAssistant.journal.private")
+  )
+  await expect(history).not.toContainText(
+    /Find the issue|What did the user ask/
+  )
+  await expect(
+    history.getByTestId("question-run").nth(1).getByTestId("save-run")
+  ).toHaveCount(0)
+  await expect(history.getByTestId("save-run")).toHaveCount(3)
+  await history.getByTestId("question-run").first().locator("summary").click()
+  await expect(history).toContainText("review-model")
+  await page.screenshot({
+    path: info.outputPath("question-history-dark.png"),
+    animations: "disabled",
+  })
+  await panel.getByTestId("question-history-open").click()
+  await panel.getByTestId("trace-evidence").last().click()
+  await expect(drawer).toHaveAttribute("data-guide-selected", "mcp")
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("an unavailable model restores the question and allows a local retry without sharing text", async ({
+  page,
+}) => {
+  await prepare(page)
+  const fixture = await mcpPage(page, {
+    traceDetail: true,
+    navigate: false,
+    spacePermissions: [
+      "telemetry.trace.read",
+      "model_connection.read",
+      "diagnosis.execute",
+    ],
+  })
+  await mockModels(page)
+  let sent = 0
+  await page.route("**/spaces/space-a/trace-assistant/ask", (route) => {
+    sent++
+    expect(route.request().postDataJSON()).not.toHaveProperty("excerpts")
+    return route.fulfill({
+      status: 502,
+      json: { code: 5001, message: "private provider failure" },
+    })
+  })
+  await page.goto(`${traceUrl}&traceId=${trace.traceId}`)
+  const drawer = page.getByTestId("native-trace-detail")
+  await drawer.getByTestId("trace-assistant-open").click()
+  const panel = drawer.getByTestId("trace-assistant")
+  const model = panel.getByTestId("trace-assistant-model")
+  await model.selectOption(connection.uuid)
+  await expect(panel.getByTestId("trace-excerpts")).toHaveCount(0)
+  const question = "Which calls failed?"
+  const composer = panel.locator("textarea")
+  await composer.fill(question)
+  await composer.press("Enter")
+  await expect(panel.getByRole("alert")).toHaveText(
+    uiText("en-US", "traceAssistant.modelFailure")
+  )
+  await expect(composer).toHaveValue(question)
+  await model.selectOption("")
+  await composer.press("Enter")
+  await expect(panel.getByTestId("trace-evidence")).toContainText(
+    "github.search"
+  )
+  expect(sent).toBe(1)
+  await panel.getByTestId("question-history-open").click()
+  const history = panel.getByTestId("question-history")
+  await history.getByRole("combobox").selectOption("failed")
+  await expect(history.getByTestId("question-run")).toHaveCount(1)
+  await expect(history).not.toContainText("private provider failure")
+  await history.getByRole("button", { name: "Clear", exact: true }).click()
+  await history
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.journal.confirm"),
+    })
+    .click()
+  await expect(history.getByTestId("question-run")).toHaveCount(0)
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("stopping a masked question records one stopped run, discards late answers and clears on reload", async ({
+  page,
+}) => {
+  await prepare(page)
+  await page.addInitScript(() =>
+    localStorage.setItem("trace-desensitized", "1")
+  )
+  const fixture = await mcpPage(page, {
+    traceDetail: true,
+    navigate: false,
+    spacePermissions: [
+      "telemetry.trace.read",
+      "telemetry.trace.read_sensitive",
+      "model_connection.read",
+      "diagnosis.execute",
+    ],
+  })
+  await mockModels(page)
+  const path = "**/spaces/space-a/trace-assistant/ask"
+  let finish!: () => void
+  const release = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  await page.route(path, async (route) => {
+    await release
+    await route.fulfill({
+      json: { code: 0, data: { answer: "Late answer [1].", supported: true } },
+    })
+  })
+  await page.goto(`${traceUrl}&traceId=${trace.traceId}`)
+  const drawer = page.getByTestId("native-trace-detail")
+  const panel = drawer.getByTestId("trace-assistant")
+  const browse = panel.getByTestId("question-history-open")
+  await drawer.getByTestId("trace-assistant-open").click()
+  await panel.getByTestId("trace-assistant-model").selectOption(connection.uuid)
+  await expect(panel.getByTestId("trace-excerpts")).toHaveCount(0)
+  const sent = page.waitForRequest(path)
+  await panel.getByTestId("ask-errors").click()
+  await sent
+  await panel
+    .getByRole("button", { name: uiText("en-US", "traceAssistant.stop") })
+    .click()
+  finish()
+  await browse.click()
+  const runs = panel.getByTestId("question-run")
+  await expect(runs).toHaveCount(1)
+  await expect(runs).toContainText(
+    uiText("en-US", "traceAssistant.journal.stopped")
+  )
+  await expect(panel).not.toContainText("Late answer")
+  await page.reload()
+  await drawer.getByTestId("trace-assistant-open").click()
+  await browse.click()
+  await expect(runs).toHaveCount(0)
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("Langfuse list evidence opens the trace and its recorded observation", async ({
+  page,
+}, info) => {
+  await prepare(page, "ja-JP")
+  await page.setViewportSize({ width: 390, height: 844 })
+  const fixture = await mcpPage(page, { navigate: false })
+  const observation = {
+    id: "lookup",
+    traceId: "lf-trace",
+    name: "Lookup catalog",
+    parentObservationId: null,
+    type: "SPAN",
+    startTime: "2026-10-16T00:00:00Z",
+    endTime: "2026-10-16T00:00:02Z",
+    latency: 2,
+    level: "DEFAULT",
+    input: "Query",
+    output: "Result",
+    metadata: {},
+    model: null,
+    usage: null,
+    totalCost: null,
+  }
+  const item = {
+    id: observation.traceId,
+    name: "Browse catalog",
+    timestamp: observation.startTime,
+    latency: 2,
+    tags: [],
+    metadata: {},
+    totalCost: null,
+    totalTokens: 0,
+    observations: [observation],
+    scores: [],
+  }
+  await page.route("**/datasource-config", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: { traceSources: ["langfuse"], defaultSource: "langfuse" },
+      },
+    })
+  )
+  await page.route("**/spaces/space-a/lf/**", (route) => {
+    const path = new URL(route.request().url()).pathname
+    const ok = (data: unknown) => route.fulfill({ json: { code: 0, data } })
+    if (path.endsWith("/traces/list"))
+      return ok({
+        data: [item],
+        meta: { page: 1, limit: 20, totalItems: 1, totalPages: 1 },
+      })
+    if (path.endsWith("/traces/usage")) return ok({ data: [] })
+    if (path.endsWith("/trace/lf-trace/detail")) return ok(item)
+    if (path.endsWith("/trace/lf-trace/span/lookup/detail"))
+      return ok(observation)
+    return route.fallback()
+  })
+  await page.goto(traceUrl)
+  await page.getByTestId("trace-assistant-open").click()
+  const panel = page.getByTestId("trace-assistant")
+  await panel.getByTestId("ask-latency").click()
+  await panel.getByTestId("trace-evidence").click()
+  const drawer = page.getByRole("dialog", {
+    name: uiText("ja-JP", "traceLabels.traceDetail"),
+    exact: true,
+  })
+  await drawer.getByTestId("trace-assistant-open").click()
+  const detail = drawer.getByTestId("trace-assistant")
+  await detail.getByTestId("ask-sequence").click()
+  await expect(detail.getByTestId("trace-evidence")).toBeInViewport({
+    ratio: 0.99,
+  })
+  await expect(detail.locator("textarea")).toBeInViewport({ ratio: 0.99 })
+  await page.screenshot({
+    path: info.outputPath("langfuse-mobile.png"),
+    animations: "disabled",
+  })
+  await detail.getByTestId("trace-evidence").click()
+  await expect(
+    drawer.getByRole("heading", { name: observation.name, exact: true })
+  ).toBeVisible()
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("empty results have no analysis and unsupported questions stay local on mobile", async ({
+  page,
+}) => {
+  await prepare(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  const fixture = await mcpPage(page, { traceDetail: true, navigate: false })
+  await page.goto(traceUrl)
+  await page.getByTestId("trace-assistant-open").click()
+  const list = page.getByTestId("trace-assistant")
+  await expect(list.locator("textarea")).toBeDisabled()
+  await expect(list.getByTestId("ask-latency")).toHaveCount(0)
+  await page.goto(`${traceUrl}&traceId=${trace.traceId}`)
+  const drawer = page.getByTestId("native-trace-detail")
+  await drawer.getByTestId("trace-assistant-open").click()
+  const panel = drawer.getByTestId("trace-assistant")
+  await expect(panel.getByTestId("trace-assistant-model")).toHaveCount(0)
+  await expect(panel.locator("textarea")).toBeInViewport({ ratio: 0.99 })
+  await panel.locator("textarea").fill("Explain the root cause")
+  await panel.locator("textarea").press("Enter")
+  await expect(panel).toContainText(
+    uiText("en-US", "traceAssistant.unsupported")
+  )
+  await expect(panel.getByTestId("trace-evidence")).toHaveCount(0)
+  expect(fixture.unexpected).toEqual([])
+})
+
+for (const source of ["signed", "shared"] as const) {
+  test(`${source} trace cannot start a private assistant session`, async ({
+    page,
+  }) => {
+    await prepare(page)
+    const unexpected =
+      source === "signed"
+        ? await publicTrace(page)
+        : await sharedTrace(page, "trace")
+    await expect(
+      page.getByText("MCP decision workflow", { exact: true }).first()
+    ).toBeVisible()
+    await expect(page.getByTestId("trace-assistant-open")).toHaveCount(0)
+    expect(unexpected).toEqual([])
+  })
+}

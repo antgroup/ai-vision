@@ -1,3 +1,4 @@
+import { chronological } from "@/components/traces-otel/format"
 import { ReportedCost } from "@/features/model-pricing/ReportedCost"
 import { useTranslation } from "react-i18next"
 import React from "react"
@@ -25,6 +26,11 @@ import ReactMarkdown, { defaultUrlTransform } from "react-markdown"
 import remarkGfm from "remark-gfm"
 
 import { markdownMediaComponents } from "@/components/traces/shared/MarkdownMedia"
+import {
+  TraceAssistant,
+  TraceAssistantButton,
+  TraceListWorkspace,
+} from "@/components/traces/assistant/TraceAssistant"
 
 import { api } from "@/lib/api"
 import { ErrorPage } from "@/components/error/ErrorPage"
@@ -296,6 +302,34 @@ export interface SessionDetailPanelProps {
   showHeaderActions?: boolean
 }
 
+function openSessionTrace(
+  trace: LangfuseSessionTrace,
+  navigate: SessionDetailPanelProps["onNavigateToTrace"]
+) {
+  if (!trace.id) return
+  const startMs = Date.parse(trace.timestamp)
+  const latencyMs =
+    trace.latency && trace.latency > 0 ? trace.latency * 1000 : 0
+  navigate?.(
+    trace.id,
+    Number.isFinite(startMs) ? startMs : undefined,
+    Number.isFinite(startMs) ? startMs + latencyMs : null
+  )
+}
+
+// The compatibility session API may fill totalTokens with zero or a sum of
+// observations. Only the original usage details attest a measured Trace total.
+function sessionTraceEvidence(
+  trace: LangfuseSessionTrace & {
+    usageDetails?: { total?: number } | null
+    usage_details?: { total?: number } | null
+  }
+): LangfuseSessionTrace {
+  const { id, name, timestamp, latency } = trace
+  const usage = trace.usageDetails ?? trace.usage_details
+  return { id, name, timestamp, latency, totalTokens: usage?.total ?? null }
+}
+
 export function SessionDetailPanel({
   sessionId,
   spaceId,
@@ -319,6 +353,7 @@ export function SessionDetailPanel({
   const [allCollapsed, setAllCollapsed] = useState(false)
   const [collapseSignal, setCollapseSignal] = useState(0)
   const [isDownloading, setIsDownloading] = useState(false)
+  const [assistantOpen, setAssistantOpen] = useState(false)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
 
   const handleToggleAll = useCallback(() => {
@@ -328,6 +363,7 @@ export function SessionDetailPanel({
 
   const {
     data: sessionResp,
+    dataUpdatedAt,
     isLoading,
     isError,
     refetch,
@@ -367,11 +403,14 @@ export function SessionDetailPanel({
 
   const traces = useMemo(
     () =>
-      [...(session?.traces || [])].sort(
-        (a, b) =>
-          new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+      chronological(session?.traces ?? [], (item) => item.timestamp).map(
+        ({ item }) => item
       ),
     [session]
+  )
+  const assistantRows = useMemo(
+    () => (assistantOpen ? traces.map(sessionTraceEvidence) : []),
+    [assistantOpen, traces]
   )
 
   const handleDownload = useCallback(async () => {
@@ -547,12 +586,47 @@ export function SessionDetailPanel({
   const displayTraces = filteredIndices
     ? filteredIndices.map((i) => ({ trace: traces[i], originalIndex: i }))
     : traces.map((trace, i) => ({ trace, originalIndex: i }))
+  const canAsk =
+    showHeaderActions &&
+    !externalSessionData &&
+    !!onNavigateToTrace &&
+    session.id === sessionId &&
+    traces.every(
+      (row) => row.id && (!row.sessionId || row.sessionId === sessionId)
+    )
 
   return (
-    <div className="flex h-full flex-col">
+    <TraceListWorkspace
+      assistant={
+        canAsk &&
+        assistantOpen && (
+          <TraceAssistant
+            key={JSON.stringify([
+              spaceId,
+              sessionId,
+              agentProduct,
+              agentUuid,
+              sessionTimeRange,
+              dataUpdatedAt,
+            ])}
+            session
+            source="langfuseTraces"
+            items={assistantRows}
+            spaceId={spaceId}
+            onClose={() => setAssistantOpen(false)}
+            onInspect={(id) => {
+              const trace = traces.find((row) => row.id === id)
+              if (trace) openSessionTrace(trace, onNavigateToTrace)
+            }}
+          />
+        )
+      }
+      onDismiss={() => setAssistantOpen(false)}
+      className="flex h-full min-w-0 flex-col"
+    >
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-border px-6 py-4">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-6 py-4">
+        <div className="flex min-w-0 flex-1 basis-32 items-center gap-3">
           <MessageSquare className="size-5 shrink-0 text-muted-foreground" />
           <div className="min-w-0">
             <h3 className="truncate text-base font-medium text-foreground">
@@ -563,7 +637,13 @@ export function SessionDetailPanel({
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+          {canAsk && (
+            <TraceAssistantButton
+              open={assistantOpen}
+              onClick={() => setAssistantOpen((open) => !open)}
+            />
+          )}
           {showHeaderActions && showLangfuseLink && langfuseProjectUrl && (
             <HeaderIconButton
               label={t("traceLabels.openSession")}
@@ -736,7 +816,7 @@ export function SessionDetailPanel({
           </div>
         )}
       </div>
-    </div>
+    </TraceListWorkspace>
   )
 }
 
@@ -779,16 +859,7 @@ function SessionTurnCard({
 
   const handleViewTrace = (event: React.MouseEvent) => {
     event.stopPropagation()
-    if (onNavigateToTrace && trace.id) {
-      const startMs = Date.parse(trace.timestamp)
-      const latencyMs =
-        trace.latency && trace.latency > 0 ? trace.latency * 1000 : 0
-      onNavigateToTrace(
-        trace.id,
-        Number.isFinite(startMs) ? startMs : undefined,
-        startMs + latencyMs
-      )
-    }
+    openSessionTrace(trace, onNavigateToTrace)
   }
 
   return (

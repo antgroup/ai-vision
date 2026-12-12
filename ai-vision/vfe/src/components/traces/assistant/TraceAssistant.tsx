@@ -1,0 +1,656 @@
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react"
+import { useTranslation } from "react-i18next"
+import { useQuery } from "@tanstack/react-query"
+import { Link } from "react-router-dom"
+import {
+  ArrowUp,
+  History,
+  ArrowLeft,
+  Files,
+  Layers3,
+  Scale,
+  ChartNoAxesCombined,
+  ChevronRight,
+  CircleAlert,
+  Clock3,
+  Coins,
+  GitBranch,
+  Loader2,
+  MessagesSquare,
+  RotateCcw,
+  Sparkles,
+  Square,
+  X,
+} from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
+import { useIsMobile } from "@/hooks/use-mobile"
+import { useSpace } from "@/contexts/SpaceContext"
+import { useUser } from "@/contexts/UserContext"
+import { listModelConnections } from "@/features/model-connections/api"
+import { modelConnectionsPath } from "@/features/model-connections/navigation"
+import type {
+  LangfuseObservation,
+  LangfuseTrace,
+  LangfuseSessionTrace,
+} from "@/agents/types/langfuse"
+import type {
+  OTelSpan,
+  NativeTraceListItem,
+} from "@/components/traces-otel/types"
+import { cn } from "@/lib/utils"
+import { nativeTraces, langfuseTraces, type EvidenceRow } from "./evidence"
+import { analyze, MODEL_ROW_LIMIT, type Topic, type Scope } from "./analysis"
+import { TraceExcerpts } from "./TraceExcerpts"
+import { askModel, type Answer, type Excerpts } from "./answers"
+import { nativeSpans, langfuseSpans } from "./signals"
+import { topics, answerLocally } from "./local"
+import { recordQuestion, useQuestionRuns } from "./runs"
+import { PeriodComparison, type PeriodRequest } from "./PeriodComparison"
+import { QuestionHistory } from "./QuestionHistory"
+import { TraceAnswer } from "./TraceAnswer"
+
+export function TraceAssistantButton({
+  open,
+  onClick,
+}: {
+  open: boolean
+  onClick: () => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      data-testid="trace-assistant-open"
+      aria-expanded={open}
+      onClick={onClick}
+    >
+      <Sparkles aria-hidden="true" className="size-3.5 text-chart-1" />
+      {t("traceAssistant.title")}
+    </Button>
+  )
+}
+
+export function TraceListWorkspace({
+  assistant,
+  onDismiss,
+  className,
+  ...props
+}: ComponentProps<"div"> & {
+  assistant: ReactNode
+  onDismiss: () => void
+}) {
+  const mobile = useIsMobile()
+  const { t } = useTranslation()
+  return (
+    <div className={assistant && !mobile ? "flex h-full min-w-0" : "contents"}>
+      <div
+        {...props}
+        className={cn(
+          className,
+          assistant &&
+            !mobile &&
+            "min-h-0 flex-1 overflow-y-auto [&>div]:shrink-0"
+        )}
+      />
+      {assistant &&
+        (mobile ? (
+          <Sheet
+            open
+            onOpenChange={(next) => {
+              if (!next) onDismiss()
+            }}
+          >
+            <SheetContent className="!w-full gap-0 p-0" showCloseButton={false}>
+              <SheetTitle className="sr-only">
+                {t("traceAssistant.title")}
+              </SheetTitle>
+              {assistant}
+            </SheetContent>
+          </Sheet>
+        ) : (
+          <div className="h-full w-[clamp(340px,29vw,440px)] shrink-0 border-l">
+            {assistant}
+          </div>
+        ))}
+    </div>
+  )
+}
+
+type Source =
+  | { source: "nativeTraces"; items: NativeTraceListItem[] }
+  | { source: "nativeSpans"; items: OTelSpan[] }
+  | {
+      source: "langfuseTraces"
+      items: (LangfuseTrace | LangfuseSessionTrace)[]
+    }
+  | { source: "langfuseSpans"; items: LangfuseObservation[] }
+
+type Actions = {
+  period?: PeriodRequest
+  hidden?: boolean
+  preview?: { input: unknown; output: unknown }
+  spaceId: string
+  onInspect: (id: string) => void
+  onClose: () => void
+}
+
+export function TraceAssistant({
+  source,
+  items,
+  preview,
+  session = false,
+  masked = false,
+  ...props
+}: Source & Actions & { session?: boolean; masked?: boolean }) {
+  const rows = useMemo(() => {
+    switch (source) {
+      case "nativeTraces":
+        return nativeTraces(items, session)
+      case "nativeSpans":
+        return nativeSpans(items, masked)
+      case "langfuseTraces":
+        return langfuseTraces(items)
+      case "langfuseSpans":
+        return langfuseSpans(items, masked)
+    }
+  }, [source, items, masked, session])
+  const { user } = useUser()
+  const { currentSpace } = useSpace()
+  const mobile = useIsMobile()
+  if (!user || currentSpace?.id !== props.spaceId) return null
+  const canAsk =
+    currentSpace.permissions.includes("telemetry.trace.read") &&
+    currentSpace.permissions.includes("diagnosis.execute") &&
+    currentSpace.permissions.includes("model_connection.read")
+  const canAttach =
+    canAsk &&
+    !masked &&
+    !!preview &&
+    currentSpace.permissions.includes("telemetry.trace.read_sensitive")
+  return (
+    <Conversation
+      key={JSON.stringify([
+        user.user_uuid,
+        props.spaceId,
+        source,
+        canAsk,
+        masked,
+        session,
+        canAttach,
+        rows.length,
+      ])}
+      preview={canAttach ? preview : undefined}
+      {...props}
+      onInspect={(id) => {
+        if (mobile && source.endsWith("Traces")) props.onClose()
+        props.onInspect(id)
+      }}
+      rows={rows}
+      scope={
+        session ? "session" : source.endsWith("Traces") ? "traces" : "spans"
+      }
+      canAsk={canAsk}
+    />
+  )
+}
+
+const icons = {
+  latency: Clock3,
+  errors: CircleAlert,
+  tokens: Coins,
+  sequence: GitBranch,
+  skills: Layers3,
+  media: Files,
+  compare: Scale,
+  recovery: History,
+  overview: ChartNoAxesCombined,
+}
+
+function Conversation({
+  period,
+  spaceId,
+  hidden,
+  preview,
+  rows,
+  scope,
+  canAsk,
+  onInspect,
+  onClose,
+}: Actions & {
+  rows: EvidenceRow[]
+  scope: Scope
+  canAsk: boolean
+}) {
+  const { t } = useTranslation()
+  const journal = useQuestionRuns()
+  const [browsing, setBrowsing] = useState(false)
+  const [conversation, setConversation] = useState(() => Symbol())
+  const [answers, setAnswers] = useState<Answer[]>([])
+  const [draft, setDraft] = useState("")
+  const [pending, setPending] = useState("")
+  const [problem, setProblem] = useState<
+    "modelFailure" | "analysisFailure" | null
+  >(null)
+  const [excerpts, setExcerpts] = useState<Excerpts>({})
+  // Hiding a detail preserves the discussion, never pending consent.
+  if (hidden && Object.keys(excerpts).length) setExcerpts({})
+  const [selected, setSelected] = useState("")
+  const request = useRef<AbortController | null>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
+  const scroll = useRef<HTMLDivElement>(null)
+  const models = useQuery({
+    queryKey: ["trace-assistant-models", spaceId],
+    queryFn: () => listModelConnections(spaceId),
+    enabled: canAsk && !hidden && !!rows.length,
+    staleTime: 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+  const available =
+    models.data?.items.filter(
+      (m) => m.status === "available" && m.apiKeyConfigured
+    ) ?? []
+  const connection = canAsk
+    ? available.find((m) => m.uuid === selected)
+    : undefined
+  useEffect(() => () => request.current?.abort(), [hidden])
+  useEffect(() => {
+    const el = scroll.current
+    if (el)
+      el.scrollTop = answers.length || pending || problem ? el.scrollHeight : 0
+  }, [answers, pending, problem])
+
+  function stop() {
+    request.current?.abort()
+    request.current = null
+    setDraft(pending)
+    setPending("")
+    input.current?.focus()
+  }
+
+  async function ask(text: string, suggestion?: Topic) {
+    const question = text.trim()
+    if (!question || request.current || !rows.length || hidden) return
+    const controller = new AbortController()
+    const { signal } = controller
+    request.current = controller
+    setPending(question)
+    setExcerpts({})
+    setProblem(null)
+    setDraft("")
+    const run = recordQuestion(
+      { scope, count: rows.length, model: connection?.modelName, conversation },
+      question,
+      !!connection && !!Object.keys(excerpts).length,
+      signal,
+      journal.add
+    )
+    let modelStarted = false
+    try {
+      const stats = await analyze(rows, signal)
+      signal.throwIfAborted()
+      run.analyzed(stats)
+      let answer: Answer
+      if (connection) {
+        modelStarted = true
+        answer = await askModel({
+          spaceId,
+          connection,
+          question,
+          scope,
+          rows,
+          stats,
+          answers,
+          excerpts,
+          signal,
+        })
+      } else {
+        answer = answerLocally({
+          question,
+          suggestion,
+          scope,
+          rows,
+          stats,
+          previous: answers.at(-1),
+          t,
+        })
+      }
+      if (!signal.aborted) {
+        run.finish(
+          answer.supported === false ? "insufficient" : "answered",
+          answer
+        )
+        setAnswers((prev) => [...prev, answer])
+      }
+    } catch {
+      if (!signal.aborted) {
+        run.finish("failed")
+        setProblem(modelStarted ? "modelFailure" : "analysisFailure")
+        setDraft(question)
+      }
+    } finally {
+      if (request.current === controller) {
+        request.current = null
+        setPending("")
+        input.current?.focus()
+      }
+    }
+  }
+  const suggestions = useMemo(() => topics(rows, scope), [rows, scope])
+  const promptFor = (topic: Topic) =>
+    scope === "session" && topic === "sequence"
+      ? t("traceAssistant.sessionOrder")
+      : t("traceAssistant.prompts." + topic)
+  const scopeText = t(`traceAssistant.${scope}`, { count: rows.length })
+  const welcome = !answers.length && !pending && !problem
+  return (
+    <section
+      data-testid="trace-assistant"
+      aria-label={t("traceAssistant.title")}
+      className={cn(
+        "flex h-full min-h-0 min-w-0 flex-col bg-background",
+        hidden && "hidden"
+      )}
+    >
+      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-3">
+        <MessagesSquare aria-hidden="true" className="size-4 text-chart-1" />
+        <h2 className="text-sm font-semibold">{t("traceAssistant.title")}</h2>
+        <span className="text-xs text-muted-foreground">AVA</span>
+        <div className="ml-auto flex items-center">
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            data-testid="question-history-open"
+            disabled={!!pending}
+            aria-pressed={browsing}
+            onClick={() => setBrowsing(!browsing)}
+          >
+            {browsing ? <ArrowLeft /> : <History />}
+            {t(
+              browsing
+                ? "traceAssistant.journal.back"
+                : "traceAssistant.journal.open"
+            )}
+          </Button>
+          {!browsing && (answers.length > 0 || problem) && (
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              title={t("traceAssistant.clear")}
+              aria-label={t("traceAssistant.clear")}
+              disabled={!!pending}
+              onClick={() => {
+                setAnswers([])
+                setConversation(Symbol())
+                setExcerpts({})
+                setDraft("")
+                setProblem(null)
+                input.current?.focus()
+              }}
+            >
+              <RotateCcw />
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            onClick={onClose}
+            title={t("common.close")}
+            aria-label={t("common.close")}
+          >
+            <X />
+          </Button>
+        </div>
+      </header>
+      {browsing && (
+        <QuestionHistory
+          {...{ conversation, rows, onInspect }}
+          onReuse={(question) => {
+            setBrowsing(false)
+            setExcerpts({})
+            setDraft(question)
+            setProblem(null)
+            requestAnimationFrame(() => input.current?.focus())
+          }}
+        />
+      )}
+      <div
+        hidden={browsing}
+        ref={scroll}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+      >
+        <div className="mx-auto flex min-h-full max-w-xl flex-col gap-6 px-5 py-6">
+          <div
+            className={cn(
+              "space-y-2 empty:hidden",
+              welcome &&
+                "mx-auto my-auto w-full max-w-sm [&:has([data-period-open])_.assistant-intro]:hidden"
+            )}
+          >
+            {welcome && (
+              <div className="space-y-5">
+                <div className="assistant-intro space-y-2 text-center">
+                  <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                    <ChartNoAxesCombined
+                      className="size-7"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <h3 className="text-base font-semibold">
+                    {t(`traceAssistant.welcome.${scope}`)}
+                  </h3>
+                  <p className="text-sm text-muted-foreground">
+                    {rows.length
+                      ? t(`traceAssistant.intro.${scope}`)
+                      : t("traceAssistant.empty")}
+                  </p>
+                </div>
+                {rows.length > 0 && (
+                  <div className="space-y-2">
+                    {suggestions.map((topic) => {
+                      const Icon = icons[topic]
+                      const prompt = promptFor(topic)
+                      return (
+                        <button
+                          key={topic}
+                          type="button"
+                          data-testid={`ask-${topic}`}
+                          className="flex min-h-11 w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left text-sm hover:border-chart-1/40 hover:bg-chart-1/5 focus-visible:outline-2 focus-visible:outline-ring"
+                          onClick={() => void ask(prompt, topic)}
+                        >
+                          <Icon
+                            aria-hidden="true"
+                            className="size-4 shrink-0 text-chart-1"
+                          />
+                          {prompt}
+                          <ChevronRight
+                            aria-hidden="true"
+                            className="ml-auto size-3.5 shrink-0 text-muted-foreground"
+                          />
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+            {period && <PeriodComparison request={period} rows={rows} />}
+          </div>
+          <div role="log" aria-live="polite" className="space-y-6 empty:hidden">
+            {answers.map((answer, i) => (
+              <TraceAnswer key={i} {...{ answer, rows, scope, onInspect }} />
+            ))}
+            {pending && (
+              <div className="space-y-3 text-sm">
+                <p className="ml-auto w-fit max-w-[90%] rounded-2xl bg-muted px-3 py-2 [overflow-wrap:anywhere]">
+                  {pending}
+                </p>
+                <p className="flex items-center gap-2 text-muted-foreground">
+                  <Loader2 className="size-4 motion-safe:animate-spin" />
+                  {t("traceAssistant.thinking")}
+                </p>
+              </div>
+            )}
+          </div>
+          {answers.length > 0 && !pending && !problem && !connection && (
+            <div className="flex flex-wrap gap-2" data-testid="follow-ups">
+              {suggestions
+                .filter((topic) => topic !== answers.at(-1)?.topic)
+                .sort((a, b) =>
+                  answers.at(-1)?.topic === "errors"
+                    ? Number(b === "compare") - Number(a === "compare")
+                    : 0
+                )
+                .slice(0, 2)
+                .map((topic) => (
+                  <button
+                    key={topic}
+                    type="button"
+                    className="rounded-full border px-3 py-1.5 text-left text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                    onClick={() => void ask(promptFor(topic), topic)}
+                  >
+                    {promptFor(topic)}
+                  </button>
+                ))}
+            </div>
+          )}
+          {problem && (
+            <p role="alert" className="text-sm text-destructive">
+              {t(`traceAssistant.${problem}`)}
+            </p>
+          )}
+        </div>
+      </div>
+      <footer
+        hidden={browsing}
+        className="mx-auto w-full max-w-xl shrink-0 space-y-2 p-4 pt-2"
+      >
+        {canAsk && models.isError && (
+          <div className="text-xs text-muted-foreground">
+            {t("traceAssistant.loadFailed")}{" "}
+            <button
+              type="button"
+              className="underline"
+              onClick={() => void models.refetch()}
+            >
+              {t("common.retry")}
+            </button>
+          </div>
+        )}
+        {canAsk && models.isSuccess && !available.length && (
+          <Link
+            className="block text-xs text-muted-foreground underline"
+            to={modelConnectionsPath(spaceId)}
+          >
+            {t("traceAssistant.setup")}
+          </Link>
+        )}
+        {!hidden && !browsing && connection && preview && (
+          <TraceExcerpts
+            key={connection.uuid}
+            preview={preview}
+            selected={excerpts}
+            onChange={setExcerpts}
+            disabled={!!pending}
+          />
+        )}
+        {connection && (
+          <p className="text-xs text-muted-foreground">
+            {t("traceAssistant.disclosure", { limit: MODEL_ROW_LIMIT })}
+          </p>
+        )}
+        <div className="rounded-xl border bg-background p-2.5 focus-within:border-chart-1/70 focus-within:ring-2 focus-within:ring-chart-1/10">
+          <textarea
+            ref={input}
+            disabled={!rows.length}
+            readOnly={!!pending}
+            rows={2}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder={t(
+              connection
+                ? "traceAssistant.modelPlaceholder"
+                : "traceAssistant.placeholder"
+            )}
+            aria-label={t("traceAssistant.question")}
+            maxLength={1000}
+            className="block w-full resize-none px-1 py-0.5 text-sm outline-none placeholder:text-muted-foreground"
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
+                e.preventDefault()
+                void ask(draft)
+              }
+            }}
+          />
+          <div className="mt-2 flex items-center gap-1.5">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-xs">
+              <span className="rounded-md bg-muted px-2 py-1">{scopeText}</span>
+              {canAsk && available.length ? (
+                <select
+                  data-testid="trace-assistant-model"
+                  aria-label={t("traceAssistant.model")}
+                  disabled={!!pending}
+                  className="max-w-full min-w-0 cursor-pointer truncate rounded-md border bg-background px-1 py-1 focus-visible:outline-2 focus-visible:outline-ring"
+                  value={connection?.uuid ?? ""}
+                  onChange={(e) => {
+                    setSelected(e.target.value)
+                    setExcerpts({})
+                    setProblem(null)
+                  }}
+                >
+                  <option value="">{t("traceAssistant.local")}</option>
+                  {available.map((m) => (
+                    <option value={m.uuid} key={m.uuid}>
+                      {m.name} · {m.modelName}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="text-muted-foreground">
+                  {t("traceAssistant.local")}
+                </span>
+              )}
+            </div>
+            {pending ? (
+              <Button
+                type="button"
+                size="icon-sm"
+                aria-label={t("traceAssistant.stop")}
+                onClick={stop}
+              >
+                <Square className="size-3" fill="currentColor" />
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="icon-sm"
+                aria-label={t("traceAssistant.send")}
+                disabled={!draft.trim() || !rows.length}
+                onClick={() => void ask(draft)}
+              >
+                <ArrowUp />
+              </Button>
+            )}
+          </div>
+        </div>
+      </footer>
+    </section>
+  )
+}

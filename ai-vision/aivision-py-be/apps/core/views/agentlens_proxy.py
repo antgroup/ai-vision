@@ -31,6 +31,7 @@ from ..permissions.constants import (
     MODEL_CONNECTION_MANAGE,
     MODEL_CONNECTION_READ,
     TELEMETRY_TRACE_READ,
+    TELEMETRY_TRACE_READ_SENSITIVE,
 )
 from ..permissions.space import SpaceAuthorizationError, require_space_permission
 from ..services.diagnosis_trial_timeout import (
@@ -46,6 +47,7 @@ from ..services.personal_diagnosis import (
     PersonalDiagnosisError,
     ensure_personal_diagnosis,
 )
+from ..services.trace_assistant import build_trace_trial, trace_answer
 from ..services.trace_deletion import trace_deletion_visibility_required
 from ..trace_query.dataset_spec import UnsupportedDataSourceError
 from .common import error_response, success_response
@@ -2075,3 +2077,46 @@ class LlmDiagnoserTrialView(APIView):
             timeout_status=504,
             safe_transport_errors=True,
         )
+
+
+class TraceAssistantView(APIView):
+    """Request one evidence assessment without storing a diagnosis or chat."""
+
+    def post(self, request, space_id):
+        ctx = require_space_permission(
+            user=request.user, space_id=space_id, permission=DIAGNOSIS_EXECUTE
+        )
+        required = {TELEMETRY_TRACE_READ, MODEL_CONNECTION_READ}
+        if isinstance(request.data, dict) and "excerpts" in request.data:
+            required.add(TELEMETRY_TRACE_READ_SENSITIVE)
+        if not required <= ctx.permissions:
+            raise SpaceAuthorizationError("SPACE_PERMISSION_DENIED", status=403)
+        try:
+            body = build_trace_trial(ctx.space.uuid, request.data)
+        except ValueError:
+            return error_response("Invalid trace assistant request", 4220, status=422)
+
+        _audit_log(
+            request,
+            space_id=ctx.space.uuid,
+            action="trace_assistant.ask",
+            target=request.data["scope"],
+        )
+        # Trial responses include the full rendered prompt and provider metadata.
+        # Never forward them or an upstream error body to the browser.
+        try:
+            response = http_requests.post(
+                _lens_url("/api/v1/diagnoser/llm-trial"),
+                headers=_lens_headers(),
+                json=body,
+                allow_redirects=False,
+                timeout=llm_trial_forward_timeout(body["spec"]),
+            )
+            if response.status_code == 200:
+                answer = trace_answer(response.json(), request.data["rows"])
+                return success_response(answer)
+        except http_requests.Timeout:
+            return error_response("Trace assistant timed out", 5001, status=504)
+        except (http_requests.RequestException, ValueError, RecursionError):
+            pass
+        return error_response("Trace assistant unavailable", 5001, status=502)

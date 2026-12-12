@@ -67,6 +67,7 @@ from .labs_skill import SkillConfig
 
 from .diagnosis_quick_run import DiagnosisQuickRunRequest as DiagnosisQuickRunRequest
 from .diagnosis_quick_run import DiagnosisRunTrace as DiagnosisRunTrace
+from .trace_assistant import TraceAssistantRun as TraceAssistantRun  # noqa: F401
 from .trace_deletion import NativeTraceWriter as NativeTraceWriter
 from .trace_deletion import TraceDeleteQuota as TraceDeleteQuota
 from .trace_deletion import TraceDeletionCommand as TraceDeletionCommand

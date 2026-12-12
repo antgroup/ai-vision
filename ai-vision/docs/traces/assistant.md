@@ -1,0 +1,184 @@
+# Trace assistant
+
+Open **Trace assistant** on a SigNoz or Langfuse trace list to compare the current
+page. Select a result to open its trace. In trace detail, ask about the trajectory
+and select a citation to inspect the original span or observation. The
+[panel](../../vfe/src/components/traces/assistant/TraceAssistant.tsx) keeps each
+conversation in memory. A change to the data snapshot resets the conversation
+so a citation cannot open a different row after a refresh. Open an individual
+session to ask about its turns. Public shares and signed trace links have no
+assistant entry.
+
+| Scope | Evidence | Limits |
+| --- | --- | --- |
+| `traces` | Current page in display order | Native status describes the root. A successful root can have failed children. Langfuse list status is unknown. |
+| `spans` | All loaded calls in start order, including calls hidden by view filters | Missing timestamps sort last. Partial traces may omit calls. Start order alone cannot establish causality. |
+| `session` | Loaded traces of one session in start order, including turns hidden by search | Ordering compares recorded starts. Missing timestamps sort last. A later success does not establish a retry or resolution. |
+
+The [adapters](../../vfe/src/components/traces/assistant/evidence.ts) preserve
+reported zeroes and distinguish missing measurements. Trace usage comes from
+the list records. Nested calls can overlap, so the assistant never reconstructs
+trace totals by adding call durations or token counts. Native turn cards and
+answers share canonical usage, including explicit unknown totals. The Langfuse
+session adapter uses reported usage details because its compatibility response
+can synthesize a total or fill a missing value with zero.
+
+## Local analysis
+
+Both modes run [one fixed query](../../vfe/src/components/traces/assistant/analysis.ts)
+through the [AVA browser SDK](https://ava.antv.vision/zh/documentation/browser/).
+The JavaScript engine receives in-memory JSON with one-based row references,
+duration, tokens, status, start time and two skill/media presence flags. The client validates the result and
+disposes the engine. Questions and model responses never supply executable code.
+See the [AVA API reference](https://ava.antv.vision/zh/documentation/reference/api/).
+The [AVA Agent Skill](https://ava.antv.vision/zh/documentation/agent-skill/)
+is optional for development. The platform needs no global CLI or browser API key.
+
+Local analysis is the default. Suggestions and keyword matches select a single
+topic among latency, errors, tokens, overview, order, skills, media, latency
+comparison and the first success after a session failure. Rankings and source
+lists show up to five rows. Mean and nearest-rank P95 use recorded durations only.
+The comparison excludes missing statuses and durations, and reports both
+group sizes. Local follow-ups accept a specific reference such as `[2]` or a
+turn number for status, latency and usage. Ambiguous pronouns, multiple
+references and unsupported record-level questions prompt the user to narrow
+the request or select a model.
+Unrecognized questions display the supported topics. No question goes to a model
+unless the user selects a Space connection.
+
+The [skill and media adapter](../../vfe/src/components/traces/assistant/signals.ts)
+uses the trace view's Skill counting rules, including linked file reads. A load
+does not prove execution. The adapter identifies image, audio, video and document
+types in message blocks, deduplicating types within a call. Repeated history can
+put the same attachment in multiple calls. Masked details skip both projections.
+No media fetch, transcription, OCR or document parsing is part of this analysis.
+
+### Previous period
+
+On a list, **Compare with the previous period** makes one additional page
+request. The [comparison](../../vfe/src/components/traces/assistant/period.ts)
+uses the previous equal-duration window, with the same Space, source, agent,
+predicates, sort, page and limit. The list stays in place. Langfuse's exact
+trace ID lookup bypasses time filtering, so it has no comparison action.
+
+The two samples can have different sizes. Each mean, P95 and root error
+rate shows its own denominator. Error-rate differences use percentage points.
+Missing values stay unavailable. A lower bound on the total cannot yield an
+exact change. These estimates describe the two pages, even if more matches
+exist. The client never sends the previous period to the selected model.
+Closing the comparison aborts the fetch. Retrying requires a click.
+
+## Browsing AVA questions
+
+**History** opens a separate [question browser](../../vfe/src/components/traces/assistant/QuestionHistory.tsx).
+Search question and answer text, filter by outcome and expand a run for its scope,
+coverage, AVA time, optional model request time, sample size and references.
+Timings are browser-observed elapsed intervals. The model interval includes the
+network and server. These steps describe application events, with no hidden model
+reasoning or inferred token charges.
+
+The [journal](../../vfe/src/components/traces/assistant/runs.ts) holds up to 40
+completed, insufficient, failed or stopped turns in memory on the current agent
+page. It writes no new business traces or chat database entries. Changing user,
+Space, permissions, agent or data source resets it, as does leaving or reloading
+the page. Starting a new conversation retains history and disables prior source
+links. Reusing a question fills the composer without submitting. Clearing history
+preserves the active chat. A turn with excerpts retains only operational metadata,
+excluding its question, answer, excerpts and references.
+
+### Private saved answers
+
+Saving is a separate, explicit action in the expanded history entry. The
+[saved view](../../vfe/src/components/traces/assistant/SavedRuns.tsx) loads
+only on demand. The confirmation covers the visible question, answer, scope,
+mode, outcome, row count, citation count and elapsed time. A saved entry has
+no trace snapshot, source identifiers, model credentials or executable links.
+Reusing its question fills the editor for the current sample. Historical
+citations stay inert. Search and filter by helpful, unhelpful or unrated.
+
+The [owner-scoped API](../../aivision-py-be/apps/core/views/trace_assistant_runs.py)
+uses `/api/v1/spaces/{space_id}/trace-assistant/agents/{agent_uuid}/{source}/runs`.
+It requires a session and `telemetry.trace.read`. Writes also require CSRF.
+Django resolves the active Space agent and enabled trace data source
+(`signoz` or `langfuse`). Every read and change also matches the signed-in user.
+
+| Operation | Contract |
+| --- | --- |
+| GET collection | Newest first with a limit of 40 per user, Space, agent and source. Responses set `private, no-store`. |
+| POST collection | Save an answered or insufficient turn with `attached: false`. At capacity return 409 and preserve every saved entry. |
+| PATCH `/{run_uuid}` | Accept only `helpful` as true, false or null to clear the rating. |
+| DELETE `/{run_uuid}` | Permanently remove that entry and its rating. Clearing recent runs has no effect on saved entries. |
+
+The platform database stores **plain text**. The UI excludes excerpt turns.
+The API rejects extra fields, recognizable secrets and common trace identifiers
+with 422. It cannot establish the provenance of arbitrary submitted text or
+detect every sensitive name. Review the text before saving. There is no
+automatic expiry. Apply [migration 0050](../../aivision-py-be/apps/core/migrations/0050_trace_assistant_run.py)
+before enabling the API. It adds one table and an owner index. The old
+application can leave the table in place. Reversing the migration drops saved data.
+
+## Model questions and follow-ups
+
+The selector lists available connections with a configured key. The
+[Django view](../../aivision-py-be/apps/core/views/agentlens_proxy.py) requires
+a browser session, CSRF, `telemetry.trace.read`, `model_connection.read` and
+`diagnosis.execute`. AgentLens checks connection availability in the same Space
+and retains the provider credentials.
+
+`POST /api/v1/spaces/{space_id}/trace-assistant/ask` accepts a
+[bounded snapshot](../../aivision-py-be/apps/core/services/trace_assistant.py).
+
+| Field | Contract |
+| --- | --- |
+| `connection_uuid`, `scope`, `question` | Saved connection, scope above and up to 1,000 question characters |
+| `total_rows`, optional `summary` | Full loaded count, P95 and counts of durations, known statuses, errors and token measurements. Optional `skill_count` and `media_count` count records with evidence. |
+| `rows` | 1–100 records with `ref`, `parent_ref`, `name`, `model`, `status`, `start_ms`, `duration_ms` and `tokens`. Optional `skill` and `media` carry a label and unique media types. Names and labels have a 120-character limit. |
+| Optional `history` | Up to three previous question/answer pairs for that connection, excluding turns with excerpts |
+| Optional `excerpts` | Only for `spans`. Trace-level `input`, `output` or both, each up to 1,500 characters |
+
+The [client](../../vfe/src/components/traces/assistant/answers.ts) prioritizes
+extremes, errors, skill and media evidence, and the beginning and end of long
+trajectories. It reserves room for a measured P95 example, explicit references,
+recent model citations, adjacent session turns and parent branches where
+possible. It replaces
+source IDs with numeric references. Names and questions can still contain sensitive text.
+For unmasked detail with `telemetry.trace.read_sensitive`, users can
+[preview and select](../../vfe/src/components/traces/assistant/TraceExcerpts.tsx)
+plain-text prefixes for one question. Selection resets on send. Excerpts can be
+incomplete and do not establish user intent.
+
+Django passes the snapshot as untrusted data to a fixed
+[AgentLens LLM trial](../../../agentlens/docs/api.md). The trial creates no job
+or diagnosis record. It cannot fetch additional telemetry or invoke tools.
+The [trial adapter](../../aivision-py-be/apps/core/services/trace_assistant.py)
+derives citation labels and an index of failures from the submitted rows. Sparse
+samples can include a skill and media index. For session follow-ups, it links
+only consecutive turn numbers actually present. For a follow-up on a single
+trace or call, it resolves a unique prior citation against the current rows.
+These fields are server-derived. The client cannot submit its own indexes.
+Success returns `{code: 0, message: "success", data: {answer, supported}}`.
+`supported` is the model's assessment of evidence sufficiency. The server checks
+numeric citations against submitted rows. It cannot verify the client's snapshot
+or the model's conclusions. Stopping the browser request may leave inference running.
+
+## Verification
+
+The following [runtime captures](validation/trace-assistant.md) show the
+comparison, follow-up, media citations and feedback controls on synthetic data.
+
+| Local fixture | Expected behavior |
+| --- | --- |
+| [Native trace and list](../../vfe/tests/e2e/traceAssistant.spec.ts) | Rank 8 rows, open the slowest trace, find the failed tool and follow its citation. Clear or reuse questions without forwarding private turns. |
+| [Multi-branch trace](../../vfe/tests/e2e/traceAssistantComplex.spec.ts) | Among 110 calls, count two distinct Skill records including a linked load/read pair. Find four media types in one call, retain late references in the 100-row model sample and check for unintended network requests. |
+| [Sessions](../../vfe/tests/e2e/traceAssistantSession.spec.ts) | Order four shuffled turns. Check failure at turn 2, a six-second duration, subsequent success at turn 3, zero versus unknown tokens and mixed-session isolation. |
+| [Previous period](../../vfe/tests/e2e/traceAssistantPeriod.spec.ts) | Check filter and page fidelity, comparison deltas, lower bounds and explicit retry for both trace sources. |
+| [Saved answers](../../vfe/tests/e2e/traceAssistantSaved.spec.ts) | Confirm before saving. Reload, filter by rating, keep references inert and remove one answer. |
+| [Focused analysis](../../vfe/tests/traceAssistantAnalysis.test.ts) | Check measured denominators, sparse 500-call samples, ambiguous follow-ups, type-specific media and refusal to infer cause. |
+
+From `ai-vision/vfe/`, run `npm run test:trace-evidence`, `npm run test:session-io`
+and `npm run test:e2e -- tests/e2e/traceAssistant`. From
+`ai-vision/aivision-py-be/`, run
+`.venv/bin/python manage.py test apps.core.tests.test_trace_assistant apps.core.tests.test_trace_assistant_runs`.
+Fixtures cover client behavior and service boundaries. Live acceptance still
+requires authenticated platform data, a real Space model, context-limit checks
+and comparison of answers and citations with the original records.

@@ -51,6 +51,26 @@ function parseTimestampNs(value: string): bigint | null {
   return BigInt(milliseconds) * 1_000_000n + BigInt(remainder || "0")
 }
 
+// Assign references before projecting to milliseconds. Epoch numbers lose
+// low bits and Date.parse alone discards RFC3339 submillisecond precision.
+export function chronological<T>(
+  items: T[],
+  timestamp: (item: T) => string | undefined
+) {
+  return items
+    .map((item) => {
+      const value = timestamp(item)
+      const ns = value ? parseTimestampNs(value) : null
+      return { item, ns: ns !== null && ns >= 0n ? ns : null }
+    })
+    .sort(({ ns: a }, { ns: b }) => {
+      if (a === b) return 0
+      if (a === null) return 1
+      if (b === null) return -1
+      return a < b ? -1 : 1
+    })
+}
+
 function nanoDuration(
   start: string | undefined,
   end: string | undefined

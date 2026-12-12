@@ -4,6 +4,8 @@ import { createRequire } from "node:module"
 import test from "node:test"
 import ts from "typescript"
 import { createInstance } from "i18next"
+import { chronological } from "../src/components/traces-otel/format.ts"
+import { getSessionTurnTokens } from "../src/components/traces-otel/traceUsage.ts"
 import * as io from "../src/components/traces-otel/sessionIO.ts"
 import * as messages from "../src/components/traces-otel/sessionMessages.ts"
 
@@ -138,8 +140,13 @@ function panelTree(
         reportedTotal: (value?: { totalTokens?: number }) =>
           value?.totalTokens ?? null,
       }
+    if (name === "./traceUsage") return { getSessionTurnTokens }
     if (name === "./format")
-      return { nanoDurationMs: () => null, formatNanoTimestamp: () => "time" }
+      return {
+        chronological,
+        nanoDurationMs: () => null,
+        formatNanoTimestamp: () => "time",
+      }
     if (name.endsWith("sofaTraceTime")) return { parseNanoToMs: () => 0 }
     if (name.endsWith("ErrorPage")) return { ErrorPage: "error-page" }
     if (
