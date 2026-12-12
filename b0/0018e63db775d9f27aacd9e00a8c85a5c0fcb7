@@ -1,0 +1,24 @@
+ai-vision/docs/traces/validation/.gitignore
+  s_25eddfee2590f0::t_4b262b194dd34e 7-9
+ai-vision/docs/traces/validation/trace-assistant.md
+  s_25eddfee2590f0::t_4b262b194dd34e 4-7,19-20,22,26-28,30,38-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b00018e63db775d9f27aacd9e00a8c85a5c0fcb7",
+  "prompts": {},
+  "sessions": {
+    "s_25eddfee2590f0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2684e-17bd-7943-ab4f-797c1942841e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4b262b194dd34e": 7
+  }
+}
