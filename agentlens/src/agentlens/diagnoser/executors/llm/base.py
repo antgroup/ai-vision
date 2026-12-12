@@ -37,6 +37,8 @@ class PreparedLlmInput:
     rendered_prompt: str
     image_urls: list[str] = field(default_factory=list, repr=False)
     execution_evidence: dict[str, Any] = field(default_factory=dict)
+    system_prompt: str | None = field(default=None, repr=False)
+    logprobs: bool | None = None
 
 
 def _render_prompt(prompt: str, inputs: dict[str, Any]) -> str:
@@ -104,7 +106,8 @@ def prepare_llm_input(
 ) -> PreparedLlmInput:
     """Resolve one shared text-and-image input for Trial and formal execution."""
     prompt = str(spec.get("prompt") or "")
-    inputs = _resolve_llm_inputs(trace, _extract_var_names(prompt))
+    system = spec.get("system_prompt") or ""
+    inputs = _resolve_llm_inputs(trace, _extract_var_names(prompt) | _extract_var_names(system))
     if extra_inputs:
         inputs.update(extra_inputs)
     rendered = append_metric_keys(_render_prompt(prompt, inputs), definitions)
@@ -133,6 +136,8 @@ def prepare_llm_input(
     }
     return PreparedLlmInput(
         rendered_prompt=rendered,
+        system_prompt=_render_prompt(system, inputs) if system.strip() else None,
+        logprobs=spec.get("logprobs"),
         image_urls=image_urls,
         execution_evidence=execution_evidence,
     )
@@ -143,6 +148,10 @@ def judge_prepared_input(
 ) -> dict[str, Any]:
     """Call Judge without changing the legacy pure-text method shape."""
     kwargs = {}
+    if prepared.system_prompt:
+        kwargs["system_prompt"] = prepared.system_prompt
+    if prepared.logprobs is not None:
+        kwargs["logprobs"] = prepared.logprobs
     if prepared.image_urls:
         kwargs["image_urls"] = prepared.image_urls
     if attempts is not None:
@@ -200,6 +209,10 @@ class LlmMetricExecutor(Executor):
             if "judge_requests" in output:
                 execution_evidence["judge_requests"] = output["judge_requests"]
             metrics = self._parse_judge_output(output, definitions)
+            if "label_probability" in output:
+                execution_evidence["label_probability"] = output["label_probability"]
+            if self.spec.get("classification_enabled") is True:
+                self._classify(trace, metrics, hooks, execution_evidence)
         except AttemptRefused as exc:
             if exc.historical_attempts == 0:
                 raise ApplicabilitySkipped("budget_exhausted: no request reservation") from exc
@@ -225,6 +238,64 @@ class LlmMetricExecutor(Executor):
             metrics=metrics,
             execution=Execution.succeeded(execution_evidence),
         )
+
+    def _classify(
+        self, trace: Trace, metrics: list[Metric], hooks: AttemptHooks | None, evidence: dict
+    ) -> None:
+        bad = [item for item in metrics if item.verdict.value == "bad"]
+        if not bad:
+            return
+        system = self.spec.get("classification_system_prompt") or ""
+        user = self.spec["classification_user_prompt"]
+        entries = []
+        code = "invalid_response"
+        try:
+            inputs = _resolve_llm_inputs(
+                trace, _extract_var_names(system) | _extract_var_names(user)
+            )
+            findings = [
+                {"name": item.name, "reason": item.reason, "evidence": item.evidence}
+                for item in bad
+            ]
+            prompt = (
+                _render_prompt(user, inputs)
+                + "\n"
+                + json.dumps(findings, ensure_ascii=False)
+                + '\nReturn {"classifications":[{"name":"...","classification":"...","'
+                'classification_reason":"..."}]} with one entry per finding.'
+            )
+            output = self._judge_client().judge(
+                prompt,
+                system_prompt=_render_prompt(system, inputs),
+                attribution=True,
+                attempts=hooks,
+            )
+            entries = output["classifications"]
+            if "judge_requests" in output:
+                evidence.setdefault("judge_requests", []).extend(output["judge_requests"])
+        except AttemptRefused:
+            code = "budget_exhausted"
+        except JudgeUnavailable as exc:
+            evidence.setdefault("judge_requests", []).extend(getattr(exc, "observations", []))
+            code = "judge_unavailable"
+        except (ValueError, TypeError, KeyError, ExecutorFailure):
+            code = "invalid_input"
+        outcomes = {}
+        for item in bad:
+            matches = [
+                row for row in entries if isinstance(row, dict) and row.get("name") == item.name
+            ]
+            row = matches[0] if len(matches) == 1 else {}
+            valid = all(
+                isinstance(row.get(key), str) and row[key].strip()
+                for key in ("classification", "classification_reason")
+            )
+            outcomes[item.name] = {
+                "status": "succeeded" if valid else code,
+                "classification": row["classification"].strip() if valid else "unknown",
+                "classification_reason": row["classification_reason"].strip() if valid else None,
+            }
+        evidence["classification"] = {"metrics": outcomes}
 
     def _parse_judge_output(
         self,

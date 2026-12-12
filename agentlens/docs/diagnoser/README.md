@@ -25,6 +25,17 @@ Formal 与 Trial 在完整共享投影后先运行适用性门禁；稳定原因
 诊断器的当前行为文档统一在这里；架构决策记录仍按对象保留在 `docs/adr/diagnoser*` 与
 `docs/adr/executor/` 等 ADR 目录中，由 ADR 索引工具维护，不与行为文档混放。
 
+## Custom LLM configuration
+
+Custom LLM authors can edit system and user templates independently. Both resolve the same
+Trace expressions in Trial and formal runs. The optional attribution stage groups bad metrics
+into one request and records each outcome under `execution.evidence.classification.metrics[metric_name]`.
+Each outcome contains a status, classification and reason. Primary metric evidence is preserved.
+If that stage cannot complete, the primary findings survive with an unknown cause.
+The model settings expose temperature, thinking and verdict-token probability.
+When requested and available for a single metric, the observed probability is returned in
+`execution.evidence.label_probability.value`. The API field definitions are in [the Diagnoser API](../api.md#post-apiv1diagnoser).
+
 ## 架构概览
 
 ```

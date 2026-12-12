@@ -33,6 +33,7 @@ from agentlens.domain.errors import Validation
 from agentlens.domain.execution_policy import validate_execution_policy
 from agentlens.domain.execution_revision import (
     COPIED_RULE_EXECUTOR_REVISION,
+    CUSTOM_PROMPT_REVISION,
     SUPPORTED_EXECUTOR_REVISIONS,
 )
 from agentlens.domain.execution_revision import (
@@ -77,6 +78,11 @@ _DIAGNOSER_FIELDS = {
     "code",
     "prompt",
     "prompt_version",
+    "system_prompt",
+    "classification_enabled",
+    "classification_system_prompt",
+    "classification_user_prompt",
+    "logprobs",
     "required_vars",
     "image_vars",
     "model_connection_uuid",
@@ -263,6 +269,14 @@ def sandbox_profiles_from_session(
         raise Validation(str(exc)) from exc
 
 
+def _uses_custom_prompt_options(spec: dict) -> bool:
+    return bool(
+        spec.get("system_prompt")
+        or spec.get("classification_enabled")
+        or spec.get("logprobs") is not None
+    )
+
+
 def build_execution_snapshot(
     job: Job,
     dataset: Dataset,
@@ -302,6 +316,12 @@ def build_execution_snapshot(
         uuid in by_uuid and is_copied_rule_spec(by_uuid[uuid].spec) for uuid in job.diagnoser_uuids
     ):
         executor_revision = COPIED_RULE_EXECUTOR_REVISION
+    if any(
+        d.mode == DiagnoserMode.LLM and _uses_custom_prompt_options(d.spec)
+        for d in diagnosers
+        if d.uuid in job.diagnoser_uuids
+    ):
+        executor_revision = CUSTOM_PROMPT_REVISION
     frozen = []
     for uuid in job.diagnoser_uuids:
         d = by_uuid.get(uuid)
@@ -560,13 +580,22 @@ def restore_execution_snapshot(snapshot: dict) -> tuple[Job, Dataset, list[Diagn
         spec = copy.deepcopy(entry["spec"])
         diagnoser_type = DiagnoserType(entry["type"])
         mode = DiagnoserMode(entry["mode"])
+        if _uses_custom_prompt_options(spec) and entry["revision"] != CUSTOM_PROMPT_REVISION:
+            raise Validation("legacy executor revision cannot select custom prompt options")
         python_rule = is_python_rule(diagnoser_type, mode, spec)
-        if is_copied_rule_spec(spec) and entry["revision"] != COPIED_RULE_EXECUTOR_REVISION:
+        if is_copied_rule_spec(spec) and entry["revision"] not in (
+            COPIED_RULE_EXECUTOR_REVISION,
+            CUSTOM_PROMPT_REVISION,
+        ):
             raise Validation("legacy executor revision cannot select a copied Rule")
         if any(key in spec for key in ("rule_runtime", "rule_runtime_manifest", "materials")):
             if not python_rule:
                 raise Validation("rule_runtime is only supported for Custom Rule")
-            if entry["revision"] not in {EXECUTOR_REVISION, COPIED_RULE_EXECUTOR_REVISION}:
+            if entry["revision"] not in {
+                EXECUTOR_REVISION,
+                COPIED_RULE_EXECUTOR_REVISION,
+                CUSTOM_PROMPT_REVISION,
+            }:
                 raise Validation("legacy executor revision cannot select enhanced runtime")
             from agentlens.service.rule_runtime import normalize_rule_runtime
 

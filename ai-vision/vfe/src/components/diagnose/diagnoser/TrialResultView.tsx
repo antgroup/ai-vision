@@ -22,6 +22,12 @@ const specialistNextSteps = new Set([
   "unsupported_incomplete_final_output",
 ])
 
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined
+}
+
 export function TrialResultView({
   result,
   showEvidence = false,
@@ -96,6 +102,14 @@ export function TrialResultView({
     )
   }
 
+  const causes = record(
+    record(result.execution.evidence?.classification)?.metrics
+  )
+  const probability = result.execution.evidence?.label_probability
+  const score =
+    probability && typeof probability === "object" && "value" in probability
+      ? probability.value
+      : undefined
   return (
     <div className="grid gap-3 rounded-md border bg-muted/10 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -108,6 +122,12 @@ export function TrialResultView({
           </span>
         ) : null}
       </div>
+      {typeof score === "number" && (
+        <p className="text-xs text-muted-foreground">
+          {t("diagnose.diagnoser.llmExecution.logprobs")} ·{" "}
+          {(score * 100).toFixed(1)}%
+        </p>
+      )}
       {ruleEvidence &&
         result.execution.evidence &&
         Object.keys(result.execution.evidence).length > 0 && (
@@ -120,69 +140,87 @@ export function TrialResultView({
             </div>
           </details>
         )}
-      {result.metrics.map((metric) => (
-        <div
-          key={metric.name}
-          className="grid gap-2 border-t pt-3 first:border-t-0 first:pt-0"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span
-              className={
-                showEvidence
-                  ? "text-sm font-medium"
-                  : "font-mono text-xs text-muted-foreground"
-              }
-            >
-              {showEvidence
-                ? t(`diagnose.specialist.names.${metric.name}`, {
-                    defaultValue: metric.name,
-                  })
-                : metric.name}
-            </span>
-            <span
-              className={`rounded border px-2 py-0.5 text-xs ${
-                metric.verdict === "good"
-                  ? "border-primary/25 bg-primary/5 text-primary"
-                  : metric.verdict === "bad" || metric.verdict === "failed"
-                    ? "border-destructive/30 bg-destructive/5 text-destructive"
-                    : "border-border bg-muted/10 text-muted-foreground"
-              }`}
-            >
-              {metric.verdict === "good"
-                ? showEvidence
-                  ? t("diagnose.specialist.passed")
-                  : "Good"
-                : metric.verdict === "bad"
-                  ? t(
-                      showEvidence
-                        ? "diagnose.specialist.notPassed"
-                        : "diagnose.diagnoser.form.badResult"
-                    )
-                  : metric.verdict === "failed"
-                    ? t("diagnose.diagnoser.form.trialFailed")
-                    : t("diagnose.diagnoser.form.trialUnknown")}
-            </span>
-          </div>
-          {metric.reason ? (
-            <div>
-              <p className="text-xs text-muted-foreground">
-                {t("diagnose.diagnoser.form.reason")}
-              </p>
-              <p className="mt-1 text-sm leading-6 text-foreground">
-                {metric.reason}
-              </p>
+      {result.metrics.map((metric) => {
+        const cause = record(causes?.[metric.name])
+        return (
+          <div
+            key={metric.name}
+            className="grid gap-2 border-t pt-3 first:border-t-0 first:pt-0"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span
+                className={
+                  showEvidence
+                    ? "text-sm font-medium"
+                    : "font-mono text-xs text-muted-foreground"
+                }
+              >
+                {showEvidence
+                  ? t(`diagnose.specialist.names.${metric.name}`, {
+                      defaultValue: metric.name,
+                    })
+                  : metric.name}
+              </span>
+              <span
+                className={`rounded border px-2 py-0.5 text-xs ${
+                  metric.verdict === "good"
+                    ? "border-primary/25 bg-primary/5 text-primary"
+                    : metric.verdict === "bad" || metric.verdict === "failed"
+                      ? "border-destructive/30 bg-destructive/5 text-destructive"
+                      : "border-border bg-muted/10 text-muted-foreground"
+                }`}
+              >
+                {metric.verdict === "good"
+                  ? showEvidence
+                    ? t("diagnose.specialist.passed")
+                    : "Good"
+                  : metric.verdict === "bad"
+                    ? t(
+                        showEvidence
+                          ? "diagnose.specialist.notPassed"
+                          : "diagnose.diagnoser.form.badResult"
+                      )
+                    : metric.verdict === "failed"
+                      ? t("diagnose.diagnoser.form.trialFailed")
+                      : t("diagnose.diagnoser.form.trialUnknown")}
+              </span>
             </div>
-          ) : null}
-          {ruleEvidence && <RuleTrialEvidence evidence={metric.evidence} />}
-          {showEvidence &&
-            (metric.verdict === "good" || metric.verdict === "bad") && (
-              <SpecialistTrialEvidence
-                metric={metric}
-                onOpenSource={onOpenSource}
-              />
+            {metric.reason ? (
+              <div>
+                <p className="text-xs text-muted-foreground">
+                  {t("diagnose.diagnoser.form.reason")}
+                </p>
+                <p className="mt-1 text-sm leading-6 text-foreground">
+                  {metric.reason}
+                </p>
+              </div>
+            ) : null}
+            {typeof cause?.classification === "string" && (
+              <div className="text-sm">
+                <p className="text-xs text-muted-foreground">
+                  {t("diagnose.diagnoser.llmExecution.attributionTitle")}
+                </p>
+                <p>
+                  {cause.classification === "unknown"
+                    ? t("diagnose.diagnoser.llmExecution.unknown")
+                    : cause.classification}
+                </p>
+                {typeof cause.classification_reason === "string" && (
+                  <p>{cause.classification_reason}</p>
+                )}
+              </div>
             )}
-        </div>
-      ))}
+            {ruleEvidence && <RuleTrialEvidence evidence={metric.evidence} />}
+            {showEvidence &&
+              (metric.verdict === "good" || metric.verdict === "bad") && (
+                <SpecialistTrialEvidence
+                  metric={metric}
+                  onOpenSource={onOpenSource}
+                />
+              )}
+          </div>
+        )
+      })}
     </div>
   )
 }

@@ -232,12 +232,12 @@ function metricRows(tree: unknown) {
     editor.props
   )
   const fields = uiElements(rendered, "Input")
-  assert.ok(fields.every((field) => field.props.disabled === true))
+  assert.ok(fields.every((field) => !field.props.disabled))
   assert.equal(uiElements(rendered, "Button").length, 0)
   return fields.map((field) => field.props.value)
 }
 
-test("editing a multi-metric LLM diagnoser renders every existing name and description read-only", () => {
+test("editing a multi-metric LLM diagnoser renders every existing name and description for editing", () => {
   const modal = modalPayload({
     uuid: "judge",
     name: "Code quality",
@@ -260,7 +260,7 @@ test("editing a multi-metric LLM diagnoser renders every existing name and descr
   ])
 })
 
-test("creating an LLM diagnoser renders only its default quality metric read-only", () => {
+test("creating an LLM diagnoser renders only its default quality metric", () => {
   const fields = metricRows(modalPayload().render())
   assert.equal(fields.length, 2)
   assert.equal(fields[0], "quality")

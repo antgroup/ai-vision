@@ -11,6 +11,7 @@ judge(prompt) → {metrics: [{name, verdict, reason, evidence?}]}：
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 from typing import Any
@@ -245,6 +246,7 @@ def _safe_error_suffix(metadata: dict[str, str]) -> str:
 def _build_messages(
     prompt: str,
     image_urls: list[str] | None = None,
+    system_prompt: str | None = None,
 ) -> list[dict[str, Any]]:
     """诊断 prompt（已渲染变量）+ 输出格式约束 → chat messages。
 
@@ -263,7 +265,7 @@ def _build_messages(
         "metrics 必须恰好包含任务中声明的全部 metric key，每个 key 只能出现一次。"
     )
     system_content = (
-        f"{_SYSTEM_PROMPT}\n\n"
+        f"{system_prompt or _SYSTEM_PROMPT}\n\n"
         "## 输出协议（必须严格遵守）\n"
         f"{fmt}\n"
         "不得输出 Markdown、代码块、分析过程、JSON 外文本或其他字段。"
@@ -281,6 +283,40 @@ def _build_messages(
         {"role": "system", "content": system_content},
         {"role": "user", "content": user_content},
     ]
+
+
+def _verdict_probability(resp: httpx.Response, verdict: str) -> float | None:
+    """Only attribute a complete, unambiguous verdict token to the observed label."""
+    try:
+        choice = resp.json()["choices"][0]
+        content = choice["message"]["content"].encode("utf-8")
+        matches = list(re.finditer(rb'"verdict"\s*:\s*"(good|bad)"', content))
+        if len(matches) != 1 or matches[0][1].decode() != verdict:
+            return None
+        start, end = matches[0].span(1)
+        offset = 0
+        for item in choice["logprobs"]["content"]:
+            raw = item["bytes"]
+            if not isinstance(raw, list) or len(raw) > len(content) - offset:
+                return None
+            token = bytes(raw)
+            if not token or content[offset : offset + len(token)] != token:
+                return None
+            if offset == start and offset + len(token) == end:
+                probability = item["logprob"]
+                if (
+                    type(probability) in (int, float)
+                    and math.isfinite(probability)
+                    and -9999 < probability <= 0
+                ):
+                    return math.exp(probability)
+                return None
+            offset += len(token)
+            if offset > start:
+                return None
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
+        pass
+    return None
 
 
 class LLMJudge:
@@ -334,15 +370,29 @@ class LLMJudge:
         *,
         image_urls: list[str] | None = None,
         attempts: AttemptHooks | None = None,
+        system_prompt: str | None = None,
+        attribution: bool = False,
+        logprobs: bool | None = None,
     ) -> dict[str, Any]:
         """评判一条。耗尽重试仍失败 → JudgeUnavailable。"""
-        messages = _build_messages(prompt, image_urls)
+        if attribution:
+            messages = [
+                {
+                    "role": "system",
+                    "content": system_prompt or "Classify the supplied diagnostic findings.",
+                },
+                {"role": "user", "content": prompt},
+            ]
+        else:
+            messages = _build_messages(prompt, image_urls, system_prompt)
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
             "temperature": self.temperature,
         }
         payload.update(self._generation_options)
+        if logprobs is not None and not attribution:
+            payload["logprobs"] = logprobs
         if self._anthropic_compatible:
             # Current Claude models reject temperature=0; the compatibility API
             # ignores reasoning_effort and uses its own thinking defaults.
@@ -362,7 +412,10 @@ class LLMJudge:
         upstream_error: dict[str, str] = {}
         count = 0
         observations = []
-        for attempt in range(min(self.max_retries + 1, 3) if attempts else self.max_retries + 1):
+        retry_count = (
+            0 if attribution else min(self.max_retries, 2) if attempts else self.max_retries
+        )
+        for attempt in range(retry_count + 1):
             ticket = None
             if attempts is not None:
                 try:
@@ -425,7 +478,13 @@ class LLMJudge:
                     last_err = f"http {resp.status_code}{_safe_error_suffix(upstream_error)}"
                     stop_retry = resp.status_code < 500 and resp.status_code != 429
                 else:
-                    parsed = self._parse_response(resp)
+                    parsed = (
+                        self._parse_attribution(resp) if attribution else self._parse_response(resp)
+                    )
+                    if parsed and logprobs and len(parsed.get("metrics", [])) == 1:
+                        value = _verdict_probability(resp, parsed["metrics"][0]["verdict"])
+                        if value is not None:
+                            parsed["label_probability"] = {"source": "llm", "value": value}
                     failure_kind = "unparseable_response" if parsed is None else ""
                     last_err = (
                         f"unparseable response: {_unparseable_detail(resp)}"
@@ -448,7 +507,7 @@ class LLMJudge:
                 return parsed
             if stop_retry:
                 break
-            if attempt < self.max_retries:
+            if attempt < retry_count:
                 time.sleep(self.backoff_sec * (attempt + 1))
         log_fields: dict[str, Any] = {
             "err": last_err,
@@ -536,6 +595,16 @@ class LLMJudge:
             f"Model connection failed after {count} attempts: {failure.value}",
             code=failure,
         )
+
+    def _parse_attribution(self, resp: httpx.Response) -> dict | None:
+        try:
+            content = _content_as_text(resp.json()["choices"][0]["message"]["content"])
+            data = json.loads(content or "")
+        except (IndexError, KeyError, TypeError, ValueError, RecursionError):
+            return None
+        if not isinstance(data, dict) or not isinstance(data.get("classifications"), list):
+            return None
+        return {"classifications": data["classifications"]}
 
     def _parse_response(self, resp: httpx.Response) -> dict[str, Any] | None:
         try:
