@@ -1,9 +1,11 @@
 import { createContext, useContext, useState } from "react"
 import type { Analysis, Scope } from "./analysis"
 import type { Answer } from "./answers"
+import type { AssistantTrace, TraceReceipt } from "./execution"
 
 export type RunState = "answered" | "insufficient" | "failed" | "stopped"
 export type QuestionRun = {
+  receipt?: TraceReceipt
   savedId?: string
   conversation: symbol
   scope: Scope
@@ -32,8 +34,7 @@ type Store = {
 export const QuestionRuns = createContext<Store | null>(null)
 export const RUN_LIMIT = 40
 
-// A page-local journal, shared by its list and nested detail sheets. No URL,
-// storage, telemetry write, payload snapshot or model credential is needed.
+// A page-local journal, independent of the persisted execution trace.
 export function useQuestionRuns(): Store {
   const parent = useContext(QuestionRuns)
   const [runs, setRuns] = useState<QuestionRun[]>([])
@@ -61,15 +62,22 @@ export function recordQuestion(
   question: string,
   privateTurn: boolean,
   signal: AbortSignal,
-  add: Store["add"]
+  add: Store["add"],
+  trace?: AssistantTrace
 ) {
   const started = Date.now()
   const clock = performance.now()
   let stats: Analysis | undefined
   let analysisMs: number | undefined
+  let finished = false
   const finish = (state: RunState, answer?: Answer) => {
+    if (finished) return
+    finished = true
+    signal.removeEventListener("abort", cancel)
+    const receipt = trace?.finish(state, answer?.refs.length)
     add({
       ...start,
+      receipt,
       started,
       state,
       elapsed: performance.now() - clock,
@@ -79,8 +87,11 @@ export function recordQuestion(
       ...(privateTurn ? {} : { question, text: answer?.text }),
       refs: privateTurn ? [] : (answer?.refs ?? []),
     })
+    return receipt
   }
-  const cancel = () => finish("stopped")
+  function cancel() {
+    finish("stopped")
+  }
   signal.addEventListener("abort", cancel, { once: true })
   return {
     analyzed: (value: Analysis) => {

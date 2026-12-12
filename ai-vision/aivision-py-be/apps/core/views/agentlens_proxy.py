@@ -15,6 +15,7 @@ import hashlib
 import json
 import logging
 import re
+from time import monotonic_ns
 
 import requests as http_requests
 from django.conf import settings
@@ -34,6 +35,7 @@ from ..permissions.constants import (
     TELEMETRY_TRACE_READ_SENSITIVE,
 )
 from ..permissions.space import SpaceAuthorizationError, require_space_permission
+from ..services.assistant_project import record_model_turn
 from ..services.diagnosis_trial_timeout import (
     LLM_TRIAL_TIMEOUT_MESSAGE,
     LlmTrialTimeoutInputError,
@@ -2104,6 +2106,9 @@ class TraceAssistantView(APIView):
         )
         # Trial responses include the full rendered prompt and provider metadata.
         # Never forward them or an upstream error body to the browser.
+        started = monotonic_ns()
+        received = answer = None
+        timed_out = False
         try:
             response = http_requests.post(
                 _lens_url("/api/v1/diagnoser/llm-trial"),
@@ -2113,10 +2118,21 @@ class TraceAssistantView(APIView):
                 timeout=llm_trial_forward_timeout(body["spec"]),
             )
             if response.status_code == 200:
+                received = monotonic_ns()
                 answer = trace_answer(response.json(), request.data["rows"])
                 return success_response(answer)
         except http_requests.Timeout:
+            timed_out = True
             return error_response("Trace assistant timed out", 5001, status=504)
         except (http_requests.RequestException, ValueError, RecursionError):
             pass
+        finally:
+            try:
+                record_model_turn(
+                    ctx, request, started, received, monotonic_ns(), answer,
+                    timed_out, body["spec"]["prompt"],
+                )
+            except Exception:
+                # Observation must not change the trial result or log its inputs.
+                logger.warning("Could not record AVA model telemetry")
         return error_response("Trace assistant unavailable", 5001, status=502)

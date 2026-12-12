@@ -1,10 +1,12 @@
-import { api, throwOnApiError } from "@/lib/api"
+import { fetchWithAuth, throwOnApiError } from "@/lib/api"
+import type { AssistantTrace, TraceReceipt } from "./execution"
 import { modelRows, type Analysis, type Topic, type Scope } from "./analysis"
 import type { EvidenceRow } from "./evidence"
 
 export type Excerpts = Partial<Record<"input" | "output", string>>
 
 export type Answer = {
+  receipt?: TraceReceipt
   attached?: number
   question: string
   text: string
@@ -26,6 +28,7 @@ export async function askModel({
   answers,
   excerpts,
   signal,
+  trace,
 }: {
   spaceId: string
   connection: { uuid: string; modelName: string }
@@ -36,6 +39,7 @@ export async function askModel({
   answers: Answer[]
   excerpts: Excerpts
   signal: AbortSignal
+  trace?: AssistantTrace
 }): Promise<Answer> {
   const attached = Object.keys(excerpts).length
   // Excerpt-based answers may quote private text. Never include them in history.
@@ -53,24 +57,33 @@ export async function askModel({
     question,
     answer: text,
   }))
-  const result = await api.post<{
+  const body = JSON.stringify({
+    connection_uuid: connection.uuid,
+    question,
+    scope,
+    rows: sample,
+    total_rows: rows.length,
+    summary: stats.summary,
+    history,
+    ...(attached ? { excerpts } : {}),
+  })
+  trace?.next("model.request", sample.length)
+  // Correlation belongs on the HTTP hop, outside the model input.
+  const response = await fetchWithAuth(
+    `/spaces/${encodeURIComponent(spaceId)}/trace-assistant/ask`,
+    {
+      method: "POST",
+      body,
+      headers: trace?.headers,
+      signal,
+    }
+  )
+  if (!response.ok) throw new Error("Trace assistant unavailable")
+  const result: {
     code: number
     message: string
     data: { answer: string; supported: boolean }
-  }>(
-    `/spaces/${spaceId}/trace-assistant/ask`,
-    {
-      connection_uuid: connection.uuid,
-      question,
-      scope,
-      rows: sample,
-      total_rows: rows.length,
-      summary: stats.summary,
-      history,
-      ...(attached ? { excerpts } : {}),
-    },
-    { signal }
-  )
+  } = await response.json()
   const { answer, supported } = throwOnApiError(result).data
   if (!answer?.trim()) throw new Error("Missing trace answer")
   const valid = new Set(sample.map((row) => row.ref))

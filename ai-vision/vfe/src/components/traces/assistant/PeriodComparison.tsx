@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next"
 import { CalendarRange, ChevronDown, ChevronRight, Loader2 } from "lucide-react"
 import { formatDurationMs } from "@/components/traces-otel/format"
 import type { EvidenceRow } from "./evidence"
+import type { AssistantTrace, TraceReceipt } from "./execution"
+import { ExecutionLink } from "./ExecutionLink"
 import {
   comparePeriods,
   previousRange,
@@ -135,15 +137,18 @@ function Results({ result, page }: { result: Comparison; page: number }) {
 export function PeriodComparison({
   request,
   rows,
+  startTrace,
 }: {
   request: PeriodRequest
   rows: EvidenceRow[]
+  startTrace?: (signal: AbortSignal) => AssistantTrace | undefined
 }) {
   const { t, i18n } = useTranslation()
   const [result, setResult] = useState<
     "loading" | "failed" | Comparison | null
   >(null)
   const active = useRef<AbortController | null>(null)
+  const [receipt, setReceipt] = useState<TraceReceipt>()
   const card = useRef<HTMLDivElement>(null)
   useEffect(() => () => active.current?.abort(), [])
   useEffect(() => {
@@ -170,16 +175,31 @@ export function PeriodComparison({
     const controller = new AbortController()
     active.current = controller
     setResult("loading")
+    setReceipt(undefined)
+    const trace = startTrace?.(controller.signal)
     try {
       const data = await comparePeriods(
         request,
         rows,
         previous,
-        controller.signal
+        controller.signal,
+        () => trace?.next("ava.analyze")
       )
-      if (!controller.signal.aborted) setResult(data)
+      if (!controller.signal.aborted) {
+        setReceipt(
+          trace?.finish(
+            data.current.size && data.previous.size
+              ? "answered"
+              : "insufficient"
+          )
+        )
+        setResult(data)
+      }
     } catch {
-      if (!controller.signal.aborted) setResult("failed")
+      if (!controller.signal.aborted) {
+        setReceipt(trace?.finish("failed"))
+        setResult("failed")
+      }
     } finally {
       if (active.current === controller) active.current = null
     }
@@ -253,6 +273,7 @@ export function PeriodComparison({
           ) : (
             <Results result={result} page={request.meta.page} />
           )}
+          {receipt && <ExecutionLink receipt={receipt} />}
         </div>
       )}
     </div>

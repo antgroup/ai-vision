@@ -36,6 +36,10 @@ from apps.core.views import (
     TraceProjectionView,
 )
 from apps.core.views.agentlens_proxy import TraceAssistantView
+from apps.core.views.assistant_project import (
+    AssistantProjectTraceView,
+    AssistantProjectView,
+)
 from apps.core.views.diagnosis_quick_run import (
     DiagnosisTraceHistoryView,
     DiagnosisRunOptionsView,
@@ -56,11 +60,18 @@ from apps.core.views.trace_assistant_runs import (
     TraceAssistantRunListView,
 )
 
+_AVA_TRACES = "v1/spaces/<str:space_id>/trace-assistant/project/traces"
 _ASSISTANT_RUNS = (
     "v1/spaces/<str:space_id>/trace-assistant/agents/<str:agent_uuid>/<str:source>/runs"
 )
 
 urlpatterns = [
+    path(_AVA_TRACES, AssistantProjectView.as_view(), name="ava_project_traces"),
+    path(
+        f"{_AVA_TRACES}/<str:trace_id>",
+        AssistantProjectTraceView.as_view(),
+        name="ava_project_trace",
+    ),
     path(
         _ASSISTANT_RUNS,
         TraceAssistantRunListView.as_view(),

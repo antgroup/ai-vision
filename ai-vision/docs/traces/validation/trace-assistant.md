@@ -1,6 +1,34 @@
 # Trace assistant runtime checks
 
-These screenshots show the new [assistant](../assistant.md) in Chromium at
+## Automatic tracing with a live model
+
+These two Chromium captures used a production build of the project changes
+on top of `608e7959`. Synthetic business records and a fixture Space
+connection fed the browser. An authenticated Django test client with CSRF
+checks handled question, project and feedback requests against migrated
+in-memory SQLite. A local process called the AgentLens trial function in
+place of the service HTTP hop. GPT-4.1 mini ran through the OpenAI API.
+
+One local analysis and two model questions produced three distinct traces
+in a single session. No save action was taken. The tester marked the last
+answer **Helpful**, opened **Execution details** and returned to the chat.
+After a reload, **History → Execution traces** showed all three turns inside
+the same assistant panel. The rating survived the reload and the business
+URL stayed unchanged. The project received no question, answer or business
+trace text.
+
+![One session with three automatically recorded turns](trace-assistant/automatic-session.png)
+
+The local trace contained three spans. Each model trace contained six,
+including server measurements of the trial and citation validation.
+The last turn took 2.93 s in the browser. The answer cited the two-second
+failed child call. These timings describe different executions.
+
+![Browser and server steps of the last model question](trace-assistant/automatic-trace.png)
+
+## Browser fixtures
+
+The following four screenshots show the [assistant](../assistant.md) in Chromium at
 1440 × 1000 using the English UI. Playwright ran against a local production
 build of `874ec5fc2d6507766fee98cb7de2d3ad36dc8b8b`. AVA ran in the browser.
 The platform responses, traces and model replies were fixtures. There was no

@@ -58,7 +58,8 @@ export async function comparePeriods(
   request: PeriodRequest,
   rows: EvidenceRow[],
   previous: Range,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onFetched?: () => void
 ) {
   signal.throwIfAborted()
   // Exactly one additional list request. Previous-page IO and usage are
@@ -80,6 +81,7 @@ export async function comparePeriods(
   ) {
     throw new Error("Mismatched comparison page")
   }
+  onFetched?.()
   const [now, before] = await Promise.all([
     summarize(rows, request.meta, signal),
     summarize(page.rows, page.meta, signal),

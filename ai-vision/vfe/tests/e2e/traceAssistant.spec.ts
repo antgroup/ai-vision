@@ -163,12 +163,19 @@ test("model follow-ups link citations and only share approved excerpts once", as
   })
   await mockModels(page)
   const requests: unknown[] = []
+  const traceIds: string[] = []
   const question = "Which tool failed?"
   const answer = "The search tool failed [4]."
   await page.route("**/spaces/space-a/trace-assistant/ask", (route) => {
     const request = route.request()
     expect(request.method()).toBe("POST")
     expect(request.headers()["x-csrftoken"]).toBe("fixture-csrf")
+    const headers = request.headers()
+    traceIds.push(headers["x-ava-trace-id"])
+    expect(headers["x-ava-trace-id"]).toMatch(/^[a-f0-9]{32}$/)
+    expect(headers["x-ava-turn"]).toBe(String(traceIds.length))
+    expect(headers["x-ava-source"]).toBe("signoz")
+    expect(request.postData()).not.toContain(headers["x-ava-session-id"])
     requests.push(request.postDataJSON())
     return route.fulfill({
       json: {
@@ -246,6 +253,26 @@ test("model follow-ups link citations and only share approved excerpts once", as
   expect(JSON.stringify(requests[3])).not.toMatch(
     /excerpts|Find the issue|What did the user ask/
   )
+  const reports = () =>
+    fixture.writes.filter((w) => w.path.endsWith("/project/traces"))
+  await expect.poll(() => reports().length).toBe(4)
+  for (const id of traceIds) {
+    expect(reports()).toContainEqual(
+      expect.objectContaining({
+        csrf: "fixture-csrf",
+        method: "POST",
+        body: expect.objectContaining({
+          trace_id: id,
+          mode: "model",
+          sample_rows: 5,
+          attached: id === traceIds[2],
+        }),
+      })
+    )
+  }
+  expect(JSON.stringify(reports())).not.toMatch(
+    /excerpts|Find the issue|What did the user ask|Which tool failed|The search tool failed|github\.search|review-model|connection-a|labs-trace/
+  )
   const history = panel.getByTestId("question-history")
   await panel.getByTestId("question-history-open").click()
   await expect(history.getByTestId("question-run")).toHaveCount(4)
@@ -315,6 +342,19 @@ test("an unavailable model restores the question and allows a local retry withou
     "github.search"
   )
   expect(sent).toBe(1)
+  const outcomes = () =>
+    fixture.writes
+      .filter((w) => w.path.endsWith("/project/traces"))
+      .map((w) => w.body)
+  await expect
+    .poll(outcomes)
+    .toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ state: "failed", mode: "model", turn: 1 }),
+        expect.objectContaining({ state: "answered", mode: "local", turn: 2 }),
+      ])
+    )
+  expect(JSON.stringify(outcomes())).not.toContain("private provider failure")
   await panel.getByTestId("question-history-open").click()
   const history = panel.getByTestId("question-history")
   await history.getByRole("combobox").selectOption("failed")
@@ -384,6 +424,43 @@ test("stopping a masked question records one stopped run, discards late answers 
   await drawer.getByTestId("trace-assistant-open").click()
   await browse.click()
   await expect(runs).toHaveCount(0)
+  const reports = fixture.writes.filter((w) =>
+    w.path.endsWith("/project/traces")
+  )
+  expect(reports).toHaveLength(1)
+  expect(reports[0].body).toMatchObject({
+    state: "stopped",
+    steps: expect.arrayContaining([
+      expect.objectContaining({ name: "model.request", state: "stopped" }),
+    ]),
+  })
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("telemetry downtime leaves local answers and citations usable", async ({
+  page,
+}) => {
+  await prepare(page)
+  const fixture = await mcpPage(page, {
+    traceDetail: true,
+    navigate: false,
+    spacePermissions: ["telemetry.trace.read"],
+  })
+  await page.route("**/trace-assistant/project/traces", (route) =>
+    route.fulfill({
+      status: 401,
+      json: { code: 4010, message: "Telemetry unavailable" },
+    })
+  )
+  await page.goto(`${traceUrl}&traceId=${trace.traceId}`)
+  const drawer = page.getByTestId("native-trace-detail")
+  await drawer.getByTestId("trace-assistant-open").click()
+  const panel = drawer.getByTestId("trace-assistant")
+  await panel.getByTestId("ask-errors").click()
+  await expect(panel).toContainText(uiText("en-US", "assistantTraces.missed"))
+  await expect(panel.getByTestId("assistant-view-trace")).toHaveCount(0)
+  await panel.getByTestId("trace-evidence").click()
+  await expect(drawer).toHaveAttribute("data-guide-selected", "mcp")
   expect(fixture.unexpected).toEqual([])
 })
 

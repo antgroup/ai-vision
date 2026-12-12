@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import {
+  Activity,
   CheckCircle2,
   ChevronRight,
   CircleAlert,
@@ -15,6 +16,8 @@ import { formatDurationMs } from "@/components/traces-otel/format"
 import { cn } from "@/lib/utils"
 import type { EvidenceRow } from "./evidence"
 import { SaveRun, SavedRuns } from "./SavedRuns"
+import { ExecutionLink } from "./ExecutionLink"
+import { useExecutionPanel } from "./observability/panel"
 import { RUN_LIMIT, useQuestionRuns, type RunState } from "./runs"
 
 const icons = {
@@ -25,11 +28,13 @@ const icons = {
 }
 
 export function QuestionHistory({
+  hidden,
   conversation,
   rows,
   onInspect,
   onReuse,
 }: {
+  hidden: boolean
   conversation: symbol
   rows: EvidenceRow[]
   onInspect: (id: string) => void
@@ -37,6 +42,7 @@ export function QuestionHistory({
 }) {
   const { t, i18n } = useTranslation()
   const { runs, clear, savedPath } = useQuestionRuns()
+  const panel = useExecutionPanel()
   const [saved, setSaved] = useState(false)
   const [search, setSearch] = useState("")
   const [filter, setFilter] = useState<RunState | "all">("all")
@@ -53,18 +59,31 @@ export function QuestionHistory({
     <div
       className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
       data-testid="question-history"
+      hidden={hidden}
     >
       <div className="mx-auto max-w-2xl space-y-4 px-4 py-4">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <History className="size-4 text-chart-1" />
-          <h3 className="text-sm font-semibold">
+          <h3 className="mr-auto text-sm font-semibold">
             {t("traceAssistant.journal.title")}
           </h3>
+          {panel && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              className="text-muted-foreground"
+              data-testid="assistant-history-traces"
+              onClick={() => panel.open()}
+            >
+              <Activity />
+              {t("assistantTraces.history")}
+            </Button>
+          )}
           {!saved && !!runs.length && (
             <Button
               size="xs"
               variant="ghost"
-              className="ml-auto"
               onClick={() => setConfirm(!confirm)}
             >
               <Trash2 />
@@ -274,6 +293,7 @@ export function QuestionHistory({
                             {t("traceAssistant.journal.archived")}
                           </p>
                         ))}
+                      {run.receipt && <ExecutionLink receipt={run.receipt} />}
                       {run.question && (
                         <div className="flex flex-wrap items-center gap-2">
                           <SaveRun run={run} />

@@ -10,7 +10,11 @@ test("SigNoz compares just one filtered page on demand and keeps the list intact
   page,
 }, info) => {
   await prepare(page, "zh-CN")
-  const fixture = await mcpPage(page, { traceDetail: true, navigate: false })
+  const fixture = await mcpPage(page, {
+    traceDetail: true,
+    navigate: false,
+    spacePermissions: ["telemetry.trace.read"],
+  })
   const requests: Record<string, unknown>[] = []
   await page.route("**/spaces/space-a/signoz/traces/list", (route) => {
     const body = route.request().postDataJSON()
@@ -95,6 +99,22 @@ test("SigNoz compares just one filtered page on demand and keeps the list intact
   await expect(page.locator("body")).not.toContainText("private-previous-input")
   expect(requests).toHaveLength(2)
   expect(requests[1]).toEqual({ ...requests[0], ...previous })
+  await expect(assistant.getByTestId("assistant-view-trace")).toBeVisible()
+  const observation = fixture.writes.find((w) =>
+    w.path.endsWith("/project/traces")
+  )
+  expect(observation?.body).toMatchObject({
+    mode: "period",
+    state: "answered",
+    total_rows: 20,
+    steps: [
+      { name: "period.fetch", state: "ok" },
+      { name: "ava.analyze", state: "ok" },
+    ],
+  })
+  expect(JSON.stringify(observation?.body)).not.toMatch(
+    /private-previous-input|previous review|review changes|2026-10|production/i
+  )
   await page.screenshot({
     path: info.outputPath("period-comparison.png"),
     animations: "disabled",
@@ -121,7 +141,11 @@ test("Langfuse retries explicitly and distinguishes lower bounds, zero and unava
   page,
 }) => {
   await prepare(page)
-  const fixture = await mcpPage(page, { traceDetail: true, navigate: false })
+  const fixture = await mcpPage(page, {
+    traceDetail: true,
+    navigate: false,
+    spacePermissions: ["telemetry.trace.read"],
+  })
   await page.route("**/datasource-config", (route) =>
     route.fulfill({
       json: {
@@ -167,6 +191,15 @@ test("Langfuse retries explicitly and distinguishes lower bounds, zero and unava
   await expect(assistant.getByRole("alert")).toContainText(
     uiText("en-US", "traceAssistant.period.failed")
   )
+  await expect(assistant.getByTestId("assistant-view-trace")).toBeVisible()
+  expect(
+    fixture.writes.find((w) => w.path.endsWith("/project/traces"))?.body
+  ).toMatchObject({
+    mode: "period",
+    source: "langfuse",
+    state: "failed",
+    steps: [{ name: "period.fetch", state: "failed" }],
+  })
   expect(requests).toHaveLength(2)
   await assistant
     .getByRole("button", { name: uiText("en-US", "common.retry") })

@@ -68,7 +68,74 @@ exact change. These estimates describe the two pages, even if more matches
 exist. The client never sends the previous period to the selected model.
 Closing the comparison aborts the fetch. Retrying requires a click.
 
-## Browsing AVA questions
+## Automatic assistant traces
+
+The assistant records its own work in a separate logical `ava` project per
+Space. Each question or period comparison produces one trace, even when the
+user never opens History or saves an answer. The project spans the Space's
+agents and data sources. Starting a new chat starts a new session.
+
+Choose **Execution details** below an answer to inspect that turn in the
+assistant. **View session** narrows the list to the same conversation.
+After a reload, reopen the assistant and choose **History → Execution traces**
+to [browse earlier executions](../../vfe/src/components/traces/assistant/observability/ExecutionHistory.tsx).
+These controls stay inside the assistant. Opening a trace leaves the business
+URL, filters and chat intact and generates no new assistant activity.
+
+| Execution | Measured spans under `assistant.turn` |
+| --- | --- |
+| Local | `ava.analyze`, then `answer.local` |
+| Model | `ava.analyze`, `context.sample`, then `model.request` with server children `model.trial` and `answer.validate` when reached |
+| Period comparison | `period.fetch`, then `ava.analyze` across the two samples |
+
+The [browser](../../vfe/src/components/traces/assistant/execution.ts) sends
+one bounded report on completion, insufficient evidence, failure or stop. The
+[server](../../aivision-py-be/apps/core/services/assistant_project.py) measures
+the AgentLens round trip and response validation independently. The ask
+request carries correlation in `X-AVA-Trace-Id`, `X-AVA-Session-Id`,
+`X-AVA-Turn`, `X-AVA-Source` and `X-AVA-Topic` headers outside the model input.
+Each side contributes once to the same Space and owner’s trace. A stopped
+browser can have a successful server result. Server offsets are anchored at
+the browser request start because one-way transport latency is unknown.
+Overlapping durations must not be added together.
+
+The project uses [its own table](../../aivision-py-be/apps/core/migrations/0051_trace_assistant_trace.py)
+in the platform database, separate from business traces and saved answers.
+Apply migration 0051 after 0050. Reversing 0051 drops assistant telemetry
+and its ratings. No external collector or new provider project is required.
+The project excludes question and answer text, excerpts, business record IDs,
+model credentials, raw errors and media. The database retains ownership for
+access control. Responses omit member identities and scope conversation IDs
+to the user and Space. Members with `telemetry.trace.read` see their own runs.
+Those with `space.settings.manage` as well can inspect all runs in the Space.
+Only the owner can rate a trace.
+
+The [API](../../aivision-py-be/apps/core/views/assistant_project.py) uses
+`/api/v1/spaces/{space_id}/trace-assistant/project/traces` with session
+authentication, CSRF on writes and private, non-cacheable success responses.
+
+| Operation | Behavior |
+| --- | --- |
+| POST collection | Record fixed browser steps and counts. The server rejects free text, extra fields and forged server steps. |
+| GET collection | Return 25 traces per page and counts across the filtered set. Filter by `days` (1, 7 or 30), `state`, `mode`, `rating`, `session_id` and one-based `page`. |
+| GET `/{trace_id}` | Return timing, parent relationships, outcome, version, scope, sampling and feedback. |
+| PATCH `/{trace_id}` | Set `helpful` to true, false or null. Rating an answer and rating its trace update the same signal. A private bookmark has its own rating. |
+
+The read window is 30 days. Later writes remove up to 100 expired rows at
+a time. Browser reports and feedback share a 120 writes/minute per-user
+throttle within each worker. Delivery is best effort. Closing a tab or
+losing connectivity can drop browser measurements. An accepted model trial
+can still produce a server-only trace. The UI keeps answers usable when
+reporting fails.
+
+Filter for unhelpful, failed or insufficient turns to locate evaluation
+candidates. The model version tag includes a short hash of the fixed prompt
+template before rendering. Use it to compare strategies alongside topic,
+coverage, citation counts and feedback. Browser reports are client-supplied.
+Neither the presence of a citation nor an answered status proves correctness.
+This feature does not train a model or change prompts automatically.
+
+## Personal question history
 
 **History** opens a separate [question browser](../../vfe/src/components/traces/assistant/QuestionHistory.tsx).
 Search question and answer text, filter by outcome and expand a run for its scope,
@@ -168,6 +235,7 @@ comparison, follow-up, media citations and feedback controls on synthetic data.
 
 | Local fixture | Expected behavior |
 | --- | --- |
+| [Assistant project](../../vfe/tests/e2e/traceAssistantProject.spec.ts) | Reopen the assistant after a reload, inspect server and browser spans for an unsaved turn, filter the session and verify feedback, access loss and an unchanged business URL. |
 | [Native trace and list](../../vfe/tests/e2e/traceAssistant.spec.ts) | Rank 8 rows, open the slowest trace, find the failed tool and follow its citation. Clear or reuse questions without forwarding private turns. |
 | [Multi-branch trace](../../vfe/tests/e2e/traceAssistantComplex.spec.ts) | Among 110 calls, count two distinct Skill records including a linked load/read pair. Find four media types in one call, retain late references in the 100-row model sample and check for unintended network requests. |
 | [Sessions](../../vfe/tests/e2e/traceAssistantSession.spec.ts) | Order four shuffled turns. Check failure at turn 2, a six-second duration, subsequent success at turn 3, zero versus unknown tokens and mixed-session isolation. |
@@ -178,7 +246,7 @@ comparison, follow-up, media citations and feedback controls on synthetic data.
 From `ai-vision/vfe/`, run `npm run test:trace-evidence`, `npm run test:session-io`
 and `npm run test:e2e -- tests/e2e/traceAssistant`. From
 `ai-vision/aivision-py-be/`, run
-`.venv/bin/python manage.py test apps.core.tests.test_trace_assistant apps.core.tests.test_trace_assistant_runs`.
+`.venv/bin/python manage.py test apps.core.tests.test_trace_assistant apps.core.tests.test_trace_assistant_runs apps.core.tests.test_assistant_project`.
 Fixtures cover client behavior and service boundaries. Live acceptance still
 requires authenticated platform data, a real Space model, context-limit checks
 and comparison of answers and citations with the original records.

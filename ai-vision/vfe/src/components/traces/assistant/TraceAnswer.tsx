@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils"
 import type { EvidenceRow } from "./evidence"
 import type { Scope } from "./analysis"
 import type { Answer } from "./answers"
+import { ExecutionLink } from "./ExecutionLink"
 
 export function TraceAnswer({
   answer,
@@ -153,6 +154,7 @@ export function TraceAnswer({
           )}
         </div>
       )}
+      {answer.receipt && <ExecutionLink receipt={answer.receipt} rate />}
     </div>
   )
 }

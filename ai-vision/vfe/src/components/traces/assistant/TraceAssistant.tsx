@@ -47,7 +47,21 @@ import type {
 } from "@/components/traces-otel/types"
 import { cn } from "@/lib/utils"
 import { nativeTraces, langfuseTraces, type EvidenceRow } from "./evidence"
-import { analyze, MODEL_ROW_LIMIT, type Topic, type Scope } from "./analysis"
+import {
+  analyze,
+  localTopic,
+  MODEL_ROW_LIMIT,
+  type Topic,
+  type Scope,
+} from "./analysis"
+import type { TraceSource } from "@/agents/traces/sourceSelection"
+import { createConversation } from "./execution"
+import { ExecutionHistory } from "./observability/ExecutionHistory"
+import {
+  ExecutionPanel,
+  useExecutionPanel,
+  usePanelState,
+} from "./observability/panel"
 import { TraceExcerpts } from "./TraceExcerpts"
 import { askModel, type Answer, type Excerpts } from "./answers"
 import { nativeSpans, langfuseSpans } from "./signals"
@@ -178,11 +192,12 @@ export function TraceAssistant({
     !!preview &&
     currentSpace.permissions.includes("telemetry.trace.read_sensitive")
   return (
-    <Conversation
+    <AssistantSession
       key={JSON.stringify([
         user.user_uuid,
         props.spaceId,
         source,
+        currentSpace.permissions.includes("telemetry.trace.read"),
         canAsk,
         masked,
         session,
@@ -200,6 +215,13 @@ export function TraceAssistant({
         session ? "session" : source.endsWith("Traces") ? "traces" : "spans"
       }
       canAsk={canAsk}
+      traceSource={
+        currentSpace.permissions.includes("telemetry.trace.read")
+          ? source.startsWith("native")
+            ? "signoz"
+            : "langfuse"
+          : undefined
+      }
     />
   )
 }
@@ -216,6 +238,15 @@ const icons = {
   overview: ChartNoAxesCombined,
 }
 
+function AssistantSession(props: ComponentProps<typeof Conversation>) {
+  const panel = usePanelState(props.spaceId)
+  return (
+    <ExecutionPanel.Provider value={props.traceSource ? panel : null}>
+      <Conversation {...props} />
+    </ExecutionPanel.Provider>
+  )
+}
+
 function Conversation({
   period,
   spaceId,
@@ -224,17 +255,22 @@ function Conversation({
   rows,
   scope,
   canAsk,
+  traceSource,
   onInspect,
   onClose,
 }: Actions & {
   rows: EvidenceRow[]
   scope: Scope
   canAsk: boolean
+  traceSource?: TraceSource
 }) {
   const { t } = useTranslation()
   const journal = useQuestionRuns()
   const [browsing, setBrowsing] = useState(false)
-  const [conversation, setConversation] = useState(() => Symbol())
+  const panel = useExecutionPanel()
+  const inspecting = !!panel?.inspection
+  const returnToChat = inspecting ? !browsing : browsing
+  const [conversation, setConversation] = useState(createConversation)
   const [answers, setAnswers] = useState<Answer[]>([])
   const [draft, setDraft] = useState("")
   const [pending, setPending] = useState("")
@@ -288,18 +324,40 @@ function Conversation({
     setExcerpts({})
     setProblem(null)
     setDraft("")
+    const attached = !!connection && !!Object.keys(excerpts).length
+    const trace =
+      traceSource &&
+      conversation.start(
+        {
+          spaceId,
+          source: traceSource,
+          scope,
+          mode: connection ? "model" : "local",
+          topic: suggestion ?? localTopic(question, scope) ?? "other",
+          totalRows: rows.length,
+          attached,
+        },
+        signal
+      )
     const run = recordQuestion(
-      { scope, count: rows.length, model: connection?.modelName, conversation },
+      {
+        scope,
+        count: rows.length,
+        model: connection?.modelName,
+        conversation: conversation.key,
+      },
       question,
-      !!connection && !!Object.keys(excerpts).length,
+      attached,
       signal,
-      journal.add
+      journal.add,
+      trace
     )
     let modelStarted = false
     try {
       const stats = await analyze(rows, signal)
       signal.throwIfAborted()
       run.analyzed(stats)
+      trace?.next(connection ? "context.sample" : "answer.local")
       let answer: Answer
       if (connection) {
         modelStarted = true
@@ -313,6 +371,7 @@ function Conversation({
           answers,
           excerpts,
           signal,
+          trace,
         })
       } else {
         answer = answerLocally({
@@ -326,11 +385,11 @@ function Conversation({
         })
       }
       if (!signal.aborted) {
-        run.finish(
+        const receipt = run.finish(
           answer.supported === false ? "insufficient" : "answered",
           answer
         )
-        setAnswers((prev) => [...prev, answer])
+        setAnswers((prev) => [...prev, { ...answer, receipt }])
       }
     } catch {
       if (!signal.aborted) {
@@ -373,17 +432,19 @@ function Conversation({
             size="xs"
             data-testid="question-history-open"
             disabled={!!pending}
-            aria-pressed={browsing}
-            onClick={() => setBrowsing(!browsing)}
+            aria-pressed={browsing || inspecting}
+            onClick={() =>
+              inspecting ? panel.close() : setBrowsing(!browsing)
+            }
           >
-            {browsing ? <ArrowLeft /> : <History />}
+            {browsing || inspecting ? <ArrowLeft /> : <History />}
             {t(
-              browsing
+              returnToChat
                 ? "traceAssistant.journal.back"
                 : "traceAssistant.journal.open"
             )}
           </Button>
-          {!browsing && (answers.length > 0 || problem) && (
+          {!browsing && !inspecting && (answers.length > 0 || problem) && (
             <Button
               type="button"
               size="icon-sm"
@@ -393,7 +454,7 @@ function Conversation({
               disabled={!!pending}
               onClick={() => {
                 setAnswers([])
-                setConversation(Symbol())
+                setConversation(createConversation())
                 setExcerpts({})
                 setDraft("")
                 setProblem(null)
@@ -415,9 +476,17 @@ function Conversation({
           </Button>
         </div>
       </header>
+      {panel?.inspection && (
+        <ExecutionHistory
+          spaceId={spaceId}
+          initialTraceId={panel.inspection.traceId}
+        />
+      )}
       {browsing && (
         <QuestionHistory
-          {...{ conversation, rows, onInspect }}
+          hidden={inspecting}
+          conversation={conversation.key}
+          {...{ rows, onInspect }}
           onReuse={(question) => {
             setBrowsing(false)
             setExcerpts({})
@@ -428,7 +497,7 @@ function Conversation({
         />
       )}
       <div
-        hidden={browsing}
+        hidden={browsing || inspecting}
         ref={scroll}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
@@ -487,7 +556,29 @@ function Conversation({
                 )}
               </div>
             )}
-            {period && <PeriodComparison request={period} rows={rows} />}
+            {period && (
+              <PeriodComparison
+                request={period}
+                rows={rows}
+                startTrace={
+                  traceSource
+                    ? (signal) =>
+                        conversation.start(
+                          {
+                            spaceId,
+                            source: traceSource,
+                            scope,
+                            mode: "period",
+                            topic: "period",
+                            totalRows: rows.length,
+                            attached: false,
+                          },
+                          signal
+                        )
+                    : undefined
+                }
+              />
+            )}
           </div>
           <div role="log" aria-live="polite" className="space-y-6 empty:hidden">
             {answers.map((answer, i) => (
@@ -535,7 +626,7 @@ function Conversation({
         </div>
       </div>
       <footer
-        hidden={browsing}
+        hidden={browsing || inspecting}
         className="mx-auto w-full max-w-xl shrink-0 space-y-2 p-4 pt-2"
       >
         {canAsk && models.isError && (
@@ -566,6 +657,11 @@ function Conversation({
             onChange={setExcerpts}
             disabled={!!pending}
           />
+        )}
+        {traceSource && (
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {t("assistantTraces.notice")}
+          </p>
         )}
         {connection && (
           <p className="text-xs text-muted-foreground">
