@@ -114,6 +114,7 @@
       "audio": "音频",
       "video": "视频",
       "pdf": "PDF",
+      "powerpoint": "PowerPoint",
       "html": "HTML",
       "text": "文本文件",
       "unknown": "不可用媒体"
@@ -5109,6 +5110,52 @@
     "additionalEvidence": "其它上报材料",
     "documentMetadata": "文档元数据",
     "blockMetadata": "内容块属性（{{count}} 项）"
+  },
+  "traceContent": {
+    "topics": {
+      "image": "图像",
+      "audio": "音频",
+      "video": "视频",
+      "pdf": "PDF",
+      "markdown": "Markdown",
+      "html": "HTML",
+      "powerpoint": "PowerPoint",
+      "conversation": "对话",
+      "mcp": "MCP",
+      "skill": "Skill",
+      "memory": "记忆"
+    },
+    "indexTitle": "本条 Trace 的内容",
+    "indexHelp": "内容定位说明",
+    "indexHint": "选择内容类型可定位到来源。再次选择可跳转到下一个来源。",
+    "indexSpanAction": "定位来源 Span（{{topic}}）",
+    "indexPartial": "快捷标签仅覆盖部分内容。选择 Span 可查看详情。",
+    "indexTraceAction": "查看 Trace 级的{{topic}}",
+    "indexAction_one": "定位{{topic}}（{{count}} 个 Span）",
+    "indexAction_other": "定位{{topic}}（{{count}} 个 Span）",
+    "indexHidden": "当前 Span 筛选隐藏了来源节点。清除筛选后即可查看。"
+  },
+  "traceContentFilter": {
+    "typeCount": "{{count}} 种类型",
+    "label": "内容",
+    "picker": "内容类型",
+    "files": "文件",
+    "activity": "活动",
+    "clearShort": "清除",
+    "direction": "文件方向",
+    "directions": {
+      "any": "全部",
+      "input": "输入",
+      "output": "输出"
+    },
+    "combine": "匹配规则",
+    "all": "匹配全部",
+    "any": "匹配任一",
+    "hint": "所选内容可出现在同一条 Trace 的不同 Span。",
+    "clear": "清除内容筛选",
+    "selected": "已选内容",
+    "matched": "匹配内容",
+    "empty": "没有包含所选内容的 Trace"
   },
   "nativeSpanFilters": {
     "costMinimum": "费用不低于",

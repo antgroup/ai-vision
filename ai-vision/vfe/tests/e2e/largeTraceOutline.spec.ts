@@ -5,6 +5,246 @@ import type {
 } from "../../src/components/traces-otel/types"
 import { mcpPage, prepare, trace, uiText } from "./traceLabs.fixtures"
 
+test("a filtered large outline locates body-only PDF evidence without preloading spans", async ({
+  page,
+}, testInfo) => {
+  const language = "en-US"
+  const traceId = "0123456789abcdef0123456789abcdef"
+  const endpoint = `/api/v1/spaces/space-a/signoz/trace/${traceId}`
+  const from = "2026-10-15T23:59:00.000Z"
+  const to = "2026-10-16T00:01:00.000Z"
+  const report = {
+    ...trace.spans[4],
+    trace_id: traceId,
+    span_id: "pdf-node",
+    name: "PDF source span",
+    source_row_revision: "47",
+    start_time_unix_nano: "2026-10-16T00:00:00.123456789Z",
+    attributes: { "gen_ai.span.kind": "SPAN" },
+  }
+  const outline = {
+    ...trace,
+    traceId,
+    view: "outline",
+    spans: [
+      { ...trace.spans[0], trace_id: traceId },
+      ...Array.from({ length: 150 }, (_, index) => ({
+        ...report,
+        span_id: `empty-${index}`,
+        name: `Outline node ${index}`,
+      })),
+      report,
+    ],
+    meta: {
+      complete: true,
+      expectedSpanCount: 152,
+      fullPreviewAvailable: false,
+      canReadSensitiveContent: true,
+      from,
+      to,
+    },
+  } satisfies NativeTraceDetailResponse
+  const locator = {
+    topic: "pdf",
+    direction: "output",
+    spanId: report.span_id,
+    spanStartNs: (
+      BigInt(Date.parse("2026-10-16T00:00:00Z")) * 1_000_000n +
+      123_456_789n
+    ).toString(),
+  } as const
+  let match = { ...locator, sourceRevision: undefined as string | undefined }
+  let listContainsTrace = true
+  let listDelay: Promise<void> | undefined
+  let listReads = 0
+  const locatorReads: unknown[] = []
+  const traceReads: URL[] = []
+  const spanReads: URL[] = []
+
+  await prepare(page, language)
+  const fixture = await mcpPage(page, { traceDetail: true, navigate: false })
+  await page.route("**/signoz/traces/list", async (route) => {
+    const params = route.request().postDataJSON()
+    const exact = params.filters?.some(
+      (filter: { field: string }) => filter.field === "trace_id"
+    )
+    if (exact) locatorReads.push(params)
+    else {
+      listReads++
+      await listDelay
+    }
+    const includeTrace = exact || listContainsTrace
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          data: includeTrace
+            ? [
+                {
+                  trace_id: traceId,
+                  name: "Large PDF trace",
+                  start_time_unix_nano: trace.spans[0].start_time_unix_nano,
+                  end_time_unix_nano: trace.spans[0].end_time_unix_nano,
+                  matchedContentTypes: ["pdf"],
+                  ioPreview: {
+                    input: null,
+                    output: null,
+                    inputTruncated: false,
+                    outputTruncated: false,
+                    rootObservationId: "root",
+                    complete: true,
+                    version: "native-trace-preview-v1",
+                  },
+                },
+              ]
+            : [],
+          meta: {
+            page: 1,
+            limit: 20,
+            totalItems: includeTrace ? 1 : 0,
+            totalPages: includeTrace ? 1 : 0,
+            matchedContentSources: includeTrace ? { [traceId]: [match] } : {},
+          },
+        },
+      },
+    })
+  })
+  await page.route(
+    (url) => url.pathname === `${endpoint}/detail`,
+    (route) => {
+      traceReads.push(new URL(route.request().url()))
+      return route.fulfill({ json: { code: 0, data: outline } })
+    }
+  )
+  await page.route(
+    (url) => url.pathname.startsWith(`${endpoint}/span/`),
+    (route) => {
+      spanReads.push(new URL(route.request().url()))
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            ...report,
+            attributes: {
+              ...report.attributes,
+              "output.value": "ordinary tool result",
+              "langfuse.trace.output": {
+                type: "file",
+                filename: "body-only.pdf",
+                url: "https://example.test/body-only.pdf",
+              },
+            },
+          },
+        },
+      })
+    }
+  )
+  const search = new URLSearchParams({
+    spaceId: "space-a",
+    agent: "Codex",
+    agent_uuid: "agent",
+    from,
+    to,
+    content_types: "pdf",
+    content_direction: "output",
+  })
+  const drawer = page.getByTestId("native-trace-detail")
+  const pdf = drawer
+    .getByTestId("trace-content-index")
+    .getByRole("button", { name: /PDF/ })
+  const expectOutline = () =>
+    expect(
+      drawer.getByText(uiText(language, "traceLabels.outlineLoaded"))
+    ).toBeVisible()
+  const openTrace = async () => {
+    await page.goto(`/trace?${search}`)
+    await page.getByText("Large PDF trace", { exact: true }).click()
+    await expectOutline()
+  }
+
+  // Most supported SigNoz list reads do not return a revision. Confirm the
+  // timestamp-bound hint gives a navigation action without a made-up count.
+  await openTrace()
+  await expect(pdf).toHaveText("PDF")
+  await expect(pdf).toHaveAttribute("data-list-content-match", "true")
+  expect(spanReads).toHaveLength(0)
+  expect(locatorReads).toHaveLength(0)
+  expect(listReads).toBe(1)
+
+  const detailUrl = page.url()
+  let releaseList!: () => void
+  listDelay = new Promise<void>((resolve) => {
+    releaseList = resolve
+  })
+  await page.reload()
+  await expectOutline()
+  // The drawer can finish before the list. It should wait for the existing
+  // list read rather than dispatch a duplicate exact content read.
+  expect(locatorReads).toHaveLength(0)
+  releaseList()
+  listDelay = undefined
+  await expect(pdf).toHaveText("PDF")
+  expect(locatorReads).toHaveLength(0)
+  expect(listReads).toBe(2)
+
+  // An independently opened link may land on a list page without the Trace.
+  listContainsTrace = false
+  await page.goto(detailUrl)
+  await expectOutline()
+  await expect(pdf).toHaveText("PDF")
+  expect(locatorReads).toEqual([
+    expect.objectContaining({
+      agent_product: "Codex",
+      agent_uuid: "agent",
+      content_types: "pdf",
+      content_direction: "output",
+      fields: ["trace_id"],
+      filters: [{ field: "trace_id", op: "=", value: traceId }],
+      from,
+      to,
+      limit: 1,
+    }),
+  ])
+  expect(spanReads).toHaveLength(0)
+  expect(listReads).toBe(3)
+  await page.screenshot({
+    path: testInfo.outputPath("outlined-pdf-shortcut-restored-from-url.png"),
+  })
+  await pdf.click()
+  await expect(drawer).toHaveAttribute("data-guide-selected", report.span_id)
+  await expect(drawer.getByText("body-only.pdf", { exact: true })).toBeVisible()
+  expect(spanReads.map((url) => url.pathname)).toEqual([
+    `${endpoint}/span/pdf-node/detail`,
+  ])
+
+  match = { ...locator, sourceRevision: "46" }
+  listContainsTrace = true
+  await openTrace()
+  await expect(pdf).toHaveCount(0)
+  // The normal selected-node read can independently establish the current match.
+  await drawer
+    .locator('[data-testid="native-chain-span"][data-span-id="pdf-node"]')
+    .click()
+  await expect(pdf).toBeVisible()
+
+  match = { ...locator, sourceRevision: "47" }
+  outline.meta.canReadSensitiveContent = false
+  listContainsTrace = false
+  await page.goto(detailUrl)
+  await expectOutline()
+  await expect(pdf).toHaveCount(0)
+  expect(spanReads.map((url) => url.pathname)).toEqual([
+    `${endpoint}/span/pdf-node/detail`,
+    `${endpoint}/span/pdf-node/detail`,
+  ])
+  expect(locatorReads).toHaveLength(1)
+  expect(traceReads).toHaveLength(5)
+  expect(traceReads.every((url) => url.searchParams.has("allow_outline"))).toBe(
+    true
+  )
+  expect(fixture.unexpected).toEqual([])
+})
+
 test("large trace loads its complete outline and reads only the selected node", async ({
   page,
 }) => {
@@ -137,6 +377,7 @@ test("large trace loads its complete outline and reads only the selected node", 
     traceId,
     trace_from: from,
     trace_to: to,
+    content_types: "html",
   })
   await page.goto(`/trace?${params}`)
 
@@ -147,6 +388,11 @@ test("large trace loads its complete outline and reads only the selected node", 
 
   await expect(
     drawer.getByText(uiText(language, "traceLabels.outlineLoaded"))
+  ).toBeVisible()
+  await expect(
+    drawer
+      .getByTestId("trace-content-index")
+      .getByText(uiText(language, "traceContent.indexPartial"))
   ).toBeVisible()
   const root = drawer.getByTestId("native-trace-root")
   // An older API may classify the absent output in the outline as cancelled.

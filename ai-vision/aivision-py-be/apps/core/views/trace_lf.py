@@ -11,6 +11,7 @@ from ..services.trace_query_service import (
     TraceQueryServiceError,
     get_default_trace_query_service,
 )
+from ..trace_query.content import CONTENT_PARAMS
 from .common import (
     SpaceObservationCredentialDecryptionError,
     read_credential_error_response,
@@ -18,6 +19,7 @@ from .common import (
     error_response,
     check_space_access_or_error,
 )
+from .trace_handlers import handle_query_error, merge_trace_list_params
 
 logger = logging.getLogger(__name__)
 
@@ -56,10 +58,16 @@ class LfTraceListView(APIView):
             "scene",
             "username",
             "tags",
+            "content_types",
+            "content_mode",
+            "content_direction",
         ):
             value = payload.get(key)
             if value is not None:
                 query_params[key] = value
+        has_content_params = not CONTENT_PARAMS.isdisjoint(query_params)
+        if has_content_params:
+            query_params = merge_trace_list_params(payload, query_params)
 
         svc = get_default_trace_query_service()
         try:
@@ -72,23 +80,26 @@ class LfTraceListView(APIView):
         except SpaceObservationCredentialDecryptionError:
             return read_credential_error_response()
         except TraceQueryServiceError as exc:
+            if has_content_params and exc.code in (3036, 3037):
+                return handle_query_error(exc, "query traces")
             return error_response(exc.message, exc.code)
         except http_requests.RequestException as e:
             logger.error("LF trace list error (%s)", type(e).__name__)
             return error_response("Failed to query traces", 3012)
 
         # 合并 facets 候选聚合到 trace list 响应，前端不再单独请求
-        try:
-            facets_result = svc.list_facets(
-                space=space,
-                user=request.user,
-                query_params=query_params,
-                source_system_override="langfuse",
-            )
-            data["facets"] = facets_result.get("data", {})
-        except Exception:
-            logger.warning("LF trace list facets aggregation failed", exc_info=True)
-            data["facets"] = None
+        if "facets" not in data:
+            try:
+                facets_result = svc.list_facets(
+                    space=space,
+                    user=request.user,
+                    query_params=query_params,
+                    source_system_override="langfuse",
+                )
+                data["facets"] = facets_result.get("data", {})
+            except Exception:
+                logger.warning("LF trace list facets aggregation failed", exc_info=True)
+                data["facets"] = None
 
         return success_response(data)
 

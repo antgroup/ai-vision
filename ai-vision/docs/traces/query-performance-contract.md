@@ -20,6 +20,16 @@ The data-plane optional `content_complete_v1` STORED generated column preserves 
 
 Positive Trace total-Token minimums can reuse verified stored Token helpers because tool-only zero and canonical unknown both fail a positive minimum. This equivalence does not justify accelerating equality-to-zero or null checks through the same helper. Full-text candidate filtering and vector semantic search are separate future work; this patch does not add a production full-text index or change literal substring semantics.
 
+## Trace content filters
+
+Trace lists accept the optional `content_types`, `content_mode`, and `content_direction` parameters. Content types are comma-separated: `image`, `audio`, `video`, `pdf`, `markdown`, `html`, `powerpoint`, `conversation`, `mcp`, `skill`, and `memory`. The mode defaults to `all` and also accepts `any`. The direction defaults to `any` and can be set to `input` or `output` for file content.
+
+Evaluate the predicate across the authorized observations in each trace before ordering and paginating. Different spans in a trace can satisfy different content types. Filtered list rows expose the label keys in `matchedContentTypes`. Attachment counts and matches exclude metadata hidden by the trace reader's permissions. Matching does not dereference attachment URLs.
+
+SigNoz reads a single verified Trace when a supported exact Trace ID predicate selects it. Broader searches use verified observation snapshots. Langfuse pushes a complete Trace ID into its scoped upstream list and bounds each content scan by trace count, elapsed time, and response bytes. A scope that exceeds the scan bounds returns an error. Requests without content filters continue to use the configured list query mode.
+
+On the initial call-tree-only view of an oversized native trace, content shortcuts reflect the metadata that is available in the tree. Span details remain available on selection within the per-span byte budget.
+
 ## Oversized source maintenance
 
 A declined v1 source snapshot can retry `GET /api/v1/ai-vision/traces/read-model/source-page`, contract `native-trace-source-pages-v1`. Responses are at most 2 MiB, with base64 byte fragments, exact per-Span offsets/lengths, source byte/count proof and an opaque continuation. The complete reconstructed source is limited to 128 MiB. Every page checks source revision, physical scope and maintenance generation; the consumer verifies exact count/byte totals and publishes only after the final fragment. Publication retains revision/generation compare-and-swap. Legacy v1 transport limits are unchanged.

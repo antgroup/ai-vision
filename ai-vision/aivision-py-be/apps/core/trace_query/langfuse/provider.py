@@ -1,9 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import ssl
+from datetime import UTC, datetime
+from itertools import islice
+from time import monotonic
 from typing import Any
+from urllib.parse import quote
 
+import httpx
 import requests as http_requests
+from asgiref.sync import async_to_sync
 
 from apps.core.metrics import external_call_timer
 from apps.core.query_logger import get_langfuse_logger
@@ -11,6 +20,13 @@ from apps.core.services.observation_subject_service import (
     require_default_subject,
     subject_name_map,
 )
+from apps.core.trace_query.content import (
+    FILE_TYPES,
+    ContentFilter,
+    parse_content_filter,
+    trace_content_types,
+)
+from apps.core.trace_query.memory_budget import admit_query, consume_bytes
 from apps.core.trace_query.routing import resolve_langfuse_runtime_config
 from apps.core.trace_query.types import (
     BaseTraceQuery,
@@ -27,6 +43,7 @@ from apps.core.trace_query.types import (
 )
 
 _langfuse_logger = get_langfuse_logger()
+_CONTENT_SCAN_TIMEOUT_SECONDS = 30
 
 
 def _get_username(query: BaseTraceQuery) -> str:
@@ -235,6 +252,174 @@ class LangfuseTraceProvider:
             ),
         }
 
+    @async_to_sync
+    async def _list_traces_by_content(
+        self, lf_config, params, *, content: ContentFilter, allow_media: bool,
+        page: int, limit: int, keyword: str, tags: list[str], trace_id: str | None,
+    ) -> dict[str, Any]:
+        """Finish the scoped scan before pagination or return an explicit error."""
+        from apps.core.views import get_langfuse_auth_header
+
+        params = dict(params)
+        params.setdefault("toTimestamp", datetime.now(UTC).isoformat())
+        params["fields"] = "core,io,scores,observations,metrics"
+        if trace_id:
+            # Langfuse applies the exact ID alongside the project, metadata,
+            # and timestamp predicates before pagination.
+            filters = json.loads(params["filter"])
+            filters.append({"type": "string", "column": "id", "operator": "=", "value": trace_id})
+            params["filter"] = json.dumps(filters, ensure_ascii=False)
+        endpoint = f"{lf_config['host']}/api/public/traces"
+        headers = get_langfuse_auth_header(lf_config)
+        deadline = monotonic() + _CONTENT_SCAN_TIMEOUT_SECONDS
+        admit_query()
+        possible_types = set(content.types) if allow_media else set(content.types) - FILE_TYPES
+        parallelism = 6
+
+        def check_deadline():
+            if monotonic() >= deadline:
+                raise TimeoutError
+
+        async def fetch(client, url, *, params=None):
+            check_deadline()
+            try:
+                with external_call_timer("langfuse", "trace_content"):
+                    async with client.stream("GET", url, params=params) as response:
+                        if response.status_code == 404:
+                            raise TraceQueryServiceError("Trace window changed during content filtering; retry", 3035)
+                        if response.status_code == 413:
+                            raise TraceQueryServiceError(
+                                "Langfuse content read exceeds the upstream size limit", 3036,
+                            )
+                        response.raise_for_status()
+                        payload = bytearray()
+                        async for chunk in response.aiter_bytes(chunk_size=64 * 1024):
+                            consume_bytes(len(chunk))
+                            check_deadline()
+                            payload.extend(chunk)
+                        return json.loads(payload)
+            except httpx.HTTPError as exc:
+                raise http_requests.RequestException("Langfuse content read failed") from exc
+            except (ValueError, RecursionError) as exc:
+                raise TraceQueryServiceError("Invalid trace content response; retry", 3035) from exc
+
+        async def inspect_trace(client, trace):
+            raw_types = trace_content_types(trace, content, allow_media=allow_media, langfuse_io=True)
+            if not content.types or not possible_types.issubset(raw_types):
+                detail = await fetch(
+                    client, f"{endpoint}/{quote(trace['id'], safe='')}",
+                    params={"fields": "core,io,observations"},
+                )
+                observations = detail.get("observations") if isinstance(detail, dict) else None
+                if (not isinstance(observations, list) or not isinstance(detail, dict)
+                        or detail.get("id") != trace["id"]
+                        or any(not isinstance(item, dict) for item in observations)):
+                    raise TraceQueryServiceError("Incomplete observations for trace content filtering; retry", 3035)
+                references = trace.get("observations")
+                if isinstance(references, list) and references:
+                    expanded_ids = {
+                        item["id"] for item in observations if isinstance(item.get("id"), str)
+                    }
+                    if any(isinstance(ref, str) and ref not in expanded_ids for ref in references):
+                        raise TraceQueryServiceError("Incomplete observations for trace content filtering; retry", 3035)
+                raw_types.update(trace_content_types(detail, content, allow_media=allow_media, langfuse_io=True))
+            matches = content.matching_types(raw_types)
+            return {**trace, "matchedContentTypes": matches} if matches else None
+
+        async def inspect_page(client, candidates):
+            # Keep at most six reads in flight. Read every completed
+            # result before filling its slot so an error stops new submissions.
+            queued = iter(enumerate(candidates))
+            pending = {}
+            results = [None] * len(candidates)
+            available = parallelism
+            try:
+                while True:
+                    for index, row in islice(queued, available):
+                        job = asyncio.create_task(inspect_trace(client, row))
+                        pending[job] = index
+                    if not pending:
+                        return [row for row in results if row is not None]
+                    completed, _ = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                    for job in completed:
+                        results[pending.pop(job)] = job.result()
+                    available = len(completed)
+            finally:
+                for job in pending:
+                    job.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+
+        async def scan():
+            hits = []
+            seen = set()
+            expected_total = None
+            upstream_limit = 1 if trace_id else 100
+            max_traces = 1 if trace_id else self.FACETS_MAX_SCAN
+            ca_bundle = os.getenv("REQUESTS_CA_BUNDLE") or os.getenv("CURL_CA_BUNDLE") or http_requests.certs.where()
+            verify = ssl.create_default_context(
+                **({"capath": ca_bundle} if os.path.isdir(ca_bundle) else {"cafile": ca_bundle})
+            )
+            async with httpx.AsyncClient(
+                headers={**headers, "Accept-Encoding": "identity"},
+                follow_redirects=True, timeout=None, verify=verify,
+            ) as client:
+                for upstream_page in range(1, max_traces // upstream_limit + 1):
+                    payload = await fetch(client, endpoint, params={**params, "page": upstream_page, "limit": upstream_limit})
+                    if not isinstance(payload, dict) or not isinstance(payload.get("meta"), dict):
+                        raise TraceQueryServiceError("Incomplete trace content pagination; retry", 3035)
+                    rows = payload.get("data")
+                    meta = payload["meta"]
+                    total = meta.get("totalItems")
+                    if type(total) is not int or total < 0 or not isinstance(rows, list):
+                        raise TraceQueryServiceError("Incomplete trace content pagination; retry", 3035)
+                    if total > max_traces:
+                        if trace_id:
+                            raise TraceQueryServiceError("Invalid exact trace lookup response; retry", 3035)
+                        raise TraceQueryServiceError(
+                            "Trace content scan limit is 500; narrow the time range", 3036,
+                        )
+                    if expected_total is None:
+                        expected_total = total
+                    if total != expected_total or len(rows) != min(upstream_limit, total - len(seen)):
+                        raise TraceQueryServiceError("Trace window changed during content filtering; retry", 3035)
+                    candidates = []
+                    for row in rows:
+                        identifier = row.get("id") if isinstance(row, dict) else None
+                        if not isinstance(identifier, str) or not identifier or identifier in seen:
+                            raise TraceQueryServiceError("Incomplete trace content pagination; retry", 3035)
+                        seen.add(identifier)
+                        if trace_id and identifier != trace_id:
+                            raise TraceQueryServiceError("Invalid exact trace lookup response; retry", 3035)
+                        current_tags = row.get("tags")
+                        if tags and (not isinstance(current_tags, list) or not any(tag in tags for tag in current_tags)):
+                            continue
+                        if keyword and keyword.lower() not in json.dumps(row.get("input"), ensure_ascii=False).lower():
+                            continue
+                        candidates.append(row)
+                    hits.extend(await inspect_page(client, candidates))
+                    if len(seen) == total:
+                        break
+            return hits
+
+        hits = []
+        if content.can_match(allow_media=allow_media):
+            try:
+                # The scope cancels socket reads at the deadline even if bytes
+                # keep arriving. Wait for cleanup before returning admission.
+                async with asyncio.timeout(deadline - monotonic()):
+                    hits = await scan()
+                    check_deadline()
+            except TimeoutError as exc:
+                raise TraceQueryServiceError("Trace content scan timed out; narrow the time range", 3036) from exc
+        total = len(hits)
+        return {
+            "data": hits[(page - 1) * limit : page * limit],
+            "meta": {"page": page, "limit": limit, "totalItems": total,
+                     "totalPages": max(1, (total + limit - 1) // limit), "complete": True,
+                     "hasNext": total > page * limit},
+            "facets": self._aggregate_facets(hits),
+        }
+
     def list_traces(self, query: TraceListQuery) -> dict[str, Any]:
         from apps.core.views import (
             build_langfuse_trace_filter,
@@ -243,9 +428,10 @@ class LangfuseTraceProvider:
 
         username = _get_username(query)
         lf_config = self._get_runtime_config(query.space, query.agent_product)
+        content = parse_content_filter(query.query_params)
 
         trace_id = self._get_trace_id_param(query)
-        if trace_id:
+        if trace_id and not content.active:
             return self._list_traces_by_id(query, trace_id, lf_config)
 
         page = int(query.get_param("page", 1))
@@ -305,7 +491,14 @@ class LangfuseTraceProvider:
         legacy_tag = str(query.get_param("tag", "")).strip()
         if legacy_tag and not selected_tags:
             selected_tags = [legacy_tag]
-        if input_keyword or selected_tags:
+        if content.active:
+            if page < 1 or not 1 <= limit <= 200:
+                raise TraceQueryServiceError("page must be positive and limit between 1 and 200", 3027)
+            data = self._list_traces_by_content(
+                lf_config, params, content=content, allow_media=query.allow_sensitive_media, page=page, limit=limit,
+                keyword=input_keyword, tags=selected_tags, trace_id=trace_id,
+            )
+        elif input_keyword or selected_tags:
             data = self._filter_traces(
                 lf_config,
                 params,
@@ -461,6 +654,28 @@ class LangfuseTraceProvider:
             result[name] = items
         return result
 
+    def _aggregate_facets(self, traces: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+        extractors = [
+            ("env", self._extract_env),
+            ("username", self._extract_username),
+            ("scene", self._extract_scene),
+        ]
+        result = self._count_values(extractors, traces)
+
+        tag_counts: dict[str, int] = {}
+        for trace in traces:
+            tags = trace.get("tags")
+            if not isinstance(tags, list):
+                continue
+            for tag in tags:
+                if isinstance(tag, str) and tag.strip():
+                    tag = tag.strip()
+                    tag_counts[tag] = tag_counts.get(tag, 0) + 1
+        tag_items = [{"value": v, "count": c} for v, c in tag_counts.items() if c > 0]
+        tag_items.sort(key=lambda x: x["count"], reverse=True)
+        result["tags"] = tag_items[: self.FACETS_TAG_TOP]
+        return result
+
     def list_facets(self, query: TraceListQuery) -> dict[str, Any]:
         """返回多维筛选候选 {env, username, scene, tags}，每个维度 [{value, count}]。
 
@@ -471,6 +686,13 @@ class LangfuseTraceProvider:
         from apps.core.views import (
             build_langfuse_trace_filter,
         )
+
+        if parse_content_filter(query.query_params).active:
+            result = self.list_traces(query)
+            return {
+                "data": result["facets"],
+                "meta": {"scanned": result["meta"]["totalItems"], "max_scan": self.FACETS_MAX_SCAN},
+            }
 
         lf_config = self._get_runtime_config(query.space, query.agent_product)
 
@@ -517,29 +739,8 @@ class LangfuseTraceProvider:
                 and (selected_set & set(t.get("tags") or []))
             ]
 
-        extractors = [
-            ("env", self._extract_env),
-            ("username", self._extract_username),
-            ("scene", self._extract_scene),
-        ]
-        result = self._count_values(extractors, traces)
-
-        # tags：扁平化所有 trace.tags，聚合 Top N，count>0，按 count 降序
-        tag_counts: dict[str, int] = {}
-        for trace in traces:
-            tags = trace.get("tags")
-            if not isinstance(tags, list):
-                continue
-            for tag in tags:
-                if isinstance(tag, str) and tag.strip():
-                    tag = tag.strip()
-                    tag_counts[tag] = tag_counts.get(tag, 0) + 1
-        tag_items = [{"value": v, "count": c} for v, c in tag_counts.items() if c > 0]
-        tag_items.sort(key=lambda x: x["count"], reverse=True)
-        result["tags"] = tag_items[: self.FACETS_TAG_TOP]
-
         return {
-            "data": result,
+            "data": self._aggregate_facets(traces),
             "meta": {"scanned": len(traces), "max_scan": self.FACETS_MAX_SCAN},
         }
 

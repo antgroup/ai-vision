@@ -1,4 +1,6 @@
 import React from "react"
+import type { LangfuseObservation } from "@/agents/types/langfuse"
+import { getModelSpanPresentation } from "@/components/traces/shared/modelSpanPresentation"
 import {
   Sparkles,
   Layers,
@@ -421,6 +423,19 @@ export function matchesSearch(
   const lower = term.toLowerCase()
   const name = (obs.name || "").toLowerCase()
   return name.includes(lower) || obs.id.toLowerCase().includes(lower)
+}
+
+export function matchesObservationChainSearch(
+  observation: LangfuseObservation,
+  term: string,
+  translate: (key: string) => string
+) {
+  if (matchesSearch(observation, term)) return true
+  const { labelKey, model } = getModelSpanPresentation(observation)
+  const query = term.trim().toLowerCase()
+  return [labelKey ? translate(labelKey) : "", model].some((value) =>
+    value?.toLowerCase().includes(query)
+  )
 }
 
 export function getObsTypeColor(type: string) {

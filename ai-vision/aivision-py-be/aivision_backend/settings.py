@@ -412,6 +412,8 @@ LOGGING = {
         "level": "INFO",
     },
     "loggers": {
+        # HTTPX's info records contain the full upstream URL and filter parameters.
+        "httpx": {"level": "WARNING"},
         "django": {
             "handlers": ["console", "file", "error_file"],
             "level": env("DJANGO_LOG_LEVEL"),

@@ -9,9 +9,15 @@ import json
 import math
 from collections import defaultdict
 
-from .semantics.observations import io_attribute, timestamp_ns
+from .content import CONTENT_PARAMS, native_trace_content_types, parse_content_filter
 from .native_projection import canonical_trace, io_preview
-from .semantics.usage import aggregate_usage, indexed_model_prices, reported_usage, usage_coverage
+from .semantics.observations import io_attribute, timestamp_ns
+from .semantics.usage import (
+    aggregate_usage,
+    indexed_model_prices,
+    reported_usage,
+    usage_coverage,
+)
 from .types import TraceQueryServiceError
 
 ENVIRONMENT_SEMANTICS = "root-span-resource-v1"
@@ -92,11 +98,12 @@ def validate_params(params):
         not isinstance(params["purpose"], str) or params["purpose"] not in VALID_PURPOSES
     ):
         error("Unknown trace query purpose")
-    unknown = set(params) - PARAMS
+    unknown = set(params) - PARAMS - CONTENT_PARAMS
     if unknown:
         error("Unknown trace query parameter: " + ", ".join(sorted(unknown)))
     from .query_limits import validate_trace_lower_bounds
     validate_trace_lower_bounds(params.get("filters"))
+    parse_content_filter(params)
     if params.get("purpose") == SESSION_MEMBERS_PURPOSE and selected_trace_ids(params) is None:
         error("session_members purpose requires an explicit trace_id filter")
 
@@ -217,6 +224,15 @@ def _status(observation):
     return 1 if code in {"1", "OK", "STATUS_CODE_OK"} else 0
 
 
+def _content_source(topic, span, direction):
+    source = {"topic": topic, "spanId": span["id"], "spanStartNs": str(timestamp_ns(span["startTime"]))}
+    if direction:
+        source["direction"] = direction
+    if revision := span.get("_sourceRowRevision"):
+        source["sourceRevision"] = revision
+    return source
+
+
 class NativeTraceWindow:
     @classmethod
     def from_summary_rows(cls, rows, *, include_previews=False, include_metrics=False):
@@ -249,6 +265,8 @@ class NativeTraceWindow:
         self.traces = [canonical_trace(detail, project_id=project_id, prices=prices) for detail in details]
         self.include_previews = include_previews
         self.prices = prices
+        self.content_matches = {}
+        self.content_sources = {}
         self.fields = dict(FIELDS)
         self.rows = []
         self.observation_values = []
@@ -357,8 +375,9 @@ class NativeTraceWindow:
             return json.dumps(value, sort_keys=True, ensure_ascii=False)
         return str(value)
 
-    def _filtered(self, params):
+    def _filtered(self, params, *, allow_media=True):
         validate_params(params)
+        content = parse_content_filter(params)
         search = params.get("searchType", params.get("search_type", "traceId"))
         search_column = {"traceId": "trace_id", "input": "attributes.gen_ai.input.messages", "output": "attributes.gen_ai.output.messages", "name": "name", "sessionId": "session_id"}.get(search)
         if search_column is None:
@@ -420,13 +439,25 @@ class NativeTraceWindow:
             input_keyword = params.get("input_keyword")
             if input_keyword and str(input_keyword).lower() not in str(row.get("attributes.gen_ai.input.messages") or "").lower():
                 continue
-            if tags and not set(tags).intersection(self.traces[index]["tags"]): continue
+            trace = self.traces[index]
+            if tags and not set(tags).intersection(trace["tags"]): continue
+            if content.active:
+                key = (index, content, allow_media)
+                if key not in self.content_matches:
+                    sources = {}
+                    observed = native_trace_content_types(trace, content, allow_media=allow_media, sources=sources)
+                    types = content.matching_types(observed)
+                    self.content_matches[key] = types
+                    if types:
+                        self.content_sources[key] = sources
+                if self.content_matches[key] is None:
+                    continue
             matches.append(index)
         return matches
 
-    def facets(self, params):
+    def facets(self, params, *, allow_media=True):
         counts = {key: defaultdict(int) for key in ("env", "scene", "username", "tags")}
-        for index in self._filtered(params):
+        for index in self._filtered(params, allow_media=allow_media):
             for name, field in (("env", "environment"), ("scene", "resource.attributes.ant.agent.scene"), ("username", "userId")):
                 values = [self.rows[index][field]] if field in TRACE_FIELDS else self.observation_values[index].get(field, [])
                 for value in {str(v) for v in values if v not in (None, "")}:
@@ -435,8 +466,8 @@ class NativeTraceWindow:
                 counts["tags"][value] += 1
         return {name: [{"value": value, "count": count} for value, count in sorted(values.items())] for name, values in counts.items()}
 
-    def list(self, params):
-        indices = self._filtered(params)
+    def list(self, params, *, allow_media=True):
+        indices = self._filtered(params, allow_media=allow_media)
         order = params.get("orderBy", params.get("order_by", "start_time_unix_nano.desc"))
         if not isinstance(order, str): error("orderBy must be a string")
         descending = order.startswith("-") or order.endswith(".desc")
@@ -470,8 +501,24 @@ class NativeTraceWindow:
         if fields:
             rows = [{**{field: row.get(field) for field in fields},
                      **({"ioPreview": row["ioPreview"]} if self.include_previews else {})} for row in rows]
+        content = parse_content_filter(params)
+        content_meta = {}
+        if content.active:
+            rows = [
+                {**row, "matchedContentTypes": self.content_matches[(index, content, allow_media)]}
+                for index, row in zip(selected, rows, strict=True)
+            ]
+            if selected:
+                content_meta["matchedContentSources"] = {
+                    self.rows[index]["trace_id"]: [
+                        _content_source(topic, *self.content_sources[(index, content, allow_media)][topic])
+                        for topic in self.content_matches[(index, content, allow_media)]
+                    ]
+                    for index in selected
+                }
         return {"data": rows, "meta": {"page": page, "limit": limit, "totalItems": len(indices), "totalPages": math.ceil(len(indices) / limit), "complete": True,
                                        "environmentSemantics": ENVIRONMENT_SEMANTICS, "environmentFacetsComplete": True,
+                                       **content_meta,
                                        **({"ioPreviewComplete": True} if self.include_previews else {})}}
 
     def metrics(self, params):

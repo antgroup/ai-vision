@@ -143,7 +143,11 @@ const lfDetail: LangfuseTraceDetail = {
   htmlPath: "",
 }
 
-async function sharedLangfuseTrace(page: Page, detail = lfDetail) {
+async function sharedLangfuseTrace(
+  page: Page,
+  detail = lfDetail,
+  contentQuery = ""
+) {
   const unexpected: string[] = []
   const observationRequests: string[] = []
   await page.route("**/api/**", async (route) => {
@@ -177,8 +181,540 @@ async function sharedLangfuseTrace(page: Page, detail = lfDetail) {
     unexpected.push(path)
     return route.fulfill({ status: 500, json: { code: 500 } })
   })
-  await page.goto("/share/trace?payload=fixture&sig=fixture")
+  await page.goto(`/share/trace?payload=fixture&sig=fixture${contentQuery}`)
   return { unexpected, observationRequests }
+}
+
+test("Langfuse content shortcuts reveal an observation or open trace-level IO", async ({
+  page,
+}) => {
+  const root = {
+    ...lfDetail.observations[0],
+    metadata: JSON.stringify({
+      attributes: { "agentic.tool.type": "mcp" },
+    }),
+    attributes: { "agentic.tool.category": "memory" },
+  }
+  const media = (filename: string, mimeType: string) => ({
+    type: "file",
+    filename,
+    mime_type: mimeType,
+    url: `https://media.example/${filename}`,
+  })
+  await prepare(page)
+  const { unexpected, observationRequests } = await sharedLangfuseTrace(page, {
+    ...lfDetail,
+    output: media("overview.pdf", "application/pdf"),
+    observations: [
+      root,
+      {
+        ...root,
+        id: "report-source",
+        name: "Render report",
+        type: "GENERATION",
+        model: "briefing-model",
+        latency: 0.125,
+        parentObservationId: root.id,
+        input: null,
+        output: media("report.html", "text/html"),
+        metadata: { "attributes.gen_ai.operation.name": "invoke_skill" },
+      },
+    ],
+  })
+  const index = page
+    .getByTestId("langfuse-trace-header")
+    .getByTestId("trace-content-index")
+  const html = index.getByRole("button", { name: "Jump to HTML (1 span)" })
+  const pdf = index.getByRole("button", { name: "Open trace-level PDF" })
+  const source = page.locator('[data-observation-id="report-source"]')
+  const rootRow = page.locator('[data-observation-id="root"]')
+  const more = index.getByRole("button", { name: /^Show \d+ more$/ })
+  await expect(pdf).toHaveCount(0)
+  await more.click()
+  await expect(
+    index.getByRole("button", { name: "Show less" })
+  ).toHaveAttribute("aria-expanded", "true")
+  await expect(html).toBeVisible()
+  await expect(pdf).toBeVisible()
+  for (const label of ["MCP", "Memory", "Skill"]) {
+    await expect(
+      index.getByRole("button", { name: `Jump to ${label} (1 span)` })
+    ).toBeVisible()
+  }
+  const model = source.getByText("briefing-model", { exact: true })
+  const duration = source.getByText("125ms", { exact: true })
+  await expect(model).toBeVisible()
+  await expect(duration).toBeVisible()
+  const unmarkedHeight = (await source.boundingBox())!.height
+  const durationOffset =
+    (await duration.boundingBox())!.y - (await source.boundingBox())!.y
+  await rootRow.getByRole("button").click()
+  await expect(source).toHaveCount(0)
+  await html.click()
+  await expect(source).toBeVisible()
+  const marker = source.getByRole("img", { name: /HTML/ })
+  const markerBox = (await marker.boundingBox())!
+  const modelBox = (await model.boundingBox())!
+  expect(markerBox.x + markerBox.width).toBeLessThanOrEqual(modelBox.x)
+  expect(markerBox.y + markerBox.height / 2).toBeCloseTo(
+    modelBox.y + modelBox.height / 2,
+    0
+  )
+  expect((await source.boundingBox())!.height).toBe(unmarkedHeight)
+  expect(
+    (await duration.boundingBox())!.y - (await source.boundingBox())!.y
+  ).toBeCloseTo(durationOffset, 0)
+  const back = page.getByRole("button", { name: "Back to trace", exact: true })
+  await expect(back).toBeVisible()
+  await expect
+    .poll(() => observationRequests)
+    .toEqual(["/api/v1/share/observations/report-source"])
+  await pdf.click()
+  await expect(back).toHaveCount(0)
+  await expect(page.getByText("overview.pdf", { exact: true })).toBeVisible()
+  await index.getByRole("button", { name: "Show less" }).click()
+  await expect(more).toHaveAttribute("aria-expanded", "false")
+  await expect(pdf).toHaveAttribute("aria-pressed", "true")
+  expect(unexpected).toEqual([])
+})
+
+test("Langfuse opens the recorded MCP result when execute_tool is explicit", async ({
+  page,
+}) => {
+  const root = lfDetail.observations[0]
+  const toolOutput = "Recorded Langfuse MCP result"
+  const observation = {
+    ...root,
+    id: "openinference-mcp",
+    name: "Read incident evidence",
+    type: "TOOL",
+    parentObservationId: root.id,
+    output: toolOutput,
+    metadata: {
+      attributes: {
+        "openinference.span.kind": "MCP",
+        "gen_ai.operation.name": "execute_tool",
+      },
+    },
+  }
+  const legacyChat = {
+    ...root,
+    id: "legacy-chat",
+    parentObservationId: root.id,
+    type: "GENERATION",
+    metadata: { attributes: { "gen_ai.operation.name": "execute_tool" } },
+  }
+  const normalizedChat = {
+    ...legacyChat,
+    id: "normalized-chat",
+    metadata: {
+      attributes: {
+        ...legacyChat.metadata.attributes,
+        "aivision.normalization.sources": {
+          "gen_ai.operation.name": "langfuse.observation.type",
+        },
+      },
+    },
+  }
+  await prepare(page)
+  const { unexpected, observationRequests } = await sharedLangfuseTrace(
+    page,
+    {
+      ...lfDetail,
+      observations: [root, observation, legacyChat, normalizedChat],
+    },
+    "&content_types=mcp"
+  )
+  const index = page.getByTestId("trace-content-index")
+  await expect(
+    index.getByRole("button", { name: "Jump to Conversation (1 span)" })
+  ).toBeVisible()
+  const shortcut = index.getByRole("button", { name: "Jump to MCP (1 span)" })
+  await expect(shortcut).toHaveAttribute("data-list-content-match", "true")
+  await shortcut.click()
+  await expect(page.getByText(toolOutput, { exact: true })).toBeVisible()
+  expect(observationRequests).toEqual([
+    "/api/v1/share/observations/openinference-mcp",
+  ])
+  expect(unexpected).toEqual([])
+})
+
+test("Langfuse content shortcuts prefer a trace-level match in the selected direction", async ({
+  page,
+}) => {
+  const pdf = (filename: string) => ({
+    type: "file",
+    filename,
+    mime_type: "application/pdf",
+    url: `https://media.example/${filename}`,
+  })
+  await prepare(page)
+  await sharedLangfuseTrace(
+    page,
+    {
+      ...lfDetail,
+      output: pdf("overview.pdf"),
+      observations: [
+        { ...lfDetail.observations[0], input: pdf("observation.pdf") },
+      ],
+    },
+    "&content_types=pdf&content_direction=output"
+  )
+  const shortcut = page
+    .getByTestId("trace-content-index")
+    .getByRole("button", { name: "Jump to PDF (1 span)" })
+  await expect(shortcut).toHaveAttribute("data-list-content-match", "true")
+  const back = page.getByRole("button", { name: "Back to trace", exact: true })
+  await shortcut.click()
+  await expect(back).toHaveCount(0)
+  await expect(page.getByText("overview.pdf", { exact: true })).toBeVisible()
+  await shortcut.click()
+  await expect(back).toBeVisible()
+  await expect(page.getByText("observation.pdf", { exact: true })).toBeVisible()
+  await expect(shortcut).toHaveAttribute("aria-pressed", "true")
+  await back.click()
+  await expect(shortcut).toHaveAttribute("aria-pressed", "false")
+})
+
+test("Langfuse PDF shortcuts open matched metadata and wrapped file actions", async ({
+  page,
+}) => {
+  const metadataUrl = "https://media.example/metadata.pdf"
+  const artifactUrl = "https://media.example/artifact.pdf"
+  const root = lfDetail.observations[0]
+  const requests: string[] = []
+  await prepare(page)
+  await page.context().route("https://media.example/**", (route) => {
+    requests.push(route.request().url())
+    return route.fulfill({
+      contentType: "application/pdf",
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: readFileSync(
+        new URL("../fixtures/trace-media/sample.pdf", import.meta.url)
+      ),
+    })
+  })
+  await sharedLangfuseTrace(page, {
+    ...lfDetail,
+    observations: [
+      {
+        ...root,
+        input: null,
+        output: "Primary observation output",
+        metadata: {
+          "attributes.gen_ai.output.messages": JSON.stringify([
+            {
+              role: "assistant",
+              content: [
+                {
+                  type: "file",
+                  filename: "metadata.pdf",
+                  mime_type: "application/pdf",
+                  download_url: metadataUrl,
+                },
+              ],
+            },
+          ]),
+        },
+      },
+      {
+        ...root,
+        id: "artifact-source",
+        name: "Render attachment",
+        parentObservationId: root.id,
+        input: null,
+        output: {
+          summary: "Attachment prepared",
+          artifacts: [{ download_url: artifactUrl }],
+        },
+      },
+    ],
+  })
+  const shortcut = page
+    .getByTestId("trace-content-index")
+    .getByRole("button", { name: "Jump to PDF (2 spans)" })
+  await shortcut.click()
+  await expect(page.getByText("Primary observation output")).toBeVisible()
+  const metadata = page.getByRole("group", { name: "metadata.pdf" })
+  await expect(
+    metadata.getByRole("button", { name: "Load media" })
+  ).toBeInViewport()
+  expect(requests).toEqual([])
+  await metadata.getByRole("button", { name: "Load media" }).click()
+  await expect(metadata.getByText("1 / 2")).toBeVisible()
+  expect(requests).toEqual([metadataUrl])
+
+  await shortcut.click()
+  await expect(
+    page.getByRole("heading", { name: "Render attachment" })
+  ).toBeVisible()
+  await expect(
+    page.getByRole("row", { name: /summary.*Attachment prepared/ })
+  ).toBeVisible()
+  const artifact = page.getByRole("group", { name: "artifact.pdf" })
+  await expect(
+    artifact.getByRole("button", { name: "Load media" })
+  ).toBeInViewport()
+  expect(requests).toEqual([metadataUrl])
+  await artifact.getByRole("button", { name: "Load media" }).click()
+  await expect(artifact.getByText("1 / 2")).toBeVisible()
+  expect(requests).toEqual([metadataUrl, artifactUrl])
+})
+
+test("Langfuse renders nested file actions alongside direct media once per recorded source", async ({
+  page,
+}) => {
+  const directUrl = "https://media.example/direct.pdf"
+  const nestedUrl = "https://media.example/nested.pdf"
+  const requests: string[] = []
+  await prepare(page)
+  await page.context().route("https://media.example/**", (route) => {
+    requests.push(route.request().url())
+    return route.fulfill({
+      contentType: "application/pdf",
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: readFileSync(
+        new URL("../fixtures/trace-media/sample.pdf", import.meta.url)
+      ),
+    })
+  })
+  await sharedLangfuseTrace(page, {
+    ...lfDetail,
+    observations: [
+      {
+        ...lfDetail.observations[0],
+        output: [
+          {
+            type: "image_url",
+            image_url: { url: "https://media.example/preview.png" },
+          },
+          { type: "file", download_url: directUrl },
+          {
+            result: {
+              artifacts: [
+                { download_url: directUrl },
+                { download_url: nestedUrl },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  })
+  await page
+    .getByTestId("trace-content-index")
+    .getByRole("button", { name: "Jump to PDF (1 span)" })
+    .click()
+  const file = (name: string) => page.getByRole("group", { name })
+  await expect(file("preview.png")).toBeVisible()
+  await expect(file("direct.pdf")).toHaveCount(1)
+  const nested = file("nested.pdf")
+  const load = nested.getByRole("button", { name: "Load media" })
+  await expect(load).toBeVisible()
+  expect(requests).toEqual([])
+  await load.click()
+  await expect(nested.getByText("1 / 2")).toBeVisible()
+  expect(requests).toEqual([nestedUrl])
+})
+
+for (const { name, kind, mime, output } of [
+  {
+    name: "typed-result.pdf",
+    kind: "PDF",
+    mime: "application/pdf",
+    output: {
+      result: {
+        type: "pdf",
+        filename: "typed-result.pdf",
+        url: "https://media.example/typed-result.pdf",
+      },
+    },
+  },
+  {
+    name: "serialized-result.pdf",
+    kind: "PDF",
+    mime: "application/pdf",
+    output: {
+      result: JSON.stringify({
+        artifacts: [
+          { download_url: "https://media.example/serialized-result.pdf" },
+        ],
+      }),
+    },
+  },
+  {
+    name: "mime-only-result.pdf",
+    kind: "PDF",
+    mime: "application/pdf",
+    output: {
+      result: {
+        mime_type: "application/pdf",
+        url: "https://media.example/mime-only-result.pdf",
+      },
+    },
+  },
+  {
+    name: "recording.wav",
+    kind: "Audio",
+    mime: "application/octet-stream",
+    output: {
+      artifacts: [
+        {
+          filename: "recording.wav",
+          mime_type: "application/octet-stream",
+          download_url: "https://media.example/download?signature=recording",
+        },
+      ],
+    },
+  },
+  {
+    name: "markdown-alias.md",
+    kind: "Markdown",
+    mime: "text/x-markdown",
+    output: {
+      artifacts: [
+        {
+          mime_type: "text/x-markdown",
+          url: "https://media.example/markdown-alias.md",
+        },
+      ],
+    },
+  },
+]) {
+  test(`Langfuse shows the recorded file action for ${name}`, async ({
+    page,
+  }) => {
+    const path = kind === "Audio" ? "download?signature=recording" : name
+    const url = `https://media.example/${path}`
+    const requests: string[] = []
+    await prepare(page)
+    await page.context().route("https://media.example/**", (route) => {
+      requests.push(route.request().url())
+      return route.fulfill({
+        contentType: mime,
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body:
+          kind === "Markdown"
+            ? "# Recorded Markdown"
+            : readFileSync(
+                new URL(
+                  kind === "Audio"
+                    ? "../fixtures/trace-media/sample.wav"
+                    : "../fixtures/trace-media/sample.pdf",
+                  import.meta.url
+                )
+              ),
+      })
+    })
+    const root = lfDetail.observations[0]
+    await sharedLangfuseTrace(
+      page,
+      {
+        ...lfDetail,
+        observations: [
+          { ...root, output },
+          {
+            ...root,
+            id: "quoted-output",
+            name: "Quoted output",
+            parentObservationId: root.id,
+            output: [
+              { role: "assistant", content: JSON.stringify(output) },
+              { role: "user", parts: [JSON.stringify(output)] },
+            ],
+          },
+        ],
+      },
+      `&content_types=${kind.toLowerCase()}&content_direction=output`
+    )
+    const shortcut = page
+      .getByTestId("trace-content-index")
+      .getByRole("button", { name: `Jump to ${kind} (1 span)` })
+    await expect(shortcut).toHaveAttribute("data-list-content-match", "true")
+    await shortcut.click()
+    const card = page.getByRole("group", { name })
+    const load = card.getByRole("button", { name: "Load media" })
+    await expect(load).toBeVisible()
+    await expect(
+      card.getByRole("link", { name: "Open source" })
+    ).toHaveAttribute("href", url)
+    expect(requests).toEqual([])
+    await load.click()
+    if (kind === "Audio") {
+      await expect(card.locator("audio")).toBeVisible()
+      await expect.poll(() => requests).toContain(url)
+    } else if (kind === "Markdown") {
+      await expect(
+        card.getByRole("heading", { name: "Recorded Markdown" })
+      ).toBeVisible()
+      expect(requests).toEqual([url])
+    } else {
+      await expect(card.getByText("1 / 2")).toBeVisible()
+      expect(requests).toEqual([url])
+    }
+    const count = requests.length
+    await page.locator('[data-observation-id="quoted-output"]').click()
+    await expect(
+      page.getByRole("heading", { name: "Quoted output" })
+    ).toBeVisible()
+    await expect(card).toHaveCount(0)
+    expect(requests).toHaveLength(count)
+  })
+}
+
+for (const listFiltered of [false, true]) {
+  test(`Langfuse PDF shortcuts cycle through the trace and observation when ${listFiltered ? "filtered to output" : "unfiltered"}`, async ({
+    page,
+  }) => {
+    const pdf = (filename: string) => ({
+      type: "file",
+      filename,
+      mime_type: "application/pdf",
+      download_url: `https://media.example/${filename}`,
+    })
+    const requests: string[] = []
+    await prepare(page)
+    await page.context().route("https://media.example/**", (route) => {
+      requests.push(route.request().url())
+      return route.abort()
+    })
+    await sharedLangfuseTrace(
+      page,
+      {
+        ...lfDetail,
+        output: pdf("trace-output.pdf"),
+        observations: [
+          {
+            ...lfDetail.observations[0],
+            output: pdf("observation-output.pdf"),
+          },
+        ],
+      },
+      listFiltered ? "&content_types=pdf&content_direction=output" : ""
+    )
+    const shortcut = page
+      .getByTestId("trace-content-index")
+      .getByRole("button", { name: "Jump to PDF (1 span)" })
+    const back = page.getByRole("button", {
+      name: "Back to trace",
+      exact: true,
+    })
+    const loadPdf = (filename: string) =>
+      page
+        .getByRole("group", { name: filename })
+        .getByRole("button", { name: "Load media" })
+
+    await shortcut.click()
+    await expect(back).toBeVisible()
+    await expect(loadPdf("observation-output.pdf")).toBeInViewport()
+    await shortcut.click()
+    await expect(back).toHaveCount(0)
+    await expect(loadPdf("trace-output.pdf")).toBeInViewport()
+    await shortcut.click()
+    await expect(back).toBeVisible()
+    await expect(loadPdf("observation-output.pdf")).toBeInViewport()
+    expect(requests).toEqual([])
+  })
 }
 
 async function selectSource(summary: Locator, language: string, value: string) {

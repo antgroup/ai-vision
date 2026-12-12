@@ -8,8 +8,15 @@ from __future__ import annotations
 
 from apps.core.services.model_pricing import get_space_model_prices
 
-from ..native_query import NativeTraceWindow, FIELDS, TRACE_FIELDS, _decode, requests_input_evidence
+from ..content import parse_content_filter
 from ..memory_budget import admit_query
+from ..native_query import (
+    FIELDS,
+    TRACE_FIELDS,
+    NativeTraceWindow,
+    _decode,
+    requests_input_evidence,
+)
 from ..semantics.observations import timestamp_ns
 from ..types import BaseTraceQuery, TraceQueryServiceError
 from .read_model import PATH, _validate_summary, projection_context, valid_preview
@@ -35,7 +42,8 @@ def invalid(message):
 
 
 def needs_raw_observations(params):
-    if params.get("purpose") == "diagnosis_input" or params.get("entry_only") or requests_input_evidence(params):
+    if (params.get("purpose") == "diagnosis_input" or params.get("entry_only")
+            or requests_input_evidence(params) or parse_content_filter(params).active):
         return True
     order = params.get("orderBy", params.get("order_by", "start_time_unix_nano.desc"))
     if not isinstance(order, str) or order.removeprefix("-").removesuffix(".desc").removesuffix(".asc") not in FIELDS:

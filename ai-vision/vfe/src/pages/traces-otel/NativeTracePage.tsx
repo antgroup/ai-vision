@@ -50,6 +50,7 @@ import type {
   NativeTraceListItem,
   NativeSessionListItem,
   NativeTraceListResponse,
+  NativeTraceContentMatch,
 } from "@/components/traces-otel/types"
 import {
   getSessionListUsageSummary,
@@ -88,13 +89,16 @@ type ContentSearchErrorKind = "configuration" | "request"
 const TRACE_TEXT_SEARCH_NOT_CONFIGURED_CODE = 3034
 
 function hasTraceOnlyFilters(filters: TraceListFilters) {
-  return filters.minSpanCount !== undefined || !!filters.scene
+  return (
+    filters.minSpanCount !== undefined || !!filters.scene || !!filters.content
+  )
 }
 
 function sessionListFilters(filters: TraceListFilters): TraceListFilters {
   const supported = { ...filters }
   delete supported.minSpanCount
   delete supported.scene
+  delete supported.content
   if (supported.thresholdInputs) {
     supported.thresholdInputs = { ...supported.thresholdInputs }
     delete supported.thresholdInputs.minSpanCount
@@ -138,6 +142,12 @@ import {
 } from "@/agents/traces/sofaTraceTime"
 import type { TraceListFilters, TraceFacets } from "@/agents/types/langfuse"
 import { TraceListFilters as TraceListFiltersBar } from "@/agents/traces/TraceListFilters"
+import { TraceContentMarker } from "@/components/traces/shared/TraceContentMarker"
+import {
+  useTraceContentMarkerLabels,
+  type MarkerLabels,
+} from "@/components/traces/shared/traceContentIcons"
+import { traceContentQuery } from "@/agents/traces/traceContentFilter"
 import {
   restoreTraceListThresholdInputs,
   traceListThresholdErrors,
@@ -197,6 +207,7 @@ export default function NativeTracePage({
   demoCost,
 }: NativeTracePageProps) {
   const { t } = useTranslation()
+  const markerLabels = useTraceContentMarkerLabels(t)
   const { user } = useUser()
   const queryClient = useQueryClient()
   // URL params for trace/session linking
@@ -231,6 +242,18 @@ export default function NativeTracePage({
     currentDetail?.kind === "session" ? currentDetail.id : null
   const selectedTraceId =
     currentDetail?.kind === "trace" ? currentDetail.id : null
+  const contentMatchScope = JSON.stringify([
+    spaceId,
+    user?.user_uuid,
+    agentProduct,
+    agentUuid,
+    sourceSystem,
+  ])
+  const [openedContentMatches, setOpenedContentMatches] = useState<{
+    scope: string
+    navigationKey: number
+    sources: NativeTraceContentMatch[]
+  } | null>(null)
   const sessionTimeRange =
     currentDetail?.kind === "session" ? (currentDetail.timeRange ?? null) : null
   // Span to focus inside the trace detail: seeded from the URL deep link
@@ -597,6 +620,8 @@ export default function NativeTracePage({
       listFilters.minDurationMs,
       listFilters.minSpanCount,
       listFilters.minTotalTokens,
+      listFilters.content,
+      user?.user_uuid,
       readId,
       listWindow,
     ] as const
@@ -748,6 +773,7 @@ export default function NativeTracePage({
           limit,
           orderBy: serverOrderBy,
           ...traceQueryScope,
+          ...traceContentQuery(listFilters.content),
         },
         signal
       )
@@ -885,6 +911,18 @@ export default function NativeTracePage({
   const tracesResp = (
     tracesError || traceFetchStatus === "fetching" ? undefined : data?.data
   ) as NativeTraceListResponse | undefined
+  const pinnedContentMatches =
+    openedContentMatches?.scope === contentMatchScope &&
+    openedContentMatches.navigationKey === currentDetail?.navigationKey
+      ? openedContentMatches
+      : null
+  const liveContentMatches =
+    selectedTraceId &&
+    tracesResp?.data.some((row) => row.trace_id === selectedTraceId)
+      ? tracesResp.meta.matchedContentSources?.[selectedTraceId]
+      : undefined
+  const waitForListContentMatches =
+    view === "trace" && listEnabled && traceFetchStatus !== "idle"
   const facets: TraceFacets | undefined = tracesResp?.facets ?? undefined
   const needsEnvironmentFacets =
     tracesResp?.meta.environmentFacetsComplete === false
@@ -1132,10 +1170,15 @@ export default function NativeTracePage({
             parseNanoToMs(trace.end_time_unix_nano),
             bounds
           )
-    detailNavigation.openFromList({
+    const navigationKey = detailNavigation.openFromList({
       kind: "trace",
       id: trace.trace_id,
       timeRange,
+    })
+    setOpenedContentMatches({
+      scope: contentMatchScope,
+      navigationKey,
+      sources: tracesResp?.meta.matchedContentSources?.[trace.trace_id] ?? [],
     })
     onTraceSelect?.(trace.trace_id, timeRange)
   }
@@ -1195,7 +1238,9 @@ export default function NativeTracePage({
   ] as const
   const traceCapacityExceeded = isTraceCapacityError(tracesQueryError)
   const tokenSortCapacityExceeded =
-    traceCapacityExceeded && sortField === "total_tokens"
+    traceCapacityExceeded &&
+    sortField === "total_tokens" &&
+    !listFilters.content
 
   const columns = [
     "Timestamp",
@@ -1489,6 +1534,7 @@ export default function NativeTracePage({
                     onRetry={() => void refetchTraces()}
                     filters={listFilters}
                     nativeMetrics
+                    contentFilters
                     tokenMetrics
                     hasExternalSearch={hasExternalSearch}
                     onClearAll={clearAll}
@@ -1779,7 +1825,13 @@ export default function NativeTracePage({
                     className="size-6 text-muted-foreground"
                     aria-hidden="true"
                   />
-                  <p className="text-sm">{t("traceSearch.emptyRangeTitle")}</p>
+                  <p className="text-sm">
+                    {t(
+                      listFilters.content
+                        ? "traceContentFilter.empty"
+                        : "traceSearch.emptyRangeTitle"
+                    )}
+                  </p>
                   <p className="max-w-xl text-sm text-muted-foreground">
                     {t("traceSearch.emptyRangeDescription")}
                   </p>
@@ -1875,6 +1927,7 @@ export default function NativeTracePage({
                           <TraceRow
                             key={traceId}
                             trace={trace}
+                            markerLabels={markerLabels}
                             onOpenSession={
                               showSessionColumn
                                 ? (sessionId) =>
@@ -2132,6 +2185,14 @@ export default function NativeTracePage({
             : undefined
         }
         traceId={selectedTraceId}
+        listContentMatches={pinnedContentMatches?.sources ?? liveContentMatches}
+        recoverContentMatches={
+          !!selectedTraceId &&
+          selectedTraceId === selectedTraceIdProp &&
+          !pinnedContentMatches
+        }
+        waitForListContentMatches={waitForListContentMatches}
+        hideMediaContentMatches={desensitized}
         focusSpanId={focusSpanId}
         agentProduct={agentProduct}
         sourceSystem={sourceSystem}
@@ -2262,6 +2323,7 @@ export default function NativeTracePage({
 
 function TraceRow({
   trace,
+  markerLabels,
   sortField,
   isSelected,
   onClick,
@@ -2273,6 +2335,7 @@ function TraceRow({
   diagnosisSelection,
 }: {
   trace: NativeTraceListItem
+  markerLabels: MarkerLabels
   sortField: SortField
   isSelected: boolean
   onClick: () => void
@@ -2361,6 +2424,13 @@ function TraceRow({
             <span className="shrink-0 rounded bg-destructive/10 px-1 text-xs font-medium text-destructive">
               {t("traceLabels.error")}
             </span>
+          )}
+          {!desensitized && !!trace.matchedContentTypes?.length && (
+            <TraceContentMarker
+              types={trace.matchedContentTypes}
+              labels={markerLabels}
+              showDetails
+            />
           )}
         </div>
         {(sortField === "total_tokens" || sortField === "duration_ms") && (

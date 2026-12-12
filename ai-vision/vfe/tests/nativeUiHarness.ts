@@ -28,7 +28,10 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
   const modules: Record<string, unknown> = {
     react: { ...react, default: react },
     "react/jsx-runtime": require("react/jsx-runtime"),
-    "react-router-dom": { Link: "Link" },
+    "react-router-dom": {
+      Link: "Link",
+      useSearchParams: () => [new URLSearchParams()],
+    },
     "react-i18next": {
       useTranslation: () => ({
         t: (key: string) => key,
@@ -36,6 +39,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
       }),
     },
     "@/i18n": { isChineseLocale: () => false },
+    "@/hooks/use-mobile": { useIsMobile: () => false },
     "@tanstack/react-query": {
       useQueryClient: () => ({
         getQueryData: () => undefined,
@@ -99,6 +103,19 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
   modules["./TraceDocumentPreviews"] =
     modules["@/components/traces/shared/TraceDocumentPreviews"]
   const actualModules: Record<string, string> = {
+    "@/agents/traces/traceContentFilter": "agents/traces/traceContentFilter.ts",
+    "./traceContentFilter": "agents/traces/traceContentFilter.ts",
+    "./traceContentFilter.ts": "agents/traces/traceContentFilter.ts",
+    "./TraceContentPicker": "agents/traces/TraceContentPicker.tsx",
+    "./traceContentIcons": "components/traces/shared/traceContentIcons.ts",
+    "@/components/traces/shared/traceContentIcons": "components/traces/shared/traceContentIcons.ts",
+    "@/components/traces/shared/TraceContentMarker":
+      "components/traces/shared/TraceContentMarker.tsx",
+    "./traceContent": "components/traces-otel/traceContent.ts",
+    "./TraceContentIndex": "components/traces-otel/TraceContentIndex.tsx",
+    "./traceContentIndexData":
+      "components/traces-otel/traceContentIndexData.ts",
+    "@/labs/mcp/mcpSpanInfo": "labs/mcp/mcpSpanInfo.ts",
     "@/components/traces/shared/TraceDisplaySwitch":
       "components/traces/shared/TraceDisplaySwitch.tsx",
     "@/agents/traces/useTraceListRefresh":
@@ -363,6 +380,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./SpanTree",
     "./SpanContentEnhancement",
     "./SpanFilterBar",
+    "./SpanFilterHelp",
     "./SpanTimeline",
     "./graph",
     "./SpanDetailPanel",

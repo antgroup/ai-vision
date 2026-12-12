@@ -3,6 +3,11 @@ import type {
   TraceQueryTimeRange,
 } from "@/agents/types/langfuse"
 import type { TraceSearchValue } from "@/agents/types/trace"
+import {
+  parseTraceContentFilter,
+  TRACE_CONTENT_PARAMS,
+  traceContentQuery,
+} from "./traceContentFilter.ts"
 
 export const SOFA_TRACE_HALF_WINDOW_MS = 30 * 60 * 1000
 
@@ -48,6 +53,7 @@ export function traceViewUrlKeys(params: URLSearchParams) {
       "min_span_count",
       "min_trace_count",
       "min_total_tokens",
+      ...TRACE_CONTENT_PARAMS,
     ].map((key) => params.get(key)),
   ])
   return { list, session: JSON.stringify(sessionDetailFromUrl(params)) }
@@ -201,6 +207,10 @@ export function syncTraceListFilterParams(
   syncScalarFilter(params, "scene", filters?.scene)
   syncScalarFilter(params, "username", filters?.username)
   syncScalarFilter(params, "status", filters?.status)
+  const content = traceContentQuery(filters?.content)
+  for (const key of TRACE_CONTENT_PARAMS) {
+    syncScalarFilter(params, key, content[key])
+  }
   syncScalarFilter(
     params,
     "min_duration_ms",
@@ -262,6 +272,8 @@ export function parseTraceListFilters(
   params: URLSearchParams
 ): TraceListFilters {
   const filters: TraceListFilters = {}
+  const content = parseTraceContentFilter(params)
+  if (content) filters.content = content
   const env = params.get("env")
   if (env) filters.env = env
   const scene = params.get("scene")

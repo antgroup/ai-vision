@@ -114,6 +114,7 @@
       "audio": "音声",
       "video": "動画",
       "pdf": "PDF",
+      "powerpoint": "PowerPoint",
       "html": "HTML",
       "text": "テキストファイル",
       "unknown": "利用できないメディア"
@@ -5122,6 +5123,52 @@
     "additionalEvidence": "その他の報告データ",
     "documentMetadata": "文書メタデータ",
     "blockMetadata": "コンテンツブロックのフィールド（{{count}} 件）"
+  },
+  "traceContent": {
+    "topics": {
+      "image": "画像",
+      "audio": "音声",
+      "video": "動画",
+      "pdf": "PDF",
+      "markdown": "Markdown",
+      "html": "HTML",
+      "powerpoint": "PowerPoint",
+      "conversation": "会話",
+      "mcp": "MCP",
+      "skill": "Skill",
+      "memory": "メモリ"
+    },
+    "indexTitle": "このトレースのコンテンツ",
+    "indexHelp": "コンテンツから移動する方法",
+    "indexHint": "種類を選ぶと記録元に移動します。もう一度選ぶと次の記録元に移動します。",
+    "indexSpanAction": "{{topic}} のスパンに移動",
+    "indexPartial": "ショートカットに表示されるコンテンツは一部です。スパンを選択すると詳細を確認できます。",
+    "indexTraceAction": "トレースの{{topic}}を開く",
+    "indexAction_one": "{{topic}}に移動（{{count}} 件のスパン）",
+    "indexAction_other": "{{topic}}に移動（{{count}} 件のスパン）",
+    "indexHidden": "現在のスパンフィルターでこのスパンは非表示です。フィルターを解除して表示できます。"
+  },
+  "traceContentFilter": {
+    "typeCount": "{{count}} 種類",
+    "label": "コンテンツ",
+    "picker": "コンテンツの種類",
+    "files": "ファイル",
+    "activity": "アクティビティ",
+    "clearShort": "解除",
+    "direction": "ファイルの方向",
+    "directions": {
+      "any": "すべて",
+      "input": "入力",
+      "output": "出力"
+    },
+    "combine": "一致条件",
+    "all": "すべてに一致",
+    "any": "いずれかに一致",
+    "hint": "同じトレース内の異なるスパンにあるコンテンツも一致します。",
+    "clear": "コンテンツフィルターを解除",
+    "selected": "選択したコンテンツ",
+    "matched": "一致したコンテンツ",
+    "empty": "選択したコンテンツを含むトレースはありません"
   },
   "nativeSpanFilters": {
     "costMinimum": "費用の下限",

@@ -114,6 +114,7 @@
       "audio": "Audio",
       "video": "Video",
       "pdf": "PDF",
+      "powerpoint": "PowerPoint",
       "html": "HTML",
       "text": "Text file",
       "unknown": "Unavailable media"
@@ -5122,6 +5123,52 @@
     "additionalEvidence": "Other reported evidence",
     "documentMetadata": "Document metadata",
     "blockMetadata": "Content block fields ({{count}})"
+  },
+  "traceContent": {
+    "topics": {
+      "image": "Image",
+      "audio": "Audio",
+      "video": "Video",
+      "pdf": "PDF",
+      "markdown": "Markdown",
+      "html": "HTML",
+      "powerpoint": "PowerPoint",
+      "conversation": "Conversation",
+      "mcp": "MCP",
+      "skill": "Skill",
+      "memory": "Memory"
+    },
+    "indexTitle": "Content in this trace",
+    "indexHelp": "About content shortcuts",
+    "indexHint": "Select a content type to open its source. Select it again to move to the next source.",
+    "indexSpanAction": "Jump to the {{topic}} span",
+    "indexPartial": "Some content is missing from these shortcuts. Select a span to view its details.",
+    "indexTraceAction": "Open trace-level {{topic}}",
+    "indexAction_one": "Jump to {{topic}} ({{count}} span)",
+    "indexAction_other": "Jump to {{topic}} ({{count}} spans)",
+    "indexHidden": "This source span is hidden by the current span filters. Clear the filters to reveal it."
+  },
+  "traceContentFilter": {
+    "typeCount": "{{count}} types",
+    "label": "Content",
+    "picker": "Content type",
+    "files": "Files",
+    "activity": "Activity",
+    "clearShort": "Clear",
+    "direction": "File direction",
+    "directions": {
+      "any": "Any",
+      "input": "Input",
+      "output": "Output"
+    },
+    "combine": "Match rule",
+    "all": "Match all",
+    "any": "Match any",
+    "hint": "Matches can come from different spans in the same trace.",
+    "clear": "Clear content filters",
+    "selected": "Selected content",
+    "matched": "Matching content",
+    "empty": "No traces contain the selected content"
   },
   "nativeSpanFilters": {
     "costMinimum": "Minimum cost",

@@ -1,9 +1,15 @@
+import asyncio
 import json
-from time import sleep
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from inspect import isawaitable
+from threading import Event, Thread
+from time import monotonic, sleep
 from unittest.mock import Mock, patch
+from urllib.parse import urlsplit
 
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import resolve
+from httpx import AsyncClient, MockTransport, Response
 from requests import Timeout
 from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
@@ -23,6 +29,7 @@ from apps.core.tests.helpers import (
     create_test_space_member,
 )
 from apps.core.trace_query.langfuse.provider import LangfuseTraceProvider
+from apps.core.trace_query.memory_budget import query_memory_scope
 from apps.core.trace_query.routing import resolve_trace_source_system
 from apps.core.trace_query.types import TraceQueryServiceError
 from apps.core.views import (
@@ -203,7 +210,7 @@ class SpaceTraceApiTests(TestCase):
             agent_product="eddy",
             status=1,
         )
-        create_test_agent(
+        self.agent = create_test_agent(
             space=self.space,
             agent_type=self.agent_type,
             agent_product="eddy",
@@ -441,6 +448,348 @@ class SpaceTraceApiTests(TestCase):
                         ([1] if page == 1 else [1, 2]) + [1, 2],
                     )
                     self.assertIn({"value": "alpha", "count": 13}, data["facets"]["tags"])
+
+    @patch("apps.core.trace_query.langfuse.provider.httpx.AsyncClient")
+    def test_langfuse_content_facets_use_all_matches_even_on_an_empty_page(self, mock_client):
+        mock_get = self._mock_trace_content_requests(mock_client)
+        traces = [
+            {"id": f"trace-{index}", "environment": "dev", "tags": ["other"]}
+            for index in range(499)
+        ]
+        traces.append({
+            "id": "trace-499",
+            "environment": "prod",
+            "userId": "matching-user",
+            "metadata": {"resourceAttributes": {"ant.agent.scene": "matching-scene"}},
+            "tags": ["matching-tag"],
+        })
+
+        def upstream(url, *, params=None, **_kwargs):
+            if url.endswith("/traces"):
+                start = (params["page"] - 1) * params["limit"]
+                data = {
+                    "data": traces[start : start + params["limit"]],
+                    "meta": {"totalPages": 5, "totalItems": 500},
+                }
+            else:
+                trace_id = url.rsplit("/", 1)[-1]
+                observations = []
+                if trace_id == "trace-499":
+                    observations.append({"type": "TOOL", "metadata": {"agentic.tool.type": "mcp"}})
+                data = {"id": trace_id, "observations": observations}
+            return self._trace_upstream_response(data)
+
+        mock_get.side_effect = upstream
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        matched_facets = {
+            "env": [{"value": "prod", "count": 1}],
+            "scene": [{"value": "matching-scene", "count": 1}],
+            "username": [{"value": "matching-user", "count": 1}],
+            "tags": [{"value": "matching-tag", "count": 1}],
+        }
+        empty_facets = {name: [] for name in matched_facets}
+        cases = [
+            ("lf/traces/list", "mcp", 1, ["trace-499"], matched_facets),
+            ("lf/traces/list", "mcp", 2, [], matched_facets),
+            ("lf/traces/list", "skill", 1, [], empty_facets),
+            ("lftraces/list", "mcp", 1, ["trace-499"], matched_facets),
+        ]
+        for route, content_type, page, expected_ids, expected_facets in cases:
+            with self.subTest(route=route, content_type=content_type, page=page):
+                mock_get.reset_mock()
+                response = client.post(
+                    f"/api/v1/spaces/{self.space.uuid}/{route}",
+                    {"content_types": content_type, "page": page, "limit": 1},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, 200)
+                result = response.json()["data"]
+                self.assertEqual([item["id"] for item in result["data"]], expected_ids)
+                self.assertEqual(result["meta"]["totalItems"], len(expected_facets["env"]))
+                self.assertTrue(result["meta"]["complete"])
+                self.assertEqual(result["facets"], expected_facets)
+                list_calls = [call for call in mock_get.call_args_list if call.args[0].endswith("/traces")]
+                self.assertEqual([call.kwargs["params"]["page"] for call in list_calls], [1, 2, 3, 4, 5])
+                self.assertEqual(mock_get.call_count - len(list_calls), 500)
+
+    @patch("apps.core.trace_query.langfuse.provider.httpx.AsyncClient")
+    def test_langfuse_exact_content_lookup_and_facets_in_501_trace_window(self, mock_client):
+        mock_get = self._mock_trace_content_requests(mock_client)
+        self.configure_langfuse_datasource()
+        trace = {
+            "id": "trace-500", "environment": "prod", "tags": ["alpha"],
+            "input": "A question", "observations": ["mcp-call"],
+        }
+        physical_traces = [{"id": f"trace-{index}"} for index in range(500)] + [trace]
+        expected_filters = [
+            {"type": "stringObject", "column": "metadata", "key": "attributes.ant.username", "operator": "=", "value": "alice"},
+            {"type": "stringObject", "column": "metadata", "key": "resourceAttributes.ant.agent.product", "operator": "=", "value": "eddy"},
+            {"type": "stringObject", "column": "metadata", "key": "resourceAttributes.aivision.agent.id", "operator": "=", "value": self.agent.uuid},
+            {"type": "string", "column": "environment", "operator": "=", "value": "prod"},
+            {"type": "stringObject", "column": "metadata", "key": "resourceAttributes.ant.agent.scene", "operator": "=", "value": "chat"},
+        ]
+        query = {
+            "agent_product": "eddy", "agent_uuid": self.agent.uuid,
+            "env": "prod", "scene": "chat", "username": "alice",
+            "from": "2026-11-01T00:00:00Z", "to": "2026-11-02T00:00:00Z", "name": "route",
+            "tags": ["alpha", "beta"], "input_keyword": "QUESTION",
+            "trace_id": trace["id"], "content_types": "mcp", "page": 1, "limit": 1,
+        }
+        detail_status = 200
+        observations = [{"id": "mcp-call", "type": "TOOL", "metadata": {"agentic.tool.type": "mcp"}}]
+
+        def upstream(url, *, params=None, **_kwargs):
+            if url.endswith("/traces"):
+                filters = json.loads(params["filter"])
+                exact = [item for item in filters if item["column"] == "id"]
+                scoped = physical_traces
+                if exact:
+                    self.assertEqual(filters[:-1], expected_filters)
+                    self.assertEqual(len(exact), 1)
+                    self.assertEqual(exact[0]["type"], "string")
+                    self.assertEqual(exact[0]["operator"], "=")
+                    self.assertEqual(params["fromTimestamp"], query["from"])
+                    self.assertEqual(params["toTimestamp"], query["to"])
+                    self.assertEqual(params["name"], query["name"])
+                    self.assertEqual(params["limit"], 1)
+                    self.assertIn("io", params["fields"].split(","))
+                    scoped = [row for row in scoped if row["id"] == exact[0]["value"]]
+                return self._trace_upstream_response({
+                    "data": scoped[:params["limit"]], "meta": {"totalItems": len(scoped)},
+                })
+            self.assertTrue(url.endswith("/traces/trace-500"))
+            self.assertEqual(params["fields"], "core,io,observations")
+            return self._trace_upstream_response({
+                "id": trace["id"], "observations": observations,
+            }, status=detail_status)
+
+        mock_get.side_effect = upstream
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        routes = (
+            ("lf/traces/list", "facets"), ("lf/traces/facets", "data"), ("lftraces/list", "facets"),
+        )
+        for route, facets_key in routes:
+            with self.subTest(route=route):
+                mock_get.reset_mock()
+                response = client.post(f"/api/v1/spaces/{self.space.uuid}/{route}", query, format="json")
+                self.assertEqual(response.status_code, 200, response.json())
+                result = response.json()["data"]
+                self.assertEqual(result[facets_key]["tags"], [{"value": "alpha", "count": 1}])
+                if facets_key == "facets":
+                    self.assertEqual(result["data"], [{**trace, "matchedContentTypes": ["mcp"]}])
+                    self.assertEqual(result["meta"]["totalItems"], 1)
+                    self.assertTrue(result["meta"]["complete"])
+                    self.assertFalse(result["meta"]["hasNext"])
+                self.assertEqual(mock_get.call_count, 2)
+
+        endpoint = f"/api/v1/spaces/{self.space.uuid}/lf/traces/list"
+        for changed in ({"tags": ["other"]}, {"input_keyword": "absent"}, {"trace_id": "missing"}):
+            with self.subTest(changed=changed):
+                mock_get.reset_mock()
+                response = client.post(endpoint, {**query, **changed}, format="json")
+                self.assertEqual(response.status_code, 200, response.json())
+                result = response.json()["data"]
+                self.assertEqual(result["data"], [])
+                self.assertEqual(result["meta"]["totalItems"], 0)
+                self.assertTrue(result["meta"]["complete"])
+                self.assertEqual(result["facets"]["tags"], [])
+                self.assertEqual(mock_get.call_count, 1)
+
+        for detail_status, observations in ((404, observations), (200, [])):
+            with self.subTest(detail_status=detail_status, observations=observations):
+                response = client.post(endpoint, query, format="json")
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()["code"], 3035)
+
+    @patch("apps.core.trace_query.langfuse.provider._CONTENT_SCAN_TIMEOUT_SECONDS", 1.5)
+    @patch.dict("os.environ", {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"})
+    def test_langfuse_content_deadline_closes_dripping_response(self):
+        disconnected = Event()
+        detail_started = Event()
+
+        class Upstream(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_GET(self):
+                if urlsplit(self.path).path == "/api/public/traces":
+                    body = json.dumps({"data": [{"id": "drip"}], "meta": {"totalItems": 1}}).encode()
+                    parts = [body]
+                else:
+                    detail_started.set()
+                    # A valid JSON body with ongoing progress beyond the deadline.
+                    parts = [b'{"id":"drip","observations":['] + [b" " * 128] * 80 + [b"]}"]
+                self.send_response(200)
+                self.send_header("Content-Length", str(sum(map(len, parts))))
+                self.end_headers()
+                try:
+                    for index, part in enumerate(parts):
+                        if index:
+                            sleep(0.05)
+                        self.wfile.write(part)
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    disconnected.set()
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Upstream) as server:
+            listener = Thread(target=server.serve_forever, daemon=True)
+            listener.start()
+            try:
+                self.endpoint.base_url = f"http://127.0.0.1:{server.server_port}"
+                self.endpoint.save(update_fields=["base_url"])
+                client = APIClient()
+                client.force_authenticate(user=self.user)
+                start = monotonic()
+                response = client.post(
+                    f"/api/v1/spaces/{self.space.uuid}/lf/traces/list",
+                    {"content_types": "mcp"}, format="json",
+                )
+                elapsed = monotonic() - start
+                self.assertEqual(response.status_code, 413, response.json())
+                self.assertEqual(response.json()["code"], 3036)
+                self.assertTrue(detail_started.is_set())
+                self.assertLess(elapsed, 3.0)
+                self.assertTrue(disconnected.wait(2))
+            finally:
+                server.shutdown()
+                listener.join()
+
+    @patch("apps.core.trace_query.langfuse.provider.httpx.AsyncClient")
+    def test_langfuse_content_facets_use_agent_bound_subject(self, mock_client):
+        self.configure_langfuse_datasource()
+        self.space.type = 1
+        self.space.save(update_fields=["type"])
+        subject = self.agent.observation_subject_binding
+        subject.subject_id = "agent-storage-subject"
+        subject.save(update_fields=["subject_id"])
+        mock_get = self._mock_trace_content_requests(mock_client)
+        mock_get.side_effect = lambda *_args, **_kwargs: self._trace_upstream_response({
+            "data": [{
+                "id": "owned", "tags": ["owned"],
+                "observations": [{"type": "TOOL", "metadata": {"agentic.tool.type": "mcp"}}],
+            }],
+            "meta": {"totalItems": 1},
+        })
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        for route, facets_key in (("list", "facets"), ("facets", "data")):
+            with self.subTest(route=route):
+                mock_get.reset_mock()
+                response = client.post(
+                    f"/api/v1/spaces/{self.space.uuid}/lf/traces/{route}",
+                    {"agent_product": "eddy", "content_types": "mcp"}, format="json",
+                )
+                self.assertEqual(response.status_code, 200, response.json())
+                self.assertEqual(response.json()["data"][facets_key]["tags"], [{"value": "owned", "count": 1}])
+                self.assertEqual(mock_get.call_count, 1)
+                self.assertIn(
+                    {"type": "stringObject", "column": "metadata", "key": "attributes.ant.username", "operator": "=", "value": "agent-storage-subject"},
+                    json.loads(mock_get.call_args.kwargs["params"]["filter"]),
+                )
+
+    @override_settings(AIVISION_TRACE_QUERY_CONCURRENCY=1)
+    @patch("apps.core.trace_query.langfuse.provider.httpx.AsyncClient")
+    def test_langfuse_content_capacity_errors_match_across_routes(self, mock_client):
+        mock_get = self._mock_trace_content_requests(mock_client)
+        mock_get.side_effect = lambda *_args, **_kwargs: self._trace_upstream_response({
+            "data": [], "meta": {"totalItems": 501},
+        })
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        for route in ("lf/traces/list", "lf/traces/facets", "lftraces/list"):
+            with self.subTest(route=route):
+                mock_get.reset_mock()
+                endpoint = f"/api/v1/spaces/{self.space.uuid}/{route}"
+                response = client.post(endpoint, {"content_types": "mcp"}, format="json")
+                self.assertEqual(response.status_code, 413, response.json())
+                self.assertEqual(response.json()["code"], 3036)
+                self.assertNotIn("Retry-After", response)
+                self.assertEqual(mock_get.call_count, 1)
+
+                with query_memory_scope():
+                    response = client.post(endpoint, {"content_types": "mcp"}, format="json")
+                self.assertEqual(response.status_code, 429, response.json())
+                self.assertEqual(response.json()["code"], 3037)
+                self.assertEqual(response["Retry-After"], "1")
+                self.assertEqual(mock_get.call_count, 1)
+
+    @patch("apps.core.trace_query.langfuse.provider.httpx.AsyncClient")
+    def test_langfuse_content_preserves_upstream_capacity_errors(self, mock_client):
+        mock_get = self._mock_trace_content_requests(mock_client)
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        oversized = self._trace_upstream_response({}, status=413)
+        for route in ("lf/traces/list", "lf/traces/facets", "lftraces/list"):
+            for phase in ("list", "detail"):
+                with self.subTest(route=route, phase=phase):
+                    mock_get.reset_mock()
+                    first_page = self._trace_upstream_response({
+                        "data": [{"id": "oversized"}],
+                        "meta": {"totalItems": 1},
+                    })
+                    mock_get.side_effect = [oversized] if phase == "list" else [first_page, oversized]
+                    response = client.post(
+                        f"/api/v1/spaces/{self.space.uuid}/{route}",
+                        {"content_types": "mcp"},
+                        format="json",
+                    )
+                    self.assertEqual(response.status_code, 413, response.json())
+                    self.assertEqual(response.json()["code"], 3036)
+                    self.assertNotIn("Retry-After", response)
+                    self.assertEqual(mock_get.call_count, 1 if phase == "list" else 2)
+
+    @patch("apps.core.trace_query.langfuse.provider.httpx.AsyncClient")
+    def test_langfuse_content_scan_stops_scheduling_after_missing_detail(self, mock_client):
+        mock_get = self._mock_trace_content_requests(mock_client)
+
+        async def upstream(url, **_kwargs):
+            if url.endswith("/traces"):
+                return self._trace_upstream_response({
+                    "data": [{"id": f"trace-{index}"} for index in range(100)],
+                    "meta": {"totalPages": 1, "totalItems": 100},
+                })
+            trace_id = url.rsplit("/", 1)[-1]
+            if trace_id == "trace-0":
+                return self._trace_upstream_response({}, status=404)
+            # A missing first detail completes before the remaining in-flight reads.
+            await asyncio.sleep(0.08)
+            return self._trace_upstream_response({"id": trace_id, "observations": []})
+
+        mock_get.side_effect = upstream
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        response = client.post(
+            f"/api/v1/spaces/{self.space.uuid}/lf/traces/list",
+            {"content_types": "mcp"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["code"], 3035)
+        detail_calls = [call for call in mock_get.call_args_list if not call.args[0].endswith("/traces")]
+        self.assertGreaterEqual(len(detail_calls), 1)
+        self.assertLessEqual(len(detail_calls), 6)
+        self.assertEqual(mock_get.call_count - len(detail_calls), 1)
+
+    @staticmethod
+    def _trace_upstream_response(data, *, status=200):
+        return Response(status, json=data)
+
+    @staticmethod
+    def _mock_trace_content_requests(mock_client):
+        mock_get = Mock()
+
+        async def handle(request):
+            params = dict(request.url.params)
+            for key in ("page", "limit"):
+                if key in params:
+                    params[key] = int(params[key])
+            response = mock_get(str(request.url.copy_with(query=None)), params=params)
+            return await response if isawaitable(response) else response
+
+        mock_client.side_effect = lambda **kwargs: AsyncClient(transport=MockTransport(handle), **kwargs)
+        return mock_get
 
     @patch("apps.core.trace_query.langfuse.provider.http_requests.get")
     def test_langfuse_post_filter_preserves_required_read_timeouts(self, mock_get):
