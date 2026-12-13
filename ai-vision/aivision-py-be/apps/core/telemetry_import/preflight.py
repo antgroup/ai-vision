@@ -203,15 +203,18 @@ def preflight_blockers(job, user, estimate=None, *, lock_active=False):
 
 def _warnings(job, estimate, memory):
     warnings = []
-    candidates = TelemetryImportJob.objects.filter(
-        space=job.space,
-        pk__lt=job.pk,
-        source_type=job.source_type,
-        target_agent_id=job.target_agent_id,
-        source_host=job.source_host,
-        source_project_id=job.source_project_id,
-        window_from__lt=job.window_to,
-        window_to__gt=job.window_from,
+    candidates = (
+        TelemetryImportJob.objects.filter(
+            space=job.space,
+            source_type=job.source_type,
+            target_agent_id=job.target_agent_id,
+            source_host=job.source_host,
+            source_project_id=job.source_project_id,
+            window_from__lt=job.window_to,
+            window_to__gt=job.window_from,
+        )
+        .exclude(pk=job.pk)
+        .exclude(state__in=(State.DRAFT, State.READY))
     )
     if any(
         namespace == job.source_namespace

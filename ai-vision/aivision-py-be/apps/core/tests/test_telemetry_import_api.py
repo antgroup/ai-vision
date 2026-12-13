@@ -502,6 +502,7 @@ class TelemetryImportAPITests(TestCase):
 
     def test_preflight_active_conflicts_limit_and_warnings(self):
         peer = self.job()
+        self.set_state(peer, State.COMPLETED)
         job = self.job()
         other_space = self.job(space=self.personal, agent=self.personal_agent)
         self.set_state(other_space, State.QUEUED)
@@ -533,6 +534,39 @@ class TelemetryImportAPITests(TestCase):
         ):
             self.set_state(peer, state)
             self.assert_blocked("space_import_already_active", job)
+
+    def test_preflight_warns_when_newer_overlapping_job_has_completed(self):
+        older_draft = self.job()
+        newer_job = self.job()
+        self.set_state(newer_job, State.COMPLETED)
+
+        response = self.action(older_draft, "check")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        result = response.data["data"]["preflight_result"]
+        self.assertTrue(result["passed"])
+        self.assertIn("overlapping_source_window", result["warnings"])
+
+    def test_preflight_ignores_unstarted_peers_and_adjacent_completed_windows(self):
+        self.job()
+        ready_peer = self.job()
+        self.set_state(ready_peer, State.READY)
+        for start, end in (
+            (self.start - timedelta(days=1), self.start),
+            (self.end, self.end + timedelta(days=1)),
+        ):
+            finished = self.job(
+                window_from=start.isoformat(), window_to=end.isoformat()
+            )
+            self.set_state(finished, State.COMPLETED)
+        job = self.job()
+
+        response = self.action(job, "check")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        result = response.data["data"]["preflight_result"]
+        self.assertTrue(result["passed"])
+        self.assertNotIn("overlapping_source_window", result["warnings"])
 
     def test_start_rechecks_blockers_and_rolls_back_on_wake_failure(self):
         job = self.job()
