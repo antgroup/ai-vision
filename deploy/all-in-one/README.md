@@ -25,6 +25,16 @@ compatible published Stable release, then falls back to a compatible Daily or
 legacy preview. Select an RC by its exact tag. Both install routes validate the manifest and SHA-256 before loading the
 selected archive. A fresh installation stores its state in a named Docker volume.
 
+Historical telemetry imports are disabled by default. The installer forwards
+`AIVISION_TELEMETRY_IMPORT_ENABLED` and the import worker settings from its
+environment to the container. The embedded backend runs as a single replica.
+For a window older than the installed native trace history origin, set
+`AIVISION_NATIVE_TRACE_HISTORY_START` to a UTC RFC3339 timestamp at or before the
+start of the window when installing or recreating the container with the same
+volume. The supervisor persists the earlier origin for all Spaces, including
+after subsequent recreations without the setting. Each earlier month adds to
+the native Langfuse API scan horizon.
+
 ## Prepare an offline candidate from a qualified release build
 
 Use the exact source checkout, `release-assets-<attempt>` directory, and `candidate-acceptance.json` from a successful product workflow. Keep the assets as downloaded. The preparation command checks the frozen acceptance, resolves each of the five image indexes to its target Linux manifest and config digest, and stages files from the exact locally loaded images. The backend and diagnosis images must share the pinned Python 3.11 Bookworm base. Preload that base and the accepted images for the selected architecture.

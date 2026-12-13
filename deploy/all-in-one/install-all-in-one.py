@@ -53,6 +53,17 @@ SOURCE_KEYS = ("source_repository", "release_tag", "source_sha", "build_id")
 SAMPLE = "sample-trace.py"
 OWNER = "io.aivision.all-in-one.instance"
 RELEASE = "io.aivision.all-in-one.release"
+TELEMETRY_ENV = (
+    "AIVISION_NATIVE_TRACE_HISTORY_START",
+    "AIVISION_TELEMETRY_IMPORT_ENABLED",
+    "AIVISION_TELEMETRY_IMPORT_WORKER_MODE",
+    "AIVISION_TELEMETRY_IMPORT_MAX_RUNNING",
+    "AIVISION_TELEMETRY_IMPORT_WAKE_FILE",
+    "AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS",
+    "AIVISION_TELEMETRY_IMPORT_MAX_WINDOW_DAYS",
+    "AIVISION_TELEMETRY_IMPORT_MAX_TRACES",
+    "AIVISION_TELEMETRY_IMPORT_WRITE_RATE_LIMIT_RPS",
+)
 
 
 def output(*args, timeout=None):
@@ -555,6 +566,7 @@ def install(args, manifest, archive, labels, image=None):
     prepare_resource("volume", volume, volume_labels)
     web = f"http://127.0.0.1:{args.web_port}"
     otlp = f"http://127.0.0.1:{args.otlp_port}"
+    telemetry_env = [arg for key in TELEMETRY_ENV if key in os.environ for arg in ("--env", key)]
     container = output(
         "docker", "run", "-d", "--name", name, "--platform", target, "--pull", "never",
         "--label", f"{OWNER}={name}", "--network", network,
@@ -564,7 +576,7 @@ def install(args, manifest, archive, labels, image=None):
         "--publish", f"127.0.0.1:{args.web_port}:5174",
         "--publish", f"127.0.0.1:{args.otlp_port}:4318",
         "--env", f"AIVISION_PUBLIC_BASE_URL={web}",
-        "--env", f"AIVISION_OTLP_INGEST_ENDPOINT={otlp}", image,
+        "--env", f"AIVISION_OTLP_INGEST_ENDPOINT={otlp}", *telemetry_env, image,
     )
     deadline = time.monotonic() + args.timeout
     print(f"Waiting for {name} to become healthy...", flush=True)
