@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"maps"
 	"os"
@@ -64,7 +65,7 @@ func TestFreshHistoryStartOverridePersists(t *testing.T) {
 
 func TestFreshHistoryStartOverrideEpochBound(t *testing.T) {
 	dir := t.TempDir()
-	now := time.Date(2026, 11, 13, 2, 3, 4, 0, time.UTC)
+	now := time.Date(1970, 6, 1, 2, 3, 4, 0, time.UTC)
 	const epoch = "1970-01-01T00:00:00Z"
 	t.Setenv(traceHistoryStartEnv, "1969-12-31T23:59:59.999999999Z")
 	if _, err := loadSettings(dir, now); err == nil || !strings.Contains(err.Error(), epoch) {
@@ -81,6 +82,160 @@ func TestFreshHistoryStartOverrideEpochBound(t *testing.T) {
 	t.Setenv(traceHistoryStartEnv, "")
 	if readInstallSettings(t, dir, now.Add(time.Hour)) != first {
 		t.Fatal("restart lost the Unix epoch history start or changed a secret")
+	}
+}
+
+func TestHistoryStartWindowCapacity(t *testing.T) {
+	now := time.Date(2026, 11, 13, 2, 3, 4, 0, time.UTC)
+	const epoch = "1970-01-01T00:00:00Z"
+	const window = 31 * 24 * time.Hour
+	defaultBoundary := now.Add(300*time.Second - 120*window)
+	customBoundary := now.Add(-window)
+
+	// Restore external configuration when the test finishes, while exercising
+	// the supervisor's defaults with both environment variables unset.
+	for _, key := range []string{traceFutureSkewEnv, traceMaxWindowsEnv} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name      string
+		origin    string
+		overrides map[string]string
+		wantError string
+	}{
+		{name: "exact default limit", origin: defaultBoundary.Format(time.RFC3339Nano)},
+		{
+			name: "one millisecond over default limit", origin: defaultBoundary.Add(-time.Millisecond).Format(time.RFC3339Nano),
+			wantError: "requires 121 native 31-day windows, exceeding AIVISION_NATIVE_TRACE_MAX_WINDOWS=120",
+		},
+		{
+			name: "epoch over default limit", origin: epoch,
+			wantError: "requires 671 native 31-day windows, exceeding AIVISION_NATIVE_TRACE_MAX_WINDOWS=120",
+		},
+		{
+			name: "custom higher limit allows epoch", origin: epoch,
+			overrides: map[string]string{traceMaxWindowsEnv: "700"},
+		},
+		{
+			name: "zero skew at custom limit", origin: customBoundary.Format(time.RFC3339Nano),
+			overrides: map[string]string{traceFutureSkewEnv: "0", traceMaxWindowsEnv: "1"},
+		},
+		{
+			name: "one second of skew adds a window", origin: customBoundary.Format(time.RFC3339Nano),
+			overrides: map[string]string{traceFutureSkewEnv: "1", traceMaxWindowsEnv: "1"},
+			wantError: "requires 2 native 31-day windows, exceeding AIVISION_NATIVE_TRACE_MAX_WINDOWS=1",
+		},
+		{
+			name: "maximum valid skew", origin: now.Add(24*time.Hour - window).Format(time.RFC3339Nano),
+			overrides: map[string]string{traceFutureSkewEnv: "86400", traceMaxWindowsEnv: "1"},
+		},
+		{
+			name: "zero skew empty range", origin: now.Format(time.RFC3339Nano),
+			overrides: map[string]string{traceFutureSkewEnv: "0"}, wantError: "must be earlier than the end",
+		},
+		{
+			name: "negative skew", origin: customBoundary.Format(time.RFC3339Nano),
+			overrides: map[string]string{traceFutureSkewEnv: "-1"}, wantError: traceFutureSkewEnv + " must be an integer",
+		},
+		{
+			name: "excessive skew", origin: customBoundary.Format(time.RFC3339Nano),
+			overrides: map[string]string{traceFutureSkewEnv: "86401"}, wantError: traceFutureSkewEnv + " must be an integer",
+		},
+		{
+			name: "fractional skew", origin: customBoundary.Format(time.RFC3339Nano),
+			overrides: map[string]string{traceFutureSkewEnv: "0.5"}, wantError: traceFutureSkewEnv + " must be an integer",
+		},
+		{
+			name: "zero maximum", origin: customBoundary.Format(time.RFC3339Nano),
+			overrides: map[string]string{traceMaxWindowsEnv: "0"}, wantError: traceMaxWindowsEnv + " must be a positive integer",
+		},
+		{
+			name: "invalid maximum", origin: customBoundary.Format(time.RFC3339Nano),
+			overrides: map[string]string{traceMaxWindowsEnv: ""}, wantError: traceMaxWindowsEnv + " must be a positive integer",
+		},
+	} {
+		for _, install := range []string{"fresh", "existing"} {
+			t.Run(tc.name+"/"+install, func(t *testing.T) {
+				t.Setenv(traceHistoryStartEnv, "")
+				dir := t.TempDir()
+				path := filepath.Join(dir, "settings.json")
+				var before os.FileInfo
+				var rawBefore []byte
+				var initial settings
+				if install == "existing" {
+					initial = readInstallSettings(t, dir, now)
+					var err error
+					before, err = os.Stat(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					rawBefore, err = os.ReadFile(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				t.Setenv(traceHistoryStartEnv, tc.origin)
+				for key, value := range tc.overrides {
+					t.Setenv(key, value)
+				}
+
+				got, err := loadSettings(dir, now)
+				if tc.wantError == "" {
+					if err != nil || got.TraceHistoryStart != tc.origin {
+						t.Fatalf("history start = %q, err = %v, want %q", got.TraceHistoryStart, err, tc.origin)
+					}
+					if before != nil {
+						initial.TraceHistoryStart = tc.origin
+						if got != initial {
+							t.Fatal("changing the history start changed a secret")
+						}
+					}
+					t.Setenv(traceHistoryStartEnv, "")
+					if readInstallSettings(t, dir, now) != got {
+						t.Fatal("restart lost the history start or changed a secret")
+					}
+					return
+				}
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("got %v, want an error containing %q", err, tc.wantError)
+				}
+				after, err := os.Stat(path)
+				if before == nil {
+					if !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("settings.json must be absent after rejection, stat returned %v", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				rawAfter, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) || !bytes.Equal(rawBefore, rawAfter) {
+					t.Fatal("existing settings file was modified")
+				}
+			})
+		}
+	}
+}
+
+func TestFreshDefaultHistoryStartWithInvalidWindowSettings(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 11, 13, 2, 3, 4, 0, time.UTC)
+	t.Setenv(traceHistoryStartEnv, "")
+	t.Setenv(traceFutureSkewEnv, "300")
+	t.Setenv(traceMaxWindowsEnv, "0")
+	if _, err := loadSettings(dir, now); err == nil || !strings.Contains(err.Error(), traceMaxWindowsEnv) {
+		t.Fatalf("got %v, want an invalid %s error", err, traceMaxWindowsEnv)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "settings.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("settings.json must be absent after rejection, stat returned %v", err)
 	}
 }
 

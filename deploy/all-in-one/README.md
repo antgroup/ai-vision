@@ -31,9 +31,12 @@ environment to the container. The embedded backend runs as a single replica.
 For a window older than the installed native trace history origin, set
 `AIVISION_NATIVE_TRACE_HISTORY_START` to a UTC RFC3339 timestamp at or before the
 start of the window when installing or recreating the container with the same
-volume. The supervisor persists the earlier origin for all Spaces, including
-after subsequent recreations without the setting. Each earlier month adds to
-the native Langfuse API scan horizon.
+volume. The supervisor saves an earlier origin only if the scan fits within
+`AIVISION_NATIVE_TRACE_MAX_WINDOWS` (default 120 windows of 31 days), including
+`AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS` (default 300 seconds). The installer
+forwards both settings. The earlier origin applies to all Spaces and persists
+after subsequent recreations without a history origin override. Reuse any custom
+window limit and skew settings when recreating the container.
 
 ## Prepare an offline candidate from a qualified release build
 

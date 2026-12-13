@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -33,6 +34,8 @@ const (
 
 const traceDeletionKeyEnv = "SIGNOZ_TRACE_DELETION_KEY"
 const traceHistoryStartEnv = "AIVISION_NATIVE_TRACE_HISTORY_START"
+const traceFutureSkewEnv = "AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS"
+const traceMaxWindowsEnv = "AIVISION_NATIVE_TRACE_MAX_WINDOWS"
 
 var utcTimestamp = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|\+00:00)$`)
 
@@ -68,6 +71,9 @@ func loadSettings(dir string, now time.Time) (settings, error) {
 		}
 		if origin.After(now) {
 			return state, fmt.Errorf("%s must not be in the future", traceHistoryStartEnv)
+		}
+		if err := validateHistoryWindowCapacity(origin, now); err != nil {
+			return state, err
 		}
 	}
 
@@ -109,6 +115,12 @@ func loadSettings(dir string, now time.Time) (settings, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return state, err
 	}
+	if override == "" {
+		origin = now.UTC().Truncate(24 * time.Hour)
+		if err := validateHistoryWindowCapacity(origin, now); err != nil {
+			return state, err
+		}
+	}
 	for _, field := range []*string{&state.SecretKey, &state.IngestSecret, &state.AgentLensToken,
 		&state.SignozKey, &state.SignozPassword} {
 		secret, err := randomSecret()
@@ -118,11 +130,40 @@ func loadSettings(dir string, now time.Time) (settings, error) {
 		*field = secret
 	}
 	state.SignozPassword = "Local-9!" + state.SignozPassword
-	if override == "" {
-		origin = now.UTC().Truncate(24 * time.Hour)
-	}
 	state.TraceHistoryStart = origin.UTC().Format(time.RFC3339Nano)
 	return state, writeSettings(path, state)
+}
+
+func validateHistoryWindowCapacity(origin, now time.Time) error {
+	skew, err := historyWindowEnvInt(traceFutureSkewEnv, 300)
+	if err != nil || skew < 0 || skew > 86_400 {
+		return fmt.Errorf("%s must be an integer from 0 through 86400", traceFutureSkewEnv)
+	}
+	maxWindows, err := historyWindowEnvInt(traceMaxWindowsEnv, 120)
+	if err != nil || maxWindows < 1 {
+		return fmt.Errorf("%s must be a positive integer", traceMaxWindowsEnv)
+	}
+
+	// Match the native Langfuse API's millisecond bounds and 31-day windows.
+	const windowMs int64 = 31 * 86_400_000
+	startMs := origin.UnixMilli()
+	endMs := now.UnixMilli() + skew*1000
+	if startMs >= endMs {
+		return fmt.Errorf("%s must be earlier than the end of the native trace query window", traceHistoryStartEnv)
+	}
+	windows := (endMs - startMs + windowMs - 1) / windowMs
+	if windows > maxWindows {
+		return fmt.Errorf("%s requires %d native 31-day windows, exceeding %s=%d", traceHistoryStartEnv, windows, traceMaxWindowsEnv, maxWindows)
+	}
+	return nil
+}
+
+func historyWindowEnvInt(key string, fallback int64) (int64, error) {
+	value, set := os.LookupEnv(key)
+	if !set {
+		return fallback, nil
+	}
+	return strconv.ParseInt(strings.TrimSpace(value), 10, 64)
 }
 
 func writeSettings(path string, state settings) error {

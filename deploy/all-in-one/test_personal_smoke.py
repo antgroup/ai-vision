@@ -41,6 +41,8 @@ class InstallerTelemetryEnvironmentTests(unittest.TestCase):
         healthy = json.dumps({"Running": True, "Health": {"Status": "healthy"}})
         with patch.dict(os.environ, {
             "AIVISION_NATIVE_TRACE_HISTORY_START": "2026-10-01T00:00:00Z",
+            "AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS": "60",
+            "AIVISION_NATIVE_TRACE_MAX_WINDOWS": "150",
             "AIVISION_TELEMETRY_IMPORT_ENABLED": "true",
             "AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS": "2",
         }, clear=True), patch.object(installer, "prepare_resource"), \
@@ -49,8 +51,10 @@ class InstallerTelemetryEnvironmentTests(unittest.TestCase):
             installer.install(args, manifest, None, ({}, {}), image="sha256:fixture")
 
         command = docker.call_args_list[0].args
-        self.assertEqual(command[-5:], (
+        self.assertEqual(command[-9:], (
             "--env", "AIVISION_NATIVE_TRACE_HISTORY_START",
+            "--env", "AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS",
+            "--env", "AIVISION_NATIVE_TRACE_MAX_WINDOWS",
             "--env", "AIVISION_TELEMETRY_IMPORT_ENABLED", "sha256:fixture",
         ))
 
