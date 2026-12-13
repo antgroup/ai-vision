@@ -6,8 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"strings"
+	"regexp"
 	"time"
 
 	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/components"
@@ -134,7 +135,7 @@ func (a *App) ConfigureDeferredDatabase(target *state.DatabaseTarget) error {
 		return fail(err)
 	}
 	if err := a.OBPreflight(); err != nil {
-		var rejected *databaseAuthenticationError
+		var rejected *databasePrewriteError
 		if !previouslyPinned && errors.As(err, &rejected) {
 			d.Target = nil
 		}
@@ -234,6 +235,9 @@ func (a *App) StartDeferredServices() error {
 	if err := a.ValidateDeferredDeployment(); err != nil {
 		return err
 	}
+	if err := a.checkDeferredReadiness(); err != nil {
+		return fmt.Errorf("database initialization is complete; services are not ready: %w. Run aiv cast again in this namespace to resume", err)
+	}
 	a.Deferred.Phase = state.DeploymentReady
 	if err := a.State.SaveDeferred(a.Deferred); err != nil {
 		return err
@@ -296,11 +300,16 @@ func (a *App) removeBootstrapContainers() error {
 	return nil
 }
 
-type databaseAuthenticationError struct{}
+type databasePrewriteError struct{}
 
-func (*databaseAuthenticationError) Error() string {
-	return "OceanBase rejected the supplied database credentials (SQL 1045)"
+func (*databasePrewriteError) Error() string {
+	return "OceanBase connection failed before database writes; check the endpoint and credentials"
 }
+
+// These complete, sanitized terminal messages are emitted only by the shared
+// database-init connection loop, before a cursor or DDL can run. Error numbers
+// elsewhere (including DDL authentication failures) do not prove no writes.
+var databaseConnectionFailure = regexp.MustCompile(`^database initialization failed: RuntimeError: (?:database did not become ready|database rejected configured credentials) \(SQL (?:[0-9]+|unknown)\)$`)
 
 func (a *App) deferredPreflight() (result error) {
 	if err := a.cleanupDeferredProbe(); err != nil {
@@ -326,8 +335,9 @@ func (a *App) deferredPreflight() (result error) {
 	if err == nil {
 		return nil
 	}
-	if strings.Contains(out, "SQL 1045") || strings.Contains(out, "(1045)") || strings.Contains(out, "(1045,") {
-		return &databaseAuthenticationError{}
+	var exit *exec.ExitError
+	if a.Ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() == 1 && databaseConnectionFailure.MatchString(out) {
+		return &databasePrewriteError{}
 	}
 	return fmt.Errorf("OceanBase database probe or creation failed; check reachability and the account's database creation permissions")
 }

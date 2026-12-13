@@ -94,3 +94,50 @@ exit 0
 		t.Fatal("rejected blueprint changed phase")
 	}
 }
+
+func TestDeferredResumeRejectsChangedEffectiveNetworkAndImages(t *testing.T) {
+	for _, changed := range []string{"REV_NET", "REV_TAG"} {
+		t.Run(changed, func(t *testing.T) {
+			t.Setenv("REV_NET", "network-a")
+			t.Setenv("REV_TAG", "one")
+			dir := t.TempDir()
+			fake := filepath.Join(dir, "docker")
+			script := `#!/bin/sh
+case "$1 $2" in
+ 'image inspect') exit 0;;
+ 'container inspect') echo "Error: No such container: $3" >&2; exit 1;;
+ 'volume inspect') echo "Error: No such volume: $3" >&2; exit 1;;
+esac
+exit 0
+`
+			if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("DOCKER_BIN", fake)
+			first, err := buildApp(&globalOpts{file: "../../blueprints/aivision.yaml", namespace: "effective", workdir: dir, vars: varFlags{"DOCKER_NETWORK=${REV_NET}", "IMAGE_TAG=${REV_TAG}"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if first.DockerNetwork() != "network-a" || !strings.HasSuffix(first.Vars["BE_IMAGE"], ":one") {
+				t.Fatal("original effective settings not reproduced")
+			}
+			if err := first.PrepareDeferredDatabase(); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("TEST_DEFERRED_PASSWORD", "fixture_password")
+			configure := &globalOpts{file: "../../blueprints/aivision.yaml", namespace: "effective", workdir: dir, configureDB: true, obHost: "db", obTenant: "app", obPasswordEnv: "TEST_DEFERRED_PASSWORD"}
+			if _, err := buildApp(configure); err != nil {
+				t.Fatalf("unchanged environment should allow database configuration: %v", err)
+			}
+			t.Setenv(changed, map[string]string{"REV_NET": "network-b", "REV_TAG": "two"}[changed])
+			resumed, err := buildApp(configure)
+			if err == nil && (resumed.DockerNetwork() != "network-a" || !strings.HasSuffix(resumed.Vars["BE_IMAGE"], ":one")) {
+				t.Error("environment change silently replaced effective network or image")
+			}
+			saved, loadErr := first.State.LoadDeferred()
+			if loadErr != nil || saved.Phase != state.DBConfigRequired || saved.Target != nil {
+				t.Fatal("settings validation mutated the pending database target")
+			}
+		})
+	}
+}

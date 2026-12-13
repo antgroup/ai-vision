@@ -46,6 +46,23 @@ func (a *App) Status() error {
 		state := "-"
 		health := "-"
 		endpoint := "-"
+		if a.Deferred != nil && c.Kind == "container" {
+			st, healthy, err := a.deferredServiceHealth(ctx, c)
+			if err != nil {
+				allHealthy = false
+				a.Log.Warn("%s: %v", components.Canonical(c.Name), err)
+			}
+			if c.Health != nil {
+				h := a.componentHealth(c, vars)
+				if h.TCP != "" {
+					endpoint = h.TCP
+				} else if h.HTTP != "" {
+					endpoint = h.HTTP
+				}
+			}
+			rows = append(rows, []string{components.Canonical(c.Name), c.Kind, st, healthy, endpoint})
+			continue
+		}
 		switch c.Kind {
 		case "container":
 			name := a.ContainerName(c)
