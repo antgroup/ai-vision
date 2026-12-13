@@ -5,6 +5,7 @@ from .diagnose import urlpatterns as diagnose_urlpatterns
 from .traces import urlpatterns as trace_urlpatterns
 from .v2 import urlpatterns as v2_urlpatterns
 from .sandbox import urlpatterns as sandbox_urlpatterns
+from .telemetry_import import urlpatterns as telemetry_import_urlpatterns
 
 urlpatterns = [
     *biz_urlpatterns,
@@ -12,6 +13,7 @@ urlpatterns = [
     *v2_urlpatterns,
     *diagnose_urlpatterns,
     *sandbox_urlpatterns,
+    *telemetry_import_urlpatterns,
 ]
 
 from .model_pricing import urlpatterns as model_pricing_urlpatterns

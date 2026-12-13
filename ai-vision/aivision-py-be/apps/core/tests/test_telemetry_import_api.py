@@ -1,0 +1,842 @@
+from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from django.core.cache import cache
+from django.db import IntegrityError, transaction
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.core.models import (
+    AgentTypeConfig,
+    DataSource,
+    ObservationSubjectBinding,
+    Space,
+    SpaceOperationLog,
+    TelemetryImportJob,
+    TelemetryImportStage,
+    TelemetryImportTrace,
+)
+from apps.core.services.local_session_service import create_session
+from apps.core.telemetry_import.contracts import (
+    SourceConnectionInfo,
+    SourceProjectInfo,
+    WindowEstimate,
+)
+from apps.core.telemetry_import.credentials import decrypt_job_credentials
+from apps.core.telemetry_import.registry import TelemetryImportAdapterRegistry
+from apps.core.telemetry_import.service import RETRYABLE_OUTCOMES
+from apps.core.telemetry_import.testing import FixtureTelemetryImportAdapter
+from apps.core.telemetry_import.wake import check_wake_path_writable, resolve_wake_path
+from apps.core.tests.helpers import (
+    create_local_user,
+    create_test_agent,
+    create_test_space_member,
+)
+
+State = TelemetryImportJob.State
+Delivery = TelemetryImportTrace.DeliveryState
+REGISTRY_MODULE = "apps.core.telemetry_import.registry"
+
+
+@override_settings(
+    AIVISION_TELEMETRY_IMPORT_ENABLED=True,
+    AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS=1,
+    AIVISION_TELEMETRY_IMPORT_WORKER_MODE="embedded",
+    AIVISION_TELEMETRY_IMPORT_MAX_WINDOW_DAYS=30,
+    AIVISION_TELEMETRY_IMPORT_MAX_TRACES=100_000,
+    AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS=300,
+    AIVISION_NATIVE_TRACE_MAX_WINDOWS=120,
+)
+class TelemetryImportAPITests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = create_local_user("import-admin")
+        cls.developer = create_local_user("import-developer")
+        cls.viewer = create_local_user("import-viewer")
+        cls.outsider = create_local_user("import-outsider")
+        cls.space = Space.objects.create(
+            name="Team",
+            type=2,
+            creator=cls.admin,
+            owner=cls.admin,
+        )
+        cls.personal = Space.objects.create(
+            name="Personal",
+            type=1,
+            creator=cls.admin,
+        )
+        for space, user, role in (
+            (cls.space, cls.admin, 1),
+            (cls.space, cls.developer, 2),
+            (cls.space, cls.viewer, 3),
+            (cls.personal, cls.admin, 1),
+        ):
+            create_test_space_member(space=space, user=user, role=role)
+        cls.agent_type = AgentTypeConfig.objects.create(
+            agent_name="import", agent_product="import"
+        )
+        cls.agent = create_test_agent(
+            space=cls.space,
+            agent_type=cls.agent_type,
+            agent_product="import",
+            name="Target",
+        )
+        cls.personal_agent = create_test_agent(
+            space=cls.personal,
+            agent_type=cls.agent_type,
+            agent_product="import",
+            name="Personal target",
+        )
+        other_binding = ObservationSubjectBinding.objects.create(
+            space=cls.personal,
+            user=cls.developer,
+            source_system="collector",
+            subject_id="personal-foreign",
+            binding_source="test",
+        )
+        cls.foreign_agent = create_test_agent(
+            space=cls.personal,
+            agent_type=cls.agent_type,
+            agent_product="import",
+            name="Foreign target",
+            observation_subject_binding=other_binding,
+        )
+        cls.target_source = DataSource.objects.create(
+            agent_type=cls.agent_type,
+            datasource_type="traces",
+            source_system="signoz",
+            enabled=1,
+            config={"agent_product_filter": "target-product"},
+        )
+        cls.source = DataSource.objects.create(
+            agent_type=cls.agent_type,
+            datasource_type="traces",
+            source_system="langfuse",
+            enabled=1,
+            config={
+                "langfuse_host": "https://fixture.example",
+                "langfuse_public_key": "external-public-sensitive",
+                "langfuse_secret_key": "external-secret-sensitive",
+            },
+        )
+
+    def setUp(self):
+        self.directory = self.enterContext(TemporaryDirectory())
+        self.wake = Path(self.directory) / ".wake"
+        self.now = timezone.now()
+        self.start = self.now - timedelta(days=3)
+        self.end = self.now - timedelta(days=2)
+        self.enterContext(
+            override_settings(
+                AIVISION_TELEMETRY_IMPORT_WAKE_FILE=str(self.wake),
+                AIVISION_NATIVE_TRACE_HISTORY_START=(
+                    self.start - timedelta(days=1)
+                ).isoformat(),
+            )
+        )
+        self.adapter = FixtureTelemetryImportAdapter()
+        registry = TelemetryImportAdapterRegistry()
+        registry.register(self.adapter)
+        self.enterContext(patch(f"{REGISTRY_MODULE}._default_registry", registry))
+        self.client = APIClient()
+        self.client.force_authenticate(self.admin)
+        cache.clear()
+
+    def request(self, method="get", suffix="", body=None, *, space=None):
+        url = f"/api/v1/spaces/{(space or self.space).uuid}/telemetry-imports{suffix}"
+        if method == "post":
+            return self.client.post(url, body or {}, format="json")
+        return self.client.get(url, body or {})
+
+    def source_payload(self):
+        return {
+            "source_type": "langfuse",
+            "host": "https://FIXTURE.example:443/",
+            "public_key": "manual-public-sensitive",
+            "secret_key": "manual-secret-sensitive",
+        }
+
+    def create(self, *, space=None, agent=None, using_datasource=False, **overrides):
+        payload = self.source_payload()
+        if using_datasource:
+            payload = {
+                "source_type": "langfuse",
+                "use_space_datasource": True,
+                "source_datasource_id": self.source.pk,
+            }
+        payload.update(
+            target_agent_uuid=(agent or self.agent).uuid,
+            window_from=self.start.isoformat(),
+            window_to=self.end.isoformat(),
+        )
+        return self.request("post", body={**payload, **overrides}, space=space)
+
+    def job(self, **kwargs):
+        response = self.create(**kwargs)
+        self.assertEqual(response.status_code, 201, response.data)
+        return TelemetryImportJob.objects.get(uuid=response.data["data"]["uuid"])
+
+    def action(self, job, action):
+        return self.request("post", f"/{job.uuid}/{action}", space=job.space)
+
+    def set_state(self, job, state):
+        job.state = state
+        job.save(update_fields=["state", "gmt_modified"])
+
+    def assert_error(self, response, status, key):
+        self.assertEqual(response.status_code, status, response.data)
+        self.assertEqual(response.data["data"]["error_key"], key)
+
+    def assert_blocked(self, key, job=None):
+        response = self.action(job or self.job(), "check")
+        self.assertEqual(response.status_code, 200, response.data)
+        data = response.data["data"]
+        self.assertEqual(data["state"], State.DRAFT)
+        self.assertIn(key, data["preflight_result"]["blocking_errors"])
+        return data
+
+    def assert_no_credentials(self, response):
+        for value in (
+            "manual-public-sensitive",
+            "manual-secret-sensitive",
+            "external-public-sensitive",
+            "external-secret-sensitive",
+            "credentials_ciphertext",
+        ):
+            self.assertNotIn(value, response.content.decode())
+
+    def test_admin_permission_precedes_feature_flag_on_every_endpoint(self):
+        job = self.job()
+        endpoints = [
+            ("get", "/readiness"),
+            ("post", "/test-connection"),
+            ("get", ""),
+            ("post", ""),
+            ("get", f"/{job.uuid}"),
+        ] + [
+            ("post", f"/{job.uuid}/{action}")
+            for action in (
+                "check",
+                "start",
+                "pause",
+                "resume",
+                "cancel",
+                "retry-failed",
+                "close",
+            )
+        ]
+        for enabled in (True, False):
+            with override_settings(AIVISION_TELEMETRY_IMPORT_ENABLED=enabled):
+                for user, status in (
+                    (self.developer, 403),
+                    (self.viewer, 403),
+                    (self.outsider, 404),
+                ):
+                    self.client.force_authenticate(user)
+                    for method, endpoint in endpoints:
+                        with self.subTest(
+                            enabled=enabled, user=user.pk, endpoint=endpoint
+                        ):
+                            self.assertEqual(
+                                self.request(method, endpoint).status_code, status
+                            )
+
+    def test_personal_owner_has_access_and_must_own_the_agent(self):
+        self.assertEqual(
+            self.request(suffix="/readiness", space=self.personal).status_code, 200
+        )
+        self.assertEqual(
+            self.request(
+                "post",
+                "/test-connection",
+                self.source_payload(),
+                space=self.personal,
+            ).status_code,
+            200,
+        )
+        self.assert_error(
+            self.create(space=self.personal, agent=self.foreign_agent),
+            403,
+            "target_agent_not_owned",
+        )
+        self.assert_error(
+            self.create(space=self.personal, agent=self.agent),
+            404,
+            "target_agent_not_found",
+        )
+        job = self.job(space=self.personal, agent=self.personal_agent)
+        self.assertEqual(self.action(job, "check").data["data"]["state"], State.READY)
+        TelemetryImportJob.objects.filter(pk=job.pk).update(
+            target_agent=self.foreign_agent
+        )
+        self.assert_error(
+            self.request(suffix=f"/{job.uuid}", space=self.personal),
+            404,
+            "telemetry_import_not_found",
+        )
+        self.assertEqual(self.request(space=self.personal).data["data"]["total"], 0)
+
+    def test_browser_mutations_require_csrf_with_cookie_authentication(self):
+        browser = APIClient(enforce_csrf_checks=True)
+        browser.cookies["aivision_access"] = create_session(self.admin).access_token
+        path = f"/api/v1/spaces/{self.space.uuid}/telemetry-imports/test-connection"
+        payload = self.source_payload()
+        self.assertEqual(browser.post(path, payload, format="json").status_code, 403)
+        browser.get("/api/v1/auth/csrf")
+        response = browser.post(
+            path,
+            payload,
+            format="json",
+            HTTP_X_CSRFTOKEN=browser.cookies["csrftoken"].value,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assert_no_credentials(response)
+
+    def test_disabled_mode_allows_reads_and_idle_cleanup(self):
+        jobs = {
+            state: self.job(using_datasource=True)
+            for state in (
+                State.DRAFT,
+                State.READY,
+                State.QUEUED,
+                State.PAUSED,
+                State.PAUSING,
+                State.RUNNING,
+                State.COMPLETED,
+                State.COMPLETED_WITH_ERRORS,
+                State.FAILED,
+                State.CANCELLED,
+            )
+        }
+        for state, job in jobs.items():
+            self.set_state(job, state)
+        source_config = dict(self.source.config)
+        with override_settings(AIVISION_TELEMETRY_IMPORT_ENABLED=False):
+            readiness = self.request(suffix="/readiness")
+            self.assertEqual(readiness.status_code, 200)
+            self.assertIs(readiness.data["data"]["enabled"], False)
+            self.assertEqual(self.request().status_code, 200)
+            self.assertEqual(
+                self.request(suffix=f"/{jobs[State.RUNNING].uuid}").status_code, 200
+            )
+            with patch.object(self.adapter, "test_connection") as probe:
+                for suffix in ("/test-connection", ""):
+                    self.assert_error(
+                        self.request("post", suffix), 503, "telemetry_import_disabled"
+                    )
+                probe.assert_not_called()
+            for action in ("check", "start", "pause", "resume", "retry-failed"):
+                self.assert_error(
+                    self.action(jobs[State.READY], action),
+                    503,
+                    "telemetry_import_disabled",
+                )
+            for state in (State.RUNNING, State.PAUSING):
+                job = jobs[state]
+                self.assert_error(
+                    self.action(job, "cancel"), 503, "telemetry_import_disabled"
+                )
+                job.refresh_from_db()
+                self.assertEqual(job.state, state)
+                self.assertTrue(job.credentials_ciphertext)
+            for state, job in jobs.items():
+                if state in (State.RUNNING, State.PAUSING):
+                    continue
+                if state in (State.DRAFT, State.READY, State.QUEUED, State.PAUSED):
+                    action, expected = "cancel", State.CANCELLED
+                else:
+                    action, expected = "close", State.CLOSED
+                response = self.action(job, action)
+                self.assertEqual(response.status_code, 200, response.data)
+                self.assert_no_credentials(response)
+                job.refresh_from_db()
+                self.assertEqual(job.state, expected)
+                self.assertEqual(job.credentials_ciphertext, "")
+        self.source.refresh_from_db()
+        self.assertEqual(self.source.config, source_config)
+
+    def test_unknown_source_and_illegal_transitions(self):
+        self.assert_error(
+            self.create(source_type="unknown"), 400, "unsupported_source_type"
+        )
+        self.assert_error(
+            self.request("post", "/test-connection", {"source_type": "unknown"}),
+            400,
+            "unsupported_source_type",
+        )
+        self.assert_error(
+            self.request(body={"source_type": "unknown"}),
+            400,
+            "unsupported_source_type",
+        )
+        job = self.job()
+        for action in ("start", "pause", "resume", "retry-failed", "close"):
+            self.assert_error(self.action(job, action), 409, "invalid_job_state")
+        self.assert_error(
+            self.request(suffix=f"/{job.uuid}", space=self.personal),
+            404,
+            "telemetry_import_not_found",
+        )
+
+    def test_test_connection_is_throttled_per_user_across_spaces(self):
+        for _ in range(10):
+            response = self.request("post", "/test-connection", self.source_payload())
+            self.assertEqual(response.status_code, 200)
+            self.assert_no_credentials(response)
+        self.assertEqual(
+            self.request(
+                "post", "/test-connection", self.source_payload(), space=self.personal
+            ).status_code,
+            429,
+        )
+        create_test_space_member(space=self.space, user=self.outsider, role=1)
+        self.client.force_authenticate(self.outsider)
+        self.assertEqual(
+            self.request("post", "/test-connection", self.source_payload()).status_code,
+            200,
+        )
+        self.assertFalse(TelemetryImportJob.objects.exists())
+
+    def test_preflight_agent_and_signoz_requirements(self):
+        job = self.job()
+        self.agent.status = 0
+        self.agent.save(update_fields=["status"])
+        self.assert_blocked("target_agent_unavailable", job)
+        self.agent.status = 2
+        self.agent.save(update_fields=["status"])
+        binding = self.agent.observation_subject_binding
+        binding.status = 0
+        binding.save(update_fields=["status"])
+        self.assert_blocked("target_agent_unavailable", job)
+        binding.status = 1
+        binding.save(update_fields=["status"])
+        self.target_source.enabled = 0
+        self.target_source.save(update_fields=["enabled"])
+        self.assert_blocked("target_datasource_unavailable", job)
+        self.target_source.enabled = 1
+        self.target_source.config = {
+            "agent_product_filter": "  ",
+            "agent_product": "legacy",
+        }
+        self.target_source.save(update_fields=["enabled", "config"])
+        self.assert_blocked("target_datasource_unavailable", job)
+        self.target_source.config = {"agent_product_filter": "real-filter"}
+        self.target_source.save(update_fields=["config"])
+        self.assertEqual(self.action(job, "check").data["data"]["state"], State.READY)
+
+    def test_preflight_history_and_window_requirements(self):
+        job = self.job()
+        for origin, maximum, error in (
+            ("", 120, "history_origin_missing"),
+            ("2026-01-01", 120, "history_origin_invalid"),
+            (self.now.isoformat(), 120, "history_origin_after_window_start"),
+            (
+                (self.now + timedelta(days=1)).isoformat(),
+                120,
+                "history_origin_in_future",
+            ),
+            (
+                (self.now - timedelta(days=32)).isoformat(),
+                1,
+                "history_window_capacity_exceeded",
+            ),
+        ):
+            with override_settings(
+                AIVISION_NATIVE_TRACE_HISTORY_START=origin,
+                AIVISION_NATIVE_TRACE_MAX_WINDOWS=maximum,
+            ):
+                self.assert_blocked(error, job)
+        self.assert_blocked(
+            "invalid_window", self.job(window_to=self.start.isoformat())
+        )
+        self.assert_blocked(
+            "window_end_too_recent",
+            self.job(
+                window_to=(self.now - timedelta(minutes=45)).isoformat(),
+            ),
+        )
+        with override_settings(AIVISION_TELEMETRY_IMPORT_MAX_WINDOW_DAYS=0):
+            self.assert_blocked("window_limit_exceeded", job)
+
+    def test_preflight_runtime_requirements_and_wake_probe(self):
+        job = self.job()
+        self.assertTrue(check_wake_path_writable())
+        self.assertFalse(self.wake.exists())
+        self.wake.touch()
+        before = self.wake.stat().st_mtime_ns
+        self.assertTrue(check_wake_path_writable())
+        self.assertEqual(self.wake.stat().st_mtime_ns, before)
+        for settings_override, error in (
+            (
+                {"AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS": 2},
+                "multiple_backend_replicas",
+            ),
+            (
+                {"AIVISION_TELEMETRY_IMPORT_WORKER_MODE": "external"},
+                "unsupported_worker_mode",
+            ),
+            (
+                {"AIVISION_TELEMETRY_IMPORT_WAKE_FILE": str(self.wake / "child")},
+                "wake_path_unwritable",
+            ),
+            (
+                {"AIVISION_TELEMETRY_IMPORT_WAKE_FILE": self.directory},
+                "wake_path_unwritable",
+            ),
+        ):
+            with override_settings(**settings_override):
+                self.assert_blocked(error, job)
+        with override_settings(
+            AIVISION_TELEMETRY_IMPORT_WAKE_FILE="", AIVISION_LOG_DIR=self.directory
+        ):
+            self.assertEqual(
+                resolve_wake_path(), Path(self.directory) / ".telemetry-import-wake"
+            )
+        with override_settings(
+            AIVISION_TELEMETRY_IMPORT_WAKE_FILE="", AIVISION_LOG_DIR=""
+        ):
+            self.assertEqual(resolve_wake_path().name, ".telemetry-import-wake")
+
+    def test_preflight_active_conflicts_limit_and_warnings(self):
+        peer = self.job()
+        job = self.job()
+        other_space = self.job(space=self.personal, agent=self.personal_agent)
+        self.set_state(other_space, State.QUEUED)
+        self.adapter.estimate = WindowEstimate(10_001, 2_048, 3, True)
+        with patch(
+            "apps.core.telemetry_import.preflight._memory_headroom",
+            return_value={"pressure": True},
+        ):
+            result = self.action(job, "check").data["data"]["preflight_result"]
+        self.assertTrue(result["passed"])
+        self.assertEqual(
+            set(result["warnings"]),
+            {
+                "overlapping_source_window",
+                "native_trace_limit_warning",
+                "media_references_stay_external",
+                "memory_pressure",
+            },
+        )
+        self.assertEqual(result["estimate"]["estimated_raw_bytes"], 2_048)
+        self.adapter.estimate = WindowEstimate(100_001, 2_048, 3)
+        self.assert_blocked("trace_limit_exceeded", job)
+        for state in (
+            State.QUEUED,
+            State.RUNNING,
+            State.PAUSING,
+            State.CANCELLING,
+            State.PAUSED,
+        ):
+            self.set_state(peer, state)
+            self.assert_blocked("space_import_already_active", job)
+
+    def test_start_rechecks_blockers_and_rolls_back_on_wake_failure(self):
+        job = self.job()
+        self.action(job, "check")
+        with override_settings(AIVISION_TELEMETRY_IMPORT_MAX_TRACES=1):
+            response = self.action(job, "start")
+        self.assert_error(response, 409, "telemetry_import_preflight_blocked")
+        self.assertIn("trace_limit_exceeded", response.data["data"]["blocking_errors"])
+        peer = self.job()
+        self.set_state(peer, State.PAUSED)
+        response = self.action(job, "start")
+        self.assert_error(response, 409, "telemetry_import_preflight_blocked")
+        self.assertIn(
+            "space_import_already_active", response.data["data"]["blocking_errors"]
+        )
+        self.set_state(peer, State.CANCELLED)
+        with patch(
+            "apps.core.telemetry_import.service.touch_wake_file",
+            side_effect=PermissionError,
+        ):
+            self.assert_error(self.action(job, "start"), 409, "wake_path_unwritable")
+        job.refresh_from_db()
+        self.assertEqual(job.state, State.READY)
+        self.assertFalse(
+            SpaceOperationLog.objects.filter(action="start_telemetry_import").exists()
+        )
+
+    def test_lifecycle_and_progress(self):
+        probe = self.request("post", "/test-connection", self.source_payload())
+        self.assertEqual(probe.status_code, 200)
+        self.assertEqual(probe.data["data"]["projects"][0]["id"], "fixture-project")
+        self.assert_no_credentials(probe)
+        self.assertFalse(TelemetryImportJob.objects.exists())
+        job = self.job()
+        self.assertEqual(job.source_host, "https://fixture.example")
+        self.assertEqual(
+            job.source_namespace,
+            {
+                "source_type": "langfuse",
+                "canonical_source_origin": "https://fixture.example",
+                "source_project_id": "fixture-project",
+                "target_agent_uuid": self.agent.uuid,
+            },
+        )
+        self.assertEqual(
+            decrypt_job_credentials(job.credentials_ciphertext),
+            {
+                key: value
+                for key, value in self.source_payload().items()
+                if key != "source_type"
+            },
+        )
+        self.assertNotIn("manual-secret-sensitive", job.credentials_ciphertext)
+        for action, state in (
+            ("check", State.READY),
+            ("start", State.QUEUED),
+            ("pause", State.PAUSED),
+            ("resume", State.QUEUED),
+            ("cancel", State.CANCELLED),
+            ("close", State.CLOSED),
+        ):
+            with (
+                self.subTest(action=action),
+                self.captureOnCommitCallbacks(execute=True),
+            ):
+                response = self.action(job, action)
+                self.assertEqual(response.status_code, 200, response.data)
+                self.assertEqual(response.data["data"]["state"], state)
+                self.assert_no_credentials(response)
+            if action == "start":
+                self.assertTrue(self.wake.is_file())
+                self.wake.unlink()
+            if action == "resume":
+                self.assertTrue(self.wake.is_file())
+        job.refresh_from_db()
+        self.assertEqual(job.credentials_ciphertext, "")
+        stages = TelemetryImportStage.objects.create(
+            job=job,
+            stage_from=self.start,
+            stage_to=self.end,
+            discovered_count=1,
+            verified_count=1,
+        )
+        TelemetryImportTrace.objects.create(
+            job=job,
+            stage=stages,
+            source_trace_id="source",
+            mapped_trace_id="abc",
+            delivery_state=Delivery.VERIFIED,
+            source_completeness="missing_parent",
+        )
+        detail = self.request(suffix=f"/{job.uuid}")
+        self.assert_no_credentials(detail)
+        data = detail.data["data"]
+        self.assertEqual(data["delivery_breakdown"], {"verified": 1})
+        self.assertEqual(data["source_completeness_breakdown"], {"missing_parent": 1})
+        self.assertEqual(data["stages"][0]["verified_count"], 1)
+        newer = self.job()
+        listing = self.request(body={"source_type": "langfuse"})
+        self.assert_no_credentials(listing)
+        self.assertEqual(
+            [row["uuid"] for row in listing.data["data"]["items"]],
+            [newer.uuid, job.uuid],
+        )
+        audit = SpaceOperationLog.objects.filter(target_display=job.uuid)
+        self.assertEqual(
+            list(audit.order_by("pk").values_list("action", flat=True)),
+            [
+                "create_telemetry_import",
+                "start_telemetry_import",
+                "cancel_telemetry_import",
+                "close_telemetry_import",
+            ],
+        )
+        self.assertTrue(
+            all(
+                row.category == SpaceOperationLog.CATEGORY_AGENT_ACCESS for row in audit
+            )
+        )
+        self.assertTrue(
+            all(
+                row.space_id == self.space.pk and row.operator_id == self.admin.pk
+                for row in audit
+            )
+        )
+
+    def test_running_pause_and_cancel_defer_erasure_until_halted(self):
+        job = self.job()
+        self.set_state(job, State.RUNNING)
+        self.assertEqual(self.action(job, "pause").data["data"]["state"], State.PAUSING)
+        self.assertEqual(
+            self.action(job, "cancel").data["data"]["state"], State.CANCELLING
+        )
+        job.refresh_from_db()
+        self.assertTrue(job.credentials_ciphertext)
+
+    def test_resume_and_retry_recheck_native_history(self):
+        paused = self.job()
+        self.set_state(paused, State.PAUSED)
+        failed = self.job()
+        self.set_state(failed, State.FAILED)
+        trace = failed.traces.create(
+            source_trace_id="failed-source",
+            mapped_trace_id="a" * 32,
+            delivery_state=Delivery.SOURCE_FAILED,
+            attempts=3,
+        )
+        for job, action in ((paused, "resume"), (failed, "retry-failed")):
+            initial_state = job.state
+            for origin, max_windows, blocker in (
+                ("", 120, "history_origin_missing"),
+                (self.end.isoformat(), 120, "history_origin_after_window_start"),
+                (
+                    (self.now - timedelta(days=32)).isoformat(),
+                    1,
+                    "history_window_capacity_exceeded",
+                ),
+            ):
+                with (
+                    self.subTest(action=action, blocker=blocker),
+                    override_settings(
+                        AIVISION_NATIVE_TRACE_HISTORY_START=origin,
+                        AIVISION_NATIVE_TRACE_MAX_WINDOWS=max_windows,
+                    ),
+                ):
+                    response = self.action(job, action)
+                    self.assert_error(
+                        response, 409, "telemetry_import_preflight_blocked"
+                    )
+                    self.assertEqual(
+                        response.data["data"]["blocking_errors"], [blocker]
+                    )
+                    job.refresh_from_db()
+                    self.assertEqual(job.state, initial_state)
+            # A paused job is active, so release it before testing retry.
+            if job == paused:
+                self.set_state(paused, State.CANCELLED)
+        trace.refresh_from_db()
+        self.assertEqual(trace.delivery_state, Delivery.SOURCE_FAILED)
+        self.assertEqual(trace.attempts, 3)
+        self.assertFalse(self.wake.exists())
+
+    def test_retry_resets_only_retryable_outcomes_and_preserves_evidence(self):
+        job = self.job()
+        self.set_state(job, State.COMPLETED_WITH_ERRORS)
+        self.assert_error(self.action(job, "retry-failed"), 409, "no_retryable_traces")
+        for index, delivery in enumerate(Delivery.values):
+            TelemetryImportTrace.objects.create(
+                job=job,
+                source_trace_id=delivery,
+                mapped_trace_id=f"{index:032x}",
+                delivery_state=delivery,
+                error_category="previous",
+                attempts=3,
+                verification_expectation={"span_digests": {"123": "abc"}},
+                part_manifest=[{"span_ids": ["123"]}],
+            )
+        peer = self.job()
+        self.set_state(peer, State.PAUSED)
+        self.assert_error(
+            self.action(job, "retry-failed"), 409, "telemetry_import_preflight_blocked"
+        )
+        self.assertEqual(job.traces.filter(attempts=3).count(), len(Delivery.values))
+        self.set_state(peer, State.CANCELLED)
+        self.assertEqual(
+            self.action(job, "retry-failed").data["data"]["state"], State.QUEUED
+        )
+        self.assertTrue(self.wake.exists())
+        for trace in job.traces.all():
+            expected = trace.source_trace_id
+            self.assertEqual(trace.part_manifest, [{"span_ids": ["123"]}])
+            self.assertEqual(
+                trace.verification_expectation, {"span_digests": {"123": "abc"}}
+            )
+            if expected in RETRYABLE_OUTCOMES:
+                self.assertEqual(trace.attempts, 0)
+                self.assertEqual(trace.error_category, "")
+                expected = (
+                    Delivery.DISCOVERED
+                    if expected == Delivery.SOURCE_FAILED
+                    else Delivery.DELIVERY_UNCERTAIN
+                )
+            else:
+                self.assertEqual(trace.attempts, 3)
+            self.assertEqual(trace.delivery_state, expected)
+        self.set_state(job, State.FAILED)
+        TelemetryImportJob.objects.filter(pk=job.pk).update(credentials_ciphertext="")
+        self.assert_error(
+            self.action(job, "retry-failed"), 409, "source_credentials_erased"
+        )
+
+    def test_adapter_exceptions_do_not_disclose_keys(self):
+        with (
+            patch.object(
+                self.adapter,
+                "test_connection",
+                side_effect=ValueError("manual-secret-sensitive"),
+            ),
+            self.assertLogs("django.request", level="WARNING") as logs,
+        ):
+            self.assert_no_credentials(
+                self.request("post", "/test-connection", self.source_payload())
+            )
+            self.assert_error(self.create(), 400, "source_connection_failed")
+        self.assertNotIn("manual-secret-sensitive", "\n".join(logs.output))
+        job = self.job()
+        with patch.object(
+            self.adapter,
+            "estimate_window",
+            side_effect=ValueError("manual-secret-sensitive"),
+        ):
+            result = self.assert_blocked("source_estimate_failed", job)
+        self.assertNotIn("manual-secret-sensitive", str(result))
+
+    def test_connection_rejects_upstream_metadata_that_echoes_keys(self):
+        with patch.object(
+            self.adapter,
+            "test_connection",
+            return_value=SourceConnectionInfo(
+                canonical_origin="https://fixture.example",
+                projects=(SourceProjectInfo("fixture", "manual-secret-sensitive"),),
+                api_generation="legacy",
+                rtt_ms=1,
+            ),
+        ):
+            response = self.request("post", "/test-connection", self.source_payload())
+            self.assert_error(response, 400, "source_connection_failed")
+            self.assert_no_credentials(response)
+
+    def test_trace_uniqueness_preserves_case_and_trailing_space(self):
+        job = self.job()
+        ids = ("Trace", "trace", "Trace ", "é", "e\u0301", "🧪" * 255)
+        for index, trace_id in enumerate(ids):
+            job.traces.create(source_trace_id=trace_id, mapped_trace_id=f"{index:032x}")
+        for trace_id in ids:
+            trace = job.traces.get(source_trace_id=trace_id)
+            self.assertEqual(trace.source_trace_id, trace_id)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            job.traces.create(source_trace_id="Trace", mapped_trace_id="f" * 32)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            job.traces.create(source_trace_id="Other", mapped_trace_id="0" * 32)
+
+    def test_datasource_id_cannot_select_another_spaces_source(self):
+        other_type = AgentTypeConfig.objects.create(
+            agent_name="other-import", agent_product="other"
+        )
+        other_source = DataSource.objects.create(
+            agent_type=other_type,
+            datasource_type="traces",
+            source_system="langfuse",
+            enabled=1,
+            config=self.source.config,
+        )
+        create_test_agent(
+            space=self.personal,
+            agent_type=other_type,
+            agent_product="other",
+            name="Unrelated source",
+        )
+        self.assert_error(
+            self.create(
+                using_datasource=True,
+                source_datasource_id=other_source.pk,
+            ),
+            400,
+            "source_datasource_unavailable",
+        )
