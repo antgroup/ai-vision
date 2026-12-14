@@ -1,0 +1,63 @@
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_25eddfee2590f0::t_7b0254936213f6 4699
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_25eddfee2590f0::t_7b0254936213f6 4710
+ai-vision/vfe/tests/e2e/traceAssistantComplex.spec.ts
+  s_25eddfee2590f0::t_382e672a4ff111 3,238-278
+  s_7a9926dd12ea45::t_79118f7d648ead 279-281
+ai-vision/vfe/src/components/traces/assistant/local.ts
+  s_25eddfee2590f0::t_7d46bf1dae4234 7,16-22,26-33,37-44,49-59,201-204
+  s_25eddfee2590f0::t_b61c306be293bb 35-36,96-99,205-207
+  s_25eddfee2590f0::t_7eafdd8bed0efe 123-124,133-134,197,199,228
+ai-vision/vfe/tests/traceAssistantAnalysis.test.ts
+  s_25eddfee2590f0::t_c06ea872c629ff 130,134,158
+  s_25eddfee2590f0::t_b61c306be293bb 183-187,215-218,230-236,246-250,252-253,263-264
+  s_25eddfee2590f0::t_7003bff0e93628 164-182,188-214,219-229,237-245,251,254-262,265-266
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_25eddfee2590f0::t_7b0254936213f6 4712
+ai-vision/docs/traces/assistant.md
+  s_25eddfee2590f0::t_fa57c726e904fb 33-34,42-43,228-230
+  s_25eddfee2590f0::t_b75f7ddb7e9d25 30-32,41,227
+  s_25eddfee2590f0::t_41f2196657753f 29
+ai-vision/vfe/src/components/traces/assistant/analysis.ts
+  s_25eddfee2590f0::t_065944b441f3c0 106
+  s_25eddfee2590f0::t_daa68950ddba0e 29-52,54-57,72-73,85-92,119,121,242-247
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c1ba055ae0da155c2acebf89cf4beb5674ace546",
+  "prompts": {},
+  "sessions": {
+    "s_25eddfee2590f0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2684e-17bd-7943-ab4f-797c1942841e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    },
+    "s_7a9926dd12ea45": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26566-c1f6-7460-abb4-0044f36205c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_065944b441f3c0": 12,
+    "t_382e672a4ff111": 1,
+    "t_41f2196657753f": 12,
+    "t_7003bff0e93628": 12,
+    "t_7b0254936213f6": 12,
+    "t_7d46bf1dae4234": 12,
+    "t_7eafdd8bed0efe": 12,
+    "t_b61c306be293bb": 12,
+    "t_b75f7ddb7e9d25": 12,
+    "t_c06ea872c629ff": 12,
+    "t_daa68950ddba0e": 12,
+    "t_fa57c726e904fb": 12
+  }
+}
