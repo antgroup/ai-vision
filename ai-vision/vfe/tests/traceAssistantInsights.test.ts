@@ -96,7 +96,7 @@ test("localized starters still resolve on reuse without persisting sample-specif
         .reduce((a, k) => a[k], strings)
         .replace(/{{(\w+)}}/g, (_: string, k: string) => values?.[k])
     for (const kind of ["tool", "model", "skill", "mcp", "media"]) {
-      for (const sort of ["count", "errors", "latency", "tokens"]) {
+      for (const sort of ["count", "errors", "rate", "latency", "tokens"]) {
         const id = (kind + "-" + sort) as Insight
         const prompt = insightQuestion(id, translate)
         assert.equal(insightFor(prompt), id, prompt)

@@ -886,6 +886,11 @@ export function NativeSessionDetailPanel({
             snapshotKey={JSON.stringify([detailTimeRange, tracesUpdatedAt])}
             session
             source="nativeTraces"
+            demoCost={demoCost}
+            costEvidence={{
+              coverage: usage?.costCoverage ?? usage?.usage?.costCoverage,
+              total: usage?.usage?.cost?.total,
+            }}
             items={rawTraces}
             spaceId={spaceId}
             onClose={() => setAssistantOpen(false)}

@@ -116,7 +116,15 @@ function Results({ result }: { result: WindowAnalysis }) {
         errors: count(errorCount),
         total: count(traceCount),
       })
-    if (topic === "tokens")
+    if (topic === "tokens") {
+      if (coverage.knownTokens === null)
+        return [
+          t("nativeSpanUsage.partialCoverage", {
+            reported: count(coverage.knownUsageCalls),
+            total: count(coverage.billableCalls),
+          }),
+          t("nativeSpanUsage.overlapCompact"),
+        ].join(" · ")
       return t("traceAssistant.window.usage", {
         known: count(coverage.knownUsageCalls),
         total: count(coverage.billableCalls),
@@ -124,6 +132,7 @@ function Results({ result }: { result: WindowAnalysis }) {
           ? count(coverage.knownTokens)
           : unknown,
       })
+    }
     return ""
   }
   const empty = !previous.traceCount && !current.traceCount

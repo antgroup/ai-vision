@@ -4692,6 +4692,7 @@
       "ask": {
         "count": "Compare call counts by {{dimension}}",
         "errors": "Compare failures by {{dimension}}",
+        "rate": "Compare failure rates by {{dimension}}",
         "latency": "Compare P95 latency by {{dimension}}",
         "tokens": "Compare reported tokens by {{dimension}}"
       },
@@ -4843,6 +4844,26 @@
     },
     "recovery": "Turn {{failed}} failed. Turn {{later}} was the next to report success by start time. Status alone cannot confirm a retry of the same task.",
     "noRecovery": "No timed failure followed by a timed success was found.",
+    "cost": {
+      "amounts": "Total model cost",
+      "rangeTab": "Range cost",
+      "tab": "Cost",
+      "chat": "Q&A",
+      "window": "Model costs across both periods",
+      "trace": "Cost of this trace",
+      "session": "Cost of this session",
+      "loading": "Reading cost coverage…",
+      "error": "Cost data is incomplete or unavailable. Retry the comparison.",
+      "empty": "No generation or embedding calls.",
+      "known": "{{known}}/{{total}} calls with known cost",
+      "coverage": "Calls with known cost",
+      "delta": "Change in total cost · {{value}}",
+      "overlap": "Some calls may overlap. Their costs cannot be added.",
+      "limited": "A total change requires two complete, comparable amounts. Subtotals and subscription equivalents are shown separately.",
+      "gaps": "Current models with the most unpriced calls",
+      "models": "Current model costs",
+      "unsupported": "Cost analysis requires a supported native scope and access to model pricing. No question was sent to a model."
+    },
     "window": {
       "page": "This page · {{count}}",
       "action": "Full time range",
@@ -4872,8 +4893,8 @@
         "models": "Generation and embedding calls",
         "volume": "Trace count"
       },
-      "modelCount": "{{count}} models",
-      "modelCount_one": "{{count}} model",
+      "modelCount": "{{count}} groups",
+      "modelCount_one": "{{count}} group",
       "unknownModel": "Unreported model",
       "modelNote": "Up to five models by absolute change in generation and embedding calls. Missing model names are grouped together.",
       "measured": "{{known}} of {{total}} traces timed",
@@ -5728,6 +5749,19 @@
     "statusAllError": "All errors",
     "statusNotReported": "Status not reported",
     "statusUnrecognized": "Status not recognized"
+  },
+  "assistantPricing": {
+    "guide": "How to set a model price",
+    "overview": "In Cost overview, select Needs attention. Check the provider and model ID, then select Complete price for the model.",
+    "rules": "In Price rules, choose Add billing rule and enter the provider and model ID reported by the call.",
+    "rates": "For a custom price, enter input and output rates in USD per million tokens. Enter 0 only for usage that is free.",
+    "effective": "Set the date and time the price took effect. Only calls from that point can match. Choose Review rule, then Confirm and save.",
+    "askAdmin": "Ask a Space administrator to check the provider, model ID and the price in effect at the time of the call.",
+    "telemetry": "Check that calls report timestamps and complete usage without overlapping token categories. A price rule alone cannot fill these gaps.",
+    "return": "Once the rule is saved, return here to refresh the cost analysis.",
+    "reload": "Once the rule is saved, reload this page and reopen the trace assistant.",
+    "newTab": " (opens in a new tab)",
+    "refresh": "Refresh cost analysis"
   },
   "modelPricing": {
     "observability": {

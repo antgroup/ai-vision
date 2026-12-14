@@ -41,6 +41,29 @@ used a prepared container with application code overlaid. It did not exercise
 an image upgrade, a published candidate image, a live language model or a
 Langfuse deployment.
 
+## Pricing and nested generation checks
+
+A second isolated All-in-One instance used the same two-hour distribution.
+Both models first had no matching price. The assistant showed zero priced
+calls and an unknown cost. Its link opened the model pricing overview for
+both hours. Two synthetic manual rules were then saved through the local
+Space pricing API. The rates in USD per million input and output tokens
+were 2 and 8 for model-a, 5 and 15 for model-b. Both rules took effect
+before the first call. An independent integer calculation used the input
+and output counters for each call. The prices are test data.
+
+| Window pair | Previous | Current | Expected behavior |
+| --- | --- | --- | --- |
+| Two hours | USD 0.035678 for 57/60 | USD 0.057679 for 53/60 | Refresh the open assistant. Show known subtotals and coverage without a total delta. |
+| Two consecutive 13-minute periods | USD 0.008856 for 13/13 | USD 0.009854 for 13/13 | Show the estimated increase of USD 0.000998. Keep an explicit zero-token call in coverage. |
+
+A single priced trace showed USD 0.000348. A typed session cost question
+showed USD 0.004464 for ten calls without querying the two time windows.
+A separate pair of windows had three unnamed calls apiece. The second
+contained nested calls with duplicate token reporting. The assistant grouped
+blank, whitespace and absent model names together, preserved 3/3 token
+coverage, flagged possible overlap and withheld the second token subtotal.
+
 ## Local comparisons and coverage
 
 The [browser fixture](../../../vfe/tests/e2e/traceAssistantInsights.spec.ts)

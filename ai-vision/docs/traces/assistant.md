@@ -127,13 +127,47 @@ trace volume and model share, plus gaps in token reporting. It omits unavailable
 questions and avoids prioritizing P95 with fewer than 20 durations on either
 side. Root errors use all matching traces. Token coverage uses generation and
 embedding calls. A reported zero counts as known. Only known tokens contribute
-to the displayed subtotal.
+to the displayed subtotal. When nested generations can report the same usage,
+the assistant keeps coverage and withholds the subtotal. Blank and missing
+model names form one group before ranking changes.
 
 Selecting a question reuses the comparison. The
 [chart](../../vfe/src/components/traces/assistant/WindowChart.tsx) validates
 bar data through AVA's visualization schema and renders accessible values and
 SVG bars locally. These recommendations use measured changes and translated
 prompts. No model, remote chart document or additional service is required.
+
+### Model costs
+
+Select **Range cost** in a supported native list or **Cost** in a trace or
+session that has server pricing evidence. The assistant also recognizes
+direct cost questions in English, Chinese and Japanese and opens the same
+view. It does not send the typed cost question, excerpts or amounts to a
+model. This path requires `telemetry.trace.read` and `model_pricing.read`.
+
+The [cost analysis](../../vfe/src/components/traces/assistant/costAnalysis.ts)
+uses the trace or session summary for detail questions. It never adds up
+the visible calls. A range request uses two independent metrics reads with
+`include_cost=true` and the same scope validation as the numeric comparison.
+These requests need the provider's full pricing evidence and can use complete
+snapshots. Ordinary range analysis still uses the cheaper numeric requests.
+AVA computes monetary coverage from counts. Only additive, complete USD
+totals can produce a decimal difference. The chart shows amounts in that
+case and coverage otherwise. The current model list prioritizes missing
+charges, then shows at most five models. The shared
+[cost summary](../../vfe/src/features/model-pricing/CostSummary.tsx) identifies
+reported amounts, estimates, known subtotals and subscription equivalents.
+An unknown charge cannot establish a zero cost.
+
+When the provider reports missing rates, **Model pricing** opens the Space
+inventory in another tab. The link carries only the Space and a valid
+comparison range of up to 31 days. For wider ranges or details without
+bounds it opens **Price rules**. The inventory covers the Space and can
+include other agents. A user with `model_pricing.manage` can check the
+provider, exact model ID, prices per million tokens and effective date.
+The [guide](../../vfe/src/components/traces/assistant/CostGuidance.tsx) also
+distinguishes missing identity or usage from a missing rate. Reload a detail
+or select **Refresh cost analysis** to read updated evidence.
 
 ### Previous period on one page
 
@@ -333,6 +367,7 @@ follow-up questions, media citations and execution traces on synthetic data.
 | [Native trace and list](../../vfe/tests/e2e/traceAssistant.spec.ts) | Rank 8 rows, open the slowest trace, find the failed tool and follow its citation. Clear or reuse questions without forwarding private turns. |
 | [Multi-branch trace](../../vfe/tests/e2e/traceAssistantComplex.spec.ts) | Among 110 calls, count two distinct Skill records including a linked load/read pair. Find four media types in one call, retain late references in the 100-row model sample and check for unintended network requests. |
 | [Sessions](../../vfe/tests/e2e/traceAssistantSession.spec.ts) | Order four shuffled turns. Check failure at turn 2, a six-second duration, subsequent success at turn 3, zero versus unknown tokens and mixed-session isolation. |
+| [Costs](../../vfe/tests/e2e/traceAssistantCosts.spec.ts) | Verify permissions, scope, price setup, subscriptions, retry and refresh. [Amount tests](../../vfe/tests/traceAssistantCosts.test.ts) exercise tiny deltas and missing coverage. [Guidance tests](../../vfe/tests/traceAssistantPricing.test.ts) exercise access and date bounds. |
 | [Full time range](../../vfe/tests/e2e/traceAssistantWindow.spec.ts) | Verify scope, two reads, chart switching, cancellation and retry. [AVA tests](../../vfe/tests/traceAssistantWindow.test.ts) cover ranking and denominators. [Chart tests](../../vfe/tests/traceAssistantChart.test.ts) cover grouped values, missing data and text labels. |
 | [Previous period](../../vfe/tests/e2e/traceAssistantPeriod.spec.ts) | Check filter and page fidelity, comparison deltas, lower bounds and explicit retry for both trace sources. |
 | [Saved answers](../../vfe/tests/e2e/traceAssistantSaved.spec.ts) | Confirm before saving. Reload, search previously saved answers, keep references inert and remove one answer. |

@@ -65,14 +65,27 @@ function validate(
     groups.reduce((sum, g) => sum + g.callCount, 0) !== coverage.billableCalls
   )
     throw new Error("Inconsistent trace metrics")
+  // Preserve the raw reconciliation above, then coalesce unnamed calls
+  // before comparing periods. Producers can alternate between null and "".
+  const models = new Map<string | null, number>()
+  for (const { value, callCount } of groups) {
+    const label = value?.trim() ? value : null
+    models.set(label, (models.get(label) ?? 0) + callCount)
+  }
+  // Parent and child generations can report the same tokens. The coverage
+  // counter remains useful even when those token values cannot be added.
+  const overlap = data.usage?.unknownReason === "ambiguous_nested_generations"
   return {
     from: params.from,
     to: params.to,
     traceCount,
     errorCount,
     latencyMs,
-    coverage,
-    models: new Map(groups.map((g) => [g.value, g.callCount])),
+    coverage: {
+      ...coverage,
+      knownTokens: overlap ? null : coverage.knownTokens,
+    },
+    models,
   }
 }
 
@@ -143,11 +156,12 @@ function numeric({ traceCount, errorCount, latencyMs, coverage }: Summary) {
   }
 }
 
-export async function analyzeWindow(
+export async function loadWindowPair<T>(
   range: { from: string; to: string },
   metrics: WindowMetrics,
   signal: AbortSignal,
-  onFetched?: (total: number) => void
+  includeCost: boolean,
+  select: (data: NativeTraceMetricsResponse, summary: Summary) => T
 ) {
   signal.throwIfAborted()
   const prior = previousRange(range)
@@ -161,12 +175,12 @@ export async function analyzeWindow(
       ...scope,
       from: Date.parse(bounds.from),
       to: Date.parse(bounds.to),
-      include_cost: false,
+      include_cost: includeCost,
       groupBy: "model",
       bucket: "hour",
     }
     const { data } = await load(params, controller.signal)
-    return validate(data, params)
+    return select(data, validate(data, params))
   }
   const [previous, current] = await Promise.all([
     read(prior),
@@ -176,6 +190,22 @@ export async function analyzeWindow(
     abort()
   })
   signal.throwIfAborted()
+  return { previous, current }
+}
+
+export async function analyzeWindow(
+  range: { from: string; to: string },
+  metrics: WindowMetrics,
+  signal: AbortSignal,
+  onFetched?: (total: number) => void
+) {
+  const { previous, current } = await loadWindowPair(
+    range,
+    metrics,
+    signal,
+    false,
+    (_, summary) => summary
+  )
   onFetched?.(current.traceCount)
   const labels = Array.from(
     new Set([...current.models.keys(), ...previous.models.keys()])

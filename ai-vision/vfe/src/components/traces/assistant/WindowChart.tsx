@@ -5,7 +5,7 @@ type Props = {
   title: string
   kind?: "bar"
   rows: readonly { label: string; value: number | null; group?: string }[]
-  formatValue?: (value: number) => string
+  formatValue?: (value: number, label: string) => string
 }
 
 // Keep missing cells in the layout. AVA bars accept measured values only.
@@ -61,7 +61,9 @@ export function WindowChart({ title, kind = "bar", rows, formatValue }: Props) {
                     <bdi>{group ?? category}</bdi>
                   </dt>
                   <dd className="ml-auto min-w-0 text-right font-medium tabular-nums">
-                    {value === undefined ? t("common.noData") : format(value)}
+                    {value === undefined
+                      ? t("common.noData")
+                      : format(value, category)}
                   </dd>
                 </dl>
                 {value !== undefined && (

@@ -2315,6 +2315,17 @@ export function NativeTraceDetail({
                         preview.data ? preview.dataUpdatedAt : null,
                       ])}
                       source="nativeSpans"
+                      demoCost={demoCost}
+                      costEvidence={
+                        traceDetail.meta?.complete === false
+                          ? undefined
+                          : {
+                              coverage:
+                                traceDetail.semantics?.costCoverage ??
+                                traceDetail.semantics?.usage?.costCoverage,
+                              total: traceDetail.semantics?.usage?.cost?.total,
+                            }
+                      }
                       items={spans}
                       spaceId={spaceId}
                       onClose={() => setAssistantOpen(false)}

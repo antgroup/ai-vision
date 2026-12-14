@@ -146,3 +146,31 @@ test("neither a partial population nor a changed query scope can answer a full-w
       })
     )
 })
+
+test("null and blank model names form one stable group across both windows", async () => {
+  const { labels, questions } = await analyze((d, now) => {
+    const values = now ? ["", "  ", null] : [null]
+    d.groups = values.map((value) => ({
+      ...d.groups[0],
+      value,
+      callCount: 60 / values.length,
+    }))
+  })
+  assert.deepEqual(labels, [null])
+  assert.deepEqual(questions.find((q) => q.topic === "models")?.models, [
+    { id: 0, previous: 60, current: 60 },
+  ])
+})
+
+test("nested generation reports keep call coverage but cannot supply an additive subtotal", async () => {
+  const { previous, current, questions } = await analyze((d, now) => {
+    if (now)
+      d.usage = {
+        total: null,
+        unknownReason: "ambiguous_nested_generations",
+      } as NativeTraceMetricsResponse["usage"]
+  })
+  assert.equal(current.coverage.knownTokens, null)
+  assert.equal(previous.coverage.knownTokens, 7474)
+  assert.equal(questions.find((q) => q.topic === "tokens")?.current, 5300 / 60)
+})

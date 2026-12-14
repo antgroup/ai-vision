@@ -75,8 +75,10 @@ import { PeriodComparison, type PeriodRequest } from "./PeriodComparison"
 import { QuestionHistory } from "./QuestionHistory"
 import { LocalSuggestions } from "./LocalSuggestions"
 import { archivedMeasures } from "./insights"
+import type { CostEvidence, CostSource } from "./costAnalysis"
 import { TraceAnswer } from "./TraceAnswer"
 
+const CostInsights = lazy(() => import("./CostInsights"))
 const WindowInsights = lazy(() => import("./WindowInsights"))
 
 export function TraceAssistantButton({
@@ -159,6 +161,8 @@ type Source =
 
 type Actions = {
   period?: PeriodRequest
+  costEvidence?: CostEvidence
+  demoCost?: boolean
   hidden?: boolean
   preview?: { input: unknown; output: unknown }
   spaceId: string
@@ -196,6 +200,7 @@ export function TraceAssistant({
     currentSpace.permissions.includes("telemetry.trace.read") &&
     currentSpace.permissions.includes("diagnosis.execute") &&
     currentSpace.permissions.includes("model_connection.read")
+  const pricingAccess = currentSpace.permissions.includes("model_pricing.read")
   const canAttach =
     canAsk &&
     !masked &&
@@ -209,6 +214,7 @@ export function TraceAssistant({
         source,
         currentSpace.permissions.includes("telemetry.trace.read"),
         canAsk,
+        pricingAccess,
         masked,
         session,
       ])}
@@ -224,6 +230,7 @@ export function TraceAssistant({
         session ? "session" : source.endsWith("Traces") ? "traces" : "spans"
       }
       canAsk={canAsk}
+      pricingAccess={pricingAccess}
       traceSource={
         currentSpace.permissions.includes("telemetry.trace.read")
           ? source.startsWith("native")
@@ -275,6 +282,9 @@ function Conversation({
   draft,
   setDraft,
   period,
+  costEvidence,
+  demoCost,
+  pricingAccess,
   spaceId,
   hidden,
   preview,
@@ -290,6 +300,7 @@ function Conversation({
   rows: EvidenceRow[]
   scope: Scope
   canAsk: boolean
+  pricingAccess: boolean
   traceSource?: TraceSource
 }) {
   const { t } = useTranslation()
@@ -298,8 +309,22 @@ function Conversation({
     period?.source === "signoz" && traceSource === "signoz"
       ? period.metrics
       : undefined
-  const [whole, setWhole] = useState(false)
-  const fullWindow = !!metrics && whole
+  const costSource: CostSource | undefined =
+    pricingAccess && traceSource === "signoz"
+      ? metrics && period
+        ? { kind: "window", range: period, metrics }
+        : scope !== "traces" && costEvidence?.coverage && rows.length
+          ? {
+              kind: scope === "spans" ? "trace" : "session",
+              evidence: costEvidence,
+            }
+          : undefined
+      : undefined
+  const [view, setView] = useState<"page" | "window" | "cost">("page")
+  const [missingCost, setMissingCost] = useState(false)
+  const fullWindow = !!metrics && view === "window"
+  const costs = !!costSource && view === "cost"
+  const analyzing = fullWindow || costs
   const [browsing, setBrowsing] = useState(false)
   const panel = useExecutionPanel()
   const inspecting = !!panel?.inspection
@@ -322,7 +347,7 @@ function Conversation({
   }>()
   const previewStats = snapshot?.rows === rows ? snapshot.stats : undefined
   const showPreview =
-    !fullWindow &&
+    !analyzing &&
     !hidden &&
     !browsing &&
     !inspecting &&
@@ -388,6 +413,22 @@ function Conversation({
   async function ask(text: string, suggestion?: Topic) {
     const question = text.trim()
     if (!question || request.current || !rows.length || hidden) return
+    // Price evidence stays in the native view, even when a model is selected.
+    if (
+      !suggestion &&
+      /(?:费用|花费(?!.*(?:时间|秒|分钟|小时))|成本|价格|定价|计费|多少钱|开销|費用|料金|コスト|課金|いくら|\b(?:costs?|prices?|pricing|spending|billing|money spent|how much (?:was |have we )?spent)\b)/i.test(
+        question
+      )
+    ) {
+      setExcerpts({})
+      setMissingCost(!costSource)
+      if (costSource) {
+        setView("cost")
+        setDraft({ text: "" })
+      }
+      return
+    }
+    setMissingCost(false)
     const controller = new AbortController()
     const { signal } = controller
     request.current = controller
@@ -519,7 +560,7 @@ function Conversation({
             scope,
             mode: "period",
             topic: "period",
-            totalRows: fullWindow ? 0 : rows.length,
+            totalRows: analyzing ? 0 : rows.length,
             attached: false,
           },
           signal
@@ -558,7 +599,7 @@ function Conversation({
                 : "traceAssistant.journal.open"
             )}
           </Button>
-          {!fullWindow &&
+          {!analyzing &&
             !browsing &&
             !inspecting &&
             (answers.length > 0 || problem) && (
@@ -593,26 +634,89 @@ function Conversation({
           </Button>
         </div>
       </header>
-      {metrics && !browsing && !inspecting && (
-        <div className="mx-4 mt-3 grid shrink-0 grid-cols-2 rounded-lg bg-muted p-1 text-xs font-medium">
-          {[false, true].map((all) => (
-            <button
-              type="button"
-              key={String(all)}
-              disabled={!!pending}
-              className={cn(
-                "rounded-md px-2 py-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60",
-                whole === all && "bg-background text-foreground shadow-xs"
-              )}
-              aria-pressed={whole === all}
-              data-testid={all ? "ask-period" : "page-scope"}
-              onClick={() => setWhole(all)}
-            >
-              {all
-                ? t("traceAssistant.window.action")
-                : t("traceAssistant.window.page", { count: rows.length })}
-            </button>
-          ))}
+      {(metrics || costSource) && !browsing && !inspecting && (
+        <div className="mx-4 mt-3 flex shrink-0 rounded-lg bg-muted p-1 text-xs font-medium">
+          {(["page", "window", "cost"] as const).map((tab) => {
+            if (
+              (tab === "window" && !metrics) ||
+              (tab === "cost" && !costSource)
+            )
+              return null
+            const active = tab === "page" ? !analyzing : view === tab
+            return (
+              <button
+                type="button"
+                key={tab}
+                disabled={!!pending}
+                className={cn(
+                  "min-w-0 flex-1 rounded-md px-1 py-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60",
+                  active && "bg-background text-foreground shadow-xs"
+                )}
+                aria-pressed={active}
+                data-testid={
+                  tab === "cost"
+                    ? "ask-cost"
+                    : tab === "window"
+                      ? "ask-period"
+                      : "page-scope"
+                }
+                onClick={() => {
+                  if (tab !== "page") setExcerpts({})
+                  setView(tab)
+                  setMissingCost(false)
+                }}
+              >
+                {tab === "cost"
+                  ? t(
+                      metrics
+                        ? "traceAssistant.cost.rangeTab"
+                        : "traceAssistant.cost.tab"
+                    )
+                  : tab === "window"
+                    ? t("traceAssistant.window.action")
+                    : metrics
+                      ? t("traceAssistant.window.page", { count: rows.length })
+                      : t("traceAssistant.cost.chat")}
+              </button>
+            )
+          })}
+        </div>
+      )}
+      {costs && traceSource && startPeriod && (
+        <div
+          hidden={browsing || inspecting}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        >
+          <Suspense
+            fallback={
+              <p role="status" className="p-4 text-sm">
+                {t("traceAssistant.cost.loading")}
+              </p>
+            }
+          >
+            <CostInsights
+              spaceId={spaceId}
+              simulated={demoCost}
+              source={costSource}
+              startTrace={
+                costSource.kind === "window"
+                  ? startPeriod
+                  : (signal) =>
+                      conversation.start(
+                        {
+                          spaceId,
+                          source: traceSource,
+                          scope,
+                          mode: "local",
+                          topic: "other",
+                          totalRows: rows.length,
+                          attached: false,
+                        },
+                        signal
+                      )
+              }
+            />
+          </Suspense>
         </div>
       )}
       {fullWindow && period && startPeriod && (
@@ -647,7 +751,7 @@ function Conversation({
           conversation={conversation.key}
           {...{ rows, onInspect }}
           onReuse={(question, starter) => {
-            setWhole(false)
+            setView("page")
             setBrowsing(false)
             setExcerpts({})
             setDraft({
@@ -663,7 +767,7 @@ function Conversation({
         />
       )}
       <div
-        hidden={fullWindow || browsing || inspecting}
+        hidden={analyzing || browsing || inspecting}
         ref={scroll}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
@@ -789,9 +893,14 @@ function Conversation({
         </div>
       </div>
       <footer
-        hidden={fullWindow || browsing || inspecting}
+        hidden={analyzing || browsing || inspecting}
         className="mx-auto w-full max-w-xl shrink-0 space-y-2 p-4 pt-2"
       >
+        {missingCost && (
+          <p role="status" className="text-xs text-muted-foreground">
+            {t("traceAssistant.cost.unsupported")}
+          </p>
+        )}
         {canAsk && models.isError && (
           <div className="text-xs text-muted-foreground">
             {t("traceAssistant.loadFailed")}{" "}

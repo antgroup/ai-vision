@@ -1520,6 +1520,7 @@ export default function NativeTracePage({
               traceReadAt,
             ])}
             source="nativeTraces"
+            demoCost={demoCost}
             items={listEnabled && !isLoading && !tracesError ? rawTraces : []}
             period={
               listEnabled &&

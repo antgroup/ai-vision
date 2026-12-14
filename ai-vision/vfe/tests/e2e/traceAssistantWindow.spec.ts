@@ -254,3 +254,27 @@ test("returning to the page stops analysis before both late metrics responses dr
   expect(reports()).toHaveLength(1)
   checkRequests()
 })
+
+test("overlapping model calls show coverage without a duplicated token total", async ({
+  page,
+}) => {
+  const { open, panel, checkRequests } = await openAssistant(page, {
+    reply(data) {
+      return {
+        code: 0,
+        data: {
+          ...data,
+          usage: { total: null, unknownReason: "ambiguous_nested_generations" },
+        },
+      }
+    },
+  })
+  await open.click()
+  await panel.getByTestId("window-question-tokens").click()
+  const result = panel.getByTestId("window-result")
+  await expect(result).toContainText("90/120 reported")
+  await expect(result).toContainText("Possible overlap")
+  await expect(result).not.toContainText("14,400")
+  await expect(result).not.toContainText("9,600")
+  checkRequests()
+})
