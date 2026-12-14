@@ -126,7 +126,7 @@ test("reusing a media starter preserves its scope until the question changes", a
   await expect(panel.getByRole("log")).toContainText("Matching records for")
 })
 
-test("explicitly save a local answer, revisit it after reload, rate and delete it", async ({
+test("explicitly save a local answer, find it after reload and delete it", async ({
   page,
 }, info) => {
   await prepare(page, "zh-CN")
@@ -143,7 +143,6 @@ test("explicitly save a local answer, revisit it after reload, rate and delete i
   let reads = 0
   let items: Record<string, unknown>[] = []
   const writes: string[] = []
-  const ratings: (boolean | null)[] = []
   await page.route("**" + agentApi + "/**", (route) => {
     const request = route.request()
     const endpoint = new URL(request.url()).pathname
@@ -176,14 +175,6 @@ test("explicitly save a local answer, revisit it after reload, rate and delete i
       return ok(items[0])
     }
     if (endpoint !== path + "/" + uuid || !items.length) return route.fallback()
-    if (method === "PATCH") {
-      const body = request.postDataJSON()
-      expect(body).toEqual({ helpful: body.helpful })
-      expect([true, false, null]).toContain(body.helpful)
-      ratings.push(body.helpful)
-      items[0] = { ...items[0], helpful: body.helpful }
-      return ok(items[0])
-    }
     if (method === "DELETE") {
       items = []
       return ok({})
@@ -221,6 +212,8 @@ test("explicitly save a local answer, revisit it after reload, rate and delete i
   expect(writes).toEqual(["POST"])
 
   const beforeReload = reads
+  // Existing bookmarks can still carry feedback from an older client.
+  items[0].helpful = true
   await page.reload()
   await open.click()
   await browse.click()
@@ -237,26 +230,17 @@ test("explicitly save a local answer, revisit it after reload, rate and delete i
     saved.getByRole("button", { name: /\[4\]|github\.search/ })
   ).toHaveCount(0)
   await expect(saved.getByRole("link")).toHaveCount(0)
-  await saved.getByTestId("helpful-run").click()
-  await expect.poll(() => ratings).toEqual([true])
-  await expect(saved.getByTestId("helpful-run")).toHaveAttribute(
-    "aria-pressed",
-    "true"
-  )
+  await expect(saved.getByTestId(/^(un)?helpful-run$/)).toHaveCount(0)
+  await expect(history.getByRole("combobox")).toHaveCount(0)
   await page.screenshot({
     path: info.outputPath("saved-runs.png"),
     animations: "disabled",
   })
-  await saved.getByTestId("unhelpful-run").click()
-  await expect.poll(() => ratings).toEqual([true, false])
-  await expect(saved.getByTestId("unhelpful-run")).toHaveAttribute(
-    "aria-pressed",
-    "true"
-  )
-  const filters = history.getByRole("combobox")
-  await filters.selectOption("helpful")
+  const search = history.getByRole("searchbox")
+  await search.fill("3.00s")
   await expect(saved).toHaveCount(0)
-  await filters.selectOption("unhelpful")
+  await search.fill("2.00s")
+  await expect(saved.locator("summary")).toContainText(question)
   await saved.locator("summary").click()
   await saved.getByTestId("delete-run").click()
   await expect(page.getByTestId("confirm-delete-run")).toBeVisible()
@@ -264,6 +248,6 @@ test("explicitly save a local answer, revisit it after reload, rate and delete i
   await page.getByTestId("confirm-delete-run").click()
   await expect(saved).toHaveCount(0)
   expect(items).toHaveLength(0)
-  expect(writes).toEqual(["POST", "PATCH", "PATCH", "DELETE"])
+  expect(writes).toEqual(["POST", "DELETE"])
   expect(fixture.unexpected).toEqual([])
 })

@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils"
 import type { EvidenceRow } from "./evidence"
 import type { Scope } from "./analysis"
 import type { Answer } from "./answers"
+import { InsightResults } from "./InsightResults"
 import { ExecutionLink } from "./ExecutionLink"
 
 export function TraceAnswer({
@@ -44,6 +45,7 @@ export function TraceAnswer({
         <p className="font-medium">{t("traceAssistant.insufficient")}</p>
       )}
       <p className="leading-relaxed whitespace-pre-wrap">{answer.text}</p>
+      <InsightResults answer={answer} total={rows.length} />
       {scope !== "spans" &&
         (topic === "errors" ||
           topic === "overview" ||
@@ -154,7 +156,7 @@ export function TraceAnswer({
           )}
         </div>
       )}
-      {answer.receipt && <ExecutionLink receipt={answer.receipt} rate />}
+      {answer.receipt && <ExecutionLink receipt={answer.receipt} />}
     </div>
   )
 }

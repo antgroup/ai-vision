@@ -3,6 +3,45 @@
 See **Screenshots and interaction** in [PR #308](https://github.com/antgroup/ai-vision/pull/308)
 for the English screenshots from these checks.
 
+## Local comparisons and coverage
+
+The [browser fixture](../../../vfe/tests/e2e/traceAssistantInsights.spec.ts)
+includes one root and 40 tool calls. The initial suggestions identified four
+failures in 20 `github.search` calls and a P95 of 2.10 s against a median of
+100 ms. All 20 `cache.lookup` calls succeeded. Opening reference 39 from the
+grouped answer selected the original failed call. Previewing suggestions
+created no assistant trace. Submitting the question created one.
+
+In a separate four-record fixture on a narrow display, two rows had durations,
+three had statuses and none had Token counts. The answer showed the three
+denominators and explained why P95 equaled the maximum for this sample.
+
+## AVA Skill and AI Vision query Skills
+
+This separate interoperability check used an isolated AI Vision 0.7.1
+Linux arm64 container with 24 synthetic, single-span OTLP traces. The
+`aivision-trace` and `aivision-metric` workflows used the same Space,
+Agent, source and UTC interval for detail and native aggregate queries.
+The AVA Skill used CLI 4.0.7 to profile sanitized rows and independently
+calculate nearest-rank P95, means, failures and usage in SQL.
+
+Both paths reported 24 traces, four failures, a mean of 389.25 ms and
+a P95 of 2,100 ms. Of 22 reported Token counts, one was zero. The known
+subtotal was 2,948. Two missing values left the complete total unknown.
+The native per-model comparison covered counts only (12 per model).
+The three failures in one group and one in the other came from detail rows.
+
+The Skill check exercised the released query APIs. It did not run the PR
+frontend against that container or invoke a model. Neither the Skills nor
+the AVA CLI are runtime requirements for the browser.
+
+## Earlier checks
+
+The following live checks predate the removal of rating controls. The current
+assistant still records execution traces automatically and lets users search
+saved answers. The [browser checks](../assistant.md#verification) cover both
+flows with previously rated records.
+
 ## Finding a late tool failure and audio
 
 This Chromium check used the review fixes on top of `c824ea08`. The

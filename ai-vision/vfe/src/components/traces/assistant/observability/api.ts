@@ -35,8 +35,6 @@ export type AssistantTrace = {
   citation_count: number
   elapsed_ms: number
   attached: boolean
-  helpful: boolean | null
-  can_rate: boolean
   version: string
   source: "signoz" | "langfuse" | null
   spans: AssistantSpan[]
@@ -48,7 +46,7 @@ export type AssistantProject = {
   page: number
   total: number
   items: AssistantTrace[]
-  summary: Record<RunState | "helpful" | "unhelpful", number>
+  summary: Record<RunState, number>
 }
 
 type Response<T> = { code: number; message: string; data: T }
@@ -82,18 +80,6 @@ export async function getTrace(
   const response = await api.get<Response<AssistantTrace>>(
     detail(spaceId, id),
     { signal }
-  )
-  return throwOnApiError(response).data
-}
-
-export async function rateTrace(
-  spaceId: string,
-  id: string,
-  helpful: boolean | null
-) {
-  const response = await api.patch<Response<AssistantTrace>>(
-    detail(spaceId, id),
-    { helpful }
   )
   return throwOnApiError(response).data
 }

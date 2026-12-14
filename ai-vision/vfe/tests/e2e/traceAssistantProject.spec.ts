@@ -18,7 +18,7 @@ async function openHistory(page: Page) {
 
 type Report = Omit<
   AssistantTrace,
-  "created_at" | "helpful" | "can_rate" | "version" | "spans" | "server_state"
+  "created_at" | "version" | "spans" | "server_state"
 > & {
   steps: Pick<AssistantSpan, "name" | "offset_ms" | "duration_ms" | "state">[]
 }
@@ -77,8 +77,6 @@ function storedTrace({ steps, ...report }: Report): AssistantTrace {
     created_at: new Date().toISOString(),
     version: "ava-v1",
     server_state: report.mode === "model" ? "answered" : null,
-    helpful: null,
-    can_rate: true,
   }
 }
 
@@ -98,29 +96,22 @@ async function projectApi(page: Page) {
       records.unshift(storedTrace(report))
       return ok({ trace_id: report.trace_id })
     }
+    expect(request.method()).toBe("GET")
     if (url.pathname !== project) {
       const record = records.find(
         (r) => url.pathname === project + "/" + r.trace_id
       )
       if (!record) return route.fallback()
-      if (request.method() === "PATCH") {
-        const body = request.postDataJSON()
-        expect(Object.keys(body)).toEqual(["helpful"])
-        expect([true, false, null]).toContain(body.helpful)
-        record.helpful = body.helpful
-      } else if (request.method() !== "GET") return route.fallback()
-      return ok(record)
+      // A previously rated trace must still open without exposing controls.
+      return ok({ ...record, helpful: false, can_rate: true })
     }
-    if (request.method() !== "GET") return route.fallback()
     const q = url.searchParams
+    expect(q.has("rating")).toBe(false)
     const items = records.filter((r) => {
-      const rating =
-        r.helpful === null ? "unrated" : r.helpful ? "helpful" : "unhelpful"
       const filters = {
         state: r.state,
         mode: r.mode,
         session_id: r.session_id,
-        rating,
       }
       return Object.entries(filters).every(
         ([key, value]) => !q.has(key) || q.get(key) === value
@@ -131,13 +122,8 @@ async function projectApi(page: Page) {
       insufficient: 0,
       failed: 0,
       stopped: 0,
-      helpful: 0,
-      unhelpful: 0,
     }
-    for (const r of items) {
-      summary[r.state]++
-      if (r.helpful !== null) summary[r.helpful ? "helpful" : "unhelpful"]++
-    }
+    for (const r of items) summary[r.state]++
     return ok({
       project: "ava",
       space_wide: false,
@@ -150,7 +136,7 @@ async function projectApi(page: Page) {
   return { reports, reads }
 }
 
-test("unsaved turns keep their own traces, timeline and feedback inside the assistant", async ({
+test("unsaved turns keep their own traces and timeline inside the assistant", async ({
   page,
 }, info) => {
   await prepare(page)
@@ -198,9 +184,9 @@ test("unsaved turns keep their own traces, timeline and feedback inside the assi
   await composer.press("Enter")
   await expect(assistant).toContainText(answer)
   await expect(inspect).toHaveCount(2)
-  const feedback = assistant.getByTestId("assistant-answer-unhelpful").last()
-  await feedback.click()
-  await expect(feedback).toHaveAttribute("aria-pressed", "true")
+  await expect(
+    assistant.getByTestId(/^assistant-answer-(un)?helpful$/)
+  ).toHaveCount(0)
   expect(reads).toHaveLength(0)
   const originalUrl = page.url()
   const timeline = assistant.getByTestId("assistant-trace-timeline")
@@ -215,17 +201,13 @@ test("unsaved turns keep their own traces, timeline and feedback inside the assi
   ).toBe(true)
   await expect(rows).toHaveCount(0)
   await expect(page).toHaveURL(originalUrl)
-  const toggle = detail.getByTestId("assistant-trace-unhelpful")
-  await expect(toggle).toHaveAttribute("aria-pressed", "true")
-  await toggle.click()
-  await expect(toggle).toHaveAttribute("aria-pressed", "false")
+  await expect(
+    detail.getByTestId(/^assistant-trace-(un)?helpful$/)
+  ).toHaveCount(0)
   await assistant.getByTestId("question-history-open").click()
   await expect(assistant.getByText(answer, { exact: true })).toBeVisible()
   await expect(composer).toHaveValue(draft)
   await expect(connection).toHaveValue(model.uuid)
-  await expect(feedback).toHaveAttribute("aria-pressed", "false")
-  await feedback.click()
-  await expect(feedback).toHaveAttribute("aria-pressed", "true")
   await expect(detail).toHaveCount(0)
 
   await assistant
@@ -284,6 +266,7 @@ test("unsaved turns keep their own traces, timeline and feedback inside the assi
   const tab = assistant.getByTestId("assistant-history-traces")
   await tab.click()
   await expect(rows).toHaveCount(3)
+  await expect(assistant.getByTestId("assistant-trace-rating")).toHaveCount(0)
   await expect(page).toHaveURL(originalUrl)
   await page.screenshot({
     path: info.outputPath("assistant-project.png"),
@@ -304,13 +287,6 @@ test("unsaved turns keep their own traces, timeline and feedback inside the assi
     timeline.getByText("model.request", { exact: true })
   ).toBeVisible()
   await expect(detail).not.toContainText(/repository lookup|github\.search/)
-  await expect(detail.getByTestId("assistant-trace-unhelpful")).toHaveAttribute(
-    "aria-pressed",
-    "true"
-  )
-  const helpful = detail.getByTestId("assistant-trace-helpful")
-  await helpful.click()
-  await expect(helpful).toHaveAttribute("aria-pressed", "true")
   await page.screenshot({
     path: info.outputPath("assistant-timeline.png"),
     animations: "disabled",
@@ -323,9 +299,9 @@ test("unsaved turns keep their own traces, timeline and feedback inside the assi
   expect(
     reads.some((u) => u.searchParams.get("session_id") === first.session_id)
   ).toBe(true)
-  await assistant.getByTestId("assistant-trace-rating").selectOption("helpful")
+  await assistant.getByTestId("assistant-trace-mode").selectOption("local")
   await expect(rows).toHaveCount(1)
-  await expect(rows).toHaveAttribute("data-trace-id", followUp.trace_id)
+  await expect(rows).toHaveAttribute("data-trace-id", first.trace_id)
   await assistant.getByTestId("assistant-trace-state").selectOption("failed")
   await expect(assistant.getByTestId("assistant-traces-empty")).toBeVisible()
   await expect(page).toHaveURL(originalUrl)
@@ -336,7 +312,7 @@ test("unsaved turns keep their own traces, timeline and feedback inside the assi
   await expect(rows).toHaveCount(3)
   const modelRow = assistant.locator(`[data-trace-id="${followUp.trace_id}"]`)
   await modelRow.click()
-  await expect(helpful).toHaveAttribute("aria-pressed", "true")
+  await expect(detail).toContainText(followUp.trace_id)
   await detail
     .getByRole("button", { name: uiText("en-US", "assistantTraces.back") })
     .click()

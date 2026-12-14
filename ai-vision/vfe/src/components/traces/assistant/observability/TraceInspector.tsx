@@ -1,14 +1,7 @@
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
-import {
-  ArrowLeft,
-  Clock3,
-  MessagesSquare,
-  RefreshCw,
-  ThumbsDown,
-  ThumbsUp,
-} from "lucide-react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { ArrowLeft, Clock3, MessagesSquare, RefreshCw } from "lucide-react"
+import { useQuery } from "@tanstack/react-query"
 
 import { Button } from "@/components/ui/button"
 import { TraceBadge } from "@/components/traces-otel/shared/TraceBadge"
@@ -16,7 +9,6 @@ import { formatNanoTimestamp } from "@/components/traces-otel/format"
 import { formatMs } from "@/components/labs/shared/labsFormat"
 import { cn } from "@/lib/utils"
 import { getTrace, type AssistantTrace, type AssistantSpan } from "./api"
-import { useExecutionPanel } from "./panel"
 
 export function Outcome({ state }: Pick<AssistantTrace, "state">) {
   const { t } = useTranslation()
@@ -198,37 +190,14 @@ export function TraceInspector({
   session,
 }: InspectorProps) {
   const { t, i18n } = useTranslation()
-  const client = useQueryClient()
-  const panel = useExecutionPanel()
-  const [saving, setSaving] = useState(false)
-  const [failed, setFailed] = useState(false)
-  const queryKey = [...projectKey, "trace", traceId]
   const query = useQuery({
-    queryKey,
+    queryKey: [...projectKey, "trace", traceId],
     queryFn: ({ signal }) => getTrace(spaceId, traceId, signal),
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
   })
   const trace = query.isError ? undefined : query.data
-  async function rate(helpful: boolean) {
-    if (!panel || !trace?.can_rate || saving) return
-    setSaving(true)
-    setFailed(false)
-    try {
-      const updated = await panel.rate(
-        traceId,
-        trace.helpful === helpful ? null : helpful
-      )
-      client.setQueryData(queryKey, updated)
-      void client.invalidateQueries({ queryKey: [...projectKey, "list"] })
-    } catch {
-      setFailed(true)
-    } finally {
-      setSaving(false)
-    }
-  }
-
   return (
     <article
       className="mx-auto max-w-2xl min-w-0 space-y-4 p-4 text-sm"
@@ -260,7 +229,7 @@ export function TraceInspector({
           variant="ghost"
           aria-label={t("common.refresh")}
           title={t("common.refresh")}
-          disabled={query.isFetching || saving}
+          disabled={query.isFetching}
           onClick={() => void query.refetch()}
         >
           <RefreshCw
@@ -337,50 +306,7 @@ export function TraceInspector({
               ]}
             />
             <Timeline {...trace} />
-            <div className="flex flex-wrap items-center gap-2 border-t pt-3 text-xs">
-              {trace.can_rate ? (
-                <>
-                  <span className="mr-auto">{t("assistantTraces.rate")}</span>
-                  {([true, false] as const).map((value) => {
-                    const name = value ? "helpful" : "unhelpful"
-                    return (
-                      <Button
-                        key={name}
-                        size="sm"
-                        disabled={saving}
-                        data-testid={`assistant-trace-${name}`}
-                        aria-pressed={trace.helpful === value}
-                        variant={
-                          trace.helpful === value ? "default" : "outline"
-                        }
-                        onClick={() => void rate(value)}
-                      >
-                        {value ? <ThumbsUp /> : <ThumbsDown />}
-                        {t("traceAssistant.saved." + name)}
-                      </Button>
-                    )
-                  })}
-                  {failed && (
-                    <p role="alert" className="w-full text-destructive">
-                      {t("assistantTraces.rateError")}
-                    </p>
-                  )}
-                </>
-              ) : (
-                <span>
-                  {t("assistantTraces.rating")} ·{" "}
-                  {t(
-                    "traceAssistant.saved." +
-                      (trace.helpful === null
-                        ? "unrated"
-                        : trace.helpful
-                          ? "helpful"
-                          : "unhelpful")
-                  )}
-                </span>
-              )}
-            </div>
-            <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
+            <div className="flex flex-wrap justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
               <span>
                 {t("assistantTraces.session")}{" "}
                 <code className="break-all">{trace.session_id}</code>

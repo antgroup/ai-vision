@@ -35,6 +35,8 @@ export type EvidenceRow = {
   tokens: number | null
   model: string | null
   startMs: number | null
+  tool?: string
+  mcp?: string
   skill?: string | null
   media?: ("image" | "audio" | "video" | "document")[]
 }
@@ -86,7 +88,20 @@ function callEvidence(
   // structured outcomes. Never interpret a model's generated JSON as a result.
   const result =
     type === "tool" && !masked ? spanIO(attrs, "output")?.value : undefined
-  return { callType: type, status: status(code, attrs, result) }
+  const evidence = { callType: type, status: status(code, attrs, result) }
+  if (type !== "tool" || masked) return evidence
+  const mcp = resolveMcpSpanInfo(attrs)
+  const tool =
+    mcp?.serverId && mcp.toolName
+      ? `${mcp.serverId}.${mcp.toolName}`
+      : [attrs["gen_ai.tool.name"], attrs["agentic.tool.name"]].find(
+          (name): name is string => typeof name === "string" && !!name.trim()
+        )
+  return {
+    ...evidence,
+    ...(tool ? { tool } : {}),
+    ...(mcp?.serverId ? { mcp: mcp.serverId } : {}),
+  }
 }
 
 export function nativeTraces(
@@ -197,6 +212,8 @@ export function observationAttributes(
     )
       attrs[key] = value
   }
+  // A typed Langfuse tool can carry its MCP identifier in the operation name.
+  if (type === "TOOL") attrs["gen_ai.tool.name"] ??= item.name
   attrs["langfuse.observation.output"] = item.output
   return attrs
 }

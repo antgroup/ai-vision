@@ -1,14 +1,7 @@
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import {
-  Bookmark,
-  BookmarkCheck,
-  ChevronRight,
-  ThumbsDown,
-  ThumbsUp,
-  Trash2,
-} from "lucide-react"
+import { Bookmark, BookmarkCheck, ChevronRight, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { formatDurationMs } from "@/components/traces-otel/format"
 import { api, ApiBusinessError, throwOnApiError } from "@/lib/api"
@@ -25,7 +18,6 @@ type SavedRun = {
   elapsed_ms: number
   uuid: string
   created_at: string
-  helpful: boolean | null
 }
 type Favorites = { items: SavedRun[]; limit: number }
 type Response<T> = { code: number; message: string; data: T }
@@ -144,7 +136,6 @@ export function SavedRuns({
 }) {
   const { t, i18n } = useTranslation()
   const { key, client, unmarkSaved } = useCollection()
-  const [filter, setFilter] = useState("all")
   const [search, setSearch] = useState("")
   const [confirm, setConfirm] = useState<string>()
   const [pending, setPending] = useState(false)
@@ -178,42 +169,28 @@ export function SavedRuns({
       </p>
     )
   const { items, limit } = query.data
-  const feedback = (item: SavedRun) =>
-    item.helpful === null ? "unrated" : item.helpful ? "helpful" : "unhelpful"
-  const filtered = items.filter(
-    (item) =>
-      (filter === "all" || feedback(item) === filter) &&
-      [item.question, item.answer, t("traceAssistant.scope." + item.scope)]
-        .join(" ")
-        .toLowerCase()
-        .includes(search.trim().toLowerCase())
+  const needle = search.trim().toLowerCase()
+  const filtered = items.filter((item) =>
+    [item.question, item.answer, t("traceAssistant.scope." + item.scope)]
+      .join(" ")
+      .toLowerCase()
+      .includes(needle)
   )
-  async function change(id: string, action: "delete" | boolean | null) {
+  async function remove(id: string) {
     if (pending) return
     setPending(true)
     setFailed(false)
     const url = path + "/" + encodeURIComponent(id)
     try {
-      if (action === "delete") {
-        throwOnApiError(await api.delete<Response<object>>(url))
-        unmarkSaved(id)
-      } else {
-        throwOnApiError(
-          await api.patch<Response<SavedRun>>(url, { helpful: action })
-        )
-      }
+      throwOnApiError(await api.delete<Response<object>>(url))
+      unmarkSaved(id)
       setConfirm(undefined)
       client.setQueryData<Favorites>(
         key,
         (old) =>
           old && {
             ...old,
-            items:
-              action === "delete"
-                ? old.items.filter((item) => item.uuid !== id)
-                : old.items.map((item) =>
-                    item.uuid === id ? { ...item, helpful: action } : item
-                  ),
+            items: old.items.filter((item) => item.uuid !== id),
           }
       )
     } catch {
@@ -229,32 +206,14 @@ export function SavedRuns({
         {t("traceAssistant.saved.retention", { size: items.length, limit })}
       </p>
       {items.length > 0 && (
-        <div className="flex gap-2 text-xs">
-          <input
-            className="h-9 min-w-0 flex-1 rounded-md border px-2"
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t("traceAssistant.journal.search")}
-            aria-label={t("traceAssistant.journal.search")}
-          />
-          <select
-            className="max-w-[50%] rounded-md border bg-background px-2"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            aria-label={t("traceAssistant.saved.filter")}
-          >
-            {["all", "helpful", "unhelpful", "unrated"].map((k) => (
-              <option key={k} value={k}>
-                {t("traceAssistant.saved." + k)} (
-                {k === "all"
-                  ? items.length
-                  : items.filter((item) => feedback(item) === k).length}
-                )
-              </option>
-            ))}
-          </select>
-        </div>
+        <input
+          className="h-9 w-full min-w-0 rounded-md border px-2 text-xs"
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={t("traceAssistant.journal.search")}
+          aria-label={t("traceAssistant.journal.search")}
+        />
       )}
       {failed && (
         <p role="alert" className="text-xs text-destructive">
@@ -286,7 +245,6 @@ export function SavedRuns({
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                   <span>{t("traceAssistant.scope." + item.scope)}</span>
                   <span>{t("traceAssistant.journal." + item.state)}</span>
-                  <span>{t("traceAssistant.saved." + feedback(item))}</span>
                   <time dateTime={item.created_at}>
                     {new Date(item.created_at).toLocaleString(i18n.language, {
                       dateStyle: "short",
@@ -324,71 +282,49 @@ export function SavedRuns({
                 </p>
               )}
               <div className="flex flex-wrap items-center gap-2">
-                {[true, false].map((value) => {
-                  const action = value ? "helpful" : "unhelpful"
-                  const Icon = value ? ThumbsUp : ThumbsDown
-                  return (
+                {confirm === item.uuid ? (
+                  <>
                     <Button
-                      key={action}
+                      variant="destructive"
                       size="xs"
-                      variant={item.helpful === value ? "secondary" : "outline"}
-                      className="aria-pressed:text-chart-1"
-                      aria-pressed={item.helpful === value}
-                      data-testid={action + "-run"}
                       disabled={pending}
-                      onClick={() =>
-                        void change(
-                          item.uuid,
-                          item.helpful === value ? null : value
-                        )
-                      }
+                      data-testid="confirm-delete-run"
+                      onClick={() => void remove(item.uuid)}
                     >
-                      <Icon />
-                      {t("traceAssistant.saved." + action)}
+                      {t("traceAssistant.saved.remove")}
                     </Button>
-                  )
-                })}
-                <Button
-                  className="ml-auto"
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={t("common.delete")}
-                  disabled={pending}
-                  data-testid="delete-run"
-                  onClick={() => setConfirm(item.uuid)}
-                >
-                  <Trash2 />
-                </Button>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      disabled={pending}
+                      onClick={() => setConfirm(undefined)}
+                    >
+                      {t("common.cancel")}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => onReuse(item.question)}
+                    >
+                      {t("traceAssistant.journal.reuse")}
+                    </Button>
+                    <Button
+                      className="ml-auto"
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label={t("common.delete")}
+                      disabled={pending}
+                      data-testid="delete-run"
+                      onClick={() => setConfirm(item.uuid)}
+                    >
+                      <Trash2 />
+                    </Button>
+                  </>
+                )}
               </div>
-              {confirm === item.uuid ? (
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="destructive"
-                    size="xs"
-                    disabled={pending}
-                    data-testid="confirm-delete-run"
-                    onClick={() => void change(item.uuid, "delete")}
-                  >
-                    {t("traceAssistant.saved.remove")}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    disabled={pending}
-                    onClick={() => setConfirm(undefined)}
-                  >
-                    {t("common.cancel")}
-                  </Button>
-                </div>
-              ) : (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => onReuse(item.question)}
-                >
-                  {t("traceAssistant.journal.reuse")}
-                </Button>
-              )}
             </div>
           </details>
         ))}

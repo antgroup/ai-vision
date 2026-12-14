@@ -39,12 +39,48 @@ type, the assistant explains the mismatch and returns no citation.
 Both modes run [one fixed query](../../vfe/src/components/traces/assistant/analysis.ts)
 through the [AVA browser SDK](https://ava.antv.vision/zh/documentation/browser/).
 The JavaScript engine receives in-memory JSON with one-based row references,
-call type, duration, tokens, status, start time and two skill/media presence flags.
+call type, duration, tokens, status, start time, two skill/media presence flags
+and opaque numeric group memberships. Group labels stay in the local view.
 The client validates the result and disposes the engine. Questions and model
 responses never supply executable code.
 See the [AVA API reference](https://ava.antv.vision/zh/documentation/reference/api/).
 The [AVA Agent Skill](https://ava.antv.vision/zh/documentation/agent-skill/)
-is optional for development. The platform needs no global CLI or browser API key.
+is optional for external analysis. The platform needs no global CLI or browser API key.
+
+### Grouped calls and data coverage
+
+In trace detail, choose a dimension or ask “Compare failures by tool”,
+“Compare reported tokens by model” or “Compare P95 latency by MCP server”.
+The [grouping code](../../vfe/src/components/traces/assistant/grouping.ts)
+uses known tool identities, model calls, MCP servers, counted Skill records
+and media types. An unidentified label cannot form a group. A call may belong
+to more than one media group. Lists and sessions have trace-level rows, so
+the assistant directs call-level questions to trace detail.
+
+AVA computes the distribution across all loaded members before displaying
+up to five groups and five source references. Failures sort by count unless
+the question asks for rates. Rates use known statuses. P50 and P95 use
+nearest rank over measured durations. The reported Token subtotal excludes
+missing values and is withheld for duplicate or nested reporting rows in a group.
+Never add subtotals across overlapping groups. History and explicit bookmarks
+preserve the measurements and sample references without copying group labels.
+
+**Data coverage** checks reported duration, status and Token counts across the
+loaded rows, including explicit zeros. It uses AVA profile null counts and
+maximum duration, falling back to the fixed query and its ranking if profiling
+is unavailable. The denominator includes all loaded rows, even non-billable
+calls. This describes field availability, not billing coverage.
+
+The [local starters](../../vfe/src/components/traces/assistant/insights.ts)
+show up to two leads from the current snapshot. Signals include two or more
+failures in one group, P95 at least three times P50 with a positive P95 and at
+least 20 measurements, missing fields, repeated Skill records and Token usage
+across turns or models. These thresholds select questions and do not establish
+root cause. A local preview never calls a model or creates an assistant turn.
+Submitting a question runs a separately timed analysis. The existing model
+request schema, previous-period query and telemetry payload stay unchanged.
+
+### Local questions
 
 Local analysis is the default. Suggestions and keyword matches select a single
 topic among latency, errors, tokens, overview, order, skills, media, latency
@@ -122,7 +158,8 @@ model credentials, raw errors and media. The database retains ownership for
 access control. Responses omit member identities and scope conversation IDs
 to the user and Space. Members with `telemetry.trace.read` see their own runs.
 Those with `space.settings.manage` as well can inspect all runs in the Space.
-Only the owner can rate a trace.
+The assistant UI does not display or submit ratings. The API still accepts
+owner ratings from older clients, and existing records remain readable.
 
 The [API](../../aivision-py-be/apps/core/views/assistant_project.py) uses
 `/api/v1/spaces/{space_id}/trace-assistant/project/traces` with session
@@ -133,7 +170,7 @@ authentication, CSRF on writes and private, non-cacheable success responses.
 | POST collection | Record fixed browser steps and counts. The server rejects free text, extra fields and forged server steps. |
 | GET collection | Return 25 traces per page and counts across the filtered set. Filter by `days` (1, 7 or 30), `state`, `mode`, `rating`, `session_id` and one-based `page`. |
 | GET `/{trace_id}` | Return timing, parent relationships, outcome, version, scope, sampling and feedback. |
-| PATCH `/{trace_id}` | Set `helpful` to true, false or null. Rating an answer and rating its trace update the same signal. A private bookmark has its own rating. |
+| PATCH `/{trace_id}` | For compatibility, the owner can set `helpful` to true, false or null. This field is independent of a private bookmark. |
 
 The read window is 30 days. Later writes remove up to 100 expired rows at
 a time. Browser reports and feedback share a 120 writes/minute per-user
@@ -142,10 +179,10 @@ losing connectivity can drop browser measurements. An accepted model trial
 can still produce a server-only trace. The UI keeps answers usable when
 reporting fails.
 
-Filter for unhelpful, failed or insufficient turns to locate evaluation
+Filter for failed or insufficient turns to locate evaluation
 candidates. The model version tag includes a short hash of the fixed prompt
 template before rendering. Use it to compare strategies alongside topic,
-coverage, citation counts and feedback. Browser reports are client-supplied.
+coverage and citation counts. Browser reports are client-supplied.
 Neither the presence of a citation nor an answered status proves correctness.
 This feature does not train a model or change prompts automatically.
 
@@ -180,7 +217,7 @@ no trace snapshot, source identifiers, model credentials or executable links.
 Reusing its question fills the editor for the current sample. Historical
 citations stay inert. Local token and latency rankings include the measured
 values next to the reference numbers in the confirmation and saved text.
-Search and filter by helpful, unhelpful or unrated.
+Search by question, answer or scope. The list ignores any stored rating.
 
 The [owner-scoped API](../../aivision-py-be/apps/core/views/trace_assistant_runs.py)
 uses `/api/v1/spaces/{space_id}/trace-assistant/agents/{agent_uuid}/{source}/runs`.
@@ -192,7 +229,7 @@ Django resolves the active Space agent and enabled trace data source
 | --- | --- |
 | GET collection | Newest first with a limit of 40 per user, Space, agent and source. Responses set `private, no-store`. |
 | POST collection | Save an answered or insufficient turn with `attached: false`. At capacity return 409 and preserve every saved entry. |
-| PATCH `/{run_uuid}` | Accept only `helpful` as true, false or null to clear the rating. |
+| PATCH `/{run_uuid}` | For compatibility, accept only `helpful` as true, false or null to clear the rating. |
 | DELETE `/{run_uuid}` | Permanently remove that entry and its rating. Clearing recent runs has no effect on saved entries. |
 
 The platform database stores **plain text**. The UI excludes excerpt turns.
@@ -252,18 +289,20 @@ or the model's conclusions. Stopping the browser request may leave inference run
 ## Verification
 
 The [runtime checks](validation/trace-assistant.md) cover period comparisons,
-follow-up questions, media citations and feedback on synthetic data.
+follow-up questions, media citations and execution traces on synthetic data.
 
 | Local fixture | Expected behavior |
 | --- | --- |
-| [Assistant project](../../vfe/tests/e2e/traceAssistantProject.spec.ts) | Reopen the assistant after a reload, inspect server and browser spans for an unsaved turn, filter the session and verify feedback, access loss and an unchanged business URL. |
+| [Assistant project](../../vfe/tests/e2e/traceAssistantProject.spec.ts) | Reopen the assistant after a reload, inspect server and browser spans for an unsaved turn, filter by session, mode and outcome, and verify access loss and an unchanged business URL. |
 | [Drawer and refresh](../../vfe/tests/e2e/traceAssistantScope.spec.ts) | Share a scoped journal across standalone trace and session drawers. Retain drafts through background reads while invalidating links to changed snapshots. |
 | [Native trace and list](../../vfe/tests/e2e/traceAssistant.spec.ts) | Rank 8 rows, open the slowest trace, find the failed tool and follow its citation. Clear or reuse questions without forwarding private turns. |
 | [Multi-branch trace](../../vfe/tests/e2e/traceAssistantComplex.spec.ts) | Among 110 calls, count two distinct Skill records including a linked load/read pair. Find four media types in one call, retain late references in the 100-row model sample and check for unintended network requests. |
 | [Sessions](../../vfe/tests/e2e/traceAssistantSession.spec.ts) | Order four shuffled turns. Check failure at turn 2, a six-second duration, subsequent success at turn 3, zero versus unknown tokens and mixed-session isolation. |
 | [Previous period](../../vfe/tests/e2e/traceAssistantPeriod.spec.ts) | Check filter and page fidelity, comparison deltas, lower bounds and explicit retry for both trace sources. |
-| [Saved answers](../../vfe/tests/e2e/traceAssistantSaved.spec.ts) | Confirm before saving. Reload, filter by rating, keep references inert and remove one answer. |
+| [Saved answers](../../vfe/tests/e2e/traceAssistantSaved.spec.ts) | Confirm before saving. Reload, search previously saved answers, keep references inert and remove one answer. |
 | [Focused analysis](../../vfe/tests/traceAssistantAnalysis.test.ts) | Check measured denominators, sparse 500-call samples, ambiguous follow-ups, type-specific media and refusal to infer cause. |
+| [Local insights](../../vfe/tests/e2e/traceAssistantInsights.spec.ts) | Compare 40 tool calls, open the fourth failure at its original position and check missing fields on a narrow display. |
+| [Grouping](../../vfe/tests/traceAssistantGroups.test.ts) and [recommendations](../../vfe/tests/traceAssistantInsights.test.ts) | Verify the AVA query, safe labels, nulls, overlapping usage, ranking, localized questions and original references. |
 
 From `ai-vision/vfe/`, run `npm run test:trace-evidence`, `npm run test:session-io`
 and `npm run test:e2e -- tests/e2e/traceAssistant`. From

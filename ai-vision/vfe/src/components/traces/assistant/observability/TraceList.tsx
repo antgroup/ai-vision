@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next"
-import { ChevronLeft, ChevronRight, ThumbsUp, ThumbsDown } from "lucide-react"
+import { ChevronLeft, ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { formatMs } from "@/components/labs/shared/labsFormat"
 import { formatNanoTimestamp } from "@/components/traces-otel/format"
@@ -7,7 +7,6 @@ import type { AssistantProject } from "./api"
 import { Outcome } from "./TraceInspector"
 
 const outcomes = ["answered", "insufficient", "failed", "stopped"] as const
-const ratings = ["helpful", "unhelpful", "unrated"] as const
 
 export function Filters({
   params,
@@ -36,18 +35,13 @@ export function Filters({
       t("traceAssistant.journal.all"),
       outcomes.map((k) => [k, t("traceAssistant.journal." + k)]),
     ],
-    [
-      "rating",
-      t("traceAssistant.saved.all"),
-      ratings.map((k) => [k, t("traceAssistant.saved." + k)]),
-    ],
   ] as const
   return (
-    <div className="grid grid-cols-2 gap-2 @min-[36rem]/history:grid-cols-4">
+    <div className="grid grid-cols-2 gap-2 @min-[28rem]/history:grid-cols-3">
       {filters.map(([key, title, options]) => (
         <select
           key={key}
-          className="h-8 min-w-0 rounded-md border border-input bg-background px-2 text-xs focus-visible:ring-2 focus-visible:ring-ring"
+          className="h-8 min-w-0 rounded-md border border-input bg-background px-2 text-xs first:col-span-full focus-visible:ring-2 focus-visible:ring-ring @min-[28rem]/history:first:col-span-1"
           aria-label={title}
           data-testid={`assistant-trace-${key}`}
           value={params.get(key) || (key === "days" ? "7" : "")}
@@ -114,12 +108,7 @@ export function TraceList({
             </span>
             <span className="flex flex-col items-end gap-1 @min-[34rem]/list:items-start">
               <Outcome state={trace.state} />
-              <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                {trace.helpful === true ? (
-                  <ThumbsUp className="size-3" />
-                ) : trace.helpful === false ? (
-                  <ThumbsDown className="size-3" />
-                ) : null}
+              <span className="text-xs text-muted-foreground">
                 {t("assistantTraces.turn", { turn: trace.turn })}
               </span>
             </span>

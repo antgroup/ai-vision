@@ -4651,9 +4651,6 @@
       "stopped": "已停止",
       "timeout": "超时"
     },
-    "rating": "评价",
-    "rate": "这个结果有帮助吗？",
-    "rateError": "未能保存评价，请重试。",
     "version": "版本"
   },
   "traceAssistant": {
@@ -4671,6 +4668,59 @@
       "traces": "比较当前页的轨迹，点击结果可查看详情。",
       "spans": "分析已加载的调用，点击结果可定位到原始记录。",
       "session": "按时间查看已加载的轨迹，点选某一轮可核对原始调用。"
+    },
+    "insights": {
+      "kind": {
+        "tool": "工具",
+        "model": "模型",
+        "skill": "Skill",
+        "mcp": "MCP 服务",
+        "media": "媒体类型"
+      },
+      "ask": {
+        "count": "按 {{dimension}} 比较调用次数",
+        "errors": "按 {{dimension}} 比较失败次数",
+        "latency": "按 {{dimension}} 比较 P95 耗时",
+        "tokens": "按 {{dimension}} 比较已上报的 Token 用量"
+      },
+      "field": {
+        "duration": "耗时",
+        "status": "状态",
+        "tokens": "Token 用量"
+      },
+      "order": {
+        "count": "按调用次数降序排列。",
+        "errors": "按失败次数降序排列，失败率仅统计状态已知的调用。",
+        "rate": "按失败率降序排列，仅统计状态已知的调用。",
+        "latency": "按 P95 降序排列。有效样本不足 20 条时，P95 等于最大值。",
+        "tokens": "按已上报的 Token 小计降序排列，缺失值不参与计算。"
+      },
+      "group": "分组查看",
+      "peak": "哪一轮的 Token 用量最高？",
+      "peakHint": "第 {{n}} 轮最高，{{measured}}/{{total}} 轮上报了 Token",
+      "longTail": "哪些记录耗时最长？",
+      "overallTail": "P50 为 {{median}}，P95 为 {{p95}}",
+      "quality": "数据覆盖率",
+      "coverage": "检查数据覆盖率",
+      "scope": "共 {{total}} 条已加载记录。已上报的零值计入覆盖率。",
+      "distribution": "耗时 P50 为 {{median}}，P95 为 {{p95}}，最大值为 {{max}}。",
+      "small": "耗时样本不足 20 条，P95 等于最大值。",
+      "breakdown": "按 {{dimension}} 分组，展示已识别的 {{total}} 组中的 {{shown}} 组。",
+      "noGroups": "没有可按 {{dimension}} 分组的调用。",
+      "unavailable": "这些分组缺少计算所需指标的数据。",
+      "skill": "Skill 记录包含加载或读取，无法据此确认执行情况。",
+      "media": "同一次调用可能包含多种媒体并出现在多个组中。",
+      "calls": "{{n}} 次调用",
+      "failures": "失败 {{n}}/{{total}}（{{rate}}%）",
+      "times": "P50 {{median}} · P95 {{p95}}（{{n}}/{{total}}）",
+      "noStatus": "状态未上报",
+      "subtotal": "已上报 Token 小计 {{value}}（{{n}}/{{total}}）",
+      "overlap": "Token 用量可能重复，未求和",
+      "repeated": "· {{total}} 次调用中有 {{n}} 次失败",
+      "tail": "· P50 {{median}} · P95 {{p95}}",
+      "missing": "{{n}}/{{total}} 条记录缺少{{field}}",
+      "reads": "· 出现在 {{n}} 次调用中",
+      "reported": "{{n}}/{{total}} 次模型调用上报了 Token"
     },
     "prompts": {
       "latency": "哪些最耗时？P95 是多少？",
@@ -4805,11 +4855,6 @@
       "failed": "操作失败，请检查权限或稍后重试。",
       "retention": "当前空间、Agent 和数据源下的个人收藏，已用 {{size}} / {{limit}} 条。保留至手动移除。",
       "empty": "展开最近问答，选择“收藏”即可留存回答。",
-      "all": "全部评价",
-      "helpful": "有帮助",
-      "unhelpful": "没帮助",
-      "unrated": "未评价",
-      "filter": "按评价筛选",
       "model": "模型回答",
       "citations": "{{size}} 条引用来自当时的样本，无法在当前数据中打开。",
       "remove": "确认移除收藏"

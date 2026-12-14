@@ -1,5 +1,8 @@
 import { z } from "zod"
 import type { EvidenceRow } from "./evidence"
+import { groupRows, type GroupKind } from "./grouping.ts"
+
+export type { GroupKind }
 
 export type Scope = "traces" | "spans" | "session"
 export type Topic =
@@ -19,6 +22,9 @@ export type Topic =
 const QUERY = `
 const measured = stat.sortBy(data.filter(r => r.durationMs !== null), 'durationMs', 'desc');
 const usage = stat.sortBy(data.filter(r => r.tokens !== null), 'tokens', 'desc');
+const percentile = (sorted, p) =>
+  sorted.length ? sorted[sorted.length - Math.ceil(sorted.length * p)].durationMs : null;
+const references = rows => rows.slice(0, 5).map(r => r.ref);
 // Reuse the full sorted lists. Limit citations only after selecting the population.
 const metrics = (calls, durations, counts) => {
   const failed = calls.filter(r => r.status === 'error');
@@ -29,25 +35,24 @@ const metrics = (calls, durations, counts) => {
   const errorTimed = durations.filter(r => r.status === 'error');
   const firstError = timed.find(r => r.status === 'error');
   const laterOk = firstError && timed.find(r => r.status === 'ok' && r.startMs > firstError.startMs);
-  const n = durations.length;
   return {
     total: calls.length,
     summary: {
-      duration_p95_ms: n ? durations[n - Math.ceil(n * 0.95)].durationMs : null,
-      duration_count: n,
+      duration_p95_ms: percentile(durations, 0.95),
+      duration_count: durations.length,
       error_count: failed.length,
-      status_count: calls.filter(r => r.status !== 'unknown').length,
+      status_count: calls.filter(r => r.status !== null).length,
       skill_count: skills.length,
       media_count: media.length,
       tokens_count: counts.length
     },
-    meanMs: n ? stat.avg(durations, 'durationMs') : null,
-    latency: durations.slice(0, 5).map(r => r.ref),
-    tokens: counts.slice(0, 5).map(r => r.ref),
-    errors: failed.slice(0, 5).map(r => r.ref),
-    sequence: timed.slice(0, 5).map(r => r.ref),
-    skills: skills.slice(0, 5).map(r => r.ref),
-    media: media.slice(0, 5).map(r => r.ref),
+    meanMs: durations.length ? stat.avg(durations, 'durationMs') : null,
+    latency: references(durations),
+    tokens: references(counts),
+    errors: references(failed),
+    sequence: references(timed),
+    skills: references(skills),
+    media: references(media),
     recovery: laterOk ? [firstError.ref, laterOk.ref] : [],
     compare: errorTimed.slice(0, 2).concat(okTimed.slice(0, 2)).map(r => r.ref),
     okMeasured: okTimed.length,
@@ -61,11 +66,42 @@ const forType = type => {
   const matches = r => r.callType === type;
   return metrics(data.filter(matches), measured.filter(matches), usage.filter(matches));
 };
+// Memberships can overlap (e.g. an MCP tool with both audio and images).
+// Partition each sorted list once instead of scanning all rows per group.
+const partition = rows => {
+  const groups = [];
+  for (const row of rows) {
+    for (const id of row.memberships) (groups[id] ??= []).push(row);
+  }
+  return groups;
+};
+const byDuration = partition(measured);
+const byTokens = partition(usage);
+const groups = partition(data).map((calls, id) => {
+  const durations = byDuration[id] ?? [];
+  const counts = byTokens[id] ?? [];
+  const failed = calls.filter(r => r.status === 'error');
+  return {
+    total: calls.length,
+    measured: durations.length,
+    p50Ms: percentile(durations, 0.50),
+    p95Ms: percentile(durations, 0.95),
+    knownStatus: calls.filter(r => r.status !== null).length,
+    errors: failed.length,
+    knownTokens: counts.length,
+    tokenSum: counts.length ? stat.sum(counts, 'tokens') : null,
+    errorRefs: references(failed),
+    latencyRefs: references(durations),
+    tokenRefs: references(counts),
+    refs: references(calls)
+  };
+});
 const result = [{
   ...metrics(data, measured, usage),
+  p50Ms: percentile(measured, 0.50),
   byType: { tool: forType('tool'), model: forType('model') },
   unknownCallTypes: data.filter(r => r.callType === 'unknown').length
-}];`
+}, ...groups];`
 
 const count = z.number().int().nonnegative()
 const refs = z.array(z.number().int().positive()).max(5)
@@ -96,11 +132,31 @@ const metrics = z.object({
   timed: count,
 })
 const results = metrics.extend({
+  p50Ms: z.number().nonnegative().nullable(),
   byType: z.object({ tool: metrics, model: metrics }),
   unknownCallTypes: count,
 })
 
-export type Analysis = z.infer<typeof results>
+const groupMetrics = z.object({
+  total: count,
+  measured: count,
+  p50Ms: z.number().nonnegative().nullable(),
+  p95Ms: z.number().nonnegative().nullable(),
+  knownStatus: count,
+  errors: count,
+  knownTokens: count,
+  tokenSum: z.number().nonnegative().nullable(),
+  errorRefs: refs,
+  latencyRefs: refs,
+  tokenRefs: refs,
+  refs,
+})
+
+export type GroupStats = z.infer<typeof groupMetrics> & {
+  kind: GroupKind
+  label: string
+}
+export type Analysis = Awaited<ReturnType<typeof analyze>>
 export type CallMetrics = z.infer<typeof metrics>
 
 export async function analyze(rows: EvidenceRow[], signal: AbortSignal) {
@@ -113,21 +169,57 @@ export async function analyze(rows: EvidenceRow[], signal: AbortSignal) {
     engine: { type: "javascript" },
   })
   try {
-    const data = rows.map(
-      ({ durationMs, tokens, status, startMs, skill, media, callType }, i) => ({
-        ref: i + 1,
-        callType: callType ?? "unknown",
-        durationMs,
-        tokens,
-        status,
-        startMs,
-        skill: !!skill,
-        media: !!media?.length,
-      })
-    )
+    const { data, labels, overlap } = groupRows(rows)
     await ava.source({ type: "json", options: { data } })
-    const response = await ava.query(QUERY, undefined, signal)
-    return results.parse(response.data[0])
+    const profile = await ava
+      .profile({ metrics: ["null_count", "max"] }, undefined, signal)
+      .catch(() => {
+        // Profiling is optional. The fixed query still measures coverage.
+        signal.throwIfAborted()
+        return undefined
+      })
+    // Return one bounded row per group. AVA's default 200 rows would silently
+    // omit late groups, and one nested field would hit its 1 MiB field limit.
+    const response = await ava.query(
+      QUERY,
+      {
+        maxRows: labels.length + 1,
+        maxResultBytes: 8192 + labels.length * 1024,
+      },
+      signal
+    )
+    signal.throwIfAborted()
+    if (response.truncated || response.data.length !== labels.length + 1)
+      throw new Error("Incomplete AVA group analysis")
+    const { p50Ms, ...stats } = results.parse(response.data[0])
+    const groups: GroupStats[] = labels.map((label, index) => {
+      const group = groupMetrics.parse(response.data[index + 1])
+      if (overlap[index]) group.tokenSum = null
+      return { ...label, ...group }
+    })
+    const field = (name: string, metric: string) => {
+      const value = profile?.models[0]?.columns.find((c) => c.name === name)
+        ?.metrics[metric]
+      return typeof value === "number" ? value : undefined
+    }
+    const { summary, total } = stats
+    return {
+      ...stats,
+      groups,
+      profile: {
+        missingDuration:
+          field("durationMs", "null_count") ?? total - summary.duration_count,
+        missingTokens:
+          field("tokens", "null_count") ?? total - summary.tokens_count,
+        missingStatus:
+          field("status", "null_count") ?? total - summary.status_count,
+        p50Ms,
+        maxMs:
+          field("durationMs", "max") ??
+          rows[stats.latency[0] - 1]?.durationMs ??
+          null,
+      },
+    }
   } finally {
     await ava.dispose()
   }

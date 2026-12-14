@@ -8,6 +8,7 @@ import {
   type Scope,
   type Topic,
 } from "./analysis.ts"
+import { insightAnswer } from "./insights.ts"
 import type { Answer } from "./answers"
 import type { EvidenceRow } from "./evidence"
 
@@ -119,6 +120,10 @@ export function answerLocally({
   previous?: Answer
   t: Translate
 }): Answer {
+  if (!suggestion) {
+    const insight = insightAnswer(question, scope, snapshot, t)
+    if (insight) return insight
+  }
   const topic = suggestion ?? localTopic(question, scope)
   const metric = topic === "latency" || topic === "tokens" || topic === "errors"
   const callType = suggestion ? null : requestedCallType(question)

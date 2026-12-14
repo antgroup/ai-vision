@@ -4664,9 +4664,6 @@
       "stopped": "Stopped",
       "timeout": "Timed out"
     },
-    "rating": "Feedback",
-    "rate": "Was this result helpful?",
-    "rateError": "Could not save feedback. Try again.",
     "version": "Version"
   },
   "traceAssistant": {
@@ -4682,6 +4679,59 @@
       "traces": "Compare the traces on this page. Select a result to inspect its calls.",
       "spans": "Explore the loaded calls. Select a result to inspect the original record.",
       "session": "Review loaded traces in time order. Select a turn to inspect its calls."
+    },
+    "insights": {
+      "kind": {
+        "tool": "tool",
+        "model": "model",
+        "skill": "skill",
+        "mcp": "MCP server",
+        "media": "media type"
+      },
+      "ask": {
+        "count": "Compare call counts by {{dimension}}",
+        "errors": "Compare failures by {{dimension}}",
+        "latency": "Compare P95 latency by {{dimension}}",
+        "tokens": "Compare reported tokens by {{dimension}}"
+      },
+      "field": {
+        "duration": "Duration",
+        "status": "Status",
+        "tokens": "Token usage"
+      },
+      "order": {
+        "count": "Most calls first.",
+        "errors": "Most failures first. Rates use known statuses only.",
+        "rate": "Highest failure rate first, using known statuses only.",
+        "latency": "Highest P95 first. Below 20 measurements, P95 is the maximum.",
+        "tokens": "Largest reported subtotal first. Missing values are excluded."
+      },
+      "group": "Group by",
+      "peak": "Which turn used the most tokens?",
+      "peakHint": "Turn {{n}} leads · {{measured}}/{{total}} turns reported tokens",
+      "longTail": "Which records had the longest duration?",
+      "overallTail": "P50 {{median}} · P95 {{p95}}",
+      "quality": "Data coverage",
+      "coverage": "Check data coverage",
+      "scope": "Coverage across {{total}} loaded records. A recorded zero counts as a measurement.",
+      "distribution": "P50 {{median}} · P95 {{p95}} · Max {{max}}.",
+      "small": "With fewer than 20 durations, P95 equals the maximum.",
+      "breakdown": "Grouped by {{dimension}} · {{shown}} of {{total}} identified groups.",
+      "noGroups": "No calls could be grouped by {{dimension}}.",
+      "unavailable": "The requested metric was unavailable for these groups.",
+      "skill": "Skill records include loads and reads. They do not confirm execution.",
+      "media": "A call may contain several media types and appear in multiple groups.",
+      "calls": "Calls · {{n}}",
+      "failures": "Failed {{n}}/{{total}} ({{rate}}%)",
+      "times": "P50 {{median}} · P95 {{p95}} ({{n}}/{{total}})",
+      "noStatus": "Status unavailable",
+      "subtotal": "Reported tokens {{value}} ({{n}}/{{total}})",
+      "overlap": "Overlapping token counts excluded",
+      "repeated": "· {{n}}/{{total}} calls failed",
+      "tail": "· P50 {{median}} · P95 {{p95}}",
+      "missing": "{{field}} missing · {{n}}/{{total}}",
+      "reads": "· Seen in {{n}} calls",
+      "reported": "Tokens reported for {{n}}/{{total}} model calls"
     },
     "prompts": {
       "latency": "Which took longest? What was P95?",
@@ -4818,11 +4868,6 @@
       "failed": "Check your access or try again later.",
       "retention": "{{size}} / {{limit}} saved for this space, agent and data source. Only you can view them here. They stay until you remove them.",
       "empty": "Expand a recent answer and choose Save to keep it here.",
-      "all": "All ratings",
-      "helpful": "Helpful",
-      "unhelpful": "Unhelpful",
-      "unrated": "Unrated",
-      "filter": "Filter by rating",
       "model": "Model answer",
       "citations": "References ({{size}}) belong to the original sample and cannot open current records.",
       "remove": "Remove saved answer"

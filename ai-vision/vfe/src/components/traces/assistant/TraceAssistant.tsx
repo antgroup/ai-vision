@@ -17,7 +17,6 @@ import {
   Layers3,
   Scale,
   ChartNoAxesCombined,
-  ChevronRight,
   CircleAlert,
   Clock3,
   Coins,
@@ -53,6 +52,7 @@ import {
   analyze,
   localTopic,
   MODEL_ROW_LIMIT,
+  type Analysis,
   type Topic,
   type Scope,
 } from "./analysis"
@@ -71,6 +71,8 @@ import { topics, answerLocally } from "./local"
 import { recordQuestion, useQuestionRuns } from "./runs"
 import { PeriodComparison, type PeriodRequest } from "./PeriodComparison"
 import { QuestionHistory } from "./QuestionHistory"
+import { LocalSuggestions } from "./LocalSuggestions"
+import { archivedMeasures } from "./insights"
 import { TraceAnswer } from "./TraceAnswer"
 
 export function TraceAssistantButton({
@@ -252,7 +254,7 @@ function AssistantSession({
   // Draft text belongs to this viewer and route. References, attachments
   // and pending requests belong to the current evidence snapshot only.
   const [draft, setDraft] = useState<Draft>({ text: "" })
-  const panel = usePanelState(props.spaceId)
+  const panel = usePanelState()
   return (
     <ExecutionPanel.Provider value={props.traceSource ? panel : null}>
       <Conversation
@@ -302,6 +304,33 @@ function Conversation({
   // Hiding a detail preserves the discussion, never pending consent.
   if (hidden && Object.keys(excerpts).length) setExcerpts({})
   const [selected, setSelected] = useState("")
+  // One local snapshot per visible evidence set. Previewing suggestions never
+  // starts a recorded turn, calls a model or includes excerpts.
+  const [snapshot, setSnapshot] = useState<{
+    rows: EvidenceRow[]
+    stats: Analysis
+  }>()
+  const previewStats = snapshot?.rows === rows ? snapshot.stats : undefined
+  const showPreview =
+    !hidden &&
+    !browsing &&
+    !inspecting &&
+    !pending &&
+    !answers.length &&
+    !selected
+  useEffect(() => {
+    if (!showPreview || !rows.length || previewStats) return
+    const controller = new AbortController()
+    const { signal } = controller
+    void analyze(rows, signal)
+      .then((stats) => {
+        if (!signal.aborted) setSnapshot({ rows, stats })
+      })
+      .catch(() => {
+        /* Keep ordinary starters usable. An explicit question retries analysis. */
+      })
+    return () => controller.abort()
+  }, [rows, showPreview, previewStats])
   const request = useRef<AbortController | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
@@ -323,8 +352,18 @@ function Conversation({
   useEffect(() => () => request.current?.abort(), [hidden])
   useEffect(() => {
     const el = scroll.current
-    if (el)
-      el.scrollTop = answers.length || pending || problem ? el.scrollHeight : 0
+    if (!el) return
+    const latest = answers.at(-1)
+    if (!pending && !problem && (latest?.breakdown || latest?.coverage)) {
+      // Long result sets should start at the question, even on a short drawer.
+      const turn = el.querySelector('[role="log"]')?.lastElementChild
+      if (turn) {
+        el.scrollTop +=
+          turn.getBoundingClientRect().top - el.getBoundingClientRect().top - 12
+        return
+      }
+    }
+    el.scrollTop = answers.length || pending || problem ? el.scrollHeight : 0
   }, [answers, pending, problem])
 
   function stop() {
@@ -376,9 +415,11 @@ function Conversation({
     )
     let modelStarted = false
     try {
+      // Measure this turn independently of the unrecorded suggestion preview.
       const stats = await analyze(rows, signal)
       signal.throwIfAborted()
       run.analyzed(stats)
+      if (!connection && !previewStats) setSnapshot({ rows, stats })
       trace?.next(connection ? "context.sample" : "answer.local")
       let answer: Answer
       if (connection) {
@@ -423,6 +464,7 @@ function Conversation({
             return ["[" + ref + "] · " + formatDurationMs(row.durationMs)]
           return []
         })
+        ranking.push(...archivedMeasures(answer, rows.length, t))
         const receipt = run.finish(
           answer.supported === false ? "insufficient" : "answered",
           ranking.length
@@ -580,30 +622,35 @@ function Conversation({
                   </p>
                 </div>
                 {rows.length > 0 && (
-                  <div className="space-y-2">
-                    {suggestions.map((topic) => {
-                      const Icon = icons[topic]
-                      const prompt = promptFor(topic)
-                      return (
-                        <button
-                          key={topic}
-                          type="button"
-                          data-testid={`ask-${topic}`}
-                          className="flex min-h-11 w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left text-sm hover:border-chart-1/40 hover:bg-chart-1/5 focus-visible:outline-2 focus-visible:outline-ring"
-                          onClick={() => void ask(prompt, topic)}
-                        >
-                          <Icon
-                            aria-hidden="true"
-                            className="size-4 shrink-0 text-chart-1"
-                          />
-                          {prompt}
-                          <ChevronRight
-                            aria-hidden="true"
-                            className="ml-auto size-3.5 shrink-0 text-muted-foreground"
-                          />
-                        </button>
-                      )
-                    })}
+                  <div className="space-y-3">
+                    {!connection && previewStats && (
+                      <LocalSuggestions
+                        stats={previewStats}
+                        scope={scope}
+                        ask={ask}
+                      />
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      {suggestions.map((topic) => {
+                        const Icon = icons[topic]
+                        const prompt = promptFor(topic)
+                        return (
+                          <button
+                            key={topic}
+                            type="button"
+                            data-testid={`ask-${topic}`}
+                            className="flex min-h-9 max-w-full items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs hover:border-chart-1/40 hover:bg-chart-1/5 focus-visible:outline-2 focus-visible:outline-ring"
+                            onClick={() => void ask(prompt, topic)}
+                          >
+                            <Icon
+                              aria-hidden="true"
+                              className="size-4 shrink-0 text-chart-1"
+                            />
+                            {prompt}
+                          </button>
+                        )
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
@@ -650,6 +697,14 @@ function Conversation({
           </div>
           {answers.length > 0 && !pending && !problem && !connection && (
             <div className="flex flex-wrap gap-2" data-testid="follow-ups">
+              {previewStats && (
+                <LocalSuggestions
+                  stats={previewStats}
+                  scope={scope}
+                  ask={ask}
+                  after={answers[answers.length - 1].question}
+                />
+              )}
               {suggestions
                 .filter((topic) => topic !== answers.at(-1)?.topic)
                 .sort((a, b) =>

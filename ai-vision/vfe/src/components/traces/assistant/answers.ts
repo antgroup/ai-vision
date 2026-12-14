@@ -1,11 +1,14 @@
 import { fetchWithAuth, throwOnApiError } from "@/lib/api"
 import type { AssistantTrace, TraceReceipt } from "./execution"
 import { modelRows, type Analysis, type Topic, type Scope } from "./analysis"
+import type { Breakdown } from "./insights"
 import type { EvidenceRow } from "./evidence"
 
 export type Excerpts = Partial<Record<"input" | "output", string>>
 
 export type Answer = {
+  breakdown?: Breakdown
+  coverage?: { duration: number; status: number; tokens: number }
   receipt?: TraceReceipt
   attached?: number
   question: string
