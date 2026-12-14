@@ -167,6 +167,64 @@ selected trace/span provenance and completion state. The versioned JSON export
 retains nanosecond timestamps as strings and records query scope and
 completeness; it is a native-span representation, not an OTLP wire payload.
 
+## Trace list content filter
+
+The native and Langfuse trace-list APIs accept comma-separated `content_types`
+values `image`, `audio`, `video`, `pdf`, `markdown`, `html`, `powerpoint`,
+`conversation`, `mcp`, `skill`, and `memory`. The default
+`content_mode=all` lets different spans satisfy different selections.
+`content_mode=any` matches traces with at least one selected value.
+`content_direction` is `any`, `input`, or `output` and applies only to
+files. Sending a direction without types selects files in that direction.
+Matching occurs before pagination. Filtered rows return the actual values
+they matched in `matchedContentTypes`.
+
+Native filtered pages include `meta.matchedContentSources` for the returned
+Trace IDs. Each matched type has one source Span with its start time, file
+direction and a storage row revision when available. The drawer uses these
+locators with a verified outline and its current sensitive-content permission.
+They neither enumerate all matching Spans nor include any content values.
+URL-based navigation reuses the current scoped list's locators when available.
+If a large outline has no preview and the page has no valid locator, the
+drawer requests the matching locators with an exact Trace ID in the outline's
+time window. This bounded server-side classification leaves Span detail reads
+on demand.
+
+The query reads recorded descriptors and existing invocation semantics
+without opening attachments. A Viewer without sensitive-read permission can
+match conversation and operation types. File content contributes only when
+the viewer can read it. Explicitly filtered or unavailable media contributes
+no information to matches or counts.
+
+Native filters with a complete Trace ID can inspect that Trace directly. The
+reader checks the Agent scope before reading the body when storage supports the
+count view, then verifies the complete authorized span count. List and facet
+queries that cannot match any visible content return an empty result after
+validation and scope checks, without reading storage rows.
+
+For broader searches in `auto` mode, ordinary list pages and facets share a
+prepared query. The server binds media visibility to its identity. Background
+workers inspect complete scoped observations and save a summary with one
+locator per matched type. Foreground pages return up to 200 summaries, with
+at most 1,024 preview characters per IO direction. The 64 KiB prepared row
+limit includes the locators. Facet-only responses omit them. A storage service
+without the `prepared_content_sources` capability returns a compatibility
+error through the adapter (`3040`, `capability_unavailable`).
+
+A preparing query returns `3039` with a retry delay. File detection inspects
+structured envelopes of up to 4,194,304 characters and traverses up to 20,000
+nodes and 64 levels per value. If inspection cannot establish a complete
+result, the API reports `content_inspection_limit` with `3036` for a direct
+read or `3040` for a failed preparation. Narrow the time range or remove the
+content filter. The response does not count partially inspected matches.
+
+Langfuse applies an exact Trace ID to the scoped upstream list and requests
+expanded observations only when the row cannot establish all selected content
+types. The scan permits up to 500 candidates, enforces a 30-second deadline on
+network reads, and shares the standard request byte budget. Standalone content
+facets and inline facets use the same filtered scope. Incomplete or oversized
+windows return an explicit error.
+
 ## Skill observability window
 
 MCP and memory scans request `/api/v1/ai-vision/mcp/tools` with

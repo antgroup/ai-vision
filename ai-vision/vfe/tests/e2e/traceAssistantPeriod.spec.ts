@@ -105,7 +105,7 @@ test("SigNoz compares just one filtered page on demand and keeps the list intact
     }
     return route.fulfill({ json: { code: 0, data: { data, meta } } })
   })
-  await page.goto(url + "&min_duration_ms=100")
+  await page.goto(url + "&min_duration_ms=100&content_types=mcp")
   await page.getByTestId("trace-assistant-open").click()
   const assistant = page.getByTestId("trace-assistant")
   const button = assistant.getByTestId("ask-period")
@@ -117,6 +117,7 @@ test("SigNoz compares just one filtered page on demand and keeps the list intact
     from,
     to,
     tags: ["review"],
+    content_types: "mcp",
     filters: expect.arrayContaining([
       { field: "environment", op: "=", value: "production" },
       { field: "duration_ms", op: ">=", value: 100 },
@@ -234,7 +235,7 @@ test("Langfuse retries explicitly and distinguishes lower bounds, zero and unava
     }
     return route.fulfill({ json: { code: 0, data: { data, meta } } })
   })
-  await page.goto(url)
+  await page.goto(url + "&content_types=html&content_direction=output")
   await page.getByTestId("trace-assistant-open").click()
   const assistant = page.getByTestId("trace-assistant")
   await assistant.getByTestId("ask-period").click()
@@ -277,6 +278,8 @@ test("Langfuse retries explicitly and distinguishes lower bounds, zero and unava
     to,
     env: "production",
     tags: ["review"],
+    content_types: "html",
+    content_direction: "output",
   })
   expect(requests[1]).toEqual({ ...requests[0], ...previous })
   expect(requests[2]).toEqual(requests[1])

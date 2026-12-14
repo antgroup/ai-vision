@@ -1,0 +1,4 @@
+ok  	github.com/SigNoz/signoz/pkg/modules/aivision	3.593s
+ok  	github.com/SigNoz/signoz/pkg/ingest	0.436s
+ok  	github.com/SigNoz/signoz/pkg/telemetrystore/oceanbasetelemetrystore	0.412s
+ok  	github.com/SigNoz/signoz/pkg/apiserver/signozapiserver	1.126s

@@ -279,14 +279,21 @@ class _SigNozClient:
             # The normal API middleware defaults to 60 seconds. Use its existing
             # seconds-valued override only for the bounded maintenance action.
             request_headers["timeout"] = "240"
+        body = {"json": payload}
+        if path == "/api/v1/ai-vision/traces/read-model/list-publish":
+            # Go retains the raw JSON of each published row. Default ASCII
+            # escapes would inflate multilingual previews beyond the byte check.
+            request_headers["Content-Type"] = "application/json"
+            body = {"data": json.dumps(payload, ensure_ascii=False, allow_nan=False,
+                                       separators=(",", ":")).encode("utf-8")}
         admit_query()
         with external_call_timer("signoz", path):
             response = requests.post(
                 f"{self.endpoint}{path}",
-                json=payload,
                 headers=request_headers,
                 timeout=timeout,
                 stream=True,
+                **body,
             )
             return self._decode(response)
 
@@ -580,27 +587,46 @@ class SignozTraceProvider:
         return query_trace_page(self, query)
 
     def query_traces(self, query: TraceListQuery) -> dict[str, Any]:
-        from .read_model import query_read_model
+        from ..content import parse_content_filter
+        from ..native_query import (
+            SESSION_MEMBERS_PURPOSE,
+            normalized_agent_params,
+            validate_params,
+        )
         from .query_control import query_mode
+        from .read_model import query_read_model
+
         mode = query_mode()
-        from ..native_query import SESSION_MEMBERS_PURPOSE, normalized_agent_params, validate_params
-        frozen = TraceListQuery(query.space, query.user, normalized_agent_params(self._freeze_window_params(query)))
+        frozen = replace(query, query_params=normalized_agent_params(self._freeze_window_params(query)))
         validate_params(frozen.query_params)
+        from .list_preparation import ordinary_list, query_prepared_list, summary_params
+        bounded = ordinary_list(frozen.query_params)
+        if mode != "raw" and bounded:
+            frozen = replace(frozen, query_params=summary_params(frozen.query_params))
+        if parse_content_filter(frozen.query_params).active:
+            from .content_trace import query_content_window
+            scoped_window = query_content_window(self, frozen)
+            if scoped_window is not None:
+                return self._list_trace_window(frozen, *scoped_window)
         if mode == "raw":
             return self._query_traces_legacy(frozen)
         try:
-            candidate, diagnostic = query_read_model(self, frozen)
+            candidate, diagnostic = query_read_model(self, frozen, bounded_summary=bounded)
         except TraceQueryServiceError as exc:
             if (
                 exc.code != 3036
                 or request_byte_budget_exhausted()
-                or frozen.query_params.get("purpose") != SESSION_MEMBERS_PURPOSE
+                or (not bounded and frozen.query_params.get("purpose") != SESSION_MEMBERS_PURPOSE)
             ):
                 raise
             candidate, diagnostic = None, {"state": "fallback", "reason": "page_capacity"}
         if candidate is not None:
             candidate["meta"]["readModel"] = {"mode": mode, **diagnostic}
             return candidate
+        if bounded:
+            result = query_prepared_list(self, frozen)
+            result['meta']['readModel'] = {'mode': mode, **diagnostic}
+            return result
         result = self._query_traces_legacy(frozen)
         result["meta"]["readModel"] = {"mode": mode, **diagnostic}
         return result
@@ -641,7 +667,11 @@ class SignozTraceProvider:
             window, meta = self._window(query, _snapshot=False)
         else:
             window, meta = snapshot
-        result = window.list(query.query_params)
+        return self._list_trace_window(query, window, meta)
+
+    @staticmethod
+    def _list_trace_window(query, window, meta):
+        result = window.list(query.query_params, allow_media=query.allow_sensitive_media)
         result["meta"].update({k: v for k, v in meta.items() if k != "totalItems"})
         result["meta"]["filters"] = query.get_param("filters", [])
         result["meta"]["agent_uuid"] = query.agent_uuid
@@ -649,11 +679,14 @@ class SignozTraceProvider:
         result["meta"].setdefault("queryMode", "compatibility_scan")
         from apps.core.trace_query.native_query import USER_IDENTITY_SEMANTICS
         result["meta"].update(userIdentityFacetsComplete=True, userIdentitySemantics=USER_IDENTITY_SEMANTICS)
-        result["facets"] = window.facets(query.query_params)
+        result["facets"] = window.facets(query.query_params, allow_media=query.allow_sensitive_media)
         return result
 
     def query_metrics(self, query: BaseTraceQuery) -> dict[str, Any]:
+        from ..content import parse_content_filter
         from .statistics_aggregate import query_metrics_aggregate
+        if parse_content_filter(query.query_params).active:
+            raise TraceQueryServiceError("Trace content filters apply to trace lists and facets", 3027)
         aggregate = query_metrics_aggregate(self, query)
         if aggregate is not None:
             result = aggregate['metrics']
@@ -668,26 +701,37 @@ class SignozTraceProvider:
         from .read_model import facet_result, query_read_model
         from .query_control import query_mode
         mode = query_mode()
-        frozen = TraceListQuery(query.space, query.user, self._freeze_window_params(query))
+        frozen = replace(query, query_params=self._freeze_window_params(query))
         if mode == "raw":
             return self._list_facets_legacy(frozen)
-        witness = TraceListQuery(query.space, query.user,
-            {**frozen.query_params, "page": 1, "limit": 1, "fields": ["trace_id"]})
-        candidate, diagnostic = query_read_model(self, witness)
+        from .content_trace import query_content_window
+        scoped_window = query_content_window(self, frozen, facets_only=True)
+        if scoped_window is not None:
+            return self._facet_window(frozen, *scoped_window)
+        witness = replace(frozen, query_params={
+            **frozen.query_params, "page": 1, "limit": 1, "fields": ["trace_id"]})
+        candidate, diagnostic = query_read_model(self, witness, bounded_summary=True)
         if candidate is not None:
             projected = facet_result(candidate)
             if projected is not None:
                 projected["meta"]["readModel"] = {"mode": mode, **diagnostic}
                 return projected
             diagnostic = {"state": "fallback", "reason": "facet_window_count_unavailable"}
-        result = self._list_facets_legacy(frozen)
+        from .list_preparation import query_prepared_list
+        result = facet_result(query_prepared_list(self, witness))
         result["meta"]["readModel"] = {"mode": mode, **diagnostic}
         return result
 
     def _list_facets_legacy(self, query: TraceListQuery) -> dict[str, Any]:
-        window, meta = self._window(query)
+        from .content_trace import query_content_window
+        scoped_window = query_content_window(self, query, facets_only=True)
+        window, meta = scoped_window if scoped_window is not None else self._window(query)
+        return self._facet_window(query, window, meta)
+
+    @staticmethod
+    def _facet_window(query, window, meta):
         from apps.core.trace_query.native_query import ENVIRONMENT_SEMANTICS, USER_IDENTITY_SEMANTICS
-        return {"data": window.facets(query.query_params), "meta": {
+        return {"data": window.facets(query.query_params, allow_media=query.allow_sensitive_media), "meta": {
             **meta, "supported": True, "environmentSemantics": ENVIRONMENT_SEMANTICS,
             "environmentFacetsComplete": True, "filters": query.get_param("filters", []),
             "userIdentityFacetsComplete": True, "userIdentitySemantics": USER_IDENTITY_SEMANTICS,

@@ -1,0 +1,147 @@
+{
+  "title": "PR 161 | 500-node native Trace call tree",
+  "method": {
+    "mode": "Local Chromium browser benchmark with synthetic API responses and development-mode fixture builds",
+    "browser": "Chromium 145.0.7632.6",
+    "workers": 1,
+    "locale": "zh-CN",
+    "viewport_css_px": [
+      1440,
+      900
+    ],
+    "case": "One complete detail response contains one root and 499 direct children. The last child is the only HTML source and reports model gpt-4.1. The page opens with PDF, HTML, conversation and MCP filters in any-match mode.",
+    "sequence": "One unreported warmup per build for this workload, followed by 12 rounds with a fresh Chromium context and page per build. Each of the six orders ran twice. Each round also ran the other three workload sizes.",
+    "clock": "In-page PerformanceResourceTiming responseEnd and performance.now() timestamps recorded by a MutationObserver or capturing click listener.",
+    "units": "milliseconds",
+    "metrics": {
+      "response_end_to_marker": "From browser responseEnd for the full detail response until the target title and HTML match marker exist in the last model row.",
+      "click_to_model_detail": "From capture of the HTML shortcut click until the right detail pane selects that model and contains its title and gpt-4.1."
+    },
+    "coverage": "These clocks measure DOM availability. Painting, live service latency, outline loading, and lazy expansion were outside this run."
+  },
+  "builds": {
+    "original": {
+      "label": "Original PR",
+      "source_sha_at_build": "40863fe7c1edfcb9e38e572b30a4d2e1a9f91fd6",
+      "had_uncommitted_changes_at_build": false,
+      "built_at_utc": "2026-12-10T07:34:51.112Z",
+      "entry_js_sha256": "e9f3c92fdab15da155adc5b232cb582b6ba204ee7f0d1fa4b235441e2ebe3508",
+      "asset_manifest_sha256": "12ef44be0189233e28376e86ebb596b4980c45cb16cf5727cd20dc4caf6fe494"
+    },
+    "icons": {
+      "label": "Approved icon layout",
+      "source_sha_at_build": "40863fe7c1edfcb9e38e572b30a4d2e1a9f91fd6",
+      "had_uncommitted_changes_at_build": true,
+      "built_at_utc": "2026-12-10T07:58:31.709Z",
+      "entry_js_sha256": "3491eafd9394ce488ca649c304f7eaf5bc2e1d9704a489dce6a5157b37e409af",
+      "asset_manifest_sha256": "3e7905d5d8b7ad536e1c153297a45602116c1eb14d858e69c54044e774926765"
+    },
+    "optimized": {
+      "label": "Optimized icon layout",
+      "source_sha_at_build": "40863fe7c1edfcb9e38e572b30a4d2e1a9f91fd6",
+      "had_uncommitted_changes_at_build": true,
+      "built_at_utc": "2026-12-10T11:54:34.127Z",
+      "entry_js_sha256": "2a0345ec350ee5f83a0ac0a14e616a8b99123b07f60241f46a7e7fbf72e1bb0b",
+      "asset_manifest_sha256": "63676357ee9131846784f8f38e53315a4f15de81d85a7c78d02b29543dae31fe"
+    }
+  },
+  "fixture": {
+    "spans": 500,
+    "fixture_object_sha256": "ada8fe6e0965c7133a8cc79f49738b3c27dcf8565b8918f4f6d1a65a5dce1f36",
+    "detail_response_bytes": 172057,
+    "detail_response_sha256": "7747366d6192e75ccbe08f73bc650ee906e61b8674f13ab7f2dc89e02e4fd4bc"
+  },
+  "median_ms": {
+    "response_end_to_marker": {
+      "original": 158.05,
+      "icons": 171.85,
+      "optimized": 149.35
+    },
+    "click_to_model_detail": {
+      "original": 42.45,
+      "icons": 44.4,
+      "optimized": 37.35
+    }
+  },
+  "within_round_comparisons": {
+    "icons_minus_original": {
+      "response_end_to_marker": {
+        "median_ms": 13.15,
+        "min_ms": 10.9,
+        "max_ms": 16.9,
+        "faster": 0,
+        "tied": 0,
+        "slower": 12
+      },
+      "click_to_model_detail": {
+        "median_ms": 1.7,
+        "min_ms": -2.5,
+        "max_ms": 5.7,
+        "faster": 3,
+        "tied": 0,
+        "slower": 9
+      }
+    },
+    "optimized_minus_original": {
+      "response_end_to_marker": {
+        "median_ms": -8.0,
+        "min_ms": -12.6,
+        "max_ms": 1.9,
+        "faster": 11,
+        "tied": 0,
+        "slower": 1
+      },
+      "click_to_model_detail": {
+        "median_ms": -5.15,
+        "min_ms": -10.3,
+        "max_ms": -1.7,
+        "faster": 12,
+        "tied": 0,
+        "slower": 0
+      }
+    },
+    "optimized_minus_icons": {
+      "response_end_to_marker": {
+        "median_ms": -21.7,
+        "min_ms": -23.9,
+        "max_ms": -12.9,
+        "faster": 12,
+        "tied": 0,
+        "slower": 0
+      },
+      "click_to_model_detail": {
+        "median_ms": -7.5,
+        "min_ms": -9.8,
+        "max_ms": -3.4,
+        "faster": 12,
+        "tied": 0,
+        "slower": 0
+      }
+    }
+  },
+  "run_columns": [
+    "round",
+    "execution_order",
+    "original_ms",
+    "icons_ms",
+    "optimized_ms"
+  ],
+  "duration_columns": [
+    "response_end_to_marker",
+    "click_to_model_detail"
+  ],
+  "rounds": [
+    [1, ["original", "optimized", "icons"], [161.6, 46.0], [173.3, 44.1], [153.4, 37.4]],
+    [2, ["optimized", "icons", "original"], [158.2, 42.3], [171.5, 43.5], [148.3, 37.6]],
+    [3, ["icons", "original", "optimized"], [158.1, 41.5], [169.1, 44.3], [148.7, 34.6]],
+    [4, ["original", "icons", "optimized"], [159.4, 43.4], [172.3, 44.9], [148.8, 36.3]],
+    [5, ["icons", "optimized", "original"], [157.2, 41.4], [171.6, 47.1], [150.1, 37.3]],
+    [6, ["optimized", "original", "icons"], [155.9, 40.4], [168.9, 44.1], [147.0, 36.2]],
+    [7, ["original", "optimized", "icons"], [156.0, 42.3], [172.9, 46.3], [149.0, 39.1]],
+    [8, ["optimized", "icons", "original"], [160.5, 45.0], [171.4, 44.0], [147.9, 38.2]],
+    [9, ["icons", "original", "optimized"], [158.0, 42.6], [171.3, 44.3], [152.6, 37.4]],
+    [10, ["original", "icons", "optimized"], [157.5, 42.0], [172.4, 46.2], [149.7, 36.9]],
+    [11, ["icons", "optimized", "original"], [160.0, 42.8], [172.1, 44.5], [159.2, 41.1]],
+    [12, ["optimized", "original", "icons"], [155.8, 47.3], [172.4, 44.8], [157.7, 37.0]]
+  ]
+}

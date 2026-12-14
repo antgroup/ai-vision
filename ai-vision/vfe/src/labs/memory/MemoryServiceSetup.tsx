@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowRight,
   CheckCircle2,
@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next"
 import { Link } from "react-router-dom"
 
 import { buildAgentScopedUrl } from "@/agents/lib/agentDashboardRoute"
+import { useFirstTraceQuery } from "@/agents/shared/hooks/useFirstTraceQuery"
 import { OnboardingGuideSections } from "@/components/agents/guidance/OnboardingGuideSections"
 import {
   detectPlatform,
@@ -28,20 +29,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { nativeApi } from "@/components/traces-otel/api"
 import { useAgent, type Agent, type AgentType } from "@/contexts/AgentContext"
 import { useSpace } from "@/contexts/SpaceContext"
 import { ApplicationConnectionDetails } from "@/pages/onboarding/ApplicationConnectionDetails"
-import { ensureCsrfToken, throwOnApiError } from "@/lib/api"
+import { ensureCsrfToken } from "@/lib/api"
 import { SpaceType } from "@/lib/schemas/space"
 
 import { createMemoryServiceIdentity } from "./memoryServiceApi"
-
-const FIRST_TRACE_WINDOW_MS = 30 * 60 * 1000
-
-function firstTraceWindowStart(): string {
-  return new Date(Date.now() - FIRST_TRACE_WINDOW_MS).toISOString()
-}
 
 interface MemoryServiceSetupProps {
   agentType: AgentType
@@ -117,46 +111,16 @@ export function MemoryServiceSetup({
     createdIdentity?.spaceId === spaceId ? createdIdentity.status : undefined
   const connectedUuid = agent?.uuid ?? (agentUuidFallback || createdAgentUuid)
 
-  const traceQuery = useQuery({
-    queryKey: [
-      "labs",
-      "memory",
-      "service-first-trace",
-      spaceId,
-      agentProduct,
-      connectedUuid,
-    ],
-    queryFn: async ({ signal }) => {
-      await ensureCsrfToken()
-      const from = firstTraceWindowStart()
-      return nativeApi
-        .post<{
-          code: number
-          message?: string
-          data: { meta: { totalItems: number } }
-        }>(
-          `/spaces/${spaceId}/signoz/traces/list`,
-          {
-            page: 1,
-            limit: 1,
-            agent_product: agentProduct,
-            agent_uuid: connectedUuid,
-            from,
-          },
-          { signal }
-        )
-        .then(throwOnApiError)
-    },
-    enabled: !!spaceId && !!connectedUuid && supportsTrace,
-    retry: false,
-    refetchInterval: (query) =>
-      guideOpen &&
-      query.state.status !== "error" &&
-      !query.state.data?.data?.meta?.totalItems
-        ? 5000
-        : false,
+  const traceQuery = useFirstTraceQuery({
+    queryKeyPrefix: ["labs", "memory", "service-first-trace"],
+    spaceId,
+    product: agentProduct,
+    agentUuid: supportsTrace ? connectedUuid : null,
+    poll: guideOpen,
+    beforeRequest: ensureCsrfToken,
+    retryOtherErrors: false,
   })
-  const traceCount = traceQuery.data?.data?.meta?.totalItems ?? 0
+  const traceCount = traceQuery.data ?? 0
   const identityVerified =
     !!connectedUuid &&
     (agent?.status === 1 || createdAgentStatus === 1 || traceCount > 0)
@@ -299,7 +263,8 @@ export function MemoryServiceSetup({
             )}
             {connectedUuid && supportsTrace ? (
               <div className="mt-1 flex items-center gap-1.5 text-xs leading-5">
-                {traceQuery.isLoading ? (
+                {traceQuery.isLoading ||
+                (traceQuery.isFetching && traceQuery.failureCount > 0) ? (
                   <>
                     <Loader2
                       className="size-3.5 animate-spin text-muted-foreground"
