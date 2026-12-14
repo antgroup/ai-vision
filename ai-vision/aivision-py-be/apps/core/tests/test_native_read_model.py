@@ -42,6 +42,116 @@ class ReadModelTests(SimpleTestCase):
                 'source_revision': 3, 'maintenance_generation': 7, 'span_count': 1, 'spans': deepcopy(self.detail['spans']), 'scope_valid': True,
                 'source_user_id': 'collector-subject', 'source_agent_product': 'stored-product'}
 
+    @override_settings(AIVISION_QUERY_MODE='auto')
+    def test_indexed_topics(self):
+        self.client._native_performance_capabilities = {'trace_topics_v1': True}
+        params = {**self.query.query_params, 'content_types': 'pdf,mcp', 'content_mode': 'any'}
+        query = TraceListQuery(self.space, None, params, allow_sensitive_media=False)
+        source = {'topic': 'mcp', 'spanId': 'a1', 'spanStartNs': '1790989323000000000', 'sourceRevision': '7'}
+        self.payload['meta'].update(topicFilterV1='any:any:mcp', windowTotalItems=12)
+        self.payload['data'][0]['_matchedContentSources'] = [source]
+        result = self.provider.query_traces(query)
+        self.assertEqual(self.client.get.call_args.kwargs['params']['topic_filter_v1'], 'any:any:mcp')
+        self.assertEqual(result['data'][0]['matchedContentTypes'], ['mcp'])
+        self.assertEqual(result['meta']['matchedContentSources'], {self.detail['traceId']: [source]})
+        self.assertNotIn('topicFilterV1', result['meta'])
+        self.payload['meta']['limit'] = 1
+        facets = self.provider.list_facets(query)
+        self.payload['meta']['limit'] = 20
+        self.assertEqual(facets['meta']['totalItems'], 12)
+        self.assertNotIn('matchedContentSources', facets['meta'])
+        self.client.post.assert_not_called()
+        self.payload['data'][0]['_matchedContentSources'] = [{**source, 'topic': 'pdf', 'direction': 'input'}]
+        with self.assertRaises(TraceQueryServiceError) as caught:
+            self.provider.query_traces(query)
+        self.assertEqual(caught.exception.code, 3035)
+        self.payload.update(data=[])
+        self.payload['meta'].update(topicFilterV1='any:any:pdf', totalItems=0, totalPages=0)
+        with self.assertRaises(TraceQueryServiceError) as caught:
+            self.provider.query_traces(query)
+        self.assertEqual(caught.exception.code, 3035)
+
+    def test_optional_indexes_cannot_bypass_predicate_capability_or_window_limits(self):
+        field = 'attributes.gen_ai.request.model'
+        for features, extra in (
+            ({}, {'content_types': 'mcp'}),
+            ({}, {'filters': {field: 'child'}}),
+            ({'trace_topics_v1': True}, {'content_types': 'pdf', 'content_mode': 'all',
+                                        'to': self.query.query_params['from'] + 31 * 86400000 + 1}),
+            ({'trace_models_v1': True}, {'filters': [{'field': field, 'op': '!=', 'value': 'child'}]}),
+            ({'trace_models_v1': True}, {'filters': {field: ''}}),
+            ({'trace_models_v1': True}, {'filters': {field: '界' * 86}}),
+            ({'trace_models_v1': True}, {'filters': {field: 'child'}, 'content_types': 'mcp'}),
+        ):
+            with self.subTest(extra=extra):
+                self.client._native_performance_capabilities = features
+                query = TraceListQuery(self.space, None, {**self.query.query_params, **extra},
+                                       allow_sensitive_media=True)
+                result, diagnostic = query_read_model(self.provider, query, bounded_summary=True)
+                self.assertIsNone(result)
+                self.assertEqual(diagnostic['state'], 'fallback')
+        self.client.get.assert_not_called()
+
+    def test_leading_minus_takes_precedence_on_filtered_pages(self):
+        self.client._native_performance_capabilities = {'trace_topics_v1': True, 'trace_models_v1': True}
+        self.client.get.return_value = {'supported': False, 'reason': 'fixture'}
+        for predicate in ({'content_types': 'mcp'}, {'filters': {'attributes.gen_ai.request.model': 'child'}}):
+            params = {**self.query.query_params, **predicate, 'orderBy': '-start_time_unix_nano.asc', 'limit': 1}
+            query_read_model(self.provider, TraceListQuery(self.space, None, params), bounded_summary=True)
+            wire = self.client.get.call_args.kwargs['params']
+            self.assertEqual(wire['orderBy'], 'start_time_unix_nano.desc')
+            self.assertNotIn('token_nulls_last', wire)
+
+    def test_topic_projection(self):
+        snapshot = self.snapshot()
+        root = snapshot['spans'][0]
+        root.update(span_id='fa', source_row_revision='17')
+        pdf = '{"files":[{"filename":"private.pdf"}]}'
+        root['attributes']['langfuse.trace.output'] = pdf
+        child = deepcopy(root)
+        child.update(span_id='fb', parent_span_id='fa', source_row_revision='19',
+                     start_time_unix_nano='1790989323000000001')
+        child['attributes'] = {'langfuse.trace.input': pdf}
+        snapshot.update(spans=[root, child], span_count=2)
+
+        def index():
+            return build_projection(snapshot, space_id='space', prices=[], include_topics=True)['row']['_contentIndexV1']
+
+        projected = index()
+        self.assertEqual([(v['topic'], v['spanId'], v['sourceRevision'], v['direction'])
+                          for v in projected['sources'] if v['topic'] == 'pdf'], [('pdf', 'fa', '17', 'output'), ('pdf', 'fb', '19', 'input')])
+        self.assertNotIn('private.pdf', str(projected))
+        child.pop('source_row_revision')
+        self.assertEqual(index()['mask'], -1)
+        child['attributes'] = {'langfuse.trace.input': '[' + 'a' * (4 << 20)}
+        self.assertEqual(index()['mask'], -1)
+        child['attributes'] = {}
+        root['attributes'] = {}
+        self.assertEqual(index(), {'mask': 0, 'sources': [], 'models': []})
+        root['attributes']['gen_ai.request.model'] = 'first'
+        child['attributes']['gen_ai.request.model'] = 'child'
+        self.assertEqual(index()['models'], ['child', 'first'])
+        child['attributes']['gen_ai.request.model'] = 'x' * 256
+        self.assertNotIn('models', index())
+
+    @override_settings(AIVISION_QUERY_MODE='auto')
+    def test_model_predicate_checks_all_observations_and_keeps_root_display(self):
+        model = 'attributes.gen_ai.request.model'
+        params = {**self.query.query_params, 'filters': [{'field': model, 'op': '=', 'value': 'child'}],
+                  'fields': [model]}
+        self.client._native_performance_capabilities = {'trace_models_v1': True}
+        self.payload['meta'].update(windowTotalItems=12, modelFilterV1='child')
+        self.payload['data'][0].update(_observationModelsV1=['fixture', 'child'], span_count=2)
+        query = TraceListQuery(self.space, None, params)
+        result = self.provider.query_traces(query)
+        self.assertEqual(result['data'][0][model], 'fixture')
+        self.assertNotIn('_observationModelsV1', result['data'][0])
+        self.assertEqual(self.client.get.call_args.kwargs['params']['model_filter_v1'], 'child')
+        self.payload['data'][0]['_observationModelsV1'] = ['fixture']
+        with self.assertRaises(TraceQueryServiceError) as caught:
+            self.provider.query_traces(query)
+        self.assertEqual(caught.exception.code, 3035)
+
     def test_verified_page_uses_no_legacy_span_reads_and_keeps_previews(self):
         with override_settings(AIVISION_QUERY_MODE='auto'), patch.object(self.provider, '_query_traces_legacy') as legacy:
             result = self.provider.query_traces(self.query)
@@ -260,6 +370,30 @@ class ReadModelTests(SimpleTestCase):
                 normalized = _normalized_params(params)
                 self.assertTrue(needs_raw_observations(normalized))
                 self.assertEqual(len(window._filtered(normalized)), count)
+        self.client.get.assert_not_called()
+
+    def test_projected_scope_uses_the_same_stamps_as_the_provider(self):
+        for extra in ({'resource.attributes.aivision.agent.id': 'foreign',
+                       'resource.attributes.aivision.space.id': 'other'},
+                      {'resource_attributes': {'aivision.agent.id': 'foreign'}},
+                      {'resource': {'attributes': {'aivision.agent.id': 'foreign'}}}):
+            with self.subTest(extra=extra):
+                snapshot = self.snapshot()
+                span = snapshot['spans'][0]
+                span['payload'] = {**extra, 'resource.attributes.custom': 'retained'}
+                row = build_projection(snapshot, space_id='space', prices=[], include_topics=True)['row']
+                self.assertEqual(row['resource.attributes.aivision.agent.id'], 'agent-a')
+                self.assertEqual(row['resource.attributes.aivision.space.id'], 'space')
+                self.assertEqual(row['resource.attributes.custom'], 'retained')
+
+    def test_missing_and_empty_name_filters_need_the_canonical_value(self):
+        for op, value in [('IS_NULL', None), ('IS_NOT_NULL', None), ('=', ''), ('!=', ''), ('=', None)]:
+            with self.subTest(op=op, value=value):
+                params = {**self.query.query_params, 'filters': [{'field': 'name', 'op': op, 'value': value}]}
+                result, diag = query_read_model(self.provider, TraceListQuery(self.space, None, params),
+                                                bounded_summary=True)
+                self.assertIsNone(result)
+                self.assertEqual(diag['state'], 'fallback')
         self.client.get.assert_not_called()
 
     def test_projector_reuses_canonical_identity_usage_and_full_search(self):

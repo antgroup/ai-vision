@@ -428,11 +428,12 @@ def _contains_chat_message(value, *, native, depth=0):
             or _contains_chat_message(value.get("messages"), native=native, depth=depth + 1))
 
 
-def native_trace_content_types(trace: dict, content: ContentFilter, *, allow_media: bool, sources=None) -> set[str]:
+def native_trace_content_types(trace: dict, content: ContentFilter, *, allow_media: bool, sources=None, by_direction=False) -> set[str]:
     """Classify the recorded I/O and instrumentation available to the Native drawer."""
     # Canonical trace I/O can inherit the root's projected output. Scan the
     # owning spans, including any explicit langfuse.trace.* values on them.
-    return _trace_content_types(trace["observations"], content, allow_media=allow_media, native=True, sources=sources)
+    return _trace_content_types(trace["observations"], content, allow_media=allow_media, native=True, sources=sources,
+                                by_direction=by_direction)
 
 
 def trace_content_types(trace: dict, content: ContentFilter, *, allow_media: bool, langfuse_io: bool = False) -> set[str]:
@@ -442,9 +443,12 @@ def trace_content_types(trace: dict, content: ContentFilter, *, allow_media: boo
     return _trace_content_types(records, content, allow_media=allow_media, langfuse_io=langfuse_io)
 
 
-def _trace_content_types(records, content: ContentFilter, *, allow_media: bool, langfuse_io=False, native=False, sources=None) -> set[str]:
+def _trace_content_types(records, content: ContentFilter, *, allow_media: bool, langfuse_io=False, native=False, sources=None, by_direction=False) -> set[str]:
     directions = ("input", "output") if content.direction == "any" else (content.direction,)
     wanted_media = set(FILE_TYPES.intersection(content.types) if content.types else FILE_TYPES) if allow_media else set()
+    # Projection records the first source for each direction, in traversal
+    # order. A normal query stops after the first match across both directions.
+    remaining = {d: wanted_media.copy() if by_direction else wanted_media for d in directions}
     accepts_operations = not FILE_TYPES.issuperset(content.types)
     detected = set()
     for index, record in enumerate(records):
@@ -461,16 +465,16 @@ def _trace_content_types(records, content: ContentFilter, *, allow_media: bool, 
             detected.update(operations)
             if sources is not None:
                 for topic in operations:
-                    sources.setdefault(topic, (record, None))
+                    sources.setdefault((topic, None) if by_direction else topic, (record, None))
         if wanted_media:
             attributes = attrs if native or langfuse_io else record.get("attributes")
             attributes = attributes if isinstance(attributes, dict) else {}
             for direction in directions:
                 for value in (io_values.get(direction), attributes.get(f"langfuse.trace.{direction}")):
-                    matched = _media_types(value, wanted_media)
+                    matched = _media_types(value, remaining[direction])
                     detected.update(matched)
                     if sources is not None:
                         for topic in matched:
-                            sources.setdefault(topic, (record, direction))
-                    wanted_media.difference_update(matched)
+                            sources.setdefault((topic, direction) if by_direction else topic, (record, direction))
+                    remaining[direction].difference_update(matched)
     return detected

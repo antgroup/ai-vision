@@ -202,14 +202,63 @@ count view, then verifies the complete authorized span count. List and facet
 queries that cannot match any visible content return an empty result after
 validation and scope checks, without reading storage rows.
 
-For broader searches in `auto` mode, ordinary list pages and facets share a
-prepared query. The server binds media visibility to its identity. Background
-workers inspect complete scoped observations and save a summary with one
-locator per matched type. Foreground pages return up to 200 summaries, with
-at most 1,024 preview characters per IO direction. The 64 KiB prepared row
-limit includes the locators. Facet-only responses omit them. A storage service
-without the `prepared_content_sources` capability returns a compatibility
-error through the adapter (`3040`, `capability_unavailable`).
+For broader searches in `auto` mode, a managed projector classifies complete
+Traces once, alongside ordinary summary maintenance. An optional private
+`_contentIndexV1` stores operation and file bits and the first source per
+type and direction in canonical traversal order. It contains no attachment
+values. An independent list of distinct request models includes child Spans.
+Model equality can use this list when there is one nonempty string predicate
+of up to 255 UTF-8 bytes. More than 128 names, non-string values, or a
+supplement exceeding 32 KiB disable that optimization for the affected row.
+
+The list reader first restricts the predicate to visible types. Within one
+database snapshot it checks whole-window coverage, revisions, projection
+context, Agent scope, time boundaries and the required evidence. It applies
+the predicate before counts, facets and pagination. Only matching locators
+for the requested page reach the client. A zero mask proves absence. Missing
+evidence, an inspection limit (mask -1), a Trace crossing the time window or
+a missing storage capability requires the existing preparation path. Older
+v25 summaries remain readable during incremental backfill. The new fields
+do not change preview redaction or require resetting the projection context.
+
+Prepared list pages and facets share an identity bound to media visibility.
+Background workers reuse valid, scoped summaries and inspect complete
+observations for candidates without sufficient evidence. Both paths keep
+the 31-day and 50,000-candidate limits. Foreground pages return up to 200
+summaries, with at most 1,024 preview characters per IO direction. The
+64 KiB prepared row limit includes the locators. Facet-only responses omit
+them. A storage service without the `prepared_content_sources` capability
+returns a compatibility error for prepared content queries through the
+adapter (`3040`, `capability_unavailable`).
+
+On a batch-capable data plane the projector publishes each split source
+batch before loading the next. It finishes the ordinary sources before
+recovering oversized Traces one at a time. Ordinary writes target 8 MiB to
+leave room for encoding. A single large projection can still use the 16 MiB
+transport envelope. The default 192 MiB projection byte budget measures
+decoded HTTP response bytes per scope. Process RSS also includes Python
+objects, encoding buffers and allocator retention, and can exceed this value.
+
+Without usable summaries, file and model filters prefetch up to eight small
+sources at a time under a 16 MiB read budget or a smaller configured worker
+budget. A declined source is recovered separately. A file-only query can
+discard a proven miss before pricing and preview generation. It must still
+read and validate the source. Hits and inconclusive inspections continue
+through normal evaluation. A wide unprojected range can still take seconds.
+
+For prepared queries, the adapter sends `X-AIVision-Prepared-Page` and
+`X-AIVision-Prepared-Limit` on `POST /list-prepare`. These headers do not
+change the query identity. A ready page can be returned in that response
+after a single read snapshot verifies coverage, maintenance generation,
+expiry, source revisions and the complete candidate set. A missing, stale or
+expired job still goes through normal admission and refresh. When the store
+returns only a ready envelope, the adapter fetches `GET /list-page`. Both
+paths validate the same scope, predicates, pagination and bounded summaries.
+
+For up to 1,024 matches and 512 KiB of stored facet JSON, SigNoz counts all
+four dimensions in one pass over the matched facet records. Larger results use
+SQL aggregation. Both paths reject a dimension with 500 or more distinct
+values. Neither reads Span bodies to compute these counts.
 
 A preparing query returns `3039` with a retry delay. File detection inspects
 structured envelopes of up to 4,194,304 characters and traverses up to 20,000

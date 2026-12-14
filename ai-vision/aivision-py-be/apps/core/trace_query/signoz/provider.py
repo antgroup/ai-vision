@@ -28,7 +28,7 @@ from apps.core.services.observation_subject_service import (
     require_default_subject,
 )
 from apps.core.trace_query.config import resolve_configured_agent_product
-from apps.core.trace_query.semantics.observations import io_attribute
+from apps.core.trace_query.semantics.observations import io_attribute, span_resource
 from apps.core.trace_query.native_projection import ProjectedNativeDetail, canonical_trace, io_preview
 from apps.core.trace_query.media_visibility import redact_trace_media
 from apps.core.trace_query.types import (
@@ -867,15 +867,7 @@ class SignozTraceProvider:
             return ProjectedNativeDetail(result, canonical, project_id=str(query.space.uuid), prices=prices)
         return result
 
-    @staticmethod
-    def _span_resource(span):
-        resource = span.get("resource") or {}
-        resource = dict(resource.get("attributes", resource))
-        resource.update(span.get("resource_attributes") or {})
-        for key, value in span.items():
-            if key.startswith("resource.attributes."):
-                resource[key[len("resource.attributes."):]] = value
-        return resource
+    _span_resource = staticmethod(span_resource)
 
     @classmethod
     def _verify_scope(cls, query, spans, *, verify_agent=True):
