@@ -217,12 +217,33 @@ test("a question selecting a failed call resolves its own subject before the pre
     })
   const success = ask("Status of [2]?")
   assert.deepEqual(success.refs, [2])
-  assert.match(ask("What was its latency?", success).text, /4\.00s/)
+  for (const followUp of [
+    "What was its latency?",
+    "What error did it report?",
+    "Which status did it report?",
+    "Did it fail, and what was its latency?",
+    "它失败了吗？",
+    "そのツールは失敗しましたか？",
+  ]) {
+    const result = ask(followUp, success)
+    assert.deepEqual(result.refs, [2], followUp)
+    assert.match(result.text, /4\.00s/)
+  }
   for (const question of [
     "Which tool failed and what was its latency?",
+    "Which of the tools failed and what was its latency?",
+    "What one of the available tools failed and how long did it take?",
+    "Which one failed and what was its latency?",
+    "Which failed and how long did it take?",
+    "Identify the failed tool and give its latency.",
+    "The failed tool — what was its latency?",
     "Which tool failed and how long did it take?",
     "哪个工具失败了？它的延迟是多少？",
+    "哪几个工具失败了？它们的延迟是多少？",
+    "哪一个工具失败了？它用了多久？",
     "どのツールが失敗し、その呼び出しの所要時間は？",
+    "失敗したツールはどちらですか？その呼び出しの所要時間は？",
+    "どれが失敗しましたか？それに何秒かかりましたか？",
   ]) {
     for (const previous of [success, undefined]) {
       const result = ask(question, previous)
@@ -231,7 +252,12 @@ test("a question selecting a failed call resolves its own subject before the pre
       assert.equal(result.supported, true)
     }
   }
-  const question = "Which tool failed and what was its latency?"
+  assert.deepEqual(
+    ask("Which of the tools failed and what was its latency? [2]", success)
+      .refs,
+    [2]
+  )
+  const question = "Which of the tools failed and what was its latency?"
   for (const [failures, refs, supported] of [
     [[], [], true],
     [[{ ...rows[2], durationMs: null }], [3], false],

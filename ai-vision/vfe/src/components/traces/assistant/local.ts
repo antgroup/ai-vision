@@ -1,6 +1,7 @@
 import { formatDurationMs } from "../../traces-otel/format.ts"
 import {
   asksForLatency,
+  errorTerms,
   localTopic,
   matchesCallType,
   millisecondTerms,
@@ -105,6 +106,28 @@ function localAnswer(
   }
 }
 
+// "Its" can refer to a call selected earlier in this question. Look for a
+// subject before the pronoun, leaving "What error did it report?" as a follow-up.
+function pronounTarget(question: string) {
+  const pronoun =
+    /它|这次调用|这一轮|这条记录|\bits?\b|\bthat (?:call|tool|model|turn|span)\b|その(?:呼び出し|ターン|ツール|モデル)|それ(?!ぞれ)/i.exec(
+      question
+    )
+  if (!pronoun) return
+  const subject = question.slice(0, pronoun.index)
+  const record =
+    /\b(?:tools?|models?|llms?|calls?|spans?|steps?|records?|traces?|turns?)\b|工具|模型|调用|记录|ツール|モデル|呼び出し|ターン/i.test(
+      subject
+    )
+  const selection =
+    /哪|どの|どれ|どちら|いずれ|何番目/.test(subject) ||
+    (/\b(?:which|what)\b/i.test(subject) &&
+      (record || /\b(?:ones?|failed|fails?)\b/i.test(subject)))
+  return selection || (record && errorTerms.test(subject))
+    ? "current"
+    : "previous"
+}
+
 // Only resolve a follow-up to an unambiguous citation in this snapshot.
 // Ref numbers are local positions, never a database key or a span id.
 export function answerLocally({
@@ -145,27 +168,17 @@ export function answerLocally({
   if (!suggestion) {
     const explicit = requestedRefs(question, scope)
     const asksStatus = /状态|status|状態/i.test(question)
-    const pronoun =
-      /它|这次调用|这一轮|这条记录|\bits?\b|\bthat (call|turn|span)\b|その呼び出し|そのターン/i.exec(
-        question
-      )
-    // In "Which tool failed and what was its latency?", "its" belongs to
-    // this question. Keep the current failure list if no single call matches.
-    const selectsRecord =
-      pronoun &&
-      /\b(?:which|what)\s+(?:[\w-]+\s+)?(?:tool|model|llm|call|span|step|record|trace|turn)s?\b|哪[些个条次轮步一]|どの|どれ/i.test(
-        question.slice(0, pronoun.index)
-      )
+    const target = pronounTarget(question)
+    // With zero or multiple matches, keep the current failure list.
     const selected =
-      selectsRecord && topic === "errors" && stats.errors.length === 1
+      target === "current" && topic === "errors" && stats.errors.length === 1
         ? stats.errors[0]
         : undefined
     if (explicit.size > 1) return missing("singleRecord")
     if (
       explicit.size ||
       selected ||
-      (pronoun &&
-        !selectsRecord &&
+      (target === "previous" &&
         (metric || asksStatus || topic === "skills" || topic === "media"))
     ) {
       if (

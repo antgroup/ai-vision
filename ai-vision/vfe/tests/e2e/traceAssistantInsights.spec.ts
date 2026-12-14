@@ -120,7 +120,7 @@ test("a new failure question replaces the prior citation and charts known error 
   const evidence = panel.getByTestId("trace-evidence")
   await ask("Status of [2]?")
   await expect(evidence).toContainText("cache.lookup")
-  await ask("Which tool failed and what was its latency?")
+  await ask("Which of the tools failed and what was its latency?")
   await expect(evidence.nth(1)).toContainText(/\[3\].*github\.search.*2\.00s/)
   await ask("根调用正常，哪些工具报错了？")
   await expect(evidence.nth(2)).toContainText("[3]")
