@@ -18,9 +18,11 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 )
 
 from apps.core.trace_query.semantics.observations import (
+    io_attribute,
     project_native_trace,
     timestamp_ns,
 )
+from apps.core.trace_query.semantics.sdk_metadata import langfuse_metadata_is_json
 from apps.core.trace_query.semantics.usage import FIELDS as USAGE_FIELDS
 
 from .contracts import (
@@ -148,6 +150,56 @@ def _maybe_json(value: Any) -> Any:
         except (TypeError, ValueError):
             return value
     return value
+
+
+def _normalize_optional_session_id(value: Any) -> str | None:
+    """Normalize empty-string ClickHouse/SigNoz session columns to None."""
+    if value is None:
+        return None
+    text = str(value)
+    return text if text != "" else None
+
+
+def _canonical_io_field(
+    attrs: Mapping[str, Any], attr_key: str | None
+) -> dict[str, Any]:
+    """Canonicalize an I/O attribute preserving field presence and JSON typing."""
+    if attr_key is None or attr_key not in attrs or attrs[attr_key] is None:
+        return {"present": False}
+    raw = attrs[attr_key]
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            return {"present": True, "kind": "string", "value": raw}
+        return {"present": True, "kind": "json", "value": parsed}
+    return {"present": True, "kind": "value", "value": raw}
+
+
+def _canonical_metadata_field(
+    attrs: Mapping[str, Any], prefix: str
+) -> dict[str, Any]:
+    """Canonicalize metadata preserving non-dict values (arrays, scalars) and presence."""
+    decode = langfuse_metadata_is_json(attrs) is not False
+    dotted = {
+        key[len(prefix) + 1 :]: (_maybe_json(value) if decode else value)
+        for key, value in attrs.items()
+        if key.startswith(prefix + ".")
+    }
+    has_base = prefix in attrs and attrs[prefix] is not None
+    if not has_base and not dotted:
+        return {"present": False}
+    if not has_base:
+        return {"present": True, "value": dotted}
+    raw_base = attrs[prefix]
+    base = _maybe_json(raw_base) if decode else raw_base
+    if isinstance(base, Mapping):
+        merged = dict(base)
+        merged.update(dotted)
+        return {"present": True, "value": merged}
+    if dotted:
+        return {"present": True, "value": base, "entries": dotted}
+    return {"present": True, "value": base}
 
 
 def _normalize_otel_status(status: Any) -> dict[str, Any]:
@@ -281,16 +333,16 @@ def canonicalize_projected_observation(obs: Mapping[str, Any]) -> dict[str, Any]
         "provider": obs.get("provider"),
         "billingMode": attrs.get("aivision.billing.mode"),
         "modelParameters": obs.get("modelParameters"),
-        "input": obs.get("input"),
-        "output": obs.get("output"),
-        "metadata": dict(obs.get("metadata") or {}),
-        "traceMetadata": dict(obs.get("traceMetadata") or {}),
+        "input": _canonical_io_field(attrs, io_attribute(attrs, "input")),
+        "output": _canonical_io_field(attrs, io_attribute(attrs, "output")),
+        "metadata": _canonical_metadata_field(attrs, "langfuse.observation.metadata"),
+        "traceMetadata": _canonical_metadata_field(attrs, "langfuse.trace.metadata"),
         "version": obs.get("version"),
         "level": obs.get("level"),
         "statusMessage": obs.get("statusMessage"),
         "otelStatus": _normalize_otel_status(obs.get("otelStatus")),
         "environment": obs.get("environment"),
-        "sessionId": obs.get("sessionId"),
+        "sessionId": _normalize_optional_session_id(obs.get("sessionId")),
         "userId": obs.get("userId"),
         "tags": list(obs.get("tags") or []),
         "release": obs.get("release"),
@@ -305,14 +357,12 @@ def canonicalize_projected_observation(obs: Mapping[str, Any]) -> dict[str, Any]
         ),
         "reportedCost": _extract_reported_cost(usage),
         "provenance": _extract_provenance(attrs, resource_attrs),
+        "traceInput": _canonical_io_field(attrs, "langfuse.trace.input"),
+        "traceOutput": _canonical_io_field(attrs, "langfuse.trace.output"),
     }
 
     if "langfuse.trace.name" in attrs:
         canonical["traceName"] = attrs["langfuse.trace.name"]
-    if "langfuse.trace.input" in attrs:
-        canonical["traceInput"] = _maybe_json(attrs["langfuse.trace.input"])
-    if "langfuse.trace.output" in attrs:
-        canonical["traceOutput"] = _maybe_json(attrs["langfuse.trace.output"])
 
     return canonical
 
@@ -384,9 +434,7 @@ def build_verification_expectation_from_detail(
     mapped_trace_id = str(projected["id"])
     root_span_id = str(projected["rootObservationId"])
     root_selection_reason = str(projected["rootSelectionReason"])
-    mapped_session_id = projected.get("sessionId")
-    if mapped_session_id is not None:
-        mapped_session_id = str(mapped_session_id)
+    mapped_session_id = _normalize_optional_session_id(projected.get("sessionId"))
 
     usage = projected.get("usage") or {}
     coverage = projected.get("coverage") or {}

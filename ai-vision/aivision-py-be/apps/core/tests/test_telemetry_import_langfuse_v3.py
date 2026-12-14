@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from django.test import SimpleTestCase, TestCase, override_settings
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
@@ -53,6 +56,7 @@ from apps.core.telemetry_import.fixtures.langfuse_v3_sample import (
     SECONDARY_WINDOW_TO,
     build_expected_manifest,
     build_langfuse_v3_sample_dataset,
+    seed_langfuse_v3_instance,
 )
 from apps.core.telemetry_import.fixtures.langfuse_v3_server import (
     FaultRule,
@@ -925,6 +929,534 @@ class LangfuseV3ExtractionAndMappingTests(SimpleTestCase):
         self.assertEqual(by_trace["trace-zero-observations"]["observation_count"], 0)
         by_session = {row["source_session_id"]: row for row in manifest_a["sessions"]}
         self.assertEqual(by_session["sess-high-token-01"]["known_total_tokens"], 11500)
+
+
+class _ScriptedHttpServer:
+    """Minimal real HTTP server for scripted pagination and ingestion responses."""
+
+    def __init__(self, responder: Any) -> None:
+        self._responder = responder
+        self.requests: list[dict[str, Any]] = []
+        self._lock = threading.Lock()
+        server_ref = self
+
+        class _Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format: str, *args: Any) -> None:
+                return
+
+            def _handle(self, method: str) -> None:
+                parsed = urlsplit(self.path)
+                query = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                length = int(self.headers.get("Content-Length") or "0")
+                raw_body = self.rfile.read(length) if length > 0 else b""
+                with server_ref._lock:
+                    server_ref.requests.append(
+                        {"method": method, "path": parsed.path, "query": query}
+                    )
+                    call_index = len(server_ref.requests)
+                status, payload = server_ref._responder(
+                    method, parsed.path, query, raw_body, call_index
+                )
+                body = (
+                    payload.encode("utf-8")
+                    if isinstance(payload, str)
+                    else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                )
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self) -> None:
+                self._handle("GET")
+
+            def do_POST(self) -> None:
+                self._handle("POST")
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self._thread: threading.Thread | None = None
+
+    @property
+    def base_url(self) -> str:
+        host, port = self._server.server_address
+        return f"http://{host}:{port}"
+
+    def __enter__(self) -> _ScriptedHttpServer:
+        self._thread = threading.Thread(
+            target=self._server.serve_forever,
+            kwargs={"poll_interval": 0.05},
+            daemon=True,
+        )
+        self._thread.start()
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        if self._thread is not None:
+            self._thread.join(timeout=5.0)
+
+
+def _make_scripted_context(
+    base_url: str,
+    *,
+    source_config: dict[str, Any] | None = None,
+    max_verification_spans: int = 2000,
+) -> AdapterContext:
+    clock = _FakeClock()
+    client = create_source_http_client(
+        "langfuse",
+        allowed_hosts=["http://127.0.0.1"],
+    )
+    return AdapterContext(
+        source_type="langfuse",
+        source_host=base_url,
+        http_client=client,
+        credentials={
+            "host": base_url,
+            "public_key": "pk-test",
+            "secret_key": "sk-test",
+        },
+        source_config=dict(source_config or {}),
+        rate_limit_rps=1000.0,
+        project_id="space-test-uuid",
+        build_version="0.8.0-test",
+        max_verification_spans=max_verification_spans,
+        clock=clock.clock,
+        sleeper=clock.sleep,
+        rng=lambda: 0.5,
+    )
+
+
+def _obs_row(obs_id: str, trace_id: str, start: str = "2026-11-10T01:00:00.000Z") -> dict[str, Any]:
+    return {
+        "id": obs_id,
+        "traceId": trace_id,
+        "type": "SPAN",
+        "name": f"span-{obs_id}",
+        "startTime": start,
+        "endTime": "2026-11-10T01:00:01.000Z",
+    }
+
+
+def _trace_row(trace_id: str, ts: str = "2026-11-10T01:00:00.000Z") -> dict[str, Any]:
+    return {
+        "id": trace_id,
+        "timestamp": ts,
+        "name": f"trace-{trace_id}",
+    }
+
+
+class LangfusePaginationDigestAndSeedRegressionTests(SimpleTestCase):
+    def setUp(self) -> None:
+        self.adapter = LangfuseImportAdapter()
+
+    def _mapper(self, base_url: str) -> TelemetryIdMapper:
+        ns = SourceNamespace(
+            source_type="langfuse",
+            canonical_source_origin=canonicalize_source_origin(base_url),
+            source_project_id="proj-regress",
+            target_agent_uuid=DEFAULT_AGENT_UUID,
+        )
+        return TelemetryIdMapper(ns)
+
+    def test_incomplete_observation_pagination_missing_total_items_raises(self) -> None:
+        """Duplicate rows across pages returning 3 distinct spans when totalItems=4 must fail."""
+        pages = {
+            1: [_obs_row("a", "tr-dup"), _obs_row("b", "tr-dup")],
+            2: [_obs_row("b", "tr-dup"), _obs_row("d", "tr-dup")],
+        }
+
+        def responder(method, path, query, raw_body, idx):
+            if path == "/api/public/observations":
+                page = int(query["page"])
+                return 200, {
+                    "data": pages.get(page, []),
+                    "meta": {"page": page, "limit": 2, "totalItems": 4, "totalPages": 2},
+                }
+            return 404, {"error": "not found"}
+
+        with _ScriptedHttpServer(responder) as server:
+            ctx = _make_scripted_context(
+                server.base_url,
+                source_config={"initial_page_limit": 2, "max_retries": 2},
+            )
+            with self.assertRaises(SourceFetchError) as err:
+                self.adapter.fetch_and_build_trace(
+                    ctx,
+                    "tr-dup",
+                    (PRIMARY_WINDOW_FROM, PRIMARY_WINDOW_TO),
+                    self._mapper(server.base_url),
+                    trace_data=_trace_row("tr-dup"),
+                )
+            self.assertIn("meta.totalItems=4", str(err.exception))
+            # Bounded retry: initial pass (2 calls) + 1 zero-progress retry pass (2 calls)
+            self.assertLessEqual(len(server.requests), 4)
+
+    def test_empty_first_page_with_nonzero_total_pages_raises_and_never_classifies_empty(self) -> None:
+        """Empty page 1 with totalPages=3 must raise SourceFetchError, not trace_without_observations."""
+
+        def responder(method, path, query, raw_body, idx):
+            if path == "/api/public/observations":
+                return 200, {
+                    "data": [],
+                    "meta": {"page": 1, "limit": 100, "totalItems": 0, "totalPages": 3},
+                }
+            return 404, {"error": "not found"}
+
+        with _ScriptedHttpServer(responder) as server:
+            ctx = _make_scripted_context(
+                server.base_url,
+                source_config={"max_retries": 2},
+            )
+            with self.assertRaises(SourceFetchError):
+                self.adapter.fetch_and_build_trace(
+                    ctx,
+                    "tr-empty-contradict",
+                    (PRIMARY_WINDOW_FROM, PRIMARY_WINDOW_TO),
+                    self._mapper(server.base_url),
+                    trace_data=_trace_row("tr-empty-contradict"),
+                )
+            self.assertEqual(len(server.requests), 3)
+
+    def test_genuinely_empty_observations_with_total_pages_zero_or_one_still_classifies(self) -> None:
+        for total_pages in (0, 1):
+            with self.subTest(total_pages=total_pages):
+                def responder(method, path, query, raw_body, idx, tp=total_pages):
+                    return 200, {
+                        "data": [],
+                        "meta": {"page": 1, "limit": 100, "totalItems": 0, "totalPages": tp},
+                    }
+
+                with _ScriptedHttpServer(responder) as server:
+                    ctx = _make_scripted_context(server.base_url)
+                    built = self.adapter.fetch_and_build_trace(
+                        ctx,
+                        "tr-genuinely-empty",
+                        (PRIMARY_WINDOW_FROM, PRIMARY_WINDOW_TO),
+                        self._mapper(server.base_url),
+                        trace_data=_trace_row("tr-genuinely-empty"),
+                    )
+                    self.assertEqual(built.completeness, "trace_without_observations")
+                    self.assertEqual(built.source_observation_count, 0)
+
+    def test_short_non_final_page_advances_without_stalling_in_observations_and_discovery(self) -> None:
+        """limit=100 returning 1 row on page 1 with totalPages=2 must advance to page 2."""
+
+        def responder(method, path, query, raw_body, idx):
+            page = int(query["page"])
+            if path == "/api/public/observations":
+                row = _obs_row(f"obs-{page}", "tr-short")
+                return 200, {
+                    "data": [row],
+                    "meta": {"page": page, "limit": 100, "totalItems": 2, "totalPages": 2},
+                }
+            if path == "/api/public/traces":
+                row = _trace_row(f"tr-short-{page}")
+                return 200, {
+                    "data": [row],
+                    "meta": {"page": page, "limit": 100, "totalItems": 2, "totalPages": 2},
+                }
+            return 404, {"error": "not found"}
+
+        with _ScriptedHttpServer(responder) as server:
+            ctx = _make_scripted_context(server.base_url)
+            built = self.adapter.fetch_and_build_trace(
+                ctx,
+                "tr-short",
+                (PRIMARY_WINDOW_FROM, PRIMARY_WINDOW_TO),
+                self._mapper(server.base_url),
+                trace_data=_trace_row("tr-short"),
+            )
+            self.assertEqual(built.completeness, "complete")
+            self.assertEqual(built.source_observation_count, 2)
+            obs_pages = [
+                int(req["query"]["page"])
+                for req in server.requests
+                if req["path"] == "/api/public/observations"
+            ]
+            self.assertEqual(obs_pages, [1, 2])
+
+            page1 = self.adapter.discover_stage(
+                ctx, PRIMARY_WINDOW_FROM, PRIMARY_WINDOW_TO
+            )
+            self.assertEqual(page1.source_trace_ids, ("tr-short-1",))
+            self.assertIsNotNone(page1.next_cursor)
+            page2 = self.adapter.discover_stage(
+                ctx, PRIMARY_WINDOW_FROM, PRIMARY_WINDOW_TO, cursor=page1.next_cursor
+            )
+            self.assertEqual(page2.source_trace_ids, ("tr-short-2",))
+            self.assertIsNone(page2.next_cursor)
+            disc_pages = [
+                int(req["query"]["page"])
+                for req in server.requests
+                if req["path"] == "/api/public/traces"
+            ]
+            self.assertEqual(disc_pages, [1, 2])
+
+    def test_discover_stage_empty_intermediate_page_raises_instead_of_truncating(self) -> None:
+        def responder(method, path, query, raw_body, idx):
+            page = int(query["page"])
+            if page == 1:
+                return 200, {
+                    "data": [_trace_row("tr-p1")],
+                    "meta": {"page": 1, "limit": 1, "totalItems": 3, "totalPages": 3},
+                }
+            return 200, {
+                "data": [],
+                "meta": {"page": page, "limit": 1, "totalItems": 3, "totalPages": 3},
+            }
+
+        with _ScriptedHttpServer(responder) as server:
+            ctx = _make_scripted_context(
+                server.base_url,
+                source_config={"initial_page_limit": 1, "max_retries": 1},
+            )
+            first = self.adapter.discover_stage(
+                ctx, PRIMARY_WINDOW_FROM, PRIMARY_WINDOW_TO
+            )
+            self.assertIsNotNone(first.next_cursor)
+            with self.assertRaises(SourceFetchError):
+                self.adapter.discover_stage(
+                    ctx,
+                    PRIMARY_WINDOW_FROM,
+                    PRIMARY_WINDOW_TO,
+                    cursor=first.next_cursor,
+                )
+
+    def test_observations_pagination_aborts_early_when_exceeding_max_verification_spans(self) -> None:
+        """A 10,000-span trace must abort right after exceeding max_verification_spans, not fetch all 100 pages."""
+        total_items = 10_000
+
+        def responder(method, path, query, raw_body, idx):
+            page = int(query["page"])
+            limit = int(query["limit"])
+            start = (page - 1) * limit
+            rows = [
+                _obs_row(f"obs-{i:05d}", "tr-huge")
+                for i in range(start, min(start + limit, total_items))
+            ]
+            return 200, {
+                "data": rows,
+                "meta": {
+                    "page": page,
+                    "limit": limit,
+                    "totalItems": total_items,
+                    "totalPages": 100,
+                },
+            }
+
+        with _ScriptedHttpServer(responder) as server:
+            ctx = _make_scripted_context(
+                server.base_url,
+                max_verification_spans=250,
+            )
+            with self.assertRaises(VerificationLimitExceededError):
+                self.adapter.fetch_and_build_trace(
+                    ctx,
+                    "tr-huge",
+                    (PRIMARY_WINDOW_FROM, PRIMARY_WINDOW_TO),
+                    self._mapper(server.base_url),
+                    trace_data=_trace_row("tr-huge"),
+                )
+            # 3 pages (300 spans > 250) instead of all 100 pages
+            self.assertEqual(len(server.requests), 3)
+
+    def test_digest_detects_non_dict_metadata_and_literal_null_io_presence(self) -> None:
+        """Array/scalar metadata changes and missing vs literal 'null' I/O must alter span digests."""
+        mapper = self._mapper("https://langfuse.example.internal")
+
+        def build_exp(obs_patch: dict[str, Any], trace_patch: dict[str, Any] | None = None) -> VerificationExpectation:
+            trace = _trace_row("tr-digest")
+            if trace_patch:
+                trace.update(trace_patch)
+            obs = _obs_row("obs-1", "tr-digest")
+            obs.update(obs_patch)
+
+            def responder(method, path, query, raw_body, idx):
+                return 200, {
+                    "data": [obs],
+                    "meta": {"page": 1, "limit": 100, "totalItems": 1, "totalPages": 1},
+                }
+
+            with _ScriptedHttpServer(responder) as server:
+                ctx = _make_scripted_context(server.base_url)
+                built = self.adapter.fetch_and_build_trace(
+                    ctx,
+                    "tr-digest",
+                    (PRIMARY_WINDOW_FROM, PRIMARY_WINDOW_TO),
+                    mapper,
+                    trace_data=trace,
+                )
+                assert built.expectation is not None
+                return built.expectation
+
+        # 1. Non-dict observation metadata: reordered array & scalar changes
+        exp_arr_ab = build_exp({"metadata": ["a", "b"]})
+        exp_arr_ba = build_exp({"metadata": ["b", "a"]})
+        exp_scalar_1 = build_exp({"metadata": "scalar-v1"})
+        exp_scalar_2 = build_exp({"metadata": "scalar-v2"})
+        exp_no_meta = build_exp({})
+        self.assertEqual(
+            len({
+                exp_arr_ab.payload_digest,
+                exp_arr_ba.payload_digest,
+                exp_scalar_1.payload_digest,
+                exp_scalar_2.payload_digest,
+                exp_no_meta.payload_digest,
+            }),
+            5,
+        )
+
+        # 2. Non-dict trace metadata: reordered array & scalar changes
+        exp_t_ab = build_exp({}, {"metadata": ["x", "y"]})
+        exp_t_ba = build_exp({}, {"metadata": ["y", "x"]})
+        exp_t_scalar = build_exp({}, {"metadata": "trace-scalar"})
+        self.assertEqual(
+            len({
+                exp_t_ab.payload_digest,
+                exp_t_ba.payload_digest,
+                exp_t_scalar.payload_digest,
+                exp_no_meta.payload_digest,
+            }),
+            4,
+        )
+
+        # 3. Missing observation input/output vs literal "null" vs empty string ""
+        exp_missing_io = build_exp({})
+        exp_literal_null_in = build_exp({"input": "null"})
+        exp_empty_str_in = build_exp({"input": ""})
+        exp_literal_null_out = build_exp({"output": "null"})
+        self.assertEqual(
+            len({
+                exp_missing_io.payload_digest,
+                exp_literal_null_in.payload_digest,
+                exp_empty_str_in.payload_digest,
+                exp_literal_null_out.payload_digest,
+            }),
+            4,
+        )
+
+        # 4. Missing trace input vs literal "null"
+        exp_trace_null_in = build_exp({}, {"input": "null"})
+        self.assertNotEqual(exp_missing_io.payload_digest, exp_trace_null_in.payload_digest)
+
+    def test_empty_signoz_session_id_column_matches_missing_session_expectation(self) -> None:
+        """SigNoz readback rows with `session_id=''` must match write-side None session."""
+        alpha, _beta = build_langfuse_v3_sample_dataset()
+        with LocalLangfuseV3Server([alpha]) as server:
+            ctx = _make_context(
+                server,
+                public_key=alpha.public_key,
+                secret_key=alpha.secret_key,
+            )
+            mapper = self._mapper(server.base_url)
+            for trace_id in ("trace-missing-parent", "trace-degraded-timing"):
+                with self.subTest(trace_id=trace_id):
+                    built = self.adapter.fetch_and_build_trace(
+                        ctx,
+                        trace_id,
+                        (PRIMARY_WINDOW_FROM, PRIMARY_WINDOW_TO),
+                        mapper,
+                    )
+                    assert built.expectation is not None
+                    assert built.normalized_otlp_bytes is not None
+                    self.assertIsNone(built.expectation.mapped_session_id)
+
+                    detail = otlp_bytes_to_trace_detail(built.normalized_otlp_bytes)
+                    for span in detail["spans"]:
+                        span["session_id"] = ""
+
+                    readback_exp = build_verification_expectation_from_detail(
+                        detail, project_id="space-test-uuid"
+                    )
+                    self.assertIsNone(readback_exp.mapped_session_id)
+                    self.assertEqual(
+                        readback_exp.span_digests, built.expectation.span_digests
+                    )
+                    self.assertEqual(
+                        readback_exp.payload_digest, built.expectation.payload_digest
+                    )
+
+    def test_seed_langfuse_v3_instance_fails_on_207_errors_and_confirms_successes(self) -> None:
+        """HTTP 207 with per-event errors or missing successes must raise, not return success."""
+
+        def make_responder(mode: str):
+            def responder(method, path, query, raw_body, idx):
+                if path == "/api/public/projects":
+                    return 200, {"data": [{"id": "proj-seed-1", "name": "Seed"}]}
+                if path == "/api/public/ingestion":
+                    payload = json.loads(raw_body.decode("utf-8"))
+                    batch = payload["batch"]
+                    if mode == "errors":
+                        return 207, {
+                            "successes": [],
+                            "errors": [
+                                {
+                                    "id": "evt-obs-1",
+                                    "status": 400,
+                                    "message": "Invalid observation body",
+                                }
+                            ],
+                        }
+                    if mode == "missing_success":
+                        return 207, {
+                            "successes": [
+                                {"id": ev["id"], "status": 201}
+                                for ev in batch[:-1]
+                            ],
+                            "errors": [],
+                        }
+                    return 207, {
+                        "successes": [
+                            {"id": ev["id"], "status": 201}
+                            for ev in batch
+                        ],
+                        "errors": [],
+                    }
+                return 404, {"error": "not found"}
+
+            return responder
+
+        with _ScriptedHttpServer(make_responder("errors")) as server:
+            with self.assertRaises(RuntimeError) as err:
+                seed_langfuse_v3_instance(
+                    host=server.base_url,
+                    public_key="pk-seed",
+                    secret_key="sk-seed",
+                )
+            self.assertIn("evt-obs-1", str(err.exception))
+
+        with _ScriptedHttpServer(make_responder("missing_success")) as server:
+            with self.assertRaises(RuntimeError) as err:
+                seed_langfuse_v3_instance(
+                    host=server.base_url,
+                    public_key="pk-seed",
+                    secret_key="sk-seed",
+                )
+            self.assertIn("omitted", str(err.exception))
+
+        with _ScriptedHttpServer(make_responder("ok")) as server:
+            result = seed_langfuse_v3_instance(
+                host=server.base_url,
+                public_key="pk-seed",
+                secret_key="sk-seed",
+            )
+            self.assertEqual(result["ingestion"]["status"], 207)
+            self.assertEqual(result["ingestion"]["error_count"], 0)
+            self.assertEqual(
+                result["ingestion"]["accepted_events"],
+                result["ingestion"]["submitted_events"],
+            )
+            self.assertGreater(result["ingestion"]["accepted_events"], 0)
+            self.assertEqual(
+                result["expected_manifest"]["namespace"]["source_project_id"],
+                "proj-seed-1",
+            )
 
 
 class LangfuseCredentialResolutionDbTests(TestCase):
