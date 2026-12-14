@@ -1,8 +1,8 @@
 {
   "product_version": "0.7.1",
   "signoz": {
-    "image": "ghcr.io/ob-labs/signoz-ob@sha256:857eecd10e6ee725f10b2e3db5328c770415661b4e50b05774896d797c60af9c",
-    "source_sha": "541454b1892598a60fb468052d94271f2ff9b2f5",
-    "build_run": "https://github.com/ob-labs/signoz/actions/runs/48700693041/attempts/1"
+    "image": "ghcr.io/ob-labs/signoz-ob@sha256:3d47ae7aaf6295240e26b350121feb4adfcb823fadc75bac0fbb7eadafcd8a2e",
+    "source_sha": "13f9d3a7125e019f4caf3ddc903ac0888a3023f9",
+    "build_run": "https://github.com/ob-labs/signoz/actions/runs/49242960549/attempts/1"
   }
 }
