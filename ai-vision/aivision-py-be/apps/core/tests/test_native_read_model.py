@@ -17,6 +17,8 @@ from apps.core.trace_query.types import TraceListQuery, TraceQueryServiceError
 
 class ReadModelTests(SimpleTestCase):
     def setUp(self):
+        from apps.core.trace_query.signoz.query_control import forget_agent_trace_list_scope
+        forget_agent_trace_list_scope()
         self.provider = SignozTraceProvider()
         self.space = SimpleNamespace(uuid='space', type=2)
         self.query = TraceListQuery(self.space, None, {'agent_uuid': 'agent-a', 'agent_product': 'public-product',
@@ -70,6 +72,51 @@ class ReadModelTests(SimpleTestCase):
         self.assertEqual(self.client.get.call_args.kwargs['params']['purpose'], AGENT_TRACE_LIST_PURPOSE)
 
     @override_settings(AIVISION_QUERY_MODE='auto')
+    def test_rejected_scope_is_not_reprobed_on_every_request(self):
+        """A backend that refuses the scope must not cost a round trip per request."""
+        from apps.core.trace_query.native_query import AGENT_TRACE_LIST_PURPOSE
+        from apps.core.trace_query.signoz import query_control
+
+        query = TraceListQuery(self.space, None, {
+            **self.query.query_params, 'purpose': AGENT_TRACE_LIST_PURPOSE,
+        })
+        self.payload['meta'].update(purpose=AGENT_TRACE_LIST_PURPOSE, totalItems=1, totalPages=1)
+
+        def storage(path, *, params):
+            if 'purpose' in params:
+                return {'supported': False, 'reason': 'unsupported_parameter:purpose'}
+            return self.payload
+
+        self.client.get.side_effect = storage
+        self.provider.query_traces(query)
+        first = len(self.client.get.call_args_list)
+        self.assertEqual(first, 2)  # one rejected probe, one unscoped read
+
+        self.client.get.reset_mock()
+        self.provider.query_traces(query)
+        sent = [call.kwargs['params'] for call in self.client.get.call_args_list]
+        self.assertEqual(len(sent), 1)
+        self.assertNotIn('purpose', sent[0])
+
+        # The independent facet request shares the memo.
+        from apps.core.trace_query.signoz.provider import SignozTraceProvider
+        self.assertTrue(SignozTraceProvider.list_facets is not None)
+        self.assertFalse(query_control.agent_trace_list_scope_active(self.space, query.agent_product))
+
+        # The interval is bounded, so an upgraded backend is picked up without
+        # a restart: the memory expires on its own.
+        ttl = query_control.AGENT_TRACE_LIST_SCOPE_TTL_SECONDS
+        query_control.remember_agent_trace_list_scope_unsupported(self.space, 'probe', now=100.0)
+        self.assertFalse(query_control.agent_trace_list_scope_active(self.space, 'probe', now=100.0 + ttl - 1))
+        self.assertTrue(query_control.agent_trace_list_scope_active(self.space, 'probe', now=100.0 + ttl + 1))
+
+        # An explicit re-probe sends the scope again.
+        query_control.forget_agent_trace_list_scope()
+        self.client.get.reset_mock()
+        self.provider.query_traces(query)
+        self.assertEqual(len(self.client.get.call_args_list), 2)
+
+    @override_settings(AIVISION_QUERY_MODE='auto')
     def test_old_signoz_preserves_indexed_trace_pages_and_facets(self):
         query = TraceListQuery(self.space, None, {
             **self.query.query_params, 'purpose': AGENT_TRACE_LIST_PURPOSE, 'page': 100, 'limit': 1,
@@ -93,10 +140,13 @@ class ReadModelTests(SimpleTestCase):
         self.assertEqual(facets['data']['env'], payload['facets']['env'])
         self.assertEqual(facets['meta']['totalItems'], total)
         sent = [call.kwargs['params'] for call in self.client.get.call_args_list]
-        self.assertEqual(len(sent), 4)
-        for scoped, retried in (sent[:2], sent[2:]):
-            self.assertEqual(scoped['purpose'], AGENT_TRACE_LIST_PURPOSE)
-            self.assertEqual(retried, {key: value for key, value in scoped.items() if key != 'purpose'})
+        # The list probes once and repeats unscoped; the facet request reuses the
+        # memo instead of paying for a second rejection in the same process.
+        self.assertEqual(len(sent), 3)
+        self.assertEqual(sent[0]['purpose'], AGENT_TRACE_LIST_PURPOSE)
+        self.assertEqual(sent[1], {key: value for key, value in sent[0].items() if key != 'purpose'})
+        self.assertNotIn('purpose', sent[2])
+        self.assertEqual(sent[2]['page'], 1)
 
     def test_projection_requires_and_preserves_shared_maintenance_generation(self):
         snapshot = self.snapshot()

@@ -1,4 +1,6 @@
 """One reader emergency control, shared by Trace, Session and facets."""
+import threading
+import time
 from dataclasses import replace
 
 from django.conf import settings
@@ -41,3 +43,38 @@ def without_agent_trace_list_purpose(query):
     params = dict(query.query_params)
     params.pop("purpose")
     return replace(query, query_params=params)
+
+# A backend either supports the optional list scope or it does not; probing it
+# on every request would charge every list and facet read one rejected round
+# trip for as long as the pinned image lacks the parameter. Remember the answer
+# briefly so the cost is paid once per interval instead of once per request.
+AGENT_TRACE_LIST_SCOPE_TTL_SECONDS = 120.0
+
+_scope_lock = threading.Lock()
+_scope_unsupported_until: dict[tuple[str, str], float] = {}
+
+
+def _scope_key(space, agent_product):
+    return (str(getattr(space, "uuid", "") or ""), str(agent_product or ""))
+
+
+def agent_trace_list_scope_active(space, agent_product, *, now=None):
+    """False while this backend is known to reject the optional scope."""
+    with _scope_lock:
+        until = _scope_unsupported_until.get(_scope_key(space, agent_product))
+    if until is None:
+        return True
+    return until <= (time.monotonic() if now is None else now)
+
+
+def remember_agent_trace_list_scope_unsupported(space, agent_product, *, now=None):
+    """Skip the scope on later requests so they keep the previous call count."""
+    deadline = (time.monotonic() if now is None else now) + AGENT_TRACE_LIST_SCOPE_TTL_SECONDS
+    with _scope_lock:
+        _scope_unsupported_until[_scope_key(space, agent_product)] = deadline
+
+
+def forget_agent_trace_list_scope():
+    """Drop the memo; used by tests and by an explicit capability re-probe."""
+    with _scope_lock:
+        _scope_unsupported_until.clear()

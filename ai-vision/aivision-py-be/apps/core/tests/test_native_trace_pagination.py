@@ -20,6 +20,8 @@ from apps.core.trace_query.types import TraceListQuery, TraceQueryServiceError
 
 class NativeTracePaginationTests(SimpleTestCase):
     def setUp(self):
+        from apps.core.trace_query.signoz.query_control import forget_agent_trace_list_scope
+        forget_agent_trace_list_scope()
         self.provider = SignozTraceProvider()
         snapshot = patch('apps.core.trace_query.signoz.snapshot_window.query_snapshot_window', return_value=None)
         snapshot.start()

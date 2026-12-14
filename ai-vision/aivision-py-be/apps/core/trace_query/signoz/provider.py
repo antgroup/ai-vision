@@ -592,14 +592,23 @@ class SignozTraceProvider:
         return query_trace_page(self, query)
 
     def query_traces(self, query: TraceListQuery) -> dict[str, Any]:
-        from .query_control import AgentTraceListScopeUnsupported, query_mode, without_agent_trace_list_purpose
-        from ..native_query import normalized_agent_params, validate_params
+        from .query_control import (
+            AgentTraceListScopeUnsupported, agent_trace_list_scope_active, query_mode,
+            remember_agent_trace_list_scope_unsupported, without_agent_trace_list_purpose,
+        )
+        from ..native_query import AGENT_TRACE_LIST_PURPOSE, normalized_agent_params, validate_params
         frozen = TraceListQuery(query.space, query.user, normalized_agent_params(self._freeze_window_params(query)))
         validate_params(frozen.query_params)
         mode = query_mode()
+        if (frozen.query_params.get("purpose") == AGENT_TRACE_LIST_PURPOSE
+                and not agent_trace_list_scope_active(frozen.space, frozen.agent_product)):
+            # The backend already refused the scope for this space; keep the
+            # previous call count instead of paying for another rejection.
+            frozen = without_agent_trace_list_purpose(frozen)
         try:
             return self._query_traces_scoped(frozen, mode)
         except AgentTraceListScopeUnsupported:
+            remember_agent_trace_list_scope_unsupported(frozen.space, frozen.agent_product)
             return self._query_traces_scoped(without_agent_trace_list_purpose(frozen), mode)
 
     def _query_traces_scoped(self, frozen: TraceListQuery, mode: str) -> dict[str, Any]:
@@ -687,12 +696,20 @@ class SignozTraceProvider:
                 "agent_uuid": query.agent_uuid, "agent_product": query.agent_product}}
 
     def list_facets(self, query: TraceListQuery) -> dict[str, Any]:
-        from .query_control import AgentTraceListScopeUnsupported, query_mode, without_agent_trace_list_purpose
+        from .query_control import (
+            AgentTraceListScopeUnsupported, agent_trace_list_scope_active, query_mode,
+            remember_agent_trace_list_scope_unsupported, without_agent_trace_list_purpose,
+        )
+        from ..native_query import AGENT_TRACE_LIST_PURPOSE
         mode = query_mode()
         frozen = TraceListQuery(query.space, query.user, self._freeze_window_params(query))
+        if (frozen.query_params.get("purpose") == AGENT_TRACE_LIST_PURPOSE
+                and not agent_trace_list_scope_active(frozen.space, frozen.agent_product)):
+            frozen = without_agent_trace_list_purpose(frozen)
         try:
             return self._list_facets_scoped(frozen, mode)
         except AgentTraceListScopeUnsupported:
+            remember_agent_trace_list_scope_unsupported(frozen.space, frozen.agent_product)
             return self._list_facets_scoped(without_agent_trace_list_purpose(frozen), mode)
 
     def _list_facets_scoped(self, frozen: TraceListQuery, mode: str) -> dict[str, Any]:
