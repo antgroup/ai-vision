@@ -1,0 +1,41 @@
+ai-vision/vfe/src/pages/about/upgradePreflight.ts
+  s_045c954dc08e15::t_8f261ddc707eb0 796,815,837-838
+  s_045c954dc08e15::t_14edc685b068f5 831,850,857
+  s_045c954dc08e15::t_c643f3f11cc5fb 846
+  s_045c954dc08e15::t_50828e81ed2d29 825-828
+  s_045c954dc08e15::t_dfe0464f9da9ed 578,776-780,791-793,795,797-814,816-824,829-830,832-836,839-845,847-849,851-856,858-859,871-872,893
+ai-vision/vfe/src/pages/about/UpgradeGuide.tsx
+  s_045c954dc08e15::t_e029a951d1fcfd 30-31
+ai-vision/vfe/tests/fixtures/upgrade-host.py
+  s_045c954dc08e15::t_9962a2cef32106 1057-1058
+  s_045c954dc08e15::t_22eef987936b89 74,301,304-308,312-315,324-327,742,1059,1062-1064,1189,1193-1194,1197
+  s_045c954dc08e15::t_c8f77d474a4a2a 70-73,224-232,279,316-323,328-341,468-469,472-473,743,1060,1190,1192,1198-1200
+  s_045c954dc08e15::t_2e933cb8f0bc4a 303
+  s_045c954dc08e15::t_040546ba4fb934 1330,1379
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_045c954dc08e15::t_bddcaf9cdbeb2b 43
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_045c954dc08e15::t_bddcaf9cdbeb2b 43
+docs/version-info.md
+  s_045c954dc08e15::t_7ca54b8b5195fa 72,79-80,82,85,88-89
+  s_045c954dc08e15::t_bddcaf9cdbeb2b 81,83-84,86-87,90
+  s_045c954dc08e15::t_cc9c42614829be 91
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_045c954dc08e15::t_bddcaf9cdbeb2b 43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a266b12f50397d57ab603de8f854eaa81a45d653",
+  "prompts": {},
+  "sessions": {
+    "s_045c954dc08e15": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23493-869f-72e2-b2f4-ff8dcb900663",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

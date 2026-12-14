@@ -1,0 +1,26 @@
+docs/rfcs/insights-topic-analysis.md
+  s_c29f6dfe7e8e50::t_49b3a2fc18a286 1-14,16-26,28-63,65-71,73-75,77-84,86-95,97,99-121
+  s_c29f6dfe7e8e50::t_db57d56c8289d9 15,27,64,72,76,85,96,98
+docs/rfcs/README.md
+  s_c29f6dfe7e8e50::t_49b3a2fc18a286 14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "10f842cb5326a1cfdbef904f57de2272ab76430c",
+  "prompts": {},
+  "sessions": {
+    "s_c29f6dfe7e8e50": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26aee-0b36-7f90-a3ce-cba26e35aabf",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_49b3a2fc18a286": 14,
+    "t_db57d56c8289d9": 14
+  }
+}

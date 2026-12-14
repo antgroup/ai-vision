@@ -1,0 +1,35 @@
+ai-vision/vfe/src/components/traces-otel/SpanDetailPanel.tsx
+  s_68f3f4759d36d1::t_4afec5cd796905 15,43-47,177-219,256-272
+  s_68f3f4759d36d1::t_f11b60a345d8e5 273-274,678
+ai-vision/vfe/src/components/traces-otel/api.ts
+  s_68f3f4759d36d1::t_4afec5cd796905 319-320,333,335,337
+ai-vision/vfe/src/labs/skill/skillDisplay.ts
+  s_68f3f4759d36d1::t_4afec5cd796905 1316-1333
+ai-vision/vfe/tests/e2e/largeTraceOutline.spec.ts
+  s_68f3f4759d36d1::t_8cbee62bb5752c 1005-1006
+ai-vision/aivision-py-be/apps/core/tests/test_signoz_trace_provider.py
+  s_68f3f4759d36d1::t_8cbee62bb5752c 715-769
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/skill_recognition.py
+  s_68f3f4759d36d1::t_73f5fe15eda06b 17-49
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_68f3f4759d36d1::t_a84d6233aaee6a 1205-1207,1227,1239-1244
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0f98ec98b61da892588ca4052998cd64ad1fd4f3",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8cbee62bb5752c": 985
+  }
+}

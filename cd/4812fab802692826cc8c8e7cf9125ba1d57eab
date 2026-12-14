@@ -1,0 +1,34 @@
+ai-vision/vfe/src/contexts/SpaceContext.tsx
+  s_8ee806b515191f::t_cd6e411ff1e223 201,207
+ai-vision/vfe/src/contexts/AgentContext.tsx
+  s_8ee806b515191f::t_94dc068fd0f040 428,436,561,571,582
+ai-vision/vfe/tests/e2e/traceCompareLinkage.spec.ts
+  s_8ee806b515191f::t_48a91b394bbc3b 239-257,260-261,298
+  s_8ee806b515191f::t_0b9ad1f4915d1b 125,138-144,146-149,153-156,158-159
+  s_8ee806b515191f::t_422ba92149c171 126-127,137,145,150-152,157,185-188,190-215,259,283-287,291,299,301-303,305-307
+  s_8ee806b515191f::t_990300b9a92e3d 160-184,189,216-232,234-238,258,262-282,288-290,292-297,300,304
+ai-vision/vfe/src/pages/traces-otel/TraceComparePage.tsx
+  s_8ee806b515191f::t_9cdaa41af3e129 31-35,1651-1654
+  s_8ee806b515191f::t_cd6e411ff1e223 1634-1645
+  s_8ee806b515191f::t_19f14ce8a6b232 30
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_8ee806b515191f::t_9cdaa41af3e129 1918-1919
+  s_8ee806b515191f::t_990300b9a92e3d 1903-1906
+  s_8ee806b515191f::t_cd6e411ff1e223 1915-1917,1920-1921
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "cd4812fab802692826cc8c8e7cf9125ba1d57eab",
+  "prompts": {},
+  "sessions": {
+    "s_8ee806b515191f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a57f-fb18-7542-b1e4-399633467ad0",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": null
+    }
+  }
+}

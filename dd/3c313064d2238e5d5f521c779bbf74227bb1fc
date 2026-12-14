@@ -1,293 +1,277 @@
-ai-vision/agent-plugins/weaver/policies/aivision/traces/base/violations_compatibility_deprecated_genai.rego
-  s_045c954dc08e15::t_19e5e6dc581ec5 452-466,472,497,505,529,540,551,566,574,585,600
-ai-vision/agent-plugins/minimax-code/run.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-241
-ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
-  s_045c954dc08e15::t_19e5e6dc581ec5 2,6,16,66,309-331,1124,1311,1319-1340,1343-1346,1705,1725-1729,1788-1801,1910-1930,2147-2151,2198,2209,2222,2305-2323,2479-2481,2580-2595,2605-2678
-ai-vision/agent-plugins/minimax-code/tests/desktop.test.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-356
-ai-vision/vfe/tests/e2e/agentApplicationConnection.spec.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 8-19,26-28,31-38,43-46,49,60,75-91,97,124,140-142,151-152,155-163,168-195,207-209,269-271,276,278,281-287,291-561
-  s_045c954dc08e15::t_b4a38eaf2e4fcb 562
-ai-vision/aivision-py-be/apps/core/views/v2_space.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 8,117
-ai-vision/agent-plugins/minimax-code/package.json
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-11
-GOVERNANCE.md
-  s_045c954dc08e15::t_19e5e6dc581ec5 39
-ai-vision/agent-plugins/tests/native_agent_e2e/minimax_windows_desktop.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-238
-CONTRIBUTING.md
-  s_045c954dc08e15::t_19e5e6dc581ec5 9,54,57-59,71
-ai-vision/vfe/src/components/traces-otel/types.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 79,255
-ai-vision/vfe/src/components/traces-otel/NativeSessionDetailPanel.tsx
-  s_045c954dc08e15::t_19e5e6dc581ec5 726-727
-aivision-cli/internal/cli/onboarding_minimax_windows.go
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-6
-ai-vision/aivision-py-be/apps/core/urls/openapi/observability.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 43-47
-  s_045c954dc08e15::t_5bd114979be15e 42
-ai-vision/vfe/src/i18n/locales/ja-JP.json
-  s_045c954dc08e15::t_19e5e6dc581ec5 2664-2689,2699-2700,2709,2711,2713,2715,2720,4404-4405,4430,5059
-ai-vision/agent-plugins/minimax-code/native-store.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-204
-ai-vision/vfe/tests/nativeTracePreviewDom.test.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 9,73,83,97,123,218,262,289-345
-  s_045c954dc08e15::t_acd11755a7a8f5 346
-aivision-cli/internal/cli/agent.go
-  s_045c954dc08e15::t_19e5e6dc581ec5 1,24-25,53,65,123-124,161-168,174-185,190-196
-ai-vision/vfe/src/components/traces-lf/SessionDetailPanel/SessionDetailPanel.tsx
-  s_045c954dc08e15::t_19e5e6dc581ec5 774,778
-ai-vision/agent-plugins/minimax-code/build.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-42
-ai-vision/agent-plugins/weaver/policies/aivision/traces/base/README.md
-  s_045c954dc08e15::t_19e5e6dc581ec5 25-28
-ai-vision/vfe/tests/e2e/sessionTimeSpan.spec.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-277
-ai-vision/vfe/tests/traceEvidence.test.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 18-19,60-123
-  s_045c954dc08e15::t_1f3f503e014ac9 124
-ai-vision/agent-plugins/minimax-code/miniapp/miniapp.json
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-15
-ai-vision/agent-plugins/minimax-code/miniapp/client/style.css
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-156
-ai-vision/agent-plugins/weaver/policies/aivision/traces/span_attributes/violations_forbidden.rego
-  s_045c954dc08e15::t_19e5e6dc581ec5 70,77,82
-ai-vision/vfe/pnpm-workspace.yaml
-  s_045c954dc08e15::t_19e5e6dc581ec5 10
-ai-vision/vfe/tests/e2e/traceAutoRefresh.spec.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 225-323,1104-1110,1126,1273-1277
-ai-vision/agent-plugins/minimax-code/tests/private-dir.test.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-46
-ai-vision/vfe/src/components/agents/guidance/localizeGuideSections.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 17,24-39,41-43,48,94-95,102,106-108,111,155-160,175-181
-ai-vision/aivision-py-be/apps/core/tests/test_framework_onboarding_guides.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 55
-scripts/ci/test_pr_evidence.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 91-116
-ai-vision/aivision-py-be/apps/core/views/agent.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 35,127-137,303
-ai-vision/agent-plugins/minimax-code/tests/telemetry.test.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-275
-ai-vision/agent-plugins/scripts/tests/test_onboarding_status.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 7,19-87,153-160
-ai-vision/agent-plugins/scripts/connect
-  s_045c954dc08e15::t_19e5e6dc581ec5 10,22,36-40,175,177-179,190-382,436-438,456-457,463-464,468,470,479-555,614,633,635,644,730-816,903-927,952-953,959-965,968-985,1007-1008,1012-1013,1024-1025,1030,1036,1040-1044,1057-1058,1069-1077,1085-1096,1114-1119,1123-1124,1136-1146,1149-1161,1167-1168,1274-1294,1300,1307-1309,1325-1326,1348-1353,1362,1367-1369,1391-1392,1424
-ai-vision/vfe/src/components/agents/guidance/types.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 42,45-53
-ai-vision/agent-plugins/scripts/verify_plugin_dist.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 15,20-62,112-113,156-157,186
-.github/workflows/minimax-code-candidate.yml
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-250
-scripts/ci/test_prepare_platform_disk.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 207,230
-ai-vision/.gitignore
-  s_045c954dc08e15::t_19e5e6dc581ec5 50-51,56
-ai-vision/agent-plugins/weaver/policies/aivision/events/base/helpers.rego
-  s_045c954dc08e15::t_19e5e6dc581ec5 614
-ai-vision/agent-plugins/minimax-code/tests/fixtures/windows-mcode-fixture.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-66
-ai-vision/agent-plugins/minimax-code/miniapp/node/private-dir.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-68
-ai-vision/aivision-py-be/apps/core/views/agent_installation.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 19-23,35-51,61,63-67,69-70,102,108,110,131-134
-.github/release.yml
-  s_045c954dc08e15::t_19e5e6dc581ec5 17
-ai-vision/agent-plugins/shared/ingest-auth.test.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 61-79
-ai-vision/vfe/tests/e2e/nativeTraceSessionNavigation.spec.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-364
-scripts/ci/test_daily_release_notes.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 24-25,33,35,39
-deploy/tests/minimax_oci_acceptance.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-276
-scripts/ci/README.md
-  s_045c954dc08e15::t_19e5e6dc581ec5 9-10,19
-ai-vision/vfe/tests/nativeUiHarness.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 98-99
-ai-vision/agent-plugins/minimax-code/miniapp/client/index.html
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-89
-ai-vision/aivision-py-be/apps/core/services/plugin_artifacts.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 7,9,11,69-105,121-122,179-185,189-229
-ai-vision/agent-plugins/hermes/tests/fixtures/semconv_policy_inventory_v4.json
-  s_045c954dc08e15::t_19e5e6dc581ec5 491,496
-.github/workflows/minimax-code-oci-candidate.yml
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-134
-ai-vision/vfe/src/pages/traces-lf/TracePage.tsx
-  s_045c954dc08e15::t_19e5e6dc581ec5 4,1166,1179-1186,1189-1192
-ai-vision/vfe/public/assets/agents/NOTICE.md
-  s_045c954dc08e15::t_19e5e6dc581ec5 3-5,15
-aivision-cli/internal/cli/connect_native.go
-  s_045c954dc08e15::t_19e5e6dc581ec5 1
-ai-vision/agent-plugins/tests/native_agent_e2e/minimax_candidate.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-291
-ai-vision/vfe/tests/agentIntegrationsDom.test.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 317-319,321-326,328-330
-ai-vision/agent-plugins/minimax-code/native.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-331
-ai-vision/vfe/tests/traceListState.test.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 5,7,207-256
-  s_045c954dc08e15::t_da4b1c708e1651 257
-ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
-  s_045c954dc08e15::t_19e5e6dc581ec5 629-632,980,1205-1209,1239-1240,1245-1264,1868,2103,2106,2114
-ai-vision/vfe/src/pages/AgentsPage.tsx
-  s_045c954dc08e15::t_19e5e6dc581ec5 24,47,55,65,79,364,679,727-732,772,866-867,873-892,894-896,933,947,964,967-969,974-986,989-990,1025-1026,1061-1070,1108-1113,1138,1140,1171-1174,1238-1279,1300-1322,1334-1337,1349-1350,1457-1460,1524,1527,1530,1535-1536,1538-1540
-ai-vision/agent-plugins/minimax-code/tests/run.test.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-197
-ai-vision/agent-plugins/docs/aivision-traces.md
-  s_045c954dc08e15::t_19e5e6dc581ec5 57-63,78-81
-ai-vision/vfe/src/components/agents/guidance/pluginHosts.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 12
-ai-vision/agent-plugins/minimax-code/history.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-59
-ai-vision/agent-plugins/scripts/tests/test_minimax_windows.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-232
-ai-vision/agent-plugins/weaver/policies/aivision/traces/span_attributes/violations_required.rego
-  s_045c954dc08e15::t_19e5e6dc581ec5 8-10,21,25,28-30,41,45
-ai-vision/agent-plugins/minimax-code/miniapp/node/binding.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-210
-ai-vision/vfe/src/components/traces-otel/format.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 12-13,16-39,45-54,57,61-62,64-72,76,82-97,107-127
-  s_045c954dc08e15::t_e6c5dea7e01c8c 128
-ai-vision/vfe/src/i18n/locales/zh-CN.json
-  s_045c954dc08e15::t_19e5e6dc581ec5 2681-2706,2716-2717,2726,2728,2730,2732,2737,4401-4402,4427,5056
-ai-vision/agent-plugins/agents.json
-  s_045c954dc08e15::t_19e5e6dc581ec5 93-103
-  s_045c954dc08e15::t_5b2393bae5c01c 92
-.github/workflows/minimax-code-desktop.yml
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-94
-ai-vision/agent-plugins/docs/semconv/attribute_groups.yaml
-  s_045c954dc08e15::t_19e5e6dc581ec5 36-105,1113
-ai-vision/agent-plugins/tests/native_agent_e2e/fake_provider.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 122-128,181,188
-ai-vision/aivision-py-be/apps/core/management/commands/configure_third_party_agents.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 13,30-34,54-61,65,75,91-93,101-110,184-185,221-222
-ai-vision/agent-plugins/minimax-code/hooks/hooks.json
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-48
-ai-vision/agent-plugins/minimax-code/hooks/record.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-16
-ai-vision/vfe/src/agents/lib/agent-display.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 28-31
-ai-vision/vfe/tests/cliOnboarding.test.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 74,653-655,660-662
-ai-vision/agent-plugins/minimax-code/README.md
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-86
-ai-vision/agent-plugins/tests/native_agent_e2e/windows_codex_onboarding.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 27-28,124
-aivision-cli/internal/cli/onboarding_codex_windows.go
-  s_045c954dc08e15::t_19e5e6dc581ec5 5-6
-aivision-cli/internal/cli/onboarding_remote_windows.go
-  s_045c954dc08e15::t_19e5e6dc581ec5 1
-docs/deployment/en/dev-image-release.md
-  s_045c954dc08e15::t_19e5e6dc581ec5 27
-ai-vision/vfe/src/pages/onboarding/MiniMaxDesktopGuide.tsx
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-203
 .github/ISSUE_TEMPLATE/4-refactor.yml
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-23
-ai-vision/agent-plugins/scripts/build_plugins.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 17,70,79-92,113-116,136
-  s_045c954dc08e15::t_0e164d68a10ee7 137
-ai-vision/agent-plugins/minimax-code/miniapp/node/server.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-165
-ai-vision/vfe/src/i18n/locales/en-US.json
-  s_045c954dc08e15::t_19e5e6dc581ec5 2681-2706,2716-2717,2726,2728,2730,2732,2737,4404-4405,4430,5059
-ai-vision/vfe/src/components/agents/AgentCard.tsx
-  s_045c954dc08e15::t_19e5e6dc581ec5 7,22,39,56,147,206-221
-ai-vision/agent-plugins/minimax-code/miniapp/client/app.js
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-309
-ai-vision/agent-plugins/tests/native_agent_e2e/minimax_deployed.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-495
-ai-vision/agent-plugins/minimax-code/tests/test_windows_minimax_console.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-213
-aivision-cli/internal/cli/connect_python_source.go
-  s_045c954dc08e15::t_19e5e6dc581ec5 1
-ai-vision/vfe/src/contexts/TimeFilterContext.tsx
-  s_045c954dc08e15::t_19e5e6dc581ec5 154-159,161
-ai-vision/aivision-py-be/pyproject.toml
-  s_045c954dc08e15::t_19e5e6dc581ec5 13
-ai-vision/vfe/tests/e2e/hermesOnboarding.spec.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 137-140
-ai-vision/vfe/src/components/traces/shared/TraceDisplaySwitch.tsx
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-29
-ai-vision/agent-plugins/weaver/policies/aivision/traces/README.md
-  s_045c954dc08e15::t_19e5e6dc581ec5 34-40,47-50
-ai-vision/aivision-py-be/apps/core/tests/test_url_auth_boundaries.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 79-82,87,96
-deploy/tests/seekdb_deploy_smoke.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 294,305,311,315-317,325-330,881,897,906-909,918,920-928,939-940,958,964-965,999,1002-1003,1023-1024,1059-1060,1071-1072
-docs/deployment/zh-CN/dev-image-release.md
-  s_045c954dc08e15::t_19e5e6dc581ec5 27
-ai-vision/agent-plugins/scripts/native_config.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 36,39,53,76,81
-ai-vision/agent-plugins/shared/ingest-auth.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 5-11,37-38,53,55
-aivision-cli/internal/cli/connect.go
-  s_045c954dc08e15::t_19e5e6dc581ec5 1,185-186,420,426,470,482-483,487-489,492,497
-ai-vision/vfe/tests/e2e/qualityTraceSession.spec.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 75-81,86
-deploy/tests/test_minimax_oci_acceptance.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-107
-ai-vision/agent-plugins/shared/ingest-auth.d.mts
-  s_045c954dc08e15::t_19e5e6dc581ec5 1
-aivision-cli/README.md
-  s_045c954dc08e15::t_3de3723af8e390 442
-  s_045c954dc08e15::t_19e5e6dc581ec5 84,133-145
-ai-vision/aivision-py-be/apps/core/tests/test_third_party_onboarding.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-2,5-6,261-453
-  s_045c954dc08e15::t_0de6074f7becbf 454
-aivision-cli/internal/cli/onboarding_unix.go
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-7
-ai-vision/agent-plugins/docs/aivision-rules.md
-  s_045c954dc08e15::t_19e5e6dc581ec5 79-84,130-133
-ai-vision/vfe/src/agents/traces/sofaTraceTime.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 21,142,145,150,160
-aivision-cli/onboarding_windows_test.go
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-153
-ai-vision/agent-plugins/minimax-code/history.test.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-30
-ai-vision/agent-plugins/weaver/policies/aivision/traces/span_attributes/README.md
-  s_045c954dc08e15::t_19e5e6dc581ec5 21-27
-ai-vision/agent-plugins/scripts/tests/test_onboarding.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 10,84-226
+  s_045c954dc08e15::t_3484f418270152 1-23
+.github/release.yml
+  s_045c954dc08e15::t_11a3eb0cbc6ba8 17
+.github/workflows/minimax-code-candidate.yml
+  s_045c954dc08e15::t_06bb519e84942d 1-250
+.github/workflows/minimax-code-desktop.yml
+  s_045c954dc08e15::t_136f11da656180 1-94
+.github/workflows/minimax-code-oci-candidate.yml
+  s_045c954dc08e15::t_84806f6c48d0f7 1-134
 .github/workflows/pr-evidence.yml
-  s_045c954dc08e15::t_19e5e6dc581ec5 5
+  s_045c954dc08e15::t_09f2cc29d5685f 5
+CONTRIBUTING.md
+  s_045c954dc08e15::t_82fd969be455c5 9,54,57-59,71
+GOVERNANCE.md
+  s_045c954dc08e15::t_87b032da0eb326 39
+ai-vision/.gitignore
+  s_045c954dc08e15::t_352862d704750b 50-51,56
+ai-vision/agent-plugins/agents.json
+  s_045c954dc08e15::t_dba369e91a3ac8 92-103
+ai-vision/agent-plugins/docs/aivision-rules.md
+  s_045c954dc08e15::t_fd6d3ea81c7dc6 79-84,130-133
+ai-vision/agent-plugins/docs/aivision-traces.md
+  s_045c954dc08e15::t_c707d1751e55d8 57-63,78-81
+ai-vision/agent-plugins/docs/semconv/attribute_groups.yaml
+  s_045c954dc08e15::t_e237669a4be37b 36-105,1113
 ai-vision/agent-plugins/hermes/docs/RELAY_PRIVACY.md
-  s_045c954dc08e15::t_19e5e6dc581ec5 77-79
-ai-vision/aivision-py-be/apps/core/tests/test_agent_installation.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 49,51,57,59,101-169
-  s_045c954dc08e15::t_d60b2ffab3c303 170
-ai-vision/vfe/src/agents/registry/capabilities.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 6-7,18-27,37
-scripts/ci/minimax_oci_candidate.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-203
-scripts/ci/pr_evidence.py
-  s_045c954dc08e15::t_19e5e6dc581ec5 81-90,158,169-170,181-182
-ai-vision/agent-plugins/minimax-code/tests/native.test.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-385
-ai-vision/agent-plugins/weaver/policies/aivision/metrics/base/helpers.rego
-  s_045c954dc08e15::t_19e5e6dc581ec5 780
+  s_045c954dc08e15::t_edfa29e0a19531 77-79
+ai-vision/agent-plugins/hermes/tests/fixtures/semconv_policy_inventory_v4.json
+  s_045c954dc08e15::t_f30a3f828d7715 491,496
 ai-vision/agent-plugins/minimax-code/.minimax-plugin/plugin.json
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-15
-ai-vision/agent-plugins/weaver/policies/aivision/traces/base/helpers.rego
-  s_045c954dc08e15::t_19e5e6dc581ec5 110-119,658
+  s_045c954dc08e15::t_b64a66fd151765 1-15
+ai-vision/agent-plugins/minimax-code/README.md
+  s_045c954dc08e15::t_cc0b5e7f045698 1-86
+ai-vision/agent-plugins/minimax-code/build.mjs
+  s_045c954dc08e15::t_3e77e93d1fc8d1 1-42
+ai-vision/agent-plugins/minimax-code/history.mjs
+  s_045c954dc08e15::t_fa3c4e9e54c676 1-59
+ai-vision/agent-plugins/minimax-code/history.test.mjs
+  s_045c954dc08e15::t_7cbe2452cbcafe 1-30
+ai-vision/agent-plugins/minimax-code/hooks/hooks.json
+  s_045c954dc08e15::t_c81fbf2b84c347 1-48
+ai-vision/agent-plugins/minimax-code/hooks/record.mjs
+  s_045c954dc08e15::t_f5fab76fe645f8 1-16
+ai-vision/agent-plugins/minimax-code/miniapp/client/app.js
+  s_045c954dc08e15::t_4017d5c51e5063 1-309
+ai-vision/agent-plugins/minimax-code/miniapp/client/index.html
+  s_045c954dc08e15::t_290c3e1353f330 1-89
+ai-vision/agent-plugins/minimax-code/miniapp/client/style.css
+  s_045c954dc08e15::t_4e2c55f547edf5 1-156
+ai-vision/agent-plugins/minimax-code/miniapp/miniapp.json
+  s_045c954dc08e15::t_afe51223ac6297 1-15
+ai-vision/agent-plugins/minimax-code/miniapp/node/binding.mjs
+  s_045c954dc08e15::t_067618f57ce950 1-210
+ai-vision/agent-plugins/minimax-code/miniapp/node/private-dir.mjs
+  s_045c954dc08e15::t_55e4c4440af77b 1-68
+ai-vision/agent-plugins/minimax-code/miniapp/node/server.mjs
+  s_045c954dc08e15::t_9ba4a7e5779180 1-165
+ai-vision/agent-plugins/minimax-code/native-store.mjs
+  s_045c954dc08e15::t_5b90406a219f63 1-204
+ai-vision/agent-plugins/minimax-code/native.mjs
+  s_045c954dc08e15::t_d48a802e758455 1-331
+ai-vision/agent-plugins/minimax-code/package.json
+  s_045c954dc08e15::t_55ec84f615e829 1-11
+ai-vision/agent-plugins/minimax-code/run.mjs
+  s_045c954dc08e15::t_727557c1c897ca 1-241
 ai-vision/agent-plugins/minimax-code/telemetry.mjs
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-422
+  s_045c954dc08e15::t_7e337d09c32c67 1-422
+ai-vision/agent-plugins/minimax-code/tests/desktop.test.mjs
+  s_045c954dc08e15::t_5dadb6cd79af1a 1-356
+ai-vision/agent-plugins/minimax-code/tests/fixtures/windows-mcode-fixture.mjs
+  s_045c954dc08e15::t_d94f835cd8f9e3 1-66
+ai-vision/agent-plugins/minimax-code/tests/native.test.mjs
+  s_045c954dc08e15::t_48515fb3c82ace 1-385
+ai-vision/agent-plugins/minimax-code/tests/private-dir.test.mjs
+  s_045c954dc08e15::t_acbf62b3f42ec9 1-46
+ai-vision/agent-plugins/minimax-code/tests/run.test.mjs
+  s_045c954dc08e15::t_22303baf1ddd1a 1-197
+ai-vision/agent-plugins/minimax-code/tests/telemetry.test.mjs
+  s_045c954dc08e15::t_4b42016e919563 1-275
+ai-vision/agent-plugins/minimax-code/tests/test_windows_minimax_console.py
+  s_045c954dc08e15::t_1524e7d3ec03bb 1-213
+ai-vision/agent-plugins/scripts/build_plugins.py
+  s_045c954dc08e15::t_fc42496bbc6783 17,70,79-92,113-116,136-137
+ai-vision/agent-plugins/scripts/connect
+  s_045c954dc08e15::t_90bbe378d5eee0 10,22,36-40,175,177-179,190-382,436-438,456-457,463-464,468,470,479-555,614,633,635,644,730-816,903-927,952-953,959-965,968-985,1007-1008,1012-1013,1024-1025,1030,1036,1040-1044,1057-1058,1069-1077,1085-1096,1114-1119,1123-1124,1136-1146,1149-1161,1167-1168,1274-1294,1300,1307-1309,1325-1326,1348-1353,1362,1367-1369,1391-1392,1424
+ai-vision/agent-plugins/scripts/native_config.py
+  s_045c954dc08e15::t_0850efd206a222 36,39,53,76,81
+ai-vision/agent-plugins/scripts/tests/test_minimax_windows.py
+  s_045c954dc08e15::t_518c7d6e9f91c9 1-232
+ai-vision/agent-plugins/scripts/tests/test_onboarding.py
+  s_045c954dc08e15::t_d7c287a422cd07 10,84-226
+ai-vision/agent-plugins/scripts/tests/test_onboarding_status.py
+  s_045c954dc08e15::t_62a20ee7307b45 7,19-87,153-160
+ai-vision/agent-plugins/scripts/verify_plugin_dist.py
+  s_045c954dc08e15::t_387094a3e4047a 15,20-62,112-113,156-157,186
+ai-vision/agent-plugins/shared/ingest-auth.d.mts
+  s_045c954dc08e15::t_69f9be6a885b5c 1
+ai-vision/agent-plugins/shared/ingest-auth.mjs
+  s_045c954dc08e15::t_39467deea4566a 5-11,37-38,53,55
+ai-vision/agent-plugins/shared/ingest-auth.test.mjs
+  s_045c954dc08e15::t_edcc17d6c95a1a 61-79
+ai-vision/agent-plugins/tests/native_agent_e2e/fake_provider.py
+  s_045c954dc08e15::t_7ac9d5812271d3 122-128,181,188
+ai-vision/agent-plugins/tests/native_agent_e2e/minimax_candidate.py
+  s_045c954dc08e15::t_de44684cc28cc8 1-291
+ai-vision/agent-plugins/tests/native_agent_e2e/minimax_deployed.py
+  s_045c954dc08e15::t_b9cfb67f4056b5 1-495
+ai-vision/agent-plugins/tests/native_agent_e2e/minimax_windows_desktop.py
+  s_045c954dc08e15::t_104d08638071aa 1-238
+ai-vision/agent-plugins/tests/native_agent_e2e/windows_codex_onboarding.py
+  s_045c954dc08e15::t_838be6d13f3dbd 27-28,124
+ai-vision/agent-plugins/weaver/policies/aivision/events/base/helpers.rego
+  s_045c954dc08e15::t_2da1f591b9d896 614
+ai-vision/agent-plugins/weaver/policies/aivision/metrics/base/helpers.rego
+  s_045c954dc08e15::t_61a8950937149f 780
+ai-vision/agent-plugins/weaver/policies/aivision/traces/README.md
+  s_045c954dc08e15::t_5b022371090d87 34-40,47-50
+ai-vision/agent-plugins/weaver/policies/aivision/traces/base/README.md
+  s_045c954dc08e15::t_adee1e3e46ed1c 25-28
+ai-vision/agent-plugins/weaver/policies/aivision/traces/base/helpers.rego
+  s_045c954dc08e15::t_82461907729462 110-119,658
+ai-vision/agent-plugins/weaver/policies/aivision/traces/base/violations_compatibility_deprecated_genai.rego
+  s_045c954dc08e15::t_b74e2ec2eb5a93 452-466,472,497,505,529,540,551,566,574,585,600
+ai-vision/agent-plugins/weaver/policies/aivision/traces/span_attributes/README.md
+  s_045c954dc08e15::t_084a40f59d6a8d 21-27
+ai-vision/agent-plugins/weaver/policies/aivision/traces/span_attributes/violations_forbidden.rego
+  s_045c954dc08e15::t_1558d4785f335b 70,77,82
+ai-vision/agent-plugins/weaver/policies/aivision/traces/span_attributes/violations_required.rego
+  s_045c954dc08e15::t_974c348518014f 8-10,21,25,28-30,41,45
 ai-vision/agent-plugins/weaver/weaver-guard/tests/validation_test.rs
-  s_045c954dc08e15::t_19e5e6dc581ec5 610-698
-aivision-cli/internal/cli/onboarding_source_windows.go
-  s_045c954dc08e15::t_19e5e6dc581ec5 1-70
-ai-vision/vfe/tests/nativeTraceSummaryDom.test.ts
-  s_045c954dc08e15::t_19e5e6dc581ec5 15,740-807
-  s_045c954dc08e15::t_66fdc64b084ed3 808-809
+  s_045c954dc08e15::t_8b8f15090bc46c 610-698
+ai-vision/aivision-py-be/apps/core/management/commands/configure_third_party_agents.py
+  s_045c954dc08e15::t_780390cab0b012 13,30-34,54-61,65,75,91-93,101-110,184-185,221-222
+ai-vision/aivision-py-be/apps/core/services/plugin_artifacts.py
+  s_045c954dc08e15::t_4eb01b40bedcb5 7,9,11,69-105,121-122,179-185,189-229
+ai-vision/aivision-py-be/apps/core/tests/test_agent_installation.py
+  s_045c954dc08e15::t_cdf6e9b761e846 49,51,57,59,101-170
+ai-vision/aivision-py-be/apps/core/tests/test_framework_onboarding_guides.py
+  s_045c954dc08e15::t_e2cc26f60ebed7 55
+ai-vision/aivision-py-be/apps/core/tests/test_third_party_onboarding.py
+  s_045c954dc08e15::t_8acc61603b0a24 1-2,5-6,261-454
+ai-vision/aivision-py-be/apps/core/tests/test_url_auth_boundaries.py
+  s_045c954dc08e15::t_7f772edeb26bab 79-82,87,96
+ai-vision/aivision-py-be/apps/core/urls/openapi/observability.py
+  s_045c954dc08e15::t_92f49665c08e23 42-47
+ai-vision/aivision-py-be/apps/core/views/agent.py
+  s_045c954dc08e15::t_1e41d546264414 35,127-137,303
+ai-vision/aivision-py-be/apps/core/views/agent_installation.py
+  s_045c954dc08e15::t_7746fc70af42e1 19-23,35-51,61,63-67,69-70,102,108,110,131-134
+ai-vision/aivision-py-be/apps/core/views/v2_space.py
+  s_045c954dc08e15::t_5a3d36e2783982 8,117
+ai-vision/aivision-py-be/pyproject.toml
+  s_045c954dc08e15::t_b495fdbe8df7d2 13
 ai-vision/aivision-py-be/uv.lock
-  s_045c954dc08e15::t_cd1c8aed046501 11-61,67,106
+  s_045c954dc08e15::t_025131f2ddce1e 11-61,67,106
 ai-vision/vfe/pnpm-lock.yaml
-  s_045c954dc08e15::t_6be4f14172c5e8 8,3337-3339,5971,6145,7853
+  s_045c954dc08e15::t_77a202e0a7552e 8,3337-3339,5971,6145,7853
+ai-vision/vfe/pnpm-workspace.yaml
+  s_045c954dc08e15::t_82a28c6a71dec8 10
+ai-vision/vfe/public/assets/agents/NOTICE.md
+  s_045c954dc08e15::t_8fd680a525f955 3-5,15
+ai-vision/vfe/src/agents/lib/agent-display.ts
+  s_045c954dc08e15::t_dea1619ee28eaf 28-31
+ai-vision/vfe/src/agents/registry/capabilities.ts
+  s_045c954dc08e15::t_a08434cb261fdc 6-7,18-27,37
+ai-vision/vfe/src/agents/traces/sofaTraceTime.ts
+  s_045c954dc08e15::t_5ba0d0660e8459 21,142,145,150,160
+ai-vision/vfe/src/components/agents/AgentCard.tsx
+  s_045c954dc08e15::t_61b5f97bfc08ef 7,22,39,56,147,206-221
+ai-vision/vfe/src/components/agents/guidance/localizeGuideSections.ts
+  s_045c954dc08e15::t_5652bc1e768a85 17,24-39,41-43,48,94-95,102,106-108,111,155-160,175-181
+ai-vision/vfe/src/components/agents/guidance/pluginHosts.ts
+  s_045c954dc08e15::t_e980aef85e463c 12
+ai-vision/vfe/src/components/agents/guidance/types.ts
+  s_045c954dc08e15::t_d3249db374be30 42,45-53
+ai-vision/vfe/src/components/traces-lf/SessionDetailPanel/SessionDetailPanel.tsx
+  s_045c954dc08e15::t_e13b0e47e94fff 774,778
+ai-vision/vfe/src/components/traces-otel/NativeSessionDetailPanel.tsx
+  s_045c954dc08e15::t_e3ac60cb481547 726-727
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_045c954dc08e15::t_84e3a2410935f2 629-632,980,1205-1209,1239-1240,1245-1264,1868,2103,2106,2114
+ai-vision/vfe/src/components/traces-otel/format.ts
+  s_045c954dc08e15::t_7722c102dc0580 12-13,16-39,45-54,57,61-62,64-72,76,82-97,107-128
+ai-vision/vfe/src/components/traces-otel/types.ts
+  s_045c954dc08e15::t_b7892837e9663c 79,255
+ai-vision/vfe/src/components/traces/shared/TraceDisplaySwitch.tsx
+  s_045c954dc08e15::t_cc74040bfb4db8 1-29
+ai-vision/vfe/src/contexts/TimeFilterContext.tsx
+  s_045c954dc08e15::t_e4620d2b674e43 154-159,161
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_045c954dc08e15::t_4f521a48e10bab 2681-2706,2716-2717,2726,2728,2730,2732,2737,4404-4405,4430,5059
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_045c954dc08e15::t_33c11551c8167b 2664-2689,2699-2700,2709,2711,2713,2715,2720,4404-4405,4430,5059
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_045c954dc08e15::t_5981c4ea65712b 2681-2706,2716-2717,2726,2728,2730,2732,2737,4401-4402,4427,5056
+ai-vision/vfe/src/pages/AgentsPage.tsx
+  s_045c954dc08e15::t_03d9ad4b4f28f3 24,47,55,65,79,364,679,727-732,772,866-867,873-892,894-896,933,947,964,967-969,974-986,989-990,1025-1026,1061-1070,1108-1113,1138,1140,1171-1174,1238-1279,1300-1322,1334-1337,1349-1350,1457-1460,1524,1527,1530,1535-1536,1538-1540
+ai-vision/vfe/src/pages/onboarding/MiniMaxDesktopGuide.tsx
+  s_045c954dc08e15::t_eeac105fb00ac5 1-203
+ai-vision/vfe/src/pages/traces-lf/TracePage.tsx
+  s_045c954dc08e15::t_f947c99f538689 4,1166,1179-1186,1189-1192
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_045c954dc08e15::t_9f24dd5fdf6712 2,6,16,66,309-331,1124,1311,1319-1340,1343-1346,1705,1725-1729,1788-1801,1910-1930,2147-2151,2198,2209,2222,2305-2323,2479-2481,2580-2595,2605-2678
+ai-vision/vfe/tests/agentIntegrationsDom.test.ts
+  s_045c954dc08e15::t_4069d89971c78b 317-319,321-326,328-330
+ai-vision/vfe/tests/cliOnboarding.test.ts
+  s_045c954dc08e15::t_8e264b3cc47eda 74,653-655,660-662
+ai-vision/vfe/tests/e2e/agentApplicationConnection.spec.ts
+  s_045c954dc08e15::t_da4bb52c645b35 8-19,26-28,31-38,43-46,49,60,75-91,97,124,140-142,151-152,155-163,168-195,207-209,269-271,276,278,281-287,291-562
+ai-vision/vfe/tests/e2e/hermesOnboarding.spec.ts
+  s_045c954dc08e15::t_f3f06bdc9041b0 137-140
+ai-vision/vfe/tests/e2e/nativeTraceSessionNavigation.spec.ts
+  s_045c954dc08e15::t_bc3b06d709ab3b 1-364
+ai-vision/vfe/tests/e2e/qualityTraceSession.spec.ts
+  s_045c954dc08e15::t_b828823607ef30 75-81,86
+ai-vision/vfe/tests/e2e/sessionTimeSpan.spec.ts
+  s_045c954dc08e15::t_92068e5a86def7 1-277
+ai-vision/vfe/tests/e2e/traceAutoRefresh.spec.ts
+  s_045c954dc08e15::t_01204f9a700f35 225-323,1104-1110,1126,1273-1277
+ai-vision/vfe/tests/nativeTracePreviewDom.test.ts
+  s_045c954dc08e15::t_5e65c8e5e8ba1e 9,73,83,97,123,218,262,289-346
+ai-vision/vfe/tests/nativeTraceSummaryDom.test.ts
+  s_045c954dc08e15::t_f5114dc1b9f6e5 15,740-809
+ai-vision/vfe/tests/nativeUiHarness.ts
+  s_045c954dc08e15::t_a9e9a543189df6 98-99
+ai-vision/vfe/tests/traceEvidence.test.ts
+  s_045c954dc08e15::t_432ca541ed1d44 18-19,60-124
+ai-vision/vfe/tests/traceListState.test.ts
+  s_045c954dc08e15::t_3137b3a3efe535 5,7,207-257
+aivision-cli/README.md
+  s_045c954dc08e15::t_9cd662739bfd75 84,133-145,442
+aivision-cli/internal/cli/agent.go
+  s_045c954dc08e15::t_773c2a5ac00322 1,24-25,53,65,123-124,161-168,174-185,190-196
+aivision-cli/internal/cli/connect.go
+  s_045c954dc08e15::t_d8f086c14f28f1 1,185-186,420,426,470,482-483,487-489,492,497
+aivision-cli/internal/cli/connect_native.go
+  s_045c954dc08e15::t_13a7d52a47ba99 1
+aivision-cli/internal/cli/connect_python_source.go
+  s_045c954dc08e15::t_efaf26923c8f7e 1
+aivision-cli/internal/cli/onboarding_remote_windows.go
+  s_045c954dc08e15::t_a086285960d645 1
+aivision-cli/internal/cli/onboarding_source_windows.go
+  s_045c954dc08e15::t_9ada7fb5739de9 1-70
+aivision-cli/internal/cli/onboarding_unix.go
+  s_045c954dc08e15::t_86ec4033f575f2 1-7
+aivision-cli/onboarding_windows_test.go
+  s_045c954dc08e15::t_51129749bde7b6 1-153
+deploy/tests/minimax_oci_acceptance.py
+  s_045c954dc08e15::t_4f971cc119d59b 1-276
+deploy/tests/seekdb_deploy_smoke.py
+  s_045c954dc08e15::t_5e95207aef06e7 294,305,311,315-317,325-330,881,897,906-909,918,920-928,939-940,958,964-965,999,1002-1003,1023-1024,1059-1060,1071-1072
+deploy/tests/test_minimax_oci_acceptance.py
+  s_045c954dc08e15::t_8b07cdd180d4ba 1-107
+docs/deployment/en/dev-image-release.md
+  s_045c954dc08e15::t_ce2ef9912a3f67 27
+docs/deployment/zh-CN/dev-image-release.md
+  s_045c954dc08e15::t_41f457122a3f9c 27
+scripts/ci/README.md
+  s_045c954dc08e15::t_34c90ea0e4e678 9-10,19
+scripts/ci/minimax_oci_candidate.py
+  s_045c954dc08e15::t_d491bbb77f3d08 1-203
+scripts/ci/pr_evidence.py
+  s_045c954dc08e15::t_8252b91295fd37 81-90,158,169-170,181-182
+scripts/ci/test_daily_release_notes.py
+  s_045c954dc08e15::t_3fe48aad5a78a3 24-25,33,35,39
+scripts/ci/test_pr_evidence.py
+  s_045c954dc08e15::t_528c89bb118145 91-116
+scripts/ci/test_prepare_platform_disk.py
+  s_045c954dc08e15::t_a3da51ff6e0764 207,230
 ---
 {
   "schema_version": "authorship/3.0.0",
-  "git_ai_version": "1.7.5",
+  "git_ai_version": "1.7.8",
   "base_commit_sha": "dd3c313064d2238e5d5f521c779bbf74227bb1fc",
   "prompts": {},
   "sessions": {

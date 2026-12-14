@@ -1,0 +1,28 @@
+ai-vision/vfe/tests/traceMediaProjection.test.ts
+  s_68f3f4759d36d1::t_48d664080e52a1 74-77,86-89
+  s_68f3f4759d36d1::t_9688880cecb91b 90,101-114
+ai-vision/vfe/src/components/traces/shared/traceMediaProjection.ts
+  s_68f3f4759d36d1::t_48d664080e52a1 241-242,258
+  s_68f3f4759d36d1::t_227631b16fc93d 34-42,84-85,108-115,248-249
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "071e5f421e88d3b4d467ce45be6721a4122376d9",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_227631b16fc93d": 1017,
+    "t_48d664080e52a1": 1017,
+    "t_9688880cecb91b": 1017
+  }
+}
