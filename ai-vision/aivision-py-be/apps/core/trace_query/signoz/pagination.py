@@ -10,10 +10,18 @@ import math
 
 from apps.core.services.model_pricing import get_space_model_prices
 
+from ..content import parse_content_filter
 from ..memory_budget import request_byte_budget_exhausted
 from ..native_query import (
-    ENVIRONMENT_SEMANTICS, SESSION_MEMBERS_PURPOSE, USER_IDENTITY_SEMANTICS, FIELDS,
-    NativeTraceWindow, _decode, requests_input_evidence, selected_trace_ids, validate_params,
+    ENVIRONMENT_SEMANTICS,
+    FIELDS,
+    SESSION_MEMBERS_PURPOSE,
+    USER_IDENTITY_SEMANTICS,
+    NativeTraceWindow,
+    _decode,
+    requests_input_evidence,
+    selected_trace_ids,
+    validate_params,
 )
 from ..semantics.observations import timestamp_ns
 from ..types import TraceListQuery, TraceQueryServiceError
@@ -43,6 +51,9 @@ def page_params(query):
     """Return a normalized supported request, or None for compatibility reads."""
     params = dict(query.query_params)
     validate_params(params)
+    if parse_content_filter(params).active:
+        # This storage contract cannot filter across authorized observation content.
+        return None
     # Native predicates ignore falsey optional scalars. Drop them before the
     # GET mapper turns False/0 into strings or lets them shadow active aliases.
     for key in ("keyword", "input_keyword", "trace_id", "traceId",

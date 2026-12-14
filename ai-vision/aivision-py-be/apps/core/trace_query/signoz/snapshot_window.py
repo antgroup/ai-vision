@@ -8,8 +8,15 @@ from __future__ import annotations
 
 from apps.core.services.model_pricing import get_space_model_prices
 
-from ..native_query import NativeTraceWindow, FIELDS, TRACE_FIELDS, _decode, requests_input_evidence
+from ..content import parse_content_filter
 from ..memory_budget import admit_query
+from ..native_query import (
+    FIELDS,
+    TRACE_FIELDS,
+    NativeTraceWindow,
+    _decode,
+    requests_input_evidence,
+)
 from ..semantics.observations import timestamp_ns
 from ..types import BaseTraceQuery, TraceQueryServiceError
 from .read_model import PATH, _validate_summary, projection_context, valid_preview
@@ -34,8 +41,23 @@ def invalid(message):
     raise TraceQueryServiceError("Invalid complete Trace snapshot: " + message, 3035)
 
 
+def matches_agent_scope(agent_uuid, identities):
+    """Only a single known foreign Agent can prove exclusion from a scoped query."""
+    if not agent_uuid:
+        return True
+    identity = None
+    for value in identities:
+        if not isinstance(value, str) or not value.strip() or (identity is not None and value != identity):
+            invalid("missing or mixed Agent identity")
+        identity = value
+    if identity is None:
+        invalid("missing Agent identity")
+    return identity == agent_uuid
+
+
 def needs_raw_observations(params):
-    if params.get("purpose") == "diagnosis_input" or params.get("entry_only") or requests_input_evidence(params):
+    if (params.get("purpose") == "diagnosis_input" or params.get("entry_only")
+            or requests_input_evidence(params) or parse_content_filter(params).active):
         return True
     order = params.get("orderBy", params.get("order_by", "start_time_unix_nano.desc"))
     if not isinstance(order, str) or order.removeprefix("-").removesuffix(".desc").removesuffix(".asc") not in FIELDS:
@@ -201,12 +223,9 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
                 invalid("raw Span outside selected window")
         span_count += len(spans)
         provider._verify_scope(query, spans, verify_agent=False)
-        identities = {str(provider._span_resource(span).get("aivision.agent.id") or "") for span in spans}
-        if query.agent_uuid:
-            if len(identities) != 1 or "" in identities:
-                invalid("missing or mixed Agent identity")
-            if identities != {query.agent_uuid}:
-                continue
+        identities = (provider._span_resource(span).get("aivision.agent.id") for span in spans)
+        if not matches_agent_scope(query.agent_uuid, identities):
+            continue
         provider._verify_scope(query, spans)
         selected.append(detail)
     if span_count != meta["rawSpanCount"]:

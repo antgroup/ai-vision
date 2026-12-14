@@ -28,6 +28,8 @@ from ..query.errors import (
     AgentQueryExecutionFailedError,
     AgentQueryInvalidPayloadError,
     AgentQueryPlainDisabledError,
+    AgentQueryPreparingError,
+    AgentQueryPreparationFailedError,
     AgentQueryResourceLimitError,
     AgentQueryUnsupportedScopeError,
 )
@@ -672,9 +674,13 @@ class AgentDashboardQueryView(APIView):
         except AgentQueryError:
             raise
         except TraceQueryServiceError as exc:
-            if exc.code in (3036, 3037):
-                error_type = AgentQueryResourceLimitError if exc.code == 3036 else AgentQueryBusyError
-                raise error_type(message=exc.message, details={"trace_query_code": exc.code}) from exc
+            error_type = {3036: AgentQueryResourceLimitError, 3037: AgentQueryBusyError,
+                          3039: AgentQueryPreparingError, 3040: AgentQueryPreparationFailedError}.get(exc.code)
+            if error_type:
+                details = {**exc.details, "trace_query_code": exc.code}
+                if exc.reason:
+                    details['reason'] = exc.reason
+                raise error_type(message=exc.message, details=details) from exc
             raise AgentQueryExecutionFailedError(message=str(exc)) from exc
         except Exception as exc:
             logger.error(

@@ -38,6 +38,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import type { SpanTreeNode, OTelSpan } from "./types"
+import type { TraceContentTopic } from "./traceContent"
 import {
   nanoDurationMs,
   formatDurationMs,
@@ -50,6 +51,14 @@ import {
   formatTokenCount,
   type ReportedSpanUsage,
 } from "./spanUsage"
+import {
+  MatchedTraceNodeIcon,
+  TraceContentMarker,
+} from "@/components/traces/shared/TraceContentMarker"
+import {
+  matchingNodeContentType,
+  useTraceContentMarkerLabels,
+} from "@/components/traces/shared/traceContentIcons"
 import { cn } from "@/lib/utils"
 import { getNativeSpanScene, type NativeSpanSearchMatch } from "./spanSearch"
 import { ErrorBadge, ModelBadge, TraceBadge } from "./shared/TraceBadge"
@@ -368,6 +377,8 @@ interface SpanTreeProps {
   globalCollapsed?: boolean
   searchMatches?: NativeSpanSearchMatch[]
   activeSearchSpanId?: string | null
+  contentNavigationSpanId?: string | null
+  contentBadges?: ReadonlyMap<string, ReadonlySet<TraceContentTopic>>
   forcedExpandedSpanIds?: ReadonlySet<string>
   showTimingBars?: boolean
   wrapLabels?: boolean
@@ -385,6 +396,8 @@ export function SpanTree({
   globalCollapsed = false,
   searchMatches = [],
   activeSearchSpanId = null,
+  contentNavigationSpanId = null,
+  contentBadges,
   forcedExpandedSpanIds,
   showTimingBars = false,
   wrapLabels = true,
@@ -394,6 +407,7 @@ export function SpanTree({
   enhanced = true,
 }: SpanTreeProps) {
   const { t } = useTranslation()
+  const markerLabels = useTraceContentMarkerLabels(t)
   const rowRefs = useRef(new Map<string, HTMLDivElement>())
   const spanMap = useMemo(
     () => new Map(spans.map((s) => [s.span_id, s])),
@@ -497,19 +511,20 @@ export function SpanTree({
     [compactRepeats, sourceTree, spanMap]
   )
   const [expandedRepeats, setExpandedRepeats] = useState<Set<string>>(new Set())
+  const navigationSpanId =
+    contentNavigationSpanId ?? activeSearchSpanId ?? selectedSpanId
   // External source navigation reveals an original row. A later explicit
   // collapse still leaves its selected detail intact.
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
-    const targetId = activeSearchSpanId ?? selectedSpanId
     const group = repeatGroups.find(
-      (item) => targetId && item.spanIds.includes(targetId)
+      (item) => navigationSpanId && item.spanIds.includes(navigationSpanId)
     )
     if (group)
       setExpandedRepeats((current) =>
         current.has(group.id) ? current : new Set(current).add(group.id)
       )
-  }, [activeSearchSpanId, selectedSpanId, repeatGroups])
+  }, [navigationSpanId, repeatGroups])
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const displayRows = useMemo(() => {
@@ -542,16 +557,15 @@ export function SpanTree({
   }, [rows, repeatGroups, expandedRepeats, matchingSpanIds])
 
   useEffect(() => {
-    const targetId = activeSearchSpanId ?? selectedSpanId
-    if (!targetId) return
+    if (!navigationSpanId) return
     const frame = requestAnimationFrame(() => {
-      rowRefs.current.get(targetId)?.scrollIntoView({
+      rowRefs.current.get(navigationSpanId)?.scrollIntoView({
         behavior: "smooth",
         block: "center",
       })
     })
     return () => cancelAnimationFrame(frame)
-  }, [activeSearchSpanId, selectedSpanId, displayRows])
+  }, [navigationSpanId, displayRows])
 
   const toggleCollapse = (e: React.MouseEvent, id: string) => {
     e.stopPropagation()
@@ -649,12 +663,14 @@ export function SpanTree({
             !!matchingSpanIds && !matchingSpanIds.has(spanId)
           const isSelected = spanId === selectedSpanId
           const searchMatch = searchMatchMap.get(spanId)
+          const contentTopics = contentBadges?.get(spanId)
           const isSearchMatch = !!searchMatch
           const isActiveSearchMatch = spanId === activeSearchSpanId
           const scene = searchMatch?.fields.includes("scene")
             ? getNativeSpanScene(span)
             : ""
           const TypeIcon = span ? getSpanTypeIcon(span) : Layers
+          const primaryTopic = matchingNodeContentType(TypeIcon, contentTopics)
           const typeColor = span
             ? getSpanTypeColor(span)
             : "var(--muted-foreground)"
@@ -870,7 +886,14 @@ export function SpanTree({
                       style={{ minHeight: ROW1_HEIGHT }}
                     >
                       <div className="shrink-0" style={{ color: typeColor }}>
-                        <TypeIcon size={15} strokeWidth={1.8} />
+                        {primaryTopic ? (
+                          <MatchedTraceNodeIcon
+                            type={primaryTopic}
+                            labels={markerLabels}
+                          />
+                        ) : (
+                          <TypeIcon size={15} strokeWidth={1.8} />
+                        )}
                       </div>
 
                       <span
@@ -890,6 +913,14 @@ export function SpanTree({
                       >
                         {displayName}
                       </span>
+                      {contentTopics &&
+                        contentTopics.size > (primaryTopic ? 1 : 0) && (
+                          <TraceContentMarker
+                            types={contentTopics}
+                            labels={markerLabels}
+                            representedByNode={primaryTopic}
+                          />
+                        )}
 
                       {powerContext && (
                         <TraceBadge className="shrink-0">
