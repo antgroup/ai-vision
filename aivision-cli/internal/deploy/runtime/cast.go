@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/components"
+	"github.com/antgroup/ai-vision/aivision-cli/internal/state"
 
 	"fmt"
 	"os"
@@ -14,6 +15,11 @@ import (
 // Cast is the full pipeline, mirroring foundry: gauge (validate) + forge
 // (build) + deploy (run). Individual phases can be invoked separately.
 func (a *App) Cast(runGauge, runForge bool) error {
+	unlock, err := state.AcquireDriverOwnershipLock(a.State.StateDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if err := a.checkDeploymentDriver(); err != nil {
 		return err
 	}
@@ -27,13 +33,23 @@ func (a *App) Cast(runGauge, runForge bool) error {
 			return err
 		}
 	}
-	return a.Deploy()
+	return a.deployLocked()
 }
 
 // Deploy starts every enabled component in dependency order, waits for health,
 // and runs bootstrap hooks. It is idempotent: existing containers/processes are
 // replaced.
 func (a *App) Deploy() error {
+	unlock, err := state.AcquireDriverOwnershipLock(a.State.StateDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return a.deployLocked()
+}
+
+func (a *App) deployLocked() error {
+
 	if err := a.checkDeploymentDriver(); err != nil {
 		return err
 	}
@@ -118,7 +134,9 @@ func (a *App) Deploy() error {
 			a.Log.Warn("could not persist variable overrides: %v", err)
 		}
 	}
-	a.Log.OK("deploy complete — AI Vision stack is up")
+	if a.Deferred == nil {
+		a.Log.OK("deploy complete — AI Vision stack is up")
+	}
 	return nil
 }
 

@@ -28,6 +28,8 @@ func deferredProbeReviewFixture(t *testing.T, output string, code int) (*App, st
 	hosts := filepath.Join(dir, "hosts")
 	script := fmt.Sprintf(`#!/bin/sh
 case "$1 $2" in
+ 'network inspect'|'network create') test "$AIV_PREWRITE_FAULT" != network; exit $?;;
+ 'image inspect'|'pull '*) test "$AIV_PREWRITE_FAULT" != image; exit $?;;
  'container inspect') echo "Error: No such container: $3" >&2; exit 1;;
 esac
 if test "$1" = run; then
@@ -47,7 +49,7 @@ exit 0
 }
 
 func TestDeferredCorrectedHostAfterConnectionFailure(t *testing.T) {
-	a, hosts := deferredProbeReviewFixture(t, "database initialization failed: RuntimeError: database did not become ready (SQL 2003)", 1)
+	a, hosts := deferredProbeReviewFixture(t, "database initialization failed: RuntimeError: database did not become ready (SQL 2003)\nAIVISION_DATABASE_PROBE_PREWRITE_V1", 42)
 	for _, host := range []string{"typo.example", "db.example"} {
 		for key, value := range a.Vars {
 			a.Vars[key] = strings.ReplaceAll(value, "typo.example", host)
@@ -70,16 +72,51 @@ func TestDeferredCorrectedHostAfterConnectionFailure(t *testing.T) {
 	}
 }
 
+func TestDeferredRetryAfterKnownPrewriteFailure(t *testing.T) {
+	for _, scenario := range []struct {
+		fault, output string
+		code          int
+		hosts         string
+	}{
+		{"network", "database initialization failed: RuntimeError: database did not become ready (SQL 2003)\nAIVISION_DATABASE_PROBE_PREWRITE_V1", 42, "db.example\n"},
+		{"image", "database initialization failed: RuntimeError: database did not become ready (SQL 2003)\nAIVISION_DATABASE_PROBE_PREWRITE_V1", 42, "db.example\n"},
+		{"engine", "AIVISION_DATABASE_PROBE_PREWRITE_V1", 42, "typo.example\ndb.example\n"},
+		{"mode", "AIVISION_DATABASE_PROBE_PREWRITE_V1", 42, "typo.example\ndb.example\n"},
+	} {
+		t.Run(scenario.fault, func(t *testing.T) {
+			a, hosts := deferredProbeReviewFixture(t, scenario.output, scenario.code)
+			t.Setenv("AIV_PREWRITE_FAULT", scenario.fault)
+			for _, host := range []string{"typo.example", "db.example"} {
+				for key, value := range a.Vars {
+					a.Vars[key] = strings.ReplaceAll(value, "typo.example", host)
+				}
+				if err := a.ConfigureDeferredDatabase(&state.DatabaseTarget{Host: host, Port: a.Vars["OB_HOST_PORT"], Tenant: "app"}); err == nil {
+					t.Fatal("expected fixture to fail")
+				}
+				t.Setenv("AIV_PREWRITE_FAULT", "")
+				saved, err := a.State.LoadDeferred()
+				if err != nil || saved.ID != "unchanged-installation" {
+					t.Fatalf("installation record changed: %v", err)
+				}
+			}
+			data, err := os.ReadFile(hosts)
+			if err != nil || string(data) != scenario.hosts {
+				t.Fatalf("probe hosts = %q, want %q: %v", data, scenario.hosts, err)
+			}
+		})
+	}
+}
+
 func TestDeferredProbeUnknownOrWriteFailureKeepsTarget(t *testing.T) {
 	for _, tc := range []struct {
 		name, output string
 		code         int
 		pinned       bool
 	}{
-		{"interrupted", "database initialization failed: RuntimeError: database did not become ready (SQL 2003)", 137, false},
-		{"ddl_authentication_error", "OperationalError: (1045, denied after CREATE DATABASE)", 1, false},
+		{"interrupted", "database initialization failed: RuntimeError: database did not become ready (SQL 2003)\nAIVISION_DATABASE_PROBE_PREWRITE_V1", 4237, false},
+		{"ddl_authentication_error", "OperationalError: (1045, denied after CREATE DATABASE)\nAIVISION_DATABASE_PROBE_WRITE_POSSIBLE_V1", 1, false},
 		{"unknown", "probe disconnected", 1, false},
-		{"previously_pinned", "database initialization failed: RuntimeError: database did not become ready (SQL 2003)", 1, true},
+		{"previously_pinned", "database initialization failed: RuntimeError: database did not become ready (SQL 2003)\nAIVISION_DATABASE_PROBE_PREWRITE_V1", 42, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, _ := deferredProbeReviewFixture(t, tc.output, tc.code)
@@ -183,7 +220,23 @@ func TestDeferredFinalReadinessRejectsGatewayExitAndResumes(t *testing.T) {
 	if err := os.WriteFile(marker, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
+	output, openErr := os.CreateTemp(dir, "deploy-output")
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	defer output.Close()
+	stdout := os.Stdout
+	os.Stdout = output
+	a.Log = NewLogger(false)
+	os.Stdout = stdout
 	err := a.StartDeferredServices()
+	data, readErr := os.ReadFile(output.Name())
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if strings.Contains(string(data), "deploy complete") {
+		t.Error("reported deployment success before READY")
+	}
 	if err == nil {
 		t.Error("saved READY after gateway exited during frontend startup")
 	}
@@ -203,6 +256,10 @@ func TestDeferredFinalReadinessRejectsGatewayExitAndResumes(t *testing.T) {
 	saved, loadErr = a.State.LoadDeferred()
 	if loadErr != nil || saved.Phase != state.DeploymentReady {
 		t.Fatal("healthy retry did not reach READY")
+	}
+	data, readErr = os.ReadFile(output.Name())
+	if readErr != nil || strings.Count(string(data), "deploy complete") != 1 || strings.Index(string(data), "deploy complete") < strings.Index(string(data), "ok READY") {
+		t.Fatalf("expected success only after READY: %v", readErr)
 	}
 }
 

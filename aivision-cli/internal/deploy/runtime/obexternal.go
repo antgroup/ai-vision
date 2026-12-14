@@ -104,6 +104,9 @@ func obPreflightCommand(vars map[string]string, attempts int, inlineCredentials 
 		b.WriteString(" -e " + k)
 	}
 	b.WriteString(" -e OB_DATABASES -e OB_ATTEMPTS")
+	if !inline {
+		b.WriteString(" -e AIVISION_DEFERRED_PROBE_PROTOCOL=1")
+	}
 	if net := vars["DOCKER_NETWORK"]; net != "" {
 		b.WriteString(" --network " + shq(net))
 	}

@@ -8,7 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
+	"strings"
 	"time"
 
 	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/components"
@@ -20,6 +20,15 @@ const bootstrapLabel = "io.aivision.deferred-bootstrap"
 const bootstrapWaitCommand = "touch /tmp/aiv-init-complete; trap 'exit 0' TERM INT; while :; do sleep 1 & wait $$!; done"
 
 func (a *App) PrepareDeferredDatabase() error {
+	unlock, err := state.AcquireDriverOwnershipLock(a.State.StateDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := a.checkDeploymentDriverMarkers(); err != nil {
+		return err
+	}
+
 	if err := a.ValidateDeferredDeployment(); err != nil {
 		return err
 	}
@@ -107,6 +116,15 @@ func (a *App) prepareDeferredImage(image string) error {
 }
 
 func (a *App) ConfigureDeferredDatabase(target *state.DatabaseTarget) error {
+	unlock, err := state.AcquireDriverOwnershipLock(a.State.StateDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := a.checkDeploymentDriverMarkers(); err != nil {
+		return err
+	}
+
 	d := a.Deferred
 	if target == nil || a.OBManaged() {
 		return fmt.Errorf("supply external OceanBase settings to configure this deployment")
@@ -136,7 +154,7 @@ func (a *App) ConfigureDeferredDatabase(target *state.DatabaseTarget) error {
 	}
 	if err := a.OBPreflight(); err != nil {
 		var rejected *databasePrewriteError
-		if !previouslyPinned && errors.As(err, &rejected) {
+		if !previouslyPinned && a.Ctx.Err() == nil && errors.As(err, &rejected) {
 			d.Target = nil
 		}
 		return fail(err)
@@ -158,7 +176,7 @@ func (a *App) ConfigureDeferredDatabase(target *state.DatabaseTarget) error {
 	if err := a.State.SaveDeferred(d); err != nil {
 		return err
 	}
-	return a.StartDeferredServices()
+	return a.startDeferredServicesLocked()
 }
 
 func (a *App) bootstrapDeferredDatabase() error {
@@ -214,6 +232,19 @@ func (a *App) waitBootstrapHealth(c Component, h *Health) error {
 }
 
 func (a *App) StartDeferredServices() error {
+	unlock, err := state.AcquireDriverOwnershipLock(a.State.StateDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := a.checkDeploymentDriverMarkers(); err != nil {
+		return err
+	}
+
+	return a.startDeferredServicesLocked()
+}
+
+func (a *App) startDeferredServicesLocked() error {
 	if a.Deferred == nil || !a.Deferred.DatabaseInitialized() {
 		return fmt.Errorf("database initialization must complete before starting services")
 	}
@@ -229,7 +260,7 @@ func (a *App) StartDeferredServices() error {
 		return err
 	}
 	a.Log.Step("%s", a.Deferred.Phase)
-	if err := a.Deploy(); err != nil {
+	if err := a.deployLocked(); err != nil {
 		return fmt.Errorf("database initialization is complete. Service startup failed. Check the last reported component and run aiv cast again in this namespace to resume")
 	}
 	if err := a.ValidateDeferredDeployment(); err != nil {
@@ -243,6 +274,7 @@ func (a *App) StartDeferredServices() error {
 		return err
 	}
 	a.Log.OK("%s", a.Deferred.Phase)
+	a.Log.OK("deploy complete — AI Vision stack is up")
 	return nil
 }
 
@@ -300,28 +332,36 @@ func (a *App) removeBootstrapContainers() error {
 	return nil
 }
 
-type databasePrewriteError struct{}
+type databasePrewriteError struct{ cause error }
 
-func (*databasePrewriteError) Error() string {
-	return "OceanBase connection failed before database writes; check the endpoint and credentials"
+func (e *databasePrewriteError) Error() string {
+	return e.cause.Error()
 }
 
-// These complete, sanitized terminal messages are emitted only by the shared
-// database-init connection loop, before a cursor or DDL can run. Error numbers
-// elsewhere (including DDL authentication failures) do not prove no writes.
-var databaseConnectionFailure = regexp.MustCompile(`^database initialization failed: RuntimeError: (?:database did not become ready|database rejected configured credentials) \(SQL (?:[0-9]+|unknown)\)$`)
+func (e *databasePrewriteError) Unwrap() error {
+	return e.cause
+}
+
+// The shared initializer reports this protocol only on a controlled exit
+// before its first DDL call. Missing or interrupted results keep the target.
+const databasePrewriteReceipt = "AIVISION_DATABASE_PROBE_PREWRITE_V1"
 
 func (a *App) deferredPreflight() (result error) {
 	if err := a.cleanupDeferredProbe(); err != nil {
 		return err
 	}
-	defer func() { result = errors.Join(result, a.cleanupDeferredProbe()) }()
+	defer func() {
+		if cleanupErr := a.cleanupDeferredProbe(); cleanupErr != nil {
+			// Without confirmed cleanup, do not allow a different target.
+			result = fmt.Errorf("could not confirm database probe cleanup: %w", cleanupErr)
+		}
+	}()
 
 	if err := a.Docker.EnsureNetwork(a.Ctx, a.DockerNetwork()); err != nil {
-		return fmt.Errorf("could not prepare the Docker network for database initialization")
+		return &databasePrewriteError{fmt.Errorf("could not prepare the Docker network for database initialization")}
 	}
 	if err := a.prepareDeferredImage(a.Vars[obPreflightImageVar]); err != nil {
-		return err
+		return &databasePrewriteError{err}
 	}
 	env := map[string]string{}
 	for _, key := range []string{"OB_HOST", "OB_HOST_PORT", "OB_TENANT", "OB_USER", "OB_TENANT_PASSWORD"} {
@@ -331,20 +371,46 @@ func (a *App) deferredPreflight() (result error) {
 	probeVars["NAMESPACE"] = a.State.Namespace
 	probeVars["DEFERRED_PROBE_NAME"] = a.deferredProbeName()
 	probeVars["DEFERRED_INSTALLATION_ID"] = a.Deferred.ID
-	out, err := a.Log.CaptureShell(a.Ctx, obPreflightCommand(probeVars, 5, false), RunOpts{Env: env, Quiet: true})
+	command := obPreflightCommand(probeVars, 5, false)
+	if command == "" {
+		return &databasePrewriteError{fmt.Errorf("database probe requires an image and host")}
+	}
+	out, err := a.Log.CaptureShell(a.Ctx, command, RunOpts{Env: env, Quiet: true})
 	if err == nil {
 		return nil
 	}
 	var exit *exec.ExitError
-	if a.Ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() == 1 && databaseConnectionFailure.MatchString(out) {
-		return &databasePrewriteError{}
+	if a.Ctx.Err() == nil && errors.As(err, &exit) {
+		// The final line is the initializer's phase receipt. Pair it with
+		// its defined exit status so an interrupted probe is never released.
+		receipt := out[strings.LastIndexByte(out, '\n')+1:]
+		switch {
+		case exit.ExitCode() == 42 && receipt == databasePrewriteReceipt:
+			return &databasePrewriteError{fmt.Errorf("OceanBase connection or compatibility check failed before database writes; check the endpoint, credentials and tenant mode")}
+		case exit.ExitCode() == 1 && receipt == "AIVISION_DATABASE_PROBE_WRITE_POSSIBLE_V1":
+			return fmt.Errorf("OceanBase database creation failed after writes may have started; check database creation permissions and retry the same target")
+		}
 	}
-	return fmt.Errorf("OceanBase database probe or creation failed; check reachability and the account's database creation permissions")
+	return fmt.Errorf("OceanBase database preflight outcome is unknown; check Docker and retry the same target")
 }
 
 // DestroyDeferred preserves the external datastore and removes only bootstrap
 // containers owned by this installation before the ordinary teardown.
 func (a *App) DestroyDeferred(opts DestroyOpts) error {
+	unlock, err := state.AcquireDriverOwnershipLock(a.State.StateDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := a.checkDeploymentDriverMarkers(); err != nil {
+		return err
+	}
+
+	if opts.Purge {
+		if err := a.VerifyStatePurge(); err != nil {
+			return err
+		}
+	}
 	if err := a.cleanupDeferredProbe(); err != nil {
 		return err
 	}
@@ -354,5 +420,5 @@ func (a *App) DestroyDeferred(opts DestroyOpts) error {
 	if err := a.removeBootstrapContainers(); err != nil {
 		return err
 	}
-	return a.Destroy(opts)
+	return a.destroyLocked(opts)
 }

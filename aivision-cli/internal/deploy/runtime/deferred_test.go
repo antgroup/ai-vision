@@ -12,7 +12,7 @@ import (
 
 func TestDeferredConfigurationRejectsTargetChangeBeforeDocker(t *testing.T) {
 	target := &state.DatabaseTarget{Host: "original", Port: "2881", Tenant: "app"}
-	app := &App{Vars: map[string]string{"OB_MANAGED": "false"}, Deferred: &state.DeferredDeployment{
+	app := &App{State: state.NewState(t.TempDir(), "test"), Vars: map[string]string{"OB_MANAGED": "false"}, Deferred: &state.DeferredDeployment{
 		Version: 1, ID: "installation", Phase: state.DBInitFailed, Target: target,
 	}}
 	err := app.ConfigureDeferredDatabase(&state.DatabaseTarget{Host: "replacement", Port: "2881", Tenant: "app"})

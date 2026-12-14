@@ -462,28 +462,8 @@ func privateFile(path string) error {
 	return nil
 }
 
-// Canonicalize existing ancestors too, including macOS /var and /tmp aliases.
 func canonicalPath(path string) (string, error) {
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	resolved, err := filepath.EvalSymlinks(absolute)
-	if err == nil {
-		return resolved, nil
-	}
-	if !os.IsNotExist(err) {
-		return "", err
-	}
-	parent := filepath.Dir(absolute)
-	if parent == absolute {
-		return "", err
-	}
-	resolved, err = canonicalPath(parent)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(resolved, filepath.Base(absolute)), nil
+	return state.CanonicalDeploymentPath(path)
 }
 
 func shellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }

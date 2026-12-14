@@ -313,6 +313,18 @@ Omitting the target selects default Docker. Existing Docker installations remain
 supported through their original Go workflow and are not converted automatically.
 Do not mix ownership or remove markers/labels to adopt resources.
 
+Docker and CLI-managed Compose operations run under the same OS account share a
+host-local lock for each canonical state directory. The lock file is kept under
+the fixed system `/tmp` directory (`/private/tmp` on macOS) and remains there
+after the operation finishes. CLI purge preserves these lock files. An external
+host cleanup job must leave active lock files in place.
+
+Use the same OS account for all mutations of a deployment. If different OS
+accounts operate on the same state directory, they must be able to use the same
+shared lock file and access the deployment state. The CLI has no per-user
+fallback. An inaccessible or invalid lock fails the operation before ownership
+changes or Docker mutations.
+
 Only CLI-managed Compose creates immutable private bundles under
 `<namespace-state>/compose/bundles/<identity>/`. Cast and status display the path.
 New bundles use a keyed identity. Keep the original owner-only key with the full
