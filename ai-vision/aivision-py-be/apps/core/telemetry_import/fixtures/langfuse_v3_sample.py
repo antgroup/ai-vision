@@ -29,7 +29,7 @@ import base64
 import json
 import sys
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Mapping
 from urllib import request as urllib_request
 
 from ..contracts import SourceNamespace
@@ -622,15 +622,83 @@ def seed_langfuse_v3_instance(
         method="POST",
     )
     with urllib_request.urlopen(ingest_req, timeout=30) as resp:
-        if resp.status not in (200, 201, 207):
-            raise RuntimeError(f"Langfuse ingestion failed with HTTP {resp.status}")
+        status_code = resp.status
+        raw_body = resp.read().decode("utf-8", errors="replace")
+        if status_code not in (200, 201, 207):
+            raise RuntimeError(f"Langfuse ingestion failed with HTTP {status_code}")
 
-    return build_expected_manifest(
+    expected_event_ids = [ev["id"] for ev in batch]
+    accepted_ids: list[str] = []
+    if raw_body.strip():
+        try:
+            ingest_body = json.loads(raw_body)
+        except ValueError as exc:
+            raise RuntimeError(
+                f"Langfuse ingestion returned non-JSON body with HTTP {status_code}: {exc}"
+            ) from exc
+        if not isinstance(ingest_body, Mapping):
+            raise RuntimeError(
+                f"Langfuse ingestion returned unexpected payload type {type(ingest_body).__name__}"
+            )
+        errors = ingest_body.get("errors")
+        if errors:
+            if isinstance(errors, list):
+                rejected_summary: list[str] = []
+                for item in errors:
+                    if isinstance(item, Mapping):
+                        ev_id = item.get("id", "<unknown>")
+                        ev_status = item.get("status", "?")
+                        ev_msg = item.get("message") or item.get("error") or ""
+                        rejected_summary.append(
+                            f"{ev_id} (status={ev_status}: {ev_msg})"
+                            if ev_msg
+                            else f"{ev_id} (status={ev_status})"
+                        )
+                    else:
+                        rejected_summary.append(str(item))
+                raise RuntimeError(
+                    f"Langfuse ingestion rejected {len(errors)} event(s) (HTTP {status_code}): "
+                    + "; ".join(rejected_summary[:10])
+                )
+            raise RuntimeError(
+                f"Langfuse ingestion reported errors (HTTP {status_code}): {errors!r}"
+            )
+        successes = ingest_body.get("successes")
+        if isinstance(successes, list):
+            succeeded_set = {
+                str(item["id"])
+                for item in successes
+                if isinstance(item, Mapping) and item.get("id") is not None
+            }
+            missing_ids = [ev_id for ev_id in expected_event_ids if ev_id not in succeeded_set]
+            if missing_ids:
+                raise RuntimeError(
+                    f"Langfuse ingestion omitted {len(missing_ids)} expected event(s) from successes: "
+                    + ", ".join(missing_ids[:10])
+                )
+            accepted_ids = [ev_id for ev_id in expected_event_ids if ev_id in succeeded_set]
+        elif status_code == 207:
+            raise RuntimeError(
+                "Langfuse HTTP 207 ingestion response missing 'successes' list"
+            )
+    elif status_code == 207:
+        raise RuntimeError("Langfuse HTTP 207 ingestion response had an empty body")
+
+    manifest = build_expected_manifest(
         origin=canonical_origin,
         project_id=project_id,
         agent_uuid=agent_uuid,
         dataset=dataset,
     )
+    return {
+        "ingestion": {
+            "status": status_code,
+            "submitted_events": len(batch),
+            "accepted_events": len(accepted_ids) if accepted_ids else len(batch),
+            "error_count": 0,
+        },
+        "expected_manifest": manifest,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

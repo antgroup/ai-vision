@@ -45,6 +45,7 @@ from ..contracts import (
     SourceHttpResponse,
     SourceIdMapper,
     SourceProjectInfo,
+    VerificationLimitExceededError,
     WindowEstimate,
 )
 from ..expectation import (
@@ -277,11 +278,11 @@ class _AdaptivePageSizer:
         self._limit = max(self._min_limit, self._limit // 2)
         return True
 
-    def on_success(self, body_bytes: int) -> None:
+    def on_success(self, body_bytes: int, *, allow_growth: bool = True) -> None:
         if body_bytes >= NEAR_CLOUD_CAP_BYTES:
             self.on_pressure()
             return
-        if body_bytes < COMFORTABLE_PAGE_BYTES:
+        if allow_growth and body_bytes < COMFORTABLE_PAGE_BYTES:
             self._consecutive_successes += 1
             if (
                 self._consecutive_successes >= RECOVERY_SUCCESS_THRESHOLD
@@ -289,8 +290,46 @@ class _AdaptivePageSizer:
             ):
                 self._limit = min(self._max_limit, self._limit * 2)
                 self._consecutive_successes = 0
-        else:
+        elif body_bytes >= COMFORTABLE_PAGE_BYTES:
             self._consecutive_successes = 0
+
+
+def _is_contradictory_empty_page(
+    rows: Sequence[Any],
+    *,
+    page: int,
+    total_pages: Any,
+    total_items: Any,
+) -> bool:
+    """Return True when an empty page contradicts pagination metadata."""
+    if rows:
+        return False
+    if type(total_items) is int and total_items > 0:
+        if type(total_pages) is int and total_pages >= 0:
+            return page <= total_pages or page == 1
+        return page == 1
+    if type(total_pages) is int and total_pages > 0:
+        if total_pages > 1 and page <= total_pages:
+            return True
+        if page > 1 and page <= total_pages:
+            return True
+    return False
+
+
+def _advance_page_after_success(
+    *,
+    page: int,
+    current_limit: int,
+    next_limit: int,
+    row_count: int,
+) -> tuple[int, int]:
+    """Compute `(next_page, next_offset)` with strict forward progress on fixed limits."""
+    if next_limit == current_limit:
+        next_page = page + 1
+        return next_page, (next_page - 1) * next_limit
+    covered_offset = (page - 1) * current_limit + max(row_count, 0)
+    next_page = (covered_offset // next_limit) + 1
+    return next_page, covered_offset
 
 
 def _get_token_bucket(ctx: AdapterContext) -> _TokenBucket:
@@ -769,7 +808,8 @@ class LangfuseImportAdapter:
             raise ValueError("Invalid stage window: stage_to must be after stage_from")
 
         sizer = _get_page_sizer(ctx, "discover")
-        offset = 0
+        page = 1
+        page_start_offset = 0
         seen_order: list[str] = []
         seen_ids: set[str] = set()
         if cursor:
@@ -777,11 +817,26 @@ class LangfuseImportAdapter:
                 state = json.loads(cursor)
                 if not isinstance(state, Mapping):
                     raise ValueError("cursor must be a JSON object")
-                if "offset" in state:
-                    offset = int(state["offset"])
-                elif "page" in state:
-                    prev_limit = int(state.get("limit", sizer.limit))
-                    offset = max(0, (int(state["page"]) - 1) * prev_limit)
+                raw_page = state.get("page")
+                raw_limit = state.get("limit")
+                raw_offset = state.get("offset")
+                if (
+                    type(raw_page) is int
+                    and raw_page >= 1
+                    and type(raw_limit) is int
+                    and raw_limit == sizer.limit
+                ):
+                    page = raw_page
+                    page_start_offset = (page - 1) * sizer.limit
+                elif type(raw_offset) is int and raw_offset >= 0:
+                    page_start_offset = raw_offset
+                    page = (page_start_offset // sizer.limit) + 1
+                elif type(raw_page) is int and raw_page >= 1:
+                    prev_limit = max(MIN_PAGE_LIMIT, int(raw_limit or sizer.limit))
+                    page_start_offset = (raw_page - 1) * prev_limit
+                    page = (page_start_offset // sizer.limit) + 1
+                elif "offset" in state or "page" in state:
+                    raise ValueError("invalid cursor page/offset")
                 for tid in state.get("seen", ()):
                     tid_str = str(tid)
                     if tid_str not in seen_ids:
@@ -793,11 +848,12 @@ class LangfuseImportAdapter:
         from_iso = _format_iso_utc(stage_from)
         to_iso = _format_iso_utc(stage_to)
         max_retries = int(ctx.source_config.get("max_retries", DEFAULT_MAX_RETRIES))
+        max_empty_retries = min(max_retries, 2)
         timeout_attempts = 0
+        empty_page_attempts = 0
 
         while True:
             current_limit = sizer.limit
-            page = (offset // current_limit) + 1
             payload, status, body_len = self._request_json(
                 ctx,
                 "/api/public/traces",
@@ -811,6 +867,7 @@ class LangfuseImportAdapter:
             )
             if status == 413:
                 if sizer.on_pressure():
+                    page = (page_start_offset // sizer.limit) + 1
                     continue
                 raise SourceFetchError(
                     f"Langfuse trace discovery failed with HTTP 413 even at limit={current_limit}"
@@ -825,19 +882,43 @@ class LangfuseImportAdapter:
                     )
                     ctx.sleeper(delay)
                     timeout_attempts += 1
+                    if reduced:
+                        page = (page_start_offset // sizer.limit) + 1
                     continue
                 raise SourceFetchError(
                     f"Langfuse trace discovery timed out after retries at limit={current_limit}"
                 )
-            sizer.on_success(body_len)
+            if not isinstance(payload, Mapping) or not isinstance(
+                payload.get("data"), list
+            ):
+                raise SourceFetchError("Langfuse traces list response missing 'data' list")
+
+            rows = payload["data"]
+            meta = payload.get("meta") if isinstance(payload.get("meta"), Mapping) else {}
+            total_pages = meta.get("totalPages")
+            total_items = meta.get("totalItems")
+            if _is_contradictory_empty_page(
+                rows,
+                page=page,
+                total_pages=total_pages,
+                total_items=total_items,
+            ):
+                if empty_page_attempts < max_empty_retries:
+                    delay = (
+                        BACKOFF_BASE_SECONDS
+                        * (2**min(empty_page_attempts, 4))
+                        * (0.5 + 0.5 * ctx.rng())
+                    )
+                    ctx.sleeper(delay)
+                    empty_page_attempts += 1
+                    continue
+                raise SourceFetchError(
+                    f"Langfuse trace discovery returned an empty page {page} "
+                    f"contradicting meta (totalPages={total_pages!r}, totalItems={total_items!r})"
+                )
+
+            sizer.on_success(body_len, allow_growth=len(rows) >= current_limit)
             break
-
-        if not isinstance(payload, Mapping) or not isinstance(payload.get("data"), list):
-            raise SourceFetchError("Langfuse traces list response missing 'data' list")
-
-        rows = payload["data"]
-        meta = payload.get("meta") if isinstance(payload.get("meta"), Mapping) else {}
-        total_pages = meta.get("totalPages")
 
         ordered_ids: list[str] = []
         skipped_records: list[dict[str, Any]] = []
@@ -867,7 +948,12 @@ class LangfuseImportAdapter:
             ordered_ids.append(trace_id)
             summaries[trace_id] = dict(row)
 
-        next_offset = (page - 1) * current_limit + len(rows)
+        next_page, next_offset = _advance_page_after_success(
+            page=page,
+            current_limit=current_limit,
+            next_limit=sizer.limit,
+            row_count=len(rows),
+        )
         if type(total_pages) is int and total_pages >= 0:
             has_more = page < total_pages and bool(rows)
         else:
@@ -882,7 +968,7 @@ class LangfuseImportAdapter:
             json.dumps(
                 {
                     "offset": next_offset,
-                    "page": (next_offset // sizer.limit) + 1,
+                    "page": next_page,
                     "limit": sizer.limit,
                     "seen": bounded_seen,
                 },
@@ -917,95 +1003,176 @@ class LangfuseImportAdapter:
     ) -> list[dict[str, Any]]:
         """Fetch every observation for `source_trace_id` without window clipping."""
         sizer = _get_page_sizer(ctx, "observations")
-        offset = 0
         observations_by_id: dict[str, dict[str, Any]] = {}
         max_retries = int(ctx.source_config.get("max_retries", DEFAULT_MAX_RETRIES))
-        timeout_attempts = 0
+        max_empty_retries = min(max_retries, 2)
+        max_completeness_passes = 1 + min(max_retries, 2)
+        max_spans = int(ctx.max_verification_spans)
+        prev_distinct_count = -1
 
-        while True:
-            current_limit = sizer.limit
-            page = (offset // current_limit) + 1
-            payload, status, body_len = self._request_json(
-                ctx,
-                "/api/public/observations",
-                params={
-                    "traceId": source_trace_id,
-                    "page": page,
-                    "limit": current_limit,
-                },
-                allow_413_signal=True,
-            )
-            if status == 413:
-                if sizer.on_pressure():
-                    continue
-                raise SourceFetchError(
-                    f"Langfuse observations fetch for trace {source_trace_id!r} "
-                    f"failed with HTTP 413 even at limit={current_limit}"
-                )
-            if status == 408:
-                reduced = sizer.on_pressure()
-                if reduced or timeout_attempts < max_retries:
-                    delay = (
-                        BACKOFF_BASE_SECONDS
-                        * (2**min(timeout_attempts, 6))
-                        * (0.5 + 0.5 * ctx.rng())
-                    )
-                    ctx.sleeper(delay)
-                    timeout_attempts += 1
-                    continue
-                raise SourceFetchError(
-                    f"Langfuse observations fetch for trace {source_trace_id!r} "
-                    f"timed out after retries at limit={current_limit}"
-                )
+        for pass_idx in range(max_completeness_passes):
+            page = 1
+            page_start_offset = 0
+            visited_requests: set[tuple[int, int]] = set()
+            expected_total_items: int | None = None
             timeout_attempts = 0
-            sizer.on_success(body_len)
+            empty_page_attempts = 0
 
-            if not isinstance(payload, Mapping) or not isinstance(
-                payload.get("data"), list
-            ):
-                raise SourceFetchError(
-                    f"Langfuse observations response for trace {source_trace_id!r} "
-                    "missing 'data' list"
+            while True:
+                current_limit = sizer.limit
+                request_key = (page, current_limit)
+                if request_key in visited_requests:
+                    raise SourceFetchError(
+                        f"Langfuse observations pagination stalled repeating "
+                        f"page={page}, limit={current_limit} for trace {source_trace_id!r}"
+                    )
+
+                payload, status, body_len = self._request_json(
+                    ctx,
+                    "/api/public/observations",
+                    params={
+                        "traceId": source_trace_id,
+                        "page": page,
+                        "limit": current_limit,
+                    },
+                    allow_413_signal=True,
+                )
+                if status == 413:
+                    if sizer.on_pressure():
+                        page = (page_start_offset // sizer.limit) + 1
+                        continue
+                    raise SourceFetchError(
+                        f"Langfuse observations fetch for trace {source_trace_id!r} "
+                        f"failed with HTTP 413 even at limit={current_limit}"
+                    )
+                if status == 408:
+                    reduced = sizer.on_pressure()
+                    if reduced or timeout_attempts < max_retries:
+                        delay = (
+                            BACKOFF_BASE_SECONDS
+                            * (2**min(timeout_attempts, 6))
+                            * (0.5 + 0.5 * ctx.rng())
+                        )
+                        ctx.sleeper(delay)
+                        timeout_attempts += 1
+                        if reduced:
+                            page = (page_start_offset // sizer.limit) + 1
+                        continue
+                    raise SourceFetchError(
+                        f"Langfuse observations fetch for trace {source_trace_id!r} "
+                        f"timed out after retries at limit={current_limit}"
+                    )
+                timeout_attempts = 0
+
+                if not isinstance(payload, Mapping) or not isinstance(
+                    payload.get("data"), list
+                ):
+                    raise SourceFetchError(
+                        f"Langfuse observations response for trace {source_trace_id!r} "
+                        "missing 'data' list"
+                    )
+
+                rows = payload["data"]
+                meta = (
+                    payload.get("meta")
+                    if isinstance(payload.get("meta"), Mapping)
+                    else {}
+                )
+                total_pages = meta.get("totalPages")
+                total_items = meta.get("totalItems")
+
+                if _is_contradictory_empty_page(
+                    rows,
+                    page=page,
+                    total_pages=total_pages,
+                    total_items=total_items,
+                ):
+                    if empty_page_attempts < max_empty_retries:
+                        delay = (
+                            BACKOFF_BASE_SECONDS
+                            * (2**min(empty_page_attempts, 4))
+                            * (0.5 + 0.5 * ctx.rng())
+                        )
+                        ctx.sleeper(delay)
+                        empty_page_attempts += 1
+                        continue
+                    raise SourceFetchError(
+                        f"Langfuse observations pagination for trace {source_trace_id!r} "
+                        f"returned an empty page {page} contradicting meta "
+                        f"(totalPages={total_pages!r}, totalItems={total_items!r})"
+                    )
+                empty_page_attempts = 0
+                visited_requests.add(request_key)
+                sizer.on_success(
+                    body_len,
+                    allow_growth=(pass_idx == 0 and len(rows) >= current_limit),
                 )
 
-            rows = payload["data"]
-            meta = (
-                payload.get("meta")
-                if isinstance(payload.get("meta"), Mapping)
-                else {}
-            )
-            total_pages = meta.get("totalPages")
+                if type(total_items) is int and total_items >= 0:
+                    expected_total_items = (
+                        total_items
+                        if expected_total_items is None
+                        else max(expected_total_items, total_items)
+                    )
+
+                for item in rows:
+                    if not isinstance(item, Mapping):
+                        raise SourceFetchError(
+                            f"Malformed observation row in trace {source_trace_id!r}"
+                        )
+                    obs_id = item.get("id")
+                    if not isinstance(obs_id, str) or not obs_id:
+                        raise SourceFetchError(
+                            f"Observation missing 'id' in trace {source_trace_id!r}"
+                        )
+                    observations_by_id[obs_id] = dict(item)
+
+                if max_spans > 0 and len(observations_by_id) > max_spans:
+                    raise VerificationLimitExceededError(
+                        f"Trace {source_trace_id!r} has more than {max_spans} observations "
+                        f"(fetched {len(observations_by_id)} so far), exceeding verification limit",
+                        details={
+                            "source_trace_id": source_trace_id,
+                            "fetched_observations": len(observations_by_id),
+                            "max_spans": max_spans,
+                        },
+                    )
+
+                if type(total_pages) is int and total_pages >= 0:
+                    if page >= total_pages or not rows:
+                        break
+                elif len(rows) < current_limit or not rows:
+                    break
+
+                page, page_start_offset = _advance_page_after_success(
+                    page=page,
+                    current_limit=current_limit,
+                    next_limit=sizer.limit,
+                    row_count=len(rows),
+                )
 
             if (
-                not rows
-                and page > 1
-                and type(total_pages) is int
-                and page <= total_pages
+                expected_total_items is None
+                or len(observations_by_id) >= expected_total_items
+            ):
+                return list(observations_by_id.values())
+
+            if (
+                (pass_idx > 0 and len(observations_by_id) == prev_distinct_count)
+                or pass_idx + 1 >= max_completeness_passes
             ):
                 raise SourceFetchError(
                     f"Langfuse observations pagination for trace {source_trace_id!r} "
-                    f"returned an empty page {page} of {total_pages}"
+                    f"collected {len(observations_by_id)} distinct observations, fewer than "
+                    f"meta.totalItems={expected_total_items}"
                 )
-
-            for item in rows:
-                if not isinstance(item, Mapping):
-                    raise SourceFetchError(
-                        f"Malformed observation row in trace {source_trace_id!r}"
-                    )
-                obs_id = item.get("id")
-                if not isinstance(obs_id, str) or not obs_id:
-                    raise SourceFetchError(
-                        f"Observation missing 'id' in trace {source_trace_id!r}"
-                    )
-                observations_by_id[obs_id] = dict(item)
-
-            if type(total_pages) is int and total_pages >= 0:
-                if page >= total_pages or not rows:
-                    break
-            elif len(rows) < current_limit or not rows:
-                break
-
-            offset = (page - 1) * current_limit + len(rows)
+            prev_distinct_count = len(observations_by_id)
+            delay = (
+                BACKOFF_BASE_SECONDS
+                * (2**min(pass_idx, 4))
+                * (0.5 + 0.5 * ctx.rng())
+            )
+            ctx.sleeper(delay)
 
         return list(observations_by_id.values())
 
