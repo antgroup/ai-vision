@@ -1,10 +1,12 @@
 import logging
 import math
 from collections.abc import Mapping
+from contextlib import nullcontext
+from threading import Lock
 from urllib.parse import urlsplit
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
@@ -26,13 +28,20 @@ from .credentials import (
     erase_job_credentials,
     resolve_source_datasource,
 )
-from .preflight import preflight_blockers, queue_blockers, run_preflight_checks
+from .preflight import (
+    OVERLAPPING_SOURCE_WINDOW,
+    has_overlapping_peer,
+    preflight_blockers,
+    queue_blockers,
+    run_preflight_checks,
+)
 from .registry import get_default_registry
 from .wake import touch_wake_file
 
 logger = logging.getLogger(__name__)
 State = TelemetryImportJob.State
 Delivery = TelemetryImportTrace.DeliveryState
+_sqlite_transition_lock = Lock()
 IDLE_CANCEL_STATES = (State.DRAFT, State.READY, State.QUEUED, State.PAUSED)
 TERMINAL_STATES = (
     State.COMPLETED,
@@ -331,26 +340,26 @@ def _retouch_wake_file():
         )
 
 
-def _queue(job):
+def _queue(job, *, preserve_summary=False):
     job.state = State.QUEUED
     job.lease_owner = ""
     job.lease_expires_at = None
-    job.heartbeat_at = None
+    # The last heartbeat remains evidence of prior work until the next claim.
     job.finished_at = None
     job.last_error_code = ""
     job.last_error_message = ""
-    job.report_summary = {}
-    _save_job(
-        job,
+    fields = [
         "state",
         "lease_owner",
         "lease_expires_at",
-        "heartbeat_at",
         "finished_at",
         "last_error_code",
         "last_error_message",
-        "report_summary",
-    )
+    ]
+    if not preserve_summary:
+        job.report_summary = {}
+        fields.append("report_summary")
+    _save_job(job, *fields)
     try:
         # Fail the transaction if the configured wake file cannot be touched.
         touch_wake_file()
@@ -373,9 +382,31 @@ def _block_queue(errors):
 
 
 @transaction.atomic
+def reset_retryable_traces_on_claim(job, *, now=None):
+    """Reset outcomes in the worker's transaction that claims the queued retry."""
+    retryable = job.traces.filter(delivery_state__in=RETRYABLE_OUTCOMES)
+    reset = {"attempts": 0, "error_category": "", "gmt_modified": now or timezone.now()}
+    # Reconcile previous writes before redispatch. Source failures need a fetch.
+    retryable.exclude(delivery_state=Delivery.SOURCE_FAILED).update(
+        delivery_state=Delivery.DELIVERY_UNCERTAIN, **reset
+    )
+    retryable.filter(delivery_state=Delivery.SOURCE_FAILED).update(
+        delivery_state=Delivery.DISCOVERED, **reset
+    )
+    job.report_summary = {}
+    _save_job(job, "report_summary")
+
+
 def transition_job(space, user, job_uuid, action):
     if action not in ("cancel", "close"):
         require_enabled()
+    # SQLite ignores SELECT FOR UPDATE. Serialize transitions in the local process.
+    lock = _sqlite_transition_lock if connection.vendor == "sqlite" else nullcontext()
+    with lock, transaction.atomic():
+        return _transition_job(space, user, job_uuid, action)
+
+
+def _transition_job(space, user, job_uuid, action):
     # A consistent Space-then-job lock order serializes active-state changes.
     space = Space.objects.select_for_update().filter(pk=space.pk).first()
     if space is None:
@@ -394,32 +425,29 @@ def transition_job(space, user, job_uuid, action):
         if not job.preflight_result.get("passed") or estimate is None:
             raise InvalidJobStateError("telemetry_import_check_required")
         _block_queue(preflight_blockers(job, user, estimate, lock_active=True))
+        warnings = job.preflight_result.get("warnings", [])
+        if OVERLAPPING_SOURCE_WINDOW not in warnings and has_overlapping_peer(job):
+            raise InvalidJobStateError("telemetry_import_check_required")
         _queue(job)
         _audit(job, user, "start")
     elif action == "resume":
         _require_state(job, (State.PAUSED,))
         _require_credentials(job)
         get_default_registry().get(job.source_type)
-        _block_queue(queue_blockers(job, user, lock_active=True))
-        _queue(job)
+        if job.traces.exists() or job.stages.exists():
+            _block_queue(queue_blockers(job, user, lock_active=True))
+        else:
+            estimate = job.preflight_result.get("estimate")
+            _block_queue(preflight_blockers(job, user, estimate, lock_active=True))
+        _queue(job, preserve_summary=True)
     elif action == "retry-failed":
         _require_state(job, (State.FAILED, State.COMPLETED_WITH_ERRORS))
         _require_credentials(job)
         get_default_registry().get(job.source_type)
         _block_queue(queue_blockers(job, user, lock_active=True))
-        retryable = job.traces.filter(delivery_state__in=RETRYABLE_OUTCOMES)
-        if not retryable.exists():
+        if not job.traces.filter(delivery_state__in=RETRYABLE_OUTCOMES).exists():
             raise InvalidJobStateError("no_retryable_traces")
-        reset = {"attempts": 0, "error_category": "", "gmt_modified": timezone.now()}
-        # Preserve the frozen expectation and reconcile any previous writes
-        # before retrying a dispatch. Source failures first need a source fetch.
-        retryable.exclude(delivery_state=Delivery.SOURCE_FAILED).update(
-            delivery_state=Delivery.DELIVERY_UNCERTAIN, **reset
-        )
-        retryable.filter(delivery_state=Delivery.SOURCE_FAILED).update(
-            delivery_state=Delivery.DISCOVERED, **reset
-        )
-        _queue(job)
+        _queue(job, preserve_summary=True)
     elif action == "pause":
         _require_state(job, (State.QUEUED, State.RUNNING))
         job.state = State.PAUSED if job.state == State.QUEUED else State.PAUSING

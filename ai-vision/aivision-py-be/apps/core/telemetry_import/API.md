@@ -22,9 +22,20 @@ returns HTTP 201 with the draft job. `GET` to the base path returns `items` and
 
 `POST /{job_uuid}/check` returns the job and its `preflight_result` on HTTP 200.
 Inspect `passed` and `blocking_errors` to decide whether to offer Start. Start
-reuses the last estimate and checks it against the current trace limit. A
-transition rejected by the current job state or queue preconditions returns HTTP
-409. A disabled execution endpoint returns HTTP 503 with
+reuses the last estimate and applies the current window and trace limits.
+Resume also applies these limits while the job has no stage or trace rows. If an
+overlapping source window appears after a Check that had no overlap warning,
+Start returns HTTP 409 with `data.error_key = "telemetry_import_check_required"`.
+Run Check again to see `overlapping_source_window` before starting. Cancelled
+and closed jobs contribute to this warning when their journal, heartbeat,
+counters, or report summary records prior work.
+
+`POST /{job_uuid}/retry-failed` keeps the previous journal outcomes and summary
+until the worker claims the retry. Cancelling and closing an unclaimed retry
+preserves those results and erases its source credentials.
+
+A transition rejected by the current job state or queue preconditions returns
+HTTP 409. A disabled execution endpoint returns HTTP 503 with
 `data.error_key = "telemetry_import_disabled"`. Readiness, list, detail, close
 on terminal jobs, and cancel on idle jobs remain available when disabled.
 

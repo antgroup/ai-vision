@@ -1,11 +1,13 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier
 from unittest.mock import patch
 
 from django.core.cache import cache
-from django.db import IntegrityError, transaction
-from django.test import TestCase, override_settings
+from django.db import IntegrityError, connections, transaction
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -25,9 +27,16 @@ from apps.core.telemetry_import.contracts import (
     SourceProjectInfo,
     WindowEstimate,
 )
-from apps.core.telemetry_import.credentials import decrypt_job_credentials
+from apps.core.telemetry_import.credentials import (
+    decrypt_job_credentials,
+    encrypt_job_credentials,
+)
 from apps.core.telemetry_import.registry import TelemetryImportAdapterRegistry
-from apps.core.telemetry_import.service import RETRYABLE_OUTCOMES
+from apps.core.telemetry_import.service import (
+    RETRYABLE_OUTCOMES,
+    reset_retryable_traces_on_claim,
+    transition_job,
+)
 from apps.core.telemetry_import.testing import FixtureTelemetryImportAdapter
 from apps.core.telemetry_import.wake import check_wake_path_writable, resolve_wake_path
 from apps.core.tests.helpers import (
@@ -568,6 +577,88 @@ class TelemetryImportAPITests(TestCase):
         self.assertTrue(result["passed"])
         self.assertNotIn("overlapping_source_window", result["warnings"])
 
+    def test_preflight_ignores_cancelled_and_closed_drafts(self):
+        draft = self.job()
+        peer = self.job()
+        for action, state in (("cancel", State.CANCELLED), ("close", State.CLOSED)):
+            with self.subTest(state=state):
+                response = self.action(draft, action)
+                self.assertEqual(response.status_code, 200, response.data)
+                self.assertEqual(response.data["data"]["state"], state)
+                response = self.action(peer, "check")
+                self.assertEqual(response.status_code, 200, response.data)
+                result = response.data["data"]["preflight_result"]
+                self.assertTrue(result["passed"])
+                self.assertNotIn("overlapping_source_window", result["warnings"])
+
+    def test_preflight_warns_after_dispatched_job_is_cancelled_and_closed(self):
+        dispatched = self.job()
+        self.assertEqual(self.action(dispatched, "check").status_code, 200)
+        self.assertEqual(self.action(dispatched, "start").status_code, 200)
+        dispatched.traces.create(source_trace_id="dispatched", mapped_trace_id="a" * 32)
+        peer = self.job()
+        for action, state in (("cancel", State.CANCELLED), ("close", State.CLOSED)):
+            with self.subTest(state=state):
+                response = self.action(dispatched, action)
+                self.assertEqual(response.status_code, 200, response.data)
+                self.assertEqual(response.data["data"]["state"], state)
+                response = self.action(peer, "check")
+                self.assertEqual(response.status_code, 200, response.data)
+                result = response.data["data"]["preflight_result"]
+                self.assertTrue(result["passed"])
+                self.assertIn("overlapping_source_window", result["warnings"])
+
+    def test_preflight_warns_when_resumed_peer_only_recorded_a_heartbeat(self):
+        dispatched = self.job()
+        self.assertEqual(self.action(dispatched, "check").status_code, 200)
+        self.assertEqual(self.action(dispatched, "start").status_code, 200)
+        TelemetryImportJob.objects.filter(pk=dispatched.pk).update(
+            state=State.PAUSED, heartbeat_at=self.now
+        )
+        self.assertEqual(self.action(dispatched, "resume").status_code, 200)
+        self.assertEqual(self.action(dispatched, "cancel").status_code, 200)
+
+        response = self.action(self.job(), "check")
+        self.assertEqual(response.status_code, 200, response.data)
+        result = response.data["data"]["preflight_result"]
+        self.assertTrue(result["passed"])
+        self.assertIn("overlapping_source_window", result["warnings"])
+
+    def test_start_requires_fresh_check_when_overlap_appears(self):
+        job = self.job()
+        peer = self.job()
+        for candidate in (job, peer):
+            response = self.action(candidate, "check")
+            self.assertEqual(response.status_code, 200, response.data)
+            result = response.data["data"]["preflight_result"]
+            self.assertTrue(result["passed"])
+            self.assertNotIn("overlapping_source_window", result["warnings"])
+
+        self.assertEqual(self.action(peer, "start").status_code, 200)
+        self.wake.unlink()
+        peer.traces.create(
+            source_trace_id="verified",
+            mapped_trace_id="a" * 32,
+            delivery_state=Delivery.VERIFIED,
+        )
+        self.set_state(peer, State.COMPLETED)
+
+        self.assert_error(
+            self.action(job, "start"), 409, "telemetry_import_check_required"
+        )
+        job.refresh_from_db()
+        self.assertEqual(job.state, State.READY)
+        self.assertFalse(self.wake.exists())
+
+        response = self.action(job, "check")
+        self.assertEqual(response.status_code, 200, response.data)
+        result = response.data["data"]["preflight_result"]
+        self.assertTrue(result["passed"])
+        self.assertIn("overlapping_source_window", result["warnings"])
+        response = self.action(job, "start")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["data"]["state"], State.QUEUED)
+
     def test_start_rechecks_blockers_and_rolls_back_on_wake_failure(self):
         job = self.job()
         self.action(job, "check")
@@ -749,6 +840,102 @@ class TelemetryImportAPITests(TestCase):
         self.assertEqual(trace.attempts, 3)
         self.assertFalse(self.wake.exists())
 
+    def assert_untouched_resume_rechecks_limit(self, setting, blocker):
+        job = self.job(window_to=(self.start + timedelta(days=2)).isoformat())
+        response = self.action(job, "check")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["data"]["state"], State.READY)
+        with override_settings(**{setting: 1}):
+            blocked_start = self.action(job, "start")
+        self.assert_error(blocked_start, 409, "telemetry_import_preflight_blocked")
+        self.assertEqual(blocked_start.data["data"]["blocking_errors"], [blocker])
+
+        self.assertEqual(self.action(job, "start").status_code, 200)
+        response = self.action(job, "pause")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["data"]["state"], State.PAUSED)
+        self.assertFalse(job.traces.exists())
+        self.assertFalse(job.stages.exists())
+        self.wake.unlink()
+
+        with (
+            override_settings(**{setting: 1}),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.action(job, "resume")
+        self.assert_error(response, 409, "telemetry_import_preflight_blocked")
+        self.assertEqual(response.data["data"], blocked_start.data["data"])
+        job.refresh_from_db()
+        self.assertEqual(job.state, State.PAUSED)
+        self.assertFalse(self.wake.exists())
+
+        response = self.action(job, "resume")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["data"]["state"], State.QUEUED)
+        self.assertTrue(self.wake.is_file())
+
+    def test_untouched_resume_rechecks_window_limit(self):
+        self.assert_untouched_resume_rechecks_limit(
+            "AIVISION_TELEMETRY_IMPORT_MAX_WINDOW_DAYS", "window_limit_exceeded"
+        )
+
+    def test_untouched_resume_rechecks_trace_limit(self):
+        self.assert_untouched_resume_rechecks_limit(
+            "AIVISION_TELEMETRY_IMPORT_MAX_TRACES", "trace_limit_exceeded"
+        )
+
+    def test_cancelling_unclaimed_retry_preserves_terminal_audit(self):
+        job = self.job()
+        job.state = State.COMPLETED_WITH_ERRORS
+        job.counters = {"discovered": 3, "failed": 2, "verified": 1}
+        job.report_summary = {
+            "delivery_breakdown": {
+                "source_failed": 1,
+                "verify_mismatch": 1,
+                "verified": 1,
+            }
+        }
+        job.save(update_fields=["state", "counters", "report_summary"])
+        for index, (delivery, error, attempts) in enumerate(
+            (
+                (Delivery.SOURCE_FAILED, "source_timeout", 3),
+                (Delivery.VERIFY_MISMATCH, "span_digest_mismatch", 3),
+                (Delivery.VERIFIED, "", 1),
+            )
+        ):
+            job.traces.create(
+                source_trace_id=delivery,
+                mapped_trace_id=f"{index:032x}",
+                delivery_state=delivery,
+                error_category=error,
+                attempts=attempts,
+                verified_at=self.now if delivery == Delivery.VERIFIED else None,
+                part_manifest=[{"span_ids": ["123"]}],
+                verification_expectation={"span_digests": {"123": "abc"}},
+            )
+        before = list(job.traces.order_by("pk").values())
+        self.assertTrue(job.credentials_ciphertext)
+
+        for action, state in (
+            ("retry-failed", State.QUEUED),
+            ("cancel", State.CANCELLED),
+            ("close", State.CLOSED),
+        ):
+            response = self.action(job, action)
+            self.assertEqual(response.status_code, 200, response.data)
+            data = response.data["data"]
+            self.assertEqual(data["state"], state)
+            self.assertEqual(data["counters"], job.counters)
+            self.assertEqual(
+                data["delivery_breakdown"], job.report_summary["delivery_breakdown"]
+            )
+        closed = TelemetryImportJob.objects.get(pk=job.pk)
+        self.assertEqual(closed.state, State.CLOSED)
+        self.assertEqual(closed.credentials_ciphertext, "")
+        self.assertEqual(closed.report_summary, job.report_summary)
+        self.assertEqual(closed.counters, job.counters)
+        self.assertEqual(list(closed.traces.order_by("pk").values()), before)
+
     def test_retry_resets_only_retryable_outcomes_and_preserves_evidence(self):
         job = self.job()
         self.set_state(job, State.COMPLETED_WITH_ERRORS)
@@ -764,6 +951,8 @@ class TelemetryImportAPITests(TestCase):
                 verification_expectation={"span_digests": {"123": "abc"}},
                 part_manifest=[{"span_ids": ["123"]}],
             )
+        job.report_summary = {"verified": 1}
+        job.save(update_fields=["report_summary"])
         peer = self.job()
         self.set_state(peer, State.PAUSED)
         self.assert_error(
@@ -775,6 +964,12 @@ class TelemetryImportAPITests(TestCase):
             self.action(job, "retry-failed").data["data"]["state"], State.QUEUED
         )
         self.assertTrue(self.wake.exists())
+        job.refresh_from_db()
+        self.assertEqual(job.report_summary, {"verified": 1})
+        self.assertEqual(job.traces.filter(attempts=3).count(), len(Delivery.values))
+        reset_retryable_traces_on_claim(job, now=self.now)
+        job.refresh_from_db()
+        self.assertEqual(job.report_summary, {})
         for trace in job.traces.all():
             expected = trace.source_trace_id
             self.assertEqual(trace.part_manifest, [{"span_ids": ["123"]}])
@@ -784,6 +979,7 @@ class TelemetryImportAPITests(TestCase):
             if expected in RETRYABLE_OUTCOMES:
                 self.assertEqual(trace.attempts, 0)
                 self.assertEqual(trace.error_category, "")
+                self.assertEqual(trace.gmt_modified, self.now)
                 expected = (
                     Delivery.DISCOVERED
                     if expected == Delivery.SOURCE_FAILED
@@ -791,6 +987,7 @@ class TelemetryImportAPITests(TestCase):
                 )
             else:
                 self.assertEqual(trace.attempts, 3)
+                self.assertEqual(trace.error_category, "previous")
             self.assertEqual(trace.delivery_state, expected)
         self.set_state(job, State.FAILED)
         TelemetryImportJob.objects.filter(pk=job.pk).update(credentials_ciphertext="")
@@ -873,4 +1070,99 @@ class TelemetryImportAPITests(TestCase):
             ),
             400,
             "source_datasource_unavailable",
+        )
+
+
+class TelemetryImportStartConcurrencyTests(TransactionTestCase):
+    @override_settings(
+        AIVISION_TELEMETRY_IMPORT_ENABLED=True,
+        AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS=1,
+        AIVISION_TELEMETRY_IMPORT_WORKER_MODE="embedded",
+        AIVISION_TELEMETRY_IMPORT_MAX_WINDOW_DAYS=30,
+        AIVISION_TELEMETRY_IMPORT_MAX_TRACES=100_000,
+        AIVISION_NATIVE_TRACE_MAX_WINDOWS=120,
+    )
+    def test_concurrent_starts_only_queue_one_job_in_space(self):
+        user = create_local_user("import-concurrent")
+        space = Space.objects.create(name="Concurrent imports", type=2, creator=user)
+        create_test_space_member(space=space, user=user, role=1)
+        agent_type = AgentTypeConfig.objects.create(
+            agent_name="import", agent_product="import"
+        )
+        agent = create_test_agent(
+            space=space, agent_type=agent_type, agent_product="import", name="Target"
+        )
+        DataSource.objects.create(
+            agent_type=agent_type,
+            datasource_type="traces",
+            source_system="signoz",
+            enabled=1,
+            config={"agent_product_filter": "target-product"},
+        )
+        now = timezone.now()
+        credentials = encrypt_job_credentials({"host": "https://fixture.example"})
+        jobs = [
+            TelemetryImportJob.objects.create(
+                space=space,
+                target_agent=agent,
+                creator=user,
+                source_type="langfuse",
+                credential_source=TelemetryImportJob.CredentialSource.MANUAL,
+                source_host="https://fixture.example",
+                source_project_id="fixture-project",
+                credentials_ciphertext=credentials,
+                window_from=now - timedelta(days=3),
+                window_to=now - timedelta(days=2),
+                rate_limit_rps=1,
+                state=State.READY,
+                preflight_result={"passed": True, "estimate": {"estimated_traces": 2}},
+            )
+            for _ in range(2)
+        ]
+        registry = TelemetryImportAdapterRegistry()
+        registry.register(FixtureTelemetryImportAdapter())
+        directory = self.enterContext(TemporaryDirectory())
+        barrier = Barrier(2)
+
+        def start_together(*args):
+            barrier.wait(timeout=10)
+            return transition_job(*args)
+
+        def post(job):
+            try:
+                client = APIClient()
+                client.force_authenticate(user)
+                path = f"/api/v1/spaces/{space.uuid}/telemetry-imports/{job.uuid}/start"
+                return client.post(path, {}, format="json")
+            finally:
+                connections.close_all()
+
+        with (
+            override_settings(
+                AIVISION_TELEMETRY_IMPORT_WAKE_FILE=str(Path(directory) / ".wake"),
+                AIVISION_NATIVE_TRACE_HISTORY_START=(
+                    now - timedelta(days=4)
+                ).isoformat(),
+            ),
+            patch(f"{REGISTRY_MODULE}._default_registry", registry),
+            patch(
+                "apps.core.telemetry_import.service.transition_job",
+                side_effect=start_together,
+            ),
+            ThreadPoolExecutor(max_workers=2) as workers,
+        ):
+            pending = [workers.submit(post, job) for job in jobs]
+            responses = [future.result(timeout=20) for future in pending]
+
+        self.assertCountEqual(
+            [response.status_code for response in responses], [200, 409]
+        )
+        winner, conflict = sorted(responses, key=lambda response: response.status_code)
+        self.assertEqual(winner.data["data"]["state"], State.QUEUED)
+        self.assertEqual(
+            conflict.data["data"]["blocking_errors"], ["space_import_already_active"]
+        )
+        self.assertEqual(
+            TelemetryImportJob.objects.filter(space=space, state=State.QUEUED).count(),
+            1,
         )

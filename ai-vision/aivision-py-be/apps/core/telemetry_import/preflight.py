@@ -3,10 +3,16 @@ from datetime import timedelta
 from pathlib import Path
 
 from django.conf import settings
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
-from apps.core.models import DataSource, TelemetryImportJob
+from apps.core.models import (
+    DataSource,
+    TelemetryImportJob,
+    TelemetryImportStage,
+    TelemetryImportTrace,
+)
 from apps.core.services.agent_installation import active_ingest_agents
 from apps.core.trace_query.langfuse.native import _datetime
 from apps.core.trace_query.semantics.observations import iso_timestamp, timestamp_ns
@@ -26,6 +32,7 @@ ACTIVE_STATES = (
 )
 HISTORY_WINDOW_MS = 31 * 86_400_000
 NATIVE_TRACE_LIMIT = 10_000
+OVERLAPPING_SOURCE_WINDOW = "overlapping_source_window"
 
 
 def _job_limits():
@@ -201,11 +208,10 @@ def preflight_blockers(job, user, estimate=None, *, lock_active=False):
     return errors
 
 
-def _warnings(job, estimate, memory):
-    warnings = []
+def has_overlapping_peer(job) -> bool:
     candidates = (
         TelemetryImportJob.objects.filter(
-            space=job.space,
+            space_id=job.space_id,
             source_type=job.source_type,
             target_agent_id=job.target_agent_id,
             source_host=job.source_host,
@@ -215,14 +221,35 @@ def _warnings(job, estimate, memory):
         )
         .exclude(pk=job.pk)
         .exclude(state__in=(State.DRAFT, State.READY))
+        .annotate(
+            has_stages=Exists(
+                TelemetryImportStage.objects.filter(job_id=OuterRef("pk"))
+            ),
+            has_traces=Exists(
+                TelemetryImportTrace.objects.filter(job_id=OuterRef("pk"))
+            ),
+        )
+        .only("source_namespace", "state", "heartbeat_at", "report_summary", "counters")
     )
-    if any(
-        namespace == job.source_namespace
-        for namespace in candidates.values_list(
-            "source_namespace", flat=True
-        ).iterator()
-    ):
-        warnings.append("overlapping_source_window")
+    for peer in candidates.iterator():
+        if peer.source_namespace != job.source_namespace:
+            continue
+        if (
+            peer.state not in (State.CANCELLED, State.CLOSED)
+            or peer.heartbeat_at is not None
+            or peer.report_summary
+            or peer.counters
+            or peer.has_stages
+            or peer.has_traces
+        ):
+            return True
+    return False
+
+
+def _warnings(job, estimate, memory):
+    warnings = []
+    if has_overlapping_peer(job):
+        warnings.append(OVERLAPPING_SOURCE_WINDOW)
     if estimate is not None:
         if estimate["estimated_traces"] > NATIVE_TRACE_LIMIT:
             warnings.append("native_trace_limit_warning")
