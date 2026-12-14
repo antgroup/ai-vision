@@ -590,3 +590,61 @@ for (const source of ["signed", "shared"] as const) {
     expect(unexpected).toEqual([])
   })
 }
+
+test("equivalent cost questions stay local and consume pending excerpt consent", async ({
+  page,
+}) => {
+  await prepare(page)
+  await mcpPage(page, {
+    traceDetail: true,
+    navigate: false,
+    spacePermissions: [
+      "telemetry.trace.read",
+      "telemetry.trace.read_sensitive",
+      "model_connection.read",
+      "diagnosis.execute",
+    ],
+  })
+  await mockModels(page)
+  const requests: unknown[] = []
+  await page.route("**/spaces/space-a/trace-assistant/ask", (route) => {
+    requests.push(route.request().postDataJSON())
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: { supported: true, answer: "Duration verified [4]." },
+      },
+    })
+  })
+  await page.goto(traceUrl + "&traceId=" + trace.traceId)
+  const detail = page.getByTestId("native-trace-detail")
+  await detail.getByTestId("trace-assistant-open").click()
+  const panel = detail.getByTestId("trace-assistant")
+  await panel.getByTestId("trace-assistant-model").selectOption(connection.uuid)
+  const composer = panel.locator("textarea")
+  for (const question of [
+    "How much did we spend on this trace?",
+    "这条 Trace 花了多少美元？",
+    "このトレースはいくらですか？",
+  ]) {
+    await panel.getByTestId("trace-excerpts").click()
+    await page
+      .getByRole("checkbox", {
+        name: uiText("en-US", "traceSearch.types.input"),
+        exact: true,
+      })
+      .check()
+    await composer.click()
+    await composer.fill(question)
+    await composer.press("Enter")
+    await expect(panel).toContainText(
+      uiText("en-US", "traceAssistant.cost.unsupported")
+    )
+    expect(requests).toEqual([])
+  }
+  await composer.fill("How much time did we spend on this trace?")
+  await composer.press("Enter")
+  await expect(panel).toContainText("Duration verified")
+  expect(requests).toHaveLength(1)
+  expect(requests[0]).not.toHaveProperty("excerpts")
+})

@@ -3,6 +3,7 @@ import type {
   LangfuseSessionTrace,
   LangfuseTrace,
 } from "@/agents/types/langfuse"
+import { langfuseContentAttributes } from "../../traces-lf/shared/langfuseContentAttributes.ts"
 import {
   nanoDurationMs,
   parseTimestampMs,
@@ -186,10 +187,6 @@ function observationTokens({
   return measurementNumber(usageDetails ? usageDetails.total : usage?.total)
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-}
-
 // A generic observation can carry a more specific operation in its SDK
 // metadata. Typed model observations do not own any embedded tool calls.
 export function observationAttributes(
@@ -202,10 +199,10 @@ export function observationAttributes(
   }
   if (type !== "SPAN") attrs["langfuse.observation.type"] = type
   if (masked || (type !== "TOOL" && type !== "SPAN")) return attrs
-  const metadata = record(item.metadata) ? item.metadata : {}
-  const nested = record(metadata.attributes) ? metadata.attributes : {}
-  for (const [key, value] of Object.entries({ ...metadata, ...nested })) {
+  for (const [key, value] of Object.entries(langfuseContentAttributes(item))) {
     if (
+      key === "openinference.span.kind" ||
+      key === "aivision.normalization.sources" ||
       /^(?:agentic\.|gen_ai\.(?:tool\.|skill\.|operation\.name|span\.kind)|code\.tool\.exit_code)/.test(
         key
       )

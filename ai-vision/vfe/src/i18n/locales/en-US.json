@@ -4759,6 +4759,7 @@
     "review": "Selected excerpts are sent once, up to 1,500 characters each. Check for sensitive information before sending.",
     "truncated": "First 1,500 characters",
     "rootStatus": "Trace status covers the root call only. Open a trace to check its child calls.",
+    "sessionScope": "Open a session to inspect the order of its turns and recovery after a failure.",
     "callScope": "Open a trace to analyze individual tool or model calls.",
     "thinking": "Analyzing…",
     "clear": "New conversation",

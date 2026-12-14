@@ -49,7 +49,11 @@ from ..services.personal_diagnosis import (
     PersonalDiagnosisError,
     ensure_personal_diagnosis,
 )
-from ..services.trace_assistant import build_trace_trial, trace_answer
+from ..services.trace_assistant import (
+    build_trace_trial,
+    trace_answer,
+    trace_trial_metrics,
+)
 from ..services.trace_deletion import trace_deletion_visibility_required
 from ..trace_query.dataset_spec import UnsupportedDataSourceError
 from .common import error_response, success_response
@@ -2118,8 +2122,9 @@ class TraceAssistantView(APIView):
                 timeout=llm_trial_forward_timeout(body["spec"]),
             )
             if response.status_code == 200:
+                metrics = trace_trial_metrics(response.json())
                 received = monotonic_ns()
-                answer = trace_answer(response.json(), request.data["rows"])
+                answer = trace_answer(metrics, request.data["rows"])
                 return success_response(answer)
         except http_requests.Timeout:
             timed_out = True

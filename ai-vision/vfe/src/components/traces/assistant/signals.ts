@@ -4,7 +4,7 @@ import {
   messageRole,
 } from "@/components/traces-otel/spanContent"
 import { spanIO } from "@/components/traces-otel/spanIO"
-import { recordedMessageSequence } from "@/components/traces-otel/spanMessageProjection"
+import { projectSpanMessages } from "@/components/traces-otel/spanMessageProjection"
 import type { OTelSpan } from "@/components/traces-otel/types"
 import {
   traceMediaKind,
@@ -12,6 +12,7 @@ import {
 } from "@/components/traces/shared/traceMediaProjection"
 import {
   resolveCountedSkillSpans,
+  resolveSkillReadEvidence,
   resolveSkillSpanInfo,
 } from "@/labs/skill/skillDisplay"
 import * as evidence from "./evidence"
@@ -35,11 +36,9 @@ function mediaTypes(attrs: Record<string, unknown>) {
     }
   }
   for (const field of ["input", "output"] as const) {
-    const io = spanIO(attrs, field)
-    if (!io) continue
-    const messages = recordedMessageSequence(io.value)
-    if (!messages.length) collect(io.value)
-    for (const message of messages) {
+    const messages = projectSpanMessages(attrs, field)
+    if (!messages.length) collect(spanIO(attrs, field)?.value)
+    for (const { value: message } of messages) {
       const role = messageRole(message)
       if (role === "user" || role === "assistant" || role === "tool")
         collect(messageContent(message, { includeToolCalls: false }))
@@ -70,6 +69,16 @@ function withSignals(rows: evidence.EvidenceRow[], spans: OTelSpan[]) {
   for (const span of spans) {
     const row = byId.get(span.span_id)
     if (!row || !span.attributes) continue
+    // A failed Skill read may not count as usage. Resolve its own call
+    // outcome independently of grouping and retain only the status.
+    if (
+      row.callType !== "model" &&
+      (row.skill ||
+        (Object.hasOwn(span.attributes, "agentic.skill.output") &&
+          resolveSkillSpanInfo(span.attributes))) &&
+      resolveSkillReadEvidence(span).call === "error"
+    )
+      row.status = "error"
     const media = mediaTypes(span.attributes)
     if (media.length) row.media = media
   }

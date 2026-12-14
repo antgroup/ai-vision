@@ -372,6 +372,27 @@ class AssistantProjectTests(TestCase):
         self.assertIsNone(self.get(self.detail)["server_state"])
         self.assertEqual(len({turn["session_id"] for turn in project["items"]}), 2)
 
+    def test_failed_trial_with_http_200_never_reaches_answer_validation(self):
+        self.trial.return_value.json = lambda: {
+            "execution": {
+                "status": "failed",
+                "code": "model_unavailable",
+                "msg": "private-model-error",
+            },
+            "metrics": [self.metric | {"verdict": "failed"}],
+        }
+        response = self.ask(**self.headers)
+        self.assertEqual(response.status_code, 502)
+        self.assertNotIn("private-", str(response.data))
+        trace = self.get(self.detail)
+        self.assertEqual(trace["server_state"], "failed")
+        self.assertEqual(trace["citation_count"], 0)
+        self.assertEqual(
+            [(span["name"], span["state"]) for span in trace["spans"]],
+            [("assistant.turn", "failed"), ("model.trial", "failed")],
+        )
+        self.assertNotIn("private-", str(trace))
+
     def test_missing_or_invalid_headers_and_transport_failures(self):
         self.metric["verdict"] = "bad"
         self.assertEqual(self.ask().status_code, 200)
@@ -384,8 +405,10 @@ class AssistantProjectTests(TestCase):
         trace = self.get()["items"][0]
         self.assertEqual(trace["topic"], "other")
         self.assertNotEqual(trace["trace_id"], self.event["trace_id"])
-        self.assertEqual(trace["spans"][-1]["name"], "answer.validate")
-        self.assertEqual(trace["spans"][-1]["state"], "failed")
+        self.assertEqual(
+            [(span["name"], span["state"]) for span in trace["spans"][1:]],
+            [("model.trial", "ok"), ("answer.validate", "failed")],
+        )
         self.trial.side_effect = requests.Timeout("private-timeout")
         self.assertEqual(self.ask(**self.headers).status_code, 504)
         timeout = self.get(self.detail)

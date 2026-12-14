@@ -1,8 +1,11 @@
 import { formatDurationMs } from "../../traces-otel/format.ts"
 import {
   localTopic,
+  matchesCallType,
+  millisecondTerms,
   requestedCallType,
   requestedMedia,
+  requestedRefs,
   type Analysis,
   type CallMetrics,
   type Scope,
@@ -20,7 +23,7 @@ function metricAnswer(
   topic: MetricTopic,
   { summary, total, meanMs }: CallMetrics,
   t: Translate,
-  callType?: "tool" | "model" | null
+  callType?: ReturnType<typeof requestedCallType>
 ) {
   switch (topic) {
     case "latency":
@@ -138,18 +141,10 @@ export function answerLocally({
   if (callType && topic && scope !== "spans")
     return missing(topic === "errors" ? "rootStatus" : "callScope")
   if (!suggestion) {
-    const pattern =
-      scope === "session"
-        ? /\[(\d+)\]|第\s*(\d+)\s*轮|\bturn\s*#?(\d+)|(\d+)\s*ターン目/gi
-        : /\[(\d+)\]/g
-    const explicit = new Set(
-      Array.from(question.matchAll(pattern), (match) =>
-        Number(match[1] ?? match[2] ?? match[3] ?? match[4])
-      )
-    )
+    const explicit = requestedRefs(question, scope)
     const asksStatus = /状态|status|状態/i.test(question)
     const followUp =
-      /它|这次调用|这一轮|这条记录|\bit\b|\bthat (call|turn|span)\b|その呼び出し|そのターン/i.test(
+      /它|这次调用|这一轮|这条记录|\bits?\b|\bthat (call|turn|span)\b|その呼び出し|そのターン/i.test(
         question
       )
     if (explicit.size > 1) return missing("singleRecord")
@@ -168,15 +163,16 @@ export function answerLocally({
       const ref = explicit.values().next().value ?? previous!.refs[0]
       const row = rows[ref - 1]
       if (!row) return missing("unknownRef")
-      if (callType && row.callType !== callType)
-        return missing("callTypeMismatch")
+      if (!matchesCallType(row, callType)) return missing("callTypeMismatch")
       const status = t("traceAssistant.status." + row.status)
       const tokens =
         row.tokens?.toLocaleString() ?? t("traceAssistant.unreported")
       const duration =
         row.durationMs === null
           ? t("traceAssistant.unreported")
-          : formatDurationMs(row.durationMs)
+          : millisecondTerms.test(question)
+            ? row.durationMs + "ms"
+            : formatDurationMs(row.durationMs)
       const text =
         t("traceAssistant.detail", { ref, status, tokens, duration }) +
         (asksWhy ? "\n" + t("traceAssistant.causeLimit") : "")
@@ -210,7 +206,7 @@ export function answerLocally({
     const requested = requestedMedia(question)
     if (requested.length) {
       const hits = rows.flatMap((row, i) =>
-        (!callType || row.callType === callType) &&
+        matchesCallType(row, callType) &&
         row.media?.some((kind) => requested.includes(kind))
           ? [i + 1]
           : []

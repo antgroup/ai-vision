@@ -109,6 +109,10 @@ test("reusing the recovery starter still finds the first success after failure",
     /\[2\]/,
     /\[3\]/,
   ])
+  const composer = panel.locator("textarea")
+  await composer.fill(uiText("en-US", "traceAssistant.prompts.recovery"))
+  await composer.press("Enter")
+  await expect(log.getByText(answer, { exact: false })).toHaveCount(3)
 })
 
 test("session questions keep chronological citations across a failed turn and recovery", async ({

@@ -161,6 +161,78 @@ test("type-specific failures use all calls before capping citations and preserve
   assert.match(unknown.text, /unknownCallTypes.*"unknown":1/)
 })
 
+test("duration follow-ups keep a single failed call and never expand an ambiguous reference", async () => {
+  const rows: EvidenceRow[] = [
+    { ...empty, callType: "other", status: "error", durationMs: 9000 },
+    { ...empty, callType: "model", status: "error", durationMs: 4000 },
+    { ...empty, callType: "tool", status: "ok", durationMs: 100 },
+    { ...empty, callType: "tool", status: "error", durationMs: 2000 },
+  ]
+  const stats = await run(rows)
+  const ask = (question: string, previous?: ReturnType<typeof answerLocally>) =>
+    answerLocally({
+      question,
+      rows,
+      stats,
+      scope: "spans",
+      previous,
+      t: (key, values) => key + JSON.stringify(values),
+    })
+  const tool = ask("Which tool failed?")
+  assert.deepEqual(tool.refs, [4])
+  const all = ask("Which calls failed?")
+  for (const [question, duration] of [
+    ["How many milliseconds did it take?", "2000ms"],
+    ["What was its latency?", "2.00s"],
+    ["它用了多少毫秒？", "2000ms"],
+  ]) {
+    const result = ask(question, tool)
+    assert.deepEqual(result.refs, [4])
+    assert.equal(result.supported, true)
+    assert.ok(result.text.includes('"duration":"' + duration + '"'))
+    for (const previous of [all, undefined]) {
+      const ambiguous = ask(question, previous)
+      assert.equal(ambiguous.supported, false)
+      assert.deepEqual(ambiguous.refs, [])
+      assert.match(ambiguous.text, /ambiguous/)
+    }
+  }
+})
+
+test("combined tool and model questions exclude root, other and unknown calls", async () => {
+  const rows: EvidenceRow[] = [
+    { ...empty, callType: "other", status: "error", durationMs: 9000 },
+    { ...empty, callType: "model", status: "error", durationMs: 2000 },
+    { ...empty, callType: "tool", status: "error", durationMs: 3000 },
+    { ...empty, callType: "unknown", status: "error", durationMs: 8000 },
+    { ...empty, callType: "model", status: "ok" },
+  ]
+  const stats = await run(rows)
+  const ask = (question: string, scope: "spans" | "session" = "spans") =>
+    answerLocally({
+      question,
+      rows,
+      stats,
+      scope,
+      t: (key, v) => key + JSON.stringify(v),
+    })
+  for (const question of [
+    "Which tool and model calls failed?",
+    "哪些工具和模型调用失败了？",
+    "失敗したツールとモデルは？",
+  ]) {
+    const result = ask(question)
+    assert.deepEqual(result.refs, [2, 3])
+    assert.match(result.text, /"total":3,"measured":3,"errors":2/)
+    assert.match(result.text, /unknownCallTypes.*"unknown":1/)
+    assert.equal(ask(question, "session").supported, false)
+  }
+  assert.deepEqual(ask("Which tools and LLMs were slowest?").refs, [3, 2])
+  assert.equal(ask("Did tool or model [1] fail?").supported, false)
+  assert.equal(ask("Did tool or model [2] fail?").supported, true)
+  assert.deepEqual(ask("Which calls failed?").refs, [1, 2, 3, 4])
+})
+
 test("typed rankings use matching measurements before the citation limit", async () => {
   const rows: EvidenceRow[] = [
     ...Array.from({ length: 5 }, (_, i) => ({
@@ -335,9 +407,14 @@ test("requested media and tool errors survive unrelated early matches in a 100-r
     assert.equal(sample.length, 100)
     assert.deepEqual(sample.find((r) => r.ref === 107)?.media, ["audio"])
   }
-  const tools = modelRows(rows, stats, "Which tool failed?")
-  assert.equal(tools.length, 100)
-  assert.equal(tools.find((r) => r.ref === 111)?.call_type, "tool")
+  for (const prompt of [
+    "Which tool failed?",
+    "Which tool and model calls failed?",
+  ]) {
+    const tools = modelRows(rows, stats, prompt)
+    assert.equal(tools.length, 100)
+    assert.equal(tools.find((r) => r.ref === 111)?.call_type, "tool")
+  }
 })
 
 test("session status, latency cohorts and follow-ups do not conflate unknown and zero", async () => {
@@ -455,6 +532,37 @@ test("sparse session follow-ups keep original neighbors and measured P95", async
     [274, 275, 276, 349, 350, 351]
   )
   assert.ok(sample.some((r) => r.ref === 475 && r.duration_ms === 475))
+})
+
+test("explicit late session turns in all supported languages keep both neighbors", async () => {
+  const rows = Array.from({ length: 120 }, (_, i) => ({
+    ...empty,
+    id: String(i + 1),
+    startMs: i,
+    durationMs: i + 1,
+  }))
+  const stats = await run(rows)
+  for (const question of [
+    "110ターン目の所要時間は？",
+    "第 110 轮耗时？",
+    "Duration of turn #110?",
+    "Latency of [110]?",
+  ]) {
+    const local = answerLocally({
+      question,
+      rows,
+      stats,
+      scope: "session",
+      t: (key) => key,
+    })
+    assert.deepEqual(local.refs, [110])
+    const sample = modelRows(rows, stats, question, [], "session")
+    assert.equal(sample.length, 100)
+    assert.deepEqual(
+      sample.filter((r) => r.ref >= 109 && r.ref <= 111).map((r) => r.ref),
+      [109, 110, 111]
+    )
+  }
 })
 
 test("type-specific media questions and causal follow-ups stay within the evidence", async () => {

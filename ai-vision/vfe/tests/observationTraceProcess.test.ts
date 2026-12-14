@@ -294,6 +294,9 @@ function loadPanel(family: "traces-lf" | "traces-otel") {
       ObservationTraceProcess: Process,
     },
     "../shared/MetadataTree": shells,
+    "../shared/langfuseContentAttributes": load(
+      "components/traces-lf/shared/langfuseContentAttributes.ts"
+    ),
     "../shared/JsonDetailWidgets": {
       formatJsonHighlighted: (value: unknown) => value,
     },

@@ -5,8 +5,8 @@ page. For native lists, choose **Full time range** to compare all matching trace
 with the previous period. Select a page result to open its trace. In trace detail, ask about the trajectory
 and select a citation to inspect the original span or observation. The
 [panel](../../vfe/src/components/traces/assistant/TraceAssistant.tsx) keeps each
-conversation in memory. A background refresh keeps the unsent draft in the
-same view. A new evidence snapshot clears pending excerpts and old citations
+conversation in memory. A background refresh keeps the unsent draft and selected
+model in the same view. A new evidence snapshot clears pending excerpts and old citations
 so a citation cannot open a different row after a refresh. Open an individual
 session to ask about its turns. Public shares and signed trace links have no
 assistant entry.
@@ -26,10 +26,11 @@ answers share canonical usage, including explicit unknown totals. The Langfuse
 session adapter uses reported usage details because its compatibility response
 can synthesize a total or fill a missing value with zero.
 
-For tools, the assistant checks available structured results locally with
+For tools and Skill reads, the assistant checks available structured results locally with
 the detail view's outcome resolver. An explicit failure can override a successful
 transport status. In trace detail, local questions that specify tools or models
-use only calls of the requested type. This applies to rankings, comparisons,
+use only calls of the requested type. Asking for both includes the union of
+the two types and excludes unrelated calls. This applies to rankings, comparisons,
 execution order, summaries, skills and media. The assistant
 computes counts, mean latency and P95 within that group before limiting the
 answer to five citations. It reports unknown call types separately and keeps
@@ -111,7 +112,9 @@ group sizes. Local follow-ups accept a specific reference such as `[2]` or a
 turn number for status, latency and usage. Ambiguous pronouns, multiple
 references and unsupported record-level questions prompt the user to narrow
 the request or select a model.
-Unrecognized questions display the supported topics. No question goes to a model
+Typing a starter or reusing it from history applies the same scope rules as
+selecting it. A call-order question needs a trace and a recovery question
+needs a session. Unrecognized questions display the supported topics. No question goes to a model
 unless the user selects a Space connection.
 
 The [skill and media adapter](../../vfe/src/components/traces/assistant/signals.ts)
@@ -238,7 +241,9 @@ URL, filters and chat intact and generates no new assistant activity.
 The [browser](../../vfe/src/components/traces/assistant/execution.ts) sends
 one bounded report on completion, insufficient evidence, failure or stop. The
 [server](../../aivision-py-be/apps/core/services/assistant_project.py) measures
-the AgentLens round trip and response validation independently. The ask
+the AgentLens round trip and response validation independently. A failed or
+skipped trial ends at `model.trial`, even when AgentLens returns HTTP 200.
+Only a successful trial reaches `answer.validate`. The ask
 request carries correlation in `X-AVA-Trace-Id`, `X-AVA-Session-Id`,
 `X-AVA-Turn`, `X-AVA-Source` and `X-AVA-Topic` headers outside the model input.
 Each side contributes once to the same Space and owner’s trace. A stopped

@@ -124,6 +124,10 @@ test("reusing a media starter preserves its scope until the question changes", a
     await expect(evidence.last()).toContainText("[3]")
   }
   await expect(panel.getByRole("log")).toContainText("Matching records for")
+  await input.fill(uiText("en-US", "traceAssistant.prompts.media"))
+  await input.press("Enter")
+  await expect(evidence).toHaveCount(3)
+  await expect(evidence.last()).toContainText("[3]")
 })
 
 test("explicitly save a local answer, find it after reload and delete it", async ({

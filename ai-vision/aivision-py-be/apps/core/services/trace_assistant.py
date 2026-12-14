@@ -296,12 +296,16 @@ def build_trace_trial(space_id, payload):
     }
 
 
-def trace_answer(result, rows):
-    """Only the requested metric may cross the boundary, never execution evidence."""
+def trace_trial_metrics(result):
+    """A successful HTTP response can still describe a failed or skipped trial."""
     _require(isinstance(result, dict) and not result.get("skipped"))
     execution = result.get("execution")
     _require(isinstance(execution, dict) and execution.get("status") == "succeeded")
-    metrics = result.get("metrics")
+    return result.get("metrics")
+
+
+def trace_answer(metrics, rows):
+    """Only the requested metric may cross the boundary, never execution evidence."""
     _require(isinstance(metrics, list) and len(metrics) == 1)
     metric = metrics[0]
     _require(isinstance(metric, dict) and metric.get("name") == _METRIC)

@@ -256,21 +256,50 @@ const icons = {
 
 type Draft = { text: string; suggestion?: Topic }
 
+// Keep pricing questions and any pending excerpt consent on the local path.
+// A question about time spent still belongs to latency analysis.
+function asksCost(question: string) {
+  if (
+    /费用|成本|价格|定价|计费|多少钱|开销|人民币|(?:美|欧|日)元|花(?:了|费)[^？?]*(?:钱|元|块)|花费(?!.*(?:时间|秒|分钟|小时))|費用|料金|コスト|課金|いくら|何円/i.test(
+      question
+    )
+  )
+    return true
+  if (
+    /\b(?:costs?|prices?|pricing|billing|money spent|dollars?|usd|cny|jpy|eur)\b/i.test(
+      question
+    )
+  )
+    return true
+  return (
+    /\b(?:spend|spending|spent)\b/i.test(question) &&
+    !/\b(?:time|seconds?|milliseconds?|ms|minutes?|hours?|tokens?)\b/i.test(
+      question
+    )
+  )
+}
+
 function AssistantSession({
   snapshotKey,
   ...props
-}: Omit<ComponentProps<typeof Conversation>, "draft" | "setDraft"> & {
+}: Omit<
+  ComponentProps<typeof Conversation>,
+  "draft" | "setDraft" | "selected" | "setSelected"
+> & {
   snapshotKey: string
 }) {
-  // Draft text belongs to this viewer and route. References, attachments
+  // The draft and model selection belong to this viewer and route. References, attachments
   // and pending requests belong to the current evidence snapshot only.
   const [draft, setDraft] = useState<Draft>({ text: "" })
+  const [selected, setSelected] = useState("")
   const panel = usePanelState()
   return (
     <ExecutionPanel.Provider value={props.traceSource ? panel : null}>
       <Conversation
         key={snapshotKey}
         {...props}
+        selected={selected}
+        setSelected={setSelected}
         draft={draft}
         setDraft={setDraft}
       />
@@ -279,6 +308,8 @@ function AssistantSession({
 }
 
 function Conversation({
+  selected,
+  setSelected,
   draft,
   setDraft,
   period,
@@ -295,6 +326,8 @@ function Conversation({
   onInspect,
   onClose,
 }: Actions & {
+  selected: string
+  setSelected: (uuid: string) => void
   draft: Draft
   setDraft: (draft: Draft) => void
   rows: EvidenceRow[]
@@ -321,7 +354,9 @@ function Conversation({
           : undefined
       : undefined
   const [view, setView] = useState<"page" | "window" | "cost">("page")
-  const [missingCost, setMissingCost] = useState(false)
+  const [notice, setNotice] = useState<
+    "cost.unsupported" | "callScope" | "sessionScope"
+  >()
   const fullWindow = !!metrics && view === "window"
   const costs = !!costSource && view === "cost"
   const analyzing = fullWindow || costs
@@ -338,7 +373,6 @@ function Conversation({
   const [excerpts, setExcerpts] = useState<Excerpts>({})
   // Hiding a detail preserves the discussion, never pending consent.
   if (hidden && Object.keys(excerpts).length) setExcerpts({})
-  const [selected, setSelected] = useState("")
   // One local snapshot per visible evidence set. Previewing suggestions never
   // starts a recorded turn, calls a model or includes excerpts.
   const [snapshot, setSnapshot] = useState<{
@@ -410,25 +444,53 @@ function Conversation({
     input.current?.focus()
   }
 
-  async function ask(text: string, suggestion?: Topic) {
+  // Typed, restored and clicked starters must share an intent. A call order
+  // question and a session order question have different evidence scopes.
+  function resolveStarter(question: string) {
+    if (
+      languageOptions.some(
+        ({ locale }) =>
+          t("traceAssistant.sessionOrder", { lng: locale }) === question
+      )
+    )
+      return { topic: "sequence" as const, sessionOrder: true }
+    const topic = (Object.keys(icons) as Topic[]).find((key) =>
+      languageOptions.some(
+        ({ locale }) =>
+          t("traceAssistant.prompts." + key, { lng: locale }) === question
+      )
+    )
+    return { topic, sessionOrder: false }
+  }
+
+  async function ask(text: string, requested?: Topic) {
     const question = text.trim()
     if (!question || request.current || !rows.length || hidden) return
-    // Price evidence stays in the native view, even when a model is selected.
+    const { topic, sessionOrder } = resolveStarter(question)
+    const suggestion = topic ?? requested
+    const needsSession = sessionOrder || suggestion === "recovery"
+    const needsTrace =
+      (!sessionOrder && suggestion === "sequence") ||
+      suggestion === "skills" ||
+      suggestion === "media"
     if (
-      !suggestion &&
-      /(?:费用|花费(?!.*(?:时间|秒|分钟|小时))|成本|价格|定价|计费|多少钱|开销|費用|料金|コスト|課金|いくら|\b(?:costs?|prices?|pricing|spending|billing|money spent|how much (?:was |have we )?spent)\b)/i.test(
-        question
-      )
+      (needsSession && scope !== "session") ||
+      (needsTrace && scope !== "spans")
     ) {
       setExcerpts({})
-      setMissingCost(!costSource)
+      setNotice(needsSession ? "sessionScope" : "callScope")
+      return
+    }
+    if (!suggestion && asksCost(question)) {
+      setExcerpts({})
+      setNotice(costSource ? undefined : "cost.unsupported")
       if (costSource) {
         setView("cost")
         setDraft({ text: "" })
       }
       return
     }
-    setMissingCost(false)
+    setNotice(undefined)
     const controller = new AbortController()
     const { signal } = controller
     request.current = controller
@@ -540,16 +602,10 @@ function Conversation({
     }
   }
   const suggestions = useMemo(() => topics(rows, scope), [rows, scope])
-  const promptFor = (topic: Topic, lng?: string) =>
+  const promptFor = (topic: Topic) =>
     scope === "session" && topic === "sequence"
-      ? t("traceAssistant.sessionOrder", { lng })
-      : t("traceAssistant.prompts." + topic, { lng })
-  // Previously saved answers contain only plain text. Match a complete
-  // localized starter on reuse, never a substring of a custom question.
-  const savedStarter = (text: string) =>
-    (Object.keys(icons) as Topic[]).find((topic) =>
-      languageOptions.some(({ locale }) => promptFor(topic, locale) === text)
-    )
+      ? t("traceAssistant.sessionOrder")
+      : t("traceAssistant.prompts." + topic)
   const scopeText = t(`traceAssistant.${scope}`, { count: rows.length })
   const startPeriod = traceSource
     ? (signal: AbortSignal) =>
@@ -615,6 +671,7 @@ function Conversation({
                   setConversation(createConversation())
                   setExcerpts({})
                   setDraft({ text: "" })
+                  setNotice(undefined)
                   setProblem(null)
                   input.current?.focus()
                 }}
@@ -663,7 +720,7 @@ function Conversation({
                 onClick={() => {
                   if (tab !== "page") setExcerpts({})
                   setView(tab)
-                  setMissingCost(false)
+                  setNotice(undefined)
                 }}
               >
                 {tab === "cost"
@@ -754,13 +811,8 @@ function Conversation({
             setView("page")
             setBrowsing(false)
             setExcerpts({})
-            setDraft({
-              text: question,
-              suggestion:
-                starter === undefined
-                  ? savedStarter(question)
-                  : (starter ?? undefined),
-            })
+            setNotice(undefined)
+            setDraft({ text: question, suggestion: starter ?? undefined })
             setProblem(null)
             requestAnimationFrame(() => input.current?.focus())
           }}
@@ -896,9 +948,9 @@ function Conversation({
         hidden={analyzing || browsing || inspecting}
         className="mx-auto w-full max-w-xl shrink-0 space-y-2 p-4 pt-2"
       >
-        {missingCost && (
+        {notice && (
           <p role="status" className="text-xs text-muted-foreground">
-            {t("traceAssistant.cost.unsupported")}
+            {t("traceAssistant." + notice)}
           </p>
         )}
         {canAsk && models.isError && (
@@ -947,7 +999,10 @@ function Conversation({
             readOnly={!!pending}
             rows={2}
             value={draft.text}
-            onChange={(e) => setDraft({ text: e.target.value })}
+            onChange={(e) => {
+              setNotice(undefined)
+              setDraft({ text: e.target.value })
+            }}
             placeholder={t(
               connection
                 ? "traceAssistant.modelPlaceholder"

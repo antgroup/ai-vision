@@ -3,7 +3,12 @@ import { ArrowUpRight, CircleAlert, Workflow } from "lucide-react"
 import { formatDurationMs } from "@/components/traces-otel/format"
 import { ModelBadge } from "@/components/traces-otel/shared/TraceBadge"
 import { AssistantPlot } from "./AssistantPlot"
-import { localTopic, requestedCallType, type Scope } from "./analysis"
+import {
+  localTopic,
+  matchesCallType,
+  requestedCallType,
+  type Scope,
+} from "./analysis"
 import type { EvidenceRow } from "./evidence"
 import type { Answer } from "./answers"
 import { InsightResults } from "./InsightResults"
@@ -39,7 +44,7 @@ export function TraceAnswer({
             if (
               value === null ||
               value === undefined ||
-              (callType && row.callType !== callType)
+              !matchesCallType(row, callType)
             )
               return []
             return [

@@ -104,7 +104,33 @@ for (const source of ["signoz", "langfuse"] as const) {
     await page.addInitScript(() =>
       localStorage.setItem("autoRefreshInterval", "30000")
     )
-    await mcpPage(page, { navigate: false })
+    await mcpPage(page, {
+      navigate: false,
+      spacePermissions: [
+        "telemetry.trace.read",
+        "model_connection.read",
+        "diagnosis.execute",
+      ],
+    })
+    await page.route("**/spaces/space-a/diagnose/model-connections", (route) =>
+      route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            items: [
+              {
+                uuid: "refresh-model",
+                name: "Review",
+                model_name: "review-model",
+                api_key_configured: true,
+                status: "available",
+              },
+            ],
+            total: 1,
+          },
+        },
+      })
+    )
     await page.route("**/datasource-config", (route) =>
       route.fulfill({
         json: {
@@ -147,12 +173,21 @@ for (const source of ["signoz", "langfuse"] as const) {
     await panel.getByTestId("ask-latency").click()
     await expect(panel.getByTestId("trace-evidence")).toHaveCount(1)
     const composer = panel.locator("textarea")
+    const model = panel.getByTestId("trace-assistant-model")
+    await model.selectOption("refresh-model")
     await composer.fill(draft)
     const previous = reads
     await page.clock.fastForward(30000)
     await expect.poll(() => reads).toBeGreaterThan(previous)
     await expect(panel.getByTestId("ask-latency")).toBeVisible()
     await expect(composer).toHaveValue(draft)
+    await expect(model).toHaveValue("refresh-model")
+    await expect(panel.getByTestId("trace-evidence")).toHaveCount(0)
+    await composer.fill(uiText("en-US", "traceAssistant.prompts.sequence"))
+    await composer.press("Enter")
+    await expect(panel).toContainText(
+      uiText("en-US", "traceAssistant.callScope")
+    )
     await expect(panel.getByTestId("trace-evidence")).toHaveCount(0)
   })
 }

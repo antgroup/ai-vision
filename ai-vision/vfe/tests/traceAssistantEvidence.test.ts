@@ -4,7 +4,7 @@ import type {
   LangfuseObservation,
   LangfuseTrace,
 } from "../src/agents/types/langfuse.ts"
-import { recordedMessageSequence } from "../src/components/traces-otel/spanMessageProjection.ts"
+import { projectSpanMessages } from "../src/components/traces-otel/spanMessageProjection.ts"
 import {
   langfuseSpans,
   langfuseTraces,
@@ -16,7 +16,7 @@ import { nativeUiHarness } from "./nativeUiHarness.ts"
 
 const signals = nativeUiHarness({
   "./evidence": { nativeSpans, langfuseSpans, observationAttributes },
-  "@/components/traces-otel/spanMessageProjection": { recordedMessageSequence },
+  "@/components/traces-otel/spanMessageProjection": { projectSpanMessages },
 }).load<typeof import("../src/components/traces/assistant/signals.ts")>(
   "components/traces/assistant/signals.ts"
 )
@@ -258,6 +258,59 @@ const load = {
   "gen_ai.skill.name": "code-review",
 }
 
+test("a Skill's structured failure overrides OK without leaking output or interpreting unrelated JSON", () => {
+  const span = {
+    name: "load_skill",
+    trace_id: "trace",
+    status: { code: "OK", message: "" },
+  }
+  const failure = {
+    "agentic.skill.output": '{"isError":true,"message":"private"}',
+  }
+  const items = [
+    { ...span, span_id: "load", attributes: { ...load, ...failure } },
+    { ...span, span_id: "untyped", attributes: failure },
+    {
+      ...span,
+      span_id: "model",
+      attributes: { "gen_ai.operation.name": "chat", ...failure },
+    },
+    {
+      ...span,
+      span_id: "reported",
+      attributes: {
+        ...load,
+        ...failure,
+        "gen_ai.tool.call.result": { isError: false },
+      },
+    },
+  ]
+  const rows = signals.nativeSpans(items)
+  assert.equal(rows[0].skill, "code-review")
+  assert.deepEqual(
+    rows.map((row) => row.status),
+    ["error", "ok", "ok", "ok"]
+  )
+  assert.doesNotMatch(JSON.stringify(rows), /isError|private/)
+  const [masked] = signals.nativeSpans(
+    [
+      {
+        ...span,
+        span_id: "masked",
+        attributes: {
+          ...load,
+          get "agentic.skill.output"() {
+            throw new Error("masked Skill output read")
+          },
+        },
+      },
+    ],
+    true
+  )
+  assert.equal(masked.status, "ok")
+  assert.equal(masked.skill, undefined)
+})
+
 test("Skill evidence merges linked reads, excludes unconfirmed reads, related files and unsafe labels", () => {
   const span = { name: "load_skill", trace_id: "trace" }
   const reader = {
@@ -335,6 +388,56 @@ const audio = {
   input_audio: { format: "wav", data: "AAAA" },
 }
 const document = { type: "file", mime_type: "application/pdf", data: "AAAA" }
+
+test("Nemo Relay envelopes and flattened OpenInference messages expose only recorded media kinds", () => {
+  const span = { name: "chat", trace_id: "trace" }
+  const relay = {
+    "nemo_relay.scope_type": "llm",
+    "openinference.span.kind": "LLM",
+    "input.value": JSON.stringify({
+      headers: { authorization: "private" },
+      content: {
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "image_url",
+                image_url: { url: "data:image/png;base64,iVBORw0KGgo=" },
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  }
+  const items = [
+    { ...span, span_id: "relay", attributes: relay },
+    {
+      ...span,
+      span_id: "other",
+      attributes: { ...relay, "nemo_relay.scope_type": "function" },
+    },
+    {
+      ...span,
+      span_id: "oi",
+      attributes: {
+        "openinference.span.kind": "LLM",
+        "llm.input_messages.0.message.role": "user",
+        "llm.input_messages.0.message.content": [image, audio],
+        "llm.input_messages.1.message.role": "system",
+        "llm.input_messages.1.message.content": [document],
+      },
+    },
+  ]
+  const rows = signals.nativeSpans(items)
+  assert.deepEqual(
+    rows.map((row) => row.media),
+    [["image"], undefined, ["image", "audio"]]
+  )
+  assert.doesNotMatch(JSON.stringify(rows), /private|iVBOR|secret|AAAA/)
+  assert.ok(signals.nativeSpans(items, true).every((row) => !row.media))
+})
 
 test("media evidence follows original IO, deduplicates history per call and never includes attachments", () => {
   const history = Array.from({ length: 200 }, () => ({
@@ -474,6 +577,40 @@ test("Langfuse tool evidence respects observation types, source status and maski
     ]
   )
   assert.doesNotMatch(JSON.stringify(results), /private/)
+  const generic = {
+    ...failed,
+    type: "SPAN",
+    output: { isError: true, message: "private" },
+  }
+  const flat = { "attributes.gen_ai.operation.name": "execute_tool" }
+  const nested = { "openinference.span.kind": "TOOL" }
+  const sdk = signals.langfuseSpans([
+    { ...generic, id: "flat", metadata: flat },
+    { ...generic, id: "oi", metadata: { attributes: nested } },
+    {
+      ...generic,
+      id: "serialized",
+      metadata: JSON.stringify({ attributes: JSON.stringify(nested) }),
+    },
+    {
+      ...generic,
+      id: "override",
+      metadata: { ...flat, attributes: { "gen_ai.operation.name": "chat" } },
+    },
+  ])
+  assert.deepEqual(
+    sdk.map(({ callType, status }) => [callType, status]),
+    [
+      ["tool", "error"],
+      ["tool", "error"],
+      ["tool", "error"],
+      ["model", "ok"],
+    ]
+  )
+  assert.doesNotMatch(
+    JSON.stringify(sdk),
+    /isError|private|attributes|execute_tool/
+  )
   assert.deepEqual(
     rows.map((row) => row.skill),
     ["code-review", "other", undefined, undefined, "check", undefined]

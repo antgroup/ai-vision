@@ -62,8 +62,7 @@ const metrics = (calls, durations, counts) => {
     timed: timed.length
   };
 };
-const forType = type => {
-  const matches = r => r.callType === type;
+const forType = matches => {
   return metrics(data.filter(matches), measured.filter(matches), usage.filter(matches));
 };
 // Memberships can overlap (e.g. an MCP tool with both audio and images).
@@ -99,7 +98,11 @@ const groups = partition(data).map((calls, id) => {
 const result = [{
   ...metrics(data, measured, usage),
   p50Ms: percentile(measured, 0.50),
-  byType: { tool: forType('tool'), model: forType('model') },
+  byType: {
+    tool: forType(r => r.callType === 'tool'),
+    model: forType(r => r.callType === 'model'),
+    both: forType(r => r.callType === 'tool' || r.callType === 'model')
+  },
   unknownCallTypes: data.filter(r => r.callType === 'unknown').length
 }, ...groups];`
 
@@ -133,7 +136,7 @@ const metrics = z.object({
 })
 const results = metrics.extend({
   p50Ms: z.number().nonnegative().nullable(),
-  byType: z.object({ tool: metrics, model: metrics }),
+  byType: z.object({ tool: metrics, model: metrics, both: metrics }),
   unknownCallTypes: count,
 })
 
@@ -241,9 +244,35 @@ export function requestedMedia(question: string) {
 export function requestedCallType(question: string) {
   const tool = /\btools?\b|工具|ツール/i.test(question)
   const model = /\b(?:llms?|models?)\b|模型|モデル/i.test(question)
-  if (tool === model) return null
-  return tool ? "tool" : "model"
+  if (tool && model) return "both"
+  return tool ? "tool" : model ? "model" : null
 }
+
+export function matchesCallType(
+  row: EvidenceRow,
+  type: ReturnType<typeof requestedCallType>
+) {
+  if (type === "both")
+    return row.callType === "tool" || row.callType === "model"
+  return !type || row.callType === type
+}
+
+// Numbered turns refer to session order. Bracketed citations work in every scope.
+export function requestedRefs(question: string, scope: Scope = "session") {
+  const pattern =
+    scope === "session"
+      ? /\[(\d+)\]|第\s*(\d+)\s*轮|\bturn\s*#?(\d+)|(\d+)\s*ターン目/gi
+      : /\[(\d+)\]/g
+  return new Set(
+    Array.from(question.matchAll(pattern), (match) =>
+      Number(match[1] ?? match[2] ?? match[3] ?? match[4])
+    )
+  )
+}
+
+export const errorTerms =
+  /error|fail|exception|错误|异常|失败|出错|报错|失敗|エラー|例外/i
+export const millisecondTerms = /\b(?:milliseconds?|msecs?|ms)\b|毫秒|ミリ秒/i
 
 export function localTopic(question: string, scope: Scope): Topic | null {
   if (
@@ -255,7 +284,7 @@ export function localTopic(question: string, scope: Scope): Topic | null {
     return "recovery"
   if (
     /成功|success|succeeded|正常/i.test(question) &&
-    /fail|error|失败|异常|错误|失敗|エラー/i.test(question)
+    errorTerms.test(question)
   )
     return "compare"
   if (/skill|技能|スキル/i.test(question)) return "skills"
@@ -264,14 +293,10 @@ export function localTopic(question: string, scope: Scope): Topic | null {
     /\bmedia\b|attachment|多媒体|附件|添付|メディア/i.test(question)
   )
     return "media"
-  if (
-    /error|fail|exception|错误|异常|失败|出错|报错|失敗|エラー|例外/i.test(
-      question
-    )
-  )
-    return "errors"
+  if (errorTerms.test(question)) return "errors"
   if (/tokens?|令牌|トークン/i.test(question)) return "tokens"
   if (
+    millisecondTerms.test(question) ||
     /slow|latency|duration|time taken|how long|p95|慢|耗时|时长|延迟|用时|遅|レイテンシ|所要時間/i.test(
       question
     )
@@ -323,18 +348,24 @@ export function modelRows(
     for (const kind of requestedMedia(question)) {
       let matched = 0
       for (let i = 0; i < rows.length && matched < 5; i++) {
-        if (type && rows[i].callType !== type) continue
+        if (!matchesCallType(rows[i], type)) continue
         if (!rows[i].media?.includes(kind)) continue
         priority.add(i + 1)
         matched++
       }
     }
     if (type) {
-      const group = analysis.byType[type]
-      for (const ref of group.errors) priority.add(ref)
       const topic = localTopic(question, scope ?? "spans")
-      if (topic && topic !== "overview") {
-        for (const ref of group[topic]) priority.add(ref)
+      // A busy model must not crowd the only failed tool out of a mixed request.
+      const groups =
+        type === "both"
+          ? [analysis.byType.tool, analysis.byType.model]
+          : [analysis.byType[type]]
+      for (const group of groups) {
+        for (const ref of group.errors) priority.add(ref)
+        if (topic && topic !== "overview") {
+          for (const ref of group[topic]) priority.add(ref)
+        }
       }
     }
     const p95 = analysis.summary.duration_p95_ms
@@ -344,10 +375,7 @@ export function modelRows(
     }
     const anchors = new Set<number>()
     // Reserve references named by the user, even late in a long conversation.
-    for (const match of question.matchAll(
-      /\[(\d+)\]|第\s*(\d+)\s*轮|turn\s*#?(\d+)/gi
-    )) {
-      const ref = Number(match[1] ?? match[2] ?? match[3])
+    for (const ref of requestedRefs(question, scope)) {
       if (ref > 0 && ref <= rows.length) {
         priority.add(ref)
         anchors.add(ref)

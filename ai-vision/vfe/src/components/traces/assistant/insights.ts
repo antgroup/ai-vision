@@ -1,4 +1,11 @@
-import type { Analysis, GroupKind, GroupStats, Scope } from "./analysis"
+import {
+  errorTerms,
+  requestedRefs,
+  type Analysis,
+  type GroupKind,
+  type GroupStats,
+  type Scope,
+} from "./analysis.ts"
 import type { Answer } from "./answers"
 import { formatDurationMs } from "../../traces-otel/format.ts"
 
@@ -24,8 +31,7 @@ const groupRequest =
 // Explicit record references, filters and ordinary top-call rankings retain
 // their existing semantics. Only grouped requests aggregate across labels.
 export function insightFor(question: string): Insight | undefined {
-  if (/\[\d+\]|第\s*\d+\s*轮|\bturn\s*#?\d+|\d+\s*ターン目/i.test(question))
-    return
+  if (requestedRefs(question).size) return
   if (
     /data (?:quality|coverage)|missing (?:measurements|fields)|数据质量|数据覆盖|哪些指标缺失|データの網羅率|未計測の項目/i.test(
       question
@@ -35,7 +41,7 @@ export function insightFor(question: string): Insight | undefined {
   if (!groupRequest.test(question)) return
   if (
     /成功|success|succeeded|正常/i.test(question) &&
-    /fail|error|失败|错误|失敗|エラー/i.test(question)
+    errorTerms.test(question)
   )
     return
   const matches = kinds.filter((kind) => byKind[kind].test(question))
@@ -45,7 +51,7 @@ export function insightFor(question: string): Insight | undefined {
     question
   )
     ? "rate"
-    : /fail|error|失败|错误|失敗|エラー/i.test(question)
+    : errorTerms.test(question)
       ? "errors"
       : /tokens?|令牌|トークン/i.test(question)
         ? "tokens"

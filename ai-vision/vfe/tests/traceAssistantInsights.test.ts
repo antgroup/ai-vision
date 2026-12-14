@@ -54,6 +54,34 @@ test("failure rates rank known statuses, preserve the failing references and omi
   })
 })
 
+test("grouped error synonyms surface a rare failure outside the five busiest tools", async () => {
+  const tools: EvidenceRow[] = Array.from({ length: 11 }, (_, i) => ({
+    ...rows[0],
+    id: String(i),
+    name: i === 10 ? "rare" : "frequent-" + (i % 5),
+    status: i === 10 ? "error" : "ok",
+  }))
+  const stats = await run(tools)
+  for (const question of [
+    "各工具报错几次？",
+    "按工具统计异常次数",
+    "按工具统计出错次数",
+    "Exceptions by tool",
+    "ツール別の例外数",
+  ]) {
+    const answer = answerLocally({
+      question,
+      scope: "spans",
+      stats,
+      rows: tools,
+      t,
+    })
+    assert.equal(answer.breakdown?.sort, "errors", question)
+    assert.equal(answer.breakdown.groups[0].label, "rare")
+    assert.deepEqual(answer.refs, [11])
+  }
+})
+
 test("only a supported tail and repeated failures are promoted, scoped to the current snapshot", async () => {
   const stats = await run(rows)
   const featured = leads(stats, "spans", t).featured
