@@ -573,6 +573,7 @@ class TelemetryImportVerifier(Protocol):
         expectation: VerificationExpectation,
         *,
         previous_bounds_ns: tuple[int, int] | None = None,
+        check_full_inventory: bool = False,
     ) -> VerificationResult: ...
 
     def verify_trace(
@@ -584,4 +585,5 @@ class TelemetryImportVerifier(Protocol):
         *,
         part_span_ids: Sequence[Sequence[str]] | None = None,
         previous_bounds_ns: tuple[int, int] | None = None,
+        check_full_inventory: bool = False,
     ) -> VerificationResult: ...
