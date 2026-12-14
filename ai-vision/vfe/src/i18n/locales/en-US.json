@@ -4707,7 +4707,7 @@
     "review": "Selected excerpts are sent once, up to 1,500 characters each. Check for sensitive information before sending.",
     "truncated": "First 1,500 characters",
     "rootStatus": "Trace status covers the root call only. Open a trace to check its child calls.",
-    "callScope": "Open a trace to compare latency or token usage by call type.",
+    "callScope": "Open a trace to analyze individual tool or model calls.",
     "thinking": "Analyzing…",
     "clear": "New conversation",
     "send": "Send question",
@@ -4744,7 +4744,7 @@
     "skills": "{{matched}} of {{total}} records show a skill load or read. A file read alone cannot confirm execution.",
     "media": "{{matched}} of {{total}} records contain media or documents. History may repeat. Only types were identified. File contents were not analyzed.",
     "mediaMatch": "Matching records for {{kinds}} · {{matched}}. Repeated messages may include the same files. Only media types were checked.",
-    "comparison": "{{failed}} failures averaged {{failedMean}}. {{ok}} successes averaged {{okMean}}. Only known statuses with durations count. The difference cannot explain the cause.",
+    "comparison": "Mean duration was {{failedMean}} for failures ({{failed}}) and {{okMean}} for successes ({{ok}}). Only records with a known status and duration count. The difference cannot explain the cause.",
     "noComparison": "Comparison needs at least one explicit success and one failure, both with durations.",
     "detail": "[{{ref}}] {{status}}. Duration {{duration}}. Tokens {{tokens}}.",
     "status": {

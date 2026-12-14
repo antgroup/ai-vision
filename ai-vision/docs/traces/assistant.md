@@ -26,8 +26,9 @@ can synthesize a total or fill a missing value with zero.
 
 For tools, the assistant checks available structured results locally with
 the detail view's outcome resolver. An explicit failure can override a successful
-transport status. In trace detail, local analysis of tool or model latency,
-token usage or failures uses only calls of the requested type. The assistant
+transport status. In trace detail, local questions that specify tools or models
+use only calls of the requested type. This applies to rankings, comparisons,
+execution order, summaries, skills and media. The assistant
 computes counts, mean latency and P95 within that group before limiting the
 answer to five citations. It reports unknown call types separately and keeps
 the original citation numbers. If the cited call has a different or unknown
@@ -224,7 +225,7 @@ and retains the provider credentials.
 The [client](../../vfe/src/components/traces/assistant/answers.ts) prioritizes
 extremes, errors, skill and media evidence, and the beginning and end of long
 trajectories. It reserves up to five matches per requested media type and
-prioritizes failures and the requested latency or token ranking for the named
+prioritizes failures and evidence for the requested topic within the named
 call type. The request summary still covers the full snapshot. Where possible,
 the client retains a measured P95 example, explicit references, recent model
 citations, adjacent session turns and parent branches. It replaces source IDs with numeric

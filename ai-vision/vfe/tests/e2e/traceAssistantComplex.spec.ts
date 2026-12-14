@@ -263,17 +263,20 @@ test("local rankings honor the requested call type and preserve original citatio
   await expect(panel).toContainText("另有 2 条记录的调用类型不明")
 
   await ask("Which model used the most tokens?")
-  await expect(citations).toHaveText([
-    ...tools,
-    /\[6\].*draft.*42/,
-    /\[3\].*chat-model.*15/,
-  ])
+  const rankings = [...tools, /\[6\].*draft.*42/, /\[3\].*chat-model.*15/]
+  await expect(citations).toHaveText(rankings)
   await ask("How long did tool [6] take?")
   await expect(panel).toContainText(
     uiText("zh-CN", "traceAssistant.callTypeMismatch")
   )
-  await expect(citations).toHaveCount(5)
-  await citations.first().click()
+  await expect(citations).toHaveCount(rankings.length)
+
+  await ask("Compare successful and failed tool calls")
+  await expect(panel).toContainText(
+    "失败 1 条，平均耗时 2.00s。成功 2 条，平均耗时 150ms。"
+  )
+  await expect(citations).toHaveText([...rankings, ...tools])
+  await citations.nth(rankings.length).click()
   await expect(detail).toHaveAttribute("data-guide-selected", "mcp")
   expect(requests).toEqual([])
   expect(fixture.unexpected).toEqual([])

@@ -218,6 +218,46 @@ test("typed rankings use matching measurements before the citation limit", async
   )
 })
 
+test("comparison, order, overview and evidence use the same typed calls", async () => {
+  const event = {
+    ...empty,
+    startMs: 0,
+    media: ["audio" as const],
+    skill: "review",
+  }
+  const rows: EvidenceRow[] = [
+    { ...event, callType: "model", status: "error", durationMs: 9000 },
+    { ...event, callType: "tool", status: "error", durationMs: 150 },
+    { ...event, callType: "tool", status: "ok", durationMs: 200 },
+    { ...event, callType: "unknown", status: "ok", durationMs: 7000 },
+  ]
+  const stats = await run(rows)
+  const ask = (question: string) =>
+    answerLocally({
+      question,
+      scope: "spans",
+      rows,
+      stats,
+      t: (key, values) => key + JSON.stringify(values),
+    })
+  const comparison = ask("Compare successful and failed tool calls")
+  assert.deepEqual(comparison.refs, [2, 3])
+  assert.match(
+    comparison.text,
+    /"ok":1,"failed":1,"okMean":"200ms","failedMean":"150ms"/
+  )
+  const missing = ask("Compare successful and failed models")
+  assert.equal(missing.supported, false)
+  assert.deepEqual(missing.refs, [])
+  assert.deepEqual(ask("工具调用顺序").refs, [2, 3])
+  assert.deepEqual(ask("Which model calls read a skill?").refs, [1])
+  assert.match(ask("Tool call overview").text, /"p95":"200ms","mean":"175ms"/)
+  const audio = ask("Which tool calls have audio?")
+  assert.deepEqual(audio.refs, [2, 3])
+  assert.match(audio.text, /"matched":2/)
+  assert.match(audio.text, /unknownCallTypes.*"unknown":1/)
+})
+
 test("unmeasured calls never borrow another type's metrics", async () => {
   const rows: EvidenceRow[] = [
     { ...empty, callType: "tool" },
@@ -251,10 +291,13 @@ test("long model samples retain the requested type's extremes and original refs"
   }))
   Object.assign(rows[106], { callType: "tool", durationMs: 100, tokens: null })
   Object.assign(rows[107], { callType: "model", durationMs: null, tokens: 0 })
+  for (const i of [1, 2, 3, 4, 5, 111]) rows[i].media = ["audio"]
+  rows[111].callType = "tool"
   const stats = await run(rows)
   for (const [question, ref] of [
     ["Which tool was slowest?", 107],
     ["Which model used the most tokens?", 108],
+    ["Which tool calls have audio?", 112],
   ] as const) {
     const sample = modelRows(rows, stats, question, [], "spans")
     assert.equal(sample.length, 100)

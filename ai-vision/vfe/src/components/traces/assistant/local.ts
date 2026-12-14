@@ -51,7 +51,7 @@ function metricAnswer(
 
 function localAnswer(
   topic: Exclude<Topic, MetricTopic>,
-  stats: Analysis,
+  stats: CallMetrics,
   scope: Scope,
   t: Translate
 ) {
@@ -107,7 +107,7 @@ export function answerLocally({
   suggestion,
   scope,
   rows,
-  stats,
+  stats: snapshot,
   previous,
   t,
 }: {
@@ -130,7 +130,7 @@ export function answerLocally({
     topic: null,
     supported: false,
   })
-  if (callType && metric && scope !== "spans")
+  if (callType && topic && scope !== "spans")
     return missing(topic === "errors" ? "rootStatus" : "callScope")
   if (!suggestion) {
     const pattern =
@@ -194,22 +194,21 @@ export function answerLocally({
     }
   }
   if (!topic) return missing("unsupported")
-  const metrics = callType && metric ? stats.byType[callType] : stats
+  const stats = callType ? snapshot.byType[callType] : snapshot
   const canCompare = !!stats.okMeasured && !!stats.errorMeasured
-  let refs = metric ? metrics[topic] : topic === "overview" ? [] : stats[topic]
+  let refs = topic === "overview" ? [] : stats[topic]
   if (topic === "compare" && !canCompare) refs = []
   let text = metric
-    ? metricAnswer(topic, metrics, t, callType)
+    ? metricAnswer(topic, stats, t, callType)
     : localAnswer(topic, stats, scope, t)
-  if (callType && metric && stats.unknownCallTypes)
-    text +=
-      "\n" +
-      t("traceAssistant.unknownCallTypes", { unknown: stats.unknownCallTypes })
   if (topic === "media" && !suggestion) {
     const requested = requestedMedia(question)
     if (requested.length) {
       const hits = rows.flatMap((row, i) =>
-        row.media?.some((kind) => requested.includes(kind)) ? [i + 1] : []
+        (!callType || row.callType === callType) &&
+        row.media?.some((kind) => requested.includes(kind))
+          ? [i + 1]
+          : []
       )
       refs = hits.slice(0, 5)
       text = t("traceAssistant.mediaMatch", {
@@ -220,12 +219,18 @@ export function answerLocally({
       })
     }
   }
+  if (callType && snapshot.unknownCallTypes)
+    text +=
+      "\n" +
+      t("traceAssistant.unknownCallTypes", {
+        unknown: snapshot.unknownCallTypes,
+      })
   if (asksWhy) text += "\n" + t("traceAssistant.causeLimit")
   const supported =
     topic === "overview"
       ? !!(stats.summary.duration_count || stats.summary.status_count)
       : topic === "errors"
-        ? !!metrics.summary.status_count
+        ? !!stats.summary.status_count
         : !!refs.length
   return { question, text, topic, refs, supported: supported && !asksWhy }
 }
