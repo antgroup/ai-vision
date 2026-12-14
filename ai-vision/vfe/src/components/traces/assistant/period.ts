@@ -1,5 +1,6 @@
 import type { TraceListResponse } from "@/agents/types/langfuse"
 import type { NativeTraceListResponse } from "@/components/traces-otel/types"
+import type { WindowMetrics } from "./windowAnalysis"
 import { analyze } from "./analysis.ts"
 import { langfuseTraces, nativeTraces, type EvidenceRow } from "./evidence.ts"
 
@@ -8,7 +9,11 @@ type PageMeta = TraceListResponse["meta"]
 type Loader<T> = (range: Range, signal: AbortSignal) => Promise<{ data: T }>
 
 export type PeriodRequest = Range & { meta: PageMeta } & (
-    | { source: "signoz"; load: Loader<NativeTraceListResponse> }
+    | {
+        source: "signoz"
+        load: Loader<NativeTraceListResponse>
+        metrics?: WindowMetrics
+      }
     | { source: "langfuse"; load: Loader<TraceListResponse> }
   )
 

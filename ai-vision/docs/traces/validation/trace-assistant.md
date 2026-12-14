@@ -3,6 +3,44 @@
 See **Screenshots and interaction** in [PR #308](https://github.com/antgroup/ai-vision/pull/308)
 for the English screenshots from these checks.
 
+## Complete native windows on All-in-One
+
+A local Linux arm64 All-in-One 0.7.1 container ran the working-tree Django
+code and production web build with the image's own seekdb 1.4.0.0, collector
+and SigNoz services. An isolated Space and Codex agent received 120 synthetic
+one-span traces over OTLP. Each hour had one trace per minute and two model
+labels with 40 and 20 calls. Each hour included one explicit zero-token call.
+
+Direct SQL over the scoped root rows in `signoz.signoz_traces` used the
+nearest rank over measured durations. Six CLI pages, the two complete metric
+responses and the browser values agreed with this independent check.
+
+| Scope | Traces | Root errors | P95 (ms) | Known calls | Known tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Previous hour | 60 | 5 | 842 | 57 | 7,474 |
+| Current hour | 60 | 12 | 2,640 | 53 | 11,797 |
+| Latest page of current hour | 20 | 0 | 116 | 19 | 1,621 |
+
+To check scope and ranking, open the list on page one and select **Trace
+assistant → Full time range**. Both unfiltered reads returned
+`statistics_aggregate`. P95 led the recommendations with an increase of
+1,798 ms. The error rate increased by 11.67 percentage points. Switching
+among the five charts made no further metric or list request. **Execution
+details** opened the recorded turn with 60 current traces, no sample and
+the steps `period.fetch` and `ava.analyze`.
+
+For the last two 15-minute windows, the error count fell from two to zero.
+Error rate ranked first and P95 carried a small-sample explanation. Filtering
+the original hours to root errors returned 5 and 12 traces through
+`hybrid_snapshot`. Two current calls lacked usage and the first question
+changed to token coverage.
+
+The Chromium checks covered English and Chinese desktop views and English and
+Japanese dark views at 390 px. The data and labels were synthetic. This check
+used a prepared container with application code overlaid. It did not exercise
+an image upgrade, a published candidate image, a live language model or a
+Langfuse deployment.
+
 ## Local comparisons and coverage
 
 The [browser fixture](../../../vfe/tests/e2e/traceAssistantInsights.spec.ts)

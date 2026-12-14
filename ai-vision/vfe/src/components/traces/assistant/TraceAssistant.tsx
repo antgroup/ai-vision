@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useEffect,
   useMemo,
   useRef,
@@ -74,6 +76,8 @@ import { QuestionHistory } from "./QuestionHistory"
 import { LocalSuggestions } from "./LocalSuggestions"
 import { archivedMeasures } from "./insights"
 import { TraceAnswer } from "./TraceAnswer"
+
+const WindowInsights = lazy(() => import("./WindowInsights"))
 
 export function TraceAssistantButton({
   open,
@@ -290,6 +294,12 @@ function Conversation({
 }) {
   const { t } = useTranslation()
   const journal = useQuestionRuns()
+  const metrics =
+    period?.source === "signoz" && traceSource === "signoz"
+      ? period.metrics
+      : undefined
+  const [whole, setWhole] = useState(false)
+  const fullWindow = !!metrics && whole
   const [browsing, setBrowsing] = useState(false)
   const panel = useExecutionPanel()
   const inspecting = !!panel?.inspection
@@ -312,6 +322,7 @@ function Conversation({
   }>()
   const previewStats = snapshot?.rows === rows ? snapshot.stats : undefined
   const showPreview =
+    !fullWindow &&
     !hidden &&
     !browsing &&
     !inspecting &&
@@ -499,6 +510,21 @@ function Conversation({
       languageOptions.some(({ locale }) => promptFor(topic, locale) === text)
     )
   const scopeText = t(`traceAssistant.${scope}`, { count: rows.length })
+  const startPeriod = traceSource
+    ? (signal: AbortSignal) =>
+        conversation.start(
+          {
+            spaceId,
+            source: traceSource,
+            scope,
+            mode: "period",
+            topic: "period",
+            totalRows: fullWindow ? 0 : rows.length,
+            attached: false,
+          },
+          signal
+        )
+    : undefined
   const welcome = !answers.length && !pending && !problem
   return (
     <section
@@ -532,26 +558,29 @@ function Conversation({
                 : "traceAssistant.journal.open"
             )}
           </Button>
-          {!browsing && !inspecting && (answers.length > 0 || problem) && (
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              title={t("traceAssistant.clear")}
-              aria-label={t("traceAssistant.clear")}
-              disabled={!!pending}
-              onClick={() => {
-                setAnswers([])
-                setConversation(createConversation())
-                setExcerpts({})
-                setDraft({ text: "" })
-                setProblem(null)
-                input.current?.focus()
-              }}
-            >
-              <RotateCcw />
-            </Button>
-          )}
+          {!fullWindow &&
+            !browsing &&
+            !inspecting &&
+            (answers.length > 0 || problem) && (
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                title={t("traceAssistant.clear")}
+                aria-label={t("traceAssistant.clear")}
+                disabled={!!pending}
+                onClick={() => {
+                  setAnswers([])
+                  setConversation(createConversation())
+                  setExcerpts({})
+                  setDraft({ text: "" })
+                  setProblem(null)
+                  input.current?.focus()
+                }}
+              >
+                <RotateCcw />
+              </Button>
+            )}
           <Button
             type="button"
             size="icon-sm"
@@ -564,6 +593,48 @@ function Conversation({
           </Button>
         </div>
       </header>
+      {metrics && !browsing && !inspecting && (
+        <div className="mx-4 mt-3 grid shrink-0 grid-cols-2 rounded-lg bg-muted p-1 text-xs font-medium">
+          {[false, true].map((all) => (
+            <button
+              type="button"
+              key={String(all)}
+              disabled={!!pending}
+              className={cn(
+                "rounded-md px-2 py-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60",
+                whole === all && "bg-background text-foreground shadow-xs"
+              )}
+              aria-pressed={whole === all}
+              data-testid={all ? "ask-period" : "page-scope"}
+              onClick={() => setWhole(all)}
+            >
+              {all
+                ? t("traceAssistant.window.action")
+                : t("traceAssistant.window.page", { count: rows.length })}
+            </button>
+          ))}
+        </div>
+      )}
+      {fullWindow && period && startPeriod && (
+        <div
+          hidden={browsing || inspecting}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        >
+          <Suspense
+            fallback={
+              <p className="p-4 text-sm" role="status">
+                {t("traceAssistant.window.loading")}
+              </p>
+            }
+          >
+            <WindowInsights
+              range={period}
+              metrics={metrics}
+              startTrace={startPeriod}
+            />
+          </Suspense>
+        </div>
+      )}
       {panel?.inspection && (
         <ExecutionHistory
           spaceId={spaceId}
@@ -576,6 +647,7 @@ function Conversation({
           conversation={conversation.key}
           {...{ rows, onInspect }}
           onReuse={(question, starter) => {
+            setWhole(false)
             setBrowsing(false)
             setExcerpts({})
             setDraft({
@@ -591,7 +663,7 @@ function Conversation({
         />
       )}
       <div
-        hidden={browsing || inspecting}
+        hidden={fullWindow || browsing || inspecting}
         ref={scroll}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
@@ -655,27 +727,11 @@ function Conversation({
                 )}
               </div>
             )}
-            {period && (
+            {period && !metrics && (
               <PeriodComparison
                 request={period}
                 rows={rows}
-                startTrace={
-                  traceSource
-                    ? (signal) =>
-                        conversation.start(
-                          {
-                            spaceId,
-                            source: traceSource,
-                            scope,
-                            mode: "period",
-                            topic: "period",
-                            totalRows: rows.length,
-                            attached: false,
-                          },
-                          signal
-                        )
-                    : undefined
-                }
+                startTrace={startPeriod}
               />
             )}
           </div>
@@ -733,7 +789,7 @@ function Conversation({
         </div>
       </div>
       <footer
-        hidden={browsing || inspecting}
+        hidden={fullWindow || browsing || inspecting}
         className="mx-auto w-full max-w-xl shrink-0 space-y-2 p-4 pt-2"
       >
         {canAsk && models.isError && (

@@ -51,6 +51,7 @@ import { cn } from "@/lib/utils"
 
 import {
   fetchNativeTraceList,
+  fetchNativeTraceMetrics,
   fetchNativeTraceFacets,
   fetchNativeTraceIOBatch,
   fetchNativeSessionList,
@@ -1532,6 +1533,22 @@ export default function NativeTracePage({
                     to: toTimestamp,
                     meta,
                     load: loadTracePage,
+                    // Never widen a filtered list to an unfiltered metric.
+                    metrics:
+                      sourceSystem === "signoz" &&
+                      agentProduct &&
+                      !tracePredicates.keyword &&
+                      !tracePredicates.tags &&
+                      !tracePredicates.content_types &&
+                      !tracePredicates.content_direction
+                        ? {
+                            agent_product: agentProduct,
+                            agent_uuid: agentUuid || undefined,
+                            filters,
+                            load: (params, signal) =>
+                              fetchNativeTraceMetrics(spaceId, params, signal),
+                          }
+                        : undefined,
                   }
                 : undefined
             }

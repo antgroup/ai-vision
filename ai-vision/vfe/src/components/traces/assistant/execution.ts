@@ -65,7 +65,8 @@ function startTrace(
   traceId: string,
   signal: AbortSignal
 ) {
-  const { spaceId, scope, mode, source, attached, topic, totalRows } = input
+  const { spaceId, scope, mode, source, attached, topic } = input
+  let totalRows = input.totalRows
   const started = performance.now()
   let offset = 0
   let operation: Operation = mode === "period" ? "period.fetch" : "ava.analyze"
@@ -132,11 +133,15 @@ function startTrace(
       "X-AVA-Source": source,
       "X-AVA-Topic": topic,
     },
-    next(name: Operation, sampleSize?: number) {
+    next(name: Operation, rowCount?: number) {
       if (receipt) return
       endStep("ok")
       operation = name
-      if (sampleSize !== undefined) sample = sampleSize
+      // A period fetch resolves the population size, never a model sample.
+      if (rowCount !== undefined) {
+        if (mode === "period") totalRows = rowCount
+        else sample = rowCount
+      }
     },
     finish,
   }

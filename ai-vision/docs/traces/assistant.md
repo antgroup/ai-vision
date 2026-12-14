@@ -1,7 +1,8 @@
 # Trace assistant
 
 Open **Trace assistant** on a SigNoz or Langfuse trace list to compare the current
-page. Select a result to open its trace. In trace detail, ask about the trajectory
+page. For native lists, choose **Full time range** to compare all matching traces
+with the previous period. Select a page result to open its trace. In trace detail, ask about the trajectory
 and select a citation to inspect the original span or observation. The
 [panel](../../vfe/src/components/traces/assistant/TraceAssistant.tsx) keeps each
 conversation in memory. A background refresh keeps the unsent draft in the
@@ -13,6 +14,7 @@ assistant entry.
 | Scope | Evidence | Limits |
 | --- | --- | --- |
 | `traces` | Current page in display order | Native status describes the root. A successful root can have failed children. Langfuse list status is unknown. |
+| `traces` with **Full time range** | Two complete native metric responses | Aggregate questions only. No individual citations, model prompts or excerpts. |
 | `spans` | All loaded calls in start order, including calls hidden by view filters | Missing timestamps sort last. Partial traces may omit calls. Start order alone cannot establish causality. |
 | `session` | Loaded traces of one session in start order, including turns hidden by search | Ordering compares recorded starts. Missing timestamps sort last. A later success does not establish a retry or resolution. |
 
@@ -36,7 +38,7 @@ type, the assistant explains the mismatch and returns no citation.
 
 ## Local analysis
 
-Both modes run [one fixed query](../../vfe/src/components/traces/assistant/analysis.ts)
+Page and detail questions run [one fixed query](../../vfe/src/components/traces/assistant/analysis.ts)
 through the [AVA browser SDK](https://ava.antv.vision/zh/documentation/browser/).
 The JavaScript engine receives in-memory JSON with one-based row references,
 call type, duration, tokens, status, start time, two skill/media presence flags
@@ -78,7 +80,7 @@ least 20 measurements, missing fields, repeated Skill records and Token usage
 across turns or models. These thresholds select questions and do not establish
 root cause. A local preview never calls a model or creates an assistant turn.
 Submitting a question runs a separately timed analysis. The existing model
-request schema, previous-period query and telemetry payload stay unchanged.
+request schema and telemetry payload stay unchanged.
 
 ### Local questions
 
@@ -101,9 +103,42 @@ types in message blocks, deduplicating types within a call. Repeated history can
 put the same attachment in multiple calls. Masked details skip both projections.
 No media fetch, transcription, OCR or document parsing is part of this analysis.
 
-### Previous period
+### Full time range
 
-On a list, **Compare with the previous period** makes one additional page
+In a native trace list, select **Full time range** to request two adjacent,
+equal-duration windows. Each window includes the start and excludes the end.
+Opening the assistant alone makes no metric request. The
+[client](../../vfe/src/components/traces/assistant/windowAnalysis.ts) calls
+`GET /api/v1/spaces/{space_id}/signoz/traces/metrics` with the current agent,
+structured filters, `groupBy=model`, `bucket=hour` and `include_cost=false`.
+There is no pagination parameter or extra trace-list request.
+
+The [Django provider](../../aivision-py-be/apps/core/trace_query/signoz/provider.py)
+uses the existing [statistics aggregate](../../aivision-py-be/apps/core/trace_query/signoz/statistics_aggregate.py)
+when the storage projection supports the request. Structured predicates such
+as root status use the complete-window path, which can read snapshots on the
+server. Both paths include `latencyMs.count`. Deploy Django before the client.
+A partial result, missing count, scope mismatch or failed read leaves the
+comparison unavailable until the user retries or returns to **This page**.
+
+AVA receives two numeric summaries and per-model call counts with opaque
+positions. A fixed browser query ranks changes in root error rate, P95 latency,
+trace volume and model share, plus gaps in token reporting. It omits unavailable
+questions and avoids prioritizing P95 with fewer than 20 durations on either
+side. Root errors use all matching traces. Token coverage uses generation and
+embedding calls. A reported zero counts as known. Only known tokens contribute
+to the displayed subtotal.
+
+Selecting a question reuses the comparison. The
+[chart](../../vfe/src/components/traces/assistant/WindowChart.tsx) validates
+bar data through AVA's visualization schema and renders accessible values and
+SVG bars locally. These recommendations use measured changes and translated
+prompts. No model, remote chart document or additional service is required.
+
+### Previous period on one page
+
+Langfuse lists and native lists with keyword, tag or content conditions retain
+**Compare this page with the previous period**. It makes one additional page
 request. The [comparison](../../vfe/src/components/traces/assistant/period.ts)
 uses the previous equal-duration window, with the same Space, source, agent,
 predicates, sort, page and limit. The list stays in place. Langfuse's exact
@@ -136,7 +171,7 @@ URL, filters and chat intact and generates no new assistant activity.
 | --- | --- |
 | Local | `ava.analyze`, then `answer.local` |
 | Model | `ava.analyze`, `context.sample`, then `model.request` with server children `model.trial` and `answer.validate` when reached |
-| Period comparison | `period.fetch`, then `ava.analyze` across the two samples |
+| Period comparison | `period.fetch`, then `ava.analyze` across the two pages or full windows. A full comparison records the current trace count and no model sample. |
 
 The [browser](../../vfe/src/components/traces/assistant/execution.ts) sends
 one bounded report on completion, insufficient evidence, failure or stop. The
@@ -298,6 +333,7 @@ follow-up questions, media citations and execution traces on synthetic data.
 | [Native trace and list](../../vfe/tests/e2e/traceAssistant.spec.ts) | Rank 8 rows, open the slowest trace, find the failed tool and follow its citation. Clear or reuse questions without forwarding private turns. |
 | [Multi-branch trace](../../vfe/tests/e2e/traceAssistantComplex.spec.ts) | Among 110 calls, count two distinct Skill records including a linked load/read pair. Find four media types in one call, retain late references in the 100-row model sample and check for unintended network requests. |
 | [Sessions](../../vfe/tests/e2e/traceAssistantSession.spec.ts) | Order four shuffled turns. Check failure at turn 2, a six-second duration, subsequent success at turn 3, zero versus unknown tokens and mixed-session isolation. |
+| [Full time range](../../vfe/tests/e2e/traceAssistantWindow.spec.ts) | Verify scope, two reads, chart switching, cancellation and retry. [AVA tests](../../vfe/tests/traceAssistantWindow.test.ts) cover ranking and denominators. [Chart tests](../../vfe/tests/traceAssistantChart.test.ts) cover grouped values, missing data and text labels. |
 | [Previous period](../../vfe/tests/e2e/traceAssistantPeriod.spec.ts) | Check filter and page fidelity, comparison deltas, lower bounds and explicit retry for both trace sources. |
 | [Saved answers](../../vfe/tests/e2e/traceAssistantSaved.spec.ts) | Confirm before saving. Reload, search previously saved answers, keep references inert and remove one answer. |
 | [Focused analysis](../../vfe/tests/traceAssistantAnalysis.test.ts) | Check measured denominators, sparse 500-call samples, ambiguous follow-ups, type-specific media and refusal to infer cause. |
@@ -307,7 +343,7 @@ follow-up questions, media citations and execution traces on synthetic data.
 From `ai-vision/vfe/`, run `npm run test:trace-evidence`, `npm run test:session-io`
 and `npm run test:e2e -- tests/e2e/traceAssistant`. From
 `ai-vision/aivision-py-be/`, run
-`.venv/bin/python manage.py test apps.core.tests.test_trace_assistant apps.core.tests.test_trace_assistant_runs apps.core.tests.test_assistant_project`.
+`.venv/bin/python manage.py test apps.core.tests.test_trace_assistant apps.core.tests.test_trace_assistant_runs apps.core.tests.test_assistant_project apps.core.tests.test_native_query apps.core.tests.test_statistics_aggregate`.
 Fixtures cover client behavior and service boundaries. Live acceptance still
 requires authenticated platform data, a real Space model, context-limit checks
 and comparison of answers and citations with the original records.
