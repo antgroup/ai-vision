@@ -34,9 +34,9 @@ ai-vision/vfe/src/components/traces/assistant/local.ts
   s_25eddfee2590f0::t_bb7d32297b51b6 123-131,137-138,140-148,150-151,178-179
 ai-vision/aivision-py-be/apps/core/tests/test_trace_assistant.py
   s_25eddfee2590f0::t_426dc28dfc49b6 146
-  s_25eddfee2590f0::t_932c9a9074a064 138-144
+  s_25eddfee2590f0::t_932c9a9074a064 138-144,138-140,142-144
   s_25eddfee2590f0::t_d212d47887a0ea 91-93
-  s_25eddfee2590f0::t_1023dcd94d17cd 367-374
+  s_25eddfee2590f0::t_1023dcd94d17cd 367-374,367-369,372-374
   s_25eddfee2590f0::t_220f0de50c56a0 83-84
   s_25eddfee2590f0::t_dccd542118af5c 35-36
   s_25eddfee2590f0::t_7cbd75fb8dab9b 108
@@ -44,8 +44,8 @@ ai-vision/aivision-py-be/apps/core/tests/test_trace_assistant.py
   s_25eddfee2590f0::t_d9f18900cf6bb6 129-130
   s_25eddfee2590f0::t_33e90c3b514943 31,34,37,43,85,90,94,96,105,107,109,122,124,131,133,135,137,147,149,201,203,295-298
   s_25eddfee2590f0::t_faaf2c3f06a4c2 202
-  s_25eddfee2590f0::t_926529119cfaee 97-104
-  s_25eddfee2590f0::t_2210e1a66367b0 194-200
+  s_25eddfee2590f0::t_926529119cfaee 97-104,97-99,102-104
+  s_25eddfee2590f0::t_2210e1a66367b0 194-200,194-196,198-200
   s_25eddfee2590f0::t_3d493fa6d0e621 110-114
   s_25eddfee2590f0::t_e3f5afc9291b34 86-89
   s_25eddfee2590f0::t_0f2fc9b415ff03 106
@@ -55,10 +55,10 @@ ai-vision/aivision-py-be/apps/core/tests/test_trace_assistant.py
   s_25eddfee2590f0::t_de7a5683c1cd68 136
   s_25eddfee2590f0::t_7680a5fa7d5a11 13-16,22,179-185,189-191,353
   s_25eddfee2590f0::t_6c11e679f27795 204
-  s_25eddfee2590f0::t_264b704fc5588d 327-344
+  s_25eddfee2590f0::t_264b704fc5588d 327-344,327-329,342-344
   s_25eddfee2590f0::t_1d0cecff9e6f8b 10-12
   s_25eddfee2590f0::t_1a3f743b488077 349-352
-  s_25eddfee2590f0::t_7ee69196d8110e 75-81
+  s_25eddfee2590f0::t_7ee69196d8110e 75-81,75-77,79-81
   s_25eddfee2590f0::t_4a1f05fccc40fb 38-42
   s_25eddfee2590f0::t_5c862fc07c5b1b 346-347
   s_25eddfee2590f0::t_ffca3a58dfc588 32-33
@@ -68,8 +68,8 @@ ai-vision/aivision-py-be/apps/core/tests/test_trace_assistant.py
   s_25eddfee2590f0::t_485aecec233b68 123
   s_25eddfee2590f0::t_28d5516086b19d 69,82,115,118-120,221-232,236-237,245-257,266,274-275,278-289,293,299-304,313-319,323-324,326,345,348,364,366,375
   s_25eddfee2590f0::t_611a790a8b9c1b 376-377
-  s_25eddfee2590f0::t_896637d45fc395 44-66
-  s_25eddfee2590f0::t_7511c5c5c91c70 23-30
+  s_25eddfee2590f0::t_896637d45fc395 44-66,44-46,64-66
+  s_25eddfee2590f0::t_7511c5c5c91c70 23-30,23-25,28-30
   s_25eddfee2590f0::t_7a403e86bfcbeb 68
   s_25eddfee2590f0::t_8494f8f68dd4ca 132
   s_25eddfee2590f0::t_715cd5467c8d37 155
