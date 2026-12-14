@@ -624,8 +624,13 @@ test("equivalent cost questions stay local and consume pending excerpt consent",
   const composer = panel.locator("textarea")
   for (const question of [
     "How much did we spend on this trace?",
+    "How much have we spent in the last 24 hours?",
+    "What was our total spending on input tokens?",
+    "How much do we spend per million output tokens?",
     "这条 Trace 花了多少美元？",
+    "过去 24 小时的输入 Token 花费是多少？",
     "このトレースはいくらですか？",
+    "過去24時間の入力トークンの料金はいくらですか？",
   ]) {
     await panel.getByTestId("trace-excerpts").click()
     await page
@@ -637,14 +642,29 @@ test("equivalent cost questions stay local and consume pending excerpt consent",
     await composer.click()
     await composer.fill(question)
     await composer.press("Enter")
-    await expect(panel).toContainText(
+    await expect(panel, question).toContainText(
       uiText("en-US", "traceAssistant.cost.unsupported")
     )
-    expect(requests).toEqual([])
+    await expect(panel.getByTestId("trace-excerpts")).toHaveText(
+      uiText("en-US", "traceAssistant.attach")
+    )
   }
-  await composer.fill("How much time did we spend on this trace?")
-  await composer.press("Enter")
-  await expect(panel).toContainText("Duration verified")
-  expect(requests).toHaveLength(1)
-  expect(requests[0]).not.toHaveProperty("excerpts")
+  expect(requests).toEqual([])
+  const measurements = [
+    "How much time did we spend on this trace?",
+    "How many seconds were spent waiting for the model?",
+    "How many input tokens did we spend in the last hour?",
+    "Which call spent the most tokens?",
+    "这次调用花费了多少时间？",
+    "这次调用花费了多少输入 Token？",
+    "この呼び出しに何秒かかりましたか？",
+  ]
+  for (const [index, question] of measurements.entries()) {
+    await composer.fill(question)
+    await composer.press("Enter")
+    await expect(panel.getByText("Duration verified")).toHaveCount(index + 1)
+    expect(requests[index]).toMatchObject({ question })
+    expect(requests[index]).not.toHaveProperty("excerpts")
+  }
+  expect(requests).toHaveLength(measurements.length)
 })

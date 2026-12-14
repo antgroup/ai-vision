@@ -274,6 +274,35 @@ export const errorTerms =
   /error|fail|exception|错误|异常|失败|出错|报错|失敗|エラー|例外/i
 export const millisecondTerms = /\b(?:milliseconds?|msecs?|ms)\b|毫秒|ミリ秒/i
 
+export function asksForLatency(question: string) {
+  return (
+    millisecondTerms.test(question) ||
+    /slow|latency|duration|time taken|how long|p95|慢|耗时|时长|延迟|用时|遅|レイテンシ|所要時間/i.test(
+      question
+    )
+  )
+}
+
+// A successful root can be context for a failed child lookup. Require a
+// comparison between the two outcomes before computing their mean latency.
+export function asksForComparison(question: string) {
+  const bothOutcomes = (text: string) =>
+    /成功|success|succeeded|正常/i.test(text) && errorTerms.test(text)
+  if (
+    /\b(?:compar\w+|vs|versus|differ\w*|slower|faster|longer|shorter)\b|对比|比较|相比|相较|更[快慢长短]|相差|差异|差距|比較|比べ|違い|どちら|方が/i.test(
+      question
+    )
+  )
+    return bothOutcomes(question)
+  // An implicit comparison like "mean latency of successes and failures"
+  // names both cohorts together, not in separate statements.
+  return (
+    /\b(?:average|mean)\b|平均/i.test(question) &&
+    asksForLatency(question) &&
+    question.split(/[.,;:!?，。；：！？、]/).some(bothOutcomes)
+  )
+}
+
 export function localTopic(question: string, scope: Scope): Topic | null {
   if (
     scope === "session" &&
@@ -282,11 +311,7 @@ export function localTopic(question: string, scope: Scope): Topic | null {
     )
   )
     return "recovery"
-  if (
-    /成功|success|succeeded|正常/i.test(question) &&
-    errorTerms.test(question)
-  )
-    return "compare"
+  if (asksForComparison(question)) return "compare"
   if (/skill|技能|スキル/i.test(question)) return "skills"
   if (
     requestedMedia(question).length ||
@@ -295,13 +320,7 @@ export function localTopic(question: string, scope: Scope): Topic | null {
     return "media"
   if (errorTerms.test(question)) return "errors"
   if (/tokens?|令牌|トークン/i.test(question)) return "tokens"
-  if (
-    millisecondTerms.test(question) ||
-    /slow|latency|duration|time taken|how long|p95|慢|耗时|时长|延迟|用时|遅|レイテンシ|所要時間/i.test(
-      question
-    )
-  )
-    return "latency"
+  if (asksForLatency(question)) return "latency"
   if (
     scope !== "traces" &&
     /order|sequence|trajectory|steps|timeline|顺序|步骤|过程|先后|时间线|轮次|流れ|順|経路/i.test(

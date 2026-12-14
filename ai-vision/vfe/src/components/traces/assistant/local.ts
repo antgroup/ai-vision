@@ -1,5 +1,6 @@
 import { formatDurationMs } from "../../traces-otel/format.ts"
 import {
+  asksForLatency,
   localTopic,
   matchesCallType,
   millisecondTerms,
@@ -140,17 +141,31 @@ export function answerLocally({
   })
   if (callType && topic && scope !== "spans")
     return missing(topic === "errors" ? "rootStatus" : "callScope")
+  const stats = callType ? snapshot.byType[callType] : snapshot
   if (!suggestion) {
     const explicit = requestedRefs(question, scope)
     const asksStatus = /状态|status|状態/i.test(question)
-    const followUp =
-      /它|这次调用|这一轮|这条记录|\bits?\b|\bthat (call|turn|span)\b|その呼び出し|そのターン/i.test(
+    const pronoun =
+      /它|这次调用|这一轮|这条记录|\bits?\b|\bthat (call|turn|span)\b|その呼び出し|そのターン/i.exec(
         question
       )
+    // In "Which tool failed and what was its latency?", "its" belongs to
+    // this question. Keep the current failure list if no single call matches.
+    const selectsRecord =
+      pronoun &&
+      /\b(?:which|what)\s+(?:[\w-]+\s+)?(?:tool|model|llm|call|span|step|record|trace|turn)s?\b|哪[些个条次轮步一]|どの|どれ/i.test(
+        question.slice(0, pronoun.index)
+      )
+    const selected =
+      selectsRecord && topic === "errors" && stats.errors.length === 1
+        ? stats.errors[0]
+        : undefined
     if (explicit.size > 1) return missing("singleRecord")
     if (
       explicit.size ||
-      (followUp &&
+      selected ||
+      (pronoun &&
+        !selectsRecord &&
         (metric || asksStatus || topic === "skills" || topic === "media"))
     ) {
       if (
@@ -158,9 +173,11 @@ export function answerLocally({
         (topic || (!asksStatus && !/详情|情况|detail|詳細/i.test(question)))
       )
         return missing("singleRecord")
-      if (!explicit.size && previous?.refs.length !== 1)
-        return missing("ambiguous")
-      const ref = explicit.values().next().value ?? previous!.refs[0]
+      const ref =
+        explicit.values().next().value ??
+        selected ??
+        (previous?.refs.length === 1 ? previous.refs[0] : undefined)
+      if (ref === undefined) return missing("ambiguous")
       const row = rows[ref - 1]
       if (!row) return missing("unknownRef")
       if (!matchesCallType(row, callType)) return missing("callTypeMismatch")
@@ -177,7 +194,7 @@ export function answerLocally({
         t("traceAssistant.detail", { ref, status, tokens, duration }) +
         (asksWhy ? "\n" + t("traceAssistant.causeLimit") : "")
       const supported =
-        topic === "latency"
+        topic === "latency" || (selected && asksForLatency(question))
           ? row.durationMs !== null
           : topic === "tokens"
             ? row.tokens !== null
@@ -195,7 +212,6 @@ export function answerLocally({
     }
   }
   if (!topic) return missing("unsupported")
-  const stats = callType ? snapshot.byType[callType] : snapshot
   const canCompare = !!stats.okMeasured && !!stats.errorMeasured
   let refs = topic === "overview" ? [] : stats[topic]
   if (topic === "compare" && !canCompare) refs = []

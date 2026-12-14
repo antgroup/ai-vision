@@ -7,6 +7,7 @@ import { spanIO } from "@/components/traces-otel/spanIO"
 import { projectSpanMessages } from "@/components/traces-otel/spanMessageProjection"
 import type { OTelSpan } from "@/components/traces-otel/types"
 import {
+  traceArtifactFields,
   traceMediaKind,
   traceMediaParts,
 } from "@/components/traces/shared/traceMediaProjection"
@@ -19,13 +20,13 @@ import * as evidence from "./evidence"
 
 type Media = NonNullable<evidence.EvidenceRow["media"]>[number]
 
-// Presence per call, including repeated history. Never infer media from names,
-// extensions, prose, or arbitrary objects nested in a tool payload.
+// Presence per call, including repeated history. Never infer media from
+// span names, prose, or arbitrary objects nested in a tool payload.
 function mediaTypes(attrs: Record<string, unknown>) {
   const types = new Set<Media>()
-  function collect(value: unknown) {
+  function collect(value: unknown, fromArtifactField = false) {
     if (typeof value === "string" && !/^data:/i.test(value)) return
-    for (const part of traceMediaParts(value) ?? []) {
+    for (const part of traceMediaParts(value, { fromArtifactField }) ?? []) {
       if (part.kind !== "media" || /;base64,$/i.test(part.source)) continue
       const kind = traceMediaKind(part.mime.toLowerCase())
       types.add(
@@ -40,8 +41,13 @@ function mediaTypes(attrs: Record<string, unknown>) {
     if (!messages.length) collect(spanIO(attrs, field)?.value)
     for (const { value: message } of messages) {
       const role = messageRole(message)
-      if (role === "user" || role === "assistant" || role === "tool")
+      if (role === "user" || role === "assistant" || role === "tool") {
         collect(messageContent(message, { includeToolCalls: false }))
+        // Only declared sibling files, never examples nested in message text.
+        for (const key of traceArtifactFields) {
+          if (Object.hasOwn(message, key)) collect(message[key], true)
+        }
+      }
       if (types.size === 4) break
     }
     if (types.size === 4) break
@@ -53,7 +59,12 @@ function withSignals(rows: evidence.EvidenceRow[], spans: OTelSpan[]) {
   const byId = new Map(rows.map((row) => [row.id, row]))
   // Resolve over the loaded trace once so linked loads and successful reads
   // share the same owner as the trace's Skill summary.
-  const { counted, linkedNames } = resolveCountedSkillSpans(spans)
+  const { counted, linkedNames, failedReads } = resolveCountedSkillSpans(spans)
+  // A failed entry read contributes a tool error, never a Skill load.
+  for (const span of failedReads) {
+    const row = byId.get(span.span_id)
+    if (row?.callType === "tool") row.status = "error"
+  }
   for (const span of counted) {
     const row = byId.get(span.span_id)
     const name =

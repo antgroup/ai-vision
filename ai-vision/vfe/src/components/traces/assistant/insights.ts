@@ -1,4 +1,5 @@
 import {
+  asksForComparison,
   errorTerms,
   requestedRefs,
   type Analysis,
@@ -26,7 +27,9 @@ const byKind: Record<GroupKind, RegExp> = {
   media: /\bmedia\b|附件|多媒体|媒体类型|添付|メディア/i,
 }
 const groupRequest =
-  /\b(?:by|each|per)\s+(?:tool|model|llm|mcp|skill|media)|\b(?:grouped|breakdown|break down|repeatedly|keep failing|repeated failures|failure rates?|error rates?)\b|按\s*(工具|模型|技能|媒体|附件|MCP|Skill)|分组|分别|各个?|重复|反复|失败率|错误率|別|ごと|グループ|繰り返|失敗率/i
+  /\b(?:by|each|per)\s+(?:tool|model|llm|mcp|skill|media)|\b(?:grouped|breakdown|break down|repeatedly|keep failing|repeated failures)\b|按\s*(工具|模型|技能|媒体|附件|MCP|Skill)|分组|分别|各个?|重复|反复|別|ごと|グループ|繰り返/i
+const errorRate =
+  /\b(?:failure|error|exception)[\s-]+rates?\b|(?:失败|错误|报错|出错|异常|失敗|エラー|例外)\s*率/i
 
 // Explicit record references, filters and ordinary top-call rankings retain
 // their existing semantics. Only grouped requests aggregate across labels.
@@ -38,18 +41,13 @@ export function insightFor(question: string): Insight | undefined {
     )
   )
     return "coverage"
-  if (!groupRequest.test(question)) return
-  if (
-    /成功|success|succeeded|正常/i.test(question) &&
-    errorTerms.test(question)
-  )
+  const rate = errorRate.test(question)
+  if (!rate && (!groupRequest.test(question) || asksForComparison(question)))
     return
   const matches = kinds.filter((kind) => byKind[kind].test(question))
   if (matches.length !== 1) return
   const kind = matches[0]
-  const sort = /failure rates?|error rates?|失败率|错误率|失敗率/i.test(
-    question
-  )
+  const sort = rate
     ? "rate"
     : errorTerms.test(question)
       ? "errors"

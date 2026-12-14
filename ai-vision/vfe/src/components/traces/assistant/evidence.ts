@@ -18,6 +18,7 @@ import {
 import {
   getSessionTurnTokens,
   getTraceListUsageSummary,
+  resolveNativeDecisionModel,
 } from "../../traces-otel/traceUsage.ts"
 import type { NativeTraceListItem, OTelSpan } from "../../traces-otel/types"
 import { reportedTotal } from "../../traces-otel/usage.ts"
@@ -59,9 +60,9 @@ function status(
 
 // Preserve reported operation kinds without guessing from a span's display name.
 function callType(
-  attrs: Record<string, unknown>
+  attrs: Record<string, unknown>,
+  kind: string | undefined
 ): NonNullable<EvidenceRow["callType"]> {
-  const kind = resolveReportedInputKind(attrs)
   if (kind === "TOOL" || kind === "MCP") return "tool"
   if (kind === "GENERATION" || kind === "LLM" || kind === "EMBEDDING")
     return "model"
@@ -82,9 +83,10 @@ function callType(
 function callEvidence(
   code: number | string | undefined,
   attrs: Record<string, unknown> = {},
-  masked: boolean
+  masked: boolean,
+  kind = resolveReportedInputKind(attrs)
 ) {
-  const type = callType(attrs)
+  const type = callType(attrs, kind)
   // Match the detail card's IO selection. The resolver only uses explicit
   // structured outcomes. Never interpret a model's generated JSON as a result.
   const result =
@@ -131,6 +133,10 @@ export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
   return chronological(spans, (span) => span.start_time_unix_nano).map(
     ({ item: span, ns }) => {
       const nanos = measurementNumber(span.duration_nano)
+      const attrs = span.attributes ?? {}
+      const usage = extractReportedSpanUsage(attrs)
+      const kind = resolveReportedInputKind(attrs) ?? "SPAN"
+      const decisionModel = resolveNativeDecisionModel(attrs, usage, kind)
       return {
         id: span.span_id,
         name: span.name ?? "",
@@ -140,16 +146,18 @@ export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
             : null,
         ...callEvidence(
           span.status?.code ?? span.status_code,
-          span.attributes,
-          masked
+          attrs,
+          masked,
+          decisionModel ? "GENERATION" : kind
         ),
         durationMs:
           nanoDurationMs(span.start_time_unix_nano, span.end_time_unix_nano) ??
           (nanos === null ? null : nanos / 1_000_000),
-        tokens: measurementNumber(
-          extractReportedSpanUsage(span.attributes).totalTokens
-        ),
-        model: getModelSpanPresentation(span).model,
+        tokens: measurementNumber(usage.totalTokens),
+        model: getModelSpanPresentation({
+          attributes: attrs,
+          model: decisionModel,
+        }).model,
         startMs: ns === null ? null : Number(ns) / 1_000_000,
       }
     }

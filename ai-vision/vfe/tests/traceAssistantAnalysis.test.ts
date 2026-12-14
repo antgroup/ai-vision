@@ -199,6 +199,93 @@ test("duration follow-ups keep a single failed call and never expand an ambiguou
   }
 })
 
+test("a question selecting a failed call resolves its own subject before the previous turn", async () => {
+  const rows: EvidenceRow[] = [
+    { ...empty, callType: "other", status: "ok", durationMs: 7000 },
+    { ...empty, callType: "tool", status: "ok", durationMs: 4000 },
+    { ...empty, callType: "tool", status: "error", durationMs: 2000 },
+  ]
+  const stats = await run(rows)
+  const ask = (question: string, previous?: ReturnType<typeof answerLocally>) =>
+    answerLocally({
+      question,
+      rows,
+      stats,
+      scope: "spans",
+      previous,
+      t: (key, values) => key + JSON.stringify(values),
+    })
+  const success = ask("Status of [2]?")
+  assert.deepEqual(success.refs, [2])
+  assert.match(ask("What was its latency?", success).text, /4\.00s/)
+  for (const question of [
+    "Which tool failed and what was its latency?",
+    "Which tool failed and how long did it take?",
+    "哪个工具失败了？它的延迟是多少？",
+    "どのツールが失敗し、その呼び出しの所要時間は？",
+  ]) {
+    for (const previous of [success, undefined]) {
+      const result = ask(question, previous)
+      assert.deepEqual(result.refs, [3], question)
+      assert.match(result.text, /2\.00s/)
+      assert.equal(result.supported, true)
+    }
+  }
+  const question = "Which tool failed and what was its latency?"
+  for (const [failures, refs, supported] of [
+    [[], [], true],
+    [[{ ...rows[2], durationMs: null }], [3], false],
+    [[rows[2], { ...rows[2], id: "other failure" }], [3, 4], true],
+  ] as const) {
+    const sample = [...rows.slice(0, 2), ...failures]
+    const answer = answerLocally({
+      question,
+      rows: sample,
+      stats: await run(sample),
+      scope: "spans",
+      previous: success,
+      t: (key) => key,
+    })
+    assert.deepEqual(answer.refs, refs)
+    assert.equal(answer.supported, supported)
+  }
+})
+
+test("success context alone does not turn a failure lookup into a comparison", async () => {
+  const rows: EvidenceRow[] = [
+    { ...empty, callType: "other", status: "ok", durationMs: 3000 },
+    { ...empty, callType: "tool", status: "error", durationMs: 2000 },
+  ]
+  const stats = await run(rows)
+  for (const question of [
+    "根调用正常，哪些工具报错了？",
+    "根调用正常，哪些工具报错了？平均耗时是多少？",
+    "The root succeeded. Which tools failed?",
+    "ルートは成功。失敗したツールは？",
+  ]) {
+    const result = answerLocally({
+      question,
+      rows,
+      stats,
+      scope: "spans",
+      t: (key) => key,
+    })
+    assert.equal(result.topic, "errors", question)
+    assert.deepEqual(result.refs, [2])
+    assert.equal(result.supported, true)
+  }
+  for (const question of [
+    "Compare latency for successful and failed records",
+    "Were failed calls slower than successful calls?",
+    "Mean duration of successful and failed calls?",
+    "对比成功和失败的平均耗时",
+    "成功和失败调用哪个更慢？",
+    "成功と失敗の平均所要時間を比較",
+  ]) {
+    assert.equal(localTopic(question, "spans"), "compare", question)
+  }
+})
+
 test("combined tool and model questions exclude root, other and unknown calls", async () => {
   const rows: EvidenceRow[] = [
     { ...empty, callType: "other", status: "error", durationMs: 9000 },

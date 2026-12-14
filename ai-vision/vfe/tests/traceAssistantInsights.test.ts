@@ -66,6 +66,7 @@ test("grouped error synonyms surface a rare failure outside the five busiest too
     "各工具报错几次？",
     "按工具统计异常次数",
     "按工具统计出错次数",
+    "根调用正常，按工具统计报错次数",
     "Exceptions by tool",
     "ツール別の例外数",
   ]) {
@@ -80,6 +81,36 @@ test("grouped error synonyms surface a rare failure outside the five busiest too
     assert.equal(answer.breakdown.groups[0].label, "rare")
     assert.deepEqual(answer.refs, [11])
   }
+})
+
+test("error rate synonyms rank by known outcomes before limiting the chart", async () => {
+  const tools: EvidenceRow[] = Array.from({ length: 60 }, (_, i) => ({
+    ...rows[0],
+    id: String(i),
+    name: i < 50 ? "frequent-" + Math.floor(i / 10) : "rare",
+    status: i > 50 ? "unknown" : i % 10 < 2 ? "error" : "ok",
+  }))
+  const stats = await run(tools)
+  const ask = (question: string) =>
+    answerLocally({ question, scope: "spans", stats, rows: tools, t })
+  for (const question of [
+    "按工具比较报错率",
+    "工具的异常率是多少？",
+    "Compare exception rates by tool",
+    "Which tool has the highest error rate?",
+    "ツール別のエラー率",
+    "ツール別の例外率",
+  ]) {
+    const answer = ask(question)
+    assert.equal(answer.breakdown?.sort, "rate", question)
+    assert.equal(answer.breakdown.groups.length, 5)
+    assert.equal(answer.breakdown.groups[0].label, "rare")
+    assert.equal(answer.refs[0], 51)
+  }
+  assert.equal(
+    ask("Exceptions by tool").breakdown?.groups[0].label,
+    "frequent-0"
+  )
 })
 
 test("only a supported tail and repeated failures are promoted, scoped to the current snapshot", async () => {

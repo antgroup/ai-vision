@@ -256,11 +256,23 @@ const icons = {
 
 type Draft = { text: string; suggestion?: Topic }
 
+// A billing period ("in the last 24 hours") or a billed item ("on input
+// tokens") doesn't say what was spent. Only exempt explicit measurements.
+const spendUnit =
+  "(?:time|hours?|minutes?|seconds?|milliseconds?|ms|(?:(?:input|output|reasoning) )?tokens?)"
+const measuredSpend = new RegExp(
+  [
+    `\\bhow (?:long|(?:many|much) ${spendUnit})\\b`,
+    `\\b${spendUnit} (?:(?:was|were|is|are) )?spent\\b`,
+    `\\b(?:spend(?:ing)?|spent) (?:(?:the most|the least|more|less|fewer|\\d+) )?${spendUnit}\\b`,
+  ].join("|"),
+  "i"
+)
+
 // Keep pricing questions and any pending excerpt consent on the local path.
-// A question about time spent still belongs to latency analysis.
 function asksCost(question: string) {
   if (
-    /费用|成本|价格|定价|计费|多少钱|开销|人民币|(?:美|欧|日)元|花(?:了|费)[^？?]*(?:钱|元|块)|花费(?!.*(?:时间|秒|分钟|小时))|費用|料金|コスト|課金|いくら|何円/i.test(
+    /费用|成本|价格|定价|计费|多少钱|开销|人民币|(?:美|欧|日)元|花(?:了|费)[^？?]*(?:钱|元|块)|費用|料金|コスト|課金|いくら|何円/i.test(
       question
     )
   )
@@ -271,11 +283,13 @@ function asksCost(question: string) {
     )
   )
     return true
-  return (
-    /\b(?:spend|spending|spent)\b/i.test(question) &&
-    !/\b(?:time|seconds?|milliseconds?|ms|minutes?|hours?|tokens?)\b/i.test(
+  if (question.includes("花费"))
+    return !/花费[了的]?\s*(?:多少|多长|几|\d+)?\s*(?:时间|多久|秒|毫秒|分钟|小时|(?:输入|输出)?\s*(?:tokens?|令牌))/i.test(
       question
     )
+  return (
+    /\b(?:spend(?:ing)?|spent)\b/i.test(question) &&
+    !measuredSpend.test(question.replace(/\s+/g, " "))
   )
 }
 

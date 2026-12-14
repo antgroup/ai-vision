@@ -94,6 +94,28 @@ function normalizeParentSpanId(value: unknown): string | null {
   return parent && !/^0+$/.test(parent) ? parent : null
 }
 
+// Match observations.py: a policy decision or a wrapper with descendant
+// totals is not a model call. A directly measured zero is still evidence.
+export function resolveNativeDecisionModel(
+  attrs: Record<string, unknown>,
+  usage: ReportedSpanUsage,
+  kind: string
+): string | null {
+  if (
+    (kind !== "SPAN" && kind !== "DECISION") ||
+    !NATIVE_DECISION_TYPES.has(attrText(attrs["agentic.decision.type"])) ||
+    (usage.inputTokens === null &&
+      usage.outputTokens === null &&
+      usage.totalTokens === null)
+  )
+    return null
+  for (const key of DECISION_MODEL_KEYS) {
+    const model = attrText(attrs[key])
+    if (model) return model
+  }
+  return null
+}
+
 function isLegacyModelCallSpan(
   span: OTelSpan,
   usage: ReportedSpanUsage
@@ -115,19 +137,9 @@ function isLegacyModelCallSpan(
   if (kind === "LLM") kind = "GENERATION"
   else if (kind === "CHAT") kind = "AGENT"
 
-  if (MODEL_OBSERVATION_KINDS.has(kind)) return true
-
-  // Match backend observations.py: only explicit model-backed native decisions
-  // are calls; policy decisions, ordinary spans, and unattributed rollups
-  // are not promoted to model calls.
-  const decisionType = attrText(attrs["agentic.decision.type"])
   return (
-    (kind === "SPAN" || kind === "DECISION") &&
-    NATIVE_DECISION_TYPES.has(decisionType) &&
-    (usage.inputTokens !== null ||
-      usage.outputTokens !== null ||
-      usage.totalTokens !== null) &&
-    DECISION_MODEL_KEYS.some((key) => attrText(attrs[key]) !== "")
+    MODEL_OBSERVATION_KINDS.has(kind) ||
+    resolveNativeDecisionModel(attrs, usage, kind) !== null
   )
 }
 

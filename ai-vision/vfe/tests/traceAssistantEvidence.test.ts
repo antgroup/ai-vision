@@ -5,6 +5,8 @@ import type {
   LangfuseTrace,
 } from "../src/agents/types/langfuse.ts"
 import { projectSpanMessages } from "../src/components/traces-otel/spanMessageProjection.ts"
+import { getLegacyTraceDetailUsageSummary } from "../src/components/traces-otel/traceUsage.ts"
+import { analyze } from "../src/components/traces/assistant/analysis.ts"
 import {
   langfuseSpans,
   langfuseTraces,
@@ -113,6 +115,58 @@ test("native calls sort by time, retain source identities and exclude raw payloa
   })
   assert.equal(missing.startMs, null)
   assert.equal(missing.tokens, null)
+})
+
+test("model-backed decisions contribute named calls and errors without promoting policy decisions or rollups", async () => {
+  const decision = {
+    "agentic.decision.type": "model_routing",
+    "agentic.decision.model": "router-a",
+    "gen_ai.span.kind": "DECISION",
+    "gen_ai.usage.total_tokens": 235,
+  }
+  const items = [
+    decision,
+    {
+      "agentic.decision.type": "tool_approval",
+      "llm.model_name": "judge",
+      "gen_ai.usage.input_tokens": 0,
+    },
+    { ...decision, "agentic.decision.type": "policy" },
+    { ...decision, "agentic.decision.model": " " },
+    { ...decision, "gen_ai.usage.total_tokens": undefined },
+    { ...decision, "gen_ai.operation.name": "invoke_agent" },
+    { ...decision, "gen_ai.operation.name": "execute_tool" },
+  ].map((attributes, i) => ({
+    trace_id: "trace",
+    span_id: String(i + 1),
+    name: "decision",
+    status_code: i ? 1 : 2,
+    attributes,
+  }))
+  const rows = signals.nativeSpans(items)
+  const stats = await analyze(rows, new AbortController().signal)
+  assert.deepEqual(
+    rows.filter((r) => r.callType === "model").map((r) => [r.model, r.tokens]),
+    [
+      ["router-a", 235],
+      ["judge", null],
+    ]
+  )
+  assert.equal(stats.byType.model.total, 2)
+  assert.deepEqual(stats.byType.model.errors, [1])
+  assert.equal(stats.byType.tool.total, 1)
+  assert.deepEqual(
+    stats.groups
+      .filter((g) => g.kind === "model")
+      .map((g) => [g.label, g.tokenSum]),
+    [
+      ["router-a", 235],
+      ["judge", null],
+    ]
+  )
+  const summary = getLegacyTraceDetailUsageSummary(items)
+  assert.equal(summary.modelCalls, 2)
+  assert.equal(summary.knownSubtotal, 235)
 })
 
 test("structured tool failures override OK locally, without interpreting model content or masked IO", () => {
@@ -311,6 +365,52 @@ test("a Skill's structured failure overrides OK without leaking output or interp
   assert.equal(masked.skill, undefined)
 })
 
+test("failed SKILL.md reads are failed tool calls without counting as Skill loads", async () => {
+  const path = "/private/skills/code-review/SKILL.md"
+  const items = [
+    {
+      "gen_ai.tool.name": "exec_command",
+      "gen_ai.tool.call.arguments": JSON.stringify({ cmd: `cat ${path}` }),
+      "gen_ai.tool.call.result": "Exit code: 1\nOutput:\nprivate",
+    },
+    {
+      "gen_ai.tool.name": "read_file",
+      "gen_ai.tool.call.arguments": JSON.stringify({ path }),
+      "output.value": {
+        type: "tool",
+        data: { status: "error", content: "private" },
+      },
+    },
+  ].map((attrs, i) => ({
+    name: attrs["gen_ai.tool.name"],
+    trace_id: "trace",
+    span_id: String(i + 1),
+    status: { code: "OK", message: "" },
+    attributes: { ...attrs, "gen_ai.span.kind": "TOOL" },
+  }))
+  const rows = signals.nativeSpans(items)
+  const stats = await analyze(rows, new AbortController().signal)
+  assert.deepEqual(stats.byType.tool.errors, [1, 2])
+  assert.equal(stats.byType.tool.total, 2)
+  assert.equal(stats.summary.skill_count, 0)
+  assert.doesNotMatch(JSON.stringify(rows), /private|code-review|SKILL.md/)
+  assert.ok(
+    signals.nativeSpans(items, true).every((row) => row.status === "ok")
+  )
+  const [success] = signals.nativeSpans([
+    {
+      ...items[0],
+      attributes: {
+        ...items[0].attributes,
+        "gen_ai.tool.call.result":
+          "Exit code: 0\nOutput:\nExit code: 1\nOutput:\nprivate",
+      },
+    },
+  ])
+  assert.equal(success.status, "ok")
+  assert.equal(success.skill, "code-review")
+})
+
 test("Skill evidence merges linked reads, excludes unconfirmed reads, related files and unsafe labels", () => {
   const span = { name: "load_skill", trace_id: "trace" }
   const reader = {
@@ -439,7 +539,28 @@ test("Nemo Relay envelopes and flattened OpenInference messages expose only reco
   assert.ok(signals.nativeSpans(items, true).every((row) => !row.media))
 })
 
-test("media evidence follows original IO, deduplicates history per call and never includes attachments", () => {
+test("declared message attachments count once alongside plain text and exclude unrelated content", () => {
+  const file = { name: "private.pdf", url: "https://private.invalid/download" }
+  const messages = [
+    { role: "user", content: "read this", attachments: [file, file] },
+    { role: "system", content: "example", attachments: [image] },
+    { role: "tool", content: { example: { attachments: [audio] } } },
+  ]
+  const items = [
+    {
+      trace_id: "trace",
+      span_id: "chat",
+      name: "chat",
+      attributes: { "gen_ai.input.messages": messages },
+    },
+  ]
+  const [row] = signals.nativeSpans(items)
+  assert.deepEqual(row.media, ["document"])
+  assert.doesNotMatch(JSON.stringify(row), /private|AAAA|secret/)
+  assert.equal(signals.nativeSpans(items, true)[0].media, undefined)
+})
+
+test("media evidence follows original IO, deduplicates history per call and never includes attachment payloads", () => {
   const history = Array.from({ length: 200 }, () => ({
     role: "user",
     content: [image, { type: "text", text: "private" }],

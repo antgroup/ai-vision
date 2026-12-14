@@ -36,6 +36,8 @@ computes counts, mean latency and P95 within that group before limiting the
 answer to five citations. It reports unknown call types separately and keeps
 the original citation numbers. If the cited call has a different or unknown
 type, the assistant explains the mismatch and returns no citation.
+Native routing and approval decisions count as model calls when they report
+a model name and direct token usage under the [trace usage rules](../../vfe/src/components/traces-otel/traceUsage.ts).
 
 ## Local analysis
 
@@ -109,7 +111,9 @@ comparison and the first success after a session failure. Rankings and source
 lists show up to five rows. Mean and nearest-rank P95 use recorded durations only.
 The comparison excludes missing statuses and durations, and reports both
 group sizes. Local follow-ups accept a specific reference such as `[2]` or a
-turn number for status, latency and usage. Ambiguous pronouns, multiple
+turn number for status, latency and usage. “What was its latency?” follows
+the previous answer's sole citation. “Which tool failed and what was its latency?”
+selects from failures in the current trace. Ambiguous pronouns, multiple
 references and unsupported record-level questions prompt the user to narrow
 the request or select a model.
 Typing a starter or reusing it from history applies the same scope rules as
@@ -118,10 +122,12 @@ needs a session. Unrecognized questions display the supported topics. No questio
 unless the user selects a Space connection.
 
 The [skill and media adapter](../../vfe/src/components/traces/assistant/signals.ts)
-uses the trace view's Skill counting rules, including linked file reads. A load
-does not prove execution. The adapter identifies image, audio, video and document
-types in message blocks, deduplicating types within a call. Repeated history can
-put the same attachment in multiple calls. Masked details skip both projections.
+uses the trace view's Skill counting rules, including linked file reads.
+A failed `SKILL.md` read counts as a tool failure and contributes no Skill load.
+A load does not prove execution. The adapter identifies image, audio, video and
+document types in message blocks and declared attachments, deduplicating types
+within a call. Repeated history can put the same attachment in multiple calls.
+Masked details skip both projections.
 No media fetch, transcription, OCR or document parsing is part of this analysis.
 
 ### Full time range

@@ -103,6 +103,39 @@ test("the suggested failure comparison groups all tool calls and opens a late or
   expect(fixture.unexpected).toEqual([])
 })
 
+test("a new failure question replaces the prior citation and charts known error rates", async ({
+  page,
+}) => {
+  const { detail, panel, requests } = await openAssistant(page, [
+    tool(2, 4000),
+    tool(3, 2000, "ERROR"),
+    tool(4, 100),
+    tool(5, 100, "UNSET"),
+  ])
+  const ask = async (question: string) => {
+    const input = panel.locator("textarea")
+    await input.fill(question)
+    await input.press("Enter")
+  }
+  const evidence = panel.getByTestId("trace-evidence")
+  await ask("Status of [2]?")
+  await expect(evidence).toContainText("cache.lookup")
+  await ask("Which tool failed and what was its latency?")
+  await expect(evidence.nth(1)).toContainText(/\[3\].*github\.search.*2\.00s/)
+  await ask("根调用正常，哪些工具报错了？")
+  await expect(evidence.nth(2)).toContainText("[3]")
+  await ask("Compare exception rates by tool")
+  const plot = panel.getByTestId("ava-plot-column")
+  await expect(plot.locator("canvas")).toBeVisible()
+  const cursor = plot.getByRole("slider")
+  await expect(cursor).toHaveAttribute("aria-valuetext", "github.search · 100%")
+  await cursor.press("ArrowRight")
+  await expect(cursor).toHaveAttribute("aria-valuetext", "cache.lookup · 0%")
+  await evidence.nth(3).click()
+  await expect(detail).toHaveAttribute("data-guide-selected", "tool-3")
+  expect(requests().some(({ path }) => path.endsWith("/ask"))).toBe(false)
+})
+
 test("the coverage question separates missing timings from unknown status on a narrow screen", async ({
   page,
 }, info) => {
