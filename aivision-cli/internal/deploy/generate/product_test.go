@@ -363,9 +363,21 @@ func TestProductComposeCustomPortsAndLiteralDollarCredentials(t *testing.T) {
 }
 
 func TestProductTemplatesParseAndRequirePrivateConfiguration(t *testing.T) {
+	importDefaults := map[string]string{
+		"ENABLED": "false", "WORKER_MODE": "embedded", "MAX_RUNNING": "1",
+		"WAKE_FILE": "", "ALLOWED_HOSTS": "", "BACKEND_REPLICAS": "1",
+		"MAX_WINDOW_DAYS": "30", "MAX_TRACES": "100000", "WRITE_RATE_LIMIT_RPS": "2.0",
+	}
 	for _, backend := range []string{"oceanbase", "seekdb"} {
 		for _, managed := range []bool{true, false} {
 			doc, files := productRender(t, productApp(t, backend, managed, nil), Options{Parameterized: true, BootstrapPath: "../../bootstrap"})
+			for suffix, fallback := range importDefaults {
+				key := "AIVISION_TELEMETRY_IMPORT_" + suffix
+				want := "${" + key + ":-" + fallback + "}"
+				if got := doc.Services["backend"].Environment[key]; got != want {
+					t.Errorf("%s/managed=%t %s = %q, want %q", backend, managed, key, got, want)
+				}
+			}
 			if doc.Name != "${NAMESPACE:-aivision}" {
 				t.Errorf("template baked in namespace: %s", doc.Name)
 			}

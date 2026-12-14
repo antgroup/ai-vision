@@ -791,17 +791,36 @@ test("walkthrough uses real clicks and waits for a finished task AND complete re
 test("Escape pauses without closing the trace; reload and Help resume without marking completion", async ({
   page,
 }) => {
+  // A drawer can register its document capture listener before the guide card.
+  await page.addInitScript(() => {
+    document.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key === "Escape" && !event.defaultPrevented) {
+          document.documentElement.dataset.unhandledEscape = "true"
+        }
+      },
+      true
+    )
+  })
   const { state, errors, text, card } = await prepareGuide(page)
   await reachList(page, text)
   await page.locator('[data-product-guide="trace-row"]').first().click()
   await expect(card).toContainText(uiText("zh-CN", "diagnose.quick.open"))
+  const trace = page.getByTestId("native-trace-detail")
   await page.keyboard.press("Escape")
   await expect(card).toHaveCount(0)
-  await expect(
-    page.locator('[data-testid="native-trace-detail"]')
-  ).toBeVisible()
+  await expect(trace).toHaveAttribute("data-state", "open")
+  await expect(page.locator("html")).not.toHaveAttribute(
+    "data-unhandled-escape",
+    "true"
+  )
   await page.reload()
+  await expect(trace).toHaveAttribute("data-state", "open")
   await expect(card).toHaveCount(0)
+  // The URL restores the open drawer. Close it while the guide is paused to access Help.
+  await page.keyboard.press("Escape")
+  await expect(trace).toHaveCount(0)
   await page
     .getByRole("button", {
       name: uiText("zh-CN", "about.helpMenu"),

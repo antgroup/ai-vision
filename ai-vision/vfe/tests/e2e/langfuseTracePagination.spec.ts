@@ -192,3 +192,33 @@ test("Langfuse capped totals qualify the count and keep known pages reachable", 
     page.getByText(uiText("en-US", "traceSearch.emptyRangeTitle"))
   ).toHaveCount(0)
 })
+
+test("Langfuse shows a capacity error after one content request", async ({
+  page,
+}, testInfo) => {
+  await prepare(page)
+  await mockLangfusePages(page, "later-matches")
+  let contentRequests = 0
+  await page.route("**/lf/traces/list", (route) => {
+    if (route.request().postDataJSON().content_types !== "mcp")
+      return route.fallback()
+    contentRequests += 1
+    return route.fulfill({
+      status: 413,
+      json: { code: 3036, message: "Trace content scan limit is 500" },
+    })
+  })
+  await page.goto(`${traceUrl}&content_types=mcp`)
+
+  await expect(
+    page.getByText(uiText("en-US", "traceFilters.queryCapacity"))
+  ).toBeVisible()
+  expect(contentRequests).toBe(1)
+  await expect(
+    page.getByRole("button", {
+      name: uiText("en-US", "common.retry"),
+      exact: true,
+    })
+  ).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath("content-capacity.png") })
+})

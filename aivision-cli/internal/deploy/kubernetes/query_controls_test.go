@@ -7,6 +7,34 @@ import (
 	"testing"
 )
 
+func TestTelemetryImportControlsReachBackendConfigMap(t *testing.T) {
+	for _, allowedHosts := range []string{"", "langfuse.example.test"} {
+		overrides := map[string]string{"AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS": allowedHosts}
+		a, err := New(context.Background(), Options{Runner: newCluster(), StateRoot: t.TempDir(), Overrides: overrides})
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := a.render("config.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		docs, err := decodeDocuments(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for suffix, want := range map[string]string{
+			"ENABLED": "false", "WORKER_MODE": "embedded", "MAX_RUNNING": "1",
+			"WAKE_FILE": "", "ALLOWED_HOSTS": allowedHosts, "BACKEND_REPLICAS": "1",
+			"MAX_WINDOW_DAYS": "30", "MAX_TRACES": "100000", "WRITE_RATE_LIMIT_RPS": "2.0",
+		} {
+			key := "AIVISION_TELEMETRY_IMPORT_" + suffix
+			if got := at(docs[0], "data", key); got != want {
+				t.Errorf("%s = %v, want %q", key, got, want)
+			}
+		}
+	}
+}
+
 func TestQueryRecoveryControlsReachRenderedWorkloads(t *testing.T) {
 	for _, scenario := range []struct {
 		name, query, maintenance string

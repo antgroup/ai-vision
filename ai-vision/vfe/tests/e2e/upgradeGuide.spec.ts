@@ -22,6 +22,8 @@ const assets = [
   "all-in-one-manifest.json",
   "aiv-all-in-one-linux-amd64.tar.gz",
 ]
+const guideDashboardQuery = `/api/v2/spaces/${guideSpace}/agent-products/langfuse/signoz/query`
+
 async function mockVersionUpdates(
   page: Page,
   notes = "Changes",
@@ -86,7 +88,10 @@ async function mockVersionUpdates(
   await page.route("**/api/**", async (route) => {
     const request = route.request()
     const { pathname, search, searchParams } = new URL(request.url())
-    if (request.method() !== "GET")
+    const method = request.method()
+    // The starting dashboard submits a read-only query before About opens.
+    const dashboardQuery = method === "POST" && pathname === guideDashboardQuery
+    if (method !== "GET" && !dashboardQuery)
       throw new Error("Unexpected write: " + pathname)
     if (pathname === "/api/v1/version") {
       await route.fulfill({ json: { code: 0, data: observation } })
@@ -107,7 +112,13 @@ async function mockVersionUpdates(
       })
       return
     }
-    const result = guideFixture(pathname, "GET", null, state, searchParams)
+    const result = guideFixture(
+      pathname,
+      method,
+      dashboardQuery ? request.postDataJSON() : null,
+      state,
+      searchParams
+    )
     await route.fulfill({ status: result.status, json: result.body })
   })
   return { catalogRequests, state }
@@ -187,7 +198,13 @@ test("warm navigation to About waits for session recovery before reading checkou
       },
     })
   })
+  const dashboardQuery = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === guideDashboardQuery
+  )
   await page.goto(guideStart)
+  expect((await dashboardQuery).ok()).toBe(true)
   const dashboardDocument = await page.evaluateHandle(() => document)
   await page.getByRole("button", { name: "Help", exact: true }).click()
   expired = true

@@ -1,5 +1,8 @@
 # Development builds and release validation
 
+For the manually triggered v0.7.1 Docker Hub mirror and registry-source smoke,
+see [Docker Hub mirroring](dockerhub-mirror.md).
+
 [Deployment guides](../README.md) · [简体中文](../zh-CN/dev-image-release.md) | English
 
 [`Release images`](../../../.github/workflows/release-images.yml) builds and qualifies a fixed product candidate. Manual runs default to **`publish=false`**. They retain reviewable assets and acceptance without creating a product Release or moving product aliases. The standard public channel uses source-compatible service images and the ordinary CLI. Its GitHub repository is `antgroup/ai-vision`. The current product target is `0.6.1`; check the Releases page for available downloads.

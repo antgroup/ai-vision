@@ -1,0 +1,37 @@
+[
+  {
+    "repository": "ai-vision",
+    "base": "e990f5324fa6f5f7f0755fdf06d824a5caf771d5",
+    "sha256": {
+      "ai-vision/aivision-py-be/apps/core/management/commands/maintain_trace_read_model.py": "e70dd0d99794e9b8475ce5d1aad851e8462f9049304359b80021f590f67c3bda",
+      "ai-vision/aivision-py-be/apps/core/tests/test_managed_queries.py": "a060644db89b9d3ed9e4fedd00e9b880954c238532ae9c655c01b108b2c551ff",
+      "ai-vision/aivision-py-be/apps/core/tests/test_native_list_preparation.py": "81128b14fd82753fc6e93e47d48bd9175c553531b3e3bcc4d91fd15267d6a756",
+      "ai-vision/aivision-py-be/apps/core/tests/test_native_read_model.py": "cfa43bd78357743219f84b3a580084025878c3b067aa1b45ab9b0c1eecc52390",
+      "ai-vision/aivision-py-be/apps/core/trace_query/signoz/list_preparation.py": "d27a52846b4e2e53cda27d406b0e138c85fc92fe10f0510c9c3799681955936e",
+      "ai-vision/aivision-py-be/apps/core/trace_query/signoz/managed_projection.py": "295afc9293cfed90b91f2eff4be1c4e92801ff1d2fae2f17b7ba3758817beaf5",
+      "ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py": "f25c360e5313a865294bb4a24e6f09af92814af93791366ef3103825451e8127",
+      "ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py": "f1473fe4400e5d1552c5a66e90fcccc5b5f1eeec23af155134a2b46560862b19",
+      "ai-vision/vfe/src/agents/traces/useTraceListRefresh.ts": "cc54ba5acf6c3eacd8da98a438712f6852dec48fd095bf9f728ec1f9e5a336aa",
+      "ai-vision/vfe/src/i18n/locales/en-US.json": "0adabe2d6791d4c5cc68abcd8df671c22f48901f5daef3fcf45d67b993fa8deb",
+      "ai-vision/vfe/src/i18n/locales/ja-JP.json": "7bedf5c868a25d3742bad021aea82238f66be96ebb4090ec0213e102856b520a",
+      "ai-vision/vfe/src/i18n/locales/zh-CN.json": "c65d938f59a225574f75a82e4502003352ff3525b65f245692eac328e6e457f7",
+      "ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx": "ae89aeba8364bb6631b3c85a3dc3f2aac5ba7f49f535e534adb4ca3dfb4c3749",
+      "ai-vision/vfe/tests/e2e/nativeTraceCapacityRecovery.spec.ts": "f2bacfb8c5c1b7a892a482a9051071b801d6963554d7f4415b30dd7e1f0b8b5c",
+      "ai-vision/vfe/tests/e2e/nativeTracePreparation.spec.ts": "2218b1ad7c7369fd6dbec2b0b40742a9a747ba405731322f95d9bc4c70730d02"
+    },
+    "original_browser_fixture_at_e3284b99": {
+      "ai-vision/vfe/tests/e2e/nativeTracePreparation.spec.ts": "c4507642a00ba5f90a9e02a64c04c466bff07adfa1d1ccfcd704222129478d51"
+    }
+  },
+  {
+    "repository": "signoz",
+    "base": "bd2175aa49c654fb8eb24ec8af47b4793d6fc894",
+    "sha256": {
+      "pkg/ingest/trace_projection_summary.go": "d9226fb0c082aadac6a4cb018ccd3bf6cf3f7628162624c4b53953a74fbe1101",
+      "pkg/modules/aivision/testdata/trace_list_filter_probe.py": "0b495091bbf35cad461f2a7130831e8c825354df84be4b3c32366c56d204c3ca",
+      "pkg/modules/aivision/testdata/trace_list_preparation_probe.py": "1e506d04d6dc8a04aa072dcef4405deb2733367bb508cff835de24ad01061241",
+      "pkg/modules/aivision/trace_list_prepared.go": "768383ec85f0f12d5baca690bf1e8a5f6ebf66270a88ec6a7fbb04abc9995213",
+      "pkg/modules/aivision/trace_list_prepared_test.go": "9b8cc185184098d6e28096f577b2ebd4e0c39b8cdbe841e333a66db7d90adb5a"
+    }
+  }
+]

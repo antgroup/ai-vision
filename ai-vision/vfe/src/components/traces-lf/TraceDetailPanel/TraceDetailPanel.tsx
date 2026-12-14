@@ -10,6 +10,8 @@ import {
 } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
+import { useSearchParams } from "react-router-dom"
+import { parseTraceContentFilter } from "@/agents/traces/traceContentFilter"
 import {
   X,
   Maximize2,
@@ -36,6 +38,14 @@ import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { ObservationTraceUserInput } from "@/components/traces/shared/TraceUserInputSummary"
 import { TraceMediaOutputs } from "@/components/traces/shared/TraceMediaSummary"
+import { TraceContentIndex } from "@/components/traces-otel/TraceContentIndex"
+import { buildTraceContentIndex } from "@/components/traces-otel/traceContentIndexData"
+import {
+  traceContentSources,
+  type TraceContentSource,
+  type TraceContentTopic,
+} from "@/components/traces-otel/traceContent"
+import { spanIOAttribute } from "@/components/traces-otel/spanIO"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   HoverCard,
@@ -55,12 +65,14 @@ import type {
 } from "@/agents/types/langfuse"
 import {
   IOSection,
+  AlternateIOSection,
   DetailSection,
   MetadataTree,
   FormatToggle,
+  type TraceIOFocus,
 } from "../shared/MetadataTree"
 import { formatJsonHighlighted } from "../shared/JsonDetailWidgets"
-import { deepParseJson } from "../shared/utils"
+import { deepParseJson, matchesObservationChainSearch } from "../shared/utils"
 import { TraceChainDiagram } from "./components/TraceChainDiagram"
 import { AgentGraphView } from "../graph"
 import { TraceTimelineView } from "../TraceTimelineView"
@@ -116,6 +128,80 @@ function getTimeRange(values: number[]) {
   return { min, max }
 }
 
+function parseAttributeRecord(value: unknown): Record<string, unknown> {
+  let parsed = value
+  if (typeof value === "string" && value.length <= 4 * 1024 * 1024) {
+    const text = value.trimStart()
+    if (!text.startsWith("{")) return {}
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      return {}
+    }
+  }
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : {}
+}
+
+function langfuseContentAttributes(record: { metadata?: unknown }) {
+  const metadata = parseAttributeRecord(record.metadata)
+  return {
+    ...metadata,
+    ...Object.fromEntries(
+      Object.entries(metadata)
+        .filter(([key]) => key.startsWith("attributes."))
+        .map(([key, value]) => [key.slice("attributes.".length), value])
+    ),
+    ...parseAttributeRecord(metadata.attributes),
+    ...parseAttributeRecord("attributes" in record && record.attributes),
+  }
+}
+
+function langfuseContentSearchAttributes(record: { metadata?: unknown }) {
+  const attributes = langfuseContentAttributes(record)
+  // An explicit execute_tool operation resolves the general kind to TOOL.
+  // Keep original MCP evidence alongside it for the content shortcut.
+  const isMcp = [
+    "type" in record ? record.type : undefined,
+    attributes["langfuse.observation.type"],
+    attributes["gen_ai.span.kind"],
+    attributes["openinference.span.kind"],
+  ].some((kind) => typeof kind === "string" && kind.toUpperCase() === "MCP")
+  return isMcp ? { ...attributes, "agentic.tool.type": "mcp" } : attributes
+}
+
+function observationContentSources(trace: LangfuseTraceDetail) {
+  return traceContentSources(
+    (trace.observations ?? []).map((observation) => {
+      const { input, output, type } = observation
+      const attributes = langfuseContentSearchAttributes(observation)
+      return {
+        trace_id: trace.id,
+        span_id: observation.id,
+        name: observation.name ?? "",
+        attributes: {
+          ...attributes,
+          "langfuse.observation.type":
+            attributes["langfuse.observation.type"] ??
+            attributes["gen_ai.span.kind"] ??
+            attributes["openinference.span.kind"] ??
+            type,
+          "langfuse.observation.input": input,
+          "langfuse.observation.output": output,
+        },
+      }
+    })
+  )
+}
+
+interface ContentLocation {
+  traceId: string
+  source: TraceContentSource
+  observationId?: string
+  request: number
+}
+
 export interface TraceDetailPanelProps {
   traceId: string
   traceTimeRange?: TraceQueryTimeRange | null
@@ -152,8 +238,11 @@ export function TraceDetailPanel({
   showHeaderActions = true,
 }: TraceDetailPanelProps) {
   const { t, i18n } = useTranslation()
+  const [searchParams] = useSearchParams()
   const [tab, setTab] = useState<"preview" | "process">("preview")
   const [selectedObsId, setSelectedObsId] = useState<string | null>(null)
+  const [contentLocation, setContentLocation] =
+    useState<ContentLocation | null>(null)
   const [viewMode, setViewMode] = useState<"chain" | "graph" | "timeline">(
     "chain"
   )
@@ -168,6 +257,7 @@ export function TraceDetailPanel({
   const [shareOpen, setShareOpen] = useState(false)
 
   const handleSearchChange = useCallback((value: string) => {
+    setContentLocation(null)
     setSearchTerm(value)
     if (debounceRef.current) clearTimeout(debounceRef.current)
     debounceRef.current = setTimeout(() => setDebouncedSearch(value), 200)
@@ -215,6 +305,131 @@ export function TraceDetailPanel({
   const trace: LangfuseTraceDetail | null =
     traceData ?? (traceResp && traceResp.code === 0 ? traceResp.data : null)
 
+  const contentIndex = useMemo(() => {
+    const filter = parseTraceContentFilter(searchParams)
+    const visibleTrace = desensitized ? null : trace
+    const index = buildTraceContentIndex(
+      visibleTrace ? observationContentSources(visibleTrace) : [],
+      filter
+    )
+    if (!visibleTrace) return { ...index, overview: null }
+    // Trace-level IO is displayed in the overview and has no observation ID.
+    const overview = buildTraceContentIndex(
+      traceContentSources([
+        {
+          trace_id: visibleTrace.id,
+          span_id: visibleTrace.id,
+          name: visibleTrace.name ?? "",
+          attributes: {
+            ...langfuseContentSearchAttributes(visibleTrace),
+            "input.value": visibleTrace.input,
+            "output.value": visibleTrace.output,
+          },
+        },
+      ]),
+      filter
+    )
+    for (const topic of overview.groups.keys()) {
+      if (!index.groups.has(topic)) index.groups.set(topic, 0)
+      if (overview.listMatches.has(topic)) index.listMatches.add(topic)
+    }
+    return { ...index, overview }
+  }, [trace, desensitized, searchParams])
+  const contentSelection =
+    contentLocation?.traceId === trace?.id ? contentLocation : null
+  const contentObservation = contentSelection?.observationId
+    ? trace?.observations?.find(
+        (observation) => observation.id === contentSelection.observationId
+      )
+    : undefined
+  const sourceHidden =
+    !!contentObservation &&
+    !!debouncedSearch &&
+    !matchesObservationChainSearch(contentObservation, debouncedSearch, t)
+  const activeContentObservationId =
+    contentObservation?.id === selectedObsId && !sourceHidden
+      ? contentObservation.id
+      : undefined
+  const contentBadges = useMemo(() => {
+    if (!activeContentObservationId || !contentSelection)
+      return contentIndex.listBadges
+    const result = new Map(contentIndex.listBadges)
+    const badges = new Set(result.get(activeContentObservationId))
+    badges.add(contentSelection.source.topic)
+    result.set(activeContentObservationId, badges)
+    return result
+  }, [activeContentObservationId, contentSelection, contentIndex.listBadges])
+
+  function selectContent(topic: TraceContentTopic) {
+    if (!trace) return
+    const sources: Array<{
+      source: TraceContentSource
+      observationId?: string
+    }> = Array.from(
+      contentIndex.sources.get(topic)?.values() ?? [],
+      (source) => ({
+        source,
+        observationId: source.spanId,
+      })
+    )
+    const overview = contentIndex.overview?.sources.get(topic)?.get(trace.id)
+    if (overview) {
+      // Preserve the overview as a distinct destination. Put it after matching
+      // observations and before nonmatching ones when it matches the list filter.
+      const firstNonmatch = contentIndex.overview?.listMatches.has(topic)
+        ? sources.findIndex(
+            ({ source }) =>
+              !contentIndex.listBadges.get(source.spanId)?.has(topic)
+          )
+        : -1
+      sources.splice(firstNonmatch < 0 ? sources.length : firstNonmatch, 0, {
+        source: overview,
+      })
+    }
+    if (!sources.length) return
+    const previous =
+      contentSelection?.source.topic === topic
+        ? sources.findIndex(
+            ({ observationId }) =>
+              observationId === contentSelection.observationId
+          )
+        : -1
+    const { source, observationId } = sources[(previous + 1) % sources.length]
+    setContentLocation({
+      traceId: trace.id,
+      source,
+      observationId,
+      request: (contentSelection?.request ?? 0) + 1,
+    })
+    const observation = trace.observations?.find(
+      (item) => item.id === observationId
+    )
+    if (
+      observation &&
+      debouncedSearch &&
+      !matchesObservationChainSearch(observation, debouncedSearch, t)
+    )
+      return
+    setViewMode("chain")
+    setTab("preview")
+    setSelectedObsId(observationId ?? null)
+  }
+
+  function revealContent() {
+    if (!contentSelection?.observationId) return
+    if (debounceRef.current) clearTimeout(debounceRef.current)
+    setSearchTerm("")
+    setDebouncedSearch("")
+    setViewMode("chain")
+    setTab("preview")
+    setSelectedObsId(contentSelection.observationId)
+  }
+
+  function selectObservation(id: string | null) {
+    setContentLocation(null)
+    setSelectedObsId(id)
+  }
+
   const handleDownload = async () => {
     if (!trace) return
     try {
@@ -260,6 +475,40 @@ export function TraceDetailPanel({
     if (!trace || !selectedObsId) return null
     return trace.observations?.find((obs) => obs.id === selectedObsId) || null
   }, [trace, selectedObsId])
+
+  const focusedIO = useMemo((): TraceIOFocus | undefined => {
+    const direction = contentSelection?.source.direction
+    const attributeKey = contentSelection?.source.attributeKey
+    if (desensitized || !contentSelection || !direction || !attributeKey)
+      return undefined
+    const observation = contentSelection.observationId
+    const record = observation
+      ? activeContentObservationId === observation && selectedObservation
+      : selectedObsId === null && trace
+    if (!record) return undefined
+
+    const primaryKey = observation
+      ? `langfuse.observation.${direction}`
+      : `${direction}.value`
+    return {
+      direction,
+      request: contentSelection.request,
+      alternate:
+        attributeKey === primaryKey
+          ? undefined
+          : spanIOAttribute(langfuseContentAttributes(record), attributeKey, {
+              preserveValue: true,
+            }),
+    }
+  }, [
+    activeContentObservationId,
+    contentSelection,
+    desensitized,
+    selectedObservation,
+    selectedObsId,
+    trace,
+  ])
+  const overviewFocus = selectedObsId === null ? focusedIO : undefined
 
   if (isLoading) {
     return (
@@ -321,7 +570,7 @@ export function TraceDetailPanel({
           <div className="flex shrink-0 items-center border-b px-4 py-2">
             <button
               type="button"
-              onClick={() => setSelectedObsId(null)}
+              onClick={() => selectObservation(null)}
               className="inline-flex items-center gap-1 rounded-md bg-transparent px-2 py-1 text-xs text-muted-foreground hover:bg-accent"
             >
               <ChevronLeft className="size-3.5" />
@@ -348,7 +597,7 @@ export function TraceDetailPanel({
                         setSearchTerm("")
                         setDebouncedSearch("")
                         setGlobalCollapsed(false)
-                        setSelectedObsId(id)
+                        selectObservation(id)
                       }}
                     />
                   )}
@@ -365,6 +614,7 @@ export function TraceDetailPanel({
               path={observationPathBuilder?.(selectedObsId)}
               observationData={selectedObservation}
               formatMode={formatMode}
+              focusedIO={focusedIO}
             />
           </div>
         </div>
@@ -424,7 +674,7 @@ export function TraceDetailPanel({
                       setSearchTerm("")
                       setDebouncedSearch("")
                       setGlobalCollapsed(false)
-                      setSelectedObsId(id)
+                      selectObservation(id)
                     }}
                   />
                 )}
@@ -441,7 +691,7 @@ export function TraceDetailPanel({
                       setSearchTerm("")
                       setDebouncedSearch("")
                       setGlobalCollapsed(false)
-                      setSelectedObsId(id)
+                      selectObservation(id)
                     }}
                   />
                 )}
@@ -470,7 +720,8 @@ export function TraceDetailPanel({
                           unknown
                         > | null
                         const attrs = metadata?.attributes as
-                          Record<string, unknown> | undefined
+                          | Record<string, unknown>
+                          | undefined
                         return (
                           (attrs?.["ant.username"] as string) ||
                           trace.userId ||
@@ -506,17 +757,33 @@ export function TraceDetailPanel({
                     </span>
                   )}
                 </DetailSection>
+                <AlternateIOSection
+                  focus={overviewFocus}
+                  viewMode={formatMode}
+                />
                 <IOSection
                   title={t("nativeSpanUsage.input")}
                   data={desensitized ? "***" : trace.input}
                   variant="input"
                   viewMode={formatMode}
+                  focusRequest={
+                    overviewFocus?.direction === "input" &&
+                    !overviewFocus.alternate
+                      ? overviewFocus.request
+                      : undefined
+                  }
                 />
                 <IOSection
                   title={t("nativeSpanUsage.output")}
                   data={desensitized ? "***" : trace.output}
                   variant="output"
                   viewMode={formatMode}
+                  focusRequest={
+                    overviewFocus?.direction === "output" &&
+                    !overviewFocus.alternate
+                      ? overviewFocus.request
+                      : undefined
+                  }
                 />
                 <DetailSection title={t("traceLabels.metadata")} collapsible>
                   {trace.metadata ? (
@@ -550,7 +817,7 @@ export function TraceDetailPanel({
                 ])}
                 trace={trace}
                 masked={desensitized}
-                onSelectObservation={setSelectedObsId}
+                onSelectObservation={selectObservation}
               />
             )}
           </div>
@@ -563,8 +830,11 @@ export function TraceDetailPanel({
   return (
     <div className="flex h-full flex-col">
       {/* Header */}
-      <div className="flex shrink-0 items-center justify-between border-b p-4">
-        <div className="min-w-0 flex-1">
+      <div
+        data-testid="langfuse-trace-header"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b p-4"
+      >
+        <div className="min-w-0 flex-1 basis-48">
           <HoverCard openDelay={200} closeDelay={100}>
             <HoverCardTrigger asChild>
               <h3 className="cursor-default truncate text-base font-medium text-foreground">
@@ -575,35 +845,46 @@ export function TraceDetailPanel({
               <p className="text-sm">{trace.name || t("traceLabels.trace")}</p>
             </HoverCardContent>
           </HoverCard>
-          <p className="mt-1 flex items-center gap-1 font-mono text-xs text-muted-foreground">
-            {trace.id || "-"}
-            {trace.id && (
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await writeClipboardText(trace.id!)
-                  } catch {
-                    setCopied(false)
-                    toast.error(t("common.copyFailed"))
-                    return
-                  }
-                  setCopied(true)
-                  setTimeout(() => setCopied(false), 2000)
-                }}
-                className="inline-flex items-center rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
-                title={t("traceLabels.copyTraceId")}
-              >
-                {copied ? (
-                  <Check className="size-3 text-emerald-500" />
-                ) : (
-                  <Copy className="size-3" />
-                )}
-              </button>
-            )}
-          </p>
+          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <p className="flex max-w-full min-w-0 items-center gap-1 font-mono text-xs text-muted-foreground">
+              <span className="truncate">{trace.id || "-"}</span>
+              {trace.id && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await writeClipboardText(trace.id!)
+                    } catch {
+                      setCopied(false)
+                      toast.error(t("common.copyFailed"))
+                      return
+                    }
+                    setCopied(true)
+                    setTimeout(() => setCopied(false), 2000)
+                  }}
+                  className="inline-flex shrink-0 items-center rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+                  title={t("traceLabels.copyTraceId")}
+                >
+                  {copied ? (
+                    <Check className="size-3 text-emerald-500" />
+                  ) : (
+                    <Copy className="size-3" />
+                  )}
+                </button>
+              )}
+            </p>
+            <TraceContentIndex
+              key={traceId}
+              groups={contentIndex.groups}
+              listMatches={contentIndex.listMatches}
+              selectedTopic={contentSelection?.source.topic}
+              sourceHidden={sourceHidden}
+              onChoose={selectContent}
+              onReveal={revealContent}
+            />
+          </div>
         </div>
-        <div className="ml-4 flex items-center gap-2">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
           {showLangfuseLink && langfuseProjectUrl && (
             <HeaderIconButton
               label={t("traceLabels.openTrace")}
@@ -761,9 +1042,11 @@ export function TraceDetailPanel({
               <TraceChainDiagram
                 observations={observations}
                 selectedObsId={selectedObsId}
-                onSelect={setSelectedObsId}
+                onSelect={selectObservation}
                 globalCollapsed={globalCollapsed}
                 searchTerm={debouncedSearch}
+                contentNavigationObsId={activeContentObservationId}
+                contentBadges={contentBadges}
               />
             </div>
           )}
@@ -772,7 +1055,7 @@ export function TraceDetailPanel({
               <AgentGraphView
                 observations={observations}
                 selectedObsId={selectedObsId}
-                onSelect={setSelectedObsId}
+                onSelect={selectObservation}
               />
             </div>
           )}
@@ -783,7 +1066,7 @@ export function TraceDetailPanel({
                 traceStartTime={traceStartTime}
                 traceTotalDuration={traceTotalDuration}
                 selectedObsId={selectedObsId}
-                onSelect={setSelectedObsId}
+                onSelect={selectObservation}
                 globalCollapsed={globalCollapsed}
                 searchTerm={debouncedSearch}
               />

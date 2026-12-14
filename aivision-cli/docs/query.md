@@ -104,6 +104,18 @@ aiv query trace export ./out --limit 50 --filename-pattern '{trace_id}.json'
   line. `--filename-pattern` supports `{trace_id}`; paths are contained inside
   `<dir>` (a trace id can never escape the output directory).
 
+Ordinary Trace lists return paginated summaries and bounded IO previews. Use
+`trace get` or `trace export` for full details. Lists accept at most 200 rows per
+page; keep explicit `--param from=<epoch-ms>` and `--param to=<epoch-ms>` values
+when requesting later pages in separate commands.
+
+If summaries are still being prepared (code `3039`), list commands, exports and
+Agent data checks retry every two seconds, with at most 61 attempts and a
+two-minute overall deadline. They retain the same frozen time window throughout
+retries. If preparation is still pending at the deadline, the error includes the
+bounds to reuse in a later command. Terminal preparation failures (`3040`) and
+other errors are returned immediately.
+
 ### Trace metrics (full time window)
 
 ```bash
@@ -284,7 +296,7 @@ flags do not cover; the value is parsed as JSON when possible).
 ## 7. Building a dataset (JSONL export)
 
 ```bash
-aiv query trace export ./dataset --since 24h --limit 500
+aiv query trace export ./dataset --since 24h --limit 200
 # -> ./dataset/traces.jsonl   (one trace detail per line)
 
 aiv query log export ./dataset --since 24h --limit 5000

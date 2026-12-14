@@ -12,14 +12,23 @@ function parseJsonValue(value: unknown): unknown {
   }
 }
 
+export function spanIOAttribute(
+  attrs: Record<string, unknown>,
+  attributeKey: string,
+  { preserveValue = false }: { preserveValue?: boolean } = {}
+): SpanIOValue | undefined {
+  if (!Object.hasOwn(attrs, attributeKey) || attrs[attributeKey] === undefined)
+    return undefined
+  const value = attrs[attributeKey]
+  return { value: preserveValue ? value : parseJsonValue(value), attributeKey }
+}
+
 /** The detail panel and process projection share the same original IO ownership. */
 export function spanIO(
   attrs: Record<string, unknown>,
   field: "input" | "output",
   { preserveValue = false }: { preserveValue?: boolean } = {}
 ): SpanIOValue | undefined {
-  const valueFor = (value: unknown) =>
-    preserveValue ? value : parseJsonValue(value)
   const standard = `gen_ai.${field}.messages`
   const sources = parseJsonValue(attrs["aivision.normalization.sources"])
   const derived =
@@ -29,12 +38,10 @@ export function spanIO(
     Object.hasOwn(sources, standard)
   // Explicit OTel wins; normalized messages defer to the original SDK payload.
   // Decode the selected transport envelope once without parsing nested content.
-  if (
-    !derived &&
-    Object.hasOwn(attrs, standard) &&
-    attrs[standard] !== undefined
-  )
-    return { value: valueFor(attrs[standard]), attributeKey: standard }
+  if (!derived) {
+    const explicit = spanIOAttribute(attrs, standard, { preserveValue })
+    if (explicit) return explicit
+  }
   const toolKey = `gen_ai.tool.call.${field === "input" ? "arguments" : "result"}`
   const key = [
     `langfuse.observation.${field}`,
@@ -51,5 +58,5 @@ export function spanIO(
   )
   return key === undefined
     ? undefined
-    : { value: valueFor(attrs[key]), attributeKey: key }
+    : spanIOAttribute(attrs, key, { preserveValue })
 }
