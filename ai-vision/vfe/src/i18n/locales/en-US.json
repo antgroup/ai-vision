@@ -4864,6 +4864,17 @@
       "models": "Current model costs",
       "unsupported": "Cost analysis requires a supported native scope and access to model pricing. No question was sent to a model."
     },
+    "plots": {
+      "durationMs": "Duration of cited records",
+      "tokens": "Reported tokens in cited records",
+      "unavailable": "Chart unavailable. Use the values below.",
+      "previous": "Previous data point",
+      "next": "Next data point",
+      "drivers": "Change in model calls",
+      "other": "Other models",
+      "hourly": "Model calls by hour",
+      "hourNote": "Complete hours in the current period, by the start of each generation or embedding call."
+    },
     "window": {
       "page": "This page · {{count}}",
       "action": "Full time range",
@@ -4874,6 +4885,7 @@
       "empty": "No matching traces in either period.",
       "suggest": "Questions ranked by changes and data gaps",
       "questions": {
+        "trend": "When did model calls peak?",
         "errors": "How did the error rate change?",
         "latency": "How did P95 latency change?",
         "tokens": "How complete is token reporting?",

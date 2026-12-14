@@ -64,6 +64,29 @@ contained nested calls with duplicate token reporting. The assistant grouped
 blank, whitespace and absent model names together, preserved 3/3 token
 coverage, flagged possible overlap and withheld the second token subtotal.
 
+## Charts in conversation
+
+An isolated Linux arm64 All-in-One 0.7.1 instance received 402 synthetic
+OTLP traces across 14 hours. The production web build used the local Django
+service and embedded seekdb. The hourly and model counts matched the input
+generator. Two synthetic price rules were active.
+
+- Type “Show the slowest traces on this page in a chart”. The current page
+  has 20 measured durations. The chart shows 118, 116, 114, 112 and 110 ms.
+  Changing the selected citation updates its name and duration.
+- Compare 00:00–06:00 and 06:00–12:00 UTC. The waterfall starts at 141
+  calls. Model B adds 60 and model A adds 38, reaching 239. The hourly
+  counts are 32, 19, 26, 42, 60 and 60. Switching questions within the
+  comparison makes no further metrics requests.
+- In the fully priced 04:00–10:00 UTC example, model B costs an estimated
+  USD 0.142705 and model A costs USD 0.055028. The total is USD 0.197733.
+
+Chromium exercised the English and Chinese desktop views and a Japanese
+dark view at 390 px. A separate browser fixture supplied a model response
+with a fabricated duration, a duplicate reference and an invalid reference.
+The chart retained two measured calls, showed 2 s and 100 ms, and opened
+the selected tool span. The chart checks did not call a live language model.
+
 ## Local comparisons and coverage
 
 The [browser fixture](../../../vfe/tests/e2e/traceAssistantInsights.spec.ts)

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { callTrend } from "../src/components/traces/assistant/callTrend.ts"
 import {
   analyzeWindow,
   type WindowMetrics,
@@ -116,6 +117,7 @@ test("model movement ranks all groups before limiting the chart and keeps untrus
   })
   const comparison = questions.find((q) => q.topic === "models")
   assert.equal(comparison?.models.length, 5)
+  assert.equal(comparison?.other, 0)
   assert.deepEqual(
     comparison?.models
       .slice(0, 2)
@@ -173,4 +175,86 @@ test("nested generation reports keep call coverage but cannot supply an additive
   assert.equal(current.coverage.knownTokens, null)
   assert.equal(previous.coverage.knownTokens, 7474)
   assert.equal(questions.find((q) => q.topic === "tokens")?.current, 5300 / 60)
+})
+
+const hour = 3_600_000
+const start = Number(range.from)
+
+function hourly(calls: number[]) {
+  return {
+    meta: {
+      complete: true,
+      timeBoundary: "fromInclusiveToExclusive",
+      from: start,
+      to: start + calls.length * hour,
+    },
+    coverage: { billableCalls: calls.reduce((sum, n) => sum + n, 0) },
+    timeseries: calls.map((callCount, i) => ({
+      timestamp: new Date(start + i * hour)
+        .toISOString()
+        .replace(".000Z", ".000000000Z"),
+      callCount,
+    })),
+  } as NativeTraceMetricsResponse
+}
+
+test("billable call trends reconcile the entire window before trimming both partial hours", () => {
+  const data = hourly([50, 3, 7, 4, 60])
+  data.meta.from += 1
+  data.meta.to -= 1
+  assert.deepEqual(callTrend(data), [
+    { time: start + hour, value: 3 },
+    { time: start + 2 * hour, value: 7 },
+    { time: start + 3 * hour, value: 4 },
+  ])
+  data.coverage.billableCalls = 14
+  assert.deepEqual(callTrend(data), [])
+})
+
+test("sparse, repeated, misaligned or out-of-range buckets cannot produce a continuous trend", () => {
+  const holes = hourly([1, 3, 5, 7])
+  holes.timeseries.splice(1, 1)
+  holes.coverage.billableCalls -= 3
+  assert.deepEqual(callTrend(holes), [])
+  for (const timestamp of [
+    "2026-10-16T00:00:00Z",
+    "2026-10-16T01:00:00.000000001Z",
+    "2026-10-16T01:30:00Z",
+    "invalid",
+  ]) {
+    const data = hourly([1, 2, 3])
+    data.timeseries[1].timestamp = timestamp
+    assert.deepEqual(callTrend(data), [])
+  }
+  const outside = hourly([1, 2, 3, 4])
+  outside.meta.to -= hour
+  assert.deepEqual(callTrend(outside), [])
+  assert.deepEqual(callTrend(hourly([1, 0, 3])), [])
+  assert.deepEqual(callTrend(hourly([1.5, 2.5, 3])), [])
+})
+
+test("hourly charts require at least three complete points and at most one week of points", () => {
+  assert.deepEqual(callTrend(hourly([1, 2])), [])
+  assert.equal(callTrend(hourly(Array(168).fill(1))).length, 168)
+  assert.deepEqual(callTrend(hourly(Array(169).fill(1))), [])
+  const incomplete = hourly([1, 2, 3])
+  incomplete.meta.complete = false
+  assert.deepEqual(callTrend(incomplete), [])
+})
+
+test("the waterfall keeps the signed contribution of model groups outside the top five", async () => {
+  const { questions } = await analyze((data, now) => {
+    data.groups = [1, 2, 3, 4, 5, 6, 7].map((n) => ({
+      ...data.groups[0],
+      value: String(n),
+      callCount: 10 + (now ? n : 0),
+    }))
+    data.coverage.billableCalls = now ? 98 : 70
+  })
+  const comparison = questions.find((q) => q.topic === "models")
+  assert.equal(comparison?.other, 3)
+  assert.equal(
+    comparison?.models.reduce((n, g) => n + g.current - g.previous, 0),
+    25
+  )
 })

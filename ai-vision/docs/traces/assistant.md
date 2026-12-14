@@ -49,6 +49,24 @@ See the [AVA API reference](https://ava.antv.vision/zh/documentation/reference/a
 The [AVA Agent Skill](https://ava.antv.vision/zh/documentation/agent-skill/)
 is optional for external analysis. The platform needs no global CLI or browser API key.
 
+### Charts in answers
+
+Ask “Show the slowest traces on this page in a chart” or “Compare tool
+latency” in the relevant view. The [answer](../../vfe/src/components/traces/assistant/TraceAnswer.tsx)
+can plot up to five measured citations for duration or reported tokens.
+Move over a column, tap it or use the arrow keys. Select the record name
+below the plot to open the original evidence. A model answer can supply
+references from its sample. Chart values always come from the referenced
+records. A single measurement or an unsupported answer needs no ranking chart.
+
+AVA computes rankings and validates the [chart data](../../vfe/src/components/traces/assistant/plot.ts).
+The assistant selects a chart for the available evidence. It does not invoke
+AVA's model-driven `recommend()` or `visualize()`. A locally bundled
+[AntV G2 renderer](../../vfe/src/components/traces/assistant/renderPlot.ts)
+loads on demand. It receives numbers and positions only. React displays
+names, units, exact monetary strings and links. Model responses cannot
+inject chart code, arbitrary chart specifications or remote scripts.
+
 ### Grouped calls and data coverage
 
 In trace detail, choose a dimension or ask “Compare failures by tool”,
@@ -121,7 +139,7 @@ server. Both paths include `latencyMs.count`. Deploy Django before the client.
 A partial result, missing count, scope mismatch or failed read leaves the
 comparison unavailable until the user retries or returns to **This page**.
 
-AVA receives two numeric summaries and per-model call counts with opaque
+AVA receives numeric summaries and per-model and hourly counts with opaque
 positions. A fixed browser query ranks changes in root error rate, P95 latency,
 trace volume and model share, plus gaps in token reporting. It omits unavailable
 questions and avoids prioritizing P95 with fewer than 20 durations on either
@@ -131,7 +149,17 @@ to the displayed subtotal. When nested generations can report the same usage,
 the assistant keeps coverage and withholds the subtotal. Blank and missing
 model names form one group before ranking changes.
 
-Selecting a question reuses the comparison. The
+Selecting a question reuses the comparison. The hourly line shows generation
+and embedding call starts for the current window. The [bucket checks](../../vfe/src/components/traces/assistant/callTrend.ts)
+reconcile all calls before removing partial boundary hours. Gaps, duplicate
+hours or fewer than three or more than 168 complete hours suppress the trend.
+The peak suggestion uses the highest observed hourly count. These buckets
+cannot establish hourly P95 or error rates.
+
+When model call counts change, a waterfall starts with the previous total,
+adds the signed changes of up to five models and any net remainder, and
+checks the result against the current total. It describes call counts only.
+The
 [chart](../../vfe/src/components/traces/assistant/WindowChart.tsx) validates
 bar data through AVA's visualization schema and renders accessible values and
 SVG bars locally. These recommendations use measured changes and translated

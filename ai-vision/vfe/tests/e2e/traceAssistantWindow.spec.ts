@@ -158,6 +158,13 @@ test("filtered full windows share two metrics reads across questions and preserv
   await expect(chart).toContainText(`1. ${model}`)
   await expect(chart).toContainText("2. small")
   await expect(values).toHaveText(["50", "96", "30", "24"])
+  const waterfall = panel.getByTestId("ava-plot-waterfall")
+  await expect(waterfall.locator("canvas")).toBeVisible()
+  const slider = waterfall.getByRole("slider")
+  await expect(slider).toHaveAttribute("aria-valuetext", /vendor.*\+46/)
+  await slider.press("ArrowRight")
+  await expect(slider).toHaveAttribute("aria-valuetext", /small.*-6/)
+  await expect(panel.getByTestId("window-question-trend")).toHaveCount(0)
   expect(
     await result.evaluate((node) =>
       [node, ...node.querySelectorAll("dt,dd,button")].every(

@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react"
 import { CostSummary } from "@/features/model-pricing/CostSummary"
 import { usePricingCurrency } from "@/features/model-pricing/PricingCurrency"
 import { CostGuidance } from "./CostGuidance"
+import { AssistantPlot } from "./AssistantPlot"
 import { WindowChart } from "./WindowChart"
 import { ExecutionLink } from "./ExecutionLink"
 import type { AssistantTrace, TraceReceipt } from "./execution"
@@ -51,6 +52,30 @@ function Results({
     t("traceAssistant.cost.known", { known, total })
   const additive = periods.every((p) => p.coverage.additive)
   const empty = periods.every((p) => !p.coverage.billableCalls)
+  // Never chart a subtotal as a total. When coverage is partial, let the
+  // user compare missing calls instead of ranking spend.
+  const byModel = ranked.map(({ price, label, calls, known }, i) => {
+    const total = price?.total
+    const money = pricing.format(total ?? null)
+    return {
+      label: label ?? t("traceAssistant.window.unknownModel"),
+      tick: String(i + 1),
+      value: result.unpriced
+        ? calls - known
+        : total !== null &&
+            total !== undefined &&
+            price?.coverage.currency === "USD"
+          ? Number(total)
+          : NaN,
+      display: result.unpriced
+        ? t("traceAssistant.insights.calls", { n: calls - known })
+        : money.currency + " " + money.amount,
+    }
+  })
+  const chartModels =
+    byModel.length >= 2 &&
+    byModel.every((row) => Number.isFinite(row.value)) &&
+    periods.at(-1)?.coverage.additive
   return (
     <div
       data-testid="cost-result"
@@ -142,13 +167,25 @@ function Results({
           )}
           {ranked.length > 0 && (
             <div data-testid="cost-models" className="space-y-1">
-              <h4 className="font-medium">
-                {t(
-                  result.unpriced
-                    ? "traceAssistant.cost.gaps"
-                    : "traceAssistant.cost.models"
-                )}
-              </h4>
+              {chartModels ? (
+                <AssistantPlot
+                  kind="column"
+                  title={t(
+                    result.unpriced
+                      ? "traceAssistant.cost.gaps"
+                      : "traceAssistant.cost.models"
+                  )}
+                  rows={byModel}
+                />
+              ) : (
+                <h4 className="font-medium">
+                  {t(
+                    result.unpriced
+                      ? "traceAssistant.cost.gaps"
+                      : "traceAssistant.cost.models"
+                  )}
+                </h4>
+              )}
               {ranked.map((row, i) => (
                 <div
                   key={i}
@@ -156,6 +193,7 @@ function Results({
                 >
                   <div className="min-w-0">
                     <bdi>
+                      {chartModels && i + 1 + ". "}
                       {row.label ?? t("traceAssistant.window.unknownModel")}
                     </bdi>
                     {(!row.price ||

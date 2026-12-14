@@ -1,3 +1,4 @@
+import { plotData } from "../src/components/traces/assistant/plot.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { vizInputSchema } from "@antv/ava/browser"
@@ -60,4 +61,20 @@ test("untrusted model labels stay plain text and all-zero data stays measurable"
     ],
   })
   assert.equal(missing.querySelector("figure"), null)
+})
+
+test("a waterfall reconciles signed contributions against the independent end count", () => {
+  const steps = plotData("waterfall", [100, -30, 20, 10, 100])
+  assert.deepEqual(
+    steps.map(({ base, end }) => [base, end]),
+    [
+      [0, 100],
+      [100, 70],
+      [70, 90],
+      [90, 100],
+      [0, 100],
+    ]
+  )
+  assert.deepEqual(plotData("waterfall", [100, -10, 99]), [])
+  assert.deepEqual(plotData("column", [1, NaN]), [])
 })

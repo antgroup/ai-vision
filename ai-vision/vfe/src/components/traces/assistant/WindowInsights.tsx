@@ -9,6 +9,7 @@ import {
   type WindowAnalysis,
   type WindowMetrics,
 } from "./windowAnalysis"
+import { AssistantPlot } from "./AssistantPlot"
 import { WindowChart } from "./WindowChart"
 
 type Props = {
@@ -80,6 +81,10 @@ function Results({ result }: { result: WindowAnalysis }) {
   const changes = (q: typeof question) => {
     if (q.topic === "models")
       return t("traceAssistant.window.modelCount", { count: labels.length })
+    if (q.topic === "trend")
+      return t("traceAssistant.insights.calls", {
+        n: count(current.trend[q.peak].value),
+      })
     if (q.delta === null) return "—"
     const value =
       (q.delta > 0 ? "+" : q.delta < 0 ? "−" : "") + format(Math.abs(q.delta))
@@ -88,22 +93,66 @@ function Results({ result }: { result: WindowAnalysis }) {
     return t("traceAssistant.period.points", { value })
   }
   const rows =
-    question.topic === "models"
-      ? question.models.flatMap((m, rank) =>
-          names.map((group, i) => ({
-            label:
-              rank +
-              1 +
-              ". " +
-              (labels[m.id] || t("traceAssistant.window.unknownModel")),
-            value: i ? m.current : m.previous,
-            group,
+    question.topic === "trend"
+      ? []
+      : question.topic === "models"
+        ? question.models.flatMap((m, rank) =>
+            names.map((group, i) => ({
+              label:
+                rank +
+                1 +
+                ". " +
+                (labels[m.id] || t("traceAssistant.window.unknownModel")),
+              value: i ? m.current : m.previous,
+              group,
+            }))
+          )
+        : names.map((label, i) => ({
+            label,
+            value: i ? question.current : question.previous,
           }))
-        )
-      : names.map((label, i) => ({
-          label,
-          value: i ? question.current : question.previous,
-        }))
+  function contribution() {
+    if (
+      question.topic !== "models" ||
+      question.models[0].previous === question.models[0].current
+    )
+      return null
+    const steps = question.models.flatMap(({ id, previous, current }, i) =>
+      previous === current
+        ? []
+        : [
+            {
+              label: labels[id] || t("traceAssistant.window.unknownModel"),
+              tick: String(i + 1),
+              value: current - previous,
+            },
+          ]
+    )
+    if (question.other)
+      steps.push({
+        label: t("traceAssistant.plots.other"),
+        tick: "…",
+        value: question.other,
+      })
+    const changes = steps.map((s) => ({
+      ...s,
+      display: (s.value > 0 ? "+" : "") + count(s.value),
+    }))
+    const totals = periods.map((p, i) => ({
+      label: names[i],
+      tick: names[i],
+      value: p.coverage.billableCalls,
+      display: count(p.coverage.billableCalls),
+    }))
+    return (
+      <AssistantPlot
+        title={t("traceAssistant.plots.drivers")}
+        kind="waterfall"
+        initial={1}
+        rows={[totals[0], ...changes, totals[1]]}
+      />
+    )
+  }
   function detail(item: typeof current) {
     const { traceCount, errorCount, latencyMs, coverage } = item
     if (topic === "latency")
@@ -177,19 +226,45 @@ function Results({ result }: { result: WindowAnalysis }) {
           <div aria-live="polite" className="space-y-2.5">
             <h3 className="flex items-baseline justify-between gap-2 text-sm font-semibold">
               {title(question)}
-              {question.topic !== "models" && question.delta !== null && (
-                <span className="text-right text-chart-1 tabular-nums">
-                  {changes(question)}
-                </span>
-              )}
+              {question.topic !== "models" &&
+                question.topic !== "trend" &&
+                question.delta !== null && (
+                  <span className="text-right text-chart-1 tabular-nums">
+                    {changes(question)}
+                  </span>
+                )}
             </h3>
-            <WindowChart
-              title={t("traceAssistant.window.chart." + topic)}
-              rows={rows}
-              formatValue={(v) => format(v) + (pct ? "%" : "")}
-            />
+            {question.topic === "trend" ? (
+              <AssistantPlot
+                kind="line"
+                title={t("traceAssistant.plots.hourly")}
+                initial={question.peak}
+                rows={current.trend.map(({ time: start, value }) => ({
+                  label:
+                    formatDate.format(start) +
+                    " – " +
+                    time.format(start + 3600000),
+                  tick: time.format(start).slice(0, 5),
+                  value,
+                  display: t("traceAssistant.insights.calls", {
+                    n: count(value),
+                  }),
+                }))}
+              />
+            ) : (
+              <>
+                {contribution()}
+                <WindowChart
+                  title={t("traceAssistant.window.chart." + topic)}
+                  rows={rows}
+                  formatValue={(v) => format(v) + (pct ? "%" : "")}
+                />
+              </>
+            )}
             <div className="space-y-1 text-xs leading-relaxed text-muted-foreground">
-              {topic === "models" ? (
+              {topic === "trend" ? (
+                <p>{t("traceAssistant.plots.hourNote")}</p>
+              ) : topic === "models" ? (
                 <p>{t("traceAssistant.window.modelNote")}</p>
               ) : (
                 topic !== "volume" &&

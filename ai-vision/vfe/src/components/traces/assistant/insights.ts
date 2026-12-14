@@ -66,7 +66,7 @@ export function insightQuestion(id: Insight, t: Translate) {
   })
 }
 
-function score(group: GroupStats, sort: Sort) {
+export function groupScore(group: GroupStats, sort: Sort) {
   if (sort === "rate")
     return group.knownStatus ? group.errors / group.knownStatus : -1
   if (sort === "errors") return group.knownStatus ? group.errors : -1
@@ -121,7 +121,7 @@ export function insightAnswer(
   const [kind, sort] = id.split("-") as [GroupKind, Sort]
   const groups = stats.groups
     .filter((g) => g.kind === kind)
-    .sort((a, b) => score(b, sort) - score(a, sort))
+    .sort((a, b) => groupScore(b, sort) - groupScore(a, sort))
   const dimension = t(key + "kind." + kind)
   if (!groups.length)
     return {
@@ -134,7 +134,7 @@ export function insightAnswer(
     0,
     5
   )
-  const measured = score(groups[0], sort) >= 0
+  const measured = groupScore(groups[0], sort) >= 0
   const cause = /\bwhy\b|cause|原因|为什么|为何|なぜ|根因/i.test(question)
   const text = [
     t(key + "breakdown", {
@@ -222,7 +222,7 @@ export function leads(stats: Analysis, scope: Scope, t: Translate) {
   for (const kind of dimensions) {
     const group = groups
       .filter((g) => g.kind === kind)
-      .sort((a, b) => score(b, "latency") - score(a, "latency"))
+      .sort((a, b) => groupScore(b, "latency") - groupScore(a, "latency"))
       .slice(0, 5)
       .find(
         (g) =>
