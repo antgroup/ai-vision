@@ -72,9 +72,6 @@ func loadSettings(dir string, now time.Time) (settings, error) {
 		if origin.After(now) {
 			return state, fmt.Errorf("%s must not be in the future", traceHistoryStartEnv)
 		}
-		if err := validateHistoryWindowCapacity(origin, now); err != nil {
-			return state, err
-		}
 	}
 
 	// Lock the stable directory inode across the read and atomic replacement.
@@ -110,6 +107,9 @@ func loadSettings(dir string, now time.Time) (settings, error) {
 		if origin.Equal(persisted) {
 			return state, nil
 		}
+		if err := validateHistoryWindowCapacity(origin, now); err != nil {
+			return state, err
+		}
 		state.TraceHistoryStart = origin.UTC().Format(time.RFC3339Nano)
 		return state, writeSettings(path, state)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -117,9 +117,9 @@ func loadSettings(dir string, now time.Time) (settings, error) {
 	}
 	if override == "" {
 		origin = now.UTC().Truncate(24 * time.Hour)
-		if err := validateHistoryWindowCapacity(origin, now); err != nil {
-			return state, err
-		}
+	}
+	if err := validateHistoryWindowCapacity(origin, now); err != nil {
+		return state, err
 	}
 	for _, field := range []*string{&state.SecretKey, &state.IngestSecret, &state.AgentLensToken,
 		&state.SignozKey, &state.SignozPassword} {

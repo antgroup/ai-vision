@@ -85,6 +85,68 @@ func TestFreshHistoryStartOverrideEpochBound(t *testing.T) {
 	}
 }
 
+func TestHistoryStartRestartBeyondWindowCapacity(t *testing.T) {
+	t.Setenv("AIVISION_TELEMETRY_IMPORT_ENABLED", "false")
+	for _, key := range []string{traceFutureSkewEnv, traceMaxWindowsEnv} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	now := time.Date(2026, 12, 7, 0, 0, 0, int(time.Millisecond), time.UTC)
+	const window = 31 * 24 * time.Hour
+	origin := now.Add(300*time.Second - 120*window).Format(time.RFC3339Nano)
+	t.Setenv(traceHistoryStartEnv, origin)
+	dir := t.TempDir()
+	initial := readInstallSettings(t, dir, now)
+	if initial.TraceHistoryStart != origin {
+		t.Fatalf("history start = %q, want %q", initial.TraceHistoryStart, origin)
+	}
+	path := filepath.Join(dir, "settings.json")
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawBefore, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, elapsed := range []time.Duration{time.Millisecond, 24 * time.Hour} {
+		for _, restart := range []struct {
+			name         string
+			omitOverride bool
+		}{
+			{name: "same override"},
+			{name: "omitted override", omitOverride: true},
+		} {
+			t.Run(elapsed.String()+"/"+restart.name, func(t *testing.T) {
+				if restart.omitOverride {
+					t.Setenv(traceHistoryStartEnv, "")
+					if err := os.Unsetenv(traceHistoryStartEnv); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if readInstallSettings(t, dir, now.Add(elapsed)) != initial {
+					t.Fatal("restart changed the history start or a secret")
+				}
+				after, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rawAfter, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) || !bytes.Equal(rawBefore, rawAfter) {
+					t.Fatal("restart modified settings.json")
+				}
+			})
+		}
+	}
+}
+
 func TestHistoryStartWindowCapacity(t *testing.T) {
 	now := time.Date(2026, 11, 13, 2, 3, 4, 0, time.UTC)
 	const epoch = "1970-01-01T00:00:00Z"
@@ -102,10 +164,11 @@ func TestHistoryStartWindowCapacity(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name      string
-		origin    string
-		overrides map[string]string
-		wantError string
+		name              string
+		origin            string
+		overrides         map[string]string
+		wantError         string
+		wantExistingError string
 	}{
 		{name: "exact default limit", origin: defaultBoundary.Format(time.RFC3339Nano)},
 		{
@@ -134,8 +197,11 @@ func TestHistoryStartWindowCapacity(t *testing.T) {
 			overrides: map[string]string{traceFutureSkewEnv: "86400", traceMaxWindowsEnv: "1"},
 		},
 		{
-			name: "zero skew empty range", origin: now.Format(time.RFC3339Nano),
-			overrides: map[string]string{traceFutureSkewEnv: "0"}, wantError: "must be earlier than the end",
+			name:              "zero skew empty range",
+			origin:            now.Format(time.RFC3339Nano),
+			overrides:         map[string]string{traceFutureSkewEnv: "0"},
+			wantError:         "must be earlier than the end",
+			wantExistingError: "later than the persisted history start",
 		},
 		{
 			name: "negative skew", origin: customBoundary.Format(time.RFC3339Nano),
@@ -183,8 +249,12 @@ func TestHistoryStartWindowCapacity(t *testing.T) {
 					t.Setenv(key, value)
 				}
 
+				wantError := tc.wantError
+				if install == "existing" && tc.wantExistingError != "" {
+					wantError = tc.wantExistingError
+				}
 				got, err := loadSettings(dir, now)
-				if tc.wantError == "" {
+				if wantError == "" {
 					if err != nil || got.TraceHistoryStart != tc.origin {
 						t.Fatalf("history start = %q, err = %v, want %q", got.TraceHistoryStart, err, tc.origin)
 					}
@@ -200,8 +270,8 @@ func TestHistoryStartWindowCapacity(t *testing.T) {
 					}
 					return
 				}
-				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
-					t.Fatalf("got %v, want an error containing %q", err, tc.wantError)
+				if err == nil || !strings.Contains(err.Error(), wantError) {
+					t.Fatalf("got %v, want an error containing %q", err, wantError)
 				}
 				after, err := os.Stat(path)
 				if before == nil {
