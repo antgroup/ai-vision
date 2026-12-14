@@ -4707,6 +4707,7 @@
     "review": "Selected excerpts are sent once, up to 1,500 characters each. Check for sensitive information before sending.",
     "truncated": "First 1,500 characters",
     "rootStatus": "Trace status covers the root call only. Open a trace to check its child calls.",
+    "callScope": "Open a trace to compare latency or token usage by call type.",
     "thinking": "Analyzing…",
     "clear": "New conversation",
     "send": "Send question",

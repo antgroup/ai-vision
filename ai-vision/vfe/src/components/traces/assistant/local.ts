@@ -1,10 +1,10 @@
 import { formatDurationMs } from "../../traces-otel/format.ts"
 import {
-  callFailures,
   localTopic,
   requestedCallType,
   requestedMedia,
   type Analysis,
+  type CallMetrics,
   type Scope,
   type Topic,
 } from "./analysis.ts"
@@ -13,38 +13,50 @@ import type { EvidenceRow } from "./evidence"
 
 type Translate = (key: string, values?: Record<string, unknown>) => string
 
-function localAnswer(
-  topic: Topic | null,
-  stats: Analysis,
-  scope: Scope,
-  total: number,
-  t: Translate
+type MetricTopic = "latency" | "tokens" | "errors"
+
+function metricAnswer(
+  topic: MetricTopic,
+  { summary, total, meanMs }: CallMetrics,
+  t: Translate,
+  callType?: "tool" | "model" | null
 ) {
-  const summary = stats.summary
-  const duration = summary.duration_count
-    ? t("traceAssistant.duration", {
-        measured: summary.duration_count,
-        total,
-        p95: formatDurationMs(summary.duration_p95_ms),
-        mean: formatDurationMs(stats.meanMs),
-      })
-    : t("traceAssistant.noDuration")
-  const errors = summary.status_count
-    ? t("traceAssistant.failures", {
-        measured: summary.status_count,
-        total,
-        errors: summary.error_count,
-      })
-    : t("traceAssistant.noStatus")
   switch (topic) {
     case "latency":
-      return duration
+      return summary.duration_count
+        ? t("traceAssistant.duration", {
+            measured: summary.duration_count,
+            total,
+            p95: formatDurationMs(summary.duration_p95_ms),
+            mean: formatDurationMs(meanMs),
+          })
+        : t("traceAssistant.noDuration")
     case "errors":
-      return errors
+      if (!callType && !summary.status_count)
+        return t("traceAssistant.noStatus")
+      return t(
+        callType === "tool"
+          ? "traceAssistant.toolFailures"
+          : callType === "model"
+            ? "traceAssistant.modelFailures"
+            : "traceAssistant.failures",
+        { total, measured: summary.status_count, errors: summary.error_count }
+      )
     case "tokens":
       return summary.tokens_count
         ? t("traceAssistant.usage", { measured: summary.tokens_count, total })
         : t("traceAssistant.noUsage")
+  }
+}
+
+function localAnswer(
+  topic: Exclude<Topic, MetricTopic>,
+  stats: Analysis,
+  scope: Scope,
+  t: Translate
+) {
+  const { total, summary } = stats
+  switch (topic) {
     case "sequence":
       return stats.timed
         ? t(
@@ -81,9 +93,10 @@ function localAnswer(
           })
         : t("traceAssistant.noComparison")
     case "overview":
-      return [duration, errors].join("\n")
-    default:
-      return t("traceAssistant.unsupported")
+      return [
+        metricAnswer("latency", stats, t),
+        metricAnswer("errors", stats, t),
+      ].join("\n")
   }
 }
 
@@ -107,8 +120,8 @@ export function answerLocally({
   t: Translate
 }): Answer {
   const topic = suggestion ?? localTopic(question, scope)
-  const callType =
-    !suggestion && topic === "errors" ? requestedCallType(question) : null
+  const metric = topic === "latency" || topic === "tokens" || topic === "errors"
+  const callType = suggestion ? null : requestedCallType(question)
   const asksWhy = /\bwhy\b|cause|原因|为什么|为何|なぜ|根因/i.test(question)
   const missing = (key: string): Answer => ({
     question,
@@ -117,7 +130,8 @@ export function answerLocally({
     topic: null,
     supported: false,
   })
-  if (callType && scope !== "spans") return missing("rootStatus")
+  if (callType && metric && scope !== "spans")
+    return missing(topic === "errors" ? "rootStatus" : "callScope")
   if (!suggestion) {
     const pattern =
       scope === "session"
@@ -133,8 +147,6 @@ export function answerLocally({
       /它|这次调用|这一轮|这条记录|\bit\b|\bthat (call|turn|span)\b|その呼び出し|そのターン/i.test(
         question
       )
-    const metric =
-      topic === "latency" || topic === "tokens" || topic === "errors"
     if (explicit.size > 1) return missing("singleRecord")
     if (
       explicit.size ||
@@ -182,29 +194,17 @@ export function answerLocally({
     }
   }
   if (!topic) return missing("unsupported")
-  if (callType) {
-    const { total, measured, errors, unknown, refs } = callFailures(
-      rows,
-      callType
-    )
-    const text = [
-      t(
-        callType === "tool"
-          ? "traceAssistant.toolFailures"
-          : "traceAssistant.modelFailures",
-        { total, measured, errors }
-      ),
-      unknown && t("traceAssistant.unknownCallTypes", { unknown }),
-      asksWhy && t("traceAssistant.causeLimit"),
-    ]
-      .filter(Boolean)
-      .join("\n")
-    return { question, text, topic, refs, supported: measured > 0 && !asksWhy }
-  }
+  const metrics = callType && metric ? stats.byType[callType] : stats
   const canCompare = !!stats.okMeasured && !!stats.errorMeasured
-  let refs = topic === "overview" ? [] : stats[topic]
+  let refs = metric ? metrics[topic] : topic === "overview" ? [] : stats[topic]
   if (topic === "compare" && !canCompare) refs = []
-  let text = localAnswer(topic, stats, scope, rows.length, t)
+  let text = metric
+    ? metricAnswer(topic, metrics, t, callType)
+    : localAnswer(topic, stats, scope, t)
+  if (callType && metric && stats.unknownCallTypes)
+    text +=
+      "\n" +
+      t("traceAssistant.unknownCallTypes", { unknown: stats.unknownCallTypes })
   if (topic === "media" && !suggestion) {
     const requested = requestedMedia(question)
     if (requested.length) {
@@ -225,7 +225,7 @@ export function answerLocally({
     topic === "overview"
       ? !!(stats.summary.duration_count || stats.summary.status_count)
       : topic === "errors"
-        ? !!stats.summary.status_count
+        ? !!metrics.summary.status_count
         : !!refs.length
   return { question, text, topic, refs, supported: supported && !asksWhy }
 }

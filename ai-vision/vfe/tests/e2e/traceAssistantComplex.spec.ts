@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import type { OTelSpan } from "../../src/components/traces-otel/types"
-import { mcpPage, prepare, trace } from "./traceLabs.fixtures"
+import { mcpPage, prepare, trace, uiText } from "./traceLabs.fixtures"
 
 const timestamp = (ms: number) =>
   new Date(Date.UTC(2026, 9, 16) + ms).toISOString()
@@ -232,6 +232,50 @@ test("multi-branch trace preserves Skill and media evidence through AVA and mode
   await citations.last().click()
   await expect(detail).toHaveAttribute("data-guide-selected", "media")
   expect(remote).toEqual([])
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("local rankings honor the requested call type and preserve original citations", async ({
+  page,
+}) => {
+  // A model outlasts every tool, and a tool reports more tokens than either model.
+  const calls = [
+    ...trace.spans,
+    call("draft", "root", "draft", 2700, 5700, {
+      "gen_ai.span.kind": "LLM",
+      "gen_ai.usage.total_tokens": 42,
+    }),
+    call("publish", "root", "publish", 5700, 5900, {
+      ...publish,
+      "gen_ai.usage.total_tokens": 93,
+    }),
+  ]
+  const { ask, panel, citations, requests, detail, fixture } =
+    await openAssistant(page, calls, "")
+  await ask("Which tool was slowest?")
+  const tools = [
+    /\[4\].*github\.search.*2\.00s/,
+    /\[7\].*publish.*200ms/,
+    /\[5\].*ordinary-tool.*100ms/,
+  ]
+  await expect(citations).toHaveText(tools)
+  await expect(panel).toContainText("P95 为 2.00s")
+  await expect(panel).toContainText("另有 2 条记录的调用类型不明")
+
+  await ask("Which model used the most tokens?")
+  await expect(citations).toHaveText([
+    ...tools,
+    /\[6\].*draft.*42/,
+    /\[3\].*chat-model.*15/,
+  ])
+  await ask("How long did tool [6] take?")
+  await expect(panel).toContainText(
+    uiText("zh-CN", "traceAssistant.callTypeMismatch")
+  )
+  await expect(citations).toHaveCount(5)
+  await citations.first().click()
+  await expect(detail).toHaveAttribute("data-guide-selected", "mcp")
+  expect(requests).toEqual([])
   expect(fixture.unexpected).toEqual([])
 })
 

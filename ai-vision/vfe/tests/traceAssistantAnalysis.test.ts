@@ -127,11 +127,11 @@ test("type-specific failures use all calls before capping citations and preserve
     }))
   )
   const stats = await run(rows)
-  const ask = (question: string) =>
+  const ask = (question: string, snapshot = stats) =>
     answerLocally({
       question,
       rows,
-      stats,
+      stats: snapshot,
       scope: "spans",
       t: (key, values) => key + JSON.stringify(values),
     })
@@ -155,10 +155,113 @@ test("type-specific failures use all calls before capping citations and preserve
   assert.equal(sample[5].status, "error")
   assert.doesNotMatch(JSON.stringify(sample), /private/)
   rows[5].callType = "unknown"
-  const unknown = ask("Which tool failed?")
+  const unknown = ask("Which tool failed?", await run(rows))
   assert.equal(unknown.supported, false)
   assert.deepEqual(unknown.refs, [])
   assert.match(unknown.text, /unknownCallTypes.*"unknown":1/)
+})
+
+test("typed rankings use matching measurements before the citation limit", async () => {
+  const rows: EvidenceRow[] = [
+    ...Array.from({ length: 5 }, (_, i) => ({
+      ...empty,
+      callType: "other" as const,
+      durationMs: 9000 + i,
+      tokens: 900 + i,
+    })),
+    { ...empty, callType: "tool", durationMs: 0 },
+    { ...empty, callType: "model", durationMs: 7000, tokens: 20 },
+    { ...empty, callType: "tool", durationMs: 2000, tokens: 80 },
+    { ...empty, callType: "model", tokens: 0 },
+    { ...empty, callType: "unknown", durationMs: 8000, tokens: 500 },
+    { ...empty, callType: "tool" },
+    { ...empty, callType: "model" },
+  ]
+  const stats = await run(rows)
+  const ask = (question: string, previous?: ReturnType<typeof answerLocally>) =>
+    answerLocally({
+      question,
+      rows,
+      stats,
+      scope: "spans",
+      previous,
+      t: (key, values) => key + JSON.stringify(values),
+    })
+  assert.deepEqual(ask("Which calls were slowest?").refs, [5, 4, 3, 2, 1])
+  const tools = ask("Which tool was slowest?")
+  assert.deepEqual(tools.refs, [8, 6])
+  assert.match(tools.text, /"measured":2,"total":3/)
+  assert.match(tools.text, /"p95":"2.00s","mean":"1.00s"/)
+  assert.match(tools.text, /unknownCallTypes.*"unknown":1/)
+  const models = ask("Which model used the most tokens?")
+  assert.deepEqual(models.refs, [7, 9])
+  assert.match(models.text, /"measured":2,"total":3/)
+  assert.match(models.text, /unknownCallTypes.*"unknown":1/)
+  assert.deepEqual(ask("哪个模型耗时最长？").refs, [7])
+  assert.deepEqual(ask("ツールのトークン数は？").refs, [8])
+  assert.deepEqual(ask("How long did tool [8] take?").refs, [8])
+  assert.equal(ask("Tokens for LLM [9]?").supported, true)
+  for (const question of [
+    "How long did tool [7] take?",
+    "Tokens for model [8]?",
+    "Status of tool [7]?",
+    "Details for model [10]",
+  ]) {
+    const answer = ask(question)
+    assert.deepEqual(answer.refs, [])
+    assert.equal(answer.supported, false)
+    assert.match(answer.text, /callTypeMismatch/)
+  }
+  assert.equal(
+    ask("Was it a slow tool?", ask("Slowest model?")).supported,
+    false
+  )
+})
+
+test("unmeasured calls never borrow another type's metrics", async () => {
+  const rows: EvidenceRow[] = [
+    { ...empty, callType: "tool" },
+    { ...empty, callType: "model", durationMs: 100, tokens: 70 },
+    { ...empty, durationMs: 500, tokens: 90 },
+  ]
+  const stats = await run(rows)
+  for (const question of ["Slowest tool?", "Tool tokens?"]) {
+    for (const scope of ["spans", "traces", "session"] as const) {
+      const answer = answerLocally({
+        question,
+        scope,
+        rows,
+        stats,
+        t: (key) => key,
+      })
+      assert.equal(answer.supported, false)
+      assert.deepEqual(answer.refs, [])
+      if (scope === "spans") assert.match(answer.text, /unknownCallTypes/)
+    }
+  }
+})
+
+test("long model samples retain the requested type's extremes and original refs", async () => {
+  const rows: EvidenceRow[] = Array.from({ length: 120 }, (_, i) => ({
+    ...empty,
+    id: String(i),
+    callType: "other",
+    durationMs: 6000,
+    tokens: 400,
+  }))
+  Object.assign(rows[106], { callType: "tool", durationMs: 100, tokens: null })
+  Object.assign(rows[107], { callType: "model", durationMs: null, tokens: 0 })
+  const stats = await run(rows)
+  for (const [question, ref] of [
+    ["Which tool was slowest?", 107],
+    ["Which model used the most tokens?", 108],
+  ] as const) {
+    const sample = modelRows(rows, stats, question, [], "spans")
+    assert.equal(sample.length, 100)
+    assert.ok(sample.some((row) => row.ref === ref))
+  }
+  assert.equal(stats.summary.duration_count, 119)
+  assert.equal(stats.summary.tokens_count, 119)
 })
 
 test("requested media and tool errors survive unrelated early matches in a 100-row model sample", async () => {

@@ -19,7 +19,6 @@ export type Topic =
 const QUERY = `
 const measured = stat.sortBy(data.filter(r => r.durationMs !== null), 'durationMs', 'desc');
 const usage = stat.sortBy(data.filter(r => r.tokens !== null), 'tokens', 'desc');
-const failed = data.filter(r => r.status === 'error');
 const timed = data.filter(r => r.startMs !== null);
 const skills = data.filter(r => r.skill);
 const media = data.filter(r => r.media);
@@ -27,21 +26,35 @@ const okTimed = measured.filter(r => r.status === 'ok');
 const errorTimed = measured.filter(r => r.status === 'error');
 const firstError = timed.find(r => r.status === 'error');
 const laterOk = firstError && timed.find(r => r.status === 'ok' && r.startMs > firstError.startMs);
-const n = measured.length;
+// Reuse the full sorted lists. Limit citations only after selecting the population.
+const metrics = (calls, durations, counts) => {
+  const failed = calls.filter(r => r.status === 'error');
+  const n = durations.length;
+  return {
+    total: calls.length,
+    summary: {
+      duration_p95_ms: n ? durations[n - Math.ceil(n * 0.95)].durationMs : null,
+      duration_count: n,
+      error_count: failed.length,
+      status_count: calls.filter(r => r.status !== 'unknown').length,
+      tokens_count: counts.length
+    },
+    meanMs: n ? stat.avg(durations, 'durationMs') : null,
+    latency: durations.slice(0, 5).map(r => r.ref),
+    tokens: counts.slice(0, 5).map(r => r.ref),
+    errors: failed.slice(0, 5).map(r => r.ref)
+  };
+};
+const forType = type => {
+  const matches = r => r.callType === type;
+  return metrics(data.filter(matches), measured.filter(matches), usage.filter(matches));
+};
+const overall = metrics(data, measured, usage);
 const result = [{
-  summary: {
-    duration_p95_ms: n ? measured[n - Math.ceil(n * 0.95)].durationMs : null,
-    duration_count: n,
-    error_count: failed.length,
-    status_count: data.filter(r => r.status !== 'unknown').length,
-    skill_count: skills.length,
-    media_count: media.length,
-    tokens_count: usage.length
-  },
-  meanMs: n ? stat.avg(measured, 'durationMs') : null,
-  latency: measured.slice(0, 5).map(r => r.ref),
-  tokens: usage.slice(0, 5).map(r => r.ref),
-  errors: failed.slice(0, 5).map(r => r.ref),
+  ...overall,
+  summary: { ...overall.summary, skill_count: skills.length, media_count: media.length },
+  byType: { tool: forType('tool'), model: forType('model') },
+  unknownCallTypes: data.filter(r => r.callType === 'unknown').length,
   sequence: timed.slice(0, 5).map(r => r.ref),
   skills: skills.slice(0, 5).map(r => r.ref),
   media: media.slice(0, 5).map(r => r.ref),
@@ -56,20 +69,27 @@ const result = [{
 
 const count = z.number().int().nonnegative()
 const refs = z.array(z.number().int().positive()).max(5)
-const results = z.object({
+const metrics = z.object({
+  total: count,
   summary: z.object({
     duration_p95_ms: z.number().nonnegative().nullable(),
     duration_count: count,
     error_count: count,
     status_count: count,
     tokens_count: count,
-    skill_count: count,
-    media_count: count,
   }),
   meanMs: z.number().nonnegative().nullable(),
   latency: refs,
   tokens: refs,
   errors: refs,
+})
+const results = metrics.extend({
+  summary: metrics.shape.summary.extend({
+    skill_count: count,
+    media_count: count,
+  }),
+  byType: z.object({ tool: metrics, model: metrics }),
+  unknownCallTypes: count,
   sequence: refs,
   skills: refs,
   media: refs,
@@ -83,6 +103,7 @@ const results = z.object({
 })
 
 export type Analysis = z.infer<typeof results>
+export type CallMetrics = z.infer<typeof metrics>
 
 export async function analyze(rows: EvidenceRow[], signal: AbortSignal) {
   const { AVA } = await import("@antv/ava/browser")
@@ -95,8 +116,9 @@ export async function analyze(rows: EvidenceRow[], signal: AbortSignal) {
   })
   try {
     const data = rows.map(
-      ({ durationMs, tokens, status, startMs, skill, media }, i) => ({
+      ({ durationMs, tokens, status, startMs, skill, media, callType }, i) => ({
         ref: i + 1,
+        callType: callType ?? "unknown",
         durationMs,
         tokens,
         status,
@@ -131,27 +153,6 @@ export function requestedCallType(question: string) {
   const model = /\b(?:llms?|models?)\b|模型|モデル/i.test(question)
   if (tool === model) return null
   return tool ? "tool" : "model"
-}
-
-// The overall error list is already capped. Filter the full snapshot before
-// limiting citations and keep the original references for drill-down.
-export function callFailures(rows: EvidenceRow[], type: "tool" | "model") {
-  let total = 0,
-    measured = 0,
-    errors = 0,
-    unknown = 0
-  const refs: number[] = []
-  rows.forEach((row, i) => {
-    if (!row.callType || row.callType === "unknown") unknown++
-    if (row.callType !== type) return
-    total++
-    if (row.status !== "unknown") measured++
-    if (row.status === "error") {
-      errors++
-      if (refs.length < 5) refs.push(i + 1)
-    }
-  })
-  return { total, measured, errors, unknown, refs }
 }
 
 export function localTopic(question: string, scope: Scope): Topic | null {
@@ -238,7 +239,12 @@ export function modelRows(
     }
     const type = requestedCallType(question)
     if (type) {
-      for (const ref of callFailures(rows, type).refs) priority.add(ref)
+      const group = analysis.byType[type]
+      for (const ref of group.errors) priority.add(ref)
+      const topic = localTopic(question, scope ?? "spans")
+      if (topic === "latency" || topic === "tokens") {
+        for (const ref of group[topic]) priority.add(ref)
+      }
     }
     const p95 = analysis.summary.duration_p95_ms
     if (p95 !== null) {

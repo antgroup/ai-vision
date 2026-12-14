@@ -26,17 +26,21 @@ can synthesize a total or fill a missing value with zero.
 
 For tools, the assistant checks available structured results locally with
 the detail view's outcome resolver. An explicit failure can override a successful
-transport status. A question about tool or model failures filters by the recorded
-call type before taking the first five matches. The assistant reports gaps in
-type coverage and keeps the original citation numbers.
+transport status. In trace detail, local analysis of tool or model latency,
+token usage or failures uses only calls of the requested type. The assistant
+computes counts, mean latency and P95 within that group before limiting the
+answer to five citations. It reports unknown call types separately and keeps
+the original citation numbers. If the cited call has a different or unknown
+type, the assistant explains the mismatch and returns no citation.
 
 ## Local analysis
 
 Both modes run [one fixed query](../../vfe/src/components/traces/assistant/analysis.ts)
 through the [AVA browser SDK](https://ava.antv.vision/zh/documentation/browser/).
 The JavaScript engine receives in-memory JSON with one-based row references,
-duration, tokens, status, start time and two skill/media presence flags. The client validates the result and
-disposes the engine. Questions and model responses never supply executable code.
+call type, duration, tokens, status, start time and two skill/media presence flags.
+The client validates the result and disposes the engine. Questions and model
+responses never supply executable code.
 See the [AVA API reference](https://ava.antv.vision/zh/documentation/reference/api/).
 The [AVA Agent Skill](https://ava.antv.vision/zh/documentation/agent-skill/)
 is optional for development. The platform needs no global CLI or browser API key.
@@ -220,9 +224,10 @@ and retains the provider credentials.
 The [client](../../vfe/src/components/traces/assistant/answers.ts) prioritizes
 extremes, errors, skill and media evidence, and the beginning and end of long
 trajectories. It reserves up to five matches per requested media type and
-prioritizes failures of the requested call type. It also retains a measured
-P95 example, explicit references, recent model citations, adjacent session turns
-and parent branches where possible. It replaces source IDs with numeric
+prioritizes failures and the requested latency or token ranking for the named
+call type. The request summary still covers the full snapshot. Where possible,
+the client retains a measured P95 example, explicit references, recent model
+citations, adjacent session turns and parent branches. It replaces source IDs with numeric
 references. Names and questions can still contain sensitive text.
 For unmasked detail with `telemetry.trace.read_sensitive`, users can
 [preview and select](../../vfe/src/components/traces/assistant/TraceExcerpts.tsx)
