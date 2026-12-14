@@ -242,6 +242,67 @@ test("a filtered large outline locates body-only PDF evidence without preloading
   expect(traceReads.every((url) => url.searchParams.has("allow_outline"))).toBe(
     true
   )
+
+  // A deep link must not wait for a whole time window to finish preparing.
+  // Only the exact Trace ID is eligible for a separate locator read.
+  outline.meta.canReadSensitiveContent = true
+  await page.route("**/signoz/traces/list", (route) => {
+    const params = route.request().postDataJSON()
+    if (params.filters?.some((f: { field: string }) => f.field === "trace_id"))
+      return route.fallback()
+    return route.fulfill({
+      status: 503,
+      headers: { "Retry-After": "10" },
+      json: { code: 3039, message: "List preparation in progress" },
+    })
+  })
+  await page.goto(detailUrl)
+  await expectOutline()
+  await expect(pdf).toHaveText("PDF")
+  expect(locatorReads).toEqual([locatorReads[0], locatorReads[0]])
+  expect(spanReads).toHaveLength(2)
+
+  // An exact keyword and a trace_id equality inspect the same body. An
+  // over-limit read must not be repeated just to recover its locator.
+  const exact = new URL(detailUrl)
+  exact.searchParams.set("query_traceid", traceId.toUpperCase())
+  exact.searchParams.set("trace_from", from)
+  exact.searchParams.set("trace_to", to)
+  await page.route("**/signoz/traces/list", (route) => {
+    const params = route.request().postDataJSON()
+    if (!params.keyword) return route.fallback()
+    return route.fulfill({
+      status: 413,
+      json: {
+        code: 3036,
+        message: "Inspection limit exceeded",
+        data: { reason: "content_inspection_limit" },
+      },
+    })
+  })
+  await page.goto(exact.href)
+  await expectOutline()
+  await expect(
+    page.getByText(uiText(language, "traceLabels.listContentInspectionLimit"))
+  ).toHaveCount(1)
+  await drawer
+    .locator('[data-testid="native-chain-span"][data-span-id="pdf-node"]')
+    .click()
+  await expect(pdf).toBeVisible()
+  expect(locatorReads).toHaveLength(2)
+
+  // A different window or ID can still supply the missing locator.
+  for (const [key, value] of [
+    ["from", "2026-10-15T22:00:00.000Z"],
+    ["query_traceid", "123456789abcdef0123456789abcdef0"],
+  ]) {
+    const other = new URL(exact)
+    other.searchParams.set(key, value)
+    await page.goto(other.href)
+    await expectOutline()
+    await expect(pdf).toHaveText("PDF")
+  }
+  expect(locatorReads).toHaveLength(4)
   expect(fixture.unexpected).toEqual([])
 })
 

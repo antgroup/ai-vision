@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { createServer as createHttpServer } from "node:http"
+import { createServer as createHttpServer, request } from "node:http"
 import { once } from "node:events"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -8,7 +8,15 @@ import { createServer, loadConfigFromFile } from "vite"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 
-test("source browser proxy preserves Host and Origin only when explicitly enabled", async () => {
+function sendProxyRequest(url, headers) {
+  return new Promise((resolve, reject) => {
+    const outgoing = request(url, { method: "POST", headers }, resolve)
+    outgoing.on("error", reject)
+    outgoing.end("{}")
+  })
+}
+
+test("source browser proxy preserves loopback Host without changing non-loopback routing", async () => {
   const original = {
     target: process.env.VITE_DEV_API_TARGET,
     preserve: process.env.VITE_DEV_API_PRESERVE_HOST,
@@ -26,7 +34,7 @@ test("source browser proxy preserves Host and Origin only when explicitly enable
   await once(upstream, "listening")
   const targetHost = `127.0.0.1:${upstream.address().port}`
   try {
-    for (const preserve of [undefined, "1"]) {
+    for (const preserve of [undefined, "1", "loopback"]) {
       process.env.VITE_DEV_API_TARGET = `http://${targetHost}`
       if (preserve) process.env.VITE_DEV_API_PRESERVE_HOST = preserve
       else delete process.env.VITE_DEV_API_PRESERVE_HOST
@@ -44,6 +52,7 @@ test("source browser proxy preserves Host and Origin only when explicitly enable
         server: {
           middlewareMode: true,
           hmr: false,
+          allowedHosts: ["vision.example.test", "localhost.example.test"],
           proxy: loaded.config.server.proxy,
         },
       })
@@ -51,27 +60,40 @@ test("source browser proxy preserves Host and Origin only when explicitly enable
       try {
         entry.listen(0, "127.0.0.1")
         await once(entry, "listening")
-        const browserHost = `127.0.0.1:${entry.address().port}`
-        const origin = `http://${browserHost}`
-        for (const endpoint of [
-          "/api/proxy-contract",
-          "/openapi/proxy-contract",
-          "/project/proxy-contract",
+        const entryURL = `http://127.0.0.1:${entry.address().port}`
+        for (const [url, loopback] of [
+          [entryURL, true],
+          ["http://localhost:80", true],
+          ["http://127.0.0.1:80", true],
+          ["http://localhost:06189", true],
+          ["https://vision.example.test", false],
+          ["https://localhost.example.test:8443", false],
         ]) {
-          const response = await fetch(origin + endpoint, {
-            method: "POST",
-            headers: { Origin: origin, "Content-Type": "application/json" },
-            body: "{}",
-          })
-          assert.equal(response.status, 200)
-          assert.deepEqual(
-            await response.json(),
-            {
-              host: preserve ? browserHost : targetHost,
-              origin,
-            },
-            `${endpoint}: preserving Host must not rewrite the browser Origin`
-          )
+          const browserURL = new URL(url)
+          const preserveHost =
+            preserve === "1" || (preserve === "loopback" && loopback)
+          for (const endpoint of [
+            "/api/proxy-contract",
+            "/openapi/proxy-contract",
+            "/project/proxy-contract",
+          ]) {
+            const response = await sendProxyRequest(entryURL + endpoint, {
+              Host: browserURL.host,
+              Origin: browserURL.origin,
+              "Content-Type": "application/json",
+            })
+            const chunks = []
+            for await (const chunk of response) chunks.push(chunk)
+            assert.equal(response.statusCode, 200)
+            assert.deepEqual(
+              JSON.parse(Buffer.concat(chunks).toString()),
+              {
+                host: preserveHost ? browserURL.host : targetHost,
+                origin: browserURL.origin,
+              },
+              `${browserURL.origin}${endpoint}: preserving Host must not rewrite the browser Origin`
+            )
+          }
         }
       } finally {
         await new Promise((resolve) => entry.close(resolve))

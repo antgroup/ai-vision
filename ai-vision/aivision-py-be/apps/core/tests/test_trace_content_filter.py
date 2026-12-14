@@ -4,7 +4,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from httpx import AsyncClient, MockTransport, Response
 
 from apps.core.tests.test_native_query import trace
@@ -232,7 +232,12 @@ class TraceContentMatchingTests(SimpleTestCase):
             with self.assertRaises(TraceQueryServiceError) as error:
                 trace_content_types({"output": json.dumps(attachment)}, content, allow_media=True)
         self.assertEqual(error.exception.code, 3036)
+        from apps.core.views.trace_handlers import handle_query_error
+        response = handle_query_error(error.exception, "query traces")
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(response.data["data"], {"reason": "content_inspection_limit"})
 
+    @override_settings(AIVISION_QUERY_MODE="raw")
     def test_authorized_raw_sig_noz_window_is_used(self):
         provider = SignozTraceProvider()
         service = TraceQueryService()

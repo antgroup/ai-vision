@@ -455,6 +455,11 @@ class NativeTraceWindow:
             matches.append(index)
         return matches
 
+    def matched_sources(self, index, content, *, allow_media):
+        key = (index, content, allow_media)
+        return [_content_source(topic, *self.content_sources[key][topic])
+                for topic in self.content_matches[key]]
+
     def facets(self, params, *, allow_media=True):
         counts = {key: defaultdict(int) for key in ("env", "scene", "username", "tags")}
         for index in self._filtered(params, allow_media=allow_media):
@@ -510,10 +515,7 @@ class NativeTraceWindow:
             ]
             if selected:
                 content_meta["matchedContentSources"] = {
-                    self.rows[index]["trace_id"]: [
-                        _content_source(topic, *self.content_sources[(index, content, allow_media)][topic])
-                        for topic in self.content_matches[(index, content, allow_media)]
-                    ]
+                    self.rows[index]["trace_id"]: self.matched_sources(index, content, allow_media=allow_media)
                     for index in selected
                 }
         return {"data": rows, "meta": {"page": page, "limit": limit, "totalItems": len(indices), "totalPages": math.ceil(len(indices) / limit), "complete": True,

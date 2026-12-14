@@ -1109,6 +1109,30 @@ test("history windows expose every original record through more, all and collaps
       history.querySelectorAll("[data-content-message-index]").length,
       5
     )
+    const numbers = () =>
+      [...history.querySelectorAll("[data-message-number]")].map(
+        (node) => node.textContent
+      )
+    assert.deepEqual(numbers(), ["#1", "#2", "#3", "#4", "#5"])
+    const sort = [...history.querySelectorAll("button")].find(
+      (button) => button.textContent === "spanContent.showNewestInputFirst"
+    )
+    assert.ok(sort, "the other input messages have a sort toggle")
+    await act(async () => sort.click())
+    assert.deepEqual(numbers(), ["#13", "#12", "#11", "#10", "#9"])
+    assert.equal(sort.textContent, "spanContent.showOldestInputFirst")
+    await click("traceRecords.all")
+    assert.deepEqual(
+      numbers(),
+      Array.from({ length: 13 }, (_, index) => `#${13 - index}`)
+    )
+    await act(async () => sort.click())
+    assert.deepEqual(
+      numbers(),
+      Array.from({ length: 13 }, (_, index) => `#${index + 1}`)
+    )
+    assert.equal(input[0].content, "history-0")
+    assert.equal(input[12].content, "history-12")
   } finally {
     await act(async () => root.unmount())
     dom.window.close()

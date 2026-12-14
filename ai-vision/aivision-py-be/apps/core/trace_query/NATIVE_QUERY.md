@@ -198,11 +198,25 @@ no information to matches or counts.
 
 Native filters with a complete Trace ID can inspect that Trace directly. The
 reader checks the Agent scope before reading the body when storage supports the
-count view, then verifies the complete authorized span count. Broad searches
-use a bounded raw snapshot or compatibility window because the storage-page
-contract does not expose complete observation content. List and facet queries
-whose predicates cannot match any content visible to the reader return empty
-results after validation and scope checks, without reading storage rows.
+count view, then verifies the complete authorized span count. List and facet
+queries that cannot match any visible content return an empty result after
+validation and scope checks, without reading storage rows.
+
+For broader searches in `auto` mode, ordinary list pages and facets share a
+prepared query. The server binds media visibility to its identity. Background
+workers inspect complete scoped observations and save a summary with one
+locator per matched type. Foreground pages return up to 200 summaries, with
+at most 1,024 preview characters per IO direction. The 64 KiB prepared row
+limit includes the locators. Facet-only responses omit them. A storage service
+without the `prepared_content_sources` capability returns a compatibility
+error through the adapter (`3040`, `capability_unavailable`).
+
+A preparing query returns `3039` with a retry delay. File detection inspects
+structured envelopes of up to 4,194,304 characters and traverses up to 20,000
+nodes and 64 levels per value. If inspection cannot establish a complete
+result, the API reports `content_inspection_limit` with `3036` for a direct
+read or `3040` for a failed preparation. Narrow the time range or remove the
+content filter. The response does not count partially inspected matches.
 
 Langfuse applies an exact Trace ID to the scoped upstream list and requests
 expanded observations only when the row cannot establish all selected content

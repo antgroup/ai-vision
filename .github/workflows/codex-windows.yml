@@ -1,0 +1,195 @@
+name: Windows Codex integration
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/codex-windows.yml'
+      - '.github/workflows/release-cli.yml'
+      - '.github/workflows/release-plugins.yml'
+      - 'scripts/ci/*codex_windows*'
+      - 'scripts/ci/windows_release_cli.py'
+      - 'aivision-cli/**'
+      - 'ai-vision/agent-plugins/agents.json'
+      - 'ai-vision/agent-plugins/scripts/**'
+      - 'ai-vision/agent-plugins/codex/cdxhooks/**'
+      - 'ai-vision/agent-plugins/agentic-otel-common/**'
+      - 'ai-vision/agent-plugins/tests/native_agent_e2e/windows_codex_onboarding.py'
+      - 'ai-vision/agent-plugins/tests/native_agent_e2e/capture.py'
+      - 'ai-vision/agent-plugins/tests/native_agent_e2e/loopback_http.py'
+      - 'ai-vision/agent-plugins/tests/native_agent_e2e/requirements.txt'
+      - 'ai-vision/aivision-py-be/apps/core/services/plugin_artifacts.py'
+      - 'ai-vision/aivision-py-be/apps/core/views/onboarding.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codex-windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    name: Package the Windows x64 aiv and Codex hook
+    runs-on: windows-2025
+    timeout-minutes: 35
+    outputs:
+      version: ${{ steps.cli.outputs.version }}
+      artifact: ${{ steps.cli.outputs.artifact }}
+    env:
+      CGO_ENABLED: '0'
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PLUGINS_DIR: ai-vision/agent-plugins
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: aivision-cli/go.mod
+          cache: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Qualify the runner's native Codex profile path
+        shell: pwsh
+        run: |
+          @'
+          from pathlib import Path
+          import sys
+          from tempfile import TemporaryDirectory
+
+          sys.path.insert(0, 'ai-vision/agent-plugins/scripts')
+          from native_config import WindowsCredentialStore, prepare_windows_credentials
+
+          with TemporaryDirectory(prefix='AIV Codex ACL ') as temp:
+              sandbox = Path(temp).resolve()
+              profile = sandbox / 'User profile' / '.codex'
+              managed = profile / 'aivision' / 'codex'
+              store = WindowsCredentialStore(managed)
+              store.protect(sandbox, directory=True)
+              managed.parent.mkdir(parents=True)
+              for index, parent in enumerate(reversed(profile.parents)):
+                  try:
+                      store.require_trusted(parent, directory=True, ancestor=True)
+                  except OSError as error:
+                      raise SystemExit(f'Codex profile ancestor {index} ({parent.name or "volume"}): {error}') from None
+              prepare_windows_credentials(managed, protect_parent=True)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build the Windows x64 release CLI ZIP
+        id: cli
+        working-directory: aivision-cli
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:SOURCE_SHA -or
+              $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+              (go env GOHOSTOS) -ne 'windows' -or (go env GOHOSTARCH) -ne 'amd64' -or
+              [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne 'X64') {
+            throw 'Requires the exact source checkout on a hosted Windows x64 runner.'
+          }
+          $version = go run -mod=vendor ./internal/buildversion ../VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = $version.Trim()
+          $binary = Join-Path $env:RUNNER_TEMP 'aiv.exe'
+          go build -mod=vendor -ldflags "-X github.com/antgroup/ai-vision/aivision-cli/internal/cli.Version=$version" -o "$binary" .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $assets = Join-Path $env:RUNNER_TEMP 'codex-candidate/aiv-release'
+          $archive = Join-Path $assets 'aiv-windows-x64.zip'
+          python ../scripts/ci/windows_release_cli.py --binary $binary --license LICENSE --archive $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$digest  aiv-windows-x64.zip" | Set-Content (Join-Path $assets 'SHA256SUMS') -Encoding ascii
+          "version=$version" | Out-File $env:GITHUB_OUTPUT -Append
+          "artifact=codex-windows-candidate-$env:SOURCE_SHA-$env:GITHUB_RUN_ATTEMPT" | Out-File $env:GITHUB_OUTPUT -Append
+      - name: Build and verify the Windows Codex release hook
+        shell: pwsh
+        run: |
+          $dist = Join-Path $env:RUNNER_TEMP 'codex-candidate/plugin-dist'
+          python "$env:PLUGINS_DIR/scripts/build_plugins.py" --agent codex --target x86_64-pc-windows-msvc --output $dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python "$env:PLUGINS_DIR/scripts/verify_plugin_dist.py" --dist $dist --platform windows/x64 --agent codex --require-privacy --run-native
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.cli.outputs.artifact }}
+          path: ${{ runner.temp }}/codex-candidate
+          if-no-files-found: error
+          retention-days: 7
+
+  runtime:
+    name: Windows x64 Codex ${{ matrix.surface }}
+    needs: candidate
+    strategy:
+      fail-fast: false
+      matrix:
+        surface: [CLI, App]
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PRODUCT_VERSION: ${{ needs.candidate.outputs.version }}
+      PLUGINS_DIR: ai-vision/agent-plugins
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.candidate.outputs.artifact }}
+          path: ${{ runner.temp }}/codex-candidate
+      - name: Install the checksum-verified Windows aiv and test dependencies
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:SOURCE_SHA) { throw 'Expected the exact source checkout.' }
+          $root = Join-Path $env:RUNNER_TEMP 'codex-candidate'
+          $assets = Join-Path $root 'aiv-release'
+          $install = Join-Path $env:RUNNER_TEMP 'Installed AI Vision'
+          ./aivision-cli/scripts/install-windows-cli.ps1 -AssetDirectory $assets -InstallDirectory $install
+          $aiv = Join-Path $install 'aiv.exe'
+          if ((& $aiv --version) -cne "aiv $env:PRODUCT_VERSION") { throw 'Installed aiv version does not match the release ZIP.' }
+          "AIV_CODEX_CLI=$aiv" | Out-File $env:GITHUB_ENV -Append
+          "AIV_CODEX_ARCHIVE=$(Join-Path $assets 'aiv-windows-x64.zip')" | Out-File $env:GITHUB_ENV -Append
+          "AIV_CODEX_DIST=$(Join-Path $root 'plugin-dist')" | Out-File $env:GITHUB_ENV -Append
+          $requirements = "$env:PLUGINS_DIR/tests/native_agent_e2e/requirements.txt"
+          $dependencies = Get-Content $requirements | Where-Object { $_ -match '^(httpx|opentelemetry-proto|protobuf)==' }
+          if ($dependencies.Count -ne 3) { throw 'Expected the three pinned OTLP test dependencies.' }
+          python -m pip install @dependencies
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install, run Codex CLI and receive its authenticated Trace
+        if: matrix.surface == 'CLI'
+        shell: pwsh
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP 'Codex CLI npm'
+          npm install --global --prefix $prefix --registry https://registry.npmjs.org/ --include=optional --ignore-scripts '@openai/codex@0.174.0'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((& (Join-Path $prefix 'codex.cmd') --version) -ne 'codex-cli 0.174.0') {
+            throw 'Expected the pinned Windows Codex npm shim.'
+          }
+          python scripts/ci/codex_windows_app_server_probe.py --cli "$env:AIV_CODEX_CLI" --archive "$env:AIV_CODEX_ARCHIVE" `
+            --dist "$env:AIV_CODEX_DIST" --npm-prefix $prefix --receipt "$env:RUNNER_TEMP/codex-cli-probe.json"
+      - name: Verify signature, install and launch the official Windows App
+        if: matrix.surface == 'App'
+        shell: powershell
+        run: ./scripts/ci/codex_windows_desktop_probe.ps1 -ReceiptPath "$env:RUNNER_TEMP/codex-desktop-startup-probe.json"
+      - name: Install with only the App and receive its bundled runtime Trace
+        if: matrix.surface == 'App'
+        shell: powershell
+        run: |
+          $package = Get-AppxPackage -Name 'OpenAI.Codex'
+          $engine = Join-Path $package.InstallLocation 'app/resources/codex.exe'
+          python scripts/ci/codex_windows_app_server_probe.py --desktop-host $engine `
+            --cli "$env:AIV_CODEX_CLI" --archive "$env:AIV_CODEX_ARCHIVE" --dist "$env:AIV_CODEX_DIST" `
+            --receipt "$env:RUNNER_TEMP/codex-desktop-runtime-probe.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: codex-windows-${{ matrix.surface }}-${{ env.SOURCE_SHA }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/codex-*-probe.json
+          if-no-files-found: ignore
+          retention-days: 7

@@ -38,6 +38,8 @@ Unstamped developer builds report `dev`.
 
 ## Install on Linux or macOS
 
+On macOS, the CLI requires macOS 12 Monterey or later.
+
 Use the versioned [AI Vision Release](https://github.com/antgroup/ai-vision/releases)
 that matches your deployment. Download its `install-aiv.sh` and check its
 SHA-256 against the `install-aiv.sh` entry in that release's `SHA256SUMS`.
@@ -94,7 +96,8 @@ assets and run these commands from that directory.
 pwsh -File .\install-windows-cli.ps1 -AssetDirectory .
 ```
 
-Open a new terminal and run `aiv --version` to verify the selected release.
+Open a new PowerShell terminal and run `aiv.exe --version` to verify the
+selected release.
 If your execution policy blocks the script, paste the following commands into
 an interactive PowerShell 7 session in the download directory. This portable
 installation uses a new subdirectory. Run the client using the full path the
@@ -132,6 +135,23 @@ The Windows client supports `auth`, `space`, `key`, and `query` against an
 existing AI Vision server. It saves profiles in the current user's config
 folder without modifying Unix shell configuration.
 
+For native Windows x64 Codex CLI or the installed Codex App, use a current
+Windows client, Python 3.11+, and a deployment serving the source-compatible
+installer and Windows Codex hook. Sign in to AI Vision and select a space, then
+run `aiv.exe connect codex` in Windows PowerShell, or use the **Windows native**
+option in Agent Market. Reopen Codex, review and trust the AI Vision hooks in `/hooks`
+(CLI) or **Settings → Hooks** (App), and run a task.
+Check its Trace in the linked space. With an AI Vision CLI profile, run
+`aiv.exe agent status codex` for local installation and credential checks.
+CLI and App share hooks when they use the same Codex home. Use `--config-dir`
+when your Codex uses a custom `CODEX_HOME`. Keep the Windows Codex home on
+NTFS so the installer can restrict managed credentials to your Windows user.
+
+If Codex itself runs in WSL2, select **WSL2** in Agent Market, install the
+Linux client inside the same WSL2 distribution, and run `aiv connect codex`
+there. In the Windows Codex App, select WSL as the Agent environment and
+reopen the app. Its integrated terminal has a separate setting.
+
 MiniMax Code CLI onboarding uses `aiv connect minimax-code` and
 `aiv agent status minimax-code` on Windows x64. It requires a configured
 `mcode`, compatible Node.js, Python 3.11+ and a deployment serving the
@@ -141,7 +161,6 @@ and start a new terminal session. For headless `mcode exec` tasks, run the
 `node.exe` command the installer prints. It works under PowerShell's Restricted
 execution policy. Desktop-only users can download the same
 native plugin and bind their space in the Mini App from the Agent Market.
-The build-tagged Windows Codex experiment is separate from the standard client.
 Use Linux or macOS for local server deployment and other supported Agents.
 
 ## Deployment sources, roles and compatibility
@@ -1034,6 +1053,33 @@ backend + frontend, and `agentlens/`). The monorepo is cloned **once** and each
 component builds/runs from its own `repo.subdir`. See
 the [source blueprint](../deploy/blueprints/aivision-source.yaml) for component settings
 and the [blueprint schema](internal/blueprint/blueprint.go) for supported fields.
+
+When changing `FE_PORT`, use an AI Vision checkout that supports
+`VITE_DEV_API_PRESERVE_HOST=loopback`. In this mode, Vite keeps the browser's
+`Host` for `localhost` and `127.0.0.1` so Django can check same-origin requests
+without replacing any custom `CSRF_TRUSTED_ORIGINS` entries. Non-loopback hosts
+still use the backend target as `Host`.
+
+### Update a source deployment
+
+1. On the deployment host, locate the existing AI Vision checkout using the
+   original source blueprint's `sourceRoot` and `AIVISION_MONOREPO`. Run
+   `git status --short --branch` and `git rev-parse HEAD` there. Confirm the
+   intended branch and upstream, save local work, and back up the instance's
+   databases before updating.
+2. For a clean checkout on a tracking branch, run `git pull --ff-only` and
+   record the new commit with `git rev-parse --short=8 HEAD`. If the checkout
+   is detached or has diverged, select the intended revision before continuing.
+3. Re-run the original `aiv cast -f <source-blueprint>` command with the same
+   namespace, workdir, datastore, and private configuration. A normal cast reuses
+   existing build artifacts. When compiled components or dependencies also need
+   rebuilding, first confirm that **both** source checkouts have no local edits
+   or unpushed commits to keep and that their configured remote branches point
+   to the revisions you intend to deploy. Repeating the cast with `--force`
+   resets both checkouts to those branches and rebuilds their artifacts.
+4. Run `aiv status` with the same blueprint and instance selectors. Open
+   **Help → Versions and updates** and compare the displayed commit with the
+   checkout you deployed. The updated source blueprint records it at startup.
 
 ### Native health probes
 

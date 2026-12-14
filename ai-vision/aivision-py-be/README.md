@@ -39,6 +39,16 @@ MySQL 探针使用现有驱动与连接配置创建独立连接，连接、读�
 
 Langfuse 扩展开通接口使用 `LANGFUSE_INTERNAL_AUTH_VALUE`、`LANGFUSE_INTERNAL_API_TIMEOUT`。这些变量只影响配置了该扩展接口的项目，不改变已有 Basic 查询凭证。
 
+观测密钥轮换后，如果上游 Key 删除和列表校验都无法确认旧 Key 已失效，后端保留持久化清理记录，
+`POST /api/v1/spaces/{space_id}/credentials/{credential_id}/regenerate` 返回业务码 `3023`
+而不是成功。运维可运行 `python manage.py retry_upstream_key_cleanup`（可用 `--limit` 限制批量）
+重试删除；上游 Key 列表确认旧公钥已不存在（包括没有 Key ID 的记录）时会清除记录。重试任务跳过仍被
+凭证或轨迹数据源引用的 Key，并在发送删除请求前持久化 `status=2`，防止恢复可能已删除的 Key。
+重试 Worker 使用五分钟租约，同一记录的未过期租约不可被第二个 Worker 领取；进程退出后可在租约过期时接管，
+原 Worker 的迟到结果不会覆盖接管结果。创建响应缺少 Key ID 时会按 public key 反查；仍无法解析时保留按公钥索引
+的清理记录，由重试任务稍后确认是否已不存在，或解析 ID 并删除。Key 列表响应缺少 `apiKeys`、条目格式无效或匹配项没有 ID 时视为撤销未确认，
+不会据此清除清理记录。未解决记录会刷新最后尝试时间并移到队尾，因此有界批量重试不会长期阻塞较新的待清理 Key。
+
 模型连接测试 `POST /api/v1/spaces/{space_id}/diagnose/model-connection/{uuid}/test`
 会同步等待 AgentLens 的单次模型 probe。该操作的上游 timeout 为 195 秒，给模型 probe
 的 180 秒 HTTP 阶段 timeout 留出转发余量；其他诊断代理请求保持 15 秒。HTTP 阶段 timeout

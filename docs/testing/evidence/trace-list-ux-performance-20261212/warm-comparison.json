@@ -1,0 +1,357 @@
+[
+  {
+    "phase": "mixed-paired",
+    "rounds": [
+      [
+        0,
+        "previous",
+        {
+          "n": 60,
+          "p50_ms": 32.422,
+          "p95_ms": 46.016
+        }
+      ],
+      [
+        0,
+        "current",
+        {
+          "n": 60,
+          "p50_ms": 32.786,
+          "p95_ms": 49.179
+        }
+      ],
+      [
+        1,
+        "current",
+        {
+          "n": 60,
+          "p50_ms": 46.009,
+          "p95_ms": 77.827
+        }
+      ],
+      [
+        1,
+        "previous",
+        {
+          "n": 60,
+          "p50_ms": 41.014,
+          "p95_ms": 64.138
+        }
+      ],
+      [
+        2,
+        "previous",
+        {
+          "n": 60,
+          "p50_ms": 40.456,
+          "p95_ms": 119.21
+        }
+      ],
+      [
+        2,
+        "current",
+        {
+          "n": 60,
+          "p50_ms": 39.193,
+          "p95_ms": 76.134
+        }
+      ],
+      [
+        3,
+        "current",
+        {
+          "n": 60,
+          "p50_ms": 40.397,
+          "p95_ms": 74.316
+        }
+      ],
+      [
+        3,
+        "previous",
+        {
+          "n": 60,
+          "p50_ms": 31.672,
+          "p95_ms": 42.629
+        }
+      ],
+      [
+        4,
+        "previous",
+        {
+          "n": 60,
+          "p50_ms": 35.725,
+          "p95_ms": 54.12
+        }
+      ],
+      [
+        4,
+        "current",
+        {
+          "n": 60,
+          "p50_ms": 37.199,
+          "p95_ms": 53.971
+        }
+      ],
+      [
+        5,
+        "current",
+        {
+          "n": 60,
+          "p50_ms": 37.739,
+          "p95_ms": 58.441
+        }
+      ],
+      [
+        5,
+        "previous",
+        {
+          "n": 60,
+          "p50_ms": 35.999,
+          "p95_ms": 54.857
+        }
+      ],
+      [
+        6,
+        "previous",
+        {
+          "n": 60,
+          "p50_ms": 37.395,
+          "p95_ms": 54.127
+        }
+      ],
+      [
+        6,
+        "current",
+        {
+          "n": 60,
+          "p50_ms": 36.009,
+          "p95_ms": 50.077
+        }
+      ],
+      [
+        7,
+        "current",
+        {
+          "n": 60,
+          "p50_ms": 34.575,
+          "p95_ms": 47.49
+        }
+      ],
+      [
+        7,
+        "previous",
+        {
+          "n": 60,
+          "p50_ms": 35.0,
+          "p95_ms": 49.456
+        }
+      ],
+      [
+        8,
+        "previous",
+        {
+          "n": 60,
+          "p50_ms": 33.404,
+          "p95_ms": 42.324
+        }
+      ],
+      [
+        8,
+        "current",
+        {
+          "n": 60,
+          "p50_ms": 32.907,
+          "p95_ms": 42.068
+        }
+      ],
+      [
+        9,
+        "current",
+        {
+          "n": 60,
+          "p50_ms": 34.442,
+          "p95_ms": 43.952
+        }
+      ],
+      [
+        9,
+        "previous",
+        {
+          "n": 60,
+          "p50_ms": 32.903,
+          "p95_ms": 55.281
+        }
+      ]
+    ],
+    "previous": {
+      "n": 600,
+      "p50_ms": 35.417,
+      "p95_ms": 58.922
+    },
+    "current": {
+      "n": 600,
+      "p50_ms": 36.918,
+      "p95_ms": 60.669
+    },
+    "requests": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 600,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 600,
+        "/api/v1/ai-vision/traces/read-model/page": 1200
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "warm-paired",
+    "case": "tags-odd-and-scene-batch",
+    "previous": {
+      "n": 100,
+      "p50_ms": 31.365,
+      "p95_ms": 35.308
+    },
+    "current": {
+      "n": 100,
+      "p50_ms": 31.933,
+      "p95_ms": 38.098
+    },
+    "median_paired_ms": 0.508,
+    "requests": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 200
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "warm-paired",
+    "case": "token-minimum-100-desc",
+    "previous": {
+      "n": 100,
+      "p50_ms": 31.262,
+      "p95_ms": 34.652
+    },
+    "current": {
+      "n": 100,
+      "p50_ms": 31.123,
+      "p95_ms": 35.407
+    },
+    "median_paired_ms": 0.055,
+    "requests": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 200
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "warm-paired",
+    "case": "ui-visible-combination",
+    "previous": {
+      "n": 100,
+      "p50_ms": 32.344,
+      "p95_ms": 35.951
+    },
+    "current": {
+      "n": 100,
+      "p50_ms": 32.62,
+      "p95_ms": 39.833
+    },
+    "median_paired_ms": 0.37,
+    "requests": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 200
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "warm-paired",
+    "case": "output-token-minimum-2",
+    "previous": {
+      "n": 100,
+      "p50_ms": 32.478,
+      "p95_ms": 35.596
+    },
+    "current": {
+      "n": 100,
+      "p50_ms": 31.759,
+      "p95_ms": 35.965
+    },
+    "median_paired_ms": 0.221,
+    "requests": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 200,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 200,
+        "/api/v1/ai-vision/traces/read-model/page": 200
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "warm-paired",
+    "case": "input-tail-group-1",
+    "previous": {
+      "n": 100,
+      "p50_ms": 30.017,
+      "p95_ms": 37.378
+    },
+    "current": {
+      "n": 100,
+      "p50_ms": 30.315,
+      "p95_ms": 39.567
+    },
+    "median_paired_ms": 0.36,
+    "requests": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 200,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 200
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "warm-paired",
+    "case": "any-observation-model-1",
+    "previous": {
+      "n": 100,
+      "p50_ms": 33.147,
+      "p95_ms": 47.926
+    },
+    "current": {
+      "n": 100,
+      "p50_ms": 33.053,
+      "p95_ms": 44.884
+    },
+    "median_paired_ms": 0.367,
+    "requests": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 200,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 200
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "warm-paired",
+    "case": "content-no-hit",
+    "previous": {
+      "n": 100,
+      "p50_ms": 34.026,
+      "p95_ms": 68.213
+    },
+    "current": {
+      "n": 100,
+      "p50_ms": 35.07,
+      "p95_ms": 66.761
+    },
+    "median_paired_ms": -0.221,
+    "requests": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 200,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 200
+      },
+      "worker": {}
+    }
+  }
+]

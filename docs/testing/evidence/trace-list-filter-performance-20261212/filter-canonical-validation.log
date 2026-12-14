@@ -1,0 +1,22 @@
+INFO 2026-12-12 01:09:53,747 cache [trace_id=- span_id=-] Cache signals connected for: ['AgentTypeConfig', 'DataSource', 'AgentDashboardPanel'] (initial version=0)
+environment-staging PASS 1050
+username-1 PASS 525
+tags-odd-and-scene-batch PASS 1050
+error-duration-desc PASS 280
+token-minimum-100-desc PASS 105
+indexed-conjunction PASS 280
+ui-env-user-filters PASS 525
+ui-visible-combination PASS 70
+restored-scene-filter PASS 1050
+restored-scene-full-combination PASS 70
+low-token-upper-bound-50 PASS 210
+name-like PASS 525
+input-token-minimum-50 PASS 315
+output-token-minimum-2 PASS 525
+name-like-result-no-hit PASS 0
+trace-id-keyword-name-order PASS 1
+input-tail-group-1 PASS 300
+output-special PASS 191
+any-observation-model-1 PASS 700
+content-no-hit PASS 0
+All 20 queries pass public summary_params/query_limits; independent fixture formulas agree with canonical filtering, global ordering and exact facets.

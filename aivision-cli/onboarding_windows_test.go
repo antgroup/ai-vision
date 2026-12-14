@@ -1,4 +1,4 @@
-//go:build windows && amd64 && !native_distribution && !windows_codex_connect
+//go:build windows && amd64 && !native_distribution
 
 package main
 
@@ -75,7 +75,7 @@ func TestWindowsMiniMaxOnboarding(t *testing.T) {
 		}
 		return out
 	}
-	for _, args := range [][]string{{"connect", "codex"}, {"agent", "status", "codex"}, {"connect", "claude-code"}} {
+	for _, args := range [][]string{{"connect", "claude-code"}, {"agent", "status", "claude-code"}} {
 		if out, err := invoke(args...); err == nil || !strings.Contains(out, "unavailable in the Windows remote client") {
 			t.Fatalf("stock CLI accepted unsupported Agent: %v, %s", err, out)
 		}

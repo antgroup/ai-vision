@@ -229,6 +229,7 @@ from .agentlens_proxy import (
     ModelConnectionReferencesView,
     DiagnoseDatasetDefaultSpecView,
     DiagnoseJobListView,
+    DiagnoseJobConfigurationView,
     DiagnoseJobDetailView,
     DiagnoseJobTriggerView,
     DiagnoseTaskListView,

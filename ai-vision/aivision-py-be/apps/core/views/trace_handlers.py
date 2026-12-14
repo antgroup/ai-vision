@@ -92,8 +92,13 @@ def handle_query_error(exc, method_label: str):
     if isinstance(exc, SpaceObservationCredentialDecryptionError):
         return read_credential_error_response()
     if isinstance(exc, TraceQueryServiceError):
+        if exc.code in (3039, 3040):
+            return Response({'code': exc.code, 'message': exc.message,
+                             'data': {**exc.details, **({'reason': exc.reason} if exc.reason else {})} or None},
+                            status=503 if exc.code == 3039 else 409,
+                            headers={'Retry-After': '2'} if exc.code == 3039 else None)
         if exc.code in (3036, 3037):
-            return Response({"code": exc.code, "message": exc.message, "data": None}, status=413 if exc.code == 3036 else 429,
+            return Response({"code": exc.code, "message": exc.message, "data": exc.details or None}, status=413 if exc.code == 3036 else 429,
                             headers={'Retry-After': '1'} if exc.code == 3037 else None)
         if exc.code == 3019:
             return Response(

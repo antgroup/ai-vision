@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 from django.test import SimpleTestCase, override_settings
 
-from apps.core.services.plugin_artifacts import latest_plugin, support_files
+from apps.core.services.plugin_artifacts import latest_plugin, market_display_fields, support_files
 
 
 class NativeOnboardingProviderTests(SimpleTestCase):
@@ -96,6 +96,37 @@ class NativeOnboardingProviderTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'https://aivision.example', response.content)
         self.assertNotIn("X-AIV-Installer-Format", response)
+
+    def test_saved_codex_guide_follows_windows_artifact_and_installer_availability(self):
+        guide = {"schema": "v2", "plugin_key": "codex", "sections": []}
+
+        def available():
+            fields = market_display_fields("ALL", guide, None)
+            self.assertEqual(fields["display_scope"], "ALL")
+            self.assertNotIn("windows_cli_install", guide)
+            return fields["config_guide"]["windows_cli_install"]
+
+        plugin = self.root / "dist/codex"
+        version = "0.3.18"
+        name = f"cdxhooks-{version}-windows-x64.exe"
+        hook = plugin / version / name
+        hook.parent.mkdir(parents=True)
+        content = b"windows-hook-fixture"
+        hook.write_bytes(content)
+        (plugin / "latest.json").write_text(json.dumps({"version": version, "downloads": [{
+            "label": "Windows x64", "platform": "windows", "arch": "x64", "filename": name,
+            "target_filename": "cdxhooks.exe", "sha256": hashlib.sha256(content).hexdigest(),
+        }]}))
+
+        self.assertFalse(available())
+        (self.root / "scripts/native_config.py").touch()
+        (self.root / "scripts/hook_runtime.py").touch()
+        self.assertTrue(available())
+        hook.unlink()
+        self.assertFalse(available())
+        hook.write_bytes(content)
+        self.bundle()
+        self.assertFalse(available())
 
     def test_native_legacy_python_endpoint_returns_actionable_error(self):
         self.bundle()

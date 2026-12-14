@@ -5,14 +5,17 @@ import { VerificationSection } from "./VerificationSection"
 
 interface Props {
   section: GuideSection
+  platformLabels?: Record<string, string>
 }
 
-export function SectionRenderer({ section }: Props) {
+export function SectionRenderer({ section, platformLabels }: Props) {
   switch (section.type) {
     case "prerequisites":
       return <PrerequisitesSection section={section} />
     case "setup_steps":
-      return <SetupStepsSection section={section} />
+      return (
+        <SetupStepsSection section={section} platformLabels={platformLabels} />
+      )
     case "verification":
       return <VerificationSection section={section} />
     default:

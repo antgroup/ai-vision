@@ -65,7 +65,9 @@ class DockerPlatformContractTests(unittest.TestCase):
                         output = 'sha256:' + 'c' * 64
                     return subprocess.CompletedProcess(command, 0, output, '')
 
-                with (patch.object(platform.Smoke, 'run', side_effect=run),
+                # Docker is mocked; exercise the image check as a supported deployment host.
+                with (patch.object(platform.platform, 'system', return_value='Linux'),
+                      patch.object(platform.Smoke, 'run', side_effect=run),
                       patch.object(platform.Smoke, 'cleanup', return_value=[]),
                       patch.object(platform, 'build_candidate') as build,
                       patch.object(platform, 'remove_candidate') as remove,
@@ -85,6 +87,19 @@ class DockerPlatformContractTests(unittest.TestCase):
                     self.assertEqual(summary['running_signoz'], {'ref': mirror, 'image_id': image_id})
                 build.assert_not_called()
                 remove.assert_not_called()
+
+    def test_docker_deployment_rejects_windows_before_starting_docker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'out'
+            with (patch.object(platform.platform, 'system', return_value='Windows'),
+                  patch.object(platform.Smoke, 'run') as run,
+                  redirect_stdout(io.StringIO())):
+                code = platform.main(['--repo', str(ROOT), '--out', str(out)])
+            self.assertEqual(code, 1)
+            summary = json.loads((out / 'summary.json').read_text(encoding='utf-8'))
+            self.assertEqual(summary['error']['message'],
+                             'Docker platform deployment is supported here only on Linux/macOS')
+            run.assert_not_called()
 
     def test_every_onboarding_bootstrap_is_available_in_candidate_backend(self):
         source = yaml.safe_load((ROOT/'deploy/blueprints/aivision.yaml').read_text(encoding='utf-8'))

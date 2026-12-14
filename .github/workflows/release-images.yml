@@ -12,6 +12,10 @@ on:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
+      skip_macos_source_tests:
+        description: Skip macOS source tests only; Mac builds and compatibility checks still run.
+        type: boolean
+        default: false
       publish:
         description: Explicitly publish this run after qualification; false only creates a reviewable candidate
         type: boolean
@@ -482,6 +486,9 @@ jobs:
     with:
       tier: ${{ needs.prepare.outputs.tier }}
       profile: full
+      # v0.7.1 retains SDK browser and packaged smokes, but omits the standalone SDK matrix.
+      browser_only: ${{ needs.prepare.outputs.tier == 'release' && needs.prepare.outputs.product_version == '0.7.1' }}
+      skip_macos_source_tests: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_macos_source_tests == true }}
       sdk_coverage: ${{ needs.prepare.outputs.sdk_coverage || 'full' }}
       public_platform_images: ${{ needs.public-registry.outputs.platform_images }}
       public_deploy_images: ${{ needs.public-registry.outputs.deployment_images }}

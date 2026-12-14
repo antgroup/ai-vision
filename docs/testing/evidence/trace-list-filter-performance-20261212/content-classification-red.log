@@ -1,0 +1,59 @@
+--- FAIL: TestPreparedContentClassificationUsesPredicateFields (0.00s)
+    --- FAIL: TestPreparedContentClassificationUsesPredicateFields/input_Tokens (0.00s)
+        trace_list_prepared_test.go:374:
+                Error Trace:	/Users/zhl/.codex/worktrees/issue299-signoz/signoz/pkg/modules/aivision/trace_list_prepared_test.go:374
+                Error:      	Not equal:
+                                expected: false
+                                actual  : true
+                Test:       	TestPreparedContentClassificationUsesPredicateFields/input_Tokens
+    --- FAIL: TestPreparedContentClassificationUsesPredicateFields/output_Tokens (0.00s)
+        trace_list_prepared_test.go:374:
+                Error Trace:	/Users/zhl/.codex/worktrees/issue299-signoz/signoz/pkg/modules/aivision/trace_list_prepared_test.go:374
+                Error:      	Not equal:
+                                expected: false
+                                actual  : true
+                Test:       	TestPreparedContentClassificationUsesPredicateFields/output_Tokens
+    --- FAIL: TestPreparedContentClassificationUsesPredicateFields/name_value_resembles_content (0.00s)
+        trace_list_prepared_test.go:374:
+                Error Trace:	/Users/zhl/.codex/worktrees/issue299-signoz/signoz/pkg/modules/aivision/trace_list_prepared_test.go:374
+                Error:      	Not equal:
+                                expected: false
+                                actual  : true
+                Test:       	TestPreparedContentClassificationUsesPredicateFields/name_value_resembles_content
+    --- FAIL: TestPreparedContentClassificationUsesPredicateFields/Trace_ID_search (0.00s)
+        trace_list_prepared_test.go:374:
+                Error Trace:	/Users/zhl/.codex/worktrees/issue299-signoz/signoz/pkg/modules/aivision/trace_list_prepared_test.go:374
+                Error:      	Not equal:
+                                expected: false
+                                actual  : true
+                Test:       	TestPreparedContentClassificationUsesPredicateFields/Trace_ID_search
+    --- FAIL: TestPreparedContentClassificationUsesPredicateFields/default_Trace_ID_search (0.00s)
+        trace_list_prepared_test.go:374:
+                Error Trace:	/Users/zhl/.codex/worktrees/issue299-signoz/signoz/pkg/modules/aivision/trace_list_prepared_test.go:374
+                Error:      	Not equal:
+                                expected: false
+                                actual  : true
+                Test:       	TestPreparedContentClassificationUsesPredicateFields/default_Trace_ID_search
+    --- FAIL: TestPreparedContentClassificationUsesPredicateFields/any_observation_metadata (0.00s)
+        trace_list_prepared_test.go:374:
+                Error Trace:	/Users/zhl/.codex/worktrees/issue299-signoz/signoz/pkg/modules/aivision/trace_list_prepared_test.go:374
+                Error:      	Not equal:
+                                expected: false
+                                actual  : true
+                Test:       	TestPreparedContentClassificationUsesPredicateFields/any_observation_metadata
+    --- FAIL: TestPreparedContentClassificationUsesPredicateFields/preview_field (0.00s)
+        trace_list_prepared_test.go:374:
+                Error Trace:	/Users/zhl/.codex/worktrees/issue299-signoz/signoz/pkg/modules/aivision/trace_list_prepared_test.go:374
+                Error:      	Not equal:
+                                expected: true
+                                actual  : false
+                Test:       	TestPreparedContentClassificationUsesPredicateFields/preview_field
+--- FAIL: TestPreparedMetadataFilterReusesProjectionWithoutCompleteContent (0.00s)
+    trace_list_prepared_test.go:398:
+            Error Trace:	/Users/zhl/.codex/worktrees/issue299-signoz/signoz/pkg/modules/aivision/trace_list_prepared_test.go:398
+            Error:      	Received unexpected error:
+                            Query: could not match actual sql: "SELECT OCTET_LENGTH(p.content_json_v1)+OCTET_LENGTH(p.preview_json)+100 FROM `test_trace_projections` p JOIN `test_trace_sources` s ON s.org_id=p.org_id AND s.space_id=p.space_id AND s.trace_id=p.trace_id WHERE p.org_id=? AND p.space_id=? AND p.trace_id=? AND p.source_revision=? AND p.projection_context=? AND p.semantics_version=1 AND s.source_revision=p.source_revision AND s.dirty=FALSE AND s.scope_valid=TRUE AND BINARY s.user_id=BINARY ? AND BINARY s.agent_product=BINARY ? AND s.min_timestamp>=? AND s.max_timestamp<?" with expected regexp "SELECT OCTET_LENGTH\(p.metadata_json_v1\)"
+            Test:       	TestPreparedMetadataFilterReusesProjectionWithoutCompleteContent
+FAIL
+FAIL	github.com/SigNoz/signoz/pkg/modules/aivision	0.600s
+FAIL

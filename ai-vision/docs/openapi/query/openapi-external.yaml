@@ -341,8 +341,20 @@ paths:
     post:
       summary: List traces
       description: |
-        Paginated trace listing with filters. Supports optional inline
-        enrichment of I/O and provider-supported usage data via query parameters.
+        In native automatic mode, ordinary pages contain summaries and bounded
+        IO previews. Use Trace detail for full content. Explicit `?io=true`
+        adds a separate IO read for up to 50 items after the page is ready.
+
+        When the index cannot answer a search, the service may prepare it in
+        the background. On HTTP 503 with code 3039, wait at least Retry-After
+        seconds and repeat the same POST with the original predicates, paging
+        and ordering. Set both from and to to the returned data.from and data.to
+        (epoch milliseconds), especially if either was omitted. Keep these bounds
+        throughout the search. Do not submit query_id in place of the filters.
+        For example, retry {"env":"Default"} as
+        {"env":"Default","from":1790980000000,"to":1790990000000}
+        for the example 503 below. Use a bounded retry budget. HTTP 409 with
+        code 3040 ends preparation without a partial page.
       operationId: listTraces
       parameters:
         - $ref: "#/components/parameters/SpaceId"
@@ -376,14 +388,21 @@ paths:
                   default: 1
                 limit:
                   type: integer
-                  default: 20
-                  maximum: 100
+                  minimum: 1
+                  maximum: 200
+                  description: Native summary pages default to 50 rows. Langfuse defaults to 20 and has its own provider limits.
                 from:
-                  type: string
-                  description: Start time (ISO 8601 or Unix milliseconds).
+                  oneOf:
+                    - type: string
+                    - type: integer
+                      format: int64
+                  description: Inclusive start time (ISO 8601 or Unix milliseconds).
                 to:
-                  type: string
-                  description: End time (ISO 8601 or Unix milliseconds).
+                  oneOf:
+                    - type: string
+                    - type: integer
+                      format: int64
+                  description: Exclusive end time (ISO 8601 or Unix milliseconds).
                 orderBy:
                   type: string
                   description: "Sort field and direction, e.g. `start_time_unix_nano desc`."
@@ -437,12 +456,56 @@ paths:
                     properties:
                       data:
                         $ref: "#/components/schemas/TraceListResponse"
+        "400":
+          description: |
+            Invalid request. Code 3041 (preparation_range_limit) requires a
+            range of 31 days or less for background preparation. Reduce the
+            range before retrying. Indexed pages retain the configured range.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Preparation failed (3040). Inspect data.reason and stop automatic retries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: 3040
+                message: Trace summaries could not be prepared
+                data: { reason: preparation_expired }
         "429":
-          $ref: "#/components/responses/TooManyRequests"
+          description: Admission busy (3037) or credential rate limit (4029). Keep any frozen bounds.
+          headers:
+            Retry-After:
+              description: Minimum wait in seconds before another attempt.
+              schema: { type: integer, example: 1 }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Only code 3039 indicates a pending preparation. Reuse the returned time bounds.
+          headers:
+            Retry-After:
+              description: Minimum wait in seconds before polling the same search.
+              schema: { type: integer, example: 2 }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: 3039
+                message: Trace summaries are being prepared
+                data:
+                  from: 1790980000000
+                  to: 1790990000000
+                  reason: preparing
 
   /spaces/{space_id}/agents/{agent_product}/trace/{trace_id}/detail:
     get:
@@ -1232,6 +1295,14 @@ components:
         span_count:
           type: integer
           nullable: true
+        ioPreview:
+          type: object
+          description: Native list preview. A match can occur beyond the displayed content.
+          properties:
+            input: { type: string, nullable: true, maxLength: 1024 }
+            output: { type: string, nullable: true, maxLength: 1024 }
+            inputTruncated: { type: boolean }
+            outputTruncated: { type: boolean }
         input:
           type: string
           nullable: true

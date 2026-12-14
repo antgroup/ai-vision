@@ -3,6 +3,10 @@ name: Diagnostic orchestration contracts
 on:
   workflow_call:
     inputs:
+      skip_macos_source_tests:
+        description: Skip macOS source tests only; Mac builds and compatibility checks still run.
+        type: boolean
+        default: false
       public_platform_images:
         description: Pinned public candidate images from the current release attempt
         type: string
@@ -70,7 +74,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        os: ${{ fromJSON(inputs.tier == 'release' && '["ubuntu-24.04","macos-26","windows-2025"]' || '["ubuntu-24.04"]') }}
+        os: ${{ fromJSON(inputs.tier == 'release' && (inputs.skip_macos_source_tests == true && '["ubuntu-24.04","windows-2025"]' || '["ubuntu-24.04","macos-26","windows-2025"]') || '["ubuntu-24.04"]') }}
     concurrency:
       group: >-
         ${{ matrix.os == 'macos-26' && 'aivision-release-macos-arm64' ||
@@ -101,7 +105,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        os: ${{ fromJSON(inputs.tier == 'release' && '["ubuntu-24.04","macos-26"]' || '["ubuntu-24.04"]') }}
+        os: ${{ fromJSON(inputs.tier == 'release' && (inputs.skip_macos_source_tests == true && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-26"]') || '["ubuntu-24.04"]') }}
     concurrency:
       group: >-
         ${{ matrix.os == 'macos-26' && 'aivision-release-macos-arm64' ||

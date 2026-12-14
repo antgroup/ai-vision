@@ -8,6 +8,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -93,7 +94,13 @@ def token_for(config_path: Path) -> tuple[dict, dict]:
         if token["endpoint"].rstrip("/") != config["endpoint"].rstrip("/"):
             raise ValueError("Ingest endpoint changed; reinstall to update configuration")
         token["valid_until"] = now + int(token["expires_in"])
-        write_private(cache_path, json.dumps(token))
+        if os.name == 'nt' and config.get('agent') == 'codex':
+            # Use the helper installed beside this launcher, independent of Python's module search path.
+            helper = runpy.run_path(str(Path(__file__).with_name('native_config.py')))
+            store = helper['WindowsCredentialStore'](cache_path.parent)
+            store.atomic_write(cache_path, json.dumps(token).encode('utf-8'))
+        else:
+            write_private(cache_path, json.dumps(token))
         return config, token
     except Exception:
         if cached.get("valid_until", 0) > now:

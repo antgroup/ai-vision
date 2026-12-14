@@ -183,8 +183,10 @@ def build_projection(snapshot, *, space_id, prices):
     return payload
 
 
-def _snapshot_chunk(client, space_id, identifiers):
+def _snapshot_chunk(client, space_id, identifiers, *, recover=True):
     if client.__dict__.get("_projection_batch_sources") is False:
+        if not recover:
+            return []
         return [_recover_source(client, space_id, identifier,
                 client.get(PATH + "/snapshot", params={"space_id": str(space_id), "trace_id": identifier}))
                 for identifier in identifiers]
@@ -195,9 +197,11 @@ def _snapshot_chunk(client, space_id, identifiers):
         if exc.code != 3019:
             raise
         client._projection_batch_sources = False
-        return _snapshot_chunk(client, space_id, identifiers)
+        return _snapshot_chunk(client, space_id, identifiers, recover=recover)
     if response.get("supported") is False:
         if response.get("reason") == "source_batch_payload_limit":
+            if not recover:
+                return []
             if len(identifiers) > 1:
                 middle = len(identifiers) // 2
                 return _snapshot_chunk(client, space_id, identifiers[:middle]) + _snapshot_chunk(client, space_id, identifiers[middle:])
@@ -210,6 +214,9 @@ def _snapshot_chunk(client, space_id, identifiers):
         raise TraceQueryServiceError("Invalid source snapshot batch", 3035)
     if any(not isinstance(item, dict) or item.get("trace_id") != identifier for item, identifier in zip(data, identifiers)):
         raise TraceQueryServiceError("Snapshot batch belongs to another Trace", 3035)
+    if not recover:
+        # Never attach a paged giant source to a speculative list batch.
+        return data
     return [_recover_source(client, space_id, identifier, item) for identifier, item in zip(identifiers, data)]
 
 

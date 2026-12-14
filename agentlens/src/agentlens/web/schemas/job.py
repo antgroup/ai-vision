@@ -1,10 +1,12 @@
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, with_config
+from typing_extensions import TypedDict
 
 from agentlens.domain.enums import JobStatus, JobTriggerType
 from agentlens.domain.job import SAVE_BADCASE_ONLY, effective_job_spec
 from agentlens.web.schemas.common import LocalDateTime, ResourceScopeCreate
+from agentlens.web.schemas.dataset import DatasetOut
 
 
 def _validate_job_spec(value: dict[str, Any]) -> dict[str, Any]:
@@ -50,6 +52,27 @@ class JobUpdate(BaseModel):
         return _validate_job_spec(value)
 
 
+@with_config(ConfigDict(extra="forbid"))
+class DatasetScanChanges(TypedDict, total=False):
+    limit: Annotated[int, Field(strict=True, gt=0)]
+    time_range: Annotated[str, Field(pattern=r"^[1-9][0-9]*[mhd]$")]
+    time_offset: Annotated[str, Field(pattern=r"^[1-9][0-9]*[mhd]$")]
+    where: str
+
+
+class JobConfigurationUpdate(JobUpdate):
+    model_config = ConfigDict(extra="forbid")
+    dataset_uuid: str = Field(min_length=1)
+    dataset_query: DatasetScanChanges
+
+    @field_validator("name", "description", "trigger_type", "status", "diagnoser_uuids")
+    @classmethod
+    def require_non_null_if_set(cls, value: Any) -> Any:
+        if value is None:
+            raise ValueError("field cannot be null")
+        return value
+
+
 class JobOut(BaseModel):
     uuid: str
     space_uuid: str
@@ -70,3 +93,8 @@ class JobOut(BaseModel):
 
 class JobTriggerResponse(BaseModel):
     task_uuid: str
+
+
+class JobConfigurationOut(BaseModel):
+    job: JobOut
+    dataset: DatasetOut

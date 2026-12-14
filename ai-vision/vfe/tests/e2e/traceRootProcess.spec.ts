@@ -319,9 +319,18 @@ for (const [width, theme] of [
     )
     await page.locator("[data-return-trace]").click()
     await expect(root).toBeVisible()
-    // Source selector survives tab and call-detail round trips.
-    const select = root.getByTestId("trace-user-input").locator("select")
-    await select.selectOption(complexSpan.span_id)
+    // Input record selection survives tab and call-detail round trips.
+    const userInput = root.getByTestId("trace-user-input")
+    const recordDisclosure = userInput.locator(
+      "[data-user-input-record] > summary"
+    )
+    const recordPicker = userInput.getByLabel(text("traceUserInput.source"), {
+      exact: true,
+    })
+    await expect(recordPicker).toBeHidden()
+    await recordDisclosure.click()
+    await expect(recordPicker).toBeVisible()
+    await recordPicker.selectOption(complexSpan.span_id)
     await root
       .getByRole("button", {
         name: text("traceProcess.viewMessage"),
@@ -374,7 +383,7 @@ for (const [width, theme] of [
     await page
       .getByRole("button", { name: text("traceLabels.preview"), exact: true })
       .click()
-    await expect(select).toHaveValue(complexSpan.span_id)
+    await expect(recordPicker).toHaveValue(complexSpan.span_id)
     await page
       .getByRole("button", { name: text("traceProcess.tab"), exact: true })
       .click()

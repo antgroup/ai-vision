@@ -112,7 +112,9 @@ def _mime_content_type(mime: str) -> str | None:
 
 
 def _media_scan_limit() -> TraceQueryServiceError:
-    return TraceQueryServiceError("Trace content exceeds the inspection limit; narrow the time range", 3036)
+    return TraceQueryServiceError("Trace content exceeds the inspection limit; narrow the time range",
+                                  3036, reason="content_inspection_limit",
+                                  details={"reason": "content_inspection_limit"})
 
 
 def _decode_envelope(value: Any, *, require_complete: bool = False, decode_scalars: bool = False) -> Any:

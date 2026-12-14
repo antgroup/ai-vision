@@ -108,7 +108,8 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./traceContentFilter.ts": "agents/traces/traceContentFilter.ts",
     "./TraceContentPicker": "agents/traces/TraceContentPicker.tsx",
     "./traceContentIcons": "components/traces/shared/traceContentIcons.ts",
-    "@/components/traces/shared/traceContentIcons": "components/traces/shared/traceContentIcons.ts",
+    "@/components/traces/shared/traceContentIcons":
+      "components/traces/shared/traceContentIcons.ts",
     "@/components/traces/shared/TraceContentMarker":
       "components/traces/shared/TraceContentMarker.tsx",
     "./traceContent": "components/traces-otel/traceContent.ts",
@@ -332,6 +333,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/agents/traces/TracePagination": "agents/traces/TracePagination.tsx",
     "@/agents/traces/traceListThresholds":
       "agents/traces/traceListThresholds.ts",
+    "@/agents/traces/tracePreparation": "agents/traces/tracePreparation.ts",
     "./traceListThresholds": "agents/traces/traceListThresholds.ts",
     "./traceToolbarStyles": "agents/traces/traceToolbarStyles.ts",
     "@/components/traces/shared/traceMediaOutput":

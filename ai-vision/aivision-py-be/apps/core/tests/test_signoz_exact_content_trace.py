@@ -258,7 +258,8 @@ class ExactContentTraceTests(SimpleTestCase):
                 method(invalid)
         self.client.get.assert_not_called()
 
-    def test_broad_any_keeps_visible_mcp_matches_for_viewers(self):
+    @override_settings(AIVISION_QUERY_MODE="raw")
+    def test_broad_raw_any_keeps_visible_mcp_matches_for_viewers(self):
         self.detail["spans"][0]["attributes"]["agentic.tool.type"] = "mcp"
         window = NativeTraceWindow([self.detail], project_id=self.space.uuid)
         query = replace(
@@ -349,13 +350,17 @@ class ExactContentTraceTests(SimpleTestCase):
         self.assertEqual(self.client.get.call_count, 2)
         self.assertTrue(all("filters" not in call.kwargs["params"] for call in self.client.get.call_args_list))
 
-    def test_partial_id_search_keeps_window_and_unfiltered_lookup_keeps_default_pipeline(self):
-        with patch.object(self.provider, "_query_traces_legacy") as legacy, patch(
-            "apps.core.trace_query.signoz.read_model.query_read_model", return_value=({"meta": {}}, {}),
-        ) as projection:
+    @override_settings(AIVISION_QUERY_MODE="auto")
+    def test_partial_id_requires_preparation_and_unfiltered_lookup_keeps_default_pipeline(self):
+        with patch.object(self.provider, "_query_traces_legacy", side_effect=AssertionError("raw scan")), patch(
+            "apps.core.trace_query.signoz.list_preparation.query_prepared_list", return_value={"meta": {}},
+        ) as prepared:
             self.provider.query_traces(self.query(keyword=self.trace_id[:12]))
-            legacy.assert_called_once()
-            projection.assert_not_called()
-            self.provider.query_traces(self.query(content_types="", content_direction="any"))
-            projection.assert_called_once()
+            prepared.assert_called_once()
+            self.assertEqual(prepared.call_args.args[1].query_params["content_types"], "pdf")
+            with patch("apps.core.trace_query.signoz.read_model.query_read_model",
+                       return_value=({"meta": {}}, {})) as projection:
+                self.provider.query_traces(self.query(content_types="", content_direction="any"))
+                projection.assert_called_once()
+            prepared.assert_called_once()
         self.client.get.assert_not_called()

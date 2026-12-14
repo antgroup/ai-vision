@@ -65,6 +65,36 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(original.read_bytes(), b'{"untouched": true}\n')
             self.assertFalse(new.exists())
 
+    def test_failed_confirmation_skips_unchanged_nonreplaceable_host_config(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            host = (root / 'config.toml').resolve()
+            ingest = root / 'ingest.json'
+            token = root / 'ingest-token.json'
+            hooks = root / 'hooks.json'
+            original = '[features]\nhooks = true\n'
+            host.write_bytes(original.encode())
+            ingest.write_bytes(b'original credential')
+            hooks.write_bytes(b'original hooks')
+
+            def writer(path, content, mode):
+                if path == host:
+                    raise PermissionError('host file cannot be replaced')
+                config.atomic_write(path, content, mode)
+
+            with self.assertRaisesRegex(RuntimeError, 'confirmation failed'):
+                with config.ConfigTransaction(atomic_writer=writer) as tx:
+                    tx.write(ingest, 'new credential', private=True)
+                    tx.write(token, 'new token', private=True)
+                    tx.watch(hooks)
+                    hooks.write_bytes(b'changed by host command')
+                    tx.write(host, original)
+                    raise RuntimeError('confirmation failed')
+            self.assertEqual(host.read_bytes(), original.encode())
+            self.assertEqual(ingest.read_bytes(), b'original credential')
+            self.assertEqual(hooks.read_bytes(), b'original hooks')
+            self.assertFalse(token.exists())
+
     def test_invalid_config_is_never_replaced(self):
         with tempfile.TemporaryDirectory() as temp:
             file=Path(temp)/'settings.json';file.write_text('{invalid')
@@ -81,6 +111,26 @@ class ConfigTests(unittest.TestCase):
 
 
 class InstallerTests(unittest.TestCase):
+    def test_windows_codex_finds_npm_shim_on_path_without_querying_appx(self):
+        with tempfile.TemporaryDirectory() as temp:
+            host = Path(temp) / 'codex.cmd'
+            host.touch()
+            with patch.dict(os.environ, {'PATH': temp}), patch.object(installer.subprocess, 'run') as run:
+                self.assertEqual(installer.windows_codex_host(), host)
+            run.assert_not_called()
+
+    def test_windows_codex_finds_bundled_executable_for_registered_app(self):
+        with tempfile.TemporaryDirectory() as temp:
+            appx = Path(temp) / 'OpenAI.Codex package'
+            host = appx / 'app/resources/codex.exe'
+            host.parent.mkdir(parents=True)
+            host.touch()
+            with patch.dict(os.environ, {'PATH': '', 'SystemRoot': temp}), patch.object(
+                installer.subprocess, 'run', return_value=SimpleNamespace(stdout=f'{appx}\n'),
+            ) as run:
+                self.assertEqual(installer.windows_codex_host(), host)
+            self.assertIn('Get-AppxPackage -Name OpenAI.Codex', run.call_args.args[0][-1])
+
     @unittest.skipIf(os.name == 'nt', 'MiniMax Code Beta uses a POSIX launcher')
     def test_minimax_code_market_grant_installs_launcher_and_reuses_credential(self):
         agent_uuid = '5bdb516f-502f-4f76-914a-d8e7e44ced88'
@@ -300,6 +350,8 @@ class InstallerTests(unittest.TestCase):
                     if os.name == 'nt' else contextlib.nullcontext()
                 )
                 with (
+                    # This fixture uses a POSIX hook and an injected glibc error.
+                    patch.object(installer.platform, 'system', return_value='Linux'),
                     patch.object(installer, 'request_bytes', side_effect=request),
                     patch.object(installer.shutil, 'which', return_value='/bin/codex'),
                     patch.object(installer, 'run', return_value='hooks enabled true'),

@@ -5,9 +5,11 @@ import { resolve } from "node:path"
 import {
   guideFixture,
   guideSpace,
+  guideStart,
   type FixtureState,
 } from "./productGuide.fixtures"
 import { prepare } from "./traceLabs.fixtures"
+import { localVersionObservation } from "./version.fixtures"
 
 // The local API fixture intentionally has only Linux amd64 CLI and Personal assets.
 const assets = [
@@ -20,6 +22,8 @@ const assets = [
   "all-in-one-manifest.json",
   "aiv-all-in-one-linux-amd64.tar.gz",
 ]
+const guideDashboardQuery = `/api/v2/spaces/${guideSpace}/agent-products/langfuse/signoz/query`
+
 async function mockVersionUpdates(
   page: Page,
   notes = "Changes",
@@ -84,7 +88,10 @@ async function mockVersionUpdates(
   await page.route("**/api/**", async (route) => {
     const request = route.request()
     const { pathname, search, searchParams } = new URL(request.url())
-    if (request.method() !== "GET")
+    const method = request.method()
+    // The starting dashboard submits a read-only query before About opens.
+    const dashboardQuery = method === "POST" && pathname === guideDashboardQuery
+    if (method !== "GET" && !dashboardQuery)
       throw new Error("Unexpected write: " + pathname)
     if (pathname === "/api/v1/version") {
       await route.fulfill({ json: { code: 0, data: observation } })
@@ -105,7 +112,13 @@ async function mockVersionUpdates(
       })
       return
     }
-    const result = guideFixture(pathname, "GET", null, state, searchParams)
+    const result = guideFixture(
+      pathname,
+      method,
+      dashboardQuery ? request.postDataJSON() : null,
+      state,
+      searchParams
+    )
     await route.fulfill({ status: result.status, json: result.body })
   })
   return { catalogRequests, state }
@@ -148,6 +161,70 @@ test("the workbench update hint opens the target release without checking again"
   ).toBeVisible()
   expect(catalogRequests).toEqual(["?view=history"])
   expect(state.unexpected).toEqual([])
+})
+
+test("warm navigation to About waits for session recovery before reading checkout details", async ({
+  page,
+}) => {
+  await mockVersionUpdates(page)
+  let expired = false
+  let refreshes = 0
+  let finishRefresh!: () => void
+  const refreshGate = new Promise<void>((resolve) => {
+    finishRefresh = resolve
+  })
+  const checkoutReads: boolean[] = []
+  await page.route("**/api/v1/auth/me", (route) =>
+    expired ? route.fulfill({ status: 401 }) : route.fallback()
+  )
+  await page.route("**/api/v1/auth/refresh", async (route) => {
+    refreshes++
+    await refreshGate
+    expired = false
+    await route.fulfill({ json: { code: 0 } })
+  })
+  await page.route("**/api/v1/version*", (route) => {
+    const privateView =
+      new URL(route.request().url()).searchParams.get("view") === "checkout"
+    if (privateView) checkoutReads.push(!expired)
+    const checkout =
+      privateView && !expired
+        ? { branch: "feature/issue#283", commit: "a".repeat(40) }
+        : {}
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: { ...localVersionObservation, source_checkout: checkout },
+      },
+    })
+  })
+  const dashboardQuery = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === guideDashboardQuery
+  )
+  await page.goto(guideStart)
+  expect((await dashboardQuery).ok()).toBe(true)
+  const dashboardDocument = await page.evaluateHandle(() => document)
+  await page.getByRole("button", { name: "Help", exact: true }).click()
+  expired = true
+  try {
+    await page.getByRole("menuitem", { name: /Versions and updates/ }).click()
+    await expect.poll(() => refreshes).toBe(1)
+    await expect(
+      page.getByText("Checking sign-in status", { exact: true })
+    ).toBeVisible()
+    expect(checkoutReads).toEqual([])
+  } finally {
+    finishRefresh()
+  }
+  await expect(page.getByText("Branch: feature/issue#283")).toBeVisible()
+  await expect(page.getByText("aaaaaaaa", { exact: true })).toBeVisible()
+  expect(
+    await page.evaluate((original) => original === document, dashboardDocument)
+  ).toBe(true)
+  expect(checkoutReads).toEqual([true])
+  expect(refreshes).toBe(1)
 })
 
 test("selecting a desktop release opens its notes at the top", async ({
