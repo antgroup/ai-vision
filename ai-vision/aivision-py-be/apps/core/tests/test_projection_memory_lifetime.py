@@ -89,6 +89,51 @@ class ProjectionMemoryLifetimeTests(SimpleTestCase):
         self.assertEqual(result['published'], 1)
         self.assert_slot_free()
 
+    def test_split_source_batches_are_published_before_loading_the_next_half(self):
+        owner = self
+
+        class SplitClient(Client):
+            def get(self, path, *, params):
+                if path.endswith('/batch-snapshot'):
+                    ids = json.loads(params['trace_ids'])
+                    if len(ids) > 1:
+                        return {'supported': False, 'reason': 'source_batch_payload_limit'}
+                    if ids == ['b']:
+                        owner.assertEqual(self.published, ['a'])
+                        owner.assertIsNone(self.sources[0]())
+                return super().get(path, params=params)
+
+        client = SplitClient(['a', 'b'])
+        self.assertEqual(projection.project_batch(client, space_id='space', prices=[])['published'], 2)
+        self.assertEqual(client.published, ['a', 'b'])
+        self.assert_slot_free()
+
+    def test_paged_recovery_never_retains_other_sources(self):
+        class MixedClient(Client):
+            def get(self, path, *, params):
+                result = super().get(path, params=params)
+                if path.endswith('/batch-snapshot'):
+                    for item in result['data']:
+                        if item['trace_id'] != 'a':
+                            trace_id = item['trace_id']
+                            item.clear()
+                            item.update(supported=False, reason='source_snapshot_payload_limit',
+                                        trace_id=trace_id)
+                return result
+
+        client = MixedClient(['a', 'b', 'c'])
+        paged = []
+        def read(_client, *, space_id, trace_id):
+            self.assert_slot_busy()
+            self.assertTrue(all(ref() is None for ref in client.sources + paged))
+            item = source(trace_id)
+            paged.append(weakref.ref(item))
+            return item
+        with patch('apps.core.trace_query.signoz.source_pages.read_source_pages', new=read):
+            self.assertEqual(projection.project_batch(client, space_id='space', prices=[])['published'], 3)
+        self.assertEqual(client.published, ['a', 'b', 'c'])
+        self.assert_slot_free()
+
     def test_generator_close_releases_admission(self):
         chunks = projection._bounded_snapshot_chunks(Client(['a']), 'space', ['a'])
         try:
@@ -192,6 +237,25 @@ class ProjectionEnvelopeMemoryTests(SimpleTestCase):
                     tracemalloc.stop()
                 self.assertEqual([p['trace_id'] for p in receipts], ['a', 'b'])
                 self.assertLess(peak, max_peak)
+
+    def test_ordinary_writes_leave_encoding_headroom_and_allow_large_singletons(self):
+        client = Client(['a', 'b', 'c', 'd'])
+        batches = []
+        def build(snapshot, **kwargs):
+            n = 10 if snapshot['trace_id'] == 'd' else 3
+            return {'trace_id': snapshot['trace_id'], 'source_revision': 3, 'row': {'value': 'x' * (n << 20)}}
+
+        def publish(client, payloads, sizes):
+            batches.append(([p['trace_id'] for p in payloads], sum(sizes)))
+            return [{'supported': True, 'published': True, 'source_revision': 3} for _ in payloads]
+
+        with patch.object(projection, 'build_projection', new=build), \
+             patch.object(projection, '_publish_chunk', new=publish):
+            result = projection.project_batch(client, space_id='space', prices=[])
+        self.assertEqual(result['published'], 4)
+        self.assertEqual([ids for ids, _ in batches], [['a', 'b'], ['c'], ['d']])
+        self.assertLess(batches[0][1], 8 << 20)
+        self.assertGreater(batches[-1][1], 8 << 20)
 
     def test_exact_transport_envelope_limit_and_order(self):
         for difference, expected_batches in ((-1, 1), (0, 1), (1, 2)):

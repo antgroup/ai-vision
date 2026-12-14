@@ -1,6 +1,6 @@
 # Review Guidelines
 
-Use the applicable `AGENTS.md`, [contribution guide](CONTRIBUTING.md), and affected contracts. Reviewers and coding agents follow the same evidence standards. Approval and merge authority follow [GOVERNANCE.md](GOVERNANCE.md).
+Use the applicable `AGENTS.md`, [contribution guide](CONTRIBUTING.md), and affected contracts. Reviewers and coding agents follow the same evidence standards. Approval and merge authority follow [GOVERNANCE.md](GOVERNANCE.md). To find or scope work before a diff exists — a defect, a capability gap, documentation, verification, or an improvement — use the [finding contribution opportunities guide](docs/contributing/finding-opportunities.md) and bring the verified result back under this evidence standard.
 
 ## Establish the behavior
 

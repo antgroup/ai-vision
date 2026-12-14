@@ -1,0 +1,44 @@
+/Users/zhl/.codex/worktrees/e258/ai-vision/ai-vision/aivision-py-be/.venv/lib/python3.12/site-packages/django/db/backends/utils.py:98: RuntimeWarning: Accessing the database during app initialization is discouraged. To fix this warning, avoid executing queries in AppConfig.ready() or when your app modules are imported.
+  warnings.warn(self.APPS_NOT_READY_WARNING_MSG, category=RuntimeWarning)
+INFO 2026-12-12 00:41:33,120 cache [trace_id=- span_id=-] Cache signals connected for: ['AgentTypeConfig', 'DataSource', 'AgentDashboardPanel'] (initial version=0)
+Creating test database for alias 'default'...
+System check identified some issues:
+
+WARNINGS:
+?: (staticfiles.W004) The directory '/Users/zhl/.codex/worktrees/d072/ai-vision/ai-vision/aivision-py-be/static' in the STATICFILES_DIRS setting does not exist.
+core.Agent.api_key_id: (fields.W163) SQLite does not support comments on columns (db_comment).
+core.AgentTypeConfig.agent_product: (fields.W163) SQLite does not support comments on columns (db_comment).
+core.PlatformConfig: (models.W046) SQLite does not support comments on tables (db_table_comment).
+core.SpaceKey.key_alias: (fields.W163) SQLite does not support comments on columns (db_comment).
+
+System check identified 5 issues (0 silenced).
+/Users/zhl/.codex/worktrees/e258/ai-vision/ai-vision/aivision-py-be/.venv/lib/python3.12/site-packages/django/core/handlers/base.py:62: UserWarning: No directory at: /Users/zhl/.codex/worktrees/d072/ai-vision/ai-vision/aivision-py-be/staticfiles/
+  mw_instance = middleware(adapted_handler)
+.WARNING 2026-12-12 00:41:34,294 log [trace_id=- span_id=-] [user:-|space:96460b71-0417-4a6a-9122-673fde2288c6] Unauthorized: /openapi/v1/spaces/96460b71-0417-4a6a-9122-673fde2288c6/agents/ClaudeCode/sessions/list
+.WARNING 2026-12-12 00:41:34,298 log [trace_id=- span_id=-] [user:-|space:8a67e1f0-328f-432c-9b02-f28991afd686] Unauthorized: /openapi/v1/spaces/8a67e1f0-328f-432c-9b02-f28991afd686/agents/ClaudeCode/sessions/list
+.WARNING 2026-12-12 00:41:34,301 log [trace_id=- span_id=-] [user:-|space:7f29c945-c1c9-4384-b180-9a8dbae40373] Unauthorized: /openapi/v1/spaces/7f29c945-c1c9-4384-b180-9a8dbae40373/agents/ClaudeCode/sessions/list
+..WARNING 2026-12-12 00:41:34,311 log [trace_id=- span_id=-] [user:-|space:fe970ba8-7f38-47fd-a6ef-6418e2e982c3] Bad Request: /openapi/v1/spaces/fe970ba8-7f38-47fd-a6ef-6418e2e982c3/agents/ClaudeCode/sessions/list
+...WARNING 2026-12-12 00:41:34,318 log [trace_id=- span_id=-] [user:-|space:6760ef95-31cd-4048-8dce-30f991437d6f] Unauthorized: /openapi/v1/spaces/6760ef95-31cd-4048-8dce-30f991437d6f/agents/ClaudeCode/sessions/list
+.WARNING 2026-12-12 00:41:34,322 log [trace_id=- span_id=-] [user:-|space:90fa7405-4310-4f5d-aa3c-4cf6d0fefe9c] Forbidden: /openapi/v1/spaces/90fa7405-4310-4f5d-aa3c-4cf6d0fefe9c/agents/ClaudeCode/sessions/list
+WARNING 2026-12-12 00:41:34,323 log [trace_id=- span_id=-] [user:-|space:90fa7405-4310-4f5d-aa3c-4cf6d0fefe9c] Unauthorized: /openapi/v1/spaces/90fa7405-4310-4f5d-aa3c-4cf6d0fefe9c/agents/ClaudeCode/sessions/list
+...............INFO 2026-12-12 00:41:34,364 provider [trace_id=- span_id=-] Native trace detail snapshot advanced: spans=1 count=2 read=1
+.INFO 2026-12-12 00:41:34,366 provider [trace_id=- span_id=-] Native trace detail snapshot advanced: spans=1 count=2 read=1
+INFO 2026-12-12 00:41:34,367 provider [trace_id=- span_id=-] Native trace detail snapshot advanced: spans=1 count=2 read=2
+INFO 2026-12-12 00:41:34,368 provider [trace_id=- span_id=-] Native trace detail snapshot advanced: spans=1 count=2 read=1
+INFO 2026-12-12 00:41:34,369 provider [trace_id=- span_id=-] Native trace detail snapshot advanced: spans=1 count=2 read=1
+INFO 2026-12-12 00:41:34,370 provider [trace_id=- span_id=-] Native trace detail snapshot advanced: spans=1 count=2 read=1
+INFO 2026-12-12 00:41:34,371 provider [trace_id=- span_id=-] Native trace detail snapshot advanced: spans=1 count=2 read=1
+INFO 2026-12-12 00:41:34,372 provider [trace_id=- span_id=-] Native trace detail snapshot advanced: spans=1 count=2 read=1
+......INFO 2026-12-12 00:41:34,392 provider [trace_id=- span_id=-] Native trace detail snapshot advanced: spans=1 count=2 read=1
+...INFO 2026-12-12 00:41:34,504 provider [trace_id=- span_id=-] Native trace detail snapshot advanced: spans=2 count=3 read=1
+.........INFO 2026-12-12 00:41:34,733 provider [trace_id=- span_id=-] Native trace detail snapshot advanced: spans=4096 count=4097 read=1
+.INFO 2026-12-12 00:41:35,447 provider [trace_id=- span_id=-] Native trace detail snapshot advanced: spans=1 count=2 read=1
+INFO 2026-12-12 00:41:35,447 provider [trace_id=- span_id=-] Native trace detail snapshot advanced: spans=1 count=2 read=1
+INFO 2026-12-12 00:41:35,448 provider [trace_id=- span_id=-] Native trace detail snapshot advanced: spans=1 count=2 read=1
+............................................................
+----------------------------------------------------------------------
+Ran 104 tests in 1.780s
+
+OK
+Destroying test database for alias 'default'...
+Found 104 test(s).

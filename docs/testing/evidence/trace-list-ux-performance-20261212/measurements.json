@@ -1,0 +1,2912 @@
+[
+  {
+    "phase": "background-preparation",
+    "claimed": 43,
+    "published": 43,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 3.771,
+    "workerPeakRssMiB": 203.9
+  },
+  {
+    "page": 1,
+    "limit": 5,
+    "mode": "prepared_summary",
+    "rows": 5,
+    "total": 42,
+    "readBytes": 26767,
+    "responseBytes": 16620,
+    "seconds": 0.0271
+  },
+  {
+    "page": 1,
+    "limit": 20,
+    "mode": "prepared_summary",
+    "rows": 20,
+    "total": 42,
+    "readBytes": 78443,
+    "responseBytes": 59926,
+    "seconds": 0.0279
+  },
+  {
+    "page": 1,
+    "limit": 200,
+    "mode": "prepared_summary",
+    "rows": 42,
+    "total": 42,
+    "readBytes": 153202,
+    "responseBytes": 122515,
+    "seconds": 0.0382
+  },
+  {
+    "page": 2,
+    "limit": 20,
+    "mode": "prepared_summary",
+    "rows": 20,
+    "total": 42,
+    "readBytes": 72351,
+    "responseBytes": 58986,
+    "seconds": 0.0264
+  },
+  {
+    "phase": "background-preparation",
+    "claimed": 43,
+    "published": 43,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 2.455,
+    "workerPeakRssMiB": 199.5
+  },
+  {
+    "phase": "background-preparation",
+    "claimed": 43,
+    "published": 43,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 2.589,
+    "workerPeakRssMiB": 201.5
+  },
+  {
+    "phase": "background-preparation",
+    "claimed": 43,
+    "published": 43,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 2.555,
+    "workerPeakRssMiB": 197.9
+  },
+  {
+    "phase": "background-preparation",
+    "claimed": 43,
+    "published": 43,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 2.218,
+    "workerPeakRssMiB": 191.6
+  },
+  {
+    "phase": "background-preparation",
+    "claimed": 43,
+    "published": 43,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 2.443,
+    "workerPeakRssMiB": 204.9
+  },
+  {
+    "phase": "background-preparation",
+    "claimed": 192,
+    "published": 192,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 5.609,
+    "workerPeakRssMiB": 206.7
+  },
+  {
+    "phase": "optional-agent-and-frozen-default-window",
+    "unscopedTotal": 43,
+    "implicitContentMatches": 1
+  },
+  {
+    "phase": "background-preparation",
+    "claimed": 2143,
+    "published": 2143,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 33.005,
+    "workerPeakRssMiB": 197.6
+  },
+  {
+    "page": 1,
+    "limit": 5,
+    "mode": "prepared_summary",
+    "rows": 5,
+    "total": 2142,
+    "readBytes": 27094,
+    "responseBytes": 16973,
+    "seconds": 0.0503
+  },
+  {
+    "page": 1,
+    "limit": 20,
+    "mode": "prepared_summary",
+    "rows": 20,
+    "total": 2142,
+    "readBytes": 78770,
+    "responseBytes": 60279,
+    "seconds": 0.048
+  },
+  {
+    "page": 1,
+    "limit": 200,
+    "mode": "prepared_summary",
+    "rows": 200,
+    "total": 2142,
+    "readBytes": 728887,
+    "responseBytes": 591321,
+    "seconds": 0.0773
+  },
+  {
+    "phase": "background-indexing",
+    "published": 2143,
+    "seconds": 79.871,
+    "workerPeakRssMiB": 254.7
+  },
+  {
+    "page": 1,
+    "limit": 20,
+    "mode": "read_model",
+    "rows": 20,
+    "total": 2142,
+    "readBytes": 85049,
+    "responseBytes": 59091,
+    "seconds": 0.1191
+  },
+  {
+    "phase": "background-preparation",
+    "claimed": 2143,
+    "published": 2143,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 5.284,
+    "workerPeakRssMiB": 67.7
+  },
+  {
+    "phase": "steady-2-workers-indexed-and-prepared",
+    "requests": 600,
+    "success": 600,
+    "busy3037": 0,
+    "elapsedSeconds": 11.554,
+    "p50Seconds": 0.0377,
+    "p95Seconds": 0.0596,
+    "maxSeconds": 0.0762,
+    "foregroundPeakRssMiB": 67.2
+  },
+  {
+    "phase": "application-burst-8",
+    "requests": 40,
+    "success": 10,
+    "busy3037": 30,
+    "elapsedSeconds": 0.413,
+    "p50Seconds": 0.0484,
+    "p95Seconds": 0.1158,
+    "maxSeconds": 0.1158,
+    "foregroundPeakRssMiB": 67.2
+  },
+  {
+    "phase": "storage-burst-8",
+    "requests": 24,
+    "success": 6,
+    "busy3037": 18,
+    "elapsedSeconds": 0.114,
+    "p50Seconds": 0.0363,
+    "p95Seconds": 0.04,
+    "maxSeconds": 0.04,
+    "foregroundPeakRssMiB": 67.2
+  },
+  {
+    "phase": "after-overload",
+    "requests": 6,
+    "success": 6,
+    "busy3037": 0,
+    "elapsedSeconds": 0.123,
+    "p50Seconds": 0.0389,
+    "p95Seconds": 0.0536,
+    "maxSeconds": 0.0536,
+    "foregroundPeakRssMiB": 67.2
+  },
+  {
+    "phase": "filter-matrix-contract",
+    "extraTraces": 2100,
+    "baselineAdapterCommit": "9be8608de4fa2a76814ae6a5aa4402926c0548ad",
+    "baselineAdapterSha256": "9ea1ed9186655570c7d495de965dce1edf7876e6016772bdf18de40b92375570",
+    "comparisonScope": "Python read-model adapter only; both use the current SigNoz service, not an old deployment",
+    "fields": [
+      "trace_id",
+      "session_id",
+      "name",
+      "start_time_unix_nano",
+      "end_time_unix_nano",
+      "status_code",
+      "attributes.gen_ai.span.kind",
+      "attributes.gen_ai.request.model",
+      "attributes.gen_ai.usage.input_tokens",
+      "attributes.gen_ai.usage.output_tokens",
+      "attributes.gen_ai.usage.total_tokens",
+      "attributes.langfuse.trace.tags",
+      "environment",
+      "usage",
+      "reportedUsage",
+      "coverage",
+      "resource.attributes.ant.agent.env",
+      "span_count"
+    ],
+    "adapterPairsPerIndexedCase": 100,
+    "publicRequestsPerPageVariant": 30
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "environment-staging",
+    "mode": "read_model",
+    "count": 1050,
+    "firstRequestSeconds": 0.055374,
+    "firstCode": 0,
+    "firstUpstreamBytes": 81376,
+    "preparationCompletionSeconds": 0.0,
+    "workerSourceCalls": 0,
+    "coldSourceExpectation": "zero",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 1
+      },
+      "worker": {}
+    },
+    "foregroundPeakRssMiB": 67.2
+  },
+  {
+    "phase": "filter-adapter-comparison",
+    "filter": "environment-staging",
+    "mode": "read_model",
+    "count": 1050,
+    "baseline": {
+      "requests": 100,
+      "p50Seconds": 0.026172,
+      "p95Seconds": 0.03196,
+      "maxSeconds": 0.044272,
+      "upstreamMaxBytes": 81376,
+      "responseMaxBytes": 60364
+    },
+    "current": {
+      "requests": 100,
+      "p50Seconds": 0.026184,
+      "p95Seconds": 0.032585,
+      "maxSeconds": 0.047555,
+      "upstreamMaxBytes": 81376,
+      "responseMaxBytes": 60364
+    },
+    "p50DeltaSeconds": 1.2e-05,
+    "p95DeltaSeconds": 0.000625,
+    "medianPairedDeltaSeconds": -0.000141,
+    "p95Ratio": 1.0196
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "environment-staging",
+    "mode": "read_model",
+    "count": 1050,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.025294,
+    "p95Seconds": 0.030499,
+    "maxSeconds": 0.032709,
+    "upstreamMaxBytes": 20966,
+    "responseMaxBytes": 15915,
+    "foregroundPeakRssMiB": 71.1
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "environment-staging",
+    "mode": "read_model",
+    "count": 1050,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.025677,
+    "p95Seconds": 0.039703,
+    "maxSeconds": 0.04052,
+    "upstreamMaxBytes": 20966,
+    "responseMaxBytes": 15915,
+    "foregroundPeakRssMiB": 71.1
+  },
+  {
+    "phase": "filter-control",
+    "filter": "environment-staging",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.028209,
+      "p95Seconds": 0.043587,
+      "maxSeconds": 0.047205,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.027598,
+      "p95Seconds": 0.033552,
+      "maxSeconds": 0.03509,
+      "upstreamMaxBytes": 81376,
+      "responseMaxBytes": 60434
+    },
+    "medianPairedDeltaSeconds": -0.000361
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "environment-staging",
+    "mode": "read_model",
+    "count": 1050,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.027598,
+    "p95Seconds": 0.033552,
+    "maxSeconds": 0.03509,
+    "upstreamMaxBytes": 81376,
+    "responseMaxBytes": 60434,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "environment-staging",
+    "mode": "read_model",
+    "count": 1050,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.028239,
+    "p95Seconds": 0.035171,
+    "maxSeconds": 0.037012,
+    "upstreamMaxBytes": 81384,
+    "responseMaxBytes": 60442,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "environment-staging",
+    "mode": "read_model",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 368
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "username-1",
+    "mode": "read_model",
+    "count": 525,
+    "firstRequestSeconds": 0.073791,
+    "firstCode": 0,
+    "firstUpstreamBytes": 81336,
+    "preparationCompletionSeconds": 0.0,
+    "workerSourceCalls": 0,
+    "coldSourceExpectation": "zero",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 1
+      },
+      "worker": {}
+    },
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-adapter-comparison",
+    "filter": "username-1",
+    "mode": "read_model",
+    "count": 525,
+    "baseline": {
+      "requests": 100,
+      "p50Seconds": 0.02743,
+      "p95Seconds": 0.057146,
+      "maxSeconds": 0.075839,
+      "upstreamMaxBytes": 81336,
+      "responseMaxBytes": 60320
+    },
+    "current": {
+      "requests": 100,
+      "p50Seconds": 0.027329,
+      "p95Seconds": 0.052443,
+      "maxSeconds": 0.081493,
+      "upstreamMaxBytes": 81336,
+      "responseMaxBytes": 60320
+    },
+    "p50DeltaSeconds": -0.000101,
+    "p95DeltaSeconds": -0.004703,
+    "medianPairedDeltaSeconds": 0.000355,
+    "p95Ratio": 0.9177
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "username-1",
+    "mode": "read_model",
+    "count": 525,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.024897,
+    "p95Seconds": 0.033056,
+    "maxSeconds": 0.03316,
+    "upstreamMaxBytes": 20926,
+    "responseMaxBytes": 15871,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "username-1",
+    "mode": "read_model",
+    "count": 525,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.027935,
+    "p95Seconds": 0.039097,
+    "maxSeconds": 0.042048,
+    "upstreamMaxBytes": 20926,
+    "responseMaxBytes": 15871,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-control",
+    "filter": "username-1",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.024822,
+      "p95Seconds": 0.040723,
+      "maxSeconds": 0.048725,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.02551,
+      "p95Seconds": 0.032352,
+      "maxSeconds": 0.050278,
+      "upstreamMaxBytes": 81336,
+      "responseMaxBytes": 60390
+    },
+    "medianPairedDeltaSeconds": -0.000739
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "username-1",
+    "mode": "read_model",
+    "count": 525,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.02551,
+    "p95Seconds": 0.032352,
+    "maxSeconds": 0.050278,
+    "upstreamMaxBytes": 81336,
+    "responseMaxBytes": 60390,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "username-1",
+    "mode": "read_model",
+    "count": 525,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.024275,
+    "p95Seconds": 0.028547,
+    "maxSeconds": 0.030341,
+    "upstreamMaxBytes": 81344,
+    "responseMaxBytes": 60398,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "username-1",
+    "mode": "read_model",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 368
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "tags-odd-and-scene-batch",
+    "mode": "read_model",
+    "count": 1050,
+    "firstRequestSeconds": 0.063865,
+    "firstCode": 0,
+    "firstUpstreamBytes": 81376,
+    "preparationCompletionSeconds": 0.0,
+    "workerSourceCalls": 0,
+    "coldSourceExpectation": "zero",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 1
+      },
+      "worker": {}
+    },
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-adapter-comparison",
+    "filter": "tags-odd-and-scene-batch",
+    "mode": "read_model",
+    "count": 1050,
+    "baseline": {
+      "requests": 100,
+      "p50Seconds": 0.037908,
+      "p95Seconds": 0.056196,
+      "maxSeconds": 0.067866,
+      "upstreamMaxBytes": 81376,
+      "responseMaxBytes": 60364
+    },
+    "current": {
+      "requests": 100,
+      "p50Seconds": 0.037884,
+      "p95Seconds": 0.049068,
+      "maxSeconds": 0.060081,
+      "upstreamMaxBytes": 81376,
+      "responseMaxBytes": 60364
+    },
+    "p50DeltaSeconds": -2.4e-05,
+    "p95DeltaSeconds": -0.007128,
+    "medianPairedDeltaSeconds": -0.000161,
+    "p95Ratio": 0.8732
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "tags-odd-and-scene-batch",
+    "mode": "read_model",
+    "count": 1050,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.034189,
+    "p95Seconds": 0.040955,
+    "maxSeconds": 0.046477,
+    "upstreamMaxBytes": 20966,
+    "responseMaxBytes": 15915,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "tags-odd-and-scene-batch",
+    "mode": "read_model",
+    "count": 1050,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.032797,
+    "p95Seconds": 0.035326,
+    "maxSeconds": 0.035433,
+    "upstreamMaxBytes": 20966,
+    "responseMaxBytes": 15915,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-control",
+    "filter": "tags-odd-and-scene-batch",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.027871,
+      "p95Seconds": 0.037936,
+      "maxSeconds": 0.049201,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.034231,
+      "p95Seconds": 0.051733,
+      "maxSeconds": 0.055728,
+      "upstreamMaxBytes": 81376,
+      "responseMaxBytes": 60434
+    },
+    "medianPairedDeltaSeconds": 0.007557
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "tags-odd-and-scene-batch",
+    "mode": "read_model",
+    "count": 1050,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.034231,
+    "p95Seconds": 0.051733,
+    "maxSeconds": 0.055728,
+    "upstreamMaxBytes": 81376,
+    "responseMaxBytes": 60434,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "tags-odd-and-scene-batch",
+    "mode": "read_model",
+    "count": 1050,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.037177,
+    "p95Seconds": 0.055804,
+    "maxSeconds": 0.058507,
+    "upstreamMaxBytes": 81384,
+    "responseMaxBytes": 60442,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "tags-odd-and-scene-batch",
+    "mode": "read_model",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 368
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "error-duration-desc",
+    "mode": "read_model",
+    "count": 280,
+    "firstRequestSeconds": 0.055154,
+    "firstCode": 0,
+    "firstUpstreamBytes": 81446,
+    "preparationCompletionSeconds": 0.0,
+    "workerSourceCalls": 0,
+    "coldSourceExpectation": "zero",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 1
+      },
+      "worker": {}
+    },
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-adapter-comparison",
+    "filter": "error-duration-desc",
+    "mode": "read_model",
+    "count": 280,
+    "baseline": {
+      "requests": 100,
+      "p50Seconds": 0.022896,
+      "p95Seconds": 0.040633,
+      "maxSeconds": 0.110024,
+      "upstreamMaxBytes": 81446,
+      "responseMaxBytes": 60572
+    },
+    "current": {
+      "requests": 100,
+      "p50Seconds": 0.022999,
+      "p95Seconds": 0.035245,
+      "maxSeconds": 0.094934,
+      "upstreamMaxBytes": 81446,
+      "responseMaxBytes": 60572
+    },
+    "p50DeltaSeconds": 0.000103,
+    "p95DeltaSeconds": -0.005388,
+    "medianPairedDeltaSeconds": 0.000294,
+    "p95Ratio": 0.8674
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "error-duration-desc",
+    "mode": "read_model",
+    "count": 280,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.02025,
+    "p95Seconds": 0.030538,
+    "maxSeconds": 0.080653,
+    "upstreamMaxBytes": 21104,
+    "responseMaxBytes": 16178,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "error-duration-desc",
+    "mode": "read_model",
+    "count": 280,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.020129,
+    "p95Seconds": 0.025402,
+    "maxSeconds": 0.025635,
+    "upstreamMaxBytes": 21102,
+    "responseMaxBytes": 16175,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-control",
+    "filter": "error-duration-desc",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.030345,
+      "p95Seconds": 0.03943,
+      "maxSeconds": 0.060478,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.025217,
+      "p95Seconds": 0.035254,
+      "maxSeconds": 0.03672,
+      "upstreamMaxBytes": 81446,
+      "responseMaxBytes": 60642
+    },
+    "medianPairedDeltaSeconds": -0.004544
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "error-duration-desc",
+    "mode": "read_model",
+    "count": 280,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.025217,
+    "p95Seconds": 0.035254,
+    "maxSeconds": 0.03672,
+    "upstreamMaxBytes": 81446,
+    "responseMaxBytes": 60642,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "error-duration-desc",
+    "mode": "read_model",
+    "count": 280,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.026403,
+    "p95Seconds": 0.033726,
+    "maxSeconds": 0.043708,
+    "upstreamMaxBytes": 81446,
+    "responseMaxBytes": 60642,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "error-duration-desc",
+    "mode": "read_model",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 368
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "token-minimum-100-desc",
+    "mode": "read_model",
+    "count": 105,
+    "firstRequestSeconds": 0.202126,
+    "firstCode": 0,
+    "firstUpstreamBytes": 81509,
+    "preparationCompletionSeconds": 0.0,
+    "workerSourceCalls": 0,
+    "coldSourceExpectation": "zero",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 1
+      },
+      "worker": {}
+    },
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-adapter-comparison",
+    "filter": "token-minimum-100-desc",
+    "mode": "read_model",
+    "count": 105,
+    "baseline": {
+      "requests": 100,
+      "p50Seconds": 0.025772,
+      "p95Seconds": 0.031685,
+      "maxSeconds": 0.047225,
+      "upstreamMaxBytes": 81509,
+      "responseMaxBytes": 60514
+    },
+    "current": {
+      "requests": 100,
+      "p50Seconds": 0.025891,
+      "p95Seconds": 0.032599,
+      "maxSeconds": 0.04514,
+      "upstreamMaxBytes": 81509,
+      "responseMaxBytes": 60514
+    },
+    "p50DeltaSeconds": 0.000119,
+    "p95DeltaSeconds": 0.000914,
+    "medianPairedDeltaSeconds": 0.000274,
+    "p95Ratio": 1.0288
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "token-minimum-100-desc",
+    "mode": "read_model",
+    "count": 105,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.026607,
+    "p95Seconds": 0.030518,
+    "maxSeconds": 0.032006,
+    "upstreamMaxBytes": 20983,
+    "responseMaxBytes": 15973,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "token-minimum-100-desc",
+    "mode": "read_model",
+    "count": 105,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.021713,
+    "p95Seconds": 0.027045,
+    "maxSeconds": 0.028522,
+    "upstreamMaxBytes": 20991,
+    "responseMaxBytes": 15981,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-control",
+    "filter": "token-minimum-100-desc",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.030675,
+      "p95Seconds": 0.05079,
+      "maxSeconds": 0.051057,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.02878,
+      "p95Seconds": 0.056209,
+      "maxSeconds": 0.056407,
+      "upstreamMaxBytes": 81509,
+      "responseMaxBytes": 60584
+    },
+    "medianPairedDeltaSeconds": -0.000456
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "token-minimum-100-desc",
+    "mode": "read_model",
+    "count": 105,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.02878,
+    "p95Seconds": 0.056209,
+    "maxSeconds": 0.056407,
+    "upstreamMaxBytes": 81509,
+    "responseMaxBytes": 60584,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "token-minimum-100-desc",
+    "mode": "read_model",
+    "count": 105,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.025113,
+    "p95Seconds": 0.02805,
+    "maxSeconds": 0.028542,
+    "upstreamMaxBytes": 81509,
+    "responseMaxBytes": 60584,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "token-minimum-100-desc",
+    "mode": "read_model",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 368
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "indexed-conjunction",
+    "mode": "read_model",
+    "count": 280,
+    "firstRequestSeconds": 0.062891,
+    "firstCode": 0,
+    "firstUpstreamBytes": 81353,
+    "preparationCompletionSeconds": 0.0,
+    "workerSourceCalls": 0,
+    "coldSourceExpectation": "zero",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 1
+      },
+      "worker": {}
+    },
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-adapter-comparison",
+    "filter": "indexed-conjunction",
+    "mode": "read_model",
+    "count": 280,
+    "baseline": {
+      "requests": 100,
+      "p50Seconds": 0.029429,
+      "p95Seconds": 0.038825,
+      "maxSeconds": 0.046832,
+      "upstreamMaxBytes": 81353,
+      "responseMaxBytes": 60435
+    },
+    "current": {
+      "requests": 100,
+      "p50Seconds": 0.029697,
+      "p95Seconds": 0.036488,
+      "maxSeconds": 0.044772,
+      "upstreamMaxBytes": 81353,
+      "responseMaxBytes": 60435
+    },
+    "p50DeltaSeconds": 0.000268,
+    "p95DeltaSeconds": -0.002337,
+    "medianPairedDeltaSeconds": 0.00055,
+    "p95Ratio": 0.9398
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "indexed-conjunction",
+    "mode": "read_model",
+    "count": 280,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.026483,
+    "p95Seconds": 0.030184,
+    "maxSeconds": 0.031641,
+    "upstreamMaxBytes": 20934,
+    "responseMaxBytes": 15977,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "indexed-conjunction",
+    "mode": "read_model",
+    "count": 280,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.02771,
+    "p95Seconds": 0.03311,
+    "maxSeconds": 0.037559,
+    "upstreamMaxBytes": 20933,
+    "responseMaxBytes": 15978,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-control",
+    "filter": "indexed-conjunction",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.028661,
+      "p95Seconds": 0.058005,
+      "maxSeconds": 0.059918,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.03079,
+      "p95Seconds": 0.039946,
+      "maxSeconds": 0.049513,
+      "upstreamMaxBytes": 81353,
+      "responseMaxBytes": 60505
+    },
+    "medianPairedDeltaSeconds": 0.001759
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "indexed-conjunction",
+    "mode": "read_model",
+    "count": 280,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.03079,
+    "p95Seconds": 0.039946,
+    "maxSeconds": 0.049513,
+    "upstreamMaxBytes": 81353,
+    "responseMaxBytes": 60505,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "indexed-conjunction",
+    "mode": "read_model",
+    "count": 280,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.030883,
+    "p95Seconds": 0.042497,
+    "maxSeconds": 0.046947,
+    "upstreamMaxBytes": 81345,
+    "responseMaxBytes": 60497,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "indexed-conjunction",
+    "mode": "read_model",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 368
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "ui-env-user-filters",
+    "mode": "read_model",
+    "count": 525,
+    "firstRequestSeconds": 0.056007,
+    "firstCode": 0,
+    "firstUpstreamBytes": 81336,
+    "preparationCompletionSeconds": 0.0,
+    "workerSourceCalls": 0,
+    "coldSourceExpectation": "zero",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 1
+      },
+      "worker": {}
+    },
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-adapter-comparison",
+    "filter": "ui-env-user-filters",
+    "mode": "read_model",
+    "count": 525,
+    "baseline": {
+      "requests": 100,
+      "p50Seconds": 0.026249,
+      "p95Seconds": 0.029409,
+      "maxSeconds": 0.092548,
+      "upstreamMaxBytes": 81336,
+      "responseMaxBytes": 60431
+    },
+    "current": {
+      "requests": 100,
+      "p50Seconds": 0.026545,
+      "p95Seconds": 0.02998,
+      "maxSeconds": 0.086525,
+      "upstreamMaxBytes": 81336,
+      "responseMaxBytes": 60431
+    },
+    "p50DeltaSeconds": 0.000296,
+    "p95DeltaSeconds": 0.000571,
+    "medianPairedDeltaSeconds": 0.000406,
+    "p95Ratio": 1.0194
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "ui-env-user-filters",
+    "mode": "read_model",
+    "count": 525,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.0275,
+    "p95Seconds": 0.029915,
+    "maxSeconds": 0.029971,
+    "upstreamMaxBytes": 20926,
+    "responseMaxBytes": 15982,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "ui-env-user-filters",
+    "mode": "read_model",
+    "count": 525,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.027755,
+    "p95Seconds": 0.039807,
+    "maxSeconds": 0.048706,
+    "upstreamMaxBytes": 20926,
+    "responseMaxBytes": 15982,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-control",
+    "filter": "ui-env-user-filters",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.027244,
+      "p95Seconds": 0.03216,
+      "maxSeconds": 0.035162,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.028104,
+      "p95Seconds": 0.030738,
+      "maxSeconds": 0.031021,
+      "upstreamMaxBytes": 81336,
+      "responseMaxBytes": 60501
+    },
+    "medianPairedDeltaSeconds": 0.000899
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "ui-env-user-filters",
+    "mode": "read_model",
+    "count": 525,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.028104,
+    "p95Seconds": 0.030738,
+    "maxSeconds": 0.031021,
+    "upstreamMaxBytes": 81336,
+    "responseMaxBytes": 60501,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "ui-env-user-filters",
+    "mode": "read_model",
+    "count": 525,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.030176,
+    "p95Seconds": 0.041281,
+    "maxSeconds": 0.0473,
+    "upstreamMaxBytes": 81344,
+    "responseMaxBytes": 60509,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "ui-env-user-filters",
+    "mode": "read_model",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 368
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "ui-visible-combination",
+    "mode": "read_model",
+    "count": 70,
+    "firstRequestSeconds": 0.069206,
+    "firstCode": 0,
+    "firstUpstreamBytes": 81482,
+    "preparationCompletionSeconds": 0.0,
+    "workerSourceCalls": 0,
+    "coldSourceExpectation": "zero",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 1
+      },
+      "worker": {}
+    },
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-adapter-comparison",
+    "filter": "ui-visible-combination",
+    "mode": "read_model",
+    "count": 70,
+    "baseline": {
+      "requests": 100,
+      "p50Seconds": 0.027983,
+      "p95Seconds": 0.047062,
+      "maxSeconds": 0.054502,
+      "upstreamMaxBytes": 81482,
+      "responseMaxBytes": 60749
+    },
+    "current": {
+      "requests": 100,
+      "p50Seconds": 0.028282,
+      "p95Seconds": 0.044108,
+      "maxSeconds": 0.056257,
+      "upstreamMaxBytes": 81482,
+      "responseMaxBytes": 60749
+    },
+    "p50DeltaSeconds": 0.000299,
+    "p95DeltaSeconds": -0.002954,
+    "medianPairedDeltaSeconds": 0.000398,
+    "p95Ratio": 0.9372
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "ui-visible-combination",
+    "mode": "read_model",
+    "count": 70,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.025456,
+    "p95Seconds": 0.037565,
+    "maxSeconds": 0.042669,
+    "upstreamMaxBytes": 20964,
+    "responseMaxBytes": 16216,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "ui-visible-combination",
+    "mode": "read_model",
+    "count": 70,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.026446,
+    "p95Seconds": 0.030134,
+    "maxSeconds": 0.033936,
+    "upstreamMaxBytes": 20956,
+    "responseMaxBytes": 16208,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-control",
+    "filter": "ui-visible-combination",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.027577,
+      "p95Seconds": 0.035135,
+      "maxSeconds": 0.048124,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.028575,
+      "p95Seconds": 0.034936,
+      "maxSeconds": 0.040166,
+      "upstreamMaxBytes": 81482,
+      "responseMaxBytes": 60819
+    },
+    "medianPairedDeltaSeconds": 0.000383
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "ui-visible-combination",
+    "mode": "read_model",
+    "count": 70,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.028575,
+    "p95Seconds": 0.034936,
+    "maxSeconds": 0.040166,
+    "upstreamMaxBytes": 81482,
+    "responseMaxBytes": 60819,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "ui-visible-combination",
+    "mode": "read_model",
+    "count": 70,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.028213,
+    "p95Seconds": 0.03354,
+    "maxSeconds": 0.04643,
+    "upstreamMaxBytes": 81474,
+    "responseMaxBytes": 60811,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "ui-visible-combination",
+    "mode": "read_model",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 368
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "restored-scene-filter",
+    "mode": "read_model",
+    "count": 1050,
+    "firstRequestSeconds": 0.099818,
+    "firstCode": 0,
+    "firstUpstreamBytes": 81376,
+    "preparationCompletionSeconds": 0.0,
+    "workerSourceCalls": 0,
+    "coldSourceExpectation": "zero",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 1
+      },
+      "worker": {}
+    },
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "restored-scene-filter",
+    "mode": "read_model",
+    "count": 1050,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.032416,
+    "p95Seconds": 0.034881,
+    "maxSeconds": 0.037845,
+    "upstreamMaxBytes": 20966,
+    "responseMaxBytes": 15992,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "restored-scene-filter",
+    "mode": "read_model",
+    "count": 1050,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.033865,
+    "p95Seconds": 0.037359,
+    "maxSeconds": 0.039318,
+    "upstreamMaxBytes": 20966,
+    "responseMaxBytes": 15992,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-control",
+    "filter": "restored-scene-filter",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.028608,
+      "p95Seconds": 0.04135,
+      "maxSeconds": 0.047743,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.035766,
+      "p95Seconds": 0.045692,
+      "maxSeconds": 0.047611,
+      "upstreamMaxBytes": 81376,
+      "responseMaxBytes": 60511
+    },
+    "medianPairedDeltaSeconds": 0.006843
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "restored-scene-filter",
+    "mode": "read_model",
+    "count": 1050,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.035766,
+    "p95Seconds": 0.045692,
+    "maxSeconds": 0.047611,
+    "upstreamMaxBytes": 81376,
+    "responseMaxBytes": 60511,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "restored-scene-filter",
+    "mode": "read_model",
+    "count": 1050,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.03583,
+    "p95Seconds": 0.053206,
+    "maxSeconds": 0.054024,
+    "upstreamMaxBytes": 81384,
+    "responseMaxBytes": 60519,
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "restored-scene-filter",
+    "mode": "read_model",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 162
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "restored-scene-full-combination",
+    "mode": "read_model",
+    "count": 70,
+    "firstRequestSeconds": 0.059376,
+    "firstCode": 0,
+    "firstUpstreamBytes": 81482,
+    "preparationCompletionSeconds": 0.0,
+    "workerSourceCalls": 0,
+    "coldSourceExpectation": "zero",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 1
+      },
+      "worker": {}
+    },
+    "foregroundPeakRssMiB": 71.2
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "restored-scene-full-combination",
+    "mode": "read_model",
+    "count": 70,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.027194,
+    "p95Seconds": 0.052127,
+    "maxSeconds": 0.05916,
+    "upstreamMaxBytes": 20964,
+    "responseMaxBytes": 16295,
+    "foregroundPeakRssMiB": 71.3
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "restored-scene-full-combination",
+    "mode": "read_model",
+    "count": 70,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.025078,
+    "p95Seconds": 0.033502,
+    "maxSeconds": 0.034132,
+    "upstreamMaxBytes": 20956,
+    "responseMaxBytes": 16287,
+    "foregroundPeakRssMiB": 71.3
+  },
+  {
+    "phase": "filter-control",
+    "filter": "restored-scene-full-combination",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.027557,
+      "p95Seconds": 0.030446,
+      "maxSeconds": 0.030743,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.027768,
+      "p95Seconds": 0.031406,
+      "maxSeconds": 0.033563,
+      "upstreamMaxBytes": 81482,
+      "responseMaxBytes": 60898
+    },
+    "medianPairedDeltaSeconds": 0.00056
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "restored-scene-full-combination",
+    "mode": "read_model",
+    "count": 70,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.027768,
+    "p95Seconds": 0.031406,
+    "maxSeconds": 0.033563,
+    "upstreamMaxBytes": 81482,
+    "responseMaxBytes": 60898,
+    "foregroundPeakRssMiB": 71.6
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "restored-scene-full-combination",
+    "mode": "read_model",
+    "count": 70,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.029297,
+    "p95Seconds": 0.049983,
+    "maxSeconds": 0.079395,
+    "upstreamMaxBytes": 81474,
+    "responseMaxBytes": 60890,
+    "foregroundPeakRssMiB": 71.6
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "restored-scene-full-combination",
+    "mode": "read_model",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/page": 162
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "background-preparation",
+    "claimed": 2143,
+    "published": 2143,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 3.067,
+    "workerPeakRssMiB": 69.3
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "low-token-upper-bound-50",
+    "mode": "prepared_summary",
+    "count": 210,
+    "firstRequestSeconds": 0.12511,
+    "firstCode": 3039,
+    "firstUpstreamBytes": 1457,
+    "preparationCompletionSeconds": 3.630992,
+    "workerSourceCalls": 0,
+    "coldSourceExpectation": "zero",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 1,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 2,
+        "/api/v1/ai-vision/traces/read-model/page": 2
+      },
+      "worker": {
+        "/api/v1/ai-vision/traces/read-model/list-publish": 86,
+        "/api/v1/ai-vision/traces/read-model/list-work": 87
+      }
+    },
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "low-token-upper-bound-50",
+    "mode": "prepared_summary",
+    "count": 210,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.042726,
+    "p95Seconds": 0.075564,
+    "maxSeconds": 0.609478,
+    "upstreamMaxBytes": 23676,
+    "responseMaxBytes": 17157,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "low-token-upper-bound-50",
+    "mode": "prepared_summary",
+    "count": 210,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.034602,
+    "p95Seconds": 0.052443,
+    "maxSeconds": 0.056935,
+    "upstreamMaxBytes": 23676,
+    "responseMaxBytes": 17157,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-control",
+    "filter": "low-token-upper-bound-50",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.028004,
+      "p95Seconds": 0.041417,
+      "maxSeconds": 0.041859,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.033468,
+      "p95Seconds": 0.043592,
+      "maxSeconds": 0.050688,
+      "upstreamMaxBytes": 80415,
+      "responseMaxBytes": 61581
+    },
+    "medianPairedDeltaSeconds": 0.003835
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "low-token-upper-bound-50",
+    "mode": "prepared_summary",
+    "count": 210,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.033468,
+    "p95Seconds": 0.043592,
+    "maxSeconds": 0.050688,
+    "upstreamMaxBytes": 80415,
+    "responseMaxBytes": 61581,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "low-token-upper-bound-50",
+    "mode": "prepared_summary",
+    "count": 210,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.036662,
+    "p95Seconds": 0.048731,
+    "maxSeconds": 0.053874,
+    "upstreamMaxBytes": 80415,
+    "responseMaxBytes": 61581,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "low-token-upper-bound-50",
+    "mode": "prepared_summary",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 132,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 132,
+        "/api/v1/ai-vision/traces/read-model/page": 162
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "background-preparation",
+    "claimed": 2143,
+    "published": 2143,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 3.339,
+    "workerPeakRssMiB": 69.7
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "name-like",
+    "mode": "prepared_summary",
+    "count": 525,
+    "firstRequestSeconds": 0.041503,
+    "firstCode": 3039,
+    "firstUpstreamBytes": 1458,
+    "preparationCompletionSeconds": 3.853044,
+    "workerSourceCalls": 0,
+    "coldSourceExpectation": "zero",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 1,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 2,
+        "/api/v1/ai-vision/traces/read-model/page": 2
+      },
+      "worker": {
+        "/api/v1/ai-vision/traces/read-model/list-publish": 86,
+        "/api/v1/ai-vision/traces/read-model/list-work": 87
+      }
+    },
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "name-like",
+    "mode": "prepared_summary",
+    "count": 525,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.032916,
+    "p95Seconds": 0.039551,
+    "maxSeconds": 0.040367,
+    "upstreamMaxBytes": 23676,
+    "responseMaxBytes": 17168,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "name-like",
+    "mode": "prepared_summary",
+    "count": 525,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.035437,
+    "p95Seconds": 0.040743,
+    "maxSeconds": 0.04385,
+    "upstreamMaxBytes": 23668,
+    "responseMaxBytes": 17160,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-control",
+    "filter": "name-like",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.026783,
+      "p95Seconds": 0.031504,
+      "maxSeconds": 0.04009,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.038653,
+      "p95Seconds": 0.044284,
+      "maxSeconds": 0.045704,
+      "upstreamMaxBytes": 80414,
+      "responseMaxBytes": 61591
+    },
+    "medianPairedDeltaSeconds": 0.011456
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "name-like",
+    "mode": "prepared_summary",
+    "count": 525,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.038653,
+    "p95Seconds": 0.044284,
+    "maxSeconds": 0.045704,
+    "upstreamMaxBytes": 80414,
+    "responseMaxBytes": 61591,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "name-like",
+    "mode": "prepared_summary",
+    "count": 525,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.037032,
+    "p95Seconds": 0.039204,
+    "maxSeconds": 0.048608,
+    "upstreamMaxBytes": 80414,
+    "responseMaxBytes": 61591,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "name-like",
+    "mode": "prepared_summary",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 132,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 132,
+        "/api/v1/ai-vision/traces/read-model/page": 162
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "background-preparation",
+    "claimed": 2143,
+    "published": 2143,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 3.166,
+    "workerPeakRssMiB": 69.7
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "input-token-minimum-50",
+    "mode": "prepared_summary",
+    "count": 315,
+    "firstRequestSeconds": 0.043887,
+    "firstCode": 3039,
+    "firstUpstreamBytes": 1470,
+    "preparationCompletionSeconds": 3.604199,
+    "workerSourceCalls": 0,
+    "coldSourceExpectation": "zero",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 1,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 2,
+        "/api/v1/ai-vision/traces/read-model/page": 2
+      },
+      "worker": {
+        "/api/v1/ai-vision/traces/read-model/list-publish": 86,
+        "/api/v1/ai-vision/traces/read-model/list-work": 87
+      }
+    },
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "input-token-minimum-50",
+    "mode": "prepared_summary",
+    "count": 315,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.0331,
+    "p95Seconds": 0.03668,
+    "maxSeconds": 0.03985,
+    "upstreamMaxBytes": 23683,
+    "responseMaxBytes": 17163,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "input-token-minimum-50",
+    "mode": "prepared_summary",
+    "count": 315,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.034559,
+    "p95Seconds": 0.043791,
+    "maxSeconds": 0.055091,
+    "upstreamMaxBytes": 23691,
+    "responseMaxBytes": 17171,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-control",
+    "filter": "input-token-minimum-50",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.026499,
+      "p95Seconds": 0.028756,
+      "maxSeconds": 0.030946,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.034086,
+      "p95Seconds": 0.039651,
+      "maxSeconds": 0.046648,
+      "upstreamMaxBytes": 80422,
+      "responseMaxBytes": 61587
+    },
+    "medianPairedDeltaSeconds": 0.007849
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "input-token-minimum-50",
+    "mode": "prepared_summary",
+    "count": 315,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.034086,
+    "p95Seconds": 0.039651,
+    "maxSeconds": 0.046648,
+    "upstreamMaxBytes": 80422,
+    "responseMaxBytes": 61587,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "input-token-minimum-50",
+    "mode": "prepared_summary",
+    "count": 315,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.034804,
+    "p95Seconds": 0.040459,
+    "maxSeconds": 0.04367,
+    "upstreamMaxBytes": 80430,
+    "responseMaxBytes": 61595,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "input-token-minimum-50",
+    "mode": "prepared_summary",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 132,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 132,
+        "/api/v1/ai-vision/traces/read-model/page": 162
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "background-preparation",
+    "claimed": 2143,
+    "published": 2143,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 3.22,
+    "workerPeakRssMiB": 69.3
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "output-token-minimum-2",
+    "mode": "prepared_summary",
+    "count": 525,
+    "firstRequestSeconds": 0.045626,
+    "firstCode": 3039,
+    "firstUpstreamBytes": 1471,
+    "preparationCompletionSeconds": 3.665439,
+    "workerSourceCalls": 0,
+    "coldSourceExpectation": "zero",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 1,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 2,
+        "/api/v1/ai-vision/traces/read-model/page": 2
+      },
+      "worker": {
+        "/api/v1/ai-vision/traces/read-model/list-publish": 86,
+        "/api/v1/ai-vision/traces/read-model/list-work": 87
+      }
+    },
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "output-token-minimum-2",
+    "mode": "prepared_summary",
+    "count": 525,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.036856,
+    "p95Seconds": 0.041513,
+    "maxSeconds": 0.042443,
+    "upstreamMaxBytes": 23727,
+    "responseMaxBytes": 17200,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "output-token-minimum-2",
+    "mode": "prepared_summary",
+    "count": 525,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.036635,
+    "p95Seconds": 0.044291,
+    "maxSeconds": 0.049164,
+    "upstreamMaxBytes": 23727,
+    "responseMaxBytes": 17200,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-control",
+    "filter": "output-token-minimum-2",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.027878,
+      "p95Seconds": 0.034651,
+      "maxSeconds": 0.038577,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.042098,
+      "p95Seconds": 0.049373,
+      "maxSeconds": 0.05189,
+      "upstreamMaxBytes": 80582,
+      "responseMaxBytes": 61719
+    },
+    "medianPairedDeltaSeconds": 0.014216
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "output-token-minimum-2",
+    "mode": "prepared_summary",
+    "count": 525,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.042098,
+    "p95Seconds": 0.049373,
+    "maxSeconds": 0.05189,
+    "upstreamMaxBytes": 80582,
+    "responseMaxBytes": 61719,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "output-token-minimum-2",
+    "mode": "prepared_summary",
+    "count": 525,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.039195,
+    "p95Seconds": 0.04225,
+    "maxSeconds": 0.043996,
+    "upstreamMaxBytes": 80590,
+    "responseMaxBytes": 61727,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "output-token-minimum-2",
+    "mode": "prepared_summary",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 132,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 132,
+        "/api/v1/ai-vision/traces/read-model/page": 162
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "background-preparation",
+    "claimed": 2143,
+    "published": 2143,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 2.963,
+    "workerPeakRssMiB": 69.1
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "name-like-result-no-hit",
+    "mode": "prepared_summary",
+    "count": 0,
+    "firstRequestSeconds": 0.041605,
+    "firstCode": 3039,
+    "firstUpstreamBytes": 1457,
+    "preparationCompletionSeconds": 3.360902,
+    "workerSourceCalls": 0,
+    "coldSourceExpectation": "zero",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 1,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 2,
+        "/api/v1/ai-vision/traces/read-model/page": 2
+      },
+      "worker": {
+        "/api/v1/ai-vision/traces/read-model/list-publish": 86,
+        "/api/v1/ai-vision/traces/read-model/list-work": 87
+      }
+    },
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "name-like-result-no-hit",
+    "mode": "prepared_summary",
+    "count": 0,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.019758,
+    "p95Seconds": 0.027022,
+    "maxSeconds": 0.02718,
+    "upstreamMaxBytes": 4626,
+    "responseMaxBytes": 2213,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "name-like-result-no-hit",
+    "mode": "prepared_summary",
+    "count": 0,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.025066,
+    "p95Seconds": 0.027754,
+    "maxSeconds": 0.028011,
+    "upstreamMaxBytes": 4626,
+    "responseMaxBytes": 2213,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-control",
+    "filter": "name-like-result-no-hit",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.026389,
+      "p95Seconds": 0.030827,
+      "maxSeconds": 0.03147,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.024462,
+      "p95Seconds": 0.049003,
+      "maxSeconds": 0.05584,
+      "upstreamMaxBytes": 4627,
+      "responseMaxBytes": 2214
+    },
+    "medianPairedDeltaSeconds": -0.001658
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "name-like-result-no-hit",
+    "mode": "prepared_summary",
+    "count": 0,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.024462,
+    "p95Seconds": 0.049003,
+    "maxSeconds": 0.05584,
+    "upstreamMaxBytes": 4627,
+    "responseMaxBytes": 2214,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "name-like-result-no-hit",
+    "mode": "prepared_summary",
+    "count": 0,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.024059,
+    "p95Seconds": 0.045642,
+    "maxSeconds": 0.058226,
+    "upstreamMaxBytes": 4627,
+    "responseMaxBytes": 2214,
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "name-like-result-no-hit",
+    "mode": "prepared_summary",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 132,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 132,
+        "/api/v1/ai-vision/traces/read-model/page": 162
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "background-preparation",
+    "claimed": 2143,
+    "published": 2143,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 2.925,
+    "workerPeakRssMiB": 69.1
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "trace-id-keyword-name-order",
+    "mode": "prepared_summary",
+    "count": 1,
+    "firstRequestSeconds": 0.039264,
+    "firstCode": 3039,
+    "firstUpstreamBytes": 1403,
+    "preparationCompletionSeconds": 3.298754,
+    "workerSourceCalls": 0,
+    "coldSourceExpectation": "zero",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 1,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 2,
+        "/api/v1/ai-vision/traces/read-model/page": 2
+      },
+      "worker": {
+        "/api/v1/ai-vision/traces/read-model/list-publish": 86,
+        "/api/v1/ai-vision/traces/read-model/list-work": 87
+      }
+    },
+    "foregroundPeakRssMiB": 71.8
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "trace-id-keyword-name-order",
+    "mode": "prepared_summary",
+    "count": 1,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.021378,
+    "p95Seconds": 0.029431,
+    "maxSeconds": 0.047242,
+    "upstreamMaxBytes": 8383,
+    "responseMaxBytes": 5191,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "trace-id-keyword-name-order",
+    "mode": "prepared_summary",
+    "count": 1,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.025554,
+    "p95Seconds": 0.035153,
+    "maxSeconds": 0.036404,
+    "upstreamMaxBytes": 4602,
+    "responseMaxBytes": 2232,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-control",
+    "filter": "trace-id-keyword-name-order",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.026069,
+      "p95Seconds": 0.029521,
+      "maxSeconds": 0.02986,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.025355,
+      "p95Seconds": 0.027794,
+      "maxSeconds": 0.029973,
+      "upstreamMaxBytes": 8384,
+      "responseMaxBytes": 5192
+    },
+    "medianPairedDeltaSeconds": -0.000738
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "trace-id-keyword-name-order",
+    "mode": "prepared_summary",
+    "count": 1,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.025355,
+    "p95Seconds": 0.027794,
+    "maxSeconds": 0.029973,
+    "upstreamMaxBytes": 8384,
+    "responseMaxBytes": 5192,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "trace-id-keyword-name-order",
+    "mode": "prepared_summary",
+    "count": 1,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.024487,
+    "p95Seconds": 0.027544,
+    "maxSeconds": 0.034477,
+    "upstreamMaxBytes": 4603,
+    "responseMaxBytes": 2233,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "trace-id-keyword-name-order",
+    "mode": "prepared_summary",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 132,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 132,
+        "/api/v1/ai-vision/traces/read-model/page": 162
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "background-preparation",
+    "claimed": 2143,
+    "published": 2143,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 6.344,
+    "workerPeakRssMiB": 178.1
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "input-tail-group-1",
+    "mode": "prepared_summary",
+    "count": 300,
+    "firstRequestSeconds": 0.083553,
+    "firstCode": 3039,
+    "firstUpstreamBytes": 1329,
+    "preparationCompletionSeconds": 6.763452,
+    "workerSourceCalls": 18,
+    "coldSourceExpectation": "positive",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 1,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 2
+      },
+      "worker": {
+        "/api/v1/ai-vision/traces/read-model/batch-snapshot": 1,
+        "/api/v1/ai-vision/traces/read-model/list-publish": 86,
+        "/api/v1/ai-vision/traces/read-model/list-work": 87,
+        "/api/v1/ai-vision/traces/read-model/source-page": 17
+      }
+    },
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "input-tail-group-1",
+    "mode": "prepared_summary",
+    "count": 300,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.026807,
+    "p95Seconds": 0.04263,
+    "maxSeconds": 0.060472,
+    "upstreamMaxBytes": 23665,
+    "responseMaxBytes": 17295,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "input-tail-group-1",
+    "mode": "prepared_summary",
+    "count": 300,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.027491,
+    "p95Seconds": 0.034878,
+    "maxSeconds": 0.03629,
+    "upstreamMaxBytes": 23680,
+    "responseMaxBytes": 17307,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-control",
+    "filter": "input-tail-group-1",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.02688,
+      "p95Seconds": 0.032347,
+      "maxSeconds": 0.034707,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.032527,
+      "p95Seconds": 0.037246,
+      "maxSeconds": 0.037611,
+      "upstreamMaxBytes": 80470,
+      "responseMaxBytes": 61773
+    },
+    "medianPairedDeltaSeconds": 0.004609
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "input-tail-group-1",
+    "mode": "prepared_summary",
+    "count": 300,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.032527,
+    "p95Seconds": 0.037246,
+    "maxSeconds": 0.037611,
+    "upstreamMaxBytes": 80470,
+    "responseMaxBytes": 61773,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "input-tail-group-1",
+    "mode": "prepared_summary",
+    "count": 300,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.037646,
+    "p95Seconds": 0.050757,
+    "maxSeconds": 0.05308,
+    "upstreamMaxBytes": 80478,
+    "responseMaxBytes": 61781,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "input-tail-group-1",
+    "mode": "prepared_summary",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 132,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 132,
+        "/api/v1/ai-vision/traces/read-model/page": 30
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "background-preparation",
+    "claimed": 2143,
+    "published": 2143,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 5.317,
+    "workerPeakRssMiB": 179.8
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "output-special",
+    "mode": "prepared_summary",
+    "count": 191,
+    "firstRequestSeconds": 0.125502,
+    "firstCode": 3039,
+    "firstUpstreamBytes": 1330,
+    "preparationCompletionSeconds": 5.951961,
+    "workerSourceCalls": 18,
+    "coldSourceExpectation": "positive",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 1,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 2
+      },
+      "worker": {
+        "/api/v1/ai-vision/traces/read-model/batch-snapshot": 1,
+        "/api/v1/ai-vision/traces/read-model/list-publish": 86,
+        "/api/v1/ai-vision/traces/read-model/list-work": 87,
+        "/api/v1/ai-vision/traces/read-model/source-page": 17
+      }
+    },
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "output-special",
+    "mode": "prepared_summary",
+    "count": 191,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.027935,
+    "p95Seconds": 0.044289,
+    "maxSeconds": 0.046442,
+    "upstreamMaxBytes": 23711,
+    "responseMaxBytes": 17337,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "output-special",
+    "mode": "prepared_summary",
+    "count": 191,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.02769,
+    "p95Seconds": 0.05716,
+    "maxSeconds": 0.058408,
+    "upstreamMaxBytes": 23708,
+    "responseMaxBytes": 17335,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-control",
+    "filter": "output-special",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.025736,
+      "p95Seconds": 0.028853,
+      "maxSeconds": 0.029087,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.02802,
+      "p95Seconds": 0.033041,
+      "maxSeconds": 0.034598,
+      "upstreamMaxBytes": 80619,
+      "responseMaxBytes": 61920
+    },
+    "medianPairedDeltaSeconds": 0.001951
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "output-special",
+    "mode": "prepared_summary",
+    "count": 191,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.02802,
+    "p95Seconds": 0.033041,
+    "maxSeconds": 0.034598,
+    "upstreamMaxBytes": 80619,
+    "responseMaxBytes": 61920,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "output-special",
+    "mode": "prepared_summary",
+    "count": 191,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.030222,
+    "p95Seconds": 0.035186,
+    "maxSeconds": 0.054325,
+    "upstreamMaxBytes": 80619,
+    "responseMaxBytes": 61920,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "output-special",
+    "mode": "prepared_summary",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 132,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 132,
+        "/api/v1/ai-vision/traces/read-model/page": 30
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "background-preparation",
+    "claimed": 2143,
+    "published": 2143,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 7.751,
+    "workerPeakRssMiB": 197.6
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "any-observation-model-1",
+    "mode": "prepared_summary",
+    "count": 700,
+    "firstRequestSeconds": 0.083868,
+    "firstCode": 3039,
+    "firstUpstreamBytes": 1374,
+    "preparationCompletionSeconds": 8.279463,
+    "workerSourceCalls": 80,
+    "coldSourceExpectation": "positive",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 1,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 2
+      },
+      "worker": {
+        "/api/v1/ai-vision/traces/read-model/batch-snapshot": 43,
+        "/api/v1/ai-vision/traces/read-model/list-publish": 86,
+        "/api/v1/ai-vision/traces/read-model/list-work": 87,
+        "/api/v1/ai-vision/traces/read-model/source-page": 37
+      }
+    },
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "any-observation-model-1",
+    "mode": "prepared_summary",
+    "count": 700,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.046169,
+    "p95Seconds": 0.06121,
+    "maxSeconds": 0.073196,
+    "upstreamMaxBytes": 23814,
+    "responseMaxBytes": 17423,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "any-observation-model-1",
+    "mode": "prepared_summary",
+    "count": 700,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.041594,
+    "p95Seconds": 0.054529,
+    "maxSeconds": 0.059695,
+    "upstreamMaxBytes": 23811,
+    "responseMaxBytes": 17421,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-control",
+    "filter": "any-observation-model-1",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.028108,
+      "p95Seconds": 0.051663,
+      "maxSeconds": 0.058631,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.04273,
+      "p95Seconds": 0.068163,
+      "maxSeconds": 0.082331,
+      "upstreamMaxBytes": 80609,
+      "responseMaxBytes": 61893
+    },
+    "medianPairedDeltaSeconds": 0.014513
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "any-observation-model-1",
+    "mode": "prepared_summary",
+    "count": 700,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.04273,
+    "p95Seconds": 0.068163,
+    "maxSeconds": 0.082331,
+    "upstreamMaxBytes": 80609,
+    "responseMaxBytes": 61893,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "any-observation-model-1",
+    "mode": "prepared_summary",
+    "count": 700,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.041587,
+    "p95Seconds": 0.048778,
+    "maxSeconds": 0.055471,
+    "upstreamMaxBytes": 80617,
+    "responseMaxBytes": 61901,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "any-observation-model-1",
+    "mode": "prepared_summary",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 132,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 132,
+        "/api/v1/ai-vision/traces/read-model/page": 30
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "background-preparation",
+    "claimed": 2143,
+    "published": 2143,
+    "conflicts": 0,
+    "failed": 0,
+    "seconds": 5.549,
+    "workerPeakRssMiB": 176.9
+  },
+  {
+    "phase": "filter-cold",
+    "filter": "content-no-hit",
+    "mode": "prepared_summary",
+    "count": 0,
+    "firstRequestSeconds": 0.073899,
+    "firstCode": 3039,
+    "firstUpstreamBytes": 1333,
+    "preparationCompletionSeconds": 6.055743,
+    "workerSourceCalls": 18,
+    "coldSourceExpectation": "positive",
+    "coldSourceReason": null,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 1,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 2
+      },
+      "worker": {
+        "/api/v1/ai-vision/traces/read-model/batch-snapshot": 1,
+        "/api/v1/ai-vision/traces/read-model/list-publish": 86,
+        "/api/v1/ai-vision/traces/read-model/list-work": 87,
+        "/api/v1/ai-vision/traces/read-model/source-page": 17
+      }
+    },
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "content-no-hit",
+    "mode": "prepared_summary",
+    "count": 0,
+    "page": 1,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.017241,
+    "p95Seconds": 0.020833,
+    "maxSeconds": 0.023079,
+    "upstreamMaxBytes": 4426,
+    "responseMaxBytes": 2120,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "content-no-hit",
+    "mode": "prepared_summary",
+    "count": 0,
+    "page": 2,
+    "limit": 5,
+    "requests": 30,
+    "p50Seconds": 0.018914,
+    "p95Seconds": 0.025604,
+    "maxSeconds": 0.026606,
+    "upstreamMaxBytes": 4426,
+    "responseMaxBytes": 2120,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-control",
+    "filter": "content-no-hit",
+    "unfiltered": {
+      "requests": 30,
+      "p50Seconds": 0.026838,
+      "p95Seconds": 0.034455,
+      "maxSeconds": 0.039238,
+      "upstreamMaxBytes": 85049,
+      "responseMaxBytes": 59090
+    },
+    "filtered": {
+      "requests": 30,
+      "p50Seconds": 0.022644,
+      "p95Seconds": 0.041951,
+      "maxSeconds": 0.043753,
+      "upstreamMaxBytes": 4427,
+      "responseMaxBytes": 2121
+    },
+    "medianPairedDeltaSeconds": -0.004274
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "content-no-hit",
+    "mode": "prepared_summary",
+    "count": 0,
+    "page": 1,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.022644,
+    "p95Seconds": 0.041951,
+    "maxSeconds": 0.043753,
+    "upstreamMaxBytes": 4427,
+    "responseMaxBytes": 2121,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-public-page",
+    "filter": "content-no-hit",
+    "mode": "prepared_summary",
+    "count": 0,
+    "page": 2,
+    "limit": 20,
+    "requests": 30,
+    "p50Seconds": 0.020906,
+    "p95Seconds": 0.025399,
+    "maxSeconds": 0.028227,
+    "upstreamMaxBytes": 4427,
+    "responseMaxBytes": 2121,
+    "foregroundPeakRssMiB": 74.4
+  },
+  {
+    "phase": "filter-warm-source-proof",
+    "filter": "content-no-hit",
+    "mode": "prepared_summary",
+    "workerSourceCalls": 0,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 132,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 132,
+        "/api/v1/ai-vision/traces/read-model/page": 30
+      },
+      "worker": {}
+    }
+  },
+  {
+    "phase": "managed-worker",
+    "cycles": 5,
+    "batches": 86,
+    "published": 2143,
+    "seconds": 8.8322,
+    "workerPeakRssMiB": 173.7
+  },
+  {
+    "phase": "managed-first-page",
+    "seconds": 9.3457,
+    "matches": 27,
+    "requestDeltas": {
+      "foreground": {
+        "/api/v1/ai-vision/traces/read-model/list-page": 1,
+        "/api/v1/ai-vision/traces/read-model/list-prepare": 2
+      },
+      "worker": {
+        "/api/v1/ai-vision/traces/read-model/backfill": 5,
+        "/api/v1/ai-vision/traces/read-model/batch-snapshot": 1,
+        "/api/v1/ai-vision/traces/read-model/dirty": 5,
+        "/api/v1/ai-vision/traces/read-model/list-publish": 86,
+        "/api/v1/ai-vision/traces/read-model/list-work": 86,
+        "/api/v1/ai-vision/traces/read-model/source-page": 17
+      }
+    }
+  },
+  {
+    "phase": "foreground-complete",
+    "foregroundPeakRssMiB": 74.4,
+    "measuredPages": 8,
+    "wideTargetTraces": 2142
+  }
+]

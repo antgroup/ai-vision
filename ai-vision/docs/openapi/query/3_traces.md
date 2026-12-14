@@ -57,6 +57,35 @@ curl -sS -X POST "${BASE_URL}${OPENAPI_PREFIX}/spaces/${SPACE_ID}/agents/${AGENT
 JSON
 ```
 
+### 2.1 原生列表的预览与后台准备
+
+原生自动模式下，普通列表只返回本页摘要和 `ioPreview`。输入与输出预览各最多 1,024 个字符，`inputTruncated` 和 `outputTruncated` 标记对应内容是否截断。关键词可能命中预览以外的内容。需要完整内容时，可打开单条 Trace 详情，或按第 3 节显式请求批量补充。
+
+索引暂时无法回答查询时，服务端会在后台准备结果。例如，首次提交 `{"env":"Default"}` 时未指定起止时间，可能收到以下响应。
+
+```http
+HTTP/1.1 503 Service Unavailable
+Retry-After: 2
+Content-Type: application/json
+
+{"code":3039,"message":"Trace summaries are being prepared","data":{"from":1790980000000,"to":1790990000000,"reason":"preparing"}}
+```
+
+至少等待 `Retry-After` 指定的秒数，向相同路径再次 POST。保留原筛选、排序、分页和 URL 参数，将返回的 `data.from` 和 `data.to` 同时写入请求体，单位为毫秒。即使首次只省略一个边界，重试时也应使用这两个固定值。
+
+```json
+{"env":"Default","from":1790980000000,"to":1790990000000}
+```
+
+设置轮询次数或等待时间上限。当前查询完成前不要把结束时间推进到“现在”，也不要用响应中的 `query_id` 替换原条件。探测新数据时，等本轮拿到成功的空列表后再推进时间窗口。切换 Space 或 Agent 时开始新查询。
+
+| HTTP 与业务码 | 调用方处理 |
+|---|---|
+| 503 / `3039` | 准备中，按上面的步骤等待并复用时间窗口。其他 503 不能据此判定为准备中。 |
+| 429 / `3037` | 查询繁忙，按 `Retry-After` 有限重试，保留已固定的窗口。凭据限流另用 `4029`。 |
+| 409 / `3040` | 本轮准备失败，停止自动轮询并检查 `data.reason`。此时没有可用的部分结果。 |
+| 400 / `3041` | 后台准备跨度超过 31 天。缩短到 31 天以内（含 31 天）再提交。可直接由索引回答的查询仍使用服务端配置的跨度。 |
+
 ## 3. 查询 Trace 列表并内联 I/O / usage
 
 列表接口可通过 query 参数额外加载 I/O 与 usage：
@@ -67,7 +96,7 @@ POST /openapi/v1/spaces/{space_id}/agents/{agent_product}/traces/list?io=true&us
 
 说明：
 
-- `io=true`：服务端会额外查询并在 view 层组装输入/输出内容。
+- `io=true` 在列表成功后额外查询本页前 50 条有标识的 Trace，将输入和输出放入 `input` 和 `output`，会增加读取量。
 - `usage=true`：服务端会尝试额外查询并在 view 层组装 provider 支持的 Token usage；当前 provider 无可用 trace usage 数据时不会伪造 usage 字段。
 - 过滤条件与普通 Trace 列表保持一致。
 

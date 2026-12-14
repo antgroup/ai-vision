@@ -1,0 +1,58 @@
+/Users/zhl/.codex/worktrees/e258/ai-vision/ai-vision/aivision-py-be/.venv/lib/python3.12/site-packages/django/db/backends/utils.py:98: RuntimeWarning: Accessing the database during app initialization is discouraged. To fix this warning, avoid executing queries in AppConfig.ready() or when your app modules are imported.
+  warnings.warn(self.APPS_NOT_READY_WARNING_MSG, category=RuntimeWarning)
+INFO 2026-12-12 00:18:38,445 cache [trace_id=- span_id=-] Cache signals connected for: ['AgentTypeConfig', 'DataSource', 'AgentDashboardPanel'] (initial version=0)
+Creating test database for alias 'default'...
+System check identified some issues:
+
+WARNINGS:
+?: (staticfiles.W004) The directory '/Users/zhl/.codex/worktrees/d072/ai-vision/ai-vision/aivision-py-be/static' in the STATICFILES_DIRS setting does not exist.
+core.Agent.api_key_id: (fields.W163) SQLite does not support comments on columns (db_comment).
+core.AgentTypeConfig.agent_product: (fields.W163) SQLite does not support comments on columns (db_comment).
+core.PlatformConfig: (models.W046) SQLite does not support comments on tables (db_table_comment).
+core.SpaceKey.key_alias: (fields.W163) SQLite does not support comments on columns (db_comment).
+
+System check identified 5 issues (0 silenced).
+/Users/zhl/.codex/worktrees/e258/ai-vision/ai-vision/aivision-py-be/.venv/lib/python3.12/site-packages/django/core/handlers/base.py:62: UserWarning: No directory at: /Users/zhl/.codex/worktrees/d072/ai-vision/ai-vision/aivision-py-be/staticfiles/
+  mw_instance = middleware(adapted_handler)
+ERROR 2026-12-12 00:18:39,979 v2_query [trace_id=- span_id=-] [user:d6ab01b3-b37d-4813-bef4-e183586f123b|space:7e5d43d8-b03c-41f0-b94d-87d3d06d9076] AgentDashboardQueryView query execution failed: space_id=7e5d43d8-b03c-41f0-b94d-87d3d06d9076 agent_product=test-agent queryKey=bad-template error=query failed
+INFO 2026-12-12 00:18:39,981 v2_query [trace_id=- span_id=-] [user:d6ab01b3-b37d-4813-bef4-e183586f123b|space:7e5d43d8-b03c-41f0-b94d-87d3d06d9076] AgentDashboardBatchQueryView: space_id=7e5d43d8-b03c-41f0-b94d-87d3d06d9076 agent_product=test-agent scope=personal encrypted=False query_count=2 success_count=1 error_count=1 total_time_ms=5
+.INFO 2026-12-12 00:18:39,986 v2_query [trace_id=- span_id=-] [user:f1a7f07e-dc11-4d0f-90ec-51ee34850294|space:b3adb24b-909a-4908-adab-01da39714849] AgentDashboardBatchQueryView: space_id=b3adb24b-909a-4908-adab-01da39714849 agent_product=test-agent scope=personal encrypted=False query_count=2 success_count=2 error_count=0 total_time_ms=2
+.WARNING 2026-12-12 00:18:39,992 log [trace_id=- span_id=-] [user:c7a1db1c-d4c8-4cd9-8672-dcfece94a0bc|space:9d77ea5d-5764-464a-b007-2543b2c4c1af] Bad Request: /api/v2/spaces/9d77ea5d-5764-464a-b007-2543b2c4c1af/agent-products/test-agent/query_batch
+.INFO 2026-12-12 00:18:39,997 v2_query [trace_id=- span_id=-] [user:2bbd0b04-d85a-42b3-ab97-d8f949a3ca7f|space:396ad09f-5e2a-438f-8283-6f8128169626] AgentDashboardQueryView: space_id=396ad09f-5e2a-438f-8283-6f8128169626 agent_product=test-agent queryKey=sessions scope=personal encrypted=False source_system=signoz query_time_ms=0 row_count=0
+..WARNING 2026-12-12 00:18:40,003 log [trace_id=- span_id=-] [user:9e3d4306-e3c1-487b-b3cc-07263bca4444|space:85ad5872-2b35-4a10-9f83-2e2e19db6aaa] Not Found: /api/v2/spaces/85ad5872-2b35-4a10-9f83-2e2e19db6aaa/agent-products/test-agent/query
+.WARNING 2026-12-12 00:18:40,008 log [trace_id=- span_id=-] [user:4c2f8eac-043c-4bbe-b260-06dcaa31a78a|space:b6fa1626-79d6-4b45-a20d-43fde9c509de] Not Found: /api/v2/spaces/b6fa1626-79d6-4b45-a20d-43fde9c509de/agent-products/test-agent/query
+.WARNING 2026-12-12 00:18:40,013 log [trace_id=- span_id=-] [user:e38750f0-ec31-4f04-b53f-4d3a26130050|space:8ad0bc6a-cc95-4aed-ac03-f759f0570d32] Forbidden: /api/v2/spaces/8ad0bc6a-cc95-4aed-ac03-f759f0570d32/agent-products/test-agent/query
+.WARNING 2026-12-12 00:18:40,019 log [trace_id=- span_id=-] [user:c573c508-8e34-451c-9054-e1bf00d6001f|space:3d7cfd5f-2565-4bee-b271-9d26b3df442f] Bad Request: /api/v2/spaces/3d7cfd5f-2565-4bee-b271-9d26b3df442f/agent-products/test-agent/query
+.INFO 2026-12-12 00:18:40,024 v2_query [trace_id=- span_id=-] [user:a57c16c6-23a7-4db7-85c3-34f1d189bd95|space:fe3bf78c-e315-4a61-bf9b-5538ba5e5e2a] AgentDashboardBatchQueryView: space_id=fe3bf78c-e315-4a61-bf9b-5538ba5e5e2a agent_product=test-agent scope=personal encrypted=False query_count=2 success_count=0 error_count=2 total_time_ms=1
+.INFO 2026-12-12 00:18:40,029 v2_query [trace_id=- span_id=-] [user:22559674-e7b0-4046-a326-e9727471f55d|space:cf2b3aec-7361-4ce7-907b-c57643bf42c0] AgentDashboardBatchQueryView: space_id=cf2b3aec-7361-4ce7-907b-c57643bf42c0 agent_product=test-agent scope=personal encrypted=False query_count=2 success_count=1 error_count=1 total_time_ms=2
+INFO 2026-12-12 00:18:40,033 v2_query [trace_id=- span_id=-] [user:22559674-e7b0-4046-a326-e9727471f55d|space:cf2b3aec-7361-4ce7-907b-c57643bf42c0] AgentDashboardBatchQueryView: space_id=cf2b3aec-7361-4ce7-907b-c57643bf42c0 agent_product=test-agent scope=personal encrypted=False query_count=2 success_count=1 error_count=1 total_time_ms=1
+INFO 2026-12-12 00:18:40,036 v2_query [trace_id=- span_id=-] [user:22559674-e7b0-4046-a326-e9727471f55d|space:cf2b3aec-7361-4ce7-907b-c57643bf42c0] AgentDashboardBatchQueryView: space_id=cf2b3aec-7361-4ce7-907b-c57643bf42c0 agent_product=test-agent scope=personal encrypted=False query_count=2 success_count=1 error_count=1 total_time_ms=2
+INFO 2026-12-12 00:18:40,040 v2_query [trace_id=- span_id=-] [user:22559674-e7b0-4046-a326-e9727471f55d|space:cf2b3aec-7361-4ce7-907b-c57643bf42c0] AgentDashboardBatchQueryView: space_id=cf2b3aec-7361-4ce7-907b-c57643bf42c0 agent_product=test-agent scope=personal encrypted=False query_count=2 success_count=1 error_count=1 total_time_ms=2
+.WARNING 2026-12-12 00:18:40,045 log [trace_id=- span_id=-] [user:e4a6891f-8b82-4880-a22b-8f6cef6a5bc3|space:4ea03344-9640-4362-8302-08cffe578f52] Request Entity Too Large: /api/v2/spaces/4ea03344-9640-4362-8302-08cffe578f52/agent-products/test-agent/query
+WARNING 2026-12-12 00:18:40,050 log [trace_id=- span_id=-] [user:e4a6891f-8b82-4880-a22b-8f6cef6a5bc3|space:4ea03344-9640-4362-8302-08cffe578f52] Too Many Requests: /api/v2/spaces/4ea03344-9640-4362-8302-08cffe578f52/agent-products/test-agent/query
+ERROR 2026-12-12 00:18:40,054 log [trace_id=- span_id=-] [user:e4a6891f-8b82-4880-a22b-8f6cef6a5bc3|space:4ea03344-9640-4362-8302-08cffe578f52] Service Unavailable: /api/v2/spaces/4ea03344-9640-4362-8302-08cffe578f52/agent-products/test-agent/query
+WARNING 2026-12-12 00:18:40,058 log [trace_id=- span_id=-] [user:e4a6891f-8b82-4880-a22b-8f6cef6a5bc3|space:4ea03344-9640-4362-8302-08cffe578f52] Conflict: /api/v2/spaces/4ea03344-9640-4362-8302-08cffe578f52/agent-products/test-agent/query
+ERROR 2026-12-12 00:18:40,063 log [trace_id=- span_id=-] [user:e4a6891f-8b82-4880-a22b-8f6cef6a5bc3|space:4ea03344-9640-4362-8302-08cffe578f52] Internal Server Error: /api/v2/spaces/4ea03344-9640-4362-8302-08cffe578f52/agent-products/test-agent/query
+.INFO 2026-12-12 00:18:40,070 v2_query [trace_id=- span_id=-] [user:c46f9fe4-cefd-4c4d-b9ec-70a89712cd18|space:b8ae230f-1cb1-4e6c-b78a-e791c50e36cb] AgentDashboardQueryView: space_id=b8ae230f-1cb1-4e6c-b78a-e791c50e36cb agent_product=TEST_AGENT queryKey=sessions scope=personal encrypted=False source_system=signoz query_time_ms=0 row_count=0
+.WARNING 2026-12-12 00:18:40,082 log [trace_id=- span_id=-] [user:989bbbdd-05bc-4442-bd0e-22eed89d6788|space:df953ec7-23ce-4f14-853d-527753293743] Not Found: /api/v2/spaces/df953ec7-23ce-4f14-853d-527753293743/agent-products/TEST_AGENT/query
+...WARNING 2026-12-12 00:18:40,094 log [trace_id=- span_id=-] [user:9a045e81-cc60-475c-b1d6-be134d3208a5|space:15c440c9-9dbb-4891-b633-bb10673b79b2] Bad Request: /api/v2/spaces/15c440c9-9dbb-4891-b633-bb10673b79b2/agent-products/test-agent/query
+.WARNING 2026-12-12 00:18:40,099 log [trace_id=- span_id=-] [user:580c05af-1d16-4052-b2a5-3f6454d637ee|space:4bbda09a-7775-4311-8f32-69a37188ab26] Not Found: /api/v2/spaces/4bbda09a-7775-4311-8f32-69a37188ab26/agent-products/nonexistent/query
+.WARNING 2026-12-12 00:18:40,105 log [trace_id=- span_id=-] [user:ea463769-5f1b-4322-8e0e-e094941022a8|space:29b72b92-dcf5-4df0-857c-12e8ec66fcfb] Bad Request: /api/v2/spaces/29b72b92-dcf5-4df0-857c-12e8ec66fcfb/agent-products/test-agent/query
+.INFO 2026-12-12 00:18:40,110 v2_query [trace_id=- span_id=-] [user:138315bb-f906-4a0d-9577-f550bf93f22f|space:4e6cfb66-2dd9-4336-8a33-f46baec477be] AgentDashboardQueryView: space_id=4e6cfb66-2dd9-4336-8a33-f46baec477be agent_product=test-agent queryKey=sessions scope=personal encrypted=False source_system=signoz query_time_ms=0 row_count=0
+..WARNING 2026-12-12 00:18:40,118 log [trace_id=- span_id=-] [user:372f9bae-ff3a-4ebf-ae76-6fdac1b5a3f5|space:dcc077c7-2763-4543-b61e-86416e2ccd36] Not Found: /api/v2/spaces/dcc077c7-2763-4543-b61e-86416e2ccd36/agent-products/test-agent/datasource-config
+..WARNING 2026-12-12 00:18:40,126 log [trace_id=- span_id=-] [user:1051b7ab-4c47-4595-894c-8308cc74d8ae|space:2889756a-b8a6-4b7b-9b19-6d169e82f4b3] Not Found: /api/v2/spaces/2889756a-b8a6-4b7b-9b19-6d169e82f4b3/agent-products/test-agent/query-config
+.WARNING 2026-12-12 00:18:40,130 log [trace_id=- span_id=-] [user:664c2401-ba68-4242-8179-43aef1a81d82|space:nonexistent-uuid] Not Found: /api/v2/spaces/nonexistent-uuid/agent-products/test-agent/query-config
+..WARNING 2026-12-12 00:18:40,136 log [trace_id=- span_id=-] [user:-|space:4345b56e-0dec-4b14-a6e4-0d8b5dc20662] Unauthorized: /api/v2/spaces/4345b56e-0dec-4b14-a6e4-0d8b5dc20662/agent-products/test-agent/query-config
+.WARNING 2026-12-12 00:18:40,141 log [trace_id=- span_id=-] [user:49dd6ae9-d36c-41ec-94c7-b4dc1116575c|space:c7eef018-ff82-4b7a-87a8-bec9b5bb61a1] Bad Request: /api/v2/spaces/c7eef018-ff82-4b7a-87a8-bec9b5bb61a1/agent-products/test-agent/query-config
+.WARNING 2026-12-12 00:18:40,146 log [trace_id=- span_id=-] [user:2c5f9c13-40cf-4531-9ddd-b8279dcd588e|space:9559cb51-6d81-4075-8933-f0f4f70d5c01] Bad Request: /api/v2/spaces/9559cb51-6d81-4075-8933-f0f4f70d5c01/agent-products/test-agent/query
+.WARNING 2026-12-12 00:18:40,150 log [trace_id=- span_id=-] [user:-|space:13e710b8-2028-4e8b-982a-5d97df2cb2b4] Unauthorized: /api/v2/spaces/13e710b8-2028-4e8b-982a-5d97df2cb2b4/agent-products/test-agent/query
+.WARNING 2026-12-12 00:18:40,155 log [trace_id=- span_id=-] [user:7aec0ce3-7eac-4079-8a06-526a30fd503d|space:53c56db5-cc79-4847-b5ac-785ea52047f9] Bad Request: /api/v2/spaces/53c56db5-cc79-4847-b5ac-785ea52047f9/agent-products/test-agent/query
+.WARNING 2026-12-12 00:18:40,159 log [trace_id=- span_id=-] [user:14130c82-d670-437c-beed-d347e9ac3bdc|space:a9bbfc30-d718-46f1-9fd4-a0a4a19da104] Bad Request: /api/v2/spaces/a9bbfc30-d718-46f1-9fd4-a0a4a19da104/agent-products/test-agent/query
+..................................................................................................................................................WARNING 2026-12-12 00:18:43,506 managed_projection [trace_id=- span_id=-] Projection maintenance will retry: space=first error=TraceQueryServiceError
+......................................................................................................
+----------------------------------------------------------------------
+Ran 279 tests in 8.650s
+
+OK
+Destroying test database for alias 'default'...
+Found 279 test(s).
