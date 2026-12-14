@@ -120,15 +120,17 @@ is cheap to correct; the record is not worse for starting in the wrong row.
   or interface it touches, the callers and providers that must stay consistent, what
   deliberately stays out of scope, and how a reviewer can verify the same result.
 - Cross-component protocols, public contracts, or major architecture changes align in an issue
-  or RFC first. A documentation or test fix can go straight to a focused PR that references the
-  observation.
+  or RFC first. For a documentation or test fix, use or open a related issue and reference it in
+  the PR body; no RFC is required.
 
 ## Worked example
 
-From [#274](https://github.com/antgroup/ai-vision/issues/274): an operator runs `aiv status`
-with the Docker daemon stopped and sees every component reported as `absent` or down; the four
-lifecycle commands exit with an internal ownership-preflight message instead of something the
-operator can act on.
+The CLI 0.7.0 case in [#274](https://github.com/antgroup/ai-vision/issues/274), fixed in
+[#275](https://github.com/antgroup/ai-vision/pull/275): with the Docker daemon stopped,
+`aiv status` reported every component as `absent` or down, and the four lifecycle commands
+exited with an internal ownership-preflight message instead of something the operator could act
+on. The case is recorded for its judgment, not as current behavior — the fix is merged, so the
+symptoms no longer reproduce on the current branch.
 
 - **Task and promise.** The operator checks component state. A component reported `absent`
   should rest on a successful query, and a lifecycle command should fail fast with an
@@ -137,9 +139,11 @@ operator can act on.
   ownership preflight runs before the daemon check; the components are genuinely down. The
   first two explain both symptoms; "genuinely down" does not explain the internal wording.
 - **Cheapest discriminating check.** Point `DOCKER_BIN` at a binary that does not exist, or
-  stop Docker, and run `aiv status`; then read `Gauge()` and `Docker.ContainerState()` in the
-  CLI. The observed output and the discarded inspect error in the container-state path are two
-  independent signals, so the investigation stopped there and the full stack was never started.
+  stop Docker, and exercise each symptom on its own path: `aiv status` against the component
+  state lookup for the false `absent`, and `aiv gauge` for the preflight error. Then read
+  `Gauge()` and `Docker.ContainerState()` in the CLI. The observed output and the discarded
+  inspect error in the container-state path are two independent signals, so the investigation
+  stopped there and the full stack was never started.
 - **Classification.** Defect: the commands exist, the design is not contested, and the behavior
   conflicts with the promised failure handling.
 - **Bounded fix, when planned.** Order the preflight after the daemon check or map its error,
