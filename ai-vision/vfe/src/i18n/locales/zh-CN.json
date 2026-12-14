@@ -4688,6 +4688,7 @@
     "listPreparationDelayed": "已停止自动检查。重试可查看原时间范围和筛选条件下的结果。",
     "listBusy": "当前查询较多，请稍后重试。",
     "listPreparationFailed": "暂时无法准备此轨迹列表，请调整查询条件后重试。",
+    "listPreparationRange": "准备此轨迹列表时，时间范围不能超过 31 天。请缩小时间范围。",
     "noTraces": "暂无轨迹数据",
     "noSessions": "暂无会话数据",
     "rawJson": "查看原始 JSON",

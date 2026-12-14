@@ -55,6 +55,16 @@ class ReadModelTests(SimpleTestCase):
         self.assertEqual(sent['projection_context'], projection_context([]))
         self.assertNotIn('fields', sent)
 
+    @override_settings(AIVISION_QUERY_MODE='auto')
+    def test_healthy_index_is_not_limited_to_preparation_range(self):
+        params = dict(self.query.query_params)
+        params['from'] = params['to'] - 32 * 86400000
+        self.payload['meta']['from'] = params['from']
+        result = self.provider.query_traces(TraceListQuery(self.space, None, params))
+        self.assertEqual(result['meta']['queryMode'], 'read_model')
+        self.assertEqual(self.client.get.call_args.kwargs['params']['from'], params['from'])
+        self.client.post.assert_not_called()
+
     def test_projection_requires_and_preserves_shared_maintenance_generation(self):
         snapshot = self.snapshot()
         payload = build_projection(snapshot, space_id='space', prices=[])

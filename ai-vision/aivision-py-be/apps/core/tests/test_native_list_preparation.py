@@ -1,10 +1,12 @@
 """Foreground summary-only reads and exact background query preparation."""
 from copy import deepcopy
 from datetime import datetime, timezone
+import json
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase, override_settings
+from requests import HTTPError, Response
 
 from apps.core.tests.test_native_query import trace
 from apps.core.trace_query.signoz.provider import SignozTraceProvider
@@ -45,6 +47,35 @@ class PreparedListTests(SimpleTestCase):
         self.assertEqual(request['agent_product'], 'stored-product')
         self.assertNotIn('page', request['query_spec'])
         self.assertNotIn('limit', request['query_spec'])
+
+    def test_preparation_range_is_inclusive_and_rejected_before_registration(self):
+        from apps.core.views.trace_handlers import handle_query_error
+        params = {**self.query.query_params, 'keyword': 'needle', 'searchType': 'input'}
+        params['from'] = params['to'] - 31 * 86400000
+        with self.assertRaises(TraceQueryServiceError) as pending:
+            self.provider.query_traces(TraceListQuery(self.space, None, params))
+        self.assertEqual(pending.exception.code, 3039)
+        self.client.post.reset_mock()
+        params['from'] -= 1
+        for keyword in ('needle', ''):
+            with self.subTest(keyword=keyword), self.assertRaises(TraceQueryServiceError) as rejected:
+                self.provider.query_traces(TraceListQuery(self.space, None, {**params, 'keyword': keyword}))
+            response = handle_query_error(rejected.exception, 'query traces')
+            self.assertEqual((response.status_code, response.data['code']), (400, 3041))
+            self.assertEqual(response.data['data']['reason'], 'preparation_range_limit')
+            self.assertIn('31 days', response.data['message'])
+            self.assertNotIn('Retry-After', response)
+        self.client.post.assert_not_called()
+
+    def test_other_storage_bad_requests_are_not_range_errors(self):
+        from apps.core.views.trace_handlers import handle_query_error
+        bad_request = Response()
+        bad_request.status_code = 400
+        self.client.post.side_effect = HTTPError(response=bad_request)
+        with self.assertRaises(HTTPError) as error:
+            self.provider.query_traces(self.query)
+        response = handle_query_error(error.exception, 'query traces')
+        self.assertEqual((response.status_code, response.data['code']), (400, 3012))
 
     def test_same_job_for_facet_witness_and_different_column_sets(self):
         bodies = []
@@ -262,6 +293,21 @@ class PreparedWorkerTests(SimpleTestCase):
         self.assertNotIn('attributes.gen_ai.input.messages', item['row'])
         self.assertLess(len(__import__('json').dumps(item)), 64 * 1024)
 
+    def test_oversized_display_data_only_skipped_for_proven_misses_on_capable_storage(self):
+        attributes = self.detail['spans'][0]['attributes']
+        attributes['langfuse.trace.tags'] = json.dumps([f'{i}-' + 'x' * 100 for i in range(360)])
+        attributes['gen_ai.input.messages'] = 'ordinary'
+        with self.assertRaises(TraceQueryServiceError) as legacy:
+            self.build()
+        self.assertEqual(legacy.exception.reason, 'summary_row_capacity')
+        self.job['compact_nonmatch'] = True
+        self.assertEqual(self.build(), {'trace_id': self.detail['traceId'], 'source_revision': 3,
+                                       'eligible': True, 'matches': False})
+        attributes['gen_ai.input.messages'] = 'needle'
+        with self.assertRaises(TraceQueryServiceError) as matched:
+            self.build()
+        self.assertEqual(matched.exception.reason, 'summary_row_capacity')
+
     def test_window_excludes_root_before_canonical_status_and_content(self):
         root = self.detail['spans'][0]
         root['attributes']['gen_ai.input.messages'] = 'needle outside'
@@ -269,6 +315,7 @@ class PreparedWorkerTests(SimpleTestCase):
         child = deepcopy(root)
         child.update(span_id='child', parent_span_id=root['span_id'], start_time_unix_nano='1790989323000000000', status={'code': '2'})
         child['attributes']['gen_ai.input.messages'] = 'inside'
+        root['resource_attributes'].pop('aivision.agent.id')
         self.snapshot['spans'].append(child)
         self.snapshot['span_count'] = 2
         item = self.build()
@@ -358,6 +405,18 @@ class PreparedWorkerTests(SimpleTestCase):
             projection_keyword_match=matched, projection=dict(row, trace_id=str(i), _contentComplete=True))
             for i, matched in enumerate(matches)]
         return client, job
+
+    def test_compact_projection_miss_keeps_identity_and_requires_valid_scope(self):
+        client, job = self.proof_batch(False, True)
+        job['compact_nonmatch'] = True
+        list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+        miss, match = client.post.call_args.kwargs['payload']['rows']
+        self.assertEqual(miss, {'trace_id': '0', 'source_revision': 3, 'eligible': True, 'matches': False})
+        self.assertIn('row', match)
+        job['candidates'][0]['projection']['resource.attributes.aivision.agent.id'] = ''
+        result = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+        self.assertEqual(result['failed'], 1)
+        self.assertEqual(client.post.call_args.kwargs['payload']['failure']['code'], 3035)
 
     def test_full_keyword_proof_combines_with_other_predicates_in_one_publication(self):
         client, job = self.proof_batch(True, False, True)
@@ -529,6 +588,42 @@ class PreparedWorkerTests(SimpleTestCase):
         self.assertEqual(request['rows'], [])
         self.assertEqual(request['failure'], {'code': 3036, 'reason': 'source_memory_budget',
             'trace_id': self.detail['traceId'], 'source_revision': 3})
+
+    def test_scoped_worker_must_establish_identity_before_excluding_a_trace(self):
+        self.job['compact_nonmatch'] = True
+        template = self.snapshot['spans'][0]
+        for agents in [(), (None,), ('',), ('  ',), ('agent-b', 'agent-c'), ('agent-b', None)]:
+            with self.subTest(agents=agents):
+                spans = [deepcopy(template) for _ in range(len(agents) or 1)]
+                for index, span in enumerate(spans):
+                    span['span_id'] = str(index)
+                    if agents:
+                        span['resource_attributes']['aivision.agent.id'] = agents[index]
+                    else:
+                        span['resource_attributes'].pop('aivision.agent.id')
+                self.snapshot.update(spans=spans, span_count=len(spans))
+                client = self.storage_client()
+                result = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+                self.assertEqual((result['published'], result['failed']), (0, 1))
+                payload = client.post.call_args.kwargs['payload']
+                self.assertEqual(payload['rows'], [])
+                self.assertEqual(payload['failure']['code'], 3035)
+        template['resource_attributes']['aivision.agent.id'] = 'agent-b'
+        self.snapshot.update(spans=[template], span_count=1)
+        self.assertEqual(self.build(), {'trace_id': self.detail['traceId'], 'source_revision': 3,
+                                       'eligible': False, 'matches': False})
+
+    def test_worker_does_not_count_or_publish_stale_rows(self):
+        client = self.storage_client()
+        self.snapshot['source_revision'] += 1
+        result = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+        self.assertEqual((result['conflicts'], result['published'], result['failed']), (1, 0, 0))
+        client.post.assert_not_called()
+        self.snapshot['source_revision'] -= 1
+        client.post.return_value = {'supported': False, 'reason': 'source_revision_changed'}
+        result = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+        self.assertEqual((result['conflicts'], result['published'], result['failed']), (1, 0, 0))
+        client.post.assert_called_once()
 
     def test_unscoped_worker_keeps_mixed_agent_trace_and_standard_agent_predicate(self):
         self.job['agent_uuid'] = ''

@@ -43,12 +43,34 @@ async function preparationPage(
   const requests: Record<string, unknown>[] = []
   const ioRequests: string[] = []
   const detailRequests: string[] = []
-  const state = { code: 3039, filteredReady: false, retryAfter: "2" }
+  const state = {
+    code: 3039,
+    filteredReady: false,
+    retryAfter: "2",
+    indexed: false,
+  }
   await page.route("**/signoz/traces/list", (route) => {
     const params = route.request().postDataJSON()
     requests.push(params)
     const filtered = state.filteredReady && !!params.keyword
     const code = filtered ? 0 : state.code
+    if (code === 3041) {
+      return route.fulfill({
+        status: 400,
+        json: {
+          code,
+          message: "Injected range limit",
+          data: { reason: "preparation_range_limit" },
+        },
+      })
+    }
+    if (code === 3037) {
+      return route.fulfill({
+        status: 429,
+        headers: { "Retry-After": "1" },
+        json: { code, message: "Injected busy state" },
+      })
+    }
     if (code) {
       return route.fulfill({
         status: code === 3039 ? 503 : 409,
@@ -58,8 +80,10 @@ async function preparationPage(
     }
     const result = structuredClone(sample)
     result.meta.page = params.page
-    result.meta.queryMode = "prepared_summary"
-    result.meta.queryContract = "native-trace-list-prepared-v1"
+    result.meta.queryMode = state.indexed ? "read_model" : "prepared_summary"
+    result.meta.queryContract = state.indexed
+      ? "native-trace-read-model-v1"
+      : "native-trace-list-prepared-v1"
     if (filtered) {
       result.data = result.data.slice(0, 1)
       result.meta.totalItems = 1
@@ -111,7 +135,8 @@ type RetryClock = Window & { nextPollScheduled?: boolean }
 async function advancePreparation(
   page: Page,
   seconds: number,
-  nextSeconds?: number
+  nextSeconds?: number,
+  status = 503
 ) {
   if (nextSeconds !== undefined) {
     await page.evaluate((expectedDelay) => {
@@ -133,7 +158,7 @@ async function advancePreparation(
   })
   await page.clock.fastForward(seconds * 1_000)
   const reply = await response
-  expect(reply.status()).toBe(503)
+  expect(reply.status()).toBe(status)
   await reply.finished()
   if (nextSeconds !== undefined) {
     await expect
@@ -249,6 +274,134 @@ test("a content search releases the dialog and recovers on the same rolling wind
   expect(ioRequests).toEqual([])
   expect(detailRequests).toEqual([])
 })
+
+test("busy after preparation retries once and resets on a new read", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("autoRefreshInterval", "30000")
+  )
+  const { state, requests, rows, label } = await preparationPage(
+    page,
+    "en-US",
+    {
+      query: { range: "3h" },
+    }
+  )
+  const preparing = page.getByText(label("traceLabels.listPreparing"), {
+    exact: true,
+  })
+  await expect(preparing).toBeVisible()
+  state.code = 3037
+  await advancePreparation(page, 2, 1, 429)
+  await advancePreparation(page, 1, undefined, 429)
+  await expect(
+    page.getByRole("alert").filter({ hasText: label("traceLabels.listBusy") })
+  ).toBeVisible()
+  await page.clock.fastForward(30_000)
+  expect(requests).toHaveLength(3)
+
+  state.code = 3039
+  await page
+    .getByRole("button", { name: label("common.retry"), exact: true })
+    .click()
+  await expect(preparing).toBeVisible()
+  state.code = 3037
+  await advancePreparation(page, 2, 1, 429)
+  state.code = 0
+  await page.clock.fastForward(1_000)
+  await expect(rows).toHaveCount(20)
+  expect(requests).toEqual(Array(6).fill(requests[0]))
+})
+
+test("one busy retry neither consumes nor resets the 15 preparation polls", async ({
+  page,
+}) => {
+  const { state, requests, label } = await preparationPage(page)
+  await expect(
+    page.getByText(label("traceLabels.listPreparing"), { exact: true })
+  ).toBeVisible()
+  await advancePreparation(page, 2, 2)
+  state.code = 3037
+  await advancePreparation(page, 2, 1, 429)
+  state.code = 3039
+  await advancePreparation(page, 1, 4)
+  for (let index = 2; index < pollSeconds.length; index++) {
+    await advancePreparation(page, pollSeconds[index], pollSeconds[index + 1])
+  }
+  await expect(
+    page.getByText(label("traceLabels.listPreparationDelayed"))
+  ).toBeVisible()
+  await page.clock.fastForward(30_000)
+  expect(requests).toEqual(Array(17).fill(requests[0]))
+})
+
+for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
+  test(`a 32-day indexed list remains available after a preparation range error (${language})`, async ({
+    page,
+  }, testInfo) => {
+    if (language === "ja-JP") {
+      await page.addInitScript(() => localStorage.setItem("theme", "dark"))
+    }
+    const timeRange = {
+      from: "2026-11-09T00:00:00.000Z",
+      to: "2026-12-11T00:00:00.000Z",
+    }
+    const { state, requests, rows, label, url } = await preparationPage(
+      page,
+      language,
+      {
+        navigate: false,
+        query: timeRange,
+      }
+    )
+    state.code = 0
+    state.indexed = true
+    await page.goto(url)
+    await expect(rows).toHaveCount(20)
+    await page
+      .getByRole("button", { name: label("traceSearch.openContentAria") })
+      .click()
+    const dialog = page.getByRole("dialog")
+    const keyword = dialog.getByRole("textbox", {
+      name: label("traceSearch.contentKeywordAria"),
+    })
+    await keyword.fill("fixture")
+    state.code = 3041
+    await keyword.press("Enter")
+    await expect(dialog).toBeHidden()
+    const guidance = page
+      .getByRole("alert")
+      .filter({ hasText: label("traceLabels.listPreparationRange") })
+    await expect(guidance).toBeVisible()
+    await expect(guidance).toContainText("31")
+    await expect(
+      page.getByRole("button", { name: label("common.retry"), exact: true })
+    ).toHaveCount(0)
+    await page.context().setOffline(true)
+    await page.context().setOffline(false)
+    await page.clock.fastForward(60_000)
+    await expect(guidance).toBeVisible()
+    expect(requests).toHaveLength(2)
+    expect(requests[0]).toMatchObject(timeRange)
+    expect(requests[1]).toMatchObject({
+      ...timeRange,
+      keyword: "fixture",
+      searchType: "input",
+    })
+    await page.screenshot({
+      path: testInfo.outputPath(`summary-range-${language}.png`),
+      animations: "disabled",
+    })
+    state.code = 0
+    await page
+      .getByRole("button", { name: label("traceSearch.clearContentAria") })
+      .click()
+    await expect(rows).toHaveCount(20)
+    await expect(guidance).toHaveCount(0)
+    expect(requests[2]).toEqual(requests[0])
+  })
+}
 
 test("preparation retries stop, terminal failures do not auto-retry, and manual retry succeeds", async ({
   page,

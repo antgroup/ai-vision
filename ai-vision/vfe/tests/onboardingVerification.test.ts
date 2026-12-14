@@ -81,20 +81,6 @@ async function fixture() {
     readableTrace()
   let markFails = false
   let refreshes = 0
-  const { outputText } = ts.transpileModule(
-    readFileSync(
-      new URL("../src/pages/onboarding/useOnboarding.ts", import.meta.url),
-      "utf8"
-    ),
-    {
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        target: ts.ScriptTarget.ES2022,
-        jsx: ts.JsxEmit.ReactJSX,
-      },
-    }
-  )
-  const exports: Record<string, (options: HookOptions) => HookState> = {}
   const dependencies: Record<string, unknown> = {
     "@/lib/clipboard": { writeClipboardText },
     "@tanstack/react-query": reactQuery,
@@ -142,10 +128,25 @@ async function fixture() {
   ;(
     dependencies["@/components/traces-otel/api"] as { nativeApi: unknown }
   ).nativeApi = (dependencies["@/lib/api"] as { api: unknown }).api
-  new Function("require", "exports", outputText)(
-    (name: string) => dependencies[name] ?? require(name),
-    exports
-  )
+  function load(name: string): unknown {
+    if (name in dependencies) return dependencies[name]
+    if (!name.startsWith("@/")) return require(name)
+    const path = new URL(`../src/${name.slice(2)}.ts`, import.meta.url)
+    const { outputText } = ts.transpileModule(readFileSync(path, "utf8"), {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+      },
+    })
+    const source = {}
+    dependencies[name] = source
+    new Function("require", "exports", outputText)(load, source)
+    return source
+  }
+  const exports = load("@/pages/onboarding/useOnboarding") as Record<
+    string,
+    (options: HookOptions) => HookState
+  >
   let state: HookState
   function Probe({ hook, project }: { hook: string; project: string }) {
     state = exports[hook]({

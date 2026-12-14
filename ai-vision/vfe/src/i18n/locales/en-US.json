@@ -4701,6 +4701,7 @@
     "listPreparationDelayed": "Automatic checks have stopped. Retry to check the same time range and filters.",
     "listBusy": "Too many queries are running. Try again shortly.",
     "listPreparationFailed": "This trace list could not be prepared. Adjust the query and try again.",
+    "listPreparationRange": "To prepare this trace list, narrow the time range to 31 days or less.",
     "noTraces": "No trace data",
     "noSessions": "No session data",
     "rawJson": "View raw JSON",

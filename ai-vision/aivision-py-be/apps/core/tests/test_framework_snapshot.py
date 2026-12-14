@@ -302,6 +302,27 @@ class FrameworkBoundedStreamTests(SimpleTestCase):
                 self.assertEqual(result['rows'][0]['span_id'], 'span-2')
                 self.assertEqual([path.rsplit('/', 1)[-1] for path, _ in self.calls], ['metrics-window', 'window'])
 
+    def test_scoped_snapshot_excludes_only_a_known_foreign_agent(self):
+        from apps.core.trace_query.signoz.snapshot_window import query_snapshot_window
+        from apps.core.trace_query.types import BaseTraceQuery
+        query = BaseTraceQuery(self.context['space'], None, {'agent_uuid': 'agent', 'agent_product': 'langfuse',
+                                                             'from': 1000, 'to': 5000})
+        first = self.details[0]['spans'][0]
+        for value in (None, '', '   '):
+            first['resource']['aivision.agent.id'] = value
+            with self.subTest(value=value), self.assertRaises(TraceQueryServiceError) as error:
+                query_snapshot_window(SignozTraceProvider(), query, raw=True)
+            self.assertEqual(error.exception.code, 3035)
+        first['resource']['aivision.agent.id'] = 'agent-b'
+        window, _ = query_snapshot_window(SignozTraceProvider(), query, raw=True)
+        self.assertEqual([row['trace_id'] for row in window.rows], ['trace-1', 'trace-2'])
+        child = dict(deepcopy(first), span_id='child')
+        child['resource']['aivision.agent.id'] = 'agent-c'
+        self.details[0]['spans'].append(child)
+        with self.assertRaises(TraceQueryServiceError) as error:
+            query_snapshot_window(SignozTraceProvider(), query, raw=True)
+        self.assertEqual(error.exception.code, 3035)
+
     def test_generation_proof_is_private_and_one_snapshot_metrics_do_not_require_it(self):
         from apps.core.trace_query.signoz.snapshot_window import query_snapshot_window
         from apps.core.trace_query.types import BaseTraceQuery

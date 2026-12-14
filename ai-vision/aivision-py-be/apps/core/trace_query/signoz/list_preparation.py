@@ -15,8 +15,10 @@ from ..native_query import (FIELDS, NativeTraceWindow, _decode, normalized_agent
 from ..types import TraceListQuery, TraceQueryServiceError
 from ..semantics.observations import timestamp_ns
 from .read_model import PATH, fold_scene_equality, projection_context, _validate_summary, valid_preview
+from .snapshot_window import matches_agent_scope
 
 CONTRACT = 'native-trace-list-prepared-v1'
+MAX_PREPARATION_RANGE_MS = 31 * 24 * 60 * 60 * 1000
 ROW_BYTES = 64 * 1024
 CONTENT_FIELDS = {'attributes.gen_ai.input.messages', 'attributes.gen_ai.output.messages',
                   'attributes.gen_ai.tool.call.arguments', 'attributes.gen_ai.tool.call.result'}
@@ -153,6 +155,10 @@ def query_prepared_list(provider, query):
     client, config = provider._context(frozen)
     physical = provider._params(TraceListQuery(query.space, query.user,
         {key: value for key, value in params.items() if key != 'username'}), config, agent_filter=False)
+    if physical['to'] - physical['from'] > MAX_PREPARATION_RANGE_MS:
+        raise TraceQueryServiceError(
+            'This Trace search requires preparation. Narrow the time range to 31 days or less.',
+            3041, reason='preparation_range_limit')
     body = {key: physical.get(key, '') for key in ('space_id', 'user', 'agent_product', 'from', 'to')}
     body.update(agent_uuid=query.agent_uuid or '',
                 projection_context=projection_context(get_space_model_prices(query.space)))
@@ -309,12 +315,9 @@ def build_prepared_row(snapshot, job, *, prices):
     item = {'trace_id': trace_id, 'source_revision': revision, 'eligible': False, 'matches': False}
     if not selected:
         return item
-    agents = {str(SignozTraceProvider._span_resource(span).get('aivision.agent.id', '')) for span in selected}
-    if job['agent_uuid']:
-        if job['agent_uuid'] not in agents:
-            return item
-        if agents != {job['agent_uuid']}:
-            invalid('mixed Agent resource scope')
+    agents = (SignozTraceProvider._span_resource(span).get('aivision.agent.id') for span in selected)
+    if not matches_agent_scope(job['agent_uuid'], agents):
+        return item
     window = NativeTraceWindow([{'traceId': trace_id, 'spans': selected}], project_id=job['space_id'],
                                prices=prices, include_previews=True)
     return _prepared_window_row(window, job, revision)
@@ -325,6 +328,9 @@ def _prepared_window_row(window, job, revision, *, keyword_match=True):
     item = {'trace_id': trace_id, 'source_revision': revision}
     params = {**job['query_spec'], 'agent_uuid': job['agent_uuid']}
     matches = keyword_match and bool(window._filtered(params))
+    # Older storage requires a display row even for a proven miss.
+    if not matches and job.get('compact_nonmatch') is True:
+        return {**item, 'eligible': True, 'matches': False}
     canonical = window.rows[0]
     row = {key: value for key, value in canonical.items() if key in PREPARED_FIELDS}
     scenes = sorted({str(value) for value in window.observation_values[0].get('resource.attributes.ant.agent.scene', [])
@@ -390,7 +396,7 @@ def _projected_candidate(candidate, job):
             or not valid_preview(row.get('ioPreview'), row.get('rootObservationId'))
             or not isinstance(row.get('_traceTags'), list) or not isinstance(row.get('_sceneValues'), list)):
         invalid('reusable projection scope or revision differs')
-    if job['agent_uuid'] and row.get('resource.attributes.aivision.agent.id') != job['agent_uuid']:
+    if not matches_agent_scope(job['agent_uuid'], (row.get('resource.attributes.aivision.agent.id'),)):
         return {'trace_id': candidate['trace_id'], 'source_revision': candidate['source_revision'],
                 'eligible': False, 'matches': False}
     window = NativeTraceWindow.from_summary_rows([row], include_previews=True)

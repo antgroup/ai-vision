@@ -150,6 +150,14 @@ import {
 } from "@/agents/traces/traceListThresholds"
 import { useDetailNavigation } from "@/agents/traces/useDetailNavigation"
 import {
+  isTraceBusyError,
+  isTraceCapacityError,
+  isTracePreparationError,
+  isTracePreparationFailed,
+  isTracePreparationRangeError,
+  traceListRetryPolicy,
+} from "@/agents/traces/tracePreparation"
+import {
   keepTraceListPage,
   useTraceListDetailsQuery,
   useTraceListRefresh,
@@ -175,31 +183,6 @@ const SORTABLE_COLUMNS: Record<string, SortField | undefined> = {
 const traceHeaderCellClassName =
   "border-b border-border bg-[var(--color-bg-subtle)] px-3 py-2 text-left text-sm font-medium text-[var(--color-text-secondary)] whitespace-nowrap"
 
-function isTraceCapacityError(error: unknown): boolean {
-  return error instanceof ApiBusinessError && Number(error.code) === 3036
-}
-
-function isTracePreparationError(error: unknown): error is ApiBusinessError {
-  return error instanceof ApiBusinessError && Number(error.code) === 3039
-}
-
-// Check short jobs promptly, then ease off. The usual 2s server minimum
-// gives 122s of scheduled waits without increasing the 15-poll request cap.
-const MAX_PREPARATION_DELAY = 10_000
-function preparationDelay(attempt: number, error: ApiBusinessError) {
-  const seconds = error.retryAfter?.trim() ?? ""
-  const minimum = /^\d+$/.test(seconds) ? Number(seconds) * 1_000 : 0
-  return Math.max(
-    minimum,
-    2_000,
-    Math.min(MAX_PREPARATION_DELAY, attempt * 2_000)
-  )
-}
-
-function isTracePreparationFailed(error: unknown): boolean {
-  return error instanceof ApiBusinessError && Number(error.code) === 3040
-}
-
 function nativeListNotice(
   error: Error | null,
   fetchStatus: FetchStatus = "idle",
@@ -222,7 +205,13 @@ function nativeListNotice(
     return { kind: "stopped", label: "traceLabels.listPreparationDelayed" }
   if (isTracePreparationFailed(error))
     return { kind: "error", label: "traceLabels.listPreparationFailed" }
-  if (error instanceof ApiBusinessError && Number(error.code) === 3037)
+  if (isTracePreparationRangeError(error))
+    return {
+      kind: "error",
+      label: "traceLabels.listPreparationRange",
+      retryable: false,
+    }
+  if (isTraceBusyError(error))
     return { kind: "error", label: "traceLabels.listBusy" }
   return null
 }
@@ -821,23 +810,7 @@ export default function NativeTracePage({
     refetchOnWindowFocus: false,
     refetchOnReconnect: ({ state }) =>
       !nativeListNotice(state.error) && !isTraceCapacityError(state.error),
-    retry: (failureCount, error) =>
-      isTracePreparationError(error)
-        ? failureCount < 15 &&
-          preparationDelay(failureCount, error) <= MAX_PREPARATION_DELAY
-        : !isTraceCapacityError(error) &&
-          !isTracePreparationFailed(error) &&
-          failureCount < 1,
-    retryDelay: (attempt, error) => {
-      if (isTracePreparationError(error))
-        return preparationDelay(attempt, error)
-      const configured =
-        queryClient.getQueryDefaults(traceQueryKey).retryDelay ??
-        queryClient.getDefaultOptions().queries?.retryDelay
-      return typeof configured === "function"
-        ? configured(attempt, error)
-        : (configured ?? Math.min(1_000 * 2 ** attempt, 30_000))
-    },
+    ...traceListRetryPolicy(queryClient, traceQueryKey),
   })
   const sessionsLoading =
     sessionQueryLoading ||
@@ -1746,7 +1719,7 @@ export default function NativeTracePage({
                 >
                   {t("traceLabels.stopWaiting")}
                 </Button>
-              ) : (
+              ) : notice.retryable !== false ? (
                 <Button
                   variant="outline"
                   size="sm"
@@ -1754,7 +1727,7 @@ export default function NativeTracePage({
                 >
                   {t("common.retry")}
                 </Button>
-              )}
+              ) : null}
             </div>
           ) : view === "trace" ? (
             tracesError ? (
