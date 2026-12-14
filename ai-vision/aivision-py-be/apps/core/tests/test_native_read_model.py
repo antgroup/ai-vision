@@ -387,7 +387,12 @@ class ReadModelTests(SimpleTestCase):
                 self.assertEqual(row['resource.attributes.custom'], 'retained')
 
     def test_missing_and_empty_name_filters_need_the_canonical_value(self):
-        for op, value in [('IS_NULL', None), ('IS_NOT_NULL', None), ('=', ''), ('!=', ''), ('=', None)]:
+        self.payload['data'][0]['name'] = None
+        for op, value in [
+            ('IS_NULL', None), ('IS_NOT_NULL', None), ('=', ''), ('!=', ''), ('=', None), ('!=', None),
+            ('in', ['']), ('not_in', ['']), ('IN', [None, 'a']), ('NOT_IN', [None, 'a']),
+            ('LIKE', '%'), ('<', 'b'), ('<=', 'b'), ('>', 'b'), ('>=', 'b'),
+        ]:
             with self.subTest(op=op, value=value):
                 params = {**self.query.query_params, 'filters': [{'field': 'name', 'op': op, 'value': value}]}
                 result, diag = query_read_model(self.provider, TraceListQuery(self.space, None, params),
@@ -395,6 +400,19 @@ class ReadModelTests(SimpleTestCase):
                 self.assertIsNone(result)
                 self.assertEqual(diag['state'], 'fallback')
         self.client.get.assert_not_called()
+
+    def test_nonempty_name_equality_and_inequality_keep_direct_pages(self):
+        for op, name in [('eq', 'call'), ('neq', None)]:
+            with self.subTest(op=op):
+                self.payload['data'][0]['name'] = name
+                params = {**self.query.query_params, 'fields': ['name'],
+                          'filters': [{'field': 'name', 'operator': op, 'value': 'call'}]}
+                page, diag = query_read_model(self.provider, TraceListQuery(self.space, None, params),
+                                              bounded_summary=True)
+                self.assertEqual(diag['state'], 'ready')
+                self.assertEqual([row['name'] for row in page['data']], [name])
+        self.assertEqual(self.client.get.call_count, 2)
+        self.client.post.assert_not_called()
 
     def test_projector_reuses_canonical_identity_usage_and_full_search(self):
         snapshot = self.snapshot()

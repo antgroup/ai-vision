@@ -690,6 +690,23 @@ class PreparedWorkerTests(SimpleTestCase):
             for i, matched in enumerate(matches)]
         return client, job
 
+    def test_prepared_name_filters_distinguish_missing_from_empty_without_source_reads(self):
+        client, job = self.proof_batch(True, True, True, True)
+        for candidate, name in zip(job['candidates'], [None, '', 'a', 'b'], strict=True):
+            candidate['projection']['name'] = name
+        for op, value, expected in [
+            ('in', [''], ['1']), ('not_in', [''], ['0', '2', '3']),
+            ('in', [None, 'a'], ['0', '2']), ('not_in', [None, 'a'], ['1', '3']),
+            ('LIKE', '%', ['1', '2', '3']), ('<', 'b', ['1', '2']), ('<=', 'b', ['1', '2', '3']),
+            ('>', 'a', ['3']), ('>=', 'a', ['2', '3']),
+        ]:
+            with self.subTest(op=op, value=value):
+                job['query_spec'] = {'filters': [{'field': 'name', 'op': op, 'value': value}]}
+                result = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+                self.assertEqual(result['published'], 4)
+                rows = client.post.call_args.kwargs['payload']['rows']
+                self.assertEqual([r['trace_id'] for r in rows if r['matches']], expected)
+
     def test_compact_projection_miss_keeps_identity_and_requires_valid_scope(self):
         client, job = self.proof_batch(False, True)
         job['compact_nonmatch'] = True

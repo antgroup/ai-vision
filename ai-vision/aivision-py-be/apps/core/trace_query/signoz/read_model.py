@@ -143,6 +143,11 @@ def _prepared_params(query):
         op = item.get("op", item.get("operator", "="))
         op = aliases.get(op, op)
         value = item.get("value")
+        # Storage coalesces a missing name to "". Only nonempty string
+        # equality and inequality are supported without losing that distinction.
+        # Page validation cannot recover rows excluded before pagination.
+        if field == "name" and (op not in {"=", "!="} or not isinstance(value, str) or not value):
+            return None
         if op in {"in", "not_in"}:
             value = [validator._value(field, item) for item in value]
         elif op not in {"IS_NULL", "IS_NOT_NULL"}:
@@ -151,10 +156,6 @@ def _prepared_params(query):
             values = value if isinstance(value, list) else [value]
             if any(v is not None and not -(2**63) <= v < 2**63 for v in values):
                 return None
-        # The typed name column coalesces missing names to the empty string.
-        # These predicates need the original value from the canonical row.
-        if field == "name" and (op in {"IS_NULL", "IS_NOT_NULL"} or value is None or value == ""):
-            return None
         normalized.append({"field": field, "op": op, "value": value})
     for key in ("keyword", "input_keyword", "trace_id", "traceId", "session_id", "sessionId", "env", "scene", "username"):
         if not params.get(key):
