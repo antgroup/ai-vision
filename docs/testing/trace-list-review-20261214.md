@@ -20,6 +20,10 @@ The [review of AI Vision #301](https://github.com/antgroup/ai-vision/pull/301#pu
 
 The browser used response fixtures. The first, second and fourth captures were byte-identical to the earlier evidence and are linked in place. The range case injects a 3041 for the keyword search only. The normal page succeeds before and after that search.
 
+### Returning from Trace to a saved time window
+
+[Browser shard 2](https://github.com/antgroup/ai-vision/actions/runs/49210952513/job/151393432150) on `3b5fadc5` restored the custom pricing URL but still displayed “This month” after Back. The existing test passed 30 times locally before the fix. A controlled React and JSDOM reproduction skipped the intermediate preset render and left the button showing that preset while the query had already returned to the saved bounds. The shared time control now derives its label directly from the query window. The same controlled reproduction and 30 repeats of the unchanged Back test passed. The [restored window](evidence/trace-list-review-20261214/restored-time-en-US.png) shows the fixture's October 1–2 UTC bounds in the local UTC+8 browser.
+
 ## Paired filter measurements
 
 The opt-in SigNoz test `TestOceanBasePreparedTraceList` ran with `SIGNOZ_TEST_TRACE_LIST_STRESS=1` and `SIGNOZ_TEST_TRACE_LIST_FILTER_STRESS=1` against isolated seekdb, real Go handlers and Python provider and worker processes. The 593.24 MiB synthetic fixture spans 14 days plus a minute, with 2,143 physical candidates, 2,142 target Traces, a 360-Span Trace with 23.55 MiB of attributes and a separate root input above 20 MiB. Only the isolated SQL write packet was raised to 64 MiB. Application quotas were unchanged.
@@ -73,6 +77,6 @@ Name matching had the largest cold increase in the same-database check (+0.32 s)
 ## Verification scope
 
 - Django ran 2,268 tests on the isolated seekdb, including 20 skips and zero failures. The targeted SQLite set passed 164 tests. The CLI preparation tests passed in both query and CLI packages.
-- Chromium passed 82 cases across preparation, capacity recovery, environment filtering, token sorting and auto-refresh. The component suites for first-Trace detection used simulated HTTP responses. Focused filter, evidence and localization tests passed.
+- Chromium passed 82 cases across preparation, capacity recovery, environment filtering, token sorting and auto-refresh on `3b5fadc5`. After the time control fix, all 130 cases in those suites plus model pricing passed. The component suites for first-Trace detection used simulated HTTP responses. Focused filter, evidence and localization tests passed.
 - Go package tests for `./pkg/modules/aivision` and `./pkg/ingest` and incremental lint passed. The separate `TestOceanBasePreparedTraceListWorkerRecovery` calls the Go storage methods against real seekdb with controlled source revisions. The Python worker tests verify that stale input and rejected publications do not advance local progress.
 - These source checks used direct synthetic inserts, controlled organization claims, one route and an empty price catalogue. They do not cover production authentication, OTLP ingestion, historical migration, OceanBase CE, the reporter's original deployment, mixed-version worker pools or a published image.
