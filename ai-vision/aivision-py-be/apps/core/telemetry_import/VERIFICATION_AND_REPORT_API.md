@@ -65,8 +65,8 @@ Produced by `list_verified_traces(job, store, cursor=..., limit=..., mapped_sess
 - `status` distinguishes:
   - `verified_available` — at least one verified write exists in this job (enabled immediately during running imports as soon as the first eligible trace verifies).
   - `pending_verification` — no verified writes yet while traces remain pending/accepted or job is active.
-  - `unchanged_only` — terminal replay where all eligible traces were `already_present` pre-send (zero new writes).
-  - `no_verified_writes` — terminal job with neither verified writes nor `already_present` traces.
+  - `unchanged_only` — non-failed terminal replay where all eligible traces were `already_present` pre-send (`already_present_count > 0`, `non_success_count == 0`, zero pending/verified writes, and `job_state` is not `failed`, `completed_with_errors`, or `cancelled`).
+  - `no_verified_writes` — terminal job with zero verified writes that is not a pure unchanged replay (including mixed `already_present` + failure/uncertainty jobs; inspect `already_present_count` and `non_success_count` alongside the compact report).
 
 ### Example `GET …/verified-traces?limit=2` Response
 
@@ -79,6 +79,8 @@ Produced by `list_verified_traces(job, store, cursor=..., limit=..., mapped_sess
     "space_uuid": "space-test-uuid",
     "target_agent_uuid": "00000000-0000-4000-8000-000000000309",
     "status": "verified_available",
+    "already_present_count": 0,
+    "non_success_count": 1,
     "items": [
       {
         "mapped_trace_id": "4e9a7e28a8f0c0519d3479a7f341b602",

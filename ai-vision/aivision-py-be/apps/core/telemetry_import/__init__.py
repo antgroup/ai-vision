@@ -82,6 +82,7 @@ from .report import (
     JOURNAL_EXPIRED_ERROR_CODE,
     JOURNAL_RETENTION_DAYS,
     MAX_VERIFIED_PAGE_LIMIT,
+    PERSISTED_PRE_DISPATCH_STATES,
     BatchAuditStats,
     InMemoryJournalStore,
     JobReportMetadata,
@@ -95,6 +96,7 @@ from .report import (
     iter_imported_trace_ids_ndjson,
     list_verified_traces,
     navigation_bounds_ms,
+    normalize_persisted_delivery_state,
 )
 from .verifier import (
     MAX_QUERY_WINDOW_MS,
@@ -138,6 +140,7 @@ __all__ = [
     "LangfuseImportAdapter",
     "MAX_QUERY_WINDOW_MS",
     "MAX_VERIFIED_PAGE_LIMIT",
+    "PERSISTED_PRE_DISPATCH_STATES",
     "ReconciliationStats",
     "ResponseSizeLimitError",
     "SOURCE_ADDRESS_BLOCKED",
@@ -190,6 +193,7 @@ __all__ = [
     "list_verified_traces",
     "merge_query_intervals_ms",
     "navigation_bounds_ms",
+    "normalize_persisted_delivery_state",
     "otlp_bytes_to_trace_detail",
     "sanitize_error_category",
     "split_window_ms",

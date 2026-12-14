@@ -378,6 +378,15 @@ class DeliveryReconciler:
                 rest.append(state)
         return first_eligible + rest
 
+    @staticmethod
+    def _is_untouched_pending(trace_state: TraceDeliveryState) -> bool:
+        """Return True for a pending trace that has never had any part dispatched."""
+        return (
+            trace_state.delivery_state == "pending"
+            and trace_state.attempts == 0
+            and not trace_state.accepted_parts
+        )
+
     def reconcile_in_flight(self, trace_state: TraceDeliveryState) -> TraceDeliveryState:
         """Read-only reconciliation for an already-dispatched trace during cancellation.
 
@@ -385,7 +394,10 @@ class DeliveryReconciler:
         sending any new writes. Preserves committed writes and records
         unresolved deliveries explicitly as `delivery_uncertain`.
         """
-        if trace_state.delivery_state in {"verified", "already_present"}:
+        if (
+            trace_state.delivery_state in {"verified", "already_present", "source_changed"}
+            or self._is_untouched_pending(trace_state)
+        ):
             return trace_state
         result = self._verifier.verify_trace(
             self._space,
@@ -415,7 +427,10 @@ class DeliveryReconciler:
         allow_retry: bool = True,
     ) -> TraceDeliveryState:
         """Settle and selectively retry one trace until verified or terminal."""
-        if trace_state.delivery_state in {"verified", "already_present", "source_changed"}:
+        if (
+            trace_state.delivery_state in {"verified", "already_present", "source_changed"}
+            or self._is_untouched_pending(trace_state)
+        ):
             return trace_state
 
         if self.is_cancelled():
@@ -516,11 +531,14 @@ class DeliveryReconciler:
         ordered = self.prioritize_verification_order(trace_states)
         processed: list[TraceDeliveryState] = []
         for state in ordered:
+            if self._is_untouched_pending(state):
+                continue
             if self.circuit_breaker_tripped:
                 break
             if self.is_cancelled():
                 if state.delivery_state in {"accepted_unverified", "delivery_uncertain"} or (
-                    state.delivery_state == "pending" and state.attempts > 0
+                    state.delivery_state == "pending"
+                    and (state.attempts > 0 or bool(state.accepted_parts))
                 ):
                     self.reconcile_in_flight(state)
                     processed.append(state)
@@ -611,12 +629,15 @@ class DeliveryReconciler:
         jitter_factor = 0.5 + 0.5 * max(0.0, min(1.0, float(self._rng())))
         return raw * jitter_factor
 
-    def _run_pre_send_guards(
-        self, trace_state: TraceDeliveryState
-    ) -> tuple[str, str] | None:
-        """Recheck cancellation, lease, active target, and frozen expectation before retry."""
+    def _check_dispatch_guards(self) -> tuple[str, str] | None:
+        """Check cancellation, circuit breaker, worker lease, and active target."""
         if self.is_cancelled():
             return ("delivery_uncertain", "cancelled_before_retry")
+        if self.circuit_breaker_tripped:
+            return (
+                "delivery_uncertain",
+                self.pause_reason or "verify_mismatch_circuit_breaker",
+            )
         if self._check_lease is not None and not self._check_lease():
             return ("delivery_uncertain", "lease_lost")
         if self._check_target_active is not None:
@@ -630,6 +651,15 @@ class DeliveryReconciler:
                     )
             elif not active:
                 return ("delivery_uncertain", "target_inactive")
+        return None
+
+    def _run_pre_send_guards(
+        self, trace_state: TraceDeliveryState
+    ) -> tuple[str, str] | None:
+        """Recheck dispatch guards and frozen expectation before and after source refresh."""
+        pre_block = self._check_dispatch_guards()
+        if pre_block is not None:
+            return pre_block
         if self._check_expectation is not None:
             unchanged = self._check_expectation(
                 trace_state.source_trace_id,
@@ -637,6 +667,11 @@ class DeliveryReconciler:
             )
             if not unchanged:
                 return ("source_changed", "source_changed")
+            # Re-verify cancellation, breaker, lease, and active target immediately
+            # after the source refresh so a stop triggered during refresh cannot send.
+            post_block = self._check_dispatch_guards()
+            if post_block is not None:
+                return post_block
         return None
 
     def _is_trace_deleted(self, mapped_trace_id: str) -> bool:

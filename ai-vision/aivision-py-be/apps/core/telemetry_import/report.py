@@ -67,7 +67,27 @@ _NON_SUCCESS_DELIVERY_STATES_SET = frozenset(_NON_SUCCESS_DELIVERY_STATES)
 _ACTIVE_JOB_STATES = frozenset(
     {"draft", "ready", "queued", "running", "pausing", "paused"}
 )
+_FAILED_OR_STOPPED_JOB_STATES = frozenset(
+    {"failed", "completed_with_errors", "cancelled"}
+)
 _AUDIT_EXPORT_STATES = frozenset({"verified", "already_present"})
+PERSISTED_PRE_DISPATCH_STATES = frozenset({"discovered", "pending_dispatch"})
+
+
+def normalize_persisted_delivery_state(raw_state: str) -> str:
+    """Normalize persisted pre-dispatch aliases at the `JournalStore` boundary.
+
+    Maps persisted orchestrator pre-dispatch states (`discovered`,
+    `pending_dispatch`) to canonical `pending` while keeping all canonical
+    `DELIVERY_STATE_VALUES` intact and rejecting unknown states.
+    """
+    if not isinstance(raw_state, str) or not raw_state:
+        raise ValueError(f"Invalid delivery_state: {raw_state!r}")
+    if raw_state in PERSISTED_PRE_DISPATCH_STATES:
+        return "pending"
+    if raw_state in DELIVERY_STATE_VALUES:
+        return raw_state
+    raise ValueError(f"Invalid delivery_state: {raw_state!r}")
 
 
 class JournalExpiredError(TelemetryImportError):
@@ -412,13 +432,24 @@ def list_verified_traces(
     counts = store.count_by_delivery_state(job.job_uuid)
     verified_count = counts.get("verified", 0)
     already_present_count = counts.get("already_present", 0)
-    pending_count = counts.get("pending", 0) + counts.get("accepted_unverified", 0)
+    pending_count = (
+        counts.get("pending", 0)
+        + counts.get("accepted_unverified", 0)
+        + sum(counts.get(alias, 0) for alias in PERSISTED_PRE_DISPATCH_STATES)
+    )
+    non_success_count = sum(
+        counts.get(state, 0) for state in _NON_SUCCESS_DELIVERY_STATES
+    )
 
     if verified_count > 0:
         status = "verified_available"
     elif pending_count > 0 or job.job_state in _ACTIVE_JOB_STATES:
         status = "pending_verification"
-    elif already_present_count > 0:
+    elif (
+        already_present_count > 0
+        and non_success_count == 0
+        and job.job_state not in _FAILED_OR_STOPPED_JOB_STATES
+    ):
         status = "unchanged_only"
     else:
         status = "no_verified_writes"
@@ -428,6 +459,8 @@ def list_verified_traces(
         "space_uuid": job.space_uuid,
         "target_agent_uuid": job.target_agent_uuid,
         "status": status,
+        "already_present_count": already_present_count,
+        "non_success_count": non_success_count,
         "items": items,
         "next_cursor": next_cursor,
         "has_more": has_more,

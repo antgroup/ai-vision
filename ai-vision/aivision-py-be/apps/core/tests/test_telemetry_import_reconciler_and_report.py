@@ -53,6 +53,7 @@ from apps.core.telemetry_import.report import (
     iter_imported_trace_ids_ndjson,
     list_verified_traces,
     navigation_bounds_ms,
+    normalize_persisted_delivery_state,
 )
 from apps.core.telemetry_import.verifier import SignozTelemetryImportVerifier
 from apps.core.trace_query.types import TraceDetailQuery, TraceQueryServiceError
@@ -1384,3 +1385,481 @@ class TelemetryImportReportAndNavigationTests(SimpleTestCase, _SampleFixtureMixi
             )
         self.assertEqual(err_pruned.exception.http_status, 410)
         self.assertEqual(err_pruned.exception.to_api_error()["code"], 410)
+
+    def test_untouched_pending_trace_skipped_in_reconcile_batch_and_direct_reconcile_trace(
+        self,
+    ) -> None:
+        """Never-dispatched pending traces must stay pending and never be sent during reconciliation."""
+        space, agent = _make_space_and_agent()
+        clock = _FakeClock()
+        bt1 = self.built["trace-high-turn-1"]
+        bt2 = self.built["trace-missing-usage"]
+        assert bt1.expectation is not None
+        assert bt2.expectation is not None
+
+        queried_trace_ids: list[str] = []
+
+        class _TrackingProvider(_MutableStorageProvider):
+            def get_trace_detail(
+                self, query: TraceDetailQuery, *, _prices: Any = None
+            ) -> dict[str, Any]:
+                queried_trace_ids.append(query.trace_id)
+                return super().get_trace_detail(query, _prices=_prices)
+
+        # Storage is empty so T1 fails to verify after clean_accept
+        provider = _TrackingProvider()
+        reconciler = DeliveryReconciler(
+            SignozTelemetryImportVerifier(provider),
+            space,
+            agent,
+            JOB_KEY_B,
+            settling_timeout_seconds=0.5,
+            initial_poll_delay_seconds=0.25,
+            max_retries=1,
+            clock=clock.clock,
+            sleeper=clock.sleep,
+            rng=lambda: 0.5,
+        )
+
+        st1 = TraceDeliveryState(
+            source_trace_id="trace-high-turn-1",
+            mapped_trace_id=bt1.mapped_trace_id,
+            expectation=bt1.expectation,
+            part_span_ids=(bt1.expectation.expected_span_ids,),
+        )
+        st2 = TraceDeliveryState(
+            source_trace_id="trace-missing-usage",
+            mapped_trace_id=bt2.mapped_trace_id,
+            expectation=bt2.expectation,
+            part_span_ids=(bt2.expectation.expected_span_ids,),
+        )
+        # Only T1 was dispatched; T2 is untouched pending (attempts=0, accepted_parts=empty)
+        reconciler.record_batch_outcome(
+            BatchDeliveryOutcome(
+                batch_id="b-t1",
+                outcome="clean_accept",
+                trace_ids=(bt1.mapped_trace_id,),
+            ),
+            {bt1.mapped_trace_id: st1},
+        )
+
+        sent_trace_ids: list[str] = []
+
+        def _send_parts(
+            trace_state: TraceDeliveryState, part_indices: tuple[int, ...]
+        ) -> BatchDeliveryOutcome:
+            sent_trace_ids.append(trace_state.mapped_trace_id)
+            return BatchDeliveryOutcome(
+                batch_id="b-retry",
+                outcome="clean_accept",
+                trace_ids=(trace_state.mapped_trace_id,),
+            )
+
+        processed = reconciler.reconcile_batch(
+            [st2, st1],
+            send_parts=_send_parts,
+            stop_on_first_verified=True,
+        )
+        self.assertEqual([s.source_trace_id for s in processed], ["trace-high-turn-1"])
+        self.assertEqual(st1.delivery_state, "absent_after_write")
+        self.assertEqual(st2.delivery_state, "pending")
+        self.assertEqual(st2.attempts, 0)
+        self.assertNotIn(bt2.mapped_trace_id, sent_trace_ids)
+        self.assertNotIn(bt2.mapped_trace_id, queried_trace_ids)
+
+        # Direct reconcile_trace and reconcile_in_flight on untouched pending trace also skip it
+        reconciler.reconcile_trace(st2, send_parts=_send_parts)
+        self.assertEqual(st2.delivery_state, "pending")
+        self.assertEqual(st2.attempts, 0)
+        reconciler.reconcile_in_flight(st2)
+        self.assertEqual(st2.delivery_state, "pending")
+        self.assertNotIn(bt2.mapped_trace_id, sent_trace_ids)
+        self.assertNotIn(bt2.mapped_trace_id, queried_trace_ids)
+
+        # Control: a previously partially-dispatched trace (pending with attempts > 0 / accepted_parts) IS reconciled
+        bt_multi = self.built["trace-billing-and-media"]
+        assert bt_multi.normalized_otlp_bytes is not None
+        assert bt_multi.expectation is not None
+        spans_all = bt_multi.expectation.expected_span_ids
+        st_partial = TraceDeliveryState(
+            source_trace_id="trace-billing-and-media",
+            mapped_trace_id=bt_multi.mapped_trace_id,
+            expectation=bt_multi.expectation,
+            part_span_ids=((spans_all[0],), spans_all[1:]),
+        )
+        reconciler.record_batch_outcome(
+            BatchDeliveryOutcome(
+                batch_id="b-partial",
+                outcome="clean_accept",
+                trace_ids=(bt_multi.mapped_trace_id,),
+            ),
+            {bt_multi.mapped_trace_id: st_partial},
+            batch_parts={bt_multi.mapped_trace_id: (0,)},
+        )
+        self.assertEqual(st_partial.delivery_state, "pending")
+        self.assertEqual(st_partial.attempts, 1)
+        self.assertEqual(st_partial.accepted_parts, {0})
+        provider.upsert_spans(
+            bt_multi.mapped_trace_id,
+            _stamp_detail(bt_multi.normalized_otlp_bytes, job_key_id=JOB_KEY_B)["spans"],
+        )
+        reconciler.reconcile_trace(st_partial, send_parts=_send_parts)
+        self.assertEqual(st_partial.delivery_state, "verified")
+
+    def test_cancellation_and_guard_loss_during_check_expectation_block_retry_send(
+        self,
+    ) -> None:
+        """Cancellation or lease loss triggered inside check_expectation must block send_parts."""
+        space, agent = _make_space_and_agent()
+        bt = self.built["trace-high-turn-1"]
+        assert bt.normalized_otlp_bytes is not None
+        assert bt.expectation is not None
+
+        for mode in ("cancel_during_refresh", "lease_lost_during_refresh"):
+            with self.subTest(mode=mode):
+                clock = _FakeClock()
+                # Store only 2 of 3 spans so retryable missing_spans occurs
+                partial_detail = _stamp_detail(
+                    bt.normalized_otlp_bytes, job_key_id=JOB_KEY_B
+                )
+                provider = _MutableStorageProvider()
+                provider.upsert_spans(bt.mapped_trace_id, partial_detail["spans"][:2])
+
+                lease_ok = [True]
+                send_calls = [0]
+                reconciler_holder: list[DeliveryReconciler] = []
+
+                def _check_expectation(
+                    source_trace_id: str,
+                    expected_digest: str,
+                    m: str = mode,
+                ) -> bool:
+                    if m == "cancel_during_refresh":
+                        reconciler_holder[0].request_cancel()
+                    else:
+                        lease_ok[0] = False
+                    return True
+
+                reconciler = DeliveryReconciler(
+                    SignozTelemetryImportVerifier(provider),
+                    space,
+                    agent,
+                    JOB_KEY_B,
+                    settling_timeout_seconds=0.2,
+                    initial_poll_delay_seconds=0.2,
+                    max_retries=2,
+                    clock=clock.clock,
+                    sleeper=clock.sleep,
+                    rng=lambda: 0.5,
+                    check_lease=lambda: lease_ok[0],
+                    check_expectation=_check_expectation,
+                )
+                reconciler_holder.append(reconciler)
+
+                st = TraceDeliveryState(
+                    source_trace_id="trace-high-turn-1",
+                    mapped_trace_id=bt.mapped_trace_id,
+                    expectation=bt.expectation,
+                    part_span_ids=(bt.expectation.expected_span_ids,),
+                )
+                reconciler.record_batch_outcome(
+                    BatchDeliveryOutcome(
+                        batch_id="b-guard",
+                        outcome="partial_acceptance",
+                        trace_ids=(bt.mapped_trace_id,),
+                        rejected_spans=1,
+                    ),
+                    {bt.mapped_trace_id: st},
+                )
+
+                def _send_parts(
+                    trace_state: TraceDeliveryState, part_indices: tuple[int, ...]
+                ) -> BatchDeliveryOutcome:
+                    send_calls[0] += 1
+                    return BatchDeliveryOutcome(
+                        batch_id="b-guard-retry",
+                        outcome="clean_accept",
+                        trace_ids=(trace_state.mapped_trace_id,),
+                    )
+
+                reconciler.reconcile_trace(st, send_parts=_send_parts)
+                self.assertEqual(send_calls[0], 0)
+                self.assertEqual(st.retries_used, 0)
+                self.assertEqual(reconciler.stats.retries, 0)
+                self.assertEqual(st.delivery_state, "delivery_uncertain")
+                if mode == "cancel_during_refresh":
+                    self.assertFalse(reconciler.can_dispatch())
+                    self.assertEqual(st.error_category, "cancelled_before_retry")
+                else:
+                    self.assertEqual(st.error_category, "lease_lost")
+
+    def test_tripped_circuit_breaker_blocks_direct_reconcile_trace_retries(
+        self,
+    ) -> None:
+        """Once 5 mismatches trip the breaker, direct reconcile_trace must not send retries."""
+        space, agent = _make_space_and_agent()
+        clock = _FakeClock()
+        bt = self.built["trace-high-turn-1"]
+        assert bt.normalized_otlp_bytes is not None
+        assert bt.expectation is not None
+
+        # Wrong value stamped with JOB_KEY_B forces non-retryable verify_mismatch
+        tampered = _stamp_detail(bt.normalized_otlp_bytes, job_key_id=JOB_KEY_B)
+        tampered["spans"][0]["name"] = "tampered-mismatch-name"
+        provider = _MutableStorageProvider()
+        provider.upsert_spans(bt.mapped_trace_id, tampered["spans"])
+
+        reconciler = DeliveryReconciler(
+            SignozTelemetryImportVerifier(provider),
+            space,
+            agent,
+            JOB_KEY_B,
+            settling_timeout_seconds=0.2,
+            initial_poll_delay_seconds=0.2,
+            max_retries=2,
+            clock=clock.clock,
+            sleeper=clock.sleep,
+            rng=lambda: 0.5,
+        )
+
+        # Trip the 5-mismatch circuit breaker
+        for idx in range(5):
+            st = TraceDeliveryState(
+                source_trace_id=f"mismatch-{idx}",
+                mapped_trace_id=bt.mapped_trace_id,
+                expectation=bt.expectation,
+                part_span_ids=(bt.expectation.expected_span_ids,),
+            )
+            reconciler.record_batch_outcome(
+                BatchDeliveryOutcome(
+                    batch_id=f"b-mm-{idx}",
+                    outcome="clean_accept",
+                    trace_ids=(bt.mapped_trace_id,),
+                ),
+                {bt.mapped_trace_id: st},
+            )
+            reconciler.reconcile_trace(st)
+
+        self.assertTrue(reconciler.circuit_breaker_tripped)
+        self.assertFalse(reconciler.can_dispatch())
+
+        # Now test direct reconcile_trace for a 6th trace with a retryable missing part
+        bt6 = self.built["trace-billing-and-media"]
+        assert bt6.normalized_otlp_bytes is not None
+        assert bt6.expectation is not None
+        partial6 = _stamp_detail(bt6.normalized_otlp_bytes, job_key_id=JOB_KEY_B)
+        provider.upsert_spans(bt6.mapped_trace_id, partial6["spans"][:1])
+
+        st6 = TraceDeliveryState(
+            source_trace_id="trace-billing-and-media",
+            mapped_trace_id=bt6.mapped_trace_id,
+            expectation=bt6.expectation,
+            part_span_ids=(bt6.expectation.expected_span_ids,),
+        )
+        reconciler.record_batch_outcome(
+            BatchDeliveryOutcome(
+                batch_id="b-t6",
+                outcome="partial_acceptance",
+                trace_ids=(bt6.mapped_trace_id,),
+                rejected_spans=1,
+            ),
+            {bt6.mapped_trace_id: st6},
+        )
+        send_calls = [0]
+
+        def _send_parts(
+            trace_state: TraceDeliveryState, part_indices: tuple[int, ...]
+        ) -> BatchDeliveryOutcome:
+            send_calls[0] += 1
+            return BatchDeliveryOutcome(
+                batch_id="b-t6-retry",
+                outcome="clean_accept",
+                trace_ids=(trace_state.mapped_trace_id,),
+            )
+
+        reconciler.reconcile_trace(st6, send_parts=_send_parts)
+        self.assertEqual(send_calls[0], 0)
+        self.assertEqual(st6.retries_used, 0)
+        self.assertEqual(st6.delivery_state, "delivery_uncertain")
+        self.assertEqual(st6.error_category, "verify_mismatch_circuit_breaker")
+
+        # Read-only reconcile_in_flight still preserves already-committed writes!
+        bt7 = self.built["trace-missing-usage"]
+        assert bt7.normalized_otlp_bytes is not None
+        assert bt7.expectation is not None
+        provider.upsert_spans(
+            bt7.mapped_trace_id,
+            _stamp_detail(bt7.normalized_otlp_bytes, job_key_id=JOB_KEY_B)["spans"],
+        )
+        st7 = TraceDeliveryState(
+            source_trace_id="trace-missing-usage",
+            mapped_trace_id=bt7.mapped_trace_id,
+            expectation=bt7.expectation,
+            part_span_ids=(bt7.expectation.expected_span_ids,),
+        )
+        reconciler.record_batch_outcome(
+            BatchDeliveryOutcome(
+                batch_id="b-t7",
+                outcome="clean_accept",
+                trace_ids=(bt7.mapped_trace_id,),
+            ),
+            {bt7.mapped_trace_id: st7},
+        )
+        reconciler.reconcile_in_flight(st7)
+        self.assertEqual(st7.delivery_state, "verified")
+        self.assertEqual(send_calls[0], 0)
+
+    def test_list_verified_traces_mixed_failure_is_not_unchanged_only(self) -> None:
+        """Terminal jobs with already_present + any non-success or failed state must not return unchanged_only."""
+        for failure_state in ("verify_mismatch", "partially_rejected", "delivery_uncertain"):
+            with self.subTest(failure_state=failure_state):
+                store = InMemoryJournalStore()
+                job = self._make_job(
+                    job_uuid=f"job-mixed-{failure_state}",
+                    job_state="completed_with_errors",
+                )
+                store.add_trace_records(
+                    [
+                        TraceJournalRecord(
+                            id=1,
+                            job_uuid=job.job_uuid,
+                            source_trace_id="src-ap",
+                            mapped_trace_id="aa" * 16,
+                            delivery_state="already_present",
+                        ),
+                        TraceJournalRecord(
+                            id=2,
+                            job_uuid=job.job_uuid,
+                            source_trace_id="src-fail",
+                            mapped_trace_id="bb" * 16,
+                            delivery_state=failure_state,
+                        ),
+                    ]
+                )
+                nav = list_verified_traces(job, store)
+                self.assertEqual(nav["status"], "no_verified_writes")
+                self.assertEqual(nav["already_present_count"], 1)
+                self.assertEqual(nav["non_success_count"], 1)
+                self.assertEqual(nav["items"], [])
+
+        # Failed terminal job with 1 already_present and 0 recorded failure rows
+        failed_store = InMemoryJournalStore()
+        failed_job = self._make_job(job_uuid="job-failed-ap", job_state="failed")
+        failed_store.add_trace_record(
+            TraceJournalRecord(
+                id=1,
+                job_uuid=failed_job.job_uuid,
+                source_trace_id="src-ap",
+                mapped_trace_id="cc" * 16,
+                delivery_state="already_present",
+            )
+        )
+        failed_nav = list_verified_traces(failed_job, failed_store)
+        self.assertEqual(failed_nav["status"], "no_verified_writes")
+        self.assertEqual(failed_nav["already_present_count"], 1)
+
+        # Pure unchanged replay control: completed with 2 already_present and 0 non-success
+        pure_store = InMemoryJournalStore()
+        pure_job = self._make_job(job_uuid="job-pure-unchanged", job_state="completed")
+        pure_store.add_trace_records(
+            [
+                TraceJournalRecord(
+                    id=1,
+                    job_uuid=pure_job.job_uuid,
+                    source_trace_id="src-ap-1",
+                    mapped_trace_id="d1" * 16,
+                    delivery_state="already_present",
+                ),
+                TraceJournalRecord(
+                    id=2,
+                    job_uuid=pure_job.job_uuid,
+                    source_trace_id="src-ap-2",
+                    mapped_trace_id="d2" * 16,
+                    delivery_state="already_present",
+                ),
+            ]
+        )
+        pure_nav = list_verified_traces(pure_job, pure_store)
+        self.assertEqual(pure_nav["status"], "unchanged_only")
+        self.assertEqual(pure_nav["already_present_count"], 2)
+        self.assertEqual(pure_nav["non_success_count"], 0)
+
+    def test_normalize_persisted_delivery_state_boundary_and_recovery_distinction(
+        self,
+    ) -> None:
+        """Persisted pre-dispatch states normalize to pending cleanly while preserving untouched vs interrupted recovery."""
+        self.assertEqual(normalize_persisted_delivery_state("discovered"), "pending")
+        self.assertEqual(normalize_persisted_delivery_state("pending_dispatch"), "pending")
+        self.assertEqual(normalize_persisted_delivery_state("verified"), "verified")
+        with self.assertRaises(ValueError):
+            normalize_persisted_delivery_state("unknown_state")
+
+        # Persisted rows mapped via boundary helper validate cleanly in TraceJournalRecord
+        store = InMemoryJournalStore()
+        job = self._make_job(job_uuid="job-boundary-map", job_state="running")
+        store.add_trace_records(
+            [
+                TraceJournalRecord(
+                    id=1,
+                    job_uuid=job.job_uuid,
+                    source_trace_id="src-discovered",
+                    mapped_trace_id="e1" * 16,
+                    delivery_state=normalize_persisted_delivery_state("discovered"),
+                    attempts=0,
+                ),
+                TraceJournalRecord(
+                    id=2,
+                    job_uuid=job.job_uuid,
+                    source_trace_id="src-pending-dispatch",
+                    mapped_trace_id="e2" * 16,
+                    delivery_state=normalize_persisted_delivery_state("pending_dispatch"),
+                    attempts=1,
+                ),
+            ]
+        )
+        nav = list_verified_traces(job, store)
+        self.assertEqual(nav["status"], "pending_verification")
+        report = build_compact_report(job, store)
+        self.assertEqual(report["delivery"]["pending"], 2)
+
+        # Pre-send (attempts=0) stays untouched in reconciler; post-send (attempts=1) reconciles!
+        space, agent = _make_space_and_agent()
+        bt1 = self.built["trace-missing-usage"]
+        bt2 = self.built["trace-billing-and-media"]
+        assert bt1.normalized_otlp_bytes is not None
+        assert bt1.expectation is not None
+        assert bt2.normalized_otlp_bytes is not None
+        assert bt2.expectation is not None
+        provider = _MutableStorageProvider()
+        provider.upsert_spans(
+            bt2.mapped_trace_id,
+            _stamp_detail(bt2.normalized_otlp_bytes, job_key_id=JOB_KEY_B)["spans"],
+        )
+        reconciler = DeliveryReconciler(
+            SignozTelemetryImportVerifier(provider),
+            space,
+            agent,
+            JOB_KEY_B,
+            settling_timeout_seconds=0.1,
+            initial_poll_delay_seconds=0.1,
+        )
+        untouched = TraceDeliveryState(
+            source_trace_id="src-discovered",
+            mapped_trace_id=bt1.mapped_trace_id,
+            expectation=bt1.expectation,
+            part_span_ids=(bt1.expectation.expected_span_ids,),
+            delivery_state=normalize_persisted_delivery_state("discovered"),
+            attempts=0,
+        )
+        interrupted = TraceDeliveryState(
+            source_trace_id="src-pending-dispatch",
+            mapped_trace_id=bt2.mapped_trace_id,
+            expectation=bt2.expectation,
+            part_span_ids=(bt2.expectation.expected_span_ids,),
+            delivery_state=normalize_persisted_delivery_state("pending_dispatch"),
+            attempts=1,
+        )
+        processed = reconciler.reconcile_batch([untouched, interrupted])
+        self.assertEqual([s.source_trace_id for s in processed], ["src-pending-dispatch"])
+        self.assertEqual(untouched.delivery_state, "pending")
+        self.assertEqual(interrupted.delivery_state, "verified")

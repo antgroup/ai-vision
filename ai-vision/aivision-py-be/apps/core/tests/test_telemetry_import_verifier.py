@@ -704,3 +704,131 @@ class SignozTelemetryImportVerifierTests(SimpleTestCase):
         self.assertEqual(len(merged), 2)
         outside = subtract_intervals_ms((0, 100), [(20, 40), (60, 80)])
         self.assertEqual(outside, [(0, 20), (40, 60), (80, 100)])
+
+    def test_verifier_detects_non_dict_metadata_and_literal_null_io_across_pre_and_post_send(
+        self,
+    ) -> None:
+        """Changed non-dict metadata or literal 'null' I/O must fail both pre-send and post-send checks."""
+        space, agent = _make_space_and_agent()
+        assert self.built_turn1.normalized_otlp_bytes is not None
+        assert self.built_turn1.expectation is not None
+
+        # 1. Array metadata reorder: ["a","b"] expected vs ["b","a"] stored
+        expected_arr_detail = _stamp_detail(
+            self.built_turn1.normalized_otlp_bytes, job_key_id=JOB_KEY_B
+        )
+        expected_arr_detail["spans"][0]["attributes"]["langfuse.observation.metadata"] = '["a","b"]'
+        expected_arr_exp = build_verification_expectation_from_detail(
+            expected_arr_detail, project_id=SPACE_UUID
+        )
+
+        stored_reordered = copy.deepcopy(expected_arr_detail)
+        stored_reordered["spans"][0]["attributes"]["langfuse.observation.metadata"] = '["b","a"]'
+        provider = _FakeWindowedProvider({expected_arr_exp.mapped_trace_id: stored_reordered["spans"]})
+        verifier = SignozTelemetryImportVerifier(provider)
+
+        pre_arr = verifier.check_already_present(space, agent, expected_arr_exp)
+        self.assertNotEqual(pre_arr.delivery_state, "already_present")
+        post_arr = verifier.verify_trace(space, agent, JOB_KEY_B, expected_arr_exp)
+        self.assertEqual(post_arr.delivery_state, "verify_mismatch")
+        self.assertEqual(post_arr.error_category, "value_mismatch_with_job_key")
+
+        # 2. Scalar metadata change: "v1" expected vs "v2" stored
+        expected_scalar_detail = _stamp_detail(
+            self.built_turn1.normalized_otlp_bytes, job_key_id=JOB_KEY_B
+        )
+        expected_scalar_detail["spans"][0]["attributes"]["langfuse.observation.metadata"] = '"v1"'
+        expected_scalar_exp = build_verification_expectation_from_detail(
+            expected_scalar_detail, project_id=SPACE_UUID
+        )
+        stored_scalar = copy.deepcopy(expected_scalar_detail)
+        stored_scalar["spans"][0]["attributes"]["langfuse.observation.metadata"] = '"v2"'
+        provider_scalar = _FakeWindowedProvider({expected_scalar_exp.mapped_trace_id: stored_scalar["spans"]})
+        verifier_scalar = SignozTelemetryImportVerifier(provider_scalar)
+
+        self.assertNotEqual(
+            verifier_scalar.check_already_present(space, agent, expected_scalar_exp).delivery_state,
+            "already_present",
+        )
+        post_scalar = verifier_scalar.verify_trace(space, agent, JOB_KEY_B, expected_scalar_exp)
+        self.assertEqual(post_scalar.delivery_state, "verify_mismatch")
+        self.assertEqual(post_scalar.error_category, "value_mismatch_with_job_key")
+
+        # 3. Missing observation input vs stored literal "null"
+        expected_no_io = _stamp_detail(
+            self.built_turn1.normalized_otlp_bytes, job_key_id=JOB_KEY_B
+        )
+        expected_no_io["spans"][0]["attributes"].pop("langfuse.observation.input", None)
+        expected_no_io["spans"][0]["attributes"].pop("gen_ai.input.messages", None)
+        expected_no_io_exp = build_verification_expectation_from_detail(
+            expected_no_io, project_id=SPACE_UUID
+        )
+        stored_literal_null = copy.deepcopy(expected_no_io)
+        stored_literal_null["spans"][0]["attributes"]["langfuse.observation.input"] = "null"
+        provider_io = _FakeWindowedProvider({expected_no_io_exp.mapped_trace_id: stored_literal_null["spans"]})
+        verifier_io = SignozTelemetryImportVerifier(provider_io)
+
+        self.assertNotEqual(
+            verifier_io.check_already_present(space, agent, expected_no_io_exp).delivery_state,
+            "already_present",
+        )
+        post_io = verifier_io.verify_trace(space, agent, JOB_KEY_B, expected_no_io_exp)
+        self.assertEqual(post_io.delivery_state, "verify_mismatch")
+        self.assertEqual(post_io.error_category, "value_mismatch_with_job_key")
+
+    def test_verifier_accepts_signoz_empty_session_id_column_for_sessionless_traces(
+        self,
+    ) -> None:
+        """SigNoz readback returning `session_id=''` for sessionless traces must verify cleanly."""
+        space, agent = _make_space_and_agent()
+        alpha, _beta = build_langfuse_v3_sample_dataset()
+        with LocalLangfuseV3Server([alpha]) as server:
+            adapter = LangfuseImportAdapter()
+            ctx = AdapterContext(
+                source_type="langfuse",
+                source_host=server.base_url,
+                credentials={
+                    "host": server.base_url,
+                    "public_key": alpha.public_key,
+                    "secret_key": alpha.secret_key,
+                },
+                source_config={},
+                http_client=create_source_http_client(
+                    "langfuse", allowed_hosts=["http://127.0.0.1"]
+                ),
+                rate_limit_rps=1000.0,
+                window_from=PRIMARY_WINDOW_FROM,
+                window_to=PRIMARY_WINDOW_TO,
+                build_version="0.8.0-test",
+                project_id=SPACE_UUID,
+            )
+            mapper = TelemetryIdMapper(
+                SourceNamespace(
+                    source_type="langfuse",
+                    canonical_source_origin=canonicalize_source_origin(server.base_url),
+                    source_project_id=alpha.project_id,
+                    target_agent_uuid=DEFAULT_AGENT_UUID,
+                )
+            )
+            for trace_id in ("trace-missing-parent", "trace-degraded-timing"):
+                with self.subTest(trace_id=trace_id):
+                    built = adapter.fetch_and_build_trace(
+                        ctx, trace_id, (PRIMARY_WINDOW_FROM, PRIMARY_WINDOW_TO), mapper
+                    )
+                    assert built.normalized_otlp_bytes is not None
+                    assert built.expectation is not None
+                    detail = _stamp_detail(
+                        built.normalized_otlp_bytes, job_key_id=JOB_KEY_B
+                    )
+                    for span in detail["spans"]:
+                        span["session_id"] = ""
+
+                    verifier = SignozTelemetryImportVerifier(
+                        _FakeWindowedProvider({built.mapped_trace_id: detail["spans"]})
+                    )
+                    pre = verifier.check_already_present(space, agent, built.expectation)
+                    self.assertEqual(pre.delivery_state, "already_present")
+                    post = verifier.verify_trace(
+                        space, agent, JOB_KEY_B, built.expectation
+                    )
+                    self.assertEqual(post.delivery_state, "verified")
