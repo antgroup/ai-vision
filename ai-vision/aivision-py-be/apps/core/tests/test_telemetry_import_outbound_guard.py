@@ -369,3 +369,11 @@ class GuardedSourceHttpClientTests(SimpleTestCase):
                 headers={"X-Custom": "bad\r\nInjected: yes"},
             )
         self.assertEqual(hdr_ctx.exception.code, SOURCE_ADDRESS_BLOCKED)
+
+    def test_malformed_url_with_query_params_raises_source_connection_error(self) -> None:
+        client = GuardedSourceHttpClient()
+        for bad_url in ("http://[::1/api", "ftp://example.com/api", ""):
+            with self.subTest(bad_url=bad_url):
+                with self.assertRaises(SourceConnectionError) as ctx:
+                    client.request("GET", bad_url, params={"limit": 1})
+                self.assertEqual(ctx.exception.code, SOURCE_ADDRESS_BLOCKED)

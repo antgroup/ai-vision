@@ -654,6 +654,9 @@ class GuardedSourceHttpClient:
         max_response_bytes: int | None = None,
     ) -> SourceHttpResponse:
         current_method = self._validate_method(method)
+        # Validate base URL before appending query params so malformed or non-string
+        # URLs always surface as SourceConnectionError(SOURCE_ADDRESS_BLOCKED).
+        self._parse_and_validate_url(url)
         current_url = _append_query_params(url, params)
         effective_timeout = self._timeout if timeout is None else float(timeout)
         effective_max_bytes = (
