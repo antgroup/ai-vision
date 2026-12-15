@@ -1293,7 +1293,7 @@
         "offline": "Offline",
         "debugging": "Debugging",
         "changeStatus": "Change status",
-        "categoryHelp": "Choose an existing category or enter a new name at each level. Select a category to add the next level, or click a selected level to change it.",
+        "categoryHelp": "Click a category to change it. Use + to add a subcategory. To remove the last level, open its menu.",
         "editDirectory": "Edit category and status",
         "status": "Status",
         "nameConflict": "This name is already in use",

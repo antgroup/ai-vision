@@ -1,13 +1,6 @@
-import { useId, type CSSProperties } from "react"
+import { useId, type CSSProperties, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
-import {
-  MoreHorizontal,
-  Tag,
-  Pencil,
-  Copy,
-  Trash2,
-  Settings2,
-} from "lucide-react"
+import { MoreHorizontal, Pencil, Copy, Trash2, Settings2 } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,7 +9,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
 import { statusKeys } from "./management"
-import { type Diagnoser } from "../types"
+import type { Diagnoser } from "../types"
 import { getDimensionTheme } from "./diagnoserColors"
 
 interface DiagnoserCardProps {
@@ -24,7 +17,7 @@ interface DiagnoserCardProps {
   requireAvailableModel?: boolean
   onConfigModel?: () => void
   onCopyDraft?: () => void
-  onChangeStatus?: () => void
+  statusControl?: ReactNode
   onEdit?: () => void
   onDelete?: () => void
   onOpenDetail?: () => void
@@ -35,7 +28,7 @@ export function DiagnoserCard({
   requireAvailableModel = false,
   onConfigModel,
   onCopyDraft,
-  onChangeStatus,
+  statusControl,
   onEdit,
   onDelete,
   onOpenDetail,
@@ -58,7 +51,6 @@ export function DiagnoserCard({
   const modelAction = onConfigModel ?? (isCustom ? onEdit : undefined)
 
   const hasMenu =
-    onChangeStatus ||
     (requiresLlm && onConfigModel) ||
     onCopyDraft ||
     (isCustom && onEdit) ||
@@ -120,12 +112,6 @@ export function DiagnoserCard({
                 align="end"
                 className="w-60 max-w-[calc(100vw-2rem)] rounded-2xl border border-border p-1.5 shadow-sm [&_[role=menuitem]]:min-h-10"
               >
-                {onChangeStatus && (
-                  <DropdownMenuItem onSelect={onChangeStatus}>
-                    <Tag />
-                    {t("diagnose.diagnoser.management.changeStatus")}
-                  </DropdownMenuItem>
-                )}
                 {requiresLlm && onConfigModel && (
                   <DropdownMenuItem onSelect={onConfigModel}>
                     <Settings2 />
@@ -186,17 +172,19 @@ export function DiagnoserCard({
               ? t("diagnose.diagnoser.sourceBuiltin")
               : t("diagnose.diagnoser.sourceCustom")}
           </span>
-          <span
-            className={cn(
-              "rounded bg-muted px-1.5 text-xs",
-              diagnoser.managementStatus === "上线" &&
-                "text-emerald-700 dark:text-emerald-400",
-              diagnoser.managementStatus === "调试中" &&
-                "text-amber-700 dark:text-amber-400"
-            )}
-          >
-            {t(statusKeys[diagnoser.managementStatus ?? "unknown"])}
-          </span>
+          {statusControl ?? (
+            <span
+              className={cn(
+                "rounded bg-muted px-1.5 text-xs",
+                diagnoser.managementStatus === "上线" &&
+                  "text-emerald-700 dark:text-emerald-400",
+                diagnoser.managementStatus === "调试中" &&
+                  "text-amber-700 dark:text-amber-400"
+              )}
+            >
+              {t(statusKeys[diagnoser.managementStatus ?? "unknown"])}
+            </span>
+          )}
           {requiresLlm &&
             (modelConnection ? (
               <span

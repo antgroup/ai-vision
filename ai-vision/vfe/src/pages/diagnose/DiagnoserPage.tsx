@@ -24,7 +24,6 @@ import {
   SelectItem,
   SelectTrigger,
 } from "@/components/ui/select"
-import { DiagnoserStatusDialog } from "@/components/diagnose/diagnoser/DiagnoserStatusDialog"
 import { DirectorySettings } from "@/components/diagnose/diagnoser/DirectorySettings"
 import { SpaceAgentGuard } from "@/components/error/SpaceAgentGuard"
 import { resolveAgentInstanceDisplayName } from "@/agents/lib/agent-display"
@@ -57,6 +56,7 @@ import {
   DiagnoserDirectory,
   type DirectoryFolder,
 } from "@/components/diagnose/diagnoser/DiagnoserDirectory"
+import { DiagnoserStatusMenu } from "@/components/diagnose/diagnoser/DiagnoserStatusMenu"
 import { DiagnoserCard } from "@/components/diagnose/diagnoser/DiagnoserCard"
 import { DiagnoserDetailDrawer } from "@/components/diagnose/diagnoser/DiagnoserDetailDrawer"
 import { BuiltinRuleConfigurationDialog } from "@/components/diagnose/diagnoser/BuiltinRuleConfigurationDialog"
@@ -158,10 +158,6 @@ export function DiagnoserPage() {
       ? editor
       : null
   const [specialistOpen, setSpecialistOpen] = useState(false)
-  const [statusTarget, setStatusTarget] = useState<{
-    target: DiagnoserDTO
-    name: string
-  } | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Diagnoser | null>(null)
   const [ruleDialog, setRuleDialog] = useState<{
     target: DiagnoserDTO
@@ -184,7 +180,6 @@ export function DiagnoserPage() {
   const [filterScope, setFilterScope] = useState(scope)
   if (filterScope !== scope) {
     setFilterScope(scope)
-    setStatusTarget(null)
     setSelectedPath([])
     setSearch("")
     setSource("")
@@ -534,7 +529,7 @@ export function DiagnoserPage() {
           </div>
         ) : (
           <div
-            className={`grid min-w-0 grid-cols-1 items-start gap-4 ${directoryVisible ? "lg:grid-cols-[clamp(13rem,19vw,17rem)_minmax(0,1fr)]" : ""}`}
+            className={`grid min-w-0 grid-cols-1 items-start gap-4 ${directoryVisible ? "lg:grid-cols-[clamp(13rem,19vw,17rem)_minmax(0,1fr)] lg:grid-rows-[max-content_1fr]" : ""}`}
           >
             <div className="flex min-w-0 flex-wrap items-center gap-3">
               <Button
@@ -690,15 +685,18 @@ export function DiagnoserPage() {
                             ? () => openModelConfig(d.uuid)
                             : undefined
                         }
-                        onChangeStatus={
+                        statusControl={
                           canEdit &&
                           dto &&
                           (dto.type === "custom" ||
                             isManagedBuiltinRule(dto) ||
-                            savedCoreVariant(dto))
-                            ? () =>
-                                setStatusTarget({ target: dto, name: d.name })
-                            : undefined
+                            savedCoreVariant(dto)) ? (
+                            <DiagnoserStatusMenu
+                              key={scope}
+                              target={dto}
+                              name={d.name}
+                            />
+                          ) : undefined
                         }
                         onCopyDraft={
                           canEdit && dto?.type === "custom" && !isCopy
@@ -802,16 +800,6 @@ export function DiagnoserPage() {
         onConfigure={canConfigureDetail ? openRuleDialog : undefined}
       />
 
-      {canManageDiagnosers &&
-        statusTarget &&
-        statusTarget.target.space_uuid === spaceId &&
-        statusTarget.target.agent_uuid === agentUuid && (
-          <DiagnoserStatusDialog
-            key={statusTarget.target.uuid}
-            {...statusTarget}
-            onClose={() => setStatusTarget(null)}
-          />
-        )}
       {ruleDialog &&
         ruleDialog.target.space_uuid === spaceId &&
         ruleDialog.target.agent_uuid === agentUuid &&

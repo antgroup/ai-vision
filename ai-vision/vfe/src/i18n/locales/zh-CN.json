@@ -1285,7 +1285,7 @@
         "offline": "已下线",
         "debugging": "调试中",
         "changeStatus": "修改状态",
-        "categoryHelp": "逐级选择已有分类或输入新名称，选中后可继续下一级；点击已选层级可修改。",
+        "categoryHelp": "点击分类名可更换分类，点击「＋」添加下级。要移除末级分类，点击它的名称。",
         "editDirectory": "编辑分类与状态",
         "status": "状态",
         "nameConflict": "此名称已被使用",

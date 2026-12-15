@@ -80,6 +80,10 @@ async function prepareSpace(
 
 const routeUrl = "/diagnosers?spaceId=space-a&agent=Codex&agent_uuid=agent"
 
+function cardStatus(page: Page, name: string) {
+  return page.getByRole("button", { name: "修改状态 · " + name, exact: true })
+}
+
 test("a personal-space preset exposes its active rule details on a narrow screen", async ({
   page,
 }, info) => {
@@ -104,6 +108,7 @@ test("a personal-space preset exposes its active rule details on a narrow screen
   await expect(
     page.getByRole("button", { name: latencyRule.name + "的操作" })
   ).toHaveCount(0)
+  await expect(cardStatus(page, latencyRule.name)).toHaveCount(0)
   const view = page.getByRole("button", { name: "查看详情", exact: true })
   await expect(view).toBeVisible()
   await page.screenshot({
@@ -192,9 +197,10 @@ test("a manager can configure a preset and open a previously saved rule copy", a
   await page.goto(routeUrl)
   const create = page.getByRole("button", { name: "新建诊断器", exact: true })
   await expect(create).toBeEnabled()
-  await page.getByRole("button", { name: preset.name + "的操作" }).click()
-  await expect(page.getByRole("menuitem", { name: /复制/ })).toHaveCount(0)
-  await page.keyboard.press("Escape")
+  await expect(cardStatus(page, preset.name)).toBeEnabled()
+  await expect(
+    page.getByRole("button", { name: preset.name + "的操作" })
+  ).toHaveCount(0)
   await page.getByRole("heading", { name: preset.name, exact: true }).click()
   const presetDrawer = page.getByRole("dialog", {
     name: preset.name,
@@ -654,18 +660,31 @@ test("diagnoser directory counts and navigates categories and combines filters",
   await expect(
     page.getByRole("heading", { name: "回答完整性检查" })
   ).toBeVisible()
+  const search = page.getByRole("searchbox", { name: "搜索诊断器名称" })
+  const list = page.locator("section").filter({ has: view })
+  const expectCardGap = async () => {
+    // The full toolbar may wrap below the search input.
+    const bottom = await search
+      .locator("..")
+      .evaluate((element) => element.getBoundingClientRect().bottom)
+    const top = await list
+      .locator(":scope > *")
+      .evaluate((element) => element.getBoundingClientRect().top)
+    expect(Math.abs(top - bottom - 16)).toBeLessThanOrEqual(2)
+  }
+  await expectCardGap()
   await directory.getByRole("button", { name: "收起「回答质量」" }).click()
   await expect(
     branch.getByRole("button", { name: "内容相关性 1", exact: true })
   ).toHaveCount(0)
   await expect(view).toHaveCount(1)
-  const list = page.locator("section").filter({ has: view })
   const listWidth = () => list.evaluate((element) => element.clientWidth)
   const openWidth = await listWidth()
   await page.getByRole("button", { name: "隐藏分类目录" }).click()
   await expect(directory).toBeHidden()
   await expect(view).toHaveCount(1)
   expect(await listWidth()).toBeGreaterThan(openWidth)
+  await expectCardGap()
   await page.screenshot({
     path: info.outputPath("diagnoser-directory-hidden.png"),
     animations: "disabled",
@@ -699,7 +718,7 @@ test("diagnoser directory counts and navigates categories and combines filters",
   await typeFilter.click()
   await page.getByRole("option", { name: "LLM", exact: true }).click()
   await expect(typeFilter).toHaveText("类型：LLM")
-  await page.getByRole("searchbox", { name: "搜索诊断器名称" }).fill("完整")
+  await search.fill("完整")
   await expect(view).toHaveCount(1)
   await page.getByRole("button", { name: "清除筛选", exact: true }).click()
   await expect(view).toHaveCount(4)
@@ -804,7 +823,7 @@ test("a manager creates a nested category and reopens the saved diagnoser", asyn
   await category.getByRole("button", { name: "分类 说明" }).hover()
   const tip = page.getByRole("tooltip")
   await expect(tip).toHaveText(
-    "逐级选择已有分类或输入新名称，选中后可继续下一级；点击已选层级可修改。"
+    "点击分类名可更换分类，点击「＋」添加下级。要移除末级分类，点击它的名称。"
   )
   const bubble = (await page
     .locator('[data-slot="tooltip-content"]')
@@ -833,7 +852,17 @@ test("a manager creates a nested category and reopens the saved diagnoser", asyn
   const search = page.getByRole("combobox", { name: "搜索或输入分类名称" })
   await search.fill("表达规范")
   await page.getByRole("option", { name: "新建「表达规范」" }).click()
-  await expect(category.getByRole("button", { name: "表达规范" })).toBeVisible()
+  const leaf = category.getByRole("button", { name: "表达规范", exact: true })
+  await leaf.click()
+  await page.getByRole("button", { name: "移除末级分类" }).click()
+  await expect(leaf).toHaveCount(0)
+  await expect(
+    category.getByRole("button", { name: "回答质量", exact: true })
+  ).toBeVisible()
+  await category.getByRole("button", { name: "添加下级分类" }).click()
+  await search.fill("表达规范")
+  await page.getByRole("option", { name: "新建「表达规范」" }).click()
+  await expect(leaf).toBeVisible()
   await page.emulateMedia({ colorScheme: "light" })
   await page.screenshot({
     path: info.outputPath("diagnoser-create.png"),
@@ -969,7 +998,7 @@ for (const mode of ["rule", "llm"] as const) {
         await menu(source.name, action)
         const editor = dialog.locator(".cm-content").first()
         await editor.click()
-        await page.keyboard.press("Control+a")
+        await page.keyboard.press("ControlOrMeta+a")
         await page.keyboard.insertText(expected.prompt)
         await expect(editor).toHaveText(expected.prompt)
         if (action === "复制") {
@@ -988,39 +1017,37 @@ for (const mode of ["rule", "llm"] as const) {
     })
   }
 
-  for (const action of ["复制", "修改状态"]) {
-    test(`rapidly dismissing ${mode} ${action} restores card interaction`, async ({
-      page,
-    }) => {
-      const { source, menu, dialog } = await prepareDraft(page)
-      const trigger = page.getByRole("button", { name: source.name + "的操作" })
-      const layers = page.locator('[role="dialog"], [role="menu"]')
-      for (const dismiss of ["Escape", "backdrop"]) {
-        await menu(source.name, action)
-        // Close while the menu is still animating out, before waiting for the form.
-        if (dismiss === "Escape") await page.keyboard.press("Escape")
-        else await page.mouse.click(8, 8)
-        await expect(layers).toHaveCount(0)
-        await expect(page.locator("body")).toHaveCSS("pointer-events", "auto")
-        await expect(trigger).toBeFocused()
-        await page
-          .getByRole("heading", { name: source.name, exact: true })
-          .click()
-        await expect(dialog).toHaveAccessibleName(source.name)
-        await page.keyboard.press("Escape")
-        await expect(layers).toHaveCount(0)
-      }
-
-      await trigger.press("Enter")
-      await page
-        .getByRole("menuitem", { name: action, exact: true })
-        .press("Enter")
-      await expect(page.locator('[role="menu"]')).toHaveCount(0)
-      await expect(dialog.locator(":focus")).toHaveCount(1)
-      await page.keyboard.press("Escape")
+  test(`rapidly dismissing a ${mode} copy restores card interaction`, async ({
+    page,
+  }) => {
+    const { source, menu, dialog } = await prepareDraft(page)
+    const trigger = page.getByRole("button", { name: source.name + "的操作" })
+    const layers = page.locator('[role="dialog"], [role="menu"]')
+    for (const dismiss of ["Escape", "backdrop"]) {
+      await menu(source.name, "复制")
+      // Close while the menu is still animating out, before waiting for the form.
+      if (dismiss === "Escape") await page.keyboard.press("Escape")
+      else await page.mouse.click(8, 8)
+      await expect(layers).toHaveCount(0)
+      await expect(page.locator("body")).toHaveCSS("pointer-events", "auto")
       await expect(trigger).toBeFocused()
-    })
-  }
+      await page
+        .getByRole("heading", { name: source.name, exact: true })
+        .click()
+      await expect(dialog).toHaveAccessibleName(source.name)
+      await page.keyboard.press("Escape")
+      await expect(layers).toHaveCount(0)
+    }
+
+    await trigger.press("Enter")
+    await page
+      .getByRole("menuitem", { name: "复制", exact: true })
+      .press("Enter")
+    await expect(page.locator('[role="menu"]')).toHaveCount(0)
+    await expect(dialog.locator(":focus")).toHaveCount(1)
+    await page.keyboard.press("Escape")
+    await expect(trigger).toBeFocused()
+  })
 
   test(`a ${mode} draft is created independently and renaming sends only the name`, async ({
     page,
@@ -1067,7 +1094,6 @@ for (const mode of ["rule", "llm"] as const) {
     expect(items[1].spec.status).toBe("上线")
     await page.getByRole("button", { name: "改名后的草稿的操作" }).click()
     await expect(page.getByRole("menuitem")).toHaveText([
-      "修改状态",
       "编辑",
       "复制",
       "删除",
@@ -1075,20 +1101,30 @@ for (const mode of ["rule", "llm"] as const) {
     await page
       .getByRole("menu")
       .screenshot({ path: info.outputPath("diagnoser-actions.png") })
-    await page.getByRole("menuitem", { name: "修改状态" }).click()
-    await expect(dialog).toHaveAccessibleName("修改状态 · 改名后的草稿")
-    await expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled()
-    await dialog.getByRole("combobox", { name: "状态", exact: true }).click()
-    await expect(page.getByRole("option", { selected: true })).toHaveText(
-      "已上线"
-    )
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("menu")).toHaveCount(0)
+    const status = cardStatus(page, "改名后的草稿")
+    await expect(status).toHaveText("已上线")
+    await status.click()
+    await expect(page.getByRole("menuitemradio")).toHaveCount(3)
+    await expect(
+      page.getByRole("menuitemradio", { name: "调试中", exact: true })
+    ).toBeVisible()
+    const current = page.getByRole("menuitemradio", { checked: true })
+    await expect(current).toHaveText("已上线")
     await page.screenshot({
-      path: info.outputPath("diagnoser-status-dialog.png"),
+      path: info.outputPath("diagnoser-status-menu.png"),
+      animations: "disabled",
     })
-    await page.getByRole("option", { name: "已下线" }).click()
-    await dialog.getByRole("button", { name: "保存", exact: true }).click()
+    await current.click()
+    await expect(page.getByRole("menu")).toHaveCount(0)
+    expect(patches).toHaveLength(2)
+    await status.click()
+    await page.getByRole("menuitemradio", { name: "已下线" }).click()
+    await expect(status).toHaveText("已下线")
     await expect(dialog).toHaveCount(0)
-    expect(patches.at(-1)).toEqual({ spec_patch: { status: "下线" } })
+    expect(patches.slice(2)).toEqual([{ spec_patch: { status: "下线" } }])
+    await expect(cardStatus(page, source.name)).toHaveText("已上线")
     await page
       .getByRole("heading", { name: "改名后的草稿", exact: true })
       .click()
@@ -1129,27 +1165,31 @@ test("managed Rule status can be cancelled or retried from the card", async ({
     })
   })
   await page.goto(routeUrl)
-  const trigger = page.getByRole("button", { name: target.name + "的操作" })
-  const dialog = page.getByRole("dialog", { name: "修改状态 · " + target.name })
-  const choose = async () => {
-    await trigger.click()
-    await page.getByRole("menuitem", { name: "修改状态" }).click()
-    await dialog.getByRole("combobox", { name: "状态" }).click()
-    await page.getByRole("option", { name: "调试中" }).click()
-  }
-  await choose()
-  await dialog.getByRole("button", { name: "取消" }).click()
+  const trigger = cardStatus(page, target.name)
+  const debugging = page.getByRole("menuitemradio", { name: "调试中" })
+  await expect(trigger).toHaveText("未知")
+  await trigger.press("Enter")
+  await expect(debugging).toBeVisible()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(trigger).toBeFocused()
   expect(writes).toHaveLength(0)
-  await choose()
-  await dialog.getByRole("button", { name: "保存" }).click()
-  await expect(dialog.getByRole("alert")).toHaveText(/暂时无法保存/)
-  await dialog.getByRole("button", { name: "保存" }).click()
-  await expect(dialog).toHaveCount(0)
+  await trigger.click()
+  await debugging.click()
+  await expect(
+    page.locator("[data-sonner-toast]").filter({ hasText: "暂时无法保存" })
+  ).toBeVisible()
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(trigger).toHaveText("未知")
+  await trigger.click()
+  await debugging.click()
+  await expect(trigger).toHaveText("调试中")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
   expect(writes).toEqual([
     { spec: { status: "调试中" } },
     { spec: { status: "调试中" } },
   ])
-  await expect(page.getByText("调试中", { exact: true })).toBeVisible()
 })
 
 test("editing only a preset directory preserves a newer status", async ({
