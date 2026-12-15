@@ -287,6 +287,34 @@ interface Stream {
   definitions: Set<string>
 }
 
+export function resolveRecordedOutput(
+  outputSpan: OTelSpan | undefined,
+  output: unknown
+) {
+  const originalOutput = outputSpan
+    ? spanIO(outputSpan.attributes ?? {}, "output")
+    : undefined
+  const traceOutputKey = "langfuse.trace.output"
+  const hermesOutput =
+    outputSpan && isHermesRelayScope(outputSpan.attributes ?? {})
+      ? projectSpanMessages(outputSpan.attributes ?? {}, "output").find(
+          ({ value }) => value.role === "assistant" && value.content === output
+        )
+      : undefined
+  const outputKey =
+    originalOutput && stable(originalOutput.value) === stable(output)
+      ? originalOutput.attributeKey
+      : hermesOutput
+        ? `llm.output_messages.${hermesOutput.index}.message.content`
+        : outputSpan &&
+            Object.hasOwn(outputSpan.attributes ?? {}, traceOutputKey) &&
+            stable(decode(outputSpan.attributes?.[traceOutputKey])) ===
+              stable(output)
+          ? traceOutputKey
+          : undefined
+  return { originalOutput, outputKey, hermesOutput }
+}
+
 /**
  * A deterministic reading projection, not a second trace or an inferred task summary.
  * Messages come from explicit model calls when present; wrapper rollups are excluded.
@@ -788,28 +816,10 @@ export function buildTraceProcess(
   const outputSpan = options.outputSourceSpanId
     ? byId.get(options.outputSourceSpanId)
     : undefined
-  const originalOutput = outputSpan
-    ? spanIO(outputSpan.attributes ?? {}, "output")
-    : undefined
-  const traceOutputKey = "langfuse.trace.output"
-  const hermesOutput =
-    outputSpan && isHermesRelayScope(outputSpan.attributes ?? {})
-      ? projectSpanMessages(outputSpan.attributes ?? {}, "output").find(
-          ({ value }) =>
-            value.role === "assistant" && value.content === options.output
-        )
-      : undefined
-  const outputKey =
-    originalOutput && stable(originalOutput.value) === stable(options.output)
-      ? originalOutput.attributeKey
-      : hermesOutput
-        ? `llm.output_messages.${hermesOutput.index}.message.content`
-        : outputSpan &&
-            Object.hasOwn(outputSpan.attributes ?? {}, traceOutputKey) &&
-            stable(decode(outputSpan.attributes?.[traceOutputKey])) ===
-              stable(options.output)
-          ? traceOutputKey
-          : undefined
+  const { originalOutput, outputKey, hermesOutput } = resolveRecordedOutput(
+    outputSpan,
+    options.output
+  )
   if (
     outputSpan &&
     !operationPayload(outputSpan) &&

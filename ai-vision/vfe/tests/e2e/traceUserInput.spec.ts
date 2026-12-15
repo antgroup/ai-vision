@@ -1917,13 +1917,11 @@ for (const source of ["native", "Langfuse"] as const) {
     await section.locator("summary").first().click()
     await section.getByRole("button", { name: /Generated image tool/ }).click()
     if (source === "native")
-      await page
-        .getByRole("button", {
-          name: uiText("en-US", "traceLabels.preview"),
-          exact: true,
-        })
-        .click()
-    else await page.getByRole("button", { name: /Back to trace/i }).click()
+      await expect(page.getByTestId("native-span-detail")).toHaveAttribute(
+        "data-span-id",
+        "first-model"
+      )
+    await page.getByRole("button", { name: /Back to trace/i }).click()
     await expect(page.getByTestId("trace-media-outputs")).toBeVisible()
   })
 }

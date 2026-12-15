@@ -74,6 +74,7 @@ test("root model output fallback opens the requested IO and Original copy keeps 
 test("a canonical output with a matching process step opens the source span", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1280, height: 530 })
   await prepare(page)
   const answer = "Recorded final response"
   const unexpected = await publicTrace(page, {
@@ -84,7 +85,11 @@ test("a canonical output with a matching process step opens the source span", as
         ...root,
         span_id: "answer",
         parent_span_id: "root",
-        attributes: { "gen_ai.operation.name": "chat", "output.value": answer },
+        attributes: {
+          "gen_ai.operation.name": "chat",
+          "input.value": "Summarize these results.\n\n".repeat(12),
+          "output.value": answer,
+        },
       },
     ],
     semantics: {
@@ -94,10 +99,55 @@ test("a canonical output with a matching process step opens the source span", as
     },
   })
   await page.locator("[data-overview-output-source]").click()
-  await expect(page.getByTestId("native-span-detail")).toHaveAttribute(
-    "data-span-id",
-    "answer"
+  const panel = page.getByTestId("native-span-detail")
+  await expect(panel).toHaveAttribute("data-span-id", "answer")
+  await expect(panel.getByText(answer, { exact: true })).toBeInViewport({
+    ratio: 1,
+  })
+  expect(unexpected).toEqual([])
+})
+
+test("Hermes Relay output navigation reveals the matching recorded message", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 530 })
+  await prepare(page)
+  const answer = "The final Relay response"
+  const unexpected = await publicTrace(page, {
+    ...trace,
+    spans: [
+      trace.spans[0],
+      {
+        ...root,
+        span_id: "relay",
+        parent_span_id: "root",
+        attributes: {
+          "openinference.span.kind": "LLM",
+          "hermes.relay.schema_version": "hermes.relay.runtime.v1",
+          "llm.output_messages.0.message.role": "assistant",
+          "llm.output_messages.0.message.content": "Earlier response",
+          "llm.output_messages.1.message.role": "assistant",
+          "llm.output_messages.1.message.content": answer,
+        },
+      },
+    ],
+    semantics: {
+      ...trace.semantics!,
+      output: answer,
+      ioSources: { output: { spanId: "relay", rule: "recorded" } },
+    },
+  })
+  await page.locator("[data-overview-output-source]").click()
+  const panel = page.getByTestId("native-span-detail")
+  await expect(panel).toHaveAttribute("data-span-id", "relay")
+  const field = panel.locator(
+    '[data-focused-io="llm.output_messages.1.message.content"]'
   )
+  await expect(field.getByText(answer, { exact: true })).toBeInViewport()
+  await expect(panel.getByTestId("span-missing-content")).not.toContainText(
+    label("traceLabels.inputOutputNotRecorded")
+  )
+  await page.screenshot({ path: testInfo.outputPath("relay-output.png") })
   expect(unexpected).toEqual([])
 })
 

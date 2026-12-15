@@ -122,7 +122,7 @@ import {
   type UserInputMessage,
 } from "@/components/traces/shared/traceUserInput"
 import { TraceProcessView } from "./TraceProcessView"
-import { buildTraceProcess } from "./traceProcess"
+import { buildTraceProcess, resolveRecordedOutput } from "./traceProcess"
 import {
   findProcessEntry,
   type TraceProcessLocation,
@@ -407,6 +407,7 @@ export function NativeTraceDetail({
   const [processVisited, setProcessVisited] = useState(false)
   const [processLocation, setProcessLocation] = useState<TraceProcessLocation>()
   const returnFocus = useRef<HTMLElement | null>(null)
+  const backButton = useRef<HTMLButtonElement>(null)
   const tabButtons = useRef<
     Partial<Record<"preview" | "process", HTMLButtonElement | null>>
   >({})
@@ -987,6 +988,27 @@ export function NativeTraceDetail({
     (focusedContentField
       ? (contentSource?.direction ?? loadedFocusedSource?.direction)
       : undefined)
+  const previewOutput =
+    selectedIO === "output" && !contentSource && selectedSpanId
+      ? spanById.get(selectedSpanId)
+      : undefined
+  const outputKey = useMemo(
+    () =>
+      previewOutput
+        ? resolveRecordedOutput(previewOutput, traceDetail?.semantics?.output)
+            .outputKey
+        : undefined,
+    [previewOutput, traceDetail?.semantics?.output]
+  )
+  useLayoutEffect(() => {
+    if (
+      selectedSpanId &&
+      returnFocus.current &&
+      !focusedIO &&
+      !selectedEventSource
+    )
+      backButton.current?.focus({ preventScroll: true })
+  }, [selectedSpanId, focusedIO, selectedEventSource])
   const traceContentBadges = useMemo(() => {
     const badges = new Map(contentIndex.listBadges)
     if (contentSource && focusedContentSpanId) {
@@ -1269,6 +1291,7 @@ export function NativeTraceDetail({
             <button
               type="button"
               onClick={returnToTrace}
+              ref={backButton}
               data-return-trace
               className="inline-flex items-center gap-1 rounded-md bg-transparent px-2 py-1 text-xs text-muted-foreground hover:bg-accent"
             >
@@ -1349,7 +1372,7 @@ export function NativeTraceDetail({
                 onDirectSpanLoaded={outline ? onDirectSpanLoaded : undefined}
                 rootSpan={selectedSpanId === rootSpan?.span_id}
                 focusIO={focusedIO}
-                focusIOAttributeKey={focusedContentField}
+                focusIOAttributeKey={outputKey ?? focusedContentField}
                 focusIORequest={
                   focusedContentSpanId ? contentFocusRequest : undefined
                 }

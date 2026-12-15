@@ -279,6 +279,15 @@ export function SpanDetailPanel({
     event?.scrollIntoView?.({ block: "nearest" })
     event?.focus({ preventScroll: true })
   }, [spanId, selectedEventIndex, eventsCollapsed, data, spanData])
+  const panelRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (focusIO !== "output") return
+    const panel = panelRef.current
+    const target =
+      panel?.querySelector("[data-focused-io]") ??
+      panel?.querySelector(".trace-output")
+    target?.scrollIntoView?.({ block: "start", inline: "nearest" })
+  }, [focusIO, focusIORequest, focusIOAttributeKey, spanId, data, spanData])
 
   if (accessDenied) return null
   if (isLoading) {
@@ -405,9 +414,11 @@ export function SpanDetailPanel({
   const missingInput = original
     ? inputData === undefined
     : displayedInput === undefined
-  const missingOutput = original
-    ? outputData === undefined
-    : !noStandaloneSkillResult && displayedOutput === undefined
+  const missingOutput =
+    !(focusIO === "output" && focusedField) &&
+    (original
+      ? outputData === undefined
+      : !noStandaloneSkillResult && displayedOutput === undefined)
   let contentModel = !decisionInfo
     ? resolveSpanContent(span, displayedInput, displayedOutput, {
         tool: Boolean(mcpInfo || skillInfo),
@@ -539,6 +550,7 @@ export function SpanDetailPanel({
     <div
       className="flex h-full flex-col gap-3 overflow-auto p-3"
       data-testid="native-span-detail"
+      ref={panelRef}
       data-span-id={span.span_id}
     >
       {/* Header */}
@@ -680,6 +692,7 @@ export function SpanDetailPanel({
               key={focusedField.attributeKey}
               value={focusedField.value}
               variant={focusIO}
+              focusOnMount
               focusRequest={focusIORequest}
             />
           ) : (

@@ -67,19 +67,24 @@ test("signed trace: decision and MCP summary navigate to source spans without pr
     .getByRole("button", { name: "Back to trace", exact: true })
     .first()
     .click()
-  await page.getByText("github", { exact: true }).click()
+  await expect(
+    page.getByRole("row").filter({ hasText: "Model routing" })
+  ).toBeFocused()
+  const mcpRow = page.getByRole("row").filter({ hasText: "github" })
+  await mcpRow.focus()
+  await page.keyboard.press("Enter")
   await expect(page.getByTestId("native-span-detail")).toHaveAttribute(
     "data-span-id",
     "mcp"
   )
+  const back = page.getByRole("button", { name: "Back to trace", exact: true })
+  await expect(back).toBeFocused()
   await expect(
     page.getByRole("definition").filter({ hasText: "Search repository issues" })
   ).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath("mcp-span.png") })
-  await page.getByRole("button", { name: "Back to trace", exact: true }).click()
-  await expect(
-    page.getByRole("row").filter({ hasText: "github" })
-  ).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(mcpRow).toBeFocused()
   expect(unexpected).toEqual([])
   expect(errors).toEqual([])
 })
