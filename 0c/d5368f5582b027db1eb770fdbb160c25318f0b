@@ -1,0 +1,18 @@
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  h_84b25c2fba2fa1 2083-2085,2480-2485,2493,2506,2520-2528,2601-2609
+ai-vision/vfe/tests/e2e/nativeTraceSessionNavigation.spec.ts
+  h_84b25c2fba2fa1 17-20,58-62,284-341,388
+ai-vision/vfe/tests/nativeTracePreviewDom.test.ts
+  h_84b25c2fba2fa1 51,231,291-350
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "0cd5368f5582b027db1eb770fdbb160c25318f0b",
+  "prompts": {},
+  "humans": {
+    "h_84b25c2fba2fa1": {
+      "author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}
