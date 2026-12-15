@@ -892,6 +892,31 @@ class LangfuseImportAdapter:
 
         from_iso = _format_iso_utc(stage_from)
         to_iso = _format_iso_utc(stage_to)
+        stage_key = (from_iso, to_iso)
+        tracking = ctx.state.get("discover_stage_tracking")
+        if (
+            cursor is None
+            or not isinstance(tracking, dict)
+            or tracking.get("stage_key") != stage_key
+        ):
+            tracking = {
+                "stage_key": stage_key,
+                "seen_ids": set(seen_ids),
+                "pass_attempt": pass_attempt,
+                "pass_seen_ids": set(pass_seen_ids),
+            }
+            ctx.state["discover_stage_tracking"] = tracking
+        else:
+            tracking["seen_ids"].update(seen_ids)
+            if tracking.get("pass_attempt") != pass_attempt:
+                tracking["pass_attempt"] = pass_attempt
+                tracking["pass_seen_ids"] = set(pass_seen_ids)
+            else:
+                tracking["pass_seen_ids"].update(pass_seen_ids)
+
+        stage_seen_ids: set[str] = tracking["seen_ids"]
+        stage_pass_seen_ids: set[str] = tracking["pass_seen_ids"]
+
         max_retries = int(ctx.source_config.get("max_retries", DEFAULT_MAX_RETRIES))
         max_empty_retries = min(max_retries, 2)
         max_recovery_passes = min(max_retries, 2)
@@ -990,14 +1015,14 @@ class LangfuseImportAdapter:
                 skipped_records.append({"reason": "missing_trace_id"})
                 pass_covered += 1
                 continue
-            if trace_id not in pass_seen_ids:
-                pass_seen_ids.add(trace_id)
+            if trace_id not in stage_pass_seen_ids:
+                stage_pass_seen_ids.add(trace_id)
                 pass_seen_order.append(trace_id)
                 pass_covered += 1
             trace_ts_ns = _parse_datetime_ns(row.get("timestamp"))
             if trace_ts_ns is None:
-                if trace_id not in seen_ids:
-                    seen_ids.add(trace_id)
+                if trace_id not in stage_seen_ids:
+                    stage_seen_ids.add(trace_id)
                     seen_order.append(trace_id)
                     skipped_records.append(
                         {"source_trace_id": trace_id, "reason": "invalid_timestamp"}
@@ -1005,13 +1030,13 @@ class LangfuseImportAdapter:
                 continue
             # Half-open [stage_from, stage_to) boundary guard
             if not (start_ns <= trace_ts_ns < end_ns):
-                if trace_id not in seen_ids:
-                    seen_ids.add(trace_id)
+                if trace_id not in stage_seen_ids:
+                    stage_seen_ids.add(trace_id)
                     seen_order.append(trace_id)
                 continue
-            if trace_id in seen_ids:
+            if trace_id in stage_seen_ids:
                 continue
-            seen_ids.add(trace_id)
+            stage_seen_ids.add(trace_id)
             seen_order.append(trace_id)
             ordered_ids.append(trace_id)
             summaries[trace_id] = dict(row)
@@ -1073,11 +1098,13 @@ class LangfuseImportAdapter:
                     separators=(",", ":"),
                 )
             else:
+                ctx.state.pop("discover_stage_tracking", None)
                 raise SourceFetchError(
                     f"Langfuse trace discovery covered {pass_covered} distinct traces/exclusions, "
                     f"fewer than meta.totalItems={pass_expected_total} after {pass_attempt + 1} pass(es)"
                 )
         else:
+            ctx.state.pop("discover_stage_tracking", None)
             next_cursor = None
 
         return DiscoveryPage(
