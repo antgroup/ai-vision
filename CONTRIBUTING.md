@@ -65,6 +65,19 @@ The PR check validates the current source branch name and title. If an open PR h
 
 Keep each PR focused on one clear problem. Do not include unrelated refactoring, dependencies, or lockfile updates. Use the four [PR template](.github/PULL_REQUEST_TEMPLATE.md) sections: **Problem and impact**, **Validation**, **Screenshots and interaction**, and **Compatibility and unverified scope**. Larger changes may start as draft PRs. Merging requires review by a relevant maintainer other than the author; changes spanning components need confirmation from the relevant maintainers.
 
+### Reference or close an issue
+
+Put an issue line under **Problem and impact**. Verify the target is the intended issue, not a PR, and check the PR's base against the repository's current default branch. AI Vision currently uses `develop` as its default; do not infer this from the name `main`.
+
+| Use | When |
+| --- | --- |
+| `Refs #123` | The PR delivers part of the issue, is a prerequisite or a stacked change, links a broader parent tracker, targets a non-default branch, or cannot yet establish that the issue's acceptance criteria are covered. State what remains and link the follow-up if one exists. |
+| `Closes #123` | The PR targets the current default branch, the merge is intended to close the issue, and the PR delivers the remaining agreed scope with appropriate verification. For explicitly approved deferrals, link the follow-up and record the scope decision before using a closing keyword. |
+
+`Refs` is a plain reference, not an automatic close. GitHub also recognizes variants of `Fixes` and `Resolves`; use `Closes` here for consistency. Give each issue its own line when intent differs, and use `owner/repo#123` for an issue in another repository. Close only the completed child issue, not its parent, unless the merge completes the entire parent scope. For a non-default base, keep the reference non-closing and revisit closure when the complete fix reaches the default branch. Do not use closing keywords in commit messages as a workaround.
+
+Recheck the issue line if the PR's scope or base changes. Before merging, verify that each auto-close is intended; after merging, verify the affected issues are in the expected state. Do not close an issue manually just because a partial PR merged. See [GitHub's issue-linking rules](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue).
+
 Reviewers follow [REVIEW.md](REVIEW.md), separating required fixes from non-blocking suggestions. For an RFC, start with the [proposal template](docs/rfcs/TEMPLATE.md). Authorized decision makers can use the [decision-comment example](docs/rfcs/decision-comment.md). A PR implementing an RFC or ADR links that record and its tracking issue, and states the scope delivered and remaining work.
 
 ## Create an issue or PR
