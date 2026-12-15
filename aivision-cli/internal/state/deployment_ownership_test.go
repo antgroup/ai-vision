@@ -323,7 +323,7 @@ func TestStatePurgeProtectsDriverLockDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	parent := NewState(filepath.Dir(anchor), filepath.Base(anchor))
-	if err := parent.RemoveAll(); err == nil {
+	if err := parent.VerifyPurgeTarget(); err == nil {
 		t.Fatal("allowed purging the canonical shared lock directory")
 	}
 }

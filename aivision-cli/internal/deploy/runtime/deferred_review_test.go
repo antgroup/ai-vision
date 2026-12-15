@@ -113,7 +113,7 @@ func TestDeferredProbeUnknownOrWriteFailureKeepsTarget(t *testing.T) {
 		code         int
 		pinned       bool
 	}{
-		{"interrupted", "database initialization failed: RuntimeError: database did not become ready (SQL 2003)\nAIVISION_DATABASE_PROBE_PREWRITE_V1", 4237, false},
+		{"interrupted", "database initialization failed: RuntimeError: database did not become ready (SQL 2003)\nAIVISION_DATABASE_PROBE_PREWRITE_V1", 137, false},
 		{"ddl_authentication_error", "OperationalError: (1045, denied after CREATE DATABASE)\nAIVISION_DATABASE_PROBE_WRITE_POSSIBLE_V1", 1, false},
 		{"unknown", "probe disconnected", 1, false},
 		{"previously_pinned", "database initialization failed: RuntimeError: database did not become ready (SQL 2003)\nAIVISION_DATABASE_PROBE_PREWRITE_V1", 42, true},

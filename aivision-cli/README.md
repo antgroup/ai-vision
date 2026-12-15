@@ -314,7 +314,9 @@ supported through their original Go workflow and are not converted automatically
 Do not mix ownership or remove markers/labels to adopt resources.
 
 Docker and CLI-managed Compose operations run under the same OS account share a
-host-local lock for each canonical state directory. The lock file is kept under
+host-local lock for each canonical state directory. It protects cast, redeploy,
+destroy (including purge), Deferred preparation/configuration/recovery, and
+Compose up/down/purge. The lock file is kept under
 the fixed system `/tmp` directory (`/private/tmp` on macOS) and remains there
 after the operation finishes. CLI purge preserves these lock files. An external
 host cleanup job must leave active lock files in place.

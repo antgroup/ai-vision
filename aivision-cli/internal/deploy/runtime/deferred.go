@@ -32,6 +32,15 @@ func (a *App) PrepareDeferredDatabase() error {
 	if err := a.ValidateDeferredDeployment(); err != nil {
 		return err
 	}
+	if a.Deferred == nil {
+		current, err := a.State.LoadDeferred()
+		if err != nil {
+			return err
+		}
+		if current != nil {
+			return fmt.Errorf("another operation prepared this deployment, retry with the original namespace and workdir")
+		}
+	}
 	if a.Deferred != nil {
 		if a.Deferred.Phase == state.DBConfigRequired {
 			a.Log.OK("Database configuration required (%s)", a.Deferred.Phase)
