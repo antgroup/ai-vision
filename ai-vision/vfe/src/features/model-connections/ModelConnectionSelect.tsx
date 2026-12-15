@@ -39,7 +39,12 @@ export function ModelConnectionSelect({
       <SelectTrigger className="min-w-0 flex-1 text-xs">
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
-      <SelectContent position="popper">
+      <SelectContent
+        position="popper"
+        sideOffset={4}
+        collisionPadding={12}
+        className="max-w-[calc(100vw-1.5rem)] min-w-(--radix-select-trigger-width) rounded-2xl p-1.5 [&_[data-radix-select-viewport]]:min-w-0"
+      >
         <SelectItem value="__none__" className="text-xs">
           {noneLabel}
         </SelectItem>

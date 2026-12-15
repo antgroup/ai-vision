@@ -388,14 +388,19 @@ export function ModelConnectionForm({
               </PopoverTrigger>
               <PopoverContent
                 align="end"
-                className="w-[min(24rem,calc(100vw-3rem))] p-0"
+                sideOffset={8}
+                className="w-[min(24rem,calc(100vw-3rem))] rounded-2xl p-1"
               >
-                <Command>
+                <Command className="searchable-command">
                   <CommandInput
                     placeholder={t("modelConnections.searchModels")}
                     aria-label={t("modelConnections.searchModels")}
                   />
-                  <CommandList>
+                  <CommandList
+                    className="overscroll-contain"
+                    onWheel={(event) => event.stopPropagation()}
+                    onTouchMove={(event) => event.stopPropagation()}
+                  >
                     <CommandEmpty>
                       {t("modelConnections.noModelsMatch")}
                     </CommandEmpty>
