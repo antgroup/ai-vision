@@ -1,3 +1,8 @@
+import type {
+  TraceContentFilter,
+  TraceContentType,
+} from "@/agents/traces/traceContentFilter"
+
 /**
  * Agent Dashboard V2 — Langfuse trace domain types
  *
@@ -100,6 +105,7 @@ export interface TraceQueryTimeRange {
 
 export interface LangfuseTrace {
   id: string
+  matchedContentTypes?: TraceContentType[]
   sofaTraceId?: string | null
   name: string | null
   timestamp: string
@@ -274,6 +280,7 @@ export interface TraceFacetsResponse {
 
 /** 列表查询的多维筛选参数（与后端 lf/traces/list 入参对齐）。 */
 export interface TraceListFilters {
+  content?: TraceContentFilter
   env?: string
   scene?: string
   username?: string

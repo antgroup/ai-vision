@@ -598,11 +598,13 @@ async function fixture(
     ? createBrowserRouter(routes, { window: dom.window })
     : createMemoryRouter(routes, { initialEntries: [url] })
   const root = createRoot(dom.window.document.getElementById("root")!)
+  // DOM updates still need real turns when a test controls query timers.
+  const scheduleFlush = setTimeout
   async function flush() {
     for (let i = 0; i < 6; i++)
       await act(async () => {
         await new Promise((resolve) => {
-          setTimeout(resolve, 0)
+          scheduleFlush(resolve, 0)
         })
       })
   }
@@ -3991,6 +3993,193 @@ test("Memory space scope labels the default trace data source without a helper l
     await ui.cleanup()
   }
 })
+
+for (const product of ["Hermes", "powercontext-server"]) {
+  test(`${product} first-trace detection resumes only the preparing check`, async (context) => {
+    const ui = await fixture(
+      "/?spaceId=space-a",
+      false,
+      1,
+      "stub",
+      "en-US",
+      true
+    )
+    const hermes = product === "Hermes"
+    const Guide = hermes
+      ? ui.load<{ HermesRelayGuide: ComponentType }>(
+          "pages/onboarding/HermesRelayGuide.tsx"
+        ).HermesRelayGuide
+      : ui.load<{ MemoryServiceSetup: ComponentType }>(
+          "labs/memory/MemoryServiceSetup.tsx"
+        ).MemoryServiceSetup
+    const render = (uuid: string, guideOpen = true) =>
+      ui.render(
+        createElement(
+          Guide,
+          hermes
+            ? { config: { enabled: true }, agentUuid: uuid, disabled: false }
+            : {
+                agentType: { agent_product: product },
+                agent: { uuid, status: 2 },
+                guideOpen,
+              }
+        )
+      )
+    const now = Date.parse("2026-12-11T12:00:00Z")
+    const bounds = { from: now - 1_800_012, to: now - 12 }
+    const nextBounds = { from: bounds.from + 12_000, to: bounds.to + 12_000 }
+    const calls: { url: string; body: Record<string, unknown> }[] = []
+    const responses: (Response | Promise<Response>)[] = []
+    const ready = (totalItems: number) =>
+      Response.json({ code: 0, data: { meta: { totalItems } } })
+    const preparing = (data: typeof bounds, retryAfter = "2") =>
+      Response.json(
+        { code: 3039, message: "Trace preparation", data },
+        { status: 503, headers: { "Retry-After": retryAfter } }
+      )
+    ui.setResponder(async (url, init) => {
+      if (url.endsWith("/space-keys")) return { items: [] }
+      if (url.endsWith("/settings")) return { permissions: [] }
+      if (!url.endsWith("/signoz/traces/list")) return {}
+      calls.push({ url, body: JSON.parse(String(init?.body)) })
+      const response = responses.shift()
+      assert.ok(response, "unexpected extra Trace poll")
+      return response
+    })
+    context.mock.timers.enable({
+      apis: ["setInterval", "setTimeout", "Date"],
+      now,
+    })
+    const tick = async (ms: number) => {
+      await act(async () => context.mock.timers.tick(ms))
+      await act(async () => context.mock.timers.tick(0))
+    }
+    const retry = async (uuid: string) => {
+      if (hermes) await ui.click(button(ui.document, "Refresh"))
+      else {
+        await render(uuid, false)
+        await render(uuid)
+      }
+      await tick(0)
+    }
+    const status = () =>
+      ui.document.querySelector(
+        hermes
+          ? '[data-testid="hermes-relay-guide"] [role="status"]'
+          : '[data-testid="memory-service-setup-powercontext-server"]'
+      )?.textContent ?? ""
+    const found = hermes
+      ? /collection project has \d+ trace/
+      : /Recent trace activity/
+    const error = hermes
+      ? /Trace lookup failed/
+      : /Could not check the service trace/
+    try {
+      responses.push(preparing(bounds), ready(1))
+      await render("first")
+      assert.equal(calls.length, 1)
+      assert.doesNotMatch(status(), error)
+      await tick(2000)
+      assert.deepEqual(calls[1].body, { ...calls[0].body, ...bounds })
+      assert.match(status(), found)
+      await tick(5000)
+      assert.equal(calls.length, 2, "stop on the first result")
+
+      responses.push(
+        preparing(bounds),
+        Response.json(
+          { code: 3037, message: "Busy" },
+          { status: 429, headers: { "Retry-After": "1" } }
+        ),
+        ready(0),
+        preparing(nextBounds),
+        ready(2)
+      )
+      await render("second")
+      await tick(2000)
+      await tick(1000)
+      assert.deepEqual(calls[3].body, { ...calls[2].body, ...bounds })
+      assert.deepEqual(calls[4].body, calls[3].body)
+      assert.doesNotMatch(status(), found)
+      await tick(5000)
+      assert.equal(calls[5].body.to, undefined)
+      assert.equal(
+        calls[5].body.from,
+        new Date(Date.now() - 1_800_000).toISOString()
+      )
+      assert.match(
+        status(),
+        hermes ? /Waiting for trace/ : /Checking the service trace/
+      )
+      await tick(2000)
+      assert.deepEqual(calls[6].body, { ...calls[5].body, ...nextBounds })
+      assert.match(status(), found)
+
+      const late = Promise.withResolvers<Response>()
+      responses.push(
+        preparing(bounds),
+        late.promise,
+        preparing(nextBounds),
+        Response.json({ code: 3040, message: "Failed" }, { status: 409 })
+      )
+      await render("third")
+      await render("fourth")
+      ui.setSpace("space-b")
+      await render("fourth")
+      assert.equal(calls[8].body.agent_uuid, "fourth")
+      assert.match(calls[9].url, /spaces\/space-b\//)
+      for (const { body } of calls.slice(7, 10))
+        assert.equal(body.to, undefined)
+      late.resolve(preparing(bounds))
+      await tick(0)
+      await tick(2000)
+      assert.deepEqual(calls[10].body, { ...calls[9].body, ...nextBounds })
+      assert.match(status(), error)
+      await act(async () => {
+        const { focusManager, onlineManager } = require("@tanstack/react-query")
+        focusManager.setFocused(false)
+        focusManager.setFocused(undefined)
+        onlineManager.setOnline(false)
+        onlineManager.setOnline(true)
+      })
+      await tick(60_000)
+      assert.equal(
+        calls.length,
+        11,
+        "no stale scopes or retries after terminal failure"
+      )
+
+      // The terminal 3040 releases the window. A stopped 3039 still has an
+      // active job even if the automatic wait would exceed our delay cap.
+      responses.push(preparing(bounds, "11"), ready(1))
+      await retry("fourth")
+      assert.equal(calls.at(-1)?.body.to, undefined)
+      await tick(11_000)
+      assert.match(status(), error)
+      await retry("fourth")
+      assert.deepEqual(calls.at(-1)?.body, { ...calls[9].body, ...bounds })
+      assert.match(status(), found)
+
+      responses.push(
+        ...Array.from({ length: 16 }, () => preparing(nextBounds)),
+        ready(1)
+      )
+      await render("slow")
+      for (let i = 0; i < 15; i++) await tick(10_000)
+      assert.match(status(), error)
+      assert.equal(responses.length, 1)
+      await retry("slow")
+      assert.deepEqual(calls.at(-1)?.body, {
+        ...calls.at(-2)?.body,
+        ...nextBounds,
+      })
+      assert.match(status(), found)
+    } finally {
+      context.mock.timers.reset()
+      await ui.cleanup()
+    }
+  })
+}
 
 test("Memory observability hosts PowerContext Server setup and first-trace verification", async () => {
   const ui = await fixture(

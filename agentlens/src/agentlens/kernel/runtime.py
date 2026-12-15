@@ -296,6 +296,7 @@ class Runtime:
         if self.master is None:
             return
         master = self.master
+        master.dispatch.stop()
         tasks_to_cancel = list(self._master_tasks)
         for t in tasks_to_cancel:
             t.cancel()

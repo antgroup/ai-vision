@@ -1109,3 +1109,68 @@ test("supplemental media omits a status already visible in the canonical output 
   assert.equal(document.querySelectorAll("[data-trace-media]").length, 1)
   assert.deepEqual({ exclude, duplicate }, original)
 })
+
+test("compact user input does not reuse a message index from a different source", async () => {
+  await testI18n.changeLanguage("en-US")
+  await withInteractiveDom(async (doc, dom, copied) => {
+    const root = createRoot(doc.getElementById("root")!)
+    const viewed: Array<[string, number]> = []
+    const render = async (id: string) =>
+      act(async () =>
+        root.render(
+          createElement(Summary, {
+            compact: true,
+            sources: inputHelpers.collectTraceUserInput([
+              {
+                id,
+                name: id,
+                input: [
+                  { role: "user", content: `Earlier ${id}` },
+                  { role: "assistant", content: "Context" },
+                  { role: "user", content: "Same latest message" },
+                ],
+              },
+            ]),
+            onViewMessage: (
+              source: inputHelpers.UserInputSource,
+              message: inputHelpers.UserInputMessage
+            ) => viewed.push([source.id, message.index]),
+          })
+        )
+      )
+    const picker = () =>
+      doc.querySelector<HTMLLabelElement>("label")!.control as HTMLSelectElement
+    const preview = () =>
+      doc.querySelector('[data-testid="trace-user-input-content"]')!.textContent
+    try {
+      await render("A")
+      await act(async () => {
+        picker().value = "0"
+        picker().dispatchEvent(
+          new dom.window.Event("change", { bubbles: true })
+        )
+      })
+      assert.match(preview()!, /Earlier A/)
+      await render("B")
+      assert.equal(picker().value, "2")
+      assert.match(preview()!, /Same latest message/)
+      assert.doesNotMatch(preview()!, /Earlier B/)
+      await act(async () =>
+        doc
+          .querySelector<HTMLButtonElement>(
+            '[aria-label="Copy last user message"]'
+          )!
+          .click()
+      )
+      assert.equal(copied.at(-1), "Same latest message")
+      await act(async () =>
+        [...doc.querySelectorAll("button")]
+          .find((button) => button.textContent?.trim() === "View full message")!
+          .click()
+      )
+      assert.deepEqual(viewed, [["B", 2]])
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
+})

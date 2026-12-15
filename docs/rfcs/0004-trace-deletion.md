@@ -1,5 +1,5 @@
 ---
-rfc: null
+rfc: "0004"
 title: "Delete native traces through the public API"
 kind: feature
 status: draft

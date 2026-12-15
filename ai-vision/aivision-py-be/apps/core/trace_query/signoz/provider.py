@@ -28,7 +28,7 @@ from apps.core.services.observation_subject_service import (
     require_default_subject,
 )
 from apps.core.trace_query.config import resolve_configured_agent_product
-from apps.core.trace_query.semantics.observations import io_attribute
+from apps.core.trace_query.semantics.observations import io_attribute, span_resource
 from apps.core.trace_query.native_projection import ProjectedNativeDetail, canonical_trace, io_preview
 from apps.core.trace_query.media_visibility import redact_trace_media
 from apps.core.trace_query.types import (
@@ -49,6 +49,51 @@ from apps.core.trace_query.types import (
 
 
 logger = logging.getLogger(__name__)
+
+
+_CANCEL_EXCEPTION_TYPES = {
+    "cancellederror", "cancelederror",
+    "cancellationexception", "operationcanceledexception", "taskcanceledexception",
+    "aborterror", "messageabortederror",
+}
+_CANCEL_ERROR_TYPES = _CANCEL_EXCEPTION_TYPES | {"cancelled", "canceled", "aborted"}
+_LEGACY_CANCEL_MESSAGES = {
+    "cancelled", "cancelled by user",
+    "request cancelled", "request cancelled by user", "request was cancelled",
+    "operation cancelled", "operation cancelled by user", "operation was cancelled",
+    "turn cancelled", "turn cancelled by user", "turn aborted or cancelled",
+}
+
+
+def _value_state(value):
+    return "unknown" if value is None else "empty" if value in ("", [], {}) else "available"
+
+
+def _output_state(value, observation):
+    if observation is None:
+        return _value_state(value)
+
+    status = observation["otelStatus"]
+    if value is None and str(status.get("code", "")).strip().upper() not in {"1", "OK", "STATUS_CODE_OK"}:
+        error_type = observation["attributes"].get("error.type")
+        if isinstance(error_type, str) and error_type.strip():
+            # OTel error.type may contain a qualified exception name.
+            cancelled = error_type.strip().rsplit(".", 1)[-1].casefold() in _CANCEL_ERROR_TYPES
+        else:
+            # Relay can report just the class, and Langfuse streaming can append
+            # its message. Check the exact leading class without reading the message as evidence.
+            message = str(status.get("message", "")).strip().casefold()
+            exception, separator, detail = message.partition(":")
+            legacy_message = " ".join(message.rstrip(".").split())
+            cancelled = (
+                (bool(separator) and exception in _CANCEL_EXCEPTION_TYPES and (not detail or detail.startswith(" ")))
+                or legacy_message in _CANCEL_ERROR_TYPES
+                or legacy_message.replace("canceled", "cancelled") in _LEGACY_CANCEL_MESSAGES
+            )
+        if cancelled:
+            return "cancelled"
+
+    return "unfinished" if not observation["endTime"] else _value_state(value)
 
 
 def _detail_user_id(value):
@@ -234,14 +279,21 @@ class _SigNozClient:
             # The normal API middleware defaults to 60 seconds. Use its existing
             # seconds-valued override only for the bounded maintenance action.
             request_headers["timeout"] = "240"
+        body = {"json": payload}
+        if path == "/api/v1/ai-vision/traces/read-model/list-publish":
+            # Go retains the raw JSON of each published row. Default ASCII
+            # escapes would inflate multilingual previews beyond the byte check.
+            request_headers["Content-Type"] = "application/json"
+            body = {"data": json.dumps(payload, ensure_ascii=False, allow_nan=False,
+                                       separators=(",", ":")).encode("utf-8")}
         admit_query()
         with external_call_timer("signoz", path):
             response = requests.post(
                 f"{self.endpoint}{path}",
-                json=payload,
                 headers=request_headers,
                 timeout=timeout,
                 stream=True,
+                **body,
             )
             return self._decode(response)
 
@@ -535,27 +587,46 @@ class SignozTraceProvider:
         return query_trace_page(self, query)
 
     def query_traces(self, query: TraceListQuery) -> dict[str, Any]:
-        from .read_model import query_read_model
+        from ..content import parse_content_filter
+        from ..native_query import (
+            SESSION_MEMBERS_PURPOSE,
+            normalized_agent_params,
+            validate_params,
+        )
         from .query_control import query_mode
+        from .read_model import query_read_model
+
         mode = query_mode()
-        from ..native_query import SESSION_MEMBERS_PURPOSE, normalized_agent_params, validate_params
-        frozen = TraceListQuery(query.space, query.user, normalized_agent_params(self._freeze_window_params(query)))
+        frozen = replace(query, query_params=normalized_agent_params(self._freeze_window_params(query)))
         validate_params(frozen.query_params)
+        from .list_preparation import ordinary_list, query_prepared_list, summary_params
+        bounded = ordinary_list(frozen.query_params)
+        if mode != "raw" and bounded:
+            frozen = replace(frozen, query_params=summary_params(frozen.query_params))
+        if parse_content_filter(frozen.query_params).active:
+            from .content_trace import query_content_window
+            scoped_window = query_content_window(self, frozen)
+            if scoped_window is not None:
+                return self._list_trace_window(frozen, *scoped_window)
         if mode == "raw":
             return self._query_traces_legacy(frozen)
         try:
-            candidate, diagnostic = query_read_model(self, frozen)
+            candidate, diagnostic = query_read_model(self, frozen, bounded_summary=bounded)
         except TraceQueryServiceError as exc:
             if (
                 exc.code != 3036
                 or request_byte_budget_exhausted()
-                or frozen.query_params.get("purpose") != SESSION_MEMBERS_PURPOSE
+                or (not bounded and frozen.query_params.get("purpose") != SESSION_MEMBERS_PURPOSE)
             ):
                 raise
             candidate, diagnostic = None, {"state": "fallback", "reason": "page_capacity"}
         if candidate is not None:
             candidate["meta"]["readModel"] = {"mode": mode, **diagnostic}
             return candidate
+        if bounded:
+            result = query_prepared_list(self, frozen)
+            result['meta']['readModel'] = {'mode': mode, **diagnostic}
+            return result
         result = self._query_traces_legacy(frozen)
         result["meta"]["readModel"] = {"mode": mode, **diagnostic}
         return result
@@ -596,7 +667,11 @@ class SignozTraceProvider:
             window, meta = self._window(query, _snapshot=False)
         else:
             window, meta = snapshot
-        result = window.list(query.query_params)
+        return self._list_trace_window(query, window, meta)
+
+    @staticmethod
+    def _list_trace_window(query, window, meta):
+        result = window.list(query.query_params, allow_media=query.allow_sensitive_media)
         result["meta"].update({k: v for k, v in meta.items() if k != "totalItems"})
         result["meta"]["filters"] = query.get_param("filters", [])
         result["meta"]["agent_uuid"] = query.agent_uuid
@@ -604,11 +679,14 @@ class SignozTraceProvider:
         result["meta"].setdefault("queryMode", "compatibility_scan")
         from apps.core.trace_query.native_query import USER_IDENTITY_SEMANTICS
         result["meta"].update(userIdentityFacetsComplete=True, userIdentitySemantics=USER_IDENTITY_SEMANTICS)
-        result["facets"] = window.facets(query.query_params)
+        result["facets"] = window.facets(query.query_params, allow_media=query.allow_sensitive_media)
         return result
 
     def query_metrics(self, query: BaseTraceQuery) -> dict[str, Any]:
+        from ..content import parse_content_filter
         from .statistics_aggregate import query_metrics_aggregate
+        if parse_content_filter(query.query_params).active:
+            raise TraceQueryServiceError("Trace content filters apply to trace lists and facets", 3027)
         aggregate = query_metrics_aggregate(self, query)
         if aggregate is not None:
             result = aggregate['metrics']
@@ -623,26 +701,37 @@ class SignozTraceProvider:
         from .read_model import facet_result, query_read_model
         from .query_control import query_mode
         mode = query_mode()
-        frozen = TraceListQuery(query.space, query.user, self._freeze_window_params(query))
+        frozen = replace(query, query_params=self._freeze_window_params(query))
         if mode == "raw":
             return self._list_facets_legacy(frozen)
-        witness = TraceListQuery(query.space, query.user,
-            {**frozen.query_params, "page": 1, "limit": 1, "fields": ["trace_id"]})
-        candidate, diagnostic = query_read_model(self, witness)
+        from .content_trace import query_content_window
+        scoped_window = query_content_window(self, frozen, facets_only=True)
+        if scoped_window is not None:
+            return self._facet_window(frozen, *scoped_window)
+        witness = replace(frozen, query_params={
+            **frozen.query_params, "page": 1, "limit": 1, "fields": ["trace_id"]})
+        candidate, diagnostic = query_read_model(self, witness, bounded_summary=True)
         if candidate is not None:
             projected = facet_result(candidate)
             if projected is not None:
                 projected["meta"]["readModel"] = {"mode": mode, **diagnostic}
                 return projected
             diagnostic = {"state": "fallback", "reason": "facet_window_count_unavailable"}
-        result = self._list_facets_legacy(frozen)
+        from .list_preparation import query_prepared_list
+        result = facet_result(query_prepared_list(self, witness))
         result["meta"]["readModel"] = {"mode": mode, **diagnostic}
         return result
 
     def _list_facets_legacy(self, query: TraceListQuery) -> dict[str, Any]:
-        window, meta = self._window(query)
+        from .content_trace import query_content_window
+        scoped_window = query_content_window(self, query, facets_only=True)
+        window, meta = scoped_window if scoped_window is not None else self._window(query)
+        return self._facet_window(query, window, meta)
+
+    @staticmethod
+    def _facet_window(query, window, meta):
         from apps.core.trace_query.native_query import ENVIRONMENT_SEMANTICS, USER_IDENTITY_SEMANTICS
-        return {"data": window.facets(query.query_params), "meta": {
+        return {"data": window.facets(query.query_params, allow_media=query.allow_sensitive_media), "meta": {
             **meta, "supported": True, "environmentSemantics": ENVIRONMENT_SEMANTICS,
             "environmentFacetsComplete": True, "filters": query.get_param("filters", []),
             "userIdentityFacetsComplete": True, "userIdentitySemantics": USER_IDENTITY_SEMANTICS,
@@ -743,20 +832,19 @@ class SignozTraceProvider:
             result["meta"] = {"complete": True, "expectedSpanCount": len(spans),
                               "from": count_params.get("from"), "to": count_params.get("to"),
                               "timeBoundary": "fromInclusiveToExclusive"}
-            if result.get("view") == "outline":
+            is_outline = result.get("view") == "outline"
+            if is_outline:
                 result["meta"]["fullPreviewAvailable"] = result.pop("fullPreviewAvailable", None) is True
             from apps.core.trace_query.semantics.observations import project_native_trace
             prices = get_space_model_prices(query.space) if prices is None else prices
             canonical = project_native_trace(result, project_id=str(query.space.uuid), prices=prices)
             root = next(span for span in canonical["observations"] if span["id"] == canonical["rootObservationId"])
-            message = str(root["otelStatus"].get("message", "")).lower()
-            output_state = ("cancelled" if "cancel" in message else "unfinished" if not root["endTime"]
-                            else "unknown" if canonical["output"] is None
-                            else "empty" if canonical["output"] in ("", [], {}) else "available")
             result["semantics"] = {key: canonical[key] for key in (
                 "input", "output", "tags", "environment", "environmentSource", "usage", "reportedUsage", "coverage", "costCoverage",
                 "rootObservationId", "rootSelectionReason", "missingParentIds")}
-            result["semantics"]["outputState"] = output_state
+            # A complete outline proves span membership, but omits output and
+            # error.type. Its status text alone cannot establish cancellation.
+            result["semantics"]["outputState"] = "unknown" if is_outline else _output_state(canonical["output"], root)
             result["semantics"]["userId"] = _detail_user_id(canonical["userId"])
             result["semantics"]["ioSources"] = canonical.get("ioSources")
             result["sessionId"] = canonical["sessionId"]
@@ -779,15 +867,7 @@ class SignozTraceProvider:
             return ProjectedNativeDetail(result, canonical, project_id=str(query.space.uuid), prices=prices)
         return result
 
-    @staticmethod
-    def _span_resource(span):
-        resource = span.get("resource") or {}
-        resource = dict(resource.get("attributes", resource))
-        resource.update(span.get("resource_attributes") or {})
-        for key, value in span.items():
-            if key.startswith("resource.attributes."):
-                resource[key[len("resource.attributes."):]] = value
-        return resource
+    _span_resource = staticmethod(span_resource)
 
     @classmethod
     def _verify_scope(cls, query, spans, *, verify_agent=True):
@@ -967,22 +1047,16 @@ class SignozTraceProvider:
             if session:
                 rule = ("session_first_trace/" if field == "input" else "session_last_trace/") + rule
             return {"traceId": trace["id"], "spanId": root["id"], "rule": rule}, root
-        def state(value):
-            return "unknown" if value is None else "empty" if value in ("", [], {}) else "available"
         if output_trace is None and not session:
             output_trace = input_trace
         input_value = input_trace["input"] if input_trace else None
         output_value = output_trace["output"] if output_trace else None
         input_source, _ = source(input_trace, "input")
         output_source, root = source(output_trace, "output")
-        output_state = state(output_value)
-        if root:
-            message = str(root["otelStatus"].get("message", "")).lower()
-            output_state = "cancelled" if "cancel" in message else "unfinished" if not root["endTime"] else output_state
         return {"id": identifier, "input": text(input_value), "output": text(output_value),
                 "inputValue": input_value, "outputValue": output_value,
                 "inputSource": input_source, "outputSource": output_source,
-                "inputState": state(input_value), "outputState": output_state}
+                "inputState": _value_state(input_value), "outputState": _output_state(output_value, root)}
 
     def _projected_traces(self, query, trace_ids, *, parallel=True):
         """Project distinct traces in request order with one frozen price book."""
@@ -1203,8 +1277,13 @@ class SignozTraceProvider:
 
     def get_trace_io_batch(self, query: TraceIOBatchQuery) -> dict[str, Any]:
         preview_only = query.get_param("preview_only") == "1"
+        # Drawer detail modes may omit output or cancellation evidence. The
+        # batch projects I/O from full detail, even when it returns a compact preview.
+        detail_params = {key: value for key, value in query.query_params.items()
+                         if key not in {"allow_outline", "small_preview"}}
         if preview_only:
-            query = replace(query, query_params={**dict(query.query_params.items()), "media_view": "1"})
+            detail_params["media_view"] = "1"
+        query = replace(query, query_params=detail_params)
         # A Session drawer can read its Trace list alongside this batch. Keep
         # each IO batch to one upstream read at a time so both fit the budget.
         traces = self._projected_traces(query, query.trace_ids, parallel=False)

@@ -1,4 +1,4 @@
-"""Install the exact Windows release ZIP and exercise its remote client commands."""
+"""Install the exact Windows release ZIP and check its client entry points."""
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -132,6 +132,8 @@ def qualify(archive, installer, *, version):
                 raise ValueError("installed Windows executable does not match the release version")
             if "Windows client" not in run([resolved, "--help"], cwd=root):
                 raise ValueError("Windows executable did not advertise the remote client commands")
+            if "aiv.exe connect <codex|minimax-code>" not in run([resolved, "connect", "codex", "--help"], cwd=root):
+                raise ValueError("Windows executable did not advertise Codex onboarding")
             exercise_auth_and_query(executable, root)
         finally:
             powershell("-Command", "[Environment]::SetEnvironmentVariable('Path', $env:AIV_PREVIOUS_TEST_USER_PATH, 'User')",
@@ -153,7 +155,7 @@ def main():
         raise ValueError("Windows ZIP changed during qualification")
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
     args.receipt.write_text(json.dumps(identity, sort_keys=True) + "\n", encoding="utf-8")
-    print("Windows x64 install, PATH, version, saved SpaceKey, and Trace query passed.")
+    print("Windows x64 install, PATH, version, Codex onboarding help, saved SpaceKey, and Trace query passed.")
 
 
 if __name__ == "__main__":

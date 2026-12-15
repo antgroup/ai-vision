@@ -715,31 +715,48 @@ class OpenAPISigNozDatasourceRoutingTests(SpaceKeyTestCase):
             },
         )
 
-    @patch("apps.core.trace_query.signoz.snapshot_window.query_snapshot_window", return_value=None)
+    @patch("apps.core.trace_query.signoz.provider.requests.post")
     @patch("apps.core.trace_query.signoz.provider.requests.get")
-    def test_default_signoz_datasource_reaches_oceanbase_query_contract(self, mock_get, _snapshot):
-        backend_response = Mock(status_code=200)
-        backend_response.json.return_value = {
-            "status": "success",
-            "data": {
-                "data": [{"traceId": "trace-1", "spanCount": 1, "spans": [{
-                    "span_id": "root", "trace_id": "trace-1", "name": "request",
-                    "start_time_unix_nano": "1782864000000000000",
-                    "resource": {"aivision.space.id": str(self.space.uuid)},
-                }]}],
-                "meta": {
-                    "contract": "native-trace-page-v1", "complete": True,
-                    "page": 1, "limit": 20, "totalItems": 1, "totalPages": 1,
-                    "from": 1782864000000, "to": 1782867600000,
-                    "space_id": str(self.space.uuid), "agent_product": "CodexTelemetry",
-                    "agent_uuid": "", "user": "",
-                },
-                "facets": {"env": [], "scene": [], "username": [], "tags": []},
-            },
-        }
-        backend_response.headers = {}
-        backend_response.iter_content.return_value = [json.dumps(backend_response.json.return_value).encode()]
-        mock_get.return_value = backend_response
+    def test_default_signoz_datasource_reaches_oceanbase_query_contract(self, mock_get, mock_post):
+        from apps.core.trace_query.native_query import NativeTraceWindow
+        from apps.core.trace_query.signoz.list_preparation import CONTENT_FIELDS, CONTRACT
+
+        window = NativeTraceWindow([{"traceId": "trace-1", "spans": [{
+            "span_id": "root", "trace_id": "trace-1", "name": "request",
+            "start_time_unix_nano": "1782864000000000000",
+            "resource": {"aivision.space.id": str(self.space.uuid)},
+        }]}], project_id=str(self.space.uuid), include_previews=True)
+        row = {key: value for key, value in window.rows[0].items() if key not in CONTENT_FIELDS}
+        row["sourceRevision"] = 1
+        prepared = {}
+
+        def wire_response(payload):
+            response = Mock(status_code=200, headers={})
+            response.json.return_value = {"status": "success", "data": payload}
+            response.iter_content.return_value = [json.dumps(response.json.return_value).encode()]
+            return response
+
+        def prepare(url, **kwargs):
+            self.assertEqual(url, "http://signoz-query:8080/api/v1/ai-vision/traces/read-model/list-prepare")
+            body = kwargs["json"]
+            prepared.update(supported=True, contract=CONTRACT, query_id="a" * 64, state="ready",
+                scope={key: value for key, value in body.items() if key != "query_spec"},
+                query_spec=body["query_spec"])
+            return wire_response(prepared)
+
+        def page(url, **kwargs):
+            self.assertEqual(url, "http://signoz-query:8080/api/v1/ai-vision/traces/read-model/list-page")
+            self.assertEqual(kwargs["params"], {
+                "space_id": str(self.space.uuid), "query_id": "a" * 64, "page": 1, "limit": 20,
+            })
+            return wire_response({**prepared, "data": [row], "facets": window.facets({}), "meta": {
+                **prepared["scope"], "query_id": prepared["query_id"], "query_spec": prepared["query_spec"],
+                "queryContract": CONTRACT, "complete": True, "singleSnapshot": True,
+                "page": 1, "limit": 20, "totalItems": 1, "totalPages": 1, "windowTotalItems": 1,
+            }})
+
+        mock_post.side_effect = prepare
+        mock_get.side_effect = page
 
         response = self.client.post(
             f"/openapi/v1/spaces/{self.space.uuid}/agents/Codex/traces/list",
@@ -755,14 +772,17 @@ class OpenAPISigNozDatasourceRoutingTests(SpaceKeyTestCase):
 
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(response.json()["data"]["data"][0]["trace_id"], "trace-1")
-        url = mock_get.call_args_list[0].args[0]
-        params = mock_get.call_args_list[0].kwargs["params"]
-        self.assertTrue(url.endswith("/api/v1/ai-vision/traces/page"))
+        mock_post.assert_called_once()
         mock_get.assert_called_once()
-        self.assertEqual(response.json()["data"]["meta"]["queryMode"], "storage")
-        self.assertEqual(params["space_id"], str(self.space.uuid))
-        self.assertEqual(params["agent_product"], "CodexTelemetry")
-        self.assertNotIn("user", params)
+        self.assertEqual(response.json()["data"]["meta"]["queryMode"], "prepared_summary")
+        self.assertIs(response.json()["data"]["meta"]["complete"], True)
+        body = mock_post.call_args.kwargs["json"]
+        self.assertEqual(body["space_id"], str(self.space.uuid))
+        self.assertEqual(body["agent_product"], "CodexTelemetry")
+        self.assertEqual(body["agent_uuid"], "")
+        self.assertEqual(body["user"], "")
+        self.assertEqual((body["from"], body["to"]), (1782864000000, 1782867600000))
+        self.assertEqual(mock_post.call_args.kwargs["headers"]["SIGNOZ-API-KEY"], "signoz-key")
 
 
 class UnifiedInternalSessionListViewTests(SimpleTestCase):

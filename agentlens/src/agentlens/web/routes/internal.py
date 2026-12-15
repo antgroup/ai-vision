@@ -238,5 +238,5 @@ async def execute(
 async def notify(payload: NotifyPayload) -> dict:
     rt = get_runtime()
     if rt is not None and rt.master is not None:
-        await rt.master.dispatch.tick()
+        rt.master.dispatch.request_dispatch()
     return {"status": "noted", "task_uuid": payload.task_uuid}

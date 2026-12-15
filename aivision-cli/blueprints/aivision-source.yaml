@@ -155,6 +155,15 @@ config:
     AIVISION_NATIVE_TRACE_HISTORY_START: ""
     AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS: "300"
     AIVISION_NATIVE_TRACE_MAX_WINDOWS: "120"
+    AIVISION_TELEMETRY_IMPORT_ENABLED: "false"
+    AIVISION_TELEMETRY_IMPORT_WORKER_MODE: "embedded"
+    AIVISION_TELEMETRY_IMPORT_MAX_RUNNING: "1"
+    AIVISION_TELEMETRY_IMPORT_WAKE_FILE: ""
+    AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS: ""
+    AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS: "1"
+    AIVISION_TELEMETRY_IMPORT_MAX_WINDOW_DAYS: "30"
+    AIVISION_TELEMETRY_IMPORT_MAX_TRACES: "100000"
+    AIVISION_TELEMETRY_IMPORT_WRITE_RATE_LIMIT_RPS: "2.0"
     AIVISION_TRACE_RESPONSE_MAX_BYTES: "33554432"
     AIVISION_TRACE_REQUEST_MAX_BYTES: "67108864"
     AIVISION_TRACE_QUERY_CONCURRENCY: "2"
@@ -378,6 +387,24 @@ components:
           PY="$(uv python find --no-project '>=3.11' 2>/dev/null || command -v python3.11 || command -v python3)"
           if [ -z "$PY" ]; then echo "aiv: warn: no Python >=3.11 on host, skipping plugin build"; exit 0; fi
           "$PY" scripts/build_plugins.py || echo "aiv: warn: plugin build incomplete (some agents unavailable)"
+    # Capture the checkout actually mounted by this cast, including reused worktrees.
+    preStart:
+      - name: record the source checkout for the version page
+        workdir: ${COMPONENT_REPO}
+        env:
+          CHECKOUT_RECORD: ${ARTIFACT_DIR}/source-checkout
+        shell: |
+          record=$$(mktemp "$$CHECKOUT_RECORD.XXXXXX") || exit 1
+          trap 'rm -f "$$record"' EXIT
+          {
+            if test -e .git; then
+              # An invoking Git hook may have exported a different repository.
+              unset "$${!GIT_@}"
+              ref=$$(git symbolic-ref --quiet HEAD 2>/dev/null) || ref=''
+              printf '%s\n' "$${ref#refs/heads/}"
+              git rev-parse --verify HEAD 2>/dev/null || echo
+            fi
+          } > "$$record" && chmod 644 "$$record" && mv -f "$$record" "$$CHECKOUT_RECORD"
     image: ${BE_IMAGE}
     containerName: ${BE_CONTAINER}
     network: ${DOCKER_NETWORK}
@@ -396,6 +423,7 @@ components:
       # Source tree (incl. the linux .venv) + the host log dir at the SAME absolute
       # path, so AIVISION_LOG_DIR below resolves identically inside the container.
       - type=bind,source=${COMPONENT_DIR},target=/app
+      - type=bind,source=${ARTIFACT_DIR}/source-checkout,target=/run/aivision/source-checkout,readonly
       - type=bind,source=${LOG_DIR},target=${LOG_DIR}
       # The Agent market catalog + onboarding install scripts live in the sibling
       # agent-plugins dir (agents.json is the source of truth). Mount it so the
@@ -419,19 +447,11 @@ components:
       DB_USER: ${OB_USER}
       DB_PASSWORD: ${OB_TENANT_PASSWORD}
       DB_NAME: aivision
-      # The vite dev-server proxy (fe container) forwards with the be container
-      # name as Host, so Django must accept it alongside the loopback hosts.
       ALLOWED_HOSTS: localhost,127.0.0.1,${BE_CONTAINER}
       # Pin the URL baked into onboarding scripts (install.sh / connect / plugin
-      # downloads). Left unset, Django derives it from request.build_absolute_uri,
-      # which inherits the fe proxy's rewritten Host (aivision-be:8000) — a name
-      # only resolvable inside the docker network, so `curl | bash` on the host
-      # fails with "Could not resolve host: aivision-be". Anchor it to the origin
-      # users actually open — the vite dev-server (FE_PORT), published to 127.0.0.1
-      # and proxying both /api and /openapi to be — so the generated
-      # `aiv connect --base-url` matches the browser address instead of the
-      # raw backend port. catalog.json builds its artifact URLs from this same
-      # value, so connect's same-origin download check stays satisfied.
+      # downloads) to the published Vite origin, even for requests made directly
+      # to the backend. The generated `aiv connect --base-url` and catalog artifact
+      # URLs must use the same origin for connect's download checks.
       AIVISION_PUBLIC_BASE_URL: http://127.0.0.1:${FE_PORT}
       AIVISION_RELEASE_MANIFEST_BASE64: ${AIVISION_RELEASE_MANIFEST_BASE64}
       # Public OTLP ingest endpoint stamped into every Agent's ingest token (the
@@ -451,6 +471,15 @@ components:
       AIVISION_NATIVE_TRACE_HISTORY_START: ${AIVISION_NATIVE_TRACE_HISTORY_START}
       AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS: ${AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS}
       AIVISION_NATIVE_TRACE_MAX_WINDOWS: ${AIVISION_NATIVE_TRACE_MAX_WINDOWS}
+      AIVISION_TELEMETRY_IMPORT_ENABLED: ${AIVISION_TELEMETRY_IMPORT_ENABLED}
+      AIVISION_TELEMETRY_IMPORT_WORKER_MODE: ${AIVISION_TELEMETRY_IMPORT_WORKER_MODE}
+      AIVISION_TELEMETRY_IMPORT_MAX_RUNNING: ${AIVISION_TELEMETRY_IMPORT_MAX_RUNNING}
+      AIVISION_TELEMETRY_IMPORT_WAKE_FILE: ${AIVISION_TELEMETRY_IMPORT_WAKE_FILE}
+      AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS: ${AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS}
+      AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS: ${AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS}
+      AIVISION_TELEMETRY_IMPORT_MAX_WINDOW_DAYS: ${AIVISION_TELEMETRY_IMPORT_MAX_WINDOW_DAYS}
+      AIVISION_TELEMETRY_IMPORT_MAX_TRACES: ${AIVISION_TELEMETRY_IMPORT_MAX_TRACES}
+      AIVISION_TELEMETRY_IMPORT_WRITE_RATE_LIMIT_RPS: ${AIVISION_TELEMETRY_IMPORT_WRITE_RATE_LIMIT_RPS}
       AIVISION_TRACE_RESPONSE_MAX_BYTES: ${AIVISION_TRACE_RESPONSE_MAX_BYTES}
       AIVISION_TRACE_REQUEST_MAX_BYTES: ${AIVISION_TRACE_REQUEST_MAX_BYTES}
       AIVISION_TRACE_QUERY_CONCURRENCY: ${AIVISION_TRACE_QUERY_CONCURRENCY}
@@ -621,6 +650,7 @@ components:
       # fe is a container now: the vite dev-server proxy reaches be over the docker
       # network by container name (internal port), not the host loopback.
       VITE_DEV_API_TARGET: http://${BE_CONTAINER}:${BE_PORT}
+      VITE_DEV_API_PRESERVE_HOST: loopback
     health:
       tcp: 127.0.0.1:${FE_PORT}
       retries: 40

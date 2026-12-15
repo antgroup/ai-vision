@@ -1,0 +1,1826 @@
+{
+  "data": [
+    {
+      "trace_id": "00000000000000000000000000000027",
+      "session_id": "session-4",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947239000000000",
+      "end_time_unix_nano": "1796947240000000359",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 360,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 360,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 360,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 360
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 3600,
+          "reportedCalls": 360
+        },
+        "output": {
+          "value": 720,
+          "reportedCalls": 360
+        },
+        "total": {
+          "value": 4320,
+          "reportedCalls": 360
+        }
+      },
+      "coverage": {
+        "billableCalls": 360,
+        "knownUsageCalls": 360,
+        "knownTokens": 4320,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 360,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "00000000000000000000000000000026",
+      "session_id": "session-3",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947238000000000",
+      "end_time_unix_nano": "1796947239000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "00000000000000000000000000000025",
+      "session_id": "session-2",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947237000000000",
+      "end_time_unix_nano": "1796947238000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "00000000000000000000000000000024",
+      "session_id": "session-1",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947236000000000",
+      "end_time_unix_nano": "1796947237000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "00000000000000000000000000000023",
+      "session_id": "session-0",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947235000000000",
+      "end_time_unix_nano": "1796947236000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "00000000000000000000000000000022",
+      "session_id": "session-4",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947234000000000",
+      "end_time_unix_nano": "1796947235000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "00000000000000000000000000000021",
+      "session_id": "session-3",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947233000000000",
+      "end_time_unix_nano": "1796947234000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "00000000000000000000000000000020",
+      "session_id": "session-2",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947232000000000",
+      "end_time_unix_nano": "1796947233000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "0000000000000000000000000000001f",
+      "session_id": "session-1",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947231000000000",
+      "end_time_unix_nano": "1796947232000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "0000000000000000000000000000001e",
+      "session_id": "session-0",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947230000000000",
+      "end_time_unix_nano": "1796947231000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "0000000000000000000000000000001d",
+      "session_id": "session-4",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947229000000000",
+      "end_time_unix_nano": "1796947230000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "0000000000000000000000000000001c",
+      "session_id": "session-3",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947228000000000",
+      "end_time_unix_nano": "1796947229000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "0000000000000000000000000000001b",
+      "session_id": "session-2",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947227000000000",
+      "end_time_unix_nano": "1796947228000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "0000000000000000000000000000001a",
+      "session_id": "session-1",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947226000000000",
+      "end_time_unix_nano": "1796947227000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "00000000000000000000000000000019",
+      "session_id": "session-0",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947225000000000",
+      "end_time_unix_nano": "1796947226000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "00000000000000000000000000000018",
+      "session_id": "session-4",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947224000000000",
+      "end_time_unix_nano": "1796947225000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "00000000000000000000000000000017",
+      "session_id": "session-3",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947223000000000",
+      "end_time_unix_nano": "1796947224000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "00000000000000000000000000000016",
+      "session_id": "session-2",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947222000000000",
+      "end_time_unix_nano": "1796947223000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "00000000000000000000000000000015",
+      "session_id": "session-1",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947221000000000",
+      "end_time_unix_nano": "1796947222000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    },
+    {
+      "trace_id": "00000000000000000000000000000014",
+      "session_id": "session-0",
+      "name": "fixture",
+      "start_time_unix_nano": "1796947220000000000",
+      "end_time_unix_nano": "1796947221000000022",
+      "status_code": 1,
+      "attributes.gen_ai.span.kind": null,
+      "attributes.gen_ai.request.model": null,
+      "attributes.gen_ai.usage.input_tokens": null,
+      "attributes.gen_ai.usage.output_tokens": null,
+      "attributes.gen_ai.usage.total_tokens": null,
+      "attributes.langfuse.trace.tags": null,
+      "environment": "prod",
+      "usage": {
+        "input": null,
+        "output": null,
+        "total": null,
+        "cacheReadInput": null,
+        "cacheWriteInput": null,
+        "reasoning": null,
+        "inputIncludesCache": null,
+        "source": {},
+        "raw": {},
+        "observationCount": 23,
+        "unknownReason": "ambiguous_nested_generations",
+        "costCoverage": {
+          "billableCalls": 23,
+          "knownCostCalls": 0,
+          "reportedCalls": 0,
+          "manualCalls": 0,
+          "aliasCalls": 0,
+          "catalogCalls": 0,
+          "referenceCalls": 0,
+          "subscriptionCalls": 0,
+          "listPriceEquivalentCalls": 0,
+          "unknownCalls": 23,
+          "knownSubtotal": null,
+          "referenceSubtotal": null,
+          "listPriceEquivalentSubtotal": null,
+          "currency": "USD",
+          "unknownReasons": {
+            "provider_unknown": 23
+          },
+          "additive": false
+        },
+        "cost": {
+          "total": null,
+          "input": null,
+          "output": null,
+          "source": "aggregate_unique_calls",
+          "currency": "USD",
+          "reason": "cost_missing",
+          "pricingVersion": null
+        }
+      },
+      "reportedUsage": {
+        "input": {
+          "value": 230,
+          "reportedCalls": 23
+        },
+        "output": {
+          "value": 46,
+          "reportedCalls": 23
+        },
+        "total": {
+          "value": 276,
+          "reportedCalls": 23
+        }
+      },
+      "coverage": {
+        "billableCalls": 23,
+        "knownUsageCalls": 23,
+        "knownTokens": 276,
+        "knownCostCalls": 0
+      },
+      "resource.attributes.ant.agent.env": "prod",
+      "span_count": 23,
+      "ioPreview": {
+        "version": "native-trace-preview-v1",
+        "format": "message-content-v1",
+        "complete": true,
+        "rootObservationId": "0000000000000001",
+        "input": "{\"content\":\"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\"}",
+        "output": "{\"content\":\"done\"}",
+        "inputTruncated": true,
+        "outputTruncated": false
+      }
+    }
+  ],
+  "meta": {
+    "page": 1,
+    "limit": 20,
+    "totalItems": 40,
+    "totalPages": 2,
+    "complete": true,
+    "environmentSemantics": "root-span-resource-v1",
+    "environmentFacetsComplete": true,
+    "ioPreviewComplete": true,
+    "queryMode": "streamed_trace_recovery",
+    "queryContract": "native-trace-recovery-v1",
+    "singleSnapshot": true,
+    "timeBoundary": "fromInclusiveToExclusive",
+    "from": 1796947200000,
+    "to": 1796947260000,
+    "filters": [],
+    "agent_uuid": "agent",
+    "agent_product": "OpenCode",
+    "userIdentityFacetsComplete": true,
+    "userIdentitySemantics": "trace-sdk-user-id-v1",
+    "readModel": {
+      "mode": "auto",
+      "state": "fallback",
+      "reason": "window_capacity"
+    }
+  },
+  "facets": {
+    "env": [
+      {
+        "value": "prod",
+        "count": 40
+      }
+    ],
+    "scene": [],
+    "username": [
+      {
+        "value": "tester",
+        "count": 40
+      }
+    ],
+    "tags": []
+  }
+}

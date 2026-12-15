@@ -167,6 +167,113 @@ selected trace/span provenance and completion state. The versioned JSON export
 retains nanosecond timestamps as strings and records query scope and
 completeness; it is a native-span representation, not an OTLP wire payload.
 
+## Trace list content filter
+
+The native and Langfuse trace-list APIs accept comma-separated `content_types`
+values `image`, `audio`, `video`, `pdf`, `markdown`, `html`, `powerpoint`,
+`conversation`, `mcp`, `skill`, and `memory`. The default
+`content_mode=all` lets different spans satisfy different selections.
+`content_mode=any` matches traces with at least one selected value.
+`content_direction` is `any`, `input`, or `output` and applies only to
+files. Sending a direction without types selects files in that direction.
+Matching occurs before pagination. Filtered rows return the actual values
+they matched in `matchedContentTypes`.
+
+Native filtered pages include `meta.matchedContentSources` for the returned
+Trace IDs. Each matched type has one source Span with its start time, file
+direction and a storage row revision when available. The drawer uses these
+locators with a verified outline and its current sensitive-content permission.
+They neither enumerate all matching Spans nor include any content values.
+URL-based navigation reuses the current scoped list's locators when available.
+If a large outline has no preview and the page has no valid locator, the
+drawer requests the matching locators with an exact Trace ID in the outline's
+time window. This bounded server-side classification leaves Span detail reads
+on demand.
+
+The query reads recorded descriptors and existing invocation semantics
+without opening attachments. A Viewer without sensitive-read permission can
+match conversation and operation types. File content contributes only when
+the viewer can read it. Explicitly filtered or unavailable media contributes
+no information to matches or counts.
+
+Native filters with a complete Trace ID can inspect that Trace directly. The
+reader checks the Agent scope before reading the body when storage supports the
+count view, then verifies the complete authorized span count. List and facet
+queries that cannot match any visible content return an empty result after
+validation and scope checks, without reading storage rows.
+
+For broader searches in `auto` mode, a managed projector classifies complete
+Traces once, alongside ordinary summary maintenance. An optional private
+`_contentIndexV1` stores operation and file bits and the first source per
+type and direction in canonical traversal order. It contains no attachment
+values. An independent list of distinct request models includes child Spans.
+Model equality can use this list when there is one nonempty string predicate
+of up to 255 UTF-8 bytes. More than 128 names, non-string values, or a
+supplement exceeding 32 KiB disable that optimization for the affected row.
+
+The list reader first restricts the predicate to visible types. Within one
+database snapshot it checks whole-window coverage, revisions, projection
+context, Agent scope, time boundaries and the required evidence. It applies
+the predicate before counts, facets and pagination. Only matching locators
+for the requested page reach the client. A zero mask proves absence. Missing
+evidence, an inspection limit (mask -1), a Trace crossing the time window or
+a missing storage capability requires the existing preparation path. Older
+v25 summaries remain readable during incremental backfill. The new fields
+do not change preview redaction or require resetting the projection context.
+
+Prepared list pages and facets share an identity bound to media visibility.
+Background workers reuse valid, scoped summaries and inspect complete
+observations for candidates without sufficient evidence. Both paths keep
+the 31-day and 50,000-candidate limits. Foreground pages return up to 200
+summaries, with at most 1,024 preview characters per IO direction. The
+64 KiB prepared row limit includes the locators. Facet-only responses omit
+them. A storage service without the `prepared_content_sources` capability
+returns a compatibility error for prepared content queries through the
+adapter (`3040`, `capability_unavailable`).
+
+On a batch-capable data plane the projector publishes each split source
+batch before loading the next. It finishes the ordinary sources before
+recovering oversized Traces one at a time. Ordinary writes target 8 MiB to
+leave room for encoding. A single large projection can still use the 16 MiB
+transport envelope. The default 192 MiB projection byte budget measures
+decoded HTTP response bytes per scope. Process RSS also includes Python
+objects, encoding buffers and allocator retention, and can exceed this value.
+
+Without usable summaries, file and model filters prefetch up to eight small
+sources at a time under a 16 MiB read budget or a smaller configured worker
+budget. A declined source is recovered separately. A file-only query can
+discard a proven miss before pricing and preview generation. It must still
+read and validate the source. Hits and inconclusive inspections continue
+through normal evaluation. A wide unprojected range can still take seconds.
+
+For prepared queries, the adapter sends `X-AIVision-Prepared-Page` and
+`X-AIVision-Prepared-Limit` on `POST /list-prepare`. These headers do not
+change the query identity. A ready page can be returned in that response
+after a single read snapshot verifies coverage, maintenance generation,
+expiry, source revisions and the complete candidate set. A missing, stale or
+expired job still goes through normal admission and refresh. When the store
+returns only a ready envelope, the adapter fetches `GET /list-page`. Both
+paths validate the same scope, predicates, pagination and bounded summaries.
+
+For up to 1,024 matches and 512 KiB of stored facet JSON, SigNoz counts all
+four dimensions in one pass over the matched facet records. Larger results use
+SQL aggregation. Both paths reject a dimension with 500 or more distinct
+values. Neither reads Span bodies to compute these counts.
+
+A preparing query returns `3039` with a retry delay. File detection inspects
+structured envelopes of up to 4,194,304 characters and traverses up to 20,000
+nodes and 64 levels per value. If inspection cannot establish a complete
+result, the API reports `content_inspection_limit` with `3036` for a direct
+read or `3040` for a failed preparation. Narrow the time range or remove the
+content filter. The response does not count partially inspected matches.
+
+Langfuse applies an exact Trace ID to the scoped upstream list and requests
+expanded observations only when the row cannot establish all selected content
+types. The scan permits up to 500 candidates, enforces a 30-second deadline on
+network reads, and shares the standard request byte budget. Standalone content
+facets and inline facets use the same filtered scope. Incomplete or oversized
+windows return an explicit error.
+
 ## Skill observability window
 
 MCP and memory scans request `/api/v1/ai-vision/mcp/tools` with

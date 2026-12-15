@@ -24,16 +24,28 @@ function installPlatforms(guide: ConfigGuideV2, section: SetupStepsSection) {
   if (!BUILTIN_PLUGIN_KEYS.has(guide.plugin_key ?? "")) return platforms
 
   const windowsCli =
-    guide.plugin_key === "minimax-code" &&
-    (guide.windows_cli_install ?? Boolean(section.platforms.Windows))
+    (guide.plugin_key === "codex" && guide.windows_cli_install === true) ||
+    (guide.plugin_key === "minimax-code" &&
+      (guide.windows_cli_install ?? Boolean(section.platforms.Windows)))
   const isPluginConnect = ({ command }: { command: string }) => {
     const [cli, action, plugin] = command.trimStart().split(/\s+/, 3)
-    return cli === "aiv" && action === "connect" && plugin === guide.plugin_key
+    return (
+      (cli === "aiv" || (guide.plugin_key === "codex" && cli === "aiv.exe")) &&
+      action === "connect" &&
+      plugin === guide.plugin_key
+    )
   }
-  // Older MiniMax guides were seeded with only the macOS/Linux command.
+  const linux = section.platforms["macOS/Linux"] ?? section.platforms.Linux
+  if (guide.plugin_key === "codex" && linux && !section.platforms.WSL2) {
+    platforms.push(["WSL2", linux])
+  }
+  // Older builtin guides were seeded with only the macOS/Linux command.
   // The aiv connect invocation also works in PowerShell. Keep Unix-only steps out.
   if (windowsCli && !section.platforms.Windows) {
-    const cli = section.platforms["macOS/Linux"]?.modes.cli
+    const cli =
+      section.platforms["macOS/Linux"]?.modes.cli ??
+      section.platforms.Linux?.modes.cli ??
+      section.platforms.macOS?.modes.cli
     const steps = cli?.steps.filter(isPluginConnect)
     if (cli && steps?.length) {
       platforms.push(["Windows", { modes: { cli: { ...cli, steps } } }])
@@ -69,8 +81,14 @@ export function onboardingPlatforms(guide?: ConfigGuideV2) {
       if (name !== "Windows" && hasInstallSteps(config)) unixTargets.add(name)
     }
   }
-  if (!unixTargets.size) unixTargets.add("macOS/Linux")
-  return [...unixTargets, "Windows"]
+  const hasWsl =
+    guide?.plugin_key === "codex" &&
+    (unixTargets.has("macOS/Linux") ||
+      unixTargets.has("Linux") ||
+      unixTargets.has("WSL2"))
+  if (hasWsl) unixTargets.delete("WSL2")
+  if (!unixTargets.size && !hasWsl) unixTargets.add("macOS/Linux")
+  return [...unixTargets, "Windows", ...(hasWsl ? ["WSL2"] : [])]
 }
 
 export function supportsPluginInstallation(
@@ -122,6 +140,10 @@ const GUIDE_TEXT_KEYS = [
 // strings. Keep exact aliases when presentation copy changes; edited/custom
 // instructions must never be translated by a fuzzy match.
 const PUBLISHED_SOURCE_ALIASES = [
+  [
+    "重启 {{name}}，输入 /hooks 检查并信任新增的 AI Vision 钩子，执行一次包含模型调用和工具调用的任务",
+    "agentAccess.guide.verification.restartCodex",
+  ],
   [
     "重启 {{name}}，输入 /hooks 检查并信任新增的 AI Vision hooks，执行一次包含模型调用和工具调用的任务",
     "agentAccess.guide.verification.restartCodex",
@@ -246,6 +268,15 @@ export function localizeGuideSections(
                       steps: setup.steps.map((step) => ({
                         ...step,
                         title: translate(step.title),
+                        command:
+                          guide.plugin_key === "codex" &&
+                          guide.windows_cli_install === true &&
+                          platform === "Windows"
+                            ? step.command.replace(
+                                /^(\s*)aiv(?=\s+connect\s+codex(?:\s|$))/,
+                                "$1aiv.exe"
+                              )
+                            : step.command,
                       })),
                     },
                   ])

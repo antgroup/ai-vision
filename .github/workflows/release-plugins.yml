@@ -4,7 +4,8 @@ name: Release agent plugins
 # run on, so the deployment host never needs a Rust/Node toolchain and users on
 # any OS/arch find a matching download in dist/<key>/latest.json.
 #
-# Rust hooks (claude-code / codex / kimi) are compiled natively per architecture;
+# Rust hooks (claude-code / codex / kimi) are compiled natively per architecture.
+# Windows x64 builds the Codex hook only.
 # Linux builds and checks run in manylinux_2_28 to cap the glibc requirement.
 # Node plugins are platform-independent tarballs. The
 # fragments are merged into one dist/ tree (merge_plugin_dist.py), published as
@@ -144,6 +145,46 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  windows-codex:
+    if: ${{ !inputs.linux_amd64_only }}
+    name: Codex hook (Windows x64)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.PLUGINS_DIR }}/codex/cdxhooks
+          key: x86_64-pc-windows-msvc
+
+      - name: Build the Windows Codex hook
+        working-directory: ${{ env.PLUGINS_DIR }}
+        run: python scripts/build_plugins.py --agent codex --target x86_64-pc-windows-msvc --output dist
+
+      - name: Verify the Windows Codex artifact
+        working-directory: ${{ env.PLUGINS_DIR }}
+        run: python scripts/verify_plugin_dist.py --agent codex --platform windows/x64 --require-privacy --run-native
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-dist-${{ github.run_attempt }}-x86_64-pc-windows-msvc
+          path: ${{ env.PLUGINS_DIR }}/dist
+          if-no-files-found: error
+          retention-days: 14
+
   node-plugins:
     name: node plugins
     runs-on: ubuntu-22.04
@@ -182,7 +223,11 @@ jobs:
 
   merge:
     name: merge dist
-    needs: [rust-hooks, node-plugins]
+    needs: [rust-hooks, windows-codex, node-plugins]
+    if: >-
+      !cancelled() && needs.rust-hooks.result == 'success' && needs.node-plugins.result == 'success' &&
+      (needs.windows-codex.result == 'success' ||
+       (inputs.linux_amd64_only && needs.windows-codex.result == 'skipped'))
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -211,6 +256,10 @@ jobs:
             verify_args+=(--platform linux-gnu/x64)
           fi
           python3 "$PLUGINS_DIR/scripts/verify_plugin_dist.py" "${verify_args[@]}"
+          if [[ "$LINUX_AMD64_ONLY" != "true" ]]; then
+            python3 "$PLUGINS_DIR/scripts/verify_plugin_dist.py" --dist dist \
+              --platform windows/x64 --agent codex --require-privacy
+          fi
           find dist -type f | sort
           tar -C dist -czf plugin-dist.tar.gz .
 

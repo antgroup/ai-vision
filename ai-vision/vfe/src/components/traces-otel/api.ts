@@ -3,6 +3,7 @@ import { api as coreApi, throwOnApiError } from "@/lib/api"
 import { scheduleNativeQuery } from "./nativeQueryScheduler"
 import type { TraceFacets } from "@/agents/types/langfuse"
 import type { TraceSearchType } from "@/agents/types/trace"
+import type { TraceContentQuery } from "@/agents/traces/traceContentFilter"
 import type {
   NativeTraceListResponse,
   NativeTraceDetailResponse,
@@ -63,7 +64,7 @@ function traceRoutePrefix(sourceSystem?: NativeTraceSourceSystem): string {
   return sourceSystem ?? "signoz"
 }
 
-export interface NativeTraceListParams {
+export interface NativeTraceListParams extends TraceContentQuery {
   fields: string[]
   purpose?: "diagnosis_input" | "session_members"
   page?: number

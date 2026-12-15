@@ -15,6 +15,7 @@ interface Props {
   section: SetupStepsSectionType
   platform?: string
   onPlatformChange?: (platform: string) => void
+  platformLabels?: Record<string, string>
 }
 
 function StepCommand({ step, index }: { step: SetupStepItem; index: number }) {
@@ -66,6 +67,7 @@ export function SetupStepsSection({
   section,
   platform,
   onPlatformChange,
+  platformLabels,
 }: Props) {
   const { t } = useTranslation()
   const platformNames = Object.keys(section.platforms)
@@ -106,7 +108,7 @@ export function SetupStepsSection({
               className="h-7 flex-1 gap-1.5 rounded-md py-0"
             >
               <Monitor className="size-3.5" />
-              {platform}
+              {platformLabels?.[platform] ?? platform}
             </TabsTrigger>
           ))}
         </TabsList>

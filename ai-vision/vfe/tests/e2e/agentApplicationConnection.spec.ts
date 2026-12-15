@@ -7,6 +7,7 @@ const publicUrl = "https://vision.example.test"
 const appName = "DeepSeek Harness"
 type SavedGuide =
   | "linux-only"
+  | "codex-windows"
   | "windows-and-unix"
   | "minimax-native"
   | "minimax-cli-only"
@@ -27,7 +28,9 @@ async function mockFleet(
     connected?: boolean
   } & DesktopDeployment = {}
 ) {
-  const linuxOnly = options.savedGuide === "linux-only"
+  const linuxOnly =
+    options.savedGuide === "linux-only" ||
+    options.savedGuide === "codex-windows"
   const minimax = options.savedGuide?.startsWith("minimax") === true
   const name = minimax
     ? "MiniMax Code"
@@ -165,6 +168,9 @@ async function mockFleet(
         config_guide: {
           schema: "v2",
           plugin_key: plugin,
+          ...(options.savedGuide === "codex-windows"
+            ? { windows_cli_install: true }
+            : {}),
           ...(minimax
             ? {
                 preview: true,
@@ -619,6 +625,98 @@ test("a Windows browser can only generate a command for a supported Agent host",
   ).toHaveLength(1)
 })
 
+test("Windows Codex supports a saved Linux-only guide when the deployment enables it", async ({
+  page,
+  context,
+}, testInfo) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  await page.setViewportSize({ width: 1440, height: 1500 })
+  const { dialog, paths } = await openSavedGuide(
+    page,
+    "codex-windows",
+    "Windows"
+  )
+  const generate = dialog.getByRole("button", {
+    name: "生成安装命令",
+    exact: true,
+  })
+  await expect(
+    dialog.getByRole("tab", { name: "Windows 原生", exact: true })
+  ).toHaveAttribute("aria-selected", "true")
+  await expect(dialog.getByText(/Windows x64/)).toBeVisible()
+  await expect(dialog.locator("code")).toContainText("Get-Command aiv.exe")
+  await expect(dialog.locator("code")).not.toContainText("Get-Command codex")
+  await expect(generate).toBeVisible()
+  await generate.click()
+  const command = dialog.getByText(
+    "aiv.exe connect codex --installation-token 'fixture-install-token'",
+    { exact: true }
+  )
+  await expect(command).toBeVisible()
+  await command.locator("..").getByRole("button", { name: "复制命令" }).click()
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe("aiv.exe connect codex --installation-token 'fixture-install-token'")
+  await command.scrollIntoViewIfNeeded()
+  await expect(
+    dialog.getByRole("tab", { name: "Windows 原生", exact: true }).first()
+  ).toBeInViewport()
+  await expect(
+    dialog.getByRole("tab", { name: "WSL2", exact: true }).first()
+  ).toBeInViewport()
+  await expect(command).toBeInViewport()
+  await dialog.screenshot({
+    path: testInfo.outputPath("codex-windows-onboarding.png"),
+  })
+  await dialog.getByRole("tab", { name: "WSL2", exact: true }).first().click()
+  await expect(dialog.getByText(/同一个 WSL2 发行版/)).toBeVisible()
+  await expect(dialog.locator("code").first()).toContainText("command -v codex")
+  const wslCommand = dialog.getByText(
+    "aiv connect codex --installation-token 'fixture-install-token'",
+    { exact: true }
+  )
+  await expect(wslCommand).toBeVisible()
+  await wslCommand
+    .locator("..")
+    .getByRole("button", { name: "复制命令" })
+    .click()
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe("aiv connect codex --installation-token 'fixture-install-token'")
+  await wslCommand.scrollIntoViewIfNeeded()
+  await expect(
+    dialog.getByRole("tab", { name: "Windows 原生", exact: true }).first()
+  ).toBeInViewport()
+  await expect(
+    dialog.getByRole("tab", { name: "WSL2", exact: true }).first()
+  ).toBeInViewport()
+  await expect(wslCommand).toBeInViewport()
+  await dialog.screenshot({
+    path: testInfo.outputPath("codex-wsl2-onboarding.png"),
+  })
+  expect(
+    paths.filter((path) => path.endsWith("/installation-tokens"))
+  ).toHaveLength(1)
+})
+
+test("WSL2 remains available when Windows Codex installation is unavailable", async ({
+  page,
+}) => {
+  const { dialog } = await openSavedGuide(page, "linux-only", "Windows")
+  await expect(dialog.getByText(/不能安装此采集插件/)).toBeVisible()
+  await dialog.getByRole("tab", { name: "WSL2", exact: true }).first().click()
+  await expect(dialog.getByText(/同一个 WSL2 发行版/)).toBeVisible()
+  await dialog
+    .getByRole("button", { name: "生成安装命令", exact: true })
+    .click()
+  await expect(
+    dialog.getByText(
+      "aiv connect codex --installation-token 'fixture-install-token'",
+      { exact: true }
+    )
+  ).toBeVisible()
+})
+
 test("a saved Linux-only Codex guide can still generate and show its install command", async ({
   page,
 }, testInfo) => {
@@ -628,7 +726,7 @@ test("a saved Linux-only Codex guide can still generate and show its install com
     "Mozilla/5.0 (X11; Linux x86_64)"
   )
   const linux = dialog.getByRole("tab", { name: "Linux", exact: true }).first()
-  const windows = dialog.getByRole("tab", { name: "Windows", exact: true })
+  const windows = dialog.getByRole("tab", { name: "Windows 原生", exact: true })
   const generate = dialog.getByRole("button", {
     name: "生成安装命令",
     exact: true,

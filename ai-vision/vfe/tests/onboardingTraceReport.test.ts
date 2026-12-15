@@ -118,3 +118,25 @@ test("coverage uses canonical model-call evidence, preserving unknown, zero and 
   assert.deepEqual(withUsage(0, 0, null, null).coverage, { known: 0, total: 0 })
   assert.equal(withUsage(3, 2, null, null).coverage, null)
 })
+
+test("a complete outline can still have clipped usage evidence", () => {
+  const report = buildTraceVerificationReport({
+    traceId: "t",
+    view: "outline",
+    spans: [{ span_id: "a" }],
+    meta: { complete: true, expectedSpanCount: 1 },
+    semantics: {
+      coverage: null,
+      reportedUsage: null,
+      usage: {
+        total: null,
+        observationCount: 1,
+        unknownReason: "outline_pricing_evidence_clipped",
+      },
+    },
+  } as never)
+  assert.equal(report.readState, "complete")
+  assert.equal(report.coverage, null)
+  assert.equal(report.usage?.totalTokens, null)
+  assert.equal(report.usage?.knownSubtotal, null)
+})

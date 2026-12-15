@@ -1,3 +1,4 @@
+import asyncio
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -5,9 +6,11 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 
 import agentlens.diagnoser  # noqa: F401 — auto-register executors
 from agentlens.domain.errors import Conflict
+from agentlens.kernel.master.dispatch_loop import DispatchLoop
 from agentlens.web.errors import install_error_handlers
 
 
@@ -135,6 +138,78 @@ def test_execute_accepts_valid_payload(client, session, signoz_inmem):
 def test_notify_returns_200(client):
     r = client.post("/internal/notify", json={"task_uuid": "t-x"})
     assert r.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_notifications_acknowledge_and_coalesce_during_worker_handoff(monkeypatch):
+    from agentlens.web.routes import internal
+
+    handoff_started = asyncio.Event()
+    release_handoff = asyncio.Event()
+    followup_handoff = asyncio.Event()
+    scans = asyncio.Queue()
+    event_loop = asyncio.get_running_loop()
+    batches = iter([["t-first"], ["t-next"]])
+
+    def scan_pending(_local_slots):
+        event_loop.call_soon_threadsafe(scans.put_nowait, None)
+        return ["worker"], next(batches, []), {}
+
+    async def push_execute(_worker, task_uuid, _fenced_token):
+        if task_uuid == "t-first":
+            handoff_started.set()
+            await release_handoff.wait()
+        else:
+            followup_handoff.set()
+        return True
+
+    push = AsyncMock(side_effect=push_execute)
+    dispatch = DispatchLoop(
+        task_table=SimpleNamespace(s=MagicMock(), cas_dispatch=MagicMock(return_value=True)),
+        heartbeat_table=None,
+        notify=SimpleNamespace(push_execute=push),
+        self_uuid="master",
+        fenced_token_provider=lambda: 7,
+        interval_sec=60,
+    )
+    monkeypatch.setattr(dispatch, "_scan_pending", scan_pending)
+    monkeypatch.setattr(
+        internal, "get_runtime", lambda: SimpleNamespace(master=SimpleNamespace(dispatch=dispatch))
+    )
+    app = FastAPI()
+    app.include_router(internal.router)
+
+    runner = asyncio.create_task(dispatch.run())
+    try:
+        await asyncio.wait_for(handoff_started.wait(), timeout=2)
+        assert scans.get_nowait() is None
+        task_ids = [f"t-notify-{n}" for n in range(12)]
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            responses = await asyncio.wait_for(
+                asyncio.gather(
+                    *[
+                        client.post("/internal/notify", json={"task_uuid": task_uuid})
+                        for task_uuid in task_ids
+                    ]
+                ),
+                timeout=1,
+            )
+        assert [response.status_code for response in responses] == [200] * len(task_ids)
+        assert [response.json() for response in responses] == [
+            {"status": "noted", "task_uuid": task_uuid} for task_uuid in task_ids
+        ]
+        assert scans.empty()
+
+        release_handoff.set()
+        await asyncio.wait_for(scans.get(), timeout=2)
+        await asyncio.wait_for(followup_handoff.wait(), timeout=2)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(scans.get(), timeout=0.05)
+        assert [call.args[1] for call in push.await_args_list] == ["t-first", "t-next"]
+    finally:
+        release_handoff.set()
+        runner.cancel()
+        await asyncio.gather(runner, return_exceptions=True)
 
 
 @pytest.mark.parametrize(

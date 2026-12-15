@@ -7,6 +7,7 @@ import { Info, Plus, Loader2, Search } from "lucide-react"
 import { toast } from "sonner"
 
 import { SpaceAgentGuard } from "@/components/error/SpaceAgentGuard"
+import { resolveAgentInstanceDisplayName } from "@/agents/lib/agent-display"
 import { PageBreadcrumb } from "@/components/layout/PageBreadcrumb"
 import {
   AlertDialog,
@@ -41,8 +42,6 @@ import {
   builtinRuleSource,
   builtinRuleThreshold,
   canCopyBuiltinRule,
-  displayAgentName,
-  hasBuiltinDiagnosers,
 } from "@/components/diagnose/builtinDiagnoserPolicy"
 import {
   CreateDiagnoserModal,
@@ -134,7 +133,7 @@ function diagnoserCategory(d: Diagnoser): DimKey {
 export function DiagnoserPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const { currentAgent } = useAgent()
+  const { currentAgent, agentTypes } = useAgent()
   const { currentSpace } = useSpace()
   const { refreshTick } = useTimeFilter()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -173,13 +172,10 @@ export function DiagnoserPage() {
   )
   const spaceId = currentSpace?.id ?? ""
   const agentUuid = currentAgent?.uuid ?? ""
-  const noBuiltinDiagnosers = !hasBuiltinDiagnosers(currentAgent?.agent_product)
   const agentDisplayName =
-    displayAgentName(
-      currentAgent?.agent_name,
-      currentAgent?.agent_product,
-      currentAgent?.display_name
-    ) || t("diagnose.currentChannel")
+    (currentAgent &&
+      resolveAgentInstanceDisplayName(currentAgent, agentTypes)) ||
+    t("diagnose.currentChannel")
   const canManageDiagnosers =
     !!spaceId &&
     !!agentUuid &&
@@ -549,16 +545,9 @@ export function DiagnoserPage() {
   }
 
   const noResults = visibleDiagnosers.length === 0
-  const showUnsupportedBanner =
-    noBuiltinDiagnosers &&
-    (currentSpace?.type !== SpaceType.Personal ||
-      (!isLoading &&
-        !diagnosersQuery.data?.items.some(
-          (dto) =>
-            dto.space_uuid === spaceId &&
-            dto.agent_uuid === agentUuid &&
-            !!savedCoreVariant(dto)
-        )))
+  const showNoBuiltins =
+    diagnosersQuery.isSuccess &&
+    !diagnosersQuery.data.items.some((dto) => dto.type === "builtin")
 
   return (
     <SpaceAgentGuard>
@@ -605,13 +594,11 @@ export function DiagnoserPage() {
           </div>
         </div>
 
-        {showUnsupportedBanner && (
+        {showNoBuiltins && (
           <Alert>
             <Info />
             <AlertDescription>
-              {t("diagnose.diagnoser.unsupportedBanner", {
-                defaultValue:
-                  "「{{agent}}」暂未内置诊断器，暂不提供默认诊断任务",
+              {t("diagnose.diagnoser.noBuiltinDiagnosers", {
                 agent: agentDisplayName,
               })}
             </AlertDescription>

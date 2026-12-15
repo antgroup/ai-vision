@@ -178,7 +178,7 @@ scheduled_at=10:10 -> [09:05, 09:10)
 
 3. 查询 PENDING 状态的 Task（按 scheduled_at 排序，最多 50 条）
 
-4. 逐条选择 worker 并 CAS 更新为 DISPATCHED：
+4. 逐条选择 worker，CAS 更新为 DISPATCHED 后交付，再处理下一条：
    - 每条派单前排除预计负载达到 WORKER_EXECUTE_CONCURRENCY 的远端 Worker
    - Master 本地执行仍按进程内剩余槽位限制；全部候选满载时结束本批，剩余 Task 保持 PENDING
    - RUNNING + DISPATCHED Task 数最少优先
@@ -187,12 +187,12 @@ scheduled_at=10:10 -> [09:05, 09:10)
    - 每次 CAS 成功后在当前批次内将该 worker 的预计负载加 1，后续 Task 基于新负载继续选择
    - CAS 失败不占容量；跨轮重新统计，尚未进入 RUNNING 的 DISPATCHED Task 继续占位
 
-5. 派发执行：
+   每条任务的交付方式：
    - **派给自己（worker == 本节点，MASTER_EXECUTE_TASKS=true 时）→ 进程内直跑**，
      不走 HTTP。等同 `/internal/execute`：起一个本地 Runner 执行，runner 自行 CAS 状态流转。
      本地直跑受 `MASTER_EXECUTE_CONCURRENCY` 控制，默认同一实例同时最多执行 10 个 task。
    - 派给其他 Worker → HTTP 推送 `POST /internal/execute`（携带 task_uuid + fenced_token），
-     推送失败则回退为 PENDING。
+     任期内推送失败时，仍派给该 Worker 且未开始的任务回退为 PENDING。
 ```
 
 > **为什么自己的任务不走 HTTP**：单实例 / master 自执行场景下，向自己的 bridge IP:port 发
@@ -200,8 +200,9 @@ scheduled_at=10:10 -> [09:05, 09:10)
 > 5 分钟后被 rescue 救回，单次触发要白等一个救援周期）。进程内直跑不依赖网络，触发即执行。
 
 Master 退位时先停止 ScheduleScanner、DispatchLoop、RescueLoop 和 TaskCleanupLoop，不再创建新的
-本地执行或清理批次；已经通过 `local_execute` 启动的 Runner 继续完成，已经进入数据库线程的单个
-清理批次也允许自然完成。全部本地 Runner 收尾后，Runtime 才 shutdown 该任期专用的 Antcollector
+派发或清理批次。已开始认领的单条任务使用旧任期的 token 完成交付尝试，剩余候选仍为 PENDING。
+退位期间若远端交付失败，已认领的单条任务由 RescueLoop 恢复。已启动的本地 Runner 和已进入数据库
+线程的清理批次允许自然完成。全部本地 Runner 收尾后，Runtime 才 shutdown 该任期专用的 Antcollector
 Client，刷出 BatchSpanProcessor 中剩余记录。再次当选 Master 时创建新的 Client，避免角色切换持续
 累积 exporter 线程和 HTTP Session。
 
@@ -317,11 +318,16 @@ API: POST /api/v1/job/{uuid}/trigger
 冻结有效定义并写 PENDING Task → 通知 Master（POST /internal/notify）
   │                    │
   │                    ▼
-  │              Master DispatchLoop.tick() 立即执行
+  │              记录一次调度唤醒并立即响应
   │                    │
-  ▼                    ▼
+  │                    ▼
+  │              DispatchLoop 空闲时立即扫描，忙时在当前轮结束后扫描
+  ▼
 兜底：DispatchLoop 每 10s 扫描也会发现该 Task
 ```
+
+多个通知合并为一次待处理的唤醒。只有 DispatchLoop 协程扫描和派发任务，数据库操作和异常回滚完成后
+才开始下一轮。Master 退位后停止接收新的派发轮次，已开始的单条派发按上文的退位流程收尾。
 
 ### Fenced Token 防脑裂
 
