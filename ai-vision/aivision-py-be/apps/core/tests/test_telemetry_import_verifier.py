@@ -1031,3 +1031,71 @@ class SignozTelemetryImportVerifierTests(SimpleTestCase):
         self.assertEqual(res.delivery_state, "delivery_uncertain")
         self.assertEqual(res.error_category, "inconsistent_window_slices")
         self.assertEqual(res.evidence_gap, "inconsistent_window_slices")
+
+    def test_verifier_table_rejects_duplicate_key_model_params_and_metadata_sentinel_collisions(
+        self,
+    ) -> None:
+        """Both verifier entry points reject stale duplicate-key output, high-precision model params, and metadata sentinel collisions."""
+        space, agent = _make_space_and_agent()
+        assert self.built_missing_usage.normalized_otlp_bytes is not None
+
+        cases = [
+            (
+                "duplicate-key-output",
+                {"langfuse.observation.output": '{"answer":"A","answer":"B"}'},
+                {"langfuse.observation.output": '{"answer":"C","answer":"B"}'},
+            ),
+            (
+                "high-precision-model-parameters",
+                {"langfuse.observation.model.parameters": '{"cost":9007199254740992.0}'},
+                {"langfuse.observation.model.parameters": '{"cost":9007199254740993.0}'},
+            ),
+            (
+                "metadata-decimal-sentinel-collision",
+                {"langfuse.observation.metadata.cost": "1.2"},
+                {"langfuse.observation.metadata.cost": '{"$aivision_decimal":"12e-1"}'},
+            ),
+        ]
+
+        for name, stored_attrs, replacement_attrs in cases:
+            with self.subTest(case=name):
+                stored_detail = _stamp_detail(
+                    self.built_missing_usage.normalized_otlp_bytes, job_key_id=JOB_KEY_B
+                )
+                stored_detail["spans"][0]["attributes"].pop("gen_ai.output.messages", None)
+                stored_detail["spans"][0]["attributes"].update(stored_attrs)
+
+                replacement_detail = copy.deepcopy(stored_detail)
+                replacement_detail["spans"][0]["attributes"].update(replacement_attrs)
+
+                exp_stored = build_verification_expectation_from_detail(
+                    stored_detail, project_id=SPACE_UUID
+                )
+                exp_replacement = build_verification_expectation_from_detail(
+                    replacement_detail, project_id=SPACE_UUID
+                )
+
+                verifier = SignozTelemetryImportVerifier(
+                    _FakeWindowedProvider(
+                        {exp_stored.mapped_trace_id: stored_detail["spans"]}
+                    )
+                )
+
+                # Stale stored value vs changed expectation must fail both entry points
+                pre_stale = verifier.check_already_present(space, agent, exp_replacement)
+                self.assertEqual(pre_stale.delivery_state, "pending")
+                post_stale = verifier.verify_trace(
+                    space, agent, JOB_KEY_B, exp_replacement
+                )
+                self.assertEqual(post_stale.delivery_state, "verify_mismatch")
+                self.assertEqual(post_stale.error_category, "value_mismatch_with_job_key")
+
+                # Matching control passes both entry points
+                self.assertEqual(
+                    verifier.check_already_present(space, agent, exp_stored).delivery_state,
+                    "already_present",
+                )
+                self.assertEqual(
+                    verifier.verify_trace(space, agent, JOB_KEY_B, exp_stored).delivery_state,
+                    "verified",
+                )

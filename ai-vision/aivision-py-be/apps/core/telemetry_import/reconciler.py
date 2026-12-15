@@ -426,17 +426,22 @@ class DeliveryReconciler:
         )
 
     @staticmethod
-    def _only_queued_parts_missing(
+    def _only_queued_parts_unresolved(
         trace_state: TraceDeliveryState, result: VerificationResult
     ) -> bool:
-        """Return True when all dispatched parts match and only never-dispatched parts are absent."""
+        """Return True when all dispatched parts match and only queued parts are missing or stale."""
         if not DeliveryReconciler._has_queued_parts(trace_state):
             return False
         if result.delivery_state != "verify_mismatch":
             return False
-        if result.unexpected_span_ids or result.stale_span_ids:
+        if result.unexpected_span_ids:
             return False
-        if result.error_category not in {"missing_spans", "trace_absent"}:
+        if result.error_category not in {
+            "missing_spans",
+            "trace_absent",
+            "stale_spans",
+            "missing_and_stale_spans",
+        }:
             return False
         queued_span_ids = {
             str(sid)
@@ -444,7 +449,8 @@ class DeliveryReconciler:
             if idx not in trace_state.dispatched_parts
             for sid in part
         }
-        return bool(result.missing_span_ids) and set(result.missing_span_ids).issubset(
+        unresolved_span_ids = set(result.missing_span_ids) | set(result.stale_span_ids)
+        return bool(unresolved_span_ids) and unresolved_span_ids.issubset(
             queued_span_ids
         )
 
@@ -670,7 +676,7 @@ class DeliveryReconciler:
                     )
                     poll_attempt += 1
             elif result.delivery_state == "verify_mismatch":
-                if self._only_queued_parts_missing(trace_state, result):
+                if self._only_queued_parts_unresolved(trace_state, result):
                     return result
                 if (
                     result.unexpected_span_ids
@@ -870,7 +876,7 @@ class DeliveryReconciler:
             )
             return
 
-        if self._only_queued_parts_missing(trace_state, result):
+        if self._only_queued_parts_unresolved(trace_state, result):
             trace_state.delivery_state = "pending"
             trace_state.accepted_parts.update(trace_state.dispatched_parts)
             trace_state.observed_start_ns = result.observed_start_ns

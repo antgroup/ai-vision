@@ -2228,3 +2228,131 @@ class TelemetryImportReportAndNavigationTests(SimpleTestCase, _SampleFixtureMixi
         self.assertEqual(completed_nav["status"], "unchanged_only")
         self.assertEqual(completed_nav["already_present_count"], 1)
         self.assertEqual(completed_nav["non_success_count"], 0)
+
+    def test_replay_queued_part_with_prior_job_data_stays_pending_without_tripping_breaker(
+        self,
+    ) -> None:
+        """During replay, when dispatched part 0 matches Job B and queued part 1 still holds Job A's data, all 6 traces stay pending."""
+        space, agent = _make_space_and_agent()
+        bt = self.built["trace-billing-and-media"]
+        assert bt.normalized_otlp_bytes is not None
+        assert bt.expectation is not None
+        self.assertGreaterEqual(len(bt.expectation.expected_span_ids), 2)
+
+        provider = _MutableStorageProvider()
+        reconciler = DeliveryReconciler(
+            SignozTelemetryImportVerifier(provider),
+            space,
+            agent,
+            JOB_KEY_B,
+            settling_timeout_seconds=0.0,
+            mismatch_circuit_breaker_threshold=5,
+        )
+
+        replay_states: list[TraceDeliveryState] = []
+        job_b_parts_by_tid: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {}
+
+        for idx in range(6):
+            fake_tid = f"{idx + 200:032x}"
+            detail_a = _stamp_detail(bt.normalized_otlp_bytes, job_key_id=JOB_KEY_A)
+            detail_a["traceId"] = fake_tid
+            for span in detail_a["spans"]:
+                span["trace_id"] = fake_tid
+                span["attributes"]["langfuse.observation.output"] = f'"job-a-v{idx}"'
+                span["attributes"].pop("gen_ai.output.messages", None)
+
+            # Job A already stored BOTH part 0 and part 1
+            provider.upsert_spans(fake_tid, detail_a["spans"])
+
+            # Job B changes BOTH parts
+            detail_b = _stamp_detail(bt.normalized_otlp_bytes, job_key_id=JOB_KEY_B)
+            detail_b["traceId"] = fake_tid
+            for span in detail_b["spans"]:
+                span["trace_id"] = fake_tid
+                span["attributes"]["langfuse.observation.output"] = f'"job-b-v{idx}"'
+                span["attributes"].pop("gen_ai.output.messages", None)
+
+            exp_b = build_verification_expectation_from_detail(
+                detail_b, project_id=SPACE_UUID
+            )
+            e_spans = exp_b.expected_span_ids
+            b_part0 = [s for s in detail_b["spans"] if s["span_id"] == e_spans[0]]
+            b_part1 = [s for s in detail_b["spans"] if s["span_id"] != e_spans[0]]
+            job_b_parts_by_tid[fake_tid] = (b_part0, b_part1)
+
+            st = TraceDeliveryState(
+                source_trace_id=f"src-replay-{idx}",
+                mapped_trace_id=fake_tid,
+                expectation=exp_b,
+                part_span_ids=((e_spans[0],), e_spans[1:]),
+            )
+            # Job B sends ONLY part 0 and hits write_timeout; part 1 is still queued
+            reconciler.record_batch_outcome(
+                BatchDeliveryOutcome(
+                    batch_id=f"b-replay-p0-{idx}",
+                    outcome="write_timeout",
+                    trace_ids=(fake_tid,),
+                ),
+                {fake_tid: st},
+                batch_parts={fake_tid: (0,)},
+            )
+            replay_states.append(st)
+
+        retried_log: list[tuple[str, tuple[int, ...]]] = []
+
+        def _retry_part0_only(
+            state: TraceDeliveryState, parts: tuple[int, ...]
+        ) -> BatchDeliveryOutcome:
+            retried_log.append((state.mapped_trace_id, parts))
+            b_part0, b_part1 = job_b_parts_by_tid[state.mapped_trace_id]
+            if 0 in parts:
+                provider.upsert_spans(state.mapped_trace_id, b_part0)
+            if 1 in parts:
+                provider.upsert_spans(state.mapped_trace_id, b_part1)
+            return BatchDeliveryOutcome(
+                batch_id=f"b-retry-{state.mapped_trace_id[:6]}",
+                outcome="clean_accept",
+                trace_ids=(state.mapped_trace_id,),
+            )
+
+        processed = reconciler.reconcile_batch(replay_states, send_parts=_retry_part0_only)
+        self.assertEqual(len(processed), 6)
+        self.assertFalse(reconciler.circuit_breaker_tripped)
+        self.assertEqual(reconciler.consecutive_verify_mismatches, 0)
+        # Only part 0 was retried for each trace; queued part 1 was NEVER retried
+        self.assertEqual(
+            retried_log,
+            [(st.mapped_trace_id, (0,)) for st in replay_states],
+        )
+        for st in replay_states:
+            self.assertEqual(st.delivery_state, "pending")
+            self.assertEqual(st.dispatched_parts, {0})
+            self.assertEqual(st.accepted_parts, {0})
+            self.assertFalse(st.ever_clean_accepted)
+
+        # Control 1: once Job B sends part 1 and both parts match Job B, trace verifies cleanly
+        st_verify = replay_states[0]
+        _, b_part1_verify = job_b_parts_by_tid[st_verify.mapped_trace_id]
+        provider.upsert_spans(st_verify.mapped_trace_id, b_part1_verify)
+        reconciler.record_batch_outcome(
+            BatchDeliveryOutcome(
+                batch_id="b-replay-p1-0",
+                outcome="clean_accept",
+                trace_ids=(st_verify.mapped_trace_id,),
+            ),
+            {st_verify.mapped_trace_id: st_verify},
+            batch_parts={st_verify.mapped_trace_id: (1,)},
+        )
+        reconciler.reconcile_trace(st_verify, send_parts=_retry_part0_only)
+        self.assertEqual(st_verify.delivery_state, "verified")
+
+        # Control 2: genuine value mismatch with Job B's key on dispatched part 0 still counts as verify_mismatch
+        st_bad = replay_states[1]
+        bad_part0 = copy.deepcopy(job_b_parts_by_tid[st_bad.mapped_trace_id][0])
+        bad_part0[0]["attributes"]["langfuse.observation.output"] = '"corrupted-b-value"'
+        provider.upsert_spans(st_bad.mapped_trace_id, bad_part0)
+        st_bad.delivery_state = "delivery_uncertain"
+        reconciler.reconcile_trace(st_bad, send_parts=None)
+        self.assertEqual(st_bad.delivery_state, "verify_mismatch")
+        self.assertEqual(st_bad.error_category, "value_mismatch_with_job_key")
+        self.assertEqual(reconciler.consecutive_verify_mismatches, 1)
