@@ -14,7 +14,10 @@ const to = "2026-10-16T01:00:00.000Z"
 const listUrl = `/trace?spaceId=space-a&agent=Codex&from=${from}&to=${to}`
 const label = (key: string) => uiText("en-US", key)
 
-async function traceListFixture(page: Page) {
+async function traceListFixture(
+  page: Page,
+  extraRows: Record<string, unknown>[] = []
+) {
   await prepare(page)
   const fixture = await mcpPage(page, { traceDetail: true, navigate: false })
   const traceRequests: URL[] = []
@@ -52,6 +55,11 @@ async function traceListFixture(page: Page) {
                   name: "isolated-call",
                   session_id: null,
                 },
+                ...extraRows.map((row, index) => ({
+                  ...linkedTrace,
+                  trace_id: `extra-trace-${index}`,
+                  ...row,
+                })),
               ]
         )
       )
@@ -273,6 +281,64 @@ test("Session ID column toggles and opens the Session without opening Trace deta
   expect(fixture.unexpected).toEqual([])
 })
 
+test("Codex trace names show a short session hint only while the Session column is hidden", async ({
+  page,
+}, info) => {
+  const firstSession = "conversation-checkout-0001"
+  const secondSession = "conversation-refund-0002"
+  const fixture = await traceListFixture(page, [
+    { trace_id: "turn-a", name: "Turn 1", session_id: firstSession },
+    { trace_id: "turn-b", name: "Turn 1", session_id: secondSession },
+    {
+      trace_id: "privacy-turn",
+      name: "invoke_agent",
+      session_id: firstSession,
+    },
+  ])
+  await page.goto(listUrl)
+  const toggle = page.getByRole("switch", {
+    name: label("traceLabels.showSessionIdColumn"),
+  })
+  await expect(toggle).not.toBeChecked()
+  const turnRows = page.getByRole("row").filter({ hasText: "Turn 1" })
+  await expect(turnRows).toHaveCount(2)
+  const turnHints = turnRows.locator("[data-trace-session-hint]")
+  await expect(turnHints).toHaveCount(2)
+  expect(new Set(await turnHints.allTextContents()).size).toBe(2)
+  const missingRow = page.getByRole("row").filter({ hasText: "isolated-call" })
+  await expect(missingRow.locator("[data-trace-session-hint]")).toHaveCount(0)
+  const privacyRow = page.getByRole("row").filter({ hasText: "invoke_agent" })
+  await expect(privacyRow).toHaveCount(1)
+  await expect(privacyRow.locator("[data-trace-session-hint]")).toHaveAttribute(
+    "data-trace-session-hint",
+    firstSession
+  )
+  await expect(
+    privacyRow.getByText("invoke_agent", { exact: true })
+  ).toBeVisible()
+  await page.screenshot({
+    path: info.outputPath("trace-name-session-hint.png"),
+    animations: "disabled",
+  })
+
+  await toggle.press("Space")
+  await expect(toggle).toBeChecked()
+  await expect(page.locator("[data-trace-session-hint]")).toHaveCount(0)
+  await expect(
+    page.getByRole("columnheader", {
+      name: label("traceLabels.sessionId"),
+      exact: true,
+    })
+  ).toBeVisible()
+  await expect(
+    page.getByRole("button", { name: firstSession, exact: true })
+  ).toHaveCount(2)
+  await expect(
+    privacyRow.getByText("invoke_agent", { exact: true })
+  ).toBeVisible()
+  expect(fixture.unexpected).toEqual([])
+})
+
 test("Enter opens the Session drawer and keeps the loaded Session visible", async ({
   page,
 }) => {
@@ -319,7 +385,7 @@ test("the preview switch respects a saved hidden preference independently of the
   })
   const row = page
     .getByRole("row")
-    .filter({ has: page.getByRole("cell", { name: "chat", exact: true }) })
+    .filter({ has: page.getByText("chat", { exact: true }) })
   await expect(previews).not.toBeChecked()
   await expect(row.getByRole("cell", { name: "***", exact: true })).toHaveCount(
     2

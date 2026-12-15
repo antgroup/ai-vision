@@ -48,6 +48,7 @@ async function setup(
     io?: (space: string, params: Params) => Promise<IO[]>
     search?: string
     rollback?: boolean
+    agentProduct?: string
   } = {}
 ) {
   const dom = new JSDOM("<div id='root'></div>", {
@@ -227,7 +228,7 @@ async function setup(
   const root = createRoot(dom.window.document.getElementById("root")!)
   let props = {
     spaceId: "space-a",
-    agentProduct: "framework",
+    agentProduct: options.agentProduct ?? "framework",
     agentUuid: "agent-a",
     sourceSystem: "signoz",
     timeRange: { fromTimestamp: 100, toTimestamp: 200 },
@@ -286,6 +287,66 @@ async function setup(
     },
   }
 }
+
+test("Codex trace rows show a short session hint only while the Session column is hidden", async () => {
+  const firstSession = "conversation-checkout-0001"
+  const secondSession = "conversation-refund-0002"
+  const h = await setup({
+    agentProduct: "Codex",
+    rows: [
+      { trace_id: "first-turn-1", session_id: firstSession, name: "Turn 1" },
+      { trace_id: "first-turn-2", session_id: firstSession, name: "Turn 2" },
+      { trace_id: "second-turn-1", session_id: secondSession, name: "Turn 1" },
+      { trace_id: "without-session", session_id: null, name: "Turn 1" },
+      {
+        trace_id: "privacy-turn",
+        session_id: firstSession,
+        name: "invoke_agent",
+      },
+    ],
+  })
+  try {
+    const hints = () => [
+      ...h.document.querySelectorAll<HTMLElement>("[data-trace-session-hint]"),
+    ]
+    const toggle = () => {
+      const button = [
+        ...h.document.querySelectorAll<HTMLButtonElement>(
+          'button[role="switch"]'
+        ),
+      ].find(
+        (button) => button.textContent === "traceLabels.showSessionIdColumn"
+      )
+      assert.ok(button)
+      return button
+    }
+    assert.equal(hints().length, 4)
+    assert.equal(hints()[0].textContent, "conversa…0001")
+    assert.equal(hints()[1].textContent, "conversa…0001")
+    assert.equal(hints()[2].textContent, "conversa…0002")
+    assert.equal(hints()[0].title, firstSession)
+    assert.notEqual(hints()[0].textContent, hints()[2].textContent)
+    const rows = [...h.document.querySelectorAll("tbody tr")]
+    assert.equal(rows[3].querySelector("[data-trace-session-hint]"), null)
+    assert.equal(
+      rows[4].querySelector("td:nth-child(2) span")?.textContent,
+      "invoke_agent"
+    )
+
+    await act(async () => toggle().click())
+    assert.equal(hints().length, 0)
+    assert.ok(
+      [...h.document.querySelectorAll("th")].find(
+        (cell) => cell.textContent === "traceLabels.sessionId"
+      )
+    )
+
+    await act(async () => toggle().click())
+    assert.equal(hints().length, 4)
+  } finally {
+    await h.close()
+  }
+})
 
 test("optional session column opens only the session for the clicked trace", async () => {
   const sessionId = "multi-turn-conversation-with-a-long-identifier"

@@ -2080,6 +2080,9 @@ export default function NativeTracePage({
                             key={traceId}
                             trace={trace}
                             markerLabels={markerLabels}
+                            showSessionHint={
+                              !showSessionColumn && agentProduct === "Codex"
+                            }
                             onOpenSession={
                               showSessionColumn
                                 ? (sessionId) =>
@@ -2474,6 +2477,12 @@ export default function NativeTracePage({
   )
 }
 
+function shortSessionHint(sessionId: string) {
+  return sessionId.length > 14
+    ? `${sessionId.slice(0, 8)}…${sessionId.slice(-4)}`
+    : sessionId
+}
+
 function TraceRow({
   trace,
   markerLabels,
@@ -2481,6 +2490,7 @@ function TraceRow({
   isSelected,
   onClick,
   onOpenSession,
+  showSessionHint,
   cellPadding,
   textLines,
   desensitized,
@@ -2493,6 +2503,7 @@ function TraceRow({
   isSelected: boolean
   onClick: () => void
   onOpenSession?: (sessionId: string) => void
+  showSessionHint?: boolean
   cellPadding: string
   textLines: number
   desensitized: boolean
@@ -2506,6 +2517,15 @@ function TraceRow({
   const { t, i18n } = useTranslation()
   const traceId = trace.trace_id
   const sessionId = trace.session_id
+  const sessionHint =
+    showSessionHint &&
+    typeof sessionId === "string" &&
+    sessionId.trim().length > 0
+      ? {
+          label: shortSessionHint(sessionId.trim()),
+          title: sessionId,
+        }
+      : null
   const inputMessages = trace["attributes.gen_ai.input.messages"] as
     | string
     | undefined
@@ -2576,6 +2596,15 @@ function TraceRow({
           {isError && (
             <span className="shrink-0 rounded bg-destructive/10 px-1 text-xs font-medium text-destructive">
               {t("traceLabels.error")}
+            </span>
+          )}
+          {sessionHint && (
+            <span
+              data-trace-session-hint={sessionHint.title}
+              title={sessionHint.title}
+              className="shrink-0 rounded bg-muted px-1 font-mono text-[10px] leading-4 text-muted-foreground"
+            >
+              {sessionHint.label}
             </span>
           )}
           {!desensitized && !!trace.matchedContentTypes?.length && (
