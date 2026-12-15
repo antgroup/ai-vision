@@ -189,15 +189,26 @@ def test_window_defaults_and_rejects_invalid_ranges():
 def test_window_converts_offset_aware_iso_to_server_timezone_and_handles_dst_fallback(monkeypatch):
     import time
 
-    monkeypatch.setenv("TZ", "UTC")
-    time.tzset()
+    def set_tz(tz: str) -> None:
+        monkeypatch.setenv("TZ", tz)
+        time.tzset()
+
     try:
+        set_tz("UTC")
         start, end = resolve_task_stats_window(
             "2026-12-15T17:06:38+08:00",
             "2026-12-15T20:06:38+08:00",
         )
         assert start == datetime(2026, 12, 15, 9, 6, 38)
         assert end == datetime(2026, 12, 15, 12, 6, 38)
+
+        # Valid 20-minute interval across America/New_York repeated DST hour on a UTC host.
+        repeat_start, repeat_end = resolve_task_stats_window(
+            "2026-11-01T01:50:00-04:00",
+            "2026-11-01T01:10:00-05:00",
+        )
+        assert repeat_start == datetime(2026, 11, 1, 5, 50, 0)
+        assert repeat_end == datetime(2026, 11, 1, 6, 10, 0)
 
         # Seven calendar days in America/New_York across autumn fallback (169 elapsed hours).
         dst_start, dst_end = resolve_task_stats_window(
@@ -219,6 +230,44 @@ def test_window_converts_offset_aware_iso_to_server_timezone_and_handles_dst_fal
                 "2026-11-01T00:00:00+14:00",
                 "2026-11-08T00:00:00-12:00",
             )
+
+        # Non-UTC fixed-offset host converts the same repeated-hour range unambiguously.
+        set_tz("Asia/Shanghai")
+        sh_start, sh_end = resolve_task_stats_window(
+            "2026-11-01T01:50:00-04:00",
+            "2026-11-01T01:10:00-05:00",
+        )
+        assert sh_start == datetime(2026, 11, 1, 13, 50, 0)
+        assert sh_end == datetime(2026, 11, 1, 14, 10, 0)
+
+        # Non-UTC DST host rejects ambiguous repeated-hour boundaries explicitly instead of
+        # misreporting a valid forward interval as inverted.
+        set_tz("America/New_York")
+        with pytest.raises(InvalidTimeRange, match="ambiguous repeated local DST hour"):
+            resolve_task_stats_window(
+                "2026-11-01T01:50:00-04:00",
+                "2026-11-01T01:10:00-05:00",
+            )
+        # A genuinely inverted interval is still rejected as start >= end in UTC.
+        with pytest.raises(InvalidTimeRange, match="start_time must be earlier than end_time"):
+            resolve_task_stats_window(
+                "2026-11-01T01:10:00-05:00",
+                "2026-11-01T01:50:00-04:00",
+            )
+        # Non-ambiguous boundaries spanning the autumn fallback still resolve cleanly.
+        ny_start, ny_end = resolve_task_stats_window(
+            "2026-11-01T00:00:00-04:00",
+            "2026-11-08T00:00:00-05:00",
+        )
+        assert ny_start == datetime(2026, 11, 1, 0, 0, 0)
+        assert ny_end == datetime(2026, 11, 8, 0, 0, 0)
+        # Naive 7-day wall-clock range across host autumn fallback keeps working.
+        naive_start, naive_end = resolve_task_stats_window(
+            "2026-11-01T00:00:00",
+            "2026-11-08T00:00:00",
+        )
+        assert naive_start == datetime(2026, 11, 1, 0, 0, 0)
+        assert naive_end == datetime(2026, 11, 8, 0, 0, 0)
     finally:
         monkeypatch.undo()
         time.tzset()

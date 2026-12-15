@@ -6,7 +6,7 @@ import hmac
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import and_, case, cast, func, select, table
@@ -130,25 +130,38 @@ def _parse_iso_time(value: str, field: str) -> datetime:
         raise InvalidTimeRange(f"{field} must be an ISO datetime string") from exc
 
 
+def _is_ambiguous_local_time(local_dt: datetime) -> bool:
+    naive = local_dt.replace(tzinfo=None)
+    first = naive.replace(fold=0).astimezone()
+    second = naive.replace(fold=1).astimezone()
+    return first.utcoffset() != second.utcoffset()
+
+
 def _to_server_local_naive(parsed: datetime) -> datetime:
     if parsed.tzinfo is not None:
-        return parsed.astimezone().replace(tzinfo=None)
+        local = parsed.astimezone()
+        if _is_ambiguous_local_time(local):
+            raise InvalidTimeRange(
+                "time range falls in an ambiguous repeated local DST hour; "
+                "run AgentLens in UTC or a fixed-offset timezone"
+            )
+        return local.replace(tzinfo=None)
     return parsed
 
 
 def _dst_fallback_allowance(raw_start: datetime | None, raw_end: datetime | None) -> timedelta:
-    if (
-        raw_start is not None
-        and raw_end is not None
-        and raw_start.tzinfo is not None
-        and raw_end.tzinfo is not None
-    ):
-        offset_delta = (raw_start.utcoffset() or timedelta(0)) - (
-            raw_end.utcoffset() or timedelta(0)
-        )
-        wall_span = raw_end.replace(tzinfo=None) - raw_start.replace(tzinfo=None)
-        if timedelta(0) < offset_delta <= timedelta(hours=1) and wall_span <= TASK_STATS_MAX_WINDOW:
-            return offset_delta
+    if raw_start is None or raw_end is None:
+        return timedelta(0)
+    if raw_start.tzinfo is not None and raw_end.tzinfo is not None:
+        start_ref, end_ref = raw_start, raw_end
+    elif raw_start.tzinfo is None and raw_end.tzinfo is None:
+        start_ref, end_ref = raw_start.astimezone(), raw_end.astimezone()
+    else:
+        return timedelta(0)
+    offset_delta = (start_ref.utcoffset() or timedelta(0)) - (end_ref.utcoffset() or timedelta(0))
+    wall_span = end_ref.replace(tzinfo=None) - start_ref.replace(tzinfo=None)
+    if timedelta(0) < offset_delta <= timedelta(hours=1) and wall_span <= TASK_STATS_MAX_WINDOW:
+        return offset_delta
     return timedelta(0)
 
 
@@ -161,6 +174,17 @@ def resolve_task_stats_window(
     now = now or datetime.now()
     raw_end = _parse_iso_time(end_time, "end_time") if end_time else None
     raw_start = _parse_iso_time(start_time, "start_time") if start_time else None
+    aware_end = raw_end.astimezone(UTC) if raw_end is not None else now.astimezone(UTC)
+    aware_start = (
+        raw_start.astimezone(UTC)
+        if raw_start is not None
+        else aware_end - TASK_STATS_DEFAULT_WINDOW
+    )
+    if aware_start >= aware_end:
+        raise InvalidTimeRange("start_time must be earlier than end_time")
+    max_window = TASK_STATS_MAX_WINDOW + _dst_fallback_allowance(raw_start, raw_end)
+    if aware_end - aware_start > max_window:
+        raise InvalidTimeRange("time range must not exceed 7 days")
     end = _to_server_local_naive(raw_end) if raw_end is not None else now
     start = (
         _to_server_local_naive(raw_start)
@@ -168,10 +192,10 @@ def resolve_task_stats_window(
         else end - TASK_STATS_DEFAULT_WINDOW
     )
     if start >= end:
-        raise InvalidTimeRange("start_time must be earlier than end_time")
-    max_window = TASK_STATS_MAX_WINDOW + _dst_fallback_allowance(raw_start, raw_end)
-    if end - start > max_window:
-        raise InvalidTimeRange("time range must not exceed 7 days")
+        raise InvalidTimeRange(
+            "time range cannot be represented unambiguously in server-local naive time "
+            "across a DST transition; run AgentLens in UTC or a fixed-offset timezone"
+        )
     return start, end
 
 

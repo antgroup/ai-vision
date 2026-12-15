@@ -1118,8 +1118,8 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 | model | string[] | 否 | 可重复传入模型 ID；多个值使用 OR 语义；`missing_model` 匹配无模型记录 |
 | keyword | string | 否 | 在 target ID 和摘要中搜索 |
 | task_uuid | string | 否 | 按某次触发的批次精确过滤；同时省略 start_time 和 end_time 时不加默认时间窗 |
-| start_time | string | 否 | 对象生成时间开始值，格式 `YYYY-MM-DD HH:MM:SS`；除固定批次无时间查询外，不传默认最近 7 天 |
-| end_time | string | 否 | 对象生成时间结束值，格式 `YYYY-MM-DD HH:MM:SS`；除固定批次无时间查询外，不传默认当前时间 |
+| start_time | string | 否 | 对象生成时间开始值，支持带时区 ISO-8601（如 `YYYY-MM-DDTHH:MM:SS+08:00` / `Z`）或无时区 `YYYY-MM-DD HH:MM:SS`；除固定批次无时间查询外，不传默认最近 7 天 |
+| end_time | string | 否 | 对象生成时间结束值，支持带时区 ISO-8601（如 `YYYY-MM-DDTHH:MM:SS+08:00` / `Z`）或无时区 `YYYY-MM-DD HH:MM:SS`；除固定批次无时间查询外，不传默认当前时间 |
 | limit / offset | integer | 否 | 服务端分页，默认 50 / 0 |
 | sort_by | string | 否 | `uuid` / `target_id` / `verdict` / `review_status` / `reviewed_at` / `diagnosed_at` / `target_created_at` |
 | sort_order | string | 否 | `asc` / `desc`，默认 `desc` |
@@ -1140,7 +1140,11 @@ verdict 后，旧 attempt 仍可能作为该 verdict 的列表项返回。反馈
 不添加默认对象时间或写入 `period` 边界；Django 代理也不补时间。空 Task ID 不适用此例外。
 普通查询保留最近 7 天默认窗口；显式传入任一端点时保留该值，并为缺省的另一端使用原有默认值。
 时间窗口使用半开区间 `[start_time, end_time)` 过滤
-`attributes.target_created_at`。Runner 优先保存 Trace 的精确对象时间，无法提取时回退到所属 Task 的
+`attributes.target_created_at`。带时区的 ISO-8601 边界会换算为服务端本地时间后再参与比较；
+由于 `attributes.target_created_at` 以服务端本地无时区时间存储，若需跨夏令时回拨区间执行带时区查询，
+AgentLens 宿主机应运行在 **UTC**（自托管 / Docker 默认值）或固定偏移时区；在启用夏令时的宿主机上，
+落入本地重复小时的带时区边界会返回 `400 {"code":"invalid_time_range", ...}` 而不会静默反转为空列表。
+Runner 优先保存 Trace 的精确对象时间，无法提取时回退到所属 Task 的
 数据窗口中点。指定 `task_uuid` 和时间时同时按批次和对象时间范围过滤。窗口查询的底层 SQL 另附加从
 `start_time` 到当前时间的写入 `period` 扫描边界，仅用于物理查询规划并覆盖延迟写入和反馈版本，不作为
 业务时间口径。
@@ -1442,8 +1446,11 @@ Core目录提供四canonical variant，专项独立提供五key七variant且默�
 **取数口径**：诊断统计只查询 `name=task_stats`、`status=succeeded` 的终态快照。TaskStats 的
 SigNoz `period/start_time_unix_nano` 是诊断数据窗口中点，不是 Task 执行或写入时间；
 `end_time_unix_nano` 是应用实际发起上报的时间。`start_time/end_time` 使用半开区间
-`[start_time, end_time)` 过滤业务 `period`；默认最近 6 小时，最大跨度 7 天。只传一端时另一端按
-当前时间或 6 小时窗口补齐；非法区间返回 `400 {"code":"invalid_time_range", ...}`。
+`[start_time, end_time)` 过滤业务 `period`；默认最近 6 小时，最大跨度 7 天（客户端跨夏令时回拨
+的 7 个本地自然日窗口保留 1 小时偏移容忍）。只传一端时另一端按当前时间或 6 小时窗口补齐；
+带时区边界需结合服务端本地无时区时间（`TaskModel.scheduled_at` 等）比较，建议将 AgentLens
+运行在 **UTC** 或固定偏移时区，在夏令时宿主机上落入本地重复小时的带时区边界或非法区间返回
+`400 {"code":"invalid_time_range", ...}`。
 
 同一 Task 先按 attempt 最大、同 attempt 的 `end_time_unix_nano` 最新选择权威物理快照；同一 Job、
 scope、owner 和业务 `period` 再只保留实际上报时间最新的成功 Task。最终统计点按业务 `period`
