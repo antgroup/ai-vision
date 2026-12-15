@@ -18,6 +18,7 @@ import {
   Zap,
 } from "lucide-react"
 
+import { getDatasourceConfig } from "@/agents/lib/observabilityV2Api"
 import { SpaceAgentGuard } from "@/components/error/SpaceAgentGuard"
 import { PageBreadcrumb } from "@/components/layout/PageBreadcrumb"
 import {
@@ -123,11 +124,23 @@ export function JobPage() {
   const { t } = useTranslation()
   const spaceId = currentSpace?.id ?? ""
   const agentUuid = currentAgent?.uuid ?? ""
+  const agentProduct = currentAgent?.agent_product ?? ""
   const isPersonal = currentSpace?.type === SpaceType.Personal
-  const showRunHint =
+  const canRunInPersonalSpace =
     isPersonal &&
     !!agentUuid &&
     currentSpace.permissions.includes("diagnosis.execute")
+  const datasourceQuery = useQuery({
+    queryKey: ["datasourceConfig", spaceId, agentProduct],
+    queryFn: () => getDatasourceConfig(spaceId, agentProduct),
+    enabled: canRunInPersonalSpace && !!spaceId && !!agentProduct,
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
+  })
+  const showRunHint =
+    canRunInPersonalSpace &&
+    datasourceQuery.isSuccess &&
+    datasourceQuery.data.traceSources?.includes("signoz")
   const canCreateDiagnosisJob =
     currentSpace?.permissions.includes("diagnosis.job.manage") ?? false
   const canResolveCreatePermission = !!currentSpace
@@ -359,6 +372,7 @@ export function JobPage() {
                 <span>
                   {t("diagnose.job.personalRunHint", {
                     action: t("diagnose.quick.open"),
+                    run: t("diagnose.quick.run"),
                   })}
                 </span>
               )}

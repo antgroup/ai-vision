@@ -132,14 +132,14 @@ export function DiagnoserPage() {
     currentSpace?.permissions.includes("diagnosis.manage") === true
   const canManageDiagnosers = !!spaceId && !!agentUuid && hasManagePermission
   const waitingForAgent = !agentUuid && agentsLoading
-  const agentHint =
-    spaceId && !agentUuid && !agentsLoading
-      ? t(
-          agents.length
-            ? "diagnose.diagnoser.selectAgent"
-            : "diagnose.diagnoser.connectAgent"
-        )
-      : null
+  const canSetUpAgent =
+    hasManagePermission && currentSpace?.permissions.includes("agent.manage")
+  let agentHint = null
+  if (spaceId && !agentUuid && !agentsLoading) {
+    if (agents.length) agentHint = t("diagnose.diagnoser.selectAgent")
+    else if (canSetUpAgent) agentHint = t("diagnose.diagnoser.connectAgent")
+    else agentHint = t("diagnose.diagnoser.askAdminToConnectAgent")
+  }
   const createDisabledReason =
     !currentSpace || waitingForAgent
       ? t("common.loading")
@@ -548,7 +548,7 @@ export function DiagnoserPage() {
         ) : agentHint ? (
           <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed bg-muted/20 px-4 py-16 text-center text-sm text-muted-foreground">
             <p>{agentHint}</p>
-            {agents.length === 0 && (
+            {agents.length === 0 && canSetUpAgent && (
               <Button asChild variant="outline" size="sm">
                 <Link to={`/access?${new URLSearchParams({ spaceId })}`}>
                   {t("error.openAgentAccess")}
