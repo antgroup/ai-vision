@@ -68,6 +68,8 @@ RECOVERY_SUCCESS_THRESHOLD = 3
 DEFAULT_MAX_RETRIES = 4
 MAX_RETRY_AFTER_SECONDS = 60.0
 BACKOFF_BASE_SECONDS = 0.5
+# Pinned SigNoz mapper (`pkg/ingest/mapper.go`) truncates span.Name() to 512 Unicode runes.
+MAX_STORED_SPAN_NAME_CHARS = 512
 
 _MEDIA_TOKEN_RE = re.compile(r"@@@langfuseMedia:[^@]+@@@")
 _UNSUPPORTED_GENERATION_STATUSES = frozenset({404, 405, 410, 501})
@@ -812,6 +814,11 @@ class LangfuseImportAdapter:
         page_start_offset = 0
         seen_order: list[str] = []
         seen_ids: set[str] = set()
+        pass_attempt = 0
+        pass_covered = 0
+        pass_expected_total: int | None = None
+        pass_seen_order: list[str] = []
+        pass_seen_ids: set[str] = set()
         if cursor:
             try:
                 state = json.loads(cursor)
@@ -842,6 +849,28 @@ class LangfuseImportAdapter:
                     if tid_str not in seen_ids:
                         seen_ids.add(tid_str)
                         seen_order.append(tid_str)
+                raw_pass_attempt = state.get("pass_attempt", 0)
+                if type(raw_pass_attempt) is not int or raw_pass_attempt < 0:
+                    raise ValueError("invalid cursor pass_attempt")
+                pass_attempt = raw_pass_attempt
+                raw_pass_covered = state.get("pass_covered", len(seen_ids))
+                if type(raw_pass_covered) is not int or raw_pass_covered < 0:
+                    raise ValueError("invalid cursor pass_covered")
+                pass_covered = raw_pass_covered
+                raw_expected_total = state.get("pass_expected_total")
+                if raw_expected_total is not None:
+                    if type(raw_expected_total) is not int or raw_expected_total < 0:
+                        raise ValueError("invalid cursor pass_expected_total")
+                    pass_expected_total = raw_expected_total
+                if pass_attempt == 0 and "pass_seen" not in state:
+                    pass_seen_ids = set(seen_ids)
+                    pass_seen_order = list(seen_order)
+                else:
+                    for tid in state.get("pass_seen", ()):
+                        tid_str = str(tid)
+                        if tid_str not in pass_seen_ids:
+                            pass_seen_ids.add(tid_str)
+                            pass_seen_order.append(tid_str)
             except (ValueError, TypeError) as exc:
                 raise ValueError(f"Invalid discovery cursor: {exc}") from exc
 
@@ -849,6 +878,7 @@ class LangfuseImportAdapter:
         to_iso = _format_iso_utc(stage_to)
         max_retries = int(ctx.source_config.get("max_retries", DEFAULT_MAX_RETRIES))
         max_empty_retries = min(max_retries, 2)
+        max_recovery_passes = min(max_retries, 2)
         timeout_attempts = 0
         empty_page_attempts = 0
 
@@ -917,8 +947,18 @@ class LangfuseImportAdapter:
                     f"contradicting meta (totalPages={total_pages!r}, totalItems={total_items!r})"
                 )
 
-            sizer.on_success(body_len, allow_growth=len(rows) >= current_limit)
+            sizer.on_success(
+                body_len,
+                allow_growth=(pass_attempt == 0 and len(rows) >= current_limit),
+            )
             break
+
+        if type(total_items) is int and total_items >= 0:
+            pass_expected_total = (
+                total_items
+                if pass_expected_total is None
+                else max(pass_expected_total, total_items)
+            )
 
         ordered_ids: list[str] = []
         skipped_records: list[dict[str, Any]] = []
@@ -927,19 +967,31 @@ class LangfuseImportAdapter:
         for row in rows:
             if not isinstance(row, Mapping):
                 skipped_records.append({"reason": "malformed_trace_row"})
+                pass_covered += 1
                 continue
             trace_id = row.get("id")
             if not isinstance(trace_id, str) or not trace_id:
                 skipped_records.append({"reason": "missing_trace_id"})
+                pass_covered += 1
                 continue
+            if trace_id not in pass_seen_ids:
+                pass_seen_ids.add(trace_id)
+                pass_seen_order.append(trace_id)
+                pass_covered += 1
             trace_ts_ns = _parse_datetime_ns(row.get("timestamp"))
             if trace_ts_ns is None:
-                skipped_records.append(
-                    {"source_trace_id": trace_id, "reason": "invalid_timestamp"}
-                )
+                if trace_id not in seen_ids:
+                    seen_ids.add(trace_id)
+                    seen_order.append(trace_id)
+                    skipped_records.append(
+                        {"source_trace_id": trace_id, "reason": "invalid_timestamp"}
+                    )
                 continue
             # Half-open [stage_from, stage_to) boundary guard
             if not (start_ns <= trace_ts_ns < end_ns):
+                if trace_id not in seen_ids:
+                    seen_ids.add(trace_id)
+                    seen_order.append(trace_id)
                 continue
             if trace_id in seen_ids:
                 continue
@@ -964,19 +1016,54 @@ class LangfuseImportAdapter:
         max_cursor_seen = max(2000, current_limit * 4)
         bounded_seen = seen_order[-max_cursor_seen:]
 
-        next_cursor = (
-            json.dumps(
-                {
-                    "offset": next_offset,
-                    "page": next_page,
-                    "limit": sizer.limit,
-                    "seen": bounded_seen,
-                },
+        if has_more:
+            cursor_payload: dict[str, Any] = {
+                "offset": next_offset,
+                "page": next_page,
+                "limit": sizer.limit,
+                "seen": bounded_seen,
+                "pass_attempt": pass_attempt,
+                "pass_covered": pass_covered,
+                "pass_expected_total": pass_expected_total,
+            }
+            if pass_attempt > 0:
+                cursor_payload["pass_seen"] = pass_seen_order[-max_cursor_seen:]
+            next_cursor: str | None = json.dumps(
+                cursor_payload,
                 separators=(",", ":"),
             )
-            if has_more
-            else None
-        )
+        elif (
+            pass_expected_total is not None
+            and pass_covered < pass_expected_total
+        ):
+            if pass_attempt < max_recovery_passes:
+                delay = (
+                    BACKOFF_BASE_SECONDS
+                    * (2**min(pass_attempt, 4))
+                    * (0.5 + 0.5 * ctx.rng())
+                )
+                ctx.sleeper(delay)
+                next_cursor = json.dumps(
+                    {
+                        "offset": 0,
+                        "page": 1,
+                        "limit": sizer.limit,
+                        "seen": bounded_seen,
+                        "pass_attempt": pass_attempt + 1,
+                        "pass_covered": 0,
+                        "pass_expected_total": None,
+                        "pass_seen": [],
+                    },
+                    separators=(",", ":"),
+                )
+            else:
+                raise SourceFetchError(
+                    f"Langfuse trace discovery covered {pass_covered} distinct traces/exclusions, "
+                    f"fewer than meta.totalItems={pass_expected_total} after {pass_attempt + 1} pass(es)"
+                )
+        else:
+            next_cursor = None
+
         return DiscoveryPage(
             source_trace_ids=tuple(ordered_ids),
             next_cursor=next_cursor,
@@ -1003,14 +1090,15 @@ class LangfuseImportAdapter:
     ) -> list[dict[str, Any]]:
         """Fetch every observation for `source_trace_id` without window clipping."""
         sizer = _get_page_sizer(ctx, "observations")
-        observations_by_id: dict[str, dict[str, Any]] = {}
         max_retries = int(ctx.source_config.get("max_retries", DEFAULT_MAX_RETRIES))
         max_empty_retries = min(max_retries, 2)
         max_completeness_passes = 1 + min(max_retries, 2)
         max_spans = int(ctx.max_verification_spans)
-        prev_distinct_count = -1
+        prev_pass_ids: frozenset[str] | None = None
 
         for pass_idx in range(max_completeness_passes):
+            # Isolate each full pass so retries never mix observations across snapshots.
+            observations_by_id: dict[str, dict[str, Any]] = {}
             page = 1
             page_start_offset = 0
             visited_requests: set[tuple[int, int]] = set()
@@ -1153,20 +1241,21 @@ class LangfuseImportAdapter:
 
             if (
                 expected_total_items is None
-                or len(observations_by_id) >= expected_total_items
+                or len(observations_by_id) == expected_total_items
             ):
                 return list(observations_by_id.values())
 
+            current_pass_ids = frozenset(observations_by_id.keys())
             if (
-                (pass_idx > 0 and len(observations_by_id) == prev_distinct_count)
+                (prev_pass_ids is not None and current_pass_ids == prev_pass_ids)
                 or pass_idx + 1 >= max_completeness_passes
             ):
                 raise SourceFetchError(
                     f"Langfuse observations pagination for trace {source_trace_id!r} "
-                    f"collected {len(observations_by_id)} distinct observations, fewer than "
+                    f"collected {len(observations_by_id)} distinct observations, mismatching "
                     f"meta.totalItems={expected_total_items}"
                 )
-            prev_distinct_count = len(observations_by_id)
+            prev_pass_ids = current_pass_ids
             delay = (
                 BACKOFF_BASE_SECONDS
                 * (2**min(pass_idx, 4))
@@ -1174,7 +1263,10 @@ class LangfuseImportAdapter:
             )
             ctx.sleeper(delay)
 
-        return list(observations_by_id.values())
+        raise SourceFetchError(
+            f"Langfuse observations pagination for trace {source_trace_id!r} failed to "
+            "produce a complete pass"
+        )
 
     def fetch_and_build_trace(
         self,
@@ -1371,7 +1463,15 @@ class LangfuseImportAdapter:
             mapped_parent_id = parent_mapped_by_obs[obs["id"]]
             if mapped_parent_id:
                 span.parent_span_id = bytes.fromhex(mapped_parent_id)
-            span.name = str(obs.get("name") or "")
+            raw_span_name = str(obs.get("name") or "")
+            span_name_truncated = len(raw_span_name) > MAX_STORED_SPAN_NAME_CHARS
+            if span_name_truncated:
+                span.name = raw_span_name[:MAX_STORED_SPAN_NAME_CHARS]
+                anomalies["span_name_truncated"] = (
+                    anomalies.get("span_name_truncated", 0) + 1
+                )
+            else:
+                span.name = raw_span_name
             span.start_time_unix_nano = start_ns
             span.end_time_unix_nano = end_ns
 
@@ -1379,6 +1479,8 @@ class LangfuseImportAdapter:
                 "langfuse.trace.id": source_trace_id,
                 "langfuse.observation.id": obs["id"],
             }
+            if span_name_truncated:
+                attrs["aivision.import.span_name_truncated"] = True
 
             obs_type = obs.get("type")
             if isinstance(obs_type, str) and obs_type.strip():
