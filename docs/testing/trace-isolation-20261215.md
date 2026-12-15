@@ -4,6 +4,26 @@ The [follow-up to #299](https://github.com/antgroup/ai-vision/issues/299#issueco
 
 The checks used this AI Vision change over `18a93ff5`, [SigNoz fcdc95df](https://github.com/ob-labs/signoz/commit/fcdc95df9d85d0dc56781126281779d0b971d004) over `ca9a9b36`, local macOS arm64 processes and a disposable Linux arm64 seekdb 1.4.0.0 container with 4 GiB of memory. SQL fixtures exercised the Go HTTP handlers, Python provider and worker. The browser used the production frontend build in Chromium, with fixture login, Space, Agent and routing. List and detail responses came from the Django views and the local storage service.
 
+## Review follow-up on confirmed matches and page recovery
+
+The original mixed lease test checked that a long sort value left its neighbors intact. It used an unfiltered list, so it missed a second problem. The worker discarded a confirmed match and tried to prove it again from display metadata. That metadata cannot establish a name or content match.
+
+The follow-up paired the [AI Vision worker](https://github.com/antgroup/ai-vision/commit/c06e5a17603ca3f487237cba298f3b95e73fd06a) with [SigNoz 5b1ab071](https://github.com/ob-labs/signoz/commit/5b1ab0717efae8a78df41d7789d6fb2b43e8fce1). A temporary SQL fixture used nine single-Span Traces. The SDK attribute `langfuse.trace.name` supplied long names because the storage column for Span names allows 512 characters. Eight names matched `xxx`. The fixture included 1,024 repeated characters, a shared prefix, Unicode, a 70 KiB name and oversized tags. Requests went through a Django view with synthetic access, the real worker, HTTP handlers and seekdb.
+
+| Order with page size 1 | Initial pair `c25b8bcb` / `fcdc95df` confirmed / unknown | Revised pair confirmed / unknown |
+| --- | --- | --- |
+| Start time descending | 6 / 2 | 8 / 0 |
+| Name ascending | 2 / 6 | 8 / 0 |
+| Name descending | 2 / 6 | 8 / 0 |
+
+All three orders ran with and without an MCP filter, first without projections and then with three of nine Traces projected. All 12 revised cases returned the same eight IDs across 96 pages, six normal previews and two partial rows per result. All 48 content pages retained valid Span locators. The largest stored key measured 2,047 bytes. Strings longer than 990 UTF-8 bytes sharing that prefix use Trace ID in the requested direction, so later bytes do not determine their order. All eight stored query identities checked differed from the original opt-in identities. The same inputs kept their old identities with partial summaries disabled.
+
+The refresh check used Chromium with a mocked list API. With 10 rows per page, the confirmed count fell from 47 to 35 while page 5 was open. One request fetched page 4 and showed its five remaining rows, preserving both filters and the notice about two unresolved Traces. The two zero-hit states with and without unresolved items triggered no extra page request.
+
+![Recovered last page with the original filters](evidence/trace-isolation-20261215/recovered-last-page.png)
+
+The earlier throughput and large-source measurements below apply to the initial pair. The follow-up targeted correctness and did not repeat the full stress matrix.
+
 ## What the earlier tests missed
 
 [The earlier run](trace-list-capacity-20261211.md) covered large windows and 23.55 MiB of input in one Trace. All its individual Traces fit the background reader. [#301](https://github.com/antgroup/ai-vision/pull/301) removed the ordinary foreground raw-window read. Page size still limits the rows returned. The worker has to account for the entire candidate set before it can calculate filtered counts, order and page membership. A single rejected source used to fail the job before page one. Reducing the page size to one did not help.

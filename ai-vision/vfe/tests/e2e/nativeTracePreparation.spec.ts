@@ -419,6 +419,98 @@ test("partial summaries keep available facets and distinguish uncertain matches 
   await expect(page.getByText(warning)).toHaveCount(0)
 })
 
+test("refreshing past the last confirmed page keeps the filters and recovers once", async ({
+  page,
+}, testInfo) => {
+  const { url, label, rows, requests } = await preparationPage(page, "zh-CN", {
+    navigate: false,
+    query: {
+      env: "prod",
+      query_search_type: "input",
+      query_search_keyword: "fixture",
+    },
+  })
+  let totalItems = 47
+  let incompleteItems = 2
+  await page.route("**/signoz/traces/list", (route) => {
+    const params = route.request().postDataJSON()
+    requests.push(params)
+    const { page: current, limit } = params
+    const result = structuredClone(sample)
+    const remaining = Math.max(0, totalItems - (current - 1) * limit)
+    result.data = result.data.slice(0, Math.min(limit, remaining))
+    Object.assign(result.meta, {
+      page: current,
+      limit,
+      totalItems,
+      totalPages: Math.ceil(totalItems / limit),
+      windowTotalItems: totalItems + incompleteItems,
+      incompleteItems,
+      partialItems: incompleteItems,
+      complete: incompleteItems === 0,
+    })
+    return route.fulfill({ json: { code: 0, data: result } })
+  })
+  const pageLink = (n: number) =>
+    page.getByRole("link", {
+      name: label("common.page").replace("{{page}}", String(n)),
+      exact: true,
+    })
+  const refresh = page.getByRole("button", {
+    name: label("common.refresh"),
+    exact: true,
+  })
+  const noMatches = page.getByText(label("traceLabels.noConfirmedMatches"))
+  await page.goto(url)
+  await page
+    .getByRole("combobox", { name: label("dashboard.selectPageSize") })
+    .click()
+  await page
+    .getByRole("option", {
+      name: label("common.perPage").replace("{{count}}", "10"),
+    })
+    .click()
+  await pageLink(5).click()
+  await expect(rows).toHaveCount(7)
+  const fifth = requests.at(-1)
+  expect(fifth).toMatchObject({
+    page: 5,
+    limit: 10,
+    keyword: "fixture",
+    filters: expect.arrayContaining([
+      { field: "environment", op: "=", value: "prod" },
+    ]),
+  })
+  const start = requests.length
+  totalItems = 35
+  await refresh.click()
+  await expect(rows).toHaveCount(5)
+  await expect(pageLink(4)).toHaveAttribute("aria-current", "page")
+  await expect(noMatches).toHaveCount(0)
+  await expect(
+    page.getByText(
+      label("traceSearch.incompleteTotal").replace("{{count}}", "35")
+    )
+  ).toHaveCount(2)
+  await page.screenshot({
+    path: testInfo.outputPath("recovered-last-page.png"),
+    animations: "disabled",
+  })
+
+  totalItems = 0
+  await refresh.click()
+  await expect(noMatches).toBeVisible()
+  incompleteItems = 0
+  await refresh.click()
+  await expect(
+    page.getByText(label("traceSearch.combinedNoResultsTitle"))
+  ).toBeVisible()
+  await expect(noMatches).toHaveCount(0)
+  await page.clock.fastForward(10_000)
+  const fourth = { ...fifth, page: 4 }
+  expect(requests.slice(start)).toEqual([fifth, fourth, fourth, fourth])
+})
+
 const pollSeconds = [2, 2, 4, 6, 8, ...Array<number>(10).fill(10)]
 type RetryClock = Window & { nextPollScheduled?: boolean }
 

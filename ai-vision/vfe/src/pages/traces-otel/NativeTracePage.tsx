@@ -801,6 +801,7 @@ export default function NativeTracePage({
   const {
     data,
     isLoading: traceQueryLoading,
+    isPlaceholderData: tracePagePlaceholder,
     isError: tracesError,
     error: tracesQueryError,
     failureReason: tracesFailureReason,
@@ -1373,6 +1374,18 @@ export default function NativeTracePage({
     activeMeta.totalItems > 0 &&
     Number.isSafeInteger(activeMeta.totalPages) &&
     activeMeta.totalPages > 0
+  // A refresh can shrink the result set. Only a settled response for the
+  // current selection can move us back to its last confirmed page.
+  if (
+    view === "trace" &&
+    listEnabled &&
+    !tracePagePlaceholder &&
+    tracesResp?.data.length === 0 &&
+    hasPaginationMeta &&
+    page > activeMeta.totalPages
+  ) {
+    setPage(activeMeta.totalPages)
+  }
   const showPagination =
     !thresholdErrors.length &&
     !activeListError &&
@@ -1946,7 +1959,9 @@ export default function NativeTracePage({
                   <Skeleton key={i} className="h-10 w-full" />
                 ))}
               </div>
-            ) : traces.length === 0 && incompleteItems > 0 ? (
+            ) : traces.length === 0 &&
+              meta?.totalItems === 0 &&
+              incompleteItems > 0 ? (
               <div className="flex min-h-72 flex-col items-center justify-center gap-3 px-6 text-center">
                 <Info
                   className="size-6 text-muted-foreground"
