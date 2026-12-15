@@ -176,7 +176,10 @@ also handles trace volume, root errors, P95, token coverage and hourly calls.
 An explicit full-window question on **This page** opens the range and keeps
 the question. Follow-ups reuse the two validated responses. Choose a different
 time span or filters in the list to change the data. Per-model P95 and root
-errors cannot be inferred from the available call counts.
+errors cannot be inferred from the available call counts. Neither aggregate
+view resolves calendar years, distinct model counts or individual calls and
+traces. For example, “Which trace had the highest latency?” returns guidance
+without a chart. Ask about P95 to compare the two windows.
 
 The hourly line shows generation
 and embedding call starts for the current window. The [bucket checks](../../vfe/src/components/traces/assistant/callTrend.ts)
@@ -216,16 +219,20 @@ case and coverage otherwise. The current model list prioritizes missing
 charges, then shows at most five models. The shared
 [cost summary](../../vfe/src/features/model-pricing/CostSummary.tsx) identifies
 reported amounts, estimates, known subtotals and subscription equivalents.
-An unknown charge cannot establish a zero cost.
+An unknown charge cannot establish a zero cost. Known non-USD totals and
+subtotals retain their source currency and bypass USD display conversion.
 
 The [cost conversation](../../vfe/src/components/traces/assistant/costQuestions.ts)
 compares all returned model groups, including those outside the five visible
 rows. Ask “Which model contributed most to the increase?”, “What did it cost
-last period?” or “What if we reduce its current usage by 20%?”. A savings
-scenario scales the measured charge by a whole percentage from 1 to 100
-and assumes unchanged rates and usage mix. The chart compares the baseline
-with the estimate. Missing prices, non-additive measurements and subscription
-equivalents cannot establish savings. Trace and session details support the
+last period?” or “What if we reduce its current usage by 20%?”. For an
+observed change such as “Why did total cost drop by 10%?”, the answer gives
+the measured difference and percentage when available. It does not assume
+the stated drop or infer its cause. An explicit savings scenario scales the
+measured charge by a whole percentage from 1 to 100 and assumes unchanged
+rates and usage mix. The chart compares the baseline with the estimate.
+Missing prices, non-additive measurements and subscription equivalents
+cannot establish savings. Trace and session details support the
 single evidence set only.
 
 Both conversations retain up to 12 turns in memory. Closing the view,

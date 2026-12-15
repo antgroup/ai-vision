@@ -16,12 +16,49 @@ export type AggregateReply = {
 
 // The database read covers only the selected and preceding equal windows.
 // Never silently reinterpret an explicit calendar period as one of them.
-export function outOfRange(question: string, model?: string | null) {
-  const time = model
-    ? question.toLowerCase().replaceAll(model.toLowerCase(), "")
-    : question
-  return /(?:昨|今|明|前)天|昨日|今日|一昨日|(?:这|本|上|下|近|先|今)(?:周|个?月|季度|年|週)|(?:过去|最近|近|直近|過去)\s*[\d一二三四五六七八九十]+\s*(?:天|日|周|週|个月|小时|時間|分钟)|\d{4}[-/.年]\d{1,2}|\d{1,2}月\d{1,2}日|\d{1,2}:\d\d|\b(?:today|yesterday|tomorrow|(?:past|last|this|next|previous)\s+(?:\d+\s+)?(?:minutes?|hours?|days?|weeks?|months?|quarters?|years?))\b/i.test(
-    time
+// Check after masking any matched model ID (IDs can contain release dates).
+export function outOfRange(q: string) {
+  const year =
+    /(?:^|[^a-z0-9])\d{4}(?![a-z0-9]|\s*(?:次|件|条|个|calls?|missing|tokens?|ms|%))/i
+  return (
+    year.test(q) ||
+    /(?:昨|今|明|前)天|昨日|今日|一昨日|(?:去|明|前|昨|来|后)年|(?:这|本|上|下|近|先|今)(?:周|个?月|季度|年|週)|(?:过去|最近|近|直近|過去)\s*[\d一二三四五六七八九十]+\s*(?:天|日|周|週|个月|小时|時間|分钟)|\d{1,2}月\d{1,2}日|\d{1,2}:\d\d|\b(?:today|yesterday|tomorrow|(?:past|last|this|next|previous)\s+(?:\d+\s+)?(?:minutes?|hours?|days?|weeks?|months?|quarters?|years?))\b/i.test(
+      q
+    )
+  )
+}
+
+// Both views have model groups, not a distinct-model count or individual
+// events. Check the requested population before using a previous turn.
+export function unsupportedDimension(q: string) {
+  const countModels =
+    /(?:多少|几)\s*(?:种|个|款|类)?(?:不同的?)?模型(?!调用)|模型(?:总?数|种类|有多少种|有几个)|モデル(?:数|の数|は何(?:種類|個|件))|何(?:種|個|件).*モデル|\b(?:how many|number of|count of)\s+(?:(?:different|distinct|unique)\s+)?(?:models|llms)\b|\b(?:model|llm) count\b/i
+  const individual =
+    /哪一?次模型调用|(?:哪(?:一?[次条个笔]|些)?|每[次条个笔]|单[次条个笔]|按)(?:调用|轨迹|请求|会话)|どの(?:呼び出し|トレース|リクエスト|セッション)|(?:呼び出し|トレース|リクエスト|セッション)(?:別|ごと|あたり)|\b(?:which|what|per|each|by)\s+(?:individual |model )?(?:calls?(?! count)|traces?|requests?|sessions?|spans?)\b/i
+  const calendar =
+    /哪一?[天日周月]|每天|按[天日周月]|日別|何日|どの日|\b(?:days?|weeks?|months?|daily|weekly|monthly)\b/i
+  const minimum =
+    /最[少低安小]|最も(?:少な|安)|\b(?:least|lowest|minimum|min|fewest|cheapest)\b/i
+  return (
+    countModels.test(q) ||
+    individual.test(q) ||
+    calendar.test(q) ||
+    minimum.test(q)
+  )
+}
+
+export const modelWords = /模型|モデル|\b(?:models?|llms?)\b/i
+export const callWords = /调用|呼び出|\bcalls?\b/i
+export const superlative =
+  /最[多贵高大快慢长]|最も|\b(?:most|top|highest|largest|maximum|max|greatest|longest|busiest)\b/i
+
+export function byModel(q: string) {
+  return (
+    modelWords.test(q) &&
+    (superlative.test(q) ||
+      /哪(?:个|些)模型|(?:[各每]个?|按|分)模型|排行|排名|分布|モデル別|どのモデル|大きいモデル|各モデル|\b(?:(?:which|each|by|across|per)\s+(?:models?|llms?)|rank\w*|breakdown)\b/i.test(
+        q
+      ))
   )
 }
 

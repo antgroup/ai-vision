@@ -212,3 +212,68 @@ test("localized insight prompts and reply suggestions can all be asked again", a
     }
   }
 })
+
+test("calendar years never reuse a window or a previous metric", async () => {
+  const { ask } = chat(await analyze())
+  const previous = ask("错误率是多少？")
+  for (const q of [
+    "2025年错误率是多少？",
+    "去年错误率是多少？",
+    "前年呢？",
+    "明年呢？",
+    "昨年のエラー率は？",
+    "一昨年は？",
+    "来年のエラー率は？",
+    "What was the error rate in 2025?",
+    "2025?",
+    "next year?",
+    "api/test-2026-10-17 在 2025 年调用了多少次？",
+  ]) {
+    const reply = ask(q, previous)
+    assert.equal(reply.supported, false, q)
+    assert.equal(reply.chart, undefined, q)
+  }
+  assert.deepEqual(points(ask("api/test-2026-10-17 调用次数？")), [50, 50])
+  assert.equal(ask("2025 次调用未上报 Token，覆盖率是多少？").topic, "tokens")
+})
+
+test("only group model calls, never substitute a percentile or a ranking for a different population", async () => {
+  const { ask } = chat(await analyze())
+  const previous = ask("Which model had the most calls?")
+  for (const q of [
+    "How many models were used?",
+    "Number of distinct models?",
+    "用了多少种模型？",
+    "モデル数はいくつ？",
+    "Which trace had the highest latency?",
+    "What was the maximum latency?",
+    "Which day had the most model calls?",
+    "Which traces had errors?",
+    "How many calls failed?",
+    "哪条轨迹 Token 最多？",
+    "どのトレースの所要時間が最も長い？",
+    "Which model?",
+    "Which had the most calls?",
+    "Which model had the fewest calls?",
+  ]) {
+    const reply = ask(q, previous)
+    assert.equal(reply.supported, false, q)
+    assert.equal(reply.chart, undefined, q)
+  }
+  assert.deepEqual(points(ask("有多少模型调用？")), [160, 240])
+  assert.deepEqual(points(ask("How many model calls were there?")), [160, 240])
+  assert.deepEqual(
+    points(ask("How many calls did review-pro make?")),
+    [20, 110]
+  )
+  for (const q of [
+    "各个模型分别被调用了多少次？",
+    "哪个模型用得最多？",
+    "Which model was used the most?",
+    "Which model was called most often?",
+    "どのモデルの呼び出しが最も多い？",
+  ])
+    assert.deepEqual(points(ask(q)), [110, 80, 50], q)
+  assert.equal(ask("Which hour had the most model calls?").topic, "trend")
+  assert.equal(ask("How many traces failed?").topic, "errorCount")
+})

@@ -1,16 +1,17 @@
 import { asksForLatency, errorTerms } from "./analysis.ts"
 import {
+  byModel,
+  callWords,
   modelMention,
+  modelWords,
   outOfRange,
+  superlative,
+  unsupportedDimension,
   type AggregateReply,
   type Translate,
 } from "./aggregateTypes.ts"
 import type { WindowAnalysis } from "./windowAnalysis.ts"
 
-const modelWords = /模型|モデル|\b(?:models?|llms?)\b/i
-const callWords = /调用|呼び出|\bcalls?\b/i
-const rankWords =
-  /哪个|哪些|各|按模型|排名|排行|最多|最大|分布|最も|モデル別|モデルは|\b(?:which|rank\w*|most|top|across|by|per|each|split)\b/i
 const hourly =
   /小时|时序|趋势|高峰|峰值|ピーク|時間帯|時間別|推移|hour|trend|peak/i
 const increase =
@@ -36,9 +37,12 @@ function intent(q: string, prior: AggregateReply | undefined, named?: string) {
   const tokens = /tokens?|令牌|トークン|覆盖率|記録率|coverage/i.test(q)
   const target = !!named || (!!prior?.model && pronoun.test(q))
   const group = modelWords.test(q)
+  const calls = callWords.test(q)
+  const ranked = byModel(q)
   if (Number(errors) + Number(latency) + Number(tokens) > 1) return "limited"
   if (errors || latency || tokens) {
-    const allCalls = tokens && callWords.test(q) && !rankWords.test(q)
+    const allCalls = tokens && calls && !ranked
+    if (superlative.test(q) || (calls && !tokens)) return "limited"
     if (target || (group && !allCalls) || hourly.test(q)) return "breakdown"
     if (errors)
       return !/率|rate|%/i.test(q) &&
@@ -50,9 +54,17 @@ function intent(q: string, prior: AggregateReply | undefined, named?: string) {
   }
   if (hourly.test(q))
     return target || /轨迹|トレース|trace/i.test(q) ? "breakdown" : "trend"
+  if (
+    ranked &&
+    (calls ||
+      (superlative.test(q) &&
+        /使用|用得|利用|\b(?:used|called|busiest)\b/i.test(q)))
+  )
+    return "models"
+  if (superlative.test(q) || ranked) return "limited"
   if (target) return "model"
-  if (group && (rankWords.test(q) || !callWords.test(q))) return "models"
-  if (callWords.test(q)) return "calls"
+  if (calls) return "calls"
+  if (group) return "limited"
   if (/轨迹|トレース|trace|volume/i.test(q)) return "volume"
   if (!prior?.supported) return "limited"
   if (change.test(q) || increase.test(q) || decrease.test(q) || why.test(q))
@@ -104,15 +116,11 @@ export function answerWindow(
     supported: false,
     followUps: [suggest("errors"), tr("most")],
   })
-  if (
-    outOfRange(question, named) ||
-    /按天|按周|每天|日別|daily|weekly|每分钟|minute|当前页|本页|this page/i.test(
-      q
-    )
-  )
+  if (outOfRange(q) || /每分钟|minute|当前页|本页|this page/i.test(q))
     return fallback("scope")
   if (
-    /工具|技能|费用|成本|价格|按用户|会话|最慢|最少|最低|平均|中位|成功率|输入|输出|ツール|スキル|費用|料金|入力|出力|\b(?:tools?|skills?|costs?|price|sessions?|users?|mean|average|median|slowest|fewest|lowest|success|input|output)\b|p(?!95)\d{2}/i.test(
+    unsupportedDimension(q) ||
+    /工具|技能|费用|成本|价格|按用户|会话|最慢|平均|中位|成功率|输入|输出|ツール|スキル|費用|料金|入力|出力|\b(?:tools?|skills?|costs?|price|sessions?|users?|mean|average|median|slowest|success|input|output)\b|p(?!95)\d{2}/i.test(
       q
     )
   )

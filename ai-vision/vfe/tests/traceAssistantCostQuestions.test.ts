@@ -242,3 +242,115 @@ test("trace and session answers cannot borrow a window or a model breakdown", as
     assert.equal(ask("哪个模型最贵？").supported, false)
   }
 })
+
+test("explicit calendar years and unsupported dimensions never inherit a model or chart", async () => {
+  const { ask } = await conversation(await windowCosts(), "en-US")
+  const rank = ask("Which model cost the most?")
+  for (const q of [
+    "2025年费用是多少？",
+    "What was the cost in 2025?",
+    "去年费用是多少？",
+    "一昨年の費用は？",
+    "Which call cost the most?",
+    "Which trace cost the most?",
+    "Which day had the most cost?",
+    "哪次调用最贵？",
+    "哪天费用最高？",
+    "どの呼び出しの費用が最も高い？",
+    "How many models were used?",
+    "有几个模型？",
+    "モデルは何種類？",
+    "Which model had the most calls?",
+    "Which model had the highest usage?",
+    "Which model cost the most per request?",
+    "Which cost the most?",
+    "Which model?",
+    "Which model cost the least?",
+    "哪次模型调用最贵？",
+  ]) {
+    const reply = ask(q, rank)
+    assert.equal(reply.supported, false, q)
+    assert.equal(reply.chart, undefined, q)
+  }
+  assert.equal(ask("How much did we spend on all models?", rank).topic, "total")
+  for (const q of [
+    "Show spending by model",
+    "各个模型花费多少？",
+    "每个模型的费用？",
+  ])
+    assert.equal(ask(q).model, "base-0", q)
+  for (const q of [
+    "模型调用总费用是多少？",
+    "How much did our model calls cost?",
+    "モデル呼び出しの合計費用は？",
+  ])
+    assert.match(ask(q).text, /USD 52\.88/, q)
+})
+
+test("observed drops use the measured change even when the premise is wrong", async () => {
+  const { ask } = await conversation(await windowCosts(), "en-US")
+  for (const q of [
+    "Why did total cost drop by 10%?",
+    "Total spend decreased 10%?",
+    "总费用为什么下降了10%？",
+    "総費用はなぜ10％減少した？",
+    "Why did we cut costs by 10%?",
+  ]) {
+    const reply = ask(q)
+    assert.equal(reply.topic, "change", q)
+    assert.match(reply.text, /\+USD 1\.44.*\+2\.80%/, q)
+    assert.deepEqual(
+      reply.chart?.rows.map((r) => r.value),
+      [51.44, 52.88],
+      q
+    )
+  }
+  for (const q of [
+    "What if usage drops by 10%?",
+    "Cut usage by 10%",
+    "用量减少 10% 能省多少？",
+    "利用量を10％削減すると？",
+  ]) {
+    assert.equal(ask(q).topic, "savings", q)
+  }
+})
+
+test("native amounts bypass USD conversion while comparisons require comparable totals", async () => {
+  for (const unknown of [0, 1]) {
+    const { costCoverage, cost } = usage("123", 2, unknown)
+    const result = await analyzeCosts(
+      {
+        kind: "trace",
+        evidence: {
+          coverage: { ...costCoverage, currency: "JPY" },
+          total: cost.total,
+        },
+      },
+      new AbortController().signal,
+      () => assert.fail()
+    )
+    const { ask, t } = await conversation(result, "en-US")
+    const answer = answerCost(
+      result,
+      "How much did we spend in total?",
+      undefined,
+      t,
+      "en-US",
+      () => assert.fail("non-USD conversion")
+    )
+    assert.equal(answer.supported, !unknown)
+    assert.match(answer.text, /JPY 123/)
+    assert.doesNotMatch(answer.text, /USD/)
+    assert.equal(answer.chart, undefined)
+    assert.equal(ask("How much did this trace cost?").supported, !unknown)
+    assert.equal(ask("How much did this session cost?").supported, false)
+  }
+  const mixed = await windowCosts()
+  mixed.periods[1].coverage.currency = "JPY"
+  const { ask } = await conversation(mixed)
+  assert.match(ask("总费用是多少？").text, /JPY 52.88/)
+  for (const q of ["费用变化多少？", "哪个模型最贵？"]) {
+    assert.equal(ask(q).supported, false, q)
+    assert.equal(ask(q).chart, undefined, q)
+  }
+})

@@ -343,6 +343,17 @@ test("a routed cost question survives retry and fresh prices replace the entire 
     .click()
   await expect(result).toContainText("USD +1.25")
   await expect(turns).toHaveCount(0)
+  await ask("Which call cost the most?")
+  await expect(answer).toContainText(
+    uiText("en-US", "traceAssistant.costQA.unsupported")
+  )
+  await expect(latest.locator("canvas")).toHaveCount(0)
+  await ask("Why did total cost drop by 10%?")
+  await expect(answer).toContainText("+100.00%")
+  await expect(answer).toContainText(
+    uiText("en-US", "traceAssistant.rangeQA.noCause")
+  )
+  await expect(latest.locator("canvas")).toBeVisible()
   await ask("Which model contributed the most to the cost increase?")
   await expect(answer).toContainText(model)
   await expect(answer).toContainText("1.25")

@@ -4,8 +4,12 @@ import {
 } from "../../../features/model-pricing/currency.ts"
 import { pricingFailureReasons } from "../../../features/model-pricing/presentation.ts"
 import {
+  byModel,
+  callWords,
   modelMention,
   outOfRange,
+  superlative,
+  unsupportedDimension,
   type AggregateReply,
   type Translate,
 } from "./aggregateTypes.ts"
@@ -22,7 +26,8 @@ const current =
   /本期|当前|这(?:个|一)?时段|今期|今回|現在|\b(current|now|this)\b/i
 const change =
   /增长|增[量加幅]|[环相对]比|变[化动]|涨|降[低幅]|比较|对比|比上|比前|相差|多了|差[额异]|変化|増|前期比|比較|差額|変わ|変動|chang|increas|grew|growth|rise|rose|more than|compar|differe|versus|\bvs\b/i
-const down = /降|减少|节约了|少了|減少|下が|decreas|drop|declin|fell|less than/i
+const down =
+  /降|减少|节约了|少了|削減|減少|下が|decreas|drop|declin|fell|less than|\b(?:cut|reduced)\b/i
 const refers =
   /它|该模型|这个模型|那个模型|其中|该项|これ|それ|そのモデル|\b(it|its|that model|this model|that one)\b/i
 const why =
@@ -30,22 +35,32 @@ const why =
 const coverage = /覆盖|已知|计价率|判明|カバー|coverage|known costs/i
 const gaps =
   /[缺漏]|未知|[没未][^。！？?]{0,16}[价費]|定价|配置|不明|未設定|未計上|unpriced|unknown|un[- ]?priced|missing|no pric|not priced/i
-const rank =
-  /[哪各按]个?模型|哪些模型|分模型|排行|排名|最多|最大|最贵|最高|大头|最も|モデル別|どのモデル|高いモデル|最大のモデル|models\b|by model|which model|expensive|most|highest|\brank|breakdown|\btop\b/i
-const cut =
-  /节省|省多少|节约|如果|假[设如]|削减|缩减|砍|削減|節約|\b(save|saved|savings|cut|if|reduce)\b/i
+const scenario =
+  /如果|假[设如]|能省|可[以能]?节省|すると|したら|すれば|場合|もし|節約でき|\b(?:if|could save|would save|(?:could|would|can) we save)\b|^(?:cut|reduce|estimate savings)\b/i
 const spend =
-  /费用|多少钱|开销|花[了费]|账单|成本|总额|費用|いくら|料金|コスト|課金|cost|spend|spent|price|bill|how much/i
+  /最贵|费用|多少钱|开销|花[了费]|账单|成本|总额|費用|いくら|料金|コスト|課金|expensive|cost|spend|spent|price|bill|how much/i
 
-function intent(q: string, previous?: AggregateReply) {
-  if (cut.test(q) || (down.test(q) && q.includes("%"))) return "savings"
+function intent(q: string, ranked: boolean, previous?: AggregateReply) {
+  if (scenario.test(q)) return "savings"
   if (gaps.test(q)) return "gaps"
   if (coverage.test(q)) return "coverage"
+  const allCalls =
+    /(?:模型|所有|全部)调用|モデル呼び出し|\b(?:all|model) calls\b/i.test(q)
+  if (
+    (callWords.test(q) && (!allCalls || ranked || !spend.test(q))) ||
+    /用量|利用量|使用量|\b(?:usage|tokens?)\b/i.test(q) ||
+    (ranked && !spend.test(q) && !why.test(q) && !change.test(q))
+  )
+    return "unsupported"
+  // A percentage in a historical question is a premise to check against
+  // the measured totals, never a requested reduction.
+  if (q.includes("%") && !ranked && (change.test(q) || down.test(q)))
+    return "change"
   if (why.test(q) && !change.test(q) && previous?.topic === "gaps")
     return "gaps"
   if (why.test(q)) return "drivers"
-  if (change.test(q) || down.test(q)) return rank.test(q) ? "drivers" : "change"
-  if (rank.test(q)) return "rank"
+  if (change.test(q) || down.test(q)) return ranked ? "drivers" : "change"
+  if (ranked) return "rank"
   if (spend.test(q)) return "total"
   if (prior.test(q) || current.test(q) || refers.test(q)) {
     if (
@@ -121,16 +136,22 @@ export function answerCost(
 ): AggregateReply {
   const tr = (key: string, options?: Record<string, unknown>) =>
     t("traceAssistant.costQA." + key, options)
-  const money = (amount: string) => {
+  const money = (amount: string, currency = "USD") => {
+    if (currency !== "USD") return currency + " " + amount
     const shown = format(amount)
     return shown.amount === null
       ? "USD " + amount
       : shown.currency + " " + shown.amount
   }
-  const amountRow = (label: string, amount: string, i: number): Datum => ({
+  const amountRow = (
+    label: string,
+    amount: string,
+    i: number,
+    currency = "USD"
+  ): Datum => ({
     label,
     value: Number(amount),
-    display: money(amount),
+    display: money(amount, currency),
     tick: String(i + 1),
   })
   const { periods } = result
@@ -142,21 +163,30 @@ export function answerCost(
       ? question.toLowerCase().replaceAll(mentioned.toLowerCase(), " ")
       : question
   ).replaceAll("％", "%")
-  const topic = intent(q, previous) ?? (mentioned ? "total" : "unsupported")
   const refuse = (key: string): AggregateReply => ({
-    topic,
+    topic: "unsupported",
     supported: false,
     text: tr(key),
     followUps: [tr("askTotal"), tr("askCoverage")],
   })
+  const ranked = byModel(q)
+  if (outOfRange(q))
+    return window
+      ? { ...refuse("unsupported"), text: t("traceAssistant.rangeQA.scope") }
+      : refuse("unsupported")
   if (
-    outOfRange(question, mentioned) ||
-    topic === "unsupported" ||
-    (topic !== "coverage" && /占比|割合/.test(q)) ||
-    /当前页|本页|每[个次日小时]|按[天日周小时用户]|增幅最大|本ページ|this page|per trace|per session|budget|share of|输入|输出|平均|单价|预测|耗时|失败|错误|趋势|最[少低]|エラー|推移|単価|平均|時間別|cheapest|lowest|trend|average|daily|hourly|per (call|token|user)|by (user|day|hour)|latency|error|failed|forecast|input|output/i.test(
+    unsupportedDimension(q) ||
+    (result.kind !== "trace" && /轨迹|トレース|\btraces?\b/i.test(q)) ||
+    (result.kind !== "session" && /会话|セッション|\bsessions?\b/i.test(q)) ||
+    (superlative.test(q) && !ranked) ||
+    /当前页|本页|每[次日小时]|按[小时用户]|增幅最大|本ページ|this page|budget|share of|输入|输出|平均|单价|预测|耗时|失败|错误|趋势|エラー|推移|単価|平均|時間別|trend|average|hours?|per (token|user)|by user|latency|error|failed|forecast|input|output/i.test(
       q
     )
   )
+    return refuse("unsupported")
+  const topic =
+    intent(q, ranked, previous) ?? (mentioned ? "total" : "unsupported")
+  if (topic === "unsupported" || (topic !== "coverage" && /占比|割合/.test(q)))
     return refuse("unsupported")
   if (
     mentioned === null ||
@@ -170,10 +200,10 @@ export function answerCost(
   const inherit =
     refers.test(q) ||
     (!overall &&
-      !rank.test(q) &&
+      !ranked &&
       (compare || topic === "savings" || prior.test(q) || current.test(q)))
   let model = mentioned ?? (inherit ? previous?.model : undefined)
-  if (!window && (compare || prior.test(q) || rank.test(q) || model))
+  if (!window && (compare || prior.test(q) || ranked || model))
     return refuse("scope")
   const period =
     !compare &&
@@ -183,7 +213,7 @@ export function answerCost(
       : "current"
   const index = period === "previous" ? 0 : periods.length - 1
   const selected = periods[index]
-  if (topic === "savings" && rank.test(q) && !model && !overall) {
+  if (topic === "savings" && ranked && !model && !overall) {
     if (!comparable(selected)) return refuse("incomplete")
     const first = selected.models[0]
     if (
@@ -221,12 +251,7 @@ export function answerCost(
   if (!selected.coverage.additive || !c.additive)
     return { ...refuse("incomplete"), text: t("traceAssistant.cost.overlap") }
 
-  if (
-    topic === "coverage" ||
-    topic === "gaps" ||
-    total === null ||
-    c.currency !== "USD"
-  ) {
+  if (topic === "coverage" || topic === "gaps" || total === null) {
     const percent = (value: number) =>
       value.toLocaleString(locale, { maximumFractionDigits: 2 }) + "%"
     const sentences = [
@@ -242,10 +267,10 @@ export function answerCost(
       reply.supported = false
       sentences.push(tr("incomplete"))
     }
-    if (total === null || c.currency !== "USD") {
+    if (total === null) {
       sentences.push(
-        c.knownCostCalls && c.knownSubtotal && c.currency === "USD"
-          ? tr("subtotal", { amount: money(c.knownSubtotal) })
+        c.knownCostCalls && c.knownSubtotal
+          ? tr("subtotal", { amount: money(c.knownSubtotal, c.currency) })
           : tr("unknown")
       )
       const reasons = pricingFailureReasons(c.unknownReasons)
@@ -337,13 +362,16 @@ export function answerCost(
     reply.text = tr("savings", {
       name,
       scope,
-      amount: money(total),
-      saved: money(saved),
+      amount: money(total, c.currency),
+      saved: money(saved, c.currency),
       percent,
     })
     reply.chart = chart(
       tr("estimate", { percent }),
-      [amountRow(tr("before"), total, 0), amountRow(tr("after"), after, 1)],
+      [
+        amountRow(tr("before"), total, 0, c.currency),
+        amountRow(tr("after"), after, 1, c.currency),
+      ],
       1
     )
     return reply
@@ -388,7 +416,7 @@ export function answerCost(
       1
     )
   } else {
-    reply.text = tr("total", { scope, name, amount: money(total) })
+    reply.text = tr("total", { scope, name, amount: money(total, c.currency) })
     const [before, after] = periods.map(price)
     const delta =
       before && after && periods.every((p) => p.coverage.additive)
@@ -423,6 +451,8 @@ export function answerCost(
           }) +
           " " +
           (left ? tr("changePct", { percent }) : tr("noBase"))
+        if (topic === "change" && why.test(q))
+          reply.text += " " + t("traceAssistant.rangeQA.noCause")
         if (topic === "drivers")
           reply.text +=
             " " +

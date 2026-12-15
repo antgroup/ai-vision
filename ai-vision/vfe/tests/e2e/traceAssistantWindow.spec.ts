@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
-import { mcpPage, prepare } from "./traceLabs.fixtures"
+import { mcpPage, prepare, uiText } from "./traceLabs.fixtures"
 
 const from = "2026-10-16T00:00:00Z"
 const to = "2026-10-16T01:00:00Z"
@@ -328,7 +328,10 @@ test("typed full-window questions retain the metric and the model across turns",
     path: info.outputPath("range-follow-up.png"),
     animations: "disabled",
   })
-  await ask("昨天呢？")
+  await ask("2025年错误率是多少？")
+  await expect(answer).toContainText(
+    uiText("zh-CN", "traceAssistant.rangeQA.scope")
+  )
   await expect(latest.locator("canvas")).toHaveCount(0)
   await expect.poll(() => reports().length).toBe(6)
   expect(reports().at(-1)?.body).toMatchObject({
@@ -338,7 +341,7 @@ test("typed full-window questions retain the metric and the model across turns",
     attached: false,
   })
   expect(JSON.stringify(reports())).not.toMatch(
-    /完整时段|production|vendor|昨天/
+    /完整时段|production|vendor|2025年/
   )
   await panel.getByTestId("page-scope").click()
   await expect(turns).toHaveCount(0)
