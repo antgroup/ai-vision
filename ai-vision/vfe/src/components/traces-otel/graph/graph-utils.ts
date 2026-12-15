@@ -17,6 +17,7 @@ export interface GraphNode {
   id: string
   type: string
   name: string
+  contentUnavailableReason?: OTelSpan["contentUnavailableReason"]
   operation?: ReturnType<typeof getModelSpanPresentation>["operation"]
   labelKey?: ReturnType<typeof getModelSpanPresentation>["labelKey"]
   model?: string | null
@@ -90,6 +91,7 @@ export function spansToGraph(spans: OTelSpan[]): {
       id: s.span_id,
       type: decisions.length ? "Decision" : GRAPH_TYPE_LABELS[kind ?? "span"],
       name: s.name,
+      contentUnavailableReason: s.contentUnavailableReason,
       operation: presentation?.operation ?? null,
       labelKey: presentation?.labelKey ?? null,
       model: presentation?.model ?? null,

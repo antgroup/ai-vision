@@ -61,7 +61,12 @@ import {
 } from "@/components/traces/shared/traceContentIcons"
 import { cn } from "@/lib/utils"
 import { getNativeSpanScene, type NativeSpanSearchMatch } from "./spanSearch"
-import { ErrorBadge, ModelBadge, TraceBadge } from "./shared/TraceBadge"
+import {
+  ErrorBadge,
+  ModelBadge,
+  SpanContentLimitBadge,
+  TraceBadge,
+} from "./shared/TraceBadge"
 import { getModelSpanPresentation } from "@/components/traces/shared/modelSpanPresentation"
 import { resolveSpanKind } from "./spanKind"
 import { resolveModelCallRole } from "./spanModelContext"
@@ -928,6 +933,8 @@ export function SpanTree({
                         </TraceBadge>
                       )}
                       {isError && <ErrorBadge />}
+                      {span?.contentUnavailableReason ===
+                        "span_payload_limit" && <SpanContentLimitBadge />}
                       {isFilterContext && (
                         <span className="shrink-0 text-[10px] text-muted-foreground">
                           {t("nativeSpanFilters.context")}

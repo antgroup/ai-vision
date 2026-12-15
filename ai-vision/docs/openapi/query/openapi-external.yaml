@@ -344,6 +344,9 @@ paths:
         In native automatic mode, ordinary pages contain summaries and bounded
         IO previews. Use Trace detail for full content. Explicit `?io=true`
         adds a separate IO read for up to 50 items after the page is ready.
+        Both IO and usage enrichment skip rows marked summaryPartial.
+        If meta.complete is false, pagination and totalItems cover only
+        confirmed matches. Even an empty page may have unresolved candidates.
 
         When the index cannot answer a search, the service may prepare it in
         the background. On HTTP 503 with code 3039, wait at least Retry-After
@@ -1276,15 +1279,26 @@ components:
           type: string
         span_id:
           type: string
+          nullable: true
         parent_span_id:
           type: string
           nullable: true
         name:
           type: string
+          nullable: true
         kind:
           type: integer
+          nullable: true
         status_code:
+          oneOf:
+            - { type: integer, nullable: true }
+            - { type: string }
+        summaryPartial:
+          type: boolean
+          description: Only verified metadata and optional display hints are available. No IO preview, IO enrichment or usage enrichment is returned.
+        summaryReason:
           type: string
+          enum: [source_trace_payload_limit, source_memory_budget, source_span_capacity, summary_row_capacity, sort_key_capacity, content_inspection_limit]
         status_message:
           type: string
           nullable: true
@@ -1306,15 +1320,15 @@ components:
         input:
           type: string
           nullable: true
-          description: Present when ?io=true
+          description: Available with ?io=true for eligible rows
         output:
           type: string
           nullable: true
-          description: Present when ?io=true
+          description: Available with ?io=true for eligible rows
         usage:
           type: object
           nullable: true
-          description: Present when ?usage=true
+          description: Available with ?usage=true for eligible rows
       additionalProperties: true
 
     TraceListResponse:
@@ -1325,7 +1339,23 @@ components:
           items:
             $ref: "#/components/schemas/TraceListItem"
         meta:
-          $ref: "#/components/schemas/PaginationMeta"
+          allOf:
+            - $ref: "#/components/schemas/PaginationMeta"
+            - type: object
+              properties:
+                partialItems:
+                  type: integer
+                  description: Partial candidates in the authorized window before filtering.
+                incompleteItems:
+                  type: integer
+                  description: Candidates with unknown predicate results, excluded from totalItems.
+                complete:
+                  type: boolean
+                  description: Whether all matches were decided, independent of preview and facet availability.
+                unavailableFacets:
+                  type: array
+                  description: Dimensions with at least 500 distinct suggestions. Explicit filters still apply.
+                  items: { type: string, enum: [env, username, scene, tags] }
 
     TraceDetailResponse:
       type: object
