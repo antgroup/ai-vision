@@ -235,6 +235,30 @@ def test_metric_definitions_require_object_items():
         metric_definitions({"metrics": ["quality"]})
 
 
+def _run_attribution(trace, **prompts):
+    from unittest.mock import Mock
+
+    from agentlens.diagnoser.base import execute_with_applicability
+
+    spec = {
+        "prompt": "Review {{trace_id}}",
+        "metrics": [{"name": "quality"}],
+        "classification_enabled": True,
+        **prompts,
+    }
+    metric = {"name": "quality", "verdict": "bad", "reason": "gap", "evidence": {"item": 1}}
+    cause = {"name": "quality", "classification": "missing", "classification_reason": "item 1"}
+    judge = Mock()
+    judge.judge.side_effect = [{"metrics": [metric]}, {"classifications": [cause]}]
+    result = execute_with_applicability(LlmCustomExecutor(spec, judge=judge), trace)
+
+    assert result.verdict is Verdict.BAD
+    assert result.metrics[0].reason == "gap"
+    assert result.metrics[0].evidence == {"item": 1}
+    outcome = result.execution.evidence["classification"]["metrics"]["quality"]
+    return judge.judge.call_args_list, outcome
+
+
 @pytest.mark.parametrize(
     "projection_failed,system,user,expected_input",
     [
@@ -247,42 +271,92 @@ def test_metric_definitions_require_object_items():
 def test_attribution_requires_only_its_own_referenced_inputs(
     projection_failed, system, user, expected_input
 ):
-    from unittest.mock import Mock
-
-    from agentlens.diagnoser.base import execute_with_applicability
-
     trace = _trace(agent_output="final reply")
     if projection_failed:
         trace = trace.with_projection(None, error="invalid serialized messages")
-    spec = {
-        "prompt": "Review {{trace_id}}",
-        "metrics": [{"name": "quality"}],
-        "classification_enabled": True,
-        "classification_system_prompt": system,
-        "classification_user_prompt": user,
-    }
-    metric = {"name": "quality", "verdict": "bad", "reason": "gap", "evidence": {"item": 1}}
-    cause = {"name": "quality", "classification": "missing", "classification_reason": "item 1"}
-    judge = Mock()
-    judge.judge.side_effect = [{"metrics": [metric]}, {"classifications": [cause]}]
-    result = execute_with_applicability(LlmCustomExecutor(spec, judge=judge), trace)
-
-    assert result.verdict is Verdict.BAD
-    assert result.metrics[0].reason == "gap"
-    assert result.metrics[0].evidence == {"item": 1}
-    outcome = result.execution.evidence["classification"]["metrics"]["quality"]
+    calls, outcome = _run_attribution(
+        trace, classification_system_prompt=system, classification_user_prompt=user
+    )
     if expected_input is None:
-        assert judge.judge.call_count == 1
+        assert len(calls) == 1
         assert outcome == {
             "status": "invalid_input",
             "classification": "unknown",
             "classification_reason": None,
         }
     else:
-        assert judge.judge.call_count == 2
-        assert judge.judge.call_args.args[0].startswith(expected_input)
+        assert len(calls) == 2
+        assert calls[1].args[0].startswith(expected_input)
         assert outcome["status"] == "succeeded"
         assert outcome["classification"] == "missing"
+
+
+def test_placeholder_padding_is_ignored_in_both_stages():
+    calls, outcome = _run_attribution(
+        _trace(agent_output="final reply"),
+        prompt="Review {{ agent_output }}!",
+        system_prompt="Judge {{ agent_output }}!",
+        classification_system_prompt="Explain {{ agent_output }}!",
+        classification_user_prompt="Classify {{ agent_output }}!",
+    )
+    assert outcome["status"] == "succeeded"
+    primary, attribution = calls
+    assert primary.args[0].startswith("Review final reply!")
+    assert primary.kwargs["system_prompt"] == "Judge final reply!"
+    assert attribution.args[0].startswith("Classify final reply!")
+    assert attribution.kwargs["system_prompt"] == "Explain final reply!"
+
+
+@pytest.mark.parametrize("placeholder", ["{{trace_id}}", "{{ trace_id }}"])
+def test_raw_system_prompt_survives_failed_projection(placeholder):
+    calls, outcome = _run_attribution(
+        _trace().with_projection(None, error="invalid serialized messages"),
+        system_prompt=f"Judge {placeholder}!",
+        classification_user_prompt="Classify {{ agent_output }}!",
+    )
+    assert len(calls) == 1
+    assert calls[0].kwargs["system_prompt"] == "Judge trace-1!"
+    assert outcome["status"] == "invalid_input"
+
+
+@pytest.mark.parametrize("placeholder", ["{{agent_output}}", "{{final_output}}"])
+@pytest.mark.parametrize("has_answer", [False, True])
+def test_attribution_requires_an_answer_even_when_projection_succeeds(placeholder, has_answer):
+    from agentlens.diagnoser.executors.rule.custom.trial import project_trial_input
+
+    span = {"trace_id": "t", "span_id": "s", "name": "node", "attributes.gen_ai.span.kind": "LLM"}
+    if has_answer:
+        span["attributes.gen_ai.output.messages"] = '[{"role":"assistant","content":"final reply"}]'
+    trace = project_trial_input({"runtime_type": "codex", "trace_id": "t", "spans": [span]})
+    assert trace.projection is not None
+    calls, outcome = _run_attribution(trace, classification_user_prompt=f"Classify {placeholder}!")
+    if has_answer:
+        assert len(calls) == 2
+        assert "final reply" in calls[1].args[0]
+        assert outcome["status"] == "succeeded"
+    else:
+        assert len(calls) == 1
+        assert outcome["status"] == "invalid_input"
+        assert outcome["classification"] == "unknown"
+
+
+def test_attribution_rejects_blank_system_input():
+    calls, outcome = _run_attribution(
+        _trace(agent_output=" \t "),
+        classification_system_prompt="Read {{agent_output}}",
+        classification_user_prompt="Classify {{trace_id}}!",
+    )
+    assert len(calls) == 1
+    assert outcome["status"] == "invalid_input"
+
+
+def test_attribution_accepts_zero_and_false():
+    calls, outcome = _run_attribution(
+        _trace(outcome={"total_latency_ms": 0, "has_error": False}),
+        classification_user_prompt="Check {{ outcome.total_latency_ms }} {{outcome.has_error}}!",
+    )
+    assert outcome["status"] == "succeeded"
+    assert calls[1].args[0].startswith("Check 0 False!")
 
 
 @pytest.mark.parametrize(

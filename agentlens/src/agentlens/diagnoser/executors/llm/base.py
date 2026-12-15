@@ -263,8 +263,10 @@ class LlmMetricExecutor(Executor):
             user = self.spec["classification_user_prompt"]
             variables = _extract_var_names(system) | _extract_var_names(user)
             inputs = _resolve_llm_inputs(trace, variables)
-            if variables - inputs.keys():
-                raise ValueError("Attribution requires unavailable Trace inputs")
+            for variable in variables:
+                value = inputs.get(variable)
+                if value is None or (isinstance(value, str) and not value.strip()):
+                    raise ValueError("Attribution requires unavailable Trace inputs")
             findings = [
                 {"name": item.name, "reason": item.reason, "evidence": item.evidence}
                 for item in bad

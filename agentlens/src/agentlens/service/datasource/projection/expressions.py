@@ -257,7 +257,7 @@ def serialize(value: Any) -> str:
 
 
 def iter_template_expressions(template: str) -> Iterator[tuple[int, int, str]]:
-    """Find non-overlapping, nonempty placeholders on each line in one pass."""
+    """Yield original placeholder offsets and trimmed expressions for lookup and rendering."""
     offset = 0
     for line in template.split("\n"):
         cursor = 0
@@ -266,7 +266,7 @@ def iter_template_expressions(template: str) -> Iterator[tuple[int, int, str]]:
             if end < 0:
                 break
             cursor = end + 2
-            yield offset + start, offset + cursor, line[start + 2 : end]
+            yield offset + start, offset + cursor, line[start + 2 : end].strip()
         offset += len(line) + 1
 
 
@@ -282,10 +282,9 @@ def replace_template_expressions(template: str, replace: Callable[[str], str]) -
 
 def render(template: str, data: Any) -> str:
     def replacer(expression: str) -> str:
-        expr = expression.strip()
-        if expr == "*":
+        if expression == "*":
             return json.dumps(data, ensure_ascii=False, indent=2)
-        segments = parse(expr)
+        segments = parse(expression)
         result = resolve(data, segments)
         return serialize(result)
 
