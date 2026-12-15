@@ -17,7 +17,8 @@ import {
 import { useAgent } from "@/contexts/AgentContext"
 import { useSpace } from "@/contexts/SpaceContext"
 import { api, ApiBusinessError, throwOnApiError } from "@/lib/api"
-import { fetchNativeTraceDetail, nativeApi } from "@/components/traces-otel/api"
+import { fetchNativeTraceDetail } from "@/components/traces-otel/api"
+import { useFirstTraceQuery } from "@/agents/shared/hooks/useFirstTraceQuery"
 
 import {
   buildTraceVerificationReport,
@@ -418,42 +419,25 @@ export function useOnboardingDetection({
     return () => window.clearInterval(timer)
   }, [])
 
-  const traceQuery = useQuery({
-    queryKey: [queryKeyPrefix, "trace-count", spaceId, projectUuid],
-    queryFn: () =>
-      nativeApi
-        .post<{
-          code: number
-          message?: string
-          data: {
-            meta: {
-              totalItems: number
-            }
-          }
-        }>(`/spaces/${spaceId}/signoz/traces/list`, {
-          page: 1,
-          limit: 1,
-          agent_product: product,
-          agent_uuid: projectUuid,
-          from: new Date(detectionStartedAt - 30 * 60 * 1000).toISOString(),
-        })
-        .then(throwOnApiError),
-    enabled: Boolean(spaceId && projectUuid),
-    refetchInterval: (query) =>
-      query.state.data?.data.meta.totalItems ? false : 5_000,
+  const traceQuery = useFirstTraceQuery({
+    queryKeyPrefix: [queryKeyPrefix, "trace-count"],
+    spaceId,
+    product,
+    agentUuid: projectUuid,
+    poll: true,
   })
 
   const refresh = useCallback(async () => {
     if (!spaceId || !projectUuid) return
     setManualRefreshing(true)
     try {
-      await traceQuery.refetch()
+      await traceQuery.refetch({ cancelRefetch: false })
     } finally {
       setManualRefreshing(false)
     }
   }, [projectUuid, spaceId, traceQuery])
 
-  const traceCount = traceQuery.data?.data.meta.totalItems ?? 0
+  const traceCount = traceQuery.data ?? 0
 
   return {
     hasTraces: traceCount > 0,
@@ -461,7 +445,7 @@ export function useOnboardingDetection({
     isListeningTimeout:
       traceCount === 0 && now - detectionStartedAt > 5 * 60 * 1000,
     isRefreshing: manualRefreshing,
-    isError: traceQuery.isError,
+    isError: traceQuery.isError && !traceQuery.isFetching,
     refresh,
   }
 }

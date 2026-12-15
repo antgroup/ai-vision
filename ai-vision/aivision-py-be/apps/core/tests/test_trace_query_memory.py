@@ -251,4 +251,5 @@ class BackgroundProjectionMemoryTests(SimpleTestCase):
             result = project_batch(_SigNozClient({'endpoint': 'https://fixture.invalid'}), space_id='space', prices=[])
         self.assertEqual(result['published'], 2)
         self.assertEqual(published, ['a', 'b'])
-        self.assertEqual(source_reads, ['a', 'b', 'a', 'b'])
+        # Complete and release each paged Trace before reading the next.
+        self.assertEqual(source_reads, ['a', 'b'])

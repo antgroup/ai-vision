@@ -1197,22 +1197,23 @@ function Spotlight({
     )
       target.scrollIntoView({ block: "center", behavior: "instant" })
   }, [target])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const escape = (event: KeyboardEvent) => {
       if (
         event.key !== "Escape" ||
-        (event.target as HTMLElement)?.closest(
-          '[role="listbox"], [role="combobox"]'
-        )
+        (event.target instanceof Element &&
+          event.target.closest('[role="listbox"], [role="combobox"]'))
       )
         return
       event.preventDefault()
       event.stopPropagation()
       onPause()
     }
-    document.addEventListener("keydown", escape, true)
-    return () => document.removeEventListener("keydown", escape, true)
-  }, [onPause])
+    // Pause the guide before a drawer's document capture handler can dismiss it.
+    const ownerWindow = parent.ownerDocument.defaultView
+    ownerWindow?.addEventListener("keydown", escape, true)
+    return () => ownerWindow?.removeEventListener("keydown", escape, true)
+  }, [onPause, parent])
 
   const width = Math.min(344, innerWidth - 24)
   const [height, setHeight] = useState(155)
