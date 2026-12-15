@@ -434,7 +434,23 @@ class LangfuseImportAdapter:
             else payload.get("datasource_id")
         )
         if datasource_id is not None:
-            queryset = queryset.filter(id=datasource_id)
+            if isinstance(datasource_id, bool):
+                raise SourceConnectionError(
+                    SOURCE_CREDENTIALS_INVALID, "Invalid source_datasource_id"
+                )
+            if isinstance(datasource_id, int):
+                parsed_ds_id = datasource_id
+            elif isinstance(datasource_id, str) and datasource_id.strip().isdigit():
+                parsed_ds_id = int(datasource_id.strip())
+            else:
+                raise SourceConnectionError(
+                    SOURCE_CREDENTIALS_INVALID, "Invalid source_datasource_id"
+                )
+            if parsed_ds_id <= 0:
+                raise SourceConnectionError(
+                    SOURCE_CREDENTIALS_INVALID, "Invalid source_datasource_id"
+                )
+            queryset = queryset.filter(id=parsed_ds_id)
 
         for datasource in queryset:
             config = datasource.config if isinstance(datasource.config, Mapping) else {}
@@ -1336,6 +1352,7 @@ class LangfuseImportAdapter:
                                 "conflicting_observation_ids": [conflict, raw_parent],
                             },
                         )
+                    reverse_span_map[mapped_parent] = raw_parent
                     parent_mapped_by_obs[obs_id] = mapped_parent
             else:
                 parent_mapped_by_obs[obs_id] = None

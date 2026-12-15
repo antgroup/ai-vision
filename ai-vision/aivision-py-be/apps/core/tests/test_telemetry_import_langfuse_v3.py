@@ -1903,6 +1903,19 @@ class LangfuseCredentialResolutionDbTests(TestCase):
             self.datasource.config["langfuse_secret_key"], "sk-lf-ds-secret"
         )
 
+        # Invalid source_datasource_id types raise clean SourceConnectionError (never raw ORM ValueError)
+        for bad_ds_id in ("not-an-int", "", True, 0, -5):
+            with self.subTest(bad_ds_id=bad_ds_id):
+                with self.assertRaises(SourceConnectionError) as bad_ctx:
+                    self.adapter.resolve_credentials(
+                        self.space,
+                        {
+                            "use_space_datasource": True,
+                            "source_datasource_id": bad_ds_id,
+                        },
+                    )
+                self.assertEqual(bad_ctx.exception.code, SOURCE_CREDENTIALS_INVALID)
+
         # Disabled datasource fails cleanly without leaking secrets
         self.datasource.enabled = 0
         self.datasource.save(update_fields=["enabled"])
