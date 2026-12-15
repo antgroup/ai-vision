@@ -247,6 +247,7 @@ function loadPanel(family: "traces-lf" | "traces-otel") {
   }
   const wrapper = ({ children }: { children?: unknown }) => children
   const shells = new Proxy({}, { get: () => wrapper })
+  const { load } = nativeUiHarness()
   const modules: Record<string, unknown> = {
     "react-i18next": {
       useTranslation: () => ({
@@ -254,6 +255,7 @@ function loadPanel(family: "traces-lf" | "traces-otel") {
         i18n: { language: "en-US" },
       }),
     },
+    "react-router-dom": { useSearchParams: () => [new URLSearchParams()] },
     "@tanstack/react-query": { useQuery: () => ({ isLoading: false }) },
     "lucide-react": new Proxy({}, { get: () => () => null }),
     "@/lib/api": { api: {} },
@@ -273,7 +275,18 @@ function loadPanel(family: "traces-lf" | "traces-otel") {
     "@/components/ui/input": { Input: () => null },
     "@/components/traces/shared/TraceUserInputSummary": shells,
     "@/components/traces/shared/TraceMediaSummary": shells,
-    "@/features/model-pricing/ReportedCost": nativeUiHarness().load(
+    "@/agents/traces/traceContentFilter": load(
+      "agents/traces/traceContentFilter.ts"
+    ),
+    "@/components/traces-otel/TraceContentIndex": shells,
+    "@/components/traces-otel/traceContentIndexData": load(
+      "components/traces-otel/traceContentIndexData.ts"
+    ),
+    "@/components/traces-otel/traceContent": load(
+      "components/traces-otel/traceContent.ts"
+    ),
+    "@/components/traces-otel/spanIO": load("components/traces-otel/spanIO.ts"),
+    "@/features/model-pricing/ReportedCost": load(
       "features/model-pricing/ReportedCost.tsx"
     ),
     "@/components/traces/shared/ObservationTraceProcess": {

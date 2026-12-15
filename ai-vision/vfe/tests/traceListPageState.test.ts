@@ -300,6 +300,37 @@ test("Business Native traces preserve UNSET status while applying valid numeric 
   )
 })
 
+test("Native list and lazy facet queries share the same content selection", async () => {
+  const h = setup({
+    url: "env=prod&content_types=html,mcp&content_mode=any&content_direction=output",
+  })
+  const initial = filters(h.render())
+  const listKey = h.query().queryKey
+  const facetKey = h.facetQuery().queryKey
+  assert.equal(h.facetQuery().enabled, false)
+  const username = initial.props.usernameOptions as {
+    onOpenChange: (open: boolean) => void
+  }
+  username.onOpenChange(true)
+  h.render()
+  assert.equal(h.facetQuery().enabled, true)
+  await h.query().queryFn({})
+  await h.facetQuery().queryFn({})
+  assert.equal(h.requests.length, 2)
+  for (const request of h.requests) {
+    assert.equal(request.content_types, "html,mcp")
+    assert.equal(request.content_mode, "any")
+    assert.equal(request.content_direction, "output")
+  }
+  h.navigate(
+    "env=prod&content_types=html,mcp&content_mode=any&content_direction=input"
+  )
+  h.render()
+  assert.notDeepEqual(h.query().queryKey, listKey)
+  assert.notDeepEqual(h.facetQuery().queryKey, facetKey)
+  assert.equal(h.facetQuery().enabled, false)
+})
+
 test("restored unsafe server thresholds remain visible in the URL and block list and facet requests", async () => {
   for (const [key, value, session] of [
     ["min_duration_ms", "0", false],

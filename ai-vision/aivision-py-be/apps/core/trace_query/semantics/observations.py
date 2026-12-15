@@ -110,7 +110,7 @@ def _metadata(attrs, prefix):
     return result
 
 
-def io_attribute(attrs, field):
+def io_attribute(attrs, field, *, preserve_null_tool=False):
     """Name the actual IO source, sharing precedence with its value projection."""
     standard = f"gen_ai.{field}.messages"
     sources = _json(attrs.get("aivision.normalization.sources"))
@@ -119,18 +119,15 @@ def io_attribute(attrs, field):
     # value still carries arbitrary structured payloads. Explicit OTel wins.
     if standard in attrs and standard not in sources:
         return standard
+    tool_key = "gen_ai.tool.call.arguments" if field == "input" else "gen_ai.tool.call.result"
     return next(
         (key for key in (
             f"langfuse.observation.{field}",
             f"{field}.value",
             standard,
-            (
-                "gen_ai.tool.call.arguments"
-                if field == "input"
-                else "gen_ai.tool.call.result"
-            ),
+            tool_key,
             f"aivision.request.{field}",
-        ) if attrs.get(key) is not None),
+        ) if attrs.get(key) is not None or (preserve_null_tool and key == tool_key and key in attrs)),
         None,
     )
 
@@ -139,7 +136,31 @@ def _io(attrs, field):
     return _json(attrs.get(io_attribute(attrs, field)))
 
 
-def project_observation(span, *, project_id, trace_id=None, prices=None):
+def reported_observation_kinds(attrs, *, fallback_kind=None):
+    """Return the resolved and SDK compatibility kinds before usage promotion."""
+    compatibility_kind = _first(
+        attrs,
+        "langfuse.observation.type",
+        "gen_ai.span.kind",
+        "openinference.span.kind",
+        default=fallback_kind,
+    )
+    operation = attrs.get("gen_ai.operation.name")
+    sources = _json(attrs.get("aivision.normalization.sources"))
+    explicit_operation = (
+        operation
+        if not isinstance(sources, dict) or "gen_ai.operation.name" not in sources
+        else None
+    )
+    compatibility_kind = str(compatibility_kind).upper() if compatibility_kind else None
+    resolved_kind = _OPERATIONS.get(explicit_operation) or (
+        compatibility_kind or _OPERATIONS.get(operation, "SPAN")
+    )
+    return resolved_kind, compatibility_kind
+
+
+def observation_source(span):
+    """Resolve recorded attributes in the same order for projection and filtering."""
     payload = span.get("payload") or {}
     if isinstance(payload, str):
         payload = _json(payload)
@@ -154,18 +175,36 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
             if key.startswith("attributes.")
         }
     )
-    resource = merged.get("resource") or {}
+    return merged, attrs
+
+
+def span_resource(span):
+    """Read the envelope used for Space and Agent authorization."""
+    resource = span.get("resource") or {}
     resource = (
         dict(resource.get("attributes", resource)) if isinstance(resource, dict) else {}
     )
-    resource.update(merged.get("resource_attributes") or {})
+    resource.update(span.get("resource_attributes") or {})
     resource.update(
         {
             key[len("resource.attributes.") :]: value
-            for key, value in merged.items()
+            for key, value in span.items()
             if key.startswith("resource.attributes.")
         }
     )
+    return resource
+
+
+def project_observation(span, *, project_id, trace_id=None, prices=None):
+    merged, attrs = observation_source(span)
+    resource = span_resource(merged)
+    if span.get("payload"):
+        # A nested payload can supply extra display metadata. It cannot
+        # override either scope stamp when a flattened alias is present.
+        stamps = span_resource(span)
+        for key in ("aivision.space.id", "aivision.agent.id"):
+            if key in stamps:
+                resource[key] = stamps[key]
     start = _first(merged, "start_time_unix_nano", "startTime", "startTimeUnixNano")
     end = _first(merged, "end_time_unix_nano", "endTime", "endTimeUnixNano")
     start_ns, end_ns = timestamp_ns(start), timestamp_ns(end)
@@ -176,24 +215,7 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
         raise ValueError("Observation id is missing")
     parent = _first(merged, "parent_span_id", "parentSpanId", "parentObservationId")
     parent = None if not parent or set(str(parent)) == {"0"} else str(parent)
-    compatibility_kind = _first(
-        attrs,
-        "langfuse.observation.type",
-        "gen_ai.span.kind",
-        "openinference.span.kind",
-    )
-    sources = _json(attrs.get("aivision.normalization.sources"))
-    explicit_operation = (
-        attrs.get("gen_ai.operation.name")
-        if not isinstance(sources, dict) or "gen_ai.operation.name" not in sources
-        else None
-    )
-    compatibility_kind = str(compatibility_kind).upper() if compatibility_kind else None
-    kind = _OPERATIONS.get(explicit_operation) or (
-        compatibility_kind
-        if compatibility_kind
-        else _OPERATIONS.get(attrs.get("gen_ai.operation.name"), "SPAN")
-    )
+    kind, compatibility_kind = reported_observation_kinds(attrs)
     if kind == "LLM":
         kind = "GENERATION"
     elif kind == "CHAT":
@@ -447,7 +469,13 @@ def project_native_trace(detail, *, project_id, prices=None):
         span.get("span_id") for span in detail.get("spans", [])
         if span.get("outline_environment_evidence") != "complete"
     } if detail.get("view") == "outline" else set()
+    source_revisions = {
+        span.get("span_id"): revision for span in detail.get("spans", [])
+        if isinstance(revision := span.get("source_row_revision"), str) and revision.strip()
+    }
     for observation in trace["observations"]:
+        if revision := source_revisions.get(observation["id"]):
+            observation["_sourceRowRevision"] = revision
         if observation["id"] in unknown_environments:
             observation.update(environment=None, environmentSource=None)
             continue

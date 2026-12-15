@@ -6,6 +6,7 @@
  * 数据全部来自 Diagnoser 和 spec。
  */
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
+import { X } from "lucide-react"
 import { PromptSection } from "./PromptSection"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -26,12 +27,7 @@ import type { Diagnoser } from "../types"
 import { builtinRuleSource } from "../builtinDiagnoserPolicy"
 import { LazyCodeMirrorEditor } from "./LazyCodeMirrorEditor"
 
-const CATEGORY_LABEL_KEYS: Record<string, string> = {
-  outcome: "diagnose.diagnoser.catOutcome",
-  process: "diagnose.diagnoser.catProcess",
-  safety: "diagnose.diagnoser.catSafety",
-  system: "diagnose.diagnoser.catSystem",
-}
+import { statusKeys } from "./management"
 
 function MarkdownBody({ children }: { children: string }) {
   return (
@@ -60,12 +56,12 @@ export interface DiagnoserDetailDrawerProps {
   open: boolean
   onClose: () => void
   diagnoser: Diagnoser | null
+  rootCategoryLabel?: string
+  directorySettings?: React.ReactNode
   version?: string
   coreVariant?: string | null
   onConfigModel?: () => void
   onConfigure?: () => void
-  onCopy?: () => void
-  onWritePython?: () => void
   /** 展示用 spec，内置规则的说明已按当前语言转换。 */
   spec: Record<string, unknown> | null
 }
@@ -75,11 +71,11 @@ export function DiagnoserDetailDrawer({
   onClose,
   diagnoser,
   version,
+  rootCategoryLabel,
+  directorySettings,
   coreVariant,
   onConfigModel,
   onConfigure,
-  onCopy,
-  onWritePython,
   spec,
 }: DiagnoserDetailDrawerProps) {
   const { t, i18n } = useTranslation()
@@ -102,8 +98,14 @@ export function DiagnoserDetailDrawer({
     t(
       `${executionKey}.${value === true ? "on" : value === false ? "off" : "modelDefault"}`
     )
-  const categoryKey = CATEGORY_LABEL_KEYS[diagnoser.category ?? ""]
-  const dimLabel = categoryKey ? t(categoryKey) : (diagnoser.category ?? "")
+  const modelLabel =
+    modelConnection?.name || modelConnection?.modelName || modelConnectionStatus
+  const pathLabel =
+    diagnoser.categoryPath
+      ?.map((part, index) => (index === 0 ? (rootCategoryLabel ?? part) : part))
+      .join(" / ") ||
+    rootCategoryLabel ||
+    t("diagnose.diagnoser.management.uncategorized")
 
   const prompt = typeof spec?.prompt === "string" ? spec.prompt : ""
   const attentionPoints = Array.isArray(spec?.attention_points)
@@ -172,7 +174,7 @@ export function DiagnoserDetailDrawer({
   }
 
   const ruleCode = typeof spec?.code === "string" ? spec.code : ""
-  const ruleMetrics = Array.isArray(spec?.metrics)
+  const metrics = Array.isArray(spec?.metrics)
     ? (spec.metrics as Array<Record<string, unknown>>)
     : []
 
@@ -182,47 +184,93 @@ export function DiagnoserDetailDrawer({
         showCloseButton={false}
         className="flex flex-col gap-0 overflow-hidden p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[clamp(600px,50vw,900px)]"
       >
-        {/* Header */}
-        <div className="shrink-0 border-b px-4 py-4 sm:px-6">
-          <div className="flex items-start justify-between gap-2">
-            <SheetTitle className="min-w-0 text-xl font-medium wrap-anywhere">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3 sm:px-6">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+            <SheetTitle className="min-w-0 text-lg font-semibold wrap-anywhere">
               {diagnoser.name}
             </SheetTitle>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="shrink-0"
-              onClick={onClose}
-            >
-              {t("common.close")}
-            </Button>
+            <span className="font-mono text-xs wrap-anywhere text-muted-foreground">
+              {diagnoser.uuid}
+            </span>
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            {dimLabel && <Badge variant="secondary">{dimLabel}</Badge>}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={t("common.close")}
+            onClick={onClose}
+          >
+            <X />
+          </Button>
+        </div>
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+          <div className="flex flex-wrap items-center gap-2 [&_[data-slot=badge]]:h-auto [&_[data-slot=badge]]:min-h-6 [&_[data-slot=badge]]:max-w-full [&_[data-slot=badge]]:rounded-md [&_[data-slot=badge]]:wrap-anywhere [&_[data-slot=badge]]:whitespace-normal">
             <Badge
               variant="secondary"
               className={cn(
-                diagnoser.engine === "rule"
-                  ? "bg-[var(--color-bg-success)] text-[var(--color-success)]"
-                  : "bg-[var(--color-bg-auxiliary)] text-[var(--color-auxiliary)]"
+                diagnoser.managementStatus === "上线" &&
+                  "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400",
+                diagnoser.managementStatus === "调试中" &&
+                  "bg-amber-500/15 text-amber-700 dark:text-amber-400"
               )}
+            >
+              {t(statusKeys[diagnoser.managementStatus ?? "unknown"])}
+            </Badge>
+            <Badge
+              variant="secondary"
+              className={
+                diagnoser.engine === "rule"
+                  ? "bg-sky-500/10 text-sky-700 dark:text-sky-400"
+                  : "bg-violet-500/10 text-violet-700 dark:text-violet-400"
+              }
             >
               {diagnoser.engine === "rule"
                 ? t("diagnose.diagnoser.engineRule")
                 : "LLM"}
             </Badge>
-            <Badge variant="secondary">
+            <Badge
+              variant="secondary"
+              className={
+                isBuiltin
+                  ? "text-muted-foreground"
+                  : "bg-cyan-500/10 text-cyan-700 dark:text-cyan-400"
+              }
+            >
               {t(
                 isBuiltin
                   ? "diagnose.diagnoser.sourceBuiltin"
                   : "diagnose.diagnoser.sourceCustom"
               )}
             </Badge>
+            <Badge
+              variant="secondary"
+              className="bg-sky-500/10 text-sky-700 dark:text-sky-300"
+            >
+              {pathLabel}
+            </Badge>
             {diagnoser.engine === "llm" && (
-              <Badge variant="secondary">
-                {modelConnection
-                  ? `${modelConnection.name} · ${modelConnection.modelName} · ${modelConnectionStatus}`
-                  : modelConnectionStatus}
+              <Badge
+                variant="secondary"
+                title={[modelConnection?.modelName, modelConnectionStatus]
+                  .filter(Boolean)
+                  .join(" · ")}
+                className="text-muted-foreground"
+              >
+                <span
+                  aria-hidden
+                  className={cn(
+                    "size-2 shrink-0 rounded-full bg-muted-foreground",
+                    modelConnection?.status === "available" &&
+                      !coreModelKeyMissing &&
+                      "bg-emerald-500",
+                    (modelConnection?.status === "unavailable" ||
+                      coreModelKeyMissing) &&
+                      "bg-red-500"
+                  )}
+                />
+                {modelLabel}
+                {modelConnection && (
+                  <span className="sr-only">{modelConnectionStatus}</span>
+                )}
               </Badge>
             )}
             {diagnoser.engine === "llm" && !coreVariant && spec && (
@@ -240,7 +288,8 @@ export function DiagnoserDetailDrawer({
               </Badge>
             )}
           </div>
-          {(onConfigModel || onConfigure || onCopy || onWritePython) && (
+          {directorySettings}
+          {(onConfigModel || onConfigure) && (
             <div className="mt-3 flex flex-wrap gap-2">
               {onConfigModel && (
                 <Button variant="outline" size="sm" onClick={onConfigModel}>
@@ -256,23 +305,9 @@ export function DiagnoserDetailDrawer({
                   )}
                 </Button>
               )}
-              {onCopy && (
-                <Button variant="outline" size="sm" onClick={onCopy}>
-                  {t("diagnose.diagnoser.ruleManagement.copy")}
-                </Button>
-              )}
-              {onWritePython && (
-                <Button variant="outline" size="sm" onClick={onWritePython}>
-                  {t("diagnose.diagnoser.ruleManagement.writePython")}
-                </Button>
-              )}
             </div>
           )}
-        </div>
-
-        {/* Content */}
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
-          <div className="flex flex-col gap-6">
+          <div className="mt-6 flex flex-col gap-6">
             {coreVariant && (
               <div className="flex flex-col gap-4 text-sm">
                 <p>{diagnoser.description}</p>
@@ -304,6 +339,16 @@ export function DiagnoserDetailDrawer({
 
             {diagnoser.engine === "llm" && !coreVariant && (
               <div key={diagnoser.uuid} className="grid min-w-0 gap-6">
+                {diagnoser.description && (
+                  <section className="grid gap-2">
+                    <h4 className="text-base font-semibold">
+                      {t("diagnose.common.description")}
+                    </h4>
+                    <p className="text-sm leading-relaxed whitespace-pre-line text-muted-foreground">
+                      {diagnoser.description}
+                    </p>
+                  </section>
+                )}
                 <PromptSection
                   title={t("diagnose.diagnoser.form.logic")}
                   system={<PromptBody text={spec?.system_prompt} />}
@@ -441,44 +486,44 @@ export function DiagnoserDetailDrawer({
                     </dl>
                   </section>
                 )}
-
-                {/* 3. 诊断指标 */}
-                <section className="flex flex-col gap-2">
-                  <h4 className="text-base font-medium text-foreground">
-                    {t("diagnose.diagnoser.metrics.title")}
-                  </h4>
-                  {ruleMetrics.length > 0 ? (
-                    <div className="overflow-hidden rounded-xl border border-[var(--color-border)]">
-                      <Table>
-                        <TableHeader>
-                          <TableRow className="hover:bg-transparent">
-                            <TableHead className="bg-[var(--color-bg-subtle)] text-[var(--color-text-secondary)]">
-                              {t("diagnose.diagnoser.metrics.name")}
-                            </TableHead>
-                            <TableHead className="bg-[var(--color-bg-subtle)] text-[var(--color-text-secondary)]">
-                              {t("diagnose.diagnoser.metrics.description")}
-                            </TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {ruleMetrics.map((metric, index) => (
-                            <TableRow key={index}>
-                              <TableCell className="font-mono text-sm">
-                                {(metric.name as string) || "—"}
-                              </TableCell>
-                              <TableCell className="text-sm">
-                                {(metric.desc as string) || "—"}
-                              </TableCell>
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
-                    </div>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">—</p>
-                  )}
-                </section>
               </>
+            )}
+            {(diagnoser.engine === "rule" || metrics.length > 0) && (
+              <section className="flex flex-col gap-2">
+                <h4 className="text-base font-medium text-foreground">
+                  {t("diagnose.diagnoser.metrics.title")}
+                </h4>
+                {metrics.length > 0 ? (
+                  <div className="overflow-hidden rounded-xl border border-[var(--color-border)]">
+                    <Table>
+                      <TableHeader>
+                        <TableRow className="hover:bg-transparent">
+                          <TableHead className="bg-[var(--color-bg-subtle)] text-[var(--color-text-secondary)]">
+                            {t("diagnose.diagnoser.metrics.name")}
+                          </TableHead>
+                          <TableHead className="bg-[var(--color-bg-subtle)] text-[var(--color-text-secondary)]">
+                            {t("diagnose.diagnoser.metrics.description")}
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {metrics.map((metric, index) => (
+                          <TableRow key={index}>
+                            <TableCell className="font-mono text-sm">
+                              {(metric.name as string) || "—"}
+                            </TableCell>
+                            <TableCell className="text-sm">
+                              {(metric.desc as string) || "—"}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">—</p>
+                )}
+              </section>
             )}
           </div>
         </div>

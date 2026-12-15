@@ -191,6 +191,8 @@ class ObservationUpstreamKeyCleanup(models.Model):
     public_key = models.CharField(max_length=256, blank=True)
     status = models.SmallIntegerField(default=1, choices=STATUS_CHOICES)
     attempts = models.PositiveIntegerField(default=0)
+    claim_token = models.CharField(max_length=32, null=True, blank=True)
+    claim_expires_at = models.DateTimeField(null=True, blank=True)
     last_error = models.TextField(null=True, blank=True)
     gmt_create = models.DateTimeField(auto_now_add=True)
     gmt_modified = models.DateTimeField(auto_now=True)

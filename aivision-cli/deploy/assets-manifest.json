@@ -2,12 +2,12 @@
   "assets": [
     {
       "destination": "aivision-cli/blueprints/aivision-source.yaml",
-      "sha256": "82ccbb0a3f7d4dc191cfbbdeb0608c971de47e331e8bf3484573239d5c479516",
+      "sha256": "a735deac08ced5f411969ed07dfa2d31baf2efca31815334765605183df67213",
       "source": "deploy/blueprints/aivision-source.yaml"
     },
     {
       "destination": "aivision-cli/blueprints/aivision.yaml",
-      "sha256": "86245838e06533794f748295f1eec83e729ff56a2a7609dee1370b2667d19967",
+      "sha256": "af7a5867d2c07a7807503915f274dd481413be21123ef1e80c81db3d58186454",
       "source": "deploy/blueprints/aivision.yaml"
     },
     {
@@ -17,7 +17,7 @@
     },
     {
       "destination": "aivision-cli/internal/deploy/assets/bootstrap/database-init.py",
-      "sha256": "6e27d498a1d9bea4408f17d6e4279658aa36f193acd5f84737e3635dc5f63a69",
+      "sha256": "b85f35118c670bcd82ceb69a17aee6fc8307847961e5843d1e7210410b7554f0",
       "source": "deploy/bootstrap/database-init.py"
     },
     {
@@ -42,7 +42,7 @@
     },
     {
       "destination": "docs/deployment/aivision.vars.example.yaml",
-      "sha256": "1621976e07a8f2160c56960cc432d31563ded4c15b2c7b8b247f0556e99cd908",
+      "sha256": "fc118b23019920fb67723fa1b369d722b4c2ef7faf58fe24332e3fefe0b9f981",
       "source": "deploy/config/aivision.vars.example.yaml"
     },
     {
@@ -72,7 +72,7 @@
     },
     {
       "destination": "aivision-cli/deploy/kubernetes/config.yaml",
-      "sha256": "323f571df5c85b2a2eee77f119390c6ba20872f7a45220545acb0f7f7b4fd5eb",
+      "sha256": "becedb9be35b87c34fc5bd60448f03707e43448ccc70fff6a6e98a83bef9165f",
       "source": "deploy/kubernetes/base/config.yaml"
     },
     {

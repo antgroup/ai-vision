@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 from io import BytesIO, StringIO
 import json
+import os
 from pathlib import Path
 import shutil
 import signal
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
@@ -30,6 +32,31 @@ INSTALLER_PATH = Path(__file__).with_name("install-all-in-one.py")
 INSTALLER_SPEC = importlib.util.spec_from_file_location("personal_installer", INSTALLER_PATH)
 installer = importlib.util.module_from_spec(INSTALLER_SPEC)
 INSTALLER_SPEC.loader.exec_module(installer)
+
+
+class InstallerTelemetryEnvironmentTests(unittest.TestCase):
+    def test_docker_run_forwards_only_configured_telemetry_settings(self):
+        args = SimpleNamespace(name="candidate", web_port=5174, otlp_port=4318, timeout=1)
+        manifest = {"platform": "linux/arm64", "release_tag": TAG, "base_release": TAG}
+        healthy = json.dumps({"Running": True, "Health": {"Status": "healthy"}})
+        with patch.dict(os.environ, {
+            "AIVISION_NATIVE_TRACE_HISTORY_START": "2026-10-01T00:00:00Z",
+            "AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS": "60",
+            "AIVISION_NATIVE_TRACE_MAX_WINDOWS": "150",
+            "AIVISION_TELEMETRY_IMPORT_ENABLED": "true",
+            "AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS": "2",
+        }, clear=True), patch.object(installer, "prepare_resource"), \
+             patch.object(installer, "output", side_effect=["container-id", healthy]) as docker, \
+             redirect_stdout(StringIO()):
+            installer.install(args, manifest, None, ({}, {}), image="sha256:fixture")
+
+        command = docker.call_args_list[0].args
+        self.assertEqual(command[-9:], (
+            "--env", "AIVISION_NATIVE_TRACE_HISTORY_START",
+            "--env", "AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS",
+            "--env", "AIVISION_NATIVE_TRACE_MAX_WINDOWS",
+            "--env", "AIVISION_TELEMETRY_IMPORT_ENABLED", "sha256:fixture",
+        ))
 
 
 class InstallerImageIdentityTests(unittest.TestCase):

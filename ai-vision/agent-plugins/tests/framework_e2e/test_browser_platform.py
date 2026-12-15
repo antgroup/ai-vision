@@ -1,4 +1,5 @@
 """Browser orchestration security/lifecycle tests; no Docker or providers."""
+import errno
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -162,9 +164,26 @@ class BrowserPlatformTests(unittest.TestCase):
                                           Path('/safe/browser'), 'http://127.0.0.1:41966', 'http://127.0.0.1:8000')
         self.assertNotIn('AIVISION_BROWSER_AUTH_FILE', env)
         self.assertEqual(env['AIVISION_BROWSER_AUTH_SOCKET'], str(auth_socket))
+        self.assertEqual(env['AIVISION_BROWSER_BASE_URL'], 'http://127.0.0.1:41966')
         self.assertEqual(env['VITE_DEV_API_TARGET'], 'http://127.0.0.1:8000')
         self.assertEqual(env['VITE_DEV_API_PRESERVE_HOST'], '1')
         self.assertEqual(env['AIVISION_BROWSER_OUTPUT_DIR'], str(Path('/safe/browser')))
+
+    def test_default_browser_origin_avoids_occupied_legacy_port(self):
+        with socket.socket() as occupied:
+            try:
+                occupied.bind(('127.0.0.1', 41966))
+                occupied.listen()
+            except OSError as error:
+                if error.errno != errno.EADDRINUSE:
+                    raise
+            env = browser.browser_environment({}, Path('/safe/manifest.json'), Path('/private/auth.sock'),
+                                              Path('/safe/browser'), None, 'http://127.0.0.1:8000')
+            origin = urlsplit(env['AIVISION_BROWSER_BASE_URL'])
+            self.assertEqual(origin.hostname, '127.0.0.1')
+            self.assertIsNotNone(origin.port)
+            self.assertGreater(origin.port, 0)
+            self.assertNotEqual(origin.port, 41966)
 
     def test_browser_report_rejects_empty_skipped_failed_and_wrong_case_counts(self):
         tests = [{'status': 'expected', 'results': [{'status': 'passed'}]} for _ in range(24)]

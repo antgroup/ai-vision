@@ -80,7 +80,7 @@ def run_step(step, *, inputs=None, needs=None, plan=None):
         return result, summary.read_text() if summary.exists() else ""
 
 
-def call_inputs(job, plan):
+def call_inputs(job, plan, *, workflow_inputs=None):
     """Resolve the caller's actual input mappings against a generated plan."""
     called = workflow(Path(job["uses"]).name)
     declarations = triggers(called)["workflow_call"]["inputs"]
@@ -90,6 +90,17 @@ def call_inputs(job, plan):
     for name, expression in job.get("with", {}).items():
         if expression == "${{ needs.scope.outputs.tier }}":
             inputs[name] = plan["tier"]
+            continue
+        if name == "skip_macos_source_tests":
+            if expression != "${{ github.event_name == 'workflow_dispatch' && inputs.skip_macos_source_tests == true }}":
+                raise AssertionError("Only an explicit manual request may omit macOS source tests")
+            if declarations[name]["type"] != "boolean" or inputs.get(name) is not False:
+                raise AssertionError("The default must retain macOS source tests")
+            continue
+        if name == "browser_only":
+            if expression != "${{ inputs.browser_only == true }}" or declarations[name]["type"] != "boolean":
+                raise AssertionError("Browser-only qualification must be an explicit boolean")
+            inputs[name] = (workflow_inputs or {}).get(name) is True
             continue
         if name == "sdk_coverage":
             if expression != "${{ needs.scope.outputs.tier == 'daily' && inputs.sdk_coverage || 'full' }}":
@@ -636,7 +647,7 @@ exec "$FIXTURE_PYTHON" "$@"
             self.assertEqual(declaration["type"], "boolean")
             self.assertIs(declaration["default"], False)
         caller = workflow("ci.yml")["jobs"]["framework"]
-        self.assertNotIn("browser_only", caller["with"])
+        self.assertEqual(caller["with"]["browser_only"], "${{ inputs.browser_only == true }}")
         for tier in ("pr", "daily", "release"):
             plan = make_plan([".github/workflows/framework-e2e.yml"], tier=tier, profile="full")
             inputs, _ = call_inputs(caller, plan)
@@ -649,6 +660,28 @@ exec "$FIXTURE_PYTHON" "$@"
         self.assertIn("inputs.platform && !inputs.browser_only", jobs["docker-platform"]["if"])
         for job in ("browser-platform", "browser-platform-nvidia", "nvidia-result"):
             self.assertNotIn("browser_only", jobs[job]["if"])
+
+    def test_v071_formal_release_omits_only_standalone_docker_sdk_matrix(self):
+        ci = workflow("ci.yml")
+        declaration = triggers(ci)["workflow_call"]["inputs"]["browser_only"]
+        self.assertEqual(declaration["type"], "boolean")
+        self.assertIs(declaration["default"], False)
+        self.assertNotIn("browser_only", triggers(ci)["workflow_dispatch"]["inputs"])
+        release = workflow("release-images.yml")["jobs"]
+        self.assertEqual(
+            release["public-source-checks"]["with"]["browser_only"],
+            "${{ needs.prepare.outputs.tier == 'release' && needs.prepare.outputs.product_version == '0.7.1' }}",
+        )
+        plan = make_plan([".github/workflows/framework-e2e.yml"], tier="release", profile="full")
+        inputs, _ = call_inputs(ci["jobs"]["framework"], plan, workflow_inputs={"browser_only": True})
+        self.assertIs(inputs["browser_only"], True)
+        self.assertIs(inputs["platform"], True)
+        gate = workflow("framework-e2e.yml")["jobs"]["result"]["steps"][0]
+        selected = json.loads(render(gate["env"]["SELECTED_JSON"], inputs=inputs))
+        self.assertTrue(selected["browser-platform"])
+        self.assertFalse(selected["docker-platform"])
+        self.assertEqual(release["artifact-smoke"]["strategy"]["matrix"]["backend"], ["oceanbase", "seekdb"])
+        self.assertIn("artifact-smoke", release["acceptance"]["needs"])
 
     def test_browser_only_gate_executes_the_selected_scope_and_rejects_incomplete_browser(self):
         document = workflow("framework-e2e.yml")
@@ -950,7 +983,7 @@ class CallerContractTests(unittest.TestCase):
                 self.assertEqual(inputs.pop("tier"), tier)
                 self.assertEqual(inputs.pop("public_platform_images"), "")
                 self.assertNotIn("public_platform_images", triggers(called)["workflow_dispatch"]["inputs"])
-                for opt_in in ("browser_only", "intel_docker"):
+                for opt_in in ("browser_only", "intel_docker", "skip_macos_source_tests"):
                     if opt_in in inputs:
                         self.assertIs(inputs.pop(opt_in), False)
                 if "sdk_coverage" in inputs:
@@ -1064,13 +1097,22 @@ class CallerContractTests(unittest.TestCase):
 
     def test_daily_is_linux_and_release_retains_cross_platform_coverage(self):
         ci = workflow("ci.yml")
-        for tier in ("pr", "daily", "release"):
-            for family in ("framework", "diagnostics", "native"):
-                called = workflow(Path(ci["jobs"][family]["uses"]).name)
-                for job, definition in called["jobs"].items():
-                    matrix = definition.get("strategy", {}).get("matrix")
-                    if not matrix:
-                        continue
+        manual_skip = "github.event_name == 'workflow_dispatch' && inputs.skip_macos_source_tests == true"
+        windows = {
+            "frontend", "backend-contracts", "contracts", "js-contracts",
+            "portable-contracts", "native-source",
+        }
+        families = {
+            name: workflow(Path(ci["jobs"][name]["uses"]).name)["jobs"]
+            for name in ("framework", "diagnostics", "native")
+        }
+        families["ci"] = {"collector": ci["jobs"]["collector"]}
+        for family, jobs in families.items():
+            for job, definition in jobs.items():
+                matrix = definition.get("strategy", {}).get("matrix")
+                if not matrix:
+                    continue
+                with self.subTest(family=family, job=job):
                     if job == "frontend-browser":
                         self.assertEqual(definition["runs-on"], "ubuntu-24.04")
                         self.assertEqual(matrix, {"shard": [1, 2, 3, 4]})
@@ -1079,22 +1121,53 @@ class CallerContractTests(unittest.TestCase):
                     if job in {"docker-platform", "docker-database", "owned-database", "owned-platform-quick"}:
                         # Docker runner routing is tested separately from source platform coverage.
                         continue
+                    tier = "needs.scope.outputs.tier" if family == "ci" else "inputs.tier"
                     match = re.fullmatch(
-                        r"\$\{\{ fromJSON\(inputs\.tier == 'release' && '([^']+)'"
+                        r"\$\{\{ fromJSON\(" + re.escape(tier) + r" == 'release' && \("
+                        + re.escape(manual_skip if family == "ci" else "inputs.skip_macos_source_tests == true") + r" && '([^']+)' \|\| '([^']+)'\)"
                         r" \|\| '([^']+)'\) \}\}",
                         matrix["os"],
                     )
-                    self.assertIsNotNone(match, (family, job))
-                    release, default = match.groups()
-                    platforms = json.loads(release if tier == "release" else default)
-                    with self.subTest(tier=tier, family=family, job=job):
-                        self.assertIn("ubuntu-24.04", platforms)
-                        if tier == "release":
-                            self.assertTrue(any(platform.startswith("macos-") for platform in platforms))
-                            if job in {"frontend", "backend-contracts", "contracts", "js-contracts", "portable-contracts", "native-source"}:
-                                self.assertIn("windows-2025", platforms)
-                        else:
-                            self.assertEqual(platforms, ["ubuntu-24.04"])
+                    self.assertIsNotNone(match, matrix["os"])
+                    without_macos, release, default = map(json.loads, match.groups())
+                    self.assertEqual(default, ["ubuntu-24.04"])
+                    self.assertIn("ubuntu-24.04", release)
+                    self.assertEqual(release.count("macos-26"), 1)
+                    if job in windows:
+                        self.assertIn("windows-2025", release)
+                    self.assertEqual(without_macos, [platform for platform in release if platform != "macos-26"])
+
+    def test_macos_source_skip_is_manual_and_keeps_release_packaging(self):
+        flag = "skip_macos_source_tests"
+        requested = "${{ github.event_name == 'workflow_dispatch' && inputs.skip_macos_source_tests == true }}"
+        ci = workflow("ci.yml")
+        release = workflow("release-images.yml")
+        for document, trigger in (
+            (ci, "workflow_dispatch"), (ci, "workflow_call"), (release, "workflow_dispatch"),
+        ):
+            spec = triggers(document)[trigger]["inputs"][flag]
+            self.assertEqual(spec["type"], "boolean")
+            self.assertIs(spec["default"], False)
+        self.assertEqual(release["jobs"]["public-source-checks"]["with"][flag], requested)
+        for family in ("framework", "diagnostics", "native"):
+            caller = ci["jobs"][family]
+            child = workflow(Path(caller["uses"]).name)
+            spec = triggers(child)["workflow_call"]["inputs"][flag]
+            self.assertEqual(spec["type"], "boolean")
+            self.assertIs(spec["default"], False)
+            self.assertEqual(caller["with"][flag], requested)
+            self.assertNotIn(flag, triggers(child)["workflow_dispatch"]["inputs"])
+        for name in ("cli", "plugins"):
+            self.assertNotIn(flag, release["jobs"][name]["with"])
+            self.assertEqual(
+                release["jobs"][name]["with"]["use_macos_26_arm64"], "${{ needs.prepare.outputs.tier == 'release' }}",
+            )
+        self.assertEqual(release["jobs"]["publish-stable"]["environment"], "release")
+        native = workflow("native-agent-e2e.yml")["jobs"]
+        step = next(step for job in native.values() for step in job.get("steps", [])
+                    if "OMIT_MACOS_SOURCE_TESTS" in step.get("env", {}))
+        self.assertEqual(step["env"]["OMIT_MACOS_SOURCE_TESTS"], "${{ inputs.skip_macos_source_tests == true }}")
+        self.assertIn('if [ "$OMIT_MACOS_SOURCE_TESTS" != true ]; then', step["run"])
 
     def test_release_macos_source_jobs_share_one_non_canceling_queue(self):
         found = set()
@@ -1320,10 +1393,14 @@ class ArtifactContractTests(unittest.TestCase):
                         if step.get("uses", "").startswith("actions/download-artifact@"))
         step = next(step for step in jobs["native-semantics"]["steps"]
                     if "weaver_gate.py" in step.get("run", ""))
-        for tier in ("pr", "daily", "release"):
-            platforms = ["ubuntu-24.04"] + (["macos-26", "windows-2025"] if tier == "release" else [])
+        for tier, skip_macos in (("pr", False), ("daily", False), ("release", False), ("release", True)):
+            platforms = ["ubuntu-24.04"]
+            if tier == "release":
+                if not skip_macos:
+                    platforms.append("macos-26")
+                platforms.append("windows-2025")
             for attempt in (1, 2):
-                with self.subTest(tier=tier, attempt=attempt), tempfile.TemporaryDirectory() as directory:
+                with self.subTest(tier=tier, skip_macos=skip_macos, attempt=attempt), tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
                     log = root / "commands.jsonl"
                     expected = [upload.replace("${{ matrix.os }}", platform).replace("${{ github.run_attempt }}", str(attempt))
@@ -1362,7 +1439,9 @@ class ArtifactContractTests(unittest.TestCase):
                     command = step["run"].replace("${{ runner.temp }}", directory).replace("${{ github.run_attempt }}", str(attempt))
                     result = subprocess.run(
                         ["bash", "-e", "-o", "pipefail", "-c", command],
-                        env=dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"], TEST_TIER=tier, COMMAND_LOG=str(log)),
+                        env=dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"], TEST_TIER=tier,
+                                 OMIT_MACOS_SOURCE_TESTS=json.dumps(skip_macos), COMMAND_LOG=str(log),
+                                 GITHUB_STEP_SUMMARY=str(root / "step-summary.md")),
                         cwd=ROOT, capture_output=True, text=True, check=False, timeout=10,
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)
@@ -1370,6 +1449,9 @@ class ArtifactContractTests(unittest.TestCase):
                     weaver = next(args for args in commands if args[0].endswith("weaver_gate.py"))
                     directories = [Path(weaver[index + 1]) for index, value in enumerate(weaver) if value == "--input-dir"]
                     self.assertEqual([path.parent.name for path in directories], expected)
+                    self.assertEqual((root / "step-summary.md").exists(), skip_macos)
+                    if skip_macos:
+                        self.assertIn("macOS native source receipt omitted", (root / "step-summary.md").read_text())
                     self.assertTrue(all((path / "summary.json").is_file() for path in directories))
                     pattern = download.replace("${{ github.run_attempt }}", str(attempt))
                     previous = download.replace("${{ github.run_attempt }}", str(3 - attempt))

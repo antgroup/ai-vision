@@ -38,6 +38,8 @@ Unstamped developer builds report `dev`.
 
 ## Install on Linux or macOS
 
+On macOS, the CLI requires macOS 12 Monterey or later.
+
 Use the versioned [AI Vision Release](https://github.com/antgroup/ai-vision/releases)
 that matches your deployment. Download its `install-aiv.sh` and check its
 SHA-256 against the `install-aiv.sh` entry in that release's `SHA256SUMS`.
@@ -310,6 +312,20 @@ Retain the original namespace and customized workdir/blueprint selectors too.
 Omitting the target selects default Docker. Existing Docker installations remain
 supported through their original Go workflow and are not converted automatically.
 Do not mix ownership or remove markers/labels to adopt resources.
+
+Docker and CLI-managed Compose operations run under the same OS account share a
+host-local lock for each canonical state directory. It protects cast, redeploy,
+destroy (including purge), Deferred preparation/configuration/recovery, and
+Compose up/down/purge. The lock file is kept under
+the fixed system `/tmp` directory (`/private/tmp` on macOS) and remains there
+after the operation finishes. CLI purge preserves these lock files. An external
+host cleanup job must leave active lock files in place.
+
+Use the same OS account for all mutations of a deployment. If different OS
+accounts operate on the same state directory, they must be able to use the same
+shared lock file and access the deployment state. The CLI has no per-user
+fallback. An inaccessible or invalid lock fails the operation before ownership
+changes or Docker mutations.
 
 Only CLI-managed Compose creates immutable private bundles under
 `<namespace-state>/compose/bundles/<identity>/`. Cast and status display the path.
@@ -660,6 +676,67 @@ Managed seekdb persists at `/var/lib/seekdb` in
 rejects changing backend within an existing namespace. Use a new deployment and
 migrate data explicitly; changing backend is not a data migration. The fixed
 Kubernetes path uses the OceanBase Kubernetes Operator and does not support seekdb.
+
+### Install before external OceanBase is available
+
+For Docker image deployments, prepare an installation with an explicit pending
+database state. This prepares application images and persists the deployment
+settings on the host. It starts no database or business service containers.
+
+```bash
+aiv cast --namespace example --workdir /srv/aiv --defer-db
+aiv status --namespace example --workdir /srv/aiv
+# Database configuration required (DB_CONFIG_REQUIRED)
+```
+
+Supply a reachable OceanBase MySQL tenant once it is ready. Set `OB_PW` through
+the execution environment or use `--ob-password-file`. The current connection
+templates require passwords made of letters, digits, underscores or hyphens.
+
+```bash
+aiv cast --namespace example --workdir /srv/aiv --configure-db \
+  --ob-host db.example.internal --ob-port 2881 --ob-tenant aivision \
+  --ob-user root --ob-password-env OB_PW
+```
+
+Initialization creates application databases, runs migrations and bootstraps
+the integration before publishing business HTTP and OTLP endpoints. The
+persisted phases are `DB_CONFIG_REQUIRED`, `DB_INITIALIZING`, `DB_INIT_FAILED`,
+`DB_INITIALIZED`, `SERVICES_STARTING`, and `READY`.
+
+After a failed initialization, correct the permissions or credentials and repeat
+the configuration command. Once database writes may have started, the recorded
+host, port and tenant stay fixed. Existing databases and data are retained.
+A partially applied migration that cannot safely resume requires operator
+inspection. Before removing failed bootstrap containers, the CLI retains a
+sanitized stage, the last reported migration revision when available, and an
+error category in the deployment state. Run `aiv status` to read this diagnostic.
+Existing databases and migration checkpoints are preserved.
+
+The installation records a fingerprint of the product blueprint, required
+components and non-connection settings. Resume with the same blueprint and
+configuration. Independent `OCEANBASE_DSN` overrides are rejected. All consumers
+must use the configured host, tenant account and application database names.
+SQL probe containers have an installation identity and are reconciled on retry
+and teardown, including after an abnormal CLI exit.
+
+After initialization succeeds, a service startup failure or CLI interruption can
+be resumed with `aiv cast --namespace example --workdir /srv/aiv`. The existing
+image entrypoints still perform their ordinary migration-version checks during
+service startup. The database bootstrap phase is skipped.
+
+Use the same namespace and host workdir across invocations. Status combines the
+saved initialization phase with actual service health. The host state directory
+contains a separate `secrets/` directory with mode 0700 and secret files with
+mode 0600. Failed setup credentials are not committed. Database passwords are
+forwarded through container environment variables, so Docker administrators can
+read them through container inspection. Same-instance cast,
+redeploy and destroy operations take a deployment lock released by the OS on
+process exit.
+
+Standalone Compose and Kubernetes support can follow separately. The existing
+bundled and immediately configured external database commands are available as
+documented below.
 
 <a id="existing-oceanbase"></a>
 
@@ -1057,6 +1134,27 @@ When changing `FE_PORT`, use an AI Vision checkout that supports
 `Host` for `localhost` and `127.0.0.1` so Django can check same-origin requests
 without replacing any custom `CSRF_TRUSTED_ORIGINS` entries. Non-loopback hosts
 still use the backend target as `Host`.
+
+### Update a source deployment
+
+1. On the deployment host, locate the existing AI Vision checkout using the
+   original source blueprint's `sourceRoot` and `AIVISION_MONOREPO`. Run
+   `git status --short --branch` and `git rev-parse HEAD` there. Confirm the
+   intended branch and upstream, save local work, and back up the instance's
+   databases before updating.
+2. For a clean checkout on a tracking branch, run `git pull --ff-only` and
+   record the new commit with `git rev-parse --short=8 HEAD`. If the checkout
+   is detached or has diverged, select the intended revision before continuing.
+3. Re-run the original `aiv cast -f <source-blueprint>` command with the same
+   namespace, workdir, datastore, and private configuration. A normal cast reuses
+   existing build artifacts. When compiled components or dependencies also need
+   rebuilding, first confirm that **both** source checkouts have no local edits
+   or unpushed commits to keep and that their configured remote branches point
+   to the revisions you intend to deploy. Repeating the cast with `--force`
+   resets both checkouts to those branches and rebuilds their artifacts.
+4. Run `aiv status` with the same blueprint and instance selectors. Open
+   **Help → Versions and updates** and compare the displayed commit with the
+   checkout you deployed. The updated source blueprint records it at startup.
 
 ### Native health probes
 

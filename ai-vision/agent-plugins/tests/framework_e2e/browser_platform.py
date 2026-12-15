@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import socket
 import socketserver
 import stat
 import sys
@@ -278,6 +279,12 @@ def verify_collection(out, source):
 
 
 def browser_environment(env, manifest, auth_socket, out, browser_origin, api_origin):
+    if browser_origin is None:
+        # Select an unused port immediately before Playwright starts its own
+        # strict-port Vite server. Never reuse another listener's frontend.
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            browser_origin = f'http://127.0.0.1:{listener.getsockname()[1]}'
     return {**child_environment(env), 'AIVISION_BROWSER_MANIFEST': str(manifest),
         'AIVISION_BROWSER_AUTH_SOCKET': str(auth_socket), 'AIVISION_BROWSER_OUTPUT_DIR': str(out),
         'AIVISION_BROWSER_BASE_URL': loopback_origin(browser_origin),
@@ -305,7 +312,7 @@ def verify_browser_report(report, source):
 
 
 def run_acceptance(*, repo, out, smoke, targets, auth_file, source,
-                   python=sys.executable, node='node', browser_origin='http://127.0.0.1:41966', key=None,
+                   python=sys.executable, node='node', browser_origin=None, key=None,
                    login_credentials=None, **_):
     target = validate_target(targets)
     if login_credentials is None:
@@ -384,14 +391,15 @@ def main(argv=None):
     parser.add_argument('--login-file', type=Path, help='Private {email,password} for existing test platform')
     parser.add_argument('--python', default=sys.executable)
     parser.add_argument('--node', default='node')
-    parser.add_argument('--browser-origin', default='http://127.0.0.1:41966')
+    parser.add_argument('--browser-origin', help='Explicit loopback origin for Vite (default: select an unused port)')
     args = parser.parse_args(argv)
     args.repo, args.out = args.repo.resolve(), args.out.resolve()
     if bool(args.targets) != bool(args.auth_file or args.login_file) or args.auth_file and args.login_file:
         parser.error('Existing mode requires --targets and exactly one of --auth-file / --login-file')
     try:
         key = provider_key(args.source, os.environ)
-        loopback_origin(args.browser_origin)
+        if args.browser_origin is not None:
+            loopback_origin(args.browser_origin)
         options = {'source': args.source, 'python': args.python, 'node': args.node,
                    'browser_origin': args.browser_origin, 'key': key}
         if args.targets:

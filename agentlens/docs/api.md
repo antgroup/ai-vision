@@ -181,6 +181,24 @@ Supported span paths such as `{{spans[0].ticket}}` still resolve the requested f
 Malformed model output produces `invalid_response`. Transport and HTTP errors produce
 `judge_unavailable`.
 
+The editor writes the directory as an ordered `spec.category_path` array, for
+example `["Safety", "Privacy"]`. It accepts one to eight nonblank names of at
+most 80 characters each. A slash inside an array element is part of its name.
+When a path is supplied, the API preserves the exact scoring category string,
+including on copies of legacy diagnosers. Clients using the legacy
+`spec.category` string can still move a diagnoser by changing that string
+without supplying an array. Sending the same category preserves the stored path.
+An explicit null removes the legacy category and preserves the array.
+`spec.status` accepts `调试中`, `上线` or `下线`. New diagnosers and copies
+default to `调试中`. Older rows may omit both directory and status.
+Edits preserve an unrecognized stored status when the client omits it or echoes
+it unchanged in a full `spec`. Creating a diagnoser, replacing its status, or
+explicitly setting `spec_patch.status` requires a supported value.
+For rows with a stored null status, an update can omit status or echo the null
+in a full `spec`. Both forms save the spec with status unset. Introducing a null
+status on create or update, or explicitly sending `{"spec_patch":{"status":null}}`,
+returns HTTP 422.
+
 **请求体**：
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -329,6 +347,8 @@ AND agent_uuid = :agent_uuid
 
 ### POST /api/v1/diagnoser/{uuid}/copy
 
+此接口供已有客户端复制内置规则。新版管理页面只提供自定义 LLM 和 Python 规则的草稿复制，保存草稿时调用普通创建接口。
+
 请求体为 `{"space_uuid": "...", "agent_uuid": "...", "name": "..."}`，名称去除首尾空白后长度为 1–128。
 源诊断器必须属于请求的精确 Space/Agent，并且是版本仍可执行的 Common/Coding 内置 Rule。
 返回 `201` 和独立 UUID 的 `type=custom, mode=rule` 诊断器。副本保存当前规则配置、指标和评分角色，
@@ -349,7 +369,13 @@ AND agent_uuid = :agent_uuid
 | name | string | Custom 名称；Builtin 忽略 |
 | description | string | Custom 描述；Builtin 忽略 |
 | spec | object | 普通 Custom 完整配置；Builtin 与副本可改对应 Rule 的有限阈值 |
+| spec_patch | object | 普通自定义 LLM 或 Python 规则的配置增量，与 `spec` 互斥 |
+| modifier | string | 可选，供直接调用 AgentLens 的客户端传入 |
 | version | string | Custom 版本号；Builtin 忽略 |
+
+`spec_patch` 在诊断器行锁内合并并校验。省略的键保留最新值。数组和嵌套对象按整个顶层键替换。
+显式传 `model_connection_uuid: null` 清除模型绑定；`enable_thinking: null`
+使用模型默认值。修改名称沿用原 UUID，重名返回 409。AI Vision 管理页面创建、复制和编辑诊断器时均省略 `creator` 和 `modifier`。
 
 Builtin 的 Definition、Executor、Prompt 和指标声明由系统拥有；此接口对 Builtin 的 `spec`
 只应用 `model_connection_uuid`、`enable_thinking`、`temperature`、`reasoning_effort`、`max_tokens` 和
@@ -440,6 +466,10 @@ legacy plugin/image combinations remain at 2 MiB. Actual execution repeats all c
 以参考 Trace 试运行 Custom Rule，不创建 Job 或 DiagnosisRecord。请求体为 `{space_uuid, spec, test_input}`；兼容未带 Space 的旧本地试跑，沙箱试跑必须提供 Space；
 `spec` 使用正式创建接口相同的 `code + metrics[]` 合同。响应与 LLM trial 使用相同的
 `verdict/summary/metrics/execution` 结构。
+
+Custom Rule input preview, Rule trials and custom LLM trials ignore `spec.category`,
+`spec.category_path` and `spec.status`. Legacy folder names and paths that exceed
+the current limits can still be used for trials. New directory writes enforce those limits.
 
 两种 Trial 都在完整投影后使用正式执行的适用性门禁。跳过响应为
 `skipped=true`、`skip_reason=not_applicable|missing_required_evidence|privacy_redacted|budget_exhausted`、
@@ -934,6 +964,17 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 **错误**：`404` Job 不存在；`422` 合并后的 cron 不合法或超过 7 天，或 Dataset/Diagnoser 不存在或
 不属于 Job scope
+
+### PATCH /api/v1/job/{uuid}/configuration
+
+编辑已有 Job 时，任务配置和扫描参数在同一个事务中保存。请求包含上表中要修改的 Job 字段、
+打开编辑器时绑定的 `dataset_uuid`，以及 `dataset_query`。后者只接受实际改动的
+`limit`、`time_range`、`time_offset`、`where`。传入 `{}` 时保留 Dataset 的全部字段和修改时间。
+此接口不允许更换绑定、数据源或作用域。
+
+成功返回 `{"job": JobOut, "dataset": DatasetOut}`。若 Job 已绑定其他 Dataset，返回 `409`。
+保存失败时两者均保持原样。已创建的 Task 继续使用其执行快照。部署时先更新 AgentLens 和平台代理，
+再启用新版编辑器。
 
 ### DELETE /api/v1/job/{uuid}
 

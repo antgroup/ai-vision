@@ -359,7 +359,13 @@ function ProjectCombobox({
   const visibleProjects = filteredProjects.slice(0, PROJECT_SEARCH_PAGE_SIZE)
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setSearch("")
+        setOpen(next)
+      }}
+    >
       {selectedProject && (
         <span id={labelId} className="sr-only">
           {selectLabel}
@@ -383,10 +389,15 @@ function ProjectCombobox({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className="w-(--radix-popover-trigger-width) p-1"
+        sideOffset={8}
+        className="w-(--radix-popover-trigger-width) rounded-2xl p-1"
       >
-        <Command shouldFilter={false}>
-          <CommandInput placeholder={searchLabel} onValueChange={setSearch} />
+        <Command className="searchable-command" shouldFilter={false}>
+          <CommandInput
+            placeholder={searchLabel}
+            value={search}
+            onValueChange={setSearch}
+          />
           <CommandList className="max-h-64">
             <CommandEmpty>{emptyLabel}</CommandEmpty>
             {visibleProjects.map((project) => (

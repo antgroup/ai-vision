@@ -36,6 +36,25 @@ The model settings expose temperature, thinking and verdict-token probability.
 When requested and available for a single metric, the observed probability is returned in
 `execution.evidence.label_probability.value`. The API field definitions are in [the Diagnoser API](../api.md#post-apiv1diagnoser).
 
+## Directory and management
+
+The editor stores each folder name as one element of `spec.category_path`.
+Selecting a parent includes its descendants. Folder counts include all diagnosers
+in the current scope. Search, status, source and execution mode filter the cards.
+If the selected folder disappears, the directory returns to All diagnosers.
+
+Rows without an array use the slash-delimited legacy `spec.category` for display.
+Copies preserve the path, including literal slashes inside individual folder names.
+Missing categories and statuses appear as uncategorized and unknown.
+
+Task snapshots use `spec.category` for scoring. They recognize `outcome`,
+`process`, `safety` and `system`, with `outcome` as the fallback. Moving a
+diagnoser in the editor preserves the scoring category for future tasks.
+
+Custom LLM and Python Rule definitions can be renamed by UUID. Editing submits only
+the changed fields. Copy as draft opens an independent create form in the same space
+and agent with debugging status. Saving allocates the new UUID. The detail drawer shows the configured diagnostic metrics.
+
 ## 架构概览
 
 ```

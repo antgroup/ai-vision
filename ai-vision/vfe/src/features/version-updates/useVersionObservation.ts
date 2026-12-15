@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { parseVersionObservation, type BackendState } from "./versionInfo"
 
-export function useVersionObservation() {
+export function useVersionObservation(view?: "checkout") {
   const [backend, setBackend] = useState<BackendState>({
     status: "loading",
     observation: null,
@@ -13,7 +13,11 @@ export function useVersionObservation() {
     const timeout = setTimeout(() => controller.abort(), 10_000)
     async function readBackend() {
       try {
-        const response = await fetch("/api/v1/version", {
+        const url =
+          view === "checkout"
+            ? "/api/v1/version?view=checkout"
+            : "/api/v1/version"
+        const response = await fetch(url, {
           credentials: "same-origin",
           cache: "no-store",
           headers: { Accept: "application/json" },
@@ -34,7 +38,7 @@ export function useVersionObservation() {
       clearTimeout(timeout)
       controller.abort()
     }
-  }, [revision])
+  }, [revision, view])
   function refreshBackend() {
     setBackend({ status: "loading", observation: null })
     setRevision((value) => value + 1)

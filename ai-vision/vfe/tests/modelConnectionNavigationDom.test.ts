@@ -270,6 +270,7 @@ async function fixture(
           AgentProvider: pass,
           useAgent: () => ({
             currentAgent: { uuid: "agent-a", agent_product: "Codex" },
+            agentTypes: [],
           }),
         }
       if (name === "@/contexts/TimeFilterContext")
@@ -400,7 +401,7 @@ async function fixture(
               diagnoser.name
             ),
         }
-      if (name.startsWith("@/components/diagnose/diagnoser/"))
+      if (/^@\/components\/diagnose\/diagnoser\/[A-Z]/.test(name))
         return new Proxy({}, { get: () => () => null })
       if (name === "@/pages/NotFoundPage")
         return { default: () => createElement("div", null, "Not found") }

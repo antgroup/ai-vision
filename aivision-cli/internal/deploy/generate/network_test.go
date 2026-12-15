@@ -99,6 +99,7 @@ func TestBlueprintComposePassesFixedNativeHistoryBounds(t *testing.T) {
 				if start != "" {
 					bp.Config.Vars["AIVISION_NATIVE_TRACE_HISTORY_START"] = start
 				}
+				bp.Config.Vars["AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS"] = "langfuse.example.test"
 				app, err := runtime.NewApp(bp, runtime.NewLogger(false), false, false)
 				if err != nil {
 					t.Fatal(err)
@@ -118,9 +119,13 @@ func TestBlueprintComposePassesFixedNativeHistoryBounds(t *testing.T) {
 					backendService = "be"
 				}
 				for key, want := range map[string]string{
-					"AIVISION_NATIVE_TRACE_HISTORY_START":       start,
-					"AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS": "300",
-					"AIVISION_NATIVE_TRACE_MAX_WINDOWS":         "120",
+					"AIVISION_NATIVE_TRACE_HISTORY_START":        start,
+					"AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS":  "300",
+					"AIVISION_NATIVE_TRACE_MAX_WINDOWS":          "120",
+					"AIVISION_TELEMETRY_IMPORT_ENABLED":          "false",
+					"AIVISION_TELEMETRY_IMPORT_WORKER_MODE":      "embedded",
+					"AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS": "1",
+					"AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS":    "langfuse.example.test",
 				} {
 					got, exists := compose.Services[backendService].Environment[key]
 					if !exists || got != want {
