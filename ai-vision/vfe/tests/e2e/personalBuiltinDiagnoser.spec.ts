@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import type { DiagnoserDTO, JobDTO } from "../../src/components/diagnose/types"
 import { mcpPage, prepare, uiText } from "./traceLabs.fixtures"
 
@@ -80,6 +80,40 @@ async function prepareSpace(
 
 const routeUrl = "/diagnosers?spaceId=space-a&agent=Codex&agent_uuid=agent"
 
+async function promptGroup(
+  container: Locator,
+  kind: "diagnosis" | "attribution",
+  language = "zh-CN"
+) {
+  const key = "diagnose.diagnoser.llmExecution"
+  const name = uiText(
+    language,
+    kind === "diagnosis"
+      ? "diagnose.diagnoser.form.logic"
+      : `${key}.attributionTitle`
+  )
+  const section = container.getByRole("region", { name, exact: true })
+  const tabs = section.getByRole("tablist", { name, exact: true })
+  const tab = (role: "user" | "system") =>
+    tabs.getByRole("tab", {
+      name: uiText(language, `${key}.${role}`),
+      exact: true,
+    })
+  await expect(tabs.getByRole("tab")).toHaveCount(2)
+  await expect(tab("user")).toHaveAttribute("aria-selected", "true")
+  await expect(tab("system")).toBeVisible()
+  return {
+    tabs,
+    user: tab("user"),
+    system: tab("system"),
+    panel: section.getByRole("tabpanel"),
+    editor: section.locator(".cm-content[contenteditable=true]"),
+    browse: section.getByRole("button", {
+      name: uiText(language, "diagnose.diagnoser.form.browseTrace"),
+    }),
+  }
+}
+
 test("a manager saves LLM prompts, attribution and model settings", async ({
   page,
 }, info) => {
@@ -88,10 +122,14 @@ test("a manager saves LLM prompts, attribution and model settings", async ({
   let saved: DiagnoserDTO | undefined
   await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
     const request = route.request()
-    if (
-      request.method() === "POST" &&
-      new URL(request.url()).pathname.endsWith("/diagnosers")
-    ) {
+    const { pathname } = new URL(request.url())
+    if (pathname.endsWith("/trace-sample")) {
+      const trace_id = "a".repeat(32)
+      const test_input = { trace_id, spans: [{ name: "review" }] }
+      const samples = [{ trace_id, test_input }]
+      return route.fulfill({ json: { code: 0, data: { samples } } })
+    }
+    if (request.method() === "POST" && pathname.endsWith("/diagnosers")) {
       saved = { ...latencyRule, ...request.postDataJSON(), uuid: "new-llm" }
       return route.fulfill({ json: { code: 0, data: saved } })
     }
@@ -99,7 +137,7 @@ test("a manager saves LLM prompts, attribution and model settings", async ({
       ...latencyRule,
       spec: latencyRule.spec,
     }
-    const items = new URL(request.url()).pathname.endsWith("/diagnosers")
+    const items = pathname.endsWith("/diagnosers")
       ? saved
         ? [existing, saved]
         : [existing]
@@ -116,22 +154,43 @@ test("a manager saves LLM prompts, attribution and model settings", async ({
     .getByPlaceholder("可选，简述诊断目的")
     .fill("检查回答是否符合表达规范。")
   const submit = form.getByRole("button", { name: "创建诊断器", exact: true })
-  await form.getByRole("button", { name: "系统 Prompt", exact: true }).click()
-  await form
-    .locator(".cm-content[contenteditable=true]")
-    .fill("遵循给定的判定标准")
-  await form.getByRole("button", { name: "用户 Prompt", exact: true }).click()
-  await form
-    .locator(".cm-content[contenteditable=true]")
-    .fill("检查 {{trace_id}}")
-  await form.getByRole("switch", { name: "开启归因" }).check()
+  const diagnosis = await promptGroup(form, "diagnosis")
+  await expect(diagnosis.browse).toBeVisible()
+  await diagnosis.editor.fill("检查 {{trace_id}}")
+  await diagnosis.system.click()
+  await diagnosis.editor.fill("遵循给定的判定标准")
+
+  const toggle = form.getByRole("switch", { name: "开启归因" })
+  await expect(toggle).not.toBeChecked()
+  await expect(submit).toBeEnabled()
+  await toggle.check()
   await expect(submit).toBeDisabled()
-  await form
-    .getByRole("textbox", { name: /归因用户 Prompt/ })
-    .fill("归纳问题原因")
-  await form
-    .getByRole("textbox", { name: /归因系统 Prompt/ })
-    .fill("## 任务\n\n依据指标给出分类。\n\n- 保留判定理由\n- 引用 `evidence`")
+  const attribution = await promptGroup(form, "attribution")
+  const markdown =
+    "## 任务\n\n依据指标给出分类。\n\n- 保留判定理由\n- 引用 `evidence`"
+  await attribution.system.click()
+  await attribution.editor.fill(markdown)
+  await expect(submit).toBeDisabled()
+  await attribution.user.click()
+  await attribution.editor.fill("归纳问题原因")
+  await attribution.editor.press("End")
+  await attribution.browse.click()
+  const picker = page.getByRole("dialog", { name: "查看轨迹结构" })
+  await picker.getByText("name", { exact: true }).click()
+  await expect(picker.locator("textarea")).toHaveValue(
+    "spans[name:review].name"
+  )
+  await picker.getByRole("button", { name: "插入变量" }).click()
+  await expect(picker).toBeHidden()
+  await expect(attribution.editor).toBeFocused()
+  const attributed = "归纳问题原因{{spans[name:review].name}}"
+  await expect(attribution.editor).toHaveText(attributed)
+  await expect(diagnosis.editor).toHaveText("遵循给定的判定标准")
+  await toggle.uncheck()
+  await expect(attribution.tabs).toBeHidden()
+  await expect(attribution.editor).toBeHidden()
+  await toggle.check()
+  await expect(attribution.editor).toHaveText(attributed)
   await form.getByText("高级设置", { exact: true }).click()
   await form.getByRole("spinbutton", { name: "温度" }).fill("0.3")
   await form.getByRole("combobox", { name: "结论概率" }).selectOption("on")
@@ -141,7 +200,8 @@ test("a manager saves LLM prompts, attribution and model settings", async ({
     system_prompt: "遵循给定的判定标准",
     prompt: "检查 {{trace_id}}",
     classification_enabled: true,
-    classification_user_prompt: "归纳问题原因",
+    classification_user_prompt: attributed,
+    classification_system_prompt: markdown,
     temperature: 0.3,
     logprobs: true,
   })
@@ -150,25 +210,25 @@ test("a manager saves LLM prompts, attribution and model settings", async ({
   await page.getByRole("heading", { name: "回答规范" }).click()
   const drawer = page.getByRole("dialog", { name: "回答规范" })
   await expect(drawer.getByText(/温度 0.3.*结论概率开启/)).toBeVisible()
-  const panel = drawer.getByRole("tabpanel")
-  await expect(panel).toHaveText("检查 {{trace_id}}")
+  const detail = await promptGroup(drawer, "diagnosis")
+  const cause = await promptGroup(drawer, "attribution")
   await expect(drawer.getByRole("tab")).toHaveCount(4)
-  await drawer.getByRole("tab", { name: "系统 Prompt", exact: true }).click()
-  await expect(panel).toHaveText("遵循给定的判定标准")
-  await drawer.getByRole("tab", { name: "归因用户 Prompt" }).click()
-  await expect(panel).toHaveText("归纳问题原因")
-  await drawer.getByRole("tab", { name: "归因系统 Prompt" }).click()
-  await expect(panel.getByRole("heading", { name: "任务" })).toBeVisible()
-  await expect(panel.getByRole("listitem")).toHaveCount(2)
+  await expect(detail.panel).toHaveText("检查 {{trace_id}}")
+  await expect(cause.panel).toHaveText(attributed)
+  await detail.system.click()
+  await expect(detail.panel).toHaveText("遵循给定的判定标准")
+  await expect(cause.panel).toHaveText(attributed)
+  await cause.system.click()
+  await expect(cause.panel.getByRole("heading", { name: "任务" })).toBeVisible()
+  await expect(cause.panel.getByRole("listitem")).toHaveCount(2)
   await page.emulateMedia({ colorScheme: "dark" })
   await expect(page.locator("html")).toHaveClass(/dark/)
   await drawer.screenshot({
     path: info.outputPath("diagnoser-prompt-details.png"),
   })
   await page.setViewportSize({ width: 390, height: 844 })
-  await expect(
-    drawer.getByRole("tab", { name: "归因用户 Prompt" })
-  ).toBeInViewport()
+  await cause.user.scrollIntoViewIfNeeded()
+  await expect(cause.user).toBeInViewport()
   expect(
     await drawer.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)
   ).toBe(true)
@@ -178,9 +238,10 @@ test("a manager saves LLM prompts, attribution and model settings", async ({
   saved = { ...saved!, spec: { prompt: "历史诊断要求" } }
   await page.reload()
   await expect(drawer.getByRole("tab")).toHaveCount(2)
-  await expect(panel).toHaveText("历史诊断要求")
-  await drawer.getByRole("tab", { name: "系统 Prompt", exact: true }).click()
-  await expect(panel).toHaveText("未配置此 Prompt")
+  await expect(cause.tabs).toBeHidden()
+  await expect(detail.panel).toHaveText("历史诊断要求")
+  await detail.system.click()
+  await expect(detail.panel).toHaveText("未配置此 Prompt")
 })
 
 for (const language of ["en-US", "ja-JP"]) {
@@ -216,6 +277,10 @@ for (const language of ["en-US", "ja-JP"]) {
     await page.goto(routeUrl)
     await page.getByRole("heading", { name: item.name, exact: true }).click()
     const drawer = page.getByRole("dialog", { name: item.name })
+    const detail = await promptGroup(drawer, "diagnosis", language)
+    const cause = await promptGroup(drawer, "attribution", language)
+    await expect(detail.panel).toHaveText("Review {{trace_id}}")
+    await expect(cause.panel).toHaveText("Explain")
     const tabs = drawer.getByRole("tab")
     const summary = drawer.getByText(
       uiText(language, "diagnose.diagnoser.llmExecution.logprobs")

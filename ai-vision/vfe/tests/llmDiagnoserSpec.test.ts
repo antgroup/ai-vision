@@ -83,6 +83,7 @@ function modalPayload(editing?: EditTarget, modelConnections: unknown[] = []) {
       },
     },
     "../types": { SCENARIO_LABEL_KEYS },
+    "./PromptSection": { PromptSection: "PromptSection" },
     "./LazyCodeMirrorEditor": { LazyCodeMirrorEditor: "prompt-editor" },
     "./DiagnoserFormSection": { DiagnoserFormSection: "section" },
     "./MetricDefinitionEditor": metricEditor,
@@ -214,9 +215,10 @@ test("disabling saved attribution removes both prompts from the update", () => {
     description: "",
     spec: original,
   })
-  const toggle = uiElements(modal.render(), "input").find(
-    (node) => node.props.role === "switch"
-  )
+  const toggle = uiElements(
+    uiElements(modal.render(), "PromptSection")[1].props.toggle,
+    "input"
+  )[0]
   assert.ok(toggle)
   ;(toggle.props.onChange as (event: { target: { checked: boolean } }) => void)(
     { target: { checked: false } }
@@ -484,6 +486,7 @@ for (const scenario of [
       "../types": { SCENARIO_LABEL_KEYS },
       "./metricDefinitionModel": metricModel,
       "./MetricDefinitionEditor": { MetricDefinitionEditor: blank },
+      "./PromptSection": { PromptSection: wrap },
       "./DiagnoserFormSection": { DiagnoserFormSection: wrap },
       "./LazyCodeMirrorEditor": {
         LazyCodeMirrorEditor: ({
@@ -859,6 +862,17 @@ async function llmTrialDOM() {
     "../types": { SCENARIO_LABEL_KEYS },
     "./metricDefinitionModel": metricModel,
     "./MetricDefinitionEditor": { MetricDefinitionEditor: blank },
+    "./PromptSection": {
+      PromptSection: ({
+        toggle,
+        enabled = true,
+        children,
+      }: {
+        toggle?: React.ReactNode
+        enabled?: boolean
+        children?: React.ReactNode
+      }) => React.createElement("section", null, toggle, enabled && children),
+    },
     "./DiagnoserFormSection": rawHarness.load(
       "components/diagnose/diagnoser/DiagnoserFormSection.tsx"
     ),
@@ -867,16 +881,20 @@ async function llmTrialDOM() {
         value,
         onChange,
         onBrowseTraceVariables,
+        title,
       }: {
         value: string
         onChange: (value: string) => void
-        onBrowseTraceVariables: () => void
+        title: string
+        onBrowseTraceVariables: (insert: (token: string) => void) => void
       }) =>
         React.createElement(
           React.Fragment,
           null,
           React.createElement("textarea", {
-            "aria-label": "Prompt",
+            "aria-label": title.endsWith(".attributionUser")
+              ? "Attribution"
+              : "Prompt",
             value,
             onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) =>
               onChange(event.target.value),
@@ -884,7 +902,7 @@ async function llmTrialDOM() {
           React.createElement("button", {
             type: "button",
             "aria-label": "Browse Trace",
-            onClick: onBrowseTraceVariables,
+            onClick: () => onBrowseTraceVariables(() => {}),
           })
         ),
     },
@@ -1027,7 +1045,10 @@ test("Trial excludes disabled attribution drafts and restores them on re-enable"
     )
     assert.ok(toggle)
     await React.act(async () => toggle.click())
-    await page.change("textarea[required]", "Classify {{invalid_variable}}")
+    await page.change(
+      'textarea[aria-label="Attribution"]',
+      "Classify {{invalid_variable}}"
+    )
     await React.act(async () => toggle.click())
     await page.run()
     const { spec } = page.calls[0].payload
@@ -1055,7 +1076,10 @@ test("LLM Trial distinguishes attribution failures from a validated primary resu
     )
     assert.ok(toggle)
     await React.act(async () => toggle.click())
-    await page.change("textarea[required]", "Classify {{ spans[0].answer }}")
+    await page.change(
+      'textarea[aria-label="Attribution"]',
+      "Classify {{ spans[0].answer }}"
+    )
     for (const status of [
       "invalid_input",
       "invalid_response",
