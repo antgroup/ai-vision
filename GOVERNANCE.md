@@ -87,7 +87,7 @@ A Member is a contributor who agrees to help look after an area of `antgroup/ai-
 
 ### Internally confirmed appointments
 
-An existing maintainer who is not an appointee or the sponsor verifies the appointment and consent to public attribution before approving a roster PR. This review does not appoint the reviewer or the candidates by itself. Keep the appointment decision, agreed scope, and effective date in the internal record. Publish only the person's GitHub handle and project role, plus affiliation where approved for public display. Do not put internal decision links or details in public issues or PRs.
+An existing maintainer who is not an appointee or the sponsor verifies the appointment and consent to public attribution before approving a roster PR. This review does not appoint the reviewer or the candidates by itself. Keep the appointment decision, agreed scope, and effective date in the internal record. Publish the person's GitHub handle and project role. Include an affiliation or broad focus area only when approved for public display. A focus area helps contributors route questions; it does not assign component ownership. Do not put internal decision links or details in public issues or PRs.
 
 The [public nomination process](#nominate-a-member) remains the route for community nominations and retains its public decision record. A roster entry does not change GitHub permissions. An authorized administrator handles any separately approved access change.
 
@@ -114,11 +114,11 @@ For publicly nominated Members, record the GitHub handle, agreed area, effective
 
 #### Internally confirmed Members
 
-| GitHub handle | Project role |
-|---|---|
-| [kic635](https://github.com/kic635) | Project Member (OceanBase) |
-| [longbingljw](https://github.com/longbingljw) | Project Member (OceanBase) |
-| [sc-source](https://github.com/sc-source) | Project Member (OceanBase) |
+| GitHub handle | Project role | Public focus area |
+|---|---|---|
+| [kic635](https://github.com/kic635) | Project Member (OceanBase) | General project support |
+| [longbingljw](https://github.com/longbingljw) | Project Member (OceanBase) | Diagnosis |
+| [sc-source](https://github.com/sc-source) | Project Member (OceanBase) | Tracing |
 
 ## Contributor growth and future governance
 
