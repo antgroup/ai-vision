@@ -122,7 +122,7 @@ import {
   type UserInputMessage,
 } from "@/components/traces/shared/traceUserInput"
 import { TraceProcessView } from "./TraceProcessView"
-import { buildTraceProcess, type TraceProcessSource } from "./traceProcess"
+import { buildTraceProcess } from "./traceProcess"
 import {
   findProcessEntry,
   type TraceProcessLocation,
@@ -1240,23 +1240,16 @@ export function NativeTraceDetail({
       tabButtons.current[target]?.focus({ preventScroll: true })
     )
   }
-  const openProcess = (
-    source?: Partial<TraceProcessSource> & { spanId: string },
-    content?: unknown,
-    fallbackToSpan = true
+  const openProcessMessage = (
+    source: UserInputSource,
+    message: UserInputMessage
   ) => {
-    if (!source) {
-      openTraceTab("process")
-      return true
-    }
-    const entry = findProcessEntry(processModel, source, content)
-    if (!entry) {
-      if (fallbackToSpan) {
-        selectVisibleSpan(source.spanId)
-        setSelectedIO(source.field)
-      }
-      return false
-    }
+    const entry = findProcessEntry(
+      processModel,
+      { spanId: source.id, field: "input", messageIndex: message.index },
+      message.content
+    )
+    if (!entry) return false
     setProcessLocation((previous) => ({
       entryId: entry.id,
       request: (previous?.request ?? 0) + 1,
@@ -1328,7 +1321,7 @@ export function NativeTraceDetail({
                       size="sm"
                       variant="ghost"
                       className="h-7 px-2 text-xs"
-                      onClick={() => openProcess()}
+                      onClick={() => openTraceTab("process")}
                     >
                       {t("traceProcess.viewProcess")}
                     </Button>
@@ -1466,23 +1459,13 @@ export function NativeTraceDetail({
               labsEnabled={labsEnabled}
               spaceId={spaceId}
               onNavigateToSession={onNavigateToSession}
-              onSelectSpan={(spanId) => openProcess({ spanId })}
-              onViewSkillCall={selectVisibleSpan}
-              onViewMessage={(source, message) =>
-                openProcess(
-                  {
-                    spanId: source.id,
-                    field: "input",
-                    messageIndex: message.index,
-                  },
-                  message.content,
-                  false
-                )
-              }
-              onViewOutput={(value, spanId) =>
-                openProcess({ spanId, field: "output" }, value)
-              }
-              onViewProcess={() => openProcess()}
+              onSelectSpan={selectVisibleSpan}
+              onViewMessage={openProcessMessage}
+              onViewOutput={(spanId) => {
+                selectVisibleSpan(spanId)
+                setSelectedIO("output")
+              }}
+              onViewProcess={() => openTraceTab("process")}
               onViewCompactionSource={(source) => {
                 selectVisibleSpan(source.spanId)
                 setSelectedEventSource(source)
@@ -1492,10 +1475,6 @@ export function NativeTraceDetail({
           <div
             key={`${spaceId}/${sourceSystem}/${traceId}/process`}
             data-trace-panel="process"
-            data-guide-mcp-spans={spans
-              .filter((span) => resolveMcpSpanInfo(span.attributes ?? {}))
-              .map((span) => span.span_id)
-              .join(" ")}
             className={cn(
               "min-h-0 flex-1 overflow-auto p-4",
               tab !== "process" && "hidden"
@@ -2416,7 +2395,6 @@ function TracePreview({
   spaceId,
   onNavigateToSession,
   onSelectSpan,
-  onViewSkillCall,
   onViewMessage,
   onViewOutput,
   onViewProcess,
@@ -2436,13 +2414,12 @@ function TracePreview({
   labsEnabled: boolean
   spaceId: string
   onNavigateToSession?: (sessionId: string, focusTraceId?: string) => void
-  onSelectSpan?: (spanId: string) => void
-  onViewSkillCall: (spanId: string) => void
+  onSelectSpan: (spanId: string) => void
   onViewMessage?: (
     source: UserInputSource,
     message: UserInputMessage
   ) => boolean
-  onViewOutput?: (value: unknown, sourceSpanId: string) => void
+  onViewOutput?: (sourceSpanId: string) => void
   onViewProcess?: () => void
   onViewCompactionSource?: (source: ContextCompactionSource) => void
 }) {
@@ -2571,7 +2548,7 @@ function TracePreview({
               title={t("nativeSpanUsage.output")}
               onViewSource={
                 onViewOutput && outputSourceSpanId
-                  ? () => onViewOutput(outputData, outputSourceSpanId!)
+                  ? () => onViewOutput(outputSourceSpanId!)
                   : undefined
               }
             />
@@ -2630,7 +2607,7 @@ function TracePreview({
         <SkillTraceSummary
           spans={spans}
           spaceId={spaceId}
-          onSelectSpan={onViewSkillCall}
+          onSelectSpan={onSelectSpan}
           overviewLinks={labsEnabled}
         />
       </TraceEnhancedContent>

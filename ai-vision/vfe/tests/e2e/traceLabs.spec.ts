@@ -3,6 +3,7 @@ import {
   prepare,
   publicTrace,
   sharedTrace,
+  trace,
   mcpPage,
   uiText,
 } from "./traceLabs.fixtures"
@@ -16,10 +17,10 @@ for (const resource of ["trace", "session"] as const) {
     await prepare(page)
     const unexpected = await sharedTrace(page, resource)
     await page.getByText("github", { exact: true }).click()
-    await page
-      .locator('[data-process-focused="true"] [data-process-source="mcp"]')
-      .first()
-      .click()
+    await expect(page.getByTestId("native-span-detail")).toHaveAttribute(
+      "data-span-id",
+      "mcp"
+    )
     await expect(
       page
         .getByRole("definition")
@@ -67,16 +68,86 @@ test("signed trace: decision and MCP summary navigate to source spans without pr
     .first()
     .click()
   await page.getByText("github", { exact: true }).click()
-  await page
-    .locator('[data-process-focused="true"] [data-process-source="mcp"]')
-    .first()
-    .click()
+  await expect(page.getByTestId("native-span-detail")).toHaveAttribute(
+    "data-span-id",
+    "mcp"
+  )
   await expect(
     page.getByRole("definition").filter({ hasText: "Search repository issues" })
   ).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath("mcp-span.png") })
+  await page.getByRole("button", { name: "Back to trace", exact: true }).click()
+  await expect(
+    page.getByRole("row").filter({ hasText: "github" })
+  ).toBeFocused()
   expect(unexpected).toEqual([])
   expect(errors).toEqual([])
+})
+
+test("a decision with a model step opens its source span directly", async ({
+  page,
+}) => {
+  await prepare(page)
+  const unexpected = await publicTrace(page, {
+    ...trace,
+    spans: trace.spans.map((span) =>
+      span.span_id === "route"
+        ? {
+            ...span,
+            attributes: {
+              ...span.attributes,
+              "gen_ai.span.kind": "LLM",
+              "gen_ai.input.messages": JSON.stringify([
+                { role: "user", content: "Choose a route" },
+              ]),
+            },
+          }
+        : span
+    ),
+  })
+  await page.getByRole("row").filter({ hasText: "Model routing" }).click()
+  await expect(page.getByTestId("native-span-detail")).toHaveAttribute(
+    "data-span-id",
+    "route"
+  )
+  expect(unexpected).toEqual([])
+})
+
+test("preview opens a memory call and the selected call in an MCP group directly", async ({
+  page,
+}) => {
+  await prepare(page)
+  const tool = trace.spans.find((span) => span.span_id === "mcp")!
+  const unexpected = await publicTrace(page, {
+    ...trace,
+    spans: [
+      ...trace.spans,
+      { ...tool, span_id: "retry" },
+      {
+        ...tool,
+        span_id: "memory",
+        name: "powercontext.search_memory",
+        attributes: {
+          "gen_ai.span.kind": "TOOL",
+          "agentic.tool.type": "mcp",
+          "agentic.tool.raw_name": "mcp__powercontext__search_memory",
+          "agentic.tool.category": "memory",
+        },
+      },
+    ],
+  })
+  const detail = page.getByTestId("native-span-detail")
+  await page.getByRole("row").filter({ hasText: "powercontext" }).press("Enter")
+  await expect(detail).toHaveAttribute("data-span-id", "memory")
+  await page.locator("[data-return-trace]").click()
+  await page.getByRole("cell", { name: "github", exact: true }).click()
+  await expect(page.locator("[data-mcp-call]")).toHaveCount(2)
+  const retry = page.locator('[data-mcp-call] button[title="retry"]')
+  await retry.click()
+  await expect(detail).toHaveAttribute("data-span-id", "retry")
+  await page.locator("[data-return-trace]").click()
+  await expect(retry).toBeFocused()
+  expect(unexpected).toEqual([])
 })
 
 test("Chinese dark theme: trace summaries remain visible at a narrow desktop width", async ({
@@ -232,10 +303,10 @@ test("authenticated trace without URL time filters uses the default window for M
   await expect(page.getByText("Last 3 hours", { exact: true })).toBeVisible()
 
   await page.getByText("github", { exact: true }).click()
-  await page
-    .locator('[data-process-focused="true"] [data-process-source="mcp"]')
-    .first()
-    .click()
+  await expect(page.getByTestId("native-span-detail")).toHaveAttribute(
+    "data-span-id",
+    "mcp"
+  )
   await page.getByRole("button", { name: "View config", exact: true }).click()
   await expect.poll(() => fixture.observations.length).toBeGreaterThan(0)
   for (const url of fixture.observations) {

@@ -71,6 +71,36 @@ test("root model output fallback opens the requested IO and Original copy keeps 
   expect(unexpected).toEqual([])
 })
 
+test("a canonical output with a matching process step opens the source span", async ({
+  page,
+}) => {
+  await prepare(page)
+  const answer = "Recorded final response"
+  const unexpected = await publicTrace(page, {
+    ...trace,
+    spans: [
+      trace.spans[0],
+      {
+        ...root,
+        span_id: "answer",
+        parent_span_id: "root",
+        attributes: { "gen_ai.operation.name": "chat", "output.value": answer },
+      },
+    ],
+    semantics: {
+      ...trace.semantics!,
+      output: answer,
+      ioSources: { output: { spanId: "answer", rule: "recorded" } },
+    },
+  })
+  await page.locator("[data-overview-output-source]").click()
+  await expect(page.getByTestId("native-span-detail")).toHaveAttribute(
+    "data-span-id",
+    "answer"
+  )
+  expect(unexpected).toEqual([])
+})
+
 test("legacy preview output follows the leaf that supplied it", async ({
   page,
 }) => {
