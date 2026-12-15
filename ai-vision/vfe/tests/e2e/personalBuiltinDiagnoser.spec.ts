@@ -40,7 +40,7 @@ const latencyRule: DiagnoserDTO = {
 async function prepareSpace(
   page: Page,
   permissions: string[],
-  { language = "zh-CN", type = 1 } = {}
+  { language = "zh-CN", type = 1, hasAgent = true } = {}
 ) {
   await page.setViewportSize({ width: 390, height: 844 })
   await prepare(page, language)
@@ -64,7 +64,7 @@ async function prepareSpace(
               can_manage_admins: false,
               can_transfer_ownership: false,
               member_count: 1,
-              agent_count: 1,
+              agent_count: hasAgent ? 1 : 0,
               status: 1,
               gmt_create: now,
               role: 1,
@@ -76,9 +76,72 @@ async function prepareSpace(
       },
     })
   )
+  if (!hasAgent) {
+    await page.route("**/api/v2/spaces/space-a/agents", (route) =>
+      route.fulfill({
+        json: { code: 0, data: { agents: [], agent_types: [] } },
+      })
+    )
+  }
 }
 
 const routeUrl = "/diagnosers?spaceId=space-a&agent=Codex&agent_uuid=agent"
+
+test("a business space without an agent directs managers to Agent Access in the same space", async ({
+  page,
+}, info) => {
+  await prepareSpace(
+    page,
+    ["diagnosis.read", "diagnosis.manage", "agent.manage"],
+    {
+      type: 2,
+      hasAgent: false,
+    }
+  )
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto("/diagnosers?spaceId=space-a")
+  const create = page.getByRole("button", {
+    name: uiText("zh-CN", "diagnose.diagnoser.create"),
+  })
+  const hint = uiText("zh-CN", "diagnose.diagnoser.connectAgent")
+  await expect(create).toBeDisabled()
+  await expect(page.getByText(hint)).toBeVisible()
+  await expect(
+    page.getByText(uiText("zh-CN", "diagnose.diagnoser.emptyNoMatch"))
+  ).toHaveCount(0)
+  await create.locator("..").hover()
+  await expect(page.getByRole("tooltip")).toHaveText(hint)
+  const access = page.getByRole("link", {
+    name: uiText("zh-CN", "error.openAgentAccess"),
+  })
+  await expect(access).toHaveAttribute("href", "/access?spaceId=space-a")
+  await page.screenshot({
+    path: info.outputPath("diagnosers-no-agent.png"),
+    animations: "disabled",
+  })
+  await access.click()
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/access" &&
+      url.searchParams.get("spaceId") === "space-a"
+  )
+})
+
+test("read-only members with an agent see the diagnoser permission requirement", async ({
+  page,
+}) => {
+  await prepareSpace(page, ["diagnosis.read"], { type: 2 })
+  await mockJobs(page, () => [])
+  await page.goto(routeUrl)
+  const create = page.getByRole("button", {
+    name: uiText("zh-CN", "diagnose.diagnoser.create"),
+  })
+  await expect(create).toBeDisabled()
+  await create.locator("..").focus()
+  await expect(page.getByRole("tooltip")).toHaveText(
+    uiText("zh-CN", "diagnose.diagnoser.createPermissionDenied")
+  )
+})
 
 test("a personal-space preset exposes its active rule details on a narrow screen", async ({
   page,
@@ -411,7 +474,11 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
   test(`an empty personal diagnosis list makes no schedule promise in ${language}`, async ({
     page,
   }, info) => {
-    await prepareSpace(page, ["diagnosis.read"], { language })
+    await prepareSpace(
+      page,
+      ["diagnosis.read", "diagnosis.manage", "diagnosis.execute"],
+      { language }
+    )
     await mockJobs(page, () => [])
     await page.goto(jobRoute)
     const empty = page.getByText(
@@ -421,11 +488,19 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
     await expect(
       page.getByText(uiText(language, "diagnose.job.personalScheduleHint"))
     ).toHaveCount(0)
-    await expect(
-      page.getByRole("button", {
-        name: uiText(language, "diagnose.job.createCta"),
-      })
-    ).toBeDisabled()
+    const runHint = uiText(language, "diagnose.job.personalRunHint").replace(
+      "{{action}}",
+      uiText(language, "diagnose.quick.open")
+    )
+    await expect(page.getByText(runHint)).toBeVisible()
+    const create = page.getByRole("button", {
+      name: uiText(language, "diagnose.job.createCta"),
+    })
+    await expect(create).toBeDisabled()
+    await create.locator("..").hover()
+    await expect(page.getByRole("tooltip")).toHaveText(
+      uiText(language, "diagnose.job.personalCreateDisabled")
+    )
     await page.screenshot({
       path: info.outputPath("personal-diagnosis-empty.png"),
       animations: "disabled",

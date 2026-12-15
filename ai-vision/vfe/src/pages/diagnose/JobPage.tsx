@@ -124,6 +124,10 @@ export function JobPage() {
   const spaceId = currentSpace?.id ?? ""
   const agentUuid = currentAgent?.uuid ?? ""
   const isPersonal = currentSpace?.type === SpaceType.Personal
+  const showRunHint =
+    isPersonal &&
+    !!agentUuid &&
+    currentSpace.permissions.includes("diagnosis.execute")
   const canCreateDiagnosisJob =
     currentSpace?.permissions.includes("diagnosis.job.manage") ?? false
   const canResolveCreatePermission = !!currentSpace
@@ -344,11 +348,20 @@ export function JobPage() {
           />
         </div>
 
-        {hasPersonalSchedule && (
+        {(hasPersonalSchedule || showRunHint) && (
           <Alert>
             <Info />
-            <AlertDescription>
-              {t("diagnose.job.personalScheduleHint")}
+            <AlertDescription className="grid gap-1">
+              {hasPersonalSchedule && (
+                <span>{t("diagnose.job.personalScheduleHint")}</span>
+              )}
+              {showRunHint && (
+                <span>
+                  {t("diagnose.job.personalRunHint", {
+                    action: t("diagnose.quick.open"),
+                  })}
+                </span>
+              )}
             </AlertDescription>
           </Alert>
         )}
@@ -396,7 +409,7 @@ export function JobPage() {
             ) : (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <span className="mt-4 inline-flex">
+                  <span className="mt-4 inline-flex" tabIndex={0}>
                     <Button size="sm" className="h-8 gap-1.5" disabled>
                       <Plus className="size-3.5" />
                       {t("diagnose.job.createCta")}
@@ -469,7 +482,7 @@ export function JobPage() {
                   ) : (
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <span className="inline-flex">
+                        <span className="inline-flex" tabIndex={0}>
                           <Button size="sm" className="h-8 gap-1.5" disabled>
                             <Plus className="size-3.5" />
                             {t("diagnose.job.createCta")}
