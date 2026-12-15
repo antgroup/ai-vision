@@ -530,52 +530,8 @@ def test_bulk_delete_diagnosers_deletes_only_exact_scope(client):
     assert client.get(f"/api/v1/diagnoser/{retained_uuid}").status_code == 200
 
 
-def test_referenced_diagnoser_blocks_single_and_bulk_delete(client):
-    def create_diagnoser(name: str) -> str:
-        response = client.post(
-            "/api/v1/diagnoser",
-            json={
-                "space_uuid": "s",
-                "agent_uuid": "a",
-                "name": name,
-                "type": "custom",
-                "mode": "rule",
-                "spec": _custom_rule_spec(),
-            },
-        )
-        assert response.status_code == 201, response.text
-        return response.json()["uuid"]
-
-    referenced_uuid = create_diagnoser("referenced")
-    unreferenced_uuid = create_diagnoser("unreferenced")
-    dataset = client.post(
-        "/api/v1/dataset",
-        json={
-            "space_uuid": "s",
-            "agent_uuid": "a",
-            "name": "diagnoser-delete-dataset",
-            "type": "signoz",
-            "spec": {
-                "query": {"table": "trace"},
-                "runtime_type": "custom-runtime",
-            },
-        },
-    )
-    assert dataset.status_code == 201, dataset.text
-    job = client.post(
-        "/api/v1/job",
-        json={
-            "space_uuid": "s",
-            "agent_uuid": "a",
-            "name": "diagnoser-delete-job",
-            "trigger_type": "manual",
-            "status": "enabled",
-            "dataset_uuid": dataset.json()["uuid"],
-            "diagnoser_uuids": [referenced_uuid],
-        },
-    )
-    assert job.status_code == 201, job.text
-
+def test_referenced_diagnoser_blocks_single_and_bulk_delete(client, bound_custom_diagnoser):
+    referenced_uuid, _, unreferenced_uuid, _, _ = bound_custom_diagnoser
     single = client.delete(f"/api/v1/diagnoser/{referenced_uuid}")
     assert single.status_code == 409
 
@@ -586,6 +542,115 @@ def test_referenced_diagnoser_blocks_single_and_bulk_delete(client):
     assert bulk.status_code == 409
     assert client.get(f"/api/v1/diagnoser/{referenced_uuid}").status_code == 200
     assert client.get(f"/api/v1/diagnoser/{unreferenced_uuid}").status_code == 200
+
+
+@pytest.fixture
+def bound_custom_diagnoser(client):
+    scope = {"space_uuid": "s", "agent_uuid": "a"}
+
+    def create(resource, **payload):
+        response = client.post(f"/api/v1/{resource}", json={**scope, **payload})
+        assert response.status_code == 201, response.text
+        return response.json()["uuid"]
+
+    x, y, z = [
+        create("diagnoser", name=name, type="custom", mode="rule", spec=_custom_rule_spec())
+        for name in ("x", "y", "z")
+    ]
+    dataset = create(
+        "dataset",
+        name="data",
+        type="signoz",
+        spec={"query": {"table": "trace"}, "runtime_type": "custom-runtime"},
+    )
+    job = dict(dataset_uuid=dataset, trigger_type="manual", status="enabled", creator="owner")
+    multi = create("job", name="multi", diagnoser_uuids=[x, y], **job)
+    single = create("job", name="single", diagnoser_uuids=[x], **job)
+    return x, y, z, multi, single
+
+
+def test_atomic_unbind_preserves_concurrent_bindings(client, engine, bound_custom_diagnoser):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from sqlalchemy import event, select
+    from sqlalchemy.orm import Session
+
+    from agentlens.infra.ob.models import DiagnoserModel, JobModel
+
+    x, y, z, multi, single = bound_custom_diagnoser
+    delete_started = Event()
+
+    def observe_delete(conn, cursor, statement, parameters, context, executemany):
+        if "agentlens_diagnoser" in statement and "FOR UPDATE" in statement.upper():
+            delete_started.set()
+
+    # Hold the same job and diagnoser locks as a concurrent binding update.
+    with Session(engine) as editor, ThreadPoolExecutor(max_workers=1) as pool:
+        job = editor.scalar(select(JobModel).where(JobModel.uuid == multi).with_for_update())
+        editor.scalar(select(DiagnoserModel).where(DiagnoserModel.uuid == x).with_for_update())
+        job.diagnoser_uuids = [z, x, y]
+        editor.flush()
+        event.listen(engine, "before_cursor_execute", observe_delete)
+        try:
+            future = pool.submit(
+                client.delete,
+                f"/api/v1/diagnoser/{x}",
+                params={"unbind_jobs": "true", "modifier": "operator"},
+            )
+            try:
+                assert delete_started.wait(timeout=10)
+            finally:
+                editor.commit()
+            response = future.result(timeout=15)
+        finally:
+            event.remove(engine, "before_cursor_execute", observe_delete)
+    assert response.status_code == 204, response.text
+    for uuid, remaining, status in [(multi, [z, y], "enabled"), (single, [], "disabled")]:
+        saved = client.get(f"/api/v1/job/{uuid}").json()
+        assert (saved["diagnoser_uuids"], saved["status"]) == (remaining, status)
+        assert (saved["creator"], saved["modifier"]) == ("owner", "operator")
+    assert client.get(f"/api/v1/diagnoser/{x}").status_code == 404
+
+
+def test_atomic_unbind_rolls_back_when_delete_fails(client, engine, bound_custom_diagnoser):
+    from sqlalchemy import event
+
+    from agentlens.domain.errors import Conflict
+
+    x, y, z, multi, single = bound_custom_diagnoser
+    updated = client.patch(f"/api/v1/job/{multi}", json={"diagnoser_uuids": [x, y, z]})
+    assert updated.status_code == 200, updated.text
+    before = [client.get(f"/api/v1/job/{job}").json() for job in (multi, single)]
+
+    def fail_delete(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("DELETE FROM agentlens_diagnoser"):
+            raise Conflict("test delete failure")
+
+    # Fail after the writes have reached the database, but before commit.
+    event.listen(engine, "after_cursor_execute", fail_delete)
+    try:
+        response = client.delete(
+            f"/api/v1/diagnoser/{x}", params={"unbind_jobs": "true", "modifier": "operator"}
+        )
+    finally:
+        event.remove(engine, "after_cursor_execute", fail_delete)
+    assert response.status_code == 409, response.text
+    assert "test delete failure" in response.text
+    assert [client.get(f"/api/v1/job/{job}").json() for job in (multi, single)] == before
+    assert client.get(f"/api/v1/diagnoser/{x}").status_code == 200
+
+
+def test_atomic_unbind_rejects_managed_job(client, session, bound_custom_diagnoser):
+    from agentlens.infra.ob.tables.job_table import JobTable
+
+    x, y, _, multi, single = bound_custom_diagnoser
+    JobTable(session).update_by_uuid(single, {"spec": {"managed_by": "aivision.quick_diagnosis"}})
+    response = client.delete(f"/api/v1/diagnoser/{x}", params={"unbind_jobs": "true"})
+    assert response.status_code == 409
+    assert client.get(f"/api/v1/job/{multi}").json()["diagnoser_uuids"] == [x, y]
+    assert client.get(f"/api/v1/job/{single}").json()["status"] == "enabled"
+    assert client.get(f"/api/v1/diagnoser/{x}").status_code == 200
 
 
 def test_shared_builtin_cannot_be_bound_directly_and_can_be_deleted(client):
@@ -629,9 +694,9 @@ def test_shared_builtin_cannot_be_bound_directly_and_can_be_deleted(client):
     )
     assert job.status_code == 422, job.text
 
-    response = client.delete(f"/api/v1/diagnoser/{shared_diagnoser.json()['uuid']}")
-
-    assert response.status_code == 204
+    path = f"/api/v1/diagnoser/{shared_diagnoser.json()['uuid']}"
+    assert client.delete(path, params={"unbind_jobs": "true"}).status_code == 409
+    assert client.delete(path).status_code == 204
 
 
 def test_create_duplicate_returns_409(client):

@@ -397,6 +397,90 @@ const schedule: JobDTO = {
   gmt_modified: now,
 }
 
+test("a deletion conflict refreshes bindings and retries with one confirmed delete", async ({
+  page,
+}) => {
+  await prepareSpace(
+    page,
+    ["diagnosis.read", "diagnosis.manage", "diagnosis.job.manage"],
+    { type: 2 }
+  )
+  const custom = {
+    ...latencyRule,
+    uuid: "custom-rule",
+    type: "custom",
+    name: "Custom rule",
+  }
+  const jobs = ["First job", "Second job"].map((name, index) => ({
+    ...schedule,
+    uuid: `job-${index}`,
+    name,
+    spec: {},
+    diagnoser_uuids: index ? [custom.uuid] : [custom.uuid, "other"],
+  }))
+  const writes: {
+    method: string
+    path: string
+    scope: string | null
+    unbind: string | null
+  }[] = []
+  await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
+    const method = route.request().method()
+    const url = new URL(route.request().url())
+    if (method !== "GET") {
+      writes.push({
+        method,
+        path: url.pathname,
+        scope: url.searchParams.get("agent_uuid"),
+        unbind: url.searchParams.get("unbind_jobs"),
+      })
+      // Both jobs gained a reference after the page first loaded.
+      if (writes.length === 1)
+        return route.fulfill({
+          status: 409,
+          json: { code: 4090, message: "Diagnoser is referenced" },
+        })
+      return route.fulfill({ json: { code: 0, data: null } })
+    }
+    let items: unknown[] = []
+    if (url.pathname.endsWith("/diagnosers") && writes.length < 2)
+      items = [custom]
+    if (url.pathname.endsWith("/jobs") && writes.length === 1) items = jobs
+    return route.fulfill({
+      json: { code: 0, data: { items, total: items.length } },
+    })
+  })
+
+  await page.goto(routeUrl)
+  await page
+    .getByRole("heading", { name: custom.name })
+    .locator("..")
+    .getByRole("button")
+    .click()
+  await page
+    .getByRole("menuitem", { name: uiText("zh-CN", "common.delete") })
+    .click()
+  const dialog = page.getByRole("alertdialog")
+  const confirm = dialog.getByRole("button", {
+    name: uiText("zh-CN", "diagnose.diagnoser.confirmDelete"),
+  })
+  await confirm.click()
+  for (const job of jobs) await expect(dialog).toContainText(job.name)
+  const request = {
+    method: "DELETE",
+    path: "/api/v1/spaces/space-a/diagnose/diagnosers/custom-rule",
+    scope: "agent",
+  }
+  expect(writes).toEqual([{ ...request, unbind: null }])
+  await confirm.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole("heading", { name: custom.name })).toHaveCount(0)
+  expect(writes).toEqual([
+    { ...request, unbind: null },
+    { ...request, unbind: "true" },
+  ])
+})
+
 function mockJobs(page: Page, response: () => JobDTO[] | Promise<JobDTO[]>) {
   return page.route("**/api/v1/spaces/space-a/diagnose/**", async (route) => {
     const path = new URL(route.request().url()).pathname
