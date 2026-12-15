@@ -51,6 +51,7 @@ import {
   type ModelConnection,
 } from "../types"
 import { LazyCodeMirrorEditor } from "./LazyCodeMirrorEditor"
+import { PromptSection } from "./PromptSection"
 import { DiagnoserFormSection } from "./DiagnoserFormSection"
 import { TrialResultView as LlmTrialResultView } from "./TrialResultView"
 import { isValidatedTrial, trialAttribution } from "./trialResult"
@@ -184,7 +185,6 @@ export function CreateLlmDiagnoserModal({
   const [customScenario, setCustomScenario] = useState<string>(
     DEFAULTS.customScenario
   )
-  const [promptTab, setPromptTab] = useState<"user" | "system">("user")
   const [systemPrompt, setSystemPrompt] = useState("")
   const [attribution, setAttribution] = useState(false)
   const [attributionSystem, setAttributionSystem] = useState("")
@@ -202,6 +202,7 @@ export function CreateLlmDiagnoserModal({
   const [modelConnectionUuid, setModelConnectionUuid] = useState("")
   const [modelManagerOpen, setModelManagerOpen] = useState(false)
   const [tracePickerOpen, setTracePickerOpen] = useState(false)
+  const insertVariable = useRef<((token: string) => void) | null>(null)
   const [activeReferenceTraceId, setActiveReferenceTraceId] = useState("")
   const [requestedTraceId, setRequestedTraceId] = useState("")
   const [pendingTrial, setPendingTrial] = useState<string | null>(null)
@@ -295,7 +296,6 @@ export function CreateLlmDiagnoserModal({
     const scenarios = scenarioOptionsRef.current
     const s = editing?.spec ?? {}
     setEditedMetrics(null)
-    setPromptTab("user")
     setSystemPrompt(typeof s.system_prompt === "string" ? s.system_prompt : "")
     setAttribution(s.classification_enabled === true)
     setAttributionSystem(
@@ -531,6 +531,27 @@ export function CreateLlmDiagnoserModal({
     }
   }
 
+  const promptEditor = (
+    role: "user" | "system" | "attributionUser" | "attributionSystem",
+    value: string,
+    onChange: (text: string) => void
+  ) => (
+    <LazyCodeMirrorEditor
+      value={value}
+      onChange={onChange}
+      label="Markdown"
+      language="markdown"
+      height="clamp(160px, 22vh, 240px)"
+      allowFullscreen
+      title={t(`${executionKey}.${role}`)}
+      required={role === "user" || role === "attributionUser"}
+      onBrowseTraceVariables={(insert) => {
+        insertVariable.current = insert
+        setTracePickerOpen(true)
+      }}
+    />
+  )
+
   const formContent = (
     <>
       {!inline && (
@@ -659,69 +680,39 @@ export function CreateLlmDiagnoserModal({
           </div>
         </DiagnoserFormSection>
 
-        <DiagnoserFormSection
+        <PromptSection
           title={t("diagnose.diagnoser.form.logic")}
           help={t("diagnose.diagnoser.form.logicHelp")}
+          required
+          system={promptEditor("system", systemPrompt, setSystemPrompt)}
         >
-          <div className="flex rounded-xl bg-muted p-1">
-            {(["system", "user"] as const).map((tab) => (
-              <Button
-                key={tab}
-                type="button"
-                size="sm"
-                variant={promptTab === tab ? "secondary" : "ghost"}
-                aria-pressed={promptTab === tab}
-                className={`flex-1 ${promptTab === tab ? "bg-background shadow-sm" : ""}`}
-                onClick={() => setPromptTab(tab)}
-              >
-                {t(`${executionKey}.${tab}`)}
-              </Button>
-            ))}
-          </div>
-          <LazyCodeMirrorEditor
-            key={promptTab}
-            value={promptTab === "user" ? prompt : systemPrompt}
-            onChange={promptTab === "user" ? setPrompt : setSystemPrompt}
-            label="Markdown"
-            language="markdown"
-            height="420px"
-            allowFullscreen
-            title={t("diagnose.diagnoser.form.fullscreenLogic")}
-            onBrowseTraceVariables={() => setTracePickerOpen(true)}
-            browseTraceVariablesDisabled={false}
-          />
-        </DiagnoserFormSection>
+          {promptEditor("user", prompt, setPrompt)}
+        </PromptSection>
 
-        <DiagnoserFormSection title={t(`${executionKey}.attributionTitle`)}>
-          <label className="flex items-center gap-2 text-sm">
+        <PromptSection
+          title={t(`${executionKey}.attributionTitle`)}
+          help={t(`${executionKey}.attributionHelp`)}
+          enabled={attribution}
+          toggle={
             <input
               type="checkbox"
               role="switch"
+              className="relative ml-2 h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-muted-foreground/40 outline-none after:absolute after:top-0.5 after:left-0.5 after:size-4 after:rounded-full after:bg-background after:shadow-xs checked:bg-primary checked:after:translate-x-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 motion-safe:transition-colors motion-safe:after:transition-transform"
+              aria-label={t(`${executionKey}.attribution`)}
               checked={attribution}
               onChange={(event) => setAttribution(event.target.checked)}
             />
-            {t(`${executionKey}.attribution`)}
-          </label>
-          {attribution && (
-            <div className="grid gap-3">
-              <label className="grid gap-1 text-sm">
-                {t(`${executionKey}.attributionSystem`)}
-                <Textarea
-                  value={attributionSystem}
-                  onChange={(event) => setAttributionSystem(event.target.value)}
-                />
-              </label>
-              <label className="grid gap-1 text-sm">
-                {t(`${executionKey}.attributionUser`)} *
-                <Textarea
-                  required
-                  value={attributionUser}
-                  onChange={(event) => setAttributionUser(event.target.value)}
-                />
-              </label>
-            </div>
+          }
+          required
+          system={promptEditor(
+            "attributionSystem",
+            attributionSystem,
+            setAttributionSystem
           )}
-        </DiagnoserFormSection>
+        >
+          {promptEditor("attributionUser", attributionUser, setAttributionUser)}
+        </PromptSection>
+
         <DiagnoserFormSection
           title={t("diagnose.diagnoser.metrics.title", {
             defaultValue: "诊断指标",
@@ -910,6 +901,8 @@ export function CreateLlmDiagnoserModal({
       <RawTraceVariablePicker
         open={tracePickerOpen}
         onOpenChange={setTracePickerOpen}
+        onInsert={(token) => insertVariable.current?.(token)}
+        activeTraceId={activeReferenceTraceId}
         sample={referenceTestInput}
         samples={referenceSamples}
         onActiveTraceChange={setActiveReferenceTraceId}

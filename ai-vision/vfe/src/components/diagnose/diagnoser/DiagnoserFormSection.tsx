@@ -11,15 +11,19 @@ import {
 interface DiagnoserFormSectionProps {
   title: string
   help?: React.ReactNode
+  headingExtra?: React.ReactNode
+  actions?: React.ReactNode
   status?: string
   statusTone?: "success" | "warning"
-  children: React.ReactNode
+  children?: React.ReactNode
 }
 
 /** Matches the demo's unnumbered section rhythm inside the diagnoser drawer. */
 export function DiagnoserFormSection({
   title,
   help,
+  headingExtra,
+  actions,
   status,
   statusTone = "success",
   children,
@@ -27,7 +31,7 @@ export function DiagnoserFormSection({
   const { t } = useTranslation()
   const StatusIcon = statusTone === "warning" ? TriangleAlert : Check
   return (
-    <section className="flex flex-col gap-4">
+    <section aria-label={title} className="flex min-w-0 flex-col gap-4">
       <div className="flex min-h-6 flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-0.5">
           <h3 className="text-sm font-medium text-foreground">{title}</h3>
@@ -51,7 +55,9 @@ export function DiagnoserFormSection({
               </TooltipContent>
             </Tooltip>
           ) : null}
+          {headingExtra}
         </div>
+        {actions}
         {status ? (
           <span
             role="status"
@@ -66,7 +72,9 @@ export function DiagnoserFormSection({
           </span>
         ) : null}
       </div>
-      <div className="flex min-w-0 flex-col gap-5">{children}</div>
+      {children && (
+        <div className="flex min-w-0 flex-col gap-5">{children}</div>
+      )}
     </section>
   )
 }

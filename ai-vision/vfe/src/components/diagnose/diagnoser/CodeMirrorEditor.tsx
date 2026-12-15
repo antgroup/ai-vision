@@ -33,7 +33,8 @@ interface CodeMirrorEditorProps {
   label?: string
   allowFullscreen?: boolean
   title?: string
-  onBrowseTraceVariables?: () => void
+  required?: boolean
+  onBrowseTraceVariables?: (insert: (token: string) => void) => void
   browseTraceVariablesDisabled?: boolean
   fillAvailableHeight?: boolean
   onRestoreSize?: () => void
@@ -73,6 +74,7 @@ export function CodeMirrorEditor({
   label,
   allowFullscreen = false,
   title,
+  required,
   onBrowseTraceVariables,
   browseTraceVariablesDisabled = false,
   fillAvailableHeight = false,
@@ -117,8 +119,21 @@ export function CodeMirrorEditor({
         },
         "&.cm-focused": { outline: "none" },
         ".cm-scroller": { minWidth: 0, overflow: "auto" },
+        ".cm-gutters": {
+          backgroundColor: "var(--color-bg-subtle)",
+          color: "var(--muted-foreground)",
+          borderColor: "var(--border)",
+        },
+        ".cm-cursor": { borderLeftColor: "var(--foreground)" },
+        ".cm-activeLine, .cm-activeLineGutter": {
+          backgroundColor: "transparent",
+        },
+        "&.cm-focused .cm-activeLine, &.cm-focused .cm-activeLineGutter": {
+          backgroundColor: "var(--color-bg-hover)",
+        },
         ".cm-trace-variable": {
-          color: "var(--color-auxiliary)",
+          color:
+            "color-mix(in srgb, var(--color-auxiliary) 76%, var(--foreground))",
           fontWeight: "600",
         },
       }),
@@ -153,6 +168,27 @@ export function CodeMirrorEditor({
   useEffect(() => {
     const view = viewRef.current
     if (!view) return
+    view.contentDOM.setAttribute("aria-label", title ?? labelText)
+    view.contentDOM.setAttribute("aria-required", String(!!required))
+  }, [language, readOnly, title, labelText, required])
+
+  // Capture the editor that opened the picker, including the fullscreen instance.
+  const browseVariables = () => {
+    const view = viewRef.current
+    if (!view) return
+    onBrowseTraceVariables?.((token) => {
+      if (view !== viewRef.current || view.state.readOnly) return
+      view.dispatch({
+        ...view.state.replaceSelection(token),
+        scrollIntoView: true,
+      })
+      view.focus()
+    })
+  }
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
     const current = view.state.doc.toString()
     if (current !== value) {
       view.dispatch({
@@ -175,52 +211,54 @@ export function CodeMirrorEditor({
               : { height, minHeight: height, maxHeight: height }
           }
         >
-          <div className="flex h-8 shrink-0 items-center justify-between border-b bg-muted/20 px-3 font-mono text-[11px] text-muted-foreground">
-            <span>{labelText}</span>
-            {onRestoreSize ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t("diagnose.diagnoser.form.restoreSize")}
-                onClick={onRestoreSize}
-              >
-                <Minimize2 className="size-3.5" />
-              </Button>
-            ) : allowFullscreen ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={t("diagnose.diagnoser.form.fullscreen")}
-                    onClick={() => setFullscreenOpen(true)}
-                  >
-                    <Maximize2 className="size-3.5" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="top">
-                  {t("diagnose.diagnoser.form.fullscreen")}
-                </TooltipContent>
-              </Tooltip>
-            ) : null}
+          <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-1 border-b bg-muted/20 px-3 py-1 font-mono text-[11px] text-muted-foreground">
+            <span>{onRestoreSize && title ? title : labelText}</span>
+            <div className="ml-auto flex items-center gap-1">
+              {onBrowseTraceVariables ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="h-7 px-2 font-sans font-medium text-foreground"
+                  disabled={browseTraceVariablesDisabled}
+                  onClick={browseVariables}
+                >
+                  <Search data-icon="inline-start" className="size-3" />
+                  {t("diagnose.diagnoser.form.browseTrace")}
+                </Button>
+              ) : null}
+              {onRestoreSize ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={t("diagnose.diagnoser.form.restoreSize")}
+                  onClick={onRestoreSize}
+                >
+                  <Minimize2 className="size-3.5" />
+                </Button>
+              ) : allowFullscreen ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={t("diagnose.diagnoser.form.fullscreen")}
+                      onClick={() => setFullscreenOpen(true)}
+                    >
+                      <Maximize2 className="size-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">
+                    {t("diagnose.diagnoser.form.fullscreen")}
+                  </TooltipContent>
+                </Tooltip>
+              ) : null}
+            </div>
           </div>
-          <div className="relative min-h-0 flex-1">
+          <div className="min-h-0 flex-1">
             <div ref={containerRef} className="h-full min-h-0" />
-            {onBrowseTraceVariables ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                className="absolute top-2 right-5 z-10 h-7 bg-background px-2 font-sans font-medium shadow-sm"
-                disabled={browseTraceVariablesDisabled}
-                onClick={onBrowseTraceVariables}
-              >
-                <Search data-icon="inline-start" className="size-3" />
-                {t("diagnose.diagnoser.form.browseTrace")}
-              </Button>
-            ) : null}
           </div>
         </div>
       </div>
@@ -243,6 +281,7 @@ export function CodeMirrorEditor({
                 onChange={onChange}
                 language={language}
                 readOnly={readOnly}
+                required={required}
                 height="100%"
                 fillAvailableHeight
                 label={labelText}

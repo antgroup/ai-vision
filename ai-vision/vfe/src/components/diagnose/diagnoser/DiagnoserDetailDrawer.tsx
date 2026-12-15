@@ -6,7 +6,7 @@
  * 数据全部来自 Diagnoser 和 spec。
  */
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { PromptSection } from "./PromptSection"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -41,54 +41,18 @@ function MarkdownBody({ children }: { children: string }) {
   )
 }
 
-function PromptReader({ spec }: { spec: Record<string, unknown> }) {
+function PromptBody({ text }: { text: unknown }) {
   const { t } = useTranslation()
-  const tabs = [
-    { key: "system", text: spec.system_prompt },
-    { key: "user", text: spec.prompt },
-    ...(spec.classification_enabled === true
-      ? [
-          { key: "attributionSystem", text: spec.classification_system_prompt },
-          { key: "attributionUser", text: spec.classification_user_prompt },
-        ]
-      : []),
-  ]
-  const title = t("diagnose.diagnoser.form.logic")
   return (
-    <section className="grid min-w-0 gap-3">
-      <h4 className="text-base font-semibold">{title}</h4>
-      <Tabs defaultValue="user" className="@container min-w-0 gap-3">
-        <TabsList
-          aria-label={title}
-          className="grid w-full grid-cols-2 rounded-2xl group-data-horizontal/tabs:h-auto @2xl:flex @2xl:rounded-full"
-        >
-          {tabs.map(({ key }) => (
-            <TabsTrigger
-              key={key}
-              value={key}
-              className="h-auto min-h-8 min-w-0 px-2 text-xs wrap-anywhere whitespace-normal sm:text-sm @2xl:flex-auto"
-            >
-              {t(`diagnose.diagnoser.llmExecution.${key}`)}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        {tabs.map(({ key, text }) => (
-          <TabsContent
-            key={key}
-            value={key}
-            className="min-w-0 rounded-xl border px-4 py-3 sm:px-5"
-          >
-            {typeof text === "string" && text.trim() ? (
-              <MarkdownBody>{text}</MarkdownBody>
-            ) : (
-              <p className="my-2 text-sm text-muted-foreground">
-                {t("diagnose.diagnoser.detail.noPrompt")}
-              </p>
-            )}
-          </TabsContent>
-        ))}
-      </Tabs>
-    </section>
+    <div className="min-w-0 rounded-xl border bg-muted/20 px-4 py-3">
+      {typeof text === "string" && text.trim() ? (
+        <MarkdownBody>{text}</MarkdownBody>
+      ) : (
+        <p className="my-2 text-sm text-muted-foreground">
+          {t("diagnose.diagnoser.detail.noPrompt")}
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -339,7 +303,24 @@ export function DiagnoserDetailDrawer({
             )}
 
             {diagnoser.engine === "llm" && !coreVariant && (
-              <PromptReader key={diagnoser.uuid} spec={spec ?? {}} />
+              <div key={diagnoser.uuid} className="grid min-w-0 gap-6">
+                <PromptSection
+                  title={t("diagnose.diagnoser.form.logic")}
+                  system={<PromptBody text={spec?.system_prompt} />}
+                >
+                  <PromptBody text={spec?.prompt} />
+                </PromptSection>
+                {spec?.classification_enabled === true && (
+                  <PromptSection
+                    title={t(`${executionKey}.attributionTitle`)}
+                    system={
+                      <PromptBody text={spec.classification_system_prompt} />
+                    }
+                  >
+                    <PromptBody text={spec.classification_user_prompt} />
+                  </PromptSection>
+                )}
+              </div>
             )}
 
             {diagnoser.engine === "rule" && (
