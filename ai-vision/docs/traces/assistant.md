@@ -79,6 +79,9 @@ uses known tool identities, model calls, MCP servers, counted Skill records
 and media types. An unidentified label cannot form a group. A call may belong
 to more than one media group. Lists and sessions have trace-level rows, so
 the assistant directs call-level questions to trace detail.
+For unmasked native model calls with no standard model name, the assistant
+checks `langfuse.observation.model.name` and then `llm.model_name`. The model
+ranking and grouped chart share the same call evidence.
 
 AVA computes the distribution across all loaded members before displaying
 up to five groups and five source references. Failures sort by count unless
@@ -121,9 +124,16 @@ selecting it. A call-order question needs a trace and a recovery question
 needs a session. Unrecognized questions display the supported topics. No question goes to a model
 unless the user selects a Space connection.
 
+“Which tool was slowest and did it fail?” selects the longest measured tool
+call and then reports its status. “Which failed tool was slowest?” ranks
+only failed tool calls. Token rankings follow the same rule. A tie asks for
+a specific reference. An unknown status stays unknown.
+
 The [skill and media adapter](../../vfe/src/components/traces/assistant/signals.ts)
 uses the trace view's Skill counting rules, including linked file reads.
 A failed `SKILL.md` read counts as a tool failure and contributes no Skill load.
+“Which SKILL.md read failed?” searches all loaded calls for failed reads before
+limiting citations. The read marker stays local and carries no file path.
 A load does not prove execution. The adapter identifies image, audio, video and
 document types in message blocks and declared attachments, deduplicating types
 within a call. Repeated history can put the same attachment in multiple calls.

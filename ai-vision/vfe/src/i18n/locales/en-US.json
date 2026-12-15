@@ -4795,6 +4795,7 @@
     "sessionOrder": "Show the turns in chronological order",
     "sessionTimeline": "{{measured}} of {{total}} loaded traces have start times. These {{shown}} started first.",
     "skills": "{{matched}} of {{total}} records show a skill load or read. A file read alone cannot confirm execution.",
+    "skillFailures": "Reported Skill failures matching this question · {{matched}}. Failed reads are excluded from the load count.",
     "media": "{{matched}} of {{total}} records contain media or documents. History may repeat. Only types were identified. File contents were not analyzed.",
     "mediaMatch": "Matching records for {{kinds}} · {{matched}}. Repeated messages may include the same files. Only media types were checked.",
     "comparison": "Mean duration was {{failedMean}} for failures ({{failed}}) and {{okMean}} for successes ({{ok}}). Only records with a known status and duration count. The difference cannot explain the cause.",

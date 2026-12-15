@@ -494,6 +494,11 @@ export function TraceDetailPanel({
     trace,
   ])
   const overviewFocus = selectedObsId === null ? focusedIO : undefined
+  const closeButton = (
+    <HeaderIconButton label={t("common.close")} onClick={onClose}>
+      <X className="size-4" />
+    </HeaderIconButton>
+  )
 
   if (isLoading) {
     return (
@@ -505,7 +510,7 @@ export function TraceDetailPanel({
           </div>
           <div className="ml-4 flex items-center gap-2">
             <Skeleton className="size-9 rounded-md" />
-            <Skeleton className="size-9 rounded-md" />
+            {showHeaderActions && closeButton}
           </div>
         </div>
         <div className="flex min-w-0 flex-1 overflow-hidden">
@@ -531,7 +536,10 @@ export function TraceDetailPanel({
   if (!trace) {
     const notFound = traceResp?.code === 3019
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-1">
+      <div className="relative flex h-full flex-col items-center justify-center gap-1">
+        {showHeaderActions && (
+          <div className="absolute top-4 right-4">{closeButton}</div>
+        )}
         <p className="text-sm text-muted-foreground">
           {notFound
             ? t("traceLabels.traceNotFound")
@@ -917,9 +925,7 @@ export function TraceDetailPanel({
                   <Maximize2 className="size-4" />
                 )}
               </HeaderIconButton>
-              <HeaderIconButton label={t("common.close")} onClick={onClose}>
-                <X className="size-4" />
-              </HeaderIconButton>
+              {closeButton}
             </>
           ) : null}
           <ShareDialog

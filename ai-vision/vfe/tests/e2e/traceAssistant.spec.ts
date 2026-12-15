@@ -464,11 +464,7 @@ test("telemetry downtime leaves local answers and citations usable", async ({
   expect(fixture.unexpected).toEqual([])
 })
 
-test("Langfuse list evidence opens the trace and its recorded observation", async ({
-  page,
-}, info) => {
-  await prepare(page, "ja-JP")
-  await page.setViewportSize({ width: 390, height: 844 })
+async function langfusePage(page: Page) {
   const fixture = await mcpPage(page, { navigate: false })
   const observation = {
     id: "lookup",
@@ -521,6 +517,15 @@ test("Langfuse list evidence opens the trace and its recorded observation", asyn
       return ok(observation)
     return route.fallback()
   })
+  return { fixture, observation }
+}
+
+test("Langfuse list evidence opens the trace and its recorded observation", async ({
+  page,
+}, info) => {
+  await prepare(page, "ja-JP")
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { fixture, observation } = await langfusePage(page)
   await page.goto(traceUrl)
   await page.getByTestId("trace-assistant-open").click()
   const panel = page.getByTestId("trace-assistant")
@@ -530,6 +535,13 @@ test("Langfuse list evidence opens the trace and its recorded observation", asyn
     name: uiText("ja-JP", "traceLabels.traceDetail"),
     exact: true,
   })
+  await expect(drawer.getByTestId("langfuse-trace-header")).toBeVisible()
+  await expect(
+    drawer.getByRole("button", {
+      name: uiText("ja-JP", "common.close"),
+      exact: true,
+    })
+  ).toHaveCount(1)
   await drawer.getByTestId("trace-assistant-open").click()
   const detail = drawer.getByTestId("trace-assistant")
   await detail.getByTestId("ask-sequence").click()
@@ -546,6 +558,58 @@ test("Langfuse list evidence opens the trace and its recorded observation", asyn
     drawer.getByRole("heading", { name: observation.name, exact: true })
   ).toBeVisible()
   expect(fixture.unexpected).toEqual([])
+})
+
+test.describe("Langfuse touch navigation", () => {
+  test.use({ hasTouch: true, viewport: { width: 960, height: 768 } })
+
+  test("closing a 3019 detail returns to the assistant without refetching", async ({
+    page,
+  }, info) => {
+    await prepare(page, "zh-CN")
+    const { fixture } = await langfusePage(page)
+    let reads = 0
+    const detail = Promise.withResolvers<void>()
+    await page.route("**/lf/trace/lf-trace/detail*", async (route) => {
+      reads++
+      await detail.promise
+      await route.fulfill({ json: { code: 3019, message: "Trace not found" } })
+    })
+    await page.goto(traceUrl)
+    await page.getByTestId("trace-assistant-open").tap()
+    const panel = page.getByTestId("trace-assistant")
+    await panel.getByTestId("ask-latency").tap()
+    const evidence = panel.getByTestId("trace-evidence")
+    await evidence.tap()
+    const drawer = page.getByRole("dialog", {
+      name: uiText("zh-CN", "traceLabels.traceDetail"),
+      exact: true,
+    })
+    const close = drawer.getByRole("button", {
+      name: uiText("zh-CN", "common.close"),
+      exact: true,
+    })
+    await expect(drawer).toBeVisible()
+    await expect.soft(close).toBeInViewport({ ratio: 1, timeout: 1500 })
+    detail.resolve()
+    await expect(drawer).toContainText(
+      uiText("zh-CN", "traceLabels.traceNotFound")
+    )
+    await page.screenshot({
+      path: info.outputPath("langfuse-3019.png"),
+      animations: "disabled",
+    })
+    await expect(close).toBeInViewport({ ratio: 1, timeout: 1500 })
+    await close.tap()
+    await expect(drawer).toBeHidden()
+    await expect(page).not.toHaveURL(/[?&]traceId=/)
+    await expect(panel.getByRole("log")).toContainText(
+      uiText("zh-CN", "traceAssistant.prompts.latency")
+    )
+    await expect(evidence).toBeInViewport()
+    expect(reads).toBe(1)
+    expect(fixture.unexpected).toEqual([])
+  })
 })
 
 test("empty results have no analysis and unsupported questions stay local on mobile", async ({

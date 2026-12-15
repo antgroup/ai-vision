@@ -63,16 +63,25 @@ function canonicalUsageSummary(
 
 const MODEL_OBSERVATION_KINDS = new Set(["GENERATION", "EMBEDDING"])
 const NATIVE_DECISION_TYPES = new Set(["model_routing", "tool_approval"])
+const SDK_MODEL_KEYS = ["langfuse.observation.model.name", "llm.model_name"]
 const DECISION_MODEL_KEYS = [
   "gen_ai.request.model",
   "gen_ai.response.model",
-  "langfuse.observation.model.name",
-  "llm.model_name",
+  ...SDK_MODEL_KEYS,
   "agentic.decision.model",
 ]
 
 function attrText(value: unknown): string {
   return typeof value === "string" ? value.trim() : ""
+}
+
+/** SDK aliases in observations.py order, after the standard model fields. */
+export function resolveNativeSdkModel(attrs: Record<string, unknown>) {
+  for (const key of SDK_MODEL_KEYS) {
+    const model = attrText(attrs[key])
+    if (model && model.toLowerCase() !== "unknown") return model
+  }
+  return null
 }
 
 function attrObject(rawValue: unknown): Record<string, unknown> {

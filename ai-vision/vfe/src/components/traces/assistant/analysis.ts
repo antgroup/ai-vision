@@ -49,6 +49,8 @@ const metrics = (calls, durations, counts) => {
     meanMs: durations.length ? stat.avg(durations, 'durationMs') : null,
     latency: references(durations),
     tokens: references(counts),
+    failedLatency: references(errorTimed),
+    failedTokens: references(counts.filter(r => r.status === 'error')),
     errors: references(failed),
     sequence: references(timed),
     skills: references(skills),
@@ -122,6 +124,8 @@ const metrics = z.object({
   meanMs: z.number().nonnegative().nullable(),
   latency: refs,
   tokens: refs,
+  failedLatency: refs,
+  failedTokens: refs,
   errors: refs,
   sequence: refs,
   skills: refs,
@@ -277,7 +281,7 @@ export const millisecondTerms = /\b(?:milliseconds?|msecs?|ms)\b|毫秒|ミリ�
 export function asksForLatency(question: string) {
   return (
     millisecondTerms.test(question) ||
-    /slow|latency|duration|time taken|how long|p95|慢|耗时|时长|延迟|用时|遅|レイテンシ|所要時間/i.test(
+    /slow|longest|latency|duration|time taken|how long|p95|慢|耗时|时长|延迟|用时|遅|最長|レイテンシ|所要時間/i.test(
       question
     )
   )
@@ -300,6 +304,46 @@ export function asksForComparison(question: string) {
     /\b(?:average|mean)\b|平均/i.test(question) &&
     asksForLatency(question) &&
     question.split(/[.,;:!?，。；：！？、]/).some(bothOutcomes)
+  )
+}
+
+// Asking about the status of the top call is different from ranking
+// only failed calls. Both use the same measured, type-filtered AVA order.
+export function statusRanking(question: string) {
+  if (
+    !errorTerms.test(question) &&
+    !/\b(?:status|succeed\w*|success\w*)\b|状态|成功|状態/i.test(question)
+  )
+    return
+  const latency =
+    /\b(?:slowest|longest|(?:highest|max(?:imum)?) (?:latency|duration))\b|最慢|(?:耗时|时长|用时)最长|延迟最高|最も遅|一番遅|最長/i.test(
+      question
+    )
+  const tokens =
+    /tokens?|令牌|トークン/i.test(question) &&
+    /\b(?:most|highest|max(?:imum)?|largest)\b|最多|最高|最も多|一番多|最大/i.test(
+      question
+    )
+  if (!latency && !tokens) return
+  const failuresOnly =
+    /\b(?:failed|failing|unsuccessful)\s+(?:tools?|models?|llms?|calls?|spans?|records?|traces?|turns?)\b|\b(?:that|which) failed\b|(?:失败|出错|报错)的|失敗した(?:ツール|モデル|呼び出し)/i.test(
+      question
+    )
+  if (tokens) return failuresOnly ? "failedTokens" : "tokens"
+  return failuresOnly ? "failedLatency" : "latency"
+}
+
+export function skillFailureRefs(rows: EvidenceRow[], question: string) {
+  const reads = /skill\.md|\bread(?:s|ing)?\b|读取|読み取|読み込/i.test(
+    question
+  )
+  const type = requestedCallType(question)
+  return rows.flatMap((row, i) =>
+    matchesCallType(row, type) &&
+    row.status === "error" &&
+    (row.failedSkillRead || (!reads && row.skill))
+      ? [i + 1]
+      : []
   )
 }
 
@@ -362,6 +406,15 @@ export function modelRows(
   ])
   if (rows.length > MODEL_ROW_LIMIT) {
     const type = requestedCallType(question)
+    if (/skill|技能|スキル/i.test(question) && errorTerms.test(question)) {
+      for (const ref of skillFailureRefs(rows, question).slice(0, 5))
+        priority.add(ref)
+    }
+    const ranking = statusRanking(question)
+    if (ranking) {
+      const ranked = type ? analysis.byType[type] : analysis
+      for (const ref of ranked[ranking]) priority.add(ref)
+    }
     // Reserve each requested kind independently: five early images must not
     // exhaust the budget for the only audio clip in a later branch.
     for (const kind of requestedMedia(question)) {

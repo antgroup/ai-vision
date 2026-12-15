@@ -277,6 +277,130 @@ test("a question selecting a failed call resolves its own subject before the pre
   }
 })
 
+test("rank before checking status, preserving the winning record even if status is unknown", async () => {
+  const rows: EvidenceRow[] = [
+    {
+      ...empty,
+      callType: "other",
+      status: "error",
+      durationMs: 9000,
+      tokens: 900,
+    },
+    { ...empty, callType: "tool", status: "ok", durationMs: 4000, tokens: 12 },
+    {
+      ...empty,
+      callType: "tool",
+      status: "error",
+      durationMs: 2000,
+      tokens: 8,
+    },
+    { ...empty, callType: "tool", status: "ok", durationMs: 100, tokens: 235 },
+  ]
+  const ask = async (question: string, sample = rows) =>
+    answerLocally({
+      question,
+      rows: sample,
+      scope: "spans",
+      stats: await run(sample),
+      previous: {
+        question: "Status of [3]?",
+        topic: null,
+        refs: [3],
+        text: "",
+      },
+      t: (key, values) => key + JSON.stringify(values),
+    })
+  for (const [question, ref] of [
+    ["Which tool was slowest and did it fail?", 2],
+    ["Did the slowest tool fail?", 2],
+    ["Which tool took the longest and did it succeed?", 2],
+    ["Which tool used the most tokens and did it fail?", 4],
+    ["哪个工具耗时最长？它失败了吗？", 2],
+    ["消耗 Token 最多的工具有没有报错？", 4],
+    ["最も遅いツールは失敗しましたか？", 2],
+    ["トークンを最も多く使ったツールは失敗しましたか？", 4],
+  ] as const) {
+    const answer = await ask(question)
+    assert.deepEqual(answer.refs, [ref], question)
+    assert.match(answer.text, /status\.ok/)
+    assert.equal(answer.supported, true)
+  }
+  const question = "Which tool was slowest and did it fail?"
+  const unknown = await ask(
+    question,
+    rows.map((r, i) => (i === 1 ? { ...r, status: "unknown" } : r))
+  )
+  assert.deepEqual(unknown.refs, [2])
+  assert.equal(unknown.supported, false)
+  const missing = await ask(
+    question,
+    rows.map((r) => ({ ...r, durationMs: null }))
+  )
+  assert.deepEqual(missing.refs, [])
+  assert.equal(missing.supported, false)
+  const tie = await ask(question, [
+    ...rows,
+    { ...rows[1], id: "tie", status: "error" },
+  ])
+  assert.deepEqual(tie.refs, [])
+  assert.equal(tie.supported, false)
+  assert.deepEqual((await ask("Which failed tool was slowest?")).refs, [3])
+  const moreFailures = [
+    ...rows,
+    { ...rows[2], id: "later", durationMs: 3000, tokens: 5 },
+  ]
+  assert.deepEqual(
+    (await ask("Which failed tool was slowest?", moreFailures)).refs,
+    [5]
+  )
+  assert.deepEqual(
+    (await ask("Which failed tool used the most tokens?", moreFailures)).refs,
+    [3]
+  )
+  assert.deepEqual(
+    (await ask("Which tool failed and how long did it take?")).refs,
+    [3]
+  )
+})
+
+test("failed Skill reads stay separate from successful loads and unrelated tool failures", async () => {
+  const rows: EvidenceRow[] = Array.from({ length: 120 }, (_, i) => ({
+    ...empty,
+    id: String(i),
+    callType: "tool",
+    status: i === 1 ? "ok" : "error",
+    skill: i === 1 ? "code-review" : null,
+    failedSkillRead: i === 106,
+  }))
+  const stats = await run(rows)
+  const ask = (question: string) =>
+    answerLocally({ question, rows, stats, scope: "spans", t: (key) => key })
+  for (const question of [
+    "Which SKILL.md read failed?",
+    "哪个技能文件读取失败？",
+    "SKILL.md の読み取りに失敗したのは？",
+  ]) {
+    const answer = ask(question)
+    assert.deepEqual(answer.refs, [107], question)
+    assert.equal(answer.supported, true)
+    const sample = modelRows(rows, stats, question)
+    assert.equal(sample.find((r) => r.ref === 107)?.status, "error")
+    assert.doesNotMatch(JSON.stringify(sample), /failedSkillRead/)
+  }
+  assert.deepEqual(ask("Which skills were loaded?").refs, [2])
+  assert.equal(stats.summary.skill_count, 1)
+  const noReads = rows.slice(0, 10)
+  const none = answerLocally({
+    question: "Which SKILL.md read failed?",
+    scope: "spans",
+    rows: noReads,
+    stats: await run(noReads),
+    t: (key) => key,
+  })
+  assert.deepEqual(none.refs, [])
+  assert.equal(none.supported, false)
+})
+
 test("success context alone does not turn a failure lookup into a comparison", async () => {
   const rows: EvidenceRow[] = [
     { ...empty, callType: "other", status: "ok", durationMs: 3000 },

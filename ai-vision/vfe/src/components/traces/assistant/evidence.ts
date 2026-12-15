@@ -19,6 +19,7 @@ import {
   getSessionTurnTokens,
   getTraceListUsageSummary,
   resolveNativeDecisionModel,
+  resolveNativeSdkModel,
 } from "../../traces-otel/traceUsage.ts"
 import type { NativeTraceListItem, OTelSpan } from "../../traces-otel/types"
 import { reportedTotal } from "../../traces-otel/usage.ts"
@@ -40,6 +41,7 @@ export type EvidenceRow = {
   tool?: string
   mcp?: string
   skill?: string | null
+  failedSkillRead?: boolean
   media?: ("image" | "audio" | "video" | "document")[]
 }
 
@@ -137,6 +139,16 @@ export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
       const usage = extractReportedSpanUsage(attrs)
       const kind = resolveReportedInputKind(attrs) ?? "SPAN"
       const decisionModel = resolveNativeDecisionModel(attrs, usage, kind)
+      const call = callEvidence(
+        span.status?.code ?? span.status_code,
+        attrs,
+        masked,
+        decisionModel ? "GENERATION" : kind
+      )
+      const { model } = getModelSpanPresentation({
+        attributes: attrs,
+        model: decisionModel,
+      })
       return {
         id: span.span_id,
         name: span.name ?? "",
@@ -144,20 +156,16 @@ export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
           span.parent_span_id && !/^0+$/.test(span.parent_span_id)
             ? span.parent_span_id
             : null,
-        ...callEvidence(
-          span.status?.code ?? span.status_code,
-          attrs,
-          masked,
-          decisionModel ? "GENERATION" : kind
-        ),
+        ...call,
         durationMs:
           nanoDurationMs(span.start_time_unix_nano, span.end_time_unix_nano) ??
           (nanos === null ? null : nanos / 1_000_000),
         tokens: measurementNumber(usage.totalTokens),
-        model: getModelSpanPresentation({
-          attributes: attrs,
-          model: decisionModel,
-        }).model,
+        model:
+          model ??
+          (!masked && call.callType === "model"
+            ? resolveNativeSdkModel(attrs)
+            : null),
         startMs: ns === null ? null : Number(ns) / 1_000_000,
       }
     }

@@ -282,6 +282,78 @@ test("local rankings honor the requested call type and preserve original citatio
   expect(fixture.unexpected).toEqual([])
 })
 
+test("ranked tool status, failed Skill reads and SDK model groups open their own evidence", async ({
+  page,
+}, info) => {
+  const calls = [
+    call("root", undefined, "Review", 0, 9000),
+    call("failed", "root", "read_file", 100, 2100, {
+      ...readSkill("policy"),
+      "output.value": {
+        type: "tool",
+        data: { status: "error", content: "private" },
+      },
+    }),
+    call("read", "root", "read_file", 2200, 6200, {
+      ...readSkill("review"),
+      "gen_ai.tool.call.result": "Review instructions",
+      "gen_ai.usage.total_tokens": 42,
+    }),
+    ...[
+      "llm.model_name",
+      "langfuse.observation.model.name",
+      "gen_ai.request.model",
+    ].map((key, i) =>
+      call(
+        "model-" + i,
+        "root",
+        "chat",
+        6300 + i * 500,
+        6600 + i * 500,
+        {
+          "gen_ai.span.kind": "LLM",
+          [key]: ["router-a", "writer", "judge"][i],
+          "gen_ai.usage.total_tokens": [235, 70, 10][i],
+        },
+        i ? "OK" : "ERROR"
+      )
+    ),
+  ]
+  const { ask, panel, citations, detail, requests } = await openAssistant(
+    page,
+    calls,
+    ""
+  )
+  await ask("Which tool was slowest and did it fail?")
+  await expect(citations).toHaveText([/\[3\].*4\.00s/])
+  await expect(panel.getByRole("log")).toContainText(
+    uiText("zh-CN", "traceAssistant.status.ok")
+  )
+  await ask("Which tool used the most tokens and did it fail?")
+  await expect(citations.nth(1)).toContainText("[3]")
+  await ask("Which SKILL.md read failed?")
+  await expect(citations.nth(2)).toContainText(/\[2\].*2\.00s/)
+  await expect(panel.getByRole("log")).not.toContainText("private")
+  await ask(uiText("zh-CN", "traceAssistant.prompts.skills"))
+  await expect(citations.nth(3)).toContainText("[3]")
+  await ask("按模型比较 Token 用量")
+  await expect(panel.getByTestId("assistant-group-row")).toHaveText([
+    /router-a.*235/,
+    /writer.*70/,
+    /judge.*10/,
+  ])
+  await expect(
+    panel.getByTestId("ava-plot-column").locator("canvas")
+  ).toBeVisible()
+  await page.screenshot({
+    path: info.outputPath("assistant-models.png"),
+    animations: "disabled",
+  })
+  await citations.nth(2).click()
+  await expect(detail).toHaveAttribute("data-guide-selected", "failed")
+  expect(requests).toEqual([])
+})
+
 test("late tool errors and requested audio stay discoverable after five unrelated matches", async ({
   page,
 }) => {

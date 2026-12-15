@@ -117,6 +117,86 @@ test("native calls sort by time, retain source identities and exclude raw payloa
   assert.equal(missing.tokens, null)
 })
 
+test("native model groups retain the same calls, tokens and errors as the ranking across SDKs", async () => {
+  const items = [
+    {
+      "openinference.span.kind": "LLM",
+      "llm.model_name": "oi-model",
+      "gen_ai.usage.total_tokens": 235,
+    },
+    {
+      "langfuse.observation.type": "GENERATION",
+      "langfuse.observation.model.name": " lf-model ",
+      "llm.model_name": "secondary",
+      "gen_ai.usage.total_tokens": 70,
+    },
+    {
+      "gen_ai.operation.name": "chat",
+      "gen_ai.response.model": "served",
+      "gen_ai.request.model": "requested",
+      "llm.model_name": "other",
+      "gen_ai.usage.total_tokens": 10,
+    },
+  ].map((attributes, i) => ({
+    trace_id: "trace",
+    span_id: String(i + 1),
+    name: "model",
+    status_code: i ? 1 : 2,
+    attributes,
+  }))
+  const rows = nativeSpans(items)
+  const stats = await analyze(rows, new AbortController().signal)
+  assert.deepEqual(stats.byType.model.tokens, [1, 2, 3])
+  assert.deepEqual(
+    stats.groups.map((group) => [group.label, group.tokenSum, group.errorRefs]),
+    [
+      ["oi-model", 235, [1]],
+      ["lf-model", 70, []],
+      ["served", 10, []],
+    ]
+  )
+  assert.deepEqual(
+    nativeSpans(items, true).map((row) => row.model),
+    [null, null, "served"]
+  )
+})
+
+test("SDK model names cannot promote untyped spans or replace a reported request model", () => {
+  const sdk = { "llm.model_name": "sdk" }
+  const rows = nativeSpans(
+    [
+      sdk,
+      { ...sdk, "gen_ai.operation.name": "execute_tool" },
+      {
+        ...sdk,
+        "gen_ai.operation.name": "chat",
+        "gen_ai.response.model": "unknown",
+        "gen_ai.request.model": "requested",
+      },
+      {
+        ...sdk,
+        "gen_ai.operation.name": "embedding",
+        "gen_ai.response.model": "unknown",
+        "langfuse.observation.model.name": "unknown",
+      },
+    ].map((attributes, i) => ({
+      name: "chat",
+      trace_id: "trace",
+      span_id: String(i + 1),
+      attributes,
+    }))
+  )
+  assert.deepEqual(
+    rows.map((row) => [row.callType, row.model]),
+    [
+      ["unknown", null],
+      ["tool", null],
+      ["model", "requested"],
+      ["model", "sdk"],
+    ]
+  )
+})
+
 test("model-backed decisions contribute named calls and errors without promoting policy decisions or rollups", async () => {
   const decision = {
     "agentic.decision.type": "model_routing",

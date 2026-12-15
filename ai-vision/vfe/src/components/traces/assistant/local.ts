@@ -8,6 +8,8 @@ import {
   requestedCallType,
   requestedMedia,
   requestedRefs,
+  skillFailureRefs,
+  statusRanking,
   type Analysis,
   type CallMetrics,
   type Scope,
@@ -167,11 +169,35 @@ export function answerLocally({
   const stats = callType ? snapshot.byType[callType] : snapshot
   if (!suggestion) {
     const explicit = requestedRefs(question, scope)
-    const asksStatus = /状态|status|状態/i.test(question)
+    if (!explicit.size && topic === "skills" && errorTerms.test(question)) {
+      if (scope !== "spans") return missing("callScope")
+      const hits = skillFailureRefs(rows, question)
+      return {
+        question,
+        topic: "skills",
+        refs: hits.slice(0, 5),
+        text:
+          t("traceAssistant.skillFailures", { matched: hits.length }) +
+          (asksWhy ? "\n" + t("traceAssistant.causeLimit") : ""),
+        supported: hits.length > 0 && !asksWhy,
+      }
+    }
+    const ranking =
+      !explicit.size && metric ? statusRanking(question) : undefined
+    const asksStatus = !!ranking || /状态|status|状態/i.test(question)
     const target = pronounTarget(question)
-    // With zero or multiple matches, keep the current failure list.
-    const selected =
-      target === "current" && topic === "errors" && stats.errors.length === 1
+    if (ranking) {
+      const [first, next] = stats[ranking]
+      const tokens = ranking === "tokens" || ranking === "failedTokens"
+      if (!first) return missing(tokens ? "noUsage" : "noDuration")
+      const field = tokens ? "tokens" : "durationMs"
+      if (next && rows[first - 1][field] === rows[next - 1][field])
+        return missing("ambiguous")
+    }
+    // A status check on the winner must never select an unrelated failure.
+    const selected = ranking
+      ? stats[ranking][0]
+      : target === "current" && topic === "errors" && stats.errors.length === 1
         ? stats.errors[0]
         : undefined
     if (explicit.size > 1) return missing("singleRecord")

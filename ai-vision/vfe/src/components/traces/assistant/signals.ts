@@ -63,7 +63,10 @@ function withSignals(rows: evidence.EvidenceRow[], spans: OTelSpan[]) {
   // A failed entry read contributes a tool error, never a Skill load.
   for (const span of failedReads) {
     const row = byId.get(span.span_id)
-    if (row?.callType === "tool") row.status = "error"
+    if (row?.callType === "tool") {
+      row.status = "error"
+      row.failedSkillRead = true
+    }
   }
   for (const span of counted) {
     const row = byId.get(span.span_id)
