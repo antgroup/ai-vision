@@ -123,14 +123,33 @@ def _esc(value: str) -> str:
     return value
 
 
-def _parse_time(value: str, field: str) -> datetime:
+def _parse_iso_time(value: str, field: str) -> datetime:
     try:
-        parsed = datetime.fromisoformat(value)
+        return datetime.fromisoformat(value)
     except (TypeError, ValueError) as exc:
         raise InvalidTimeRange(f"{field} must be an ISO datetime string") from exc
+
+
+def _to_server_local_naive(parsed: datetime) -> datetime:
     if parsed.tzinfo is not None:
-        parsed = parsed.astimezone().replace(tzinfo=None)
+        return parsed.astimezone().replace(tzinfo=None)
     return parsed
+
+
+def _dst_fallback_allowance(raw_start: datetime | None, raw_end: datetime | None) -> timedelta:
+    if (
+        raw_start is not None
+        and raw_end is not None
+        and raw_start.tzinfo is not None
+        and raw_end.tzinfo is not None
+    ):
+        offset_delta = (raw_start.utcoffset() or timedelta(0)) - (
+            raw_end.utcoffset() or timedelta(0)
+        )
+        wall_span = raw_end.replace(tzinfo=None) - raw_start.replace(tzinfo=None)
+        if timedelta(0) < offset_delta <= timedelta(hours=1) and wall_span <= TASK_STATS_MAX_WINDOW:
+            return offset_delta
+    return timedelta(0)
 
 
 def resolve_task_stats_window(
@@ -140,11 +159,18 @@ def resolve_task_stats_window(
     now: datetime | None = None,
 ) -> tuple[datetime, datetime]:
     now = now or datetime.now()
-    end = _parse_time(end_time, "end_time") if end_time else now
-    start = _parse_time(start_time, "start_time") if start_time else end - TASK_STATS_DEFAULT_WINDOW
+    raw_end = _parse_iso_time(end_time, "end_time") if end_time else None
+    raw_start = _parse_iso_time(start_time, "start_time") if start_time else None
+    end = _to_server_local_naive(raw_end) if raw_end is not None else now
+    start = (
+        _to_server_local_naive(raw_start)
+        if raw_start is not None
+        else end - TASK_STATS_DEFAULT_WINDOW
+    )
     if start >= end:
         raise InvalidTimeRange("start_time must be earlier than end_time")
-    if end - start > TASK_STATS_MAX_WINDOW:
+    max_window = TASK_STATS_MAX_WINDOW + _dst_fallback_allowance(raw_start, raw_end)
+    if end - start > max_window:
         raise InvalidTimeRange("time range must not exceed 7 days")
     return start, end
 

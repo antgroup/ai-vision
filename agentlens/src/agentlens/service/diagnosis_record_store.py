@@ -319,7 +319,10 @@ def _list_item_from_row(row: dict[str, Any]) -> DiagnosisRecordListItem:
 
 
 _SAFE_ID = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
-_SAFE_TS = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}$")
+_SAFE_TS = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$")
+_SAFE_QUERY_TS = re.compile(
+    r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:[Zz]|[+-]\d{2}:\d{2})?$"
+)
 _SAFE_VERSION_TS = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:[+-]\d{2}:\d{2})?$"
 )
@@ -332,6 +335,21 @@ def _esc(val: str, pattern: re.Pattern = _SAFE_ID) -> str:
     if not pattern.match(val):
         raise ValueError(f"unsafe SQL literal: {val!r}")
     return val
+
+
+def _normalize_query_time(val: str) -> str:
+    text = val.strip() if isinstance(val, str) else ""
+    if not _SAFE_QUERY_TS.fullmatch(text):
+        raise ValueError(f"unsafe SQL literal: {val!r}")
+    parsed = datetime.fromisoformat(text)
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone().replace(tzinfo=None)
+    formatted = (
+        parsed.isoformat(sep=" ", timespec="microseconds")
+        if parsed.microsecond
+        else parsed.strftime("%Y-%m-%d %H:%M:%S")
+    )
+    return _esc(formatted, _SAFE_TS)
 
 
 def _dedup_latest(records: list[DiagnosisRecord]) -> list[DiagnosisRecord]:
@@ -558,8 +576,8 @@ class DiagnosisRecordStore:
                 "%Y-%m-%d %H:%M:%S"
             )
         return [
-            self.dialect.time_ge("period", _esc(start_time, _SAFE_TS)),
-            self.dialect.time_lt("period", _esc(end_time, _SAFE_TS)),
+            self.dialect.time_ge("period", _normalize_query_time(start_time)),
+            self.dialect.time_lt("period", _normalize_query_time(end_time)),
         ]
 
     def _target_time_where(
@@ -576,8 +594,8 @@ class DiagnosisRecordStore:
             )
         target_created_at = self._c("attributes.target_created_at")
         return [
-            f"{target_created_at} >= '{_esc(start_time, _SAFE_TS)}'",
-            f"{target_created_at} < '{_esc(end_time, _SAFE_TS)}'",
+            f"{target_created_at} >= '{_normalize_query_time(start_time)}'",
+            f"{target_created_at} < '{_normalize_query_time(end_time)}'",
         ]
 
     def _record_time_where(

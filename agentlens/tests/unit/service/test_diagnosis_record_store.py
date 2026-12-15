@@ -1223,3 +1223,43 @@ def test_missing_optional_column_keeps_legacy_error_formats():
         )
         == "attributes.exp_ver_id"
     )
+
+
+def test_query_record_list_normalizes_offset_aware_iso_to_server_timezone(monkeypatch):
+    import time
+
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    try:
+        reader = _ListReader([])
+        store = DiagnosisRecordStore(
+            reader,
+            InMemoryAntcollectorClient(),
+            table="agentlens_trace",
+        )
+        store.query_record_list(
+            job_uuid="j-1",
+            start_time="2026-12-15T17:06:38+08:00",
+            end_time="2026-12-15T20:06:38+08:00",
+        )
+        assert "`period` >= '2026-12-15 09:06:38'" in reader.sql
+        assert "`attributes.target_created_at` >= '2026-12-15 09:06:38'" in reader.sql
+        assert "`attributes.target_created_at` < '2026-12-15 12:06:38'" in reader.sql
+
+        store.query_record_list(
+            job_uuid="j-1",
+            start_time="2026-12-15T09:06:38Z",
+            end_time="2026-12-15T12:06:38.500000Z",
+        )
+        assert "`period` >= '2026-12-15 09:06:38'" in reader.sql
+        assert "`attributes.target_created_at` < '2026-12-15 12:06:38.500000'" in reader.sql
+
+        with pytest.raises(ValueError, match="unsafe SQL literal"):
+            store.query_record_list(
+                job_uuid="j-1",
+                start_time="2026-12-15T17:06:38+08:00' OR '1'='1",
+                end_time="2026-12-15T20:06:38+08:00",
+            )
+    finally:
+        monkeypatch.undo()
+        time.tzset()

@@ -4,6 +4,17 @@ import type { DiagnosisStatsResponse } from "./types"
 // Keep aligned with AgentLens TASK_STATS_MAX_WINDOW.
 export const QUALITY_STATS_MAX_RANGE_DAYS = 7
 
+/** Format a timestamp as ISO-8601 with the browser's local timezone offset. */
+export function formatDiagnosisTime(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const pad = (part: number) => String(part).padStart(2, "0")
+  const offsetMinutes = -date.getTimezoneOffset()
+  const sign = offsetMinutes >= 0 ? "+" : "-"
+  const absOffset = Math.abs(offsetMinutes)
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}${sign}${pad(Math.floor(absOffset / 60))}:${pad(absOffset % 60)}`
+}
+
 interface Envelope<T> {
   code: number
   message: string

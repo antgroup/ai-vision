@@ -216,8 +216,10 @@ export function BadCaseListView({
       : 10
   const sortBy =
     sortField === "traceTime" ? "target_created_at" : "diagnosed_at"
-  // A selected Task owns the complete batch, including older source Traces.
-  const recordTimeRange = taskUuid ? undefined : timeRange
+  // A selected Task or one-shot trace_run owns its complete batch, including older source Traces.
+  const effectiveTaskUuid =
+    taskUuid || selectedJob?.trace_run?.task_uuid || undefined
+  const recordTimeRange = effectiveTaskUuid ? undefined : timeRange
 
   const recordsQuery = useQuery({
     queryKey: [
@@ -227,7 +229,7 @@ export function BadCaseListView({
       agentUuid,
       queryJobUuids,
       ownerIdParam,
-      taskUuid,
+      effectiveTaskUuid,
       recordTimeRange?.start_time,
       recordTimeRange?.end_time,
       verdictParam,
@@ -248,7 +250,7 @@ export function BadCaseListView({
         {
           job_uuid: queryJobUuids,
           owner_id: ownerIdParam,
-          task_uuid: taskUuid,
+          task_uuid: effectiveTaskUuid,
           start_time: recordTimeRange?.start_time,
           end_time: recordTimeRange?.end_time,
           verdict: verdictParam,
@@ -286,15 +288,19 @@ export function BadCaseListView({
       spaceId,
       user?.user_uuid,
       selectedJobUuid,
-      taskUuid,
+      effectiveTaskUuid,
       refreshTick,
     ],
     queryFn: async () =>
-      taskUuid
-        ? getTask(spaceId, taskUuid)
+      effectiveTaskUuid
+        ? getTask(spaceId, effectiveTaskUuid)
         : (await listTasks(spaceId, { job_uuid: selectedJobUuid!, limit: 1 }))
             .items[0],
-    enabled: !!spaceId && !!selectedJobUuid && !!user?.user_uuid,
+    enabled:
+      !!spaceId &&
+      !!selectedJobUuid &&
+      !!user?.user_uuid &&
+      (!!taskUuid || queriedJobScopesResolved),
     retry: false,
   })
   const allRecords = useMemo(

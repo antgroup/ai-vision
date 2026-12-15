@@ -210,9 +210,6 @@ export function QualityOverviewView({
   const queryClient = useQueryClient()
   const readId = useId()
   const identity = `${user?.user_uuid ?? ""}:${spaceId}:${agentUuid}`
-  const pointScope = `${identity}:${jobUuid ?? ""}:${taskUuid ?? ""}`
-  const [deniedScope, setDeniedScope] = useState<string | null>(null)
-  const pointRevoked = deniedScope === pointScope
   const canCreateDiagnosisJob =
     currentSpace?.permissions.includes("diagnosis.job.manage") ?? false
 
@@ -228,6 +225,11 @@ export function QualityOverviewView({
     enabled: !!spaceId && !!agentUuid,
   })
   const selectedJob = jobsQuery.data?.items.find((job) => job.uuid === jobUuid)
+  const effectiveTaskUuid =
+    taskUuid || selectedJob?.trace_run?.task_uuid || undefined
+  const pointScope = `${identity}:${jobUuid ?? ""}:${effectiveTaskUuid ?? ""}`
+  const [deniedScope, setDeniedScope] = useState<string | null>(null)
+  const pointRevoked = deniedScope === pointScope
   const needsOwner =
     currentSpace?.type === SpaceType.Personal &&
     isUserSharedSpace(selectedJob?.space_uuid)
@@ -276,7 +278,7 @@ export function QualityOverviewView({
   const seriesData =
     !query.isFetching && !query.isError ? query.data : undefined
   const metadataTaskUuid =
-    taskUuid ?? findStatsTask(seriesData?.tasks ?? [])?.task_uuid
+    effectiveTaskUuid ?? findStatsTask(seriesData?.tasks ?? [])?.task_uuid
   const taskQuery = useQuery({
     queryKey: ["quick-task", identity, metadataTaskUuid, refreshTick, readId],
     queryFn: ({ signal }) => getTask(spaceId, metadataTaskUuid!, signal),
@@ -319,7 +321,7 @@ export function QualityOverviewView({
     agentUuid,
     jobUuid,
     "point",
-    taskUuid,
+    effectiveTaskUuid,
     ownerId,
     refreshTick,
     readId,
@@ -331,7 +333,7 @@ export function QualityOverviewView({
         spaceId,
         {
           job_uuid: jobUuid!,
-          task_uuid: taskUuid!,
+          task_uuid: effectiveTaskUuid!,
           agent_uuid: agentUuid,
           owner_id: ownerId,
         },
@@ -339,7 +341,7 @@ export function QualityOverviewView({
       ),
     enabled:
       canQuerySelectedJob &&
-      !!taskUuid &&
+      !!effectiveTaskUuid &&
       !!user?.user_uuid &&
       currentTaskSucceeded &&
       !taskSourceDeleted &&
@@ -349,9 +351,11 @@ export function QualityOverviewView({
     retry: false,
     refetchInterval: (q) =>
       q.state.error ||
-      q.state.data?.tasks.some((point) => point.task_uuid === taskUuid) ||
-      (taskUuid &&
-        q.state.data?.source_data_deleted_tasks?.includes(taskUuid)) ||
+      q.state.data?.tasks.some(
+        (point) => point.task_uuid === effectiveTaskUuid
+      ) ||
+      (effectiveTaskUuid &&
+        q.state.data?.source_data_deleted_tasks?.includes(effectiveTaskUuid)) ||
       q.state.dataUpdateCount >= POINT_READ_LIMIT
         ? false
         : 2000,
@@ -360,20 +364,21 @@ export function QualityOverviewView({
   const pointData =
     !pointQuery.isFetching && !pointQuery.isError ? pointQuery.data : undefined
   const pointSourceDeleted =
-    !!taskUuid &&
+    !!effectiveTaskUuid &&
     !pointRevoked &&
     !denied &&
     ((taskSourceDeleted && !taskQuery.isFetching) ||
-      pointData?.source_data_deleted_tasks?.includes(taskUuid) === true)
+      pointData?.source_data_deleted_tasks?.includes(effectiveTaskUuid) ===
+        true)
   const seriesHasDeletedSource =
     (seriesData?.source_data_deleted_tasks?.length ?? 0) > 0
   useEffect(() => {
-    if (!taskUuid || !denied || pointRevoked) return
+    if (!effectiveTaskUuid || !denied || pointRevoked) return
     // Latch final server revocation before deleting its error-bearing cache entry.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setDeniedScope(pointScope)
     const scope: QuickInvalidatedScope = {
-      taskUuids: [taskUuid],
+      taskUuids: [effectiveTaskUuid],
       jobUuids: jobUuid ? [jobUuid] : [],
       recordUuids: [],
       traceIds: task?.quick_run?.trace_ids ?? [],
@@ -383,12 +388,12 @@ export function QualityOverviewView({
       q.queryKey[1] === spaceId &&
       q.queryKey[2] === user?.user_uuid &&
       q.queryKey[3] === agentUuid &&
-      q.queryKey.includes(taskUuid)
+      q.queryKey.includes(effectiveTaskUuid)
     void queryClient.cancelQueries({ predicate: privatePoint })
     queryClient.removeQueries({ predicate: privatePoint })
     if (task?.quick_run?.agent_uuid === agentUuid) onQuickDenied?.(scope)
   }, [
-    taskUuid,
+    effectiveTaskUuid,
     denied,
     pointRevoked,
     pointScope,
@@ -409,7 +414,7 @@ export function QualityOverviewView({
     categorySelection?.scopeKey === categorySelectionScopeKey
       ? categorySelection.categoryName
       : ALL_DIAGNOSERS_SCOPE
-  const hoverScopeKey = `${spaceId}:${agentUuid}:${jobUuid ?? ""}:${taskUuid ?? ""}:${timeRange?.start_time ?? ""}:${timeRange?.end_time ?? ""}:${query.dataUpdatedAt ?? ""}:${refreshTick ?? ""}`
+  const hoverScopeKey = `${spaceId}:${agentUuid}:${jobUuid ?? ""}:${effectiveTaskUuid ?? ""}:${timeRange?.start_time ?? ""}:${timeRange?.end_time ?? ""}:${query.dataUpdatedAt ?? ""}:${refreshTick ?? ""}`
   const [trendHoverState, setTrendHoverState] = useState<{
     scopeKey: string
     point: QualityTrendHoverPoint
@@ -420,22 +425,22 @@ export function QualityOverviewView({
       : null
 
   const statsTasks = useMemo(() => seriesData?.tasks ?? [], [seriesData?.tasks])
-  const resolvedTask = taskUuid
+  const resolvedTask = effectiveTaskUuid
     ? pointRevoked ||
       denied ||
       pointSourceDeleted ||
       !currentTaskSucceeded ||
       taskQuery.isFetching
       ? undefined
-      : findStatsTask(pointData?.tasks ?? [], taskUuid)
+      : findStatsTask(pointData?.tasks ?? [], effectiveTaskUuid)
     : findStatsTask(statsTasks)
   const pointReadExhausted =
     pointQuery.dataUpdatedAt > 0 &&
     (queryClient.getQueryState(pointKey)?.dataUpdateCount ?? 0) >=
       POINT_READ_LIMIT
   const categoryDefinitions = useMemo(
-    () => seriesData?.categories ?? [],
-    [seriesData?.categories]
+    () => seriesData?.categories ?? pointData?.categories ?? [],
+    [pointData?.categories, seriesData?.categories]
   )
   const categoryViews = useMemo(
     () =>
@@ -613,7 +618,7 @@ export function QualityOverviewView({
     )
   }
 
-  if (exceedsMaxRange && !taskUuid) {
+  if (exceedsMaxRange && !effectiveTaskUuid) {
     return (
       <div
         role="status"
@@ -625,7 +630,7 @@ export function QualityOverviewView({
     )
   }
 
-  if ((query.isFetching || query.isLoading) && !taskUuid) {
+  if ((query.isFetching || query.isLoading) && !effectiveTaskUuid) {
     return (
       <div className="flex flex-col gap-3">
         <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_minmax(0,5fr)]">
@@ -642,7 +647,7 @@ export function QualityOverviewView({
     )
   }
 
-  if (canQuerySelectedJob && query.isError && !taskUuid) {
+  if (canQuerySelectedJob && query.isError && !effectiveTaskUuid) {
     return (
       <div className="flex items-center justify-center py-16 text-sm text-muted-foreground">
         {t("diagnose.overview.loadError")}
@@ -650,7 +655,7 @@ export function QualityOverviewView({
     )
   }
 
-  if (!seriesData && !taskUuid) return null
+  if (!seriesData && !effectiveTaskUuid) return null
   let originalTraceLinks = null
   if (canQuerySelectedJob && currentAgent && !pointRevoked) {
     if (
@@ -660,7 +665,7 @@ export function QualityOverviewView({
       !taskSourceDeleted &&
       !pointSourceDeleted &&
       !denied &&
-      (!taskUuid || (!pointQuery.isFetching && !pointQuery.isError))
+      (!effectiveTaskUuid || (!pointQuery.isFetching && !pointQuery.isError))
     ) {
       originalTraceLinks = (
         <ExecutionTraceLinks
@@ -672,7 +677,7 @@ export function QualityOverviewView({
           }}
         />
       )
-    } else if (!taskUuid && taskMetadataUnavailable) {
+    } else if (!effectiveTaskUuid && taskMetadataUnavailable) {
       originalTraceLinks = (
         <div
           role="status"
@@ -696,11 +701,12 @@ export function QualityOverviewView({
   if (!resolvedTask) {
     return (
       <div data-quality-guide="empty">
-        {pointSourceDeleted || (!taskUuid && seriesHasDeletedSource) ? (
+        {pointSourceDeleted ||
+        (!effectiveTaskUuid && seriesHasDeletedSource) ? (
           <p role="status" className="mb-3 text-sm text-muted-foreground">
             {t("diagnose.overview.sourceDataDeleted")}
           </p>
-        ) : taskUuid ? (
+        ) : effectiveTaskUuid ? (
           <div className="mb-3 flex items-center gap-2 text-sm" role="status">
             <span>
               {pointRevoked ||
@@ -761,7 +767,7 @@ export function QualityOverviewView({
 
   return (
     <div className="space-y-3">
-      {!taskUuid && seriesHasDeletedSource ? (
+      {!effectiveTaskUuid && seriesHasDeletedSource ? (
         <p role="status" className="text-sm text-muted-foreground">
           {t("diagnose.overview.someSourceDataDeleted")}
         </p>

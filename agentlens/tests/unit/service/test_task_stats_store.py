@@ -186,6 +186,44 @@ def test_window_defaults_and_rejects_invalid_ranges():
         resolve_task_stats_window("not-a-time", None)
 
 
+def test_window_converts_offset_aware_iso_to_server_timezone_and_handles_dst_fallback(monkeypatch):
+    import time
+
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    try:
+        start, end = resolve_task_stats_window(
+            "2026-12-15T17:06:38+08:00",
+            "2026-12-15T20:06:38+08:00",
+        )
+        assert start == datetime(2026, 12, 15, 9, 6, 38)
+        assert end == datetime(2026, 12, 15, 12, 6, 38)
+
+        # Seven calendar days in America/New_York across autumn fallback (169 elapsed hours).
+        dst_start, dst_end = resolve_task_stats_window(
+            "2026-11-01T00:00:00-04:00",
+            "2026-11-08T00:00:00-05:00",
+        )
+        assert dst_start == datetime(2026, 11, 1, 4, 0, 0)
+        assert dst_end == datetime(2026, 11, 8, 5, 0, 0)
+
+        # One minute past seven calendar days is still rejected across autumn fallback.
+        with pytest.raises(InvalidTimeRange):
+            resolve_task_stats_window(
+                "2026-11-01T00:00:00-04:00",
+                "2026-11-08T00:01:00-05:00",
+            )
+        # Arbitrary large offset deltas cannot extend the 7-day cap.
+        with pytest.raises(InvalidTimeRange):
+            resolve_task_stats_window(
+                "2026-11-01T00:00:00+14:00",
+                "2026-11-08T00:00:00-12:00",
+            )
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
 def test_owner_snapshot_rejects_source_stats():
     store, _ = _store()
     with pytest.raises(ValueError, match="empty source"):
