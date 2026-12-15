@@ -3,7 +3,7 @@ import pytest
 from agentlens.diagnoser.base import ExecutorFailure
 from agentlens.diagnoser.executors.llm.custom.executor import LlmCustomExecutor
 from agentlens.diagnoser.registry import ExecutorRegistry
-from agentlens.domain.enums import Verdict
+from agentlens.domain.enums import DatasetType, Verdict
 from agentlens.domain.metric_definition import metric_definitions
 from agentlens.infra.llm_judge import JudgeUnavailable
 from agentlens.service.datasource.trace import Trace
@@ -289,6 +289,45 @@ def test_attribution_requires_only_its_own_referenced_inputs(
         assert calls[1].args[0].startswith(expected_input)
         assert outcome["status"] == "succeeded"
         assert outcome["classification"] == "missing"
+
+
+@pytest.mark.parametrize(
+    "system,user",
+    [
+        ("", "Ticket: {{ source_meta.ticket }}"),
+        ("", "Read {{trace_id.missing}}"),
+        ("Read {{runtime_type[0]}}", "Classify {{trace_id}}"),
+        ("Read {{source_type.name}}", "Classify {{trace_id}}"),
+    ],
+)
+def test_attribution_rejects_unsupported_trace_subpaths(system, user):
+    trace = Trace(
+        trace_id="trace-1", runtime_type="other", spans=[], source_type=DatasetType.SIGNOZ
+    )
+    calls, outcome = _run_attribution(
+        trace, classification_system_prompt=system, classification_user_prompt=user
+    )
+    assert len(calls) == 1
+    assert outcome["status"] == "invalid_input"
+    assert outcome["classification"] == "unknown"
+
+
+def test_attribution_accepts_trace_roots_and_span_paths():
+    trace = Trace(
+        trace_id="trace-1",
+        runtime_type="other",
+        spans=[{"ticket": "ABC"}],
+        source_type=DatasetType.SIGNOZ,
+        source_meta={"batch": 1},
+    )
+    calls, outcome = _run_attribution(
+        trace,
+        classification_system_prompt="{{runtime_type}} {{source_type}} {{source_meta}}",
+        classification_user_prompt="{{ trace_id }} {{spans[0].ticket}}",
+    )
+    assert outcome["status"] == "succeeded"
+    assert calls[1].kwargs["system_prompt"] == 'other signoz {"batch": 1}'
+    assert calls[1].args[0].startswith("trace-1 ABC")
 
 
 def test_placeholder_padding_is_ignored_in_both_stages():

@@ -264,6 +264,15 @@ class LlmMetricExecutor(Executor):
             variables = _extract_var_names(system) | _extract_var_names(user)
             inputs = _resolve_llm_inputs(trace, variables)
             for variable in variables:
+                # The shared resolver returns the whole Trace field even for a subpath.
+                root = variable.partition(".")[0].partition("[")[0]
+                if root != variable and root in {
+                    "trace_id",
+                    "runtime_type",
+                    "source_type",
+                    "source_meta",
+                }:
+                    raise ValueError("Attribution requires a supported Trace path")
                 value = inputs.get(variable)
                 if value is None or (isinstance(value, str) and not value.strip()):
                     raise ValueError("Attribution requires unavailable Trace inputs")

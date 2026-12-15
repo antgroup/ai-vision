@@ -173,6 +173,9 @@ Attribution returns per-metric `status`, `classification` and `classification_re
 `execution.evidence.classification.metrics`. The original metric evidence remains unchanged.
 If either attribution template references a missing, null or blank Trace value, the metric
 gets `invalid_input` without an attribution request. Numeric zero and boolean false remain valid.
+Attribution templates can reference `trace_id`, `runtime_type`, `source_type` and `source_meta`
+as whole fields only. Subpaths such as `{{source_meta.ticket}}` produce `invalid_input`.
+Supported span paths such as `{{spans[0].ticket}}` still resolve the requested field.
 Malformed model output produces `invalid_response`. Transport and HTTP errors produce
 `judge_unavailable`.
 

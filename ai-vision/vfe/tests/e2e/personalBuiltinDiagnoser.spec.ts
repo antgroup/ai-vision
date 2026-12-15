@@ -183,6 +183,72 @@ test("a manager saves LLM prompts, attribution and model settings", async ({
   await expect(panel).toHaveText("未配置此 Prompt")
 })
 
+for (const language of ["en-US", "ja-JP"]) {
+  test(`LLM prompt tabs and model settings fit the drawer in ${language}`, async ({
+    page,
+  }) => {
+    await prepareSpace(page, ["diagnosis.read"], { language })
+    const item: DiagnoserDTO = {
+      ...latencyRule,
+      uuid: "llm-detail",
+      name: "Quality",
+      description: "",
+      type: "custom",
+      mode: "llm",
+      spec: {
+        prompt: "Review {{trace_id}}",
+        classification_enabled: true,
+        classification_user_prompt: "Explain",
+        temperature: 0.1,
+        enable_thinking: null,
+      },
+    }
+    await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
+      const items = new URL(route.request().url()).pathname.endsWith(
+        "/diagnosers"
+      )
+        ? [item]
+        : []
+      return route.fulfill({
+        json: { code: 0, data: { items, total: items.length } },
+      })
+    })
+    await page.goto(routeUrl)
+    await page.getByRole("heading", { name: item.name, exact: true }).click()
+    const drawer = page.getByRole("dialog", { name: item.name })
+    const tabs = drawer.getByRole("tab")
+    const summary = drawer.getByText(
+      uiText(language, "diagnose.diagnoser.llmExecution.logprobs")
+    )
+    await expect(tabs).toHaveCount(4)
+    await expect(summary).toBeVisible()
+    for (const width of [1024, 375]) {
+      await page.setViewportSize({ width, height: 844 })
+      // A visible button or badge can still paint its text outside its bounds.
+      await expect
+        .poll(() =>
+          tabs.or(summary).evaluateAll((nodes) =>
+            nodes
+              .filter((node) => {
+                const box = node.getBoundingClientRect()
+                const range = document.createRange()
+                range.selectNodeContents(node)
+                return [...range.getClientRects()].some(
+                  (rect) =>
+                    rect.left < Math.max(0, box.left) - 1 ||
+                    rect.right > Math.min(innerWidth, box.right) + 1 ||
+                    rect.top < box.top - 1 ||
+                    rect.bottom > box.bottom + 1
+                )
+              })
+              .map((node) => node.textContent)
+          )
+        )
+        .toEqual([])
+    }
+  })
+}
+
 test("a personal-space preset exposes its active rule details on a narrow screen", async ({
   page,
 }, info) => {

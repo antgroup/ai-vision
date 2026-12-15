@@ -57,16 +57,16 @@ function PromptReader({ spec }: { spec: Record<string, unknown> }) {
   return (
     <section className="grid min-w-0 gap-3">
       <h4 className="text-base font-semibold">{title}</h4>
-      <Tabs defaultValue="user" className="min-w-0 gap-3">
+      <Tabs defaultValue="user" className="@container min-w-0 gap-3">
         <TabsList
           aria-label={title}
-          className="grid w-full grid-cols-2 rounded-2xl group-data-horizontal/tabs:h-auto sm:flex sm:rounded-full"
+          className="grid w-full grid-cols-2 rounded-2xl group-data-horizontal/tabs:h-auto @2xl:flex @2xl:rounded-full"
         >
           {tabs.map(({ key }) => (
             <TabsTrigger
               key={key}
               value={key}
-              className="min-h-8 min-w-0 px-2 text-xs sm:text-sm"
+              className="h-auto min-h-8 min-w-0 px-2 text-xs wrap-anywhere whitespace-normal sm:text-sm @2xl:flex-auto"
             >
               {t(`diagnose.diagnoser.llmExecution.${key}`)}
             </TabsTrigger>
@@ -262,7 +262,10 @@ export function DiagnoserDetailDrawer({
               </Badge>
             )}
             {diagnoser.engine === "llm" && !coreVariant && spec && (
-              <Badge variant="secondary" className="text-muted-foreground">
+              <Badge
+                variant="secondary"
+                className="h-auto min-h-5 max-w-full rounded-xl text-balance wrap-anywhere whitespace-normal text-muted-foreground"
+              >
                 {t("diagnose.diagnoser.detail.modelSummary", {
                   temperature: spec.temperature ?? 0,
                   thinking: optionLabel(
