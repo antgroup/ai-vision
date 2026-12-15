@@ -3,6 +3,7 @@ import {
   categoryPath,
   copyDraftSpec,
   managementStatus,
+  type CategoryOption,
   type ManagementStatus,
 } from "./management"
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
@@ -67,7 +68,7 @@ interface CreateLlmDiagnoserModalProps {
   /** 内联模式:不套 Dialog,只渲染表单内容(供统一新建弹窗嵌入)。 */
   inline?: boolean
   /** Existing directory paths in the current scope. */
-  categoryOptions?: string[][]
+  categoryOptions?: CategoryOption[]
   /** 当前空间可复用的模型连接。连接为空时允许保存，但不能试跑。 */
   modelConnections?: ModelConnection[]
 }
@@ -112,17 +113,14 @@ function initialLlmFormSpec(
   spec: Record<string, unknown>,
   runtimeType: string
 ) {
-  const path = categoryPath(spec)
-  return {
-    ...buildLlmDiagnoserSpec({
-      existingSpec: spec,
-      runtimeType,
-      prompt: String(spec.prompt ?? ""),
-      path,
-      scenario: String(spec.scenario ?? "common"),
-      modelConnectionUuid: String(spec.model_connection_uuid ?? ""),
-    }),
-  }
+  return buildLlmDiagnoserSpec({
+    existingSpec: spec,
+    runtimeType,
+    prompt: String(spec.prompt ?? ""),
+    path: categoryPath(spec),
+    scenario: String(spec.scenario ?? "common"),
+    modelConnectionUuid: String(spec.model_connection_uuid ?? ""),
+  })
 }
 
 export function CreateLlmDiagnoserModal({
@@ -167,7 +165,7 @@ export function CreateLlmDiagnoserModal({
   const { user, loading: userLoading } = useUser()
   const savedRuntimeType = editing?.spec.runtime_type
   const runtimeType =
-    typeof savedRuntimeType === "string"
+    typeof savedRuntimeType === "string" && savedRuntimeType.trim()
       ? savedRuntimeType
       : currentAgent?.runtime_type || "other"
 
@@ -323,6 +321,11 @@ export function CreateLlmDiagnoserModal({
       const initial = editing
         ? initialLlmFormSpec(editing.spec, runtimeType)
         : undefined
+      // Diff against the stored runtime when saving a prompt. Metadata-only
+      // edits must leave an absent runtime untouched.
+      if (initial && (!isEdit || initial.prompt !== prompt.trim())) {
+        initial.runtime_type = savedRuntimeType
+      }
       if (editing && isEdit) {
         return updateDiagnoser(
           spaceId,

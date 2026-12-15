@@ -245,7 +245,6 @@ export function DiagnoserPage() {
     (managedBuiltinRule && !!builtinRuleThreshold(detailDto.spec.executor))
   const detailCore = detailDto ? savedCoreVariant(detailDto) : null
 
-  const categoryOptions = diagnosers.map((d) => d.categoryPath ?? [])
   const pathOf = (d: Diagnoser) =>
     d.categoryPath?.length ? d.categoryPath : [""]
   if (
@@ -295,6 +294,13 @@ export function DiagnoserPage() {
       }
       node.count++
       parent = node
+    }
+  }
+  const categoryOptions = rootFolder.children?.filter((node) => node.key) ?? []
+  const rootKeys = new Set(categoryOptions.map((node) => node.key))
+  for (const node of categoryOptions) {
+    if (node.label !== node.key && rootKeys.has(node.label)) {
+      node.label = `${node.label} (${node.key})`
     }
   }
   const hasFilters = !!(
@@ -764,6 +770,11 @@ export function DiagnoserPage() {
         open={!!detailUuid}
         onClose={() => setDetailUuid(null)}
         diagnoser={detailDiagnoser}
+        rootCategoryLabel={
+          categoryOptions.find(
+            (node) => node.key === detailDiagnoser?.categoryPath?.[0]
+          )?.label
+        }
         version={detailDto?.version}
         spec={detailSpec}
         directorySettings={

@@ -13,6 +13,7 @@ import {
 import { SpecialistConfigurationForm } from "./SpecialistConfigurationForm"
 import { CreateLlmDiagnoserModal } from "./CreateLlmDiagnoserModal"
 import { CreateRuleDiagnoserForm } from "./CreateRuleDiagnoserForm"
+import type { CategoryOption } from "./management"
 import type { ModelConnection } from "../types"
 
 export type DiagnoserEditTarget = {
@@ -30,7 +31,7 @@ interface CreateDiagnoserModalProps {
   onClose: () => void
   spaceId: string
   agentUuid: string
-  categoryOptions: string[][]
+  categoryOptions: CategoryOption[]
   modelConnections: ModelConnection[]
   canCreateRuleDiagnoser: boolean
   editing?: DiagnoserEditTarget | null

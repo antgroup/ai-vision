@@ -11,6 +11,12 @@ export function managementStatus(value: unknown): ManagementStatus | "unknown" {
   return managementStatuses.find((status) => status === value) ?? "unknown"
 }
 
+export interface CategoryOption {
+  key: string
+  label: string
+  children?: CategoryOption[]
+}
+
 const legacyCategoryLabels = new Map([
   ["outcome", "diagnose.diagnoser.catOutcome"],
   ["process", "diagnose.diagnoser.catProcess"],

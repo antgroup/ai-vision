@@ -40,6 +40,7 @@ export interface DiagnoserDetailDrawerProps {
   open: boolean
   onClose: () => void
   diagnoser: Diagnoser | null
+  rootCategoryLabel?: string
   directorySettings?: React.ReactNode
   version?: string
   coreVariant?: string | null
@@ -54,6 +55,7 @@ export function DiagnoserDetailDrawer({
   onClose,
   diagnoser,
   version,
+  rootCategoryLabel,
   directorySettings,
   coreVariant,
   onConfigModel,
@@ -77,10 +79,10 @@ export function DiagnoserDetailDrawer({
         : t("diagnose.diagnoser.form.untested")
   const modelLabel =
     modelConnection?.name || modelConnection?.modelName || modelConnectionStatus
-  const pathLabel = diagnoser.legacyCategoryLabelKey
-    ? t(diagnoser.legacyCategoryLabelKey)
-    : diagnoser.categoryPath?.join(" / ") ||
-      t("diagnose.diagnoser.management.uncategorized")
+  const pathLabel =
+    diagnoser.categoryPath
+      ?.map((part, index) => (index === 0 ? (rootCategoryLabel ?? part) : part))
+      .join(" / ") || t("diagnose.diagnoser.management.uncategorized")
 
   const prompt = typeof spec?.prompt === "string" ? spec.prompt : ""
   const attentionPoints = Array.isArray(spec?.attention_points)

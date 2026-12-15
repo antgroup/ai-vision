@@ -557,7 +557,13 @@ async function mount({
         spaceId,
         agentUuid: "agent-one",
         editing: consumerEditing,
-        categoryOptions: [["outcome", "tool-use"]],
+        categoryOptions: [
+          {
+            key: "outcome",
+            label: "outcome",
+            children: [{ key: "tool-use", label: "tool-use" }],
+          },
+        ],
         modelConnections: connections.data?.items ?? [],
         onClose: () => {},
       }

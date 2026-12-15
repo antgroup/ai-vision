@@ -3,6 +3,7 @@ import {
   categoryPath,
   copyDraftSpec,
   managementStatus,
+  type CategoryOption,
   type ManagementStatus,
 } from "./management"
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
@@ -124,7 +125,7 @@ interface CreateRuleDiagnoserFormProps {
     description?: string
     spec: Record<string, unknown>
   } | null
-  categoryOptions: string[][]
+  categoryOptions: CategoryOption[]
   onClose: () => void
 }
 

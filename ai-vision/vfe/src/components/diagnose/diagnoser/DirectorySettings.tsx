@@ -6,14 +6,19 @@ import { Button } from "@/components/ui/button"
 import { updateDiagnoser } from "../diagnoseApi"
 import type { DiagnoserDTO } from "../types"
 import { ManagementFields } from "./ManagementFields"
-import { categoryPath, changedSpecFields, managementStatus } from "./management"
+import {
+  categoryPath,
+  changedSpecFields,
+  managementStatus,
+  type CategoryOption,
+} from "./management"
 
 export function DirectorySettings({
   target,
   options,
 }: {
   target: DiagnoserDTO
-  options: string[][]
+  options: CategoryOption[]
 }) {
   const { t } = useTranslation()
   const client = useQueryClient()

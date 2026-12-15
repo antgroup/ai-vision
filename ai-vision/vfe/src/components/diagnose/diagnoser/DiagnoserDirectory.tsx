@@ -3,9 +3,9 @@ import { useTranslation } from "react-i18next"
 import { ChevronDown, ChevronRight, Folder, FolderOpen } from "lucide-react"
 import { cn } from "@/lib/utils"
 
-export interface DirectoryFolder {
-  key: string
-  label: string
+import type { CategoryOption } from "./management"
+
+export interface DirectoryFolder extends CategoryOption {
   count: number
   selected: boolean
   onSelect: () => void

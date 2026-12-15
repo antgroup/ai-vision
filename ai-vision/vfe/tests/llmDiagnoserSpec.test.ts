@@ -111,7 +111,7 @@ function modalPayload(editing?: EditTarget, modelConnections: unknown[] = []) {
       agentUuid: "agent",
       onClose: () => {},
       editing,
-      categoryOptions: [["Reviews"]],
+      categoryOptions: [{ key: "Reviews", label: "Reviews" }],
       modelConnections,
     })
     initializing = false
@@ -600,7 +600,7 @@ for (const scenario of [
             inline: true,
             spaceId: "space",
             agentUuid: "agent",
-            categoryOptions: [["Reviews"]],
+            categoryOptions: [{ key: "Reviews", label: "Reviews" }],
             onClose: () => {},
             editing,
           })
@@ -820,7 +820,7 @@ async function llmTrialDOM() {
     inline: true,
     spaceId: context.space,
     agentUuid: context.agent,
-    categoryOptions: [["common"]],
+    categoryOptions: [{ key: "common", label: "common" }],
     onClose: () => {},
     editing: {
       uuid: "saved-llm",

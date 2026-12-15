@@ -878,7 +878,12 @@ test("custom Rule editing displays a category path and preserves its legacy scen
         useDiagnoserReferenceTraceSample: () => ({ data: { samples: [] } }),
       },
     },
-    { ...props, editing, categoryOptions: [["Review"]], onClose: () => {} }
+    {
+      ...props,
+      editing,
+      categoryOptions: [{ key: "Review", label: "Review" }],
+      onClose: () => {},
+    }
   )
   try {
     assert.ok(
@@ -952,7 +957,7 @@ async function mountRuleTrial(
     open: true,
     spaceId: "space",
     agentUuid: "agent",
-    categoryOptions: [["Review"]],
+    categoryOptions: [{ key: "Review", label: "Review" }],
     editing: {
       uuid: "saved-rule",
       name: "Saved rule",

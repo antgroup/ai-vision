@@ -897,7 +897,8 @@ for (const mode of ["rule", "llm"] as const) {
         return ok(copied)
       }
       if (req.method() === "PATCH") {
-        expect(path).toMatch(/\/copy$/)
+        const target = items.find((item) => path.endsWith("/" + item.uuid))!
+        expect(target).toBeDefined()
         const body = req.postDataJSON()
         patches.push(body)
         if (body.name === source.name)
@@ -905,9 +906,9 @@ for (const mode of ["rule", "llm"] as const) {
             status: 409,
             json: { code: 409, message: "Name conflict" },
           })
-        if (body.name) items[1].name = body.name
-        Object.assign(items[1].spec, body.spec_patch)
-        return ok(items[1])
+        if (body.name) target.name = body.name
+        Object.assign(target.spec, body.spec_patch)
+        return ok(target)
       }
       return ok(
         path.endsWith("/diagnosers")
@@ -926,6 +927,43 @@ for (const mode of ["rule", "llm"] as const) {
     }
     const dialog = page.getByRole("dialog")
     return { source, items, patches, menu, dialog }
+  }
+
+  if (mode === "llm") {
+    test("legacy LLM edits and copies carry the agent runtime for Codex prompts", async ({
+      page,
+    }) => {
+      const { source, items, patches, menu, dialog } = await prepareDraft(page)
+      const save = dialog.getByRole("button", { name: "保存", exact: true })
+      await menu(source.name, "编辑")
+      await dialog.getByRole("combobox", { name: "状态", exact: true }).click()
+      await page.getByRole("option", { name: "已下线" }).click()
+      await save.click()
+      await expect(dialog).toBeHidden()
+      expect(patches).toEqual([{ spec_patch: { status: "下线" } }])
+
+      const expected = { prompt: "{{user_query}}", runtime_type: "codex" }
+      for (const action of ["复制", "编辑"]) {
+        await menu(source.name, action)
+        const editor = dialog.locator(".cm-content").first()
+        await editor.click()
+        await page.keyboard.press("Control+a")
+        await page.keyboard.insertText(expected.prompt)
+        await expect(editor).toHaveText(expected.prompt)
+        if (action === "复制") {
+          await dialog
+            .getByRole("button", { name: "创建诊断器", exact: true })
+            .click()
+          await expect(dialog).toBeHidden()
+          expect(items[1].spec).toMatchObject(expected)
+          expect(source.spec).not.toHaveProperty("runtime_type")
+        } else {
+          await save.click()
+          await expect(dialog).toBeHidden()
+          expect(patches.at(-1)).toEqual({ spec_patch: expected })
+        }
+      }
+    })
   }
 
   for (const action of ["复制", "修改状态"]) {
@@ -987,6 +1025,7 @@ for (const mode of ["rule", "llm"] as const) {
     ).toBeVisible()
     expect(items[1].spec).toEqual({
       ...source.spec,
+      ...(mode === "llm" ? { runtime_type: "codex" } : {}),
       status: "调试中",
     })
     expect(source.spec.status).toBe("上线")
@@ -1240,6 +1279,98 @@ for (const mode of ["rule", "llm"] as const) {
     await expect(create).toBeEnabled()
   })
 }
+
+test("category search saves the raw key and distinguishes a literal folder with the same label", async ({
+  page,
+}) => {
+  await prepareSpace(page, ["diagnosis.read", "diagnosis.manage"])
+  await page.setViewportSize({ width: 1440, height: 960 })
+  const source: DiagnoserDTO = {
+    ...latencyRule,
+    type: "custom",
+    mode: "llm",
+    name: "待分类",
+    uuid: "source",
+    spec: {
+      prompt: "{{spans}}",
+      category_path: ["其他"],
+      metrics: [{ name: "quality", desc: "质量" }],
+    },
+  }
+  const items: DiagnoserDTO[] = [
+    {
+      ...source,
+      uuid: "legacy",
+      name: "旧分类",
+      spec: { category: "safety", prompt: "{{spans}}" },
+    },
+    source,
+  ]
+  const patches: unknown[] = []
+  await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
+    const req = route.request()
+    if (req.method() === "PATCH") {
+      const body = req.postDataJSON()
+      patches.push(body)
+      Object.assign(source.spec, body.spec_patch)
+      return route.fulfill({ json: { code: 0, data: source } })
+    }
+    const rows = new URL(req.url()).pathname.endsWith("/diagnosers")
+      ? items
+      : []
+    return route.fulfill({
+      json: { code: 0, data: { items: rows, total: rows.length, samples: [] } },
+    })
+  })
+  await page.goto(routeUrl)
+  const dialog = page.getByRole("dialog")
+  const openPicker = async (name: string) => {
+    await page.getByRole("button", { name: "待分类的操作" }).click()
+    await page.getByRole("menuitem", { name: "编辑", exact: true }).click()
+    await dialog.getByRole("button", { name, exact: true }).click()
+  }
+  await openPicker("其他")
+  const search = page.getByRole("combobox", { name: "搜索或输入分类名称" })
+  for (const query of ["safety", "安全合规"]) {
+    await search.fill(query)
+    await expect(page.getByRole("option")).toHaveText(["安全合规"])
+  }
+  await page.getByRole("option").click()
+  await dialog.getByRole("button", { name: "保存", exact: true }).click()
+  await expect(dialog).toBeHidden()
+  expect(patches).toEqual([{ spec_patch: { category_path: ["safety"] } }])
+
+  items.push({
+    ...source,
+    uuid: "literal",
+    name: "中文分类",
+    spec: { ...source.spec, category_path: ["安全合规"] },
+  })
+  await page.reload()
+  const directory = page.getByRole("navigation", { name: "分类目录" })
+  await directory
+    .getByRole("button", { name: "安全合规 1", exact: true })
+    .click()
+  await expect(page.getByRole("heading", { name: "中文分类" })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "旧分类" })).toHaveCount(0)
+  await directory
+    .getByRole("button", { name: "安全合规 (safety) 2", exact: true })
+    .click()
+  await expect(page.getByRole("heading", { name: "中文分类" })).toHaveCount(0)
+  await expect(page.getByRole("heading", { name: "旧分类" })).toBeVisible()
+  await openPicker("安全合规 (safety)")
+  await search.fill("安全合规")
+  await expect(page.getByRole("option")).toHaveText([
+    "安全合规 (safety)",
+    "安全合规",
+  ])
+  await page.getByRole("option", { name: "安全合规", exact: true }).click()
+  await dialog.getByRole("button", { name: "保存", exact: true }).click()
+  await expect(dialog).toBeHidden()
+  expect(patches.at(-1)).toEqual({
+    spec_patch: { category_path: ["安全合规"] },
+  })
+})
 
 for (const language of ["zh-CN", "en-US", "ja-JP"]) {
   test(`directory localizes legacy dimensions and preserves custom paths in ${language}`, async ({

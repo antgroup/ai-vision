@@ -26,7 +26,11 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { pathStartsWith, statusKeys, type ManagementStatus } from "./management"
+import {
+  type CategoryOption,
+  statusKeys,
+  type ManagementStatus,
+} from "./management"
 
 const statusChoices = ["调试中", "上线", "下线"] as const
 const statusColors = {
@@ -70,13 +74,20 @@ function CategoryLevel({
 }: {
   value?: string
   label: string
-  choices: string[]
+  choices: CategoryOption[]
   onSelect: (name: string) => void
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
   const name = query.trim()
+  const search = name.toLocaleLowerCase()
+  const selected = choices.find((choice) => choice.key === value)
+  const matches = choices.filter(
+    ({ key, label }) =>
+      key.toLocaleLowerCase().includes(search) ||
+      label.toLocaleLowerCase().includes(search)
+  )
   const searchLabel = t("diagnose.diagnoser.management.findCategory")
   function choose(next: string) {
     onSelect(next)
@@ -97,7 +108,7 @@ function CategoryLevel({
           size="lg"
           className="max-w-full"
         >
-          <span className="truncate">{value || label}</span>
+          <span className="truncate">{selected?.label || value || label}</span>
           {value ? <ChevronDown /> : <Plus />}
         </Button>
       </PopoverTrigger>
@@ -114,26 +125,25 @@ function CategoryLevel({
             maxLength={80}
           />
           <CommandList>
-            {choices
-              .filter((choice) =>
-                choice.toLocaleLowerCase().includes(name.toLocaleLowerCase())
-              )
-              .map((choice) => (
-                <CommandItem
-                  key={choice}
-                  value={choice}
-                  data-checked={choice === value}
-                  onSelect={() => choose(choice)}
-                >
-                  {choice}
-                </CommandItem>
-              ))}
-            {name && !choices.includes(name) && (
-              <CommandItem value={name} onSelect={() => choose(name)}>
-                <Plus />
-                {t("diagnose.diagnoser.management.createCategory", { name })}
+            {matches.map(({ key, label }) => (
+              <CommandItem
+                key={key}
+                value={key}
+                data-checked={key === value}
+                onSelect={() => choose(key)}
+              >
+                {label}
               </CommandItem>
-            )}
+            ))}
+            {name &&
+              !choices.some(
+                ({ key, label }) => key === name || label === name
+              ) && (
+                <CommandItem value={name} onSelect={() => choose(name)}>
+                  <Plus />
+                  {t("diagnose.diagnoser.management.createCategory", { name })}
+                </CommandItem>
+              )}
           </CommandList>
         </Command>
       </PopoverContent>
@@ -208,7 +218,7 @@ export function ManagementFields({
   path: string[]
   onPath: (value: string[]) => void
   categoryRequired?: boolean
-  options: string[][]
+  options: CategoryOption[]
 }) {
   const { t } = useTranslation()
   const id = useId()
@@ -248,19 +258,20 @@ export function ManagementFields({
         <div className="flex flex-wrap items-center gap-1.5">
           {(path.length < 8 ? [...path, ""] : path).map((value, index) => {
             const prefix = path.slice(0, index)
-            const choices = new Set(
+            const siblings = prefix.reduce(
+              (nodes, key) =>
+                nodes.find((node) => node.key === key)?.children ?? [],
               options
-                .filter(
-                  (item) => item.length > index && pathStartsWith(item, prefix)
-                )
-                .map((item) => item[index])
             )
-            if (value) choices.add(value)
+            const choices =
+              value && !siblings.some((node) => node.key === value)
+                ? [...siblings, { key: value, label: value }]
+                : siblings
             return (
               <CategoryLevel
                 key={index}
                 value={value}
-                choices={[...choices]}
+                choices={choices}
                 label={
                   index === 0
                     ? t("diagnose.diagnoser.management.selectFirst")
