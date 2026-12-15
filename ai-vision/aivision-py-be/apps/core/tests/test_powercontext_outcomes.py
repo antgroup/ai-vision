@@ -1,0 +1,448 @@
+import json
+from unittest.mock import patch
+
+from django.test import TestCase
+from rest_framework.test import APIClient
+
+from apps.core.models import AgentTypeConfig, PowerContextConnection, Space, SpaceMember
+from apps.core.services import powercontext_outcomes as pc
+from apps.core.tests.helpers import create_local_user, create_test_agent
+
+
+class OutcomeTests(TestCase):
+    def setUp(self):
+        self.owner = create_local_user("pc-owner")
+        self.space = Space.objects.create(
+            name="QA", type=2, creator=self.owner, owner=self.owner
+        )
+        self.member = SpaceMember.objects.create(
+            user=self.owner, space=self.space, role=1
+        )
+        product = AgentTypeConfig.objects.create(agent_name="QA", agent_product="qa")
+        self.agent = create_test_agent(
+            space=self.space, name="QA bot", agent_type=product, agent_product="qa"
+        )
+        self.url = "https://pc.example.test"
+        self.trace = "a" * 32
+        self.detail = {
+            "id": self.trace,
+            "input": [
+                {"role": "system", "content": "hidden"},
+                {"role": "user", "content": "Question"},
+            ],
+            "output": [
+                {
+                    "role": "assistant",
+                    "content": "Answer",
+                    "reasoning_content": "hidden",
+                }
+            ],
+            "observations": [{"id": "root", "type": "AGENT"}],
+        }
+        self.path = f"/api/v1/spaces/{self.space.uuid}/integrations/powercontext/agents/{self.agent.uuid}"
+        self.action = f"{self.path}/traces/{self.trace}"
+        self.client = APIClient()
+        self.client.force_authenticate(self.owner)
+        setting = self.settings(POWERCONTEXT_SERVERS={str(self.space.uuid): [self.url]})
+        setting.enable()
+        self.addCleanup(setting.disable)
+
+    def bind(self, server=None):
+        return self.client.put(
+            self.path + "/binding",
+            {
+                "revision": 0,
+                "server": server or self.url,
+                "token": "test-token",
+                "scope_id": "scope-qa",
+            },
+            format="json",
+        )
+
+    @patch("apps.core.services.powercontext_outcomes.server_request")
+    @patch("apps.core.services.powercontext_outcomes.NativeLangfuseService.traces")
+    def test_preview_confirm_and_stale_content(self, traces, remote):
+        remote.return_value = {"scope_id": "scope-qa", "title": "QA"}
+        self.assertEqual(self.bind().status_code, 200)
+        self.assertNotIn(
+            "test-token", str(self.client.get(self.path + "/binding").data)
+        )
+        self.assertNotEqual(
+            PowerContextConnection.objects.get().token_ciphertext, "test-token"
+        )
+        traces.return_value = self.detail
+        remote.reset_mock()
+        preview = self.client.post(self.action + "/preview", {}, format="json").data[
+            "data"
+        ]
+        self.assertEqual(preview["outcome"]["objective"], "Question")
+        self.assertEqual(preview["outcome"]["status"], "unknown")
+        self.assertEqual(preview["outcome"]["summary"], "Answer")
+        self.assertNotIn("hidden", str(preview))
+        remote.assert_not_called()
+
+        confirm = {"source_id": preview["source_id"]}
+        remote.return_value = {"kind": "task-outcome", "position": 1, "source": confirm}
+        response = self.client.post(self.action + "/submit", confirm, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(remote.call_args.kwargs["json"]["outcome"], preview["outcome"])
+        remote.reset_mock()
+        self.detail["output"] = "Updated answer"
+        self.assertEqual(
+            self.client.post(
+                self.action + "/submit", confirm, format="json"
+            ).status_code,
+            409,
+        )
+        remote.assert_not_called()
+
+    def test_visible_text_after_tool_and_thinking_messages(self):
+        messages = [
+            {"role": "user", "content": "Earlier question"},
+            {"role": "user", "content": "Latest question"},
+            {"role": "assistant", "content": "Visible answer"},
+            {"role": "assistant", "content": [{"type": "tool_use", "name": "hidden"}]},
+            {"role": "user", "content": [{"type": "tool_result", "content": "hidden"}]},
+            {"role": "assistant", "content": "<thinking>hidden</thinking>"},
+        ]
+        self.detail.update(input=json.dumps({"messages": messages}), output=messages)
+        data = pc.render_outcome(self.detail, self.space, self.agent)
+        self.assertEqual(data["objective"], "Latest question")
+        self.assertEqual(data["summary"], "Visible answer")
+        self.assertNotIn("hidden", str(data))
+
+    def test_json_content_and_serialized_envelopes(self):
+        for content in ('{"status": "ok", "count": 42}', '[{"type":"invoice"}]', "[]"):
+            for role in ("user", "assistant"):
+                with self.subTest(content=content, role=role):
+                    msg = json.dumps({"role": role, "content": content})
+                    self.assertEqual(pc.visible_text(msg, role), content)
+        for content in (
+            '{"role":"system","content":"hidden"}',
+            '[{"type":"thinking","thinking":"hidden"}]',
+        ):
+            self.assertEqual(pc.visible_text(content, "assistant"), "")
+
+    @patch("apps.core.services.powercontext_outcomes.server_request")
+    @patch("apps.core.services.powercontext_outcomes.NativeLangfuseService.traces")
+    def test_uppercase_ids_and_unreadable_token(self, traces, remote):
+        self.path = self.path.replace(
+            str(self.space.uuid), self.space.uuid.upper()
+        ).replace(str(self.agent.uuid), self.agent.uuid.upper())
+        remote.return_value = {"scope_id": "scope-qa"}
+        self.assertEqual(self.bind().status_code, 200)
+        self.assertEqual(
+            self.client.get(self.path + "/binding").data["data"]["scope"]["id"],
+            "scope-qa",
+        )
+        PowerContextConnection.objects.update(token_ciphertext="invalid")
+        traces.return_value = self.detail
+        remote.reset_mock()
+        action = f"{self.path}/traces/{self.trace.upper()}"
+        preview = self.client.post(action + "/preview", {}, format="json")
+        self.assertEqual(preview.status_code, 200)
+        traces.assert_called_with({}, self.trace)
+        submission = {"source_id": preview.data["data"]["source_id"]}
+        response = self.client.post(action + "/submit", submission, format="json")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("re-enter", response.data["message"])
+        binding = {"server": self.url, "scope_id": "scope-qa", "revision": 1}
+        self.assertEqual(
+            self.client.put(self.path + "/binding", binding, format="json").status_code,
+            409,
+        )
+        remote.assert_not_called()
+        binding["token"] = "replacement"
+        self.assertEqual(
+            self.client.put(self.path + "/binding", binding, format="json").status_code,
+            200,
+        )
+        response = self.client.delete(self.path + "/binding?revision=2")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(PowerContextConnection.objects.get().token_ciphertext)
+
+    @patch("apps.core.services.powercontext_outcomes.server_request")
+    def test_switch_server_and_unbind_with_multiple_agents(self, remote):
+        remote.return_value = {"scope_id": "scope-qa"}
+        self.assertEqual(self.bind().status_code, 200)
+        other = create_test_agent(
+            space=self.space,
+            name="Other",
+            agent_type=self.agent.agent_type,
+            agent_product="qa",
+        )
+        other_path = (
+            self.path.replace(str(self.agent.uuid), str(other.uuid)) + "/binding"
+        )
+        body = {"revision": 1, "server": self.url, "scope_id": "scope-qa"}
+        self.assertEqual(
+            self.client.put(other_path, body, format="json").status_code, 200
+        )
+        remote.reset_mock()
+        second = "https://other.example.test"
+        with self.settings(POWERCONTEXT_SERVERS={self.space.uuid: [self.url, second]}):
+            changed = {**body, "revision": 2, "server": second}
+            self.assertEqual(
+                self.client.put(other_path, changed, format="json").status_code, 409
+            )
+        self.assertEqual(
+            self.client.delete(other_path + "?revision=1").status_code, 409
+        )
+        self.assertEqual(
+            self.client.delete(other_path + "?revision=2").status_code, 200
+        )
+        self.assertTrue(PowerContextConnection.objects.get().token_ciphertext)
+        remote.assert_not_called()
+        self.assertEqual(
+            self.client.put(
+                self.path + "/binding",
+                {**body, "revision": 3, "token": ""},
+                format="json",
+            ).status_code,
+            200,
+        )
+        self.assertFalse(PowerContextConnection.objects.get().token_ciphertext)
+
+    @patch("apps.core.services.powercontext_outcomes.server_request")
+    def test_space_server_switch_requires_confirmation_and_successful_verification(self, remote):
+        remote.return_value = {"scope_id": "scope-qa"}
+        self.assertEqual(self.bind().status_code, 200)
+        old = PowerContextConnection.objects.get()
+        path = self.path.split("/agents/")[0] + "/connection"
+        second = "https://second.example.test"
+        with self.settings(POWERCONTEXT_SERVERS={self.space.uuid: [self.url, second]}):
+            body = {"server": second, "revision": old.revision}
+            remote.reset_mock()
+            self.assertEqual(self.client.put(path, body, format="json").status_code, 409)
+            remote.assert_not_called()
+            body["confirm_server_switch"] = True
+            remote.return_value = {}
+            self.assertEqual(self.client.put(path, body, format="json").status_code, 502)
+            unchanged = PowerContextConnection.objects.get()
+            for field in ("url", "agent_scopes", "token_ciphertext", "revision"):
+                self.assertEqual(getattr(unchanged, field), getattr(old, field))
+            remote.return_value = {"principal": {"id": "new-service"}}
+            self.assertEqual(self.client.put(path, body, format="json").status_code, 200)
+            remote.assert_called_with(second, "", "GET", "/v1/access/me")
+            new = PowerContextConnection.objects.get()
+            self.assertEqual(new.url, second)
+            self.assertEqual(new.agent_scopes, {})
+            self.assertFalse(new.token_ciphertext)
+            self.assertEqual(new.revision, old.revision + 1)
+            self.assertEqual(self.client.put(path, body, format="json").status_code, 409)
+
+    def test_tool_errors_and_truncation(self):
+        self.detail["observations"].append(
+            {
+                "id": "tool",
+                "parentObservationId": "root",
+                "type": "TOOL",
+                "name": "lookup",
+                "level": "ERROR",
+                "statusMessage": "timeout",
+                "metadata": {"output.truncated": True},
+            }
+        )
+        data = pc.render_outcome(self.detail, self.space, self.agent)
+        self.assertEqual(data["status"], "unknown")
+        self.assertIn("lookup · ERROR: timeout", data["observations"][0]["text"])
+        self.assertIn("truncated", data["observations"][-1]["text"])
+
+    @patch("apps.core.services.powercontext_outcomes.requests.request")
+    def test_upstream_failure_and_malformed_receipt(self, request):
+        preview = {
+            "source_id": "test",
+            "scope": {"id": "qa"},
+            "server": self.url,
+            "outcome": {},
+        }
+        for status, body in (
+            (403, {}),
+            (200, []),
+            (200, {"kind": "task-outcome", "source": []}),
+        ):
+            with self.subTest(status=status, body=body):
+                request.return_value.status_code = status
+                request.return_value.json.return_value = body
+                with self.assertRaises(pc.OutcomeError) as failure:
+                    pc.record(preview, "")
+                self.assertEqual(failure.exception.status, 502)
+
+    @patch("apps.core.services.powercontext_outcomes.server_request")
+    def test_destination_access_and_permissions(self, remote):
+        self.assertEqual(self.bind("https://other.example.test").status_code, 400)
+        self.member.role = 3
+        self.member.save()
+        self.assertEqual(self.bind().status_code, 403)
+        self.assertEqual(
+            self.client.post(self.action + "/preview", {}, format="json").status_code,
+            403,
+        )
+        remote.assert_not_called()
+
+    @patch("apps.core.services.powercontext_outcomes.server_request")
+    def test_agent_binding_cannot_be_reused_in_another_space(self, remote):
+        remote.return_value = {"scope_id": "scope-qa", "title": "QA"}
+        self.assertEqual(self.bind().status_code, 200)
+        other = Space.objects.create(
+            name="Second space", type=2, creator=self.owner, owner=self.owner
+        )
+        SpaceMember.objects.create(user=self.owner, space=other, role=1)
+        remote.reset_mock()
+        path = self.action.replace(str(self.space.uuid), str(other.uuid))
+        self.assertEqual(
+            self.client.post(path + "/preview", {}, format="json").status_code, 404
+        )
+        remote.assert_not_called()
+
+    @patch("apps.core.services.powercontext_outcomes.server_request")
+    @patch("apps.core.services.powercontext_outcomes.NativeLangfuseService.traces")
+    def test_space_connection_and_first_submission_for_two_agents(self, traces, remote):
+        connection_path = self.path.split("/agents/")[0] + "/connection"
+        self.assertEqual(self.client.get(connection_path).data["data"]["revision"], 0)
+        remote.return_value = {"principal": {"id": "service"}}
+        res = self.client.put(
+            connection_path,
+            {"server": self.url, "revision": 0, "token": "test-token"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200)
+        remote.assert_called_once_with(self.url, "test-token", "GET", "/v1/access/me")
+        self.assertEqual(PowerContextConnection.objects.get().agent_scopes, {})
+
+        creations = {}
+        writes = []
+
+        def upstream(url, token, method, path, *, json):
+            self.assertEqual((url, token, method), (self.url, "test-token", "POST"))
+            if path == "/v1/scopes":
+                key = json["idempotency_key"]
+                self.assertNotIn(key, creations)
+                creations[key] = f"scope-{len(creations) + 1}"
+                return {"scope_id": creations[key], "title": json["title"]}
+            self.assertEqual(path, "/v1/work/outcomes/record")
+            writes.append((json["scope_id"], json["source_id"]))
+            if len(writes) == 1:
+                raise pc.OutcomeError("Timeout", 502)
+            return {
+                "kind": "task-outcome",
+                "position": 1,
+                "source": {"source_id": json["source_id"]},
+            }
+
+        remote.side_effect = upstream
+        remote.reset_mock()
+        traces.return_value = self.detail
+        other = create_test_agent(
+            space=self.space,
+            name="Other",
+            agent_type=self.agent.agent_type,
+            agent_product="qa",
+        )
+        for agent in (self.agent, other):
+            action = self.action.replace(self.agent.uuid, agent.uuid)
+            data = self.client.post(action + "/preview", {}, format="json").data["data"]
+            self.assertIsNone(data["scope"])
+            if agent == self.agent:
+                remote.assert_not_called()
+            self.assertEqual(
+                self.client.post(
+                    action + "/submit", {"source_id": "stale"}, format="json"
+                ).status_code,
+                409,
+            )
+            self.assertNotIn(
+                agent.uuid, PowerContextConnection.objects.get().agent_scopes
+            )
+            confirm = {"source_id": data["source_id"]}
+            result = self.client.post(action + "/submit", confirm, format="json")
+            if agent == self.agent:
+                self.assertEqual(result.status_code, 502)
+                result = self.client.post(action + "/submit", confirm, format="json")
+            self.assertEqual(result.status_code, 200)
+            new_preview = self.client.post(action + "/preview", {}, format="json").data[
+                "data"
+            ]
+            self.assertEqual(
+                new_preview["scope"]["id"], result.data["data"]["scope_id"]
+            )
+            self.assertEqual(new_preview["source_id"], data["source_id"])
+        self.assertEqual(writes[0], writes[1])
+        self.assertNotEqual(writes[1][0], writes[2][0])
+        self.assertEqual(len(creations), 2)
+        bindings = self.client.get(connection_path).data["data"]["agent_scopes"]
+        self.assertEqual(set(bindings), {self.agent.uuid, other.uuid})
+        self.assertEqual(bindings[other.uuid]["id"], writes[2][0])
+        self.assertTrue(bindings[other.uuid]["automatic"])
+
+    @patch("apps.core.services.powercontext_outcomes.server_request")
+    def test_saved_trace_page_filters_sources_and_preserves_cursor(self, remote):
+        remote.return_value = {"scope_id": "scope-qa"}
+        self.assertEqual(self.bind().status_code, 200)
+        outcome = pc.render_outcome(self.detail, self.space, self.agent)
+        source = {
+            "scope_id": "scope-qa",
+            "source_type": "content",
+            "source_id": f"aiv-{self.trace}-{'0' * 64}",
+            "metadata": {"kind": "task-outcome"},
+            "content": json.dumps(outcome),
+        }
+        path = self.path + "/saved-traces"
+        remote.return_value = {
+            "items": [
+                dict(source, source_id="some-other-source"),
+                dict(source, scope_id="another-scope"),
+                dict(source, content="not JSON"),
+                dict(
+                    source,
+                    content=source["content"].replace(
+                        str(self.agent.uuid), "another-agent"
+                    ),
+                ),
+                dict(
+                    source,
+                    content=source["content"].replace(
+                        str(self.space.uuid), "another-space"
+                    ),
+                ),
+                dict(
+                    source, source_id=source["source_id"].replace(self.trace, "b" * 32)
+                ),
+            ],
+            "next_cursor": "more",
+        }
+        first = self.client.get(path, {"revision": 1})
+        self.assertEqual(first.data["data"], {"items": [], "next_cursor": "more"})
+        remote.return_value = {"items": [source], "next_cursor": None}
+        result = self.client.get(path, {"revision": 1, "cursor": "more"})
+        remote.assert_called_with(
+            self.url,
+            "test-token",
+            "GET",
+            "/v1/scopes/scope-qa/sources",
+            params={"limit": 20, "cursor": "more"},
+        )
+        [entry] = result.data["data"]["items"]
+        self.assertEqual(
+            (entry["trace_id"], entry["objective"], entry["summary"]),
+            (self.trace, "Question", "Answer"),
+        )
+        self.assertEqual(result["Cache-Control"], "private, no-store")
+        self.assertNotIn("metadata", entry)
+        remote.return_value = {"items": {}, "next_cursor": None}
+        self.assertEqual(self.client.get(path, {"revision": 1}).status_code, 502)
+
+    @patch("apps.core.services.powercontext_outcomes.server_request")
+    def test_saved_traces_require_current_binding_and_sensitive_access(self, remote):
+        path = self.path + "/saved-traces"
+        self.assertEqual(self.client.get(path, {"revision": 0}).status_code, 409)
+        remote.return_value = {"scope_id": "scope-qa"}
+        self.assertEqual(self.bind().status_code, 200)
+        remote.reset_mock()
+        self.assertEqual(self.client.get(path, {"revision": 0}).status_code, 409)
+        with self.settings(POWERCONTEXT_SERVERS={}):
+            self.assertEqual(self.client.get(path, {"revision": 1}).status_code, 409)
+        self.member.role = 3
+        self.member.save()
+        self.assertEqual(self.client.get(path, {"revision": 1}).status_code, 403)
+        remote.assert_not_called()

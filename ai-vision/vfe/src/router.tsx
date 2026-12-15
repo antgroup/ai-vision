@@ -22,6 +22,7 @@ import { RelayOnboardingPage } from "@/pages/RelayOnboardingPage"
 import SettingsPage from "@/pages/settings/SettingsPage"
 import ModelConnectionsPage from "@/pages/ModelConnectionsPage"
 import SandboxConnectionsPage from "@/pages/SandboxConnectionsPage"
+import PowerContextPage from "@/pages/PowerContextPage"
 import PluginsPage, {
   SandboxPluginPage,
   OpenShellPluginPage,
@@ -189,6 +190,7 @@ const routes: RouteObject[] = [
         path: "model-connections",
         element: <ModelConnectionsPage />,
       },
+      { path: "powercontext", element: <PowerContextPage /> },
       {
         path: "plugins",
         element: <PluginsPage />,

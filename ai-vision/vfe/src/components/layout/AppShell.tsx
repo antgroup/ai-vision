@@ -138,6 +138,7 @@ const integrationItems: {
 }[] = [
   { to: "/access", labelKey: "nav.access", icon: Store },
   { to: "/model-connections", labelKey: "nav.modelConnections", icon: Network },
+  { to: "/powercontext", labelKey: "pcOutcome.nav", icon: Database },
   { to: "/plugins", labelKey: "nav.plugins", icon: Puzzle },
   {
     to: "/model-pricing",

@@ -157,7 +157,7 @@ function findAgentByUuid(agents: Agent[], uuid: string): Agent | null {
   return agents.find((agent) => agent.uuid === uuid) ?? null
 }
 
-function isServiceIdentityAgent(
+export function isServiceIdentityAgent(
   agent: Agent,
   agentTypes: AgentType[]
 ): boolean {

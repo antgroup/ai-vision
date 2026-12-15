@@ -76,6 +76,7 @@ import { TraceEnhancedContent } from "./shared/TraceEnhancedContent"
 import { spanIO } from "./spanIO"
 import { fetchNativeTraceDetail, type NativeTraceSourceSystem } from "./api"
 import { SpanTree } from "./SpanTree"
+import { SaveOutcome } from "@/features/powercontext/SaveOutcome"
 import { TraceDetailLayout } from "./TraceDetailLayout"
 import { SpanFilterBar } from "./SpanFilterBar"
 import {
@@ -1471,6 +1472,9 @@ export function NativeTraceDetail({
                 )}
                 {showHeaderActions && (
                   <>
+                    {labsApi && !externalTraceData && !demoCost && sourceSystem === "signoz" && agentUuid && traceId && userUuid && (
+                      <SaveOutcome key={spaceId + agentUuid + traceId} space={spaceId} agent={agentUuid} trace={traceId} />
+                    )}
                     {demoCost && <DemoExamplesButton />}
                     {onRunDiagnosis ? (
                       <Button

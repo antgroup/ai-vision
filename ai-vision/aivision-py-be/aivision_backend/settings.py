@@ -440,3 +440,6 @@ AIVISION_TRACE_QUERY_CONCURRENCY = env.int("AIVISION_TRACE_QUERY_CONCURRENCY", d
 
 # Independent request budget: a batch can contain multiple attachments.
 AIVISION_OTLP_MEDIA_REQUEST_MAX_BYTES = env.int("AIVISION_OTLP_MEDIA_REQUEST_MAX_BYTES", default=64 * 1024 * 1024)
+
+# The deployment owner selects trusted outbound destinations per Space.
+POWERCONTEXT_SERVERS = env.json("AIVISION_POWERCONTEXT_SERVERS", default={})

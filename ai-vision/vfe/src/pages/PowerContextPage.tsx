@@ -1,0 +1,497 @@
+import { useState } from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { Bot, Link2, Pencil, Settings2 } from "lucide-react"
+import { isImageIcon } from "@/agents/lib/agentProducts"
+import { TraceCopyButton } from "@/components/traces/shared/TraceTextContent"
+import { Badge } from "@/components/ui/badge"
+import { Checkbox } from "@/components/ui/checkbox"
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog"
+import { DialogContent } from "@/components/dialogs/DialogContent"
+import { useTranslation } from "react-i18next"
+import { toast } from "sonner"
+import { useSpace } from "@/contexts/SpaceContext"
+import { isServiceIdentityAgent, useAgent } from "@/contexts/AgentContext"
+import { Button } from "@/components/ui/button"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { Input } from "@/components/ui/input"
+import {
+  integrationPath,
+  spaceIntegrationPath,
+  loadConnection,
+  saveBinding,
+  type Binding,
+  type SpaceConnectionSettings,
+} from "@/features/powercontext/api"
+
+import { SavedTraces } from "@/features/powercontext/SavedTraces"
+
+export default function PowerContextPage() {
+  const { t } = useTranslation()
+  const { currentSpace } = useSpace()
+  return (
+    <section className="mx-auto w-full max-w-[100rem] min-w-0 space-y-7 px-4 py-7 sm:px-8 sm:py-8">
+      <h1 className="text-2xl font-semibold tracking-tight">
+        {t("pcOutcome.settings")}
+      </h1>
+      {currentSpace?.permissions.includes("space.settings.manage") ? (
+        <SpaceConnection key={currentSpace.id} space={currentSpace.id} />
+      ) : (
+        <p>{t("pcOutcome.admin")}</p>
+      )}
+    </section>
+  )
+}
+
+function SpaceConnection({ space }: { space: string }) {
+  const { t } = useTranslation()
+  const [configuring, setConfiguring] = useState(false)
+  const path = spaceIntegrationPath(space) + "/connection"
+  const query = useQuery({
+    queryKey: ["powercontext-binding", space, path],
+    queryFn: () => loadConnection(path),
+    retry: false,
+  })
+  if (query.error)
+    return (
+      <p role="alert" className="text-sm text-destructive">
+        {query.error.message}
+      </p>
+    )
+  if (!query.data) return <p role="status">{t("pcOutcome.loading")}</p>
+  return (
+    <>
+      <section className="flex flex-wrap items-center gap-4 rounded-xl border bg-card p-4 sm:p-5">
+        <div className="grid size-12 shrink-0 place-items-center rounded-xl border bg-background">
+          <img
+            src="/assets/agents/powercontext.png"
+            alt=""
+            className="size-8 object-contain"
+          />
+        </div>
+        <div className="min-w-0 flex-1">
+          <h2 className="font-semibold">{t("pcOutcome.spaceConnection")}</h2>
+          <p className="mt-1 text-sm break-all text-muted-foreground">
+            {query.data.server || t("pcOutcome.unconfigured")}
+          </p>
+        </div>
+        <Dialog open={configuring} onOpenChange={setConfiguring}>
+          <DialogTrigger asChild>
+            <Button
+              size="sm"
+              variant={query.data.server ? "outline" : "default"}
+            >
+              <Settings2 />
+              {t("pcOutcome.configureConnection")}
+            </Button>
+          </DialogTrigger>
+          <DialogContent size="form" aria-describedby={undefined}>
+            <DialogHeader>
+              <DialogTitle>{t("pcOutcome.configureConnection")}</DialogTitle>
+            </DialogHeader>
+            <ConnectionForm
+              key={query.data.revision}
+              path={path}
+              space={space}
+              binding={query.data}
+              onClose={() => setConfiguring(false)}
+            />
+          </DialogContent>
+        </Dialog>
+      </section>
+      <BindingList space={space} connection={query.data} />
+    </>
+  )
+}
+
+type FormProps = {
+  path: string
+  space: string
+  binding: Binding
+  onClose: () => void
+}
+
+function ConnectionForm({
+  path,
+  space,
+  binding,
+  onClose,
+}: FormProps & { binding: SpaceConnectionSettings }) {
+  const { t } = useTranslation()
+  const qc = useQueryClient()
+  const [address, setAddress] = useState(
+    binding.server || binding.servers[0] || ""
+  )
+  const server = address.trim().replace(/\/+$/, "")
+  const approved = binding.servers.includes(server)
+  const serverHint = !binding.servers.length
+    ? t("pcOutcome.noServer")
+    : server && !approved
+      ? t("pcOutcome.unapprovedServer")
+      : ""
+  const [token, setToken] = useState("")
+  const switching = Boolean(binding.server && binding.server !== server)
+  const bindingCount = Object.keys(binding.agent_scopes).length
+  const [clearToken, setClearToken] = useState(false)
+  const change = useMutation({
+    mutationFn: () =>
+      saveBinding(path, {
+        server,
+        revision: binding.revision,
+        ...(switching && bindingCount > 0
+          ? { confirm_server_switch: true }
+          : {}),
+        ...(clearToken || token ? { token: clearToken ? "" : token } : {}),
+      }),
+    onSuccess: () => {
+      toast.success(t("pcOutcome.connectionSaved"))
+      onClose()
+      return qc.invalidateQueries({ queryKey: ["powercontext-binding", space] })
+    },
+  })
+  return (
+    <form
+      className="grid gap-5 text-sm"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (approved && !change.isPending) change.mutate()
+      }}
+    >
+      <div className="grid gap-2">
+        <label htmlFor="pc-server">PowerContext Server</label>
+        <Input
+          id="pc-server"
+          type="url"
+          required
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="https://pc.example.org"
+          value={address}
+          disabled={change.isPending}
+          aria-invalid={Boolean(server && !approved)}
+          aria-describedby={serverHint ? "pc-server-hint" : undefined}
+          onChange={(event) => {
+            setAddress(event.target.value)
+            setClearToken(false)
+            setToken("")
+          }}
+        />
+        {serverHint && (
+          <p id="pc-server-hint" className="text-xs text-muted-foreground">
+            {serverHint}
+          </p>
+        )}
+      </div>
+      <label className="grid gap-2">
+        {t("pcOutcome.token")}
+        <Input
+          type="password"
+          autoComplete="new-password"
+          disabled={clearToken}
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+          placeholder={
+            binding.has_token && binding.server === server
+              ? t("pcOutcome.keepToken")
+              : ""
+          }
+        />
+      </label>
+      {approved && switching && bindingCount > 0 && (
+        <p role="status" className="rounded-lg bg-muted p-3 text-sm">
+          {t("pcOutcome.switchImpact", { total: bindingCount })}
+        </p>
+      )}
+      {binding.has_token && binding.server === server && (
+        <label className="flex items-center gap-2">
+          <Checkbox
+            checked={clearToken}
+            onCheckedChange={(checked) => {
+              setClearToken(checked === true)
+              setToken("")
+            }}
+          />
+          {t("pcOutcome.clearToken")}
+        </label>
+      )}
+      {change.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {change.error.message}
+        </p>
+      )}
+      <DialogFooter>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onClose}
+          disabled={change.isPending}
+        >
+          {t("common.cancel")}
+        </Button>
+        <Button type="submit" disabled={!approved || change.isPending}>
+          {t(
+            change.isPending
+              ? "pcOutcome.verifying"
+              : switching
+                ? "pcOutcome.switchServer"
+                : "pcOutcome.bind"
+          )}
+        </Button>
+      </DialogFooter>
+    </form>
+  )
+}
+
+function BindingList({
+  space,
+  connection,
+}: {
+  space: string
+  connection: SpaceConnectionSettings
+}) {
+  const { t } = useTranslation()
+  const { currentSpace } = useSpace()
+  const canView = currentSpace?.permissions.includes(
+    "telemetry.trace.read_sensitive"
+  )
+  const { agents, agentTypes } = useAgent()
+  const [editing, setEditing] = useState<string | null>(null)
+  const eligible = agents.filter(
+    (a) => a.uuid && a.status !== 0 && !isServiceIdentityAgent(a, agentTypes)
+  )
+  const eligibleIds = new Set(eligible.map((a) => a.uuid))
+  const byId = new Map(agents.map((a) => [a.uuid, a]))
+  const label = (id: string) => {
+    const agent = byId.get(id)
+    return agent?.custom_name || agent?.name || agent?.agent_product || id
+  }
+  const rows = Object.entries(connection.agent_scopes).sort(
+    ([a], [b]) => label(a).localeCompare(label(b)) || a.localeCompare(b)
+  )
+  return (
+    <section className="space-y-4" aria-labelledby="pc-bindings-heading">
+      <h2
+        id="pc-bindings-heading"
+        className="flex items-center gap-2 text-base font-semibold"
+      >
+        {t("pcOutcome.bindingList")}{" "}
+        <Badge variant="secondary">{rows.length}</Badge>
+      </h2>
+      {rows.length ? (
+        <div className="overflow-hidden rounded-xl border">
+          <Table
+            className="max-md:block md:table-fixed"
+            aria-labelledby="pc-bindings-heading"
+          >
+            <TableHeader className="bg-muted/40 max-md:sr-only [&_th]:text-xs [&_th]:text-muted-foreground">
+              <TableRow>
+                <TableHead className="w-[34%] md:pl-15">Agent</TableHead>
+                <TableHead>Scope ID</TableHead>
+                <TableHead className="w-[30%] text-right md:pr-6">
+                  {t("dashboard.rowActions")}
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody className="max-md:block">
+              {rows.map(([id, scope]) => {
+                const agent = byId.get(id)
+                const icon =
+                  agent?.icon ||
+                  agentTypes.find(
+                    (type) => type.agent_product === agent?.agent_product
+                  )?.icon
+                return (
+                  <TableRow
+                    key={id}
+                    className="max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:items-center max-md:gap-2 max-md:p-4 [&_td]:min-w-0 [&_td]:whitespace-normal max-md:[&_td]:p-0 md:[&_td]:py-4"
+                  >
+                    <TableCell>
+                      <div className="flex items-center gap-3">
+                        <span
+                          aria-hidden="true"
+                          className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted/60"
+                        >
+                          {isImageIcon(icon) ? (
+                            <img
+                              src={icon!}
+                              alt=""
+                              className="size-5 object-contain"
+                            />
+                          ) : (
+                            icon || (
+                              <Bot className="size-5 text-muted-foreground" />
+                            )
+                          )}
+                        </span>
+                        <div className="min-w-0">
+                          <span className="font-medium break-all">
+                            {label(id)}
+                          </span>
+                          {label(id) !== id && (
+                            <code className="mt-1 block text-xs break-all text-muted-foreground">
+                              {id}
+                            </code>
+                          )}
+                        </div>
+                      </div>
+                    </TableCell>
+                    <TableCell className="max-md:col-span-2 max-md:row-start-2">
+                      <div className="flex items-center gap-1">
+                        <code className="min-w-0 text-sm break-all select-all">
+                          {scope.id}
+                        </code>
+                        <TraceCopyButton
+                          value={scope.id}
+                          label={t("modelConnections.copy", {
+                            field: "Scope ID",
+                          })}
+                          className="text-muted-foreground hover:text-foreground"
+                        />
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-right max-md:col-span-2">
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {canView && agent && eligibleIds.has(id) && (
+                          <SavedTraces
+                            space={space}
+                            agent={id}
+                            name={label(id)}
+                            product={agent.agent_product}
+                            scope={scope.id}
+                            revision={connection.revision}
+                          />
+                        )}
+                        {eligibleIds.has(id) && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="md:border-0"
+                            onClick={() => setEditing(id)}
+                          >
+                            <Pencil />
+                            {t("common.edit")}
+                          </Button>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        </div>
+      ) : (
+        <div className="grid justify-items-center gap-3 rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
+          <Link2 aria-hidden="true" className="size-6" />
+          <p>{t("pcOutcome.emptyBindings")}</p>
+        </div>
+      )}
+      {editing &&
+        eligibleIds.has(editing) &&
+        connection.agent_scopes[editing] && (
+          <Dialog
+            open
+            onOpenChange={(open) => {
+              if (!open) setEditing(null)
+            }}
+          >
+            <DialogContent size="form">
+              <DialogHeader>
+                <DialogTitle>
+                  {t("pcOutcome.editBinding", { agent: label(editing) })}
+                </DialogTitle>
+                <DialogDescription className="font-mono break-all">
+                  {editing}
+                </DialogDescription>
+              </DialogHeader>
+              <OverrideForm
+                key={editing + connection.revision}
+                path={integrationPath(space, editing) + "/binding"}
+                space={space}
+                binding={{
+                  ...connection,
+                  scope: connection.agent_scopes[editing],
+                }}
+                onClose={() => setEditing(null)}
+              />
+            </DialogContent>
+          </Dialog>
+        )}
+    </section>
+  )
+}
+
+function OverrideForm({ binding, path, space, onClose }: FormProps) {
+  const { t } = useTranslation(),
+    qc = useQueryClient()
+  const [scope, setScope] = useState(binding.scope?.id ?? "")
+  const change = useMutation({
+    mutationFn: () =>
+      saveBinding(path, {
+        server: binding.server,
+        scope_id: scope.trim(),
+        revision: binding.revision,
+      }),
+    onSuccess: () => {
+      toast.success(t("pcOutcome.bindingSaved"))
+      onClose()
+      return qc.invalidateQueries({ queryKey: ["powercontext-binding", space] })
+    },
+  })
+  return (
+    <form
+      className="grid gap-4 text-sm"
+      onSubmit={(e) => {
+        e.preventDefault()
+        change.mutate()
+      }}
+    >
+      <label className="grid gap-2">
+        Scope ID
+        <Input
+          required
+          value={scope}
+          onChange={(e) => setScope(e.target.value)}
+        />
+      </label>
+      {binding.scope?.title &&
+        binding.scope.title !== binding.scope.id &&
+        scope.trim() === binding.scope.id && (
+          <p className="text-xs text-muted-foreground">
+            {t("pcOutcome.scopeName", { name: binding.scope.title })}
+          </p>
+        )}
+      {change.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {change.error.message}
+        </p>
+      )}
+      <DialogFooter>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={onClose}
+          disabled={change.isPending}
+        >
+          {t("common.cancel")}
+        </Button>
+        <Button type="submit" disabled={!scope.trim() || change.isPending}>
+          {t("pcOutcome.bind")}
+        </Button>
+      </DialogFooter>
+    </form>
+  )
+}
