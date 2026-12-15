@@ -83,7 +83,7 @@ The #219 prototype generates two outputs for the same AI Vision origin. Start wi
 
 ### Pilot support matrix
 
-Source: [Pilot v1.23.0 support matrix](https://github.com/alibaba/loongsuite-pilot/blob/v1.23.0/README.md#supported-agents). These are **upstream capabilities, not AI Vision acceptance results**. The general table does not guarantee support on a particular OS. Log export and opt-in multimodal support do not mean the AI Vision guide enables them.
+Source: [Pilot v1.23.0 support matrix](https://github.com/alibaba/loongsuite-pilot/blob/v1.23.0/README.md#supported-agents). This is a documentation snapshot, not a test version requirement. Check the matrix against the release selected in §6. These are **upstream capabilities, not AI Vision acceptance results**. The general table does not guarantee support on a particular OS. Log export and opt-in multimodal support do not mean the AI Vision guide enables them.
 
 | Agent | Integration | Trace export | Log export | Token usage | Conversation / tool calls | Multimodal |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -138,9 +138,9 @@ Use [Pilot's Windows table](https://github.com/alibaba/loongsuite-pilot/blob/v1.
 
 ### Native Windows: start with WorkBuddy Desktop
 
-The first proposed test is **Windows 11 x64 + WorkBuddy Desktop 5.3.5.0 + Pilot v1.23.0**. Pilot's installed-product test does not establish that the setup works with AI Vision. Codex is absent from the Windows table. Keep native Windows Codex marked as unverified and do not recommend it by default.
+The first proposed test is **Windows 11 x64 + WorkBuddy Desktop 5.3.5.0 + Pilot `latest`**. Pilot's installed-product test does not establish that the setup works with AI Vision. Codex is absent from the Windows table. Keep native Windows Codex marked as unverified and do not recommend it by default.
 
-1. Use the same Windows account that runs WorkBuddy. Follow the [PowerShell installation guide](https://github.com/alibaba/loongsuite-pilot/blob/v1.23.0/docs/installation.md) with the pinned v1.23.0 release, not a floating download. Verify the installed version before collecting. Save the generated endpoints and route headers under `%USERPROFILE%\.loongsuite-pilot`, not just in PowerShell, so the user's logon task can read them.
+1. Use the same Windows account that runs WorkBuddy. Follow the PowerShell installation guide for the release selected in §6. Verify the installed version before collecting. Save the generated endpoints and route headers under `%USERPROFILE%\.loongsuite-pilot`, not just in PowerShell, so the user's logon task can read them.
 2. Sign out of Windows and sign back in with the same account. From WorkBuddy Desktop, run an identifiable task that calls a model and a tool. Open its trace in the selected AI Vision space and project, and check the call hierarchy and reported usage. Run a failure case and check its status. Record the Windows version and architecture, WorkBuddy version, Pilot version, and AI Vision version.
 3. Disable Pilot collection for WorkBuddy only and run another task. Check that it sends no new WorkBuddy trace through Pilot and that any other apps already connected safely keep working.
 
@@ -152,7 +152,7 @@ If the agent runs in WSL2, install the Linux build of Pilot in the **same distri
 
 ### Before recommending an app and runtime
 
-Pin all acceptance runs to [Pilot v1.23.0](https://github.com/alibaba/loongsuite-pilot/releases/tag/v1.23.0) (source commit `962315bdb29929310d89ecca729ad031679c77d8`). Verify the installed version before testing. Do not use `latest`. Repeat the checks before changing the pin.
+Use [Pilot `latest`](https://github.com/alibaba/loongsuite-pilot/releases/latest) for every acceptance round. Resolve it once at the start and use that release across all apps and platforms in the round. Verify the installed version on each host and record the actual release tag and build identifier, not just `latest`. Results apply only to the tested build.
 
 Keep Pilot opt-in until [#219](https://github.com/antgroup/ai-vision/issues/219) records a fresh end-to-end run with one app and one destination. Record the app version, OS and architecture, Pilot release and artifact digest or source commit, enabled outputs, AI Vision and SigNoz builds, and redacted evidence.
 
