@@ -40,7 +40,7 @@ from agentlens.domain.execution_revision import (
     EXECUTOR_REVISION as EXECUTOR_REVISION,
 )
 from agentlens.domain.job import Job, effective_job_spec
-from agentlens.domain.metric_definition import metric_definitions
+from agentlens.domain.metric_definition import METRIC_FIELD_MAX_LENGTH, metric_definitions
 from agentlens.domain.sandbox import PROFILE_FIELDS, SandboxError
 
 SCORE_POLICY_VERSION = "lightweight-v1"
@@ -692,7 +692,8 @@ def snapshot_definitions(snapshot: dict | None) -> dict:
             raise Validation("invalid Task snapshot metric metadata")
         for metric in metrics:
             if not isinstance(metric, dict) or any(
-                not isinstance(metric.get(key, ""), str) or len(metric.get(key, "")) > 512
+                not isinstance(metric.get(key, ""), str)
+                or len(metric.get(key, "")) > METRIC_FIELD_MAX_LENGTH
                 for key in ("name", "desc")
             ):
                 raise Validation("invalid Task snapshot metric metadata")

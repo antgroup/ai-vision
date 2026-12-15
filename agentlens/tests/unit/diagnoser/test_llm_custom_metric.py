@@ -312,6 +312,20 @@ def test_attribution_rejects_unsupported_trace_subpaths(system, user):
     assert outcome["classification"] == "unknown"
 
 
+@pytest.mark.parametrize(
+    "path", ["trace_id.missing", "source_meta.ticket", "runtime_type[0]", "source_type.name"]
+)
+def test_saved_system_trace_subpath_never_reaches_judge(path):
+    from unittest.mock import Mock
+
+    judge = Mock()
+    spec = {**_spec(), "system_prompt": "Judge {{ " + path + " }}!"}
+    with pytest.raises(ExecutorFailure) as error:
+        LlmCustomExecutor(spec, judge=judge).evaluate(_trace())
+    assert error.value.code == "invalid_spec"
+    judge.judge.assert_not_called()
+
+
 def test_attribution_accepts_trace_roots_and_span_paths():
     trace = Trace(
         trace_id="trace-1",
@@ -322,11 +336,13 @@ def test_attribution_accepts_trace_roots_and_span_paths():
     )
     calls, outcome = _run_attribution(
         trace,
+        system_prompt="Judge {{ trace_id }} {{spans[0].ticket}}",
         classification_system_prompt="{{runtime_type}} {{source_type}} {{source_meta}}",
         classification_user_prompt="{{ trace_id }} {{spans[0].ticket}}",
     )
     assert outcome["status"] == "succeeded"
     assert calls[1].kwargs["system_prompt"] == 'other signoz {"batch": 1}'
+    assert calls[0].kwargs["system_prompt"] == "Judge trace-1 ABC"
     assert calls[1].args[0].startswith("trace-1 ABC")
 
 

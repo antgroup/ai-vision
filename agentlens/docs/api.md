@@ -153,7 +153,9 @@ AgentLens 自己产生的错误使用 OpenAI 结构：
 
 创建诊断器。
 
-Custom LLM create, update and Trial accept the same prompt options:
+Custom LLM create, update and Trial limit each metric name and description to 512
+Unicode code points, matching the worker's task snapshot validation.
+They accept the same prompt options:
 
 | Spec field | Meaning |
 |---|---|
@@ -175,8 +177,10 @@ If either attribution template references a missing, null or blank Trace value, 
 gets `invalid_input` without an attribution request. Numeric zero and boolean false remain valid.
 Expressions such as `{{steps[*].output}}` and `{{steps.output}}` require at least one non-null,
 non-blank match. A directly referenced list such as `{{tool_actions}}` can be empty.
-Attribution templates can reference `trace_id`, `runtime_type`, `source_type` and `source_meta`
-as whole fields only. Subpaths such as `{{source_meta.ticket}}` produce `invalid_input`.
+The diagnosis system prompt and both attribution templates can reference `trace_id`,
+`runtime_type`, `source_type` and `source_meta` as whole fields only. A subpath such as
+`{{source_meta.ticket}}` in the diagnosis system prompt fails validation before model dispatch.
+In attribution templates it produces `invalid_input` and preserves the primary verdict.
 Supported span paths such as `{{spans[0].ticket}}` still resolve the requested field.
 Malformed model output produces `invalid_response`. Transport and HTTP errors produce
 `judge_unavailable`.

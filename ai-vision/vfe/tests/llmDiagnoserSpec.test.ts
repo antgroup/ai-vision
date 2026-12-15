@@ -332,6 +332,16 @@ test("creating an LLM diagnoser renders only its default quality metric", () => 
   assert.equal(fields[0], "quality")
 })
 
+for (const field of ["name", "desc"] as const) {
+  test(`LLM metric ${field} accepts 512 Unicode characters and rejects 513`, () => {
+    const metric = metricModel.createDefaultMetricDefinitionDraft()
+    metric[field] = "🧪".repeat(512)
+    assert.equal(metricModel.areMetricDefinitionsValid([metric], "llm"), true)
+    metric[field] += "x"
+    assert.equal(metricModel.areMetricDefinitionsValid([metric], "llm"), false)
+  })
+}
+
 const rawSpanPrompt =
   "Judge only {{spans[0].attributes.answer}} from {{trace_id}}."
 

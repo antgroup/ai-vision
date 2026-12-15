@@ -26,6 +26,67 @@ def cleanup_client():
         yield client, table
 
 
+@pytest.mark.parametrize("field", ["name", "desc"])
+def test_custom_llm_metric_limit_on_create_update_and_trial(cleanup_client, field):
+    client, _ = cleanup_client
+    url = "/api/v1/diagnoser"
+    payload = {
+        "space_uuid": "space",
+        "agent_uuid": "agent",
+        "name": "Check",
+        "type": "custom",
+        "mode": "llm",
+    }
+    trial = {
+        "space_uuid": "space",
+        "test_input": {"runtime_type": "other", "spans": [{"name": "sample"}]},
+    }
+    spec = {"prompt": "Review {{trace_id}}", "metrics": [{"name": "quality", field: "🧪" * 512}]}
+    invalid = {**spec, "metrics": [{"name": "quality", field: "🧪" * 513}]}
+
+    created = client.post(url, json={**payload, "spec": spec})
+    assert created.status_code == 201, created.text
+    item = url + "/" + created.json()["uuid"]
+    assert client.patch(item, json={"spec_patch": {"metrics": spec["metrics"]}}).status_code == 200
+    accepted = client.post(url + "/llm-trial", json={**trial, "spec": spec})
+    assert accepted.status_code == 200, accepted.text
+    # Without a configured model the valid draft reaches the connection check.
+    assert "model_unavailable" in accepted.text
+    for response in (
+        client.post(url, json={**payload, "name": "Too long", "spec": invalid}),
+        client.patch(item, json={"spec_patch": {"metrics": invalid["metrics"]}}),
+        client.post(url + "/llm-trial", json={**trial, "spec": invalid}),
+    ):
+        assert response.status_code in (400, 422), response.text
+        assert "512" in response.text
+    assert client.get(item).json()["spec"]["metrics"][0][field] == "🧪" * 512
+
+
+@pytest.mark.parametrize(
+    "path", ["trace_id.missing", "source_meta.ticket", "source_type[0]", "runtime_type.name"]
+)
+def test_custom_llm_system_trace_subpath_rejected_before_trial(cleanup_client, path):
+    client, _ = cleanup_client
+    response = client.post(
+        "/api/v1/diagnoser/llm-trial",
+        json={
+            "space_uuid": "space",
+            "test_input": {
+                "trace_id": "t123",
+                "runtime_type": "other",
+                "spans": [{"answer": "ok"}],
+            },
+            "spec": {
+                "prompt": "Check",
+                "system_prompt": "Judge {{ " + path + " }}!",
+                "metrics": [{"name": "quality"}],
+            },
+        },
+    )
+    assert response.status_code in (400, 422), response.text
+    assert "system_prompt" in response.text
+
+
 def test_custom_prompt_configuration_round_trip(cleanup_client):
     client, _ = cleanup_client
     payload = {
@@ -56,6 +117,7 @@ def test_custom_prompt_configuration_round_trip(cleanup_client):
         {"classification_user_prompt": "{{invalid_variable}}"},
         {"classification_system_prompt": "{{invalid_variable}}"},
         {"system_prompt": 123},
+        {"system_prompt": "Judge {{ trace_id.missing }}"},
     ):
         assert client.patch(url, json={"spec": {**spec, **changes}}).status_code in (400, 422)
         assert client.get(url).json()["spec"] == spec

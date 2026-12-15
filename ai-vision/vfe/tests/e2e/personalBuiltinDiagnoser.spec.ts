@@ -165,6 +165,17 @@ test("a manager saves LLM prompts, attribution and model settings", async ({
   const toggle = form.getByRole("switch", { name: "开启归因" })
   await expect(toggle).not.toBeChecked()
   await expect(submit).toBeEnabled()
+  for (const placeholder of ["例如：quality", "说明该指标判断的内容"]) {
+    const field = form.getByPlaceholder(placeholder)
+    const initial = await field.inputValue()
+    await field.fill("测".repeat(513))
+    await expect(field).toHaveAttribute("aria-invalid", "true")
+    await expect(form.getByText("最多输入 512 个字符")).toBeVisible()
+    await expect(submit).toBeDisabled()
+    await field.fill("测".repeat(512))
+    await expect(submit).toBeEnabled()
+    await field.fill(initial)
+  }
   await toggle.check()
   await expect(submit).toBeDisabled()
   const attribution = await promptGroup(form, "attribution")

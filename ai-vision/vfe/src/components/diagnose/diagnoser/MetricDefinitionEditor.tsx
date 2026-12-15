@@ -16,6 +16,8 @@ import {
 import {
   createMetricDefinitionDraft,
   DEFAULT_METRIC_NAME,
+  isMetricFieldTooLong,
+  METRIC_FIELD_LIMIT,
 } from "./metricDefinitionModel"
 import type { MetricDefinitionDraft } from "./metricDefinitionModel"
 
@@ -51,6 +53,10 @@ export function MetricDefinitionEditor({
   const duplicateMessage = t("diagnose.diagnoser.metrics.nameDuplicate", {
     defaultValue: "指标名称不能重复",
   })
+  const lengthError = (value: string) =>
+    onChange && mode === "llm" && isMetricFieldTooLong(value)
+      ? t("diagnose.diagnoser.metrics.tooLong", { limit: METRIC_FIELD_LIMIT })
+      : null
   const displayedMetrics =
     mode === "llm" && metrics.length === 0
       ? [
@@ -106,13 +112,15 @@ export function MetricDefinitionEditor({
         </TableHeader>
         <TableBody>
           {displayedMetrics.map((metric, index) => {
+            const descError = lengthError(metric.desc)
             const error = onChange
-              ? metricNameError(
+              ? (lengthError(metric.name) ??
+                metricNameError(
                   displayedMetrics,
                   index,
                   emptyMessage,
                   duplicateMessage
-                )
+                ))
               : null
             return (
               <TableRow key={metric.id} className="hover:bg-transparent">
@@ -139,6 +147,7 @@ export function MetricDefinitionEditor({
                 <TableCell className="p-2 align-top">
                   <Input
                     value={metric.desc}
+                    aria-invalid={!!descError}
                     disabled={!onChange}
                     onChange={(event) =>
                       updateMetric(index, "desc", event.target.value)
@@ -149,6 +158,9 @@ export function MetricDefinitionEditor({
                     )}
                     className="h-8 text-xs"
                   />
+                  {descError ? (
+                    <p className="mt-1 text-xs text-destructive">{descError}</p>
+                  ) : null}
                 </TableCell>
                 {mode === "rule" ? (
                   <TableCell className="p-2 text-center align-top">

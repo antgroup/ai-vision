@@ -28,6 +28,7 @@ from agentlens.service.datasource.projection.expressions import (
 from agentlens.service.datasource.trace import Trace
 from agentlens.service.datasource.variables import (
     ImageVariableError,
+    is_unsupported_trace_subpath,
     resolve_image_vars,
     resolve_prompt_vars,
 )
@@ -128,7 +129,10 @@ def prepare_llm_input(
     """Resolve one shared text-and-image input for Trial and formal execution."""
     prompt = str(spec.get("prompt") or "")
     system = spec.get("system_prompt") or ""
-    inputs = _resolve_llm_inputs(trace, _extract_var_names(prompt) | _extract_var_names(system))
+    system_vars = _extract_var_names(system)
+    if any(is_unsupported_trace_subpath(var) for var in system_vars):
+        raise ExecutorFailure("invalid_spec", "Unsupported Trace subpath in system_prompt")
+    inputs = _resolve_llm_inputs(trace, _extract_var_names(prompt) | system_vars)
     if extra_inputs:
         inputs.update(extra_inputs)
     rendered = append_metric_keys(_render_prompt(prompt, inputs), definitions)
@@ -274,14 +278,7 @@ class LlmMetricExecutor(Executor):
             variables = _extract_var_names(system) | _extract_var_names(user)
             inputs = _resolve_llm_inputs(trace, variables)
             for variable in variables:
-                # The shared resolver returns the whole Trace field even for a subpath.
-                root = variable.partition(".")[0].partition("[")[0]
-                if root != variable and root in {
-                    "trace_id",
-                    "runtime_type",
-                    "source_type",
-                    "source_meta",
-                }:
+                if is_unsupported_trace_subpath(variable):
                     raise ValueError("Attribution requires a supported Trace path")
                 if not _has_attribution_input(inputs.get(variable)):
                     raise ValueError("Attribution requires unavailable Trace inputs")

@@ -175,7 +175,7 @@ export function CreateLlmDiagnoserModal({
   const [thinking, setThinking] = useState<ModelOption>("default")
   const [logprobs, setLogprobs] = useState<ModelOption>("default")
   const logicValid =
-    (!metrics || areMetricDefinitionsValid(metrics)) &&
+    (!metrics || areMetricDefinitionsValid(metrics, "llm")) &&
     !!prompt.trim() &&
     (!attribution || !!attributionUser.trim()) &&
     temperature.trim() !== "" &&

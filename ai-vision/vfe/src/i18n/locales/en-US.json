@@ -1018,6 +1018,7 @@
         "llmHelp": "Each metric has a unique name. The model must return a verdict for every declared name.",
         "llmEditHelp": "Existing metrics are read-only. Editing other settings preserves all metric definitions.",
         "name": "Metric Name",
+        "tooLong": "Enter at most {{limit}} characters.",
         "nameDuplicate": "Metric names must be unique",
         "namePlaceholder": "For example: quality",
         "nameRequired": "Enter a metric name",

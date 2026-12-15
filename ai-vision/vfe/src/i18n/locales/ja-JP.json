@@ -997,6 +997,7 @@
         "llmHelp": "各指標には一意の名前を指定します。モデルはすべての指標に対して判定を返します。",
         "llmEditHelp": "既存の指標は読み取り専用です。他の設定を編集しても、すべての指標定義は保持されます。",
         "name": "指標名",
+        "tooLong": "{{limit}} 文字以内で入力してください。",
         "nameDuplicate": "指標名は重複できません",
         "namePlaceholder": "例：quality",
         "nameRequired": "指標名を入力してください",

@@ -52,7 +52,7 @@ from agentlens.domain.diagnosis_record import (
 from agentlens.domain.enums import DatasetType, DiagnoserMode, DiagnoserType, Verdict
 from agentlens.domain.errors import Conflict, NotFound, Validation
 from agentlens.domain.llm_options import llm_runtime_options
-from agentlens.domain.metric_definition import metric_definitions
+from agentlens.domain.metric_definition import METRIC_FIELD_MAX_LENGTH, metric_definitions
 from agentlens.domain.sandbox import SandboxError, SandboxExecutionContext, validate_sandbox_policy
 from agentlens.domain.scope import SHARED_SPACE_UUIDS, is_concrete_scope, visible_space_uuids
 from agentlens.domain.secrets import redact_spec
@@ -74,6 +74,7 @@ from agentlens.service.datasource.trace import Trace
 from agentlens.service.datasource.variables import (
     available_image_vars_for,
     available_vars_for,
+    is_unsupported_trace_subpath,
     resolve_prompt_vars,
 )
 from agentlens.service.execution_snapshot import validate_current_managed_rules
@@ -128,10 +129,17 @@ def _prompt_var_root(expression: str) -> str | None:
     return match.group(1) if match else ""
 
 
-def _validate_prompt_vars(prompt: str, runtime_type: str = "other") -> None:
+def _validate_prompt_vars(
+    prompt: str, runtime_type: str = "other", *, system_prompt: bool = False
+) -> None:
     """校验 prompt 里的 {{var}} 变量名在该 runtime_type 投影器的可用变量集内。"""
     available = available_vars_for(runtime_type)
     for _, _, expression in iter_template_expressions(prompt):
+        if system_prompt and is_unsupported_trace_subpath(expression):
+            raise Validation(
+                "system_prompt requires whole Trace fields for trace_id, runtime_type, "
+                "source_type and source_meta"
+            )
         root = _prompt_var_root(expression)
         if root is not None and root not in available:
             raise Validation(
@@ -210,7 +218,7 @@ def _validate_custom_llm_spec(spec: dict, runtime_type: str = "other") -> dict:
         if template is not None:
             if not isinstance(template, str):
                 raise Validation(f"{key} must be text")
-            _validate_prompt_vars(template, runtime_type)
+            _validate_prompt_vars(template, runtime_type, system_prompt=key == "system_prompt")
     if (
         spec.get("classification_enabled")
         and not (spec.get("classification_user_prompt") or "").strip()
@@ -358,6 +366,13 @@ def _validate_executor_spec(
             raise Validation(str(exc)) from exc
     _validate_metric_shape(normalized, executor)
     normalized["metrics"] = [definition.to_dict() for definition in metric_definitions(normalized)]
+    if executor == "llm_custom":
+        for metric in normalized["metrics"]:
+            for field in ("name", "desc"):
+                if len(metric[field]) > METRIC_FIELD_MAX_LENGTH:
+                    raise Validation(
+                        f"metrics.{field} must not exceed {METRIC_FIELD_MAX_LENGTH} characters"
+                    )
     if executor in _LLM_EXECUTORS:
         prompt = normalized.get("prompt")
         if not isinstance(prompt, str) or not prompt.strip():
