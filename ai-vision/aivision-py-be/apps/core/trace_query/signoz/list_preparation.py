@@ -23,6 +23,10 @@ from .snapshot_window import matches_agent_scope
 CONTRACT = 'native-trace-list-prepared-v1'
 MAX_PREPARATION_RANGE_MS = 31 * 24 * 60 * 60 * 1000
 ROW_BYTES = 64 * 1024
+SORT_KEY_BYTES = 2048
+# Rank, two string terminators and a Trace ID of up to 32 hex digits.
+# Each UTF-8 byte takes two bytes in the order-preserving encoding.
+SORT_PREFIX_BYTES = (SORT_KEY_BYTES - 3) // 2 - 32
 CONTENT_BATCH_SIZE = 8
 CONTENT_FIELDS = {'attributes.gen_ai.input.messages', 'attributes.gen_ai.output.messages',
                   'attributes.gen_ai.tool.call.arguments', 'attributes.gen_ai.tool.call.result'}
@@ -329,8 +333,8 @@ def validate_prepared_page(payload, query, params, body):
     return {'data': output, 'meta': meta, 'facets': facets}
 
 
-def encode_sort_key(window, index, params):
-    """Encode NativeTraceWindow's exact tuple order for binary SQL ordering."""
+def encode_sort_key(window, index, params, *, bounded=False):
+    """Encode tuple order for binary SQL, retaining the ID tie-break on long values."""
     order = params.get('orderBy', params.get('order_by', 'start_time_unix_nano.desc'))
     if not isinstance(order, str):
         raise TraceQueryServiceError('orderBy must be a string', 3027)
@@ -345,9 +349,14 @@ def encode_sort_key(window, index, params):
     rank = missing != (descending and field in TOTAL_TOKEN_FIELDS)
     def invert(data):
         return bytes(byte ^ 255 for byte in data)
-    def string(value):
-        # A byte marker separates embedded NUL from the tuple terminator.
-        return b''.join(bytes((1, byte)) for byte in value.encode('utf-8')) + b'\0'
+    def string(value, *, prefix=False):
+        # Slice before encoding. A source string can be much larger than a key.
+        limit = SORT_PREFIX_BYTES if prefix else SORT_KEY_BYTES // 2
+        data = value[:limit + 1].encode('utf-8')
+        # The continuation marker sorts a long value after its exact prefix.
+        # It cannot collide with a terminator (0) or an embedded byte (1).
+        end = b'\x02' if len(data) > limit else b'\0'
+        return b''.join(bytes((1, byte)) for byte in data[:limit]) + end
     encoded = b''
     if not missing:
         if kind in {'integer', 'nanoseconds'}:
@@ -360,9 +369,9 @@ def encode_sort_key(window, index, params):
             bits = bits ^ ((1 << 64) - 1) if bits >> 63 else bits ^ (1 << 63)
             encoded = bits.to_bytes(8, 'big')
         else:
-            encoded = string(value)
+            encoded = string(value, prefix=bounded)
     result = bytes((int(rank),)) + encoded + string(row['trace_id'])
-    if len(result) > 2048:
+    if len(result) > SORT_KEY_BYTES:
         raise TraceQueryServiceError('Trace sort key exceeds preparation capacity', 3036, reason='sort_key_capacity')
     return (invert(result) if descending else result).hex()
 
@@ -428,6 +437,15 @@ def build_prepared_row(snapshot, job, *, prices):
     return _prepared_window_row(window, job, revision)
 
 
+class _ConfirmedRowOverflow(TraceQueryServiceError):
+    """Only raised after canonical filtering. Retain bounded evidence, never the source."""
+
+    def __init__(self, sort_key, sources):
+        super().__init__('Trace summary exceeds preparation row capacity', 3036, reason='summary_row_capacity')
+        self.sort_key = sort_key
+        self.sources = sources
+
+
 def _prepared_window_row(window, job, revision, *, keyword_match=True, projected_sources=None):
     trace_id = window.rows[0]['trace_id']
     item = {'trace_id': trace_id, 'source_revision': revision}
@@ -450,19 +468,20 @@ def _prepared_window_row(window, job, revision, *, keyword_match=True, projected
     row.update(sourceRevision=revision, _traceTags=window.traces[0]['tags'], _sceneValues=scenes)
     _validate_summary(row, include_content=False)
     # Each window contains one Trace. Avoid searching its full IO a second time.
-    facets = {}
+    item.update(eligible=True, matches=matches, row=row)
     if matches:
         if content.active:
             row['_matchedContentSources'] = (projected_sources if projected_sources is not None
                                               else window.matched_sources(0, content, allow_media=allow_media))
             _content_sources(row, content, allow_media)
+        sort_key = encode_sort_key(window, 0, params, bounded=job.get('partial_summaries') is True)
         facets = {name: [value['value'] for value in values] for name, values in window.facets({}).items()}
         if any(len(values) > 1000 or any(len(v.encode()) > 1024 for v in values) for values in facets.values()):
-            raise TraceQueryServiceError('Trace facets exceed preparation capacity', 3036, reason='summary_row_capacity')
-    item.update(eligible=True, matches=matches, row=row)
-    if matches:
-        item.update(facets=facets, sort_key=encode_sort_key(window, 0, params))
+            raise _ConfirmedRowOverflow(sort_key, row.get('_matchedContentSources'))
+        item.update(facets=facets, sort_key=sort_key)
     if storage_json_size(item) > ROW_BYTES:
+        if matches:
+            raise _ConfirmedRowOverflow(sort_key, row.get('_matchedContentSources'))
         raise TraceQueryServiceError('Trace summary exceeds preparation row capacity', 3036, reason='summary_row_capacity')
     return item
 
@@ -584,6 +603,7 @@ def _small_content_rows(client, candidates, job, *, prices):
 def _prepare_candidate(client, candidate, job, prices):
     """Release raw data and its admission slot before recovering one item."""
     from .read_model_projection import _bounded_snapshot_chunks
+    confirmed_key = sources = None
     try:
         item = _projected_candidate(candidate, job)
         if item is not None:
@@ -591,6 +611,8 @@ def _prepare_candidate(client, candidate, job, prices):
         with closing(_bounded_snapshot_chunks(client, job['space_id'], [candidate['trace_id']])) as batches:
             _, snapshots = next(batches)
             snapshot = snapshots[0]
+            if snapshot.get('trace_id', candidate['trace_id']) != candidate['trace_id']:
+                invalid('snapshot belongs to another Trace')
             if snapshot.get('supported') is False:
                 reason = snapshot.get('reason', 'source_unavailable')
                 if reason == 'source_empty_or_too_large':
@@ -607,8 +629,11 @@ def _prepare_candidate(client, candidate, job, prices):
         if job.get('partial_summaries') is not True or exc.code != 3036 or exc.reason not in CAPACITY_REASONS:
             raise
         reason = exc.reason
+        if isinstance(exc, _ConfirmedRowOverflow):
+            confirmed_key, sources = exc.sort_key, exc.sources
     snapshots = snapshot = None
-    return partial_candidate(client, candidate, job, reason, encode_sort_key)
+    return partial_candidate(client, candidate, job, reason, encode_sort_key,
+                             confirmed_key=confirmed_key, sources=sources)
 
 
 def process_prepared_list_batch(client, *, space_id, prices, limit=25, worker_id=None):

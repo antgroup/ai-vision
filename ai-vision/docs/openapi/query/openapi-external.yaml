@@ -345,8 +345,13 @@ paths:
         IO previews. Use Trace detail for full content. Explicit `?io=true`
         adds a separate IO read for up to 50 items after the page is ready.
         Both IO and usage enrichment skip rows marked summaryPartial.
+        On prepared pages with partial summaries enabled, string sort values
+        use up to 990 UTF-8 bytes. Longer values sharing a prefix use Trace ID
+        as a tie-breaker in the requested direction. Filters use full values.
+        Verified matches still count when the display row exceeds its limit.
         If meta.complete is false, pagination and totalItems cover only
-        confirmed matches. Even an empty page may have unresolved candidates.
+        confirmed matches. If totalItems is positive and the requested page
+        exceeds totalPages after a refresh, request the last available page.
 
         When the index cannot answer a search, the service may prepare it in
         the background. On HTTP 503 with code 3039, wait at least Retry-After

@@ -63,7 +63,9 @@ JSON
 
 单条 Trace 超过读取或摘要额度时，支持此功能的原生数据源会在可确认归属后返回 `summaryPartial=true` 和原因 `summaryReason`。此行保留所选字段中可核实的 ID、时间和 Span 数等信息。名称和状态仅作展示参考，不可用的字段可能为 `null`，不返回 `ioPreview`。
 
-授权时间窗内的部分摘要数量见 `meta.partialItems`。如果筛选依赖无法读取的内容，`meta.incompleteItems` 表示无法判断是否命中的条数，此时 `meta.complete=false`，分页和 `totalItems` 只包含已确认命中项。即使返回空页，也不能断言没有匹配项。某个维度的候选值达到 500 个时，`meta.unavailableFacets` 列出暂停提供建议的维度，已指定的条件仍生效。
+后台准备结果时，字符串排序最多比较前 990 个 UTF-8 字节。超过此长度且前缀相同的值按 Trace ID 同向排序。筛选仍使用完整值，排序键超长不会丢掉命中项或预览。若筛选已经确认命中，只有展示行或候选值超限，核对归属与数据版本后该行仍计入总数。
+
+授权时间窗内的部分摘要数量见 `meta.partialItems`。如果筛选依赖无法读取的内容，`meta.incompleteItems` 表示无法判断是否命中的条数，此时 `meta.complete=false`，分页和 `totalItems` 只包含已确认命中项。若刷新后当前页超过 `totalPages` 且 `totalItems` 大于零，请保留筛选条件并请求最后一页。某个维度的候选值达到 500 个时，`meta.unavailableFacets` 列出暂停提供建议的维度，已指定的条件仍生效。
 
 索引暂时无法回答查询时，服务端会在后台准备结果。例如，首次提交 `{"env":"Default"}` 时未指定起止时间，可能收到以下响应。
 

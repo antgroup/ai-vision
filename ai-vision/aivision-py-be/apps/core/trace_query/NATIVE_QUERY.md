@@ -170,7 +170,7 @@ completeness; it is a native-span representation, not an OTLP wire payload.
 ## Oversized Traces and Spans
 
 Ordinary native lists in `auto` mode can show a partial summary when a single
-Trace exceeds the worker's source, inspection, row or sort-key budget. The
+Trace exceeds the worker's source, inspection or display-row budget. The
 adapter opts in with `X-AIVision-Partial-Summaries: 1`. SigNoz binds the opt-in
 to the prepared query identity. Upgrade SigNoz, the worker and the web adapter
 together to enable recovery. Existing clients and stores keep the previous
@@ -193,6 +193,19 @@ unverified scope retain their error paths.
   content locator, token estimate or facet value is synthesized for that row.
   External list enrichment (`io=true`, `usage=true`) skips such rows. Explicit
   batch and detail requests retain their own limits.
+- Filtering uses the full value. For prepared queries with partial summaries
+  enabled, the 2,048-byte binary sort key reserves space for the Trace ID.
+  Strings use up to 990 UTF-8 bytes. An exact prefix precedes its longer
+  continuations in ascending order. Longer values sharing that prefix tie
+  on Trace ID in the requested direction. A long sort value alone preserves
+  the ordinary row, preview and facets.
+- If a confirmed hit exceeds the 64 KiB publication limit or a facet bound,
+  the worker keeps its sort key and rechecks the scoped metadata. Only
+  `summary_row_capacity` can carry the private `_confirmedMatchRevision`.
+  The revision must match the prepared source. Content queries also require
+  validated topic locators under the same visibility policy. The page adapter
+  rejects conflicting metadata and never exposes the internal revision marker.
+  Source or inspection limits reached before filtering cannot use this proof.
 - ID, time, duration, Span count and Agent predicates use verified metadata.
   A known exclusion wins. When remaining predicates require unavailable
   evidence, even for negative or null checks, the row is excluded from

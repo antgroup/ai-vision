@@ -62,19 +62,34 @@ def _match(row, params):
 
 
 def validate_partial(row, scope, params):
-    if (row.keys() - DISPLAY or row.get('summaryPartial') is not True
+    allowed = DISPLAY
+    confirmed = '_confirmedMatchRevision' in row
+    if confirmed:
+        # Only a display overflow may retain the worker's canonical predicate
+        # result. The prepared page also binds the query, scope and revision.
+        if (row.get('summaryReason') != 'summary_row_capacity'
+                or type(row['_confirmedMatchRevision']) is not int
+                or row['_confirmedMatchRevision'] != row.get('sourceRevision')):
+            _invalid()
+        allowed = allowed | {'_confirmedMatchRevision'}
+        if parse_content_filter(params).active:
+            # The page adapter validates the locators against topics and permissions.
+            allowed = allowed | {'_matchedContentSources'}
+    if (row.keys() - allowed or row.get('summaryPartial') is not True
             or not isinstance(row.get('summaryReason'), str) or row['summaryReason'] not in CAPACITY_REASONS
             or not _text(row.get(AGENT), 255) or row.get(SPACE) != scope['space_id']
             or type(row.get('span_count')) is not int or row['span_count'] < 1
             or 'name' in row and not _text(row['name'], 512)
             or 'status_code' in row and (type(row['status_code']) is not int or row['status_code'] not in (0, 1, 2))
             or 'duration_ms' not in row or isinstance(row['duration_ms'], bool)
-            or row['duration_ms'] != _duration(row, scope)
-            or _match(row, params)[1] is not True):
+            or row['duration_ms'] != _duration(row, scope)):
+        _invalid()
+    _, match = _match(row, params)
+    if match is False or match is None and not confirmed:
         _invalid()
 
 
-def partial_candidate(client, candidate, job, reason, encode_sort_key):
+def partial_candidate(client, candidate, job, reason, encode_sort_key, *, confirmed_key=None, sources=None):
     request = {'space_id': job['space_id'], 'trace_id': candidate['trace_id'], 'from': job['from'], 'to': job['to']}
     with query_memory_scope():
         proof = client.get(PATH + '/list-metadata', params=request)
@@ -108,7 +123,14 @@ def partial_candidate(client, candidate, job, reason, encode_sort_key):
         row['status_code'] = proof['status_code']
     params = job['query_spec']
     window, match = _match(row, params)
+    if confirmed_key is not None:
+        if match is False:
+            _invalid()
+        row['_confirmedMatchRevision'] = candidate['source_revision']
+        if sources is not None:
+            row['_matchedContentSources'] = sources
+        match = True
     item.update(eligible=True, summary_state='unknown' if match is None else 'partial')
     if match:
-        item.update(matches=True, row=row, sort_key=encode_sort_key(window, 0, params))
+        item.update(matches=True, row=row, sort_key=confirmed_key or encode_sort_key(window, 0, params))
     return item

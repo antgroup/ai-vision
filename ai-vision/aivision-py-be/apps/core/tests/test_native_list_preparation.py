@@ -197,6 +197,28 @@ class PreparedListTests(SimpleTestCase):
         with self.assertRaises(TraceQueryServiceError):
             self.provider.query_traces(query)
 
+    def test_only_same_revision_display_overflow_can_retain_a_confirmed_match(self):
+        def prepared(page):
+            self.mixed_page(page)
+            page['data'][1].update(summaryReason='summary_row_capacity', _confirmedMatchRevision=8)
+
+        query = TraceListQuery(self.space, None, {**self.query.query_params, 'env': 'prod'})
+        self.ready_storage(prepared)
+        self.assertEqual(self.provider.query_traces(query)['meta']['totalItems'], 2)
+        for bad in [{'summaryReason': 'source_memory_budget'}, {'_confirmedMatchRevision': 7},
+                    {'_confirmedMatchRevision': 8.0}, {'_matchedContentSources': []},
+                    {'resource.attributes.aivision.agent.id': 'other'}]:
+            def corrupt(page):
+                prepared(page)
+                page['data'][1].update(bad)
+            self.ready_storage(corrupt)
+            with self.subTest(bad=bad), self.assertRaises(TraceQueryServiceError):
+                self.provider.query_traces(query)
+        self.ready_storage(prepared)
+        excluded = TraceListQuery(self.space, None, {**query.query_params, 'traceId': 'different'})
+        with self.assertRaises(TraceQueryServiceError):
+            self.provider.query_traces(excluded)
+
     def test_unavailable_facet_does_not_invalidate_results_or_hide_other_dimensions(self):
         def limited(page):
             page['meta']['unavailableFacets'] = ['env', 'tags']
@@ -576,6 +598,23 @@ class PreparedWorkerTests(SimpleTestCase):
                 actual = [window.rows[i]['trace_id'] for i in sorted(range(len(window.rows)),
                           key=lambda i: bytes.fromhex(encoder(window, i, params)))]
                 self.assertEqual(actual, expected, (field, direction))
+
+    def test_bounded_string_order_keeps_prefix_terminators_and_directional_id_ties(self):
+        window = NativeTraceWindow([trace(i) for i in range(6)], project_id='space', prices=[])
+        prefix = '中' * 330
+        names = [prefix, prefix + 'z', prefix + 'a', prefix[:-1] + '\0', 'z', None]
+        for i, (row, name) in enumerate(zip(window.rows, names, strict=True)):
+            row.update(name=name, trace_id=f'{i:032x}')
+        for direction, expected in [('asc', [4, 3, 0, 1, 2, 5]), ('desc', [5, 2, 1, 0, 3, 4])]:
+            params = {'orderBy': 'name.' + direction}
+            keys = [list_preparation.encode_sort_key(window, i, params, bounded=True) for i in range(len(names))]
+            self.assertTrue(all(len(bytes.fromhex(key)) <= 2048 for key in keys))
+            self.assertEqual(sorted(range(len(names)), key=keys.__getitem__), expected)
+            for index in (0, 3, 4, 5):
+                self.assertEqual(keys[index], list_preparation.encode_sort_key(window, index, params))
+            with self.assertRaises(TraceQueryServiceError) as legacy:
+                list_preparation.encode_sort_key(window, 1, params)
+            self.assertEqual(legacy.exception.reason, 'sort_key_capacity')
 
     def storage_client(self, *, projected=False):
         client = Mock()
@@ -1019,6 +1058,82 @@ class PreparedWorkerTests(SimpleTestCase):
             self.assertNotIn('ioPreview', item['row'])
             self.assertNotIn('usage', item['row'])
 
+    def prepared_match_page(self, spec, *, projected=False):
+        self.job.update(partial_summaries=True, compact_nonmatch=True,
+                        query_spec={'fields': ['trace_id', 'name'], **spec})
+        client = self.storage_client(projected=projected)
+        original = client.get.side_effect
+        client.get.side_effect = lambda path, *, params: (
+            self.metadata_proof(params, span_count=1) if path.endswith('/list-metadata')
+            else original(path, params=params))
+        result = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+        self.assertEqual(result['published'], 1)
+        item, = client.post.call_args.kwargs['payload']['rows']
+        job = original('/list-work', params={})['job']
+        body = {key: job[key] for key in ('space_id', 'agent_uuid', 'user', 'agent_product', 'from', 'to',
+                                          'projection_context', 'query_spec')}
+        params = {**body['query_spec'], 'agent_uuid': job['agent_uuid'], 'page': 1, 'limit': 10}
+        query = TraceListQuery(SimpleNamespace(uuid='space'), None, params)
+        total = int(item['matches'])
+        page = {'query_id': job['query_id'], 'data': [], 'facets': {'env': [], 'scene': [], 'username': [], 'tags': []},
+                'meta': {**body, 'query_id': job['query_id'], 'queryContract': list_preparation.CONTRACT,
+                         'singleSnapshot': True, 'complete': True, 'page': 1, 'limit': 10, 'windowTotalItems': 1,
+                         'totalItems': total, 'totalPages': total, 'partialItems': int('summary_state' in item),
+                         'incompleteItems': int(item.get('summary_state') == 'unknown')}}
+        if total:
+            self.assertLessEqual(len(bytes.fromhex(item['sort_key'])), 2048)
+            self.assertLessEqual(list_preparation.storage_json_size(item), list_preparation.ROW_BYTES)
+            page['data'].append({**item['row'], 'sourceRevision': item['source_revision']})
+        return list_preparation.validate_prepared_page(page, query, params, body)
+
+    def test_sort_overflow_preserves_verified_membership_on_prepared_pages(self):
+        name = 'x' * 1024
+        self.detail['spans'][0]['name'] = name
+        for projected in (False, True):
+            for order in ('start_time_unix_nano.desc', 'name.asc', 'name.desc'):
+                with self.subTest(order=order, projected=projected):
+                    page = self.prepared_match_page({'searchType': 'name', 'keyword': 'xxx', 'orderBy': order},
+                                                    projected=projected)
+                    self.assertEqual([row['trace_id'] for row in page['data']], ['trace-0001'])
+                    self.assertEqual((page['meta']['totalItems'], page['meta']['incompleteItems']), (1, 0))
+                    self.assertEqual(page['data'][0]['name'], name)
+                    self.assertTrue(page['data'][0]['ioPreview']['complete'])
+
+    def test_verified_content_hit_survives_row_and_facet_overflow(self):
+        span = self.detail['spans'][0]
+        span.update(span_id='ab', source_row_revision='17')
+        span['attributes']['agentic.tool.type'] = 'mcp'
+        for name, tags in [('xxx', ['y' * 1025]), ('xxx' * 24000, [])]:
+            span['name'] = name
+            span['attributes']['langfuse.trace.tags'] = tags
+            page = self.prepared_match_page({'searchType': 'name', 'keyword': 'xxx', 'orderBy': 'name.asc',
+                                             'content_types': 'mcp', '_allow_sensitive_media': False})
+            self.assertEqual((page['meta']['totalItems'], page['meta']['incompleteItems']), (1, 0))
+            row, = page['data']
+            self.assertEqual(row['summaryReason'], 'summary_row_capacity')
+            self.assertEqual(row['matchedContentTypes'], ['mcp'])
+            self.assertEqual(page['meta']['matchedContentSources']['trace-0001'][0]['spanId'], 'ab')
+            self.assertNotIn('_confirmedMatchRevision', row)
+            self.assertNotIn('ioPreview', row)
+
+    def test_display_overflow_never_reuses_a_foreign_or_stale_match(self):
+        self.job.update(partial_summaries=True, compact_nonmatch=True,
+                        query_spec={'searchType': 'name', 'keyword': 'xxx'})
+        self.detail['spans'][0]['name'] = 'x' * 70000
+        for extra in ({'source_revision': 4}, {'maintenance_generation': 8}, {'scope_valid': False}):
+            client = self.storage_client()
+            original = client.get.side_effect
+            client.get.side_effect = lambda path, *, params: (
+                {**self.metadata_proof(params), **extra} if path.endswith('/list-metadata')
+                else original(path, params=params))
+            counts = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+            self.assertEqual((counts['published'], counts['failed'] + counts['conflicts']), (0, 1))
+        self.snapshot['trace_id'] = self.snapshot['spans'][0]['trace_id'] = 'another-trace'
+        client = self.storage_client()
+        counts = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+        self.assertEqual(counts['failed'], 1)
+        self.assertEqual(client.post.call_args.kwargs['payload']['rows'], [])
+
     def test_full_worker_lease_keeps_neighbors_of_source_row_and_sort_key_failures(self):
         self.job.update(partial_summaries=True, compact_nonmatch=True,
                         query_spec={'fields': ['trace_id'], 'orderBy': 'name.asc'})
@@ -1051,9 +1166,9 @@ class PreparedWorkerTests(SimpleTestCase):
         rows = [row['row'] for call in client.post.call_args_list for row in call.kwargs['payload']['rows']]
         self.assertEqual([row['trace_id'] for row in rows], ids)
         self.assertEqual({row['trace_id']: row['summaryReason'] for row in rows if row.get('summaryPartial')}, {
-            ids[1]: 'source_trace_payload_limit', ids[12]: 'summary_row_capacity', ids[23]: 'sort_key_capacity',
+            ids[1]: 'source_trace_payload_limit', ids[12]: 'summary_row_capacity',
         })
-        self.assertEqual(sum('ioPreview' in row for row in rows), 22)
+        self.assertEqual(sum('ioPreview' in row for row in rows), 23)
 
     def test_unknown_predicates_do_not_convert_missing_evidence_to_a_match_or_miss(self):
         for params in [{'searchType': 'input', 'keyword': 'word'}, {'env': 'prod'},
