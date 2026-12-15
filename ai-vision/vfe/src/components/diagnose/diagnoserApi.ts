@@ -89,13 +89,17 @@ export async function deleteDiagnoser(
   spaceId: string,
   uuid: string,
   agentUuid?: string,
-  unbindJobs = false
+  confirmedJobs: Record<string, "unbind" | "disable"> = {}
 ): Promise<void> {
   const params = new URLSearchParams()
   if (agentUuid) params.set("agent_uuid", agentUuid)
+  const unbindJobs = Object.keys(confirmedJobs).length > 0
   if (unbindJobs) params.set("unbind_jobs", "true")
   const query = params.toString()
   await api.delete(
-    `${base(spaceId)}/diagnosers/${uuid}${query ? `?${query}` : ""}`
+    `${base(spaceId)}/diagnosers/${uuid}${query ? `?${query}` : ""}`,
+    unbindJobs
+      ? { body: JSON.stringify({ confirmed_jobs: confirmedJobs }) }
+      : undefined
   )
 }

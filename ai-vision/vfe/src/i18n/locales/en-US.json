@@ -1030,7 +1030,8 @@
       "deleteIrreversible": "Deletion is irreversible.",
       "deleteRemoveFromJobs_one": "“{{name}}” will be removed from {{count}} diagnosis job ({{jobs}}).",
       "deleteRemoveFromJobs_other": "“{{name}}” will be removed from {{count}} diagnosis jobs ({{jobs}}).",
-      "deleteJobsAutoDisable": "Any job left without a diagnoser will be disabled.",
+      "deleteJobsAutoDisable": "{{jobs}} will be disabled because no diagnosers will remain.",
+      "deleteImpactChanged": "The affected jobs have changed. Review them before confirming again.",
       "deleteConfirm": "Delete \"{{name}}\"?",
       "confirmDelete": "Confirm Delete",
       "scenario": {

@@ -854,7 +854,9 @@ class AgentLensAuthorizationTests(TestCase):
             f"/api/v1/spaces/{self.space.uuid}/diagnose/diagnosers/d-custom"
             f"?agent_uuid={self.agent.uuid}"
         )
-        response = self.client.delete(f"{url}&unbind_jobs=true")
+        response = self.client.delete(
+            f"{url}&unbind_jobs=true", {"confirmed_jobs": {"j-a": "disable"}}, format="json"
+        )
         self.assertEqual(response.status_code, 403)
         get.assert_not_called()
         delete.assert_not_called()
@@ -864,9 +866,11 @@ class AgentLensAuthorizationTests(TestCase):
             {"data": {"space_uuid": self.space.uuid, "agent_uuid": self.agent.uuid}}
         )
         delete.return_value = Response({"code": 0, "data": None})
-        response = self.client.delete(f"{url}&modifier=spoofed")
+        response = self.client.delete(
+            f"{url}&modifier=spoofed", {"confirmed_jobs": {"j-a": "disable"}}, format="json"
+        )
         self.assertEqual(response.status_code, 200, response.data)
-        delete.assert_called_once_with("/api/v1/diagnoser/d-custom", {})
+        delete.assert_called_once_with("/api/v1/diagnoser/d-custom", {}, body=None)
 
     @patch("apps.core.views.agentlens_proxy._forward_delete")
     @patch("apps.core.views.agentlens_proxy._forward_get")
@@ -886,11 +890,17 @@ class AgentLensAuthorizationTests(TestCase):
             {"data": {"space_uuid": self.space.uuid, "agent_uuid": self.agent.uuid}}
         )
         delete.return_value = Response({"code": 0, "data": None})
-        response = self.client.delete(url)
+        self.assertEqual(self.client.delete(url).status_code, 409)
+        delete.assert_not_called()
+        confirmed = {"j-a": "unbind", "j-b": "disable"}
+        response = self.client.delete(
+            url, {"confirmed_jobs": confirmed, "modifier": "spoofed"}, format="json"
+        )
         self.assertEqual(response.status_code, 200, response.data)
         delete.assert_called_once_with(
             "/api/v1/diagnoser/d-custom",
             {"unbind_jobs": "true", "modifier": str(self.developer.uuid)},
+            body={"confirmed_jobs": confirmed},
         )
 
     @patch("apps.core.views.agentlens_proxy._forward_patch")

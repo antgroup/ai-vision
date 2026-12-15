@@ -569,46 +569,210 @@ def bound_custom_diagnoser(client):
     return x, y, z, multi, single
 
 
-def test_atomic_unbind_preserves_concurrent_bindings(client, engine, bound_custom_diagnoser):
-    from concurrent.futures import ThreadPoolExecutor
-    from threading import Event
+def _confirmed_delete(client, uuid, jobs):
+    return client.request(
+        "DELETE",
+        f"/api/v1/diagnoser/{uuid}",
+        params={"unbind_jobs": "true", "modifier": "operator"},
+        json={"confirmed_jobs": jobs},
+    )
 
-    from sqlalchemy import event, select
+
+@pytest.mark.parametrize("change", ["new", "rebound", "replaced", "last"])
+def test_delete_reconfirms_expanded_impact(client, bound_custom_diagnoser, change):
+    x, y, _, multi, single = bound_custom_diagnoser
+    multi_url = f"/api/v1/job/{multi}"
+    single_url = f"/api/v1/job/{single}"
+
+    # Initially only multi references X, and it also has Y.
+    def bind(url, ids):
+        assert client.patch(url, json={"diagnoser_uuids": ids}).status_code == 200
+
+    bind(single_url, [y])
+    confirmed = {multi: "unbind"}
+    if change == "new":
+        created = client.post(
+            "/api/v1/job",
+            json={
+                "space_uuid": "s",
+                "agent_uuid": "a",
+                "name": "new",
+                "dataset_uuid": client.get(multi_url).json()["dataset_uuid"],
+                "trigger_type": "manual",
+                "status": "enabled",
+                "diagnoser_uuids": [x],
+            },
+        )
+        assert created.status_code == 201
+        single = created.json()["uuid"]
+        single_url = f"/api/v1/job/{single}"
+    elif change == "last":
+        bind(multi_url, [x])
+    else:
+        bind(single_url, [x])
+        if change == "replaced":
+            bind(multi_url, [y])
+
+    before = [client.get(url).json() for url in (multi_url, single_url)]
+    response = _confirmed_delete(client, x, confirmed)
+    assert response.status_code == 409, response.text
+    assert [client.get(url).json() for url in (multi_url, single_url)] == before
+    assert client.get(f"/api/v1/diagnoser/{x}").status_code == 200
+
+    if change == "replaced":
+        confirmed.clear()
+    confirmed[multi if change == "last" else single] = "disable"
+    assert _confirmed_delete(client, x, confirmed).status_code == 204
+    for url in (multi_url, single_url):
+        saved = client.get(url).json()
+        disabled = confirmed.get(saved["uuid"]) == "disable"
+        assert saved["diagnoser_uuids"] == ([] if disabled else [y])
+        assert saved["status"] == ("disabled" if disabled else "enabled")
+
+
+def test_delete_requires_explicit_confirmation_for_referenced_jobs(client, bound_custom_diagnoser):
+    x, y, _, multi, single = bound_custom_diagnoser
+    url = f"/api/v1/diagnoser/{x}"
+    assert client.delete(url, params={"unbind_jobs": "true"}).status_code == 409
+    response = client.request(
+        "DELETE", url, json={"confirmed_jobs": {multi: "unbind", single: "disable"}}
+    )
+    assert response.status_code == 409
+    assert _confirmed_delete(client, x, {single: "unknown"}).status_code == 422
+    assert client.get(f"/api/v1/job/{multi}").json()["diagnoser_uuids"] == [x, y]
+    assert client.get(f"/api/v1/job/{single}").json()["status"] == "enabled"
+
+
+def test_delete_does_not_wait_for_an_unconfirmed_writer(client, engine, bound_custom_diagnoser):
+    from sqlalchemy import select
     from sqlalchemy.orm import Session
 
     from agentlens.infra.ob.models import DiagnoserModel, JobModel
 
+    x, y, _, multi, single = bound_custom_diagnoser
+    # An unconfirmed writer has locked the new reference and still needs X.
+    with Session(engine) as writer:
+        writer.scalar(select(JobModel.id).where(JobModel.uuid == single).with_for_update())
+        response = _confirmed_delete(client, x, {multi: "unbind"})
+        assert response.status_code == 409
+        assert "retry deletion" in response.text
+        assert writer.scalar(
+            select(DiagnoserModel.id).where(DiagnoserModel.uuid == x).with_for_update(nowait=True)
+        )
+    assert client.get(f"/api/v1/job/{multi}").json()["diagnoser_uuids"] == [x, y]
+    assert client.get(f"/api/v1/job/{single}").json()["status"] == "enabled"
+
+
+@pytest.mark.parametrize("job_first", [True, False])
+@pytest.mark.parametrize("operation", ["edit", "configuration", "trigger", "schedule"])
+def test_atomic_unbind_serializes_with_job_writers(
+    client, engine, bound_custom_diagnoser, operation, job_first
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime
+    from threading import Event
+
+    from sqlalchemy import event, update
+    from sqlalchemy.orm import Session
+
+    from agentlens.infra.ob.models import JobModel
+    from agentlens.infra.ob.tables.job_table import JobTable
+    from agentlens.infra.ob.tables.task_table import TaskTable
+    from agentlens.kernel.master.schedule_scanner import ScheduleScanner
+    from agentlens.web import deps
+
     x, y, z, multi, single = bound_custom_diagnoser
-    delete_started = Event()
+    url = f"/api/v1/job/{multi}"
+    dataset = client.get(url).json()["dataset_uuid"]
 
-    def observe_delete(conn, cursor, statement, parameters, context, executemany):
-        if "agentlens_diagnoser" in statement and "FOR UPDATE" in statement.upper():
-            delete_started.set()
+    def separate_session():
+        with Session(engine, expire_on_commit=False) as session:
+            yield session
 
-    # Hold the same job and diagnoser locks as a concurrent binding update.
-    with Session(engine) as editor, ThreadPoolExecutor(max_workers=1) as pool:
-        job = editor.scalar(select(JobModel).where(JobModel.uuid == multi).with_for_update())
-        editor.scalar(select(DiagnoserModel).where(DiagnoserModel.uuid == x).with_for_update())
-        job.diagnoser_uuids = [z, x, y]
-        editor.flush()
-        event.listen(engine, "before_cursor_execute", observe_delete)
-        try:
-            future = pool.submit(
-                client.delete,
-                f"/api/v1/diagnoser/{x}",
-                params={"unbind_jobs": "true", "modifier": "operator"},
+    client.app.dependency_overrides[deps.get_session] = separate_session
+    if operation == "schedule":
+        with Session(engine) as setup:
+            setup.execute(
+                update(JobModel)
+                .where(JobModel.uuid == multi)
+                .values(
+                    trigger_type="schedule",
+                    schedule_cron="* * * * *",
+                    gmt_create=datetime(2025, 1, 1),
+                    gmt_modified=datetime(2025, 1, 1),
+                )
             )
+            setup.commit()
+
+    def job_operation():
+        if operation == "schedule":
+            with Session(engine) as scanner:
+                ScheduleScanner(
+                    JobTable(scanner),
+                    TaskTable(scanner),
+                    now_fn=lambda: datetime(2025, 1, 1, 0, 1),
+                )._tick_sync()
+            return
+        if operation == "trigger":
+            return client.post(f"{url}/trigger").status_code
+        patch = {"diagnoser_uuids": [z, x, y]}
+        if operation == "configuration":
+            patch.update(dataset_uuid=dataset, dataset_query={})
+            return client.patch(f"{url}/configuration", json=patch).status_code
+        return client.patch(url, json=patch).status_code
+
+    def delete():
+        return _confirmed_delete(client, x, {multi: "unbind", single: "disable"}).status_code
+
+    # The first transaction holds A. Let the second request A before the first
+    # proceeds to X. A reversed lock order would leave the two waiting on each other.
+    acquired, contending = Event(), Event()
+
+    def before(conn, cursor, statement, parameters, context, executemany):
+        if acquired.is_set() and "agentlens_job" in statement and "FOR UPDATE" in statement:
+            contending.set()
+
+    def after(conn, cursor, statement, parameters, context, executemany):
+        if not acquired.is_set() and "agentlens_job" in statement and "FOR UPDATE" in statement:
+            acquired.set()
+            assert contending.wait(timeout=10)
+
+    event.listen(engine, "before_cursor_execute", before)
+    event.listen(engine, "after_cursor_execute", after)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(job_operation if job_first else delete)
             try:
-                assert delete_started.wait(timeout=10)
+                assert acquired.wait(timeout=10)
+                second = delete() if job_first else job_operation()
             finally:
-                editor.commit()
-            response = future.result(timeout=15)
-        finally:
-            event.remove(engine, "before_cursor_execute", observe_delete)
-    assert response.status_code == 204, response.text
-    for uuid, remaining, status in [(multi, [z, y], "enabled"), (single, [], "disabled")]:
+                contending.set()
+            results = first.result(timeout=15), second
+    finally:
+        event.remove(engine, "before_cursor_execute", before)
+        event.remove(engine, "after_cursor_execute", after)
+
+    job_status, delete_status = results if job_first else results[::-1]
+    assert delete_status == 204
+    edited = operation in ("edit", "configuration")
+    if edited:
+        # A later edit cannot restore the deleted Diagnoser.
+        assert job_status == (200 if job_first else 422)
+    elif operation == "trigger":
+        assert job_status == 202
+    with Session(engine) as reader:
+        tasks = TaskTable(reader).list_pending(limit=10)
+        if operation == "trigger" or (operation == "schedule" and job_first):
+            assert len(tasks) == 1
+            expected = [x, y] if job_first else [y]
+            assert tasks[0].execution_snapshot["job"]["diagnoser_uuids"] == expected
+        else:
+            assert not tasks
+
+    remaining = [z, y] if job_first and edited else [y]
+    for uuid, ids, status in [(multi, remaining, "enabled"), (single, [], "disabled")]:
         saved = client.get(f"/api/v1/job/{uuid}").json()
-        assert (saved["diagnoser_uuids"], saved["status"]) == (remaining, status)
+        assert (saved["diagnoser_uuids"], saved["status"]) == (ids, status)
         assert (saved["creator"], saved["modifier"]) == ("owner", "operator")
     assert client.get(f"/api/v1/diagnoser/{x}").status_code == 404
 
@@ -630,9 +794,7 @@ def test_atomic_unbind_rolls_back_when_delete_fails(client, engine, bound_custom
     # Fail after the writes have reached the database, but before commit.
     event.listen(engine, "after_cursor_execute", fail_delete)
     try:
-        response = client.delete(
-            f"/api/v1/diagnoser/{x}", params={"unbind_jobs": "true", "modifier": "operator"}
-        )
+        response = _confirmed_delete(client, x, {multi: "unbind", single: "disable"})
     finally:
         event.remove(engine, "after_cursor_execute", fail_delete)
     assert response.status_code == 409, response.text
@@ -646,8 +808,9 @@ def test_atomic_unbind_rejects_managed_job(client, session, bound_custom_diagnos
 
     x, y, _, multi, single = bound_custom_diagnoser
     JobTable(session).update_by_uuid(single, {"spec": {"managed_by": "aivision.quick_diagnosis"}})
-    response = client.delete(f"/api/v1/diagnoser/{x}", params={"unbind_jobs": "true"})
+    response = _confirmed_delete(client, x, {multi: "unbind", single: "disable"})
     assert response.status_code == 409
+    assert "managed quick job" in response.text
     assert client.get(f"/api/v1/job/{multi}").json()["diagnoser_uuids"] == [x, y]
     assert client.get(f"/api/v1/job/{single}").json()["status"] == "enabled"
     assert client.get(f"/api/v1/diagnoser/{x}").status_code == 200

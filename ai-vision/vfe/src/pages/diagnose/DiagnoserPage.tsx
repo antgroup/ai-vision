@@ -59,6 +59,7 @@ import {
   SCENARIO_LABEL_KEYS,
   type Diagnoser,
   type DiagnoserDTO,
+  type JobDTO,
   type ModelConnection,
 } from "@/components/diagnose/types"
 
@@ -127,6 +128,25 @@ function diagnoserCategory(d: Diagnoser): DimKey {
   if (DIM_ORDER.includes(dim as DimKey)) return dim as DimKey
   return "outcome"
 }
+
+function deletionImpact(uuid: string, jobs: JobDTO[]) {
+  const affected = jobs.filter((job) => job.diagnoser_uuids.includes(uuid))
+  const confirmedJobs: Record<string, "unbind" | "disable"> = {}
+  const disabledNames: string[] = []
+  for (const job of affected) {
+    const disable = job.diagnoser_uuids.every((id) => id === uuid)
+    confirmedJobs[job.uuid] = disable ? "disable" : "unbind"
+    if (disable) disabledNames.push(job.name)
+  }
+  return {
+    confirmedJobs,
+    disabledNames,
+    names: affected.map((job) => job.name),
+  }
+}
+
+type DeleteTarget = Pick<Diagnoser, "uuid" | "name"> &
+  ReturnType<typeof deletionImpact>
 
 export function DiagnoserPage() {
   const { t, i18n } = useTranslation()
@@ -209,7 +229,7 @@ export function DiagnoserPage() {
       ? editor
       : null
   const [specialistOpen, setSpecialistOpen] = useState(false)
-  const [deleteTarget, setDeleteTarget] = useState<Diagnoser | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
   const [ruleDialog, setRuleDialog] = useState<{
     mode: "copy" | "configure"
     target: DiagnoserDTO
@@ -499,30 +519,43 @@ export function DiagnoserPage() {
 
   const isLoading = diagnosersQuery.isLoading || jobsQuery.isLoading
 
-  const affectedDeleteJobs = useMemo(() => {
-    if (!deleteTarget) return []
-    return (jobsQuery.data?.items ?? []).filter((job) =>
-      job.diagnoser_uuids.includes(deleteTarget.uuid)
-    )
-  }, [deleteTarget, jobsQuery.data])
-
   const deleteMutation = useMutation({
-    mutationFn: ({ uuid, unbindJobs }: { uuid: string; unbindJobs: boolean }) =>
-      deleteDiagnoser(spaceId, uuid, agentUuid, unbindJobs),
+    mutationFn: ({ uuid, confirmedJobs }: DeleteTarget) =>
+      deleteDiagnoser(spaceId, uuid, agentUuid, confirmedJobs),
     onSuccess: () => {
       toast.success(t("diagnose.diagnoser.deleteSuccess"))
       setDeleteTarget(null)
       diagnosersQuery.refetch()
       jobsQuery.refetch()
     },
-    onError: () => {
+    onError: async (_, target) => {
+      // Keep confirmation disabled until the dialog shows the current impact.
+      const refreshed = await jobsQuery.refetch()
+      if (refreshed.isSuccess) {
+        const impact = deletionImpact(target.uuid, refreshed.data.items)
+        setDeleteTarget((current) =>
+          current === target ? { ...target, ...impact } : current
+        )
+        if (
+          Object.entries(impact.confirmedJobs).some(
+            ([id, action]) => target.confirmedJobs[id] !== action
+          )
+        ) {
+          toast.warning(t("diagnose.diagnoser.deleteImpactChanged"))
+          return
+        }
+      }
       toast.error(t("diagnose.diagnoser.deleteFail"))
-      jobsQuery.refetch()
     },
   })
 
-  const handleDelete = (d: Diagnoser) => {
-    setDeleteTarget(d)
+  const handleDelete = ({ uuid, name }: Diagnoser) => {
+    // A background refetch must not silently change what the user confirms.
+    setDeleteTarget({
+      uuid,
+      name,
+      ...deletionImpact(uuid, jobsQuery.data?.items ?? []),
+    })
   }
 
   const noResults = visibleDiagnosers.length === 0
@@ -839,23 +872,27 @@ export function DiagnoserPage() {
             <AlertDialogTitle>
               {t("diagnose.diagnoser.deleteTitle")}
             </AlertDialogTitle>
-            <AlertDialogDescription className="flex flex-col gap-1">
+            <AlertDialogDescription className="flex min-w-0 flex-col gap-1 wrap-anywhere">
               <span>{t("diagnose.diagnoser.deleteIrreversible")}</span>
-              {affectedDeleteJobs.length > 0 ? (
+              {deleteTarget && deleteTarget.names.length > 0 ? (
                 <>
                   <span>
                     {t("diagnose.diagnoser.deleteRemoveFromJobs", {
-                      count: affectedDeleteJobs.length,
-                      name: deleteTarget?.name,
+                      count: deleteTarget.names.length,
+                      name: deleteTarget.name,
                       jobs: new Intl.ListFormat(i18n.language).format(
-                        affectedDeleteJobs.map((job) => job.name)
+                        deleteTarget.names
                       ),
                     })}
                   </span>
-                  {affectedDeleteJobs.some(
-                    (job) => job.diagnoser_uuids.length === 1
-                  ) && (
-                    <span>{t("diagnose.diagnoser.deleteJobsAutoDisable")}</span>
+                  {deleteTarget.disabledNames.length > 0 && (
+                    <span>
+                      {t("diagnose.diagnoser.deleteJobsAutoDisable", {
+                        jobs: new Intl.ListFormat(i18n.language).format(
+                          deleteTarget.disabledNames
+                        ),
+                      })}
+                    </span>
                   )}
                 </>
               ) : (
@@ -877,10 +914,7 @@ export function DiagnoserPage() {
               onClick={(event) => {
                 event.preventDefault()
                 if (!deleteTarget) return
-                deleteMutation.mutate({
-                  uuid: deleteTarget.uuid,
-                  unbindJobs: affectedDeleteJobs.length > 0,
-                })
+                deleteMutation.mutate(deleteTarget)
               }}
             >
               {deleteMutation.isPending ? (

@@ -3,9 +3,9 @@ import json
 import re
 from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Body, Depends, Query, status
 from sqlalchemy.exc import IntegrityError
 
 from agentlens.diagnoser.base import (
@@ -657,8 +657,17 @@ def delete_diagnoser(
     session: SessionDep,
     unbind_jobs: bool = False,
     modifier: Annotated[str | None, Query(max_length=64)] = None,
+    confirmed_jobs: Annotated[
+        dict[str, Literal["unbind", "disable"]] | None, Body(embed=True)
+    ] = None,
 ) -> None:
-    delete_diagnoser_with_bindings(session, uuid, unbind_jobs=unbind_jobs, modifier=modifier)
+    delete_diagnoser_with_bindings(
+        session,
+        uuid,
+        unbind_jobs=unbind_jobs,
+        confirmed_jobs=confirmed_jobs or {},
+        modifier=modifier,
+    )
 
 
 @router.delete("/diagnosers", response_model=DiagnoserBulkDeleteResponse)

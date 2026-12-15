@@ -4,23 +4,50 @@ import json
 from datetime import datetime
 
 from sqlalchemy import func, select
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from agentlens.domain.enums import DiagnoserType, JobStatus
 from agentlens.domain.errors import Conflict, NotFound
+from agentlens.infra.ob.engine import is_lock_conflict
 from agentlens.infra.ob.models import DiagnoserModel, JobModel
 
 
 def delete_diagnoser(
-    session: Session, uuid: str, *, unbind_jobs: bool, modifier: str | None
+    session: Session,
+    uuid: str,
+    *,
+    unbind_jobs: bool,
+    confirmed_jobs: dict[str, str],
+    modifier: str | None,
 ) -> None:
     try:
-        # Job creation and rebinding lock the same diagnoser before saving references.
+        # Match edits and task creation: wait for the confirmed Jobs before
+        # locking the Diagnoser. Never take Job locks outside its saved scope.
+        if unbind_jobs and confirmed_jobs:
+            scope = session.execute(
+                select(DiagnoserModel.space_uuid, DiagnoserModel.agent_uuid).where(
+                    DiagnoserModel.uuid == uuid
+                )
+            ).one_or_none()
+            if scope is None:
+                raise NotFound(f"diagnoser {uuid!r} not found")
+            session.scalars(
+                select(JobModel.id)
+                .where(
+                    JobModel.space_uuid == scope.space_uuid,
+                    JobModel.agent_uuid == scope.agent_uuid,
+                    JobModel.uuid.in_(confirmed_jobs),
+                )
+                .order_by(JobModel.id)
+                .with_for_update()
+            ).all()
+
+        # Binding writers must hold this lock to add a reference.
         diagnoser = session.scalar(
             select(DiagnoserModel)
             .where(DiagnoserModel.uuid == uuid)
-            .with_for_update()
+            .with_for_update(nowait=True)
             .execution_options(populate_existing=True)
         )
         if diagnoser is None:
@@ -28,7 +55,8 @@ def delete_diagnoser(
         if unbind_jobs and diagnoser.type != DiagnoserType.CUSTOM.value:
             raise Conflict("automatic job unbinding requires a custom diagnoser")
 
-        # A locking read sees current bindings even after a concurrent job edit.
+        # Recheck current references, including new Jobs absent from the dialog.
+        # Waiting for a late writer here would invert the lock order again.
         jobs = session.scalars(
             select(JobModel)
             .where(
@@ -37,7 +65,7 @@ def delete_diagnoser(
                 func.json_contains(JobModel.diagnoser_uuids, json.dumps(diagnoser.uuid)),
             )
             .order_by(JobModel.id)
-            .with_for_update()
+            .with_for_update(nowait=True)
             .execution_options(populate_existing=True)
         )
         for job in jobs:
@@ -45,8 +73,13 @@ def delete_diagnoser(
                 raise Conflict(f"diagnoser {uuid!r} is referenced by job {job.uuid!r}")
             if (job.spec or {}).get("managed_by") == "aivision.quick_diagnosis":
                 raise Conflict(f"managed quick job {job.uuid!r} cannot be edited")
-            job.diagnoser_uuids = [item for item in job.diagnoser_uuids if item != diagnoser.uuid]
-            if not job.diagnoser_uuids:
+            remaining = [item for item in job.diagnoser_uuids if item != diagnoser.uuid]
+            if job.uuid not in confirmed_jobs or (
+                not remaining and confirmed_jobs[job.uuid] != "disable"
+            ):
+                raise Conflict("affected jobs changed; review bindings before retrying deletion")
+            job.diagnoser_uuids = remaining
+            if not remaining:
                 job.status = JobStatus.DISABLED.value
             if modifier:
                 job.modifier = modifier
@@ -55,10 +88,10 @@ def delete_diagnoser(
 
         session.delete(diagnoser)
         session.commit()
-    except OperationalError as exc:
+    except DBAPIError as exc:
         session.rollback()
-        if exc.orig.args and exc.orig.args[0] in (1205, 1213):
-            raise Conflict("job bindings are being updated; retry deletion") from exc
+        if is_lock_conflict(exc):
+            raise Conflict("job bindings are being updated; retry deletion") from None
         raise
     except Exception:
         session.rollback()

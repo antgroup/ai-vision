@@ -1030,7 +1030,8 @@
       "deleteIrreversible": "删除后无法恢复。",
       "deleteRemoveFromJobs_one": "将从 {{count}} 个诊断任务（{{jobs}}）中移除「{{name}}」。",
       "deleteRemoveFromJobs_other": "将从 {{count}} 个诊断任务（{{jobs}}）中移除「{{name}}」。",
-      "deleteJobsAutoDisable": "移除后没有诊断器的任务将自动停用。",
+      "deleteJobsAutoDisable": "移除后，{{jobs}} 将没有诊断器并自动停用。",
+      "deleteImpactChanged": "受影响的任务已变化，请核对后重新确认。",
       "deleteConfirm": "确定删除「{{name}}」？",
       "confirmDelete": "确认删除",
       "scenario": {

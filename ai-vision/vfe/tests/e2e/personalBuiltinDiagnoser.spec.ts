@@ -397,9 +397,9 @@ const schedule: JobDTO = {
   gmt_modified: now,
 }
 
-test("a deletion conflict refreshes bindings and retries with one confirmed delete", async ({
+test("deletion reconfirms new references and newly disabled jobs", async ({
   page,
-}) => {
+}, info) => {
   await prepareSpace(
     page,
     ["diagnosis.read", "diagnosis.manage", "diagnosis.job.manage"],
@@ -423,6 +423,7 @@ test("a deletion conflict refreshes bindings and retries with one confirmed dele
     path: string
     scope: string | null
     unbind: string | null
+    body: unknown
   }[] = []
   await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
     const method = route.request().method()
@@ -433,9 +434,10 @@ test("a deletion conflict refreshes bindings and retries with one confirmed dele
         path: url.pathname,
         scope: url.searchParams.get("agent_uuid"),
         unbind: url.searchParams.get("unbind_jobs"),
+        body: route.request().postDataJSON(),
       })
-      // Both jobs gained a reference after the page first loaded.
-      if (writes.length === 1)
+      // Each conflict introduces one more referencing job.
+      if (writes.length < 3)
         return route.fulfill({
           status: 409,
           json: { code: 4090, message: "Diagnoser is referenced" },
@@ -443,9 +445,10 @@ test("a deletion conflict refreshes bindings and retries with one confirmed dele
       return route.fulfill({ json: { code: 0, data: null } })
     }
     let items: unknown[] = []
-    if (url.pathname.endsWith("/diagnosers") && writes.length < 2)
+    if (url.pathname.endsWith("/diagnosers") && writes.length < 3)
       items = [custom]
-    if (url.pathname.endsWith("/jobs") && writes.length === 1) items = jobs
+    if (url.pathname.endsWith("/jobs") && writes.length < 3)
+      items = jobs.slice(0, writes.length)
     return route.fulfill({
       json: { code: 0, data: { items, total: items.length } },
     })
@@ -465,19 +468,43 @@ test("a deletion conflict refreshes bindings and retries with one confirmed dele
     name: uiText("zh-CN", "diagnose.diagnoser.confirmDelete"),
   })
   await confirm.click()
-  for (const job of jobs) await expect(dialog).toContainText(job.name)
+  await expect(dialog).toContainText(jobs[0].name)
+  await expect(dialog).not.toContainText(jobs[1].name)
+  const warning = uiText(
+    "zh-CN",
+    "diagnose.diagnoser.deleteJobsAutoDisable"
+  ).replace("{{jobs}}", jobs[1].name)
+  await expect(dialog).not.toContainText(warning)
   const request = {
     method: "DELETE",
     path: "/api/v1/spaces/space-a/diagnose/diagnosers/custom-rule",
     scope: "agent",
   }
-  expect(writes).toEqual([{ ...request, unbind: null }])
+  expect(writes).toEqual([{ ...request, unbind: null, body: null }])
+  await confirm.click()
+  await expect(dialog).toContainText(jobs[0].name)
+  await expect(dialog).toContainText(warning)
+  await expect(confirm).toBeEnabled()
+  expect(writes).toHaveLength(2)
+  await page.screenshot({
+    path: info.outputPath("reconfirm-affected-jobs.png"),
+    animations: "disabled",
+  })
   await confirm.click()
   await expect(dialog).toHaveCount(0)
   await expect(page.getByRole("heading", { name: custom.name })).toHaveCount(0)
   expect(writes).toEqual([
-    { ...request, unbind: null },
-    { ...request, unbind: "true" },
+    { ...request, unbind: null, body: null },
+    {
+      ...request,
+      unbind: "true",
+      body: { confirmed_jobs: { "job-0": "unbind" } },
+    },
+    {
+      ...request,
+      unbind: "true",
+      body: { confirmed_jobs: { "job-0": "unbind", "job-1": "disable" } },
+    },
   ])
 })
 
