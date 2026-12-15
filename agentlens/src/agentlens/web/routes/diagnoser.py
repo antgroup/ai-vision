@@ -667,6 +667,7 @@ def update_diagnoser(
     elif "name" in fields and fields["name"] is None:
         raise Validation("diagnoser name must not be null")
     modifier = fields.pop("modifier", None)
+    next_spec = fields.get("spec")
     if "spec_patch" in fields:
         patch = fields.pop("spec_patch")
         if not isinstance(patch, dict) or "spec" in fields:
@@ -674,14 +675,22 @@ def update_diagnoser(
         if existing.type != DiagnoserType.CUSTOM or is_copied_rule_spec(existing.spec):
             raise Validation("spec_patch requires a custom LLM or Python Rule")
         _reject_rule_source(patch)
-        _validate_management_status(patch)
-        if patch:
-            merged = {k: v for k, v in existing.spec.items() if k not in _DIRECTORY_FIELDS}
-            merged.update(patch)
-            if patch.get("model_connection_uuid", "") is None:
-                merged.pop("model_connection_uuid", None)
+        if (
+            patch
+            and existing.mode == DiagnoserMode.LLM
+            and patch.keys() <= {"status", "category_path"}
+        ):
+            # Keep legacy definitions manageable without rewriting their execution fields.
+            _validate_directory_metadata(patch)
+            merged = dict(existing.spec)
+            _apply_directory_fields(merged, patch)
             fields["spec"] = merged
-    next_spec = fields.get("spec")
+        elif patch:
+            _validate_management_status(patch)
+            next_spec = {k: v for k, v in existing.spec.items() if k not in _DIRECTORY_FIELDS}
+            next_spec.update(patch)
+            if patch.get("model_connection_uuid", "") is None:
+                next_spec.pop("model_connection_uuid", None)
     copied_rule = is_copied_rule_spec(existing.spec)
     if copied_rule:
         fields.pop("version", None)

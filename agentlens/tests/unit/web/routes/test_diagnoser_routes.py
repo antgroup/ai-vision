@@ -87,6 +87,55 @@ def test_custom_llm_system_trace_subpath_rejected_before_trial(cleanup_client, p
     assert "system_prompt" in response.text
 
 
+@pytest.mark.parametrize("field", ["name", "desc"])
+def test_legacy_llm_can_go_offline_without_rewriting_oversized_metrics(cleanup_client, field):
+    client, table = cleanup_client
+    created = client.post(
+        "/api/v1/diagnoser",
+        json={
+            "space_uuid": "space",
+            "agent_uuid": "agent",
+            "name": "Legacy",
+            "type": "custom",
+            "mode": "llm",
+            "spec": {
+                "status": "上线",
+                "prompt": "Review {{trace_id}}",
+                "metrics": [{"name": "quality"}],
+            },
+        },
+    )
+    assert created.status_code == 201, created.text
+    uuid = created.json()["uuid"]
+    url = f"/api/v1/diagnoser/{uuid}"
+    # Simulate a published record written before the worker limit was enforced on save.
+    table.get_by_uuid(uuid).spec["metrics"][0][field] = "x" * 513
+    original = client.get(url).json()["spec"]
+
+    offline = client.patch(url, json={"spec_patch": {"status": "下线"}})
+    assert offline.status_code == 200, offline.text
+    assert client.get(url).json()["spec"] == {**original, "status": "下线"}
+
+    moved = client.patch(url, json={"spec_patch": {"category_path": [" Archive "]}})
+    assert moved.status_code == 200, moved.text
+    expected = {**original, "status": "下线", "category_path": ["Archive"]}
+    assert moved.json()["spec"] == expected
+    assert client.patch(url, json={"spec": expected}).status_code == 422
+
+    for patch in (
+        {"status": "invalid"},
+        {"category_path": [" "]},
+        {"status": "上线", "prompt": "Changed"},
+        {"status": "上线", "metrics": [{"name": "y" * 513}]},
+    ):
+        assert client.patch(url, json={"spec_patch": patch}).status_code == 422
+    assert client.get(url).json()["spec"] == expected
+
+    repaired = client.patch(url, json={"spec_patch": {"metrics": [{"name": "quality"}]}})
+    assert repaired.status_code == 200, repaired.text
+    assert repaired.json()["spec"]["status"] == "下线"
+
+
 def test_custom_prompt_configuration_round_trip(cleanup_client):
     client, _ = cleanup_client
     payload = {

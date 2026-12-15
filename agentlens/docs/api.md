@@ -153,9 +153,13 @@ AgentLens 自己产生的错误使用 OpenAI 结构：
 
 创建诊断器。
 
-Custom LLM create, update and Trial limit each metric name and description to 512
-Unicode code points, matching the worker's task snapshot validation.
-They accept the same prompt options:
+Custom LLM create, execution configuration updates and Trial limit each metric name and
+description to 512 Unicode code points, matching the worker's task snapshot validation.
+A `spec_patch` containing only `status` or `category_path` (or both) validates the supplied
+management fields and preserves the stored execution configuration, even for older metrics
+over the limit. Full `spec` updates still validate the entire definition.
+
+Custom LLM create, update and Trial accept the same prompt options:
 
 | Spec field | Meaning |
 |---|---|

@@ -1133,7 +1133,11 @@ test("a manager creates a nested category and reopens the saved diagnoser", asyn
 })
 
 for (const mode of ["rule", "llm"] as const) {
-  async function prepareDraft(page: Page, name = "原诊断器") {
+  async function prepareDraft(
+    page: Page,
+    name = "原诊断器",
+    metricDesc = "质量"
+  ) {
     await prepareSpace(page, ["diagnosis.read", "diagnosis.manage"])
     await page.setViewportSize({ width: 1440, height: 960 })
     const source: DiagnoserDTO = {
@@ -1146,7 +1150,7 @@ for (const mode of ["rule", "llm"] as const) {
         status: "上线",
         category: "safety",
         category_path: ["On-call/Incident", "质量"],
-        metrics: [{ name: "quality", desc: "质量" }],
+        metrics: [{ name: "quality", desc: metricDesc }],
         ...(mode === "llm"
           ? {
               prompt: "Check {{trace_id}}",
@@ -1230,6 +1234,27 @@ for (const mode of ["rule", "llm"] as const) {
   })
 
   if (mode === "llm") {
+    test("an oversized legacy LLM metric permits a status change but blocks execution edits", async ({
+      page,
+    }) => {
+      const { source, patches, menu, dialog } = await prepareDraft(
+        page,
+        "Legacy",
+        "x".repeat(513)
+      )
+      await menu(source.name, "编辑")
+      await dialog.getByRole("combobox", { name: "状态", exact: true }).click()
+      await page.getByRole("option", { name: "已下线" }).click()
+      const save = dialog.getByRole("button", { name: "保存", exact: true })
+      const { editor } = await promptGroup(dialog, "diagnosis")
+      await editor.fill("Changed")
+      await expect(save).toBeDisabled()
+      await editor.fill("Check {{trace_id}}")
+      await save.click()
+      await expect(dialog).toBeHidden()
+      expect(patches).toEqual([{ spec_patch: { status: "下线" } }])
+    })
+
     test("legacy LLM edits and copies carry the agent runtime for Codex prompts", async ({
       page,
     }) => {

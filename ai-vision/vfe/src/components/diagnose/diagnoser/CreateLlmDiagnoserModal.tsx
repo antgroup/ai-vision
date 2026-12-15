@@ -1,6 +1,7 @@
 import { ManagementFields } from "./ManagementFields"
 import {
   categoryPath,
+  changedSpecFields,
   copyDraftSpec,
   managementStatus,
   type CategoryOption,
@@ -174,8 +175,8 @@ export function CreateLlmDiagnoserModal({
   const [temperature, setTemperature] = useState("0.1")
   const [thinking, setThinking] = useState<ModelOption>("default")
   const [logprobs, setLogprobs] = useState<ModelOption>("default")
+  const metricsValid = !metrics || areMetricDefinitionsValid(metrics, "llm")
   const logicValid =
-    (!metrics || areMetricDefinitionsValid(metrics, "llm")) &&
     !!prompt.trim() &&
     (!attribution || !!attributionUser.trim()) &&
     temperature.trim() !== "" &&
@@ -257,6 +258,7 @@ export function CreateLlmDiagnoserModal({
     currentSpace?.id === spaceId &&
     currentSpace.permissions.includes("diagnosis.execute") &&
     modelAvailable &&
+    metricsValid &&
     logicValid &&
     (!activeReferenceTraceId ||
       activeReferenceSample?.trace_id === activeReferenceTraceId)
@@ -373,6 +375,7 @@ export function CreateLlmDiagnoserModal({
     return spec
   }
 
+  const draftSpec = buildSpec()
   const trialFingerprint = JSON.stringify([
     open,
     spaceId,
@@ -381,7 +384,7 @@ export function CreateLlmDiagnoserModal({
     user?.user_uuid,
     canRunTrial,
     name.trim(),
-    buildSpec(),
+    draftSpec,
     activeReferenceTraceId,
     requestedTraceId,
     activeReferenceSample?.trace_id,
@@ -466,8 +469,22 @@ export function CreateLlmDiagnoserModal({
 
   const categoryRequired =
     !isEdit || categoryPath(editing?.spec ?? {}).length > 0
+  // An existing metric can exceed the current limit. Only management edits
+  // may keep it unchanged, never copies, execution changes or trials.
+  const canKeepLegacyMetrics =
+    !metricsValid &&
+    isEdit &&
+    editing &&
+    !editedMetrics &&
+    Object.keys(
+      changedSpecFields(
+        initialLlmFormSpec(editing.spec, runtimeType),
+        draftSpec
+      )
+    ).every((key) => key === "status" || key === "category_path")
   const canSubmit =
     !!name.trim() &&
+    (metricsValid || canKeepLegacyMetrics) &&
     logicValid &&
     !mutation.isPending &&
     (!categoryRequired || path.length > 0) &&
