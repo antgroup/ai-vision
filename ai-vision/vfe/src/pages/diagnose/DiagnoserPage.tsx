@@ -129,7 +129,7 @@ function diagnoserCategory(d: Diagnoser): DimKey {
 }
 
 export function DiagnoserPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const { currentAgent, agentTypes } = useAgent()
   const { currentSpace } = useSpace()
@@ -847,16 +847,16 @@ export function DiagnoserPage() {
                     {t("diagnose.diagnoser.deleteRemoveFromJobs", {
                       count: affectedDeleteJobs.length,
                       name: deleteTarget?.name,
+                      jobs: new Intl.ListFormat(i18n.language).format(
+                        affectedDeleteJobs.map((job) => job.name)
+                      ),
                     })}
                   </span>
-                  <span>
-                    {affectedDeleteJobs.map((job) => job.name).join(", ")}
-                    {affectedDeleteJobs.some(
-                      (job) => job.diagnoser_uuids.length === 1
-                    )
-                      ? t("diagnose.diagnoser.deleteJobsAutoDisable")
-                      : "."}
-                  </span>
+                  {affectedDeleteJobs.some(
+                    (job) => job.diagnoser_uuids.length === 1
+                  ) && (
+                    <span>{t("diagnose.diagnoser.deleteJobsAutoDisable")}</span>
+                  )}
                 </>
               ) : (
                 <span>

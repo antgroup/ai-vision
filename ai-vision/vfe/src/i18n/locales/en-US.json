@@ -1028,8 +1028,9 @@
       "count": "{{count}} diagnosers",
       "deleteTitle": "Delete Diagnoser",
       "deleteIrreversible": "Deletion is irreversible.",
-      "deleteRemoveFromJobs": "Will be removed from {{count}} diagnosis jobs: \"{{name}}\".",
-      "deleteJobsAutoDisable": " Jobs that no longer include any other diagnoser will be disabled.",
+      "deleteRemoveFromJobs_one": "“{{name}}” will be removed from {{count}} diagnosis job ({{jobs}}).",
+      "deleteRemoveFromJobs_other": "“{{name}}” will be removed from {{count}} diagnosis jobs ({{jobs}}).",
+      "deleteJobsAutoDisable": "Any job left without a diagnoser will be disabled.",
       "deleteConfirm": "Delete \"{{name}}\"?",
       "confirmDelete": "Confirm Delete",
       "scenario": {

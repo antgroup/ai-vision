@@ -1028,8 +1028,9 @@
       "count": "共 {{count}} 个诊断器",
       "deleteTitle": "确认删除诊断器",
       "deleteIrreversible": "删除后无法恢复。",
-      "deleteRemoveFromJobs": "将从 {{count}} 个诊断任务中移除「{{name}}」。",
-      "deleteJobsAutoDisable": " 中不再包含其他诊断器的任务将自动停用。",
+      "deleteRemoveFromJobs_one": "将从 {{count}} 个诊断任务（{{jobs}}）中移除「{{name}}」。",
+      "deleteRemoveFromJobs_other": "将从 {{count}} 个诊断任务（{{jobs}}）中移除「{{name}}」。",
+      "deleteJobsAutoDisable": "移除后没有诊断器的任务将自动停用。",
       "deleteConfirm": "确定删除「{{name}}」？",
       "confirmDelete": "确认删除",
       "scenario": {
