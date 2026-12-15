@@ -982,3 +982,52 @@ class SignozTelemetryImportVerifierTests(SimpleTestCase):
                 ).delivery_state,
                 "verified",
             )
+
+    @override_settings(
+        AIVISION_NATIVE_TRACE_HISTORY_START="2026-10-01T00:00:00Z",
+        AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS=300,
+        AIVISION_NATIVE_TRACE_MAX_WINDOWS=120,
+    )
+    def test_outside_slice_count_detail_mismatch_marks_inconsistent_window_slices(
+        self,
+    ) -> None:
+        """When view='count' reports 2 spans in an outside slice but detail returns only 1, fail as inconsistent."""
+        space, agent = _make_space_and_agent()
+        assert self.built_missing_usage.normalized_otlp_bytes is not None
+        assert self.built_missing_usage.expectation is not None
+        base_detail = _stamp_detail(
+            self.built_missing_usage.normalized_otlp_bytes, job_key_id=JOB_KEY_B
+        )
+        extra_span = copy.deepcopy(base_detail["spans"][0])
+        extra_span["span_id"] = "ff" * 8
+        # Place extra_span 20 days earlier (inside history horizon, outside expected window)
+        extra_span["start_time_unix_nano"] -= 20 * 86_400 * 1_000_000_000
+        extra_span["end_time_unix_nano"] = extra_span["start_time_unix_nano"] + 1_000_000
+
+        provider = _FakeWindowedProvider(
+            {self.built_missing_usage.mapped_trace_id: base_detail["spans"] + [extra_span]}
+        )
+
+        def _drifting_counter(_sp, _ag, _tid, from_ms, to_ms) -> int:
+            extra_ms = extra_span["start_time_unix_nano"] // 1_000_000
+            if from_ms <= extra_ms < to_ms:
+                # Report 2 spans while detail only has 1 span in that slice
+                return 2
+            return 0
+
+        now_ms = (self.built_missing_usage.expectation.expected_end_ns // 1_000_000) + 60_000
+        verifier = SignozTelemetryImportVerifier(
+            provider,
+            span_counter=_drifting_counter,
+            now_ms_fn=lambda: now_ms,
+        )
+        res = verifier.verify_trace(
+            space,
+            agent,
+            JOB_KEY_B,
+            self.built_missing_usage.expectation,
+            check_full_inventory=True,
+        )
+        self.assertEqual(res.delivery_state, "delivery_uncertain")
+        self.assertEqual(res.error_category, "inconsistent_window_slices")
+        self.assertEqual(res.evidence_gap, "inconsistent_window_slices")

@@ -282,7 +282,12 @@ class DeliveryReconciler:
         Only promotes a Trace to `already_present` when proven pre-send; never
         inferred retrospectively after a send or timeout.
         """
-        if trace_state.attempts > 0 or trace_state.delivery_state != "pending":
+        if (
+            trace_state.attempts > 0
+            or trace_state.delivery_state != "pending"
+            or trace_state.dispatched_parts
+            or trace_state.accepted_parts
+        ):
             raise ValueError(
                 "check_pre_send may only be called on an unsent pending trace"
             )
@@ -546,9 +551,10 @@ class DeliveryReconciler:
             self._record_batch_stats(retry_outcome)
 
             if retry_outcome.outcome == "clean_accept":
-                trace_state.ever_clean_accepted = True
-                trace_state.batch_reason = "clean_accept"
                 trace_state.accepted_parts.update(retry_parts)
+                if len(trace_state.accepted_parts) == len(trace_state.part_span_ids):
+                    trace_state.ever_clean_accepted = True
+                trace_state.batch_reason = "clean_accept"
             else:
                 trace_state.accepted_parts.difference_update(retry_parts)
                 trace_state.batch_reason = retry_outcome.outcome

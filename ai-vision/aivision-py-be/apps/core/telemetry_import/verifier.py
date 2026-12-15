@@ -793,7 +793,7 @@ class SignozTelemetryImportVerifier:
                 from_ms=from_ms,
                 to_ms=to_ms,
             )
-            if not slice_spans:
+            if len(slice_spans) != span_count:
                 raise _InconclusiveReadError(
                     "inconsistent_window_slices",
                     evidence_gap="inconsistent_window_slices",

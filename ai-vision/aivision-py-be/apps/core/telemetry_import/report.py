@@ -252,7 +252,8 @@ class InMemoryJournalStore:
     def add_trace_record(self, record: TraceJournalRecord) -> None:
         rows = self._records_by_job.setdefault(record.job_uuid, [])
         rows.append(record)
-        rows.sort(key=lambda item: item.id)
+        if len(rows) > 1 and rows[-1].id < rows[-2].id:
+            rows.sort(key=lambda item: item.id)
 
     def add_trace_records(self, records: Sequence[TraceJournalRecord]) -> None:
         for record in records:

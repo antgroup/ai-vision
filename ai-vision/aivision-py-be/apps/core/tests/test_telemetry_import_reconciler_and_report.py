@@ -2054,10 +2054,11 @@ class TelemetryImportReportAndNavigationTests(SimpleTestCase, _SampleFixtureMixi
         self.assertEqual(st_unc.delivery_state, "pending")
         self.assertEqual(st_unc.dispatched_parts, {0})
         self.assertEqual(st_unc.accepted_parts, {0})
+        self.assertFalse(st_unc.ever_clean_accepted)
         self.assertEqual(reconciler_unc.consecutive_verify_mismatches, 0)
 
-        # Control: once both parts have been dispatched (part 1 sent too) and only part 0 is stored,
-        # reconcile_batch retries ONLY missing part 1 and settles to verified.
+        # Control: if part 1 subsequently hits write_timeout and is reconciled without a sender,
+        # it must remain delivery_uncertain (not verify_mismatch) because all parts were never clean-accepted.
         reconciler_unc.record_batch_outcome(
             BatchDeliveryOutcome(
                 batch_id="b-unc-p1",
@@ -2068,6 +2069,13 @@ class TelemetryImportReportAndNavigationTests(SimpleTestCase, _SampleFixtureMixi
             batch_parts={st_unc.mapped_trace_id: (1,)},
         )
         self.assertEqual(st_unc.dispatched_parts, {0, 1})
+        reconciler_unc.reconcile_trace(st_unc, send_parts=None)
+        self.assertEqual(st_unc.delivery_state, "delivery_uncertain")
+        self.assertEqual(st_unc.batch_reason, "write_timeout")
+        self.assertEqual(st_unc.error_category, "missing_spans")
+        self.assertEqual(reconciler_unc.consecutive_verify_mismatches, 0)
+
+        # Now reconcile_batch with a sender retries ONLY missing part 1 and settles to verified.
         p1_retries: list[tuple[int, ...]] = []
 
         def _send_p1_only(state: TraceDeliveryState, parts: tuple[int, ...]) -> BatchDeliveryOutcome:
@@ -2083,6 +2091,7 @@ class TelemetryImportReportAndNavigationTests(SimpleTestCase, _SampleFixtureMixi
         reconciler_unc.reconcile_batch([st_unc], send_parts=_send_p1_only)
         self.assertEqual(p1_retries, [(1,)])
         self.assertEqual(st_unc.delivery_state, "verified")
+        self.assertTrue(st_unc.ever_clean_accepted)
 
     def test_cancellation_and_lease_loss_during_final_target_check_block_send_direct_and_batch(
         self,
