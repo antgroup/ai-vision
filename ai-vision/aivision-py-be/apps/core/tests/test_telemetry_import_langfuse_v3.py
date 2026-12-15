@@ -1817,6 +1817,144 @@ class LangfusePaginationDigestAndSeedRegressionTests(SimpleTestCase):
                         readback_exp.payload_digest, built.expectation.payload_digest
                     )
 
+    def test_discover_stage_whole_stage_coverage_beyond_cursor_bound_2101(self) -> None:
+        """2,101-row 15-min stage catches ID 0 repeated on page 22 while keeping cursor bounded."""
+        stage_start = datetime(2026, 11, 10, 1, 0, 0, tzinfo=timezone.utc)
+        stage_end = datetime(2026, 11, 10, 1, 15, 0, tzinfo=timezone.utc)
+        total_items = 2101
+        limit = 100
+        total_pages = 22
+
+        def run_stage(mode: str) -> tuple[list[str], int]:
+            pass_count = [0]
+
+            def responder(method, path, query, raw_body, idx):
+                page = int(query["page"])
+                req_limit = int(query["limit"])
+                if page == 1:
+                    pass_count[0] += 1
+                if page < total_pages:
+                    start = (page - 1) * req_limit
+                    rows = [
+                        _trace_row(f"tr-{i:04d}", ts="2026-11-10T01:05:00.000Z")
+                        for i in range(start, start + req_limit)
+                    ]
+                else:
+                    if mode == "complete" or (mode == "recovers" and pass_count[0] >= 2):
+                        rows = [_trace_row("tr-2100", ts="2026-11-10T01:05:00.000Z")]
+                    else:
+                        # Repeat ID 0 after it has fallen out of cursor["seen"][-2000:]
+                        rows = [_trace_row("tr-0000", ts="2026-11-10T01:05:00.000Z")]
+                return 200, {
+                    "data": rows,
+                    "meta": {
+                        "page": page,
+                        "limit": req_limit,
+                        "totalItems": total_items,
+                        "totalPages": total_pages,
+                    },
+                }
+
+            with _ScriptedHttpServer(responder) as server:
+                ctx = _make_scripted_context(
+                    server.base_url,
+                    source_config={"initial_page_limit": limit, "max_retries": 1},
+                )
+                collected: list[str] = []
+                max_seen_in_cursor = 0
+                cursor: str | None = None
+                while True:
+                    res = self.adapter.discover_stage(
+                        ctx, stage_start, stage_end, cursor=cursor
+                    )
+                    collected.extend(res.source_trace_ids)
+                    cursor = res.next_cursor
+                    if cursor is None:
+                        break
+                    cursor_state = json.loads(cursor)
+                    max_seen_in_cursor = max(
+                        max_seen_in_cursor, len(cursor_state.get("seen", ()))
+                    )
+                return collected, max_seen_in_cursor
+
+        # 1. Persistent repeat of ID 0 on page 22 must surface incomplete fetch
+        with self.assertRaises(SourceFetchError):
+            run_stage("persistent_dup")
+
+        # 2. Repeat of ID 0 on pass 1 followed by recovery of ID 2100 on pass 2 succeeds with zero duplicates
+        recovered, max_seen_rec = run_stage("recovers")
+        self.assertEqual(len(recovered), total_items)
+        self.assertEqual(set(recovered), {f"tr-{i:04d}" for i in range(total_items)})
+        self.assertLessEqual(max_seen_rec, 2000)
+
+        # 3. Complete 2,101-row control succeeds cleanly with bounded cursor
+        complete_ids, max_seen_ctrl = run_stage("complete")
+        self.assertEqual(complete_ids, [f"tr-{i:04d}" for i in range(total_items)])
+        self.assertLessEqual(max_seen_ctrl, 2000)
+
+    def test_digest_table_prevents_duplicate_keys_model_params_and_metadata_sentinel_collisions(
+        self,
+    ) -> None:
+        """Ambiguous duplicate JSON keys, high-precision model params, and metadata sentinel dicts must never collide."""
+        mapper = self._mapper("https://langfuse.example.internal")
+
+        def build_exp(obs_patch: dict[str, Any]) -> VerificationExpectation:
+            trace = _trace_row("tr-table-digest")
+            obs = _obs_row("obs-table", "tr-table-digest")
+            obs.update(obs_patch)
+
+            def responder(method, path, query, raw_body, idx):
+                return 200, {
+                    "data": [obs],
+                    "meta": {"page": 1, "limit": 100, "totalItems": 1, "totalPages": 1},
+                }
+
+            with _ScriptedHttpServer(responder) as server:
+                ctx = _make_scripted_context(server.base_url)
+                built = self.adapter.fetch_and_build_trace(
+                    ctx,
+                    "tr-table-digest",
+                    (PRIMARY_WINDOW_FROM, PRIMARY_WINDOW_TO),
+                    mapper,
+                    trace_data=trace,
+                )
+                assert built.expectation is not None
+                return built.expectation
+
+        cases = [
+            (
+                "duplicate-key-output",
+                {"output": '{"answer":"A","answer":"B"}'},
+                {"output": '{"answer":"C","answer":"B"}'},
+            ),
+            (
+                "high-precision-model-parameters",
+                {"modelParameters": '{"cost":9007199254740992.0}'},
+                {"modelParameters": '{"cost":9007199254740993.0}'},
+            ),
+            (
+                "metadata-decimal-sentinel-collision",
+                {"metadata": {"cost": 1.2}},
+                {"metadata": {"cost": {"$aivision_decimal": "12e-1"}}},
+            ),
+        ]
+
+        for name, stored_patch, replacement_patch in cases:
+            with self.subTest(case=name):
+                exp_stored = build_exp(stored_patch)
+                exp_stored_same = build_exp(stored_patch)
+                exp_replacement = build_exp(replacement_patch)
+                self.assertEqual(exp_stored.span_digests, exp_stored_same.span_digests)
+                self.assertEqual(
+                    exp_stored.payload_digest, exp_stored_same.payload_digest
+                )
+                self.assertNotEqual(
+                    exp_stored.span_digests, exp_replacement.span_digests
+                )
+                self.assertNotEqual(
+                    exp_stored.payload_digest, exp_replacement.payload_digest
+                )
+
 
 class LangfuseCredentialResolutionDbTests(TestCase):
     def setUp(self) -> None:

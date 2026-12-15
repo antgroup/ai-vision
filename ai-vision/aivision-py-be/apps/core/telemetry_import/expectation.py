@@ -149,12 +149,23 @@ def _reject_json_constant(token: str) -> Any:
     raise ValueError(f"Non-standard JSON constant: {token!r}")
 
 
+def _strict_object_pairs_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject JSON objects with duplicate keys so ambiguous JSON stays preserved as raw text."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate JSON object key: {key!r}")
+        result[key] = value
+    return result
+
+
 def _loads_strict_json(raw: str) -> Any:
-    """Parse RFC-8259 JSON strictly, preserving decimal precision and rejecting NaN/Infinity."""
+    """Parse RFC-8259 JSON strictly, preserving decimal precision and rejecting NaN/Infinity/duplicate keys."""
     return json.loads(
         raw,
         parse_float=Decimal,
         parse_constant=_reject_json_constant,
+        object_pairs_hook=_strict_object_pairs_hook,
     )
 
 
@@ -177,8 +188,8 @@ def _canonical_decimal_string(value: Decimal) -> str:
     return f"{prefix}{mantissa}e{exponent}"
 
 
-def _canonicalize_parsed_json(value: Any) -> Any:
-    """Convert strictly parsed JSON (with Decimal floats) into a collision-free AST."""
+def _canonicalize_typed_value(value: Any) -> Any:
+    """Convert any Python/JSON value into a lossless, collision-free type-tagged AST."""
     if value is None:
         return ["null"]
     if isinstance(value, bool):
@@ -187,28 +198,36 @@ def _canonicalize_parsed_json(value: Any) -> Any:
         return ["int", str(value)]
     if isinstance(value, Decimal):
         return ["float", _canonical_decimal_string(value)]
+    if isinstance(value, float):
+        if math.isnan(value):
+            return ["nonfinite_float", "NaN"]
+        if math.isinf(value):
+            return ["nonfinite_float", "Infinity" if value > 0 else "-Infinity"]
+        return ["float", _canonical_decimal_string(Decimal(str(value)))]
     if isinstance(value, str):
         return ["str", value]
-    if isinstance(value, list):
-        return ["list", [_canonicalize_parsed_json(item) for item in value]]
-    if isinstance(value, dict):
+    if isinstance(value, (list, tuple)):
+        return ["list", [_canonicalize_typed_value(item) for item in value]]
+    if isinstance(value, Mapping):
         return [
             "dict",
             [
-                [str(k), _canonicalize_parsed_json(v)]
+                [str(k), _canonicalize_typed_value(v)]
                 for k, v in sorted(value.items(), key=lambda kv: str(kv[0]))
             ],
         ]
     return ["other", str(value)]
 
 
-def _maybe_json(value: Any) -> Any:
-    if isinstance(value, str):
+def _canonical_json_or_raw(value: Any, *, decode: bool = True) -> Any:
+    """Canonicalize a JSON-encoded string or raw value without type or sentinel collisions."""
+    if decode and isinstance(value, str):
         try:
-            return _loads_strict_json(value)
+            parsed = _loads_strict_json(value)
         except (TypeError, ValueError):
-            return value
-    return value
+            return ["raw_str", value]
+        return ["json", _canonicalize_typed_value(parsed)]
+    return ["value", _canonicalize_typed_value(value)]
 
 
 def _normalize_optional_session_id(value: Any) -> str | None:
@@ -222,7 +241,7 @@ def _normalize_optional_session_id(value: Any) -> str | None:
 def _canonical_io_field(
     attrs: Mapping[str, Any], attr_key: str | None
 ) -> dict[str, Any]:
-    """Canonicalize an I/O attribute preserving field presence, precision, and JSON typing."""
+    """Canonicalize an I/O or structured attribute preserving presence, precision, and typing."""
     if attr_key is None or attr_key not in attrs or attrs[attr_key] is None:
         return {"present": False}
     raw = attrs[attr_key]
@@ -234,18 +253,18 @@ def _canonical_io_field(
         return {
             "present": True,
             "kind": "json",
-            "value": _canonicalize_parsed_json(parsed),
+            "value": _canonicalize_typed_value(parsed),
         }
-    return {"present": True, "kind": "value", "value": raw}
+    return {"present": True, "kind": "value", "value": _canonicalize_typed_value(raw)}
 
 
 def _canonical_metadata_field(
     attrs: Mapping[str, Any], prefix: str
 ) -> dict[str, Any]:
-    """Canonicalize metadata preserving non-dict values (arrays, scalars) and presence."""
+    """Canonicalize metadata with lossless, collision-free typed values preserving non-dict values."""
     decode = langfuse_metadata_is_json(attrs) is not False
     dotted = {
-        key[len(prefix) + 1 :]: (_maybe_json(value) if decode else value)
+        key[len(prefix) + 1 :]: _canonical_json_or_raw(value, decode=decode)
         for key, value in attrs.items()
         if key.startswith(prefix + ".")
     }
@@ -253,16 +272,40 @@ def _canonical_metadata_field(
     if not has_base and not dotted:
         return {"present": False}
     if not has_base:
-        return {"present": True, "value": dotted}
+        return {"present": True, "kind": "mapping", "value": dotted}
+
     raw_base = attrs[prefix]
-    base = _maybe_json(raw_base) if decode else raw_base
-    if isinstance(base, Mapping):
-        merged = dict(base)
+    if decode and isinstance(raw_base, str):
+        try:
+            parsed_base = _loads_strict_json(raw_base)
+        except (TypeError, ValueError):
+            canonical_base = ["raw_str", raw_base]
+            if dotted:
+                return {"present": True, "value": canonical_base, "entries": dotted}
+            return {"present": True, "value": canonical_base}
+        if isinstance(parsed_base, Mapping):
+            merged = {
+                str(k): ["json", _canonicalize_typed_value(v)]
+                for k, v in parsed_base.items()
+            }
+            merged.update(dotted)
+            return {"present": True, "kind": "mapping", "value": merged}
+        canonical_base = ["json", _canonicalize_typed_value(parsed_base)]
+        if dotted:
+            return {"present": True, "value": canonical_base, "entries": dotted}
+        return {"present": True, "value": canonical_base}
+
+    if isinstance(raw_base, Mapping):
+        merged = {
+            str(k): ["value", _canonicalize_typed_value(v)]
+            for k, v in raw_base.items()
+        }
         merged.update(dotted)
-        return {"present": True, "value": merged}
+        return {"present": True, "kind": "mapping", "value": merged}
+    canonical_base = ["value", _canonicalize_typed_value(raw_base)]
     if dotted:
-        return {"present": True, "value": base, "entries": dotted}
-    return {"present": True, "value": base}
+        return {"present": True, "value": canonical_base, "entries": dotted}
+    return {"present": True, "value": canonical_base}
 
 
 def _normalize_otel_status(status: Any) -> dict[str, Any]:
@@ -386,9 +429,6 @@ def canonicalize_projected_observation(obs: Mapping[str, Any]) -> dict[str, Any]
     )
     usage = obs.get("usage") if isinstance(obs.get("usage"), Mapping) else {}
 
-    raw_usage_details = attrs.get("langfuse.observation.usage_details")
-    raw_cost_details = attrs.get("langfuse.observation.cost_details")
-
     canonical: dict[str, Any] = {
         "id": obs.get("id"),
         "traceId": obs.get("traceId"),
@@ -401,7 +441,9 @@ def canonicalize_projected_observation(obs: Mapping[str, Any]) -> dict[str, Any]
         "model": obs.get("model"),
         "provider": obs.get("provider"),
         "billingMode": attrs.get("aivision.billing.mode"),
-        "modelParameters": obs.get("modelParameters"),
+        "modelParameters": _canonical_io_field(
+            attrs, "langfuse.observation.model.parameters"
+        ),
         "input": _canonical_io_field(attrs, io_attribute(attrs, "input")),
         "output": _canonical_io_field(attrs, io_attribute(attrs, "output")),
         "metadata": _canonical_metadata_field(attrs, "langfuse.observation.metadata"),
@@ -417,14 +459,14 @@ def canonicalize_projected_observation(obs: Mapping[str, Any]) -> dict[str, Any]
         "release": obs.get("release"),
         "promptName": obs.get("promptName"),
         "promptVersion": obs.get("promptVersion"),
-        "usageDetails": (
-            _maybe_json(raw_usage_details) if raw_usage_details is not None else None
+        "usageDetails": _canonical_io_field(
+            attrs, "langfuse.observation.usage_details"
         ),
         "reportedUsage": {field: usage.get(field) for field in USAGE_FIELDS},
-        "costDetails": (
-            _maybe_json(raw_cost_details) if raw_cost_details is not None else None
+        "costDetails": _canonical_io_field(
+            attrs, "langfuse.observation.cost_details"
         ),
-        "reportedCost": _extract_reported_cost(usage),
+        "reportedCost": _canonicalize_typed_value(_extract_reported_cost(usage)),
         "provenance": _extract_provenance(attrs, resource_attrs),
         "traceInput": _canonical_io_field(attrs, "langfuse.trace.input"),
         "traceOutput": _canonical_io_field(attrs, "langfuse.trace.output"),
