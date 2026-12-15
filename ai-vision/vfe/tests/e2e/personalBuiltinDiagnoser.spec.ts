@@ -855,9 +855,7 @@ test("a manager creates a nested category and reopens the saved diagnoser", asyn
 })
 
 for (const mode of ["rule", "llm"] as const) {
-  test(`a ${mode} draft is created independently and renaming sends only the name`, async ({
-    page,
-  }, info) => {
+  async function prepareDraft(page: Page) {
     await prepareSpace(page, ["diagnosis.read", "diagnosis.manage"])
     await page.setViewportSize({ width: 1440, height: 960 })
     const source: DiagnoserDTO = {
@@ -927,6 +925,47 @@ for (const mode of ["rule", "llm"] as const) {
       await page.getByRole("menuitem", { name: action, exact: true }).click()
     }
     const dialog = page.getByRole("dialog")
+    return { source, items, patches, menu, dialog }
+  }
+
+  for (const action of ["复制", "修改状态"]) {
+    test(`rapidly dismissing ${mode} ${action} restores card interaction`, async ({
+      page,
+    }) => {
+      const { source, menu, dialog } = await prepareDraft(page)
+      const trigger = page.getByRole("button", { name: source.name + "的操作" })
+      const layers = page.locator('[role="dialog"], [role="menu"]')
+      for (const dismiss of ["Escape", "backdrop"]) {
+        await menu(source.name, action)
+        // Close while the menu is still animating out, before waiting for the form.
+        if (dismiss === "Escape") await page.keyboard.press("Escape")
+        else await page.mouse.click(8, 8)
+        await expect(layers).toHaveCount(0)
+        await expect(page.locator("body")).toHaveCSS("pointer-events", "auto")
+        await expect(trigger).toBeFocused()
+        await page
+          .getByRole("heading", { name: source.name, exact: true })
+          .click()
+        await expect(dialog).toHaveAccessibleName(source.name)
+        await page.keyboard.press("Escape")
+        await expect(layers).toHaveCount(0)
+      }
+
+      await trigger.press("Enter")
+      await page
+        .getByRole("menuitem", { name: action, exact: true })
+        .press("Enter")
+      await expect(page.locator('[role="menu"]')).toHaveCount(0)
+      await expect(dialog.locator(":focus")).toHaveCount(1)
+      await page.keyboard.press("Escape")
+      await expect(trigger).toBeFocused()
+    })
+  }
+
+  test(`a ${mode} draft is created independently and renaming sends only the name`, async ({
+    page,
+  }, info) => {
+    const { source, items, patches, menu, dialog } = await prepareDraft(page)
     await menu(source.name, "复制")
     await expect(
       dialog.getByRole("combobox", { name: "状态", exact: true })

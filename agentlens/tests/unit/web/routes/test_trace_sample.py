@@ -197,41 +197,53 @@ def trial_client():
         yield client
 
 
-@pytest.mark.parametrize(
-    "status_fields", [{}, {"status": "draft"}, {"status": None}], ids=["unset", "legacy", "null"]
+@pytest.fixture(
+    params=[
+        pytest.param({}, id="unset"),
+        pytest.param({"status": "draft"}, id="legacy-status"),
+        pytest.param({"status": None}, id="null-status"),
+        pytest.param({"category": "A" * 81}, id="long-category"),
+        pytest.param({"category": "a/b/c/d/e/f/g/h/i"}, id="deep-category"),
+        pytest.param({"category": "A" * 81, "category_path": ["A" * 81]}, id="long-path"),
+        pytest.param(
+            {"category": "a/b/c/d/e/f/g/h/i", "category_path": list("abcdefghi")}, id="deep-path"
+        ),
+    ]
 )
-def test_rule_trial_receives_source_spans(trial_client, status_fields):
-    response = trial_client.post(
-        "/api/v1/diagnoser/rule-trial",
-        json={
-            "spec": {
-                **status_fields,
-                "metrics": [{"name": "rule_score"}],
-                "code": (
-                    "def evaluate(trace):\n"
-                    "    return {'metrics': [{"
-                    "'name': 'rule_score', "
-                    "'verdict': 'good', "
-                    "'reason': trace['spans'][0]['name'], "
-                    "'evidence': {}}]}\n"
-                ),
-            },
-            "test_input": {
-                "runtime_type": "other",
-                "spans": [{"name": "raw span", "trace_id": "trial"}],
-            },
-        },
-    )
+def directory_fields(request):
+    return request.param
 
+
+def test_rule_trial_receives_source_spans(trial_client, directory_fields):
+    payload = {
+        "spec": {
+            **directory_fields,
+            "metrics": [{"name": "rule_score"}],
+            "code": (
+                "def evaluate(trace):\n"
+                "    return {'metrics': [{"
+                "'name': 'rule_score', "
+                "'verdict': 'good', "
+                "'reason': trace['spans'][0]['name'], "
+                "'evidence': {}}]}\n"
+            ),
+        },
+        "test_input": {
+            "runtime_type": "other",
+            "spans": [{"name": "raw span", "trace_id": "trial"}],
+        },
+    }
+    preview = trial_client.post("/api/v1/diagnoser/rule-input-preview", json=payload)
+    assert preview.status_code == 200
+    assert preview.json()["valid"] is True
+    response = trial_client.post("/api/v1/diagnoser/rule-trial", json=payload)
     assert response.status_code == 200
+    assert response.json()["execution"]["status"] == "succeeded"
     assert response.json()["metrics"][0]["reason"] == "raw span"
 
 
-@pytest.mark.parametrize(
-    "status_fields", [{}, {"status": "draft"}, {"status": None}], ids=["unset", "legacy", "null"]
-)
 def test_llm_trial_renders_a_spans_expression_without_persisting(
-    trial_client, monkeypatch, status_fields
+    trial_client, monkeypatch, directory_fields
 ):
     from types import SimpleNamespace
 
@@ -282,7 +294,7 @@ def test_llm_trial_renders_a_spans_expression_without_persisting(
         json={
             "space_uuid": "s",
             "spec": {
-                **status_fields,
+                **directory_fields,
                 "prompt": "Check this: {{spans[0].name}}",
                 "metrics": [
                     {"name": "quality"},

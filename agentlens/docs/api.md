@@ -424,7 +424,6 @@ with diagnosis-execute permission and authoritative Space injection. No lease is
 and no submitted code runs. A successful sandbox check returns `valid: true`, `mode: sandbox`,
 `request_bytes`, `worker_input_bytes`, `max_input_bytes`, and `transport` (`unary` or `streaming`).
 Local restricted rules return `valid: true, mode: local` without sandbox measurements.
-Custom Rule input preview and trials for custom Rule and LLM diagnosers ignore `spec.status`, including legacy values.
 A failed check returns `valid: false`, a safe `code` and `details`; size failures include
 `stage`, `actual_bytes`, and `allowed_bytes`. A measurement not reached remains null.
 Static rule-validation failures additionally provide bounded `validation_message` and optional
@@ -437,6 +436,10 @@ legacy plugin/image combinations remain at 2 MiB. Actual execution repeats all c
 以参考 Trace 试运行 Custom Rule，不创建 Job 或 DiagnosisRecord。请求体为 `{space_uuid, spec, test_input}`；兼容未带 Space 的旧本地试跑，沙箱试跑必须提供 Space；
 `spec` 使用正式创建接口相同的 `code + metrics[]` 合同。响应与 LLM trial 使用相同的
 `verdict/summary/metrics/execution` 结构。
+
+Custom Rule input preview, Rule trials and custom LLM trials ignore `spec.category`,
+`spec.category_path` and `spec.status`. Legacy folder names and paths that exceed
+the current limits can still be used for trials. New directory writes enforce those limits.
 
 两种 Trial 都在完整投影后使用正式执行的适用性门禁。跳过响应为
 `skipped=true`、`skip_reason=not_applicable|missing_required_evidence|privacy_redacted|budget_exhausted`、

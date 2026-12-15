@@ -103,7 +103,7 @@ export function DiagnoserCard({
             {diagnoser.name}
           </h3>
           {hasMenu && (
-            <DropdownMenu>
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"

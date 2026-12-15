@@ -2,6 +2,7 @@ import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Sparkles, Code2 } from "lucide-react"
 
+import { useDialogFocus } from "@/components/dialogs/useDialogFocus"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
@@ -46,6 +47,7 @@ export function CreateDiagnoserModal({
   editing,
 }: CreateDiagnoserModalProps) {
   const { t } = useTranslation()
+  const focusHandlers = useDialogFocus()
   const [activeTab, setActiveTab] = useState<"llm" | "rule" | "specialist">(
     editing?.mode ?? "llm"
   )
@@ -60,6 +62,7 @@ export function CreateDiagnoserModal({
       }}
     >
       <SheetContent
+        {...focusHandlers}
         aria-describedby={undefined}
         className="flex w-[calc(100vw-24px)] max-w-[calc(100vw-24px)] flex-col gap-0 overflow-hidden p-0 data-[side=right]:!w-[calc(100vw-24px)] data-[side=right]:!max-w-[calc(100vw-24px)] lg:w-[clamp(800px,52vw,1080px)] lg:max-w-[clamp(800px,52vw,1080px)] lg:data-[side=right]:!w-[clamp(800px,52vw,1080px)] lg:data-[side=right]:!max-w-[clamp(800px,52vw,1080px)]"
       >

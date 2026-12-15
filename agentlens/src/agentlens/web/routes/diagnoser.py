@@ -1517,8 +1517,8 @@ def trace_sample(
 
 
 def _custom_trial_spec(spec: dict[str, Any]) -> dict[str, Any]:
-    """Management status belongs to the saved diagnoser and does not affect a trial."""
-    return {key: value for key, value in spec.items() if key != "status"}
+    """Exclude saved directory metadata before validating a preview or trial."""
+    return {key: value for key, value in spec.items() if key not in _DIRECTORY_FIELDS}
 
 
 def _prepare_rule_trial(payload: RuleTrialRequest, session):
