@@ -859,7 +859,9 @@ async function llmTrialDOM() {
     "../types": { SCENARIO_LABEL_KEYS },
     "./metricDefinitionModel": metricModel,
     "./MetricDefinitionEditor": { MetricDefinitionEditor: blank },
-    "./DiagnoserFormSection": { DiagnoserFormSection: wrap },
+    "./DiagnoserFormSection": rawHarness.load(
+      "components/diagnose/diagnoser/DiagnoserFormSection.tsx"
+    ),
     "./LazyCodeMirrorEditor": {
       LazyCodeMirrorEditor: ({
         value,
@@ -1039,6 +1041,78 @@ test("Trial excludes disabled attribution drafts and restores them on re-enable"
       page.calls[1].payload.spec.classification_user_prompt,
       "Classify {{invalid_variable}}"
     )
+  } finally {
+    await page.close()
+  }
+})
+
+test("LLM Trial distinguishes attribution failures from a validated primary result", async () => {
+  const page = await llmTrialDOM()
+  try {
+    const document = page.dom.window.document
+    const toggle = document.querySelector<HTMLInputElement>(
+      'input[role="switch"]'
+    )
+    assert.ok(toggle)
+    await React.act(async () => toggle.click())
+    await page.change("textarea[required]", "Classify {{ spans[0].answer }}")
+    for (const status of [
+      "invalid_input",
+      "invalid_response",
+      "judge_unavailable",
+      "budget_exhausted",
+      "succeeded",
+    ]) {
+      await page.run()
+      const success = status === "succeeded"
+      await React.act(async () =>
+        page.calls.at(-1)!.resolve({
+          verdict: "bad",
+          summary: "",
+          metrics: [
+            { name: "quality", verdict: "bad", reason: "Primary finding" },
+          ],
+          execution: {
+            status: "succeeded",
+            evidence: {
+              classification: {
+                metrics: {
+                  quality: {
+                    status,
+                    classification: success ? "Missing topic" : "unknown",
+                    classification_reason: success
+                      ? "Omitted a question"
+                      : null,
+                  },
+                },
+              },
+            },
+          },
+        })
+      )
+      assert.equal(
+        document.querySelector('[role="status"]')?.textContent,
+        success
+          ? "diagnose.diagnoser.form.validated"
+          : "diagnose.diagnoser.llmExecution.attributionFailed"
+      )
+      const text = document.body.textContent!
+      assert.match(text, /Primary finding/)
+      assert.match(text, /diagnose.diagnoser.form.badResult/)
+      assert.ok(
+        text.includes(
+          success
+            ? "Missing topic"
+            : `diagnose.diagnoser.llmExecution.attributionErrors.${status}`
+        )
+      )
+      assert.doesNotMatch(text, /diagnose.diagnoser.llmExecution.unknown/)
+      const save = [...document.querySelectorAll("button")].find(
+        (button) => button.textContent === "common.save"
+      )
+      assert.equal(save?.disabled, false)
+    }
+    assert.deepEqual(page.errors, [])
   } finally {
     await page.close()
   }

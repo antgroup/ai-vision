@@ -829,6 +829,13 @@
         "rewrite_overlap": "繰り返し編集の手がかり"
       },
       "llmExecution": {
+        "attributionFailed": "主診断は検証済み、原因分析は失敗",
+        "attributionErrors": {
+          "invalid_input": "原因分析の入力が不足しているか無効です。原因分析のプロンプトが参照するフィールドを確認してください。",
+          "invalid_response": "モデルが返した原因分析の結果の形式が無効です。",
+          "judge_unavailable": "原因分析用のモデルを利用できません。",
+          "budget_exhausted": "今回の試行でモデルへのリクエスト数が上限に達しました。"
+        },
         "advanced": "詳細設定",
         "attribution": "原因分析を有効化",
         "attributionSystem": "原因分析のシステムプロンプト",

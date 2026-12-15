@@ -3,6 +3,7 @@ import type { TrialResponse } from "../types"
 import { diagnosisExecutionMessage } from "../executionMessage"
 import { RuleTrialEvidence } from "./RuleTrialEvidence"
 import { SpecialistTrialEvidence } from "./SpecialistTrialEvidence"
+import { trialAttribution } from "./trialResult"
 
 const specialistNextSteps = new Set([
   "missing_required_request",
@@ -21,12 +22,6 @@ const specialistNextSteps = new Set([
   "unsupported_tool_runtime",
   "unsupported_incomplete_final_output",
 ])
-
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined
-}
 
 export function TrialResultView({
   result,
@@ -102,9 +97,6 @@ export function TrialResultView({
     )
   }
 
-  const causes = record(
-    record(result.execution.evidence?.classification)?.metrics
-  )
   const probability = result.execution.evidence?.label_probability
   const score =
     probability && typeof probability === "object" && "value" in probability
@@ -141,7 +133,7 @@ export function TrialResultView({
           </details>
         )}
       {result.metrics.map((metric) => {
-        const cause = record(causes?.[metric.name])
+        const cause = trialAttribution(result, metric)
         return (
           <div
             key={metric.name}
@@ -195,19 +187,25 @@ export function TrialResultView({
                 </p>
               </div>
             ) : null}
-            {typeof cause?.classification === "string" && (
+            {cause && (
               <div className="text-sm">
                 <p className="text-xs text-muted-foreground">
                   {t("diagnose.diagnoser.llmExecution.attributionTitle")}
                 </p>
-                <p>
-                  {cause.classification === "unknown"
-                    ? t("diagnose.diagnoser.llmExecution.unknown")
-                    : cause.classification}
-                </p>
-                {typeof cause.classification_reason === "string" && (
-                  <p>{cause.classification_reason}</p>
+                {cause.failure ? (
+                  <p className="text-[var(--color-warning)]">
+                    {t(
+                      `diagnose.diagnoser.llmExecution.attributionErrors.${cause.failure}`
+                    )}
+                  </p>
+                ) : (
+                  <p>
+                    {cause.classification === "unknown"
+                      ? t("diagnose.diagnoser.llmExecution.unknown")
+                      : cause.classification}
+                  </p>
                 )}
+                {cause.reason && <p>{cause.reason}</p>}
               </div>
             )}
             {ruleEvidence && <RuleTrialEvidence evidence={metric.evidence} />}

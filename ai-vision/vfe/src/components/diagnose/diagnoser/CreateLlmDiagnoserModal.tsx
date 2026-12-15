@@ -53,7 +53,7 @@ import {
 import { LazyCodeMirrorEditor } from "./LazyCodeMirrorEditor"
 import { DiagnoserFormSection } from "./DiagnoserFormSection"
 import { TrialResultView as LlmTrialResultView } from "./TrialResultView"
-import { isValidatedTrial } from "./trialResult"
+import { isValidatedTrial, trialAttribution } from "./trialResult"
 import { MetricDefinitionEditor } from "./MetricDefinitionEditor"
 import {
   buildLlmDiagnoserSpec,
@@ -421,6 +421,9 @@ export function CreateLlmDiagnoserModal({
   const trialResult =
     trialOutcome?.fingerprint === trialFingerprint ? trialOutcome.result : null
   const trialLoading = pendingTrial === trialFingerprint
+  const attributionFailed = trialResult?.metrics.some(
+    (metric) => trialAttribution(trialResult, metric)?.failure
+  )
   useLayoutEffect(() => {
     // Returning to an old draft must not revive its result or pending callbacks.
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Trial ownership ends with its input/context lifecycle.
@@ -817,9 +820,12 @@ export function CreateLlmDiagnoserModal({
         <DiagnoserFormSection
           title={t("diagnose.diagnoser.form.debug")}
           help={t("diagnose.diagnoser.form.debugHelp")}
+          statusTone={attributionFailed ? "warning" : "success"}
           status={
             isValidatedTrial(trialResult)
-              ? t("diagnose.diagnoser.form.validated")
+              ? attributionFailed
+                ? t("diagnose.diagnoser.llmExecution.attributionFailed")
+                : t("diagnose.diagnoser.form.validated")
               : undefined
           }
         >

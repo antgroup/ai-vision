@@ -850,6 +850,13 @@
         "rewrite_overlap": "Repeated Edit Clues"
       },
       "llmExecution": {
+        "attributionFailed": "Primary diagnosis validated, attribution failed",
+        "attributionErrors": {
+          "invalid_input": "Attribution input is missing or invalid. Check the fields referenced in the attribution prompts.",
+          "invalid_response": "The model returned an invalid attribution response.",
+          "judge_unavailable": "The attribution model is unavailable.",
+          "budget_exhausted": "This trial reached the model request limit."
+        },
         "advanced": "Advanced settings",
         "attribution": "Enable attribution",
         "attributionSystem": "Attribution system prompt",

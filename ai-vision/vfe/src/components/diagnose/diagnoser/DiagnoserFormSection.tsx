@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next"
-import { Check, CircleHelp } from "lucide-react"
+import { Check, CircleHelp, TriangleAlert } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -12,6 +12,7 @@ interface DiagnoserFormSectionProps {
   title: string
   help?: React.ReactNode
   status?: string
+  statusTone?: "success" | "warning"
   children: React.ReactNode
 }
 
@@ -20,12 +21,14 @@ export function DiagnoserFormSection({
   title,
   help,
   status,
+  statusTone = "success",
   children,
 }: DiagnoserFormSectionProps) {
   const { t } = useTranslation()
+  const StatusIcon = statusTone === "warning" ? TriangleAlert : Check
   return (
     <section className="flex flex-col gap-4">
-      <div className="flex min-h-6 items-center justify-between gap-3">
+      <div className="flex min-h-6 flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-0.5">
           <h3 className="text-sm font-medium text-foreground">{title}</h3>
           {help ? (
@@ -50,8 +53,15 @@ export function DiagnoserFormSection({
           ) : null}
         </div>
         {status ? (
-          <span className="flex items-center gap-1 text-xs text-[var(--color-success)]">
-            <Check className="size-3.5" />
+          <span
+            role="status"
+            className={`flex items-center gap-1 text-xs ${
+              statusTone === "warning"
+                ? "text-[var(--color-warning)]"
+                : "text-[var(--color-success)]"
+            }`}
+          >
+            <StatusIcon className="size-3.5 shrink-0" />
             {status}
           </span>
         ) : null}
