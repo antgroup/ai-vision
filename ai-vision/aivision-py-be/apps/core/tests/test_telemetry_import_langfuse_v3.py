@@ -1458,6 +1458,365 @@ class LangfusePaginationDigestAndSeedRegressionTests(SimpleTestCase):
                 "proj-seed-1",
             )
 
+    def test_discover_stage_detects_missing_traces_and_recovers_or_fails(self) -> None:
+        """Discovery reconciles coverage against meta.totalItems for drift, short pages, exclusions, and overlap."""
+
+        def run_discovery(responder, *, initial_limit: int = 2, max_retries: int = 1) -> tuple[list[str], list[dict[str, Any]]]:
+            with _ScriptedHttpServer(responder) as server:
+                ctx = _make_scripted_context(
+                    server.base_url,
+                    source_config={
+                        "initial_page_limit": initial_limit,
+                        "max_retries": max_retries,
+                    },
+                )
+                collected: list[str] = []
+                skipped: list[dict[str, Any]] = []
+                cursor: str | None = None
+                while True:
+                    page = self.adapter.discover_stage(
+                        ctx, PRIMARY_WINDOW_FROM, PRIMARY_WINDOW_TO, cursor=cursor
+                    )
+                    collected.extend(page.source_trace_ids)
+                    skipped.extend(dict(r) for r in page.skipped_records)
+                    cursor = page.next_cursor
+                    if cursor is None:
+                        break
+                return collected, skipped
+
+        # 1a. Duplicate shift [a,b] then [b,d] with totalItems=4 -> persistent failure raises SourceFetchError
+        def drift_persistent(method, path, query, raw_body, idx):
+            page = int(query["page"])
+            if page == 1:
+                return 200, {
+                    "data": [_trace_row("tr-a"), _trace_row("tr-b")],
+                    "meta": {"page": 1, "limit": 2, "totalItems": 4, "totalPages": 2},
+                }
+            return 200, {
+                "data": [_trace_row("tr-b"), _trace_row("tr-d")],
+                "meta": {"page": 2, "limit": 2, "totalItems": 4, "totalPages": 2},
+            }
+
+        with self.assertRaises(SourceFetchError):
+            run_discovery(drift_persistent, max_retries=1)
+
+        # 1b. Duplicate shift [a,b] [b,d] recovers on bounded retry pass [a,b] [c,d]
+        drift_pass = [0]
+
+        def drift_recovers(method, path, query, raw_body, idx):
+            page = int(query["page"])
+            if page == 1:
+                drift_pass[0] += 1
+                return 200, {
+                    "data": [_trace_row("tr-a"), _trace_row("tr-b")],
+                    "meta": {"page": 1, "limit": 2, "totalItems": 4, "totalPages": 2},
+                }
+            if drift_pass[0] == 1:
+                return 200, {
+                    "data": [_trace_row("tr-b"), _trace_row("tr-d")],
+                    "meta": {"page": 2, "limit": 2, "totalItems": 4, "totalPages": 2},
+                }
+            return 200, {
+                "data": [_trace_row("tr-c"), _trace_row("tr-d")],
+                "meta": {"page": 2, "limit": 2, "totalItems": 4, "totalPages": 2},
+            }
+
+        recovered_ids, _ = run_discovery(drift_recovers, max_retries=1)
+        self.assertEqual(set(recovered_ids), {"tr-a", "tr-b", "tr-c", "tr-d"})
+        self.assertEqual(len(recovered_ids), 4)
+
+        # 2a. Short first page [a] then [c,d] with totalItems=4 -> persistent failure raises SourceFetchError
+        def short_first_persistent(method, path, query, raw_body, idx):
+            page = int(query["page"])
+            if page == 1:
+                return 200, {
+                    "data": [_trace_row("tr-a")],
+                    "meta": {"page": 1, "limit": 2, "totalItems": 4, "totalPages": 2},
+                }
+            return 200, {
+                "data": [_trace_row("tr-c"), _trace_row("tr-d")],
+                "meta": {"page": 2, "limit": 2, "totalItems": 4, "totalPages": 2},
+            }
+
+        with self.assertRaises(SourceFetchError):
+            run_discovery(short_first_persistent, max_retries=1)
+
+        # 2b. Short first page [a] [c,d] recovers when retry pass returns [a,b] [c,d]
+        short_pass = [0]
+
+        def short_first_recovers(method, path, query, raw_body, idx):
+            page = int(query["page"])
+            if page == 1:
+                short_pass[0] += 1
+                rows = (
+                    [_trace_row("tr-a")]
+                    if short_pass[0] == 1
+                    else [_trace_row("tr-a"), _trace_row("tr-b")]
+                )
+                return 200, {
+                    "data": rows,
+                    "meta": {"page": 1, "limit": 2, "totalItems": 4, "totalPages": 2},
+                }
+            return 200, {
+                "data": [_trace_row("tr-c"), _trace_row("tr-d")],
+                "meta": {"page": 2, "limit": 2, "totalItems": 4, "totalPages": 2},
+            }
+
+        recovered_short, _ = run_discovery(short_first_recovers, max_retries=1)
+        self.assertEqual(set(recovered_short), {"tr-a", "tr-b", "tr-c", "tr-d"})
+        self.assertEqual(len(recovered_short), 4)
+
+        # 3. Control: intentional exclusions (out-of-window + invalid timestamp) + adaptive 413 overlap succeed
+        injected_413 = [False]
+        dataset = [
+            _trace_row("tr-1"),
+            _trace_row("tr-out", ts="2026-11-11T00:00:00.000Z"),  # == stage_to (excluded)
+            {"id": "tr-bad-ts", "timestamp": "not-a-timestamp"},  # invalid timestamp (excluded)
+            _trace_row("tr-2"),
+        ]
+
+        def exclusions_and_overlap(method, path, query, raw_body, idx):
+            page = int(query["page"])
+            limit = int(query["limit"])
+            if page == 2 and limit == 3 and not injected_413[0]:
+                injected_413[0] = True
+                return 413, {"error": "payload too large"}
+            start = (page - 1) * limit
+            rows = dataset[start : start + limit]
+            total_pages = (len(dataset) + limit - 1) // limit
+            return 200, {
+                "data": rows,
+                "meta": {
+                    "page": page,
+                    "limit": limit,
+                    "totalItems": len(dataset),
+                    "totalPages": total_pages,
+                },
+            }
+
+        control_ids, control_skipped = run_discovery(
+            exclusions_and_overlap, initial_limit=3, max_retries=1
+        )
+        self.assertEqual(control_ids, ["tr-1", "tr-2"])
+        self.assertEqual(len(control_skipped), 1)
+        self.assertEqual(control_skipped[0]["reason"], "invalid_timestamp")
+
+    def test_observations_retry_isolates_passes_for_replacement_and_empty_snapshots(self) -> None:
+        """Each observation retry pass must be isolated so prior-pass rows never leak."""
+        # Case 1: pass 1 returns [a,b] [b,d] (totalItems=4), pass 2 returns [b,c] [d,e] (totalItems=4)
+        pass_counter = [0]
+
+        def replacement_responder(method, path, query, raw_body, idx):
+            page = int(query["page"])
+            if page == 1:
+                pass_counter[0] += 1
+            if pass_counter[0] == 1:
+                rows = (
+                    [_obs_row("obs-a", "tr-iso"), _obs_row("obs-b", "tr-iso")]
+                    if page == 1
+                    else [_obs_row("obs-b", "tr-iso"), _obs_row("obs-d", "tr-iso")]
+                )
+            else:
+                rows = (
+                    [_obs_row("obs-b", "tr-iso"), _obs_row("obs-c", "tr-iso")]
+                    if page == 1
+                    else [_obs_row("obs-d", "tr-iso"), _obs_row("obs-e", "tr-iso")]
+                )
+            return 200, {
+                "data": rows,
+                "meta": {"page": page, "limit": 2, "totalItems": 4, "totalPages": 2},
+            }
+
+        with _ScriptedHttpServer(replacement_responder) as server:
+            ctx = _make_scripted_context(
+                server.base_url,
+                source_config={"initial_page_limit": 2, "max_retries": 2},
+            )
+            mapper = self._mapper(server.base_url)
+            built = self.adapter.fetch_and_build_trace(
+                ctx,
+                "tr-iso",
+                (PRIMARY_WINDOW_FROM, PRIMARY_WINDOW_TO),
+                mapper,
+                trace_data=_trace_row("tr-iso"),
+            )
+            assert built.expectation is not None
+            self.assertEqual(built.source_observation_count, 4)
+            expected_ids = {
+                mapper.map_span_id("tr-iso", oid)
+                for oid in ("obs-b", "obs-c", "obs-d", "obs-e")
+            }
+            self.assertEqual(set(built.expectation.expected_span_ids), expected_ids)
+            self.assertNotIn(
+                mapper.map_span_id("tr-iso", "obs-a"),
+                set(built.expectation.expected_span_ids),
+            )
+
+        # Case 2: pass 1 returns [a,b] [b,d] (totalItems=4), pass 2 returns [] (totalItems=0)
+        empty_pass_counter = [0]
+
+        def empty_retry_responder(method, path, query, raw_body, idx):
+            page = int(query["page"])
+            if page == 1:
+                empty_pass_counter[0] += 1
+            if empty_pass_counter[0] == 1:
+                rows = (
+                    [_obs_row("obs-a", "tr-empty"), _obs_row("obs-b", "tr-empty")]
+                    if page == 1
+                    else [_obs_row("obs-b", "tr-empty"), _obs_row("obs-d", "tr-empty")]
+                )
+                return 200, {
+                    "data": rows,
+                    "meta": {"page": page, "limit": 2, "totalItems": 4, "totalPages": 2},
+                }
+            return 200, {
+                "data": [],
+                "meta": {"page": 1, "limit": 2, "totalItems": 0, "totalPages": 0},
+            }
+
+        with _ScriptedHttpServer(empty_retry_responder) as server:
+            ctx = _make_scripted_context(
+                server.base_url,
+                source_config={"initial_page_limit": 2, "max_retries": 2},
+            )
+            mapper = self._mapper(server.base_url)
+            built_empty = self.adapter.fetch_and_build_trace(
+                ctx,
+                "tr-empty",
+                (PRIMARY_WINDOW_FROM, PRIMARY_WINDOW_TO),
+                mapper,
+                trace_data=_trace_row("tr-empty"),
+            )
+            self.assertEqual(built_empty.source_observation_count, 0)
+            self.assertEqual(built_empty.completeness, "trace_without_observations")
+            self.assertIsNone(built_empty.expectation)
+
+    def test_io_canonicalization_preserves_numeric_precision_and_non_json_constants(self) -> None:
+        """High-precision floats must not collide and plain NaN/Infinity text must freeze cleanly."""
+        mapper = self._mapper("https://langfuse.example.internal")
+
+        def build_exp(obs_patch: dict[str, Any]) -> VerificationExpectation:
+            trace = _trace_row("tr-precision")
+            obs = _obs_row("obs-prec", "tr-precision")
+            obs.update(obs_patch)
+
+            def responder(method, path, query, raw_body, idx):
+                return 200, {
+                    "data": [obs],
+                    "meta": {"page": 1, "limit": 100, "totalItems": 1, "totalPages": 1},
+                }
+
+            with _ScriptedHttpServer(responder) as server:
+                ctx = _make_scripted_context(server.base_url)
+                built = self.adapter.fetch_and_build_trace(
+                    ctx,
+                    "tr-precision",
+                    (PRIMARY_WINDOW_FROM, PRIMARY_WINDOW_TO),
+                    mapper,
+                    trace_data=trace,
+                )
+                assert built.expectation is not None
+                return built.expectation
+
+        exp_992 = build_exp({"output": '{"total":9007199254740992.0}'})
+        exp_993 = build_exp({"output": '{"total":9007199254740993.0}'})
+        exp_992_equivalent = build_exp({"output": '{ "total" : 9007199254740992.00 }'})
+        exp_992_str = build_exp({"output": '{"total":"9007199254740992.0"}'})
+
+        self.assertNotEqual(exp_992.payload_digest, exp_993.payload_digest)
+        self.assertNotEqual(exp_992.span_digests, exp_993.span_digests)
+        self.assertEqual(exp_992.payload_digest, exp_992_equivalent.payload_digest)
+        self.assertNotEqual(exp_992.payload_digest, exp_992_str.payload_digest)
+
+        # Plain text NaN / Infinity / -Infinity and non-standard JSON text freeze cleanly as strings
+        exp_nan = build_exp({"output": "NaN"})
+        exp_inf = build_exp({"output": "Infinity"})
+        exp_neg_inf = build_exp({"output": "-Infinity"})
+        exp_nan_json = build_exp({"output": '{"total":NaN}', "metadata": {"raw": "NaN"}})
+        self.assertEqual(
+            len({
+                exp_nan.payload_digest,
+                exp_inf.payload_digest,
+                exp_neg_inf.payload_digest,
+                exp_nan_json.payload_digest,
+            }),
+            4,
+        )
+
+    def test_span_name_boundary_511_512_513_matches_signoz_truncation(self) -> None:
+        """Span names up to 512 runes stay verbatim; 513+ runes truncate deterministically with anomaly."""
+        mapper = self._mapper("https://langfuse.example.internal")
+
+        for label, raw_name, expect_truncated in (
+            ("ascii-511", "a" * 511, False),
+            ("ascii-512", "b" * 512, False),
+            ("ascii-513", "c" * 512 + "Z", True),
+            ("unicode-513", "中" * 512 + "尾", True),
+        ):
+            with self.subTest(label=label):
+                trace = _trace_row(f"tr-{label}")
+                obs = _obs_row(f"obs-{label}", f"tr-{label}")
+                obs["name"] = raw_name
+
+                def responder(method, path, query, raw_body, idx, row=obs):
+                    return 200, {
+                        "data": [row],
+                        "meta": {"page": 1, "limit": 100, "totalItems": 1, "totalPages": 1},
+                    }
+
+                with _ScriptedHttpServer(responder) as server:
+                    ctx = _make_scripted_context(server.base_url)
+                    built = self.adapter.fetch_and_build_trace(
+                        ctx,
+                        f"tr-{label}",
+                        (PRIMARY_WINDOW_FROM, PRIMARY_WINDOW_TO),
+                        mapper,
+                        trace_data=trace,
+                    )
+                    assert built.expectation is not None
+                    assert built.normalized_otlp_bytes is not None
+
+                    detail = otlp_bytes_to_trace_detail(built.normalized_otlp_bytes)
+                    stored_span = detail["spans"][0]
+                    if expect_truncated:
+                        self.assertEqual(len(stored_span["name"]), 512)
+                        self.assertEqual(stored_span["name"], raw_name[:512])
+                        self.assertEqual(built.anomalies.get("span_name_truncated"), 1)
+                        self.assertTrue(
+                            stored_span["attributes"].get("aivision.import.span_name_truncated")
+                        )
+                    else:
+                        self.assertEqual(stored_span["name"], raw_name)
+                        self.assertNotIn("span_name_truncated", built.anomalies)
+                        self.assertNotIn(
+                            "aivision.import.span_name_truncated",
+                            stored_span["attributes"],
+                        )
+
+                    # Simulate SigNoz mapper.go `truncate(span.Name(), 512)` + stringified bool attrs
+                    readback_detail = {
+                        "traceId": detail["traceId"],
+                        "spans": [
+                            {
+                                **stored_span,
+                                "name": stored_span["name"][:512],
+                                "attributes": {
+                                    k: ("true" if v is True else v)
+                                    for k, v in stored_span["attributes"].items()
+                                },
+                            }
+                        ],
+                    }
+                    readback_exp = build_verification_expectation_from_detail(
+                        readback_detail, project_id="space-test-uuid"
+                    )
+                    self.assertEqual(
+                        readback_exp.span_digests, built.expectation.span_digests
+                    )
+                    self.assertEqual(
+                        readback_exp.payload_digest, built.expectation.payload_digest
+                    )
+
 
 class LangfuseCredentialResolutionDbTests(TestCase):
     def setUp(self) -> None:

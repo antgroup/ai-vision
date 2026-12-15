@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 from decimal import Decimal
 from typing import Any, Mapping
 
@@ -39,6 +40,7 @@ _IMPORT_BOOL_KEYS = frozenset(
     {
         "aivision.import.end_time_missing",
         "aivision.import.end_time_clamped",
+        "aivision.import.span_name_truncated",
         "langfuse.internal.as_root",
     }
 )
@@ -143,10 +145,67 @@ def otlp_bytes_to_trace_detail(normalized_otlp_bytes: bytes) -> dict[str, Any]:
     }
 
 
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"Non-standard JSON constant: {token!r}")
+
+
+def _loads_strict_json(raw: str) -> Any:
+    """Parse RFC-8259 JSON strictly, preserving decimal precision and rejecting NaN/Infinity."""
+    return json.loads(
+        raw,
+        parse_float=Decimal,
+        parse_constant=_reject_json_constant,
+    )
+
+
+def _canonical_decimal_string(value: Decimal) -> str:
+    """Return a lossless, context-independent canonical string for a finite Decimal."""
+    if not value.is_finite():
+        raise ValueError(f"Non-finite Decimal cannot be canonicalized: {value!r}")
+    sign, digits, exponent = value.as_tuple()
+    assert isinstance(exponent, int)
+    digit_list = list(digits)
+    while len(digit_list) > 1 and digit_list[0] == 0:
+        digit_list.pop(0)
+    if len(digit_list) == 1 and digit_list[0] == 0:
+        return "0"
+    while len(digit_list) > 1 and digit_list[-1] == 0:
+        digit_list.pop()
+        exponent += 1
+    mantissa = "".join(str(d) for d in digit_list)
+    prefix = "-" if sign else ""
+    return f"{prefix}{mantissa}e{exponent}"
+
+
+def _canonicalize_parsed_json(value: Any) -> Any:
+    """Convert strictly parsed JSON (with Decimal floats) into a collision-free AST."""
+    if value is None:
+        return ["null"]
+    if isinstance(value, bool):
+        return ["bool", value]
+    if isinstance(value, int):
+        return ["int", str(value)]
+    if isinstance(value, Decimal):
+        return ["float", _canonical_decimal_string(value)]
+    if isinstance(value, str):
+        return ["str", value]
+    if isinstance(value, list):
+        return ["list", [_canonicalize_parsed_json(item) for item in value]]
+    if isinstance(value, dict):
+        return [
+            "dict",
+            [
+                [str(k), _canonicalize_parsed_json(v)]
+                for k, v in sorted(value.items(), key=lambda kv: str(kv[0]))
+            ],
+        ]
+    return ["other", str(value)]
+
+
 def _maybe_json(value: Any) -> Any:
     if isinstance(value, str):
         try:
-            return json.loads(value)
+            return _loads_strict_json(value)
         except (TypeError, ValueError):
             return value
     return value
@@ -163,16 +222,20 @@ def _normalize_optional_session_id(value: Any) -> str | None:
 def _canonical_io_field(
     attrs: Mapping[str, Any], attr_key: str | None
 ) -> dict[str, Any]:
-    """Canonicalize an I/O attribute preserving field presence and JSON typing."""
+    """Canonicalize an I/O attribute preserving field presence, precision, and JSON typing."""
     if attr_key is None or attr_key not in attrs or attrs[attr_key] is None:
         return {"present": False}
     raw = attrs[attr_key]
     if isinstance(raw, str):
         try:
-            parsed = json.loads(raw)
+            parsed = _loads_strict_json(raw)
         except (TypeError, ValueError):
             return {"present": True, "kind": "string", "value": raw}
-        return {"present": True, "kind": "json", "value": parsed}
+        return {
+            "present": True,
+            "kind": "json",
+            "value": _canonicalize_parsed_json(parsed),
+        }
     return {"present": True, "kind": "value", "value": raw}
 
 
@@ -285,10 +348,16 @@ def _extract_provenance(
 
 
 def _sanitize_json_value(value: Any) -> Any:
-    if value is None or isinstance(value, (bool, int, float, str)):
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        if math.isnan(value):
+            return {"$aivision_nonfinite_float": "NaN"}
+        if math.isinf(value):
+            return {"$aivision_nonfinite_float": "Infinity" if value > 0 else "-Infinity"}
         return value
     if isinstance(value, Decimal):
-        return format(value.normalize(), "f")
+        return {"$aivision_decimal": _canonical_decimal_string(value)}
     if isinstance(value, Mapping):
         return {str(k): _sanitize_json_value(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
