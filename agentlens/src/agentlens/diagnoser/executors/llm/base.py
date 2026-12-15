@@ -21,6 +21,7 @@ from agentlens.infra.llm_judge import JudgeUnavailable, LLMJudge
 from agentlens.infra.llm_judge.attempts import AttemptAuditError, AttemptHooks, AttemptRefused
 from agentlens.service.datasource.projection import Projection
 from agentlens.service.datasource.projection.expressions import (
+    FanOutResult,
     iter_template_expressions,
     replace_template_expressions,
 )
@@ -64,6 +65,15 @@ def _extract_var_names(prompt: str) -> set[str]:
 def _resolve_llm_inputs(trace: Trace, var_names: set[str]) -> dict[str, Any]:
     """Resolve the registered semantic or raw CUSTOM inputs without a history window."""
     return resolve_prompt_vars(trace, var_names)
+
+
+def _has_attribution_input(value: Any) -> bool:
+    # An explicit empty list (e.g. no tool actions) can itself be evidence.
+    if isinstance(value, FanOutResult):
+        return any(_has_attribution_input(item) for item in value)
+    if isinstance(value, str):
+        return bool(value.strip())
+    return value is not None
 
 
 def _valid_attribution_text(value: Any) -> bool:
@@ -273,8 +283,7 @@ class LlmMetricExecutor(Executor):
                     "source_meta",
                 }:
                     raise ValueError("Attribution requires a supported Trace path")
-                value = inputs.get(variable)
-                if value is None or (isinstance(value, str) and not value.strip()):
+                if not _has_attribution_input(inputs.get(variable)):
                     raise ValueError("Attribution requires unavailable Trace inputs")
             findings = [
                 {"name": item.name, "reason": item.reason, "evidence": item.evidence}

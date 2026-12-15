@@ -358,7 +358,16 @@ def test_raw_system_prompt_survives_failed_projection(placeholder):
     assert outcome["status"] == "invalid_input"
 
 
-@pytest.mark.parametrize("placeholder", ["{{agent_output}}", "{{final_output}}"])
+@pytest.mark.parametrize(
+    "placeholder",
+    [
+        "{{agent_output}}",
+        "{{final_output}}",
+        "{{steps[0].output}}",
+        "{{steps[*].output}}",
+        "{{steps.output}}",
+    ],
+)
 @pytest.mark.parametrize("has_answer", [False, True])
 def test_attribution_requires_an_answer_even_when_projection_succeeds(placeholder, has_answer):
     from agentlens.diagnoser.executors.rule.custom.trial import project_trial_input
@@ -377,6 +386,45 @@ def test_attribution_requires_an_answer_even_when_projection_succeeds(placeholde
         assert len(calls) == 1
         assert outcome["status"] == "invalid_input"
         assert outcome["classification"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    "output,expected",
+    [(None, None), (" \t ", None), ("reply", '["reply"]'), (0, "[0]"), (False, "[false]")],
+)
+def test_attribution_requires_one_usable_step_output(output, expected):
+    calls, outcome = _run_attribution(
+        _trace(steps=[{"output": None}, {"output": output}]),
+        classification_system_prompt="Read {{steps[*].output}}",
+        classification_user_prompt="Classify {{trace_id}}!",
+    )
+    if expected is None:
+        assert len(calls) == 1
+        assert outcome["status"] == "invalid_input"
+    else:
+        assert len(calls) == 2
+        assert calls[1].kwargs["system_prompt"] == f"Read {expected}"
+        assert outcome["status"] == "succeeded"
+
+
+def test_attribution_ignores_outputs_outside_the_selection():
+    calls, outcome = _run_attribution(
+        _trace(steps=[{"name": "first"}, {"name": "second", "output": "reply"}]),
+        prompt="Review {{steps[node:first].output}}!",
+        classification_user_prompt="Read {{steps[node:first].output}}!",
+    )
+    assert len(calls) == 1
+    assert calls[0].args[0].startswith("Review []!")
+    assert outcome["status"] == "invalid_input"
+
+
+def test_attribution_accepts_explicit_empty_collections():
+    calls, outcome = _run_attribution(
+        _trace(tool_actions=[], steps=[{"output": []}]),
+        classification_user_prompt="Read {{tool_actions}} and {{steps[0].output}}!",
+    )
+    assert outcome["status"] == "succeeded"
+    assert calls[1].args[0].startswith("Read [] and []!")
 
 
 def test_attribution_rejects_blank_system_input():

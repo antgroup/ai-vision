@@ -224,8 +224,12 @@ def resolve(data: Any, segments: list[dict]) -> Any:
     return resolve(val, rest)
 
 
-def _flatten(results: list) -> list | Any:
-    flat = []
+class FanOutResult(list[Any]):
+    """Match results that render as a list but are distinct from a source list."""
+
+
+def _flatten(results: list) -> FanOutResult:
+    flat = FanOutResult()
     for r in results:
         if isinstance(r, list):
             flat.extend(r)
