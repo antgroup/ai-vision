@@ -318,7 +318,7 @@ def build_execution_snapshot(
         executor_revision = COPIED_RULE_EXECUTOR_REVISION
     if any(
         d.mode == DiagnoserMode.LLM and _uses_custom_prompt_options(d.spec)
-        for d in diagnosers
+        for d in by_uuid.values()
         if d.uuid in job.diagnoser_uuids
     ):
         executor_revision = CUSTOM_PROMPT_REVISION

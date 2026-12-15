@@ -53,10 +53,44 @@ def test_custom_prompt_configuration_round_trip(cleanup_client):
     for changes in (
         {"logprobs": "on"},
         {"classification_user_prompt": " "},
+        {"classification_user_prompt": "{{invalid_variable}}"},
+        {"classification_system_prompt": "{{invalid_variable}}"},
         {"system_prompt": 123},
     ):
         assert client.patch(url, json={"spec": {**spec, **changes}}).status_code in (400, 422)
         assert client.get(url).json()["spec"] == spec
+
+
+def test_disabling_attribution_drops_hidden_prompts_on_create_and_update(cleanup_client):
+    client, _ = cleanup_client
+    primary = {"prompt": "Review {{trace_id}}", "metrics": [{"name": "quality"}]}
+    disabled = {
+        **primary,
+        "classification_enabled": False,
+        "classification_user_prompt": "{{invalid_variable}}",
+        "classification_system_prompt": "Draft",
+    }
+    response = client.post(
+        "/api/v1/diagnoser",
+        json={
+            "space_uuid": "space",
+            "agent_uuid": "agent",
+            "name": "Quality",
+            "type": "custom",
+            "mode": "llm",
+            "spec": disabled,
+        },
+    )
+    assert response.status_code == 201, response.text
+    saved = response.json()["spec"]
+    assert saved["classification_enabled"] is False
+    assert "classification_user_prompt" not in saved
+    assert "classification_system_prompt" not in saved
+    url = "/api/v1/diagnoser/" + response.json()["uuid"]
+    enabled = {**primary, "classification_enabled": True, "classification_user_prompt": "Classify"}
+    assert client.patch(url, json={"spec": enabled}).status_code == 200
+    assert client.patch(url, json={"spec": disabled}).status_code == 200
+    assert client.get(url).json()["spec"] == saved
 
 
 def test_retired_sync_api_is_removed_without_provisioning(cleanup_client):

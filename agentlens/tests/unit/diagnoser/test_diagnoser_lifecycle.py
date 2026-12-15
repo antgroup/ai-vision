@@ -135,6 +135,19 @@ def test_previous_abi_history_is_readable_without_execution_fall_forward():
     assert old == before
 
 
+def test_missing_diagnoser_at_snapshot_time_is_a_binding_error():
+    from types import SimpleNamespace
+
+    from agentlens.service.execution_snapshot import snapshot_from_tables
+
+    job, dataset = task_inputs(existing())
+    datasets = SimpleNamespace(get_by_uuid_for_update=lambda _: dataset)
+    diagnosers = SimpleNamespace(get_by_uuid_for_update=lambda _: None)
+
+    with pytest.raises(Validation, match="Task diagnoser binding is unavailable"):
+        snapshot_from_tables(job, datasets, diagnosers, model_connections=None)
+
+
 def test_trigger_locks_shared_definitions_and_models_consistently_preserving_binding_order():
     from types import SimpleNamespace
 

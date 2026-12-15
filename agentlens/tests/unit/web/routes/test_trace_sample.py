@@ -127,7 +127,10 @@ def test_sample_loads_an_explicit_trace_id_with_the_same_custom_input_contract(
     assert body["samples"][0]["test_input"]["spans"] == rows
 
 
-def test_source_type_matches_formal_execution_in_primary_and_attribution_prompts(monkeypatch):
+@pytest.mark.parametrize("attribution", [True, False])
+def test_source_type_matches_formal_execution_in_primary_and_attribution_prompts(
+    monkeypatch, attribution
+):
     from types import SimpleNamespace
 
     from fastapi import FastAPI
@@ -182,17 +185,22 @@ def test_source_type_matches_formal_execution_in_primary_and_attribution_prompts
         "metrics": [{"name": "quality"}],
         "prompt": "Review {{source_type}}",
         "system_prompt": "Judge {{source_type}}",
-        "classification_enabled": True,
+        "classification_enabled": attribution,
         "classification_user_prompt": "Classify {{source_type}}",
         "classification_system_prompt": "Attribute {{source_type}}",
         "model_connection_uuid": "model",
     }
+    if not attribution:
+        spec["classification_system_prompt"] = "{{invalid_variable}}"
+        spec["classification_user_prompt"] = "{{invalid_variable}}"
     formal = LlmCustomExecutor(spec, judge=Judge())
     try:
         formal.evaluate(Trace("sample", "other", rows, source_type=DatasetType.SIGNOZ))
     finally:
         formal.close()
-    expected = [("Judge signoz", "Review signoz"), ("Attribute signoz", "Classify signoz")]
+    expected = [("Judge signoz", "Review signoz")]
+    if attribution:
+        expected.append(("Attribute signoz", "Classify signoz"))
     assert prompts == expected
     prompts.clear()
     response = client.post(

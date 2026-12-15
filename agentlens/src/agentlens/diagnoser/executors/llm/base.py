@@ -245,14 +245,15 @@ class LlmMetricExecutor(Executor):
         bad = [item for item in metrics if item.verdict.value == "bad"]
         if not bad:
             return
-        system = self.spec.get("classification_system_prompt") or ""
-        user = self.spec["classification_user_prompt"]
         entries = []
         code = "invalid_response"
         try:
-            inputs = _resolve_llm_inputs(
-                trace, _extract_var_names(system) | _extract_var_names(user)
-            )
+            system = self.spec.get("classification_system_prompt") or ""
+            user = self.spec["classification_user_prompt"]
+            variables = _extract_var_names(system) | _extract_var_names(user)
+            inputs = _resolve_llm_inputs(trace, variables)
+            if variables - inputs.keys():
+                raise ValueError("Attribution requires unavailable Trace inputs")
             findings = [
                 {"name": item.name, "reason": item.reason, "evidence": item.evidence}
                 for item in bad
@@ -276,8 +277,10 @@ class LlmMetricExecutor(Executor):
         except AttemptRefused:
             code = "budget_exhausted"
         except JudgeUnavailable as exc:
-            evidence.setdefault("judge_requests", []).extend(getattr(exc, "observations", []))
-            code = "judge_unavailable"
+            observations = getattr(exc, "observations", [])
+            evidence.setdefault("judge_requests", []).extend(observations)
+            if not observations or observations[-1].get("failure_kind") != "unparseable_response":
+                code = "judge_unavailable"
         except (ValueError, TypeError, KeyError, ExecutorFailure):
             code = "invalid_input"
         outcomes = {}

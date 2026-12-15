@@ -196,6 +196,37 @@ test("new LLM diagnosers retain the default quality metric and unit weight", () 
   assert.equal(spec.runtime_type, "codex")
   assert.equal(spec.scenario, "coding")
   assert.equal(Object.hasOwn(spec, "model_connection_uuid"), false)
+  assert.equal(Object.hasOwn(spec, "classification_system_prompt"), false)
+  assert.equal(Object.hasOwn(spec, "classification_user_prompt"), false)
+})
+
+test("disabling saved attribution removes both prompts from the update", () => {
+  const original = {
+    prompt: "Review {{trace_id}}",
+    metrics,
+    classification_enabled: true,
+    classification_system_prompt: "Instructions",
+    classification_user_prompt: "Classify {{trace_id}}",
+  }
+  const modal = modalPayload({
+    uuid: "judge",
+    name: "Code quality",
+    description: "",
+    spec: original,
+  })
+  const toggle = uiElements(modal.render(), "input").find(
+    (node) => node.props.role === "switch"
+  )
+  assert.ok(toggle)
+  ;(toggle.props.onChange as (event: { target: { checked: boolean } }) => void)(
+    { target: { checked: false } }
+  )
+  modal.render()
+  const { spec } = modal.save()
+  assert.equal(spec.classification_enabled, false)
+  assert.equal(Object.hasOwn(spec, "classification_system_prompt"), false)
+  assert.equal(Object.hasOwn(spec, "classification_user_prompt"), false)
+  assert.equal(original.classification_user_prompt, "Classify {{trace_id}}")
 })
 
 test("removing an LLM model binding leaves the existing scoring definition intact", () => {
@@ -985,6 +1016,33 @@ async function llmTrialDOM() {
     },
   }
 }
+
+test("Trial excludes disabled attribution drafts and restores them on re-enable", async () => {
+  const page = await llmTrialDOM()
+  try {
+    const toggle = page.dom.window.document.querySelector<HTMLInputElement>(
+      'input[role="switch"]'
+    )
+    assert.ok(toggle)
+    await React.act(async () => toggle.click())
+    await page.change("textarea[required]", "Classify {{invalid_variable}}")
+    await React.act(async () => toggle.click())
+    await page.run()
+    const { spec } = page.calls[0].payload
+    assert.equal(spec.classification_enabled, undefined)
+    assert.equal(Object.hasOwn(spec, "classification_user_prompt"), false)
+    assert.equal(Object.hasOwn(spec, "classification_system_prompt"), false)
+    await React.act(async () => toggle.click())
+    await page.run()
+    assert.equal(page.calls[1].payload.spec.classification_enabled, true)
+    assert.equal(
+      page.calls[1].payload.spec.classification_user_prompt,
+      "Classify {{invalid_variable}}"
+    )
+  } finally {
+    await page.close()
+  }
+})
 
 test("LLM Trial keeps late Trace A results out of Trace B and preserves the newer pending request", async () => {
   const page = await llmTrialDOM()

@@ -164,8 +164,14 @@ Custom LLM create, update and Trial accept the same prompt options:
 | `classification_system_prompt` | Optional system template for attribution. |
 | `logprobs` | Optional boolean or null. Request verdict-token probability from a compatible provider. |
 
+When attribution is disabled, create and update discard both attribution templates and Trial
+ignores them. Re-enabling attribution requires a user prompt.
+
 Attribution returns per-metric `status`, `classification` and `classification_reason` under
 `execution.evidence.classification.metrics`. The original metric evidence remains unchanged.
+Missing required Trace inputs produce `invalid_input` without an attribution request.
+Malformed model output produces `invalid_response`. Transport and HTTP errors produce
+`judge_unavailable`.
 
 **请求体**：
 

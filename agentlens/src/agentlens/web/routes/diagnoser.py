@@ -146,14 +146,18 @@ def _validate_custom_llm_spec(spec: dict, runtime_type: str = "other") -> dict:
     if not isinstance(spec["prompt"], str):
         raise Validation("prompt must be text")
     _validate_prompt_vars(spec["prompt"], runtime_type)
+    if "classification_enabled" in spec and not isinstance(spec["classification_enabled"], bool):
+        raise Validation("classification_enabled must be boolean")
+    normalized = dict(spec)
+    if not normalized.get("classification_enabled"):
+        normalized.pop("classification_system_prompt", None)
+        normalized.pop("classification_user_prompt", None)
     for key in ("system_prompt", "classification_system_prompt", "classification_user_prompt"):
-        template = spec.get(key)
+        template = normalized.get(key)
         if template is not None:
             if not isinstance(template, str):
                 raise Validation(f"{key} must be text")
             _validate_prompt_vars(template, runtime_type)
-    if "classification_enabled" in spec and not isinstance(spec["classification_enabled"], bool):
-        raise Validation("classification_enabled must be boolean")
     if (
         spec.get("classification_enabled")
         and not (spec.get("classification_user_prompt") or "").strip()
@@ -161,7 +165,6 @@ def _validate_custom_llm_spec(spec: dict, runtime_type: str = "other") -> dict:
         raise Validation("Attribution requires a user prompt")
     if spec.get("logprobs") is not None and not isinstance(spec["logprobs"], bool):
         raise Validation("logprobs must be boolean or null")
-    normalized = dict(spec)
     _validate_image_vars(normalized, runtime_type)
     return normalized
 

@@ -417,6 +417,29 @@ def test_strips_think_block():
     assert out["metrics"][0]["reason"] == "未达成"
 
 
+@pytest.mark.parametrize(
+    "wrapper",
+    [
+        "```json\n%s\n```",
+        '<think>{"classifications": []}</think>\n%s',
+    ],
+)
+def test_attribution_reads_the_final_classifications(wrapper):
+    items = [{"name": "quality", "classification": "missing", "classification_reason": "gap"}]
+    content = wrapper % json.dumps({"classifications": items})
+    judge = _judge(lambda _: _chat(content), enable_thinking=True)
+
+    assert judge.judge("classify", attribution=True) == {"classifications": items}
+
+
+def test_attribution_rejects_a_diagnosis_after_a_think_block():
+    content = '<think>{"classifications": []}</think>\n{"metrics": []}'
+    judge = _judge(lambda _: _chat(content), enable_thinking=True)
+
+    with pytest.raises(JudgeUnavailable):
+        judge.judge("classify", attribution=True)
+
+
 def test_accepts_content_parts():
     j = _judge(
         lambda req: httpx.Response(

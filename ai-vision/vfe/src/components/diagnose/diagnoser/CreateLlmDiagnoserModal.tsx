@@ -369,32 +369,40 @@ export function CreateLlmDiagnoserModal({
       ? {}
       : { [key]: value }
 
-  const buildSpec = () => ({
-    ...buildLlmDiagnoserSpec({
-      existingSpec: editing?.spec,
-      prompt,
-      runtimeType,
-      category,
-      scenario:
-        scenarioSel === NEW_SCENARIO ? customScenario.trim() : scenarioSel,
-      modelConnectionUuid,
-    }),
-    ...(editedMetrics
-      ? {
-          metrics: editedMetrics.map((metric) => ({
-            name: metric.name.trim(),
-            desc: metric.desc.trim(),
-          })),
-        }
-      : {}),
-    ...option("system_prompt", systemPrompt, ""),
-    ...option("classification_enabled", attribution, false),
-    ...option("classification_system_prompt", attributionSystem, ""),
-    ...option("classification_user_prompt", attributionUser, ""),
-    ...option("enable_thinking", optionalBoolean(thinking), false),
-    ...option("logprobs", optionalBoolean(logprobs), null),
-    ...option("temperature", Number(temperature), 0),
-  })
+  const buildSpec = () => {
+    const spec: Record<string, unknown> = {
+      ...buildLlmDiagnoserSpec({
+        existingSpec: editing?.spec,
+        prompt,
+        runtimeType,
+        category,
+        scenario:
+          scenarioSel === NEW_SCENARIO ? customScenario.trim() : scenarioSel,
+        modelConnectionUuid,
+      }),
+      ...(editedMetrics
+        ? {
+            metrics: editedMetrics.map((metric) => ({
+              name: metric.name.trim(),
+              desc: metric.desc.trim(),
+            })),
+          }
+        : {}),
+      ...option("system_prompt", systemPrompt, ""),
+      ...option("classification_enabled", attribution, false),
+      ...option("classification_system_prompt", attributionSystem, ""),
+      ...option("classification_user_prompt", attributionUser, ""),
+      ...option("enable_thinking", optionalBoolean(thinking), false),
+      ...option("logprobs", optionalBoolean(logprobs), null),
+      ...option("temperature", Number(temperature), 0),
+    }
+    // Editing starts from the saved spec. Keep disabled drafts only in the form.
+    if (!attribution) {
+      delete spec.classification_system_prompt
+      delete spec.classification_user_prompt
+    }
+    return spec
+  }
 
   const trialFingerprint = JSON.stringify([
     open,

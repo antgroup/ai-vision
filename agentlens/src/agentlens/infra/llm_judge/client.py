@@ -117,25 +117,21 @@ def _probe_response_error(
     return ModelConnectionTestError.UNAVAILABLE
 
 
-def _extract_json(text: str) -> dict[str, Any] | None:
-    """从模型输出提取包含 metrics 的完整 JSON 对象。
+def _extract_json(text: str, *, list_key: str = "metrics") -> dict[str, Any] | None:
+    """从模型输出提取包含指定列表字段的完整 JSON 对象。
 
     不用正则截取 ``{...}``，否则带 evidence 等嵌套对象的合法 JSON 会被截断。
     """
     cleaned = _THINK_RE.sub("", text).strip()
     decoder = json.JSONDecoder()
-    objects: list[dict[str, Any]] = []
     for index, char in enumerate(cleaned):
         if char != "{":
             continue
         try:
-            value, _ = decoder.raw_decode(cleaned[index:])
+            value, _ = decoder.raw_decode(cleaned, index)
         except (json.JSONDecodeError, ValueError, UnicodeError, RecursionError):
             continue
-        if isinstance(value, dict):
-            objects.append(value)
-    for value in objects:
-        if isinstance(value.get("metrics"), list):
+        if isinstance(value, dict) and isinstance(value.get(list_key), list):
             return value
     return None
 
@@ -379,7 +375,9 @@ class LLMJudge:
             messages = [
                 {
                     "role": "system",
-                    "content": system_prompt or "Classify the supplied diagnostic findings.",
+                    "content": system_prompt
+                    if system_prompt and system_prompt.strip()
+                    else "Classify the supplied diagnostic findings.",
                 },
                 {"role": "user", "content": prompt},
             ]
@@ -599,10 +597,10 @@ class LLMJudge:
     def _parse_attribution(self, resp: httpx.Response) -> dict | None:
         try:
             content = _content_as_text(resp.json()["choices"][0]["message"]["content"])
-            data = json.loads(content or "")
         except (IndexError, KeyError, TypeError, ValueError, RecursionError):
             return None
-        if not isinstance(data, dict) or not isinstance(data.get("classifications"), list):
+        data = _extract_json(content or "", list_key="classifications")
+        if data is None:
             return None
         return {"classifications": data["classifications"]}
 

@@ -236,7 +236,65 @@ def test_metric_definitions_require_object_items():
 
 
 @pytest.mark.parametrize(
-    "verdict,secondary", [("good", None), ("bad", "ok"), ("bad", "error"), ("bad", "no_budget")]
+    "projection_failed,system,user,expected_input",
+    [
+        (True, "", "Read {{agent_output}}", None),
+        (True, "Read {{agent_output}}", "Use {{trace_id}}", None),
+        (False, "", "Read {{agent_output}}", "Read final reply"),
+        (True, "", "Use {{trace_id}}", "Use trace-1"),
+    ],
+)
+def test_attribution_requires_only_its_own_referenced_inputs(
+    projection_failed, system, user, expected_input
+):
+    from unittest.mock import Mock
+
+    from agentlens.diagnoser.base import execute_with_applicability
+
+    trace = _trace(agent_output="final reply")
+    if projection_failed:
+        trace = trace.with_projection(None, error="invalid serialized messages")
+    spec = {
+        "prompt": "Review {{trace_id}}",
+        "metrics": [{"name": "quality"}],
+        "classification_enabled": True,
+        "classification_system_prompt": system,
+        "classification_user_prompt": user,
+    }
+    metric = {"name": "quality", "verdict": "bad", "reason": "gap", "evidence": {"item": 1}}
+    cause = {"name": "quality", "classification": "missing", "classification_reason": "item 1"}
+    judge = Mock()
+    judge.judge.side_effect = [{"metrics": [metric]}, {"classifications": [cause]}]
+    result = execute_with_applicability(LlmCustomExecutor(spec, judge=judge), trace)
+
+    assert result.verdict is Verdict.BAD
+    assert result.metrics[0].reason == "gap"
+    assert result.metrics[0].evidence == {"item": 1}
+    outcome = result.execution.evidence["classification"]["metrics"]["quality"]
+    if expected_input is None:
+        assert judge.judge.call_count == 1
+        assert outcome == {
+            "status": "invalid_input",
+            "classification": "unknown",
+            "classification_reason": None,
+        }
+    else:
+        assert judge.judge.call_count == 2
+        assert judge.judge.call_args.args[0].startswith(expected_input)
+        assert outcome["status"] == "succeeded"
+        assert outcome["classification"] == "missing"
+
+
+@pytest.mark.parametrize(
+    "verdict,secondary",
+    [
+        ("good", None),
+        ("bad", "ok"),
+        ("bad", "error"),
+        ("bad", "malformed"),
+        ("bad", "missing_key"),
+        ("bad", "no_budget"),
+    ],
 )
 def test_custom_prompt_transport_and_optional_attribution(verdict, secondary):
     import json
@@ -252,6 +310,7 @@ def test_custom_prompt_transport_and_optional_attribution(verdict, secondary):
         "prompt": "Read {{trace_id}}",
         "classification_enabled": True,
         "classification_user_prompt": "Categorize {{trace_id}}",
+        "classification_system_prompt": "   ",
         "metrics": [{"name": "quality"}],
         "logprobs": True,
     }
@@ -287,6 +346,9 @@ def test_custom_prompt_transport_and_optional_attribution(verdict, secondary):
             )
         if secondary == "error":
             return httpx.Response(503)
+        if secondary in ("malformed", "missing_key"):
+            content = "{broken" if secondary == "malformed" else '{"metrics":[]}'
+            return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
         assert secondary == "ok"
         content = json.dumps(
             {
@@ -319,7 +381,7 @@ def test_custom_prompt_transport_and_optional_attribution(verdict, secondary):
     assert requests[0]["messages"][0]["content"].startswith("Review trace-1")
     assert requests[0]["logprobs"] is True
     assert result.execution.evidence["label_probability"]["value"] == pytest.approx(math.exp(-0.5))
-    assert len(requests) == (2 if secondary in ("ok", "error") else 1)
+    assert len(requests) == (1 if secondary in (None, "no_budget") else 2)
     assert result.metrics[0].evidence == primary
     if verdict == "good":
         assert "classification" not in result.execution.evidence
@@ -328,6 +390,8 @@ def test_custom_prompt_transport_and_optional_attribution(verdict, secondary):
             "status": {
                 "ok": "succeeded",
                 "error": "judge_unavailable",
+                "malformed": "invalid_response",
+                "missing_key": "invalid_response",
                 "no_budget": "budget_exhausted",
             }[secondary],
             "classification": "content" if secondary == "ok" else "unknown",
@@ -335,5 +399,6 @@ def test_custom_prompt_transport_and_optional_attribution(verdict, secondary):
         }
         assert result.metrics[0].reason == "finding"
         if len(requests) == 2:
+            assert requests[1]["messages"][0]["content"].strip()
             assert "Categorize trace-1" in requests[1]["messages"][1]["content"]
             assert "logprobs" not in requests[1]
