@@ -67,7 +67,7 @@ Keep each PR focused on one clear problem. Do not include unrelated refactoring,
 
 ### Track RFCs and delivery milestones
 
-Keep one umbrella GitHub issue per RFC. Reuse its existing issue instead of opening a second tracker. Record the proposal, decisions, and overall scope there, and link the RFC document if it lives separately. For an RFC that ships in stages, create a separate feature issue for each independently deliverable slice and add it to the RFC as a GitHub sub-issue. Give each feature its own scope, acceptance criteria, and target milestone once scheduled. Leave the RFC parent unmilestoned when delivery spans releases, and keep it open while any agreed scope remains. An RFC is not required for routine fixes or documentation changes.
+Keep one umbrella GitHub issue per RFC. Reuse its existing issue instead of opening a second tracker. Record the proposal, decisions, and overall scope there, and link the RFC document if it lives separately. For an RFC that ships in stages, create a separate feature issue for each independently deliverable slice and add it to the RFC as a GitHub sub-issue. Give each feature its own scope, acceptance criteria, and target milestone once scheduled. Keep the RFC parent outside release milestones, even if its features ship in a single release. Use the child feature issues to track milestone progress, and keep the parent open while any agreed scope remains. An RFC is not required for routine fixes or documentation changes.
 
 ### Reference or close an issue
 
