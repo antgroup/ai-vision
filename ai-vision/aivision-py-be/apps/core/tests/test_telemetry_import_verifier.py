@@ -832,3 +832,153 @@ class SignozTelemetryImportVerifierTests(SimpleTestCase):
                         space, agent, JOB_KEY_B, built.expectation
                     )
                     self.assertEqual(post.delivery_state, "verified")
+
+    def test_verifier_detects_stale_high_precision_float_and_handles_nan_infinity_and_long_span_names(
+        self,
+    ) -> None:
+        """Both verifier entry points reject stale high-precision floats, accept matching controls, handle NaN/Infinity text, and verify 513-char truncated span names."""
+        space, agent = _make_space_and_agent()
+        assert self.built_missing_usage.normalized_otlp_bytes is not None
+
+        # 1. High-precision float stale output: 9007199254740992.0 stored vs 9007199254740993.0 expected
+        stored_992 = _stamp_detail(
+            self.built_missing_usage.normalized_otlp_bytes, job_key_id=JOB_KEY_B
+        )
+        stored_992["spans"][0]["attributes"]["langfuse.observation.output"] = (
+            '{"total":9007199254740992.0}'
+        )
+        stored_992["spans"][0]["attributes"].pop("gen_ai.output.messages", None)
+
+        expected_993 = copy.deepcopy(stored_992)
+        expected_993["spans"][0]["attributes"]["langfuse.observation.output"] = (
+            '{"total":9007199254740993.0}'
+        )
+        exp_993 = build_verification_expectation_from_detail(
+            expected_993, project_id=SPACE_UUID
+        )
+
+        verifier_stale = SignozTelemetryImportVerifier(
+            _FakeWindowedProvider({exp_993.mapped_trace_id: stored_992["spans"]})
+        )
+        pre_stale = verifier_stale.check_already_present(space, agent, exp_993)
+        self.assertEqual(pre_stale.delivery_state, "pending")
+        post_stale = verifier_stale.verify_trace(space, agent, JOB_KEY_B, exp_993)
+        self.assertEqual(post_stale.delivery_state, "verify_mismatch")
+        self.assertEqual(post_stale.error_category, "value_mismatch_with_job_key")
+
+        # Matching-value control (equivalent JSON float with formatting/trailing-zero diff)
+        expected_992_ctrl = copy.deepcopy(stored_992)
+        expected_992_ctrl["spans"][0]["attributes"]["langfuse.observation.output"] = (
+            '{ "total" : 9007199254740992.00 }'
+        )
+        exp_992_ctrl = build_verification_expectation_from_detail(
+            expected_992_ctrl, project_id=SPACE_UUID
+        )
+        pre_ctrl = verifier_stale.check_already_present(space, agent, exp_992_ctrl)
+        self.assertEqual(pre_ctrl.delivery_state, "already_present")
+        post_ctrl = verifier_stale.verify_trace(space, agent, JOB_KEY_B, exp_992_ctrl)
+        self.assertEqual(post_ctrl.delivery_state, "verified")
+
+        # 2. Plain text NaN and Infinity freeze cleanly and verify/reject accurately at both entry points
+        stored_nan = copy.deepcopy(stored_992)
+        stored_nan["spans"][0]["attributes"]["langfuse.observation.output"] = "NaN"
+        exp_nan = build_verification_expectation_from_detail(
+            stored_nan, project_id=SPACE_UUID
+        )
+        expected_inf = copy.deepcopy(stored_992)
+        expected_inf["spans"][0]["attributes"]["langfuse.observation.output"] = "Infinity"
+        exp_inf = build_verification_expectation_from_detail(
+            expected_inf, project_id=SPACE_UUID
+        )
+
+        verifier_nan = SignozTelemetryImportVerifier(
+            _FakeWindowedProvider({exp_nan.mapped_trace_id: stored_nan["spans"]})
+        )
+        self.assertEqual(
+            verifier_nan.check_already_present(space, agent, exp_nan).delivery_state,
+            "already_present",
+        )
+        self.assertEqual(
+            verifier_nan.verify_trace(space, agent, JOB_KEY_B, exp_nan).delivery_state,
+            "verified",
+        )
+        self.assertEqual(
+            verifier_nan.check_already_present(space, agent, exp_inf).delivery_state,
+            "pending",
+        )
+        self.assertEqual(
+            verifier_nan.verify_trace(space, agent, JOB_KEY_B, exp_inf).delivery_state,
+            "verify_mismatch",
+        )
+
+        # 3. 513-char observation name truncated deterministically by adapter verifies cleanly against SigNoz 512-rune mapper
+        alpha, _beta = build_langfuse_v3_sample_dataset()
+        long_trace = copy.deepcopy(alpha.traces[0])
+        long_trace["id"] = "trace-long-name-513"
+        long_obs = copy.deepcopy(
+            [o for o in alpha.observations if o["traceId"] == alpha.traces[0]["id"]][0]
+        )
+        long_obs["id"] = "obs-long-name-513"
+        long_obs["traceId"] = "trace-long-name-513"
+        long_obs["name"] = "x" * 512 + "Y"
+        alpha.traces.append(long_trace)
+        alpha.observations.append(long_obs)
+
+        with LocalLangfuseV3Server([alpha]) as server:
+            adapter = LangfuseImportAdapter()
+            ctx = AdapterContext(
+                source_type="langfuse",
+                source_host=server.base_url,
+                credentials={
+                    "host": server.base_url,
+                    "public_key": alpha.public_key,
+                    "secret_key": alpha.secret_key,
+                },
+                source_config={},
+                http_client=create_source_http_client(
+                    "langfuse", allowed_hosts=["http://127.0.0.1"]
+                ),
+                rate_limit_rps=1000.0,
+                window_from=PRIMARY_WINDOW_FROM,
+                window_to=PRIMARY_WINDOW_TO,
+                build_version="0.8.0-test",
+                project_id=SPACE_UUID,
+            )
+            mapper = TelemetryIdMapper(
+                SourceNamespace(
+                    source_type="langfuse",
+                    canonical_source_origin=canonicalize_source_origin(server.base_url),
+                    source_project_id=alpha.project_id,
+                    target_agent_uuid=DEFAULT_AGENT_UUID,
+                )
+            )
+            built_long = adapter.fetch_and_build_trace(
+                ctx,
+                "trace-long-name-513",
+                (PRIMARY_WINDOW_FROM, PRIMARY_WINDOW_TO),
+                mapper,
+            )
+            assert built_long.normalized_otlp_bytes is not None
+            assert built_long.expectation is not None
+            self.assertEqual(built_long.anomalies.get("span_name_truncated"), 1)
+
+            stored_long = _stamp_detail(
+                built_long.normalized_otlp_bytes, job_key_id=JOB_KEY_B
+            )
+            for span in stored_long["spans"]:
+                span["name"] = span["name"][:512]
+            verifier_long = SignozTelemetryImportVerifier(
+                _FakeWindowedProvider({built_long.mapped_trace_id: stored_long["spans"]})
+            )
+            self.assertEqual(
+                verifier_long.check_already_present(
+                    space, agent, built_long.expectation
+                ).delivery_state,
+                "already_present",
+            )
+            self.assertEqual(
+                verifier_long.verify_trace(
+                    space, agent, JOB_KEY_B, built_long.expectation
+                ).delivery_state,
+                "verified",
+            )

@@ -165,6 +165,7 @@ class TraceDeliveryState:
     evidence_gap: str | None = None
     verified_at: datetime | None = None
     accepted_parts: set[int] = field(default_factory=set)
+    dispatched_parts: set[int] = field(default_factory=set)
     anomalies: dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -174,6 +175,22 @@ class TraceDeliveryState:
             self.part_span_ids = (tuple(self.expectation.expected_span_ids),)
         else:
             self.part_span_ids = tuple(tuple(part) for part in self.part_span_ids)
+        valid_part_count = len(self.part_span_ids)
+        for part_idx in self.accepted_parts | self.dispatched_parts:
+            if (
+                isinstance(part_idx, bool)
+                or not isinstance(part_idx, int)
+                or not (0 <= part_idx < valid_part_count)
+            ):
+                raise ValueError(
+                    f"Part index {part_idx!r} out of bounds for trace with {valid_part_count} part(s)"
+                )
+        self.dispatched_parts.update(self.accepted_parts)
+        if not self.dispatched_parts and (
+            self.delivery_state in {"accepted_unverified", "delivery_uncertain"}
+            or (self.delivery_state == "pending" and self.attempts > 0)
+        ):
+            self.dispatched_parts = set(range(valid_part_count))
 
 
 SendPartsFn = Callable[[TraceDeliveryState, tuple[int, ...]], BatchDeliveryOutcome]
@@ -329,6 +346,8 @@ class DeliveryReconciler:
                     f"Part index {part_idx!r} out of bounds for trace with {valid_part_count} part(s)"
                 )
 
+        state.dispatched_parts.update(parts_for_trace)
+
         if outcome.outcome == "clean_accept":
             state.accepted_parts.update(parts_for_trace)
             all_parts_accepted = len(state.accepted_parts) == valid_part_count
@@ -379,12 +398,49 @@ class DeliveryReconciler:
         return first_eligible + rest
 
     @staticmethod
+    def _has_queued_parts(trace_state: TraceDeliveryState) -> bool:
+        """Return True when at least one part of this trace has never been dispatched."""
+        return len(trace_state.dispatched_parts) < len(trace_state.part_span_ids)
+
+    @staticmethod
     def _is_untouched_pending(trace_state: TraceDeliveryState) -> bool:
         """Return True for a pending trace that has never had any part dispatched."""
         return (
             trace_state.delivery_state == "pending"
             and trace_state.attempts == 0
+            and not trace_state.dispatched_parts
             and not trace_state.accepted_parts
+        )
+
+    @staticmethod
+    def _is_awaiting_queued_parts(trace_state: TraceDeliveryState) -> bool:
+        """Return True for a pending trace whose dispatched parts are clean while other parts remain queued."""
+        return (
+            trace_state.delivery_state == "pending"
+            and DeliveryReconciler._has_queued_parts(trace_state)
+        )
+
+    @staticmethod
+    def _only_queued_parts_missing(
+        trace_state: TraceDeliveryState, result: VerificationResult
+    ) -> bool:
+        """Return True when all dispatched parts match and only never-dispatched parts are absent."""
+        if not DeliveryReconciler._has_queued_parts(trace_state):
+            return False
+        if result.delivery_state != "verify_mismatch":
+            return False
+        if result.unexpected_span_ids or result.stale_span_ids:
+            return False
+        if result.error_category not in {"missing_spans", "trace_absent"}:
+            return False
+        queued_span_ids = {
+            str(sid)
+            for idx, part in enumerate(trace_state.part_span_ids)
+            if idx not in trace_state.dispatched_parts
+            for sid in part
+        }
+        return bool(result.missing_span_ids) and set(result.missing_span_ids).issubset(
+            queued_span_ids
         )
 
     def reconcile_in_flight(self, trace_state: TraceDeliveryState) -> TraceDeliveryState:
@@ -436,6 +492,9 @@ class DeliveryReconciler:
         if self.is_cancelled():
             return self.reconcile_in_flight(trace_state)
 
+        if self._is_awaiting_queued_parts(trace_state):
+            return trace_state
+
         last_result = self._poll_until_settled(trace_state)
         if last_result.delivery_state == "verified":
             self._mark_verified(trace_state, last_result)
@@ -460,13 +519,15 @@ class DeliveryReconciler:
             )
             return trace_state
 
-        # Selective bounded retries: only affected parts, only after a conclusive read.
+        # Selective bounded retries: only affected *dispatched* parts, only after a conclusive read.
         while (
             allow_retry
             and send_parts is not None
             and trace_state.retries_used < self._max_retries
-            and self._is_retryable_result(last_result)
         ):
+            retry_parts = self._retryable_dispatched_parts(trace_state, last_result)
+            if not retry_parts:
+                break
             guard_block = self._run_pre_send_guards(trace_state)
             if guard_block is not None:
                 block_state, block_category = guard_block
@@ -477,10 +538,10 @@ class DeliveryReconciler:
                 trace_state.error_category = block_category
                 return trace_state
 
-            retry_parts = last_result.retryable_part_indices
             retry_outcome = send_parts(trace_state, retry_parts)
             trace_state.retries_used += 1
             trace_state.attempts += 1
+            trace_state.dispatched_parts.update(retry_parts)
             self.stats.retries += 1
             self._record_batch_stats(retry_outcome)
 
@@ -489,6 +550,7 @@ class DeliveryReconciler:
                 trace_state.batch_reason = "clean_accept"
                 trace_state.accepted_parts.update(retry_parts)
             else:
+                trace_state.accepted_parts.difference_update(retry_parts)
                 trace_state.batch_reason = retry_outcome.outcome
 
             if self.is_cancelled():
@@ -538,10 +600,16 @@ class DeliveryReconciler:
             if self.is_cancelled():
                 if state.delivery_state in {"accepted_unverified", "delivery_uncertain"} or (
                     state.delivery_state == "pending"
-                    and (state.attempts > 0 or bool(state.accepted_parts))
+                    and (
+                        state.attempts > 0
+                        or bool(state.dispatched_parts)
+                        or bool(state.accepted_parts)
+                    )
                 ):
                     self.reconcile_in_flight(state)
                     processed.append(state)
+                continue
+            if self._is_awaiting_queued_parts(state):
                 continue
             self.reconcile_trace(state, send_parts=send_parts)
             processed.append(state)
@@ -596,6 +664,8 @@ class DeliveryReconciler:
                     )
                     poll_attempt += 1
             elif result.delivery_state == "verify_mismatch":
+                if self._only_queued_parts_missing(trace_state, result):
+                    return result
                 if (
                     result.unexpected_span_ids
                     or result.error_category in _NON_RETRYABLE_MISMATCH_CATEGORIES
@@ -630,7 +700,12 @@ class DeliveryReconciler:
         return raw * jitter_factor
 
     def _check_dispatch_guards(self) -> tuple[str, str] | None:
-        """Check cancellation, circuit breaker, worker lease, and active target."""
+        """Check cancellation, circuit breaker, worker lease, and active target.
+
+        Enforces cancellation and lease ownership at the send boundary after
+        potentially slow target checks so a stop triggered during a callback
+        can never authorize a send.
+        """
         if self.is_cancelled():
             return ("delivery_uncertain", "cancelled_before_retry")
         if self.circuit_breaker_tripped:
@@ -640,6 +715,8 @@ class DeliveryReconciler:
             )
         if self._check_lease is not None and not self._check_lease():
             return ("delivery_uncertain", "lease_lost")
+        if self.is_cancelled():
+            return ("delivery_uncertain", "cancelled_before_retry")
         if self._check_target_active is not None:
             active = self._check_target_active()
             if isinstance(active, tuple):
@@ -651,6 +728,18 @@ class DeliveryReconciler:
                     )
             elif not active:
                 return ("delivery_uncertain", "target_inactive")
+            # Re-verify cancellation, breaker, and lease after the final slow target check.
+            if self.is_cancelled():
+                return ("delivery_uncertain", "cancelled_before_retry")
+            if self.circuit_breaker_tripped:
+                return (
+                    "delivery_uncertain",
+                    self.pause_reason or "verify_mismatch_circuit_breaker",
+                )
+            if self._check_lease is not None and not self._check_lease():
+                return ("delivery_uncertain", "lease_lost")
+            if self.is_cancelled():
+                return ("delivery_uncertain", "cancelled_before_retry")
         return None
 
     def _run_pre_send_guards(
@@ -699,6 +788,18 @@ class DeliveryReconciler:
         if result.error_category in _NON_RETRYABLE_MISMATCH_CATEGORIES:
             return False
         return bool(result.retryable_part_indices)
+
+    @staticmethod
+    def _retryable_dispatched_parts(
+        trace_state: TraceDeliveryState, result: VerificationResult
+    ) -> tuple[int, ...]:
+        if not DeliveryReconciler._is_retryable_result(result):
+            return ()
+        return tuple(
+            idx
+            for idx in result.retryable_part_indices
+            if idx in trace_state.dispatched_parts
+        )
 
     def _mark_verified(
         self, trace_state: TraceDeliveryState, result: VerificationResult
@@ -761,6 +862,15 @@ class DeliveryReconciler:
                 result,
                 fallback_category=trace_state.batch_reason or "delivery_uncertain",
             )
+            return
+
+        if self._only_queued_parts_missing(trace_state, result):
+            trace_state.delivery_state = "pending"
+            trace_state.accepted_parts.update(trace_state.dispatched_parts)
+            trace_state.observed_start_ns = result.observed_start_ns
+            trace_state.observed_end_ns = result.observed_end_ns
+            trace_state.error_category = None
+            trace_state.evidence_gap = None
             return
 
         all_absent = self._is_all_absent(result, trace_state)

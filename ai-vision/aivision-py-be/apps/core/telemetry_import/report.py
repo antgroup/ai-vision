@@ -65,11 +65,9 @@ _NON_SUCCESS_DELIVERY_STATES = (
 )
 _NON_SUCCESS_DELIVERY_STATES_SET = frozenset(_NON_SUCCESS_DELIVERY_STATES)
 _ACTIVE_JOB_STATES = frozenset(
-    {"draft", "ready", "queued", "running", "pausing", "paused"}
+    {"draft", "ready", "queued", "running", "pausing", "paused", "cancelling"}
 )
-_FAILED_OR_STOPPED_JOB_STATES = frozenset(
-    {"failed", "completed_with_errors", "cancelled"}
-)
+_SUCCESSFUL_TERMINAL_JOB_STATES = frozenset({"completed"})
 _AUDIT_EXPORT_STATES = frozenset({"verified", "already_present"})
 PERSISTED_PRE_DISPATCH_STATES = frozenset({"discovered", "pending_dispatch"})
 
@@ -448,7 +446,7 @@ def list_verified_traces(
     elif (
         already_present_count > 0
         and non_success_count == 0
-        and job.job_state not in _FAILED_OR_STOPPED_JOB_STATES
+        and job.job_state in _SUCCESSFUL_TERMINAL_JOB_STATES
     ):
         status = "unchanged_only"
     else:

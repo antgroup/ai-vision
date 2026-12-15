@@ -1476,11 +1476,19 @@ class TelemetryImportReportAndNavigationTests(SimpleTestCase, _SampleFixtureMixi
         self.assertNotIn(bt2.mapped_trace_id, sent_trace_ids)
         self.assertNotIn(bt2.mapped_trace_id, queried_trace_ids)
 
-        # Control: a previously partially-dispatched trace (pending with attempts > 0 / accepted_parts) IS reconciled
+        # Control: a multipart trace with ONLY part 0 accepted and part 1 still queued
+        # must stay pending without sending queued part 1 as a retry, while a trace
+        # with BOTH parts dispatched retries ONLY the missing part.
         bt_multi = self.built["trace-billing-and-media"]
         assert bt_multi.normalized_otlp_bytes is not None
         assert bt_multi.expectation is not None
         spans_all = bt_multi.expectation.expected_span_ids
+        all_multi_spans = _stamp_detail(
+            bt_multi.normalized_otlp_bytes, job_key_id=JOB_KEY_B
+        )["spans"]
+        part0_spans = [s for s in all_multi_spans if s["span_id"] == spans_all[0]]
+        part1_spans = [s for s in all_multi_spans if s["span_id"] != spans_all[0]]
+
         st_partial = TraceDeliveryState(
             source_trace_id="trace-billing-and-media",
             mapped_trace_id=bt_multi.mapped_trace_id,
@@ -1499,11 +1507,41 @@ class TelemetryImportReportAndNavigationTests(SimpleTestCase, _SampleFixtureMixi
         self.assertEqual(st_partial.delivery_state, "pending")
         self.assertEqual(st_partial.attempts, 1)
         self.assertEqual(st_partial.accepted_parts, {0})
-        provider.upsert_spans(
-            bt_multi.mapped_trace_id,
-            _stamp_detail(bt_multi.normalized_otlp_bytes, job_key_id=JOB_KEY_B)["spans"],
-        )
+        self.assertEqual(st_partial.dispatched_parts, {0})
+        provider.upsert_spans(bt_multi.mapped_trace_id, part0_spans)
         reconciler.reconcile_trace(st_partial, send_parts=_send_parts)
+        self.assertEqual(st_partial.delivery_state, "pending")
+        self.assertEqual(st_partial.retries_used, 0)
+        self.assertNotIn(bt_multi.mapped_trace_id, sent_trace_ids)
+
+        # Now dispatch part 1 as well: only missing part 1 is retried and trace verifies
+        reconciler.record_batch_outcome(
+            BatchDeliveryOutcome(
+                batch_id="b-part1",
+                outcome="clean_accept",
+                trace_ids=(bt_multi.mapped_trace_id,),
+            ),
+            {bt_multi.mapped_trace_id: st_partial},
+            batch_parts={bt_multi.mapped_trace_id: (1,)},
+        )
+        self.assertEqual(st_partial.delivery_state, "accepted_unverified")
+        self.assertEqual(st_partial.dispatched_parts, {0, 1})
+        retried_parts: list[tuple[int, ...]] = []
+
+        def _send_missing_part(
+            state: TraceDeliveryState, parts: tuple[int, ...]
+        ) -> BatchDeliveryOutcome:
+            retried_parts.append(parts)
+            if 1 in parts:
+                provider.upsert_spans(state.mapped_trace_id, part1_spans)
+            return BatchDeliveryOutcome(
+                batch_id="b-retry-part1",
+                outcome="clean_accept",
+                trace_ids=(state.mapped_trace_id,),
+            )
+
+        reconciler.reconcile_trace(st_partial, send_parts=_send_missing_part)
+        self.assertEqual(retried_parts, [(1,)])
         self.assertEqual(st_partial.delivery_state, "verified")
 
     def test_cancellation_and_guard_loss_during_check_expectation_block_retry_send(
@@ -1863,3 +1901,321 @@ class TelemetryImportReportAndNavigationTests(SimpleTestCase, _SampleFixtureMixi
         self.assertEqual([s.source_trace_id for s in processed], ["src-pending-dispatch"])
         self.assertEqual(untouched.delivery_state, "pending")
         self.assertEqual(interrupted.delivery_state, "verified")
+
+    def test_queued_multipart_never_retried_or_counted_as_mismatch_and_uncertain_part_isolated(
+        self,
+    ) -> None:
+        """Queued parts must stay pending with zero retries/mismatches; uncertain dispatched parts retry only themselves."""
+        space, agent = _make_space_and_agent()
+        bt = self.built["trace-billing-and-media"]
+        assert bt.normalized_otlp_bytes is not None
+        assert bt.expectation is not None
+        spans_all = bt.expectation.expected_span_ids
+        self.assertGreaterEqual(len(spans_all), 2)
+
+        def make_multipart_state(idx: int) -> tuple[TraceDeliveryState, list[dict[str, Any]], list[dict[str, Any]]]:
+            detail = _stamp_detail(bt.normalized_otlp_bytes, job_key_id=JOB_KEY_B)
+            fake_tid = f"{idx + 1:032x}"
+            detail["traceId"] = fake_tid
+            for span in detail["spans"]:
+                span["trace_id"] = fake_tid
+            exp = build_verification_expectation_from_detail(detail, project_id=SPACE_UUID)
+            e_spans = exp.expected_span_ids
+            p0 = [s for s in detail["spans"] if s["span_id"] == e_spans[0]]
+            p1 = [s for s in detail["spans"] if s["span_id"] != e_spans[0]]
+            st = TraceDeliveryState(
+                source_trace_id=f"src-queued-{idx}",
+                mapped_trace_id=fake_tid,
+                expectation=exp,
+                part_span_ids=((e_spans[0],), e_spans[1:]),
+            )
+            return st, p0, p1
+
+        # 1. With zero settling time & a sender: 1 trace with only part 0 accepted + stored stays pending, 0 sends
+        provider_sender = _MutableStorageProvider()
+        reconciler_sender = DeliveryReconciler(
+            SignozTelemetryImportVerifier(provider_sender),
+            space,
+            agent,
+            JOB_KEY_B,
+            settling_timeout_seconds=0.0,
+        )
+        st_q, p0_q, _p1_q = make_multipart_state(0)
+        reconciler_sender.record_batch_outcome(
+            BatchDeliveryOutcome(
+                batch_id="b-q0",
+                outcome="clean_accept",
+                trace_ids=(st_q.mapped_trace_id,),
+            ),
+            {st_q.mapped_trace_id: st_q},
+            batch_parts={st_q.mapped_trace_id: (0,)},
+        )
+        provider_sender.upsert_spans(st_q.mapped_trace_id, p0_q)
+        sent_parts_log: list[tuple[str, tuple[int, ...]]] = []
+
+        def _recorder_send(state: TraceDeliveryState, parts: tuple[int, ...]) -> BatchDeliveryOutcome:
+            sent_parts_log.append((state.mapped_trace_id, parts))
+            return BatchDeliveryOutcome(
+                batch_id="b-unexpected-retry",
+                outcome="clean_accept",
+                trace_ids=(state.mapped_trace_id,),
+            )
+
+        reconciler_sender.reconcile_batch([st_q], send_parts=_recorder_send)
+        self.assertEqual(st_q.delivery_state, "pending")
+        self.assertEqual(st_q.retries_used, 0)
+        self.assertEqual(reconciler_sender.stats.retries, 0)
+        self.assertEqual(sent_parts_log, [])
+
+        # 2. Without a sender: 5 traces with only part 0 accepted + stored must NOT become verify_mismatch or trip breaker
+        provider_nosender = _MutableStorageProvider()
+        reconciler_nosender = DeliveryReconciler(
+            SignozTelemetryImportVerifier(provider_nosender),
+            space,
+            agent,
+            JOB_KEY_B,
+            settling_timeout_seconds=0.0,
+            mismatch_circuit_breaker_threshold=5,
+        )
+        queued_states: list[TraceDeliveryState] = []
+        for idx in range(5):
+            st_i, p0_i, _ = make_multipart_state(idx + 10)
+            reconciler_nosender.record_batch_outcome(
+                BatchDeliveryOutcome(
+                    batch_id=f"b-ns-{idx}",
+                    outcome="clean_accept",
+                    trace_ids=(st_i.mapped_trace_id,),
+                ),
+                {st_i.mapped_trace_id: st_i},
+                batch_parts={st_i.mapped_trace_id: (0,)},
+            )
+            provider_nosender.upsert_spans(st_i.mapped_trace_id, p0_i)
+            queued_states.append(st_i)
+
+        # 6th trace has both parts dispatched and stored -> MUST be processed and verified
+        st_sixth, p0_6, p1_6 = make_multipart_state(99)
+        reconciler_nosender.record_batch_outcome(
+            BatchDeliveryOutcome(
+                batch_id="b-6th",
+                outcome="clean_accept",
+                trace_ids=(st_sixth.mapped_trace_id,),
+            ),
+            {st_sixth.mapped_trace_id: st_sixth},
+            batch_parts={st_sixth.mapped_trace_id: (0, 1)},
+        )
+        provider_nosender.upsert_spans(st_sixth.mapped_trace_id, p0_6 + p1_6)
+
+        processed_ns = reconciler_nosender.reconcile_batch(queued_states + [st_sixth])
+        self.assertFalse(reconciler_nosender.circuit_breaker_tripped)
+        self.assertEqual(reconciler_nosender.consecutive_verify_mismatches, 0)
+        for st_i in queued_states:
+            self.assertEqual(st_i.delivery_state, "pending")
+        self.assertEqual(st_sixth.delivery_state, "verified")
+        self.assertEqual([s.mapped_trace_id for s in processed_ns], [st_sixth.mapped_trace_id])
+
+        # 3. Uncertain send on part 0 (write_timeout), part 1 still queued: preserves dispatched_parts={0},
+        # retries ONLY part 0 (never part 1), and returns to pending once part 0 is confirmed.
+        provider_unc = _MutableStorageProvider()
+        reconciler_unc = DeliveryReconciler(
+            SignozTelemetryImportVerifier(provider_unc),
+            space,
+            agent,
+            JOB_KEY_B,
+            settling_timeout_seconds=0.0,
+        )
+        st_unc, p0_unc, p1_unc = make_multipart_state(50)
+        reconciler_unc.record_batch_outcome(
+            BatchDeliveryOutcome(
+                batch_id="b-unc-p0",
+                outcome="write_timeout",
+                trace_ids=(st_unc.mapped_trace_id,),
+            ),
+            {st_unc.mapped_trace_id: st_unc},
+            batch_parts={st_unc.mapped_trace_id: (0,)},
+        )
+        self.assertEqual(st_unc.delivery_state, "delivery_uncertain")
+        self.assertEqual(st_unc.dispatched_parts, {0})
+        self.assertEqual(st_unc.accepted_parts, set())
+
+        unc_retries: list[tuple[int, ...]] = []
+
+        def _send_unc_part(state: TraceDeliveryState, parts: tuple[int, ...]) -> BatchDeliveryOutcome:
+            unc_retries.append(parts)
+            if 0 in parts:
+                provider_unc.upsert_spans(state.mapped_trace_id, p0_unc)
+            return BatchDeliveryOutcome(
+                batch_id="b-unc-retry-p0",
+                outcome="clean_accept",
+                trace_ids=(state.mapped_trace_id,),
+            )
+
+        reconciler_unc.reconcile_trace(st_unc, send_parts=_send_unc_part)
+        self.assertEqual(unc_retries, [(0,)])
+        self.assertEqual(st_unc.delivery_state, "pending")
+        self.assertEqual(st_unc.dispatched_parts, {0})
+        self.assertEqual(st_unc.accepted_parts, {0})
+        self.assertEqual(reconciler_unc.consecutive_verify_mismatches, 0)
+
+        # Control: once both parts have been dispatched (part 1 sent too) and only part 0 is stored,
+        # reconcile_batch retries ONLY missing part 1 and settles to verified.
+        reconciler_unc.record_batch_outcome(
+            BatchDeliveryOutcome(
+                batch_id="b-unc-p1",
+                outcome="write_timeout",
+                trace_ids=(st_unc.mapped_trace_id,),
+            ),
+            {st_unc.mapped_trace_id: st_unc},
+            batch_parts={st_unc.mapped_trace_id: (1,)},
+        )
+        self.assertEqual(st_unc.dispatched_parts, {0, 1})
+        p1_retries: list[tuple[int, ...]] = []
+
+        def _send_p1_only(state: TraceDeliveryState, parts: tuple[int, ...]) -> BatchDeliveryOutcome:
+            p1_retries.append(parts)
+            if 1 in parts:
+                provider_unc.upsert_spans(state.mapped_trace_id, p1_unc)
+            return BatchDeliveryOutcome(
+                batch_id="b-unc-retry-p1",
+                outcome="clean_accept",
+                trace_ids=(state.mapped_trace_id,),
+            )
+
+        reconciler_unc.reconcile_batch([st_unc], send_parts=_send_p1_only)
+        self.assertEqual(p1_retries, [(1,)])
+        self.assertEqual(st_unc.delivery_state, "verified")
+
+    def test_cancellation_and_lease_loss_during_final_target_check_block_send_direct_and_batch(
+        self,
+    ) -> None:
+        """Cancellation or lease loss triggered inside the final check_target_active must block send_parts."""
+        space, agent = _make_space_and_agent()
+        bt = self.built["trace-billing-and-media"]
+        assert bt.normalized_otlp_bytes is not None
+        assert bt.expectation is not None
+        spans_all = bt.expectation.expected_span_ids
+        all_spans = _stamp_detail(bt.normalized_otlp_bytes, job_key_id=JOB_KEY_B)["spans"]
+        part0_spans = [s for s in all_spans if s["span_id"] == spans_all[0]]
+        part1_spans = [s for s in all_spans if s["span_id"] != spans_all[0]]
+
+        for caller in ("direct", "batch"):
+            for stop_mode in ("cancel_during_target_check", "lease_lost_during_target_check"):
+                with self.subTest(caller=caller, stop_mode=stop_mode):
+                    provider = _MutableStorageProvider()
+                    provider.upsert_spans(bt.mapped_trace_id, part0_spans)
+                    lease_ok = [True]
+                    target_calls = [0]
+                    send_calls = [0]
+                    reconciler_holder: list[DeliveryReconciler] = []
+
+                    def _check_target_active(
+                        sm: str = stop_mode,
+                        tc: list[int] = target_calls,
+                        lo: list[bool] = lease_ok,
+                        rh: list[DeliveryReconciler] = reconciler_holder,
+                    ) -> bool:
+                        tc[0] += 1
+                        if tc[0] == 2:
+                            if sm == "cancel_during_target_check":
+                                rh[0].request_cancel()
+                            else:
+                                lo[0] = False
+                        return True
+
+                    def _send_parts(
+                        state: TraceDeliveryState,
+                        parts: tuple[int, ...],
+                        sc: list[int] = send_calls,
+                    ) -> BatchDeliveryOutcome:
+                        sc[0] += 1
+                        return BatchDeliveryOutcome(
+                            batch_id="b-should-not-send",
+                            outcome="clean_accept",
+                            trace_ids=(state.mapped_trace_id,),
+                        )
+
+                    reconciler = DeliveryReconciler(
+                        SignozTelemetryImportVerifier(provider),
+                        space,
+                        agent,
+                        JOB_KEY_B,
+                        settling_timeout_seconds=0.0,
+                        check_lease=lambda lo=lease_ok: lo[0],
+                        check_target_active=_check_target_active,
+                        check_expectation=lambda _sid, _dig: True,
+                    )
+                    reconciler_holder.append(reconciler)
+
+                    state = TraceDeliveryState(
+                        source_trace_id="trace-billing-and-media",
+                        mapped_trace_id=bt.mapped_trace_id,
+                        expectation=bt.expectation,
+                        part_span_ids=((spans_all[0],), spans_all[1:]),
+                    )
+                    reconciler.record_batch_outcome(
+                        BatchDeliveryOutcome(
+                            batch_id="b-both",
+                            outcome="clean_accept",
+                            trace_ids=(bt.mapped_trace_id,),
+                        ),
+                        {bt.mapped_trace_id: state},
+                        batch_parts={bt.mapped_trace_id: (0, 1)},
+                    )
+
+                    if caller == "direct":
+                        reconciler.reconcile_trace(state, send_parts=_send_parts)
+                    else:
+                        reconciler.reconcile_batch([state], send_parts=_send_parts)
+
+                    self.assertEqual(target_calls[0], 2)
+                    self.assertEqual(send_calls[0], 0)
+                    self.assertEqual(state.retries_used, 0)
+                    self.assertEqual(reconciler.stats.retries, 0)
+                    self.assertEqual(state.delivery_state, "delivery_uncertain")
+                    if stop_mode == "cancel_during_target_check":
+                        self.assertFalse(reconciler.can_dispatch())
+                        self.assertEqual(state.error_category, "cancelled_before_retry")
+                    else:
+                        self.assertEqual(state.error_category, "lease_lost")
+
+                    # Read-only in-flight settlement must still succeed once storage catches up
+                    provider.upsert_spans(bt.mapped_trace_id, part1_spans)
+                    reconciler.reconcile_in_flight(state)
+                    self.assertEqual(state.delivery_state, "verified")
+                    self.assertEqual(send_calls[0], 0)
+
+    def test_list_verified_traces_keeps_cancelling_in_progress_vs_completed_replay(
+        self,
+    ) -> None:
+        """running -> cancelling -> cancelled must yield pending_verification -> pending_verification -> no_verified_writes."""
+        store = InMemoryJournalStore()
+        job_uuid = "job-cancel-transition"
+        store.add_trace_record(
+            TraceJournalRecord(
+                id=1,
+                job_uuid=job_uuid,
+                source_trace_id="src-ap-only",
+                mapped_trace_id="ef" * 16,
+                delivery_state="already_present",
+            )
+        )
+
+        statuses = []
+        for state in ("running", "cancelling", "cancelled"):
+            nav = list_verified_traces(
+                self._make_job(job_uuid=job_uuid, job_state=state), store
+            )
+            statuses.append(nav["status"])
+            self.assertEqual(nav["already_present_count"], 1)
+            self.assertEqual(nav["non_success_count"], 0)
+        self.assertEqual(
+            statuses,
+            ["pending_verification", "pending_verification", "no_verified_writes"],
+        )
+
+        # Successful terminal replay control
+        completed_nav = list_verified_traces(
+            self._make_job(job_uuid=job_uuid, job_state="completed"), store
+        )
+        self.assertEqual(completed_nav["status"], "unchanged_only")
+        self.assertEqual(completed_nav["already_present_count"], 1)
+        self.assertEqual(completed_nav["non_success_count"], 0)

@@ -64,9 +64,9 @@ Produced by `list_verified_traces(job, store, cursor=..., limit=..., mapped_sess
 - Navigation bounds (`navigation_from_ms`, `navigation_to_ms`) are rounded outward from nanosecond observations (`start` floored to ms, exclusive `to` set to `(observed_end_ns // 1_000_000) + 1` so `to_ms * 1_000_000 > observed_end_ns`, covering zero-duration spans even on exact millisecond boundaries).
 - `status` distinguishes:
   - `verified_available` — at least one verified write exists in this job (enabled immediately during running imports as soon as the first eligible trace verifies).
-  - `pending_verification` — no verified writes yet while traces remain pending/accepted or job is active.
-  - `unchanged_only` — non-failed terminal replay where all eligible traces were `already_present` pre-send (`already_present_count > 0`, `non_success_count == 0`, zero pending/verified writes, and `job_state` is not `failed`, `completed_with_errors`, or `cancelled`).
-  - `no_verified_writes` — terminal job with zero verified writes that is not a pure unchanged replay (including mixed `already_present` + failure/uncertainty jobs; inspect `already_present_count` and `non_success_count` alongside the compact report).
+  - `pending_verification` — no verified writes yet while traces remain pending/accepted or job is active (including `cancelling`, while in-flight requests may still be settling).
+  - `unchanged_only` — successful terminal replay (`job_state == "completed"`) where all eligible traces were `already_present` pre-send (`already_present_count > 0`, `non_success_count == 0`, and zero pending/verified writes).
+  - `no_verified_writes` — terminal job with zero verified writes that is not a pure successful unchanged replay (including `cancelled`, `failed`, `completed_with_errors`, and mixed `already_present` + failure/uncertainty jobs; inspect `already_present_count` and `non_success_count` alongside the compact report).
 
 ### Example `GET …/verified-traces?limit=2` Response
 
