@@ -66,6 +66,7 @@ def _import_sample(agent, upstream, payload):
         key_id="onboarding-demo",
         agent_uuid=agent.uuid,
         agent_product=agent.agent_product,
+        forwarded_by_backend=True,
     )
     response = forward_otlp_traces(
         upstream, normalized, token, content_type="application/x-protobuf"
@@ -103,44 +104,77 @@ def _needs_import(agent, user, state, trace_id, span_count):
     )
 
 
-@transaction.atomic
 def _prepare_demo(user, space_id, agent_id, sample, digest, upstream):
-    agent = (
-        Agent.objects.select_for_update()
-        .filter(pk=agent_id, gmt_deleted__isnull=True)
-        .first()
-    )
-    authorize_demo(user, space_id)
-    if agent is None or agent.space.uuid != space_id:
-        raise OnboardingDemoError("Sample Agent is unavailable")
-    state = agent.metadata[DEMO_METADATA_KEY]
-    if state["sample_digest"] != digest:
-        raise OnboardingDemoError("Sample version changed; retry the current version")
-    receipt, traces_to_check = rebase_demo_sample(sample, agent.uuid, state)
-    diagnoser_uuid = _prepare_rule(agent, space_id)
-    changed = agent.status != 1
-    # Trace routing recognizes pending Agents; a disabled example may be
-    # restored after the user explicitly confirms this action again.
-    if agent.status == 0:
-        agent.status = 2
-        agent.save(update_fields=["status", "gmt_modified"])
-    if any(
-        _needs_import(agent, user, state, trace_id, count)
-        for trace_id, count in traces_to_check.items()
-    ):
-        _import_sample(agent, upstream, sample.SerializeToString())
-        state["accepted_at"] = timezone.now().timestamp()
-        changed = True
-    if changed:
-        agent.status = 1
-        agent.save(update_fields=["status", "metadata", "gmt_modified"])
+    with transaction.atomic():
+        agent = (
+            Agent.objects.select_for_update()
+            .filter(pk=agent_id, gmt_deleted__isnull=True)
+            .first()
+        )
+        authorize_demo(user, space_id)
+        if agent is None or agent.space.uuid != space_id:
+            raise OnboardingDemoError("Sample Agent is unavailable")
+        state = agent.metadata[DEMO_METADATA_KEY]
+        if state["sample_digest"] != digest:
+            raise OnboardingDemoError("Sample version changed; retry the current version")
+        receipt, traces_to_check = rebase_demo_sample(sample, agent.uuid, state)
+        diagnoser_uuid = _prepare_rule(agent, space_id)
+        previous_status = agent.status
+        # Trace routing recognizes pending Agents; a disabled example may be
+        # restored after the user explicitly confirms this action again. Commit
+        # this authorized replay state before forwarding so the gateway
+        # admission check can see it.
+        if agent.status == 0:
+            agent.status = 2
+            agent.save(update_fields=["status", "gmt_modified"])
+        needs_import = any(
+            _needs_import(agent, user, state, trace_id, count)
+            for trace_id, count in traces_to_check.items()
+        )
+
+    if needs_import:
+        try:
+            _import_sample(agent, upstream, sample.SerializeToString())
+        except Exception:
+            if previous_status == 0:
+                with transaction.atomic():
+                    Agent.objects.filter(pk=agent.pk, status=2).update(
+                        status=0, gmt_modified=timezone.now()
+                    )
+            raise
+
+    with transaction.atomic():
+        current = (
+            Agent.objects.select_for_update()
+            .filter(pk=agent.pk, gmt_deleted__isnull=True)
+            .first()
+        )
+        if current is None:
+            raise OnboardingDemoError("Sample Agent is unavailable")
+        current_state = (current.metadata or {}).get(DEMO_METADATA_KEY)
+        changed = current.status != 1
+        if (
+            needs_import
+            and isinstance(current_state, dict)
+            and current_state.get("anchor_ns") == state.get("anchor_ns")
+            and current_state.get("sample_digest") == digest
+        ):
+            metadata = dict(current.metadata or {})
+            updated_state = dict(current_state)
+            updated_state["accepted_at"] = timezone.now().timestamp()
+            metadata[DEMO_METADATA_KEY] = updated_state
+            current.metadata = metadata
+            changed = True
+        if changed:
+            current.status = 1
+            current.save(update_fields=["status", "metadata", "gmt_modified"])
+
     return {
         "agent_uuid": agent.uuid,
         "agent_product": agent.agent_product,
         **receipt,
         "diagnoser_uuid": diagnoser_uuid,
     }
-
 
 class OnboardingDemoView(APIView):
     @log_op(

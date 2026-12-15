@@ -2455,6 +2455,14 @@
       }
     },
     "page": {
+      "archiveTitle": "スペースをアーカイブ",
+      "archiveDescription": "すべてのメンバーからこのスペースを非表示にし、新しい取り込みを停止します。既存データは保持されます。",
+      "archiveAction": "スペースをアーカイブ",
+      "archiveConfirmTitle": "このスペースをアーカイブしますか？",
+      "archiveConfirmDescription": "{{name}} はすべてのメンバーのスペース切替から即座に消え、キーと取り込みは停止します。メンバーは保持された履歴にアクセスできなくなります。このバージョンではアーカイブしたスペースを復元できません。",
+      "archiveConfirmAction": "アーカイブ",
+      "archived": "スペースをアーカイブしました",
+      "archiveFailed": "スペースをアーカイブできませんでした",
       "title": "スペース設定",
       "basic": "基本情報",
       "members": "メンバー管理",
@@ -4470,7 +4478,8 @@
     "loadingAgents": "Agent データを読み込み中…",
     "loadingSpaces": "スペースを読み込み中…",
     "agentsFailed": "Agent データの読み込みに失敗しました",
-    "spacesFailed": "スペース一覧の読み込みに失敗しました"
+    "spacesFailed": "スペース一覧の読み込みに失敗しました",
+    "spaceUnavailable": "このスペースは利用できなくなりました。スペース切替から別のスペースを選択してください。"
   },
   "rawTracePicker": {
     "collapseJson": "JSON ノードを折りたたむ",
@@ -5534,12 +5543,12 @@
     },
     "cost": {
       "amountTrigger": {
-        "cost": "費用 {{currency}}\u00a0{{amount}}",
-        "subtotal": "小計 {{currency}}\u00a0{{amount}}",
-        "referenceSubtotal": "推計小計 {{currency}}\u00a0{{amount}}",
-        "subscriptionEstimate": "契約費用の推計 {{currency}}\u00a0{{amount}}",
-        "partialSubscriptionEstimate": "契約費用の一部推計 {{currency}}\u00a0{{amount}}",
-        "simulated": "サンプル費用 {{currency}}\u00a0{{amount}}"
+        "cost": "費用 {{currency}} {{amount}}",
+        "subtotal": "小計 {{currency}} {{amount}}",
+        "referenceSubtotal": "推計小計 {{currency}} {{amount}}",
+        "subscriptionEstimate": "契約費用の推計 {{currency}} {{amount}}",
+        "partialSubscriptionEstimate": "契約費用の一部推計 {{currency}} {{amount}}",
+        "simulated": "サンプル費用 {{currency}} {{amount}}"
       },
       "demoAmount": "シミュレーション費用：{{currency}} {{amount}}",
       "demoNote": "金額はサンプルデータによるもので、請求は発生しません。",

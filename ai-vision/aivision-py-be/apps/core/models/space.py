@@ -15,6 +15,7 @@ class Space(models.Model):
     STATUS_CHOICES = [
         (0, "Disabled"),
         (1, "Normal"),
+        (2, "Archived"),
     ]
     SCOPE_CHOICES = [
         (1, "Private"),

@@ -2468,6 +2468,14 @@
       }
     },
     "page": {
+      "archiveTitle": "归档空间",
+      "archiveDescription": "对所有成员隐藏此空间并停止新的写入。已有数据会保留。",
+      "archiveAction": "归档空间",
+      "archiveConfirmTitle": "归档此空间？",
+      "archiveConfirmDescription": "{{name}} 会立即从所有成员的空间切换器中移除，其 Key 与写入会停止。成员将无法再访问保留的历史数据。当前版本不支持恢复已归档的空间。",
+      "archiveConfirmAction": "归档",
+      "archived": "空间已归档",
+      "archiveFailed": "无法归档该空间",
       "title": "空间设置",
       "basic": "基础信息",
       "members": "成员管理",
@@ -4457,7 +4465,8 @@
     "loadingAgents": "正在加载 Agent 数据…",
     "loadingSpaces": "正在加载空间…",
     "agentsFailed": "加载 Agent 数据失败",
-    "spacesFailed": "加载空间列表失败"
+    "spacesFailed": "加载空间列表失败",
+    "spaceUnavailable": "该空间已不可用，请在空间切换器中选择其他空间。"
   },
   "rawTracePicker": {
     "collapseJson": "收起 JSON 节点",
@@ -5521,12 +5530,12 @@
     },
     "cost": {
       "amountTrigger": {
-        "cost": "费用 {{currency}}\u00a0{{amount}}",
-        "subtotal": "小计 {{currency}}\u00a0{{amount}}",
-        "referenceSubtotal": "参考小计 {{currency}}\u00a0{{amount}}",
-        "subscriptionEstimate": "订阅估算 {{currency}}\u00a0{{amount}}",
-        "partialSubscriptionEstimate": "订阅部分估算 {{currency}}\u00a0{{amount}}",
-        "simulated": "示例费用 {{currency}}\u00a0{{amount}}"
+        "cost": "费用 {{currency}} {{amount}}",
+        "subtotal": "小计 {{currency}} {{amount}}",
+        "referenceSubtotal": "参考小计 {{currency}} {{amount}}",
+        "subscriptionEstimate": "订阅估算 {{currency}} {{amount}}",
+        "partialSubscriptionEstimate": "订阅部分估算 {{currency}} {{amount}}",
+        "simulated": "示例费用 {{currency}} {{amount}}"
       },
       "demoAmount": "模拟费用：{{currency}} {{amount}}",
       "demoNote": "金额来自示例数据，不会产生账单。",

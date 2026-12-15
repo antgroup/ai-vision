@@ -2,7 +2,7 @@ import { writeClipboardText } from "@/lib/clipboard"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Navigate, useSearchParams } from "react-router-dom"
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom"
 import { Check, Copy, KeyRound, Pencil, X } from "lucide-react"
 import { toast } from "sonner"
 
@@ -48,6 +48,7 @@ interface SpaceSettings {
   type: number
   description: string | null
   billing_owner: string | null
+  can_archive?: boolean
   langfuse?: {
     project_id?: string
     project_name?: string
@@ -112,6 +113,116 @@ export default function SettingsPage() {
   }
 
   return <SpaceSettingsPage />
+}
+
+function ArchiveSpaceCard({
+  spaceId,
+  name,
+}: {
+  spaceId: string
+  name: string
+}) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const { refreshSpaces } = useSpace()
+  const [archiving, setArchiving] = useState(false)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+
+  const executeArchive = async () => {
+    setArchiving(true)
+    try {
+      const res = await api.post<{ code: number; message?: string }>(
+        `/spaces/${spaceId}/archive`,
+        {}
+      )
+      if (res.code === 0) {
+        toast.success(t("spaceSettings.page.archived"))
+        await refreshSpaces()
+        navigate("/dashboard", { replace: true })
+      } else {
+        toast.error(res.message || t("spaceSettings.page.archiveFailed"))
+      }
+    } catch (err) {
+      const msg = extractServerMessage(err)
+      toast.error(msg || t("spaceSettings.page.networkError"))
+    } finally {
+      setArchiving(false)
+    }
+  }
+
+  return (
+    <Card>
+      <CardContent className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+        <div className="min-w-0">
+          <h3 className="text-base font-medium text-foreground">
+            {t("spaceSettings.page.archiveTitle")}
+          </h3>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t("spaceSettings.page.archiveDescription")}
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          className="text-destructive"
+          onClick={() => setConfirmOpen(true)}
+          disabled={archiving}
+        >
+          {t("spaceSettings.page.archiveAction")}
+        </Button>
+      </CardContent>
+      <ArchiveConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        name={name}
+        archiving={archiving}
+        onConfirm={executeArchive}
+      />
+    </Card>
+  )
+}
+
+function ArchiveConfirmDialog({
+  open,
+  onOpenChange,
+  name,
+  archiving,
+  onConfirm,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  name: string
+  archiving: boolean
+  onConfirm: () => Promise<void>
+}) {
+  const { t } = useTranslation()
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {t("spaceSettings.page.archiveConfirmTitle")}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {t("spaceSettings.page.archiveConfirmDescription", { name })}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={archiving}>
+            {t("common.cancel")}
+          </AlertDialogCancel>
+          <AlertDialogAction
+            disabled={archiving}
+            onClick={(event) => {
+              event.preventDefault()
+              void onConfirm()
+            }}
+          >
+            {t("spaceSettings.page.archiveConfirmAction")}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
 }
 
 function SpaceSettingsPage() {
@@ -549,6 +660,14 @@ function SpaceSettingsPage() {
         onCopy={(text, key) => copyText(text, key)}
         copyState={copyState}
       />
+
+      {settings?.can_archive && (
+        <ArchiveSpaceCard
+          key={spaceId}
+          spaceId={spaceId}
+          name={settings?.name || ""}
+        />
+      )}
     </div>
   )
 

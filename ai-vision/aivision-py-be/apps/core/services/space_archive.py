@@ -1,0 +1,189 @@
+"""Archive a Space while keeping its stored data.
+
+An archive is owner-only. The Space disappears from active listings and its
+credentials are revoked so new ingestion stops. Stored telemetry and the rows
+that describe it stay; restore and permanent deletion are out of scope here.
+"""
+
+import logging
+
+from django.db import transaction
+from django.utils import timezone
+
+from apps.core.models import (
+    Agent,
+    AgentInstallation,
+    DataSource,
+    SpaceKey,
+    SpaceObservationCredential,
+    SpaceObservationProject,
+)
+from apps.core.services.credential_provider import LangfuseCredentialProvider
+from apps.core.services.credential_service import (
+    _stage_upstream_key_cleanup,
+    _try_clear_upstream_key_cleanup,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class SpaceArchiveBlocked(Exception):
+    def __init__(self, error_key: str, *, status: int = 409):
+        self.error_key = error_key
+        self.status = status
+        super().__init__(error_key)
+
+
+def ensure_no_enabled_diagnosis_schedules(space) -> None:
+    """Refuse archive while the Space still has enabled scheduled diagnosis jobs."""
+    from apps.core.services.diagnosis_quick_run import QuickRunError, remote
+
+    agent_uuids = list(
+        Agent.objects.filter(space=space).values_list("uuid", flat=True)
+    )
+    for agent_uuid in agent_uuids:
+        try:
+            payload = remote(
+                "GET",
+                "jobs",
+                params={
+                    "space_uuid": space.uuid,
+                    "agent_uuid": agent_uuid,
+                    "include_user_shared": "true",
+                },
+            )
+        except QuickRunError as exc:
+            raise SpaceArchiveBlocked(
+                "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED", status=503
+            ) from exc
+        items = payload.get("items", []) if isinstance(payload, dict) else []
+        if any(
+            isinstance(job, dict)
+            and job.get("status") == "enabled"
+            and job.get("trigger_type") == "schedule"
+            for job in items
+        ):
+            raise SpaceArchiveBlocked("SPACE_ACTIVE_DIAGNOSIS_SCHEDULES")
+
+
+def archive_space(space, *, now=None) -> int:
+    """Archive the Space and revoke its credentials.
+
+    The database changes commit together. Upstream Langfuse keys are deleted
+    after the commit; a failed deletion stays in the durable cleanup queue for
+    the existing retry command.
+    """
+    now = now or timezone.now()
+    upstream_credentials: list[tuple[SpaceObservationProject, str, str]] = []
+    with transaction.atomic():
+        space.status = 2
+        space.gmt_deleted = now
+        space.save(update_fields=["status", "gmt_deleted", "gmt_modified"])
+
+        SpaceKey.all_objects.filter(space=space, gmt_deleted__isnull=True).update(
+            enabled=False,
+            gmt_deleted=now,
+            gmt_modified=now,
+        )
+        AgentInstallation.objects.filter(agent__space=space, enabled=True).update(
+            enabled=False,
+            gmt_modified=now,
+        )
+
+        datasources = list(
+            DataSource.objects.select_for_update().filter(
+                datasource_type="traces",
+                source_system="langfuse",
+                gmt_deleted__isnull=True,
+            )
+        )
+        projects = SpaceObservationProject.objects.filter(
+            space=space, gmt_deleted__isnull=True
+        ).select_related("endpoint_config")
+        for project in projects:
+            credentials = SpaceObservationCredential.objects.select_for_update().filter(
+                space_observation_project=project,
+                status=1,
+                gmt_deleted__isnull=True,
+            )
+            for credential in credentials:
+                for datasource in datasources:
+                    config = (
+                        datasource.config
+                        if isinstance(datasource.config, dict)
+                        else {}
+                    )
+                    if config.get("langfuse_public_key") != credential.public_key:
+                        continue
+                    if (
+                        Agent.objects.filter(
+                            agent_type_id=datasource.agent_type_id,
+                            space__status=1,
+                            space__gmt_deleted__isnull=True,
+                            gmt_deleted__isnull=True,
+                        )
+                        .exclude(space=space)
+                        .exists()
+                    ):
+                        raise SpaceArchiveBlocked(
+                            "SPACE_ARCHIVE_LIVE_DATASOURCE"
+                        )
+                    updated = dict(config)
+                    updated["langfuse_public_key"] = ""
+                    updated["langfuse_secret_key"] = ""
+                    datasource.config = updated
+                    datasource.save(update_fields=["config", "gmt_modified"])
+                if project.upstream_project_id:
+                    upstream_id = credential.upstream_api_key_id or ""
+                    _stage_upstream_key_cleanup(
+                        project, upstream_id, credential.public_key
+                    )
+                    upstream_credentials.append(
+                        (project, upstream_id, credential.public_key)
+                    )
+                credential.status = 0
+                credential.gmt_deleted = now
+                credential.save(
+                    update_fields=["status", "gmt_deleted", "gmt_modified"]
+                )
+
+    if upstream_credentials:
+        # The caller still owns an open transaction. Dispatch upstream deletion
+        # only after the outermost commit; the staged cleanup records remain
+        # the durable fallback if the process stops or the deletion fails.
+        transaction.on_commit(
+            lambda entries=list(upstream_credentials): _revoke_upstream_keys(entries)
+        )
+    return len(upstream_credentials)
+
+
+def _revoke_upstream_keys(entries) -> None:
+    for project, upstream_id, public_key in entries:
+        _delete_upstream_key(project, upstream_id, public_key)
+
+
+def _delete_upstream_key(project, upstream_id: str, public_key: str) -> None:
+    try:
+        endpoint = project.endpoint_config
+        provider = LangfuseCredentialProvider(
+            base_url=endpoint.base_url,
+            admin_public_key=endpoint.admin_public_key or "",
+            admin_secret_ciphertext=endpoint.admin_secret_ciphertext or "",
+        )
+        key_id = upstream_id or provider.find_api_key_id(
+            project.upstream_project_id, public_key
+        )
+        if key_id:
+            removed = provider.delete_api_key(project.upstream_project_id, key_id)
+            if not removed:
+                remaining = provider.find_api_key_id(
+                    project.upstream_project_id, public_key
+                )
+                if remaining:
+                    return
+        _try_clear_upstream_key_cleanup(project, public_key)
+    except Exception:
+        logger.warning(
+            "Failed to revoke archived Space upstream observation key",
+            exc_info=True,
+        )

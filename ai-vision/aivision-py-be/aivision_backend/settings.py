@@ -119,6 +119,9 @@ AIVISION_NATIVE_TRACE_MAX_WINDOWS = env.int(
 AIVISION_NATIVE_TRACE_DELETE_ENABLED = env.bool(
     "AIVISION_NATIVE_TRACE_DELETE_ENABLED", default=False
 )
+AIVISION_SPACE_ARCHIVE_ENABLED = env.bool(
+    "AIVISION_SPACE_ARCHIVE_ENABLED", default=False
+)
 AIVISION_TRACE_DELETION_EPOCH = env("AIVISION_TRACE_DELETION_EPOCH", default="")
 # --- SigNoz integration bootstrap (`bootstrap_signoz_integration` command) ---
 # The local forge stack starts signoz UNREGISTERED; the backend bootstrap command

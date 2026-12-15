@@ -2,6 +2,7 @@
 
 import logging
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.response import Response
@@ -11,6 +12,7 @@ from apps.core.models import (
     ApiKey,
     ObservationSubjectBinding,
     Space,
+    SpaceInvitation,
     SpaceMember,
     SpaceObservationProject,
     SpaceOperationLog,
@@ -33,7 +35,12 @@ from apps.core.services.credential_service import (
     create_space_gateway_project,
     mask_public_key,
 )
-from apps.core.services.operation_log_service import log_op
+from apps.core.services.operation_log_service import log_op, log_operation
+from apps.core.services.space_archive import (
+    SpaceArchiveBlocked,
+    archive_space,
+    ensure_no_enabled_diagnosis_schedules,
+)
 from apps.core.services.space_observation_provisioning import PROVISION_FAILURE_MESSAGE
 
 from .common import error_response, get_active_observation_endpoint, success_response
@@ -318,6 +325,11 @@ class SpaceSettingsView(APIView):
             "billing_owner": ctx.space.billing_owner,
             "role": ctx.membership.role,
             "permissions": sorted(ctx.permissions),
+            "can_archive": bool(
+                settings.AIVISION_SPACE_ARCHIVE_ENABLED
+                and ctx.space.type == 2
+                and ctx.space.owner_id == request.user.pk
+            ),
         }
         if ctx.space.type != 2:
             data["api_key"] = (
@@ -388,3 +400,55 @@ class SpaceOwnerTransferView(APIView):
             "detail": f"Owner: {request.user.uuid} -> {target.user.uuid}",
         }
         return success_response({"owner_uuid": target.user.uuid})
+
+
+class SpaceArchiveView(APIView):
+    """Archive a business Space. Only its owner may archive it."""
+
+    def post(self, request, space_id):
+        ctx = require_space_permission(
+            user=request.user, space_id=space_id, permission=SPACE_READ
+        )
+        if ctx.space.type != 2:
+            return _error("SPACE_TYPE_NOT_ARCHIVABLE", status=422)
+        if ctx.space.owner_id != request.user.pk:
+            return _error("SPACE_OWNER_REQUIRED", status=403)
+        if not settings.AIVISION_SPACE_ARCHIVE_ENABLED:
+            return _error("SPACE_ARCHIVE_DISABLED", status=409)
+        if SpaceInvitation.objects.filter(
+            space=ctx.space, status=SpaceInvitation.STATUS_PENDING
+        ).exists():
+            return _error("SPACE_PENDING_INVITATIONS", status=409)
+        try:
+            ensure_no_enabled_diagnosis_schedules(ctx.space)
+        except SpaceArchiveBlocked as exc:
+            return _error(exc.error_key, status=exc.status)
+        try:
+            with transaction.atomic():
+                ctx = lock_space_permission(
+                    user=request.user, space_id=space_id, permission=SPACE_READ
+                )
+                if ctx.space.type != 2:
+                    return _error("SPACE_TYPE_NOT_ARCHIVABLE", status=422)
+                if ctx.space.owner_id != request.user.pk:
+                    return _error("SPACE_OWNER_REQUIRED", status=403)
+                if not settings.AIVISION_SPACE_ARCHIVE_ENABLED:
+                    return _error("SPACE_ARCHIVE_DISABLED", status=409)
+                if SpaceInvitation.objects.filter(
+                    space=ctx.space, status=SpaceInvitation.STATUS_PENDING
+                ).exists():
+                    return _error("SPACE_PENDING_INVITATIONS", status=409)
+                archive_space(ctx.space)
+        except SpaceArchiveBlocked as exc:
+            return _error(exc.error_key, status=exc.status)
+        # The decorator resolves only active Spaces, and this Space is now
+        # archived, so record the audit entry directly.
+        log_operation(
+            space=ctx.space,
+            operator=request.user,
+            category=SpaceOperationLog.CATEGORY_SPACE_INFO_CHANGE,
+            action="archive_space",
+            target_display=ctx.space.name,
+            detail="归档空间",
+        )
+        return success_response({"space_id": ctx.space.uuid, "status": ctx.space.status})
