@@ -1989,14 +1989,19 @@ test("formatted IO distinguishes nested empty arrays from empty objects", async 
 test("session list usage summary shows known token subtotal and partial coverage", () => {
   const partial = getSessionListUsageSummary({
     session_id: "session-partial",
+    created_at: "2026-12-08T00:00:00Z",
+    last_activity: "2026-12-08T00:00:01Z",
     trace_count: 3,
     span_count: 25,
     total_tokens: null,
+    scenes: [],
     usage: {
       input: null,
       output: null,
       total: null,
-      observationCount: 21,
+      cacheReadInput: null,
+      cacheWriteInput: null,
+      inputIncludesCache: null,
       unknownReason: "usage_missing",
     },
     coverage: {
@@ -2020,14 +2025,19 @@ test("session list usage summary shows known token subtotal and partial coverage
 
   const allUnknown = getSessionListUsageSummary({
     session_id: "session-unknown",
+    created_at: "2026-12-08T00:00:00Z",
+    last_activity: "2026-12-08T00:00:01Z",
     trace_count: 1,
     span_count: 3,
     total_tokens: null,
+    scenes: [],
     usage: {
       input: null,
       output: null,
       total: null,
-      observationCount: 2,
+      cacheReadInput: null,
+      cacheWriteInput: null,
+      inputIncludesCache: null,
       unknownReason: "usage_missing",
     },
     coverage: {
