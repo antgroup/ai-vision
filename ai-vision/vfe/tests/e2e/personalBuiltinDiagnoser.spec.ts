@@ -855,12 +855,12 @@ test("a manager creates a nested category and reopens the saved diagnoser", asyn
 })
 
 for (const mode of ["rule", "llm"] as const) {
-  async function prepareDraft(page: Page) {
+  async function prepareDraft(page: Page, name = "原诊断器") {
     await prepareSpace(page, ["diagnosis.read", "diagnosis.manage"])
     await page.setViewportSize({ width: 1440, height: 960 })
     const source: DiagnoserDTO = {
       ...latencyRule,
-      name: "原诊断器",
+      name,
       uuid: "source",
       type: "custom",
       mode,
@@ -928,6 +928,28 @@ for (const mode of ["rule", "llm"] as const) {
     const dialog = page.getByRole("dialog")
     return { source, items, patches, menu, dialog }
   }
+
+  test(`a status-only ${mode} edit preserves a concurrent rename of a whitespace-padded name`, async ({
+    page,
+  }) => {
+    const { source, patches, menu, dialog } = await prepareDraft(
+      page,
+      " Alpha "
+    )
+    await menu("Alpha", "编辑")
+    await expect(dialog.getByPlaceholder("例如：回答相关性")).toHaveValue(
+      " Alpha "
+    )
+    source.name = "Beta"
+    await dialog.getByRole("combobox", { name: "状态", exact: true }).click()
+    await page.getByRole("option", { name: "已下线" }).click()
+    await dialog.getByRole("button", { name: "保存", exact: true }).click()
+    await expect(dialog).toBeHidden()
+    expect(patches).toEqual([{ spec_patch: { status: "下线" } }])
+    await expect(
+      page.getByRole("heading", { name: "Beta", exact: true })
+    ).toBeVisible()
+  })
 
   if (mode === "llm") {
     test("legacy LLM edits and copies carry the agent runtime for Codex prompts", async ({
@@ -1323,7 +1345,7 @@ test("category search saves the raw key and distinguishes a literal folder with 
     })
   })
   await page.goto(routeUrl)
-  const dialog = page.getByRole("dialog")
+  const dialog = page.getByRole("dialog", { name: "编辑诊断器", exact: true })
   const openPicker = async (name: string) => {
     await page.getByRole("button", { name: "待分类的操作" }).click()
     await page.getByRole("menuitem", { name: "编辑", exact: true }).click()
@@ -1378,6 +1400,14 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
   }, info) => {
     await prepareSpace(page, ["diagnosis.read"], { language })
     await page.setViewportSize({ width: 1440, height: 960 })
+    const uncategorized = uiText(
+      language,
+      "diagnose.diagnoser.management.uncategorized"
+    )
+    const systemGroup = uiText(
+      language,
+      "diagnose.diagnoser.management.systemUncategorized"
+    )
     const legacy = ["safety", "outcome", "process", "system"].map(
       (category) => ({
         ...latencyRule,
@@ -1403,6 +1433,20 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
         spec: { category: "system/耗时" },
       },
       ...legacy,
+      {
+        ...latencyRule,
+        type: "custom",
+        name: "no-path",
+        uuid: "no-path",
+        spec: {},
+      },
+      {
+        ...latencyRule,
+        type: "custom",
+        name: "literal",
+        uuid: "literal",
+        spec: { category_path: [uncategorized] },
+      },
     ]
     await page.route("**/api/v1/spaces/space-a/diagnose/**", (route) => {
       const rows = new URL(route.request().url()).pathname.endsWith(
@@ -1436,6 +1480,25 @@ for (const language of ["zh-CN", "en-US", "ja-JP"]) {
       await directory.screenshot({
         path: info.outputPath("localized-legacy-directory.png"),
       })
+    await folder(systemGroup).click()
+    await expect(
+      page.getByRole("heading", { name: "no-path", exact: true })
+    ).toBeVisible()
+    await expect(
+      page.getByRole("heading", { name: "literal", exact: true })
+    ).toHaveCount(0)
+    await page.getByRole("heading", { name: "no-path", exact: true }).click()
+    const drawer = page.getByRole("dialog", { name: "no-path" })
+    await expect(drawer.getByText(systemGroup, { exact: true })).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(drawer).toBeHidden()
+    await folder(uncategorized).click()
+    await expect(
+      page.getByRole("heading", { name: "literal", exact: true })
+    ).toBeVisible()
+    await expect(
+      page.getByRole("heading", { name: "no-path", exact: true })
+    ).toHaveCount(0)
     await folder(labels[0], 2).click()
     await expect(
       page.getByRole("heading", { name: "legacy-safety", exact: true })

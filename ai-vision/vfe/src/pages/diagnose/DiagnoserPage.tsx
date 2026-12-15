@@ -296,11 +296,17 @@ export function DiagnoserPage() {
       parent = node
     }
   }
-  const categoryOptions = rootFolder.children?.filter((node) => node.key) ?? []
+  const rootFolders = rootFolder.children ?? []
+  const categoryOptions = rootFolders.filter((node) => node.key)
   const rootKeys = new Set(categoryOptions.map((node) => node.key))
-  for (const node of categoryOptions) {
-    if (node.label !== node.key && rootKeys.has(node.label)) {
-      node.label = `${node.label} (${node.key})`
+  for (const node of rootFolders) {
+    if (node.label === node.key || !rootKeys.has(node.label)) continue
+    const label = node.key
+      ? `${node.label} (${node.key})`
+      : t("diagnose.diagnoser.management.systemUncategorized")
+    node.label = label
+    for (let i = 2; rootKeys.has(node.label); i++) {
+      node.label = `${label} (${i})`
     }
   }
   const hasFilters = !!(
@@ -771,8 +777,8 @@ export function DiagnoserPage() {
         onClose={() => setDetailUuid(null)}
         diagnoser={detailDiagnoser}
         rootCategoryLabel={
-          categoryOptions.find(
-            (node) => node.key === detailDiagnoser?.categoryPath?.[0]
+          rootFolders.find(
+            (node) => node.key === (detailDiagnoser?.categoryPath?.[0] ?? "")
           )?.label
         }
         version={detailDto?.version}

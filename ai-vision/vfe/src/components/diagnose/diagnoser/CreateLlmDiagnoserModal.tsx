@@ -331,7 +331,9 @@ export function CreateLlmDiagnoserModal({
           spaceId,
           editing.uuid,
           {
-            ...(name.trim() !== editing.name ? { name: name.trim() } : {}),
+            ...(name.trim() !== editing.name.trim()
+              ? { name: name.trim() }
+              : {}),
             description: description.trim(),
             spec,
           },

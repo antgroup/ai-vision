@@ -82,7 +82,9 @@ export function DiagnoserDetailDrawer({
   const pathLabel =
     diagnoser.categoryPath
       ?.map((part, index) => (index === 0 ? (rootCategoryLabel ?? part) : part))
-      .join(" / ") || t("diagnose.diagnoser.management.uncategorized")
+      .join(" / ") ||
+    rootCategoryLabel ||
+    t("diagnose.diagnoser.management.uncategorized")
 
   const prompt = typeof spec?.prompt === "string" ? spec.prompt : ""
   const attentionPoints = Array.isArray(spec?.attention_points)

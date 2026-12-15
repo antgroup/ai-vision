@@ -1302,6 +1302,7 @@
         "changeStatusTitle": "Change status · {{name}}",
         "createCategory": "Create “{{name}}”",
         "uncategorized": "Uncategorized",
+        "systemUncategorized": "Uncategorized (system)",
         "selectFirst": "Select first-level category",
         "removeLevel": "Remove last level",
         "all": "All"

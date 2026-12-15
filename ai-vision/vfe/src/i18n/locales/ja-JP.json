@@ -1281,6 +1281,7 @@
         "changeStatusTitle": "ステータスを変更 · {{name}}",
         "createCategory": "「{{name}}」を作成",
         "uncategorized": "未分類",
+        "systemUncategorized": "未分類（システム）",
         "selectFirst": "第1階層のカテゴリを選択",
         "removeLevel": "末尾のカテゴリを削除",
         "all": "すべて"

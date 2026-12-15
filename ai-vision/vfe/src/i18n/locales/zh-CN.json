@@ -1294,6 +1294,7 @@
         "changeStatusTitle": "修改状态 · {{name}}",
         "createCategory": "新建「{{name}}」",
         "uncategorized": "未分类",
+        "systemUncategorized": "未分类（系统）",
         "selectFirst": "选择第一级分类",
         "removeLevel": "移除末级分类",
         "all": "全部"
