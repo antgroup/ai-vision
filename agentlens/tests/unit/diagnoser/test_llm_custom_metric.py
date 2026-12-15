@@ -286,6 +286,50 @@ def test_attribution_requires_only_its_own_referenced_inputs(
 
 
 @pytest.mark.parametrize(
+    "field,invalid_text",
+    [("classification", "\ud800"), ("classification_reason", "incomplete\udfff")],
+)
+def test_invalid_attribution_text_only_degrades_its_own_metric(field, invalid_text):
+    import json
+    from unittest.mock import Mock
+
+    from agentlens.web.routes.diagnoser import _trial_response
+
+    spec = {
+        "prompt": "Check {{trace_id}}",
+        "metrics": [{"name": "quality"}, {"name": "accuracy"}],
+        "classification_enabled": True,
+        "classification_user_prompt": "Classify the findings",
+    }
+    metrics = [
+        {"name": name, "verdict": "bad", "reason": "gap", "evidence": {"item": 1}}
+        for name in ("quality", "accuracy")
+    ]
+    cause = {"classification": "缺失", "classification_reason": "missing 🔍"}
+    judge = Mock()
+    judge.judge.side_effect = [
+        {"metrics": metrics},
+        {
+            "classifications": [
+                {"name": "quality", **cause, field: invalid_text},
+                {"name": "accuracy", **cause},
+            ]
+        },
+    ]
+    result = LlmCustomExecutor(spec, judge=judge).evaluate(_trace())
+    trial = json.loads(_trial_response(result).model_dump_json())
+    assert trial["verdict"] == "bad"
+    assert trial["metrics"] == metrics
+    outcomes = trial["execution"]["evidence"]["classification"]["metrics"]
+    assert outcomes["quality"] == {
+        "status": "invalid_response",
+        "classification": "unknown",
+        "classification_reason": None,
+    }
+    assert outcomes["accuracy"] == {"status": "succeeded", **cause}
+
+
+@pytest.mark.parametrize(
     "verdict,secondary",
     [
         ("good", None),

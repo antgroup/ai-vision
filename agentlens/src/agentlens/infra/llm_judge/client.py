@@ -117,22 +117,32 @@ def _probe_response_error(
     return ModelConnectionTestError.UNAVAILABLE
 
 
-def _extract_json(text: str, *, list_key: str = "metrics") -> dict[str, Any] | None:
-    """从模型输出提取包含指定列表字段的完整 JSON 对象。
+def _extract_json(
+    text: str, *, list_key: str = "metrics"
+) -> tuple[dict[str, Any], int | None] | None:
+    """Return the selected object and its character offset in the original message.
 
-    不用正则截取 ``{...}``，否则带 evidence 等嵌套对象的合法 JSON 会被截断。
+    A removed thinking block inside the object makes its token offsets unreliable.
     """
-    cleaned = _THINK_RE.sub("", text).strip()
+    cleaned = _THINK_RE.sub("", text)
     decoder = json.JSONDecoder()
     for index, char in enumerate(cleaned):
         if char != "{":
             continue
         try:
-            value, _ = decoder.raw_decode(cleaned, index)
+            value, end = decoder.raw_decode(cleaned, index)
         except (json.JSONDecodeError, ValueError, UnicodeError, RecursionError):
             continue
         if isinstance(value, dict) and isinstance(value.get(list_key), list):
-            return value
+            if cleaned != text:
+                for block in _THINK_RE.finditer(text):
+                    if block.start() >= end:
+                        break
+                    if block.start() > index:
+                        return value, None
+                    index += len(block[0])
+                    end += len(block[0])
+            return value, index
     return None
 
 
@@ -281,15 +291,48 @@ def _build_messages(
     ]
 
 
-def _verdict_probability(resp: httpx.Response, verdict: str) -> float | None:
+def _skip_space(text: str, index: int) -> int:
+    while index < len(text) and text[index] in " \t\r\n":
+        index += 1
+    return index
+
+
+def _member_start(text: str, start: int, field: str) -> int:
+    """Locate one direct member of an already parsed object, including escaped keys."""
+    decoder = json.JSONDecoder()
+    found = None
+    index = _skip_space(text, start + 1)
+    while text[index] != "}":
+        key, index = decoder.raw_decode(text, index)
+        colon = _skip_space(text, index)
+        index = _skip_space(text, colon + 1)
+        if key == field:
+            if found is not None:
+                raise ValueError("ambiguous JSON member")
+            found = index
+        _, index = decoder.raw_decode(text, index)
+        index = _skip_space(text, index)
+        if text[index] == ",":
+            index = _skip_space(text, index + 1)
+    if found is None:
+        raise ValueError("missing JSON member")
+    return found
+
+
+def _verdict_probability(choice: dict, root: int, verdict: str) -> float | None:
     """Only attribute a complete, unambiguous verdict token to the observed label."""
     try:
-        choice = resp.json()["choices"][0]
-        content = choice["message"]["content"].encode("utf-8")
-        matches = list(re.finditer(rb'"verdict"\s*:\s*"(good|bad)"', content))
-        if len(matches) != 1 or matches[0][1].decode() != verdict:
+        text = choice["message"]["content"]
+        if not isinstance(text, str):
             return None
-        start, end = matches[0].span(1)
+        metrics = _member_start(text, root, "metrics")
+        metric = _skip_space(text, metrics + 1)
+        label = _member_start(text, metric, "verdict")
+        if not text.startswith(f'"{verdict}"', label):
+            return None
+        content = text.encode("utf-8")
+        start = len(text[: label + 1].encode("utf-8"))
+        end = start + len(verdict)
         offset = 0
         for item in choice["logprobs"]["content"]:
             raw = item["bytes"]
@@ -310,7 +353,15 @@ def _verdict_probability(resp: httpx.Response, verdict: str) -> float | None:
             offset += len(token)
             if offset > start:
                 return None
-    except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
+    except (
+        AttributeError,
+        IndexError,
+        KeyError,
+        TypeError,
+        ValueError,
+        OverflowError,
+        RecursionError,
+    ):
         pass
     return None
 
@@ -477,12 +528,10 @@ class LLMJudge:
                     stop_retry = resp.status_code < 500 and resp.status_code != 429
                 else:
                     parsed = (
-                        self._parse_attribution(resp) if attribution else self._parse_response(resp)
+                        self._parse_attribution(resp)
+                        if attribution
+                        else self._parse_response(resp, logprobs=logprobs)
                     )
-                    if parsed and logprobs and len(parsed.get("metrics", [])) == 1:
-                        value = _verdict_probability(resp, parsed["metrics"][0]["verdict"])
-                        if value is not None:
-                            parsed["label_probability"] = {"source": "llm", "value": value}
                     failure_kind = "unparseable_response" if parsed is None else ""
                     last_err = (
                         f"unparseable response: {_unparseable_detail(resp)}"
@@ -599,14 +648,18 @@ class LLMJudge:
             content = _content_as_text(resp.json()["choices"][0]["message"]["content"])
         except (IndexError, KeyError, TypeError, ValueError, RecursionError):
             return None
-        data = _extract_json(content or "", list_key="classifications")
-        if data is None:
+        selected = _extract_json(content or "", list_key="classifications")
+        if selected is None:
             return None
+        data, _ = selected
         return {"classifications": data["classifications"]}
 
-    def _parse_response(self, resp: httpx.Response) -> dict[str, Any] | None:
+    def _parse_response(
+        self, resp: httpx.Response, *, logprobs: bool | None = None
+    ) -> dict[str, Any] | None:
         try:
-            message = resp.json()["choices"][0]["message"]
+            choice = resp.json()["choices"][0]
+            message = choice["message"]
         except (
             KeyError,
             IndexError,
@@ -622,9 +675,10 @@ class LLMJudge:
         content = _content_as_text(message.get("content"))
         if content is None:
             return None
-        data = _extract_json(content)
-        if data is None:
+        selected = _extract_json(content)
+        if selected is None:
             return None
+        data, root = selected
         raw_metrics = data.get("metrics")
         if not isinstance(raw_metrics, list) or not raw_metrics:
             return None
@@ -652,7 +706,12 @@ class LLMJudge:
                     "evidence": evidence,
                 }
             )
-        return {"metrics": metrics}
+        result: dict[str, Any] = {"metrics": metrics}
+        if logprobs and len(metrics) == 1 and root is not None:
+            value = _verdict_probability(choice, root, metrics[0]["verdict"])
+            if value is not None:
+                result["label_probability"] = {"source": "llm", "value": value}
+        return result
 
     def close(self) -> None:
         self._client.close()

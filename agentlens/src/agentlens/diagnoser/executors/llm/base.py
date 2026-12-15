@@ -66,6 +66,17 @@ def _resolve_llm_inputs(trace: Trace, var_names: set[str]) -> dict[str, Any]:
     return resolve_prompt_vars(trace, var_names)
 
 
+def _valid_attribution_text(value: Any) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    # JSON decoding can leave an unpaired surrogate that would break Trial serialization.
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _build_judge(spec: dict[str, Any]) -> LLMJudge:
     model = spec.get("model") or {}
     base_url = model.get("endpoint")
@@ -290,7 +301,7 @@ class LlmMetricExecutor(Executor):
             ]
             row = matches[0] if len(matches) == 1 else {}
             valid = all(
-                isinstance(row.get(key), str) and row[key].strip()
+                _valid_attribution_text(row.get(key))
                 for key in ("classification", "classification_reason")
             )
             outcomes[item.name] = {

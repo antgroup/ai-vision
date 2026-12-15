@@ -370,16 +370,19 @@ API: POST /api/v1/job/{uuid}/trigger
 Rescue 和 worker restart 只清统计、保留 execution_snapshot，同一 Task 的 retry 使用同一算法与定义。
 
 执行语义版本由 `domain/execution_revision.py` 单一维护，与 Git HEAD 无关。常规快照使用 `1.6.0`，
-Snapshots using custom LLM system prompts, enabled attribution or an explicit logprobs option
-use executor revision `1.8.0`, including when combined with copied Rules. Schedule these tasks
-on compatible workers. Retests use the frozen prompt configuration.
-
 包含内置 Rule 副本的快照使用 `1.7.0`，保存受管源版本及原执行器配置。
 `service/execution_snapshot.py` 保留原名导出，快照执行与 Judge 请求账本使用同一版本。
 当前执行严格校验 revision/schema/score policy 和退役身份，不能按新 catalog 自动改写旧 snapshot。
 安全历史读取只检查已知 schema/安全形状，不要求当前可执行 ABI、退役 Executor 或 Projector。
 009 migration 只新增 nullable 列，legacy 原值保持可读。
 发布副本执行入口前，应确保 Worker 支持 `1.7.0`；回滚前应排空对应快照或保留兼容 Worker。
+
+Upgrade all AgentLens instances before enabling custom LLM system prompts, attribution or
+explicit `logprobs` settings. This includes API nodes, every node eligible to become the
+scheduler leader, and workers. Older API or scheduler nodes can omit these settings when
+creating a snapshot. Even an upgraded worker will then run the task without them.
+Snapshots with these settings use executor revision `1.8.0`, including when combined with
+copied Rules. Retests use the original snapshot.
 
 Common/Coding 八 Rule 的受管定义版本与 score_role 在新 Task 冻结和支持当前 ABI 的恢复时
 校验；旧版本/角色须显式同步，不能静默执行新算法。legacy 无快照 Task 同样在读取 Source 前
