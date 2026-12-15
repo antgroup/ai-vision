@@ -1,0 +1,644 @@
+ai-vision/aivision-py-be/apps/core/tests/test_signoz_exact_content_trace.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 261-262,353-357,359-365
+aivision-cli/onboarding_windows_test.go
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1,78
+ai-vision/agent-plugins/tests/framework_e2e/test_docker_platform.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 68-70,91-102
+  s_7a9926dd12ea45::t_10ef1bab53ea14 103
+deploy/AGENTS.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 19-23
+ai-vision/aivision-py-be/aivision_backend/build_info.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 11,16-17,20,23-24,292-321,324,328-329,340-341
+ai-vision/agent-plugins/scripts/hook_runtime.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 11,97-103
+ai-vision/vfe/tests/e2e/nativeTracePreparation.spec.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-1023
+ai-vision/aivision-py-be/apps/core/tests/test_trace_content_filter.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 7,235-238,240
+README.ja.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 18,20
+ai-vision/vfe/tests/e2e/traceRootProcess.spec.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 322-333,386
+ai-vision/agent-plugins/scripts/merge_plugin_dist.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 54,67
+aivision-cli/internal/deploy/runtime/health_test.go
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 73-75
+aivision-cli/internal/cli/onboarding_source_windows.go
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 7-8,10-11,28,31,35,38-46,53,56-57
+ai-vision/aivision-py-be/apps/core/views/credential.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 8,92-95,127-145
+aivision-cli/internal/deploy/generate/product_test.go
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 434-477
+docs/testing/evidence/trace-list-ux-performance-20261212/chromium.txt
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-79
+scripts/ci/README.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 154,167-170
+docs/testing/evidence/trace-list-ux-performance-20261212/sources.json
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-37
+ai-vision/aivision-py-be/apps/core/views/__init__.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 232
+docs/testing/evidence/trace-list-ux-performance-20261212/warm-comparison.json
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-357
+ai-vision/vfe/tests/e2e/traceUserInput.spec.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 743-756
+ai-vision/aivision-py-be/apps/core/services/space_observation_provisioning.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 159,164
+antcollector/go.mod
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 73
+ai-vision/vfe/src/pages/onboarding/useOnboarding.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 20-21,422-427,434,440,448
+docs/testing/evidence/trace-list-review-20261214/measurements.json
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-2912
+ai-vision/agent-plugins/scripts/build_plugins.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 20,45-46,61,100,106,117
+aivision-cli/internal/deploy/runtime/driver_test.go
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 52,67-69,80-126,257-259
+ai-vision/vfe/src/components/diagnose/job/JobDrawer.tsx
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 70,206-215,232,312,334-342,349,351-357,359-362,364-372,377,380,384-392,397,436,447,475-477,564-569
+ai-vision/vfe/tests/e2e/jobScheduleEdit.spec.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 2,8,31,71-78,83-90,100,121,161-260
+ai-vision/vfe/tests/mcpDom.test.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 601-602,607,3997-4182
+  s_7a9926dd12ea45::t_affab4eaa9c20c 4183
+.github/workflows/codex-windows.yml
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-195
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 980,2538,2823,2864-2866,4358-4362,4372,4461,4698-4706,4807,5082-5083
+ai-vision/vfe/tests/nativeTraceSummaryDom.test.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1149-1155,1158-1161,1166-1177,1221-1222,1244-1246
+docs/deployment/en/dev-image-release.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 3-5,106-119,121-123,171-174,177
+docs/testing/evidence/trace-list-filter-performance-20261212/browser.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-25
+ai-vision/vfe/src/components/diagnose/jobApi.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 36-46,50,59-75,79
+  s_7a9926dd12ea45::t_3106f896cf8a79 76-78,80
+scripts/ci/test_prepare_platform_disk.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 206,231
+docs/testing/trace-list-capacity-20261211.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-151
+ai-vision/agent-plugins/scripts/tests/test_minimax_windows.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 51-65,183,210-211,218,231-232
+ai-vision/aivision-py-be/apps/core/management/commands/retry_upstream_key_cleanup.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-23
+.github/workflows/native-agent-e2e.yml
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 6-9,80,330,340-344
+docs/README.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 10
+docs/testing/evidence/trace-list-capacity-20261211/README.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-5
+ai-vision/vfe/src/features/version-updates/useVersionObservation.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 4,16-20,41
+VERSION
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1
+ai-vision/aivision-py-be/apps/core/tests/test_credential_rotation_lifecycle.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-1259
+docs/testing/evidence/trace-list-capacity-20261211/signoz.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-2
+docs/testing/evidence/trace-list-filter-performance-20261212/backend-seekdb-full.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-1456
+docs/testing/evidence/trace-list-filter-performance-20261212/signoz-lint-comparison.json
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-9
+scripts/ci/codex_windows_desktop_probe.ps1
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-115
+ai-vision/aivision-py-be/apps/core/tests/test_native_list_preparation.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-821
+ai-vision/aivision-py-be/apps/core/services/key_cache.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1,3-6,17,22,27,29,32,34-38,58,70-87,98,100
+ai-vision/vfe/tests/traceUserInputDom.test.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1112-1176
+docs/testing/evidence/trace-summary-pagination-20261212/stress.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-32
+ai-vision/agent-plugins/tests/native_agent_e2e/windows_codex_onboarding.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 35,37,56-60,119-120,157-160
+ai-vision/vfe/src/agents/traces/tracePreparation.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-110
+ai-vision/aivision-py-be/apps/core/migrations/0046_spaceobservationcredential_upstream_api_key_id.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-15
+ai-vision/aivision-py-be/apps/core/trace_query/native_query.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 458-462,518
+ai-vision/docs/openapi/query/openapi-external.yaml
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 344-357,391-393,395-399,401-405,459-467,472-481,483-508,1298-1305
+ai-vision/aivision-py-be/apps/core/trace_query/types.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 17-18,23
+docs/testing/evidence/trace-list-filter-performance-20261212/initial-harness-validation.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-86
+docs/testing/evidence/trace-list-capacity-20261211/stress.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-14
+ai-vision/vfe/src/components/agents/guidance/OnboardingGuideSections.tsx
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 47-55,60-66,68,94,135-144,148,171
+ai-vision/agent-plugins/README.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 40-44,95,130
+.github/workflows/diagnostics-e2e.yml
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 6-9,77,108
+ai-vision/vfe/tests/e2e/upgradeGuide.spec.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 8,12,25-26,91-94,115-121,166-227
+  s_7a9926dd12ea45::t_fa6ddc032632fe 228-229
+ai-vision/vfe/tests/specialistDiagnosisDom.test.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1526,1883
+docs/testing/evidence/trace-summary-pagination-20261212/cli-validation.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-12
+.github/workflows/framework-e2e.yml
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 6-9,121,128-129,217-226,243,312,351,431
+docs/testing/evidence/trace-summary-pagination-20261212/browser.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-24
+agentlens/tests/unit/web/routes/test_job_routes.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1146-1261
+docs/testing/trace-list-filter-performance-20261212.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-104
+ai-vision/aivision-py-be/apps/core/services/plugin_artifacts.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 218-233,235-236
+ai-vision/agent-plugins/scripts/tests/test_onboarding_status.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 11,89-90,96,98-106,108,130,134-139,159-183
+  s_7a9926dd12ea45::t_555ae8a334855b 184
+docs/testing/evidence/trace-list-filter-performance-20261212/filter-canonical-validation.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-22
+aivision-cli/internal/cli/agent.go
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 202
+docs/testing/trace-list-ux-performance-20261212.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-90
+.github/workflows/dockerhub-mirror.yml
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-204
+scripts/ci/test_workflow_contracts.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 83,94-104,650,664-685,986,1100-1115,1124,1126-1127,1131-1170,1396-1401,1403,1442-1444,1452-1454
+ai-vision/vfe/tests/e2e/productGuide.spec.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 794-805,810,813-817,819,821-823
+docs/testing/evidence/trace-list-filter-performance-20261212/filter-16-confirmation.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-145
+docs/rfcs/README.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 13
+docs/deployment/zh-CN/dev-image-release.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 3-4,101-111,113,151-153,156
+aivision-cli/internal/query/client.go
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 88-89,91-93,123-129,132-134,136
+ai-vision/aivision-py-be/apps/core/tests/test_framework_snapshot.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 305-325
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model_projection.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 186,188-189,200,203-204,217-219
+ai-vision/vfe/src/pages/diagnose/DiagnoserPage.tsx
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 10,136,176-178,548-550,597,601
+scripts/ci/test_plugin_build_scope.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 83,100-102,106-110,112-114,117-118,197,204-209,248
+docs/testing/evidence/trace-list-review-20261214/paired.json
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-734
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 8-13,22,91,162-170,197-234,644-645,650-651,679,708,719,741,797,805-806,845-847,850-868,872,876-878,908-914,918,996-998,1009-1010,1012-1015,1023,1061,1070,1163,1310-1318,1327,1355,1626-1627,1645,1704,1757-1813,1905,1912,2076,2344
+agentlens/src/agentlens/web/routes/job.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 9,38-39,41-48,66,117,213-233,241-244,246,259-278,281-282,287-313
+docs/testing/evidence/trace-list-capacity-20261211/recovered-page-5.json
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-491
+docs/testing/evidence/trace-list-capacity-20261211/recovered-page-20.json
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-1826
+ai-vision/agent-plugins/scripts/native_config.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 4,12,36-472,480-486,490,516-525,530-535,544-550,552,567
+ai-vision/vfe/src/components/header/TimeFilterControl.tsx
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 174-176
+deploy/scripts/image_source.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-103
+ai-vision/vfe/tests/modelConnectionNavigationDom.test.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 273
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 282-288,296,602-606,611,614,619,626-629,707-713,720-721,729-732
+ai-vision/vfe/src/pages/about/AboutPage.tsx
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 81,89,101-103,220-221,237-259,286,382,413-418
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 983,2530,2815,2856-2858,4345-4349,4359,4448,4685-4693,4794,5069-5070
+CONTRIBUTING.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 7
+ai-vision/aivision-py-be/apps/core/migrations/0049_observation_key_cleanup_claim.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-23
+docs/testing/evidence/trace-list-filter-performance-20261212/ci-targeted.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-44
+ai-vision/vfe/tests/nativeUiHarness.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 111-112,336
+docs/contributing/finding-opportunities.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-169
+docs/deployment/zh-CN/trace-read-model.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 9,42,44-58,98,108-140
+  s_7a9926dd12ea45::t_a0c57b50a8e138 141
+ai-vision/aivision-py-be/apps/core/tests/test_v2_query.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 386-387,405,416-417
+deploy/config/release-dependencies.json
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 2,4-6
+docs/testing/evidence/trace-summary-pagination-20261212/backend.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-58
+AGENTS.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 50
+deploy/all-in-one/smoke.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 90,123,133-134,189,196-200,414,420-421,423-425,477,510,515-520,526-528,530-538
+docs/testing/evidence/trace-list-filter-performance-20261212/content-classification-red.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-59
+aivision-cli/internal/cli/trace_preparation_test.go
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-70
+ai-vision/agent-plugins/scripts/connect
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 36-37,207-366,484-502,513-542,871-885,891,899-906,908,1020-1029,1037-1039,1095,1100-1115,1139,1145,1148-1149,1152-1156,1183-1191,1211-1212,1249-1252,1276,1328-1332,1428-1437,1441,1443-1445,1450-1451,1454-1455,1467-1468,1582-1586
+.github/workflows/ci.yml
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 10-13,26-33,80-82,146,151,166,179,192
+agentlens/src/agentlens/web/schemas/job.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1,3-4,9,55-75,96-100
+aivision-cli/internal/query/preparation_test.go
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-170
+ai-vision/aivision-py-be/apps/core/tests/test_native_user_identity.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 7,107-108
+README.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 18,20
+ai-vision/agent-plugins/codex/cdxhooks/tests/async_parent_integration.rs
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 921
+aivision-cli/docs/query.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 107-118,299
+docs/testing/evidence/trace-list-filter-performance-20261212/metrics.json
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-2494
+docs/testing/evidence/trace-list-filter-performance-20261212/content-classification-green.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1
+agentlens/docs/api.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 908-918
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/snapshot_window.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 44-57,226-228
+ai-vision/vfe/tests/e2e/jobDescription.spec.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 115-121,147
+ai-vision/aivision-py-be/apps/core/models/__init__.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 41
+ai-vision/vfe/tests/viteProxy.test.mjs
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 2,11-19,37,55,63-70,72-96
+ai-vision/aivision-py-be/apps/core/migrations/0048_observation_cleanup_public_key.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-22
+ai-vision/aivision-py-be/apps/core/tests/test_key_permissions.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 12,186-210
+ai-vision/agent-plugins/scripts/tests/test_onboarding.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 68-97,114-133,353-354
+aivision-cli/README.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 41-42,99-100,138-154,1057-1082
+  s_7a9926dd12ea45::t_9e4af6e2200828 1083
+ai-vision/vfe/src/components/agents/guidance/SetupStepsSection.tsx
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 18,70,111
+aivision-cli/internal/deploy/runtime/driver.go
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 91-96
+ai-vision/aivision-py-be/apps/core/urls/api/diagnose.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 11,185-188
+  s_7a9926dd12ea45::t_5bc022e32342b9 189
+.github/workflows/release-plugins.yml
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 7-8,148-187,226-230,259-262
+docs/testing/evidence/trace-list-filter-performance-20261212/review.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-25
+docs/testing/evidence/trace-summary-pagination-20261212/signoz.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-4
+.github/workflows/release-cli.yml
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 10,119,143,183-192
+ai-vision/aivision-py-be/pyproject.toml
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 14-15
+agentlens/src/agentlens/infra/ob/tables/job_table.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 142-143,149-150
+ai-vision/vfe/tests/onboardingVerification.test.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 131-149
+docs/testing/evidence/trace-list-filter-performance-20261212/signoz-go-tests.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-4
+ai-vision/agent-plugins/claudecode/cchooks/tests/async_hook_contract.rs
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 2196-2202,2212,2227,2305-2312,2314-2315
+.github/workflows/release-images.yml
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 15-18,489-491
+ai-vision/vfe/tests/e2e/traceAutoRefresh.spec.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 813-828
+deploy/all-in-one/install-all-in-one.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 26,592-596,612-633,690-693,720-723
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 201-219
+docs/testing/evidence/trace-list-filter-performance-20261212/source-manifest.json
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-63
+ai-vision/vfe/tests/cliOnboarding.test.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 26-31,322,335,351,376-378,539,547,559-629,644-653,659
+docs/testing/evidence/trace-summary-pagination-20261212/review.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-13
+scripts/ci/check_macos_arm64_release.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 2,22,87-94,98-99,102
+ai-vision/aivision-py-be/apps/core/tests/test_build_info.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1,13-14,142-179
+  s_7a9926dd12ea45::t_10e231d5f947bf 180-181
+deploy/blueprints/aivision-source.yaml
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 381-398,417,443-445,635
+ai-vision/docs/spaces/03-space-observation-data-model-and-migration.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 151,160-165
+GOVERNANCE.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 99
+ai-vision/agent-plugins/scripts/tests/test_onboarding_runtime.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-2,4,15,81-110
+  s_7a9926dd12ea45::t_7f5246a87ecd7a 111-112
+ai-vision/agent-plugins/tests/framework_e2e/test_browser_platform.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 2,13,167,172-186
+  s_7a9926dd12ea45::t_56c4003d8c4a5b 187
+ai-vision/agent-plugins/tests/native_agent_e2e/test_docker_platform.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 124-134
+scripts/ci/test_dockerhub_mirror.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-114
+README.zh-CN.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 18,20
+ai-vision/vfe/src/agents/traces/useTraceListRefresh.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 108,115,142-144,158-166
+ai-vision/vfe/tests/e2e/nativeTraceCapacityRecovery.spec.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-144
+ai-vision/aivision-py-be/apps/core/migrations/0047_observationupstreamkeycleanup.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-35
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1245-1246,1250,1254-1258,1268,1478-1479,2441-2444
+ai-vision/aivision-py-be/apps/core/tests/test_native_read_model.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 58-67,97-99,101-103,105-107,110-112,114-115,131-133,137,139-141,143,145,193,197-198,202-203,226-264,349,353,761,763-765,767-769,772-780
+ai-vision/vfe/src/labs/memory/MemoryServiceSetup.tsx
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 3,16,35,114-121,123,266-267
+ai-vision/vfe/tests/traceListPageState.test.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 303-333
+scripts/ci/codex_windows_app_server_probe.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-1313
+docs/testing/evidence/trace-list-capacity-20261211/capture.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-12
+docs/testing/evidence/trace-list-capacity-20261211/i18n.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-28
+ai-vision/aivision-py-be/apps/core/query/errors.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 107-123
+ai-vision/vfe/tests/e2e/agentApplicationConnection.spec.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 10,31-33,171-173,628-719,729
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/list_preparation.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-619
+ai-vision/vfe/tests/upgradeVerification.test.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 103-104
+ai-vision/aivision-py-be/apps/core/tests/test_upstream_error_redaction.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1,27-29,31-43
+ai-vision/vfe/tests/e2e/largeTraceOutline.spec.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 245-305
+aivision-cli/internal/deploy/runtime/aliases.go
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 51-53
+aivision-cli/internal/deploy/runtime/status_test.go
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-105
+ai-vision/agent-plugins/scripts/tests/test_onboarding_privacy.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 60-75
+docs/testing/evidence/trace-list-ux-performance-20261212/measurements.json
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-2912
+ai-vision/aivision-py-be/apps/core/tests/test_native_trace_pagination.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1,34-35,91,95,97,103,122,124,130,149,151,156,167,174,189,204,215,225,232,240,242,950,952,959-961,964-965,967,974,1034-1035
+ai-vision/aivision-py-be/apps/core/tests/test_openapi_contract.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 73-83,110,118-123,247-248,255,257,259-275
+ai-vision/aivision-py-be/apps/core/tests/test_diagnosis_quick_offline.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 33-74,112-116
+  s_7a9926dd12ea45::t_1d500ab0b2a686 117
+ai-vision/aivision-py-be/apps/core/tests/test_local_auth.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-5,62-80
+  s_7a9926dd12ea45::t_cda03bd9dc8f53 81
+ai-vision/vfe/tests/e2e/diagnosisAgentBreadcrumbs.spec.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 2,281-322
+  s_7a9926dd12ea45::t_7659a6a376b27c 323
+aivision-cli/blueprints/aivision-source.yaml
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 381-398,417,443-445,635
+scripts/ci/dockerhub_mirror.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-220
+docs/testing/evidence/trace-list-ux-performance-20261212/clock-regression.txt
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-82
+ai-vision/aivision-py-be/apps/core/services/credential_provider.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 17-20,25,50,54-58,117,120-130,132-166
+ai-vision/vfe/tests/spanContentDom.test.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1112-1135
+ai-vision/aivision-py-be/apps/core/tests/test_openapi_trace.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 718,720-759,775,777-785
+ai-vision/vfe/tests/e2e/enhancedInputMessageSelection.spec.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-148
+docs/testing/evidence/trace-list-capacity-20261211/backend-regression.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-29
+scripts/ci/qualify_windows_cli.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1,135-136,158
+docs/testing/evidence/trace-summary-pagination-20261212/frontend-build.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-60
+ai-vision/docs/traces/query-performance-contract.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 29-33
+docs/testing/trace-list-review-20261214.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-82
+ai-vision/aivision-py-be/README.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 42-51
+ai-vision/aivision-py-be/apps/core/models/observation.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 151,172-211
+ai-vision/vfe/src/components/product-guide/ProductGuide.tsx
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1200,1204-1205,1212-1216
+docs/testing/evidence/trace-summary-pagination-20261212/recovered-page-20.json
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-1871
+docs/version-info.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 9,21,123
+ai-vision/vfe/src/components/agents/guidance/SectionRenderer.tsx
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 8,11,16-18
+scripts/ci/test_macos_arm64_release.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-47
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 959,2517,2802,2904-2906,4358-4362,4372,4461,4698-4706,4807,5082-5083
+ai-vision/aivision-py-be/apps/core/tests/test_managed_queries.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 250-361,414-417,428-443,491-508
+docs/testing/evidence/trace-summary-pagination-20261212/frontend-filters.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-283
+ai-vision/aivision-py-be/apps/core/views/trace_handlers.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 95-99,101
+ai-vision/vfe/src/components/traces/shared/TraceUserInputSummary.tsx
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 3-8,33,154,157,172-175,178,180-183,185,190-201,203-204,221-249,264,270-281,286-313,315,349-355,357,363-369,373-377,389,394-407,409-410,416,421,424,430-432,438-439,443-468
+docs/rfcs/0005-langfuse-history-migration.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-551
+ai-vision/aivision-py-be/apps/core/tests/test_diagnosis_input_purpose.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 66
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/managed_projection.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 9,14-15,49,59-65,67,75-77,97-112,114-115,120-125,138,140-158
+ai-vision/vfe/src/components/diagnose/job/jobDatasetSubmission.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 3-10,14-15,19,32-44,46-51,53-56,58,60-99
+ai-vision/aivision-py-be/apps/core/views/v2_query.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 31-32,677-683
+ai-vision/vfe/src/pages/settings/UnifiedKeysSection.tsx
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 88-89,242-252
+docs/testing/evidence/trace-summary-pagination-20261212/source-manifest.json
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-49
+ai-vision/agent-plugins/tests/framework_e2e/browser_platform.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 17,282-287,315,394,401-402
+docs/deployment/en/dockerhub-mirror.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-96
+docs/testing/evidence/trace-summary-pagination-20261212/recovered-page-5.json
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-536
+aivision-cli/internal/runner/runner.go
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 9,16,201-282,284
+ai-vision/vfe/src/components/agents/guidance/localizeGuideSections.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 27-29,32-40,42,45-48,84-91,143-146,271-279
+ai-vision/vfe/vite.config.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 5,9-22,46-48
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 28-30,80-103,131-132,164,169-171,193,209-212,302
+aivision-cli/deploy/assets-manifest.json
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 5
+docs/testing/evidence/trace-list-capacity-20261211/browser-states.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-19
+ai-vision/vfe/tests/e2e/personalBuiltinDiagnoser.spec.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 436-495
+docs/testing/evidence/trace-list-capacity-20261211/recovery-differential.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-5
+docs/deployment/en/trace-read-model.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 9,42,44-58,98,108-140
+  s_7a9926dd12ea45::t_2fde422b86f018 141
+docs/testing/evidence/trace-list-filter-performance-20261212/stress.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-173
+ai-vision/aivision-py-be/apps/core/tests/test_native_onboarding_provider.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 9,100-129
+  s_7a9926dd12ea45::t_287d021bf3a1b5 130
+docs/testing/evidence/trace-summary-pagination-20261212/frontend-evidence.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-392
+aivision-cli/internal/runner/runner_test.go
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-136
+ai-vision/aivision-py-be/apps/core/tests/test_signoz_trace_provider.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1122,1124
+ai-vision/aivision-py-be/apps/core/trace_query/content.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 115-117
+REVIEW.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 3
+ai-vision/vfe/tests/versionInfoDom.test.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 323,662,824,838,994-1036,1329,1350,1364,1416,1491,1495,1642,1692,1746,1790-1791,1793,1844,1870
+ai-vision/aivision-py-be/apps/core/views/agentlens_proxy.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1624,1626,1648-1663
+ai-vision/vfe/tests/e2e/traceInputMessageOrder.spec.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-97
+docs/deployment/zh-CN/dockerhub-mirror.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-74
+ai-vision/aivision-py-be/apps/core/management/commands/maintain_trace_read_model.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 52
+ai-vision/docs/openapi/query/3_traces.md
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 60-88,99
+agentlens/src/agentlens/infra/ob/tables/dataset_table.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 99-100,106-107
+ai-vision/aivision-py-be/apps/core/management/commands/configure_third_party_agents.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 50,52-56
+aivision-cli/internal/deploy/runtime/status.go
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 42-46
+ai-vision/aivision-py-be/apps/core/services/credential_service.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 12,16-18,21-30,34-37,50-70,163-176,215-865,877-903,905-1019
+ai-vision/agent-plugins/scripts/tests/test_onboarding_native.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 122-123
+aivision-cli/internal/cli/source_coordinates_test.go
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 4-7,13-59
+  s_7a9926dd12ea45::t_f1610b2b75a18e 60
+ai-vision/agent-plugins/scripts/verify_plugin_dist.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 18,66-78,81,92,103-104,108,126,147-148,185,195,201
+docs/testing/evidence/trace-list-capacity-20261211/browser.log
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-19
+ai-vision/agent-plugins/minimax-code/miniapp/node/private-dir.mjs
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 6-7,66-70
+ai-vision/aivision-py-be/apps/core/tests/test_native_trace_facets.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 6,45-46,50-51
+ai-vision/vfe/src/components/traces-otel/SpanContentEnhancement.tsx
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 11-17,338,342,344,359-377,605-606,645-648
+aivision-cli/internal/query/preparation.go
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-111
+ai-vision/vfe/tests/e2e/nativeTraceTokenSort.spec.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 10,98,143-158,326-327,330-337
+ai-vision/agent-plugins/scripts/tests/test_onboarding_http.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 14,113-132
+  s_7a9926dd12ea45::t_5a9b1b22e1b42a 133
+ai-vision/vfe/src/agents/shared/hooks/useFirstTraceQuery.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-111
+ai-vision/vfe/src/features/version-updates/versionInfo.ts
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 24,210,212-227
+ai-vision/agent-plugins/scripts/tests/test_onboarding_windows_permissions.py
+  s_7a9926dd12ea45::t_1c5831dae7b2d3 1-154
+ai-vision/aivision-py-be/uv.lock
+  s_7a9926dd12ea45::t_352842cb968f9e 69-70,110-111,552,562,564,569,581,583,592-593,623-624,636-637
+antcollector/go.sum
+  s_7a9926dd12ea45::t_7234a07e8bd74a 190-191
+antcollector/vendor/github.com/klauspost/compress/README.md
+  s_7a9926dd12ea45::t_297f31f10b9ba6 9,11,32-43
+antcollector/vendor/github.com/klauspost/compress/fse/compress.go
+  s_7a9926dd12ea45::t_76ba049f3cbeca 662-663
+antcollector/vendor/github.com/klauspost/compress/fse/decompress.go
+  s_7a9926dd12ea45::t_b131f8ed62dd4a 6,127-131
+antcollector/vendor/github.com/klauspost/compress/huff0/bitreader.go
+  s_7a9926dd12ea45::t_19036f25a4542f 12,214-275
+antcollector/vendor/github.com/klauspost/compress/huff0/build_table.go
+  s_7a9926dd12ea45::t_8b01089e65ff67 1-168
+antcollector/vendor/github.com/klauspost/compress/huff0/decompress.go
+  s_7a9926dd12ea45::t_b9d778ce1dd7af 57-60
+antcollector/vendor/github.com/klauspost/compress/huff0/decompress_amd64.go
+  s_7a9926dd12ea45::t_1da99cfb888119 3,10-12,17-19,24-29,31-34,36-39,41-44,46-51,53-58,60-62,65,67,72-87,90-96,98-102,104-110,112-118,120,122-126
+antcollector/vendor/github.com/klauspost/compress/huff0/decompress_amd64.s
+  s_7a9926dd12ea45::t_d41c3888e23b40 1,3,6,8,10-323,327,329,331-674,676-717,719-722,724-1319,1321-1362,1364-1367,1369-1643,1645-1648,1650-1980,1982-1985,1987-2513,2515-2518,2520-2533,2535-2601,2603,2605-2612,2614-2631,2633-2636,2638-2651,2653-2739,2741,2743-2750,2752-2769,2771-2774,2776-2789,2791-2814,2816-2823,2826-2833,2836-2843,2846-2903,2906-2914,2916-2924,2926-2934,2936-2947,2949-2982,2984-3084,3086-3088,3090-3206,3209-3211,3213-3385
+antcollector/vendor/github.com/klauspost/compress/huff0/decompress_arm64.go
+  s_7a9926dd12ea45::t_9d7eb73576edb5 1-72
+antcollector/vendor/github.com/klauspost/compress/huff0/decompress_arm64.s
+  s_7a9926dd12ea45::t_6b855823aecf17 1-1657
+antcollector/vendor/github.com/klauspost/compress/huff0/decompress_asm.go
+  s_7a9926dd12ea45::t_b3ecf96d8ef3ed 1-253
+antcollector/vendor/github.com/klauspost/compress/huff0/decompress_generic.go
+  s_7a9926dd12ea45::t_c7868e4081fd91 1
+antcollector/vendor/github.com/klauspost/compress/internal/snapref/decode.go
+  s_7a9926dd12ea45::t_19431db7ff6bf1 34
+antcollector/vendor/github.com/klauspost/compress/zstd/README.md
+  s_7a9926dd12ea45::t_33f14a8ebaf844 78-79,86-118
+antcollector/vendor/github.com/klauspost/compress/zstd/blockdec.go
+  s_7a9926dd12ea45::t_807f1cee75133d 243,247,405-407,492
+antcollector/vendor/github.com/klauspost/compress/zstd/decoder.go
+  s_7a9926dd12ea45::t_5e3f8715c0c8e5 10,12,14,26-27,91-94,107-108,112-116,119,181-183,193-194,196,208-220,222-227,229,231,244-246,249,253,267-272,274-276,280-281,361-362,374,394,396,401,403,407,420,426-427,436,499,537,586,590,696-697,898,900,980
+antcollector/vendor/github.com/klauspost/compress/zstd/dict.go
+  s_7a9926dd12ea45::t_360a778cbafa23 222-224,236,248,302-307,314-316,321-322,324,326,328-332,334-370,373-374,376,384-386,567-569
+antcollector/vendor/github.com/klauspost/compress/zstd/enc_base.go
+  s_7a9926dd12ea45::t_8e444f3f0a7de7 131-158
+antcollector/vendor/github.com/klauspost/compress/zstd/enc_best.go
+  s_7a9926dd12ea45::t_649880e069ac98 554-568
+antcollector/vendor/github.com/klauspost/compress/zstd/enc_better.go
+  s_7a9926dd12ea45::t_34e4f8ade73798 1099-1112,1246-1249
+antcollector/vendor/github.com/klauspost/compress/zstd/enc_dfast.go
+  s_7a9926dd12ea45::t_675fd28070c24e 1040-1051,1117-1120
+antcollector/vendor/github.com/klauspost/compress/zstd/enc_fast.go
+  s_7a9926dd12ea45::t_f469214eda3a0d 800-812,882-885
+antcollector/vendor/github.com/klauspost/compress/zstd/enc_jobs.go
+  s_7a9926dd12ea45::t_400eac9f2de950 1-352
+antcollector/vendor/github.com/klauspost/compress/zstd/encoder.go
+  s_7a9926dd12ea45::t_7871e05924d9bb 41,64-66,81-83,105-123,129,174-176,208-250,449-452,498-543,549-551,572-585,594-596,603,654-715
+antcollector/vendor/github.com/klauspost/compress/zstd/encoder_options.go
+  s_7a9926dd12ea45::t_94c36b4fd476b6 17-33,337-372
+antcollector/vendor/github.com/klauspost/compress/zstd/framedec.go
+  s_7a9926dd12ea45::t_529367f661c690 52-57,61
+antcollector/vendor/github.com/klauspost/compress/zstd/fse_decoder_amd64.s
+  s_7a9926dd12ea45::t_444e950626be5c 1
+antcollector/vendor/github.com/klauspost/compress/zstd/fse_decoder_arm64.s
+  s_7a9926dd12ea45::t_264d0dc7c2c86d 1-144
+antcollector/vendor/github.com/klauspost/compress/zstd/fse_decoder_asm.go
+  s_7a9926dd12ea45::t_708086ab89904f 1,9-12,25
+antcollector/vendor/github.com/klauspost/compress/zstd/fse_decoder_generic.go
+  s_7a9926dd12ea45::t_ec7e8e81d76902 1
+antcollector/vendor/github.com/klauspost/compress/zstd/internal/xxhash/xxhash.go
+  s_7a9926dd12ea45::t_646308da760597 55-59,91-97
+antcollector/vendor/github.com/klauspost/compress/zstd/internal/xxhash/xxhash_amd64.s
+  s_7a9926dd12ea45::t_429d5a41dbdd14 178-182
+antcollector/vendor/github.com/klauspost/compress/zstd/internal/xxhash/xxhash_arm64.s
+  s_7a9926dd12ea45::t_e63929fff24b48 166-170
+antcollector/vendor/github.com/klauspost/compress/zstd/seqdec.go
+  s_7a9926dd12ea45::t_80a966785a0b51 102-124
+antcollector/vendor/github.com/klauspost/compress/zstd/seqdec_amd64.go
+  s_7a9926dd12ea45::t_bfd935936211fb 9-11,13,18,20,23,25,28,30,33,35-36,38-39,41,43-44,46,49,54,56,59,61,64,66,69,71-72,74-75,77,79-80,82,99-102,104
+antcollector/vendor/github.com/klauspost/compress/zstd/seqdec_amd64.s
+  s_7a9926dd12ea45::t_d449861a208ab9 1,7,19-26,66-77,80-91,123-134,141,147,149-154,158,164,166-171,175,181,183-188,192,273,285-287,293-295,301-303,308-310,316-318,324-326,332,344-351,391-402,405-416,419-430,437,443,445-450,454,460,462-467,471,477,479-484,488,569,581-583,589-591,597-599,604-606,612-614,620-622,628,640-647,758,776,786,795,876,888-890,896-898,904-906,911-913,919-921,927-929,935,947-954,1036,1054,1064,1073,1154,1166-1168,1174-1176,1182-1184,1189-1191,1197-1199,1205-1207,1242-1246,1254-1258,1300-1306,1369-1375,1408-1417,1419-1420,1436-1441,1546-1552,1615-1621,1684-1690,1759-1765,1792-1797,1836,1848,1850,1852,1854-1859,1862,1866,1868,1870-1872,1875,1913-1924,1927-1938,1970-1981,1988,1994,1996-2001,2005,2011,2013-2018,2022,2028,2030-2035,2039,2045,2054,2089,2092-2093,2106,2108,2112-2116,2122,2124-2128,2131-2133,2135,2139-2140,2142-2144,2146-2147,2155,2157-2158,2164,2166,2171-2177,2180-2185,2189-2194,2197,2202,2220,2223,2229,2231-2233,2237-2243,2247,2249-2251,2256,2258-2260,2263-2264,2268-2269,2272,2276-2288,2291-2292,2294-2295,2301,2304-2309,2312,2321-2327,2341,2350,2358,2367,2380,2382,2390,2402,2404,2406,2408-2413,2416,2420,2422,2424-2426,2429,2477,2490,2532,2538,2556,2566,2575,2581,2590,2625,2628-2629,2642,2644,2648-2652,2658,2660-2664,2667-2669,2671,2675-2676,2678-2680,2682-2683,2691,2693-2694,2700,2702,2707-2713,2716-2721,2725-2730,2733,2738,2756,2759,2765,2767-2769,2773-2779,2783,2785-2787,2792,2794-2796,2799-2800,2804-2805,2808,2812-2824,2827-2828,2830-2831,2837,2840-2845,2848,2857-2863,2877,2886,2894,2903,2916,2918,2926,2938,2940,2942,2944-2949,2952,2956,2958,2960-2962,2965,3003-3014,3017-3028,3060-3071,3078,3084,3086-3091,3095,3101,3103-3108,3112,3118,3120-3125,3129,3135,3144,3179,3182-3183,3196,3198,3202,3204,3222,3225,3231,3233-3235,3239-3245,3249,3251-3253,3258,3260-3262,3265,3269-3271,3273,3277-3278,3280-3282,3284-3285,3293,3295-3296,3302,3304,3309-3315,3318-3323,3327-3332,3335,3340,3358,3361,3367,3369-3371,3375-3381,3385,3387-3389,3394,3396-3398,3401-3402,3406-3407,3410,3414-3416,3420,3422,3424,3426-3428,3433,3436,3441-3446,3450-3456,3459-3464,3468-3473,3480,3483-3488,3491,3500-3506,3520,3529,3537,3546,3559,3561,3569,3581,3583,3585,3587-3592,3595,3599,3601,3603-3605,3608,3656,3669,3711,3717,3735,3745,3754,3760,3769,3804,3807-3808,3821,3823,3827,3829,3847,3850,3856,3858-3860,3864-3870,3874,3876-3878,3883,3885-3887,3890,3894-3896,3898,3902-3903,3905-3907,3909-3910,3918,3920-3921,3927,3929,3934-3940,3943-3948,3952-3957,3960,3965,3983,3986,3992,3994-3996,4000-4006,4010,4012-4014,4019,4021-4023,4026-4027,4031-4032,4035,4039-4041,4045,4047,4049,4051-4053,4058,4061,4066-4071,4075-4081,4084-4089,4093-4098,4105,4108-4113,4116,4125-4131,4145,4154,4162,4171,4184,4186
+antcollector/vendor/github.com/klauspost/compress/zstd/seqdec_arm64.go
+  s_7a9926dd12ea45::t_0c025456675a92 1-70
+antcollector/vendor/github.com/klauspost/compress/zstd/seqdec_arm64.s
+  s_7a9926dd12ea45::t_56c6479671b4e2 1-2587
+antcollector/vendor/github.com/klauspost/compress/zstd/seqdec_asm.go
+  s_7a9926dd12ea45::t_bc73d3c031d6ee 1-317
+antcollector/vendor/github.com/klauspost/compress/zstd/seqdec_generic.go
+  s_7a9926dd12ea45::t_6e61c93ea60039 1
+antcollector/vendor/github.com/klauspost/compress/zstd/snappy.go
+  s_7a9926dd12ea45::t_c3ebbd093ad7f0 72-75,341-344,380-387
+antcollector/vendor/modules.txt
+  s_7a9926dd12ea45::t_7235a5251f292f 74-75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "62c370330a3d410cc5f361169c9bc04dbf0bad59",
+  "prompts": {},
+  "sessions": {
+    "s_7a9926dd12ea45": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26566-c1f6-7460-abb4-0044f36205c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1c5831dae7b2d3": 14
+  }
+}

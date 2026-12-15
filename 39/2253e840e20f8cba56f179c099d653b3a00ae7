@@ -1,0 +1,75 @@
+ai-vision/vfe/src/components/traces/assistant/local.ts
+  s_25eddfee2590f0::t_17054273eb0249 179-180,185-186,198-200
+  s_25eddfee2590f0::t_6f872bef749c07 11-12,172-178,181-184,187,189-197
+ai-vision/vfe/src/components/traces/assistant/evidence.ts
+  s_25eddfee2590f0::t_87b471a024c6f2 44
+  s_25eddfee2590f0::t_93c2d462ca137c 22,142-151,159,164-168
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_25eddfee2590f0::t_6f872bef749c07 4798
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_25eddfee2590f0::t_6f872bef749c07 4785
+ai-vision/vfe/tests/traceAssistantEvidence.test.ts
+  s_25eddfee2590f0::t_510097ab26e430 176-181,195
+  s_25eddfee2590f0::t_157c5774efd0b1 120-175,182-194,196-199
+ai-vision/vfe/tests/traceAssistantAnalysis.test.ts
+  s_25eddfee2590f0::t_c1e19ce2fe7bbf 316,345-346
+  s_25eddfee2590f0::t_242de6cb027eff 280-281,289,297-300,311-315,317-328,333-334,339-340,347,364-367,372-377,383-386,388-392,400-403
+  s_25eddfee2590f0::t_17054273eb0249 282-288,290-296,301-310,329-332,335-338,360-363,368-371,378-382,387,393-399
+  s_25eddfee2590f0::t_3eceed21e4ee3c 341-344,348-359
+ai-vision/docs/traces/assistant.md
+  s_25eddfee2590f0::t_6d5b92003ef0d9 82-84,127-131,135-136
+ai-vision/vfe/src/components/traces/assistant/signals.ts
+  s_25eddfee2590f0::t_87b471a024c6f2 66-69
+ai-vision/vfe/src/components/traces-otel/traceUsage.ts
+  s_25eddfee2590f0::t_93c2d462ca137c 66,70,78-84
+  s_25eddfee2590f0::t_0a9572b24bebed 85-86
+ai-vision/vfe/tests/e2e/traceAssistant.spec.ts
+  s_25eddfee2590f0::t_a1537891d78501 538,540-543,595-597
+  s_25eddfee2590f0::t_651dacdc06bc42 467,520-528,539,544,563-594,598-612
+  s_25eddfee2590f0::t_adaea23711f594 613-614
+ai-vision/vfe/src/components/traces/assistant/analysis.ts
+  s_25eddfee2590f0::t_17054273eb0249 313-316,318-326,328-331,337-339,342-346,410-411
+  s_25eddfee2590f0::t_c1e19ce2fe7bbf 284
+  s_25eddfee2590f0::t_87b471a024c6f2 52-53,127-128,310-312,317,327,332-336,340-341,347-349,409,412-417
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_25eddfee2590f0::t_6f872bef749c07 4798
+ai-vision/vfe/tests/e2e/traceAssistantComplex.spec.ts
+  s_25eddfee2590f0::t_ffc019038fd4be 285-291,296-301,320-321,327-328,332-336,338-340,344,352-356
+  s_25eddfee2590f0::t_17054273eb0249 292-295,302-319,322-326,329-331,341-343,345-351
+  s_25eddfee2590f0::t_6bcbb7a8f58a9b 337
+ai-vision/vfe/src/components/traces-lf/TraceDetailPanel/TraceDetailPanel.tsx
+  s_25eddfee2590f0::t_53a5ba27834710 497-501,513,539-542,928
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "392253e840e20f8cba56f179c099d653b3a00ae7",
+  "prompts": {},
+  "sessions": {
+    "s_25eddfee2590f0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2684e-17bd-7943-ab4f-797c1942841e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_157c5774efd0b1": 5,
+    "t_17054273eb0249": 9,
+    "t_242de6cb027eff": 9,
+    "t_3eceed21e4ee3c": 9,
+    "t_510097ab26e430": 5,
+    "t_53a5ba27834710": 1,
+    "t_651dacdc06bc42": 1,
+    "t_6bcbb7a8f58a9b": 9,
+    "t_6d5b92003ef0d9": 9,
+    "t_6f872bef749c07": 9,
+    "t_87b471a024c6f2": 9,
+    "t_93c2d462ca137c": 5,
+    "t_a1537891d78501": 1,
+    "t_c1e19ce2fe7bbf": 9,
+    "t_ffc019038fd4be": 9
+  }
+}

@@ -1,0 +1,48 @@
+scripts/ci/test_workflow_contracts.py
+  s_3a9cad66530e89::t_8fcc71a396fc35 100-103,324-327,355-358
+  s_3a9cad66530e89::t_64869c13c49c80 256,273,284-303,328-331,947
+scripts/ci/release_publish.py
+  s_3a9cad66530e89::t_64869c13c49c80 19,449-457,907-908
+docs/deployment/zh-CN/dev-image-release.md
+  s_3a9cad66530e89::t_0b66992141b09b 39,43,59
+ai-vision/agent-plugins/tests/framework_e2e/README.md
+  s_3a9cad66530e89::t_0b66992141b09b 157-159
+.github/workflows/release-images.yml
+  s_3a9cad66530e89::t_a960da6e19e4eb 34
+  s_3a9cad66530e89::t_93ef529be82e76 191,195
+  s_3a9cad66530e89::t_8fcc71a396fc35 484
+ai-vision/agent-plugins/tests/framework_e2e/test_docker_platform.py
+  s_3a9cad66530e89::t_5e6cbc4cab3b21 44-88
+scripts/ci/test_public_release.py
+  s_3a9cad66530e89::t_1dbc0d7bc6a873 235,265
+scripts/ci/README.md
+  s_3a9cad66530e89::t_0b66992141b09b 225,281-282
+.github/workflows/framework-e2e.yml
+  s_3a9cad66530e89::t_93ef529be82e76 6-9,715,719
+  s_3a9cad66530e89::t_8fcc71a396fc35 666
+ai-vision/agent-plugins/tests/framework_e2e/docker_platform.py
+  s_3a9cad66530e89::t_93ef529be82e76 107,117,119-120,569,585,596-597,612-617,624,636,644-645
+scripts/ci/test_release.py
+  s_3a9cad66530e89::t_a34c54ba190ab9 1439
+  s_3a9cad66530e89::t_64869c13c49c80 439,605,668,820,1221-1223,1268-1270,1432-1438
+docs/deployment/en/dev-image-release.md
+  s_3a9cad66530e89::t_0b66992141b09b 39,43,59
+.github/workflows/ci.yml
+  s_3a9cad66530e89::t_8fcc71a396fc35 26-29,72-76,131
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "eb44615956a645b0e1d85f35bcbfd41c12d4cc43",
+  "prompts": {},
+  "sessions": {
+    "s_3a9cad66530e89": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f8f-e178-79b3-8919-74d95ded242b",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

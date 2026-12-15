@@ -1,0 +1,42 @@
+ai-vision/vfe/tests/e2e/traceSpanNavigation.spec.ts
+  s_68f3f4759d36d1::t_c791626eccd279 133-162,166-177,182-191,195-198,202-203
+  s_68f3f4759d36d1::t_b045aec59569b1 163-165,178-181,192-194,199-201
+ai-vision/aivision-py-be/apps/core/trace_query/langfuse/provider.py
+  s_68f3f4759d36d1::t_265f28c57a2bde 4,7,265,305-326,333,365,374,611-632,690
+ai-vision/aivision-py-be/apps/core/tests/test_trace_content_filter.py
+  s_68f3f4759d36d1::t_92fa7ea9e5d8a4 80-115,117-119,121-123,128
+  s_68f3f4759d36d1::t_0c2f9bb41d788d 116,120
+  s_68f3f4759d36d1::t_ecb8723d4966e2 124-127
+ai-vision/vfe/src/components/traces-otel/traceContent.ts
+  s_68f3f4759d36d1::t_4c744d95edd861 72-73,117-123,127-128,186-188,209-224,228,234-238,277,279-286,288,291,305,321-329,332,342
+  s_68f3f4759d36d1::t_23ed04155c306a 201-203
+ai-vision/aivision-py-be/apps/core/trace_query/content.py
+  s_68f3f4759d36d1::t_0c2f9bb41d788d 52,54-56,107-117,120-123,192,196,198,202-203,206,209,213-214,217
+  s_68f3f4759d36d1::t_ecb8723d4966e2 106,194-195,200,222-224,226-227,229-230,232-233,304,310,312,314-317
+ai-vision/aivision-py-be/apps/core/views/trace_lf.py
+  s_68f3f4759d36d1::t_265f28c57a2bde 84-95
+ai-vision/aivision-py-be/apps/core/tests/test_trace.py
+  s_68f3f4759d36d1::t_5896a97f7d76d1 2,8,446-450,453-457,459-462,467-468,473-483,493,499-501,503,505-520,522-544
+  s_68f3f4759d36d1::t_f70a2e3ab8dfa8 451-452,458,463-466,469-472,484-492,494-498,502,504,521
+  s_68f3f4759d36d1::t_4db442d5e6eb47 545
+ai-vision/vfe/tests/traceContentSources.test.ts
+  s_68f3f4759d36d1::t_63ed5734364d86 89-98,102-107
+  s_68f3f4759d36d1::t_23ed04155c306a 99-101
+  s_68f3f4759d36d1::t_5c52711cb3d4c9 87-88,108-177
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0b12e98ed858d6d6048e1da6f325026cea3aac46",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

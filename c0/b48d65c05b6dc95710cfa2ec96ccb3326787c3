@@ -1,0 +1,37 @@
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/session_read_model.py
+  s_b4c11bf2f8b90e::t_92b8e0819a4f57 13,120
+ai-vision/aivision-py-be/apps/core/tests/test_session_capacity_recovery.py
+  s_b4c11bf2f8b90e::t_5c915094dde56b 67,99,201-217
+  s_b4c11bf2f8b90e::t_d7d105439d9212 65,68,96,98,218-228
+  s_b4c11bf2f8b90e::t_3665cadf1a3045 229
+ai-vision/aivision-py-be/apps/core/trace_query/memory_budget.py
+  s_b4c11bf2f8b90e::t_881a829527a516 46,49-57,78-81
+  s_b4c11bf2f8b90e::t_b133be55b2092b 82-83
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_b4c11bf2f8b90e::t_c2d37810cf88a7 16-21,944-947
+  s_b4c11bf2f8b90e::t_f3198bff613d87 779,943,948
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c0b48d65c05b6dc95710cfa2ec96ccb3326787c3",
+  "prompts": {},
+  "sessions": {
+    "s_b4c11bf2f8b90e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a226c8-811a-7033-b003-84051009f762",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5c915094dde56b": 12,
+    "t_881a829527a516": 12,
+    "t_92b8e0819a4f57": 12,
+    "t_c2d37810cf88a7": 12,
+    "t_d7d105439d9212": 12,
+    "t_f3198bff613d87": 12
+  }
+}

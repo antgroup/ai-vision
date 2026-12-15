@@ -1,0 +1,47 @@
+ai-vision/vfe/src/pages/AgentsPage.tsx
+  s_1c6e6d51e46490::t_9c24babe12e8d9 58-61,851-856
+ai-vision/vfe/tests/cliOnboarding.test.ts
+  s_1c6e6d51e46490::t_347f306a3dadf1 549-551,554-557
+  s_1c6e6d51e46490::t_cde25d3da15637 306,309
+  s_1c6e6d51e46490::t_85668ec951b8c4 307-308,310-314,324-325,546-548,552-553,558-568,571
+  s_1c6e6d51e46490::t_6b6a7ac0849a0e 569-570
+  s_1c6e6d51e46490::t_669a138101cfa0 572-573
+ai-vision/vfe/tests/e2e/agentApplicationConnection.spec.ts
+  s_1c6e6d51e46490::t_98228f0d9a7577 14,17-18,24,41,83,99,111,116-117,128-131,187-195,202-207,264-273,278-288,294-296,298-300
+  s_1c6e6d51e46490::t_347f306a3dadf1 19-23,208-212,274-277,291-293,301-303
+  s_1c6e6d51e46490::t_9e3388ae2e4dc7 289-290,297
+  s_1c38f05efe2175::t_41eeb090c29dbc 304-305
+ai-vision/vfe/src/components/agents/guidance/localizeGuideSections.ts
+  s_1c6e6d51e46490::t_347f306a3dadf1 31-35,40-42
+  s_1c6e6d51e46490::t_9c24babe12e8d9 20-21,23-30,36-39,47-53,55-61,70
+  s_1c6e6d51e46490::t_85668ec951b8c4 2-7,46,54
+ai-vision/vfe/src/components/agents/guidance/types.ts
+  s_1c6e6d51e46490::t_9c24babe12e8d9 84,86-90
+ai-vision/vfe/src/components/agents/guidance/OnboardingGuideSections.tsx
+  s_1c6e6d51e46490::t_9c24babe12e8d9 7,84-97,102-104,107-108
+  s_1c6e6d51e46490::t_347f306a3dadf1 98-101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "c96a9d49df68e567ad15e4bc190fe23dbdbe4fd8",
+  "prompts": {},
+  "sessions": {
+    "s_1c38f05efe2175": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a216d6-61d9-7be0-8298-cd3a33f54e08",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    },
+    "s_1c6e6d51e46490": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2167b-04ae-7df1-9d24-532dc15fddad",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

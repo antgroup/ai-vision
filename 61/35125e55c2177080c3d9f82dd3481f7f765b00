@@ -1,0 +1,22 @@
+.github/workflows/release-image-build.yml
+  s_91e649b5b306e4::t_b2958a5fb9869a 105-123
+scripts/ci/test_workflow_contracts.py
+  s_91e649b5b306e4::t_759cd92ff036ff 404-430,432-438,440-482
+  s_91e649b5b306e4::t_55b5c8f5703fad 431,439
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6135125e55c2177080c3d9f82dd3481f7f765b00",
+  "prompts": {},
+  "sessions": {
+    "s_91e649b5b306e4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21276-2e4d-7fa1-90dc-ef05e22c0ab7",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

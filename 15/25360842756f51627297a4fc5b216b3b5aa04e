@@ -1,0 +1,30 @@
+ai-vision/agent-plugins/scripts/connect
+  s_509f4bcbae7d6b::t_4bd56c5f24448a 294-295,297,340-343
+  s_509f4bcbae7d6b::t_c839f20bd121e6 327-328
+  s_509f4bcbae7d6b::t_0ab9ae9d9eacf9 10,22,172,174-176,187-209,215,217-222,225-291,293,296,298-300,305-318,331-333,336,338-339,344-351,354,358-362,365,368-369,371-379,894-895,912,957-958
+  s_509f4bcbae7d6b::t_73b3e67b04275e 210-214,216,223-224,292,301-304,319-326,329-330,334-335,337,352-353,355-357,363-364,366-367,370,906-907
+ai-vision/agent-plugins/scripts/tests/test_minimax_windows.py
+  s_509f4bcbae7d6b::t_624405d7fc7f55 4-5,7-8,25-36,100-125,127-153,155-160,182-184
+  s_509f4bcbae7d6b::t_c839f20bd121e6 126,154,161-181
+  s_509f4bcbae7d6b::t_b310386a6b14c4 185-186
+ai-vision/agent-plugins/scripts/native_config.py
+  s_509f4bcbae7d6b::t_0ab9ae9d9eacf9 36,39,53,76,81
+.github/workflows/minimax-code-candidate.yml
+  s_509f4bcbae7d6b::t_963429545912a8 9-11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1525360842756f51627297a4fc5b216b3b5aa04e",
+  "prompts": {},
+  "sessions": {
+    "s_509f4bcbae7d6b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2158c-1004-7981-95d7-0fc4b42cd708",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}
