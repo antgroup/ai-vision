@@ -168,7 +168,17 @@ to the displayed subtotal. When nested generations can report the same usage,
 the assistant keeps coverage and withholds the subtotal. Blank and missing
 model names form one group before ranking changes.
 
-Selecting a question reuses the comparison. The hourly line shows generation
+Type a question in the [range conversation](../../vfe/src/components/traces/assistant/AggregateChat.tsx)
+or select a suggested metric. Ask “Which model had the most calls?”, then
+“How much did it increase?” to compare the same model across both windows.
+The [local interpreter](../../vfe/src/components/traces/assistant/windowQuestions.ts)
+also handles trace volume, root errors, P95, token coverage and hourly calls.
+An explicit full-window question on **This page** opens the range and keeps
+the question. Follow-ups reuse the two validated responses. Choose a different
+time span or filters in the list to change the data. Per-model P95 and root
+errors cannot be inferred from the available call counts.
+
+The hourly line shows generation
 and embedding call starts for the current window. The [bucket checks](../../vfe/src/components/traces/assistant/callTrend.ts)
 reconcile all calls before removing partial boundary hours. Gaps, duplicate
 hours or fewer than three or more than 168 complete hours suppress the trend.
@@ -188,8 +198,10 @@ prompts. No model, remote chart document or additional service is required.
 
 Select **Range cost** in a supported native list or **Cost** in a trace or
 session that has server pricing evidence. The assistant also recognizes
-direct cost questions in English, Chinese and Japanese and opens the same
-view. It does not send the typed cost question, excerpts or amounts to a
+direct cost questions in English, Chinese and Japanese and answers them in
+the cost view. Asking “How much did it cost?” after a model ranking in the
+range view carries that model into the pricing query. The assistant does
+not send the typed cost question, excerpts or amounts to a
 model. This path requires `telemetry.trace.read` and `model_pricing.read`.
 
 The [cost analysis](../../vfe/src/components/traces/assistant/costAnalysis.ts)
@@ -205,6 +217,22 @@ charges, then shows at most five models. The shared
 [cost summary](../../vfe/src/features/model-pricing/CostSummary.tsx) identifies
 reported amounts, estimates, known subtotals and subscription equivalents.
 An unknown charge cannot establish a zero cost.
+
+The [cost conversation](../../vfe/src/components/traces/assistant/costQuestions.ts)
+compares all returned model groups, including those outside the five visible
+rows. Ask “Which model contributed most to the increase?”, “What did it cost
+last period?” or “What if we reduce its current usage by 20%?”. A savings
+scenario scales the measured charge by a whole percentage from 1 to 100
+and assumes unchanged rates and usage mix. The chart compares the baseline
+with the estimate. Missing prices, non-additive measurements and subscription
+equivalents cannot establish savings. Trace and session details support the
+single evidence set only.
+
+Both conversations retain up to 12 turns in memory. Closing the view,
+changing the evidence or refreshing pricing clears the relevant aggregate
+conversation. The page journal and model context exclude these turns.
+The initial query records its existing execution. Further questions over
+nonempty evidence use local execution reports with counts only.
 
 When the provider reports missing rates, **Model pricing** opens the Space
 inventory in another tab. The link carries only the Space and a valid

@@ -9,16 +9,26 @@ import {
   type WindowAnalysis,
   type WindowMetrics,
 } from "./windowAnalysis"
+import { AggregateChat, type AggregateRequest } from "./AggregateChat"
+import type { AggregateReply } from "./aggregateTypes"
+import { answerWindow } from "./windowQuestions"
 import { AssistantPlot } from "./AssistantPlot"
 import { WindowChart } from "./WindowChart"
 
-type Props = {
+type Props = AggregateRequest & {
+  route: (question: string, context?: AggregateReply) => boolean
   range: { from: string; to: string }
   metrics: WindowMetrics
   startTrace: (signal: AbortSignal) => AssistantTrace | undefined
 }
 
-function Results({ result }: { result: WindowAnalysis }) {
+function Results({
+  result,
+  select,
+}: {
+  result: WindowAnalysis
+  select: (topic: string) => void
+}) {
   const { t, i18n } = useTranslation()
   const { previous, current, questions, labels } = result
   const [index, setIndex] = useState(0)
@@ -291,7 +301,10 @@ function Results({ result }: { result: WindowAnalysis }) {
                 type="button"
                 aria-pressed={i === index}
                 data-testid={"window-question-" + q.topic}
-                onClick={() => setIndex(i)}
+                onClick={() => {
+                  setIndex(i)
+                  select(q.topic)
+                }}
                 className={cn(
                   "flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-left text-xs hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring",
                   i === index && "border-chart-1/40 bg-chart-1/5"
@@ -313,7 +326,7 @@ function Results({ result }: { result: WindowAnalysis }) {
 // The parent re-keys the conversation on every list snapshot change. Keep
 // the selected range stable while history or an execution record is open.
 export default function WindowInsights(props: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [request] = useState(props)
   const [attempt, retry] = useState(0)
   const [result, setResult] = useState<WindowAnalysis | "failed">()
@@ -349,6 +362,23 @@ export default function WindowInsights(props: Props) {
     queueMicrotask(() => void run())
     return () => controller.abort()
   }, [request, attempt])
+  if (result && result !== "failed") {
+    return (
+      <AggregateChat
+        scope="window"
+        total={result.current.traceCount + result.previous.traceCount}
+        receipt={receipt}
+        initialQuestion={request.initialQuestion}
+        startQuestion={request.startQuestion}
+        route={props.route}
+        answer={(question, context) =>
+          answerWindow(result, question, context, t, i18n.language)
+        }
+      >
+        {(select) => <Results result={result} select={select} />}
+      </AggregateChat>
+    )
+  }
   return (
     <div className="mx-auto max-w-xl space-y-3 px-4 py-4 text-sm">
       {!result ? (
@@ -356,7 +386,7 @@ export default function WindowInsights(props: Props) {
           <Loader2 className="size-4 motion-safe:animate-spin" />
           {t("traceAssistant.window.loading")}
         </p>
-      ) : result === "failed" ? (
+      ) : (
         <p role="alert">
           {t("traceAssistant.window.unavailable")}{" "}
           <button
@@ -372,8 +402,6 @@ export default function WindowInsights(props: Props) {
             {t("common.retry")}
           </button>
         </p>
-      ) : (
-        <Results result={result} />
       )}
       {receipt && <ExecutionLink receipt={receipt} />}
     </div>

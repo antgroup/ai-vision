@@ -285,3 +285,64 @@ test("overlapping model calls show coverage without a duplicated token total", a
   await expect(result).not.toContainText("9,600")
   checkRequests()
 })
+
+test("typed full-window questions retain the metric and the model across turns", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { panel, queries, reports, checkRequests } = await openAssistant(page, {
+    filtered: true,
+    language: "zh-CN",
+  })
+  const direct = "完整时段的错误率是多少？"
+  await panel.locator("textarea").fill(direct)
+  await panel.locator("textarea").press("Enter")
+  const field = panel.getByTestId("aggregate-input")
+  const turns = panel.getByTestId("aggregate-turn")
+  const latest = turns.last()
+  const answer = latest.getByTestId("aggregate-answer")
+  await expect(latest).toContainText(direct)
+  await expect(answer).toContainText("25%")
+  await expect(answer).toContainText("120")
+  const ask = async (q: string) => {
+    await field.fill(q)
+    await field.press("Enter")
+    await expect(latest).toContainText(q)
+  }
+  await ask("上个时段呢？")
+  await expect(answer).toContainText("10%")
+  await expect(answer).toContainText("80")
+  await ask("那 P95 呢？")
+  await expect(answer).toContainText(/1,?600/)
+  await expect(latest.locator("canvas")).toBeVisible()
+  await ask("哪个模型调用最多？")
+  await expect(answer).toContainText(model)
+  await ask("它增加了多少？")
+  await expect(answer).toContainText("46")
+  await expect(latest.getByRole("slider")).toBeVisible()
+  await expect(field).toBeInViewport({ ratio: 0.99 })
+  expect(await latest.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(
+    true
+  )
+  await page.screenshot({
+    path: info.outputPath("range-follow-up.png"),
+    animations: "disabled",
+  })
+  await ask("昨天呢？")
+  await expect(latest.locator("canvas")).toHaveCount(0)
+  await expect.poll(() => reports().length).toBe(6)
+  expect(reports().at(-1)?.body).toMatchObject({
+    state: "insufficient",
+    mode: "local",
+    sample_rows: null,
+    attached: false,
+  })
+  expect(JSON.stringify(reports())).not.toMatch(
+    /完整时段|production|vendor|昨天/
+  )
+  await panel.getByTestId("page-scope").click()
+  await expect(turns).toHaveCount(0)
+  await expect(panel.locator("textarea")).toHaveValue("")
+  expect(queries).toHaveLength(2)
+  checkRequests()
+})

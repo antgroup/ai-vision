@@ -75,6 +75,8 @@ import { PeriodComparison, type PeriodRequest } from "./PeriodComparison"
 import { QuestionHistory } from "./QuestionHistory"
 import { LocalSuggestions } from "./LocalSuggestions"
 import { archivedMeasures } from "./insights"
+import type { AggregateRequest } from "./AggregateChat"
+import type { AggregateReply } from "./aggregateTypes"
 import type { CostEvidence, CostSource } from "./costAnalysis"
 import { TraceAnswer } from "./TraceAnswer"
 
@@ -272,13 +274,13 @@ const measuredSpend = new RegExp(
 // Keep pricing questions and any pending excerpt consent on the local path.
 function asksCost(question: string) {
   if (
-    /费用|成本|价格|定价|计费|多少钱|开销|人民币|(?:美|欧|日)元|花(?:了|费)[^？?]*(?:钱|元|块)|費用|料金|コスト|課金|いくら|何円/i.test(
+    /费用|成本|价格|定价|计费|计价|缺价|单价|账单|多少钱|省多少钱|最贵|开销|人民币|(?:美|欧|日)元|花(?:了|费)[^？?]*(?:钱|元|块)|費用|料金|コスト|課金|いくら|何円/i.test(
       question
     )
   )
     return true
   if (
-    /\b(?:costs?|prices?|pricing|billing|money spent|dollars?|usd|cny|jpy|eur)\b/i.test(
+    /\b(?:costs?|prices?|pricing|unpriced|billing|charges?|most expensive|money spent|dollars?|usd|cny|jpy|eur)\b/i.test(
       question
     )
   )
@@ -368,6 +370,8 @@ function Conversation({
           : undefined
       : undefined
   const [view, setView] = useState<"page" | "window" | "cost">("page")
+  const [aggregateQuestion, setAggregateQuestion] =
+    useState<AggregateRequest["initialQuestion"]>()
   const [notice, setNotice] = useState<
     "cost.unsupported" | "callScope" | "sessionScope"
   >()
@@ -477,6 +481,18 @@ function Conversation({
     return { topic, sessionOrder: false }
   }
 
+  function openAggregate(
+    tab: "window" | "cost",
+    text: string,
+    context?: AggregateReply
+  ) {
+    setExcerpts({})
+    setNotice(undefined)
+    setAggregateQuestion({ text, context })
+    setView(tab)
+    setDraft({ text: "" })
+  }
+
   async function ask(text: string, requested?: Topic) {
     const question = text.trim()
     if (!question || request.current || !rows.length || hidden) return
@@ -496,12 +512,21 @@ function Conversation({
       return
     }
     if (!suggestion && asksCost(question)) {
-      setExcerpts({})
-      setNotice(costSource ? undefined : "cost.unsupported")
-      if (costSource) {
-        setView("cost")
-        setDraft({ text: "" })
+      if (costSource) openAggregate("cost", question)
+      else {
+        setExcerpts({})
+        setNotice("cost.unsupported")
       }
+      return
+    }
+    if (
+      !suggestion &&
+      metrics &&
+      /完整时段|整个时段|所选时段|完整时间范围|上个时段|上一时段|全时段|選択期間|全期間|前の期間|\b(?:full|entire|selected|previous) (?:time )?(?:range|window|period)\b/i.test(
+        question
+      )
+    ) {
+      openAggregate("window", question)
       return
     }
     setNotice(undefined)
@@ -636,6 +661,21 @@ function Conversation({
           signal
         )
     : undefined
+  function startQuestion(total: number) {
+    if (!traceSource || !total) return
+    return conversation.start(
+      {
+        spaceId,
+        source: traceSource,
+        scope,
+        mode: "local",
+        topic: "other",
+        totalRows: total,
+        attached: false,
+      },
+      new AbortController().signal
+    )
+  }
   const welcome = !answers.length && !pending && !problem
   return (
     <section
@@ -733,6 +773,7 @@ function Conversation({
                 }
                 onClick={() => {
                   if (tab !== "page") setExcerpts({})
+                  setAggregateQuestion(undefined)
                   setView(tab)
                   setNotice(undefined)
                 }}
@@ -766,6 +807,8 @@ function Conversation({
             }
           >
             <CostInsights
+              initialQuestion={aggregateQuestion}
+              startQuestion={startQuestion}
               spaceId={spaceId}
               simulated={demoCost}
               source={costSource}
@@ -803,6 +846,13 @@ function Conversation({
             }
           >
             <WindowInsights
+              initialQuestion={aggregateQuestion}
+              startQuestion={startQuestion}
+              route={(question, context) => {
+                if (!costSource || !asksCost(question)) return false
+                openAggregate("cost", question, context)
+                return true
+              }}
               range={period}
               metrics={metrics}
               startTrace={startPeriod}
@@ -958,136 +1008,140 @@ function Conversation({
           )}
         </div>
       </div>
-      <footer
-        hidden={analyzing || browsing || inspecting}
-        className="mx-auto w-full max-w-xl shrink-0 space-y-2 p-4 pt-2"
-      >
-        {notice && (
-          <p role="status" className="text-xs text-muted-foreground">
-            {t("traceAssistant." + notice)}
-          </p>
-        )}
-        {canAsk && models.isError && (
-          <div className="text-xs text-muted-foreground">
-            {t("traceAssistant.loadFailed")}{" "}
-            <button
-              type="button"
-              className="underline"
-              onClick={() => void models.refetch()}
+      {!analyzing && (
+        <footer
+          hidden={browsing || inspecting}
+          className="mx-auto w-full max-w-xl shrink-0 space-y-2 p-4 pt-2"
+        >
+          {notice && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {t("traceAssistant." + notice)}
+            </p>
+          )}
+          {canAsk && models.isError && (
+            <div className="text-xs text-muted-foreground">
+              {t("traceAssistant.loadFailed")}{" "}
+              <button
+                type="button"
+                className="underline"
+                onClick={() => void models.refetch()}
+              >
+                {t("common.retry")}
+              </button>
+            </div>
+          )}
+          {canAsk && models.isSuccess && !available.length && (
+            <Link
+              className="block text-xs text-muted-foreground underline"
+              to={modelConnectionsPath(spaceId)}
             >
-              {t("common.retry")}
-            </button>
-          </div>
-        )}
-        {canAsk && models.isSuccess && !available.length && (
-          <Link
-            className="block text-xs text-muted-foreground underline"
-            to={modelConnectionsPath(spaceId)}
-          >
-            {t("traceAssistant.setup")}
-          </Link>
-        )}
-        {!hidden && !browsing && connection && preview && (
-          <TraceExcerpts
-            key={connection.uuid}
-            preview={preview}
-            selected={excerpts}
-            onChange={setExcerpts}
-            disabled={!!pending}
-          />
-        )}
-        {traceSource && (
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {t("assistantTraces.notice")}
-          </p>
-        )}
-        {connection && (
-          <p className="text-xs text-muted-foreground">
-            {t("traceAssistant.disclosure", { limit: MODEL_ROW_LIMIT })}
-          </p>
-        )}
-        <div className="rounded-xl border bg-background p-2.5 focus-within:border-chart-1/70 focus-within:ring-2 focus-within:ring-chart-1/10">
-          <textarea
-            ref={input}
-            disabled={!rows.length}
-            readOnly={!!pending}
-            rows={2}
-            value={draft.text}
-            onChange={(e) => {
-              setNotice(undefined)
-              setDraft({ text: e.target.value })
-            }}
-            placeholder={t(
-              connection
-                ? "traceAssistant.modelPlaceholder"
-                : "traceAssistant.placeholder"
-            )}
-            aria-label={t("traceAssistant.question")}
-            maxLength={1000}
-            className="block w-full resize-none px-1 py-0.5 text-sm outline-none placeholder:text-muted-foreground"
-            onKeyDown={(e) => {
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey &&
-                !e.nativeEvent.isComposing
-              ) {
-                e.preventDefault()
-                void ask(draft.text, draft.suggestion)
-              }
-            }}
-          />
-          <div className="mt-2 flex items-center gap-1.5">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-xs">
-              <span className="rounded-md bg-muted px-2 py-1">{scopeText}</span>
-              {canAsk && available.length ? (
-                <select
-                  data-testid="trace-assistant-model"
-                  aria-label={t("traceAssistant.model")}
-                  disabled={!!pending}
-                  className="max-w-full min-w-0 cursor-pointer truncate rounded-md border bg-background px-1 py-1 focus-visible:outline-2 focus-visible:outline-ring"
-                  value={connection?.uuid ?? ""}
-                  onChange={(e) => {
-                    setSelected(e.target.value)
-                    setExcerpts({})
-                    setProblem(null)
-                  }}
-                >
-                  <option value="">{t("traceAssistant.local")}</option>
-                  {available.map((m) => (
-                    <option value={m.uuid} key={m.uuid}>
-                      {m.name} · {m.modelName}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <span className="text-muted-foreground">
-                  {t("traceAssistant.local")}
+              {t("traceAssistant.setup")}
+            </Link>
+          )}
+          {!hidden && !browsing && connection && preview && (
+            <TraceExcerpts
+              key={connection.uuid}
+              preview={preview}
+              selected={excerpts}
+              onChange={setExcerpts}
+              disabled={!!pending}
+            />
+          )}
+          {traceSource && (
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {t("assistantTraces.notice")}
+            </p>
+          )}
+          {connection && (
+            <p className="text-xs text-muted-foreground">
+              {t("traceAssistant.disclosure", { limit: MODEL_ROW_LIMIT })}
+            </p>
+          )}
+          <div className="rounded-xl border bg-background p-2.5 focus-within:border-chart-1/70 focus-within:ring-2 focus-within:ring-chart-1/10">
+            <textarea
+              ref={input}
+              disabled={!rows.length}
+              readOnly={!!pending}
+              rows={2}
+              value={draft.text}
+              onChange={(e) => {
+                setNotice(undefined)
+                setDraft({ text: e.target.value })
+              }}
+              placeholder={t(
+                connection
+                  ? "traceAssistant.modelPlaceholder"
+                  : "traceAssistant.placeholder"
+              )}
+              aria-label={t("traceAssistant.question")}
+              maxLength={1000}
+              className="block w-full resize-none px-1 py-0.5 text-sm outline-none placeholder:text-muted-foreground"
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing
+                ) {
+                  e.preventDefault()
+                  void ask(draft.text, draft.suggestion)
+                }
+              }}
+            />
+            <div className="mt-2 flex items-center gap-1.5">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-xs">
+                <span className="rounded-md bg-muted px-2 py-1">
+                  {scopeText}
                 </span>
+                {canAsk && available.length ? (
+                  <select
+                    data-testid="trace-assistant-model"
+                    aria-label={t("traceAssistant.model")}
+                    disabled={!!pending}
+                    className="max-w-full min-w-0 cursor-pointer truncate rounded-md border bg-background px-1 py-1 focus-visible:outline-2 focus-visible:outline-ring"
+                    value={connection?.uuid ?? ""}
+                    onChange={(e) => {
+                      setSelected(e.target.value)
+                      setExcerpts({})
+                      setProblem(null)
+                    }}
+                  >
+                    <option value="">{t("traceAssistant.local")}</option>
+                    {available.map((m) => (
+                      <option value={m.uuid} key={m.uuid}>
+                        {m.name} · {m.modelName}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-muted-foreground">
+                    {t("traceAssistant.local")}
+                  </span>
+                )}
+              </div>
+              {pending ? (
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  aria-label={t("traceAssistant.stop")}
+                  onClick={stop}
+                >
+                  <Square className="size-3" fill="currentColor" />
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  aria-label={t("traceAssistant.send")}
+                  disabled={!draft.text.trim() || !rows.length}
+                  onClick={() => void ask(draft.text, draft.suggestion)}
+                >
+                  <ArrowUp />
+                </Button>
               )}
             </div>
-            {pending ? (
-              <Button
-                type="button"
-                size="icon-sm"
-                aria-label={t("traceAssistant.stop")}
-                onClick={stop}
-              >
-                <Square className="size-3" fill="currentColor" />
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                size="icon-sm"
-                aria-label={t("traceAssistant.send")}
-                disabled={!draft.text.trim() || !rows.length}
-                onClick={() => void ask(draft.text, draft.suggestion)}
-              >
-                <ArrowUp />
-              </Button>
-            )}
           </div>
-        </div>
-      </footer>
+        </footer>
+      )}
     </section>
   )
 }

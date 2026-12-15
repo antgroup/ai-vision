@@ -306,3 +306,98 @@ test("trace read permission alone does not expose a cost query", async ({
   await expect(open).toHaveCount(0)
   expect(queries).toHaveLength(0)
 })
+
+test("a routed cost question survives retry and fresh prices replace the entire conversation", async ({
+  page,
+}, info) => {
+  const { panel, result, windows, fixture, queries } = await setup(
+    page,
+    "manage"
+  )
+  windows.failPrevious = true
+  const direct = "Which models are missing prices?"
+  await panel.locator("textarea").fill(direct)
+  await panel.locator("textarea").press("Enter")
+  await expect(panel.getByTestId("cost-retry")).toBeVisible()
+  windows.failPrevious = false
+  await panel.getByTestId("cost-retry").click()
+  const turns = panel.getByTestId("aggregate-turn")
+  const latest = turns.last()
+  const answer = latest.getByTestId("aggregate-answer")
+  const input = panel.getByTestId("aggregate-input")
+  await expect(latest).toContainText(direct)
+  await expect(answer).toContainText(model)
+  await expect(answer).toContainText("8")
+  const ask = async (q: string) => {
+    await input.fill(q)
+    await input.press("Enter")
+    await expect(latest).toContainText(q)
+  }
+  await ask("What is the total cost?")
+  await expect(answer).toContainText("0.25")
+  await expect(answer).toContainText(/unknown|incomplete/i)
+  windows.current = { ...reported, knownSubtotal: "2.50" }
+  await result
+    .getByTestId("cost-guidance")
+    .getByRole("button", { name: uiText("en-US", "assistantPricing.refresh") })
+    .click()
+  await expect(result).toContainText("USD +1.25")
+  await expect(turns).toHaveCount(0)
+  await ask("Which model contributed the most to the cost increase?")
+  await expect(answer).toContainText(model)
+  await expect(answer).toContainText("1.25")
+  await ask("How much did it cost in the previous period?")
+  await expect(answer).toContainText(model)
+  await expect(answer).toContainText("1.25")
+  await ask("If we reduce its current usage by 20%, how much could we save?")
+  await expect(answer).toContainText("0.50")
+  await expect(
+    latest.getByTestId("ava-plot-column").locator("canvas")
+  ).toBeVisible()
+  await page.screenshot({
+    path: info.outputPath("cost-follow-up.png"),
+    animations: "disabled",
+  })
+  expect(queries).toHaveLength(6)
+  expect(fixture.writes.every((w) => w.path.endsWith("/project/traces"))).toBe(
+    true
+  )
+  expect(JSON.stringify(fixture.writes)).not.toMatch(
+    /0\.25|1\.25|fixture\/generation|prices|current usage/
+  )
+  expect(fixture.unexpected).toEqual([])
+})
+
+test("a follow-up about the busiest model switches to scoped pricing without losing the model", async ({
+  page,
+}) => {
+  const { panel, queries, windows } = await setup(page)
+  windows.current = { ...reported, knownSubtotal: "2.50" }
+  await panel.getByTestId("ask-period").click()
+  const field = panel.getByTestId("aggregate-input")
+  await field.fill("Which model has the most calls?")
+  await field.press("Enter")
+  await expect(panel.getByTestId("aggregate-answer")).toContainText(model)
+  await field.fill("How much did it cost?")
+  await field.press("Enter")
+  await expect(panel.getByTestId("ask-cost")).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  )
+  const answer = panel.getByTestId("aggregate-answer")
+  await expect(answer).toContainText(model)
+  await expect(answer).toContainText("USD 2.50")
+  expect(queries.map((q) => q.get("include_cost"))).toEqual([
+    "false",
+    "false",
+    "true",
+    "true",
+  ])
+  await panel
+    .getByTestId("aggregate-prompts")
+    .getByRole("button")
+    .first()
+    .click()
+  await expect(answer.last()).toContainText("USD 1.25")
+  expect(queries).toHaveLength(4)
+})

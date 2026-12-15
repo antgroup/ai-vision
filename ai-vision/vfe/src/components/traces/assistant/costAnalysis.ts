@@ -66,6 +66,15 @@ type Measurement = ReturnType<typeof measure>
 
 // Scale decimal strings as integers for comparisons only. Even a tiny
 // non-zero cost may be lost when two amounts round to the same float.
+export function scaledCosts(a: string, b: string) {
+  const parts = [a, b].map((v) => v.split("."))
+  const scale = Math.max(...parts.map((p) => p[1]?.length ?? 0))
+  const [left, right] = parts.map(([whole, frac = ""]) =>
+    BigInt(whole + frac.padEnd(scale, "0"))
+  )
+  return { left, right, scale }
+}
+
 export function costDelta(before: Measurement, now: Measurement) {
   const a = before.total,
     b = now.total
@@ -76,11 +85,7 @@ export function costDelta(before: Measurement, now: Measurement) {
     now.coverage.currency !== "USD"
   )
     return null
-  const parts = [a, b].map((v) => v.split("."))
-  const scale = Math.max(...parts.map((p) => p[1]?.length ?? 0))
-  const [left, right] = parts.map(([whole, frac = ""]) =>
-    BigInt(whole + frac.padEnd(scale, "0"))
-  )
+  const { left, right, scale } = scaledCosts(a, b)
   const diff = right - left
   const text = (diff < 0n ? -diff : diff).toString().padStart(scale + 1, "0")
   return {
@@ -98,20 +103,31 @@ function readCosts(data: NativeTraceMetricsResponse) {
     },
     data.coverage.billableCalls
   )
+  const groups = new Map<
+    string | null,
+    { calls: number; known: number; price: Measurement | null }
+  >()
+  // Combine missing names for the call counts only. Their individual
+  // subtotals are never added on the client.
+  for (const { value, callCount, usage } of data.groups) {
+    const label = value?.trim() ? value : null
+    const price = measure(
+      { coverage: usage.costCoverage, total: usage.cost?.total },
+      callCount
+    )
+    const previous = groups.get(label)
+    groups.set(label, {
+      calls: (previous?.calls ?? 0) + callCount,
+      known: (previous?.known ?? 0) + price.coverage.knownCostCalls,
+      price: previous ? null : price,
+    })
+  }
   return {
     ...measured,
     from: data.meta.from,
     to: data.meta.to,
     count: data.traceCount,
-    // Combine missing names for the call counts only. Their individual
-    // subtotals are never added on the client.
-    groups: data.groups.map((g) => ({
-      label: g.value?.trim() ? g.value : null,
-      ...measure(
-        { coverage: g.usage.costCoverage, total: g.usage.cost?.total },
-        g.callCount
-      ),
-    })),
+    models: Array.from(groups, ([label, g]) => ({ label, ...g })),
   }
 }
 
@@ -144,20 +160,13 @@ export async function analyzeCosts(
   if (pair) onFetched(pair.current.count)
   const periods = pair
     ? [pair.previous, pair.current]
-    : [measure(source.kind === "window" ? {} : source.evidence)]
-  const groups = new Map<
-    string | null,
-    { calls: number; known: number; price: Measurement | null }
-  >()
-  for (const g of pair?.current.groups ?? []) {
-    const previous = groups.get(g.label)
-    groups.set(g.label, {
-      calls: (previous?.calls ?? 0) + g.coverage.billableCalls,
-      known: (previous?.known ?? 0) + g.coverage.knownCostCalls,
-      price: previous ? null : g,
-    })
-  }
-  const models = Array.from(groups, ([label, g]) => ({ label, ...g }))
+    : [
+        {
+          ...measure(source.kind === "window" ? {} : source.evidence),
+          models: [],
+        },
+      ]
+  const models = periods.flatMap((p) => p.models)
   const data = [
     ...periods.map(({ coverage: c }) => ({
       calls: c.billableCalls,
@@ -187,33 +196,40 @@ export async function analyzeCosts(
       rates.some((r, i) => r.id !== i)
     )
       throw new Error("Incomplete cost analysis")
-    const unpriced = models.some((g) => g.calls > g.known)
-    const ranked = models
-      .map((model, i) => ({
-        ...model,
-        missing: rates[periods.length + i].missing,
-      }))
-      .sort((a, b) => {
-        if (unpriced) return b.missing - a.missing || b.calls - a.calls
-        if (a.price && b.price) {
-          const direction = costDelta(a.price, b.price)?.sign
-          if (direction) return direction === "+" ? 1 : -1
-        }
-        return b.calls - a.calls
-      })
-      .slice(0, 5)
+    // Keep every group available for follow-ups and cross-window attribution.
+    // Only the summary limits the result to five models.
+    let next = periods.length
+    const analyzed = periods.map((period, i) => {
+      const unpriced = period.models.some((g) => g.calls > g.known)
+      const ranked = period.models
+        .map((model) => ({
+          ...model,
+          missing: rates[next++].missing,
+        }))
+        .sort((a, b) => {
+          if (unpriced) return b.missing - a.missing || b.calls - a.calls
+          if (a.price && b.price) {
+            const direction = costDelta(a.price, b.price)?.sign
+            if (direction) return direction === "+" ? 1 : -1
+          }
+          return b.calls - a.calls
+        })
+      return { ...period, percent: rates[i].percent, models: ranked, unpriced }
+    })
+    const current = analyzed[analyzed.length - 1]
     return {
-      periods: periods.map((item, i) => ({
-        ...item,
-        percent: rates[i].percent,
-      })),
+      kind: source.kind,
+      totalRows: pair
+        ? pair.previous.count + pair.current.count
+        : periods[0].coverage.billableCalls,
+      periods: analyzed,
       range: pair
         ? { from: pair.previous.from, to: pair.current.to }
         : undefined,
       // A price delta is meaningful only when both windows have complete totals.
       delta: pair ? costDelta(pair.previous, pair.current) : null,
-      ranked,
-      unpriced,
+      ranked: current.models.slice(0, 5),
+      unpriced: current.unpriced,
     }
   } finally {
     await ava.dispose()

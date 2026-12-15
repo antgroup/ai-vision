@@ -4,6 +4,8 @@ import { Loader2 } from "lucide-react"
 import { CostSummary } from "@/features/model-pricing/CostSummary"
 import { usePricingCurrency } from "@/features/model-pricing/PricingCurrency"
 import { CostGuidance } from "./CostGuidance"
+import { AggregateChat, type AggregateRequest } from "./AggregateChat"
+import { answerCost } from "./costQuestions"
 import { AssistantPlot } from "./AssistantPlot"
 import { WindowChart } from "./WindowChart"
 import { ExecutionLink } from "./ExecutionLink"
@@ -14,7 +16,7 @@ import {
   type CostAnalysis,
 } from "./costAnalysis"
 
-type Props = {
+type Props = AggregateRequest & {
   source: CostSource
   spaceId: string
   simulated?: boolean
@@ -231,7 +233,9 @@ function Results({
 }
 
 export default function CostInsights(props: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const pricing = usePricingCurrency()
+  const [question, setQuestion] = useState(props.initialQuestion)
   const [request] = useState(props)
   const [attempt, setAttempt] = useState(0)
   const [outcome, setOutcome] = useState<{
@@ -269,6 +273,38 @@ export default function CostInsights(props: Props) {
     queueMicrotask(() => void run())
     return () => controller.abort()
   }, [request, attempt])
+  const data = outcome?.data
+  if (data) {
+    const prompts = !data.range
+      ? ["askTotal", "askCoverage"]
+      : data.unpriced
+        ? ["askGaps", "askCoverage"]
+        : ["askChange", "askDrivers"]
+    return (
+      <AggregateChat
+        scope="cost"
+        total={data.totalRows}
+        receipt={outcome.receipt}
+        initialQuestion={question}
+        startQuestion={request.startQuestion}
+        prompts={prompts.map((key) => t("traceAssistant.costQA." + key))}
+        answer={(text, context) =>
+          answerCost(data, text, context, t, i18n.language, pricing.format)
+        }
+      >
+        {() => (
+          <Results
+            {...request}
+            result={data}
+            refresh={() => {
+              setQuestion(undefined)
+              retry()
+            }}
+          />
+        )}
+      </AggregateChat>
+    )
+  }
   return (
     <div className="mx-auto max-w-xl space-y-3 px-4 py-4 text-sm">
       {!outcome ? (
@@ -276,8 +312,6 @@ export default function CostInsights(props: Props) {
           <Loader2 className="size-4 motion-safe:animate-spin" />
           {t("traceAssistant.cost.loading")}
         </p>
-      ) : outcome.data ? (
-        <Results {...request} result={outcome.data} refresh={retry} />
       ) : (
         <p role="alert">
           {t("traceAssistant.cost.error")}{" "}
