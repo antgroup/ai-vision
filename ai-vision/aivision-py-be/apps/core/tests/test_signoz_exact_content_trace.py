@@ -351,7 +351,8 @@ class ExactContentTraceTests(SimpleTestCase):
         self.assertTrue(all("filters" not in call.kwargs["params"] for call in self.client.get.call_args_list))
 
     @override_settings(AIVISION_QUERY_MODE="auto")
-    def test_partial_id_requires_preparation_and_unfiltered_lookup_keeps_default_pipeline(self):
+    def test_partial_id_uses_preparation_on_legacy_storage_and_unfiltered_lookup_keeps_default_pipeline(self):
+        self.client._native_performance_capabilities = {"prepared_content_sources": True}
         with patch.object(self.provider, "_query_traces_legacy", side_effect=AssertionError("raw scan")), patch(
             "apps.core.trace_query.signoz.list_preparation.query_prepared_list", return_value={"meta": {}},
         ) as prepared:

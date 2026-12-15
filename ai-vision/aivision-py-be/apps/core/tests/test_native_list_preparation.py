@@ -26,7 +26,7 @@ class PreparedListTests(SimpleTestCase):
             'fields': ['trace_id', 'usage'], 'page': 1, 'limit': 20})
         self.client = Mock()
         self.client.get.return_value = {'supported': False, 'reason': 'coverage_incomplete'}
-        def prepare(path, *, payload):
+        def prepare(path, *, payload, headers=None):
             self.assertTrue(path.endswith('/list-prepare'))
             return {'supported': True, 'contract': 'native-trace-list-prepared-v1',
                 'query_id': 'a' * 64, 'state': 'preparing', 'retryAfterMs': 2000,
@@ -114,7 +114,7 @@ class PreparedListTests(SimpleTestCase):
         failed = handle_query_error(TraceQueryServiceError('failed', 3040), 'query traces')
         self.assertEqual(failed.status_code, 409)
 
-    def ready_storage(self, mutate=None):
+    def ready_storage(self, mutate=None, *, inline=False):
         detail = trace(1)
         detail['spans'][0]['resource_attributes'] = {'aivision.space.id': 'space', 'aivision.agent.id': 'agent-a'}
         window = NativeTraceWindow([detail], project_id='space', prices=[], include_previews=True)
@@ -122,9 +122,12 @@ class PreparedListTests(SimpleTestCase):
         for key in list_preparation.CONTENT_FIELDS:
             row.pop(key, None)
         envelope = {}
-        def prepare(path, *, payload):
+        def prepare(path, *, payload, headers=None):
             envelope.update(supported=True, contract=list_preparation.CONTRACT, query_id='a' * 64, state='ready',
                 scope={key: value for key, value in payload.items() if key != 'query_spec'}, query_spec=payload['query_spec'])
+            if inline:
+                self.assertEqual(headers, {'X-AIVision-Prepared-Page': '1', 'X-AIVision-Prepared-Limit': '20'})
+                return get('/list-page', params={'page': 1, 'limit': 20})
             return deepcopy(envelope)
         def get(path, *, params):
             if not path.endswith('/list-page'):
@@ -139,6 +142,18 @@ class PreparedListTests(SimpleTestCase):
             return result
         self.client.post.side_effect = prepare
         self.client.get.side_effect = get
+
+    def test_ready_page_can_arrive_on_prepare_with_the_same_scope_validation(self):
+        self.ready_storage(inline=True)
+        result = self.provider.query_traces(self.query)
+        self.assertEqual(result['data'][0]['trace_id'], 'trace-0001')
+        self.assertEqual(result['meta']['totalItems'], 1)
+        self.ready_storage(lambda p: p['data'][0].update({'resource.attributes.aivision.space.id': 'other'}),
+                           inline=True)
+        with self.assertRaises(TraceQueryServiceError) as caught:
+            self.provider.query_traces(self.query)
+        self.assertEqual(caught.exception.code, 3035)
+        self.assertFalse(any(call.args[0].endswith('/list-page') for call in self.client.get.call_args_list))
 
     def test_content_visibility_binds_pages_and_facet_witness_without_exposing_sources_in_facets(self):
         self.client._native_performance_capabilities = {'prepared_content_sources': True}
@@ -254,7 +269,7 @@ class PreparedListTests(SimpleTestCase):
 
     def test_preparation_admission_busy_keeps_busy_contract(self):
         original = self.client.post.side_effect
-        def busy(path, *, payload):
+        def busy(path, *, payload, headers=None):
             return {**original(path, payload=payload), 'failureCode': 3037, 'reason': 'preparation_busy'}
         self.client.post.side_effect = busy
         with self.assertRaises(TraceQueryServiceError) as error:
@@ -326,6 +341,69 @@ class PreparedWorkerTests(SimpleTestCase):
         function = getattr(list_preparation, 'build_prepared_row', None)
         self.assertIsNotNone(function, 'background canonical preparation is missing')
         return function(self.snapshot, self.job, prices=[])
+
+    def test_compact_file_miss_avoids_summary_but_honors_recorded_attribute_precedence(self):
+        self.job.update(compact_nonmatch=True, allow_sensitive_media=True, query_spec={'content_types': 'pdf'})
+        span = self.detail['spans'][0]
+        span.update(span_id='ab', source_row_revision='7')
+        key = 'langfuse.trace.output'
+        file = {'files': [{'filename': 'private.pdf'}]}
+        span['payload'] = json.dumps({'attributes': {key: file}})
+        self.assertTrue(self.build()['matches'])
+        span['attributes'][key] = 'overridden'
+        with patch.object(list_preparation, 'NativeTraceWindow', side_effect=AssertionError('unexpected summary')):
+            self.assertEqual(self.build(), {'trace_id': self.snapshot['trace_id'], 'source_revision': 3,
+                                            'matches': False, 'eligible': True})
+        span['attributes.' + key] = file
+        self.assertTrue(self.build()['matches'])
+        self.job['allow_sensitive_media'] = False
+        self.assertFalse(self.build()['matches'])
+
+    def test_compact_file_miss_checks_only_authorized_window_and_combines_child_hits(self):
+        self.job.update(compact_nonmatch=True, allow_sensitive_media=True,
+                        query_spec={'content_types': 'image,pdf', 'content_direction': 'output'})
+        root = self.snapshot['spans'][0]
+        root.update(span_id='aa', source_row_revision='7')
+        child = deepcopy(root)
+        child.update(span_id='bb', parent_span_id='aa', source_row_revision='8')
+        image = {'files': [{'filename': 'pic.png'}]}
+        pdf = {'files': [{'filename': 'private.pdf'}]}
+        root['attributes']['langfuse.trace.output'] = image
+        child['attributes']['input.value'] = pdf
+        outside = deepcopy(child)
+        outside.update(span_id='cc', start_time_unix_nano=str(self.job['to'] * 1000000))
+        outside['attributes']['output.value'] = pdf
+        self.snapshot.update(spans=[outside, child, root], span_count=3)
+        with patch.object(list_preparation, 'NativeTraceWindow', side_effect=AssertionError('unexpected summary')):
+            missed = self.build()
+        self.assertTrue(missed['eligible'])
+        self.assertFalse(missed['matches'])
+        self.job['query_spec']['content_mode'] = 'any'
+        self.assertEqual([v['topic'] for v in self.build()['row']['_matchedContentSources']], ['image'])
+        self.job['query_spec']['content_mode'] = 'all'
+        child['attributes']['output.value'] = pdf
+        sources = self.build()['row']['_matchedContentSources']
+        self.assertEqual([(v['topic'], v['spanId']) for v in sources], [('image', 'aa'), ('pdf', 'bb')])
+        self.job['allow_sensitive_media'] = False
+        self.assertFalse(self.build()['matches'])
+        child['resource_attributes']['aivision.agent.id'] = 'foreign'
+        with self.assertRaises(TraceQueryServiceError) as caught:
+            self.build()
+        self.assertEqual(caught.exception.code, 3035)
+
+    def test_compact_file_inspection_limit_preserves_ordinary_predicate_precedence(self):
+        self.job.update(compact_nonmatch=True, allow_sensitive_media=True, query_spec={'content_types': 'pdf'})
+        root = self.snapshot['spans'][0]
+        child = deepcopy(root)
+        child.update(span_id='bb', parent_span_id=root['span_id'], source_row_revision='8')
+        child['attributes']['output.value'] = {'files': [{'filename': 'private.pdf'}]}
+        self.snapshot.update(span_count=2, spans=[root, child])
+        with patch('apps.core.trace_query.content._MAX_MEDIA_SCAN_NODES', 1):
+            with self.assertRaises(TraceQueryServiceError) as caught:
+                self.build()
+            self.assertEqual(caught.exception.reason, 'content_inspection_limit')
+            self.job['query_spec']['filters'] = [{'field': 'status_code', 'op': '=', 'value': 2}]
+            self.assertFalse(self.build()['matches'])
 
     def test_prepared_content_finds_child_beyond_preview_and_respects_visibility(self):
         root = self.detail['spans'][0]
@@ -471,6 +549,40 @@ class PreparedWorkerTests(SimpleTestCase):
         client.get.side_effect = get
         return client, requests
 
+    def test_content_batch_reads_only_uncovered_sources_and_keeps_order(self):
+        client, requests = self.content_batch(5)
+        job = client.get('/list-work', params={})['job']
+        base = self.storage_client(projected=True).get('/list-work', params={})['job']['candidates'][0]['projection']
+        mcp = {'topic': 'mcp', 'spanId': 'a1', 'spanStartNs': '1790989323000000012', 'sourceRevision': '17'}
+        for index in (0, 2, 3):
+            job['candidates'][index]['projection'] = {
+                **base, 'trace_id': str(index), '_topicsAllowMedia': False,
+                '_visibleTopicsV1': [mcp] if index != 2 else [],
+            }
+        result = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+        self.assertEqual(result['published'], 5)
+        self.assertEqual(requests, [['1', '4']])
+        rows = client.post.call_args.kwargs['payload']['rows']
+        self.assertEqual([item['matches'] for item in rows], [True, True, False, True, True])
+        self.assertEqual(rows[3]['row']['_matchedContentSources'], [mcp])
+        self.assertNotIn('_visibleTopicsV1', json.dumps(rows))
+
+    def test_content_projection_needs_direction_and_matching_permission(self):
+        self.job['query_spec'] = {'content_types': 'pdf', 'content_direction': 'input'}
+        candidate = self.storage_client(projected=True).get('/list-work', params={})['job']['candidates'][0]
+        pdf = {'topic': 'pdf', 'spanId': 'aa', 'spanStartNs': '1790989323000000012', 'sourceRevision': '17'}
+        first = {**pdf, 'direction': 'output'}
+        second = {**pdf, 'direction': 'input', 'spanId': 'bb'}
+        job = {**self.job, 'allow_sensitive_media': True}
+        self.assertIsNone(list_preparation._projected_candidate(candidate, job))
+        candidate['projection'].update(_topicsAllowMedia=True, _visibleTopicsV1=[first, second])
+        result = list_preparation._projected_candidate(candidate, job)
+        self.assertEqual(result['row']['_matchedContentSources'], [second])
+        self.assertIsNone(list_preparation._projected_candidate(candidate, {**job, 'allow_sensitive_media': False}))
+        self.job['query_spec'].pop('content_direction')
+        result = list_preparation._projected_candidate(candidate, job)
+        self.assertEqual(result['row']['_matchedContentSources'], [first])
+
     def test_content_batches_bound_reads_and_preserve_order_and_tail(self):
         client, requests = self.content_batch(18)
         result = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
@@ -482,6 +594,17 @@ class PreparedWorkerTests(SimpleTestCase):
             self.assertTrue(item['matches'])
             self.assertEqual(item['row']['_matchedContentSources'][0]['topic'], 'mcp')
             self.assertNotIn('spans', item)
+
+    def test_model_misses_share_bounded_source_reads_without_a_projection(self):
+        client, requests = self.content_batch(10)
+        job = client.get('/list-work', params={})['job']
+        job['query_spec'] = {'filters': [{'field': 'attributes.gen_ai.request.model',
+                                          'op': '=', 'value': 'missing'}]}
+        result = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+        self.assertEqual(result['published'], 10)
+        self.assertEqual(list(map(len, requests)), [8, 2])
+        rows = client.post.call_args.kwargs['payload']['rows']
+        self.assertTrue(all(row['eligible'] and not row['matches'] for row in rows))
 
     def test_content_batch_is_released_before_independent_large_source_recovery(self):
         client, requests = self.content_batch(2)
@@ -497,7 +620,8 @@ class PreparedWorkerTests(SimpleTestCase):
         with patch('apps.core.trace_query.signoz.source_pages.read_source_pages',
                    side_effect=AssertionError('large source recovery inside a small batch')):
             result = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
-        self.assertEqual(requests, [['0', '1'], ['0'], ['1']])
+        # A declined source must not make us re-read its healthy neighbor.
+        self.assertEqual(requests, [['0', '1'], ['1']])
         self.assertEqual(result['published'], 2)
 
     def test_content_batch_failure_names_the_cross_space_source_only(self):
@@ -566,6 +690,23 @@ class PreparedWorkerTests(SimpleTestCase):
             for i, matched in enumerate(matches)]
         return client, job
 
+    def test_prepared_name_filters_distinguish_missing_from_empty_without_source_reads(self):
+        client, job = self.proof_batch(True, True, True, True)
+        for candidate, name in zip(job['candidates'], [None, '', 'a', 'b'], strict=True):
+            candidate['projection']['name'] = name
+        for op, value, expected in [
+            ('in', [''], ['1']), ('not_in', [''], ['0', '2', '3']),
+            ('in', [None, 'a'], ['0', '2']), ('not_in', [None, 'a'], ['1', '3']),
+            ('LIKE', '%', ['1', '2', '3']), ('<', 'b', ['1', '2']), ('<=', 'b', ['1', '2', '3']),
+            ('>', 'a', ['3']), ('>=', 'a', ['2', '3']),
+        ]:
+            with self.subTest(op=op, value=value):
+                job['query_spec'] = {'filters': [{'field': 'name', 'op': op, 'value': value}]}
+                result = list_preparation.process_prepared_list_batch(client, space_id='space', prices=[])
+                self.assertEqual(result['published'], 4)
+                rows = client.post.call_args.kwargs['payload']['rows']
+                self.assertEqual([r['trace_id'] for r in rows if r['matches']], expected)
+
     def test_compact_projection_miss_keeps_identity_and_requires_valid_scope(self):
         client, job = self.proof_batch(False, True)
         job['compact_nonmatch'] = True
@@ -607,7 +748,7 @@ class PreparedWorkerTests(SimpleTestCase):
             job['query_spec']['filters'] = [{'field': field, 'op': '=', 'value': 'body'}]
             self.assertIsNone(list_preparation._projected_candidate(candidate, job))
 
-    def test_model_filter_uses_only_a_single_proven_observation(self):
+    def test_model_filter_without_a_model_set_requires_a_single_proven_observation(self):
         model = 'attributes.gen_ai.request.model'
         client, job = self.proof_batch(True)
         candidate = job['candidates'][0]
@@ -630,6 +771,32 @@ class PreparedWorkerTests(SimpleTestCase):
         child['attributes']['gen_ai.request.model'] = 'model-b'
         self.snapshot.update(span_count=2, spans=[root, child])
         self.assertTrue(self.build()['matches'])
+
+    def test_model_equality_reuses_complete_sets_only_for_proven_candidates(self):
+        model = 'attributes.gen_ai.request.model'
+        _, job = self.proof_batch(True)
+        candidate = job['candidates'][0]
+        predicate = {'field': model, 'op': '=', 'value': 'child'}
+        job['query_spec'] = {'fields': ['trace_id'], 'filters': [predicate]}
+        row = candidate['projection']
+        row.update(span_count=2, _observationModelsV1=['root', 'child'])
+        row[model] = 'root'
+        result = list_preparation._projected_candidate(candidate, job)
+        self.assertTrue(result['matches'])
+        self.assertEqual(result['row'][model], 'root')
+        self.assertNotIn('_observationModelsV1', json.dumps(result))
+        for op, value in [('!=', 'child'), ('LIKE', 'chi%'), ('=', ''), ('=', 1)]:
+            predicate.update(op=op, value=value)
+            self.assertIsNone(list_preparation._projected_candidate(candidate, job))
+        predicate.update(op='=', value='child')
+        for models in (None, [], ['child'], ['root', 7], ['root', 'child', 'extra']):
+            row['_observationModelsV1'] = models
+            self.assertIsNone(list_preparation._projected_candidate(candidate, job))
+        row[model] = None
+        row['_observationModelsV1'] = []
+        self.assertFalse(list_preparation._projected_candidate(candidate, job)['matches'])
+        row.pop('_observationModelsV1')
+        self.assertIsNone(list_preparation._projected_candidate(candidate, job))
 
     def test_html_expansion_counts_and_nonmatches_skip_sort_key(self):
         client, job = self.proof_batch(False)

@@ -152,7 +152,11 @@ import {
   sessionDetailFromUrl,
   syncTraceViewSearchParams,
 } from "@/agents/traces/sofaTraceTime"
-import type { TraceListFilters, TraceFacets } from "@/agents/types/langfuse"
+import type {
+  TraceListFilters,
+  TraceFacets,
+  TraceQueryTimeRange,
+} from "@/agents/types/langfuse"
 import { TraceListFilters as TraceListFiltersBar } from "@/agents/traces/TraceListFilters"
 import { TraceContentMarker } from "@/components/traces/shared/TraceContentMarker"
 import {
@@ -244,6 +248,7 @@ type NativeTracePageProps = TracePageContext & {
   sourceSystem: NativeTraceSourceSystem
   demoCost?: boolean
   listRefresh?: TraceListRefresh
+  onTraceTimeRangeChange?: (timeRange: TraceQueryTimeRange) => void
 }
 
 export default function NativeTracePage({
@@ -260,6 +265,7 @@ export default function NativeTracePage({
   focusSpanId: focusSpanIdProp = null,
   onTraceSelect,
   onTraceDeselect,
+  onTraceTimeRangeChange,
   sourceSystem,
   demoCost,
 }: NativeTracePageProps) {
@@ -1313,14 +1319,16 @@ export default function NativeTracePage({
         parseNanoToMs(item?.end_time_unix_nano)
       )
     return {
-      from: selectedTraceTimeRange?.from,
-      to: selectedTraceTimeRange?.to,
+      from: selectedTraceTimeRange?.from ?? fromTimestamp,
+      to: selectedTraceTimeRange?.to ?? toTimestamp,
     }
   }, [
     currentDetail,
+    fromTimestamp,
     selectedTraceId,
     selectedTraceIdProp,
     selectedTraceTimeRange,
+    toTimestamp,
     traces,
   ])
   // A full Trace ID already inspected this window. Retrying it through
@@ -2431,6 +2439,7 @@ export default function NativeTracePage({
         sourceSystem={sourceSystem}
         fromTimestamp={detailTimeRange.from}
         toTimestamp={detailTimeRange.to}
+        onAdjustTimeRange={onTraceTimeRangeChange}
         onNavigateToTrace={navigateToTrace}
         onClose={() => {
           if (detailNavigation.returnTo) {
