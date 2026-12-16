@@ -1,0 +1,127 @@
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_25eddfee2590f0::t_2da1bebb8b4573 4819-4820
+  s_25eddfee2590f0::t_b494134d1ef606 4971
+  s_25eddfee2590f0::t_2d791a35205262 4818
+ai-vision/vfe/src/components/traces-otel/DetailDrawer/NativeDetailDrawer.tsx
+  s_25eddfee2590f0::t_e1f4417ebf9e98 61-67,79
+ai-vision/vfe/src/components/traces/assistant/costQuestions.ts
+  s_25eddfee2590f0::t_f3ff4f1cc049b8 17,48,52,54,66
+  s_25eddfee2590f0::t_ef720d12ebb850 11,78-83,89,92-96,218-220,225-228
+  s_25eddfee2590f0::t_bdd002645c271f 45,84-88,90-91,203,221-224
+ai-vision/vfe/src/components/traces/assistant/WindowInsights.tsx
+  s_25eddfee2590f0::t_b494134d1ef606 12-16,338,341-357,359,378-379
+  s_25eddfee2590f0::t_7b012231b36d2a 1,339-340,358,365,374-375,400-404
+ai-vision/vfe/src/components/traces/assistant/AggregateComposer.tsx
+  s_25eddfee2590f0::t_b494134d1ef606 31-34,37-42,44-45,47-82
+  s_25eddfee2590f0::t_e6a3fef3fbb156 1-30,35-36,43,46,83-84
+ai-vision/vfe/src/components/traces/assistant/AggregateChat.tsx
+  s_25eddfee2590f0::t_c748ef1488fe3c 157-165,169,171-173
+  s_25eddfee2590f0::t_e6a3fef3fbb156 3,16-17,19-21,26-27,41,80,91,103,168
+  s_25eddfee2590f0::t_b494134d1ef606 42-44,55,61-62
+ai-vision/vfe/src/components/traces/assistant/costIntent.ts
+  s_25eddfee2590f0::t_f3ff4f1cc049b8 1-27,29-36
+  s_25eddfee2590f0::t_b494134d1ef606 28
+ai-vision/vfe/src/components/traces/assistant/windowQuestions.ts
+  s_25eddfee2590f0::t_ef720d12ebb850 8,131
+  s_25eddfee2590f0::t_bdd002645c271f 43,105,108-113
+ai-vision/vfe/tests/e2e/traceAssistantPeriod.spec.ts
+  s_25eddfee2590f0::t_5027b4358d2e33 33-35,98-100
+ai-vision/vfe/tests/e2e/traceAssistant.spec.ts
+  s_25eddfee2590f0::t_23cbdd236cc0d2 51-53
+  s_25eddfee2590f0::t_17065d5c4d2625 568-619,744-745,779
+ai-vision/vfe/tests/e2e/traceAssistantWindow.spec.ts
+  s_25eddfee2590f0::t_b494134d1ef606 355-358,369-374,379-393,399-413,415-417,420-424,428-449,452-455,462,472
+  s_25eddfee2590f0::t_5027b4358d2e33 77-79
+  s_25eddfee2590f0::t_17065d5c4d2625 354,359-368,375-378,394-398,414,418-419,425-427,450-451,456-461,463-471,473-475
+ai-vision/vfe/src/components/traces/assistant/local.ts
+  s_25eddfee2590f0::t_2da1bebb8b4573 7-8,193-198,269-273,275-284
+ai-vision/vfe/src/components/traces/assistant/CostInsights.tsx
+  s_25eddfee2590f0::t_b494134d1ef606 7-11,256-273,275,293-294
+  s_25eddfee2590f0::t_7b012231b36d2a 1,246,254-255,274,281,288,291,318-322
+ai-vision/vfe/tests/traceAssistantCostQuestions.test.ts
+  s_25eddfee2590f0::t_bdd002645c271f 34,69,381-390,397,405,413-417,420-424
+  s_25eddfee2590f0::t_80b22fe4d060fa 357-380,391-396,398-404,406-412,418-419,425-426
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_25eddfee2590f0::t_2da1bebb8b4573 4832-4833
+  s_25eddfee2590f0::t_b494134d1ef606 4984
+  s_25eddfee2590f0::t_10583e9f7e5411 4831
+ai-vision/vfe/src/components/traces/assistant/analysis.ts
+  s_25eddfee2590f0::t_2da1bebb8b4573 52-53,129-130,282-283,299,316,320-321,338-347,351-370,457-465
+  s_25eddfee2590f0::t_079393f1422a55 348-350
+ai-vision/docs/traces/assistant.md
+  s_25eddfee2590f0::t_5c1e1d12983881 31-36,42-45,188-192,215-218,247-250,255-265
+ai-vision/vfe/tests/traceAssistantAnalysis.test.ts
+  s_25eddfee2590f0::t_ff3ebbe573d3e9 348-354,356-359,378-466,471,475-476
+  s_25eddfee2590f0::t_0a457b1fcd4d55 355,467-470,472-474,477
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_25eddfee2590f0::t_45fb3d34810b17 4833
+  s_25eddfee2590f0::t_b494134d1ef606 4984
+  s_25eddfee2590f0::t_2da1bebb8b4573 4832
+  s_25eddfee2590f0::t_11a4ece1835913 4831
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_25eddfee2590f0::t_db6e96ad996037 270-271,512,2803-2806
+ai-vision/vfe/src/components/traces/assistant/TraceAssistant.tsx
+  s_25eddfee2590f0::t_e1f4417ebf9e98 183,187-195,215
+  s_25eddfee2590f0::t_5027b4358d2e33 800
+  s_25eddfee2590f0::t_b494134d1ef606 79,271-276,283,293-294,307-308,325-326,352-357,476-477,666-681,727,775-780,801-823,837,862,876
+  s_25eddfee2590f0::t_f3ff4f1cc049b8 78
+ai-vision/vfe/tests/e2e/traceAssistantScope.spec.ts
+  s_25eddfee2590f0::t_b4abadd403b12b 1,8-12,17-20,55,73-82,93,112-189
+  s_25eddfee2590f0::t_390a7166197e95 190
+ai-vision/vfe/tests/e2e/traceAssistantCosts.spec.ts
+  s_25eddfee2590f0::t_5027b4358d2e33 125-127
+  s_25eddfee2590f0::t_2a537bf9028c1f 3,417-540
+  s_25eddfee2590f0::t_468e09c0da11bb 541
+ai-vision/vfe/tests/e2e/traceAssistantSaved.spec.ts
+  s_25eddfee2590f0::t_2034a43b5645c2 70-92,94-100,104-144,146
+ai-vision/vfe/tests/e2e/traceAssistantComplex.spec.ts
+  s_25eddfee2590f0::t_45fb3d34810b17 365-372,374,376-379,381-398
+  s_25eddfee2590f0::t_9db7d75692aabb 102-108,362-364,373,375,380,399-415
+ai-vision/vfe/src/components/traces/assistant/aggregateTypes.ts
+  s_25eddfee2590f0::t_ef720d12ebb850 23-24,29-31,74-78,117-119
+  s_25eddfee2590f0::t_bdd002645c271f 25-26,46-47,54
+ai-vision/vfe/src/components/traces-lf/SessionDetailPanel/SessionDetailPanel.tsx
+  s_25eddfee2590f0::t_e1f4417ebf9e98 272
+  s_25eddfee2590f0::t_db6e96ad996037 535-545,547-552,558,576,708
+ai-vision/vfe/tests/traceAssistantWindowQuestions.test.ts
+  s_25eddfee2590f0::t_80b22fe4d060fa 280-281,283-284,301,305,311-312
+  s_25eddfee2590f0::t_bdd002645c271f 282,285-300,302-304,306-310
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "d0cd512fceab23d5e61963aa85c7d1400964ab5e",
+  "prompts": {},
+  "sessions": {
+    "s_25eddfee2590f0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2684e-17bd-7943-ab4f-797c1942841e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_17065d5c4d2625": 17,
+    "t_2034a43b5645c2": 17,
+    "t_23cbdd236cc0d2": 1,
+    "t_2a537bf9028c1f": 17,
+    "t_2da1bebb8b4573": 1,
+    "t_45fb3d34810b17": 1,
+    "t_5027b4358d2e33": 17,
+    "t_5c1e1d12983881": 17,
+    "t_7b012231b36d2a": 17,
+    "t_b494134d1ef606": 17,
+    "t_b4abadd403b12b": 1,
+    "t_bdd002645c271f": 1,
+    "t_c2a0ecfd4c2b17": 16,
+    "t_c748ef1488fe3c": 17,
+    "t_db6e96ad996037": 1,
+    "t_e1f4417ebf9e98": 1,
+    "t_e6a3fef3fbb156": 17,
+    "t_ef720d12ebb850": 1,
+    "t_f3ff4f1cc049b8": 17,
+    "t_ff3ebbe573d3e9": 1
+  }
+}
