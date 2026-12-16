@@ -115,7 +115,8 @@ def _ensure_utc(value: datetime) -> datetime:
 
 def _format_iso_utc(value: datetime) -> str:
     utc = _ensure_utc(value)
-    return utc.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    timespec = "microseconds" if utc.microsecond % 1000 else "milliseconds"
+    return utc.isoformat(timespec=timespec).replace("+00:00", "Z")
 
 
 def _parse_datetime_ns(value: Any) -> int | None:
@@ -760,7 +761,13 @@ class LangfuseImportAdapter:
 
         for idx in range(num_slices):
             slice_start = start_utc + slice_delta * idx
-            slice_end = end_utc if idx == num_slices - 1 else start_utc + slice_delta * (idx + 1)
+            slice_end = (
+                end_utc
+                if idx == num_slices - 1
+                else start_utc + slice_delta * (idx + 1)
+            )
+            slice_start_ns = _parse_datetime_ns(slice_start)
+            slice_end_ns = _parse_datetime_ns(slice_end)
             payload, _status, _body_len = self._request_json(
                 ctx,
                 "/api/public/traces",
@@ -776,14 +783,28 @@ class LangfuseImportAdapter:
             rows = payload.get("data")
             if not isinstance(rows, list):
                 rows = []
-            meta = payload.get("meta") if isinstance(payload.get("meta"), Mapping) else {}
-            total_items = meta.get("totalItems")
-            if type(total_items) is int and total_items >= 0:
-                estimated_traces += total_items
-            else:
-                estimated_traces += len(rows)
+            # Some sources round timestamps or include the upper bound.
+            in_window_rows = []
+            for row in rows:
+                ts_ns = (
+                    _parse_datetime_ns(row.get("timestamp"))
+                    if isinstance(row, Mapping)
+                    else None
+                )
+                if ts_ns is None or slice_start_ns <= ts_ns < slice_end_ns:
+                    in_window_rows.append(row)
 
-            for trace in rows:
+            meta = (
+                payload.get("meta") if isinstance(payload.get("meta"), Mapping) else {}
+            )
+            total_items = meta.get("totalItems")
+            slice_count = len(in_window_rows)
+            if type(total_items) is int and total_items > len(rows):
+                out_of_window_count = len(rows) - len(in_window_rows)
+                slice_count = max(0, total_items - out_of_window_count)
+            estimated_traces += slice_count
+
+            for trace in in_window_rows:
                 if not isinstance(trace, Mapping):
                     continue
                 sampled_traces += 1

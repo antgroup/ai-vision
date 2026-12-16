@@ -43,6 +43,10 @@ NATIVE_TRACE_LIMIT = 10_000
 OVERLAPPING_SOURCE_WINDOW = "overlapping_source_window"
 
 
+class CheckStaleError(Exception):
+    pass
+
+
 def _job_limits():
     return {
         "max_window_days": settings.AIVISION_TELEMETRY_IMPORT_MAX_WINDOW_DAYS,
@@ -295,6 +299,8 @@ def _estimate(job, adapter):
     )
     try:
         estimate = adapter.estimate_window(context, job.window_from, job.window_to)
+    except CheckStaleError:
+        raise
     except Exception:
         # Never expose an adapter failure or an upstream response.
         raise ValueError("Source estimate failed") from None
@@ -322,19 +328,23 @@ def valid_source_rate(rate):
 def _wait_for_source_request(job):
     """Pace wire requests across Check calls and backend processes."""
     interval = timedelta(microseconds=math.ceil(1_000_000 / job.rate_limit_rps))
-    jobs = TelemetryImportJob.objects.filter(
-        pk=job.pk, state__in=(State.DRAFT, State.READY)
-    )
+    jobs = TelemetryImportJob.objects.filter(pk=job.pk)
     while True:
-        row = jobs.values("source_request_not_before").first()
-        if row is None:
-            raise ValueError("Job no longer allows source checks")
+        row = jobs.values(
+            "source_request_not_before", "state", "preflight_result"
+        ).first()
+        if (
+            row is None
+            or row["state"] != job.state
+            or row["preflight_result"] != job.preflight_result
+        ):
+            raise CheckStaleError("telemetry_import_changed_during_check")
         available_at = row["source_request_not_before"]
         now = source_request_now()
         if available_at is not None and available_at > now:
             sleep((available_at - now).total_seconds())
             continue
-        if jobs.filter(source_request_not_before=available_at).update(
+        if jobs.filter(state=job.state, source_request_not_before=available_at).update(
             source_request_not_before=now + interval
         ):
             return
@@ -346,6 +356,8 @@ def run_preflight_checks(job, user, adapter: TelemetryImportAdapter):
     if not errors:
         try:
             estimate = _estimate(job, adapter)
+        except CheckStaleError:
+            raise
         except JobCredentialsError as exc:
             errors.append(str(exc))
         except Exception:

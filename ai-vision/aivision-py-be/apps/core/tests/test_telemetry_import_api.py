@@ -1,6 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
@@ -931,6 +931,166 @@ class TelemetryImportAPITests(TestCase):
         self.assertEqual(clock - self.now, timedelta(seconds=1.8))
         job.refresh_from_db()
         self.assertEqual(job.source_request_not_before, self.now + timedelta(seconds=2))
+
+    @override_settings(AIVISION_TELEMETRY_IMPORT_MAX_TRACES=1)
+    def test_langfuse_check_and_queue_use_half_open_trace_estimate(self):
+        window_start = self.start.replace(hour=0, minute=0, second=0, microsecond=0)
+        window_end = window_start + timedelta(hours=5)
+        alpha, _ = build_langfuse_v3_sample_dataset()
+        alpha.traces = [
+            {"id": trace_id, "timestamp": (window_start + offset).isoformat()}
+            for trace_id, offset in (
+                ("lower-bound", timedelta()),
+                ("in-window", timedelta(minutes=30, seconds=1)),
+                ("upper-bound", timedelta(hours=5)),
+            )
+        ]
+        server = self.enterContext(LocalLangfuseV3Server([alpha]))
+        self.enterContext(
+            patch(f"{REGISTRY_MODULE}.default_registry", default_registry)
+        )
+        self.enterContext(
+            override_settings(AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS=[server.base_url])
+        )
+        source = {
+            "host": server.base_url,
+            "public_key": alpha.public_key,
+            "secret_key": alpha.secret_key,
+            "window_to": window_end.isoformat(),
+            "rate_limit_rps": 100,
+        }
+        filter_by_timestamp = server._filter_by_timestamp
+
+        def truncate_to_ms(timestamp):
+            if timestamp is None:
+                return None
+            return datetime.fromisoformat(timestamp).isoformat(timespec="milliseconds")
+
+        def filter_with_ms_timestamps(items, *, field_name, from_ts, to_ts):
+            return filter_by_timestamp(
+                items,
+                field_name=field_name,
+                from_ts=truncate_to_ms(from_ts),
+                to_ts=truncate_to_ms(to_ts),
+            )
+
+        for microsecond, truncate in ((500, False), (500, True), (1000, False)):
+            with (
+                self.subTest(microsecond=microsecond, truncate=truncate),
+                patch.object(
+                    server,
+                    "_filter_by_timestamp",
+                    side_effect=filter_with_ms_timestamps
+                    if truncate
+                    else filter_by_timestamp,
+                ),
+            ):
+                job = self.job(
+                    window_from=window_start.replace(
+                        microsecond=microsecond
+                    ).isoformat(),
+                    **source,
+                )
+                checked = self.action(job, "check")
+                self.assertEqual(checked.status_code, 200, checked.data)
+                result = checked.data["data"]["preflight_result"]
+                self.assertTrue(result["passed"], result)
+                self.assertEqual(result["estimate"]["estimated_traces"], 1)
+                started = self.action(job, "start")
+                self.assertEqual(started.status_code, 200, started.data)
+                if microsecond == 500:
+                    paused = self.action(job, "pause")
+                    self.assertEqual(paused.status_code, 200, paused.data)
+                    self.assertEqual(paused.data["data"]["state"], State.PAUSED)
+                    self.assertFalse(job.traces.exists())
+                    self.assertFalse(job.stages.exists())
+                    resumed = self.action(job, "resume")
+                    self.assertEqual(resumed.status_code, 200, resumed.data)
+                cancelled = self.action(job, "cancel")
+                self.assertEqual(cancelled.status_code, 200, cancelled.data)
+
+        job = self.job(window_from=window_start.isoformat(), **source)
+        result = self.assert_blocked("trace_limit_exceeded", job)["preflight_result"]
+        self.assertEqual(result["estimate"]["estimated_traces"], 2)
+        self.assert_error(
+            self.action(job, "start"), 409, "telemetry_import_check_required"
+        )
+        with override_settings(AIVISION_TELEMETRY_IMPORT_MAX_TRACES=2):
+            checked = self.action(job, "check")
+            self.assertEqual(checked.status_code, 200, checked.data)
+            self.assertTrue(checked.data["data"]["preflight_result"]["passed"])
+        blocked_start = self.action(job, "start")
+        self.assert_error(blocked_start, 409, "telemetry_import_preflight_blocked")
+        self.assertEqual(
+            blocked_start.data["data"]["blocking_errors"], ["trace_limit_exceeded"]
+        )
+
+        with override_settings(AIVISION_TELEMETRY_IMPORT_MAX_TRACES=2):
+            started = self.action(job, "start")
+            self.assertEqual(started.status_code, 200, started.data)
+        paused = self.action(job, "pause")
+        self.assertEqual(paused.status_code, 200, paused.data)
+        self.assertFalse(job.traces.exists())
+        self.assertFalse(job.stages.exists())
+        blocked_resume = self.action(job, "resume")
+        self.assert_error(blocked_resume, 409, "telemetry_import_preflight_blocked")
+        self.assertEqual(blocked_resume.data["data"], blocked_start.data["data"])
+
+    def test_stale_langfuse_check_stops_before_the_next_source_request(self):
+        alpha, _ = build_langfuse_v3_sample_dataset()
+        server = self.enterContext(LocalLangfuseV3Server([alpha]))
+        self.enterContext(
+            patch(f"{REGISTRY_MODULE}.default_registry", default_registry)
+        )
+        self.enterContext(
+            override_settings(AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS=[server.base_url])
+        )
+        job = self.job(
+            host=server.base_url,
+            public_key=alpha.public_key,
+            secret_key=alpha.secret_key,
+            rate_limit_rps=100,
+        )
+        requests_before_check = len(server.request_log)
+        adapter = default_registry.get(job.source_type)
+        request_json = adapter._request_json
+        newer_result = {"passed": False, "checked_at": self.now.isoformat()}
+
+        def save_newer_check_after_first_slice(*args, **kwargs):
+            response = request_json(*args, **kwargs)
+            if len(server.request_log) == requests_before_check + 1:
+                TelemetryImportJob.objects.filter(pk=job.pk).update(
+                    preflight_result=newer_result
+                )
+            return response
+
+        with (
+            patch.object(
+                adapter, "_request_json", side_effect=save_newer_check_after_first_slice
+            ),
+            patch(
+                "apps.core.telemetry_import.preflight.source_request_now",
+                return_value=self.now,
+            ),
+            patch(
+                "apps.core.telemetry_import.preflight.sleep",
+                side_effect=AssertionError("A stale Check must not sleep"),
+            ) as sleep,
+        ):
+            response = self.action(job, "check")
+
+        self.assert_error(response, 409, "telemetry_import_changed_during_check")
+        sleep.assert_not_called()
+        self.assertEqual(
+            [request["path"] for request in server.request_log[requests_before_check:]],
+            ["/api/public/traces"],
+        )
+        job.refresh_from_db()
+        self.assertEqual(job.state, State.DRAFT)
+        self.assertEqual(job.preflight_result, newer_result)
+        self.assertEqual(
+            job.source_request_not_before, self.now + timedelta(milliseconds=10)
+        )
 
     def test_create_enforces_the_adapter_source_rate_minimum(self):
         with patch.object(self.adapter, "test_connection") as probe:
