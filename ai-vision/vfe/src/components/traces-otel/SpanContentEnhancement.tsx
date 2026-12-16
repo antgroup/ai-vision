@@ -699,37 +699,40 @@ export function SpanContentEnhancement({
     <>
       {model.kind === "conversation" ? (
         <>
-          <section
-            className="min-w-0"
-            data-conversation-io="input"
-            aria-label={t("nativeSpanUsage.input")}
-          >
-            <Message
-              message={model.user}
-              focusOnMount={focusIO === "input"}
-              focusRequest={focusIO === "input" ? focusRequest : undefined}
-              heading={t("nativeSpanUsage.input")}
-              description={t("spanContent.lastUser")}
+          {model.user && (
+            <section
+              className="min-w-0"
+              data-conversation-io="input"
+              aria-label={t("nativeSpanUsage.input")}
             >
-              {(memoryMessages.length > 0 || otherInputHistory.length > 0) && (
-                <>
-                  {memoryMessages.length > 0 && (
-                    <InjectedMemoryMessages messages={memoryMessages} />
-                  )}
-                  <History
-                    messages={otherInputHistory}
-                    sort={{
-                      newestFirst: newestInputFirst,
-                      toggle: () => setNewestInputFirst((value) => !value),
-                    }}
-                    label={t("spanContent.inputHistory", {
-                      count: otherInputHistory.length,
-                    })}
-                  />
-                </>
-              )}
-            </Message>
-          </section>
+              <Message
+                message={model.user}
+                focusOnMount={focusIO === "input"}
+                focusRequest={focusIO === "input" ? focusRequest : undefined}
+                heading={t("nativeSpanUsage.input")}
+                description={t("spanContent.lastUser")}
+              >
+                {(memoryMessages.length > 0 ||
+                  otherInputHistory.length > 0) && (
+                  <>
+                    {memoryMessages.length > 0 && (
+                      <InjectedMemoryMessages messages={memoryMessages} />
+                    )}
+                    <History
+                      messages={otherInputHistory}
+                      sort={{
+                        newestFirst: newestInputFirst,
+                        toggle: () => setNewestInputFirst((value) => !value),
+                      }}
+                      label={t("spanContent.inputHistory", {
+                        count: otherInputHistory.length,
+                      })}
+                    />
+                  </>
+                )}
+              </Message>
+            </section>
+          )}
           <section
             className="trace-output min-w-0"
             data-conversation-io="output"

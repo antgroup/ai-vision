@@ -22,7 +22,7 @@ export interface RecordedChange {
 export type SpanContentModel =
   | {
       kind: "conversation"
-      user: ContentMessage & { content: unknown }
+      user: (ContentMessage & { content: unknown }) | null
       inputHistory: ContentMessage[]
       latestOutput: ContentMessage | null
       outputHistory: ContentMessage[]
@@ -336,7 +336,6 @@ export function resolveSpanContent(
     { id: span.span_id, name: span.name, attributes: attrs, input },
   ])[0]
   const user = source?.messages.at(-1)
-  if (!user) return null
   const inputs = sequence(input) ?? []
   // A derived message array can differ from its original source. Only attach
   // indices/history when the displayed payload itself carries the same user.
@@ -344,28 +343,34 @@ export function resolveSpanContent(
     { id: span.span_id, name: span.name, input },
   ])[0]?.messages.at(-1)
   if (
-    !displayed ||
-    !Object.hasOwn(inputs, user.index) ||
-    displayed.index !== user.index ||
-    JSON.stringify(displayed.content) !== JSON.stringify(user.content)
+    user &&
+    (!displayed ||
+      !Object.hasOwn(inputs, user.index) ||
+      displayed.index !== user.index ||
+      JSON.stringify(displayed.content) !== JSON.stringify(user.content))
   )
     return null
   const candidateOutputs = sequence(output)
   const outputs =
-    candidateOutputs && isRecordedMessageSequence(candidateOutputs)
+    candidateOutputs && isOutputMessageSequence(candidateOutputs)
       ? candidateOutputs
       : null
+  if (!user && !outputs?.length) return null
   const latest = outputs?.at(-1)
   return {
     kind: "conversation",
-    user: {
-      index: user.index,
-      content: user.content,
-      value: inputs[user.index],
-    },
-    inputHistory: inputs.flatMap((value, index) =>
-      index === user.index ? [] : [{ index, value }]
-    ),
+    user: user
+      ? {
+          index: user.index,
+          content: user.content,
+          value: inputs[user.index],
+        }
+      : null,
+    inputHistory: user
+      ? inputs.flatMap((value, index) =>
+          index === user.index ? [] : [{ index, value }]
+        )
+      : [],
     latestOutput: outputs?.length
       ? { index: outputs.length - 1, value: latest }
       : output !== undefined
@@ -491,6 +496,18 @@ function isEligibleMessageRecord(value: unknown): boolean {
   )
 }
 
+function isOutputMessageSequence(value: readonly unknown[]): boolean {
+  return (
+    isRecordedMessageSequence(value) ||
+    value.some(
+      (item) =>
+        record(item) &&
+        isEligibleMessageRecord(item) &&
+        replyMessageRole(item) !== null
+    )
+  )
+}
+
 /** Locate the recorded assistant message that supplied a canonical trace output. */
 export function findAssistantOutputMessage(
   messages: readonly ContentMessage[],
@@ -501,7 +518,7 @@ export function findAssistantOutputMessage(
     const message = messages[position]
     if (
       isEligibleMessageRecord(message.value) &&
-      messageRole(message.value) === "assistant" &&
+      replyMessageRole(message.value) === "assistant" &&
       messageText(message.value) === output
     )
       return message
@@ -523,13 +540,16 @@ function normalizeMessageRole(role: string): string {
 }
 
 /** Known protocol roles share the existing message labels; custom roles stay raw. */
-export function messageRole(value: unknown): string | null {
+function recordedMessageRole(
+  value: unknown,
+  includeNestedRole: boolean
+): string | null {
   if (!record(value)) return null
   const message = messageBody(value)
   const reportedRole =
     typeof value.role === "string"
       ? value.role
-      : typeof message.role === "string"
+      : includeNestedRole && typeof message.role === "string"
         ? message.role
         : null
   if (reportedRole !== null) return normalizeMessageRole(reportedRole)
@@ -555,6 +575,14 @@ export function messageRole(value: unknown): string | null {
   const normalizedType =
     typeof type === "string" ? type.trim().toLowerCase() : ""
   return normalizedType ? (roles[normalizedType] ?? null) : null
+}
+
+export function messageRole(value: unknown): string | null {
+  return recordedMessageRole(value, false)
+}
+
+function replyMessageRole(value: unknown): string | null {
+  return recordedMessageRole(value, true)
 }
 
 export function isRecordedMessageSequence(value: readonly unknown[]): boolean {

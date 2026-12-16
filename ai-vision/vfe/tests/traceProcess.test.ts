@@ -1019,6 +1019,28 @@ test("standalone tool executions follow their recorded start times among model e
   assert.equal(out.entries[1].outcome, "error")
 })
 
+test("outer tool failure envelopes with nested tool roles retain the complete result", () => {
+  for (const nestedContent of [{ status: "completed" }, "partial"] as const) {
+    const output = {
+      status: "error",
+      error: "timeout",
+      data: { role: "tool", content: nestedContent },
+    }
+    const out = buildTraceProcess([
+      span("lookup", {
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.tool.name": "lookup",
+        "output.value": output,
+      }),
+    ])
+    assert.equal(out.entries.length, 1)
+    assert.equal(out.entries[0].kind, "tool")
+    assert.equal(out.entries[0].outcome, "error")
+    assert.deepEqual(out.entries[0].result, output)
+    assert.equal(out.entries[0].sources.at(-1)?.attributeKey, "output.value")
+  }
+})
+
 test("tool-only execution order uses exact recorded times with stable ties and untimed records last", () => {
   const tool = (id: string, time: number) =>
     span(

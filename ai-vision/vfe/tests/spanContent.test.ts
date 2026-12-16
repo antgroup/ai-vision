@@ -498,6 +498,65 @@ test("arbitrary output arrays remain one exact payload instead of fabricated mes
   assert.deepEqual(result.outputHistory, [])
 })
 
+test("recorded output messages remain indexed and matchable without user input", () => {
+  const output = [
+    { role: "assistant", content: "Earlier reply" },
+    { role: "assistant", content: "Answer", finish_reason: "stop" },
+    { role: "tool", content: "Internal note" },
+  ]
+  const result = resolveSpanContent(
+    span({ "gen_ai.span.kind": "AGENT" }),
+    undefined,
+    output
+  )
+  assert.equal(result?.kind, "conversation")
+  if (result?.kind !== "conversation") return
+  assert.equal(result.user, null)
+  assert.deepEqual(result.inputHistory, [])
+  assert.deepEqual(
+    result.outputHistory.map((message) => message.index),
+    [0, 1]
+  )
+  assert.deepEqual(result.latestOutput, { index: 2, value: output[2] })
+  assert.equal(
+    findAssistantOutputMessage(
+      [...result.outputHistory, result.latestOutput!],
+      "Answer"
+    )?.index,
+    1
+  )
+})
+
+test("mixed output records preserve original positions for reply matching", () => {
+  const input = [{ role: "user", content: "Question" }]
+  const output = [
+    { type: "reasoning", summary: [] },
+    { role: "assistant", content: "Earlier reply" },
+    { role: "assistant", content: "Answer" },
+    { role: "tool", content: "Internal note" },
+  ]
+  const result = resolveSpanContent(
+    span({ "gen_ai.input.messages": input }),
+    input,
+    output
+  )
+  assert.equal(result?.kind, "conversation")
+  if (result?.kind !== "conversation") return
+  assert.equal(result.user?.index, 0)
+  assert.deepEqual(
+    result.outputHistory.map((message) => message.index),
+    [0, 1, 2]
+  )
+  assert.deepEqual(result.latestOutput, { index: 3, value: output[3] })
+  assert.equal(
+    findAssistantOutputMessage(
+      [...result.outputHistory, result.latestOutput!],
+      "Answer"
+    )?.index,
+    2
+  )
+})
+
 test("explicit error content outranks a reported completed status and role labels preserve custom roles", () => {
   const result = resolveSpanContent(
     span({ "gen_ai.operation.name": "execute_tool" }),

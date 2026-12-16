@@ -33,8 +33,15 @@ const root = {
   },
 }
 const libraryAnswer = "The library closes at 5 pm on Saturday."
-function replyHistoryTrace(position: number) {
+function replyHistoryTrace(
+  position: number,
+  {
+    includeInput = true,
+    prependReasoning = false,
+  }: { includeInput?: boolean; prependReasoning?: boolean } = {}
+) {
   const messages = [
+    ...(prependReasoning ? [{ type: "reasoning", summary: [] }] : []),
     ...Array.from({ length: position - 1 }, (_, index) => ({
       role: "assistant",
       content: `Earlier reply ${index + 1}`,
@@ -58,9 +65,16 @@ function replyHistoryTrace(position: number) {
         attributes: {
           "gen_ai.span.kind": "AGENT",
           "gen_ai.operation.name": "invoke_agent",
-          "gen_ai.input.messages": JSON.stringify([
-            { role: "user", content: "What time does the library close?" },
-          ]),
+          ...(includeInput
+            ? {
+                "gen_ai.input.messages": JSON.stringify([
+                  {
+                    role: "user",
+                    content: "What time does the library close?",
+                  },
+                ]),
+              }
+            : {}),
           "gen_ai.output.messages": JSON.stringify(messages),
         },
       },
@@ -109,6 +123,61 @@ function primaryAgentOutputTrace(outputMessages: unknown[], answer: string) {
       },
     },
   }
+}
+
+for (const nestedContent of [{ status: "completed" }, "partial"] as const) {
+  test(`execution process preserves an outer tool failure with nested ${typeof nestedContent === "string" ? nestedContent : "object"} content`, async ({
+    page,
+  }) => {
+    await prepare(page)
+    const lookupBase = { ...trace.spans[0] }
+    delete lookupBase.status
+    const output = {
+      status: "error",
+      error: "timeout",
+      data: { role: "tool", content: nestedContent },
+    }
+    const unexpected = await publicTrace(page, {
+      ...trace,
+      spans: [
+        {
+          ...trace.spans[0],
+          attributes: { "openinference.span.kind": "AGENT" },
+        },
+        {
+          ...lookupBase,
+          span_id: "lookup",
+          parent_span_id: "root",
+          name: "lookup",
+          attributes: {
+            "gen_ai.operation.name": "execute_tool",
+            "gen_ai.tool.name": "lookup",
+            "output.value": output,
+          },
+        },
+      ],
+      semantics: undefined,
+    })
+    await page
+      .getByRole("button", { name: label("traceProcess.tab"), exact: true })
+      .click()
+    const process = page.locator("[data-trace-process]")
+    const entry = process.locator('[data-process-kind="tool"]')
+    await expect(entry).toHaveCount(1)
+    await expect(entry.locator('[data-process-outcome="error"]')).toContainText(
+      label("traceProcess.reportedFailure")
+    )
+    const nextFailure = process.locator('[data-process-next="error"]')
+    await expect(nextFailure).toContainText("Next failure (1)")
+    await nextFailure.click()
+    await expect(entry).toHaveAttribute("data-process-focused", "true")
+    await expect(entry).toBeFocused()
+    await entry.locator('[data-process-payload="result"] > summary').click()
+    await expect(
+      entry.locator('[data-process-payload="result"]')
+    ).toContainText("timeout")
+    expect(unexpected).toEqual([])
+  })
 }
 
 test("root model output fallback opens the requested IO and Original copy keeps exact envelopes", async ({
@@ -635,6 +704,80 @@ for (const position of [5, 9, 101]) {
     })
   }
 }
+
+for (const trigger of ["click", "keyboard"] as const) {
+  test(`direct output source via ${trigger} reveals reply #101 without user input`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 530 })
+    await prepare(page)
+    const unexpected = await publicTrace(
+      page,
+      replyHistoryTrace(101, { includeInput: false })
+    )
+    const source = page.locator("[data-overview-output-source]")
+    if (trigger === "keyboard") {
+      await source.focus()
+      await page.keyboard.press("Enter")
+    } else {
+      await source.click()
+    }
+    const panel = page.getByTestId("native-span-detail")
+    await expect(panel).toHaveAttribute("data-span-id", "primary-agent")
+    await expect(panel.locator('[data-conversation-io="input"]')).toHaveCount(0)
+    const output = panel.locator(".trace-output")
+    const history = output.locator("[data-content-history]")
+    const cards = history.locator("[data-content-message-index]")
+    await expect(history).toHaveJSProperty("open", true)
+    await expect(cards).toHaveCount(5)
+    const reply = history.locator('[data-content-message-index="100"]')
+    await expect(reply).toContainText(libraryAnswer)
+    await expect(reply.locator("[data-message-number]")).toHaveText("#101")
+    await expect(reply).toBeFocused()
+    await expect(reply).toBeInViewport({ ratio: 1 })
+    const latest = output.locator('[data-content-message-index="101"]')
+    await expect(latest).toContainText("Internal note - ticket 42")
+    await expect(latest.locator("[data-message-number]")).toHaveText("#102")
+    const controls = history.locator("[data-trace-record-controls]")
+    await expect(controls).toContainText("Showing 5 of 101")
+    await controls.getByRole("button", { name: /Load \d+ earlier/ }).click()
+    await expect(cards).toHaveCount(10)
+    await page.getByRole("button", { name: "Back to trace" }).click()
+    await expect(source).toBeFocused()
+    expect(unexpected).toEqual([])
+  })
+}
+
+test("direct output source keeps mixed output positions when reaching reply #102", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 530 })
+  await prepare(page)
+  const unexpected = await publicTrace(
+    page,
+    replyHistoryTrace(101, { prependReasoning: true })
+  )
+  await page.locator("[data-overview-output-source]").click()
+  const panel = page.getByTestId("native-span-detail")
+  await expect(panel).toHaveAttribute("data-span-id", "primary-agent")
+  const output = panel.locator(".trace-output")
+  const history = output.locator("[data-content-history]")
+  const cards = history.locator("[data-content-message-index]")
+  await expect(history).toHaveJSProperty("open", true)
+  await expect(cards).toHaveCount(5)
+  const reply = history.locator('[data-content-message-index="101"]')
+  await expect(reply).toContainText(libraryAnswer)
+  await expect(reply.locator("[data-message-number]")).toHaveText("#102")
+  await expect(reply).toBeFocused()
+  await expect(reply).toBeInViewport({ ratio: 1 })
+  const latest = output.locator('[data-content-message-index="102"]')
+  await expect(latest).toContainText("Internal note - ticket 42")
+  await expect(latest.locator("[data-message-number]")).toHaveText("#103")
+  await expect(history.locator("[data-trace-record-controls]")).toContainText(
+    "Showing 5 of 102"
+  )
+  expect(unexpected).toEqual([])
+})
 
 test("legacy preview output follows the leaf that supplied it", async ({
   page,
