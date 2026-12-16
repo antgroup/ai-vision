@@ -225,8 +225,19 @@ export function SpanTimeline({
   const [ganttWidth, setGanttWidth] = useState(0)
   const [ganttRect, setGanttRect] = useState<DOMRect | null>(null)
 
+  const previousNavigation = useRef({
+    selectedSpanId,
+    activeSearchSpanId,
+  })
   useEffect(() => {
-    const targetId = activeSearchSpanId ?? selectedSpanId
+    const previous = previousNavigation.current
+    const selectedChanged = selectedSpanId !== previous.selectedSpanId
+    const searchChanged = activeSearchSpanId !== previous.activeSearchSpanId
+    previousNavigation.current = { selectedSpanId, activeSearchSpanId }
+    const targetId =
+      searchChanged && !selectedChanged
+        ? activeSearchSpanId
+        : (selectedSpanId ?? activeSearchSpanId)
     if (!targetId) return
     const frame = requestAnimationFrame(() => {
       rowRefs.current.get(targetId)?.scrollIntoView({
@@ -460,6 +471,8 @@ export function SpanTimeline({
                 key={spanId}
                 data-testid="native-timeline-span"
                 data-span-id={spanId}
+                data-selected={isSelected || undefined}
+                data-search-active={isActiveSearchMatch || undefined}
                 data-filter-context={
                   matchingSpanIds !== undefined && !matchingSpanIds.has(spanId)
                 }

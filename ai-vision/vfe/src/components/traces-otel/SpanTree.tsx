@@ -518,20 +518,35 @@ export function SpanTree({
     [compactRepeats, sourceTree, spanMap]
   )
   const [expandedRepeats, setExpandedRepeats] = useState<Set<string>>(new Set())
-  const navigationSpanId =
-    contentNavigationSpanId ?? activeSearchSpanId ?? selectedSpanId
   // External source navigation reveals an original row. A later explicit
   // collapse still leaves its selected detail intact.
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
-    const group = repeatGroups.find(
-      (item) => navigationSpanId && item.spanIds.includes(navigationSpanId)
-    )
-    if (group)
-      setExpandedRepeats((current) =>
-        current.has(group.id) ? current : new Set(current).add(group.id)
-      )
-  }, [navigationSpanId, repeatGroups])
+    const navigationSpanIds = [
+      contentNavigationSpanId,
+      selectedSpanId,
+      activeSearchSpanId,
+    ].filter((spanId): spanId is string => Boolean(spanId))
+    if (!navigationSpanIds.length) return
+    setExpandedRepeats((current) => {
+      let next: Set<string> | null = null
+      for (const group of repeatGroups) {
+        if (
+          current.has(group.id) ||
+          !navigationSpanIds.some((spanId) => group.spanIds.includes(spanId))
+        )
+          continue
+        next ??= new Set(current)
+        next.add(group.id)
+      }
+      return next ?? current
+    })
+  }, [
+    contentNavigationSpanId,
+    selectedSpanId,
+    activeSearchSpanId,
+    repeatGroups,
+  ])
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const displayRows = useMemo(() => {
@@ -563,16 +578,29 @@ export function SpanTree({
     return visible
   }, [rows, repeatGroups, expandedRepeats, matchingSpanIds])
 
+  const previousNavigation = useRef({
+    selectedSpanId,
+    activeSearchSpanId,
+  })
   useEffect(() => {
-    if (!navigationSpanId) return
+    const previous = previousNavigation.current
+    const selectedChanged = selectedSpanId !== previous.selectedSpanId
+    const searchChanged = activeSearchSpanId !== previous.activeSearchSpanId
+    previousNavigation.current = { selectedSpanId, activeSearchSpanId }
+    const targetSpanId =
+      contentNavigationSpanId ??
+      (searchChanged && !selectedChanged
+        ? activeSearchSpanId
+        : (selectedSpanId ?? activeSearchSpanId))
+    if (!targetSpanId) return
     const frame = requestAnimationFrame(() => {
-      rowRefs.current.get(navigationSpanId)?.scrollIntoView({
+      rowRefs.current.get(targetSpanId)?.scrollIntoView({
         behavior: "smooth",
         block: "center",
       })
     })
     return () => cancelAnimationFrame(frame)
-  }, [navigationSpanId, displayRows])
+  }, [contentNavigationSpanId, selectedSpanId, activeSearchSpanId, displayRows])
 
   const toggleCollapse = (e: React.MouseEvent, id: string) => {
     e.stopPropagation()
@@ -880,6 +908,8 @@ export function SpanTree({
               data-testid="native-chain-span"
               data-span-id={spanId}
               data-filter-context={isFilterContext}
+              data-selected={isSelected || undefined}
+              data-search-active={isActiveSearchMatch || undefined}
               ref={(element) => {
                 if (element) rowRefs.current.set(spanId, element)
                 else rowRefs.current.delete(spanId)

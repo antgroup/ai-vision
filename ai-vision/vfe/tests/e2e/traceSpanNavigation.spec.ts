@@ -33,6 +33,52 @@ const detail = {
   ],
 }
 
+function githubCallsTrace(count: number) {
+  const at = (ms: number) => new Date(Date.UTC(2026, 9, 16) + ms).toISOString()
+  const tool = trace.spans[3]
+  const first = {
+    ...tool,
+    span_id: "github-first",
+    name: "github.search",
+    start_time_unix_nano: at(400),
+    end_time_unix_nano: at(2400),
+    attributes: { ...tool.attributes, "agentic.tool.duration_ms": 2000 },
+    status: { code: "STATUS_CODE_ERROR", message: "" },
+  }
+  const retries = Array.from(
+    { length: Math.max(0, count - 1) },
+    (_, index) => ({
+      ...tool,
+      span_id:
+        index === count - 2 ? "github-retry-last" : `github-retry-${index + 1}`,
+      name: "github.search",
+      parent_span_id: "retry-branch",
+      start_time_unix_nano: at(2600 + index * 150),
+      end_time_unix_nano: at(2700 + index * 150),
+      attributes: { ...tool.attributes, "agentic.tool.duration_ms": 100 },
+      status: { code: "STATUS_CODE_ERROR", message: "" },
+    })
+  )
+  return {
+    ...trace,
+    spans: [
+      { ...trace.spans[0], end_time_unix_nano: at(8000) },
+      first,
+      {
+        ...trace.spans[4],
+        span_id: "retry-branch",
+        parent_span_id: "root",
+        name: "MCP retries",
+        start_time_unix_nano: at(2500),
+        end_time_unix_nano: at(7000),
+        attributes: { "gen_ai.span.kind": "AGENT" },
+        status: { code: "OK", message: "" },
+      },
+      ...retries,
+    ],
+  }
+}
+
 test("content shortcuts locate sources without a list filter and respect local node filters", async ({
   page,
 }, testInfo) => {
@@ -877,4 +923,127 @@ for (const view of ["Chain", "Timeline"] as const) {
       expect(unexpected).toEqual([])
     })
   }
+}
+
+for (const view of ["Chain", "Timeline"] as const) {
+  test(`${view}: a selected MCP retry expands and stands apart from the active search match`, async ({
+    page,
+  }) => {
+    const rowTestId =
+      view === "Chain" ? "native-chain-span" : "native-timeline-span"
+    const row = (spanId: string) =>
+      page.locator(`[data-testid="${rowTestId}"][data-span-id="${spanId}"]`)
+    await prepare(page)
+    const unexpected = await publicTrace(page, githubCallsTrace(2))
+    await page.getByRole("radio", { name: view, exact: true }).click()
+    await page
+      .getByRole("button", {
+        name: uiText("en-US", "nativeSpanFilters.errors"),
+        exact: true,
+      })
+      .click()
+    await page
+      .getByRole("button", {
+        name: uiText("en-US", "traceLabels.collapseAll"),
+        exact: true,
+      })
+      .click()
+    const search = page.getByPlaceholder("Search span name, ID, or scene...")
+    await search.fill("github.search")
+    await expect(page.getByText("1/2", { exact: true })).toBeVisible()
+    const firstRow = row("github-first")
+    const retryRow = row("github-retry-last")
+    await expect(firstRow).toHaveAttribute("data-search-active", "true")
+    await expect(retryRow).toHaveCount(0)
+
+    const serverRow = page
+      .getByRole("row")
+      .filter({ has: page.getByText("github", { exact: true }) })
+    await serverRow.click()
+    await expect(page.locator("[data-mcp-call]")).toHaveCount(2)
+    const retryCall = page.locator(
+      '[data-mcp-call] button[title="github-retry-last"]'
+    )
+    await retryCall.click()
+    const panel = page.getByTestId("native-span-detail")
+    await expect(panel).toHaveAttribute("data-span-id", "github-retry-last")
+    await expect(retryRow).toBeVisible()
+    await expect(retryRow).toHaveAttribute("data-selected", "true")
+    expect(await retryRow.getAttribute("data-search-active")).toBeNull()
+    await expect(retryRow).toBeInViewport({ ratio: 1 })
+    await expect(firstRow).toHaveAttribute("data-search-active", "true")
+    expect(await firstRow.getAttribute("data-selected")).toBeNull()
+    const activeFilter = page.getByRole("button", {
+      name: uiText("en-US", "nativeSpanFilters.removeCondition").replace(
+        "{{label}}",
+        uiText("en-US", "nativeSpanFilters.errors")
+      ),
+      exact: true,
+    })
+    await expect(search).toHaveValue("github.search")
+    await expect(page.getByText("1/2", { exact: true })).toBeVisible()
+    await expect(activeFilter).toBeVisible()
+
+    await page.locator("[data-return-trace]").click()
+    await expect(retryCall).toBeFocused()
+    await expect(search).toHaveValue("github.search")
+    await expect(page.getByText("1/2", { exact: true })).toBeVisible()
+    await expect(activeFilter).toBeVisible()
+    await expect(retryRow).toHaveCount(0)
+    await expect(firstRow).toBeInViewport({ ratio: 1 })
+    await expect(firstRow).toHaveAttribute("data-search-active", "true")
+    expect(unexpected).toEqual([])
+  })
+}
+
+for (const width of [390, 800]) {
+  test(`narrow ${width}px: Back to trace restores an open Call list after opening the last MCP call`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await prepare(page)
+    const unexpected = await publicTrace(page, githubCallsTrace(8))
+    const toggle = page.getByTestId("trace-call-list-toggle")
+    await expect(toggle).toHaveAttribute("aria-expanded", "true")
+    await expect(page.getByTestId("trace-tree-pane")).toBeVisible()
+    const serverRow = page
+      .getByRole("row")
+      .filter({ has: page.getByText("github", { exact: true }) })
+    await serverRow.scrollIntoViewIfNeeded()
+    await serverRow.click()
+    await expect(page.locator("[data-mcp-call]")).toHaveCount(5)
+    await page
+      .getByRole("button", {
+        name: uiText("en-US", "traceRecords.all"),
+        exact: true,
+      })
+      .click()
+    await expect(page.locator("[data-mcp-call]")).toHaveCount(8)
+    const lastCall = page.locator(
+      '[data-mcp-call] button[title="github-retry-last"]'
+    )
+    await lastCall.scrollIntoViewIfNeeded()
+    const before = await lastCall.boundingBox()
+    await lastCall.click()
+    await expect(page.getByTestId("native-span-detail")).toHaveAttribute(
+      "data-span-id",
+      "github-retry-last"
+    )
+    await expect(toggle).toHaveAttribute("aria-expanded", "false")
+    await expect(page.getByTestId("trace-tree-pane")).toBeHidden()
+
+    await page.locator("[data-return-trace]").click()
+    await expect(toggle).toHaveAttribute("aria-expanded", "true")
+    await expect(page.getByTestId("trace-tree-pane")).toBeVisible()
+    await expect(lastCall).toBeFocused()
+    await expect(lastCall).toBeInViewport({ ratio: 1 })
+    await expect(page.locator("[data-mcp-call]")).toHaveCount(8)
+    await expect
+      .poll(async () => {
+        const after = await lastCall.boundingBox()
+        return before && after ? Math.abs(after.y - before.y) : Infinity
+      })
+      .toBeLessThan(2)
+    expect(unexpected).toEqual([])
+  })
 }

@@ -528,6 +528,7 @@ export function NativeTraceDetail({
   const [processVisited, setProcessVisited] = useState(false)
   const [processLocation, setProcessLocation] = useState<TraceProcessLocation>()
   const returnFocus = useRef<HTMLElement | null>(null)
+  const callListBeforeDetail = useRef<boolean | null>(null)
   const backButton = useRef<HTMLButtonElement>(null)
   const tabButtons = useRef<
     Partial<Record<"preview" | "process", HTMLButtonElement | null>>
@@ -616,6 +617,7 @@ export function NativeTraceDetail({
     setProcessVisited(false)
     setProcessLocation(undefined)
     returnFocus.current = null
+    callListBeforeDetail.current = null
     setCallListOpen(true)
     setSearchTerm("")
     setDebouncedSearch("")
@@ -1192,6 +1194,7 @@ export function NativeTraceDetail({
   const revealSpan = useCallback(
     (spanId: string) => {
       if (!spanById.has(spanId)) return
+      if (!selectedSpanId) callListBeforeDetail.current = callListOpen
       setSelectedIO(undefined)
       setSelectedEventSource(null)
       handleSearchChange("")
@@ -1202,21 +1205,24 @@ export function NativeTraceDetail({
       setSelectedSpanId(spanId)
       setCallListOpen(false)
     },
-    [spanById, handleSearchChange, visibleSpanIds]
+    [spanById, selectedSpanId, callListOpen, handleSearchChange, visibleSpanIds]
   )
 
   const selectVisibleSpan = useCallback(
     (spanId: string) => {
       if (!spanById.has(spanId)) return
-      if (!selectedSpanId && document.activeElement instanceof HTMLElement)
-        returnFocus.current = document.activeElement
+      if (!selectedSpanId) {
+        callListBeforeDetail.current = callListOpen
+        if (document.activeElement instanceof HTMLElement)
+          returnFocus.current = document.activeElement
+      }
       setSelectedIO(undefined)
       setContentSource(null)
       setSelectedEventSource(null)
       setSelectedSpanId(spanId)
       setCallListOpen(false)
     },
-    [spanById, selectedSpanId]
+    [spanById, selectedSpanId, callListOpen]
   )
 
   const contentSourceHidden =
@@ -1301,26 +1307,26 @@ export function NativeTraceDetail({
     activeSearchIndex >= 0
       ? (spanSearchMatches[activeSearchIndex]?.spanId ?? null)
       : null
-  const forcedExpandedSpanIds = useMemo(
-    () =>
-      new Set(
-        findNativeSpanAncestors(
-          tree,
-          focusedContentSpanId ??
-            activeSearchSpanId ??
-            selectedSpanId ??
-            focusSpanId ??
-            null
-        )
-      ),
-    [
-      tree,
+  const forcedExpandedSpanIds = useMemo(() => {
+    const expanded = new Set<string>()
+    for (const spanId of [
       focusedContentSpanId,
       activeSearchSpanId,
       selectedSpanId,
       focusSpanId,
-    ]
-  )
+    ]) {
+      if (!spanId) continue
+      for (const ancestorId of findNativeSpanAncestors(tree, spanId))
+        expanded.add(ancestorId)
+    }
+    return expanded
+  }, [
+    tree,
+    focusedContentSpanId,
+    activeSearchSpanId,
+    selectedSpanId,
+    focusSpanId,
+  ])
 
   const moveSearchMatch = useCallback(
     (delta: number) => {
@@ -1537,6 +1543,9 @@ export function NativeTraceDetail({
   const returnToTrace = () => {
     setContentSource(null)
     setSelectedSpanId(null)
+    const restoreCallList = callListBeforeDetail.current
+    callListBeforeDetail.current = null
+    if (restoreCallList !== null) setCallListOpen(restoreCallList)
     requestAnimationFrame(() => {
       const source = returnFocus.current
       const target =
@@ -1549,11 +1558,19 @@ export function NativeTraceDetail({
   const openTraceTab = (target: "preview" | "process") => {
     setContentSource(null)
     setSelectedSpanId(null)
+    const restoreCallList = callListBeforeDetail.current
+    callListBeforeDetail.current = null
+    if (restoreCallList !== null) setCallListOpen(restoreCallList)
     if (target === "process") setProcessVisited(true)
     setTab(target)
     requestAnimationFrame(() =>
       tabButtons.current[target]?.focus({ preventScroll: true })
     )
+  }
+  const toggleCallList = () => {
+    const next = !callListOpen
+    if (selectedSpanId) callListBeforeDetail.current = next
+    setCallListOpen(next)
   }
   const openProcess = (
     source?: Partial<TraceProcessSource> & { spanId: string },
@@ -2179,7 +2196,7 @@ export function NativeTraceDetail({
                   aria-expanded={callListOpen}
                   aria-controls="native-trace-call-list"
                   className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
-                  onClick={() => setCallListOpen((open) => !open)}
+                  onClick={toggleCallList}
                 >
                   <ChevronDown
                     className={cn("size-3.5", !callListOpen && "-rotate-90")}
@@ -2399,7 +2416,7 @@ export function NativeTraceDetail({
                   aria-expanded={callListOpen}
                   aria-controls="native-trace-call-list"
                   className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
-                  onClick={() => setCallListOpen((open) => !open)}
+                  onClick={toggleCallList}
                 >
                   <ChevronDown
                     className={cn("size-3.5", !callListOpen && "-rotate-90")}
