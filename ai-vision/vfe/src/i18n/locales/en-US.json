@@ -6412,6 +6412,7 @@
     "fullDefinition": "Full definition"
   },
   "pilotOnboarding": {
+    "supplementalHttp": "Send supplemental HTTP events for dashboard metrics. Events may include metadata such as file paths. Leave this off for traces only.",
     "checkPilotTitle": "Check Pilot",
     "checkAgentTitle": "Check {{name}}",
     "checkSelectedAgentTitle": "Check your integration",

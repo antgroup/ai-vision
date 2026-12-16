@@ -6399,6 +6399,7 @@
     "fullDefinition": "完整定义"
   },
   "pilotOnboarding": {
+    "supplementalHttp": "通过 HTTP 补充上报看板指标所需的事件。事件可能包含文件路径等元数据。只查看 Trace 时无需开启。",
     "checkPilotTitle": "检查 Pilot",
     "checkAgentTitle": "检查 {{name}}",
     "checkSelectedAgentTitle": "检查接入方式",

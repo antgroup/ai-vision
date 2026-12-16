@@ -484,6 +484,9 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   expect(manualConfig.otlpTrace.headers).toEqual({
     "X-AIVision-Pilot-codex": `Basic ${Buffer.from(`${agentUuid}:${manualKey}`).toString("base64")}`,
   })
+  expect(manualConfig.agents.codex.captureMessageContent).toBe(false)
+  expect(manualConfig.otlpTrace.captureMessageContent).toBe(false)
+  expect(manualConfig.http).toEqual({ enabled: false })
   await keyField.fill("")
   await keySection.locator("summary").click()
   await expect(guide).toContainText(text("pilotOnboarding.multipleProjects"))
@@ -502,32 +505,43 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     collectLog: false,
     collectTrace: true,
     cms: { enabled: false },
-    agents: { codex: { enabled: true, captureMessageContent: true } },
-    http: {
-      enabled: true,
-      url: `${deploymentUrl}/api/public/pilot/v1/events`,
-      headers: { [pilotHeader]: pilotCredential },
-    },
+    agents: { codex: { enabled: true, captureMessageContent: false } },
+    http: { enabled: false },
     otlpTrace: {
       endpoint: `${deploymentUrl}/api/public/otel/v1/traces`,
       headers: {
         [pilotHeader]: pilotCredential,
       },
-      captureMessageContent: true,
+      captureMessageContent: false,
     },
   })
   const captureContent = guide.getByRole("checkbox", {
     name: new RegExp(text("pilotOnboarding.codex.captureContent")),
   })
-  await expect(captureContent).toBeChecked()
+  await expect(captureContent).not.toBeChecked()
+  await captureContent.check()
+  await configCopyButton.click()
+  const withContent = JSON.parse(
+    await page.evaluate(() => navigator.clipboard.readText())
+  )
+  expect(withContent.agents.codex.captureMessageContent).toBe(true)
+  expect(withContent.otlpTrace.captureMessageContent).toBe(true)
+  expect(withContent.http.enabled).toBe(false)
   await captureContent.uncheck()
+  await guide
+    .getByRole("checkbox", { name: text("pilotOnboarding.supplementalHttp") })
+    .check()
   await configCopyButton.click()
   const withoutContent = JSON.parse(
     await page.evaluate(() => navigator.clipboard.readText())
   )
   expect(withoutContent.agents.codex.captureMessageContent).toBe(false)
   expect(withoutContent.otlpTrace.captureMessageContent).toBe(false)
-  await captureContent.check()
+  expect(withoutContent.http).toEqual({
+    enabled: true,
+    url: `${deploymentUrl}/api/public/pilot/v1/events`,
+    headers: { [pilotHeader]: pilotCredential },
+  })
   await expect(keyField).toHaveValue(spaceKey)
   await expect(configCopyButton).toBeEnabled()
   const tracesHref = await guide
@@ -729,8 +743,9 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     await page.evaluate(() => navigator.clipboard.readText())
   )
   expect(workbuddyConfig.agents).toEqual({
-    workbuddy: { enabled: true, captureMessageContent: true },
+    workbuddy: { enabled: true, captureMessageContent: false },
   })
+  expect(workbuddyConfig.http.enabled).toBe(false)
   expect(workbuddyConfig.otlpTrace.headers).toEqual({
     "X-AIVision-Pilot-workbuddy": pilotCredential,
   })

@@ -99,6 +99,7 @@ export function pilotConfiguration({
   projectKey,
   allowHttp = false,
   captureMessageContent = false,
+  supplementalHttp = false,
 }: {
   deploymentUrl: string
   agentId: string
@@ -106,6 +107,7 @@ export function pilotConfiguration({
   projectKey: string
   allowHttp?: boolean
   captureMessageContent?: boolean
+  supplementalHttp?: boolean
 }) {
   const endpoint = pilotTraceEndpoint(deploymentUrl, allowHttp)
   if (
@@ -125,11 +127,13 @@ export function pilotConfiguration({
       collectTrace: true,
       cms: { enabled: false },
       agents: { [appId]: { enabled: true, captureMessageContent } },
-      http: {
-        enabled: true,
-        url: `${new URL(endpoint).origin}/api/public/pilot/v1/events`,
-        headers,
-      },
+      http: supplementalHttp
+        ? {
+            enabled: true,
+            url: `${new URL(endpoint).origin}/api/public/pilot/v1/events`,
+            headers,
+          }
+        : { enabled: false },
       otlpTrace: {
         endpoint,
         headers,

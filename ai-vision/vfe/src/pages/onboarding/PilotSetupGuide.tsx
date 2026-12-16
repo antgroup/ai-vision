@@ -99,27 +99,22 @@ function PilotCommand({
   )
 }
 
-interface PilotContentOptions {
-  captureMessageContent: boolean
-  onCaptureMessageContentChange: (capture: boolean) => void
-}
-
 function PilotConfiguration({
   appId,
   projectUuid,
   isPendingProject,
   readOnly,
   showCaptureOption,
-  captureMessageContent,
-  onCaptureMessageContentChange,
 }: {
   appId: string
   projectUuid: string
   isPendingProject?: boolean
   readOnly?: boolean
   showCaptureOption: boolean
-} & PilotContentOptions) {
+}) {
   const { t } = useTranslation()
+  const [captureMessageContent, setCaptureMessageContent] = useState(false)
+  const [supplementalHttp, setSupplementalHttp] = useState(false)
   const deploymentUrl = useOnboardingPublicUrl()
   const allowSameOriginHttp = import.meta.env.DEV
   const configOrigin =
@@ -150,7 +145,8 @@ function PilotConfiguration({
           projectUuid,
           projectKey,
           allowHttp: allowSameOriginHttp,
-          captureMessageContent,
+          captureMessageContent: showCaptureOption && captureMessageContent,
+          supplementalHttp,
         })
       : null
   const configPreview =
@@ -161,7 +157,8 @@ function PilotConfiguration({
       projectUuid,
       projectKey: previewKey,
       allowHttp: allowSameOriginHttp,
-      captureMessageContent,
+      captureMessageContent: showCaptureOption && captureMessageContent,
+      supplementalHttp,
     })
       ?.replaceAll(
         btoa(`${projectUuid}:${previewKey}`),
@@ -205,9 +202,7 @@ function PilotConfiguration({
             type="checkbox"
             className="mt-1 size-4 shrink-0"
             checked={captureMessageContent}
-            onChange={(event) =>
-              onCaptureMessageContentChange(event.target.checked)
-            }
+            onChange={(event) => setCaptureMessageContent(event.target.checked)}
           />
           <span>
             <span className="block font-medium">
@@ -219,6 +214,15 @@ function PilotConfiguration({
           </span>
         </label>
       )}
+      <label className="flex items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          className="mt-1 size-4 shrink-0"
+          checked={supplementalHttp}
+          onChange={(event) => setSupplementalHttp(event.target.checked)}
+        />
+        <span>{t("pilotOnboarding.supplementalHttp")}</span>
+      </label>
       {viewExistingCredential && (
         <div className="space-y-2">
           <p className="text-sm text-muted-foreground">
@@ -306,8 +310,6 @@ function PilotPreview({
   showVariantStatus,
   canCreateProject,
   readOnly,
-  captureMessageContent,
-  onCaptureMessageContentChange,
 }: {
   product: string
   appId: string
@@ -320,7 +322,7 @@ function PilotPreview({
   showVariantStatus: boolean
   canCreateProject: boolean
   readOnly?: boolean
-} & PilotContentOptions) {
+}) {
   const { t } = useTranslation()
   const { currentSpace } = useSpace()
   const codex = product === "Codex"
@@ -360,8 +362,6 @@ function PilotPreview({
               isPendingProject={isPendingProject}
               readOnly={readOnly}
               showCaptureOption={showCaptureOption}
-              captureMessageContent={showCaptureOption && captureMessageContent}
-              onCaptureMessageContentChange={onCaptureMessageContentChange}
             />
             <p className="text-sm text-muted-foreground">
               {t(
@@ -485,10 +485,7 @@ export function InlinePilotSetupGuide({
   variants,
   onVariantChange,
   ...props
-}: Omit<
-  Parameters<typeof PilotPreview>[0],
-  "codexPlatform" | keyof PilotContentOptions
-> & {
+}: Omit<Parameters<typeof PilotPreview>[0], "codexPlatform"> & {
   platform: PilotGuidePlatform | ""
   platformOptions: readonly PilotGuidePlatform[]
   onPlatformChange: (platform: PilotGuidePlatform) => void
@@ -501,7 +498,6 @@ export function InlinePilotSetupGuide({
 }) {
   const { t } = useTranslation()
   const platformLabelId = useId()
-  const [captureMessageContent, setCaptureMessageContent] = useState(true)
   const [selectedClient, setSelectedClient] = useState<ClientCheck>()
   const codex = props.product === "Codex"
   const collectionLimit = pilotCollectionLimits[props.product]
@@ -752,12 +748,7 @@ export function InlinePilotSetupGuide({
                   compact
                 />
               </section>
-              <PilotPreview
-                {...props}
-                codexPlatform={shellPlatform}
-                captureMessageContent={captureMessageContent}
-                onCaptureMessageContentChange={setCaptureMessageContent}
-              />
+              <PilotPreview {...props} codexPlatform={shellPlatform} />
               {!codex && (
                 <p className="text-xs text-muted-foreground">
                   {t("pilotOnboarding.preview")}

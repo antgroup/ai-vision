@@ -6412,6 +6412,7 @@
     "fullDefinition": "定義全体"
   },
   "pilotOnboarding": {
+    "supplementalHttp": "ダッシュボードの指標に必要な追加イベントを HTTP で送信します。ファイルパスなどのメタデータが含まれる場合があります。トレースのみの場合はオフにしてください。",
     "checkPilotTitle": "Pilot を確認",
     "checkAgentTitle": "{{name}} を確認",
     "checkSelectedAgentTitle": "接続方法の確認",

@@ -611,6 +611,15 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
                     self.agent.refresh_from_db()
                     self.assertEqual(self.agent.status, 2)
 
+    @override_settings(AIVISION_OTLP_MEDIA_REQUEST_MAX_BYTES=1)
+    def test_pilot_http_rejects_oversized_payload(self):
+        response = self.client.post(
+            "/api/public/pilot/v1/events", {"entries": []}, format="json",
+            HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+        )
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(response.json(), {"message": "Pilot request exceeds ingestion limit"})
+
     def test_pilot_http_maps_request_and_usage_without_losing_original_fields(self):
         self.agent_type.config_guide = {"pilot": {"agent_id": "codex"}}
         self.agent_type.save(update_fields=["config_guide"])

@@ -408,7 +408,7 @@ def _parse_batch(request):
     length = request.META.get("CONTENT_LENGTH", "")
     limit = settings.AIVISION_OTLP_MEDIA_REQUEST_MAX_BYTES
     if not length.isdecimal() or len(length) > 12 or int(length) > limit:
-        raise OverflowError("Pilot request exceeds ingestion limit")
+        raise OverflowError
     body = request.stream.read(int(length))
     if len(body) != int(length):
         raise ValueError("incomplete Pilot request")
@@ -494,8 +494,8 @@ class PilotHttpIngestView(APIView):
             )
         try:
             entries, topic = _parse_batch(request)
-        except OverflowError as exc:
-            return JsonResponse({"message": str(exc)}, status=413)
+        except OverflowError:
+            return JsonResponse({"message": "Pilot request exceeds ingestion limit"}, status=413)
         except (ValueError, RecursionError):
             return JsonResponse({"message": "invalid Pilot HTTP payload"}, status=400)
 

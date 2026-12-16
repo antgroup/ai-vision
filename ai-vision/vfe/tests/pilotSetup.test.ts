@@ -87,6 +87,7 @@ test("the Codex development guide can use the deployment's exact HTTP origin", (
     agentId: "codex",
     deploymentUrl,
     allowHttp: true,
+    supplementalHttp: true,
   })
   assert.ok(config)
   assert.deepEqual(JSON.parse(config).http, {
