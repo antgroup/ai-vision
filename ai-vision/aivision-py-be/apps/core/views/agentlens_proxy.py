@@ -1027,6 +1027,8 @@ class DiagnoserListView(QuickGuardedAPIView):
         if not isinstance(request.data, dict):
             return error_response("诊断器配置必须为对象", 4220, status=422)
         body = dict(request.data)
+        body.pop("creator", None)
+        body.pop("modifier", None)
         if space.type == 1 and body.get("type") != "custom":
             return error_response(
                 "个人空间仅支持创建自定义诊断器", 4003, status=403
@@ -1124,7 +1126,12 @@ class DiagnoserDetailView(QuickGuardedAPIView):
         )
         if scope_error is not None:
             return scope_error
-        return _forward_patch(f"/api/v1/diagnoser/{diagnoser_uuid}", request.data)
+        if not isinstance(request.data, dict):
+            return error_response("诊断器配置必须为对象", 4220, status=422)
+        body = dict(request.data)
+        body.pop("creator", None)
+        body.pop("modifier", None)
+        return _forward_patch(f"/api/v1/diagnoser/{diagnoser_uuid}", body)
 
     def delete(self, request, space_id, diagnoser_uuid):
         space, err = _check_space(request, space_id, DIAGNOSIS_MANAGE)

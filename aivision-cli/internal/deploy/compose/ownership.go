@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/antgroup/ai-vision/aivision-cli/internal/state"
 )
 
 const metadataOwnerName = ".aivision-compose-owner.json"
@@ -265,7 +267,7 @@ func (c *lifecycleController) reserveMetadata() error {
 }
 
 func (c *lifecycleController) checkOwnership() error {
-	for _, name := range []string{"datastore-backend", "meta.json"} {
+	for _, name := range []string{"datastore-backend", "meta.json", state.DeferredStateFile} {
 		if _, err := os.Lstat(filepath.Join(c.identity.StateDir, name)); err == nil {
 			return fmt.Errorf("deployment state belongs to the original Docker CLI; automatic adoption is disabled")
 		} else if !os.IsNotExist(err) {

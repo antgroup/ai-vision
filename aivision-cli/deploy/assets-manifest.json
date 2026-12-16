@@ -17,7 +17,7 @@
     },
     {
       "destination": "aivision-cli/internal/deploy/assets/bootstrap/database-init.py",
-      "sha256": "6e27d498a1d9bea4408f17d6e4279658aa36f193acd5f84737e3635dc5f63a69",
+      "sha256": "b85f35118c670bcd82ceb69a17aee6fc8307847961e5843d1e7210410b7554f0",
       "source": "deploy/bootstrap/database-init.py"
     },
     {
