@@ -503,7 +503,9 @@ function isOutputMessageSequence(value: readonly unknown[]): boolean {
       (item) =>
         record(item) &&
         isEligibleMessageRecord(item) &&
-        replyMessageRole(item) !== null
+        replyMessageRole(item) !== null &&
+        (messageContent(item) !== item ||
+          typeof messageBody(item).reasoning_content === "string")
     )
   )
 }

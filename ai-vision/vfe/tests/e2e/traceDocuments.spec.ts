@@ -319,7 +319,9 @@ test("message fragments assemble within one call and later calls keep their own 
 
   await selectCall("second-call")
   await expect(panel).toHaveAttribute("data-span-id", "second-call")
-  const secondOutput = panel.getByTestId("trace-io-output")
+  const secondOutput = panel.locator(
+    '[data-conversation-io="output"], [data-testid="trace-io-output"]'
+  )
   await expect(
     panel.locator(
       '[data-trace-document="html"]:not([data-trace-document-link])'

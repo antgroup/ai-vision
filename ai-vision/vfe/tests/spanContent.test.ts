@@ -527,6 +527,21 @@ test("recorded output messages remain indexed and matchable without user input",
   )
 })
 
+test("business role fields do not become output messages without user input", () => {
+  const output = [
+    { role: "owner", name: "Reader A" },
+    { role: "assistant", name: "Reader B" },
+  ]
+  assert.equal(
+    resolveSpanContent(
+      span({ "gen_ai.span.kind": "AGENT" }),
+      undefined,
+      output
+    ),
+    null
+  )
+})
+
 test("mixed output records preserve original positions for reply matching", () => {
   const input = [{ role: "user", content: "Question" }]
   const output = [
