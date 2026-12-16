@@ -2213,12 +2213,17 @@ export function NativeTraceDetail({
               </div>
               <div className="ml-4 flex items-center gap-2">
                 <Skeleton className="size-9 rounded-md" />
-                <HeaderIconButton
-                  label={t("common.close")}
+                {/* This button receives initial focus. A tooltip would consume
+                    the first Escape instead of letting it close the drawer. */}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t("common.close")}
                   onClick={closeTrace}
                 >
                   <X className="size-4" />
-                </HeaderIconButton>
+                </Button>
               </div>
             </div>
             <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden max-lg:flex-col">

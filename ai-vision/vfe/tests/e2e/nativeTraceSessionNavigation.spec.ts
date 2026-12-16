@@ -168,6 +168,31 @@ test("a trace that returned 503 retries in place and can close while loading", a
   })
 })
 
+test("one Escape closes the trace while the first read is pending", async ({
+  page,
+}) => {
+  await traceListFixture(page)
+  const pending = Promise.withResolvers<void>()
+  await page.route(
+    `**/signoz/trace/${trace.traceId}/detail?*`,
+    async (route) => {
+      await pending.promise
+      return route.fallback()
+    }
+  )
+  const { drawer, close } = traceRecoveryControls(page)
+  try {
+    await page.goto(`${listUrl}&traceId=${trace.traceId}`)
+    await expect(drawer).toHaveAttribute("data-guide-state", "loading")
+    await expect(close).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(drawer).toBeHidden()
+    await expect(page).toHaveURL((url) => !url.searchParams.has("traceId"))
+  } finally {
+    pending.resolve()
+  }
+})
+
 test("retrying on a narrow screen keeps the requested span in view", async ({
   page,
 }, info) => {
