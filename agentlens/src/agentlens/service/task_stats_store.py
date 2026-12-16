@@ -149,48 +149,38 @@ def _to_server_local_naive(parsed: datetime) -> datetime:
     return parsed
 
 
-def _dst_fallback_allowance(raw_start: datetime | None, raw_end: datetime | None) -> timedelta:
-    if raw_start is None or raw_end is None:
-        return timedelta(0)
-    if raw_start.tzinfo is not None and raw_end.tzinfo is not None:
-        start_ref, end_ref = raw_start, raw_end
-    elif raw_start.tzinfo is None and raw_end.tzinfo is None:
-        start_ref, end_ref = raw_start.astimezone(), raw_end.astimezone()
-    else:
-        return timedelta(0)
-    offset_delta = (start_ref.utcoffset() or timedelta(0)) - (end_ref.utcoffset() or timedelta(0))
-    wall_span = end_ref.replace(tzinfo=None) - start_ref.replace(tzinfo=None)
-    if timedelta(0) < offset_delta <= timedelta(hours=1) and wall_span <= TASK_STATS_MAX_WINDOW:
-        return offset_delta
-    return timedelta(0)
-
-
 def resolve_task_stats_window(
     start_time: str | None,
     end_time: str | None,
     *,
     now: datetime | None = None,
 ) -> tuple[datetime, datetime]:
-    now = now or datetime.now()
-    raw_end = _parse_iso_time(end_time, "end_time") if end_time else None
-    raw_start = _parse_iso_time(start_time, "start_time") if start_time else None
-    aware_end = raw_end.astimezone(UTC) if raw_end is not None else now.astimezone(UTC)
-    aware_start = (
-        raw_start.astimezone(UTC)
-        if raw_start is not None
-        else aware_end - TASK_STATS_DEFAULT_WINDOW
+    # Resolve defaults before validating. A missing end has the host's offset
+    # at that instant, which can differ from the start across a DST change.
+    raw_end = (
+        _parse_iso_time(end_time, "end_time") if end_time else (now or datetime.now()).astimezone()
     )
-    if aware_start >= aware_end:
+    end_utc = raw_end.astimezone(UTC)
+    raw_start = (
+        _parse_iso_time(start_time, "start_time")
+        if start_time
+        else (end_utc - TASK_STATS_DEFAULT_WINDOW).astimezone()
+    )
+    start_utc = raw_start.astimezone(UTC)
+    if start_utc >= end_utc:
         raise InvalidTimeRange("start_time must be earlier than end_time")
-    max_window = TASK_STATS_MAX_WINDOW + _dst_fallback_allowance(raw_start, raw_end)
-    if aware_end - aware_start > max_window:
+
+    # The picker limits local calendar time, including the shorter spring week.
+    # Don't compare wall clocks in unrelated zones (e.g. one endpoint in
+    # Shanghai and a default end on a UTC server). Only allow a DST-sized
+    # offset change to shorten or extend the elapsed-time limit.
+    elapsed = end_utc - start_utc
+    wall_span = raw_end.replace(tzinfo=None) - raw_start.replace(tzinfo=None)
+    span = wall_span if abs(elapsed - wall_span) <= timedelta(hours=1) else elapsed
+    if span > TASK_STATS_MAX_WINDOW:
         raise InvalidTimeRange("time range must not exceed 7 days")
-    end = _to_server_local_naive(raw_end) if raw_end is not None else now
-    start = (
-        _to_server_local_naive(raw_start)
-        if raw_start is not None
-        else end - TASK_STATS_DEFAULT_WINDOW
-    )
+    start = _to_server_local_naive(raw_start)
+    end = _to_server_local_naive(raw_end)
     if start >= end:
         raise InvalidTimeRange(
             "time range cannot be represented unambiguously in server-local naive time "

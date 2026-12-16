@@ -469,7 +469,7 @@ export function BadCaseListView({
 
   return (
     <Card className="overflow-hidden">
-      {taskUuid ? (
+      {effectiveTaskUuid ? (
         <p className="border-b px-4 py-3 text-xs text-muted-foreground">
           {t("diagnose.badcase.fixedTaskScope")}
         </p>

@@ -49,6 +49,7 @@ import {
 import {
   L0TrendChart,
   type QualityTrendHoverPoint,
+  type TrendQueryState,
 } from "./overview/L0TrendChart"
 
 const ALL_DIAGNOSERS_SCOPE = "__all_diagnosers__"
@@ -68,7 +69,9 @@ function accessDenied(error: unknown) {
 
 function EmptyQualityOverviewRow({
   categories,
+  trendQuery,
 }: {
+  trendQuery: TrendQueryState
   categories: Array<Pick<DiagnosisStatsCategory, "id" | "name">>
 }) {
   const { t } = useTranslation()
@@ -129,7 +132,9 @@ function EmptyQualityOverviewRow({
           </div>
         </div>
         <p className="text-xs text-muted-foreground">
-          {t("diagnose.overview.trendNoTask")}
+          {!trendQuery.error &&
+            !trendQuery.loading &&
+            t("diagnose.overview.trendNoTask")}
         </p>
       </article>
 
@@ -153,6 +158,7 @@ function EmptyQualityOverviewRow({
       <div className="h-[252px] min-w-0" data-quality-guide="trend">
         <L0TrendChart
           trend={[]}
+          queryState={trendQuery}
           dimensionTrends={categories.map((category) => ({
             key: category.id,
             name: category.name,
@@ -698,6 +704,29 @@ export function QualityOverviewView({
       )
     }
   }
+  // Fixed batches and windowed trends can succeed or fail independently.
+  const invalidRange =
+    query.error instanceof ApiBusinessError &&
+    query.error.data !== null &&
+    typeof query.error.data === "object" &&
+    "agentlens_code" in query.error.data &&
+    query.error.data.agentlens_code === "invalid_time_range"
+  const trendQuery: TrendQueryState = {
+    loading: query.isFetching,
+    error: exceedsMaxRange
+      ? t("timeFilter.maxRangeHint", { days: QUALITY_STATS_MAX_RANGE_DAYS })
+      : query.isError && !query.isFetching
+        ? t(
+            invalidRange
+              ? "diagnose.overview.invalidTrendRange"
+              : "diagnose.overview.loadError"
+          )
+        : undefined,
+    onRetry:
+      !exceedsMaxRange && !invalidRange
+        ? () => void query.refetch()
+        : undefined,
+  }
   if (!resolvedTask) {
     return (
       <div data-quality-guide="empty">
@@ -743,7 +772,10 @@ export function QualityOverviewView({
           </div>
         ) : null}
         {originalTraceLinks}
-        <EmptyQualityOverviewRow categories={categoryDefinitions} />
+        <EmptyQualityOverviewRow
+          categories={categoryDefinitions}
+          trendQuery={trendQuery}
+        />
       </div>
     )
   }
@@ -901,7 +933,7 @@ export function QualityOverviewView({
                 point ? { scopeKey: hoverScopeKey, point } : null
               )
             }
-            loading={query.isFetching}
+            queryState={trendQuery}
           />
         </div>
       </div>
@@ -926,6 +958,7 @@ export function QualityOverviewView({
             }
             diagnosers={activeCategoryView.diagnosers}
             statsTasks={statsTasks}
+            trendQuery={trendQuery}
             cardWidth={dimensionCardWidth}
             taskUuid={resolvedTaskUuid}
             jobUuid={jobUuid}

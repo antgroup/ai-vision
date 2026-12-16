@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react"
+import type { TrendQueryState } from "./L0TrendChart"
 import { useTranslation } from "react-i18next"
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react"
 
@@ -31,6 +32,7 @@ export function CategoryInlineSection({
   detailHeading,
   diagnosers,
   statsTasks,
+  trendQuery,
   cardWidth,
   taskUuid,
   jobUuid,
@@ -47,6 +49,7 @@ export function CategoryInlineSection({
   detailHeading?: string
   diagnosers: DiagnosisStatsDiagnoser[]
   statsTasks: DiagnosisStatsTask[]
+  trendQuery?: TrendQueryState
   cardWidth?: number
   taskUuid?: string
   jobUuid?: string
@@ -334,6 +337,8 @@ export function CategoryInlineSection({
                 >
                   <ChartPanel
                     title={t("diagnose.overview.diagnoserTrendTitle")}
+                    {...trendQuery}
+                    inlineError
                     series={{
                       data: trendData,
                       xKey: "time",

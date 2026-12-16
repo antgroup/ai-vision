@@ -1446,8 +1446,10 @@ Core目录提供四canonical variant，专项独立提供五key七variant且默�
 **取数口径**：诊断统计只查询 `name=task_stats`、`status=succeeded` 的终态快照。TaskStats 的
 SigNoz `period/start_time_unix_nano` 是诊断数据窗口中点，不是 Task 执行或写入时间；
 `end_time_unix_nano` 是应用实际发起上报的时间。`start_time/end_time` 使用半开区间
-`[start_time, end_time)` 过滤业务 `period`；默认最近 6 小时，最大跨度 7 天（客户端跨夏令时回拨
-的 7 个本地自然日窗口保留 1 小时偏移容忍）。只传一端时另一端按当前时间或 6 小时窗口补齐；
+`[start_time, end_time)` 过滤业务 `period`；默认最近 6 小时。先补齐端点，缺省结束时间取服务端当前时间及其当时的偏移，
+缺省开始时间从结束时刻回溯 6 小时。按实际时刻检查先后，按本地日历限制最长 7 天，春季跳时
+也不得超过 7 个本地日。秋季回拨允许实际跨度多出回拨时长。两端偏移差超过 1 小时时，
+按不同时区处理，直接限制实际跨度为 168 小时。跨时区客户端应显式发送两端及各自的偏移。
 带时区边界需结合服务端本地无时区时间（`TaskModel.scheduled_at` 等）比较，建议将 AgentLens
 运行在 **UTC** 或固定偏移时区，在夏令时宿主机上落入本地重复小时的带时区边界或非法区间返回
 `400 {"code":"invalid_time_range", ...}`。

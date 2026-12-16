@@ -186,6 +186,71 @@ def test_window_defaults_and_rejects_invalid_ranges():
         resolve_task_stats_window("not-a-time", None)
 
 
+@pytest.mark.parametrize("host", ["UTC", "America/New_York"])
+@pytest.mark.parametrize(
+    ("start", "end", "offset"),
+    [
+        ("2026-03-08T00:00:00-05:00", "2026-03-15", "-04:00"),
+        ("2026-11-01T00:00:00-04:00", "2026-11-08", "-05:00"),
+    ],
+)
+def test_calendar_week_limit_across_dst(monkeypatch, host, start, end, offset):
+    import time
+
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TZ", host)
+            time.tzset()
+            exact = resolve_task_stats_window(start, f"{end}T00:00:00{offset}")
+            assert exact[0] < exact[1]
+            with pytest.raises(InvalidTimeRange, match="7 days"):
+                resolve_task_stats_window(start, f"{end}T00:01:00{offset}")
+    finally:
+        time.tzset()
+
+
+def test_window_default_end_uses_host_offset_at_now(monkeypatch):
+    import time
+
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TZ", "America/New_York")
+            time.tzset()
+            # A UTC client and a New York host have different wall clocks.
+            # Explicit and default ends still represent the same instant.
+            for start, now, end in [
+                ("2026-10-30T19:00:00Z", datetime(2026, 11, 6, 14), "2026-11-06T19:00:00Z"),
+                (
+                    "2026-10-30T12:00:00-07:00",
+                    datetime(2026, 11, 6, 14),
+                    "2026-11-06T12:00:00-07:00",
+                ),
+                (
+                    "2026-10-30T14:01:00-04:00",
+                    datetime(2026, 11, 6, 14),
+                    "2026-11-06T14:00:00-05:00",
+                ),
+                (
+                    "2026-03-06T14:00:00-05:00",
+                    datetime(2026, 3, 13, 14),
+                    "2026-03-13T14:00:00-04:00",
+                ),
+            ]:
+                assert resolve_task_stats_window(start, None, now=now) == resolve_task_stats_window(
+                    start, end
+                )
+            assert resolve_task_stats_window(None, "2026-03-08T06:00:00-04:00") == (
+                datetime(2026, 3, 7, 23),
+                datetime(2026, 3, 8, 6),
+            )
+            with pytest.raises(InvalidTimeRange, match="7 days"):
+                resolve_task_stats_window(
+                    "2026-03-06T13:59:00-05:00", None, now=datetime(2026, 3, 13, 14)
+                )
+    finally:
+        time.tzset()
+
+
 def test_window_converts_offset_aware_iso_to_server_timezone_and_handles_dst_fallback(monkeypatch):
     import time
 

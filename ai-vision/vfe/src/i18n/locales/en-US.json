@@ -1709,6 +1709,7 @@
       "trendTitle": "Quality Trend (per trigger)",
       "l0TrendTitle": "Quality Score Trend",
       "trendRate": "Pass Rate",
+      "invalidTrendRange": "Unable to load the trend. Select a different time range.",
       "trendNoTask": "No diagnosis data in the current time window",
       "latestBatch": "Latest Trigger",
       "pointDetailTitle": "Per-Point Detail (ts · value · sample)",
