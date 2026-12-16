@@ -66,7 +66,9 @@ async function openAssistant(
       name: "Page trace",
       status_code: 1,
       start_time_unix_nano: new Date(start + index * 1000).toISOString(),
-      end_time_unix_nano: new Date(start + index * 1000 + 100).toISOString(),
+      end_time_unix_nano: new Date(
+        start + index * 1000 + index + 1
+      ).toISOString(),
       ioPreview: {
         input: "private-page-input",
         output: null,
@@ -425,20 +427,18 @@ test("empty windows do not offer unrecorded follow-ups", async ({ page }) => {
   checkRequests()
 })
 
-test("background refresh during execution inspection retains only the unsent aggregate draft", async ({
-  page,
-}) => {
+async function openRefreshingAssistant(page: Page) {
   await page.clock.install({ time: new Date("2026-10-16T02:00:00Z") })
   await page.addInitScript(() =>
     localStorage.setItem("autoRefreshInterval", "30000")
   )
-  const { panel, lists, reports, queries } = await openAssistant(page)
+  const assistant = await openAssistant(page)
   await page.route("**/trace-assistant/project/traces/*", (route) =>
     route.fulfill({
       json: {
         code: 0,
         data: {
-          ...(reports()[0].body as object),
+          ...(assistant.reports()[0].body as object),
           created_at: new Date().toISOString(),
           version: "ava-v1",
           server_state: null,
@@ -447,6 +447,58 @@ test("background refresh during execution inspection retains only the unsent agg
       },
     })
   )
+  return assistant
+}
+
+test("reusing a page question supersedes the range draft across a background refresh", async ({
+  page,
+}) => {
+  const { panel, lists, reports, queries } = await openRefreshingAssistant(page)
+  const pageField = panel.locator("textarea:visible")
+  const initial = "What was the P95 latency?"
+  const edit = "What was the 99th percentile latency?"
+  const log = panel.getByRole("log")
+  await pageField.fill(initial)
+  await pageField.press("Enter")
+  await expect(log).toContainText("P95 was 19ms")
+  await expect(panel.getByTestId("trace-evidence").first()).toBeVisible()
+  await panel.getByTestId("ask-period").click()
+  await panel.getByTestId("aggregate-input").fill("Draft for the full range")
+  const history = panel.getByTestId("question-history-open")
+  await history.click()
+  const item = panel.getByTestId("question-run").first()
+  await item.locator("summary").click()
+  await item.getByText(uiText("en-US", "traceAssistant.journal.reuse")).click()
+  await expect(pageField).toHaveValue(initial)
+  await pageField.fill(edit)
+  await panel.getByTestId("assistant-view-trace").click()
+  await expect(panel.getByTestId("assistant-trace-detail")).toBeVisible()
+  await page.clock.fastForward(30000)
+  await expect.poll(() => lists.length).toBeGreaterThan(1)
+  await history.click()
+  await expect(panel.getByTestId("page-scope")).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  )
+  await expect(pageField).toHaveValue(edit)
+  await expect(panel.getByTestId("trace-evidence")).toHaveCount(0)
+  await expect(panel.getByTestId("assistant-view-trace")).toHaveCount(0)
+  await pageField.press("Enter")
+  await expect(log).toContainText(
+    uiText("en-US", "traceAssistant.unsupportedPercentile")
+  )
+  await expect(log.locator("canvas")).toHaveCount(0)
+  await expect(log.getByTestId("trace-evidence")).toHaveCount(0)
+  await expect
+    .poll(() => reports().at(-1)?.body)
+    .toMatchObject({ state: "insufficient" })
+  expect(queries).toHaveLength(2)
+})
+
+test("background refresh during execution inspection retains only the unsent aggregate draft", async ({
+  page,
+}) => {
+  const { panel, lists, reports, queries } = await openRefreshingAssistant(page)
   const original = page.url()
   const field = panel.getByTestId("aggregate-input")
   const draft = "What was the P95 latency?"

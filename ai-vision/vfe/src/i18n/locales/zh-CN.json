@@ -4816,6 +4816,8 @@
     "skillFailures": "找到 {{matched}} 条符合条件的技能失败记录。读取失败不计入技能加载次数。",
     "media": "{{total}} 条记录中有 {{matched}} 条包含媒体或文档。历史消息可能重复出现。这里只识别类型，未分析文件内容。",
     "noRankedOutcome": "没有符合所问状态且上报该指标的记录。",
+    "unsupportedPercentile": "暂不支持查询这个分位数。可以询问 P95 耗时。",
+    "unsupportedMediaOutcome": "目前只能按一种已上报的状态筛选。请指定成功或失败，例如“哪些带图片的工具调用成功了？”",
     "anyMedia": "媒体或文档",
     "mediaOutcome": "{{kinds}} · {{status}}，符合条件的记录共 {{matched}} 条。只识别附件类型，未分析文件内容。",
     "mediaMatch": "有 {{matched}} 条记录包含 {{kinds}}。这里只识别类型，历史消息可能重复出现，未分析文件内容。",

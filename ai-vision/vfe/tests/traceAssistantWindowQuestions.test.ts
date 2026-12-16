@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
+import { analyze as analyzePage } from "../src/components/traces/assistant/analysis.ts"
+import { answerLocally } from "../src/components/traces/assistant/local.ts"
 import {
   analyzeWindow,
   type WindowAnalysis,
@@ -78,7 +80,7 @@ function chat(data: WindowAnalysis, locale = "zh-CN") {
       })
   const ask = (question: string, previous?: AggregateReply) =>
     answerWindow(data, question, previous, t, locale)
-  return { ask, strings: strings.traceAssistant }
+  return { ask, strings: strings.traceAssistant, t }
 }
 const points = (answer: AggregateReply) =>
   answer.chart?.rows.map((r) => r.value)
@@ -309,4 +311,52 @@ test("a month, rolling duration, different percentile or absent model cannot reu
     [800, 1600]
   )
   assert.match(ask("Percentage change in model calls?").text, /\+50%/)
+})
+
+test("page and window latency answers never substitute P95 for a requested percentile", async () => {
+  const rows = Array.from({ length: 20 }, (_, i) => ({
+    id: String(i),
+    name: "trace",
+    status: "ok" as const,
+    startMs: null,
+    durationMs: i + 1,
+    tokens: null,
+    model: null,
+    parentId: null,
+  }))
+  const stats = await analyzePage(rows, new AbortController().signal)
+  const data = await analyze()
+  for (const [locale, supported, unsupported] of [
+    [
+      "en-US",
+      "95th percentile latency",
+      "What was the 99th percentile latency?",
+    ],
+    ["zh-CN", "第95百分位呢？", "第99百分位耗时是多少？"],
+    ["ja-JP", "95パーセンタイルの所要時間", "99パーセンタイルの所要時間"],
+  ]) {
+    const { t, strings, ask } = chat(data, locale)
+    const page = (question: string) =>
+      answerLocally({ question, scope: "traces", rows, stats, t })
+    for (const q of [
+      unsupported,
+      "P99",
+      "P95 and P99 latency",
+      "P95.5 latency",
+    ]) {
+      const reply = page(q)
+      assert.equal(reply.supported, false, q)
+      assert.equal(reply.text, strings.unsupportedPercentile, q)
+      assert.deepEqual(reply.refs, [])
+      assert.equal(reply.topic, null)
+      assert.equal(ask(q).supported, false, q)
+    }
+    for (const q of [supported, "P95", "P95 分位数"]) {
+      const reply = page(q)
+      assert.equal(reply.question, q)
+      assert.equal(reply.supported, true, q)
+      assert.match(reply.text, /19ms/)
+      assert.deepEqual(points(ask(q)), [800, 1600])
+    }
+  }
 })

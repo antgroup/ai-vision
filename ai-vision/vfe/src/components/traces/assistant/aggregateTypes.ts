@@ -34,6 +34,17 @@ export function outOfRange(q: string) {
   )
 }
 
+// Page and full-range latency questions support P95. Leave other percentiles
+// visible so a mixed request such as "P95 and P99" cannot return just P95.
+export const percentileTerms = /\bp[ -]?\d|percentile|分位|パーセンタイル/i
+
+export function normalizeP95(question: string) {
+  return question.replace(
+    /(?:\bp[ -]?|(?<![\d.]))95(?:th)?\s*(?:percentile|百分位|分位|パーセンタイル)|\bp[ -]?95(?!\d|\.\d)/gi,
+    " latency "
+  )
+}
+
 // Both views have model groups, not a distinct-model count or individual
 // events. Check the requested population before using a previous turn.
 export function unsupportedDimension(q: string) {
@@ -43,15 +54,13 @@ export function unsupportedDimension(q: string) {
     /哪一?次模型调用|(?:哪(?:一?[次条个笔]|些)?|每[次条个笔]|单[次条个笔]|按)(?:调用|轨迹|请求|会话)|どの(?:呼び出し|トレース|リクエスト|セッション)|(?:呼び出し|トレース|リクエスト|セッション)(?:別|ごと|あたり)|\b(?:which|what|per|each|by)\s+(?:individual |model )?(?:calls?(?! count)|traces?|requests?|sessions?|spans?)\b/i
   const calendar =
     /哪一?[天日周月]|每天|按[天日周月]|日別|何日|どの日|\b(?:days?|weeks?|months?|daily|weekly|monthly)\b/i
-  // The window interpreter consumes supported P95 requests first.
-  const percentile = /\bp[ -]?\d|percentile|分位|パーセンタイル/i
   const minimum =
     /最[少低安小]|最も(?:少な|安)|\b(?:least|lowest|minimum|min|fewest|cheapest)\b/i
   return (
     countModels.test(q) ||
     individual.test(q) ||
     calendar.test(q) ||
-    percentile.test(q) ||
+    percentileTerms.test(q) ||
     minimum.test(q)
   )
 }

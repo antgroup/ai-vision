@@ -408,6 +408,11 @@ test("tool rankings and media citations respect explicit outcomes before limitin
     path: info.outputPath("tool-outcomes.png"),
     animations: "disabled",
   })
+  await ask("Which tool calls with images did not fail?")
+  await expect(panel.getByRole("log")).toContainText(
+    uiText("en-US", "traceAssistant.unsupportedMediaOutcome")
+  )
+  await expect(citations).toHaveCount(2)
   await citations.nth(1).click()
   await expect(detail).toHaveAttribute("data-guide-selected", "publish")
   expect(requests).toEqual([])

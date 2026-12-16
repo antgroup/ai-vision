@@ -1,4 +1,5 @@
 import { formatDurationMs } from "../../traces-otel/format.ts"
+import { normalizeP95, percentileTerms } from "./aggregateTypes.ts"
 import {
   asksForLatency,
   errorTerms,
@@ -151,14 +152,6 @@ export function answerLocally({
   previous?: Answer
   t: Translate
 }): Answer {
-  if (!suggestion) {
-    const insight = insightAnswer(question, scope, snapshot, t)
-    if (insight) return insight
-  }
-  const topic = suggestion ?? localTopic(question, scope)
-  const metric = topic === "latency" || topic === "tokens" || topic === "errors"
-  const callType = suggestion ? null : requestedCallType(question)
-  const asksWhy = /\bwhy\b|cause|原因|为什么|为何|なぜ|根因/i.test(question)
   const missing = (key: string): Answer => ({
     question,
     text: t("traceAssistant." + key),
@@ -166,6 +159,16 @@ export function answerLocally({
     topic: null,
     supported: false,
   })
+  const normalized = normalizeP95(question)
+  if (percentileTerms.test(normalized)) return missing("unsupportedPercentile")
+  if (!suggestion) {
+    const insight = insightAnswer(normalized, scope, snapshot, t)
+    if (insight) return { ...insight, question }
+  }
+  const topic = suggestion ?? localTopic(normalized, scope)
+  const metric = topic === "latency" || topic === "tokens" || topic === "errors"
+  const callType = suggestion ? null : requestedCallType(question)
+  const asksWhy = /\bwhy\b|cause|原因|为什么|为何|なぜ|根因/i.test(question)
   if (callType && topic && scope !== "spans")
     return missing(topic === "errors" ? "rootStatus" : "callScope")
   const stats = callType ? snapshot.byType[callType] : snapshot
@@ -267,8 +270,8 @@ export function answerLocally({
   if (topic === "media" && !suggestion) {
     const requested = requestedMedia(question)
     const outcome = mediaOutcome(question)
-    if (outcome === null || statusRanking(question))
-      return missing("unsupported")
+    if (outcome === null) return missing("unsupportedMediaOutcome")
+    if (statusRanking(question)) return missing("unsupported")
     if (requested.length || outcome) {
       const hits = mediaRefs(rows, callType, requested, outcome)
       refs = hits.slice(0, 5)

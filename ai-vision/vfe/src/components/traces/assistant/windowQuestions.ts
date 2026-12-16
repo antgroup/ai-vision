@@ -4,6 +4,7 @@ import {
   callWords,
   modelMention,
   modelWords,
+  normalizeP95,
   outOfRange,
   relativeRank,
   superlative,
@@ -105,12 +106,7 @@ export function answerWindow(
   const masked = named
     ? question.toLowerCase().replaceAll(named.toLowerCase(), " ")
     : question
-  // Only P95 is available. Keep any additional percentile in the
-  // question so unsupportedDimension can reject mixed requests.
-  const q = masked.replace(
-    /\bp[ -]?95(?!\d|\.\d)|(?<![\d.])95(?:th)?\s*(?:percentile|百分位|分位|パーセンタイル)/gi,
-    " latency "
-  )
+  const q = normalizeP95(masked)
   const compare = change.test(q) || increase.test(q) || decrease.test(q)
   const scope =
     previousWindow.test(q) && !thisWindow.test(q) && !compare

@@ -87,6 +87,8 @@ function usageReduction(q: string) {
     )
   )
     return 0
+  // End at “less usage” so “less usage fees” cannot imply a volume cut.
+  if (/\bwith\s+%\s+less\s+usage[?.!？]?\s*$/i.test(phrase)) return rate
   const en =
     /\b(?:cut|reduce|decrease)\s+(?:(?:its|our|current|overall|total|that|this|model|(?:model)?['’]s)\s+){0,3}usage\s+(?:by\s+)?%|\busage\s+(?:drops?|decreases?|falls?|is reduced)\s+(?:by\s+)?%|\buse\s+%\s+less\b/i
   const zh = /用量\s*(?:减少|降低|下降|削减|缩减)了?\s*%|减少它?\s*%\s*的?用量/

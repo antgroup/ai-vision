@@ -344,7 +344,12 @@ export function statusRanking(question: string) {
   return tokens ? "tokens" : "latency"
 }
 
+// A negated outcome cannot safely be inverted because status can be unknown.
+const negatedFilter =
+  /\b(?:not|never|no|without|except|excluding|non)\b|n['’]t\b|(?:error|failure)[- ]free\b|(?<!有)没|未|无|不|非|排除|以外|ない|なし|なく|なかった|ません|せず/i
+
 export function mediaOutcome(question: string) {
+  if (negatedFilter.test(question)) return null
   const success = successTerms.test(question)
   if (errorTerms.test(question)) return success ? null : "error"
   if (success) return "ok"

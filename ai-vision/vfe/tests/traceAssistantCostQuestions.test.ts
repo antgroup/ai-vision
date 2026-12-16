@@ -403,6 +403,9 @@ test("only an explicit relative usage reduction can produce a savings chart", as
     "What if we don't reduce usage by 20%?",
     "What if prices drop by 20%?",
     "If we cut usage by 20% and double prices?",
+    "How much could we save with 20% more usage?",
+    "How much could we save without 20% less usage?",
+    "How much could we save with 20% less usage fees?",
     "利用量が20％増加したら？",
     "利用量を20％に削減したら？",
   ]) {
@@ -413,6 +416,7 @@ test("only an explicit relative usage reduction can produce a savings chart", as
   for (const q of [
     "如果用量降低20%，能省多少？",
     "If we reduce usage by 20%, how much would we save?",
+    "How much could we save with 20% less usage?",
     "利用量を20％削減すると？",
   ]) {
     const reply = ask(q)

@@ -468,6 +468,14 @@ test("media and outcome criteria select the same calls before limiting citations
     "Which tool calls with videos failed?",
     "Which failed tool with images was slowest?",
     "Which tool calls with images succeeded or failed?",
+    "Which tool calls with images did not fail?",
+    "Which tool calls with images didn't fail?",
+    "Which tools with audio weren’t successful?",
+    "Which tools handled images without errors?",
+    "哪些带图片的工具调用没有失败？",
+    "哪些带图片的工具调用未成功？",
+    "画像付きのツール呼び出しのうち失敗しなかったのは？",
+    "画像付きのツール呼び出しのうち成功していないのは？",
   ]) {
     const missing = ask(q)
     assert.deepEqual(missing.refs, [], q)

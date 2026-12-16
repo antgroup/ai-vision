@@ -4829,6 +4829,8 @@
     "skillFailures": "Reported Skill failures matching this question · {{matched}}. Failed reads are excluded from the load count.",
     "media": "{{matched}} of {{total}} records contain media or documents. History may repeat. Only types were identified. File contents were not analyzed.",
     "noRankedOutcome": "No record with the requested status reported this metric.",
+    "unsupportedPercentile": "This percentile is unavailable. Ask for P95 latency.",
+    "unsupportedMediaOutcome": "I can filter by a single reported outcome. Ask for successful calls or failed calls.",
     "anyMedia": "Media or documents",
     "mediaOutcome": "{{kinds}} · {{status}} · {{matched}} matched. Only attachment types were checked.",
     "mediaMatch": "Matching records for {{kinds}} · {{matched}}. Repeated messages may include the same files. Only media types were checked.",

@@ -42,8 +42,15 @@ answer to five citations. It reports unknown call types separately and keeps
 the original citation numbers. A request for the slowest successful tool
 excludes failed and unknown outcomes before ranking. A request for failed
 image calls applies both filters before limiting citations, so a failure
-after the first five images remains discoverable. If the cited call has a different or unknown
+after the first five images remains discoverable. Negated media filters ask
+for an explicit outcome because an unknown status cannot establish success.
+If the cited call has a different or unknown
 type, the assistant explains the mismatch and returns no citation.
+
+**This page** and **Full time range** support P95 latency. A local question
+that requests another percentile, even alongside P95, returns guidance
+without a chart or citation and records an insufficient result.
+
 Native routing and approval decisions count as model calls when they report
 a model name and direct token usage under the [trace usage rules](../../vfe/src/components/traces-otel/traceUsage.ts).
 
@@ -244,7 +251,8 @@ the measured difference and percentage when available. It does not assume
 the stated drop or infer its cause. An explicit savings scenario scales the
 measured charge by a whole percentage from 1 to 100 and assumes unchanged
 rates and usage mix. The chart compares the baseline with the estimate.
-“Reduce usage by 20%” leaves 80% of the baseline. An increase or a target
+“Reduce usage by 20%” and “How much could we save with 20% less usage?”
+both leave 80% of the baseline. An increase or a target
 such as “reduce usage to 20%” requires clarification. For a ranking, specify
 the largest increase or decrease in money. An unspecified direction such
 as “largest cost change” does not produce a ranking.
@@ -257,7 +265,9 @@ clears prior turns and starts a new execution session at turn 1. Closing
 the view, changing the evidence or refreshing pricing clears the relevant
 aggregate conversation. A background refresh in the same view preserves
 unsent text even while inspecting an execution. Submitting the draft
-loads fresh evidence. The page journal and model context exclude these turns.
+loads fresh evidence. **History → Reuse** replaces the range draft with the
+page question. Later edits stay on **This page** across a background refresh.
+The page journal and model context exclude aggregate turns.
 
 The initial query records the outcome of the actual answer. Unsupported
 first questions and follow-ups both record `insufficient`. Follow-ups over

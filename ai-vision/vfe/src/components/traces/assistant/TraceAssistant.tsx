@@ -466,6 +466,18 @@ function Conversation({
     return { topic, sessionOrder: false }
   }
 
+  // History reuse and tab changes must discard the same stale draft before
+  // a list refresh can restore it over the active question.
+  function selectView(
+    tab: typeof view,
+    initial?: AggregateRequest["initialQuestion"]
+  ) {
+    setRestored(false)
+    setAggregateDraft()
+    setAggregateQuestion(initial)
+    setView(tab)
+  }
+
   function openAggregate(
     tab: "window" | "cost",
     text: string,
@@ -473,10 +485,7 @@ function Conversation({
   ) {
     setExcerpts({})
     setNotice(undefined)
-    setRestored(false)
-    setAggregateDraft()
-    setAggregateQuestion({ text, context })
-    setView(tab)
+    selectView(tab, { text, context })
     setDraft({ text: "" })
   }
 
@@ -772,12 +781,7 @@ function Conversation({
                 }
                 onClick={() => {
                   if (tab !== "page") setExcerpts({})
-                  if (tab !== view) {
-                    setRestored(false)
-                    setAggregateDraft()
-                    setAggregateQuestion(undefined)
-                    setView(tab)
-                  }
+                  if (tab !== view) selectView(tab)
                   setNotice(undefined)
                 }}
               >
@@ -898,7 +902,7 @@ function Conversation({
           conversation={conversation.key}
           {...{ rows, onInspect }}
           onReuse={(question, starter) => {
-            setView("page")
+            selectView("page")
             setBrowsing(false)
             setExcerpts({})
             setNotice(undefined)

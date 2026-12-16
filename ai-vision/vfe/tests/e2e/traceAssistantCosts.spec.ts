@@ -364,6 +364,8 @@ test("a routed cost question survives retry and fresh prices replace the entire 
   await expect(answer).toContainText("1.25")
   await ask("If we reduce its current usage by 20%, how much could we save?")
   await expect(answer).toContainText("0.50")
+  await ask("How much could we save with 20% less usage?")
+  await expect(answer).toContainText("0.50")
   await expect(
     latest.getByTestId("ava-plot-column").locator("canvas")
   ).toBeVisible()
@@ -473,9 +475,10 @@ test("local bill questions with excerpt consent use trace pricing and restart th
   await detail.getByTestId("trace-assistant-open").click()
   const panel = detail.getByTestId("trace-assistant")
   await panel.getByTestId("trace-assistant-model").selectOption("bill-check")
-  for (const q of [
-    "What was the total bill for this trace?",
-    "这条 Trace 总共花了多少？",
+  for (const [q, amount] of [
+    ["What was the total bill for this trace?", "USD 1.25"],
+    ["这条 Trace 总共花了多少？", "USD 1.25"],
+    ["How much could we save with 20% less usage?", "USD 0.25"],
   ]) {
     await panel.getByTestId("trace-excerpts").click()
     await page
@@ -488,9 +491,7 @@ test("local bill questions with excerpt consent use trace pricing and restart th
     await composer.click()
     await composer.fill(q)
     await composer.press("Enter")
-    await expect(panel.getByTestId("aggregate-answer")).toContainText(
-      "USD 1.25"
-    )
+    await expect(panel.getByTestId("aggregate-answer")).toContainText(amount)
     await panel.getByTestId("page-scope").click()
     await expect(panel.getByTestId("trace-excerpts")).toHaveText(
       uiText("en-US", "traceAssistant.attach")
@@ -515,9 +516,9 @@ test("local bill questions with excerpt consent use trace pricing and restart th
     fixture.writes
       .filter((w) => w.path.endsWith("/project/traces"))
       .map((w) => w.body as { session_id: string })
-  await expect.poll(() => reports().length).toBe(4)
+  await expect.poll(() => reports().length).toBe(5)
   expect(asks).toEqual([])
-  const [first, second, unsupported, fresh] = reports()
+  const [first, second, savings, unsupported, fresh] = reports()
   expect(first).toMatchObject({
     turn: 1,
     mode: "local",
@@ -531,7 +532,8 @@ test("local bill questions with excerpt consent use trace pricing and restart th
     attached: false,
     session_id: first.session_id,
   })
-  expect(unsupported).toMatchObject({ turn: 3, state: "insufficient" })
+  expect(savings).toMatchObject({ turn: 3, state: "answered", attached: false })
+  expect(unsupported).toMatchObject({ turn: 4, state: "insufficient" })
   expect(fresh).toMatchObject({ turn: 1, state: "answered" })
   expect(fresh.session_id).not.toBe(first.session_id)
   expect(JSON.stringify(reports())).not.toMatch(
