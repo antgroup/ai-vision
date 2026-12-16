@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next"
 import { useState } from "react"
 
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
+import { RunScope } from "@/components/traces/assistant/RunScope"
 import type { TraceQueryTimeRange } from "@/agents/types/langfuse"
 
 import { NativeTraceDetail } from "../NativeTraceDetail"
@@ -57,13 +58,25 @@ export function NativeDetailDrawer({
   onOpenSession,
 }: NativeDetailDrawerProps) {
   const { t } = useTranslation()
+  const [desensitized] = useState(() => {
+    try {
+      return localStorage.getItem("trace-desensitized") === "1"
+    } catch {
+      return true
+    }
+  })
   const [isSessionFullscreen, setIsSessionFullscreen] = useState(false)
 
   return (
-    <>
+    <RunScope
+      agentUuid={agentUuid}
+      source={sourceSystem}
+      key={JSON.stringify([spaceId, agentProduct, agentUuid, sourceSystem])}
+    >
       {/* Trace detail — self-managed Sheet driven by traceId */}
       <NativeTraceDetail
         userUuid={userUuid}
+        allowAssistantEvidence={!desensitized}
         spaceId={spaceId}
         traceId={traceId}
         focusSpanId={focusSpanId}
@@ -135,6 +148,6 @@ export function NativeDetailDrawer({
           )}
         </SheetContent>
       </Sheet>
-    </>
+    </RunScope>
   )
 }

@@ -429,7 +429,7 @@ export interface NativeTraceMetricsResponse {
     knownTokens: number
     knownCostCalls?: number
   }
-  latencyMs: { mean: number | null; p95: number | null }
+  latencyMs: { mean: number | null; p95: number | null; count?: number }
   timeseries: {
     timestamp: string
     usage: NativeTraceMetricsUsage
@@ -441,7 +441,16 @@ export interface NativeTraceMetricsResponse {
     usage: NativeTraceMetricsUsage
     callCount: number
   }[]
-  meta: { complete: boolean; from: number; to: number; filters: unknown[] }
+  meta: {
+    complete: boolean
+    from: number
+    to: number
+    filters: unknown[] | string
+    agent_product?: string | null
+    agent_uuid?: string | null
+    timeBoundary?: string
+    queryMode?: string
+  }
 }
 
 export async function fetchNativeTraceMetrics(

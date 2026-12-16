@@ -1,3 +1,8 @@
+import {
+  TraceAssistant,
+  TraceAssistantButton,
+  TraceListWorkspace,
+} from "@/components/traces/assistant/TraceAssistant"
 import { TRACE_COLUMN_LABEL_KEYS } from "@/components/traces/shared/labels"
 import { TraceDisplaySwitch } from "@/components/traces/shared/TraceDisplaySwitch"
 import { TracePagination } from "@/agents/traces/TracePagination"
@@ -47,6 +52,7 @@ import { cn } from "@/lib/utils"
 
 import {
   fetchNativeTraceList,
+  fetchNativeTraceMetrics,
   fetchNativeTraceFacets,
   fetchNativeTraceIOBatch,
   fetchNativeSessionList,
@@ -357,6 +363,7 @@ export default function NativeTracePage({
 
   const [view, setView] = useState<TraceViewMode>(initialView)
   const [page, setPage] = useState(1)
+  const [assistantOpen, setAssistantOpen] = useState(false)
   const pageTimeKey = `${timeRangeProp.fromTimestamp}/${timeRangeProp.toTimestamp}`
   const [previousPageTimeKey, setPreviousPageTimeKey] = useState(pageTimeKey)
   if (previousPageTimeKey !== pageTimeKey) {
@@ -824,6 +831,26 @@ export default function NativeTracePage({
     to: toTimestamp,
   }
 
+  function loadTracePage(
+    range: { from: string; to: string },
+    signal: AbortSignal
+  ) {
+    ensureValidThresholds()
+    return fetchNativeTraceList(
+      spaceId,
+      {
+        fields: TRACE_LIST_FIELDS,
+        page,
+        limit,
+        orderBy: serverOrderBy,
+        ...tracePredicates,
+        from: range.from,
+        to: range.to,
+      },
+      signal
+    )
+  }
+
   const {
     data: sessionsData,
     isLoading: sessionQueryLoading,
@@ -917,18 +944,7 @@ export default function NativeTracePage({
         : undefined
     },
     queryFn: async ({ signal }) => {
-      ensureValidThresholds()
-      const response = await fetchNativeTraceList(
-        spaceId,
-        {
-          fields: TRACE_LIST_FIELDS,
-          page,
-          limit,
-          orderBy: serverOrderBy,
-          ...traceQueryScope,
-        },
-        signal
-      )
+      const response = await loadTracePage(traceQueryScope, signal)
       return { ...response, listWindow }
     },
     enabled: listEnabled && view === "trace",
@@ -1684,7 +1700,64 @@ export default function NativeTracePage({
     })
 
   return (
-    <div
+    <TraceListWorkspace
+      assistant={
+        assistantOpen &&
+        view === "trace" && (
+          <TraceAssistant
+            snapshotKey={JSON.stringify([
+              diagnosisScope,
+              pageTimeKey,
+              refreshTick,
+              page,
+              limit,
+              serverOrderBy,
+              traceReadAt,
+            ])}
+            source="nativeTraces"
+            demoCost={demoCost}
+            items={listEnabled && !isLoading && !tracesError ? rawTraces : []}
+            period={
+              listEnabled &&
+              traceFetchStatus === "idle" &&
+              !tracesError &&
+              meta?.page === page &&
+              meta.limit === limit
+                ? {
+                    source: "signoz",
+                    from: fromTimestamp,
+                    to: toTimestamp,
+                    meta,
+                    load: loadTracePage,
+                    // Never widen a filtered list to an unfiltered metric.
+                    metrics:
+                      sourceSystem === "signoz" &&
+                      agentProduct &&
+                      !tracePredicates.keyword &&
+                      !tracePredicates.tags &&
+                      !tracePredicates.content_types &&
+                      !tracePredicates.content_direction
+                        ? {
+                            agent_product: agentProduct,
+                            agent_uuid: agentUuid || undefined,
+                            filters,
+                            load: (params, signal) =>
+                              fetchNativeTraceMetrics(spaceId, params, signal),
+                          }
+                        : undefined,
+                  }
+                : undefined
+            }
+            spaceId={spaceId}
+            onClose={() => setAssistantOpen(false)}
+            onInspect={(id) => {
+              const trace = rawTraces.find((row) => row.trace_id === id)
+              if (trace) openListTrace(trace)
+            }}
+          />
+        )
+      }
+      onDismiss={() => setAssistantOpen(false)}
       data-product-guide="trace-list"
       data-guide-diagnosis-source={
         diagnosisSource?.scope === diagnosisScope &&
@@ -1730,6 +1803,12 @@ export default function NativeTracePage({
             </Button>
           ))}
           {sourceToggle}
+          {view === "trace" && (
+            <TraceAssistantButton
+              open={assistantOpen}
+              onClick={() => setAssistantOpen((v) => !v)}
+            />
+          )}
         </div>
       </div>
 
@@ -2620,6 +2699,7 @@ export default function NativeTracePage({
       <NativeTraceDetail
         spaceId={spaceId}
         userUuid={user?.user_uuid}
+        allowAssistantExcerpts={!desensitized}
         agentUuid={agentUuid}
         demoCost={demoCost}
         onRunDiagnosis={
@@ -2769,7 +2849,7 @@ export default function NativeTracePage({
           )}
         </SheetContent>
       </Sheet>
-    </div>
+    </TraceListWorkspace>
   )
 }
 

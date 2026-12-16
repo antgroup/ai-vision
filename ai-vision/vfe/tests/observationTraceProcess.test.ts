@@ -273,6 +273,7 @@ function loadPanel(family: "traces-lf" | "traces-otel") {
         createElement("button", { type: "button", onClick }, children as never),
     },
     "@/components/ui/input": { Input: () => null },
+    "@/components/traces/assistant/TraceAssistant": shells,
     "@/components/traces/shared/TraceUserInputSummary": shells,
     "@/components/traces/shared/TraceMediaSummary": shells,
     "@/agents/traces/traceContentFilter": load(
@@ -293,6 +294,12 @@ function loadPanel(family: "traces-lf" | "traces-otel") {
       ObservationTraceProcess: Process,
     },
     "../shared/MetadataTree": shells,
+    "../shared/DetailCloseButton": load(
+      "components/traces-lf/shared/DetailCloseButton.tsx"
+    ),
+    "../shared/langfuseContentAttributes": load(
+      "components/traces-lf/shared/langfuseContentAttributes.ts"
+    ),
     "../shared/JsonDetailWidgets": {
       formatJsonHighlighted: (value: unknown) => value,
     },

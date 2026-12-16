@@ -66,11 +66,18 @@ class StatisticsAggregateTests(SimpleTestCase):
 
     @override_settings(AIVISION_QUERY_MODE='auto')
     def test_numeric_only_metrics_uses_typed_facts_without_reading_source_or_claiming_cost(self):
-        self.client.get.return_value = self.aggregate_payload()
+        payload = self.aggregate_payload()
+        # A second Trace has no end time or model calls.
+        payload['summary'].update(traceCount=2, spanCount=2)
+        self.client.get.return_value = payload
         with patch.object(self.provider, '_window', side_effect=AssertionError('must not hydrate source')):
-            result = self.provider.query_metrics(self.metric_query(include_cost=False))
-        self.assertEqual((result['traceCount'], result['spanCount'], result['usage']['total']), (1, 1, 12))
+            result = self.provider.query_metrics(self.metric_query(include_cost='false'))
+        self.assertEqual((result['traceCount'], result['spanCount'], result['usage']['total']), (2, 2, 12))
+        self.assertEqual(result['latencyMs']['count'], 1)
         self.assertEqual(result['meta']['queryMode'], 'statistics_aggregate')
+        self.assertEqual(result['meta']['filters'], [])
+        for field in ('from', 'to', 'agent_product', 'agent_uuid'):
+            self.assertEqual(result['meta'][field], self.query_params[field])
         self.assertFalse(result['costsIncluded'])
         for item in [result, result['usage'], result['coverage'], *[v['usage'] for v in result['timeseries']]]:
             self.assertNotIn('cost', item)
@@ -148,7 +155,7 @@ class StatisticsAggregateTests(SimpleTestCase):
         self.client.get.return_value = payload
         from apps.core.trace_query.signoz.statistics_aggregate import decode_aggregate
         result = decode_aggregate(payload, payload['meta'])['metrics']
-        self.assertEqual(result['latencyMs'], {'mean': sum([1.0, 1.0, 1e16]) / 3, 'p95': 1e16})
+        self.assertEqual(result['latencyMs'], {'count': 3, 'mean': sum([1.0, 1.0, 1e16]) / 3, 'p95': 1e16})
         self.assertIsInstance(result['latencyMs']['p95'], float)
         for vector in ([1.0, 1e16], [1.0, float('nan'), 1e16], [1e16, 1.0, 1.0]):
             payload['latencies'] = vector
@@ -168,11 +175,13 @@ class StatisticsAggregateTests(SimpleTestCase):
         self.detail['spans'][0]['attributes']['test.query'] = 'needle'
         raw = NativeTraceWindow([self.detail], project_id='space')
         for filters in ([{'field': 'attributes.test.query', 'value': 'needle'}],
+                        '[{"field":"attributes.test.query","value":"needle"}]',
                         {'attributes.test.query': 'needle'}):
             with self.subTest(filters=filters):
                 with patch.object(self.provider, '_window', return_value=(raw, {'complete': True})) as window:
                     result = self.provider.query_metrics(self.metric_query(filters=filters))
                 self.assertEqual(result['traceCount'], 1)
+                self.assertEqual(result['meta']['filters'], filters)
                 window.assert_called_once()
         self.client.get.assert_not_called()
 

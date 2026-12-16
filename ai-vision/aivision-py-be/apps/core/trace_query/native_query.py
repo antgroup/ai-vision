@@ -601,6 +601,7 @@ class NativeTraceWindow:
                 "timeseries": [{"timestamp": iso_timestamp(start), "usage": aggregate_usage(items, prices=self.prices, context=observations), "callCount": len(items)} for start, items in sorted(buckets.items())],
                 "groups": [{"dimension": group_by, "value": key, "usage": aggregate_usage(items, prices=self.prices, context=observations), "callCount": len(items)} for key, items in sorted(grouped.items(), key=lambda pair: str(pair[0] or ""))],
                 "coverage": usage_coverage(observations),
-                "latencyMs": {"mean": sum(latencies) / len(latencies) if latencies else None,
+                "latencyMs": {"count": len(latencies),
+                              "mean": sum(latencies) / len(latencies) if latencies else None,
                               "p95": latencies[max(0, math.ceil(len(latencies) * .95) - 1)] if latencies else None}}
         return result if include_cost else {**without_costs(result), "costsIncluded": False}
