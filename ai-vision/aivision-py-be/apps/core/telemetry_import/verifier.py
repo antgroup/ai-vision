@@ -26,7 +26,6 @@ from django.conf import settings
 
 from apps.core.trace_query.memory_budget import query_memory_scope
 from apps.core.trace_query.semantics.observations import timestamp_ns
-from apps.core.trace_query.signoz.provider import SignozTraceProvider
 from apps.core.trace_query.types import TraceDetailQuery, TraceQueryServiceError
 
 from .contracts import (
@@ -328,7 +327,12 @@ class SignozTelemetryImportVerifier:
         max_query_bytes: int | None = None,
         now_ms_fn: Callable[[], int] | None = None,
     ) -> None:
-        self._provider = provider if provider is not None else SignozTraceProvider()
+        if provider is None:
+            # The standalone sample CLI imports this package before Django is configured.
+            from apps.core.trace_query.signoz.provider import SignozTraceProvider
+
+            provider = SignozTraceProvider()
+        self._provider = provider
         self._accepts_prices_kwarg = _provider_accepts_prices_kwarg(self._provider)
         self._span_counter = span_counter
         self._max_query_bytes = max_query_bytes

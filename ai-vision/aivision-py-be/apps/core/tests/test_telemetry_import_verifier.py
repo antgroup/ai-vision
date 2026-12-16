@@ -41,7 +41,6 @@ from apps.core.telemetry_import.verifier import (
     subtract_intervals_ms,
 )
 from apps.core.trace_query.memory_budget import consume_bytes, query_memory_scope
-from apps.core.trace_query.signoz.provider import SignozTraceProvider
 from apps.core.trace_query.types import TraceDetailQuery, TraceQueryServiceError
 
 SPACE_UUID = "space-verify-test-uuid"
@@ -660,9 +659,7 @@ class SignozTelemetryImportVerifierTests(SimpleTestCase):
                 new=_fake_client_get,
             ),
         ):
-            verifier = SignozTelemetryImportVerifier(
-                SignozTraceProvider(), now_ms_fn=lambda: now_ms
-            )
+            verifier = SignozTelemetryImportVerifier(now_ms_fn=lambda: now_ms)
             res = verifier.verify_trace(
                 space,
                 agent,

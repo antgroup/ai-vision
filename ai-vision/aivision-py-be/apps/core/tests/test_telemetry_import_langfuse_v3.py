@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+from django.conf import settings
 from django.test import SimpleTestCase, TestCase, override_settings
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
@@ -282,68 +285,6 @@ class LangfuseV3ExtractionAndMappingTests(SimpleTestCase):
         self.assertGreater(estimate.estimated_raw_bytes, 0)
         self.assertGreater(estimate.estimated_duration_seconds, 0.0)
         self.assertTrue(estimate.notices)
-
-    def test_estimate_window_filters_rows_outside_exact_slice_bounds(self) -> None:
-        start = PRIMARY_WINDOW_FROM.replace(microsecond=500)
-        end = PRIMARY_WINDOW_FROM + timedelta(hours=5)
-        ctx = _make_context(
-            self.server,
-            public_key=self.alpha.public_key,
-            secret_key=self.alpha.secret_key,
-            window_from=start,
-            window_to=end,
-        )
-        in_window = {"id": "in-window", "timestamp": "2026-11-10T00:30:01.000Z"}
-        before_start = {
-            "id": "before-start",
-            "timestamp": "2026-11-10T00:00:00.000Z",
-            "output": MEDIA_TOKEN_SAMPLE,
-        }
-        at_end = {
-            "id": "at-end",
-            "timestamp": "2026-11-10T05:00:00.000Z",
-            "output": MEDIA_TOKEN_SAMPLE,
-        }
-        # The server rounds the lower bound down and includes the upper bound.
-        for total_items, expected_count in ((2, 1), (12, 11), (True, 1), (0, 1)):
-            with (
-                self.subTest(total_items=total_items),
-                patch.object(
-                    self.adapter,
-                    "_request_json",
-                    side_effect=[
-                        (
-                            {
-                                "data": [before_start, in_window],
-                                "meta": {"totalItems": total_items},
-                            },
-                            200,
-                            0,
-                        ),
-                        *[({"data": [], "meta": {"totalItems": 0}}, 200, 0)] * 3,
-                        ({"data": [at_end], "meta": {"totalItems": 1}}, 200, 0),
-                    ],
-                ) as request_json,
-            ):
-                estimate = self.adapter.estimate_window(ctx, start, end)
-                self.assertEqual(estimate.estimated_traces, expected_count)
-                self.assertEqual(estimate.sampled_traces, 1)
-                self.assertFalse(estimate.media_references_detected)
-                expected_bytes = len(
-                    json.dumps(in_window, separators=(",", ":")).encode()
-                )
-                self.assertEqual(
-                    estimate.estimated_raw_bytes, expected_count * expected_bytes * 2
-                )
-                queries = [
-                    call.kwargs["params"] for call in request_json.call_args_list
-                ]
-                self.assertEqual(
-                    queries[0]["fromTimestamp"], "2026-11-10T00:00:00.000500Z"
-                )
-                self.assertEqual(queries[-1]["toTimestamp"], "2026-11-10T05:00:00.000Z")
-                for previous, current in zip(queries[:-1], queries[1:], strict=True):
-                    self.assertEqual(previous["toTimestamp"], current["fromTimestamp"])
 
     def test_paginated_discovery_half_open_boundary_and_dedup(self) -> None:
         # Add a trace at the exact exclusive upper bound PRIMARY_WINDOW_TO: must be excluded!
@@ -1445,6 +1386,29 @@ class LangfusePaginationDigestAndSeedRegressionTests(SimpleTestCase):
                         readback_exp.payload_digest, built.expectation.payload_digest
                     )
 
+    def _run_sample_cli(self, *args: str) -> dict[str, Any]:
+        env = os.environ.copy()
+        env.pop("DJANGO_SETTINGS_MODULE", None)
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "apps.core.telemetry_import.fixtures.langfuse_v3_sample",
+                *args,
+            ],
+            cwd=settings.BASE_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_sample_manifest_cli_without_django_settings(self) -> None:
+        manifest = self._run_sample_cli("manifest", "--project-id", "proj-cli")
+        self.assertEqual(manifest, build_expected_manifest(project_id="proj-cli"))
+
     def test_seed_langfuse_v3_instance_fails_on_207_errors_and_confirms_successes(self) -> None:
         """HTTP 207 with per-event errors or missing successes must raise, not return success."""
 
@@ -1504,10 +1468,11 @@ class LangfusePaginationDigestAndSeedRegressionTests(SimpleTestCase):
             self.assertIn("omitted", str(err.exception))
 
         with _ScriptedHttpServer(make_responder("ok")) as server:
-            result = seed_langfuse_v3_instance(
-                host=server.base_url,
-                public_key="pk-seed",
-                secret_key="sk-seed",
+            result = self._run_sample_cli(
+                "seed",
+                "--host", server.base_url,
+                "--public-key", "pk-seed",
+                "--secret-key", "sk-seed",
             )
             self.assertEqual(result["ingestion"]["status"], 207)
             self.assertEqual(result["ingestion"]["error_count"], 0)

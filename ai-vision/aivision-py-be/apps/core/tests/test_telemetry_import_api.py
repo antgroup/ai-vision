@@ -1,6 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
@@ -36,6 +36,7 @@ from apps.core.telemetry_import.fixtures import (
     PRIMARY_WINDOW_FROM,
     PRIMARY_WINDOW_TO,
     LocalLangfuseV3Server,
+    ProjectDataset,
     build_langfuse_v3_sample_dataset,
 )
 from apps.core.telemetry_import.preflight import target_error
@@ -57,10 +58,29 @@ from apps.core.tests.helpers import (
     create_test_agent,
     create_test_space_member,
 )
+from apps.core.trace_query.semantics.observations import timestamp_ns
 
 State = TelemetryImportJob.State
 Delivery = TelemetryImportTrace.DeliveryState
 REGISTRY_MODULE = "apps.core.telemetry_import.registry"
+
+
+class _MillisExclusiveLangfuseServer(LocalLangfuseV3Server):
+    """Apply JavaScript Date precision and Langfuse's half-open filter."""
+
+    @staticmethod
+    def _filter_by_timestamp(items, *, field_name, from_ts, to_ts):
+        def truncate(timestamp):
+            if timestamp is None:
+                return None
+            return datetime.fromisoformat(timestamp).isoformat(timespec="milliseconds")
+
+        upper = truncate(to_ts)
+        rows = LocalLangfuseV3Server._filter_by_timestamp(
+            items, field_name=field_name, from_ts=truncate(from_ts), to_ts=upper
+        )
+        end = timestamp_ns(upper)
+        return [row for row in rows if timestamp_ns(row[field_name]) != end]
 
 
 class TelemetryImportDeliveryStateTests(SimpleTestCase):
@@ -1035,6 +1055,127 @@ class TelemetryImportAPITests(TestCase):
         blocked_resume = self.action(job, "resume")
         self.assert_error(blocked_resume, 409, "telemetry_import_preflight_blocked")
         self.assertEqual(blocked_resume.data["data"], blocked_start.data["data"])
+
+    def langfuse_millis_source(self, traces):
+        project = ProjectDataset("project", "Test", "pk-test", "sk-test", traces=traces)
+        server = self.enterContext(_MillisExclusiveLangfuseServer([project]))
+        self.enterContext(
+            patch(f"{REGISTRY_MODULE}.default_registry", default_registry)
+        )
+        self.enterContext(
+            override_settings(AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS=[server.base_url])
+        )
+        return {
+            "host": server.base_url,
+            "public_key": project.public_key,
+            "secret_key": project.secret_key,
+            "rate_limit_rps": 100,
+        }
+
+    @override_settings(AIVISION_TELEMETRY_IMPORT_MAX_TRACES=10)
+    def test_langfuse_admits_ten_traces_with_midnight_outside_window(self):
+        midnight = self.start.astimezone(UTC).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        window_to = (midnight + timedelta(hours=5)).isoformat()
+        # Newest first. A start rounded down to midnight includes an eleventh
+        # trace in totalItems, with the midnight row on page two.
+        source = self.langfuse_millis_source(
+            [
+                {
+                    "id": str(second),
+                    "timestamp": (midnight + timedelta(seconds=second)).isoformat(),
+                }
+                for second in range(10, -1, -1)
+            ]
+        )
+
+        for microseconds in (500, 1000):
+            with self.subTest(microseconds=microseconds):
+                job = self.job(
+                    window_from=midnight.replace(microsecond=microseconds).isoformat(),
+                    window_to=window_to,
+                    **source,
+                )
+                checked = self.action(job, "check")
+                self.assertEqual(checked.status_code, 200, checked.data)
+                result = checked.data["data"]["preflight_result"]
+                self.assertTrue(result["passed"], result)
+                self.assertEqual(result["estimate"]["estimated_traces"], 10)
+                started = self.action(job, "start")
+                self.assertEqual(started.status_code, 200, started.data)
+                self.assertEqual(started.data["data"]["state"], State.QUEUED)
+                if microseconds == 500:
+                    paused = self.action(job, "pause")
+                    self.assertEqual(paused.status_code, 200, paused.data)
+                    self.assertEqual(paused.data["data"]["state"], State.PAUSED)
+                    self.assertFalse(job.traces.exists())
+                    self.assertFalse(job.stages.exists())
+                    resumed = self.action(job, "resume")
+                    self.assertEqual(resumed.status_code, 200, resumed.data)
+                    self.assertEqual(resumed.data["data"]["state"], State.QUEUED)
+                cancelled = self.action(job, "cancel")
+                self.assertEqual(cancelled.status_code, 200, cancelled.data)
+
+        job = self.job(window_from=midnight.isoformat(), window_to=window_to, **source)
+        result = self.assert_blocked("trace_limit_exceeded", job)["preflight_result"]
+        self.assertFalse(result["passed"], result)
+        self.assertEqual(result["estimate"]["estimated_traces"], 11)
+        self.assert_error(
+            self.action(job, "start"), 409, "telemetry_import_check_required"
+        )
+
+    @override_settings(AIVISION_TELEMETRY_IMPORT_MAX_TRACES=1)
+    def test_langfuse_blocks_two_traces_across_fractional_slice_boundary(self):
+        midnight = self.start.astimezone(UTC).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        # The first third of 59 seconds ends at 19.666667 seconds.
+        source = self.langfuse_millis_source(
+            [
+                {
+                    "id": str(milliseconds),
+                    "timestamp": (
+                        midnight + timedelta(milliseconds=milliseconds)
+                    ).isoformat(),
+                }
+                for milliseconds in (20_000, 19_666)
+            ]
+        )
+        job = self.job(
+            window_from=midnight.isoformat(),
+            window_to=(midnight + timedelta(seconds=59)).isoformat(),
+            **source,
+        )
+        result = self.assert_blocked("trace_limit_exceeded", job)["preflight_result"]
+        self.assertFalse(result["passed"], result)
+        self.assertEqual(result["estimate"]["estimated_traces"], 2)
+        self.assert_error(
+            self.action(job, "start"), 409, "telemetry_import_check_required"
+        )
+
+        with override_settings(AIVISION_TELEMETRY_IMPORT_MAX_TRACES=2):
+            checked = self.action(job, "check")
+            self.assertEqual(checked.status_code, 200, checked.data)
+            result = checked.data["data"]["preflight_result"]
+            self.assertTrue(result["passed"], result)
+            self.assertEqual(result["estimate"]["estimated_traces"], 2)
+            started = self.action(job, "start")
+            self.assertEqual(started.status_code, 200, started.data)
+            self.assertEqual(started.data["data"]["state"], State.QUEUED)
+            paused = self.action(job, "pause")
+            self.assertEqual(paused.status_code, 200, paused.data)
+            self.assertEqual(paused.data["data"]["state"], State.PAUSED)
+
+        self.assertFalse(job.traces.exists())
+        self.assertFalse(job.stages.exists())
+        blocked = self.action(job, "resume")
+        self.assert_error(blocked, 409, "telemetry_import_preflight_blocked")
+        self.assertEqual(
+            blocked.data["data"]["blocking_errors"], ["trace_limit_exceeded"]
+        )
+        job.refresh_from_db()
+        self.assertEqual(job.state, State.PAUSED)
 
     def test_stale_langfuse_check_stops_before_the_next_source_request(self):
         alpha, _ = build_langfuse_v3_sample_dataset()
