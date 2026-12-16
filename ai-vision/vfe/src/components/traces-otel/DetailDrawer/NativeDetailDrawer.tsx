@@ -35,7 +35,7 @@ export type NativeDetailDrawerProps = {
   sessionTimeRange?: TraceQueryTimeRange | null
   focusTraceId?: string | null
   onClose: () => void
-  onOpenTrace: (traceId: string) => void
+  onOpenTrace: (traceId: string, spanId?: string) => void
   onOpenSession: (sessionId: string, focusTraceId?: string) => void
 }
 
@@ -132,9 +132,9 @@ export function NativeDetailDrawer({
                 setIsSessionFullscreen(false)
                 onClose()
               }}
-              onNavigateToTrace={(tid) => {
+              onNavigateToTrace={(tid, _startMs, _endMs, spanId) => {
                 setIsSessionFullscreen(false)
-                onOpenTrace(tid)
+                onOpenTrace(tid, spanId)
               }}
             />
           )}
