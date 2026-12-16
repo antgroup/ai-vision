@@ -10,7 +10,7 @@ import apps.core.models.user
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('core', '0049_observation_key_cleanup_claim'),
+        ('core', '0051_trace_assistant_trace'),
     ]
 
     operations = [

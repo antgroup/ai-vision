@@ -8,7 +8,7 @@ import pytest
 
 from agentlens.domain.diagnosis_record import DiagnosisRecord, Execution, Metric
 from agentlens.domain.enums import ReviewStatus, TargetType, Verdict
-from agentlens.domain.errors import ExternalUnavailable
+from agentlens.domain.errors import ExternalUnavailable, InvalidTimeRange
 from agentlens.domain.trace_source import NativeTraceSource
 from agentlens.infra.antcollector import InMemoryAntcollectorClient
 from agentlens.infra.signoz.client import InMemorySignozClient, SignozQueryError
@@ -1223,3 +1223,86 @@ def test_missing_optional_column_keeps_legacy_error_formats():
         )
         == "attributes.exp_ver_id"
     )
+
+
+def test_query_record_list_normalizes_offset_aware_iso_to_server_timezone(monkeypatch):
+    import time
+
+    def set_tz(tz: str) -> None:
+        monkeypatch.setenv("TZ", tz)
+        time.tzset()
+
+    try:
+        set_tz("UTC")
+        reader = _ListReader([])
+        store = DiagnosisRecordStore(
+            reader,
+            InMemoryAntcollectorClient(),
+            table="agentlens_trace",
+        )
+        store.query_record_list(
+            job_uuid="j-1",
+            start_time="2026-12-15T17:06:38+08:00",
+            end_time="2026-12-15T20:06:38+08:00",
+        )
+        assert "`period` >= '2026-12-15 09:06:38'" in reader.sql
+        assert "`attributes.target_created_at` >= '2026-12-15 09:06:38'" in reader.sql
+        assert "`attributes.target_created_at` < '2026-12-15 12:06:38'" in reader.sql
+
+        store.query_record_list(
+            job_uuid="j-1",
+            start_time="2026-12-15T09:06:38Z",
+            end_time="2026-12-15T12:06:38.500000Z",
+        )
+        assert "`period` >= '2026-12-15 09:06:38'" in reader.sql
+        assert "`attributes.target_created_at` < '2026-12-15 12:06:38.500000'" in reader.sql
+
+        # Valid 20-minute interval across America/New_York repeated DST hour on a UTC host.
+        store.query_record_list(
+            job_uuid="j-1",
+            start_time="2026-11-01T01:50:00-04:00",
+            end_time="2026-11-01T01:10:00-05:00",
+        )
+        assert "`attributes.target_created_at` >= '2026-11-01 05:50:00'" in reader.sql
+        assert "`attributes.target_created_at` < '2026-11-01 06:10:00'" in reader.sql
+
+        # Non-UTC fixed-offset host converts the same repeated-hour range unambiguously.
+        set_tz("Asia/Shanghai")
+        store.query_record_list(
+            job_uuid="j-1",
+            start_time="2026-11-01T01:50:00-04:00",
+            end_time="2026-11-01T01:10:00-05:00",
+        )
+        assert "`attributes.target_created_at` >= '2026-11-01 13:50:00'" in reader.sql
+        assert "`attributes.target_created_at` < '2026-11-01 14:10:00'" in reader.sql
+
+        # Non-UTC DST host rejects ambiguous repeated-hour boundaries explicitly rather than
+        # generating an inverted SQL predicate that silently returns an empty list.
+        set_tz("America/New_York")
+        reader.sql = ""
+        with pytest.raises(InvalidTimeRange, match="ambiguous repeated local DST hour"):
+            store.query_record_list(
+                job_uuid="j-1",
+                start_time="2026-11-01T01:50:00-04:00",
+                end_time="2026-11-01T01:10:00-05:00",
+            )
+        assert reader.sql == ""
+
+        # Non-ambiguous boundaries spanning the autumn fallback still execute normally.
+        store.query_record_list(
+            job_uuid="j-1",
+            start_time="2026-11-01T00:00:00-04:00",
+            end_time="2026-11-01T02:30:00-05:00",
+        )
+        assert "`attributes.target_created_at` >= '2026-11-01 00:00:00'" in reader.sql
+        assert "`attributes.target_created_at` < '2026-11-01 02:30:00'" in reader.sql
+
+        with pytest.raises(ValueError, match="unsafe SQL literal"):
+            store.query_record_list(
+                job_uuid="j-1",
+                start_time="2026-12-15T17:06:38+08:00' OR '1'='1",
+                end_time="2026-12-15T20:06:38+08:00",
+            )
+    finally:
+        monkeypatch.undo()
+        time.tzset()

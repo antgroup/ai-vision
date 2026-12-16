@@ -252,6 +252,28 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
           {t("modelPricing.readOnly")}
         </p>
       )}
+      {canManage &&
+        (tab === "rules" ||
+          pending.some(
+            (row) => pricingModelState(row.costCoverage) === "missingPrice"
+          )) && (
+          <details className="text-xs leading-relaxed text-muted-foreground">
+            <summary className="w-fit cursor-pointer rounded-sm font-medium text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+              {t("assistantPricing.guide")}
+            </summary>
+            <ol className="mt-2 max-w-3xl list-decimal space-y-1 pl-5">
+              <li>
+                {t(
+                  tab === "rules"
+                    ? "assistantPricing.rules"
+                    : "assistantPricing.overview"
+                )}
+              </li>
+              <li>{t("assistantPricing.rates")}</li>
+              <li>{t("assistantPricing.effective")}</li>
+            </ol>
+          </details>
+        )}
       {tab === "overview" ? (
         <section
           role="tabpanel"

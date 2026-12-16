@@ -47,7 +47,7 @@ PRs select Linux basic checks by changed paths, including version/release PRs. I
 2. Before a manual candidate run, confirm basic CI passed on the selected source. The workflow builds plugins and the matching ordinary CLI.
 3. Build changed product-owned images on Linux amd64/arm64 builders, or verify both architectures reused from a published Release. Record their actual build identities and digests under unique candidate tags.
 4. Assemble checksummed CLI/assets, `release-manifest.json` and both pinned vars files. The manifest binds `source_repository`, `release_tag`, `product_version`, source SHA and original build ID.
-5. Verify anonymous access to all five public candidate image references. The Daily SDK matrix runs directly on the candidate data-backend mirror and checks the running container image ID before ingestion. The browser, diagnostic and native source suites use their precision fixtures. Deploy the packaged Linux amd64 CLI and exact release images separately against OceanBase CE and seekdb. Require health, authentication, OTLP ingestion and API readback (including native memory operations), recast persistence, image identity and cleanup checks.
+5. Verify anonymous access to all five public candidate image references. The SDK, browser, diagnostics and native Agent suites share the manifest's verified data-backend mirror. They check the running image IDs before ingestion and exercise the current backend source against that mirror. Deploy the packaged Linux amd64 CLI and exact release images separately against OceanBase CE and seekdb. Require health, authentication, OTLP ingestion and API readback (including native memory operations), recast persistence, image identity and cleanup checks.
 6. Freeze the exact asset sizes and hashes and both sanitized passed smoke receipts in `candidate-acceptance.json`. When the run includes Personal Edition, qualify both kits and add their receipts to final acceptance. Candidate-only runs stop after acceptance.
 7. During publication, validate candidate provenance and current remote state, tag the five public packages, publish the versioned Release, then download and compare its actual asset bytes before moving rolling aliases. Stable and RC additionally require reviewed notes and protected approval.
 
@@ -140,8 +140,8 @@ Run from a checkout of the candidate source after the workflow reaches the defau
 branch. Set `SOURCE_REF` to a branch or tag at the manifest's `source_sha` and
 `MANIFEST` to that candidate's verified `release-manifest.json` from **Release images**.
 Pass the full manifest. The workflow checks its source SHA against the checkout
-and uses the same pinned source fixtures as formal CI, including the SigNoz
-precision fixture.
+and uses the same pinned images as formal CI, including the verified
+data-backend mirror.
 
 ```bash
 SOURCE_REF=...
@@ -270,7 +270,7 @@ longer confirm its registration, generate a new command from the
 
 The latest published versioned product Release is the default reuse baseline; `reuse_release` selects one explicitly. CI verifies its manifest, checksum and source tag. Unchanged tracked build contexts may retain their image digest and actual original identity; missing metadata or changed inputs trigger a new build. `force_rebuild=true` refreshes builds/base images. Source and deployment test success are never reused.
 
-Source checks run independently of release preparation. Missing SigNoz configuration or registry access blocks artifact production, while source regressions still run. Source-fixture SigNoz v1 readback is not the candidate's native Langfuse v1 readback.
+Release source checks require the candidate image set from the registry verification job. If preparation or registry verification fails, fix that step before rerunning qualification. The packaged deployment smokes separately verify Langfuse v1 readback without source mounts.
 
 If candidate qualification fails, use **Re-run all jobs** to keep CLI, images and checks within one attempt. Preserve the Daily snapshot date and revision. Changed accepted content requires the next revision. Unique candidate image tags can remain after failure.
 

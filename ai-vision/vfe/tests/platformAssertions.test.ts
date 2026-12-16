@@ -2,10 +2,84 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import {
   assertNativeExport,
+  checkTraceListPolls,
   spanIO,
   spanMetadata,
   wireValue,
 } from "./platformAssertions.ts"
+
+const path = "/api/v1/spaces/space-a/signoz/traces/list"
+const query = { keyword: "trace", from: 1000, to: 2000 }
+const preparing = {
+  path,
+  query,
+  status: 503,
+  reply: { code: 3039, data: { reason: "preparing", from: 1000, to: 2000 } },
+}
+const ready = { path, query, status: 200, reply: { code: 0 } }
+
+test("only a later successful read of the same Trace list resolves preparation", () => {
+  assert.deepEqual(checkTraceListPolls([preparing, preparing, ready]), {
+    errors: [],
+    pending: [],
+  })
+  for (const other of [
+    { ...ready, path: path.replace("space-a", "space-b") },
+    { ...ready, query: { ...query, keyword: "different" } },
+    { ...ready, query: { ...query, to: 3000 } },
+  ]) {
+    assert.deepEqual(checkTraceListPolls([ready, preparing, other]).pending, [
+      path,
+    ])
+  }
+})
+
+test("onboarding resumes its server-frozen window in milliseconds", () => {
+  const first = {
+    ...preparing,
+    query: { keyword: "trace", from: new Date(1000).toISOString() },
+  }
+  assert.deepEqual(checkTraceListPolls([first, ready]), {
+    errors: [],
+    pending: [],
+  })
+})
+
+test("numeric timestamps from distinct windows cannot resolve one another", () => {
+  const start = "1797390643847"
+  const end = "1797391090328"
+  const first = {
+    ...preparing,
+    query: { from: start, to: end },
+    reply: {
+      code: 3039,
+      data: { reason: "preparing", from: Number(start), to: Number(end) },
+    },
+  }
+  const other = { ...ready, query: { from: start, to: "1797391091328" } }
+  assert.deepEqual(checkTraceListPolls([first, other]).pending, [path])
+})
+
+test("terminal and malformed list failures survive a later success", () => {
+  for (const failure of [
+    { ...preparing, status: 409, reply: { code: 3040 } },
+    { ...preparing, reply: { code: 3037 } },
+    { ...preparing, reply: { code: 3039, data: { reason: "failed" } } },
+    {
+      ...preparing,
+      reply: {
+        code: 3039,
+        data: { reason: "preparing", from: 1000, to: 3000 },
+      },
+    },
+    { ...preparing, reply: null },
+    { ...ready, reply: { code: 3040 } },
+  ]) {
+    assert.deepEqual(checkTraceListPolls([preparing, failure, ready]).errors, [
+      `${failure.status} ${path}`,
+    ])
+  }
+})
 
 for (const value of [
   0,

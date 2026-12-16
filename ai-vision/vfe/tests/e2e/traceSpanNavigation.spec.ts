@@ -143,11 +143,15 @@ test("content shortcuts locate sources without a list filter and respect local n
     uiText("en-US", "traceContent.indexHidden")
   )
   await expect(panel).toHaveAttribute("data-span-id", "mcp")
+  const detail = page.getByTestId("native-trace-detail")
+  await detail.getByTestId("trace-assistant-open").click()
+  await expect(detail.getByTestId("trace-assistant")).toBeVisible()
   await index
     .getByRole("button", {
       name: uiText("en-US", "nativeSpanFilters.revealSelected"),
     })
     .click()
+  await expect(detail.getByTestId("trace-assistant")).toBeHidden()
   await expect(panel).toHaveAttribute("data-span-id", "report-first")
   await expect(row("report-first")).toBeVisible()
 
@@ -762,10 +766,10 @@ test("nanosecond trace keeps its duration and reveals only the selected collapse
     .click()
   await expect(page.getByText("github.search", { exact: true })).toHaveCount(0)
   await page.getByRole("cell", { name: "github", exact: true }).click()
-  await page
-    .locator('[data-process-focused="true"] [data-process-source="mcp"]')
-    .first()
-    .click()
+  await expect(page.getByTestId("native-span-detail")).toHaveAttribute(
+    "data-span-id",
+    "mcp"
+  )
   const row = page.locator("div.cursor-pointer").filter({
     has: page.getByText("github.search", { exact: true }),
   })
@@ -850,34 +854,6 @@ for (const view of ["Chain", "Timeline"] as const) {
         })
         .click()
 
-      if (source === "MCP") {
-        // A uniquely represented tool opens its execution step first.
-        const processPanel = page.locator('[data-trace-panel="process"]')
-        const target = processPanel.locator('[data-process-focused="true"]')
-        const sourceLink = target.locator('[data-process-source="mcp"]').first()
-        await expect(target).toContainText(sourceName)
-        await expect(target).toBeFocused()
-        await expect(target).toBeInViewport({ ratio: 1 })
-        await expect(search).toHaveValue("Unrelated step 1")
-        await expect(sourceRow).toHaveCount(0)
-        const processScroll = await processPanel.evaluate((el) => el.scrollTop)
-        await sourceLink.click()
-        await expect(page.getByTestId("native-span-detail")).toHaveAttribute(
-          "data-span-id",
-          "mcp"
-        )
-        await page.locator("[data-return-trace]").click()
-        await expect(sourceLink).toBeFocused()
-        await expect(target).toBeInViewport({ ratio: 1 })
-        await expect(search).toHaveValue("Unrelated step 1")
-        await expect
-          .poll(() => processPanel.evaluate((el) => el.scrollTop))
-          .toBe(processScroll)
-        await sourceLink.click()
-      }
-
-      // An unrepresented decision falls back to its recorded call. Neither
-      // route clears the query until the user explicitly reveals that call.
       await expect(page.getByTestId("native-span-detail")).toHaveAttribute(
         "data-span-id",
         source === "decision" ? "route" : "mcp"

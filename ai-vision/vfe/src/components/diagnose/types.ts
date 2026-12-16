@@ -105,7 +105,11 @@ export interface DiagnoserDTO {
 }
 
 export interface JobDTO {
-  trace_run?: { check_name: string | null; started_at: string | null }
+  trace_run?: {
+    check_name: string | null
+    started_at: string | null
+    task_uuid?: string | null
+  }
   uuid: string
   space_uuid: string
   agent_uuid: string

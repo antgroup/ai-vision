@@ -1,8 +1,16 @@
 import { useMemo } from "react"
 import { useTranslation } from "react-i18next"
 
-import { ChartPanel } from "@/components/bizcharts/charts/ChartPanel"
+import {
+  ChartPanel,
+  type ChartPanelProps,
+} from "@/components/bizcharts/charts/ChartPanel"
 import type { TrendPoint } from "../../types"
+
+export type TrendQueryState = Pick<
+  ChartPanelProps,
+  "loading" | "error" | "onRetry"
+>
 
 interface DimensionTrend {
   key: string
@@ -25,14 +33,14 @@ export function L0TrendChart({
   taskUuid,
   onAnchorTask,
   onPointHover,
-  loading,
+  queryState,
 }: {
   trend: TrendPoint[]
   dimensionTrends?: DimensionTrend[]
   taskUuid?: string
   onAnchorTask?: (taskUuid?: string) => void
   onPointHover?: (point: QualityTrendHoverPoint | null) => void
-  loading?: boolean
+  queryState?: TrendQueryState
 }) {
   const { t } = useTranslation()
   const series = useMemo(() => {
@@ -92,7 +100,8 @@ export function L0TrendChart({
       height={176}
       showLegend
       showFooter={false}
-      loading={loading}
+      {...queryState}
+      inlineError
       emptyText={t("diagnose.overview.trendNoTask")}
       valueFormatter={(value) => value.toFixed(2)}
       yAxisFormatter={(value) => String(Math.round(value))}
