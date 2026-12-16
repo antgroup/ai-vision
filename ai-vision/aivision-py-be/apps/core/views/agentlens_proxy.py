@@ -465,12 +465,15 @@ def _forward_patch(
     return success_response(resp.json())
 
 
-def _forward_delete(agentlens_path: str, query_params: dict | None = None):
+def _forward_delete(
+    agentlens_path: str, query_params: dict | None = None, *, body: dict | None = None
+):
     try:
         resp = http_requests.delete(
             _lens_url(agentlens_path),
             headers=_lens_headers(),
             params=query_params or {},
+            json=body,
             timeout=_FORWARD_TIMEOUT,
         )
     except http_requests.RequestException as e:
@@ -1024,6 +1027,8 @@ class DiagnoserListView(QuickGuardedAPIView):
         if not isinstance(request.data, dict):
             return error_response("诊断器配置必须为对象", 4220, status=422)
         body = dict(request.data)
+        body.pop("creator", None)
+        body.pop("modifier", None)
         if space.type == 1 and body.get("type") != "custom":
             return error_response(
                 "个人空间仅支持创建自定义诊断器", 4003, status=403
@@ -1121,24 +1126,46 @@ class DiagnoserDetailView(QuickGuardedAPIView):
         )
         if scope_error is not None:
             return scope_error
-        return _forward_patch(f"/api/v1/diagnoser/{diagnoser_uuid}", request.data)
+        if not isinstance(request.data, dict):
+            return error_response("诊断器配置必须为对象", 4220, status=422)
+        body = dict(request.data)
+        body.pop("creator", None)
+        body.pop("modifier", None)
+        return _forward_patch(f"/api/v1/diagnoser/{diagnoser_uuid}", body)
 
     def delete(self, request, space_id, diagnoser_uuid):
         space, err = _check_space(request, space_id, DIAGNOSIS_MANAGE)
         if err:
             return err
+        unbind_jobs = request.query_params.get("unbind_jobs") == "true"
+        if unbind_jobs:
+            _, err = _check_space(request, space_id, DIAGNOSIS_JOB_MANAGE)
+            if err:
+                return err
         _, scope_error = self._get_diagnoser(
             request, space, space_id, diagnoser_uuid, mutation=True
         )
         if scope_error is not None:
             return scope_error
+        params = {}
+        body = None
+        if unbind_jobs:
+            confirmed = (
+                request.data.get("confirmed_jobs")
+                if isinstance(request.data, dict)
+                else None
+            )
+            if not isinstance(confirmed, dict) or not confirmed:
+                return error_response("请重新确认受影响的诊断任务", 4090, status=409)
+            params = {"unbind_jobs": "true", "modifier": _request_operator(request)}
+            body = {"confirmed_jobs": confirmed}
         _audit_log(
             request,
             space_id=space_id,
             action="diagnoser.delete",
             target=f"diagnoser/{diagnoser_uuid}",
         )
-        return _forward_delete(f"/api/v1/diagnoser/{diagnoser_uuid}")
+        return _forward_delete(f"/api/v1/diagnoser/{diagnoser_uuid}", params, body=body)
 
 
 class ModelConnectionListView(APIView):

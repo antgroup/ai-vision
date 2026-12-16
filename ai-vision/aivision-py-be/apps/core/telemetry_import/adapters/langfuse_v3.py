@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import email.utils
+import hashlib
 import json
 import re
 from dataclasses import replace
@@ -332,6 +333,11 @@ def _advance_page_after_success(
     covered_offset = (page - 1) * current_limit + max(row_count, 0)
     next_page = (covered_offset // next_limit) + 1
     return next_page, covered_offset
+
+
+def _extend_prefix_digest(digest: str, trace_id: str) -> str:
+    """Chain distinct IDs in discovery order, independent of page boundaries."""
+    return hashlib.sha256(digest.encode("ascii") + trace_id.encode("utf-8")).hexdigest()
 
 
 def _get_token_bucket(ctx: AdapterContext) -> _TokenBucket:
@@ -812,114 +818,19 @@ class LangfuseImportAdapter:
             notices=tuple(notices),
         )
 
-    def discover_stage(
+    def _fetch_discovery_page(
         self,
         ctx: AdapterContext,
-        stage_from: datetime,
-        stage_to: datetime,
-        cursor: str | None = None,
-    ) -> DiscoveryPage:
-        """Paginate `GET /api/public/traces` with `[stage_from, stage_to)` dedup."""
-        start_ns = _parse_datetime_ns(stage_from)
-        end_ns = _parse_datetime_ns(stage_to)
-        if start_ns is None or end_ns is None or end_ns <= start_ns:
-            raise ValueError("Invalid stage window: stage_to must be after stage_from")
-
-        sizer = _get_page_sizer(ctx, "discover")
-        page = 1
-        page_start_offset = 0
-        seen_order: list[str] = []
-        seen_ids: set[str] = set()
-        pass_attempt = 0
-        pass_covered = 0
-        pass_expected_total: int | None = None
-        pass_seen_order: list[str] = []
-        pass_seen_ids: set[str] = set()
-        if cursor:
-            try:
-                state = json.loads(cursor)
-                if not isinstance(state, Mapping):
-                    raise ValueError("cursor must be a JSON object")
-                raw_page = state.get("page")
-                raw_limit = state.get("limit")
-                raw_offset = state.get("offset")
-                if (
-                    type(raw_page) is int
-                    and raw_page >= 1
-                    and type(raw_limit) is int
-                    and raw_limit == sizer.limit
-                ):
-                    page = raw_page
-                    page_start_offset = (page - 1) * sizer.limit
-                elif type(raw_offset) is int and raw_offset >= 0:
-                    page_start_offset = raw_offset
-                    page = (page_start_offset // sizer.limit) + 1
-                elif type(raw_page) is int and raw_page >= 1:
-                    prev_limit = max(MIN_PAGE_LIMIT, int(raw_limit or sizer.limit))
-                    page_start_offset = (raw_page - 1) * prev_limit
-                    page = (page_start_offset // sizer.limit) + 1
-                elif "offset" in state or "page" in state:
-                    raise ValueError("invalid cursor page/offset")
-                for tid in state.get("seen", ()):
-                    tid_str = str(tid)
-                    if tid_str not in seen_ids:
-                        seen_ids.add(tid_str)
-                        seen_order.append(tid_str)
-                raw_pass_attempt = state.get("pass_attempt", 0)
-                if type(raw_pass_attempt) is not int or raw_pass_attempt < 0:
-                    raise ValueError("invalid cursor pass_attempt")
-                pass_attempt = raw_pass_attempt
-                raw_pass_covered = state.get("pass_covered", len(seen_ids))
-                if type(raw_pass_covered) is not int or raw_pass_covered < 0:
-                    raise ValueError("invalid cursor pass_covered")
-                pass_covered = raw_pass_covered
-                raw_expected_total = state.get("pass_expected_total")
-                if raw_expected_total is not None:
-                    if type(raw_expected_total) is not int or raw_expected_total < 0:
-                        raise ValueError("invalid cursor pass_expected_total")
-                    pass_expected_total = raw_expected_total
-                if pass_attempt == 0 and "pass_seen" not in state:
-                    pass_seen_ids = set(seen_ids)
-                    pass_seen_order = list(seen_order)
-                else:
-                    for tid in state.get("pass_seen", ()):
-                        tid_str = str(tid)
-                        if tid_str not in pass_seen_ids:
-                            pass_seen_ids.add(tid_str)
-                            pass_seen_order.append(tid_str)
-            except (ValueError, TypeError) as exc:
-                raise ValueError(f"Invalid discovery cursor: {exc}") from exc
-
-        from_iso = _format_iso_utc(stage_from)
-        to_iso = _format_iso_utc(stage_to)
-        stage_key = (from_iso, to_iso)
-        tracking = ctx.state.get("discover_stage_tracking")
-        if (
-            cursor is None
-            or not isinstance(tracking, dict)
-            or tracking.get("stage_key") != stage_key
-        ):
-            tracking = {
-                "stage_key": stage_key,
-                "seen_ids": set(seen_ids),
-                "pass_attempt": pass_attempt,
-                "pass_seen_ids": set(pass_seen_ids),
-            }
-            ctx.state["discover_stage_tracking"] = tracking
-        else:
-            tracking["seen_ids"].update(seen_ids)
-            if tracking.get("pass_attempt") != pass_attempt:
-                tracking["pass_attempt"] = pass_attempt
-                tracking["pass_seen_ids"] = set(pass_seen_ids)
-            else:
-                tracking["pass_seen_ids"].update(pass_seen_ids)
-
-        stage_seen_ids: set[str] = tracking["seen_ids"]
-        stage_pass_seen_ids: set[str] = tracking["pass_seen_ids"]
-
+        stage_key: tuple[str, str],
+        sizer: _AdaptivePageSizer,
+        page: int,
+        page_start_offset: int,
+        *,
+        allow_growth: bool,
+    ) -> tuple[list[Any], Mapping[str, Any], int, int]:
+        from_iso, to_iso = stage_key
         max_retries = int(ctx.source_config.get("max_retries", DEFAULT_MAX_RETRIES))
         max_empty_retries = min(max_retries, 2)
-        max_recovery_passes = min(max_retries, 2)
         timeout_attempts = 0
         empty_page_attempts = 0
 
@@ -990,10 +901,180 @@ class LangfuseImportAdapter:
 
             sizer.on_success(
                 body_len,
-                allow_growth=(pass_attempt == 0 and len(rows) >= current_limit),
+                allow_growth=(allow_growth and len(rows) >= current_limit),
             )
-            break
+            return rows, meta, page, current_limit
 
+    def _restore_discovery_prefix(
+        self,
+        ctx: AdapterContext,
+        stage_key: tuple[str, str],
+        *,
+        count: int,
+        digest: str,
+        stop_offset: int,
+    ) -> set[str]:
+        """Rebuild evicted IDs in one scan bounded by the saved offset."""
+        sizer = _AdaptivePageSizer(initial_limit=_get_page_sizer(ctx, "discover").limit)
+        restored: set[str] = set()
+        actual_digest = ""
+        offset = 0
+        while offset < stop_offset:
+            rows, _, page, limit = self._fetch_discovery_page(
+                ctx, stage_key, sizer, offset // sizer.limit + 1, offset, allow_growth=False
+            )
+            if not rows:
+                break
+            page_start = (page - 1) * limit
+            for row in rows[:stop_offset - page_start]:
+                tid = row.get("id") if isinstance(row, Mapping) else None
+                if not isinstance(tid, str) or not tid or tid in restored:
+                    continue
+                restored.add(tid)
+                actual_digest = _extend_prefix_digest(actual_digest, tid)
+                if len(restored) == count:
+                    if actual_digest != digest:
+                        raise SourceFetchError("Langfuse discovery prefix changed during restore")
+                    return restored
+            offset = page * limit
+        raise SourceFetchError("Langfuse discovery prefix incomplete during restore")
+
+    def discover_stage(
+        self,
+        ctx: AdapterContext,
+        stage_from: datetime,
+        stage_to: datetime,
+        cursor: str | None = None,
+    ) -> DiscoveryPage:
+        """Paginate `GET /api/public/traces` with `[stage_from, stage_to)` dedup."""
+        start_ns = _parse_datetime_ns(stage_from)
+        end_ns = _parse_datetime_ns(stage_to)
+        if start_ns is None or end_ns is None or end_ns <= start_ns:
+            raise ValueError("Invalid stage window: stage_to must be after stage_from")
+
+        sizer = _get_page_sizer(ctx, "discover")
+        page = 1
+        page_start_offset = 0
+        seen_order: list[str] = []
+        seen_ids: set[str] = set()
+        pass_attempt = 0
+        pass_covered = 0
+        pass_id_count = 0
+        prefix_digest = ""
+        pass_expected_total: int | None = None
+        pass_seen_order: list[str] = []
+        pass_seen_ids: set[str] = set()
+        if cursor:
+            try:
+                state = json.loads(cursor)
+                if not isinstance(state, Mapping):
+                    raise ValueError("cursor must be a JSON object")
+                raw_page = state.get("page")
+                raw_limit = state.get("limit")
+                raw_offset = state.get("offset")
+                if (
+                    type(raw_page) is int
+                    and raw_page >= 1
+                    and type(raw_limit) is int
+                    and raw_limit == sizer.limit
+                ):
+                    page = raw_page
+                    page_start_offset = (page - 1) * sizer.limit
+                elif type(raw_offset) is int and raw_offset >= 0:
+                    page_start_offset = raw_offset
+                    page = (page_start_offset // sizer.limit) + 1
+                elif type(raw_page) is int and raw_page >= 1:
+                    prev_limit = max(MIN_PAGE_LIMIT, int(raw_limit or sizer.limit))
+                    page_start_offset = (raw_page - 1) * prev_limit
+                    page = (page_start_offset // sizer.limit) + 1
+                elif "offset" in state or "page" in state:
+                    raise ValueError("invalid cursor page/offset")
+                for tid in state.get("seen", ()):
+                    tid_str = str(tid)
+                    if tid_str not in seen_ids:
+                        seen_ids.add(tid_str)
+                        seen_order.append(tid_str)
+                raw_pass_attempt = state.get("pass_attempt", 0)
+                if type(raw_pass_attempt) is not int or raw_pass_attempt < 0:
+                    raise ValueError("invalid cursor pass_attempt")
+                pass_attempt = raw_pass_attempt
+                raw_pass_covered = state.get("pass_covered", len(seen_ids))
+                if type(raw_pass_covered) is not int or raw_pass_covered < 0:
+                    raise ValueError("invalid cursor pass_covered")
+                pass_covered = raw_pass_covered
+                pass_id_count = state.get("pass_id_count", pass_covered)
+                if type(pass_id_count) is not int or not 0 <= pass_id_count <= pass_covered:
+                    raise ValueError("invalid cursor pass_id_count")
+                prefix_digest = state.get("pass_prefix_digest", "")
+                if not isinstance(prefix_digest, str) or (
+                    prefix_digest and not re.fullmatch(r"[0-9a-f]{64}", prefix_digest)
+                ):
+                    raise ValueError("invalid cursor pass_prefix_digest")
+                raw_expected_total = state.get("pass_expected_total")
+                if raw_expected_total is not None:
+                    if type(raw_expected_total) is not int or raw_expected_total < 0:
+                        raise ValueError("invalid cursor pass_expected_total")
+                    pass_expected_total = raw_expected_total
+                if pass_attempt == 0 and "pass_seen" not in state:
+                    pass_seen_ids = set(seen_ids)
+                    pass_seen_order = list(seen_order)
+                else:
+                    for tid in state.get("pass_seen", ()):
+                        tid_str = str(tid)
+                        if tid_str not in pass_seen_ids:
+                            pass_seen_ids.add(tid_str)
+                            pass_seen_order.append(tid_str)
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f"Invalid discovery cursor: {exc}") from exc
+
+        from_iso = _format_iso_utc(stage_from)
+        to_iso = _format_iso_utc(stage_to)
+        stage_key = (from_iso, to_iso)
+        tracking = ctx.state.get("discover_stage_tracking")
+        if (
+            cursor is None
+            or not isinstance(tracking, dict)
+            or tracking.get("stage_key") != stage_key
+            or tracking.get("next_cursor") != cursor
+        ):
+            # Coverage includes malformed rows without IDs. Only distinct IDs
+            # can be replayed, and a count alone cannot prove their identity.
+            evicted = pass_id_count - len(pass_seen_ids)
+            if evicted > 0:
+                if not prefix_digest:
+                    raise SourceFetchError("Langfuse cursor lacks discovery prefix evidence")
+                restored = self._restore_discovery_prefix(
+                    ctx,
+                    stage_key,
+                    count=evicted,
+                    digest=prefix_digest,
+                    stop_offset=page_start_offset,
+                )
+                pass_seen_ids.update(restored)
+            if len(pass_seen_ids) != pass_id_count:
+                raise SourceFetchError("Langfuse discovery cursor has inconsistent ID coverage")
+            seen_ids.update(pass_seen_ids)
+            tracking = {
+                "stage_key": stage_key,
+                "seen_ids": seen_ids,
+                "pass_attempt": pass_attempt,
+                "pass_seen_ids": pass_seen_ids,
+            }
+            ctx.state["discover_stage_tracking"] = tracking
+        elif tracking["pass_attempt"] != pass_attempt:
+            tracking["pass_attempt"] = pass_attempt
+            tracking["pass_seen_ids"] = pass_seen_ids
+
+        stage_seen_ids: set[str] = tracking["seen_ids"]
+        stage_pass_seen_ids: set[str] = tracking["pass_seen_ids"]
+
+        max_retries = int(ctx.source_config.get("max_retries", DEFAULT_MAX_RETRIES))
+        max_recovery_passes = min(max_retries, 2)
+        rows, meta, page, current_limit = self._fetch_discovery_page(
+            ctx, stage_key, sizer, page, page_start_offset, allow_growth=pass_attempt == 0
+        )
+        total_pages = meta.get("totalPages")
+        total_items = meta.get("totalItems")
         if type(total_items) is int and total_items >= 0:
             pass_expected_total = (
                 total_items
@@ -1058,6 +1139,8 @@ class LangfuseImportAdapter:
         bounded_seen = seen_order[-max_cursor_seen:]
 
         if has_more:
+            for tid in pass_seen_order[:-max_cursor_seen]:
+                prefix_digest = _extend_prefix_digest(prefix_digest, tid)
             cursor_payload: dict[str, Any] = {
                 "offset": next_offset,
                 "page": next_page,
@@ -1065,6 +1148,8 @@ class LangfuseImportAdapter:
                 "seen": bounded_seen,
                 "pass_attempt": pass_attempt,
                 "pass_covered": pass_covered,
+                "pass_id_count": len(stage_pass_seen_ids),
+                "pass_prefix_digest": prefix_digest,
                 "pass_expected_total": pass_expected_total,
             }
             if pass_attempt > 0:
@@ -1107,6 +1192,7 @@ class LangfuseImportAdapter:
             ctx.state.pop("discover_stage_tracking", None)
             next_cursor = None
 
+        tracking["next_cursor"] = next_cursor
         return DiscoveryPage(
             source_trace_ids=tuple(ordered_ids),
             next_cursor=next_cursor,

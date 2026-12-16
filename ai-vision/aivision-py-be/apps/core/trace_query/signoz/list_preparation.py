@@ -11,24 +11,30 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 from apps.core.services.model_pricing import get_space_model_prices
-from ..content import CONTENT_TYPES, FILE_TYPES, parse_content_filter
+from ..content import CONTENT_PARAMS, CONTENT_TYPES, FILE_TYPES, native_trace_content_types, parse_content_filter
 from ..native_query import (FIELDS, NativeTraceWindow, _decode, normalized_agent_params,
                             requests_input_evidence, validate_params, TOTAL_TOKEN_FIELDS)
+from ..semantics.observations import observation_source, timestamp_ns
+from ..semantics.primary_agent_io import has_competing_primary_agents
 from ..types import TraceListQuery, TraceQueryServiceError
-from ..semantics.observations import timestamp_ns
-from .read_model import PATH, fold_scene_equality, projection_context, _validate_summary, valid_preview
+from .partial_summary import CAPACITY_REASONS, partial_candidate, validate_partial
+from .read_model import MODEL_FIELD, PATH, fold_scene_equality, projection_context, _validate_summary, valid_preview
 from .snapshot_window import matches_agent_scope
 
 CONTRACT = 'native-trace-list-prepared-v1'
 MAX_PREPARATION_RANGE_MS = 31 * 24 * 60 * 60 * 1000
 ROW_BYTES = 64 * 1024
+SORT_KEY_BYTES = 2048
+# Rank, two string terminators and a Trace ID of up to 32 hex digits.
+# Each UTF-8 byte takes two bytes in the order-preserving encoding.
+SORT_PREFIX_BYTES = (SORT_KEY_BYTES - 3) // 2 - 32
 CONTENT_BATCH_SIZE = 8
 CONTENT_FIELDS = {'attributes.gen_ai.input.messages', 'attributes.gen_ai.output.messages',
                   'attributes.gen_ai.tool.call.arguments', 'attributes.gen_ai.tool.call.result'}
 SUMMARY_FIELDS = [field for field in FIELDS if field not in CONTENT_FIELDS | {'inputEvidence'}]
 PREPARED_FIELDS = frozenset(SUMMARY_FIELDS) | {
-    'rootObservationId', 'rootSelectionReason', 'missingParentIds', 'resource.attributes.aivision.space.id'}
-MODEL_FIELD = 'attributes.gen_ai.request.model'
+    'rootObservationId', 'rootSelectionReason', 'missingParentIds', 'resource.attributes.aivision.space.id',
+    'root_status', 'root_end_time_unix_nano', 'root_error_marked'}
 _WORKER_ID = uuid.uuid4().hex
 
 
@@ -182,8 +188,16 @@ def query_prepared_list(provider, query):
     if storage_json_size(body['query_spec']) > 64 * 1024:
         raise TraceQueryServiceError('Trace query specification exceeds preparation capacity', 3036)
     try:
-        prepared = client.post(PATH + '/list-prepare', payload=body)
+        # Request the page as part of the ready response. Older stores ignore
+        # the headers and return the original envelope followed by a page GET.
+        prepared = client.post(PATH + '/list-prepare', payload=body, headers={
+            'X-AIVision-Partial-Summaries': '1',
+            'X-AIVision-Prepared-Page': str(params['page']),
+            'X-AIVision-Prepared-Limit': str(params['limit']),
+        })
         _state(prepared, body)
+        if 'data' in prepared:
+            return validate_prepared_page(prepared, query, params, body)
         page = client.get(PATH + '/list-page', params={'space_id': body['space_id'],
             'query_id': prepared['query_id'], 'page': params['page'], 'limit': params['limit']})
     except TraceQueryServiceError as exc:
@@ -246,11 +260,16 @@ def validate_prepared_page(payload, query, params, body):
             or meta['windowTotalItems'] < total or not isinstance(rows, list)
             or len(rows) != max(0, min(limit, total - (page - 1) * limit))):
         invalid('incomplete page')
+    partial, unknown = meta.get('partialItems', 0), meta.get('incompleteItems', 0)
+    if (type(partial) is not int or type(unknown) is not int
+            or not 0 <= unknown <= partial <= meta['windowTotalItems']
+            or total + unknown > meta['windowTotalItems']):
+        invalid('invalid partial counts')
+    visible_partial = 0
     ids = set()
     for row in rows:
         if not isinstance(row, dict) or storage_json_size(row) > ROW_BYTES:
             invalid('summary exceeds row bound')
-        _validate_summary(row, include_content=False)
         identifier = row.get('trace_id')
         if not isinstance(identifier, str) or not identifier or identifier in ids:
             invalid('duplicate or missing Trace')
@@ -258,14 +277,26 @@ def validate_prepared_page(payload, query, params, body):
         if (query.agent_uuid and row.get('resource.attributes.aivision.agent.id') != query.agent_uuid
                 or row.get('resource.attributes.aivision.space.id') != str(query.space.uuid)
                 or type(row.get('sourceRevision')) is not int or row['sourceRevision'] < 1
-                or not valid_preview(row.get('ioPreview'), row.get('rootObservationId'))
                 or CONTENT_FIELDS.intersection(row)):
             invalid('invalid scoped summary or preview')
-        if (type(row.get('span_count')) is not int or row['span_count'] < 1
+        if 'summaryPartial' in row or 'summaryReason' in row:
+            validate_partial(row, body, params)
+            visible_partial += 1
+            continue
+        _validate_summary(row, include_content=False)
+        if (not valid_preview(row.get('ioPreview'), row.get('rootObservationId'))
+                or type(row.get('span_count')) is not int or row['span_count'] < 1
                 or type(row.get('status_code')) is not int or row['status_code'] not in (0, 1, 2)):
             invalid('invalid summary count or status')
+    if visible_partial > partial - unknown or len(rows) - visible_partial > meta['windowTotalItems'] - partial:
+        invalid('partial count differs from page')
     if not isinstance(facets, dict) or set(facets) != {'env', 'scene', 'username', 'tags'}:
         invalid('missing facets')
+    unavailable = meta.get('unavailableFacets', [])
+    if (not isinstance(unavailable, list) or len(unavailable) > len(facets)
+            or any(not isinstance(k, str) or facets.get(k) != [] for k in unavailable)
+            or len(set(unavailable)) != len(unavailable)):
+        invalid('invalid unavailable facets')
     for values in facets.values():
         if not isinstance(values, list):
             invalid('invalid facets')
@@ -278,9 +309,17 @@ def validate_prepared_page(payload, query, params, body):
             seen.add(item['value'])
     # Predicates and ordering were evaluated on complete canonical source by
     # the worker. Replaying them on display previews would change semantics.
-    output = [{**{field: row.get(field) for field in params['fields']}, 'ioPreview': row['ioPreview']} for row in rows]
-    meta = {**meta, 'queryMode': 'prepared_summary', 'ioPreviewComplete': True,
-            'environmentFacetsComplete': True, 'userIdentityFacetsComplete': True,
+    output = []
+    for row in rows:
+        public = {field: row.get(field) for field in params['fields'] if field != 'ioPreview'}
+        if row.get('summaryPartial'):
+            public.update(summaryPartial=True, summaryReason=row['summaryReason'])
+        else:
+            public['ioPreview'] = row['ioPreview']
+        output.append(public)
+    meta = {**meta, 'queryMode': 'prepared_summary', 'complete': not unknown, 'ioPreviewComplete': not partial,
+            'environmentFacetsComplete': not partial and 'env' not in unavailable,
+            'userIdentityFacetsComplete': not partial and 'username' not in unavailable,
             'agent_product': query.agent_product, 'agent_uuid': query.agent_uuid,
             'filters': query.get_param('filters', []), 'timeBoundary': 'fromInclusiveToExclusive'}
     # The storage query spec is proof for this adapter, not public filter state.
@@ -296,8 +335,8 @@ def validate_prepared_page(payload, query, params, body):
     return {'data': output, 'meta': meta, 'facets': facets}
 
 
-def encode_sort_key(window, index, params):
-    """Encode NativeTraceWindow's exact tuple order for binary SQL ordering."""
+def encode_sort_key(window, index, params, *, bounded=False):
+    """Encode tuple order for binary SQL, retaining the ID tie-break on long values."""
     order = params.get('orderBy', params.get('order_by', 'start_time_unix_nano.desc'))
     if not isinstance(order, str):
         raise TraceQueryServiceError('orderBy must be a string', 3027)
@@ -312,9 +351,14 @@ def encode_sort_key(window, index, params):
     rank = missing != (descending and field in TOTAL_TOKEN_FIELDS)
     def invert(data):
         return bytes(byte ^ 255 for byte in data)
-    def string(value):
-        # A byte marker separates embedded NUL from the tuple terminator.
-        return b''.join(bytes((1, byte)) for byte in value.encode('utf-8')) + b'\0'
+    def string(value, *, prefix=False):
+        # Slice before encoding. A source string can be much larger than a key.
+        limit = SORT_PREFIX_BYTES if prefix else SORT_KEY_BYTES // 2
+        data = value[:limit + 1].encode('utf-8')
+        # The continuation marker sorts a long value after its exact prefix.
+        # It cannot collide with a terminator (0) or an embedded byte (1).
+        end = b'\x02' if len(data) > limit else b'\0'
+        return b''.join(bytes((1, byte)) for byte in data[:limit]) + end
     encoded = b''
     if not missing:
         if kind in {'integer', 'nanoseconds'}:
@@ -327,9 +371,9 @@ def encode_sort_key(window, index, params):
             bits = bits ^ ((1 << 64) - 1) if bits >> 63 else bits ^ (1 << 63)
             encoded = bits.to_bytes(8, 'big')
         else:
-            encoded = string(value)
+            encoded = string(value, prefix=bounded)
     result = bytes((int(rank),)) + encoded + string(row['trace_id'])
-    if len(result) > 2048:
+    if len(result) > SORT_KEY_BYTES:
         raise TraceQueryServiceError('Trace sort key exceeds preparation capacity', 3036, reason='sort_key_capacity')
     return (invert(result) if descending else result).hex()
 
@@ -371,18 +415,54 @@ def build_prepared_row(snapshot, job, *, prices):
     agents = (SignozTraceProvider._span_resource(span).get('aivision.agent.id') for span in selected)
     if not matches_agent_scope(job['agent_uuid'], agents):
         return item
-    window = NativeTraceWindow([{'traceId': trace_id, 'spans': selected}], project_id=job['space_id'],
+    # Without a projection, a file-only miss needs no pricing, skill tags,
+    # preview or sort keys. Leave hits and inspection limits to the full path
+    # so ordinary predicates can still exclude a row before media inspection.
+    if job.get('compact_nonmatch') is True and 'allow_sensitive_media' in job:
+        content = parse_content_filter(job['query_spec'])
+        if content.active and FILE_TYPES.issuperset(content.types):
+            if not job['allow_sensitive_media']:
+                return {**item, 'eligible': True}
+            # File matching reads only recorded attributes. Stream all selected
+            # Spans together because separate children can satisfy an AND.
+            observations = ({'attributes': observation_source(span)[1]} for span in selected)
+            try:
+                topics = native_trace_content_types({'observations': observations}, content, allow_media=True)
+            except TraceQueryServiceError as exc:
+                if exc.reason != 'content_inspection_limit':
+                    raise
+            else:
+                if content.matching_types(topics) is None:
+                    return {**item, 'eligible': True}
+    detail = {'traceId': trace_id, 'spans': selected}
+    if len(selected) != len(spans) and has_competing_primary_agents(spans):
+        detail['_sourcePrimaryAgentAmbiguous'] = True
+    window = NativeTraceWindow([detail], project_id=job['space_id'],
                                prices=prices, include_previews=True)
     return _prepared_window_row(window, job, revision)
 
 
-def _prepared_window_row(window, job, revision, *, keyword_match=True):
+class _ConfirmedRowOverflow(TraceQueryServiceError):
+    """Only raised after canonical filtering. Retain bounded evidence, never the source."""
+
+    def __init__(self, sort_key, sources):
+        super().__init__('Trace summary exceeds preparation row capacity', 3036, reason='summary_row_capacity')
+        self.sort_key = sort_key
+        self.sources = sources
+
+
+def _prepared_window_row(window, job, revision, *, keyword_match=True, projected_sources=None):
     trace_id = window.rows[0]['trace_id']
     item = {'trace_id': trace_id, 'source_revision': revision}
     params = {**job['query_spec'], 'agent_uuid': job['agent_uuid']}
     content = parse_content_filter(params)
     allow_media = job['allow_sensitive_media'] if content.active else False
-    matches = keyword_match and bool(window._filtered(params, allow_media=allow_media))
+    predicates = params
+    if projected_sources is not None:
+        # Complete, direction-specific witnesses replace only content matching.
+        # All other predicates and sort keys still use the canonical window.
+        predicates = {key: value for key, value in params.items() if key not in CONTENT_PARAMS}
+    matches = keyword_match and projected_sources != [] and bool(window._filtered(predicates, allow_media=allow_media))
     # Older storage requires a display row even for a proven miss.
     if not matches and job.get('compact_nonmatch') is True:
         return {**item, 'eligible': True, 'matches': False}
@@ -393,18 +473,20 @@ def _prepared_window_row(window, job, revision, *, keyword_match=True):
     row.update(sourceRevision=revision, _traceTags=window.traces[0]['tags'], _sceneValues=scenes)
     _validate_summary(row, include_content=False)
     # Each window contains one Trace. Avoid searching its full IO a second time.
-    facets = {}
-    if matches:
-        if content.active:
-            row['_matchedContentSources'] = window.matched_sources(0, content, allow_media=allow_media)
-            _content_sources(row, content, allow_media)
-        facets = {name: [value['value'] for value in values] for name, values in window.facets({}).items()}
-        if any(len(values) > 1000 or any(len(v.encode()) > 1024 for v in values) for values in facets.values()):
-            raise TraceQueryServiceError('Trace facets exceed preparation capacity', 3036, reason='summary_row_capacity')
     item.update(eligible=True, matches=matches, row=row)
     if matches:
-        item.update(facets=facets, sort_key=encode_sort_key(window, 0, params))
+        if content.active:
+            row['_matchedContentSources'] = (projected_sources if projected_sources is not None
+                                              else window.matched_sources(0, content, allow_media=allow_media))
+            _content_sources(row, content, allow_media)
+        sort_key = encode_sort_key(window, 0, params, bounded=job.get('partial_summaries') is True)
+        facets = {name: [value['value'] for value in values] for name, values in window.facets({}).items()}
+        if any(len(values) > 1000 or any(len(v.encode()) > 1024 for v in values) for values in facets.values()):
+            raise _ConfirmedRowOverflow(sort_key, row.get('_matchedContentSources'))
+        item.update(facets=facets, sort_key=sort_key)
     if storage_json_size(item) > ROW_BYTES:
+        if matches:
+            raise _ConfirmedRowOverflow(sort_key, row.get('_matchedContentSources'))
         raise TraceQueryServiceError('Trace summary exceeds preparation row capacity', 3036, reason='summary_row_capacity')
     return item
 
@@ -416,16 +498,39 @@ def _projected_candidate(candidate, job):
         return None
     if not isinstance(row, dict):
         invalid('invalid reusable projection')
-    single_model = needs_raw_observations(job['query_spec'])
-    if single_model:
-        # A single observation proves its model. A multi-span Trace may carry
-        # another model on a child even if the displayed model differs.
-        filters = job['query_spec'].get('filters')
-        if (type(row.get('span_count')) is not int or row['span_count'] != 1
-                or not isinstance(row.get(MODEL_FIELD), str) or not row[MODEL_FIELD]
-                or not isinstance(filters, list) or needs_raw_observations({
-                    **job['query_spec'], 'filters': [f for f in filters if f['field'] != MODEL_FIELD]})):
+    predicates = job['query_spec']
+    content = parse_content_filter(predicates)
+    sources = None
+    if content.active:
+        # No root-only summary (including a complete root IO) proves a
+        # negative on child Spans. A legacy/mismatched proof needs the source.
+        from .topic_index import select_sources
+        sources = select_sources(row, content, job['allow_sensitive_media'])
+        if sources is None:
             return None
+        predicates = {key: value for key, value in predicates.items() if key not in CONTENT_PARAMS}
+    models = None
+    if needs_raw_observations(predicates):
+        filters = predicates.get('filters')
+        if (type(row.get('span_count')) is not int or row['span_count'] < 1
+                or not isinstance(filters, list) or needs_raw_observations({
+                    **predicates, 'filters': [f for f in filters if f['field'] != MODEL_FIELD]})):
+            return None
+        # A single observation proves every operator. For a multi-Span Trace
+        # the complete set omits nulls and empty names, so only use it for
+        # non-empty equality. Missing evidence must still read the source.
+        display = row.get(MODEL_FIELD)
+        if row['span_count'] == 1 and isinstance(display, str) and display:
+            models = [display]
+        else:
+            from .topic_index import valid_models
+            targets = [f for f in filters if f['field'] == MODEL_FIELD]
+            models = row.get('_observationModelsV1')
+            if (len(targets) != 1 or targets[0].get('op') != '='
+                    or not isinstance(targets[0].get('value'), str) or not targets[0]['value']
+                    or not valid_models(models) or len(models) > row['span_count']
+                    or display not in (None, '') and display not in models):
+                return None
     needs_content = metrics_need_content(job['query_spec'])
     keyword_match = True
     if needs_content:
@@ -458,9 +563,10 @@ def _projected_candidate(candidate, job):
         return {'trace_id': candidate['trace_id'], 'source_revision': candidate['source_revision'],
                 'eligible': False, 'matches': False}
     window = NativeTraceWindow.from_summary_rows([row], include_previews=True)
-    if single_model:
-        window.observation_values[0][MODEL_FIELD] = [row[MODEL_FIELD]]
-    return _prepared_window_row(window, job, candidate['source_revision'], keyword_match=keyword_match)
+    if models is not None:
+        window.observation_values[0][MODEL_FIELD] = models
+    return _prepared_window_row(window, job, candidate['source_revision'], keyword_match=keyword_match,
+                                projected_sources=sources)
 
 
 def _small_content_rows(client, candidates, job, *, prices):
@@ -476,14 +582,19 @@ def _small_content_rows(client, candidates, job, *, prices):
         capacity = min(16 << 20, positive_setting('AIVISION_TRACE_PROJECTION_MAX_BYTES', 192 << 20))
         with query_memory_scope(max_bytes=capacity):
             sources = _snapshot_chunk(client, job['space_id'], identifiers, recover=False)
-            if not sources or any(
-                source.get('supported') is not True
-                or source.get('source_revision') != candidate['source_revision']
-                or source.get('maintenance_generation') != job['maintenance_generation']
-                for candidate, source in zip(candidates, sources, strict=True)
-            ):
+            if not sources:
                 return {}
-            return {source['trace_id']: build_prepared_row(source, job, prices=prices) for source in sources}
+            prepared = {}
+            for candidate, source in zip(candidates, sources, strict=True):
+                # A per-Trace decline has no body. Recover just that Trace
+                # after this small batch has released its admission slot.
+                if source.get('supported') is False:
+                    continue
+                if (source.get('source_revision') != candidate['source_revision']
+                        or source.get('maintenance_generation') != job['maintenance_generation']):
+                    return {}
+                prepared[source['trace_id']] = build_prepared_row(source, job, prices=prices)
+            return prepared
     except TraceQueryServiceError as exc:
         if exc.code not in (3019, 3027, 3035, 3036):
             raise
@@ -494,9 +605,44 @@ def _small_content_rows(client, candidates, job, *, prices):
     return {}
 
 
+def _prepare_candidate(client, candidate, job, prices):
+    """Release raw data and its admission slot before recovering one item."""
+    from .read_model_projection import _bounded_snapshot_chunks
+    confirmed_key = sources = None
+    try:
+        item = _projected_candidate(candidate, job)
+        if item is not None:
+            return item
+        with closing(_bounded_snapshot_chunks(client, job['space_id'], [candidate['trace_id']])) as batches:
+            _, snapshots = next(batches)
+            snapshot = snapshots[0]
+            if snapshot.get('trace_id', candidate['trace_id']) != candidate['trace_id']:
+                invalid('snapshot belongs to another Trace')
+            if snapshot.get('supported') is False:
+                reason = snapshot.get('reason', 'source_unavailable')
+                if reason == 'source_empty_or_too_large':
+                    # Metadata still has to prove the source exists and belongs to this scope.
+                    reason = 'source_span_capacity'
+                code = 3036 if reason in CAPACITY_REASONS or any(
+                    part in reason for part in ('limit', 'budget', 'bounds')) else 3035
+                raise TraceQueryServiceError('Trace preparation source unavailable', code, reason=reason)
+            if (snapshot.get('source_revision') != candidate['source_revision']
+                    or snapshot.get('maintenance_generation') != job['maintenance_generation']):
+                return None
+            return build_prepared_row(snapshot, job, prices=prices)
+    except TraceQueryServiceError as exc:
+        if job.get('partial_summaries') is not True or exc.code != 3036 or exc.reason not in CAPACITY_REASONS:
+            raise
+        reason = exc.reason
+        if isinstance(exc, _ConfirmedRowOverflow):
+            confirmed_key, sources = exc.sort_key, exc.sources
+    snapshots = snapshot = None
+    return partial_candidate(client, candidate, job, reason, encode_sort_key,
+                             confirmed_key=confirmed_key, sources=sources)
+
+
 def process_prepared_list_batch(client, *, space_id, prices, limit=25, worker_id=None):
     """Claim one bounded background batch; raw sources never reach web workers."""
-    from .read_model_projection import _bounded_snapshot_chunks
     if type(limit) is not int or not 1 <= limit <= 25:
         raise ValueError('Preparation limit must be between 1 and 25')
     counts = {'claimed': 0, 'published': 0, 'conflicts': 0, 'failed': 0}
@@ -536,7 +682,7 @@ def process_prepared_list_batch(client, *, space_id, prices, limit=25, worker_id
     pending = []
     prefetched = {}
     for index, candidate in enumerate(job['candidates']):
-        item = snapshot = None
+        item = None
         try:
             if index == 0:
                 spec = dict(job['query_spec'])
@@ -547,27 +693,19 @@ def process_prepared_list_batch(client, *, space_id, prices, limit=25, worker_id
                         invalid('missing content visibility')
                     job = {**job, 'query_spec': spec, 'allow_sensitive_media': allow_media}
                 summary_params(spec)
-            if content_active and index % CONTENT_BATCH_SIZE == 0:
-                prefetched = _small_content_rows(
-                    client, job['candidates'][index:index + CONTENT_BATCH_SIZE], job, prices=prices)
+                filters = spec.get('filters')
+                batch_sources = content_active or (isinstance(filters, list) and any(
+                    f.get('field') == MODEL_FIELD for f in filters))
+            if batch_sources and index % CONTENT_BATCH_SIZE == 0:
+                missing = [item for item in job['candidates'][index:index + CONTENT_BATCH_SIZE]
+                           if item.get('projection') is None]
+                prefetched = _small_content_rows(client, missing, job, prices=prices)
             item = prefetched.pop(candidate['trace_id'], None)
             if item is None:
-                item = _projected_candidate(candidate, job)
+                item = _prepare_candidate(client, candidate, job, prices)
             if item is None:
-                with closing(_bounded_snapshot_chunks(client, str(space_id), [candidate['trace_id']])) as batches:
-                    for _, snapshots in batches:
-                        snapshot = snapshots[0]
-                        if snapshot.get('supported') is False:
-                            reason = snapshot.get('reason', 'source_unavailable')
-                            code = 3036 if any(part in reason for part in ('limit', 'budget', 'bounds')) else 3035
-                            raise TraceQueryServiceError('Trace preparation source unavailable', code, reason=reason)
-                        if (snapshot.get('source_revision') != candidate['source_revision']
-                                or snapshot.get('maintenance_generation') != job['maintenance_generation']):
-                            counts['conflicts'] += 1
-                            return counts
-                        item = build_prepared_row(snapshot, job, prices=prices)
-                        snapshots[0] = None
-                        snapshot = None
+                counts['conflicts'] += 1
+                return counts
             pending.append(item)
         except TraceQueryServiceError as exc:
             if exc.code not in (3027, 3035, 3036, 3019):
@@ -585,7 +723,7 @@ def process_prepared_list_batch(client, *, space_id, prices, limit=25, worker_id
             counts[_failure_publication_outcome(receipt)] += 1
             return counts
         finally:
-            item = snapshot = None
+            item = None
         # Keep at most 25 bounded summaries. Renew the 120 s lease early when
         # large raw sources take time. Never attribute a transport error to a row.
         if index + 1 < counts['claimed'] and time.monotonic() - last_publish < 40:

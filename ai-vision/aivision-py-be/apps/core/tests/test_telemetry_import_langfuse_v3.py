@@ -1825,22 +1825,24 @@ class LangfusePaginationDigestAndSeedRegressionTests(SimpleTestCase):
         limit = 100
         total_pages = 22
 
-        def run_stage(mode: str) -> tuple[list[str], int]:
-            pass_count = [0]
+        def run_stage(mode: str, *, restore: bool) -> list[str]:
+            final_page_reads = 0
 
             def responder(method, path, query, raw_body, idx):
+                nonlocal final_page_reads
                 page = int(query["page"])
                 req_limit = int(query["limit"])
-                if page == 1:
-                    pass_count[0] += 1
                 if page < total_pages:
                     start = (page - 1) * req_limit
                     rows = [
                         _trace_row(f"tr-{i:04d}", ts="2026-11-10T01:05:00.000Z")
                         for i in range(start, start + req_limit)
                     ]
+                    if mode == "changed_prefix" and page == 1 and idx > 1:
+                        rows[0]["id"] = "tr-replaced"
                 else:
-                    if mode == "complete" or (mode == "recovers" and pass_count[0] >= 2):
+                    final_page_reads += 1
+                    if mode == "complete" or (mode == "recovers" and final_page_reads >= 2):
                         rows = [_trace_row("tr-2100", ts="2026-11-10T01:05:00.000Z")]
                     else:
                         # Repeat ID 0 after it has fallen out of cursor["seen"][-2000:]
@@ -1856,12 +1858,9 @@ class LangfusePaginationDigestAndSeedRegressionTests(SimpleTestCase):
                 }
 
             with _ScriptedHttpServer(responder) as server:
-                ctx = _make_scripted_context(
-                    server.base_url,
-                    source_config={"initial_page_limit": limit, "max_retries": 1},
-                )
+                config = {"initial_page_limit": limit, "max_retries": 1}
+                ctx = _make_scripted_context(server.base_url, source_config=config)
                 collected: list[str] = []
-                max_seen_in_cursor = 0
                 cursor: str | None = None
                 while True:
                     res = self.adapter.discover_stage(
@@ -1872,25 +1871,25 @@ class LangfusePaginationDigestAndSeedRegressionTests(SimpleTestCase):
                     if cursor is None:
                         break
                     cursor_state = json.loads(cursor)
-                    max_seen_in_cursor = max(
-                        max_seen_in_cursor, len(cursor_state.get("seen", ()))
-                    )
-                return collected, max_seen_in_cursor
+                    self.assertLessEqual(len(cursor_state["seen"]), 2000)
+                    self.assertLessEqual(len(cursor_state.get("pass_seen", ())), 2000)
+                    if restore and cursor_state["page"] == total_pages:
+                        ctx = _make_scripted_context(server.base_url, source_config=config)
+                        restore = False
+                self.assertEqual(final_page_reads, 1 if mode == "complete" else 2)
+                return collected
 
-        # 1. Persistent repeat of ID 0 on page 22 must surface incomplete fetch
-        with self.assertRaises(SourceFetchError):
-            run_stage("persistent_dup")
+        expected = [f"tr-{i:04d}" for i in range(total_items)]
+        for restore in (False, True):
+            with self.subTest(mode="persistent_dup", restore=restore):
+                with self.assertRaisesRegex(SourceFetchError, "covered 2100 .*totalItems=2101"):
+                    run_stage("persistent_dup", restore=restore)
+            for mode in ("complete", "recovers"):
+                with self.subTest(mode=mode, restore=restore):
+                    self.assertEqual(run_stage(mode, restore=restore), expected)
 
-        # 2. Repeat of ID 0 on pass 1 followed by recovery of ID 2100 on pass 2 succeeds with zero duplicates
-        recovered, max_seen_rec = run_stage("recovers")
-        self.assertEqual(len(recovered), total_items)
-        self.assertEqual(set(recovered), {f"tr-{i:04d}" for i in range(total_items)})
-        self.assertLessEqual(max_seen_rec, 2000)
-
-        # 3. Complete 2,101-row control succeeds cleanly with bounded cursor
-        complete_ids, max_seen_ctrl = run_stage("complete")
-        self.assertEqual(complete_ids, [f"tr-{i:04d}" for i in range(total_items)])
-        self.assertLessEqual(max_seen_ctrl, 2000)
+        with self.assertRaisesRegex(SourceFetchError, "prefix changed"):
+            run_stage("changed_prefix", restore=True)
 
     def test_digest_table_prevents_duplicate_keys_model_params_and_metadata_sentinel_collisions(
         self,

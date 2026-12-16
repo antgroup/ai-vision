@@ -159,7 +159,8 @@ def reported_observation_kinds(attrs, *, fallback_kind=None):
     return resolved_kind, compatibility_kind
 
 
-def project_observation(span, *, project_id, trace_id=None, prices=None):
+def observation_source(span):
+    """Resolve recorded attributes in the same order for projection and filtering."""
     payload = span.get("payload") or {}
     if isinstance(payload, str):
         payload = _json(payload)
@@ -174,18 +175,36 @@ def project_observation(span, *, project_id, trace_id=None, prices=None):
             if key.startswith("attributes.")
         }
     )
-    resource = merged.get("resource") or {}
+    return merged, attrs
+
+
+def span_resource(span):
+    """Read the envelope used for Space and Agent authorization."""
+    resource = span.get("resource") or {}
     resource = (
         dict(resource.get("attributes", resource)) if isinstance(resource, dict) else {}
     )
-    resource.update(merged.get("resource_attributes") or {})
+    resource.update(span.get("resource_attributes") or {})
     resource.update(
         {
             key[len("resource.attributes.") :]: value
-            for key, value in merged.items()
+            for key, value in span.items()
             if key.startswith("resource.attributes.")
         }
     )
+    return resource
+
+
+def project_observation(span, *, project_id, trace_id=None, prices=None):
+    merged, attrs = observation_source(span)
+    resource = span_resource(merged)
+    if span.get("payload"):
+        # A nested payload can supply extra display metadata. It cannot
+        # override either scope stamp when a flattened alias is present.
+        stamps = span_resource(span)
+        for key in ("aivision.space.id", "aivision.agent.id"):
+            if key in stamps:
+                resource[key] = stamps[key]
     start = _first(merged, "start_time_unix_nano", "startTime", "startTimeUnixNano")
     end = _first(merged, "end_time_unix_nano", "endTime", "endTimeUnixNano")
     start_ns, end_ns = timestamp_ns(start), timestamp_ns(end)
@@ -446,6 +465,9 @@ def project_native_trace(detail, *, project_id, prices=None):
     observation predicates and provenance remain inspectable.
     """
     trace = project_trace(detail, project_id=project_id, prices=prices)
+    from .primary_agent_io import apply_primary_agent_io
+
+    apply_primary_agent_io(trace, detail)
     unknown_environments = {
         span.get("span_id") for span in detail.get("spans", [])
         if span.get("outline_environment_evidence") != "complete"
