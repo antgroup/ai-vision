@@ -5800,8 +5800,10 @@
   "traceRecords": {
     "shown": "已展示 {{shown}} / 共 {{total}} 条",
     "more": "再展示 {{count}} 条",
+    "moreEarlier": "加载更早的 {{count}} 条",
     "all": "查看全部",
     "collapse": "收起至前 5 条",
+    "collapseWindow": "显示 5 条",
     "onlyErrors": "仅异常",
     "matching": "匹配 {{count}} 条调用",
     "chronological": "按时间顺序",

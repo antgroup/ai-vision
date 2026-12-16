@@ -131,7 +131,11 @@ import {
   type UserInputMessage,
 } from "@/components/traces/shared/traceUserInput"
 import { TraceProcessView } from "./TraceProcessView"
-import { buildTraceProcess, type TraceProcessSource } from "./traceProcess"
+import {
+  buildTraceProcess,
+  resolveRecordedOutput,
+  type TraceProcessSource,
+} from "./traceProcess"
 import {
   findProcessEntry,
   type TraceProcessLocation,
@@ -1242,6 +1246,18 @@ export function NativeTraceDetail({
     (focusedContentField
       ? (contentSource?.direction ?? loadedFocusedSource?.direction)
       : undefined)
+  const previewOutput =
+    selectedIO === "output" && !contentSource && selectedSpanId
+      ? spanById.get(selectedSpanId)
+      : undefined
+  const outputKey = useMemo(
+    () =>
+      previewOutput
+        ? resolveRecordedOutput(previewOutput, traceDetail?.semantics?.output)
+            .outputKey
+        : undefined,
+    [previewOutput, traceDetail?.semantics?.output]
+  )
   const traceContentBadges = useMemo(() => {
     const badges = new Map(contentIndex.listBadges)
     if (contentSource && focusedContentSpanId) {
@@ -1663,9 +1679,19 @@ export function NativeTraceDetail({
                 onDirectSpanLoaded={outline ? onDirectSpanLoaded : undefined}
                 rootSpan={selectedSpanId === rootSpan?.span_id}
                 focusIO={focusedIO}
-                focusIOAttributeKey={focusedContentField}
+                focusIOAttributeKey={outputKey ?? focusedContentField}
                 focusIORequest={
-                  focusedContentSpanId ? contentFocusRequest : undefined
+                  focusedContentSpanId || focusedIO
+                    ? contentFocusRequest
+                    : undefined
+                }
+                focusOutput={
+                  selectedIO === "output" &&
+                  !contentSource &&
+                  selectedSpanId !== null &&
+                  selectedSpanId === outputSourceSpanId
+                    ? (traceDetail?.semantics?.output ?? null)
+                    : undefined
                 }
                 labsApi={labsEnabled}
                 traceSpans={spans}
@@ -1790,9 +1816,11 @@ export function NativeTraceDetail({
                   false
                 )
               }
-              onViewOutput={(value, spanId) =>
-                openProcess({ spanId, field: "output" }, value)
-              }
+              onViewOutput={(spanId) => {
+                selectVisibleSpan(spanId)
+                setSelectedIO("output")
+                setContentFocusRequest((request) => request + 1)
+              }}
               onViewProcess={() => openProcess()}
               onViewCompactionSource={(source) => {
                 selectVisibleSpan(source.spanId)
@@ -2653,9 +2681,7 @@ export function NativeTraceDetail({
                         tokenDefault={tokenDefault}
                         costCurrency={
                           pricingCurrency.format("0").currency as
-                            | "USD"
-                            | "CNY"
-                            | "JPY"
+                            "USD" | "CNY" | "JPY"
                         }
                         costRates={pricingCurrency.exchangeRates?.rates}
                         costRateDate={pricingCurrency.exchangeRates?.rateDate}
@@ -2953,7 +2979,7 @@ function TracePreview({
     source: UserInputSource,
     message: UserInputMessage
   ) => boolean
-  onViewOutput?: (value: unknown, sourceSpanId: string) => void
+  onViewOutput?: (sourceSpanId: string) => void
   onViewProcess?: () => void
   onViewCompactionSource?: (source: ContextCompactionSource) => void
 }) {
@@ -3104,7 +3130,7 @@ function TracePreview({
               title={t("nativeSpanUsage.output")}
               onViewSource={
                 onViewOutput && outputSourceSpanId
-                  ? () => onViewOutput(outputData, outputSourceSpanId!)
+                  ? () => onViewOutput(outputSourceSpanId!)
                   : undefined
               }
             />

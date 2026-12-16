@@ -38,6 +38,7 @@ import { PowerContextMemoryContent } from "./PowerContextMemoryContent"
 import { parsePowerContextContent } from "./powerContextContent"
 import {
   contentPreview,
+  findAssistantOutputMessage,
   isStructuredTraceValue,
   messageContent,
   messageRole,
@@ -176,13 +177,22 @@ function Message({
     disclosure.open ||
     (focusRequest !== undefined && disclosure.focusRequest !== focusRequest)
   const disclosureRef = useRef<HTMLButtonElement>(null)
-  const restoreDisclosureFocus = useRef(focusOnMount)
+  const cardRef = useRef<HTMLDivElement>(null)
+  const revealOnMount = useRef(focusOnMount)
+  const restoreManualFocus = useRef(false)
   useLayoutEffect(() => {
-    if (restoreDisclosureFocus.current || focusRequest !== undefined) {
-      disclosureRef.current?.focus({ preventScroll: true })
-      restoreDisclosureFocus.current = false
-    }
-  }, [expanded, focusRequest])
+    const target = disclosureRef.current ?? cardRef.current
+    if (!target) return
+    const reveal =
+      revealOnMount.current ||
+      (focusRequest !== undefined && disclosure.focusRequest !== focusRequest)
+    if (!reveal && !restoreManualFocus.current && focusRequest === undefined)
+      return
+    target.focus({ preventScroll: true })
+    if (reveal) target.scrollIntoView?.({ block: "start", inline: "nearest" })
+    revealOnMount.current = false
+    restoreManualFocus.current = false
+  }, [disclosure.focusRequest, expanded, focusRequest])
   const role = messageRole(message.value)
   const memory =
     active && role === "system"
@@ -209,6 +219,7 @@ function Message({
       )}
     </>
   )
+  const cardFocusable = !heading && (focusOnMount || focusRequest !== undefined)
   const header = (controls: ReactNode = null) => (
     <div
       data-message-header
@@ -219,6 +230,9 @@ function Message({
           <button
             type="button"
             data-message-disclosure
+            data-message-focus-target={
+              focusOnMount || focusRequest !== undefined ? true : undefined
+            }
             ref={disclosureRef}
             aria-expanded={expanded}
             aria-controls={contentId}
@@ -227,7 +241,7 @@ function Message({
               { direction: heading }
             )}
             onClick={() => {
-              restoreDisclosureFocus.current = true
+              restoreManualFocus.current = true
               setDisclosure({ open: !expanded, focusRequest })
               setFullMessage(false)
             }}
@@ -285,7 +299,10 @@ function Message({
   return (
     <>
       <div
-        className="min-w-0 overflow-hidden rounded-lg border border-border bg-[var(--color-bg-page)]"
+        ref={cardRef}
+        tabIndex={cardFocusable ? -1 : undefined}
+        data-message-focus-target={cardFocusable ? true : undefined}
+        className={`min-w-0 overflow-hidden rounded-lg border border-border bg-[var(--color-bg-page)]${cardFocusable ? "focus:outline-2 focus:outline-offset-2 focus:outline-ring" : ""}`}
         data-content-message-index={message.index}
       >
         {expanded ? (
@@ -336,19 +353,53 @@ function History({
   messages,
   label,
   sort,
+  focusMessageIndex,
 }: {
   messages: ContentMessage[]
   label: string
   sort?: { newestFirst: boolean; toggle: () => void }
+  focusMessageIndex?: number
 }) {
   const { t } = useTranslation()
-  const [expanded, setExpanded] = useState(false)
-  const [visible, setVisible] = useState(5)
+  const ordered = useMemo(
+    () => (sort?.newestFirst ? [...messages].reverse() : messages),
+    [messages, sort?.newestFirst]
+  )
+  const focusPosition =
+    focusMessageIndex === undefined
+      ? -1
+      : ordered.findIndex((message) => message.index === focusMessageIndex)
+  const initialWindow = () => {
+    const size = Math.min(5, ordered.length)
+    if (size === 0) return { start: 0, end: 0 }
+    if (focusPosition < 0) return { start: 0, end: size }
+    const start = Math.max(
+      0,
+      Math.min(
+        focusPosition - Math.floor((size - 1) / 2),
+        ordered.length - size
+      )
+    )
+    return { start, end: start + size }
+  }
+  const [expanded, setExpanded] = useState(focusPosition >= 0)
+  const [range, setRange] = useState(initialWindow)
   if (!messages.length) return null
+  const shown = range.end - range.start
+  const loadMore = () =>
+    setRange((current) =>
+      current.start > 0
+        ? { start: Math.max(0, current.start - 5), end: current.end }
+        : {
+            start: 0,
+            end: Math.min(ordered.length, current.end + 5),
+          }
+    )
   return (
     <details
       className="rounded-md border border-border bg-muted/20 p-3 text-xs"
       data-content-history
+      open={expanded}
       onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
       <summary className="cursor-pointer rounded-sm font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
@@ -371,18 +422,29 @@ function History({
               )}
             </Button>
           )}
-          {(sort?.newestFirst
-            ? messages.slice(-visible).reverse()
-            : messages.slice(0, visible)
-          ).map((message) => (
-            <Message key={message.index} message={message} />
+          {ordered.slice(range.start, range.end).map((message) => (
+            <Message
+              key={message.index}
+              message={message}
+              focusOnMount={message.index === focusMessageIndex}
+            />
           ))}
           <TraceRecordControls
-            shown={Math.min(visible, messages.length)}
-            total={messages.length}
-            onMore={() => setVisible((value) => value + 5)}
-            onAll={() => setVisible(messages.length)}
-            onCollapse={() => setVisible(5)}
+            shown={shown}
+            total={ordered.length}
+            onMore={loadMore}
+            onAll={() => setRange({ start: 0, end: ordered.length })}
+            onCollapse={() => setRange(initialWindow())}
+            moreLabel={
+              range.start > 0
+                ? t("traceRecords.moreEarlier", {
+                    count: Math.min(5, range.start),
+                  })
+                : undefined
+            }
+            collapseLabel={
+              focusPosition >= 0 ? t("traceRecords.collapseWindow") : undefined
+            }
           />
         </div>
       )}
@@ -590,6 +652,7 @@ export function SpanContentEnhancement({
   argumentNote,
   focusIO,
   focusRequest,
+  focusOutput,
 }: {
   model: SpanContentModel
   embedded?: boolean
@@ -598,6 +661,7 @@ export function SpanContentEnhancement({
   argumentNote?: ReactNode
   focusIO?: "input" | "output"
   focusRequest?: number
+  focusOutput?: unknown
 }) {
   const { t } = useTranslation()
   const active = useContext(TraceEnhancedVisibility) !== false
@@ -619,6 +683,18 @@ export function SpanContentEnhancement({
         )
       : []
   const hasChanges = model.kind === "tool" && model.changes.length > 0
+  const focusOutputMessage = useMemo(() => {
+    if (model.kind !== "conversation" || focusIO !== "output") return
+    const messages = [
+      ...model.outputHistory,
+      ...(model.latestOutput ? [model.latestOutput] : []),
+    ].sort((left, right) => left.index - right.index)
+    return findAssistantOutputMessage(messages, focusOutput)
+  }, [focusIO, focusOutput, model])
+  const focusMessageInHistory =
+    model.kind === "conversation" &&
+    focusOutputMessage !== undefined &&
+    model.latestOutput?.index !== focusOutputMessage.index
   const content = (
     <>
       {model.kind === "conversation" ? (
@@ -663,14 +739,24 @@ export function SpanContentEnhancement({
               <Message
                 message={model.latestOutput}
                 initiallyExpanded
-                focusOnMount={focusIO === "output"}
-                focusRequest={focusIO === "output" ? focusRequest : undefined}
+                focusOnMount={focusIO === "output" && !focusMessageInHistory}
+                focusRequest={
+                  focusIO === "output" && !focusMessageInHistory
+                    ? focusRequest
+                    : undefined
+                }
                 heading={t("nativeSpanUsage.output")}
                 description={t("spanContent.latestOutput")}
               >
                 {model.outputHistory.length > 0 && (
                   <History
+                    key={`${focusMessageInHistory ? focusOutputMessage?.index : "latest"}-${focusRequest ?? "idle"}`}
                     messages={model.outputHistory}
+                    focusMessageIndex={
+                      focusMessageInHistory
+                        ? focusOutputMessage?.index
+                        : undefined
+                    }
                     label={t("spanContent.outputHistory", {
                       count: model.outputHistory.length,
                     })}

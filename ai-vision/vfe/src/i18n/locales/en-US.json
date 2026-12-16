@@ -5813,8 +5813,10 @@
   "traceRecords": {
     "shown": "Showing {{shown}} of {{total}}",
     "more": "Load {{count}} more",
+    "moreEarlier": "Load {{count}} earlier",
     "all": "Show all",
     "collapse": "Show first 5",
+    "collapseWindow": "Show 5 records",
     "onlyErrors": "Exceptions only",
     "matching": "{{count}} matching calls",
     "chronological": "Chronological order",
