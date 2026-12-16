@@ -205,11 +205,31 @@ test("direct output source navigation focuses the preview assistant reply", asyn
   await expect(page.locator("[data-trace-overview-output]")).toContainText(
     answer
   )
+  const search = page.getByPlaceholder("Search span name, ID, or scene...")
+  const activeFilter = page.getByRole("button", {
+    name: label("nativeSpanFilters.removeCondition").replace(
+      "{{label}}",
+      label("nativeSpanFilters.errors")
+    ),
+    exact: true,
+  })
+  await search.fill("Primary agent")
+  await page
+    .getByRole("button", {
+      name: label("nativeSpanFilters.errors"),
+      exact: true,
+    })
+    .click()
+  await expect(search).toHaveValue("Primary agent")
+  await expect(activeFilter).toBeVisible()
   const source = page.locator("[data-overview-output-source]")
   await source.focus()
   await page.keyboard.press("Enter")
   const panel = page.getByTestId("native-span-detail")
   await expect(panel).toHaveAttribute("data-span-id", "primary-agent")
+  await expect(search).toHaveValue("Primary agent")
+  await expect(activeFilter).toBeVisible()
+  await expect(page.getByTestId("filtered-selection-notice")).toBeVisible()
   const outputSection = panel.locator(".trace-output")
   const latest = outputSection.locator('[data-content-message-index="1"]')
   const history = outputSection.locator("[data-content-history]")
@@ -225,13 +245,19 @@ test("direct output source navigation focuses the preview assistant reply", asyn
   await expect(reply).toBeInViewport({ ratio: 1 })
   await page.getByRole("button", { name: "Back to trace" }).press("Enter")
   await expect(source).toBeFocused()
+  await expect(search).toHaveValue("Primary agent")
+  await expect(activeFilter).toBeVisible()
   await source.click()
   await expect(panel).toHaveAttribute("data-span-id", "primary-agent")
+  await expect(search).toHaveValue("Primary agent")
+  await expect(activeFilter).toBeVisible()
   await expect(history).toHaveJSProperty("open", true)
   await expect(reply).toBeFocused()
   await expect(reply).toBeInViewport({ ratio: 1 })
   await page.getByRole("button", { name: "Back to trace" }).click()
   await expect(source).toBeFocused()
+  await expect(search).toHaveValue("Primary agent")
+  await expect(activeFilter).toBeVisible()
   expect(unexpected).toEqual([])
 })
 

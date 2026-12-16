@@ -1192,8 +1192,6 @@ export function NativeTraceDetail({
   const revealSpan = useCallback(
     (spanId: string) => {
       if (!spanById.has(spanId)) return
-      if (!selectedSpanId && document.activeElement instanceof HTMLElement)
-        returnFocus.current = document.activeElement
       setSelectedIO(undefined)
       setSelectedEventSource(null)
       handleSearchChange("")
@@ -1204,7 +1202,7 @@ export function NativeTraceDetail({
       setSelectedSpanId(spanId)
       setCallListOpen(false)
     },
-    [spanById, selectedSpanId, handleSearchChange, visibleSpanIds]
+    [spanById, handleSearchChange, visibleSpanIds]
   )
 
   const selectVisibleSpan = useCallback(
@@ -1808,7 +1806,7 @@ export function NativeTraceDetail({
               onSelectSpan={selectVisibleSpan}
               onViewMessage={openProcessMessage}
               onViewOutput={(spanId) => {
-                revealSpan(spanId)
+                selectVisibleSpan(spanId)
                 setSelectedIO("output")
                 setContentFocusRequest((request) => request + 1)
               }}
