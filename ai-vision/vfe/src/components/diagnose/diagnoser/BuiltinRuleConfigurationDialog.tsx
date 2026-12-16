@@ -13,11 +13,10 @@ import {
 } from "@/components/ui/dialog"
 import { DialogContent } from "@/components/dialogs/DialogContent"
 import { builtinRuleThreshold } from "../builtinDiagnoserPolicy"
-import { copyBuiltinDiagnoser, updateDiagnoser } from "../diagnoserApi"
+import { updateDiagnoser } from "../diagnoserApi"
 import type { DiagnoserDTO } from "../types"
 
 interface BuiltinRuleConfigurationDialogProps {
-  mode: "copy" | "configure"
   target: DiagnoserDTO
   displayName: string
   onClose: () => void
@@ -25,7 +24,6 @@ interface BuiltinRuleConfigurationDialogProps {
 }
 
 export function BuiltinRuleConfigurationDialog({
-  mode,
   target,
   displayName,
   onClose,
@@ -33,7 +31,6 @@ export function BuiltinRuleConfigurationDialog({
 }: BuiltinRuleConfigurationDialogProps) {
   const { t } = useTranslation()
   const fieldId = useId()
-  const isCopyAction = mode === "copy"
   const isCustom = target.type === "custom"
   const threshold = builtinRuleThreshold(target.spec.executor)
   const storedValue = threshold ? target.spec[threshold.key] : undefined
@@ -45,13 +42,7 @@ export function BuiltinRuleConfigurationDialog({
             : storedValue
         )
       : ""
-  const [name, setName] = useState(() =>
-    isCopyAction
-      ? t("diagnose.diagnoser.ruleManagement.copyName", {
-          name: displayName,
-        }).slice(0, 128)
-      : target.name
-  )
+  const [name, setName] = useState(target.name)
   const [description, setDescription] = useState(target.description)
   const [value, setValue] = useState(initialValue)
   const nameChanged = isCustom && name.trim() !== target.name
@@ -65,22 +56,12 @@ export function BuiltinRuleConfigurationDialog({
       numericValue < 0 ||
       (threshold?.maximum !== undefined && numericValue > threshold.maximum))
   const title = t(
-    isCopyAction
-      ? "diagnose.diagnoser.ruleManagement.copy"
-      : isCustom
-        ? "diagnose.diagnoser.editConfig"
-        : "diagnose.diagnoser.ruleManagement.editThreshold"
+    isCustom
+      ? "diagnose.diagnoser.editConfig"
+      : "diagnose.diagnoser.ruleManagement.editThreshold"
   )
   const mutation = useMutation({
     mutationFn: () => {
-      if (isCopyAction) {
-        return copyBuiltinDiagnoser(
-          target.space_uuid,
-          target.agent_uuid,
-          target.uuid,
-          name.trim()
-        )
-      }
       return updateDiagnoser(
         target.space_uuid,
         target.uuid,
@@ -104,8 +85,8 @@ export function BuiltinRuleConfigurationDialog({
   const disabled =
     mutation.isPending ||
     !name.trim() ||
-    (!isCopyAction &&
-      (invalidValue || (!nameChanged && !descriptionChanged && !valueChanged)))
+    invalidValue ||
+    (!nameChanged && !descriptionChanged && !valueChanged)
 
   return (
     <Dialog
@@ -115,11 +96,7 @@ export function BuiltinRuleConfigurationDialog({
       <DialogContent size="form">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>
-            {isCopyAction
-              ? t("diagnose.diagnoser.ruleManagement.copyDescription")
-              : displayName}
-          </DialogDescription>
+          <DialogDescription>{displayName}</DialogDescription>
         </DialogHeader>
         <form
           className="flex flex-col gap-4"
@@ -128,7 +105,7 @@ export function BuiltinRuleConfigurationDialog({
             if (!disabled) mutation.mutate(undefined, { onSuccess: onSaved })
           }}
         >
-          {(isCopyAction || isCustom) && (
+          {isCustom && (
             <div className="grid gap-2">
               <label
                 className="text-sm font-medium"
@@ -146,7 +123,7 @@ export function BuiltinRuleConfigurationDialog({
               />
             </div>
           )}
-          {!isCopyAction && isCustom && (
+          {isCustom && (
             <div className="grid gap-2">
               <label
                 className="text-sm font-medium"
@@ -162,7 +139,7 @@ export function BuiltinRuleConfigurationDialog({
               />
             </div>
           )}
-          {!isCopyAction && threshold && (
+          {threshold && (
             <div className="grid gap-2">
               <label
                 className="text-sm font-medium"
@@ -225,9 +202,7 @@ export function BuiltinRuleConfigurationDialog({
             <Button type="submit" disabled={disabled}>
               {mutation.isPending
                 ? t("diagnose.diagnoser.ruleManagement.saving")
-                : isCopyAction
-                  ? title
-                  : t("common.save")}
+                : t("common.save")}
             </Button>
           </DialogFooter>
         </form>

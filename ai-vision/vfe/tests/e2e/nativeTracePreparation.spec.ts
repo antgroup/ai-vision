@@ -411,7 +411,7 @@ for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
 for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
   test(`content inspection stops without partial matches and preserves unrelated filters on recovery (${language})`, async ({
     page,
-  }) => {
+  }, testInfo) => {
     await page.setViewportSize({ width: 390, height: 1050 })
     const { state, requests, rows, label, url, ioRequests, detailRequests } =
       await preparationPage(page, language, {
@@ -464,6 +464,10 @@ for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
         await control.evaluate((node) => node.scrollWidth <= node.clientWidth)
       ).toBe(true)
     }
+    await page.screenshot({
+      path: testInfo.outputPath(`content-inspection-limit-${language}.png`),
+      animations: "disabled",
+    })
     state.code = 0
     await clearContent.click()
     await expect(rows).toHaveCount(20)
@@ -482,6 +486,10 @@ for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
     })
     expect(ioRequests).toEqual([])
     expect(detailRequests).toEqual([])
+    await page.screenshot({
+      path: testInfo.outputPath(`content-inspection-recovered-${language}.png`),
+      animations: "disabled",
+    })
   })
 }
 

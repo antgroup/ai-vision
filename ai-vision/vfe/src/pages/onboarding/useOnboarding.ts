@@ -19,6 +19,7 @@ import { useSpace } from "@/contexts/SpaceContext"
 import { api, ApiBusinessError, throwOnApiError } from "@/lib/api"
 import { fetchNativeTraceDetail } from "@/components/traces-otel/api"
 import { useFirstTraceQuery } from "@/agents/shared/hooks/useFirstTraceQuery"
+import { computeTraceSpansTimeWindow } from "@/agents/traces/sofaTraceTime"
 
 import {
   buildTraceVerificationReport,
@@ -504,6 +505,7 @@ export function useOnboardingTraceVerification({
     key: string
     status: "pending" | "verified" | "error"
     report?: TraceVerificationReport
+    traceWindow?: { from: string; to: string } | null
     markError?: boolean
   } | null>(null)
   const spaceId = currentSpace?.id ?? ""
@@ -610,6 +612,7 @@ export function useOnboardingTraceVerification({
         response.data,
         expectedSpanCount(expectedCount)
       )
+      const traceWindow = computeTraceSpansTimeWindow(response.data.spans)
       if (
         outlineRead &&
         (response.data.view === "preview" || report.readState !== "complete")
@@ -628,10 +631,17 @@ export function useOnboardingTraceVerification({
         })
       } catch {
         if (stillCurrent())
-          setAttempt({ key, status: "verified", report, markError: true })
+          setAttempt({
+            key,
+            status: "verified",
+            report,
+            traceWindow,
+            markError: true,
+          })
         return
       }
-      if (stillCurrent()) setAttempt({ key, status: "verified", report })
+      if (stillCurrent())
+        setAttempt({ key, status: "verified", report, traceWindow })
       if (frameworkUpdate !== undefined) onFrameworkSaved?.(frameworkUpdate)
       void refreshAgents({ silent: true })
     } catch {
@@ -647,6 +657,10 @@ export function useOnboardingTraceVerification({
       expectedCount.trim() && expectedSpanCount(expectedCount) === null
     ),
     report: attempt?.key === key ? (attempt.report ?? null) : null,
+    traceWindow:
+      attempt?.key === key && attempt.status === "verified"
+        ? (attempt.traceWindow ?? null)
+        : null,
     markError: attempt?.key === key && attempt.markError === true,
     valid,
     verify,

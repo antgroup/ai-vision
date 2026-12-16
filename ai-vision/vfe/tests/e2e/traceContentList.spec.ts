@@ -102,7 +102,7 @@ async function prepareContentList(page: Page, source: "signoz" | "langfuse") {
 for (const source of ["signoz", "langfuse"] as const) {
   test(`${source} list filters by trace content and restores selection from its URL`, async ({
     page,
-  }) => {
+  }, testInfo) => {
     await page.setViewportSize({
       width: source === "signoz" ? 390 : 1440,
       height: 900,
@@ -130,6 +130,10 @@ for (const source of ["signoz", "langfuse"] as const) {
     })
     await more.click()
     await expect(content).toHaveAttribute("aria-expanded", "false")
+    await page.screenshot({
+      path: testInfo.outputPath("more-filters.png"),
+      animations: "disabled",
+    })
     await content.press("Enter")
     await expect(content).toHaveAttribute("aria-expanded", "true")
     await expect(page.getByRole("dialog")).toHaveCount(1)
@@ -176,6 +180,9 @@ for (const source of ["signoz", "langfuse"] as const) {
     expect((pickerBox?.y ?? 0) + (pickerBox?.height ?? 0)).toBeLessThanOrEqual(
       900
     )
+    await page.screenshot({
+      path: testInfo.outputPath("content-filter-menu.png"),
+    })
     await page.keyboard.press("Escape")
     await expect(more).toBeFocused()
 
@@ -184,6 +191,10 @@ for (const source of ["signoz", "langfuse"] as const) {
       toolRow.getByRole("button", { name: /Matching content.*MCP/ })
     ).toBeVisible()
     await expect.poll(rowHeight).toBe(baselineHeight)
+    await page.screenshot({
+      path: testInfo.outputPath("content-filter-results.png"),
+      animations: "disabled",
+    })
     await page.reload()
     await expect(toolRow).toBeVisible()
     await expect
@@ -267,7 +278,7 @@ for (const source of ["signoz", "langfuse"] as const) {
   for (const condition of conditions) {
     test(`${source} toolbar exposes and individually removes ${condition.types} ${condition.mode} ${condition.direction}`, async ({
       page,
-    }) => {
+    }, testInfo) => {
       const width = source === "signoz" ? 375 : 1440
       await page.setViewportSize({ width, height: 900 })
       const requests = await prepareContentList(page, source)
@@ -365,6 +376,10 @@ for (const source of ["signoz", "langfuse"] as const) {
       const selectedBox = await selected.boundingBox()
       expect(selectedBox?.x).toBeGreaterThanOrEqual(0)
       expect(selectedBox!.x + selectedBox!.width).toBeLessThanOrEqual(width)
+      await page.screenshot({
+        path: testInfo.outputPath("applied-content-conditions.png"),
+        animations: "disabled",
+      })
 
       const [removed, remaining] = condition.topics
       await selected
@@ -399,6 +414,10 @@ for (const source of ["signoz", "langfuse"] as const) {
       await expect(edit).toHaveText(new RegExp("Content:\\s*" + modeLabel))
       await expect(selected.getByText(remaining, { exact: true })).toBeVisible()
       await assertQuery(remainingType, undefined, condition.mode)
+      await page.screenshot({
+        path: testInfo.outputPath("remaining-content-condition.png"),
+        animations: "disabled",
+      })
 
       await selected
         .getByRole("button", { name: clearFilterLabel(remaining), exact: true })

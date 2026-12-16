@@ -7,7 +7,7 @@ import { mcpPage, prepare, trace, uiText } from "./traceLabs.fixtures"
 
 test("a filtered large outline locates body-only PDF evidence without preloading spans", async ({
   page,
-}) => {
+}, testInfo) => {
   const language = "en-US"
   const traceId = "0123456789abcdef0123456789abcdef"
   const endpoint = `/api/v1/spaces/space-a/signoz/trace/${traceId}`
@@ -207,6 +207,9 @@ test("a filtered large outline locates body-only PDF evidence without preloading
   ])
   expect(spanReads).toHaveLength(0)
   expect(listReads).toBe(3)
+  await page.screenshot({
+    path: testInfo.outputPath("outlined-pdf-shortcut-restored-from-url.png"),
+  })
   await pdf.click()
   await expect(drawer).toHaveAttribute("data-guide-selected", report.span_id)
   await expect(drawer.getByText("body-only.pdf", { exact: true })).toBeVisible()

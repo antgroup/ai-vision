@@ -195,7 +195,7 @@ test("Langfuse capped totals qualify the count and keep known pages reachable", 
 
 test("Langfuse shows a capacity error after one content request", async ({
   page,
-}) => {
+}, testInfo) => {
   await prepare(page)
   await mockLangfusePages(page, "later-matches")
   let contentRequests = 0
@@ -220,4 +220,5 @@ test("Langfuse shows a capacity error after one content request", async ({
       exact: true,
     })
   ).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath("content-capacity.png") })
 })

@@ -35,7 +35,7 @@ const detail = {
 
 test("content shortcuts locate sources without a list filter and respect local node filters", async ({
   page,
-}) => {
+}, testInfo) => {
   const htmlOutput = {
     type: "file",
     filename: "report.html",
@@ -94,6 +94,9 @@ test("content shortcuts locate sources without a list filter and respect local n
   await help.press("Escape")
   await expect(page.getByRole("tooltip")).toBeHidden()
   await expect(html).not.toHaveAttribute("data-list-content-match", "true")
+  await page.screenshot({
+    path: testInfo.outputPath("content-index-default.png"),
+  })
   const report = row("report-second")
   const measureReport = async () => {
     const model = report.getByText("briefing-model", { exact: true })
@@ -116,6 +119,10 @@ test("content shortcuts locate sources without a list filter and respect local n
   await html.click()
   await expect(row("report-first")).toBeVisible()
   await expect(panel).toHaveAttribute("data-span-id", "report-first")
+  await page.screenshot({
+    path: testInfo.outputPath("content-index-html-source.png"),
+    animations: "disabled",
+  })
   await html.click()
   await expect(panel).toHaveAttribute("data-span-id", "report-second")
 
@@ -168,6 +175,10 @@ test("content shortcuts locate sources without a list filter and respect local n
   await html.click()
   await expect(panel).toHaveAttribute("data-span-id", "report-second")
   await expect(html).toHaveAttribute("aria-pressed", "true")
+  await page.screenshot({
+    path: testInfo.outputPath("content-model-row.png"),
+    animations: "disabled",
+  })
   await page.locator("[data-return-trace]").click()
   await expect(html).toHaveAttribute("aria-pressed", "false")
 
@@ -181,6 +192,10 @@ test("content shortcuts locate sources without a list filter and respect local n
   await html.press("Enter")
   await expect(panel).toHaveAttribute("data-span-id", "report-first")
   await expect(html).toBeInViewport({ ratio: 1 })
+  await page.screenshot({
+    path: testInfo.outputPath("content-index-folded-call-list.png"),
+    animations: "disabled",
+  })
 })
 
 test("the Conversation shortcut opens recorded Trace messages independently of primary span IO", async ({
@@ -241,7 +256,7 @@ test("the Conversation shortcut opens recorded Trace messages independently of p
 
 test("attachment shortcuts locate sources after chat text and across recorded output fields", async ({
   page,
-}) => {
+}, testInfo) => {
   const message = {
     role: "user",
     content: '{"artifacts":[{"name":"quoted-example.html"}]}',
@@ -319,6 +334,9 @@ test("attachment shortcuts locate sources after chat text and across recorded ou
     0
   )
   expect(htmlRequests).toBe(0)
+  await page.screenshot({
+    path: testInfo.outputPath("review-html-shortcut.png"),
+  })
   await loadHtml.click()
   await expect(
     htmlCard.frameLocator("iframe").getByRole("heading", {
@@ -338,6 +356,9 @@ test("attachment shortcuts locate sources after chat text and across recorded ou
   await expect(panel).toHaveAttribute("data-span-id", "long-transcript")
   await pdf.click()
   await expect(panel).toHaveAttribute("data-span-id", "download-link")
+  await page.screenshot({
+    path: testInfo.outputPath("review-pdf-shortcut.png"),
+  })
 })
 
 test("a repeated HTML shortcut reopens the actionable field when the primary output is metadata", async ({
@@ -406,7 +427,7 @@ test("a repeated HTML shortcut reopens the actionable field when the primary out
 
 test("recorded PDF and PowerPoint download URLs are actionable on demand", async ({
   page,
-}) => {
+}, testInfo) => {
   const slidesMime =
     "application/vnd.openxmlformats-officedocument.presentationml.presentation"
   const pdfUrl = "https://media.example/linked.pdf?signature=pdf-fixture"
@@ -491,6 +512,7 @@ test("recorded PDF and PowerPoint download URLs are actionable on demand", async
   await expect(open).toHaveAttribute("rel", "noopener noreferrer")
   await expect(slidesCard).not.toContainText("slides%2Bfixture")
   expect(requests).toEqual([pdfUrl])
+  await page.screenshot({ path: testInfo.outputPath("review-file-action.png") })
   const popup = page.waitForEvent("popup")
   await open.click()
   const file = await popup
