@@ -1,3 +1,4 @@
+import { directoryCategory, managementStatus } from "./diagnoser/management"
 import type { TFunction } from "i18next"
 import type {
   BadCaseDetail,
@@ -223,6 +224,8 @@ export function toDiagnoser(
     description: coreLabels?.description ?? description,
     type: dto.type,
     engine: dto.mode,
+    ...directoryCategory(dto.spec),
+    managementStatus: managementStatus(dto.spec.status),
     scenario: inferScenario(dto.spec),
     isUserShared: isUserSharedSpace(dto.space_uuid),
     metrics: extractMetrics(dto.spec),

@@ -209,8 +209,12 @@ function FacetPicker({
           <ChevronDown className="size-3" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-72 p-0" align="start">
-        <Command shouldFilter={!multiple}>
+      <PopoverContent
+        className="w-72 rounded-2xl p-1"
+        align="start"
+        sideOffset={8}
+      >
+        <Command className="searchable-command" shouldFilter={!multiple}>
           <CommandInput
             aria-label={t("traceFilters.search", { label })}
             placeholder={t("traceFilters.search", { label })}

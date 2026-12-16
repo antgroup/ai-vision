@@ -10,12 +10,10 @@ from rest_framework.views import APIView
 from apps.core.permissions.constants import TELEMETRY_HISTORY_IMPORT_MANAGE
 from apps.core.permissions.space import require_space_permission
 from apps.core.telemetry_import import service
+from apps.core.telemetry_import.contracts import UnsupportedSourceTypeError
 from apps.core.telemetry_import.credentials import JobCredentialsError
 from apps.core.telemetry_import.preflight import build_readiness_payload
-from apps.core.telemetry_import.registry import (
-    UnsupportedSourceTypeError,
-    get_default_registry,
-)
+from apps.core.telemetry_import.registry import get_default_registry
 
 from .common import StandardPagination, error_response, success_response
 

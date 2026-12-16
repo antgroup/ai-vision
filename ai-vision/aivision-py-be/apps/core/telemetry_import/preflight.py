@@ -124,7 +124,11 @@ def _runtime():
 
 
 def build_readiness_payload():
-    generations = get_default_registry().supported_api_generations()
+    registry = get_default_registry()
+    generations = {
+        source_type: list(registry.get(source_type).supported_api_generations)
+        for source_type in registry.list_source_types()
+    }
     _, history = _history_origin(timezone.now())
     return {
         "enabled": settings.AIVISION_TELEMETRY_IMPORT_ENABLED,
@@ -155,6 +159,7 @@ def target_error(job, user):
             enabled=1,
             gmt_deleted__isnull=True,
         )
+        .order_by("-is_default", "id")
         .values_list("config", flat=True)
         .first()
     )
@@ -262,10 +267,20 @@ def _warnings(job, estimate, memory):
 
 @sensitive_variables()
 def _estimate(job, adapter):
+    registry = get_default_registry()
     context = AdapterContext(
-        job=job,
+        source_type=job.source_type,
+        source_host=job.source_host,
         credentials=decrypt_job_credentials(job.credentials_ciphertext),
-        http_client=get_default_registry().http_client(adapter),
+        source_config=job.source_config,
+        http_client=registry.create_http_client(
+            adapter.source_type,
+            allowed_hosts=settings.AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS,
+        ),
+        rate_limit_rps=job.rate_limit_rps,
+        window_from=job.window_from,
+        window_to=job.window_to,
+        project_id=job.source_project_id,
     )
     try:
         estimate = adapter.estimate_window(context, job.window_from, job.window_to)
@@ -274,15 +289,17 @@ def _estimate(job, adapter):
         raise ValueError("Source estimate failed") from None
     if not isinstance(estimate, WindowEstimate):
         raise ValueError("Invalid window estimate")
-    metrics = {
-        "estimated_traces": estimate.estimated_traces,
-        "estimated_raw_bytes": estimate.estimated_raw_bytes,
-        "estimated_duration_seconds": estimate.estimated_duration_seconds,
-    }
-    if any(type(value) is not int or value < 0 for value in metrics.values()):
+    counts = (estimate.estimated_traces, estimate.estimated_raw_bytes)
+    duration = estimate.estimated_duration_seconds
+    if any(type(value) is not int or value < 0 for value in counts) or not (
+        (type(duration) is int and duration >= 0)
+        or (type(duration) is float and math.isfinite(duration) and duration >= 0)
+    ):
         raise ValueError("Invalid window estimate")
     return {
-        **metrics,
+        "estimated_traces": estimate.estimated_traces,
+        "estimated_raw_bytes": estimate.estimated_raw_bytes,
+        "estimated_duration_seconds": duration,
         "media_references_detected": bool(estimate.media_references_detected),
     }
 

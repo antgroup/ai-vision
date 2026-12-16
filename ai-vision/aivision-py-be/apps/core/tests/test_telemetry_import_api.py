@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,7 +8,7 @@ from unittest.mock import patch
 
 from django.core.cache import cache
 from django.db import IntegrityError, connections, transaction
-from django.test import TestCase, TransactionTestCase, override_settings
+from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -23,18 +24,30 @@ from apps.core.models import (
 )
 from apps.core.services.local_session_service import create_session
 from apps.core.telemetry_import.contracts import (
+    DELIVERY_STATE_VALUES,
     SourceConnectionInfo,
     SourceProjectInfo,
-    WindowEstimate,
 )
 from apps.core.telemetry_import.credentials import (
     decrypt_job_credentials,
     encrypt_job_credentials,
 )
-from apps.core.telemetry_import.registry import TelemetryImportAdapterRegistry
+from apps.core.telemetry_import.fixtures import (
+    PRIMARY_WINDOW_FROM,
+    PRIMARY_WINDOW_TO,
+    LocalLangfuseV3Server,
+    build_langfuse_v3_sample_dataset,
+)
+from apps.core.telemetry_import.preflight import target_error
+from apps.core.telemetry_import.registry import (
+    TelemetryImportAdapterRegistry,
+    default_registry,
+)
 from apps.core.telemetry_import.service import (
     RETRYABLE_OUTCOMES,
+    from_contract_delivery_state,
     reset_retryable_traces_on_claim,
+    to_contract_delivery_state,
     transition_job,
 )
 from apps.core.telemetry_import.testing import FixtureTelemetryImportAdapter
@@ -48,6 +61,47 @@ from apps.core.tests.helpers import (
 State = TelemetryImportJob.State
 Delivery = TelemetryImportTrace.DeliveryState
 REGISTRY_MODULE = "apps.core.telemetry_import.registry"
+
+
+class TelemetryImportDeliveryStateTests(SimpleTestCase):
+    def test_journal_and_contract_states_round_trip(self):
+        self.assertEqual(
+            {to_contract_delivery_state(state) for state in Delivery.values},
+            DELIVERY_STATE_VALUES,
+        )
+        for state in Delivery.values:
+            with self.subTest(persisted=state):
+                contract_state = to_contract_delivery_state(state)
+                self.assertEqual(
+                    contract_state,
+                    "pending"
+                    if state in (Delivery.DISCOVERED, Delivery.PENDING_DISPATCH)
+                    else state,
+                )
+                self.assertEqual(
+                    from_contract_delivery_state(
+                        contract_state, fetched=state == Delivery.PENDING_DISPATCH
+                    ),
+                    state,
+                )
+        for state in DELIVERY_STATE_VALUES:
+            for fetched in (False, True):
+                with self.subTest(contract=state, fetched=fetched):
+                    self.assertEqual(
+                        to_contract_delivery_state(
+                            from_contract_delivery_state(state, fetched=fetched)
+                        ),
+                        state,
+                    )
+        self.assertEqual(from_contract_delivery_state("pending"), Delivery.DISCOVERED)
+
+    def test_journal_and_contract_reject_unknown_states(self):
+        for state in ("unknown", "pending"):
+            with self.assertRaises(ValueError):
+                to_contract_delivery_state(state)
+        for state in ("unknown", Delivery.DISCOVERED, Delivery.PENDING_DISPATCH):
+            with self.assertRaises(ValueError):
+                from_contract_delivery_state(state)
 
 
 @override_settings(
@@ -149,7 +203,7 @@ class TelemetryImportAPITests(TestCase):
         self.adapter = FixtureTelemetryImportAdapter()
         registry = TelemetryImportAdapterRegistry()
         registry.register(self.adapter)
-        self.enterContext(patch(f"{REGISTRY_MODULE}._default_registry", registry))
+        self.enterContext(patch(f"{REGISTRY_MODULE}.default_registry", registry))
         self.client = APIClient()
         self.client.force_authenticate(self.admin)
         cache.clear()
@@ -436,6 +490,35 @@ class TelemetryImportAPITests(TestCase):
         self.target_source.save(update_fields=["config"])
         self.assertEqual(self.action(job, "check").data["data"]["state"], State.READY)
 
+    def test_preflight_prefers_default_signoz_then_lowest_id(self):
+        job = self.job()
+        other_type = AgentTypeConfig.objects.create(
+            agent_name="another-import", agent_product="another-import"
+        )
+        higher_id = DataSource.objects.create(
+            agent_type=other_type,
+            datasource_type="traces",
+            source_system="signoz",
+            enabled=1,
+            config={"agent_product_filter": "valid"},
+        )
+        DataSource.objects.filter(pk=self.target_source.pk).update(config={})
+        # The schema allows one SigNoz row per AgentType. Supply two real rows
+        # at the filter boundary to exercise ordering for a multi-row result.
+        candidates = DataSource.objects.filter(
+            pk__in=[self.target_source.pk, higher_id.pk]
+        )
+        with patch.object(DataSource.objects, "filter", return_value=candidates):
+            self.assertEqual(
+                target_error(job, self.admin), "target_datasource_unavailable"
+            )
+            candidates.filter(pk=higher_id.pk).update(is_default=1)
+            self.assertIsNone(target_error(job, self.admin))
+            candidates.filter(pk=self.target_source.pk).update(is_default=1)
+            self.assertEqual(
+                target_error(job, self.admin), "target_datasource_unavailable"
+            )
+
     def test_preflight_history_and_window_requirements(self):
         job = self.job()
         for origin, maximum, error in (
@@ -515,7 +598,11 @@ class TelemetryImportAPITests(TestCase):
         job = self.job()
         other_space = self.job(space=self.personal, agent=self.personal_agent)
         self.set_state(other_space, State.QUEUED)
-        self.adapter.estimate = WindowEstimate(10_001, 2_048, 3, True)
+        self.adapter.estimate = replace(
+            self.adapter.estimate,
+            estimated_traces=10_001,
+            media_references_detected=True,
+        )
         with patch(
             "apps.core.telemetry_import.preflight._memory_headroom",
             return_value={"pressure": True},
@@ -532,7 +619,7 @@ class TelemetryImportAPITests(TestCase):
             },
         )
         self.assertEqual(result["estimate"]["estimated_raw_bytes"], 2_048)
-        self.adapter.estimate = WindowEstimate(100_001, 2_048, 3)
+        self.adapter.estimate = replace(self.adapter.estimate, estimated_traces=100_001)
         self.assert_blocked("trace_limit_exceeded", job)
         for state in (
             State.QUEUED,
@@ -684,6 +771,125 @@ class TelemetryImportAPITests(TestCase):
         self.assertFalse(
             SpaceOperationLog.objects.filter(action="start_telemetry_import").exists()
         )
+
+    def test_production_langfuse_connection_create_check_and_start(self):
+        alpha, beta = build_langfuse_v3_sample_dataset()
+        server = self.enterContext(LocalLangfuseV3Server([alpha, beta]))
+        self.enterContext(
+            patch(f"{REGISTRY_MODULE}.default_registry", default_registry)
+        )
+        self.enterContext(
+            patch(
+                "django.utils.timezone.now",
+                return_value=PRIMARY_WINDOW_TO + timedelta(days=2),
+            )
+        )
+        self.enterContext(
+            override_settings(
+                AIVISION_NATIVE_TRACE_HISTORY_START=(
+                    PRIMARY_WINDOW_FROM - timedelta(days=1)
+                ).isoformat(),
+                AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS=[],
+            )
+        )
+        source_payload = {
+            "source_type": "langfuse",
+            "host": f"{server.base_url}/",
+            "public_key": alpha.public_key,
+            "secret_key": alpha.secret_key,
+        }
+        self.assert_error(
+            self.request("post", "/test-connection", source_payload),
+            400,
+            "source_address_blocked",
+        )
+        self.assertEqual(server.request_log, [])
+        self.enterContext(
+            override_settings(AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS=[server.base_url])
+        )
+        readiness = self.request(suffix="/readiness")
+        self.assertEqual(readiness.status_code, 200, readiness.data)
+        self.assertEqual(readiness.data["data"]["supported_sources"], ["langfuse"])
+        self.assertEqual(
+            readiness.data["data"]["supported_api_generations"],
+            {"langfuse": ["legacy"]},
+        )
+        probe = self.request("post", "/test-connection", source_payload)
+        self.assertEqual(probe.status_code, 200, probe.data)
+        connection = probe.json()["data"]
+        self.assertEqual(connection["canonical_origin"], server.base_url)
+        self.assertEqual(
+            connection["projects"],
+            [{"id": alpha.project_id, "name": alpha.project_name}],
+        )
+        self.assertIsInstance(connection["rtt_ms"], float)
+        self.assertGreaterEqual(connection["rtt_ms"], 0)
+
+        self.source.config = {
+            "langfuse_host": source_payload["host"],
+            "langfuse_public_key": alpha.public_key,
+            "langfuse_secret_key": alpha.secret_key,
+        }
+        self.source.save(update_fields=["config"])
+        foreign_type = AgentTypeConfig.objects.create(
+            agent_name="foreign-import", agent_product="foreign-import"
+        )
+        self.foreign_agent.agent_type = foreign_type
+        self.foreign_agent.save(update_fields=["agent_type"])
+        DataSource.objects.create(
+            agent_type=foreign_type,
+            datasource_type="traces",
+            source_system="langfuse",
+            enabled=1,
+            is_default=1,
+            config={
+                "langfuse_host": source_payload["host"],
+                "langfuse_public_key": beta.public_key,
+                "langfuse_secret_key": beta.secret_key,
+            },
+        )
+        created = self.request(
+            "post",
+            body={
+                "source_type": "langfuse",
+                "use_space_datasource": True,
+                "target_agent_uuid": self.personal_agent.uuid,
+                "window_from": PRIMARY_WINDOW_FROM.isoformat(),
+                "window_to": PRIMARY_WINDOW_TO.isoformat(),
+            },
+            space=self.personal,
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        draft = created.json()["data"]
+        self.assertEqual(draft["state"], State.DRAFT)
+        self.assertEqual(draft["source_host"], server.base_url)
+        self.assertEqual(
+            draft["source_namespace"]["canonical_source_origin"], server.base_url
+        )
+        self.assertEqual(draft["source_datasource_id"], self.source.pk)
+        self.assertEqual(draft["source_project_id"], alpha.project_id)
+        self.assertEqual(draft["source_project_name"], alpha.project_name)
+        job = TelemetryImportJob.objects.get(uuid=draft["uuid"])
+
+        checked = self.action(job, "check")
+        self.assertEqual(checked.status_code, 200, checked.data)
+        ready = checked.json()["data"]
+        self.assertEqual(ready["state"], State.READY)
+        preflight = ready["preflight_result"]
+        self.assertTrue(preflight["passed"], preflight)
+        estimate = preflight["estimate"]
+        self.assertGreater(estimate["estimated_traces"], 0)
+        self.assertGreater(estimate["estimated_raw_bytes"], 0)
+        self.assertIsInstance(estimate["estimated_duration_seconds"], float)
+        self.assertGreater(estimate["estimated_duration_seconds"], 0)
+        self.assertFalse(self.wake.exists())
+
+        started = self.action(job, "start")
+        self.assertEqual(started.status_code, 200, started.data)
+        self.assertEqual(started.json()["data"]["state"], State.QUEUED)
+        job.refresh_from_db()
+        self.assertEqual(job.state, State.QUEUED)
+        self.assertTrue(self.wake.is_file())
 
     def test_lifecycle_and_progress(self):
         probe = self.request("post", "/test-connection", self.source_payload())
@@ -936,6 +1142,96 @@ class TelemetryImportAPITests(TestCase):
         self.assertEqual(closed.counters, job.counters)
         self.assertEqual(list(closed.traces.order_by("pk").values()), before)
 
+    def test_retry_claim_clears_the_only_failure_from_job_and_stage_counts(self):
+        job = self.job()
+        job.state = State.COMPLETED_WITH_ERRORS
+        job.counters = {"discovered": 1, "failed": 1}
+        summary = {"delivery_breakdown": {"source_failed": 1}}
+        job.report_summary = summary
+        job.save(update_fields=["state", "counters", "report_summary"])
+        stage = job.stages.create(
+            stage_from=job.window_from, stage_to=job.window_to, failed_count=1
+        )
+        trace = job.traces.create(
+            stage=stage,
+            source_trace_id="failed-trace",
+            mapped_trace_id="1" * 32,
+            delivery_state=Delivery.SOURCE_FAILED,
+        )
+        queued = self.action(job, "retry-failed")
+        self.assertEqual(queued.status_code, 200, queued.data)
+        self.assertEqual(queued.json()["data"]["state"], State.QUEUED)
+        job.refresh_from_db()
+        self.assertEqual(job.counters["failed"], 1)
+        self.assertEqual(job.report_summary, summary)
+
+        reset_retryable_traces_on_claim(job)
+
+        job.refresh_from_db()
+        trace.refresh_from_db()
+        stage.refresh_from_db()
+        self.assertEqual(trace.delivery_state, Delivery.DISCOVERED)
+        self.assertEqual(to_contract_delivery_state(trace.delivery_state), "pending")
+        self.assertEqual(job.report_summary, {})
+        self.assertEqual(job.counters, {"discovered": 1, "failed": 0, "verified": 0})
+        self.assertEqual(stage.failed_count, 0)
+
+    def test_retry_claim_counts_only_remaining_failures_with_mixed_outcomes(self):
+        job = self.job()
+        job.state = State.QUEUED
+        job.counters = {
+            "discovered": 10,
+            "failed": 3,
+            "verified": 0,
+            "already_present": 3,
+            "consecutive_verify_mismatches": 2,
+        }
+        job.report_summary = {"failed": 3}
+        job.save(update_fields=["state", "counters", "report_summary"])
+        stage = job.stages.create(
+            stage_from=job.window_from, stage_to=job.window_to, failed_count=3
+        )
+        for index, state in enumerate(
+            (
+                Delivery.VERIFIED,
+                Delivery.SOURCE_FAILED,
+                Delivery.VERIFY_MISMATCH,
+                Delivery.ID_COLLISION,
+            )
+        ):
+            job.traces.create(
+                stage=stage,
+                source_trace_id=state,
+                mapped_trace_id=f"{index:032x}",
+                delivery_state=state,
+            )
+
+        reset_retryable_traces_on_claim(job)
+
+        job.refresh_from_db()
+        stage.refresh_from_db()
+        self.assertEqual(job.report_summary, {})
+        self.assertEqual(
+            job.counters,
+            {
+                "discovered": 4,
+                "failed": 1,
+                "verified": 1,
+                "already_present": 0,
+                "consecutive_verify_mismatches": 0,
+            },
+        )
+        self.assertEqual(stage.failed_count, 1)
+        self.assertCountEqual(
+            job.traces.values_list("delivery_state", flat=True),
+            [
+                Delivery.VERIFIED,
+                Delivery.DISCOVERED,
+                Delivery.DELIVERY_UNCERTAIN,
+                Delivery.ID_COLLISION,
+            ],
+        )
+
     def test_retry_resets_only_retryable_outcomes_and_preserves_evidence(self):
         job = self.job()
         self.set_state(job, State.COMPLETED_WITH_ERRORS)
@@ -1026,12 +1322,51 @@ class TelemetryImportAPITests(TestCase):
                 canonical_origin="https://fixture.example",
                 projects=(SourceProjectInfo("fixture", "manual-secret-sensitive"),),
                 api_generation="legacy",
+                scores_api_generation="none",
+                capabilities={},
                 rtt_ms=1,
             ),
         ):
             response = self.request("post", "/test-connection", self.source_payload())
             self.assert_error(response, 400, "source_connection_failed")
             self.assert_no_credentials(response)
+
+    def test_connection_rejects_invalid_rtt_and_canonical_origin(self):
+        payload = self.source_payload()
+        info = self.adapter.test_connection(payload, {}, None)
+        cases = [
+            ({"rtt_ms": value}, "source_connection_failed")
+            for value in (True, -1, float("nan"), float("inf"))
+        ]
+        cases += [
+            ({"canonical_origin": "ftp://fixture.example"}, "source_origin_invalid"),
+            ({"canonical_origin": "https://" + "a" * 505}, "source_origin_invalid"),
+        ]
+        for overrides, error in cases:
+            with (
+                self.subTest(overrides=overrides),
+                patch.object(
+                    self.adapter,
+                    "test_connection",
+                    return_value=replace(info, **overrides),
+                ),
+            ):
+                self.assert_error(
+                    self.request("post", "/test-connection", payload), 400, error
+                )
+
+    def test_preflight_rejects_invalid_estimate_metrics(self):
+        job = self.job()
+        estimate = self.adapter.estimate
+        for field, invalid_values in (
+            ("estimated_traces", (True, -1, 1.5)),
+            ("estimated_raw_bytes", (True, -1, 1.5)),
+            ("estimated_duration_seconds", (True, -0.5, float("nan"), float("inf"))),
+        ):
+            for value in invalid_values:
+                with self.subTest(field=field, value=value):
+                    self.adapter.estimate = replace(estimate, **{field: value})
+                    self.assert_blocked("source_estimate_failed", job)
 
     def test_trace_uniqueness_preserves_case_and_trailing_space(self):
         job = self.job()
@@ -1144,7 +1479,7 @@ class TelemetryImportStartConcurrencyTests(TransactionTestCase):
                     now - timedelta(days=4)
                 ).isoformat(),
             ),
-            patch(f"{REGISTRY_MODULE}._default_registry", registry),
+            patch(f"{REGISTRY_MODULE}.default_registry", registry),
             patch(
                 "apps.core.telemetry_import.service.transition_job",
                 side_effect=start_together,

@@ -1,54 +1,78 @@
-from collections.abc import Callable
+"""Static in-repo registry for telemetry import source adapters."""
 
-from .contracts import SourceConnectionError, SourceHttpClient, TelemetryImportAdapter
+from __future__ import annotations
 
+from collections.abc import Sequence
+from typing import Any
 
-class UnsupportedSourceTypeError(Exception):
-    pass
-
-
-class _UnavailableSourceHttpClient:
-    def request(self, method, url, **kwargs):
-        raise SourceConnectionError("source_transport_unavailable")
-
-    def get(self, url, **kwargs):
-        return self.request("GET", url, **kwargs)
+from .adapters.langfuse_v3 import LangfuseImportAdapter
+from .contracts import TelemetryImportAdapter, UnsupportedSourceTypeError
+from .outbound_guard import GuardedSourceHttpClient
 
 
 class TelemetryImportAdapterRegistry:
-    """In-repo registration of adapters and their guarded transports."""
+    """In-memory static registry mapping `source_type` to its adapter."""
 
-    def __init__(
-        self,
-        http_client_factory: Callable[[frozenset[str]], SourceHttpClient] | None = None,
-    ):
+    def __init__(self) -> None:
         self._adapters: dict[str, TelemetryImportAdapter] = {}
-        self._http_client_factory = http_client_factory
 
     def register(self, adapter: TelemetryImportAdapter) -> None:
-        self._adapters[adapter.source_type] = adapter
+        source_type = getattr(adapter, "source_type", None)
+        if not isinstance(source_type, str) or not source_type:
+            raise ValueError("Adapter must define a non-empty string source_type")
+        self._adapters[source_type] = adapter
 
     def get(self, source_type: str) -> TelemetryImportAdapter:
-        try:
-            return self._adapters[source_type]
-        except KeyError:
-            raise UnsupportedSourceTypeError from None
+        adapter = self._adapters.get(source_type)
+        if adapter is None:
+            raise UnsupportedSourceTypeError(source_type)
+        return adapter
 
-    def supported_api_generations(self) -> dict[str, list[str]]:
-        return {
-            name: list(adapter.supported_api_generations)
-            for name, adapter in sorted(self._adapters.items())
-        }
+    def has(self, source_type: str) -> bool:
+        return source_type in self._adapters
 
-    def http_client(self, adapter: TelemetryImportAdapter) -> SourceHttpClient:
-        if self._http_client_factory is None:
-            return _UnavailableSourceHttpClient()
-        return self._http_client_factory(adapter.allowed_http_methods)
+    def list_source_types(self) -> tuple[str, ...]:
+        return tuple(sorted(self._adapters.keys()))
+
+    def create_http_client(
+        self,
+        source_type: str,
+        *,
+        allowed_hosts: Sequence[str] | None = None,
+        **kwargs: Any,
+    ) -> GuardedSourceHttpClient:
+        """Create an SSRF-guarded HTTP client scoped to the adapter's allowed methods."""
+        adapter = self.get(source_type)
+        return GuardedSourceHttpClient(
+            allowed_http_methods=adapter.allowed_http_methods,
+            allowed_hosts=allowed_hosts,
+            **kwargs,
+        )
 
 
-# The production Langfuse adapter and outbound guard are delivered separately.
-_default_registry = TelemetryImportAdapterRegistry()
+def build_default_registry() -> TelemetryImportAdapterRegistry:
+    registry = TelemetryImportAdapterRegistry()
+    registry.register(LangfuseImportAdapter())
+    return registry
+
+
+default_registry = build_default_registry()
+
+
+def get_adapter(source_type: str) -> TelemetryImportAdapter:
+    return default_registry.get(source_type)
 
 
 def get_default_registry() -> TelemetryImportAdapterRegistry:
-    return _default_registry
+    return default_registry
+
+
+def create_source_http_client(
+    source_type: str,
+    *,
+    allowed_hosts: Sequence[str] | None = None,
+    **kwargs: Any,
+) -> GuardedSourceHttpClient:
+    return default_registry.create_http_client(
+        source_type, allowed_hosts=allowed_hosts, **kwargs
+    )

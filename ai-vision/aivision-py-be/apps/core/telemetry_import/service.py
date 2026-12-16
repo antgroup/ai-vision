@@ -1,12 +1,13 @@
 import logging
 import math
+from collections import Counter
 from collections.abc import Mapping
 from contextlib import nullcontext
 from threading import Lock
-from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db import connection, transaction
+from django.db.models import Count
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
@@ -20,7 +21,13 @@ from apps.core.models import (
 from apps.core.permissions.constants import TELEMETRY_HISTORY_IMPORT_MANAGE
 from apps.core.permissions.space import require_space_permission
 
-from .contracts import SourceConnectionError
+from .contracts import (
+    DELIVERY_STATE_VALUES,
+    SOURCE_API_GENERATION_UNSUPPORTED,
+    SOURCE_CONNECTION_ERROR_CODES,
+    SOURCE_CREDENTIALS_INVALID,
+    SourceConnectionError,
+)
 from .credentials import (
     JobCredentialsError,
     decrypt_job_credentials,
@@ -28,6 +35,7 @@ from .credentials import (
     erase_job_credentials,
     resolve_source_datasource,
 )
+from .id_mapping import canonicalize_source_origin
 from .preflight import (
     OVERLAPPING_SOURCE_WINDOW,
     has_overlapping_peer,
@@ -56,14 +64,41 @@ RETRYABLE_OUTCOMES = (
     Delivery.DELIVERY_UNCERTAIN,
     Delivery.VERIFY_MISMATCH,
 )
-SOURCE_ERRORS = {
-    "source_unreachable",
-    "source_address_blocked",
-    "source_invalid_credentials",
-    "source_credentials_invalid",
-    "source_api_generation_unsupported",
-    "source_transport_unavailable",
-}
+FAILED_OUTCOMES = frozenset(
+    {
+        Delivery.SOURCE_FAILED,
+        Delivery.SOURCE_CHANGED,
+        Delivery.REJECTED,
+        Delivery.PARTIALLY_REJECTED,
+        Delivery.SPAN_TOO_LARGE,
+        Delivery.VERIFICATION_LIMIT_EXCEEDED,
+        Delivery.ID_COLLISION,
+        Delivery.TRACE_WITHOUT_OBSERVATIONS,
+        Delivery.ABSENT_AFTER_WRITE,
+        Delivery.VERIFY_MISMATCH,
+    }
+)
+
+
+def to_contract_delivery_state(persisted_state: str) -> str:
+    """Translate a journal state into the shared adapter and verifier contract."""
+    if persisted_state in (Delivery.DISCOVERED, Delivery.PENDING_DISPATCH):
+        return "pending"
+    if (
+        persisted_state not in Delivery.values
+        or persisted_state not in DELIVERY_STATE_VALUES
+    ):
+        raise ValueError(f"Unknown persisted delivery state: {persisted_state!r}")
+    return persisted_state
+
+
+def from_contract_delivery_state(contract_state: str, *, fetched: bool = False) -> str:
+    """Recover the journal's pre-dispatch distinction using the fetch status."""
+    if contract_state not in DELIVERY_STATE_VALUES:
+        raise ValueError(f"Unknown contract delivery state: {contract_state!r}")
+    if contract_state == "pending":
+        return Delivery.PENDING_DISPATCH if fetched else Delivery.DISCOVERED
+    return contract_state
 
 
 class ImportJobError(Exception):
@@ -86,38 +121,12 @@ def require_enabled():
 
 def _canonical_origin(value):
     try:
-        if (
-            not isinstance(value, str)
-            or not value
-            or any(char.isspace() or ord(char) < 32 for char in value)
-            or "\\" in value
-        ):
-            raise ValueError
-        url = urlsplit(value)
-        if (
-            url.scheme not in ("http", "https")
-            or not url.hostname
-            or url.username is not None
-            or url.path not in ("", "/")
-            or url.query
-            or url.fragment
-        ):
-            raise ValueError
-        host = url.hostname
-        port = url.port
-        host = f"[{host}]" if ":" in host else host.encode("idna").decode().rstrip(".")
-        if not host:
-            raise ValueError
-        default_port = 443 if url.scheme == "https" else 80
-        authority = (
-            f"{host}:{port}" if port is not None and port != default_port else host
-        )
-        origin = f"{url.scheme}://{authority}"
-        if len(origin) > 512:
-            raise ValueError
-        return origin
-    except (UnicodeError, ValueError):
+        origin = canonicalize_source_origin(value)
+    except (SourceConnectionError, ValueError):
         raise ImportJobError("source_origin_invalid") from None
+    if len(origin) > 512:
+        raise ImportJobError("source_origin_invalid")
+    return origin
 
 
 def _contains_secret(value, secrets):
@@ -143,12 +152,20 @@ def _connect(space, user, payload):
     try:
         credentials = adapter.resolve_credentials(space, payload)
         if not isinstance(credentials, dict) or not credentials:
-            raise SourceConnectionError("source_credentials_invalid")
-        info = adapter.test_connection(credentials, {}, registry.http_client(adapter))
+            raise ImportJobError(SOURCE_CREDENTIALS_INVALID)
+        http_client = registry.create_http_client(
+            adapter.source_type,
+            allowed_hosts=settings.AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS,
+        )
+        info = adapter.test_connection(credentials, {}, http_client)
         if info.api_generation not in adapter.supported_api_generations:
-            raise SourceConnectionError("source_api_generation_unsupported")
-        if type(info.rtt_ms) is not int or info.rtt_ms < 0 or not info.projects:
-            raise SourceConnectionError("source_connection_failed")
+            raise ImportJobError(SOURCE_API_GENERATION_UNSUPPORTED)
+        rtt = info.rtt_ms
+        if not info.projects or not (
+            (type(rtt) is int and rtt >= 0)
+            or (type(rtt) is float and math.isfinite(rtt) and rtt >= 0)
+        ):
+            raise ImportJobError("source_connection_failed")
         origin = _canonical_origin(info.canonical_origin)
         projects = []
         for project in info.projects:
@@ -157,12 +174,12 @@ def _connect(space, user, payload):
                 or not 0 < len(project.id) <= 256
                 or not isinstance(project.name, str)
             ):
-                raise SourceConnectionError("source_connection_failed")
+                raise ImportJobError("source_connection_failed")
             projects.append({"id": project.id, "name": project.name[:256]})
         result = {
             "canonical_origin": origin,
             "projects": projects,
-            "rtt_ms": info.rtt_ms,
+            "rtt_ms": rtt,
             "api_generation": info.api_generation,
         }
         if info.scores_api_generation in ("v1", "v2", "v3", "none"):
@@ -180,11 +197,15 @@ def _connect(space, user, payload):
             if isinstance(value := fields.get(key), str) and value
         }
         if _contains_secret(result, secrets):
-            raise SourceConnectionError("source_connection_failed")
+            raise ImportJobError("source_connection_failed")
+    except ImportJobError:
+        raise
     except SourceConnectionError as exc:
-        code = str(exc)
+        code = exc.code
         raise ImportJobError(
-            code if code in SOURCE_ERRORS else "source_connection_failed"
+            code
+            if code in SOURCE_CONNECTION_ERROR_CODES
+            else "source_connection_failed"
         ) from None
     except Exception:
         raise ImportJobError("source_connection_failed") from None
@@ -393,8 +414,45 @@ def reset_retryable_traces_on_claim(job, *, now=None):
     retryable.filter(delivery_state=Delivery.SOURCE_FAILED).update(
         delivery_state=Delivery.DISCOVERED, **reset
     )
+
+    counts = Counter()
+    stage_failures = Counter()
+    outcomes = (
+        job.traces.order_by()
+        .values("stage_id", "delivery_state")
+        .annotate(count=Count("pk"))
+    )
+    for outcome in outcomes:
+        state = outcome["delivery_state"]
+        count = outcome["count"]
+        counts[state] += count
+        if state in FAILED_OUTCOMES:
+            stage_failures[outcome["stage_id"]] += count
+
+    counters = {
+        **job.counters,
+        "discovered": sum(counts.values()),
+        "failed": sum(stage_failures.values()),
+        "verified": counts[Delivery.VERIFIED],
+    }
+    already_present = counts[Delivery.ALREADY_PRESENT]
+    if already_present or "already_present" in counters:
+        counters["already_present"] = already_present
+    if "consecutive_verify_mismatches" in counters:
+        counters["consecutive_verify_mismatches"] = 0
+
+    changed_stages = []
+    for stage in job.stages.only("failed_count"):
+        failed = stage_failures[stage.pk]
+        if stage.failed_count != failed:
+            stage.failed_count = failed
+            stage.gmt_modified = reset["gmt_modified"]
+            changed_stages.append(stage)
+    job.stages.bulk_update(changed_stages, ["failed_count", "gmt_modified"])
+
     job.report_summary = {}
-    _save_job(job, "report_summary")
+    job.counters = counters
+    _save_job(job, "report_summary", "counters")
 
 
 def transition_job(space, user, job_uuid, action):
