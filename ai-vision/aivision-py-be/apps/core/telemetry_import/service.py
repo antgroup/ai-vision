@@ -36,6 +36,7 @@ from .credentials import (
     resolve_source_datasource,
 )
 from .id_mapping import canonicalize_source_origin
+from .journal import persist_closed_report
 from .preflight import (
     OVERLAPPING_SOURCE_WINDOW,
     has_overlapping_peer,
@@ -531,6 +532,8 @@ def _transition_job(space, user, job_uuid, action):
         erase_job_credentials(job)
         _save_job(job, "state", "closed_at")
         _audit(job, user, "close")
+        # A report failure must never roll back credential erasure.
+        transaction.on_commit(lambda: persist_closed_report(job.pk), robust=True)
     else:
         raise ValueError("Unknown telemetry import action")
     return job
