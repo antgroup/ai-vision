@@ -551,8 +551,14 @@ function queryTraceUi(
         getQueryData: () => undefined,
         removeQueries: () => {},
       }),
-      useQuery: ({ queryKey }: { queryKey: unknown[] }) =>
-        queryKey[0] === "nativeTraceDetail"
+      useQuery: ({
+        queryKey,
+        enabled,
+      }: {
+        queryKey: unknown[]
+        enabled?: boolean
+      }) =>
+        queryKey[0] === "nativeTraceDetail" && enabled !== false
           ? {
               data: response
                 ? { code: 0, message: "success", data: response }

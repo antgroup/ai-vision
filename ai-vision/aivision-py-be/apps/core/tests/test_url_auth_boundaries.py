@@ -62,6 +62,10 @@ class URLAuthenticationBoundaryTests(SimpleTestCase):
                 # parsing/forwarding the payload, without DRF body parsers.
                 self.assertEqual(auth_classes, ())
                 continue
+            if route == "api/public/pilot/v1/events":
+                self.assertEqual(auth_classes, ())
+                self.assertEqual(Client().post(f"/{route}").status_code, 401)
+                continue
             if route == "api/public/trace-attachments":
                 # Attachment writes validate AgentUUID:SpaceKey in the view,
                 # before accepting multipart content or issuing an upstream call.
