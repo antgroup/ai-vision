@@ -49,6 +49,8 @@ const metrics = (calls, durations, counts) => {
     meanMs: durations.length ? stat.avg(durations, 'durationMs') : null,
     latency: references(durations),
     tokens: references(counts),
+    okLatency: references(okTimed),
+    okTokens: references(counts.filter(r => r.status === 'ok')),
     failedLatency: references(errorTimed),
     failedTokens: references(counts.filter(r => r.status === 'error')),
     errors: references(failed),
@@ -124,6 +126,8 @@ const metrics = z.object({
   meanMs: z.number().nonnegative().nullable(),
   latency: refs,
   tokens: refs,
+  okLatency: refs,
+  okTokens: refs,
   failedLatency: refs,
   failedTokens: refs,
   errors: refs,
@@ -275,7 +279,8 @@ export function requestedRefs(question: string, scope: Scope = "session") {
 }
 
 export const errorTerms =
-  /error|fail|exception|错误|异常|失败|出错|报错|失敗|エラー|例外/i
+  /error|fail|exception|\bunsuccessful\b|错误|异常|失败|出错|报错|失敗|エラー|例外/i
+const successTerms = /\b(?:succeed\w*|success\w*)\b|成功|正常/i
 export const millisecondTerms = /\b(?:milliseconds?|msecs?|ms)\b|毫秒|ミリ秒/i
 
 export function asksForLatency(question: string) {
@@ -291,7 +296,7 @@ export function asksForLatency(question: string) {
 // comparison between the two outcomes before computing their mean latency.
 export function asksForComparison(question: string) {
   const bothOutcomes = (text: string) =>
-    /成功|success|succeeded|正常/i.test(text) && errorTerms.test(text)
+    successTerms.test(text) && errorTerms.test(text)
   if (
     /\b(?:compar\w+|vs|versus|differ\w*|slower|faster|longer|shorter)\b|对比|比较|相比|相较|更[快慢长短]|相差|差异|差距|比較|比べ|違い|どちら|方が/i.test(
       question
@@ -308,11 +313,12 @@ export function asksForComparison(question: string) {
 }
 
 // Asking about the status of the top call is different from ranking
-// only failed calls. Both use the same measured, type-filtered AVA order.
+// an outcome cohort. Both use the same measured, type-filtered AVA order.
 export function statusRanking(question: string) {
   if (
     !errorTerms.test(question) &&
-    !/\b(?:status|succeed\w*|success\w*)\b|状态|成功|状態/i.test(question)
+    !successTerms.test(question) &&
+    !/\bstatus\b|状态|状態/i.test(question)
   )
     return
   const latency =
@@ -329,8 +335,39 @@ export function statusRanking(question: string) {
     /\b(?:failed|failing|unsuccessful)\s+(?:tools?|models?|llms?|calls?|spans?|records?|traces?|turns?)\b|\b(?:that|which) failed\b|(?:失败|出错|报错)的|失敗した(?:ツール|モデル|呼び出し)/i.test(
       question
     )
-  if (tokens) return failuresOnly ? "failedTokens" : "tokens"
-  return failuresOnly ? "failedLatency" : "latency"
+  const successesOnly =
+    /\bsuccessful\s+(?:tools?|models?|llms?|calls?|spans?|records?|traces?|turns?)\b|\b(?:that|which) succeeded\b|(?:成功|正常)(?:执行|完成|返回)?的?(?:工具|模型|调用|记录|轨迹)|(?:成功した|正常な)(?:ツール|モデル|呼び出し)/i.test(
+      question
+    )
+  if (failuresOnly) return tokens ? "failedTokens" : "failedLatency"
+  if (successesOnly) return tokens ? "okTokens" : "okLatency"
+  return tokens ? "tokens" : "latency"
+}
+
+export function mediaOutcome(question: string) {
+  const success = successTerms.test(question)
+  if (errorTerms.test(question)) return success ? null : "error"
+  if (success) return "ok"
+}
+
+// Intersect the call type, reported status and media kinds before capping
+// either the visible citations or the examples reserved for a model.
+export function mediaRefs(
+  rows: EvidenceRow[],
+  type: ReturnType<typeof requestedCallType>,
+  kinds: ReturnType<typeof requestedMedia>,
+  outcome: ReturnType<typeof mediaOutcome>,
+  limit = Infinity
+) {
+  const refs: number[] = []
+  for (let i = 0; i < rows.length && refs.length < limit; i++) {
+    const row = rows[i]
+    if (!row.media?.length || !matchesCallType(row, type)) continue
+    if (outcome && row.status !== outcome) continue
+    if (!kinds.length || row.media.some((kind) => kinds.includes(kind)))
+      refs.push(i + 1)
+  }
+  return refs
 }
 
 export function skillFailureRefs(rows: EvidenceRow[], question: string) {
@@ -417,17 +454,17 @@ export function modelRows(
     }
     // Reserve each requested kind independently: five early images must not
     // exhaust the budget for the only audio clip in a later branch.
-    for (const kind of requestedMedia(question)) {
-      let matched = 0
-      for (let i = 0; i < rows.length && matched < 5; i++) {
-        if (!matchesCallType(rows[i], type)) continue
-        if (!rows[i].media?.includes(kind)) continue
-        priority.add(i + 1)
-        matched++
-      }
+    const topic = localTopic(question, scope ?? "spans")
+    const kinds = requestedMedia(question)
+    const outcome = mediaOutcome(question)
+    for (const kind of kinds) {
+      for (const ref of mediaRefs(rows, type, [kind], outcome, 5))
+        priority.add(ref)
+    }
+    if (!kinds.length && topic === "media" && outcome) {
+      for (const ref of mediaRefs(rows, type, [], outcome, 5)) priority.add(ref)
     }
     if (type) {
-      const topic = localTopic(question, scope ?? "spans")
       // A busy model must not crowd the only failed tool out of a mixed request.
       const groups =
         type === "both"

@@ -75,6 +75,8 @@ import { PeriodComparison, type PeriodRequest } from "./PeriodComparison"
 import { QuestionHistory } from "./QuestionHistory"
 import { LocalSuggestions } from "./LocalSuggestions"
 import { archivedMeasures } from "./insights"
+import { asksCost } from "./costIntent"
+import { AggregateComposer, type AggregateDraft } from "./AggregateComposer"
 import type { AggregateRequest } from "./AggregateChat"
 import type { AggregateReply } from "./aggregateTypes"
 import type { CostEvidence, CostSource } from "./costAnalysis"
@@ -178,10 +180,19 @@ export function TraceAssistant({
   items,
   preview,
   session = false,
-  masked = false,
+  masked: desensitized = false,
   ...props
 }: Source &
   Actions & { snapshotKey: string; session?: boolean; masked?: boolean }) {
+  const { user } = useUser()
+  const { currentSpace } = useSpace()
+  const canReadSensitive =
+    !!user &&
+    currentSpace?.id === props.spaceId &&
+    currentSpace.permissions.includes("telemetry.trace.read") &&
+    currentSpace.permissions.includes("telemetry.trace.read_sensitive")
+  // Structured tool results are private even when excerpts are unavailable.
+  const masked = desensitized || (source === "nativeSpans" && !canReadSensitive)
   const rows = useMemo(() => {
     switch (source) {
       case "nativeTraces":
@@ -194,8 +205,6 @@ export function TraceAssistant({
         return langfuseSpans(items, masked)
     }
   }, [source, items, masked, session])
-  const { user } = useUser()
-  const { currentSpace } = useSpace()
   const mobile = useIsMobile()
   if (!user || currentSpace?.id !== props.spaceId) return null
   const canAsk =
@@ -203,11 +212,7 @@ export function TraceAssistant({
     currentSpace.permissions.includes("diagnosis.execute") &&
     currentSpace.permissions.includes("model_connection.read")
   const pricingAccess = currentSpace.permissions.includes("model_pricing.read")
-  const canAttach =
-    canAsk &&
-    !masked &&
-    !!preview &&
-    currentSpace.permissions.includes("telemetry.trace.read_sensitive")
+  const canAttach = canAsk && !masked && !!preview && canReadSensitive
   return (
     <AssistantSession
       key={JSON.stringify([
@@ -258,55 +263,24 @@ const icons = {
 
 type Draft = { text: string; suggestion?: Topic }
 
-// A billing period ("in the last 24 hours") or a billed item ("on input
-// tokens") doesn't say what was spent. Only exempt explicit measurements.
-const spendUnit =
-  "(?:time|hours?|minutes?|seconds?|milliseconds?|ms|(?:(?:input|output|reasoning) )?tokens?)"
-const measuredSpend = new RegExp(
-  [
-    `\\bhow (?:long|(?:many|much) ${spendUnit})\\b`,
-    `\\b${spendUnit} (?:(?:was|were|is|are) )?spent\\b`,
-    `\\b(?:spend(?:ing)?|spent) (?:(?:the most|the least|more|less|fewer|\\d+) )?${spendUnit}\\b`,
-  ].join("|"),
-  "i"
-)
-
-// Keep pricing questions and any pending excerpt consent on the local path.
-function asksCost(question: string) {
-  if (
-    /费用|成本|价格|定价|计费|计价|缺价|单价|账单|多少钱|省多少钱|最贵|开销|人民币|(?:美|欧|日)元|花(?:了|费)[^？?]*(?:钱|元|块)|費用|料金|コスト|課金|いくら|何円/i.test(
-      question
-    )
-  )
-    return true
-  if (
-    /\b(?:costs?|prices?|pricing|unpriced|billing|charges?|most expensive|money spent|dollars?|usd|cny|jpy|eur)\b/i.test(
-      question
-    )
-  )
-    return true
-  if (question.includes("花费"))
-    return !/花费[了的]?\s*(?:多少|多长|几|\d+)?\s*(?:时间|多久|秒|毫秒|分钟|小时|(?:输入|输出)?\s*(?:tokens?|令牌))/i.test(
-      question
-    )
-  return (
-    /\b(?:spend(?:ing)?|spent)\b/i.test(question) &&
-    !measuredSpend.test(question.replace(/\s+/g, " "))
-  )
-}
-
 function AssistantSession({
   snapshotKey,
   ...props
 }: Omit<
   ComponentProps<typeof Conversation>,
-  "draft" | "setDraft" | "selected" | "setSelected"
+  | "draft"
+  | "setDraft"
+  | "selected"
+  | "setSelected"
+  | "aggregateDraft"
+  | "setAggregateDraft"
 > & {
   snapshotKey: string
 }) {
   // The draft and model selection belong to this viewer and route. References, attachments
   // and pending requests belong to the current evidence snapshot only.
   const [draft, setDraft] = useState<Draft>({ text: "" })
+  const [aggregateDraft, setAggregateDraft] = useState<AggregateDraft>()
   const [selected, setSelected] = useState("")
   const panel = usePanelState()
   return (
@@ -316,6 +290,8 @@ function AssistantSession({
         {...props}
         selected={selected}
         setSelected={setSelected}
+        aggregateDraft={aggregateDraft}
+        setAggregateDraft={setAggregateDraft}
         draft={draft}
         setDraft={setDraft}
       />
@@ -328,6 +304,8 @@ function Conversation({
   setSelected,
   draft,
   setDraft,
+  aggregateDraft,
+  setAggregateDraft,
   period,
   costEvidence,
   demoCost,
@@ -344,6 +322,8 @@ function Conversation({
 }: Actions & {
   selected: string
   setSelected: (uuid: string) => void
+  aggregateDraft?: AggregateDraft
+  setAggregateDraft: (draft?: AggregateDraft) => void
   draft: Draft
   setDraft: (draft: Draft) => void
   rows: EvidenceRow[]
@@ -369,7 +349,12 @@ function Conversation({
             }
           : undefined
       : undefined
-  const [view, setView] = useState<"page" | "window" | "cost">("page")
+  // On a new snapshot keep only the unsent text and its destination. Do
+  // not query the new range or record a turn just for opening an inspection.
+  const [view, setView] = useState<"page" | "window" | "cost">(
+    aggregateDraft?.scope ?? "page"
+  )
+  const [restored, setRestored] = useState(!!aggregateDraft)
   const [aggregateQuestion, setAggregateQuestion] =
     useState<AggregateRequest["initialQuestion"]>()
   const [notice, setNotice] = useState<
@@ -488,6 +473,8 @@ function Conversation({
   ) {
     setExcerpts({})
     setNotice(undefined)
+    setRestored(false)
+    setAggregateDraft()
     setAggregateQuestion({ text, context })
     setView(tab)
     setDraft({ text: "" })
@@ -676,6 +663,22 @@ function Conversation({
       new AbortController().signal
     )
   }
+  function resetConversation() {
+    setAnswers([])
+    setConversation(createConversation())
+    setExcerpts({})
+    setNotice(undefined)
+    setProblem(null)
+  }
+  const controls = {
+    startQuestion,
+    draft: aggregateDraft?.text ?? "",
+    setDraft: (text: string) =>
+      setAggregateDraft(
+        text && view !== "page" ? { scope: view, text } : undefined
+      ),
+    onReset: resetConversation,
+  }
   const welcome = !answers.length && !pending && !problem
   return (
     <section
@@ -721,12 +724,8 @@ function Conversation({
                 aria-label={t("traceAssistant.clear")}
                 disabled={!!pending}
                 onClick={() => {
-                  setAnswers([])
-                  setConversation(createConversation())
-                  setExcerpts({})
+                  resetConversation()
                   setDraft({ text: "" })
-                  setNotice(undefined)
-                  setProblem(null)
                   input.current?.focus()
                 }}
               >
@@ -773,8 +772,12 @@ function Conversation({
                 }
                 onClick={() => {
                   if (tab !== "page") setExcerpts({})
-                  setAggregateQuestion(undefined)
-                  setView(tab)
+                  if (tab !== view) {
+                    setRestored(false)
+                    setAggregateDraft()
+                    setAggregateQuestion(undefined)
+                    setView(tab)
+                  }
                   setNotice(undefined)
                 }}
               >
@@ -794,7 +797,30 @@ function Conversation({
           })}
         </div>
       )}
-      {costs && traceSource && startPeriod && (
+      {restored && analyzing && (
+        <div hidden={browsing || inspecting} className="min-h-0 flex-1">
+          <div className="flex h-full flex-col">
+            <p
+              role="status"
+              className="mx-auto w-full max-w-xl flex-1 overflow-auto p-4 text-sm text-muted-foreground"
+            >
+              {t("traceAssistant.aggregate.refreshed")}
+            </p>
+            <AggregateComposer
+              scope={view}
+              text={controls.draft}
+              setText={controls.setDraft}
+              onSubmit={(question) =>
+                openAggregate(
+                  costSource && asksCost(question) ? "cost" : view,
+                  question
+                )
+              }
+            />
+          </div>
+        </div>
+      )}
+      {!restored && costs && traceSource && startPeriod && (
         <div
           hidden={browsing || inspecting}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
@@ -808,7 +834,7 @@ function Conversation({
           >
             <CostInsights
               initialQuestion={aggregateQuestion}
-              startQuestion={startQuestion}
+              {...controls}
               spaceId={spaceId}
               simulated={demoCost}
               source={costSource}
@@ -833,7 +859,7 @@ function Conversation({
           </Suspense>
         </div>
       )}
-      {fullWindow && period && startPeriod && (
+      {!restored && fullWindow && period && startPeriod && (
         <div
           hidden={browsing || inspecting}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
@@ -847,7 +873,7 @@ function Conversation({
           >
             <WindowInsights
               initialQuestion={aggregateQuestion}
-              startQuestion={startQuestion}
+              {...controls}
               route={(question, context) => {
                 if (!costSource || !asksCost(question)) return false
                 openAggregate("cost", question, context)

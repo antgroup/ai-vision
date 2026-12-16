@@ -99,8 +99,13 @@ const spans = [
   call("confirm", "review", "确认发布结果", 8000, 8150),
 ]
 
-async function openAssistant(page: Page, spans: OTelSpan[], answer: string) {
-  await prepare(page, "zh-CN")
+async function openAssistant(
+  page: Page,
+  spans: OTelSpan[],
+  answer: string,
+  language = "zh-CN"
+) {
+  await prepare(page, language)
   const fixture = await mcpPage(page, {
     traceDetail: true,
     navigate: false,
@@ -351,6 +356,60 @@ test("ranked tool status, failed Skill reads and SDK model groups open their own
   })
   await citations.nth(2).click()
   await expect(detail).toHaveAttribute("data-guide-selected", "failed")
+  expect(requests).toEqual([])
+})
+
+test("tool rankings and media citations respect explicit outcomes before limiting results", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1080, height: 930 })
+  const calls = [
+    call("root", undefined, "Image workflow", 0, 10000, {
+      "gen_ai.span.kind": "AGENT",
+    }),
+    ...["inspect", "crop", "resize", "rotate", "render", "publish"].map(
+      (tool, i) =>
+        call(
+          tool,
+          "root",
+          "image." + tool,
+          100 + i * 1000,
+          100 + i * 1000 + (i === 5 ? 2100 : 100 * (i + 1)),
+          {
+            "gen_ai.span.kind": "TOOL",
+            "gen_ai.tool.name": "image." + tool,
+            "gen_ai.input.messages": [{ role: "user", content: [image] }],
+          },
+          i === 5 ? "ERROR" : "OK"
+        )
+    ),
+  ]
+  const { ask, panel, citations, detail, requests } = await openAssistant(
+    page,
+    calls,
+    "",
+    "en-US"
+  )
+  await ask("Which successful tool was slowest?")
+  await expect(citations).toHaveText([/\[6\].*image\.render.*500ms/])
+  await ask("Which tool calls with images failed?")
+  await expect(citations).toHaveText([
+    /\[6\].*image\.render/,
+    /\[7\].*image\.publish.*2\.10s/,
+  ])
+  await expect(citations.nth(1)).toContainText(
+    uiText("en-US", "traceAssistant.kinds.image")
+  )
+  await expect(panel.getByRole("log")).toContainText(
+    uiText("en-US", "traceAssistant.status.error")
+  )
+  await expect(panel.getByRole("log")).not.toContainText("private-token")
+  await panel.screenshot({
+    path: info.outputPath("tool-outcomes.png"),
+    animations: "disabled",
+  })
+  await citations.nth(1).click()
+  await expect(detail).toHaveAttribute("data-guide-selected", "publish")
   expect(requests).toEqual([])
 })
 

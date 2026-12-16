@@ -74,7 +74,9 @@ async function openAssistant(
         outputTruncated: false,
         rootObservationId: "root",
         complete: true,
-        version: "native-trace-preview-v1",
+        version: "native-trace-preview-v2",
+        inputSource: null,
+        outputSource: null,
       },
     }))
     const meta = { page: 1, limit: 20, totalItems: 120, totalPages: 6 }
@@ -348,4 +350,126 @@ test("typed full-window questions retain the metric and the model across turns",
   await expect(panel.locator("textarea")).toHaveValue("")
   expect(queries).toHaveLength(2)
   checkRequests()
+})
+
+test("initial and repeated refusals agree and a new conversation restarts the execution session", async ({
+  page,
+}) => {
+  const { panel, reports, queries, checkRequests } = await openAssistant(page)
+  const initial = "Which trace was slowest in the full time range?"
+  const composer = panel.locator("textarea")
+  await composer.fill(initial)
+  await composer.press("Enter")
+  const field = panel.getByTestId("aggregate-input")
+  await expect(panel.getByTestId("aggregate-turn")).toHaveCount(1)
+  await field.fill(initial)
+  await field.press("Enter")
+  await expect(panel.getByTestId("aggregate-turn")).toHaveCount(2)
+  await expect(panel.locator("canvas")).toHaveCount(0)
+  await panel
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.clear"),
+      exact: true,
+    })
+    .click()
+  await expect(panel.getByTestId("aggregate-turn")).toHaveCount(0)
+  await field.fill("What was the error rate?")
+  await field.press("Enter")
+  await expect(panel.getByTestId("aggregate-answer")).toContainText("25%")
+  await expect.poll(() => reports().length).toBe(3)
+  const [first, second, fresh] = reports().map(
+    (r) => r.body as { session_id: string }
+  )
+  expect(first).toMatchObject({
+    turn: 1,
+    mode: "period",
+    state: "insufficient",
+  })
+  expect(second).toMatchObject({
+    turn: 2,
+    session_id: first.session_id,
+    state: "insufficient",
+  })
+  expect(fresh).toMatchObject({ turn: 1, state: "answered" })
+  expect(fresh.session_id).not.toBe(first.session_id)
+  expect(queries).toHaveLength(2)
+  checkRequests()
+})
+
+test("empty windows do not offer unrecorded follow-ups", async ({ page }) => {
+  const { panel, open, reports, checkRequests } = await openAssistant(page, {
+    reply: (data) => ({
+      code: 0,
+      data: {
+        ...data,
+        traceCount: 0,
+        errorCount: 0,
+        errorRate: null,
+        latencyMs: { count: 0, p95: null },
+        coverage: { billableCalls: 0, knownUsageCalls: 0, knownTokens: 0 },
+        groups: [],
+      },
+    }),
+  })
+  await open.click()
+  await expect(panel).toContainText(
+    uiText("en-US", "traceAssistant.window.empty")
+  )
+  await expect(panel.getByTestId("aggregate-input")).toBeDisabled()
+  await expect(panel.getByTestId("aggregate-prompts")).toHaveCount(0)
+  await expect.poll(() => reports().length).toBe(1)
+  expect(reports()[0].body).toMatchObject({
+    total_rows: 0,
+    state: "insufficient",
+  })
+  checkRequests()
+})
+
+test("background refresh during execution inspection retains only the unsent aggregate draft", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date("2026-10-16T02:00:00Z") })
+  await page.addInitScript(() =>
+    localStorage.setItem("autoRefreshInterval", "30000")
+  )
+  const { panel, lists, reports, queries } = await openAssistant(page)
+  await page.route("**/trace-assistant/project/traces/*", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          ...(reports()[0].body as object),
+          created_at: new Date().toISOString(),
+          version: "ava-v1",
+          server_state: null,
+          spans: [],
+        },
+      },
+    })
+  )
+  const original = page.url()
+  const field = panel.getByTestId("aggregate-input")
+  const draft = "What was the P95 latency?"
+  await panel
+    .locator("textarea")
+    .fill("Which model had the most calls in the full time range?")
+  await panel.locator("textarea").press("Enter")
+  await expect(panel.getByTestId("aggregate-answer")).toContainText(model)
+  await field.fill(draft)
+  await panel.getByTestId("assistant-view-trace").click()
+  await expect(panel.getByTestId("assistant-trace-detail")).toBeVisible()
+  await page.clock.fastForward(30000)
+  await expect.poll(() => lists.length).toBeGreaterThan(1)
+  await panel.getByTestId("question-history-open").click()
+  await expect(field).toHaveValue(draft)
+  await expect(panel.getByTestId("aggregate-turn")).toHaveCount(0)
+  await expect(panel.getByTestId("assistant-view-trace")).toHaveCount(0)
+  expect(reports()).toHaveLength(1)
+  expect(queries).toHaveLength(2)
+  expect(page.url()).toBe(original)
+  await field.press("Enter")
+  await expect(panel.getByTestId("aggregate-answer")).toContainText("1,600 ms")
+  await expect.poll(() => reports().length).toBe(2)
+  expect(queries).toHaveLength(4)
+  expect(JSON.stringify(reports())).not.toContain(draft)
 })

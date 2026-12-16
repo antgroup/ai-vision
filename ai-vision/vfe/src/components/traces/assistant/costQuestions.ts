@@ -8,11 +8,13 @@ import {
   callWords,
   modelMention,
   outOfRange,
+  relativeRank,
   superlative,
   unsupportedDimension,
   type AggregateReply,
   type Translate,
 } from "./aggregateTypes.ts"
+import { asksCost } from "./costIntent.ts"
 import { costDelta, scaledCosts, type CostAnalysis } from "./costAnalysis.ts"
 import type { Datum } from "./plot.ts"
 
@@ -37,19 +39,19 @@ const gaps =
   /[缺漏]|未知|[没未][^。！？?]{0,16}[价費]|定价|配置|不明|未設定|未計上|unpriced|unknown|un[- ]?priced|missing|no pric|not priced/i
 const scenario =
   /如果|假[设如]|能省|可[以能]?节省|すると|したら|すれば|場合|もし|節約でき|\b(?:if|could save|would save|(?:could|would|can) we save)\b|^(?:cut|reduce|estimate savings)\b/i
-const spend =
-  /最贵|费用|多少钱|开销|花[了费]|账单|成本|总额|費用|いくら|料金|コスト|課金|expensive|cost|spend|spent|price|bill|how much/i
 
 function intent(q: string, ranked: boolean, previous?: AggregateReply) {
   if (scenario.test(q)) return "savings"
+  if (/(?:降|减少)(?:至|到)\s*\d+\s*%/.test(q)) return "unsupported"
   if (gaps.test(q)) return "gaps"
   if (coverage.test(q)) return "coverage"
+  const spend = asksCost(q) || /how much/i.test(q)
   const allCalls =
     /(?:模型|所有|全部)调用|モデル呼び出し|\b(?:all|model) calls\b/i.test(q)
   if (
-    (callWords.test(q) && (!allCalls || ranked || !spend.test(q))) ||
+    (callWords.test(q) && (!allCalls || ranked || !spend)) ||
     /用量|利用量|使用量|\b(?:usage|tokens?)\b/i.test(q) ||
-    (ranked && !spend.test(q) && !why.test(q) && !change.test(q))
+    (ranked && !spend && !why.test(q) && !change.test(q))
   )
     return "unsupported"
   // A percentage in a historical question is a premise to check against
@@ -61,7 +63,7 @@ function intent(q: string, ranked: boolean, previous?: AggregateReply) {
   if (why.test(q)) return "drivers"
   if (change.test(q) || down.test(q)) return ranked ? "drivers" : "change"
   if (ranked) return "rank"
-  if (spend.test(q)) return "total"
+  if (spend) return "total"
   if (prior.test(q) || current.test(q) || refers.test(q)) {
     if (
       !refers.test(q) &&
@@ -71,6 +73,25 @@ function intent(q: string, ranked: boolean, previous?: AggregateReply) {
       return previous.topic
     return "total"
   }
+}
+
+// A single integer percent must describe a reduction *by* that fraction
+// of usage. A target level, a price change or an increase needs other math.
+function usageReduction(q: string) {
+  const rate = Number(q.match(/^[^\d%]*(\d{1,3})\s*%[^\d%]*$/)?.[1])
+  if (!(rate >= 1 && rate <= 100)) return 0
+  const phrase = q.replace(/\d+\s*%/, "%")
+  if (
+    /\b(?:not|never|without|increas\w*|double|more)\b|n['’]t\b|不减少|上涨|增加|提高|増加|しない|せず|さず/i.test(
+      phrase
+    )
+  )
+    return 0
+  const en =
+    /\b(?:cut|reduce|decrease)\s+(?:(?:its|our|current|overall|total|that|this|model|(?:model)?['’]s)\s+){0,3}usage\s+(?:by\s+)?%|\busage\s+(?:drops?|decreases?|falls?|is reduced)\s+(?:by\s+)?%|\buse\s+%\s+less\b/i
+  const zh = /用量\s*(?:减少|降低|下降|削减|缩减)了?\s*%|减少它?\s*%\s*的?用量/
+  const ja = /(?:利用|使用)量(?:を|が)?\s*%\s*(?:削減|減ら|減少)/
+  return en.test(phrase) || zh.test(phrase) || ja.test(phrase) ? rate : 0
 }
 
 function compareAmounts(a: string, b: string) {
@@ -179,7 +200,7 @@ export function answerCost(
     (result.kind !== "trace" && /轨迹|トレース|\btraces?\b/i.test(q)) ||
     (result.kind !== "session" && /会话|セッション|\bsessions?\b/i.test(q)) ||
     (superlative.test(q) && !ranked) ||
-    /当前页|本页|每[次日小时]|按[小时用户]|增幅最大|本ページ|this page|budget|share of|输入|输出|平均|单价|预测|耗时|失败|错误|趋势|エラー|推移|単価|平均|時間別|trend|average|hours?|per (token|user)|by user|latency|error|failed|forecast|input|output/i.test(
+    /当前页|本页|每[次日小时]|按[小时用户]|本ページ|this page|budget|share of|输入|输出|平均|单价|预测|耗时|失败|错误|趋势|エラー|推移|単価|平均|時間別|trend|average|hours?|per (token|user)|by user|latency|error|failed|forecast|input|output/i.test(
       q
     )
   )
@@ -194,6 +215,17 @@ export function answerCost(
   )
     return refuse("target")
 
+  // Drivers are directional. Neither the biggest absolute movement nor
+  // the biggest percentage change is necessarily the largest increase.
+  if (
+    ranked &&
+    topic !== "savings" &&
+    (relativeRank.test(q) ||
+      /变[化动]|差[额异]|変化|変動|差額|chang|differ/i.test(q))
+  )
+    return refuse("unsupported")
+  const rate = topic === "savings" ? usageReduction(q) : 0
+  if (topic === "savings" && !rate) return refuse("reduction")
   const compare = topic === "drivers" || topic === "change"
   const overall =
     /全[部体]|合计|总费用|总成本|合計|総費用|overall|total|all models/i.test(q)
@@ -343,17 +375,6 @@ export function answerCost(
   }
 
   if (topic === "savings") {
-    const rates = [...q.matchAll(/(\d+(?:\.\d+)?)\s*%/g)]
-    if (
-      rates.length !== 1 ||
-      !/^\d{1,3}$/.test(rates[0][1]) ||
-      /[-.]\s*\d+\s*%|增加|多用|减少到|降至|減らさず|increase|more|double|to\s+\d+%/i.test(
-        q
-      )
-    )
-      return refuse("reduction")
-    const rate = Number(rates[0][1])
-    if (rate < 1 || rate > 100) return refuse("reduction")
     const multiply = (n: number) =>
       multiplyDecimalStrings(total, (n / 100).toFixed(2))!
     const percent = rate + "%",

@@ -5,6 +5,7 @@ import {
   modelMention,
   modelWords,
   outOfRange,
+  relativeRank,
   superlative,
   unsupportedDimension,
   type AggregateReply,
@@ -39,6 +40,7 @@ function intent(q: string, prior: AggregateReply | undefined, named?: string) {
   const group = modelWords.test(q)
   const calls = callWords.test(q)
   const ranked = byModel(q)
+  if (ranked && relativeRank.test(q)) return "limited"
   if (Number(errors) + Number(latency) + Number(tokens) > 1) return "limited"
   if (errors || latency || tokens) {
     const allCalls = tokens && calls && !ranked
@@ -100,9 +102,15 @@ export function answerWindow(
   const suggest = (topic: string) =>
     t("traceAssistant.window.questions." + topic)
   const named = modelMention(question, labels)
-  const q = named
+  const masked = named
     ? question.toLowerCase().replaceAll(named.toLowerCase(), " ")
     : question
+  // Only P95 is available. Keep any additional percentile in the
+  // question so unsupportedDimension can reject mixed requests.
+  const q = masked.replace(
+    /\bp[ -]?95(?!\d|\.\d)|(?<![\d.])95(?:th)?\s*(?:percentile|百分位|分位|パーセンタイル)/gi,
+    " latency "
+  )
   const compare = change.test(q) || increase.test(q) || decrease.test(q)
   const scope =
     previousWindow.test(q) && !thisWindow.test(q) && !compare
@@ -120,7 +128,7 @@ export function answerWindow(
     return fallback("scope")
   if (
     unsupportedDimension(q) ||
-    /工具|技能|费用|成本|价格|按用户|会话|最慢|平均|中位|成功率|输入|输出|ツール|スキル|費用|料金|入力|出力|\b(?:tools?|skills?|costs?|price|sessions?|users?|mean|average|median|slowest|success|input|output)\b|p(?!95)\d{2}/i.test(
+    /工具|技能|费用|成本|价格|按用户|会话|最慢|平均|中位|成功率|输入|输出|ツール|スキル|費用|料金|入力|出力|\b(?:tools?|skills?|costs?|price|sessions?|users?|mean|average|median|slowest|success|input|output)\b/i.test(
       q
     )
   )

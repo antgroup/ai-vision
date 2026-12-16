@@ -4,6 +4,8 @@ import {
   errorTerms,
   localTopic,
   matchesCallType,
+  mediaOutcome,
+  mediaRefs,
   millisecondTerms,
   requestedCallType,
   requestedMedia,
@@ -188,7 +190,12 @@ export function answerLocally({
     const target = pronounTarget(question)
     if (ranking) {
       const [first, next] = stats[ranking]
-      const tokens = ranking === "tokens" || ranking === "failedTokens"
+      const tokens =
+        ranking === "tokens" ||
+        ranking === "failedTokens" ||
+        ranking === "okTokens"
+      if (!first && ranking !== "tokens" && ranking !== "latency")
+        return missing("noRankedOutcome")
       if (!first) return missing(tokens ? "noUsage" : "noDuration")
       const field = tokens ? "tokens" : "durationMs"
       if (next && rows[first - 1][field] === rows[next - 1][field])
@@ -259,20 +266,22 @@ export function answerLocally({
     : localAnswer(topic, stats, scope, t)
   if (topic === "media" && !suggestion) {
     const requested = requestedMedia(question)
-    if (requested.length) {
-      const hits = rows.flatMap((row, i) =>
-        matchesCallType(row, callType) &&
-        row.media?.some((kind) => requested.includes(kind))
-          ? [i + 1]
-          : []
-      )
+    const outcome = mediaOutcome(question)
+    if (outcome === null || statusRanking(question))
+      return missing("unsupported")
+    if (requested.length || outcome) {
+      const hits = mediaRefs(rows, callType, requested, outcome)
       refs = hits.slice(0, 5)
-      text = t("traceAssistant.mediaMatch", {
-        matched: hits.length,
-        kinds: requested
-          .map((kind) => t("traceAssistant.kinds." + kind))
-          .join(" / "),
-      })
+      const kinds = requested.length
+        ? requested.map((kind) => t("traceAssistant.kinds." + kind)).join(" / ")
+        : t("traceAssistant.anyMedia")
+      text = outcome
+        ? t("traceAssistant.mediaOutcome", {
+            matched: hits.length,
+            kinds,
+            status: t("traceAssistant.status." + outcome),
+          })
+        : t("traceAssistant.mediaMatch", { matched: hits.length, kinds })
     }
   }
   if (callType && snapshot.unknownCallTypes)

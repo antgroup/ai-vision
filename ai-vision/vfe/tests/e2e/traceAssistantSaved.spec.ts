@@ -67,68 +67,83 @@ test("saved rankings include measured values and inert references after reload",
   }
 })
 
-test("reusing a media starter preserves its scope until the question changes", async ({
-  page,
-}) => {
-  await prepare(page)
-  await mcpPage(page, {
-    traceDetail: true,
-    navigate: false,
-    spacePermissions: ["telemetry.trace.read"],
-  })
-  const spans = trace.spans.map((span, index) =>
-    index !== 2
-      ? span
-      : {
-          ...span,
-          attributes: {
-            ...span.attributes,
-            "gen_ai.input.messages": [
-              {
-                role: "user",
-                content: [
+for (const sensitive of [false, true]) {
+  test(
+    sensitive
+      ? "reusing a media starter preserves its scope until the question changes"
+      : "native media starters stay hidden without sensitive read access",
+    async ({ page }) => {
+      await prepare(page)
+      await mcpPage(page, {
+        traceDetail: true,
+        navigate: false,
+        spacePermissions: [
+          "telemetry.trace.read",
+          ...(sensitive ? ["telemetry.trace.read_sensitive"] : []),
+        ],
+      })
+      const spans = trace.spans.map((span, index) =>
+        index !== 2
+          ? span
+          : {
+              ...span,
+              attributes: {
+                ...span.attributes,
+                "gen_ai.input.messages": [
                   {
-                    type: "image_url",
-                    image_url: { url: "https://media.invalid/example" },
+                    role: "user",
+                    content: [
+                      {
+                        type: "image_url",
+                        image_url: { url: "https://media.invalid/example" },
+                      },
+                    ],
                   },
                 ],
               },
-            ],
-          },
-        }
+            }
+      )
+      await page.route(`**/signoz/trace/${trace.traceId}/detail?*`, (route) =>
+        route.fulfill({ json: { code: 0, data: { ...trace, spans } } })
+      )
+      await page.goto(
+        "/trace?spaceId=space-a&agent=Codex&traceId=" + trace.traceId
+      )
+      const drawer = page.getByTestId("native-trace-detail")
+      await drawer.getByTestId("trace-assistant-open").click()
+      const panel = drawer.getByTestId("trace-assistant")
+      if (!sensitive) {
+        await expect(panel.getByTestId("ask-errors")).toBeVisible()
+        await expect(panel.getByTestId("ask-media")).toHaveCount(0)
+        return
+      }
+      await panel.getByTestId("ask-media").click()
+      const evidence = panel.getByTestId("trace-evidence")
+      await expect(evidence).toHaveCount(1)
+      const input = panel.locator("textarea")
+      for (const changed of [false, true]) {
+        await panel.getByTestId("question-history-open").click()
+        const item = panel.getByTestId("question-run").first()
+        await item.locator("summary").click()
+        await item
+          .getByText(uiText("en-US", "traceAssistant.journal.reuse"))
+          .click()
+        await expect(input).toHaveValue(
+          uiText("en-US", "traceAssistant.prompts.media")
+        )
+        if (changed) await input.fill("Which calls contain documents?")
+        await input.press("Enter")
+        await expect(evidence).toHaveCount(2)
+        await expect(evidence.last()).toContainText("[3]")
+      }
+      await expect(panel.getByRole("log")).toContainText("Matching records for")
+      await input.fill(uiText("en-US", "traceAssistant.prompts.media"))
+      await input.press("Enter")
+      await expect(evidence).toHaveCount(3)
+      await expect(evidence.last()).toContainText("[3]")
+    }
   )
-  await page.route(`**/signoz/trace/${trace.traceId}/detail?*`, (route) =>
-    route.fulfill({ json: { code: 0, data: { ...trace, spans } } })
-  )
-  await page.goto("/trace?spaceId=space-a&agent=Codex&traceId=" + trace.traceId)
-  const drawer = page.getByTestId("native-trace-detail")
-  await drawer.getByTestId("trace-assistant-open").click()
-  const panel = drawer.getByTestId("trace-assistant")
-  await panel.getByTestId("ask-media").click()
-  const evidence = panel.getByTestId("trace-evidence")
-  await expect(evidence).toHaveCount(1)
-  const input = panel.locator("textarea")
-  for (const changed of [false, true]) {
-    await panel.getByTestId("question-history-open").click()
-    const item = panel.getByTestId("question-run").first()
-    await item.locator("summary").click()
-    await item
-      .getByText(uiText("en-US", "traceAssistant.journal.reuse"))
-      .click()
-    await expect(input).toHaveValue(
-      uiText("en-US", "traceAssistant.prompts.media")
-    )
-    if (changed) await input.fill("Which calls contain documents?")
-    await input.press("Enter")
-    await expect(evidence).toHaveCount(2)
-    await expect(evidence.last()).toContainText("[3]")
-  }
-  await expect(panel.getByRole("log")).toContainText("Matching records for")
-  await input.fill(uiText("en-US", "traceAssistant.prompts.media"))
-  await input.press("Enter")
-  await expect(evidence).toHaveCount(3)
-  await expect(evidence.last()).toContainText("[3]")
-})
+}
 
 test("explicitly save a local answer, find it after reload and delete it", async ({
   page,

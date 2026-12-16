@@ -345,6 +345,18 @@ test("rank before checking status, preserving the winning record even if status 
   assert.deepEqual(tie.refs, [])
   assert.equal(tie.supported, false)
   assert.deepEqual((await ask("Which failed tool was slowest?")).refs, [3])
+  for (const question of [
+    "Did the slowest tool succeed?",
+    "最慢的工具成功了吗？",
+    "最も遅いツールは成功しましたか？",
+  ]) {
+    const answer = await ask(question, [
+      ...rows,
+      { ...rows[2], durationMs: 8000 },
+    ])
+    assert.deepEqual(answer.refs, [5], question)
+    assert.match(answer.text, /status\.error/)
+  }
   const moreFailures = [
     ...rows,
     { ...rows[2], id: "later", durationMs: 3000, tokens: 5 },
@@ -361,6 +373,106 @@ test("rank before checking status, preserving the winning record even if status 
     (await ask("Which tool failed and how long did it take?")).refs,
     [3]
   )
+})
+
+test("successful rankings use explicit statuses before the citation and model sample limits", async () => {
+  const rows: EvidenceRow[] = Array.from({ length: 120 }, (_, i) => ({
+    ...empty,
+    id: String(i),
+    callType: "tool",
+    status: i < 5 ? "unknown" : "error",
+    durationMs: 2000,
+    tokens: 50,
+  }))
+  Object.assign(rows[5], { callType: "model", status: "ok" })
+  Object.assign(rows[106], { status: "ok", durationMs: 1500, tokens: 0 })
+  Object.assign(rows[110], { status: "ok", durationMs: 0, tokens: 25 })
+  const stats = await run(rows)
+  const ask = (question: string) =>
+    answerLocally({ question, rows, stats, scope: "spans", t: (k) => k })
+  for (const [question, ref] of [
+    ["Which successful tool was slowest?", 107],
+    ["Which tool that succeeded took the longest?", 107],
+    ["成功的工具里哪个最慢？", 107],
+    ["成功したツールで最も遅いのは？", 107],
+    ["Which successful tool used the most tokens?", 111],
+    ["成功的工具调用中，哪个消耗 Token 最多？", 111],
+    ["成功したツールでトークンを最も多く使ったのは？", 111],
+  ] as const) {
+    const answer = ask(question)
+    assert.equal(answer.supported, true, question)
+    assert.deepEqual(answer.refs, [ref], question)
+    const sample = modelRows(rows, stats, question)
+    assert.equal(sample.length, 100)
+    assert.equal(sample.find((r) => r.ref === ref)?.status, "ok", question)
+  }
+  for (const subset of [rows.slice(0, 105), [...rows, rows[106]]]) {
+    const answer = answerLocally({
+      question: "Which successful tool was slowest?",
+      rows: subset,
+      stats: await run(subset),
+      scope: "spans",
+      t: (k) => k,
+    })
+    assert.equal(answer.supported, false)
+    assert.deepEqual(answer.refs, [])
+  }
+})
+
+test("media and outcome criteria select the same calls before limiting citations or sampling", async () => {
+  const rows: EvidenceRow[] = Array.from({ length: 120 }, (_, i) => ({
+    ...empty,
+    id: String(i),
+    status: i < 5 ? "ok" : "error",
+    callType: "tool",
+    media: i < 5 ? ["image"] : undefined,
+  }))
+  Object.assign(rows[5], { media: ["image"], callType: "model" })
+  Object.assign(rows[7], { media: ["audio"] })
+  Object.assign(rows[108], { media: ["image"], status: "unknown" })
+  Object.assign(rows[111], { media: ["image"] })
+  const stats = await run(rows)
+  const ask = (question: string) =>
+    answerLocally({
+      question,
+      rows,
+      stats,
+      scope: "spans",
+      t: (key, values) => key + JSON.stringify(values),
+    })
+  for (const question of [
+    "Which tool calls with images failed?",
+    "哪些带图片的工具调用失败了？",
+    "画像付きのツール呼び出しのうち失敗したのは？",
+  ]) {
+    const answer = ask(question)
+    assert.deepEqual(answer.refs, [112], question)
+    assert.equal(answer.supported, true)
+    assert.match(answer.text, /"matched":1/)
+    assert.match(answer.text, /status.error/)
+    assert.equal(
+      modelRows(rows, stats, question).find((r) => r.ref === 112)?.status,
+      "error"
+    )
+  }
+  assert.deepEqual(
+    ask("Which tool calls with images succeeded?").refs,
+    [1, 2, 3, 4, 5]
+  )
+  assert.deepEqual(ask("哪些带附件的工具调用失败了？").refs, [8, 112])
+  assert.deepEqual(
+    ask("Which tools with images or audio failed?").refs,
+    [8, 112]
+  )
+  for (const q of [
+    "Which tool calls with videos failed?",
+    "Which failed tool with images was slowest?",
+    "Which tool calls with images succeeded or failed?",
+  ]) {
+    const missing = ask(q)
+    assert.deepEqual(missing.refs, [], q)
+    assert.equal(missing.supported, false, q)
+  }
 })
 
 test("failed Skill reads stay separate from successful loads and unrelated tool failures", async () => {

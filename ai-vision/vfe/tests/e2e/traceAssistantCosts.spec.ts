@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import type { CostCoverage } from "../../src/features/model-pricing/types"
-import { mcpPage, prepare, uiText } from "./traceLabs.fixtures"
+import { mcpPage, prepare, trace, uiText } from "./traceLabs.fixtures"
 
 const from = "2026-10-16T00:00:00.000Z"
 const to = "2026-10-16T01:00:00.000Z"
@@ -122,7 +122,9 @@ async function setup(page: Page, access: "read" | "manage" | "none" = "read") {
           outputTruncated: false,
           rootObservationId: "root",
           complete: true,
-          version: "native-trace-preview-v1",
+          version: "native-trace-preview-v2",
+          inputSource: null,
+          outputSource: null,
         },
       },
     ]
@@ -411,4 +413,129 @@ test("a follow-up about the busiest model switches to scoped pricing without los
     .click()
   await expect(answer.last()).toContainText("USD 1.25")
   expect(queries).toHaveLength(4)
+})
+
+test("local bill questions with excerpt consent use trace pricing and restart the cost session", async ({
+  page,
+}) => {
+  await prepare(page)
+  const fixture = await mcpPage(page, {
+    traceDetail: true,
+    navigate: false,
+    spacePermissions: [
+      "telemetry.trace.read",
+      "telemetry.trace.read_sensitive",
+      "model_pricing.read",
+      "model_connection.read",
+      "diagnosis.execute",
+    ],
+  })
+  const usage = metrics(true, reported).usage
+  await page.route("**/signoz/trace/labs-trace/detail*", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          ...trace,
+          semantics: { ...trace.semantics, usage },
+        },
+      },
+    })
+  )
+  await page.route("**/diagnose/model-connections", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          items: [
+            {
+              uuid: "bill-check",
+              name: "Review",
+              model_name: "review-model",
+              api_key_configured: true,
+              status: "available",
+            },
+          ],
+          total: 1,
+        },
+      },
+    })
+  )
+  const asks: string[] = []
+  await page.route("**/trace-assistant/ask", (route) => {
+    asks.push(route.request().url())
+    return route.abort()
+  })
+  await page.goto(
+    `/trace?spaceId=space-a&agent=Codex&from=${from}&to=${to}&traceId=${trace.traceId}`
+  )
+  const detail = page.getByTestId("native-trace-detail")
+  await detail.getByTestId("trace-assistant-open").click()
+  const panel = detail.getByTestId("trace-assistant")
+  await panel.getByTestId("trace-assistant-model").selectOption("bill-check")
+  for (const q of [
+    "What was the total bill for this trace?",
+    "这条 Trace 总共花了多少？",
+  ]) {
+    await panel.getByTestId("trace-excerpts").click()
+    await page
+      .getByRole("checkbox", {
+        name: uiText("en-US", "traceSearch.types.input"),
+        exact: true,
+      })
+      .check()
+    const composer = panel.locator("textarea")
+    await composer.click()
+    await composer.fill(q)
+    await composer.press("Enter")
+    await expect(panel.getByTestId("aggregate-answer")).toContainText(
+      "USD 1.25"
+    )
+    await panel.getByTestId("page-scope").click()
+    await expect(panel.getByTestId("trace-excerpts")).toHaveText(
+      uiText("en-US", "traceAssistant.attach")
+    )
+  }
+  await panel.locator("textarea").fill("What was the total cost in November?")
+  await panel.locator("textarea").press("Enter")
+  await expect(panel.getByTestId("aggregate-answer")).toContainText(
+    uiText("en-US", "traceAssistant.costQA.unsupported")
+  )
+  await panel
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.clear"),
+      exact: true,
+    })
+    .click()
+  const field = panel.getByTestId("aggregate-input")
+  await field.fill("What was the total bill?")
+  await field.press("Enter")
+  await expect(panel.getByTestId("aggregate-answer")).toContainText("USD 1.25")
+  const reports = () =>
+    fixture.writes
+      .filter((w) => w.path.endsWith("/project/traces"))
+      .map((w) => w.body as { session_id: string })
+  await expect.poll(() => reports().length).toBe(4)
+  expect(asks).toEqual([])
+  const [first, second, unsupported, fresh] = reports()
+  expect(first).toMatchObject({
+    turn: 1,
+    mode: "local",
+    state: "answered",
+    attached: false,
+  })
+  expect(second).toMatchObject({
+    turn: 2,
+    mode: "local",
+    state: "answered",
+    attached: false,
+    session_id: first.session_id,
+  })
+  expect(unsupported).toMatchObject({ turn: 3, state: "insufficient" })
+  expect(fresh).toMatchObject({ turn: 1, state: "answered" })
+  expect(fresh.session_id).not.toBe(first.session_id)
+  expect(JSON.stringify(reports())).not.toMatch(
+    /1\.25|Find the issue|total bill|花了多少/
+  )
+  expect(fixture.unexpected).toEqual([])
 })

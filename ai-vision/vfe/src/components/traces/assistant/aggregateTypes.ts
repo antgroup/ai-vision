@@ -20,9 +20,15 @@ export type AggregateReply = {
 export function outOfRange(q: string) {
   const year =
     /(?:^|[^a-z0-9])\d{4}(?![a-z0-9]|\s*(?:次|件|条|个|calls?|missing|tokens?|ms|%))/i
+  const month =
+    /(?:\d{1,2}|[一二三四五六七八九十]{1,3})\s*月|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may(?!\s+(?:i|we|you)\b)|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i
+  const duration =
+    /\d+\s*(?:min(?:ute)?s?|m|h(?:rs?|ours?)?|d(?:ays?)?|w(?:eeks?)?)\b/i
   return (
     year.test(q) ||
-    /(?:昨|今|明|前)天|昨日|今日|一昨日|(?:去|明|前|昨|来|后)年|(?:这|本|上|下|近|先|今)(?:周|个?月|季度|年|週)|(?:过去|最近|近|直近|過去)\s*[\d一二三四五六七八九十]+\s*(?:天|日|周|週|个月|小时|時間|分钟)|\d{1,2}月\d{1,2}日|\d{1,2}:\d\d|\b(?:today|yesterday|tomorrow|(?:past|last|this|next|previous)\s+(?:\d+\s+)?(?:minutes?|hours?|days?|weeks?|months?|quarters?|years?))\b/i.test(
+    month.test(q) ||
+    duration.test(q) ||
+    /(?:昨|今|明|前)天|昨日|今日|一昨日|(?:去|明|前|昨|来|后)年|(?:这|本|上|下|近|先|今)(?:周|个?月|季度|年|週)|(?:过去|最近|近|直近|過去)\s*[\d一二三四五六七八九十]+\s*(?:天|日|周|週|个月|小时|時間|分钟)|\d{1,2}:\d\d|\b(?:today|yesterday|tomorrow|(?:past|last|this|next|previous)\s+(?:\d+\s+)?(?:minutes?|hours?|days?|weeks?|months?|quarters?|years?))\b/i.test(
       q
     )
   )
@@ -37,12 +43,15 @@ export function unsupportedDimension(q: string) {
     /哪一?次模型调用|(?:哪(?:一?[次条个笔]|些)?|每[次条个笔]|单[次条个笔]|按)(?:调用|轨迹|请求|会话)|どの(?:呼び出し|トレース|リクエスト|セッション)|(?:呼び出し|トレース|リクエスト|セッション)(?:別|ごと|あたり)|\b(?:which|what|per|each|by)\s+(?:individual |model )?(?:calls?(?! count)|traces?|requests?|sessions?|spans?)\b/i
   const calendar =
     /哪一?[天日周月]|每天|按[天日周月]|日別|何日|どの日|\b(?:days?|weeks?|months?|daily|weekly|monthly)\b/i
+  // The window interpreter consumes supported P95 requests first.
+  const percentile = /\bp[ -]?\d|percentile|分位|パーセンタイル/i
   const minimum =
     /最[少低安小]|最も(?:少な|安)|\b(?:least|lowest|minimum|min|fewest|cheapest)\b/i
   return (
     countModels.test(q) ||
     individual.test(q) ||
     calendar.test(q) ||
+    percentile.test(q) ||
     minimum.test(q)
   )
 }
@@ -61,6 +70,11 @@ export function byModel(q: string) {
       ))
   )
 }
+
+// Ranking relative growth requires a baseline for each model. A ranking
+// by the absolute change in calls or spend cannot answer that question.
+export const relativeRank =
+  /百分比|百分之|增长率|变化率|变动率|增幅|降幅|增速|涨幅|増加率|変化率|増減率|伸び率|割合|[%％]|\b(?:percent(?:age)?|relative|growth rate|rate of (?:growth|change|increase|decrease))\b/i
 
 // Match IDs literally (never as user-supplied regular expressions). Prefer
 // the longest overlapping ID. Null means a target was ambiguous or absent
@@ -100,6 +114,9 @@ export function modelMention(question: string, labels: (string | null)[]) {
     )
   if (
     matches.size > 1 ||
+    // Unknown compact model IDs (letters followed by digits) should never
+    // resolve to an earlier target. A known ID was already masked above.
+    /\b[a-z]+\d[a-z0-9]*\b/.test(residual) ||
     /[a-z0-9][/_:@-][a-z0-9]|["“「\x60][^"”」\x60]+["”」\x60]/.test(residual)
   )
     return null

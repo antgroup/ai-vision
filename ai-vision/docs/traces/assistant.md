@@ -28,13 +28,21 @@ can synthesize a total or fill a missing value with zero.
 
 For tools and Skill reads, the assistant checks available structured results locally with
 the detail view's outcome resolver. An explicit failure can override a successful
-transport status. In trace detail, local questions that specify tools or models
+transport status. The native detail view and standalone drawer use the same
+outcome for local answers and model samples when the user has sensitive read
+access and masking is off. This check does not attach raw results. The
+standalone drawer offers no excerpt controls.
+
+In trace detail, local questions that specify tools or models
 use only calls of the requested type. Asking for both includes the union of
 the two types and excludes unrelated calls. This applies to rankings, comparisons,
 execution order, summaries, skills and media. The assistant
 computes counts, mean latency and P95 within that group before limiting the
 answer to five citations. It reports unknown call types separately and keeps
-the original citation numbers. If the cited call has a different or unknown
+the original citation numbers. A request for the slowest successful tool
+excludes failed and unknown outcomes before ranking. A request for failed
+image calls applies both filters before limiting citations, so a failure
+after the first five images remains discoverable. If the cited call has a different or unknown
 type, the assistant explains the mismatch and returns no citation.
 Native routing and approval decisions count as model calls when they report
 a model name and direct token usage under the [trace usage rules](../../vfe/src/components/traces-otel/traceUsage.ts).
@@ -177,9 +185,11 @@ An explicit full-window question on **This page** opens the range and keeps
 the question. Follow-ups reuse the two validated responses. Choose a different
 time span or filters in the list to change the data. Per-model P95 and root
 errors cannot be inferred from the available call counts. Neither aggregate
-view resolves calendar years, distinct model counts or individual calls and
-traces. For example, “Which trace had the highest latency?” returns guidance
-without a chart. Ask about P95 to compare the two windows.
+view resolves arbitrary dates or durations, distinct model counts or individual
+calls and traces. For example, “Which trace had the highest latency?” returns
+guidance without a chart. Ask about P95 to compare the two windows. Other
+percentiles, unrecognized model IDs such as an absent `o3` and percentage
+growth rankings also receive guidance.
 
 The hourly line shows generation
 and embedding call starts for the current window. The [bucket checks](../../vfe/src/components/traces/assistant/callTrend.ts)
@@ -202,7 +212,10 @@ prompts. No model, remote chart document or additional service is required.
 Select **Range cost** in a supported native list or **Cost** in a trace or
 session that has server pricing evidence. The assistant also recognizes
 direct cost questions in English, Chinese and Japanese and answers them in
-the cost view. Asking “How much did it cost?” after a model ranking in the
+the cost view. Direct billing questions use the same
+[pricing intent check](../../vfe/src/components/traces/assistant/costIntent.ts)
+even with a model selected and an excerpt checked.
+Asking “How much did it cost?” after a model ranking in the
 range view carries that model into the pricing query. The assistant does
 not send the typed cost question, excerpts or amounts to a
 model. This path requires `telemetry.trace.read` and `model_pricing.read`.
@@ -231,15 +244,25 @@ the measured difference and percentage when available. It does not assume
 the stated drop or infer its cause. An explicit savings scenario scales the
 measured charge by a whole percentage from 1 to 100 and assumes unchanged
 rates and usage mix. The chart compares the baseline with the estimate.
+“Reduce usage by 20%” leaves 80% of the baseline. An increase or a target
+such as “reduce usage to 20%” requires clarification. For a ranking, specify
+the largest increase or decrease in money. An unspecified direction such
+as “largest cost change” does not produce a ranking.
 Missing prices, non-additive measurements and subscription equivalents
 cannot establish savings. Trace and session details support the
 single evidence set only.
 
-Both conversations retain up to 12 turns in memory. Closing the view,
-changing the evidence or refreshing pricing clears the relevant aggregate
-conversation. The page journal and model context exclude these turns.
-The initial query records its existing execution. Further questions over
-nonempty evidence use local execution reports with counts only.
+Both conversations retain up to 12 turns in memory. **New conversation**
+clears prior turns and starts a new execution session at turn 1. Closing
+the view, changing the evidence or refreshing pricing clears the relevant
+aggregate conversation. A background refresh in the same view preserves
+unsent text even while inspecting an execution. Submitting the draft
+loads fresh evidence. The page journal and model context exclude these turns.
+
+The initial query records the outcome of the actual answer. Unsupported
+first questions and follow-ups both record `insufficient`. Follow-ups over
+nonempty evidence use local execution reports with counts only. When both
+windows are empty, follow-up questions and suggestions are disabled.
 
 When the provider reports missing rates, **Model pricing** opens the Space
 inventory in another tab. The link carries only the Space and a valid

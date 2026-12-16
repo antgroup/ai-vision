@@ -48,7 +48,9 @@ test("local analysis ranks the current page and opens the failing call in its tr
         outputTruncated: false,
         rootObservationId: "root",
         complete: true,
-        version: "native-trace-preview-v1",
+        version: "native-trace-preview-v2",
+        inputSource: null,
+        outputSource: null,
       },
     }
   })
@@ -563,6 +565,58 @@ test("Langfuse list evidence opens the trace and its recorded observation", asyn
 test.describe("Langfuse touch navigation", () => {
   test.use({ hasTouch: true, viewport: { width: 960, height: 768 } })
 
+  test("a pending Langfuse session can be dismissed with touch", async ({
+    page,
+  }, info) => {
+    await prepare(page)
+    const { fixture } = await langfusePage(page)
+    const pending = Promise.withResolvers<void>()
+    await page.route("**/lf/sessions/list", (route) =>
+      route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            data: [],
+            meta: { page: 1, limit: 20, totalItems: 0, totalPages: 0 },
+          },
+        },
+      })
+    )
+    await page.route("**/lf/session/review-changes/detail*", async (route) => {
+      await pending.promise
+      await route.fulfill({
+        json: { code: 0, data: { id: "review-changes", traces: [] } },
+      })
+    })
+    const request = page.waitForRequest("**/lf/session/review-changes/detail*")
+    await page.goto(`${traceUrl}&view=session&sessionId=review-changes`)
+    await request
+    const drawer = page.getByRole("dialog", {
+      name: uiText("en-US", "traceLabels.sessionDetail"),
+      exact: true,
+    })
+    const close = drawer.getByRole("button", {
+      name: uiText("en-US", "common.close"),
+      exact: true,
+    })
+    try {
+      await expect(drawer).toContainText(
+        uiText("en-US", "traceLabels.loadingSession")
+      )
+      await expect(close).toBeInViewport({ ratio: 1 })
+      await drawer.screenshot({
+        path: info.outputPath("pending-session.png"),
+        animations: "disabled",
+      })
+      await close.tap()
+      await expect(drawer).toBeHidden()
+      await expect(page).not.toHaveURL(/[?&]sessionId=/)
+    } finally {
+      pending.resolve()
+    }
+    expect(fixture.unexpected).toEqual([])
+  })
+
   test("closing a 3019 detail returns to the assistant without refetching", async ({
     page,
   }, info) => {
@@ -687,6 +741,8 @@ test("equivalent cost questions stay local and consume pending excerpt consent",
   await panel.getByTestId("trace-assistant-model").selectOption(connection.uuid)
   const composer = panel.locator("textarea")
   for (const question of [
+    "What was the total bill for this trace?",
+    "这条 Trace 总共花了多少？",
     "How much did we spend on this trace?",
     "How much have we spent in the last 24 hours?",
     "What was our total spending on input tokens?",
@@ -720,6 +776,7 @@ test("equivalent cost questions stay local and consume pending excerpt consent",
     "How many input tokens did we spend in the last hour?",
     "Which call spent the most tokens?",
     "这次调用花费了多少时间？",
+    "这次调用花了多少毫秒？",
     "这次调用花费了多少输入 Token？",
     "この呼び出しに何秒かかりましたか？",
   ]

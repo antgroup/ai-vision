@@ -31,7 +31,7 @@ function usage(amount: string, calls: number, unknown = 0) {
   return { costCoverage, cost: { total: unknown ? null : amount } }
 }
 
-function windowCosts(missing = false) {
+function windowCosts(missing = false, model = "review-pro") {
   return analyzeCosts(
     {
       kind: "window",
@@ -66,7 +66,7 @@ function windowCosts(missing = false) {
               })),
               {
                 dimension: "model",
-                value: "review-pro",
+                value: model,
                 callCount: 2,
                 usage: usage(
                   now ? (unknown ? "0" : "2.88") : "1.44",
@@ -352,5 +352,75 @@ test("native amounts bypass USD conversion while comparisons require comparable 
   for (const q of ["费用变化多少？", "哪个模型最贵？"]) {
     assert.equal(ask(q).supported, false, q)
     assert.equal(ask(q).chart, undefined, q)
+  }
+})
+
+test("explicit months, unrecognized model IDs and unsupported rankings cannot inherit a spend target", async () => {
+  const result = await windowCosts()
+  const { ask } = await conversation(result, "en-US")
+  const prior = ask("Which model cost the most?")
+  for (const q of [
+    "How much did we spend in November?",
+    "十一月的费用是多少？",
+    "11月の費用は？",
+    "过去24h的费用",
+    "What did o3 cost?",
+    "o3 上个时段花了多少钱？",
+    "How did costs for review-pro and o3 change?",
+    "Which model had the largest cost change?",
+    "哪个模型费用变动最大？",
+    "Which model had the highest percentage increase in cost?",
+    "哪个模型的费用增长率最高？",
+  ]) {
+    for (const context of [undefined, prior]) {
+      const reply = ask(q, context)
+      assert.equal(reply.supported, false, q)
+      assert.equal(reply.chart, undefined, q)
+    }
+  }
+  assert.match(
+    ask("How did total spend change by percentage?").text,
+    /\+2\.80%/
+  )
+  assert.equal(
+    ask("Which model had the largest cost increase?").model,
+    "review-pro"
+  )
+  const known = await conversation(await windowCosts(false, "o3"), "en-US")
+  assert.match(known.ask("What did o3 cost?", prior).text, /o3.*2\.88/)
+})
+
+test("only an explicit relative usage reduction can produce a savings chart", async () => {
+  const { ask } = await conversation(await windowCosts(), "en-US")
+  for (const q of [
+    "如果用量上涨20%，费用是多少？",
+    "降到20%呢？",
+    "如果用量降到20%，能省多少？",
+    "如果用量为20%，费用是多少？",
+    "用量减少 20 到 30% 能省多少？",
+    "What if usage rises by 20%?",
+    "What if we cut usage to 20%?",
+    "What if we don't reduce usage by 20%?",
+    "What if prices drop by 20%?",
+    "If we cut usage by 20% and double prices?",
+    "利用量が20％増加したら？",
+    "利用量を20％に削減したら？",
+  ]) {
+    const reply = ask(q)
+    assert.equal(reply.supported, false, q)
+    assert.equal(reply.chart, undefined, q)
+  }
+  for (const q of [
+    "如果用量降低20%，能省多少？",
+    "If we reduce usage by 20%, how much would we save?",
+    "利用量を20％削減すると？",
+  ]) {
+    const reply = ask(q)
+    assert.equal(reply.supported, true, q)
+    assert.deepEqual(
+      reply.chart?.rows.map((row) => row.value),
+      [52.88, 42.304],
+      q
+    )
   }
 })

@@ -30,7 +30,9 @@ test("dashboard epoch bounds show both windows and request the adjacent hour", a
         outputTruncated: false,
         rootObservationId: "root",
         complete: true,
-        version: "native-trace-preview-v1",
+        version: "native-trace-preview-v2",
+        inputSource: null,
+        outputSource: null,
       },
     }
     return route.fulfill({ json: { code: 0, data: { data: [trace], meta } } })
@@ -93,7 +95,9 @@ test("SigNoz compares just one filtered page on demand and keeps the list intact
           outputTruncated: false,
           rootObservationId: "root",
           complete: true,
-          version: "native-trace-preview-v1",
+          version: "native-trace-preview-v2",
+          inputSource: null,
+          outputSource: null,
         },
       }
     })

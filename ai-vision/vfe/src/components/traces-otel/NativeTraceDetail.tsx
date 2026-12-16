@@ -267,6 +267,8 @@ interface NativeTraceDetailProps {
   /** Labs MCP/decision APIs are reachable; public trace links must pass false. */
   labsApi?: boolean
   showHeaderActions?: boolean
+  /** Use authorized structured results locally without enabling excerpt selection. */
+  allowAssistantEvidence?: boolean
   allowAssistantExcerpts?: boolean
   shareBanner?: React.ReactNode
 }
@@ -507,6 +509,7 @@ export function NativeTraceDetail({
   labsApi = true,
   showHeaderActions = true,
   allowAssistantExcerpts = false,
+  allowAssistantEvidence = allowAssistantExcerpts,
   shareBanner,
 }: NativeTraceDetailProps) {
   const { t, i18n } = useTranslation()
@@ -2797,7 +2800,10 @@ export function NativeTraceDetail({
                   showHeaderActions && (
                     <TraceAssistant
                       hidden={!assistantOpen}
-                      masked={!allowAssistantExcerpts}
+                      masked={
+                        !allowAssistantEvidence ||
+                        traceDetail.meta?.canReadSensitiveContent === false
+                      }
                       preview={
                         allowAssistantExcerpts
                           ? traceDetail.semantics

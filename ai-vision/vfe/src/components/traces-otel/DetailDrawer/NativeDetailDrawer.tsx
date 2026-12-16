@@ -58,6 +58,13 @@ export function NativeDetailDrawer({
   onOpenSession,
 }: NativeDetailDrawerProps) {
   const { t } = useTranslation()
+  const [desensitized] = useState(() => {
+    try {
+      return localStorage.getItem("trace-desensitized") === "1"
+    } catch {
+      return true
+    }
+  })
   const [isSessionFullscreen, setIsSessionFullscreen] = useState(false)
 
   return (
@@ -69,6 +76,7 @@ export function NativeDetailDrawer({
       {/* Trace detail — self-managed Sheet driven by traceId */}
       <NativeTraceDetail
         userUuid={userUuid}
+        allowAssistantEvidence={!desensitized}
         spaceId={spaceId}
         traceId={traceId}
         focusSpanId={focusSpanId}

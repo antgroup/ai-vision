@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
-import { ArrowUp, RotateCcw } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { AggregateComposer } from "./AggregateComposer"
 import type { AggregateReply } from "./aggregateTypes"
 import type { AssistantTrace, TraceReceipt } from "./execution"
 import { AssistantPlot } from "./AssistantPlot"
@@ -14,12 +13,18 @@ type Turn = {
   receipt?: TraceReceipt
 }
 
+export type InitialTurn = Pick<Turn, "question" | "reply">
+
 export type AggregateRequest = {
+  draft: string
+  setDraft: (text: string) => void
+  onReset: () => void
   initialQuestion?: { text: string; context?: AggregateReply }
   startQuestion: (total: number) => AssistantTrace | undefined
 }
 
-type Props = AggregateRequest & {
+type Props = Omit<AggregateRequest, "initialQuestion"> & {
+  initialTurn?: InitialTurn
   scope: "window" | "cost"
   total: number
   receipt?: TraceReceipt
@@ -33,7 +38,10 @@ type Props = AggregateRequest & {
 // stay in memory, outside the page journal and the model request path.
 export function AggregateChat({
   scope,
-  initialQuestion,
+  initialTurn,
+  draft,
+  setDraft,
+  onReset,
   startQuestion,
   total,
   receipt,
@@ -43,25 +51,15 @@ export function AggregateChat({
   children,
 }: Props) {
   const { t } = useTranslation()
-  const [text, setText] = useState("")
   const [turns, setTurns] = useState<Turn[]>(() =>
-    initialQuestion
-      ? [
-          {
-            id: 1,
-            question: initialQuestion.text,
-            reply: answer(initialQuestion.text, initialQuestion.context),
-            receipt,
-          },
-        ]
-      : []
+    initialTurn ? [{ id: 1, ...initialTurn, receipt }] : []
   )
   const [selected, setSelected] = useState<string>()
-  const input = useRef<HTMLTextAreaElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
   const latest = useRef<HTMLDivElement>(null)
   const last = turns.at(-1)
-  const promptsToShow = selected ? [] : (last?.reply.followUps ?? prompts)
+  const promptsToShow =
+    selected || !total ? [] : (last?.reply.followUps ?? prompts)
   useLayoutEffect(() => {
     const element = viewport.current
     if (!element) return
@@ -79,7 +77,7 @@ export function AggregateChat({
     const context = selected
       ? { topic: selected, supported: true, text: "" }
       : last?.reply
-    if (!question || route?.(question, context)) return
+    if (!total || !question || route?.(question, context)) return
     const trace = startQuestion(total)
     const reply = answer(question, context)
     trace?.next("answer.local")
@@ -90,9 +88,8 @@ export function AggregateChat({
       receipt: trace?.finish(reply.supported ? "answered" : "insufficient"),
     }
     setTurns([...turns.slice(-11), turn])
-    setText("")
+    setDraft("")
     setSelected(undefined)
-    input.current?.focus()
   }
 
   return (
@@ -103,7 +100,7 @@ export function AggregateChat({
       >
         <div className="mx-auto max-w-xl space-y-3 p-4 text-sm [overflow-wrap:anywhere]">
           {children(setSelected)}
-          {receipt && (!initialQuestion || !turns.length) && (
+          {receipt && !initialTurn && (
             <div className="min-h-7">
               <ExecutionLink receipt={receipt} />
             </div>
@@ -157,59 +154,23 @@ export function AggregateChat({
           )}
         </div>
       </div>
-      <footer className="mx-auto w-full max-w-xl shrink-0 space-y-2 p-4 pt-2">
-        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span>{t("traceAssistant.aggregate.local")}</span>
-          {last && (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              onClick={() => {
+      <AggregateComposer
+        scope={scope}
+        text={draft}
+        setText={setDraft}
+        disabled={!total}
+        onSubmit={ask}
+        onClear={
+          last
+            ? () => {
                 setTurns([])
                 setSelected(undefined)
-                setText("")
-                input.current?.focus()
-              }}
-            >
-              <RotateCcw />
-              {t("traceAssistant.clear")}
-            </Button>
-          )}
-        </div>
-        <div className="flex items-end gap-1.5 rounded-xl border bg-background p-2.5 focus-within:border-chart-1/70 focus-within:ring-2 focus-within:ring-chart-1/10">
-          <textarea
-            ref={input}
-            data-testid="aggregate-input"
-            aria-label={t("traceAssistant.question")}
-            placeholder={t("traceAssistant.aggregate." + scope)}
-            rows={2}
-            maxLength={1000}
-            className="min-w-0 flex-1 resize-none px-1 py-0.5 text-sm outline-none placeholder:text-muted-foreground"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              if (
-                event.key === "Enter" &&
-                !event.shiftKey &&
-                !event.nativeEvent.isComposing
-              ) {
-                event.preventDefault()
-                ask(text)
+                setDraft("")
+                onReset()
               }
-            }}
-          />
-          <Button
-            type="button"
-            size="icon-sm"
-            disabled={!text.trim()}
-            aria-label={t("traceAssistant.send")}
-            onClick={() => ask(text)}
-          >
-            <ArrowUp />
-          </Button>
-        </div>
-      </footer>
+            : undefined
+        }
+      />
     </div>
   )
 }

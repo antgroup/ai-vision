@@ -269,7 +269,7 @@ function SessionLoadingSkeleton() {
   }, [])
 
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-3 p-6">
+    <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6">
       <div className="size-6 animate-spin rounded-full border-3 border-muted border-t-foreground" />
       <p className="text-sm text-muted-foreground">
         {slow
@@ -532,20 +532,30 @@ export function SessionDetailPanel({
     }
   }, [scrollToTurn, session, focusTraceId, traces])
 
+  const closeButton = (
+    <HeaderIconButton label={t("common.close")} onClick={onClose}>
+      <X className="size-4" />
+    </HeaderIconButton>
+  )
+  const closeHeader = (
+    <div className="flex shrink-0 justify-end border-b border-border px-6 py-4">
+      {closeButton}
+    </div>
+  )
+
   if (isLoading) {
-    return <SessionLoadingSkeleton />
+    return (
+      <div className="flex h-full flex-col">
+        {closeHeader}
+        <SessionLoadingSkeleton />
+      </div>
+    )
   }
 
   if (isError || !session) {
     return (
       <div className="flex h-full flex-col">
-        <div className="flex items-center justify-end border-b border-border px-6 py-4">
-          <div className="flex items-center gap-1">
-            <HeaderIconButton label={t("common.close")} onClick={onClose}>
-              <X className="size-4" />
-            </HeaderIconButton>
-          </div>
-        </div>
+        {closeHeader}
         <ErrorPage
           icon={<SearchX className="text-muted-foreground" />}
           title={t("traceLabels.traceLoadFailed")}
@@ -563,13 +573,7 @@ export function SessionDetailPanel({
   if (traces.length === 0) {
     return (
       <div className="flex h-full flex-col">
-        <div className="flex items-center justify-end border-b border-border px-6 py-4">
-          <div className="flex items-center gap-1">
-            <HeaderIconButton label={t("common.close")} onClick={onClose}>
-              <X className="size-4" />
-            </HeaderIconButton>
-          </div>
-        </div>
+        {closeHeader}
         <ErrorPage
           icon={<SearchX className="text-muted-foreground" />}
           title={t("traceLabels.emptySession")}
@@ -701,9 +705,7 @@ export function SessionDetailPanel({
               <Maximize2 className="size-4" />
             )}
           </HeaderIconButton>
-          <HeaderIconButton label={t("common.close")} onClick={onClose}>
-            <X className="size-4" />
-          </HeaderIconButton>
+          {closeButton}
         </div>
       </div>
 

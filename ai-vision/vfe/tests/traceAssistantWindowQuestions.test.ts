@@ -277,3 +277,36 @@ test("only group model calls, never substitute a percentile or a ranking for a d
   assert.equal(ask("Which hour had the most model calls?").topic, "trend")
   assert.equal(ask("How many traces failed?").topic, "errorCount")
 })
+
+test("a month, rolling duration, different percentile or absent model cannot reuse the window's metrics", async () => {
+  const { ask } = chat(await analyze())
+  const prior = ask("Which model had the most calls?")
+  for (const q of [
+    "过去24h的错误率是多少？",
+    "How did latency change in the last 24h?",
+    "直近24時間のエラー率は？",
+    "How many calls in Nov?",
+    "11月的错误率？",
+    "11月のエラー率は？",
+    "99th percentile latency",
+    "P99 latency",
+    "P95 and P99 latency",
+    "P95.5 latency",
+    "第99百分位耗时",
+    "99パーセンタイルの所要時間は？",
+    "How many calls did o3 have?",
+    "o3 上个时段呢？",
+    "Which model had the highest percentage growth in calls?",
+    "哪个模型调用增长率最高？",
+  ]) {
+    const reply = ask(q, prior)
+    assert.equal(reply.supported, false, q)
+    assert.equal(reply.chart, undefined, q)
+  }
+  assert.deepEqual(points(ask("95th percentile latency")), [800, 1600])
+  assert.deepEqual(
+    points(ask("那第95百分位呢？", ask("错误率？"))),
+    [800, 1600]
+  )
+  assert.match(ask("Percentage change in model calls?").text, /\+50%/)
+})

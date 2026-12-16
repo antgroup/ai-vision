@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useEffectEvent, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { ChartNoAxesCombined, Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -9,7 +9,11 @@ import {
   type WindowAnalysis,
   type WindowMetrics,
 } from "./windowAnalysis"
-import { AggregateChat, type AggregateRequest } from "./AggregateChat"
+import {
+  AggregateChat,
+  type AggregateRequest,
+  type InitialTurn,
+} from "./AggregateChat"
 import type { AggregateReply } from "./aggregateTypes"
 import { answerWindow } from "./windowQuestions"
 import { AssistantPlot } from "./AssistantPlot"
@@ -331,12 +335,34 @@ export default function WindowInsights(props: Props) {
   const [attempt, retry] = useState(0)
   const [result, setResult] = useState<WindowAnalysis | "failed">()
   const [receipt, setReceipt] = useState<TraceReceipt>()
+  const [initialTurn, setInitialTurn] = useState<InitialTurn>()
+  // Read the current formatter and session on completion without refetching
+  // metrics when the user changes language, types a draft or clears the chat.
+  const startTrace = useEffectEvent((signal: AbortSignal) =>
+    props.startTrace(signal)
+  )
+  const answerInitial = useEffectEvent(
+    (data: WindowAnalysis): InitialTurn | undefined => {
+      const initial = request.initialQuestion
+      if (!initial) return
+      return {
+        question: initial.text,
+        reply: answerWindow(
+          data,
+          initial.text,
+          initial.context,
+          t,
+          i18n.language
+        ),
+      }
+    }
+  )
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
     async function run() {
       if (signal.aborted) return
-      const trace = request.startTrace(signal)
+      const trace = startTrace(signal)
       try {
         const data = await analyzeWindow(
           request.range,
@@ -345,9 +371,12 @@ export default function WindowInsights(props: Props) {
           (total) => trace?.next("ava.analyze", total)
         )
         if (signal.aborted) return
+        const turn = answerInitial(data)
+        setInitialTurn(turn)
         setReceipt(
           trace?.finish(
-            data.current.traceCount && data.previous.traceCount
+            (turn?.reply.supported ??
+              (data.current.traceCount && data.previous.traceCount))
               ? "answered"
               : "insufficient"
           )
@@ -368,8 +397,11 @@ export default function WindowInsights(props: Props) {
         scope="window"
         total={result.current.traceCount + result.previous.traceCount}
         receipt={receipt}
-        initialQuestion={request.initialQuestion}
-        startQuestion={request.startQuestion}
+        initialTurn={initialTurn}
+        startQuestion={props.startQuestion}
+        draft={props.draft}
+        setDraft={props.setDraft}
+        onReset={props.onReset}
         route={props.route}
         answer={(question, context) =>
           answerWindow(result, question, context, t, i18n.language)

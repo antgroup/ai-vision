@@ -1,10 +1,14 @@
-import { useEffect, useState } from "react"
+import { useEffect, useEffectEvent, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Loader2 } from "lucide-react"
 import { CostSummary } from "@/features/model-pricing/CostSummary"
 import { usePricingCurrency } from "@/features/model-pricing/PricingCurrency"
 import { CostGuidance } from "./CostGuidance"
-import { AggregateChat, type AggregateRequest } from "./AggregateChat"
+import {
+  AggregateChat,
+  type AggregateRequest,
+  type InitialTurn,
+} from "./AggregateChat"
 import { answerCost } from "./costQuestions"
 import { AssistantPlot } from "./AssistantPlot"
 import { WindowChart } from "./WindowChart"
@@ -239,6 +243,7 @@ export default function CostInsights(props: Props) {
   const [request] = useState(props)
   const [attempt, setAttempt] = useState(0)
   const [outcome, setOutcome] = useState<{
+    initialTurn?: InitialTurn
     data?: CostAnalysis
     receipt?: TraceReceipt
   }>()
@@ -246,22 +251,47 @@ export default function CostInsights(props: Props) {
     setOutcome(undefined)
     setAttempt((n) => n + 1)
   }
+  // Read the current formatter and session on completion without refetching
+  // metrics when the user changes language, types a draft or clears the chat.
+  const startTrace = useEffectEvent((signal: AbortSignal) =>
+    props.startTrace(signal)
+  )
+  const answerInitial = useEffectEvent(
+    (data: CostAnalysis): InitialTurn | undefined => {
+      const initial = question
+      if (!initial) return
+      return {
+        question: initial.text,
+        reply: answerCost(
+          data,
+          initial.text,
+          initial.context,
+          t,
+          i18n.language,
+          pricing.format
+        ),
+      }
+    }
+  )
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
     async function run() {
       if (signal.aborted) return
-      const trace = request.startTrace(signal)
+      const trace = startTrace(signal)
       try {
         const data = await analyzeCosts(request.source, signal, (count) =>
           trace?.next("ava.analyze", count)
         )
         if (signal.aborted) return
         if (request.source.kind !== "window") trace?.next("answer.local")
+        const initialTurn = answerInitial(data)
         setOutcome({
           data,
+          initialTurn,
           receipt: trace?.finish(
-            data.periods.some((p) => p.coverage.billableCalls)
+            (initialTurn?.reply.supported ??
+              data.periods.some((p) => p.coverage.billableCalls))
               ? "answered"
               : "insufficient"
           ),
@@ -285,8 +315,11 @@ export default function CostInsights(props: Props) {
         scope="cost"
         total={data.totalRows}
         receipt={outcome.receipt}
-        initialQuestion={question}
-        startQuestion={request.startQuestion}
+        initialTurn={outcome.initialTurn}
+        startQuestion={props.startQuestion}
+        draft={props.draft}
+        setDraft={props.setDraft}
+        onReset={props.onReset}
         prompts={prompts.map((key) => t("traceAssistant.costQA." + key))}
         answer={(text, context) =>
           answerCost(data, text, context, t, i18n.language, pricing.format)

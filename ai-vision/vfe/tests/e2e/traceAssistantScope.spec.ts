@@ -1,18 +1,23 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import { qualityPage } from "./qualityOverview.fixtures"
 import { mcpPage, prepare, trace, uiText } from "./traceLabs.fixtures"
 
 const base = "/trace?spaceId=space-a&agent=Codex&agent_uuid=agent"
 const draft = "Which tool failed and how long did it take?"
 
-test("a Quality Board drawer shares one journal across the trace and session", async ({
-  page,
-}) => {
+async function qualityDrawer(
+  page: Page,
+  detail = trace,
+  permissions: string[] = []
+) {
   const spaces = page.waitForResponse("**/api/v1/spaces")
   await qualityPage(page, "en-US", "list")
   // The board fixture grants diagnosis access alone. Add permission to read traces.
   const spaceResponse = await (await spaces).json()
-  spaceResponse.data.items[0].permissions.push("telemetry.trace.read")
+  spaceResponse.data.items[0].permissions.push(
+    "telemetry.trace.read",
+    ...permissions
+  )
   await page.route("**/api/v1/spaces", (route) =>
     route.fulfill({ json: spaceResponse })
   )
@@ -47,7 +52,7 @@ test("a Quality Board drawer shares one journal across the trace and session", a
       return ok({ items: [], limit: 40 })
     }
     if (path.endsWith(`/trace/${trace.traceId}/detail`))
-      return ok({ ...trace, sessionId })
+      return ok({ ...detail, sessionId })
     if (path.endsWith(`/session/${sessionId}/detail`))
       return ok({ sessionId, traceCount: 1, traceIds: [trace.traceId] })
     if (path.endsWith("/traces/list"))
@@ -65,7 +70,16 @@ test("a Quality Board drawer shares one journal across the trace and session", a
   await page
     .getByRole("button", { name: uiText("en-US", "diagnose.quick.viewTrace") })
     .click()
-  const drawer = page.getByTestId("native-trace-detail")
+  return {
+    drawer: page.getByTestId("native-trace-detail"),
+    runReads: () => reads,
+  }
+}
+
+test("a Quality Board drawer shares one journal across the trace and session", async ({
+  page,
+}) => {
+  const { drawer, runReads } = await qualityDrawer(page)
   await drawer.getByTestId("trace-assistant-open").click()
   const panel = drawer.getByTestId("trace-assistant")
   await panel.getByTestId("ask-errors").click()
@@ -76,7 +90,7 @@ test("a Quality Board drawer shares one journal across the trace and session", a
   const question = uiText("en-US", "traceAssistant.prompts.errors")
   await expect(panel.getByTestId("question-run")).toContainText(question)
   await panel.getByTestId("saved-runs-tab").click()
-  await expect.poll(() => reads).toBe(1)
+  await expect.poll(runReads).toBe(1)
   await drawer
     .getByTestId("native-trace-header")
     .getByRole("button", {
@@ -94,6 +108,85 @@ test("a Quality Board drawer shares one journal across the trace and session", a
     uiText("en-US", "traceAssistant.journal.archived")
   )
 })
+
+for (const access of ["authorized", "masked", "restricted", "redacted"]) {
+  test(`standalone tool outcome stays consistent locally and in the model sample (${access})`, async ({
+    page,
+  }) => {
+    if (access === "masked")
+      await page.addInitScript(() =>
+        localStorage.setItem("trace-desensitized", "1")
+      )
+    const detail = structuredClone(trace)
+    if (access === "redacted")
+      detail.meta = { complete: true, canReadSensitiveContent: false }
+    const tool = detail.spans.find((span) => span.span_id === "mcp")!
+    tool.status = { code: "OK", message: "" }
+    tool.attributes = {
+      ...tool.attributes,
+      "gen_ai.tool.call.result": JSON.stringify({
+        status: "error",
+        message: "private-tool-failure",
+      }),
+    }
+    const { drawer } = await qualityDrawer(page, detail, [
+      "diagnosis.execute",
+      "model_connection.read",
+      ...(access === "restricted" ? [] : ["telemetry.trace.read_sensitive"]),
+    ])
+    const model = {
+      uuid: "review",
+      name: "Review",
+      model_name: "review",
+      api_key_configured: true,
+      status: "available",
+    }
+    await page.route("**/spaces/space-a/diagnose/model-connections", (route) =>
+      route.fulfill({ json: { code: 0, data: { items: [model], total: 1 } } })
+    )
+    const requests: unknown[] = []
+    await page.route("**/spaces/space-a/trace-assistant/ask", (route) => {
+      requests.push(route.request().postDataJSON())
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: { supported: true, answer: "Tool status [4]." },
+        },
+      })
+    })
+    await drawer.getByTestId("trace-assistant-open").click()
+    const panel = drawer.getByTestId("trace-assistant")
+    await panel.getByTestId("ask-errors").click()
+    const visible = access === "authorized"
+    const failures = uiText("en-US", "traceAssistant.failures")
+      .replace("{{measured}}", "5")
+      .replace("{{total}}", "5")
+      .replace("{{errors}}", visible ? "1" : "0")
+    await expect(panel.getByRole("log")).toContainText(failures)
+    const evidence = panel.getByTestId("trace-evidence")
+    if (visible) await expect(evidence).toContainText("github.search")
+    else await expect(evidence).toHaveCount(0)
+    await panel.getByTestId("trace-assistant-model").selectOption(model.uuid)
+    await expect(panel.getByTestId("trace-excerpts")).toHaveCount(0)
+    const input = panel.locator("textarea")
+    await input.fill("Which tool failed?")
+    await input.press("Enter")
+    await expect.poll(() => requests.length).toBe(1)
+    expect(requests[0]).toMatchObject({
+      summary: { error_count: visible ? 1 : 0 },
+      rows: expect.arrayContaining([
+        expect.objectContaining({
+          name: "github.search",
+          status: visible ? "error" : "ok",
+        }),
+      ]),
+    })
+    expect(requests[0]).not.toHaveProperty("excerpts")
+    expect(JSON.stringify(requests)).not.toMatch(
+      /private-tool-failure|Find the issue|Verified answer|gen_ai\.tool\.call\.result/
+    )
+  })
+}
 
 for (const source of ["signoz", "langfuse"] as const) {
   test(`${source} background reads keep the draft but invalidate previous citations`, async ({
