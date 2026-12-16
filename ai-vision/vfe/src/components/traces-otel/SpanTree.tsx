@@ -65,6 +65,7 @@ import {
   ErrorBadge,
   ModelBadge,
   SpanContentLimitBadge,
+  ToolBadge,
   TraceBadge,
 } from "./shared/TraceBadge"
 import { getModelSpanPresentation } from "@/components/traces/shared/modelSpanPresentation"
@@ -72,6 +73,7 @@ import { resolveSpanKind } from "./spanKind"
 import { resolveModelCallRole } from "./spanModelContext"
 import { ModelCallRoleBadge } from "./ModelCallRoleBadge"
 import { getSpanRepeatGroups, type SpanRepeatGroup } from "./spanFilters"
+import { getToolSpanTreeLabel } from "./toolSpanPresentation"
 import { resolvePowerContextSpan } from "@/labs/memory/powerContextSpans"
 import {
   getPowerContextSpanIcon,
@@ -735,14 +737,32 @@ export function SpanTree({
             !decision && !mcpInfo && modelPresentation?.labelKey
               ? t(modelPresentation.labelKey)
               : null
+          const toolTreeLabel =
+            span &&
+            !decision &&
+            !mcpInfo &&
+            !skillInfo &&
+            !powerContext &&
+            !modelLabel
+              ? getToolSpanTreeLabel(span)
+              : null
+          const toolName = toolTreeLabel?.toolName ?? null
           const displayName = decision
             ? decisionTypeLabel(decision.type, t)
             : mcpName ||
               skillName ||
               (powerContext ? t(powerContext.labelKey) : null) ||
               modelLabel ||
+              toolTreeLabel?.displayName ||
               span?.name ||
               spanId.slice(0, 8)
+          const originalName =
+            !decision &&
+            !mcpName &&
+            (powerContext || modelLabel || toolTreeLabel) &&
+            span?.name
+              ? t("modelSpan.originalName", { name: span.name })
+              : undefined
           // Token usage: subtree rollup when the row sits in the tree,
           // otherwise fall back to the span's own usage (orphan spans).
           const displayedUsage =
@@ -778,6 +798,7 @@ export function SpanTree({
             callRole ||
             scene ||
             showModelChip ||
+            toolName ||
             (skillName && skillName !== displayName) ||
             decisionLabel ? (
               <div
@@ -801,6 +822,13 @@ export function SpanTree({
                 {showModelChip && modelName && (
                   <ModelBadge
                     model={modelName}
+                    className={wrapLabels ? "max-w-full" : "max-w-32"}
+                  />
+                )}
+
+                {toolName && (
+                  <ToolBadge
+                    tool={toolName}
                     className={wrapLabels ? "max-w-full" : "max-w-32"}
                   />
                 )}
@@ -902,14 +930,7 @@ export function SpanTree({
                       </div>
 
                       <span
-                        title={
-                          (powerContext || modelLabel) &&
-                          !decision &&
-                          !mcpName &&
-                          span?.name
-                            ? t("modelSpan.originalName", { name: span.name })
-                            : undefined
-                        }
+                        title={originalName}
                         className={cn(
                           "block min-w-0 truncate text-sm leading-5",
                           isSelected ? "font-medium" : "font-normal",

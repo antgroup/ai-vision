@@ -225,7 +225,9 @@ def test_managed_rule_copy_preserves_execution_and_edits_independently(cleanup_c
 
     client, table = cleanup_client
     source = existing("total_latency", version="3.0.0")
-    source.spec["latency_budget_ms"] = 1000
+    source.spec.update(
+        latency_budget_ms=1000, category_path=["On-call/Incident", "Latency"], status="上线"
+    )
     table.insert(source)
     url = f"/api/v1/diagnoser/{source.uuid}"
     scope = {"space_uuid": "space", "agent_uuid": "agent"}
@@ -240,7 +242,8 @@ def test_managed_rule_copy_preserves_execution_and_edits_independently(cleanup_c
     assert data["uuid"] != source.uuid
     assert data["version"] == source.version
     assert data["spec"] == source.spec | {
-        "builtin_rule_source": {"key": "total_latency", "version": "3.0.0"}
+        "status": "调试中",
+        "builtin_rule_source": {"key": "total_latency", "version": "3.0.0"},
     }
 
     copied = table.get_by_uuid(data["uuid"])
@@ -257,6 +260,7 @@ def test_managed_rule_copy_preserves_execution_and_edits_independently(cleanup_c
     assert snapshot["diagnosers"][0]["key"] == "total_latency"
     assert "sandbox" not in snapshot["diagnosers"][0]["spec"]
     _, _, [restored] = restore_execution_snapshot(snapshot)
+    assert restored.spec["category"] == copied.spec["category"] == "system"
     executor = ExecutorRegistry.create(
         restored.mode.value,
         resolve_executor_name(restored.type, restored.mode, restored.spec),
@@ -276,6 +280,12 @@ def test_managed_rule_copy_preserves_execution_and_edits_independently(cleanup_c
     assert actual_skip.reason == original_skip.reason
 
     copy_url = f"/api/v1/diagnoser/{copied.uuid}"
+    changed = client.patch(
+        copy_url, json={"spec": {"category_path": ["Review", "Latency"], "status": "下线"}}
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["spec"]["category_path"] == ["Review", "Latency"]
+    assert table.get_by_uuid(source.uuid).spec["status"] == "上线"
     response = client.patch(copy_url, json={"name": "My latency", "spec": {"latency_budget_ms": 0}})
     assert response.status_code == 200, response.text
     assert response.json()["name"] == "My latency"
@@ -294,9 +304,18 @@ def test_managed_rule_copy_preserves_execution_and_edits_independently(cleanup_c
     assert response.status_code == 200, response.text
     converted = response.json()
     assert converted["version"] == "v1"
+    assert converted["spec"]["status"] == "下线"
+    assert converted["spec"]["category"] == "system"
+    assert converted["spec"]["category_path"] == ["Review", "Latency"]
     assert "builtin_rule_source" not in converted["spec"]
     assert converted["spec"]["score_role"] == "signal"
     assert converted["spec"]["code"] == _custom_rule_spec("latency_decomposition")["code"]
+
+    moved = client.patch(url, json={"spec": {"category": "Operations/Latency"}})
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["spec"]["category"] == "Operations/Latency"
+    assert "category_path" not in moved.json()["spec"]
+    assert moved.json()["spec"]["status"] == "上线"
 
     response = client.patch(
         url, json={"name": "cannot rename builtin", "spec": {"latency_budget_ms": None}}
@@ -1552,6 +1571,25 @@ def test_retired_sync_api_removed_and_active_sync_keeps_common_coding(client):
     assert {d["uuid"] for d in second.json()["diagnosers"]} == {d["uuid"] for d in rows}
 
 
+@pytest.mark.parametrize("family", ["common", "core"])
+def test_builtin_resync_normalizes_legacy_null_status(cleanup_client, family):
+    client, table = cleanup_client
+    url = f"/api/v1/diagnosers/sync-{family}-builtins"
+    scope = {"space_uuid": "space", "agent_uuid": "agent"}
+    initial = client.post(url, json=scope)
+    assert initial.status_code == 200, initial.text
+    uuid = initial.json()["diagnosers"][0]["uuid"]
+    table.get_by_uuid(uuid).spec.update(status=None, category_path=["Ops"])
+
+    synced = client.post(url, json=scope)
+    assert synced.status_code == 200, synced.text
+    assert synced.json()["updated"] == 1
+    saved = client.get(f"/api/v1/diagnoser/{uuid}").json()["spec"]
+    assert "status" not in saved
+    assert saved["category_path"] == ["Ops"]
+    assert client.post(url, json=scope).json()["updated"] == 0
+
+
 @pytest.mark.parametrize("name", ["文本回应检查", "实际交付检查", "执行声明核对", "资料支持检查"])
 def test_core_resync_preserves_model_connection_uuid_and_temperature(client, name):
     space_uuid = "core-resync-space"
@@ -1569,7 +1607,13 @@ def test_core_resync_preserves_model_connection_uuid_and_temperature(client, nam
     )
     patched = client.patch(
         f"/api/v1/diagnoser/{diagnoser['uuid']}",
-        json={"spec": {"model_connection_uuid": connection["uuid"], "temperature": 0.4}},
+        json={
+            "spec": {
+                "model_connection_uuid": connection["uuid"],
+                "temperature": 0.4,
+                "category": "Reviews/Quality",
+            }
+        },
     )
     assert patched.status_code == 200, patched.text
 
@@ -1583,3 +1627,275 @@ def test_core_resync_preserves_model_connection_uuid_and_temperature(client, nam
     assert updated["uuid"] == diagnoser["uuid"]
     assert updated["spec"]["model_connection_uuid"] == connection["uuid"]
     assert updated["spec"]["temperature"] == 0.4
+    assert updated["spec"]["category"] == "Reviews/Quality"
+
+
+@pytest.mark.parametrize("full_spec", [False, True], ids=["partial-patch", "legacy-full-spec"])
+def test_prompt_patch_accepts_inherited_null_status_but_rejects_explicit_invalid_status(
+    cleanup_client,
+    full_spec,
+):
+    client, table = cleanup_client
+    body = {
+        "space_uuid": "space",
+        "agent_uuid": "agent",
+        "name": "Legacy status",
+        "type": "custom",
+        "mode": "llm",
+        "spec": {"prompt": "Review {{trace_id}}", "metrics": [{"name": "quality"}]},
+    }
+    created = client.post("/api/v1/diagnoser", json=body)
+    assert created.status_code == 201, created.text
+    uuid = created.json()["uuid"]
+    table.get_by_uuid(uuid).spec["status"] = None
+    url = f"/api/v1/diagnoser/{uuid}"
+
+    for invalid in (None, "unknown"):
+        response = client.patch(url, json={"spec_patch": {"status": invalid}})
+        assert response.status_code == 422, response.text
+        response = client.post(
+            "/api/v1/diagnoser",
+            json={
+                **body,
+                "name": "Invalid status",
+                "spec": {**body["spec"], "status": invalid},
+            },
+        )
+        assert response.status_code == 422, response.text
+
+    initial = client.get(url).json()["spec"]
+    assert initial["status"] is None
+    changes = {"prompt": "Inspect {{trace_id}}"}
+    payload = {"spec": {**initial, **changes}} if full_spec else {"spec_patch": changes}
+    updated = client.patch(url, json=payload)
+    assert updated.status_code == 200, updated.text
+    saved = client.get(url).json()["spec"]
+    assert saved["prompt"] == "Inspect {{trace_id}}"
+    assert "status" not in saved
+    if full_spec:
+        assert client.patch(url, json=payload).status_code == 422
+
+    published = client.patch(url, json={"spec_patch": {"status": "上线"}})
+    assert published.status_code == 200, published.text
+    assert published.json()["spec"]["status"] == "上线"
+    if full_spec:
+        assert client.patch(url, json=payload).status_code == 422
+        assert client.get(url).json()["spec"]["status"] == "上线"
+
+
+@pytest.mark.parametrize("mode", ["llm", "rule"])
+def test_edits_preserve_legacy_status_until_replaced(cleanup_client, mode):
+    client, table = cleanup_client
+    spec = (
+        _custom_rule_spec()
+        if mode == "rule"
+        else {"prompt": "Review {{trace_id}}", "metrics": [{"name": "quality"}]}
+    )
+    body = {
+        "space_uuid": "s",
+        "agent_uuid": "a",
+        "name": "Legacy",
+        "type": "custom",
+        "mode": mode,
+        "spec": spec,
+    }
+    rejected = client.post("/api/v1/diagnoser", json={**body, "spec": {**spec, "status": "draft"}})
+    assert rejected.status_code == 422
+    created = client.post("/api/v1/diagnoser", json=body)
+    assert created.status_code == 201, created.text
+    uuid = created.json()["uuid"]
+    table.get_by_uuid(uuid).spec["status"] = "draft"
+    url = f"/api/v1/diagnoser/{uuid}"
+
+    logic_change = {"weight": 2} if mode == "rule" else {"prompt": "Inspect {{trace_id}}"}
+    for change in ({"category_path": ["Reviews"]}, logic_change):
+        edited = client.patch(url, json={"spec_patch": change})
+        assert edited.status_code == 200, edited.text
+        saved = edited.json()["spec"]
+        assert saved["status"] == "draft"
+        for key, value in change.items():
+            assert saved[key] == value
+
+    full = {**client.get(url).json()["spec"], "category_path": ["Reviews", "Daily"]}
+    edited = client.patch(url, json={"spec": full})
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["spec"] == full
+    for invalid in ({"spec_patch": {"status": "draft"}}, {"spec": {**full, "status": "archived"}}):
+        assert client.patch(url, json=invalid).status_code == 422
+    published = client.patch(url, json={"spec_patch": {"status": "上线"}})
+    assert published.status_code == 200, published.text
+    assert client.patch(url, json={"spec": full}).status_code == 422
+    assert client.get(url).json()["spec"]["status"] == "上线"
+
+
+def test_custom_directory_configuration_round_trip(cleanup_client):
+    client, _ = cleanup_client
+    payload = {
+        "space_uuid": "space",
+        "agent_uuid": "agent",
+        "name": "Completeness",
+        "type": "custom",
+        "mode": "llm",
+        "spec": {
+            "category_path": [" Answers ", "Completeness"],
+            "prompt": "Check {{trace_id}}",
+            "metrics": [{"name": "quality"}],
+        },
+    }
+    response = client.post("/api/v1/diagnoser", json=payload)
+    assert response.status_code == 201, response.text
+    saved = response.json()
+    assert saved["spec"]["category_path"] == ["Answers", "Completeness"]
+    assert saved["spec"]["status"] == "调试中"
+    url = "/api/v1/diagnoser/" + saved["uuid"]
+    spec = {**saved["spec"], "status": "上线"}
+    assert client.patch(url, json={"spec": spec}).status_code == 200
+    assert client.get(url).json()["spec"] == spec
+    for changes in (
+        {"category_path": [" "]},
+        {"category": ["Answers"]},
+        {"category_path": ["x" * 81]},
+        {"category_path": ["a"] * 9},
+        {"status": "unknown"},
+    ):
+        assert client.patch(url, json={"spec": {**spec, **changes}}).status_code in (400, 422)
+        assert client.get(url).json()["spec"] == spec
+
+    for invalid_path in ("a//b", "/".join(["a"] * 9), "x" * 81):
+        response = client.patch(url, json={"spec_patch": {"category": invalid_path}})
+        assert response.status_code in (400, 422)
+        assert client.get(url).json()["spec"] == spec
+
+    changed = client.patch(url, json={"spec_patch": {"category": "Review/Completeness"}})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["spec"]["category"] == "Review/Completeness"
+    assert "category_path" not in changed.json()["spec"]
+    assert changed.json()["spec"]["status"] == "上线"
+
+
+@pytest.mark.parametrize("legacy_category", [" safety ", "x" * 81])
+def test_copy_with_directory_preserves_legacy_scoring(cleanup_client, legacy_category):
+    from agentlens.service.execution_snapshot import build_execution_snapshot
+    from tests.unit.diagnoser.test_rule_identity_v3 import task_inputs
+
+    client, table = cleanup_client
+    payload = {
+        "space_uuid": "space",
+        "agent_uuid": "agent",
+        "name": "Privacy",
+        "type": "custom",
+        "mode": "rule",
+        "spec": _custom_rule_spec("privacy"),
+    }
+    created = client.post("/api/v1/diagnoser", json=payload)
+    assert created.status_code == 201, created.text
+    source = table.get_by_uuid(created.json()["uuid"])
+    source.spec["category"] = legacy_category
+    path = ["Reviews", "Privacy"]
+    copied = client.post(
+        "/api/v1/diagnoser",
+        json={**payload, "name": "Privacy copy", "spec": {**source.spec, "category_path": path}},
+    )
+    assert copied.status_code == 201, copied.text
+    duplicate = table.get_by_uuid(copied.json()["uuid"])
+    assert duplicate.spec["category"] == legacy_category
+    assert duplicate.spec["category_path"] == path
+    for row in (source, duplicate):
+        job, dataset = task_inputs(row)
+        snapshot = build_execution_snapshot(job, dataset, [row])
+        assert snapshot["diagnosers"][0]["spec"]["category"] == "outcome"
+
+
+def test_directory_move_and_legacy_full_update_preserve_scoring(cleanup_client):
+    from agentlens.service.execution_snapshot import build_execution_snapshot
+    from tests.unit.diagnoser.test_rule_identity_v3 import task_inputs
+
+    client, table = cleanup_client
+    body = {
+        "space_uuid": "space",
+        "agent_uuid": "agent",
+        "name": "Privacy",
+        "type": "custom",
+        "mode": "rule",
+        "spec": {**_custom_rule_spec("privacy"), "category": "safety"},
+    }
+    created = client.post("/api/v1/diagnoser", json=body)
+    assert created.status_code == 201, created.text
+    uuid = created.json()["uuid"]
+    url = f"/api/v1/diagnoser/{uuid}"
+    job, dataset = task_inputs(table.get_by_uuid(uuid))
+
+    def scoring_category():
+        snapshot = build_execution_snapshot(job, dataset, [table.get_by_uuid(uuid)])
+        return snapshot["diagnosers"][0]["spec"]["category"]
+
+    assert scoring_category() == "safety"
+    path = ["safety", "On-call/Privacy"]
+    moved = client.patch(url, json={"spec_patch": {"category_path": path}})
+    assert moved.status_code == 200, moved.text
+    assert scoring_category() == "safety"
+    full = {**body["spec"], "code": body["spec"]["code"] + "# edited"}
+    updated = client.patch(url, json={"spec": full})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["spec"]["category_path"] == path
+    assert scoring_category() == "safety"
+
+    cleared = client.patch(url, json={"spec_patch": {"category": None}})
+    assert cleared.status_code == 200, cleared.text
+    assert "category" not in cleared.json()["spec"]
+    assert cleared.json()["spec"]["category_path"] == path
+
+
+def test_custom_partial_update_renames_and_preserves_independent_edits(cleanup_client):
+    client, _ = cleanup_client
+    body = {
+        "space_uuid": "space",
+        "agent_uuid": "agent",
+        "type": "custom",
+        "mode": "llm",
+        "name": "Original",
+        "creator": "author",
+        "modifier": "author",
+        "spec": {
+            "prompt": "Review {{trace_id}}",
+            "metrics": [{"name": "quality"}],
+            "enable_thinking": False,
+            "category_path": ["Answers"],
+        },
+    }
+    created = client.post("/api/v1/diagnoser", json=body)
+    assert created.status_code == 201
+    saved = created.json()
+    url = f"/api/v1/diagnoser/{saved['uuid']}"
+    assert (
+        client.patch(
+            url, json={"spec_patch": {"status": "上线"}, "modifier": "publisher"}
+        ).status_code
+        == 200
+    )
+    updated = client.patch(
+        url,
+        json={
+            "name": "Renamed",
+            "modifier": "editor",
+            "spec_patch": {"temperature": 0, "enable_thinking": None},
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    item = updated.json()
+    assert (item["uuid"], item["name"], item["creator"], item["modifier"]) == (
+        saved["uuid"],
+        "Renamed",
+        "author",
+        "editor",
+    )
+    assert item["spec"] == {
+        **saved["spec"],
+        "status": "上线",
+        "temperature": 0,
+        "enable_thinking": None,
+    }
+    for invalid in ({"spec": {}, "spec_patch": {}}, {"spec_patch": {"prompt": ""}}):
+        assert client.patch(url, json=invalid).status_code in (400, 422)
+    assert client.get(url).json() == item
+    assert client.patch(url, json={"modifier": "observer"}).json() == item

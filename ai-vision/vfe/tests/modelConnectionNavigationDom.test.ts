@@ -401,7 +401,7 @@ async function fixture(
               diagnoser.name
             ),
         }
-      if (name.startsWith("@/components/diagnose/diagnoser/"))
+      if (/^@\/components\/diagnose\/diagnoser\/[A-Z]/.test(name))
         return new Proxy({}, { get: () => () => null })
       if (name === "@/pages/NotFoundPage")
         return { default: () => createElement("div", null, "Not found") }
