@@ -778,7 +778,8 @@ export function NativeTraceDetail({
     recoveryReason === "span_count_mismatch" ||
     (recoveryReason === undefined &&
       failure?.message?.includes("narrow the time range"))
-  const needsProcess = !!outlineDetail && (!snapshot || preview.isError || preview.data === null)
+  const needsProcess =
+    !!outlineDetail && (!snapshot || preview.isError || preview.data === null)
   const processQuery = useQuery({
     queryKey: [...traceDetailKey, "process", dataUpdatedAt, contentMode],
     enabled: needsProcess && tab === "process" && !!traceId && !!spaceId,
@@ -787,21 +788,32 @@ export function NativeTraceDetail({
       const expected = outlineDetail!.spans
       for (let start = 0; start < expected.length; start += 12) {
         const batch = expected.slice(start, start + 12)
-        const response = await fetchNativeSpanBatch(spaceId, traceId!, {
-          spanIds: batch.map((span) => span.span_id),
-          agent_product: agentProduct,
-          agent_uuid: agentUuid,
-          sourceSystem,
-          from: detailFrom,
-          to: detailTo,
-          processView: contentMode,
-        }, signal).then(throwOnApiError)
-        const byId = new Map(response.data.spans.map((span) => [span.span_id, span]))
+        const response = await fetchNativeSpanBatch(
+          spaceId,
+          traceId!,
+          {
+            spanIds: batch.map((span) => span.span_id),
+            agent_product: agentProduct,
+            agent_uuid: agentUuid,
+            sourceSystem,
+            from: detailFrom,
+            to: detailTo,
+            processView: contentMode,
+          },
+          signal
+        ).then(throwOnApiError)
+        const byId = new Map(
+          response.data.spans.map((span) => [span.span_id, span])
+        )
         for (const original of batch) {
           const span = byId.get(original.span_id)
-          if (!span || span.trace_id !== original.trace_id ||
-              span.parent_span_id !== original.parent_span_id ||
-              (original.source_row_revision && original.source_row_revision !== span.source_row_revision)) {
+          if (
+            !span ||
+            span.trace_id !== original.trace_id ||
+            span.parent_span_id !== original.parent_span_id ||
+            (original.source_row_revision &&
+              original.source_row_revision !== span.source_row_revision)
+          ) {
             throw new Error("Trace changed during process lookup")
           }
           result.push(span)
@@ -1366,7 +1378,13 @@ export function NativeTraceDetail({
         outputState: traceDetail?.semantics?.outputState,
         includeModelCallsWithoutMessages: codexEntry,
       }),
-    [spans, processQuery.data, traceDetail?.semantics, rootSpan?.span_id, codexEntry]
+    [
+      spans,
+      processQuery.data,
+      traceDetail?.semantics,
+      rootSpan?.span_id,
+      codexEntry,
+    ]
   )
   const labsEnabled = labsApi
   const userInputSources = useMemo(
@@ -1789,24 +1807,32 @@ export function NativeTraceDetail({
             )}
           >
             {outline && !processQuery.data ? (
-              <p role="status">{t(processQuery.error ? "traceLabels.processLoadFailed" : "common.loading")}</p>
-            ) : processVisited && (
-              <TraceProcessView
-                key={JSON.stringify([
-                  spaceId,
-                  userUuid,
-                  agentProduct,
-                  agentUuid,
-                  sourceSystem,
-                  traceId,
-                ])}
-                model={processModel}
-                location={processLocation}
-                onSelectSpan={selectVisibleSpan}
-                matchingSpanIds={filterActive ? matchingSpanIds : undefined}
-                filterActive={filterActive}
-                complete={traceDetail?.meta?.complete}
-              />
+              <p role="status">
+                {t(
+                  processQuery.error
+                    ? "traceLabels.processLoadFailed"
+                    : "common.loading"
+                )}
+              </p>
+            ) : (
+              processVisited && (
+                <TraceProcessView
+                  key={JSON.stringify([
+                    spaceId,
+                    userUuid,
+                    agentProduct,
+                    agentUuid,
+                    sourceSystem,
+                    traceId,
+                  ])}
+                  model={processModel}
+                  location={processLocation}
+                  onSelectSpan={selectVisibleSpan}
+                  matchingSpanIds={filterActive ? matchingSpanIds : undefined}
+                  filterActive={filterActive}
+                  complete={traceDetail?.meta?.complete}
+                />
+              )
             )}
           </div>
         </div>
@@ -2995,7 +3021,11 @@ function TracePreview({
             parseJsonString(spanAttrs["langfuse.observation.input"])
         }
         const candidateOutput = spanIO(spanAttrs, "output")
-        if (missingRootOutput && candidateOutput !== undefined && spanAttrs["gen_ai.span.kind"] === "ENTRY") {
+        if (
+          missingRootOutput &&
+          candidateOutput !== undefined &&
+          spanAttrs["gen_ai.span.kind"] === "ENTRY"
+        ) {
           outputData = candidateOutput.value
           outputSourceSpanId = span.span_id
         }
