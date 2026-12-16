@@ -1,0 +1,46 @@
+ai-vision/vfe/src/contexts/AgentContext.tsx
+  s_8ee806b515191f::t_94dc068fd0f040 430,438,564,574,585
+  s_8ee806b515191f::t_33d6831f606c19 296,309-335,463,518
+  s_8ee806b515191f::t_3126d338d79ced 336-339
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_8ee806b515191f::t_9cdaa41af3e129 1918-1919
+  s_8ee806b515191f::t_990300b9a92e3d 1903-1906
+  s_8ee806b515191f::t_cd6e411ff1e223 1915-1917,1920-1921
+ai-vision/vfe/src/contexts/SpaceContext.tsx
+  s_8ee806b515191f::t_cd6e411ff1e223 201,207
+ai-vision/vfe/src/pages/traces-otel/TraceComparePage.tsx
+  s_8ee806b515191f::t_19f14ce8a6b232 30
+  s_8ee806b515191f::t_cd6e411ff1e223 1634-1645
+  s_8ee806b515191f::t_9cdaa41af3e129 31-35,1651-1654
+ai-vision/vfe/tests/e2e/traceCompareLinkage.spec.ts
+  s_8ee806b515191f::t_990300b9a92e3d 160-184,220-236,239-242,263,267-287,293-295,300-305,308,314
+  s_8ee806b515191f::t_72d514f119adb2 185,212-219,238,243,297-299,309-310
+  s_68f3f4759d36d1::t_c241a93a6ef7a8 318
+  s_8ee806b515191f::t_48a91b394bbc3b 244-262,265-266,306
+  s_8ee806b515191f::t_0b9ad1f4915d1b 125,138-144,146-149,153-156,158-159
+  s_8ee806b515191f::t_422ba92149c171 126-127,137,145,150-152,157,186-211,264,288-292,296,307,311-313,315-317
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "c86e682c41a9a15efb235349f7714dbf7b6e1d2e",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": null
+    },
+    "s_8ee806b515191f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a57f-fb18-7542-b1e4-399633467ad0",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": null
+    }
+  }
+}

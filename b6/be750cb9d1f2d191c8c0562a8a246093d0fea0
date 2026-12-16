@@ -1,0 +1,22 @@
+ai-vision/aivision-py-be/apps/core/tests/test_trace_deletion_recovery_command.py
+  s_44239678e911df::t_7baf821aefd212 9,72-74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b6be750cb9d1f2d191c8c0562a8a246093d0fea0",
+  "prompts": {},
+  "sessions": {
+    "s_44239678e911df": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24544-cc3c-7fe3-b169-6887160ff95f",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7baf821aefd212": 28
+  }
+}

@@ -1,0 +1,27 @@
+ai-vision/vfe/tests/e2e/traceAutoRefresh.spec.ts
+  s_44239678e911df::t_96b2f7bf0c83b1 1158-1160
+  s_44239678e911df::t_933083beb39760 1,381-430,1074-1087,1100,1110-1111,1122-1123,1140,1142,1145-1157,1161-1171,1178-1184,1190
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_44239678e911df::t_c70b3a1d2271d2 1199-1204,1208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f5e354757edd53d4bc0318c368db2d1baf229498",
+  "prompts": {},
+  "sessions": {
+    "s_44239678e911df": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24544-cc3c-7fe3-b169-6887160ff95f",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_933083beb39760": 6,
+    "t_96b2f7bf0c83b1": 6,
+    "t_c70b3a1d2271d2": 12
+  }
+}

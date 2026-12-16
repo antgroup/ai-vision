@@ -1,0 +1,68 @@
+ai-vision/aivision-py-be/aivision_backend/build_info.py
+  s_045c954dc08e15::t_de2548206d712f 19,287-297,299-302,308-309,320-321
+  s_045c954dc08e15::t_641bef9d81516a 298
+aivision-cli/README.md
+  s_045c954dc08e15::t_71c7549ebbf932 1063-1075,1080-1083
+  s_045c954dc08e15::t_641bef9d81516a 1076-1079
+ai-vision/vfe/src/features/version-updates/versionInfo.ts
+  s_045c954dc08e15::t_641bef9d81516a 216
+  s_045c954dc08e15::t_de2548206d712f 24,210,212-215,217-225
+ai-vision/vfe/src/pages/about/AboutPage.tsx
+  s_045c954dc08e15::t_39ad4fa5e2ac4a 89,101-103,220-221,237-244,248-259,286,382,417-418
+  s_045c954dc08e15::t_df7c28df65a813 245-247,413-416
+deploy/blueprints/aivision-source.yaml
+  s_045c954dc08e15::t_de2548206d712f 381-387,390-394,414
+  s_045c954dc08e15::t_641bef9d81516a 388-389,395
+ai-vision/vfe/tests/versionInfoDom.test.ts
+  s_045c954dc08e15::t_6f233b49a154b1 662,824,838,1326,1347,1361,1413,1488,1492,1639,1689,1743,1787-1788,1790,1841,1867
+  s_045c954dc08e15::t_6f7c4a4d33d268 994-1012,1017-1019,1028-1033
+  s_045c954dc08e15::t_df7c28df65a813 1013-1016,1020-1027
+aivision-cli/internal/cli/source_coordinates_test.go
+  s_045c954dc08e15::t_3ed69a57ecd668 4-7,13-53
+  s_045c954dc08e15::t_d9e74751dd619b 54
+ai-vision/aivision-py-be/apps/core/tests/test_build_info.py
+  s_045c954dc08e15::t_6f7c4a4d33d268 130,134-136,138-145,152-155
+  s_045c954dc08e15::t_02aa0279926ab8 131-133,137,146-151
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_045c954dc08e15::t_6f233b49a154b1 4344-4348,4358
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_045c954dc08e15::t_6f233b49a154b1 4357-4361,4371
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_045c954dc08e15::t_6f233b49a154b1 4357-4361,4371
+docs/version-info.md
+  s_045c954dc08e15::t_71c7549ebbf932 21
+  s_045c954dc08e15::t_544973b3ef09e1 9,123
+aivision-cli/blueprints/aivision-source.yaml
+  s_045c954dc08e15::t_5cf07326a52641 388-389,395
+  s_045c954dc08e15::t_7081fb4b1a9af7 381-387,390-394,414
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "10de95dad91e397a637a1314cdf7d01a34c01f94",
+  "prompts": {},
+  "sessions": {
+    "s_045c954dc08e15": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23493-869f-72e2-b2f4-ff8dcb900663",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_02aa0279926ab8": 29,
+    "t_39ad4fa5e2ac4a": 29,
+    "t_3ed69a57ecd668": 29,
+    "t_544973b3ef09e1": 29,
+    "t_5cf07326a52641": 29,
+    "t_641bef9d81516a": 29,
+    "t_6f233b49a154b1": 29,
+    "t_6f7c4a4d33d268": 29,
+    "t_7081fb4b1a9af7": 29,
+    "t_71c7549ebbf932": 29,
+    "t_de2548206d712f": 29,
+    "t_df7c28df65a813": 29
+  }
+}

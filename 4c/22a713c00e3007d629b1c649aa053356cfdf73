@@ -1,0 +1,26 @@
+ai-vision/aivision-py-be/apps/core/tests/test_signoz_exact_content_trace.py
+  s_68f3f4759d36d1::t_82117db0b8d18d 1,89-91,106
+  s_68f3f4759d36d1::t_4a3f0706b3765d 2-88,92-105,107-156
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_68f3f4759d36d1::t_3a809ed0641c65 517-523,568-571,619-621
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/content_trace.py
+  s_68f3f4759d36d1::t_dc3a961a1e6721 1-9,11-75,80-87,89-91,93-115,117-118,121-130
+  s_68f3f4759d36d1::t_c69d7169656e03 76-79
+  s_68f3f4759d36d1::t_a86f53904022c9 10,88,92,116,119-120
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4c22a713c00e3007d629b1c649aa053356cfdf73",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

@@ -1,0 +1,40 @@
+ai-vision/aivision-py-be/apps/core/tests/test_trace_usage_semantics.py
+  s_973dc1f7d0c7b4::t_00abd057adf6bf 677-699,716-725
+  s_973dc1f7d0c7b4::t_5964cd08ce5122 700-715
+ai-vision/aivision-py-be/apps/core/tests/test_native_read_model.py
+  s_973dc1f7d0c7b4::t_3df1b5dbb1e3fb 3,265-273,275-278,280,282-291
+  s_973dc1f7d0c7b4::t_56a27e80efa42d 274,279
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py
+  s_973dc1f7d0c7b4::t_67514437c88f60 28
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/usage.py
+  s_973dc1f7d0c7b4::t_bb9ff03fbe2944 65-67,429-431,434-435,437-438
+  s_973dc1f7d0c7b4::t_e307ea6a37e2e7 68,381,390-391,423-424,427-428,439
+  s_973dc1f7d0c7b4::t_304062f4cd386c 432-433,436
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d5b08a8dbf8ff71c7fb51a6a6a4c5ca3143a7cd7",
+  "prompts": {},
+  "sessions": {
+    "s_973dc1f7d0c7b4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24fe4-e98a-7620-a223-b7d5520c2843",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_00abd057adf6bf": 2,
+    "t_304062f4cd386c": 2,
+    "t_3df1b5dbb1e3fb": 2,
+    "t_56a27e80efa42d": 2,
+    "t_58024a4e1ae79c": 2,
+    "t_5964cd08ce5122": 2,
+    "t_67514437c88f60": 2,
+    "t_bb9ff03fbe2944": 2,
+    "t_e307ea6a37e2e7": 2
+  }
+}
