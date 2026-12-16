@@ -108,10 +108,6 @@ def call_inputs(job, plan, *, workflow_inputs=None):
             if declarations[name]["type"] != "string" or inputs.get(name) != "full":
                 raise AssertionError("The SDK coverage fallback must be full")
             continue
-        if name == "sdk_candidate_images":
-            if expression != "${{ inputs.sdk_use_data_backend && inputs.public_deploy_images || '' }}":
-                raise AssertionError("Daily SDK acceptance must use the deployment image set")
-            continue
         if expression == "${{ inputs.public_platform_images }}":
             if name != "public_platform_images" or declarations[name]["type"] != "string":
                 raise AssertionError("Candidate fixture override must be a typed workflow input")
@@ -336,20 +332,18 @@ class WorkflowGateTests(unittest.TestCase):
         self.assertEqual(full["with"]["profile"], "full")
         self.assertEqual(full["with"]["public_platform_images"],
                          "${{ needs.public-registry.outputs.platform_images }}")
-        self.assertEqual(full["with"]["public_deploy_images"],
-                         "${{ needs.public-registry.outputs.deployment_images }}")
         self.assertIn("verify", jobs["public-registry"]["steps"][-1]["run"])
-        self.assertEqual(full["with"]["sdk_use_data_backend"], "${{ needs.prepare.outputs.channel == 'daily' }}")
-        guard = next(s for s in workflow("ci.yml")["jobs"]["scope"]["steps"] if "sdk_use_data_backend" in s.get("if", ""))
-        self.assertEqual(guard["if"], "inputs.sdk_use_data_backend && !inputs.public_deploy_images")
+        self.assertIs(full["with"]["require_candidate_images"], True)
+        guard = next(s for s in workflow("ci.yml")["jobs"]["scope"]["steps"] if "require_candidate_images" in s.get("if", ""))
+        self.assertEqual(guard["if"], "inputs.require_candidate_images && !inputs.public_platform_images")
         self.assertIn("exit 1", guard["run"])
         sdk_step = next(s for s in workflow("framework-e2e.yml")["jobs"]["docker-platform"]["steps"]
                         if "docker_platform.py" in s.get("run", ""))
-        self.assertEqual(sdk_step["env"]["CANDIDATE_IMAGES"], "${{ inputs.sdk_candidate_images }}")
+        self.assertEqual(sdk_step["env"]["CANDIDATE_IMAGES"], "${{ inputs.public_platform_images }}")
         self.assertIn('--candidate-images "$CANDIDATE_IMAGES"', sdk_step["run"])
         projection = jobs["public-registry"]["steps"][-1]["run"]
         self.assertIn("source-fixtures --manifest release/release-manifest.json)", projection)
-        self.assertIn("source-fixtures --manifest release/release-manifest.json --use-data-backend)", projection)
+        self.assertIn('echo "platform_images=$fixtures"', projection)
         self.assertIn("public-source-checks", jobs["acceptance"]["needs"])
         self.assertIn("needs.public-source-checks.result == 'success'", jobs["acceptance"]["if"])
         self.assertNotIn("skipped", jobs["acceptance"]["if"])
@@ -359,7 +353,7 @@ class WorkflowGateTests(unittest.TestCase):
                 self.assertEqual(ci[family]["with"]["public_platform_images"],
                                  "${{ inputs.public_platform_images }}")
         self.assertEqual(ci["deployment"]["with"]["public_platform_images"],
-                         "${{ inputs.public_deploy_images }}")
+                         "${{ inputs.public_platform_images }}")
 
     def test_platform_workflows_require_explicit_pinned_images(self):
         expected_source = "${{ inputs.public_platform_images || vars.AIVISION_E2E_PLATFORM_IMAGES_JSON }}"
@@ -371,8 +365,6 @@ class WorkflowGateTests(unittest.TestCase):
             for job in jobs_with_fixtures:
                 self.assertEqual(job["env"]["AIVISION_E2E_PLATFORM_IMAGES_JSON"], expected_source)
                 required = "env.AIVISION_E2E_PLATFORM_IMAGES_JSON == ''"
-                if filename == "framework-e2e.yml" and job is jobs["docker-platform"]:
-                    required = "inputs.sdk_candidate_images == '' && " + required
                 self.assertEqual(job["steps"][0]["if"], required)
         seekdb = workflow("seekdb-deploy-smoke.yml")["jobs"]["deploy"]
         self.assertEqual(seekdb["env"]["AIVISION_E2E_DEPLOY_IMAGES_JSON"],
@@ -987,7 +979,6 @@ class CallerContractTests(unittest.TestCase):
                     if opt_in in inputs:
                         self.assertIs(inputs.pop(opt_in), False)
                 if "sdk_coverage" in inputs:
-                    self.assertEqual(inputs.pop("sdk_candidate_images"), "")
                     self.assertEqual(inputs.pop("sdk_coverage"), "full")
                     self.assertEqual(declarations["sdk_coverage"]["type"], "string")
                     self.assertEqual(declarations["sdk_coverage"]["default"], "full")
@@ -1293,6 +1284,7 @@ class CallerContractTests(unittest.TestCase):
 
     def test_intel_docker_wrapper_only_projects_fixtures_from_the_checked_out_candidate(self):
         from public_registry import PUBLIC_REPOSITORY, product_image_repositories, source_fixtures
+        from product_registry import UPSTREAM_SIGNOZ
 
         step = workflow("intel-macos-docker.yml")["jobs"]["inputs"]["steps"][-1]
         sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -1304,7 +1296,12 @@ class CallerContractTests(unittest.TestCase):
             "images": images,
             "databases": {"oceanbase": "oceanbase/oceanbase-ce@sha256:" + "a" * 64},
         }
+        manifest["data_backend_mirror"] = {
+            "mirror_ref": images["signoz-ob"],
+            "upstream_ref": UPSTREAM_SIGNOZ + "@" + images["signoz-ob"].split("@")[1],
+        }
         expected = source_fixtures(manifest)
+        self.assertEqual(expected["signoz"], images["signoz-ob"])
 
         def run_manifest(raw):
             with tempfile.TemporaryDirectory(prefix="aivision-intel-fixtures-") as directory:

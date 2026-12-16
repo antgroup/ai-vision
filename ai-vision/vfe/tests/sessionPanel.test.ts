@@ -29,7 +29,8 @@ function panelTree(
   failure?: "nativeSessionTraces" | "nativeSessionTraceIO",
   shared = false,
   typedIO?: Record<string, unknown>,
-  panelProps: Record<string, unknown> = {}
+  panelProps: Record<string, unknown> = {},
+  reads?: { fetching: boolean; ioEnabled?: boolean }
 ) {
   const source = readFileSync(
     process.env.AIV_TEST_SESSION_SOURCE ??
@@ -81,30 +82,42 @@ function panelTree(
       }
     if (name === "@tanstack/react-query")
       return {
-        useQuery: ({ queryKey }: { queryKey: string[] }) => ({
-          isLoading: false,
-          isError: queryKey[0] === failure,
-          error:
-            queryKey[0] === failure
-              ? new Error("HTTP 503: incomplete session")
-              : null,
-          refetch: () => {},
-          data:
-            queryKey[0] === failure
-              ? undefined
-              : {
-                  code: 0,
-                  message: "success",
-                  data:
-                    queryKey[0] === "nativeSessionDetail"
-                      ? session
-                      : queryKey[0] === "nativeSessionTraceIO"
-                        ? { data: [item] }
-                        : queryKey[0] === "nativeSessionUsage"
-                          ? { data: [] }
-                          : { data: [trace] },
-                },
-        }),
+        useQuery: ({
+          queryKey,
+          enabled,
+        }: {
+          queryKey: string[]
+          enabled: boolean
+        }) => {
+          if (reads && queryKey[0] === "nativeSessionTraceIO")
+            reads.ioEnabled = enabled
+          return {
+            isFetching:
+              queryKey[0] === "nativeSessionTraces" && reads?.fetching,
+            isLoading: false,
+            isError: queryKey[0] === failure,
+            error:
+              queryKey[0] === failure
+                ? new Error("HTTP 503: incomplete session")
+                : null,
+            refetch: () => {},
+            data:
+              queryKey[0] === failure
+                ? undefined
+                : {
+                    code: 0,
+                    message: "success",
+                    data:
+                      queryKey[0] === "nativeSessionDetail"
+                        ? session
+                        : queryKey[0] === "nativeSessionTraceIO"
+                          ? { data: [item] }
+                          : queryKey[0] === "nativeSessionUsage"
+                            ? { data: [] }
+                            : { data: [trace] },
+                  },
+          }
+        },
       }
     if (name === "./sessionIO") return io
     if (name === "./sessionMessages") return messages
@@ -193,6 +206,19 @@ function text(tree: unknown): string {
   if (typeof node.type === "function") return text(node.type(node.props))
   return text(node.props?.children)
 }
+
+test("session IO waits for the member list, including a refetch with cached traces", () => {
+  const reads = { fetching: true, ioEnabled: undefined }
+  panelTree(undefined, false, undefined, {}, reads)
+  assert.equal(reads.ioEnabled, false)
+  reads.fetching = false
+  panelTree(undefined, false, undefined, {}, reads)
+  assert.equal(reads.ioEnabled, true)
+  panelTree("nativeSessionTraces", false, undefined, {}, reads)
+  assert.equal(reads.ioEnabled, false)
+  panelTree(undefined, true, undefined, {}, reads)
+  assert.equal(reads.ioEnabled, false)
+})
 
 test("session panel displays trace-list failures instead of successful empty data", () => {
   const errors = elements(

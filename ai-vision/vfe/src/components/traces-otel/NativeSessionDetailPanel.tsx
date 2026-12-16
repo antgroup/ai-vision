@@ -621,7 +621,13 @@ export function NativeSessionDetailPanel({
           signal
         )
       ),
-    enabled: !externalSessionData?.io && !!sessionId && traceIds.length > 0,
+    // Member lookup and IO share query capacity with summary preparation.
+    // Wait for the current list before fetching bodies for its turns.
+    enabled:
+      !externalSessionData?.io &&
+      !!sessionId &&
+      traceIds.length > 0 &&
+      rawTraces.length > 0,
     gcTime: 0,
     staleTime: 0,
     refetchOnWindowFocus: false,

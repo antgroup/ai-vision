@@ -132,7 +132,7 @@ database and platform checks, including the Linux SDK/browser suite.
 To run the Intel gate, match the workflow ref to the candidate's source SHA and
 pass the full verified `release-manifest.json` from that candidate. The workflow
 checks the manifest's source SHA against the checkout and uses the same public
-image projection and pinned SigNoz precision fixture as release source CI. Follow the
+image set and verified data-backend mirror as release source CI. Follow the
 [dispatch recipe](../../docs/deployment/en/dev-image-release.md#qualify-docker-on-intel-macos).
 
 The hosted OceanBase container on Intel macOS 15 reached Observer's first
@@ -225,7 +225,7 @@ Source-mounted platform suites and fake-provider scenarios verify their stated c
 
 The public Daily run passes its verified candidate image digests directly to source CI. For a manually selected platform suite, set the repository variable `AIVISION_E2E_PLATFORM_IMAGES_JSON` to a JSON object with pinned image references for `oceanbase`, `signoz`, `gateway`, `backend`, `agentlens`, and `frontend`. Basic CI needs no image fixture variable.
 
-The standalone seekdb workflow and the candidate smoke use the production blueprint, native executable probes and authenticated Langfuse v1 trace readback. For a standalone seekdb run, set `AIVISION_E2E_DEPLOY_IMAGES_JSON` to the five pinned service images built for this contract. The Daily SDK Docker matrix and seekdb deployment both use the candidate data-backend digest. The SDK gate verifies the running SigNoz image ID before running the selected cases. Browser and diagnostic source fixtures retain their independent precision coverage.
+The standalone seekdb workflow and the candidate smoke use the production blueprint, native executable probes and authenticated Langfuse v1 trace readback. For a standalone seekdb run, set `AIVISION_E2E_DEPLOY_IMAGES_JSON` to the five pinned service images built for this contract. Release qualification passes one verified image set to the SDK, browser, diagnostics, native Agent and seekdb suites. The platform harness verifies the running image IDs before ingestion. The candidate data backend must support prepared Trace lists and preserve original OTLP nanoseconds. For a standalone run of these checks, use all five public product digests and the OceanBase CE digest from one compatible manifest.
 
 ## Daily and release handoff
 
