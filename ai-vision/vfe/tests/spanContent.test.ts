@@ -6,6 +6,7 @@ import {
   findAssistantOutputMessage,
   messageRole,
   messageContent,
+  messageText,
   resolveToolOutcome,
   resolveToolSpanOutcome,
 } from "../src/components/traces-otel/spanContent.ts"
@@ -101,6 +102,27 @@ test("LangChain constructor messages retain empty content and raw metadata", () 
   if (result?.kind !== "conversation") return
   assert.equal(result.user.content, "")
   assert.deepEqual(result.latestOutput?.value, output.messages[0])
+})
+
+test("empty message content falls back to populated parts without changing empty messages", () => {
+  const parts = [{ type: "output_text", text: "Answer" }]
+  const withParts = { role: "assistant", content: "", parts }
+  assert.deepEqual(messageContent(withParts), parts)
+  assert.equal(messageText(withParts), "Answer")
+  assert.deepEqual(
+    messageContent({ role: "assistant", content: null, parts }),
+    parts
+  )
+  assert.deepEqual(
+    messageContent({ role: "assistant", content: [], parts }),
+    parts
+  )
+  assert.equal(messageContent({ role: "assistant", content: "" }), "")
+  assert.equal(messageText({ role: "assistant", content: "" }), "")
+  assert.deepEqual(
+    messageContent({ role: "assistant", content: "", parts: [] }),
+    ""
+  )
 })
 
 test("tool arguments decode bounded envelopes while raw values remain unchanged and zero is recorded", () => {
@@ -484,6 +506,9 @@ test("explicit error content outranks a reported completed status and role label
   )
   assert.equal(result?.kind === "tool" && result.outcome, "error")
   assert.equal(messageRole({ role: "reviewer" }), "reviewer")
+  assert.equal(messageRole({ role: " Assistant " }), "assistant")
+  assert.equal(messageRole({ role: "SYSTEM" }), "system")
+  assert.equal(messageRole({ role: "Reviewer" }), "Reviewer")
   assert.equal(messageRole({ type: "ai", content: "answer" }), "assistant")
   assert.equal(
     messageRole({
@@ -522,6 +547,28 @@ test("assistant output lookup keeps the latest matching reply before trailing me
     1
   )
   assert.equal(findAssistantOutputMessage(messages, "Missing reply"), undefined)
+})
+
+test("assistant output lookup normalizes role casing and prefers the last identical reply", () => {
+  const messages = [
+    {
+      index: 0,
+      value: {
+        role: "Assistant",
+        content: "",
+        parts: [{ type: "output_text", text: "Answer" }],
+      },
+    },
+    {
+      index: 1,
+      value: {
+        role: "ASSISTANT",
+        content: [{ type: "output_text", text: "Answer" }],
+      },
+    },
+    { index: 2, value: { role: "Tool", content: "Internal note" } },
+  ]
+  assert.equal(findAssistantOutputMessage(messages, "Answer")?.index, 1)
 })
 
 test("data-wrapped human messages keep their raw record and visible content", () => {

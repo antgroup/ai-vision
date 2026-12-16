@@ -78,6 +78,39 @@ function replyHistoryTrace(position: number) {
   }
 }
 
+function primaryAgentOutputTrace(outputMessages: unknown[], answer: string) {
+  return {
+    ...trace,
+    spans: [
+      { ...trace.spans[0], attributes: { "gen_ai.span.kind": "AGENT" } },
+      {
+        ...root,
+        span_id: "primary-agent",
+        parent_span_id: "root",
+        name: "Primary agent",
+        attributes: {
+          "gen_ai.span.kind": "AGENT",
+          "gen_ai.operation.name": "invoke_agent",
+          "gen_ai.input.messages": JSON.stringify([
+            { role: "user", content: "What is the answer?" },
+          ]),
+          "gen_ai.output.messages": JSON.stringify(outputMessages),
+        },
+      },
+    ],
+    semantics: {
+      ...trace.semantics!,
+      output: answer,
+      ioSources: {
+        output: {
+          spanId: "primary-agent",
+          rule: "primary_agent_output_final_assistant",
+        },
+      },
+    },
+  }
+}
+
 test("root model output fallback opens the requested IO and Original copy keeps exact envelopes", async ({
   page,
 }) => {
@@ -200,6 +233,158 @@ test("Hermes Relay output navigation reveals the matching recorded message", asy
     label("traceLabels.inputOutputNotRecorded")
   )
   await page.screenshot({ path: testInfo.outputPath("relay-output.png") })
+  expect(unexpected).toEqual([])
+})
+
+test("Hermes Relay output source resolves structured output_text content", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 530 })
+  await prepare(page)
+  const answer = "Structured Relay answer"
+  const unexpected = await publicTrace(page, {
+    ...trace,
+    spans: [
+      trace.spans[0],
+      {
+        ...root,
+        span_id: "relay",
+        parent_span_id: "root",
+        attributes: {
+          "openinference.span.kind": "LLM",
+          "hermes.relay.schema_version": "hermes.relay.runtime.v1",
+          "llm.output_messages.0.message.role": "assistant",
+          "llm.output_messages.0.message.content": [
+            { type: "output_text", text: answer },
+          ],
+        },
+      },
+    ],
+    semantics: {
+      ...trace.semantics!,
+      output: answer,
+      ioSources: { output: { spanId: "relay", rule: "recorded" } },
+    },
+  })
+  await page.locator("[data-overview-output-source]").click()
+  const panel = page.getByTestId("native-span-detail")
+  await expect(panel).toHaveAttribute("data-span-id", "relay")
+  const field = panel.locator(
+    '[data-focused-io="llm.output_messages.0.message.content"]'
+  )
+  await expect(field.getByText(answer, { exact: true })).toBeInViewport()
+  await expect(panel.getByTestId("span-missing-content")).not.toContainText(
+    label("traceLabels.inputOutputNotRecorded")
+  )
+  expect(unexpected).toEqual([])
+})
+
+test("Hermes Relay output source focuses the final identical assistant reply", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 530 })
+  await prepare(page)
+  const answer = "Repeated Relay answer"
+  const unexpected = await publicTrace(page, {
+    ...trace,
+    spans: [
+      trace.spans[0],
+      {
+        ...root,
+        span_id: "relay",
+        parent_span_id: "root",
+        attributes: {
+          "openinference.span.kind": "LLM",
+          "hermes.relay.schema_version": "hermes.relay.runtime.v1",
+          "llm.output_messages.0.message.role": "assistant",
+          "llm.output_messages.0.message.content": answer,
+          "llm.output_messages.1.message.role": "assistant",
+          "llm.output_messages.1.message.content": answer,
+        },
+      },
+    ],
+    semantics: {
+      ...trace.semantics!,
+      output: answer,
+      ioSources: { output: { spanId: "relay", rule: "recorded" } },
+    },
+  })
+  await page.locator("[data-overview-output-source]").click()
+  const panel = page.getByTestId("native-span-detail")
+  await expect(panel).toHaveAttribute("data-span-id", "relay")
+  await expect(
+    panel.locator('[data-focused-io="llm.output_messages.0.message.content"]')
+  ).toHaveCount(0)
+  const field = panel.locator(
+    '[data-focused-io="llm.output_messages.1.message.content"]'
+  )
+  await expect(field.getByText(answer, { exact: true })).toBeInViewport()
+  expect(unexpected).toEqual([])
+})
+
+test("direct output source renders populated parts when assistant content is empty", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 530 })
+  await prepare(page)
+  const answer = "Answer from recorded parts"
+  const unexpected = await publicTrace(
+    page,
+    primaryAgentOutputTrace(
+      [
+        {
+          role: "assistant",
+          content: "",
+          parts: [{ type: "output_text", text: answer }],
+        },
+      ],
+      answer
+    )
+  )
+  await page.locator("[data-overview-output-source]").click()
+  const panel = page.getByTestId("native-span-detail")
+  await expect(panel).toHaveAttribute("data-span-id", "primary-agent")
+  const reply = panel.locator('.trace-output [data-content-message-index="0"]')
+  await expect(reply).toContainText(answer)
+  await expect(reply).not.toContainText(label("spanContent.emptyValue"))
+  await expect(reply.locator("[data-message-disclosure]")).toBeFocused()
+  expect(unexpected).toEqual([])
+})
+
+test("direct output source matches assistant role casing before a trailing tool note", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 530 })
+  await prepare(page)
+  const answer = "The assistant reply"
+  const unexpected = await publicTrace(
+    page,
+    primaryAgentOutputTrace(
+      [
+        { role: "Assistant", content: answer, finish_reason: "stop" },
+        { role: "Tool", content: "Internal note - ticket 42" },
+      ],
+      answer
+    )
+  )
+  await page.locator("[data-overview-output-source]").click()
+  const panel = page.getByTestId("native-span-detail")
+  await expect(panel).toHaveAttribute("data-span-id", "primary-agent")
+  const outputSection = panel.locator(".trace-output")
+  const latest = panel.locator(
+    '.trace-output > [data-content-message-index="1"]'
+  )
+  const history = outputSection.locator("[data-content-history]")
+  const reply = history.locator('[data-content-message-index="0"]')
+  await expect(latest).toContainText("Internal note - ticket 42")
+  await expect(latest.locator("[data-message-disclosure]")).toHaveAttribute(
+    "aria-expanded",
+    "true"
+  )
+  await expect(history).toHaveJSProperty("open", true)
+  await expect(reply).toContainText(answer)
+  await expect(reply).toBeFocused()
+  await expect(reply).toBeInViewport({ ratio: 1 })
   expect(unexpected).toEqual([])
 })
 

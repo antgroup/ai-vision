@@ -393,6 +393,24 @@ function messageBody(value: Record<string, unknown>) {
       : value
 }
 
+function emptyMessageContent(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    value === "" ||
+    (Array.isArray(value) && value.length === 0)
+  )
+}
+
+function hasMessageParts(value: unknown): boolean {
+  return (
+    value !== undefined &&
+    value !== null &&
+    value !== "" &&
+    (!Array.isArray(value) || value.length > 0)
+  )
+}
+
 /** Extract presentation content while leaving the full message available on expansion. */
 export function messageContent(
   value: unknown,
@@ -400,9 +418,12 @@ export function messageContent(
 ): unknown {
   if (!record(value)) return value
   const message = messageBody(value)
-  const content = Object.hasOwn(message, "content")
-    ? message.content
-    : message.parts
+  const hasContent = Object.hasOwn(message, "content")
+  const content = !hasContent
+    ? message.parts
+    : emptyMessageContent(message.content) && hasMessageParts(message.parts)
+      ? message.parts
+      : message.content
   const calls =
     message.tool_calls ??
     (record(message.additional_kwargs)
@@ -442,22 +463,9 @@ function recordedText(value: unknown): string | null {
   return text.length ? text.join("\n") : null
 }
 
-function outputMessageText(value: unknown): string | null {
-  const content = recordedText(
-    messageContent(value, { includeToolCalls: false })
-  )
-  if (content !== null && content !== "") return content
-  if (!record(value)) return content
-  const body = record(value.kwargs)
-    ? value.kwargs
-    : record(value.data)
-      ? value.data
-      : value
-  if (body.parts !== undefined) {
-    const parts = recordedText(body.parts)
-    if (parts !== null && parts !== "") return parts
-  }
-  return content
+/** Normalize supported message text with the same content used for presentation. */
+export function messageText(value: unknown): string | null {
+  return recordedText(messageContent(value, { includeToolCalls: false }))
 }
 
 /** Locate the recorded assistant message that supplied a canonical trace output. */
@@ -470,18 +478,37 @@ export function findAssistantOutputMessage(
     const message = messages[position]
     if (
       messageRole(message.value) === "assistant" &&
-      outputMessageText(message.value) === output
+      messageText(message.value) === output
     )
       return message
   }
   return undefined
 }
 
+const PROTOCOL_ROLES = new Set([
+  "system",
+  "developer",
+  "user",
+  "assistant",
+  "tool",
+])
+
+function normalizeMessageRole(role: string): string {
+  const normalized = role.trim().toLowerCase()
+  return PROTOCOL_ROLES.has(normalized) ? normalized : role
+}
+
 /** Known protocol roles share the existing message labels; custom roles stay raw. */
 export function messageRole(value: unknown): string | null {
   if (!record(value)) return null
-  if (typeof value.role === "string") return value.role
-  const message = record(value.data) ? value.data : value
+  const message = messageBody(value)
+  const reportedRole =
+    typeof value.role === "string"
+      ? value.role
+      : typeof message.role === "string"
+        ? message.role
+        : null
+  if (reportedRole !== null) return normalizeMessageRole(reportedRole)
   let type = message.type ?? value.type
   if (
     type === "constructor" &&
@@ -493,15 +520,17 @@ export function messageRole(value: unknown): string | null {
     type = value.id.at(-1)
   const roles: Record<string, string> = {
     human: "user",
-    HumanMessage: "user",
+    humanmessage: "user",
     ai: "assistant",
-    AIMessage: "assistant",
+    aimessage: "assistant",
     system: "system",
-    SystemMessage: "system",
+    systemmessage: "system",
     tool: "tool",
-    ToolMessage: "tool",
+    toolmessage: "tool",
   }
-  return typeof type === "string" ? (roles[type] ?? null) : null
+  const normalizedType =
+    typeof type === "string" ? type.trim().toLowerCase() : ""
+  return normalizedType ? (roles[normalizedType] ?? null) : null
 }
 
 export function isRecordedMessageSequence(value: readonly unknown[]): boolean {
