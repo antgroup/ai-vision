@@ -29,7 +29,7 @@ def projection_context(prices=None):
         prices = getattr(settings, "AIVISION_MODEL_PRICES", [])
     # Previously truncated previews can lose the attachment descriptor needed
     # for redaction. Regenerate them from source before they can be reused.
-    data = {"semantics": "native-trace-summary-v25-content-visibility", "prices": prices}
+    data = {"semantics": "native-trace-summary-v27-primary-agent-io", "prices": prices}
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -38,9 +38,20 @@ def invalid(message):
 
 
 def valid_preview(value, root_id):
+    def valid_source(source):
+        return source is None or (
+            isinstance(source, dict) and set(source) == {"spanId", "rule"}
+            and isinstance(source["spanId"], str) and bool(source["spanId"].strip())
+            and isinstance(source["rule"], str) and bool(source["rule"].strip())
+        )
+
     return (isinstance(value, dict) and value.get("version") == PREVIEW_VERSION
             and value.get("complete") is True and {"input", "output"} <= set(value) and value.get("rootObservationId") == root_id
             and isinstance(root_id, str) and bool(root_id)
+            and {"inputSource", "outputSource"} <= set(value)
+            and valid_source(value.get("inputSource")) and valid_source(value.get("outputSource"))
+            and not (value.get("inputSource") is not None and value.get("input") is None)
+            and not (value.get("outputSource") is not None and value.get("output") is None)
             and ("rootSelectionReason" not in value or value.get("rootSelectionReason") == "hermes_turn")
             and all(value.get(k) is None or isinstance(value.get(k), str) and len(value[k]) <= PREVIEW_CHARS for k in ("input", "output"))
             and all(type(value.get(k)) is bool for k in ("inputTruncated", "outputTruncated")))
@@ -77,6 +88,31 @@ def _validate_summary(row, *, include_content=True):
             or not isinstance(row["missingParentIds"], list)
             or not all(isinstance(value, str) for value in row["missingParentIds"])):
         invalid("invalid canonical root evidence")
+    root_fields = ("root_status", "root_end_time_unix_nano", "root_error_marked")
+    present = {field for field in root_fields if field in row}
+    if present and present != set(root_fields):
+        invalid("incomplete canonical root evidence")
+    if present:
+        root_status = row["root_status"]
+        if not isinstance(root_status, str) or root_status not in {"unset", "ok", "error", "unknown"}:
+            invalid("invalid canonical root status evidence")
+        expected_status = {"unset": 0, "unknown": 0, "ok": 1, "error": 2}[root_status]
+        if row["status_code"] != expected_status:
+            invalid("canonical root status differs from raw status")
+        root_end = row["root_end_time_unix_nano"]
+        if (root_end is not None and (not isinstance(root_end, str) or not root_end.isascii()
+                                      or not root_end.isdigit() or len(root_end) > 20
+                                      or not 0 <= int(root_end) < 2**64)):
+            invalid("invalid canonical root end evidence")
+        if root_end is not None:
+            start_ns, end_ns, root_end_ns = (
+                int(row["start_time_unix_nano"]), row["end_time_unix_nano"], int(root_end))
+            if (end_ns is None or root_end_ns < start_ns or root_end_ns > int(end_ns)):
+                invalid("canonical root end evidence is outside the Trace")
+        if type(row["root_error_marked"]) is not bool:
+            invalid("invalid canonical root error evidence")
+        if root_status == "error" and not row["root_error_marked"]:
+            invalid("canonical root error marker is missing")
 
 
 def fold_scene_equality(params, filters):

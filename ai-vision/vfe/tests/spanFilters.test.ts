@@ -23,6 +23,10 @@ const {
 } = nativeUiHarness().load<
   typeof import("../src/components/traces-otel/spanFilters.ts")
 >("components/traces-otel/spanFilters.ts")
+const { getToolSpanTitleFallback, getToolSpanTreeLabel } =
+  nativeUiHarness().load<
+    typeof import("../src/components/traces-otel/toolSpanPresentation.ts")
+  >("components/traces-otel/toolSpanPresentation.ts")
 const span = (
   id: string,
   attrs: Record<string, unknown> = {},
@@ -208,6 +212,45 @@ test("focus filters hide only declared tool errors in the completed trace branch
     ).size,
     0
   )
+  const flatTree = [
+    {
+      spanId: "root",
+      children: [leaf("flat-status"), leaf("flat-error")],
+    },
+  ]
+  const flatRoot = span("root", {}, { status_code: 1 })
+  const flatTool = span(
+    "flat-status",
+    { "gen_ai.operation.name": "execute_tool" },
+    { status_code: 2 }
+  )
+  const flatErrorTool = span(
+    "flat-error",
+    { "gen_ai.span.kind": "TOOL" },
+    { status_code: " ERROR " }
+  )
+  const flatSpans = [flatRoot, flatTool, flatErrorTool]
+  assert.deepEqual(
+    ids(getCompletedTurnToolErrorIds(flatSpans, "root", flatTree)),
+    ["flat-status", "flat-error"]
+  )
+  for (const errorRoot of [
+    { ...flatRoot, status_code: 2 },
+    { ...flatRoot, status_code: " ERROR " },
+    {
+      ...flatRoot,
+      attributes: { "langfuse.observation.level": "ERROR" },
+    },
+  ]) {
+    assert.equal(
+      getCompletedTurnToolErrorIds(
+        [errorRoot, flatTool, flatErrorTool],
+        "root",
+        flatTree
+      ).size,
+      0
+    )
+  }
 })
 
 test("monetary input stays exact, bounded, and explicit about its currency and metric", () => {
@@ -746,6 +789,137 @@ test("tool names also match executed MCP and Skill calls while excluding approva
   ])
 })
 
+test("generic tool titles fall back only for plain tool calls with a valid reported name", () => {
+  const generic: OTelSpan = {
+    ...span("find", {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": " find_library ",
+      "gen_ai.tool.call.id": "call-a",
+      "gen_ai.tool.call.arguments": '{"query":"private"}',
+      "gen_ai.tool.call.result": "secret result",
+    }),
+    name: "execute_tool",
+  }
+  const original = structuredClone(generic)
+  assert.deepEqual(getToolSpanTitleFallback(generic), {
+    displayName: "execute_tool find_library",
+    originalName: "execute_tool",
+  })
+  assert.deepEqual(getToolSpanTreeLabel(generic), {
+    displayName: "execute_tool",
+    toolName: "find_library",
+    originalName: "execute_tool",
+  })
+  assert.equal(getToolSpanTreeLabel({ ...generic, name: "lookup_hours" }), null)
+  assert.deepEqual(generic, original)
+  assert.deepEqual(
+    getToolSpanTitleFallback({
+      ...span("kind-tool", {
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.tool.name": "lookup_hours",
+      }),
+      name: "tool",
+    }),
+    { displayName: "tool lookup_hours", originalName: "tool" }
+  )
+  assert.deepEqual(
+    getToolSpanTitleFallback({
+      ...generic,
+      attributes: {
+        "langfuse.observation.type": "TOOL",
+        "gen_ai.tool.name": "lookup_hours",
+      },
+    }),
+    { displayName: "execute_tool lookup_hours", originalName: "execute_tool" }
+  )
+  for (const name of [
+    "lookup_hours",
+    "execute_tool lookup_hours",
+    "execute_tool custom",
+    "tool wrapper",
+  ]) {
+    assert.equal(getToolSpanTitleFallback({ ...generic, name }), null, name)
+  }
+  for (const toolName of [undefined, "", "   ", 42, { name: "find_library" }]) {
+    assert.equal(
+      getToolSpanTitleFallback({
+        ...generic,
+        attributes: {
+          "gen_ai.operation.name": "execute_tool",
+          "gen_ai.tool.name": toolName,
+        },
+      }),
+      null
+    )
+  }
+  for (const candidate of [
+    span(
+      "wrapper",
+      { "gen_ai.tool.name": "find_library" },
+      { name: "execute_tool" }
+    ),
+    span(
+      "agent",
+      {
+        "gen_ai.operation.name": "invoke_agent",
+        "gen_ai.tool.name": "find_library",
+      },
+      { name: "execute_tool" }
+    ),
+    span(
+      "model",
+      {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.span.kind": "LLM",
+        "gen_ai.tool.name": "find_library",
+      },
+      { name: "execute_tool" }
+    ),
+    span(
+      "decision",
+      {
+        "agentic.decision.type": "model_routing",
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.tool.name": "find_library",
+      },
+      { name: "execute_tool" }
+    ),
+    span(
+      "mcp",
+      {
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.span.kind": "MCP",
+        "gen_ai.tool.name": "mcp__files__read",
+      },
+      { name: "execute_tool" }
+    ),
+    span(
+      "skill",
+      {
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.tool.name": "skill",
+        "agentic.skill.name": "review",
+      },
+      { name: "execute_tool" }
+    ),
+    span(
+      "memory",
+      {
+        "aivision.otlp.scope.name": "powercontext.server",
+        "powercontext.operation.name": "memory.search",
+        "powercontext.operation.unit": "stage",
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.tool.name": "search_memory",
+      },
+      { name: "execute_tool" }
+    ),
+  ]) {
+    assert.equal(getToolSpanTitleFallback(candidate), null, candidate.span_id)
+  }
+})
+
 test("tool name options exclude incidental names and preserve unique exact identifiers", () => {
   const spans = [
     tool("one", "read_file"),
@@ -1029,6 +1203,8 @@ test("repeat grouping excludes child calls, MCP, decisions, events, raw command 
     { ...tool("f"), events: [{ name: "inspection" }] },
     { ...tool("g"), parent_span_id: "other" },
     tool("h"),
+    { ...tool("i"), contentUnavailableReason: "span_payload_limit" as const },
+    tool("j"),
   ]
   const tree = [
     { spanId: "root", children: spans.slice(1).map((s) => leaf(s.span_id)) },
