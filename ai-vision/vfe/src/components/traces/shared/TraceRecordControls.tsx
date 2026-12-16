@@ -7,16 +7,12 @@ export function TraceRecordControls({
   onMore,
   onAll,
   onCollapse,
-  moreLabel,
-  collapseLabel,
 }: {
   shown: number
   total: number
   onMore: () => void
   onAll: () => void
   onCollapse: () => void
-  moreLabel?: string
-  collapseLabel?: string
 }) {
   const { t } = useTranslation()
   if (total <= 5 && shown >= total) return null
@@ -35,8 +31,7 @@ export function TraceRecordControls({
       {shown < total && (
         <>
           <button type="button" className={buttonClass} onClick={onMore}>
-            {moreLabel ??
-              t("traceRecords.more", { count: Math.min(5, total - shown) })}
+            {t("traceRecords.more", { count: Math.min(5, total - shown) })}
           </button>
           <button type="button" className={buttonClass} onClick={onAll}>
             {t("traceRecords.all")}
@@ -45,7 +40,7 @@ export function TraceRecordControls({
       )}
       {shown > 5 && (
         <button type="button" className={buttonClass} onClick={onCollapse}>
-          {collapseLabel ?? t("traceRecords.collapse")}
+          {t("traceRecords.collapse")}
         </button>
       )}
     </div>

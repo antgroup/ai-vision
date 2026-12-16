@@ -124,10 +124,7 @@ function parseMessage(value: unknown): SessionMessage | null {
 
   const fields = { ...value }
   for (const container of containers) {
-    if (
-      typeof container.value.role === "string" &&
-      messageRole(container.value) === role
-    )
+    if (container.value.role === role)
       omitDisplayed(fields, [...container.path, "role"])
   }
   const contentKey = Object.hasOwn(body.value, "content") ? "content" : "parts"

@@ -1,6 +1,6 @@
 import type { OTelSpan } from "./types"
 import { getModelSpanPresentation } from "../traces/shared/modelSpanPresentation.ts"
-import { messageRole, messageText, resolveToolOutcome } from "./spanContent.ts"
+import { messageRole, resolveToolOutcome } from "./spanContent.ts"
 import { nanoDurationMs } from "./format.ts"
 import { spanIO, type SpanIOValue } from "./spanIO.ts"
 import {
@@ -160,19 +160,13 @@ function normalize(raw: ObjectValue): Message {
     (part) =>
       !record(part) || !["tool_call", "tool_use"].includes(String(part.type))
   )
-  const emptyContent =
-    !Object.hasOwn(value, "content") ||
-    value.content === null ||
-    value.content === "" ||
-    (Array.isArray(value.content) && value.content.length === 0)
   return {
     role: messageRole(raw)!,
-    content:
-      emptyContent && contentParts.length
+    content: Object.hasOwn(value, "content")
+      ? value.content
+      : contentParts.length
         ? contentParts
-        : Object.hasOwn(value, "content")
-          ? value.content
-          : undefined,
+        : undefined,
     id: text(value.id),
     resultId: text(value.tool_call_id) ?? text(value.toolCallId),
     name: text(value.name),
@@ -291,115 +285,6 @@ interface Stream {
   ids: Map<string, Observed>
   initialized: boolean
   definitions: Set<string>
-}
-
-type HermesOutputMessage = {
-  index: number
-  prefix: string
-  role: unknown
-  content: unknown
-}
-
-function hermesOutputMessages(attrs: ObjectValue): HermesOutputMessage[] {
-  const indices = new Set<number>()
-  for (const key of Object.keys(attrs)) {
-    const match = /^llm\.output_messages\.(\d+)\.message\.[^.]+(?:\..+)?$/.exec(
-      key
-    )
-    if (!match) continue
-    const index = Number(match[1])
-    if (Number.isSafeInteger(index)) indices.add(index)
-  }
-  return [...indices]
-    .sort((left, right) => left - right)
-    .map((index) => {
-      const prefix = `llm.output_messages.${index}.message.`
-      return {
-        index,
-        prefix,
-        role:
-          attrs[`${prefix}role`] === undefined ||
-          attrs[`${prefix}role`] === null
-            ? undefined
-            : attrs[`${prefix}role`],
-        content:
-          attrs[`${prefix}content`] === undefined ||
-          attrs[`${prefix}content`] === null
-            ? undefined
-            : attrs[`${prefix}content`],
-      }
-    })
-}
-
-function hermesMessageHasToolCall(attrs: ObjectValue, prefix: string): boolean {
-  return ["tool_calls", "function_call"].some((name) => {
-    const value = attrs[`${prefix}${name}`]
-    if (value !== undefined && value !== null) return true
-    const childPrefix = `${prefix}${name}.`
-    return Object.keys(attrs).some((key) => key.startsWith(childPrefix))
-  })
-}
-
-function resolveHermesOutput(
-  attrs: ObjectValue,
-  output: string
-): SpanMessageEvidence | undefined {
-  const messages = hermesOutputMessages(attrs)
-  let finalAssistant: HermesOutputMessage | undefined
-  for (const message of messages)
-    if (message.role === "assistant") finalAssistant = message
-  if (
-    !finalAssistant ||
-    hermesMessageHasToolCall(attrs, finalAssistant.prefix) ||
-    (typeof finalAssistant.content !== "string" &&
-      !Array.isArray(finalAssistant.content))
-  )
-    return undefined
-  if (messageText({ content: finalAssistant.content }) !== output)
-    return undefined
-  const contentKey = `${finalAssistant.prefix}content`
-  return {
-    value: {
-      role: finalAssistant.role,
-      content: finalAssistant.content,
-    },
-    index: finalAssistant.index,
-    attributeKey: Object.hasOwn(attrs, contentKey)
-      ? contentKey
-      : `${finalAssistant.prefix}role`,
-    attributeKeys: Object.keys(attrs).filter((key) =>
-      key.startsWith(finalAssistant.prefix)
-    ),
-  }
-}
-
-export function resolveRecordedOutput(
-  outputSpan: OTelSpan | undefined,
-  output: unknown
-) {
-  const originalOutput = outputSpan
-    ? spanIO(outputSpan.attributes ?? {}, "output")
-    : undefined
-  const traceOutputKey = "langfuse.trace.output"
-  let hermesOutput: SpanMessageEvidence | undefined
-  if (
-    outputSpan &&
-    typeof output === "string" &&
-    isHermesRelayScope(outputSpan.attributes ?? {})
-  )
-    hermesOutput = resolveHermesOutput(outputSpan.attributes ?? {}, output)
-  const outputKey =
-    originalOutput && stable(originalOutput.value) === stable(output)
-      ? originalOutput.attributeKey
-      : hermesOutput
-        ? hermesOutput.attributeKey
-        : outputSpan &&
-            Object.hasOwn(outputSpan.attributes ?? {}, traceOutputKey) &&
-            stable(decode(outputSpan.attributes?.[traceOutputKey])) ===
-              stable(output)
-          ? traceOutputKey
-          : undefined
-  return { originalOutput, outputKey, hermesOutput }
 }
 
 /**
@@ -903,10 +788,28 @@ export function buildTraceProcess(
   const outputSpan = options.outputSourceSpanId
     ? byId.get(options.outputSourceSpanId)
     : undefined
-  const { originalOutput, outputKey, hermesOutput } = resolveRecordedOutput(
-    outputSpan,
-    options.output
-  )
+  const originalOutput = outputSpan
+    ? spanIO(outputSpan.attributes ?? {}, "output")
+    : undefined
+  const traceOutputKey = "langfuse.trace.output"
+  const hermesOutput =
+    outputSpan && isHermesRelayScope(outputSpan.attributes ?? {})
+      ? projectSpanMessages(outputSpan.attributes ?? {}, "output").find(
+          ({ value }) =>
+            value.role === "assistant" && value.content === options.output
+        )
+      : undefined
+  const outputKey =
+    originalOutput && stable(originalOutput.value) === stable(options.output)
+      ? originalOutput.attributeKey
+      : hermesOutput
+        ? `llm.output_messages.${hermesOutput.index}.message.content`
+        : outputSpan &&
+            Object.hasOwn(outputSpan.attributes ?? {}, traceOutputKey) &&
+            stable(decode(outputSpan.attributes?.[traceOutputKey])) ===
+              stable(options.output)
+          ? traceOutputKey
+          : undefined
   if (
     outputSpan &&
     !operationPayload(outputSpan) &&
@@ -923,44 +826,32 @@ export function buildTraceProcess(
       : sequence(options.output)
     if (hermesOutput) {
       const branchId = branch(outputSpan)
-      const recordedAssistant = [...entries]
+      const lastAssistant = [...entries]
         .reverse()
         .find(
           (entry) =>
             entry.kind === "message" &&
             entry.role === "assistant" &&
-            entry.sources.some(
-              (source) =>
-                source.spanId === outputSpan.span_id &&
-                source.field === "output" &&
-                source.messageIndex === hermesOutput.index
-            )
+            entry.branchSpanId === branchId &&
+            stable(entry.content) === stable(options.output)
         )
-      const lastAssistant =
-        recordedAssistant ??
-        [...entries]
-          .reverse()
-          .find(
-            (entry) =>
-              entry.kind === "message" &&
-              entry.role === "assistant" &&
-              entry.branchSpanId === branchId &&
-              messageText(entry.content) === options.output
-          )
-      const source: TraceProcessSource = {
-        spanId: outputSpan.span_id,
-        field: "output",
-        messageIndex: hermesOutput.index,
-        attributeKey: hermesOutput.attributeKey,
-        ...(hermesOutput.attributeKeys
-          ? { attributeKeys: hermesOutput.attributeKeys }
-          : {}),
-      }
       if (lastAssistant) {
-        addSource(lastAssistant, source)
+        addSource(lastAssistant, {
+          spanId: outputSpan.span_id,
+          field: "output",
+          messageIndex: hermesOutput.index,
+          attributeKey: hermesOutput.attributeKey,
+          attributeKeys: hermesOutput.attributeKeys,
+        })
       } else {
         register({
-          ...base(outputSpan, source),
+          ...base(outputSpan, {
+            spanId: outputSpan.span_id,
+            field: "output",
+            messageIndex: hermesOutput.index,
+            attributeKey: hermesOutput.attributeKey,
+            attributeKeys: hermesOutput.attributeKeys,
+          }),
           kind: "message",
           role: "assistant",
           content: options.output,

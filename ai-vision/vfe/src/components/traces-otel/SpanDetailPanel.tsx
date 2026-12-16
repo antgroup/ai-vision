@@ -97,7 +97,6 @@ interface SpanDetailPanelProps {
   focusIO?: "input" | "output"
   focusIOAttributeKey?: string
   focusIORequest?: number
-  focusOutput?: unknown
   /** Labs MCP/decision APIs are reachable; public trace links must pass false. */
   labsApi?: boolean
   traceSpans?: OTelSpan[]
@@ -132,7 +131,6 @@ export function SpanDetailPanel({
   focusIO,
   focusIOAttributeKey,
   focusIORequest,
-  focusOutput,
   labsApi = true,
   traceSpans,
   focusEventIndex,
@@ -329,33 +327,6 @@ export function SpanDetailPanel({
     event?.scrollIntoView?.({ block: "nearest" })
     event?.focus({ preventScroll: true })
   }, [spanId, selectedEventIndex, eventsCollapsed, data, spanData])
-  const panelRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (focusIO !== "output") return
-    const panel = panelRef.current
-    const messageTarget = panel?.querySelector<HTMLElement>(
-      ".trace-output [data-message-focus-target]"
-    )
-    if (messageTarget) {
-      messageTarget.focus({ preventScroll: true })
-      return
-    }
-    const target =
-      panel?.querySelector("[data-focused-io]") ??
-      panel?.querySelector(".trace-output")
-    target
-      ?.querySelector<HTMLElement>("[data-output-heading]")
-      ?.focus({ preventScroll: true })
-    target?.scrollIntoView?.({ block: "start", inline: "nearest" })
-  }, [
-    focusIO,
-    focusIORequest,
-    focusIOAttributeKey,
-    focusOutput,
-    spanId,
-    data,
-    spanData,
-  ])
 
   if (accessDenied) return null
   if (isLoading && !skipContent) {
@@ -492,11 +463,9 @@ export function SpanDetailPanel({
   const missingInput = original
     ? inputData === undefined
     : displayedInput === undefined
-  const missingOutput =
-    !(focusIO === "output" && focusedField) &&
-    (original
-      ? outputData === undefined
-      : !noStandaloneSkillResult && displayedOutput === undefined)
+  const missingOutput = original
+    ? outputData === undefined
+    : !noStandaloneSkillResult && displayedOutput === undefined
   let contentModel = !decisionInfo
     ? resolveSpanContent(span, displayedInput, displayedOutput, {
         tool: Boolean(mcpInfo || skillInfo),
@@ -754,7 +723,6 @@ export function SpanDetailPanel({
     className: "flex h-full flex-col gap-3 overflow-auto p-3",
     "data-testid": "native-span-detail",
     "data-span-id": span.span_id,
-    ref: panelRef,
   }
   if (contentLimited) {
     return (
@@ -788,7 +756,6 @@ export function SpanDetailPanel({
               key={focusedField.attributeKey}
               value={focusedField.value}
               variant={focusIO}
-              focusOnMount
               focusRequest={focusIORequest}
             />
           ) : (
@@ -884,7 +851,6 @@ export function SpanDetailPanel({
             model={contentModel}
             focusIO={focusedField ? undefined : focusIO}
             focusRequest={primaryFocusRequest}
-            focusOutput={focusedField ? undefined : focusOutput}
             argumentNote={<ReportedFieldOmissions resource={span.resource} />}
           />
         </TraceEnhancedContent>

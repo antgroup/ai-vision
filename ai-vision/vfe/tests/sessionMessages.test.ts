@@ -223,21 +223,6 @@ test("shown field precedence does not erase conflicting copies or invalid extra 
   })
 })
 
-test("known protocol roles normalize casing for display while custom roles stay raw", () => {
-  const assistant = sessionMessages({
-    role: " Assistant ",
-    content: "answer",
-  })!.messages[0]
-  assert.equal(assistant.role, "assistant")
-  assert.deepEqual(assistant.fields, {})
-  const custom = sessionMessages({
-    role: "Reviewer",
-    content: "note",
-  })!.messages[0]
-  assert.equal(custom.role, "Reviewer")
-  assert.deepEqual(custom.fields, {})
-})
-
 test("parts and multimodal blocks remain exact values, including images and unknown blocks", () => {
   const parts = [
     { type: "input_text", text: "inspect image" },

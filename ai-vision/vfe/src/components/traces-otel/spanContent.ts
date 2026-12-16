@@ -393,24 +393,6 @@ function messageBody(value: Record<string, unknown>) {
       : value
 }
 
-function emptyMessageContent(value: unknown): boolean {
-  return (
-    value === undefined ||
-    value === null ||
-    value === "" ||
-    (Array.isArray(value) && value.length === 0)
-  )
-}
-
-function hasMessageParts(value: unknown): boolean {
-  return (
-    value !== undefined &&
-    value !== null &&
-    value !== "" &&
-    (!Array.isArray(value) || value.length > 0)
-  )
-}
-
 /** Extract presentation content while leaving the full message available on expansion. */
 export function messageContent(
   value: unknown,
@@ -418,12 +400,9 @@ export function messageContent(
 ): unknown {
   if (!record(value)) return value
   const message = messageBody(value)
-  const hasContent = Object.hasOwn(message, "content")
-  const content = !hasContent
-    ? message.parts
-    : emptyMessageContent(message.content) && hasMessageParts(message.parts)
-      ? message.parts
-      : message.content
+  const content = Object.hasOwn(message, "content")
+    ? message.content
+    : message.parts
   const calls =
     message.tool_calls ??
     (record(message.additional_kwargs)
@@ -434,81 +413,11 @@ export function messageContent(
   return content === undefined ? value : content
 }
 
-function recordedText(value: unknown): string | null {
-  if (typeof value === "string") return value
-  const parts = record(value) ? [value] : Array.isArray(value) ? value : null
-  if (!parts?.length) return null
-  const text: string[] = []
-  for (const part of parts) {
-    if (typeof part === "string") {
-      text.push(part)
-      continue
-    }
-    if (!record(part)) continue
-    const kind = part.type
-    if (
-      kind !== undefined &&
-      kind !== null &&
-      !["text", "input_text", "output_text"].includes(String(kind))
-    )
-      continue
-    const body =
-      typeof part.text === "string"
-        ? part.text
-        : typeof part.content === "string"
-          ? part.content
-          : null
-    if (body !== null) text.push(body)
-  }
-  return text.length ? text.join("\n") : null
-}
-
-/** Normalize supported message text with the same content used for presentation. */
-export function messageText(value: unknown): string | null {
-  return recordedText(messageContent(value, { includeToolCalls: false }))
-}
-
-/** Locate the recorded assistant message that supplied a canonical trace output. */
-export function findAssistantOutputMessage(
-  messages: readonly ContentMessage[],
-  output: unknown
-): ContentMessage | undefined {
-  if (typeof output !== "string") return undefined
-  for (let position = messages.length - 1; position >= 0; position--) {
-    const message = messages[position]
-    if (
-      messageRole(message.value) === "assistant" &&
-      messageText(message.value) === output
-    )
-      return message
-  }
-  return undefined
-}
-
-const PROTOCOL_ROLES = new Set([
-  "system",
-  "developer",
-  "user",
-  "assistant",
-  "tool",
-])
-
-function normalizeMessageRole(role: string): string {
-  const normalized = role.trim().toLowerCase()
-  return PROTOCOL_ROLES.has(normalized) ? normalized : role
-}
-
 /** Known protocol roles share the existing message labels; custom roles stay raw. */
 export function messageRole(value: unknown): string | null {
   if (!record(value)) return null
-  const message = messageBody(value)
-  const reportedRole =
-    typeof value.role === "string"
-      ? value.role
-      : typeof message.role === "string"
-        ? message.role
-        : null
-  if (reportedRole !== null) return normalizeMessageRole(reportedRole)
+  if (typeof value.role === "string") return value.role
+  const message = record(value.data) ? value.data : value
   let type = message.type ?? value.type
   if (
     type === "constructor" &&
@@ -520,17 +429,15 @@ export function messageRole(value: unknown): string | null {
     type = value.id.at(-1)
   const roles: Record<string, string> = {
     human: "user",
-    humanmessage: "user",
+    HumanMessage: "user",
     ai: "assistant",
-    aimessage: "assistant",
+    AIMessage: "assistant",
     system: "system",
-    systemmessage: "system",
+    SystemMessage: "system",
     tool: "tool",
-    toolmessage: "tool",
+    ToolMessage: "tool",
   }
-  const normalizedType =
-    typeof type === "string" ? type.trim().toLowerCase() : ""
-  return normalizedType ? (roles[normalizedType] ?? null) : null
+  return typeof type === "string" ? (roles[type] ?? null) : null
 }
 
 export function isRecordedMessageSequence(value: readonly unknown[]): boolean {

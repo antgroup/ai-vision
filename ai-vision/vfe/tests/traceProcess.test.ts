@@ -1,9 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import {
-  buildTraceProcess,
-  resolveRecordedOutput,
-} from "../src/components/traces-otel/traceProcess.ts"
+import { buildTraceProcess } from "../src/components/traces-otel/traceProcess.ts"
 import { spanIO } from "../src/components/traces-otel/spanIO.ts"
 import {
   collectSpanToolDefinitions,
@@ -1712,110 +1709,6 @@ test("Hermes skills notices are scoped to Relay streams and OpenInference replie
     out.entries.find((entry) => entry.role === "assistant")?.sources.at(-1)
       ?.attributeKey,
     "llm.output_messages.0.message.content"
-  )
-})
-
-test("Hermes recorded output matching handles structured text and prefers the final eligible reply", () => {
-  const structured = span("relay-structured", {
-    "openinference.span.kind": "LLM",
-    "hermes.relay.schema_version": "hermes.relay.runtime.v1",
-    "llm.output_messages.0.message.role": "assistant",
-    "llm.output_messages.0.message.content": [
-      { type: "output_text", text: "Answer" },
-    ],
-  })
-  const structuredResult = resolveRecordedOutput(structured, "Answer")
-  assert.equal(
-    structuredResult.outputKey,
-    "llm.output_messages.0.message.content"
-  )
-  assert.equal(structuredResult.hermesOutput?.index, 0)
-
-  const duplicated = span("relay-duplicated", {
-    "openinference.span.kind": "LLM",
-    "hermes.relay.schema_version": "hermes.relay.runtime.v1",
-    "llm.output_messages.0.message.role": "assistant",
-    "llm.output_messages.0.message.content": "Same reply",
-    "llm.output_messages.1.message.role": "assistant",
-    "llm.output_messages.1.message.content": "Same reply",
-  })
-  const duplicateResult = resolveRecordedOutput(duplicated, "Same reply")
-  assert.equal(
-    duplicateResult.outputKey,
-    "llm.output_messages.1.message.content"
-  )
-  assert.equal(duplicateResult.hermesOutput?.index, 1)
-})
-
-test("Hermes recorded output matching ignores ineligible tool requests without falling back", () => {
-  const mixedCaseToolRequest = span("relay-mixed-case-tool-request", {
-    "openinference.span.kind": "LLM",
-    "hermes.relay.schema_version": "hermes.relay.runtime.v1",
-    "llm.output_messages.0.message.role": "assistant",
-    "llm.output_messages.0.message.content": "Same text",
-    "llm.output_messages.1.message.role": "Assistant",
-    "llm.output_messages.1.message.content": "Same text",
-    "llm.output_messages.1.message.tool_calls.0.tool_call.id": "lookup-call",
-    "llm.output_messages.1.message.tool_calls.0.tool_call.function.name":
-      "lookup",
-    "llm.output_messages.1.message.tool_calls.0.tool_call.function.arguments":
-      "{}",
-  })
-  const mixedResult = resolveRecordedOutput(mixedCaseToolRequest, "Same text")
-  assert.equal(mixedResult.outputKey, "llm.output_messages.0.message.content")
-  assert.equal(mixedResult.hermesOutput?.index, 0)
-
-  const exactToolRequests: Record<string, unknown>[] = [
-    {
-      "llm.output_messages.1.message.tool_calls.0.tool_call.id": "lookup-call",
-      "llm.output_messages.1.message.tool_calls.0.tool_call.function.name":
-        "lookup",
-    },
-    {
-      "llm.output_messages.1.message.function_call.0.function.name": "lookup",
-    },
-  ]
-  for (const toolAttributes of exactToolRequests) {
-    const exactToolRequest = span("relay-exact-tool-request", {
-      "openinference.span.kind": "LLM",
-      "hermes.relay.schema_version": "hermes.relay.runtime.v1",
-      "llm.output_messages.0.message.role": "assistant",
-      "llm.output_messages.0.message.content": "Same text",
-      "llm.output_messages.1.message.role": "assistant",
-      "llm.output_messages.1.message.content": "Same text",
-      ...toolAttributes,
-    })
-    const exactResult = resolveRecordedOutput(exactToolRequest, "Same text")
-    assert.equal(exactResult.hermesOutput, undefined)
-    assert.equal(exactResult.outputKey, undefined)
-  }
-})
-
-test("Hermes structured output attaches canonical provenance without duplicating the recorded message", () => {
-  const source = span("relay-structured", {
-    "openinference.span.kind": "LLM",
-    "hermes.relay.schema_version": "hermes.relay.runtime.v1",
-    "llm.output_messages.0.message.role": "assistant",
-    "llm.output_messages.0.message.content": [
-      { type: "output_text", text: "Answer" },
-    ],
-  })
-  const out = buildTraceProcess([source], {
-    output: "Answer",
-    outputSourceSpanId: source.span_id,
-    outputState: "available",
-  })
-  const assistants = out.entries.filter(
-    (entry) => entry.kind === "message" && entry.role === "assistant"
-  )
-  assert.equal(assistants.length, 1)
-  assert.ok(
-    assistants[0].sources.some(
-      (entrySource) =>
-        entrySource.spanId === source.span_id &&
-        entrySource.messageIndex === 0 &&
-        entrySource.attributeKey === "llm.output_messages.0.message.content"
-    )
   )
 })
 

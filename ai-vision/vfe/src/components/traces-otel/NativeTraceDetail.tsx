@@ -131,7 +131,7 @@ import {
   type UserInputMessage,
 } from "@/components/traces/shared/traceUserInput"
 import { TraceProcessView } from "./TraceProcessView"
-import { buildTraceProcess, resolveRecordedOutput } from "./traceProcess"
+import { buildTraceProcess, type TraceProcessSource } from "./traceProcess"
 import {
   findProcessEntry,
   type TraceProcessLocation,
@@ -1243,18 +1243,6 @@ export function NativeTraceDetail({
     (focusedContentField
       ? (contentSource?.direction ?? loadedFocusedSource?.direction)
       : undefined)
-  const previewOutput =
-    selectedIO === "output" && !contentSource && selectedSpanId
-      ? spanById.get(selectedSpanId)
-      : undefined
-  const outputKey = useMemo(
-    () =>
-      previewOutput
-        ? resolveRecordedOutput(previewOutput, traceDetail?.semantics?.output)
-            .outputKey
-        : undefined,
-    [previewOutput, traceDetail?.semantics?.output]
-  )
   useLayoutEffect(() => {
     if (
       selectedSpanId &&
@@ -1567,6 +1555,33 @@ export function NativeTraceDetail({
       tabButtons.current[target]?.focus({ preventScroll: true })
     )
   }
+  const openProcess = (
+    source?: Partial<TraceProcessSource> & { spanId: string },
+    content?: unknown,
+    fallbackToSpan = true
+  ) => {
+    if (!source) {
+      openTraceTab("process")
+      return true
+    }
+    const entry = findProcessEntry(processModel, source, content)
+    if (!entry) {
+      if (fallbackToSpan) {
+        selectVisibleSpan(source.spanId)
+        setSelectedIO(source.field)
+      }
+      return false
+    }
+    setProcessLocation((previous) => ({
+      entryId: entry.id,
+      request: (previous?.request ?? 0) + 1,
+    }))
+    setContentSource(null)
+    setSelectedSpanId(null)
+    setProcessVisited(true)
+    setTab("process")
+    return true
+  }
   const openProcessMessage = (
     source: UserInputSource,
     message: UserInputMessage
@@ -1679,19 +1694,9 @@ export function NativeTraceDetail({
                 onDirectSpanLoaded={outline ? onDirectSpanLoaded : undefined}
                 rootSpan={selectedSpanId === rootSpan?.span_id}
                 focusIO={focusedIO}
-                focusIOAttributeKey={outputKey ?? focusedContentField}
+                focusIOAttributeKey={focusedContentField}
                 focusIORequest={
-                  focusedContentSpanId || focusedIO
-                    ? contentFocusRequest
-                    : undefined
-                }
-                focusOutput={
-                  selectedIO === "output" &&
-                  !contentSource &&
-                  selectedSpanId !== null &&
-                  selectedSpanId === outputSourceSpanId
-                    ? (traceDetail?.semantics?.output ?? null)
-                    : undefined
+                  focusedContentSpanId ? contentFocusRequest : undefined
                 }
                 labsApi={labsEnabled}
                 traceSpans={spans}
@@ -1805,11 +1810,9 @@ export function NativeTraceDetail({
               onNavigateToSession={onNavigateToSession}
               onSelectSpan={selectVisibleSpan}
               onViewMessage={openProcessMessage}
-              onViewOutput={(spanId) => {
-                selectVisibleSpan(spanId)
-                setSelectedIO("output")
-                setContentFocusRequest((request) => request + 1)
-              }}
+              onViewOutput={(value, spanId) =>
+                openProcess({ spanId, field: "output" }, value)
+              }
               onViewProcess={() => openTraceTab("process")}
               onViewCompactionSource={(source) => {
                 selectVisibleSpan(source.spanId)
@@ -2962,7 +2965,7 @@ function TracePreview({
     source: UserInputSource,
     message: UserInputMessage
   ) => boolean
-  onViewOutput?: (sourceSpanId: string) => void
+  onViewOutput?: (value: unknown, sourceSpanId: string) => void
   onViewProcess?: () => void
   onViewCompactionSource?: (source: ContextCompactionSource) => void
 }) {
@@ -3113,7 +3116,7 @@ function TracePreview({
               title={t("nativeSpanUsage.output")}
               onViewSource={
                 onViewOutput && outputSourceSpanId
-                  ? () => onViewOutput(outputSourceSpanId!)
+                  ? () => onViewOutput(outputData, outputSourceSpanId!)
                   : undefined
               }
             />
