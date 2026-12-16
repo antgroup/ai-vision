@@ -170,13 +170,17 @@ def resolve_task_stats_window(
     if start_utc >= end_utc:
         raise InvalidTimeRange("start_time must be earlier than end_time")
 
-    # The picker limits local calendar time, including the shorter spring week.
-    # Don't compare wall clocks in unrelated zones (e.g. one endpoint in
-    # Shanghai and a default end on a UTC server). Only allow a DST-sized
-    # offset change to shorten or extend the elapsed-time limit.
+    # A default end uses the host clock. Compare the client's offset with
+    # the host at the start instant, before any intervening DST transition.
+    different_start_offset = (
+        not end_time
+        and raw_start.tzinfo is not None
+        and raw_start.utcoffset() != start_utc.astimezone().utcoffset()
+    )
     elapsed = end_utc - start_utc
     wall_span = raw_end.replace(tzinfo=None) - raw_start.replace(tzinfo=None)
-    span = wall_span if abs(elapsed - wall_span) <= timedelta(hours=1) else elapsed
+    use_calendar = not different_start_offset and abs(elapsed - wall_span) <= timedelta(hours=1)
+    span = wall_span if use_calendar else elapsed
     if span > TASK_STATS_MAX_WINDOW:
         raise InvalidTimeRange("time range must not exceed 7 days")
     start = _to_server_local_naive(raw_start)

@@ -209,6 +209,25 @@ def test_calendar_week_limit_across_dst(monkeypatch, host, start, end, offset):
         time.tzset()
 
 
+def test_default_end_does_not_treat_client_offset_as_dst(monkeypatch):
+    import time
+
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TZ", "UTC")
+            time.tzset()
+            now = datetime(2026, 6, 8, 12)
+            # Neither client changed clocks. Only their offsets differ from UTC.
+            assert resolve_task_stats_window("2026-06-01T11:00:00-01:00", None, now=now) == (
+                now - timedelta(days=7),
+                now,
+            )
+            with pytest.raises(InvalidTimeRange, match="7 days"):
+                resolve_task_stats_window("2026-06-01T12:00:00+01:00", None, now=now)
+    finally:
+        time.tzset()
+
+
 def test_window_default_end_uses_host_offset_at_now(monkeypatch):
     import time
 
