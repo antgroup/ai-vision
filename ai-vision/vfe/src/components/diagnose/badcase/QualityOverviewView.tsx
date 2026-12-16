@@ -448,6 +448,8 @@ export function QualityOverviewView({
       ? undefined
       : findStatsTask(pointData?.tasks ?? [], effectiveTaskUuid)
     : findStatsTask(statsTasks)
+  // Retrying metadata clears the error and returns to pending until it settles.
+  const retryingMetadata = taskQuery.isPending && taskQuery.isFetched
   // A successful window is independent of the fixed read. Its definitions
   // can label charts, but must never supply the selected batch or its records.
   const windowOnly =
@@ -459,7 +461,8 @@ export function QualityOverviewView({
     !pointSourceDeleted &&
     !taskSourceDeleted &&
     !seriesData?.source_data_deleted_tasks?.includes(effectiveTaskUuid) &&
-    (isTemporaryFailure(taskQuery.error) ||
+    (retryingMetadata ||
+      isTemporaryFailure(taskQuery.error) ||
       (currentTaskSucceeded &&
         (!pointQuery.isError || isTemporaryFailure(pointQuery.error))))
   const definitionTask =

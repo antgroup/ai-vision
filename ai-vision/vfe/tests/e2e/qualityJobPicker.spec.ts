@@ -304,6 +304,10 @@ for (const failure of ["point", "metadata"] as const) {
     await page.getByRole("option", { name: "Nightly review" }).click()
     await expect(picker).toContainText("Nightly review")
     let attempts = 0
+    let finishRetry!: () => void
+    const pendingRetry = new Promise<void>((resolve) => {
+      finishRetry = resolve
+    })
     await page.route("**/diagnose/**", async (route) => {
       const url = new URL(route.request().url())
       const matches =
@@ -317,6 +321,7 @@ for (const failure of ["point", "metadata"] as const) {
           status: 503,
           json: { code: 5001, message: "Batch unavailable" },
         })
+      if (matches) await pendingRetry
       return route.fallback()
     })
     const start = statsRequests.length
@@ -347,6 +352,16 @@ for (const failure of ["point", "metadata"] as const) {
       animations: "disabled",
     })
     await retry.click()
+    try {
+      await expect.poll(() => attempts).toBe(2)
+      await expect(
+        page.getByText(uiText("en-US", "common.loading"), { exact: true })
+      ).toBeVisible()
+      await expect(charts).toHaveCount(2)
+      await expect(score).toHaveText("—")
+    } finally {
+      finishRetry()
+    }
     await expect(score).toHaveText("75.0")
     await expect(retry).toBeHidden()
     await expect(charts).toHaveCount(2)
