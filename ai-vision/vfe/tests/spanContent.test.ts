@@ -571,6 +571,42 @@ test("assistant output lookup normalizes role casing and prefers the last identi
   assert.equal(findAssistantOutputMessage(messages, "Answer")?.index, 1)
 })
 
+test("assistant output lookup ignores ineligible records that repeat the reply", () => {
+  const eligible = { role: "assistant", content: "Answer" }
+  const reasoning = {
+    type: "reasoning",
+    role: "assistant",
+    content: "Answer",
+  }
+  assert.equal(
+    findAssistantOutputMessage(
+      [
+        { index: 0, value: eligible },
+        { index: 1, value: reasoning },
+      ],
+      "Answer"
+    )?.index,
+    0
+  )
+  assert.equal(
+    findAssistantOutputMessage([{ index: 1, value: reasoning }], "Answer"),
+    undefined
+  )
+  assert.equal(
+    findAssistantOutputMessage(
+      [
+        {
+          index: 0,
+          value: { type: "message", role: "assistant", content: "Answer" },
+        },
+        { index: 1, value: { type: "ai", content: "Answer" } },
+      ],
+      "Answer"
+    )?.index,
+    1
+  )
+})
+
 test("data-wrapped human messages keep their raw record and visible content", () => {
   const input = { data: { type: "human", content: "actual user request" } }
   const output = { data: { type: "ai", content: "actual answer" } }

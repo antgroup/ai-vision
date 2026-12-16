@@ -468,6 +468,29 @@ export function messageText(value: unknown): string | null {
   return recordedText(messageContent(value, { includeToolCalls: false }))
 }
 
+const LANGCHAIN_MESSAGE_ROLES = new Set([
+  "human",
+  "chat",
+  "ai",
+  "tool",
+  "function",
+  "system",
+  "developer",
+  "user",
+  "assistant",
+])
+
+function isEligibleMessageRecord(value: unknown): boolean {
+  if (!record(value)) return false
+  const message = messageBody(value)
+  const type = message.type ?? value.type
+  if (type === undefined || type === null || type === "message") return true
+  return (
+    typeof type === "string" &&
+    LANGCHAIN_MESSAGE_ROLES.has(type.trim().toLowerCase())
+  )
+}
+
 /** Locate the recorded assistant message that supplied a canonical trace output. */
 export function findAssistantOutputMessage(
   messages: readonly ContentMessage[],
@@ -477,6 +500,7 @@ export function findAssistantOutputMessage(
   for (let position = messages.length - 1; position >= 0; position--) {
     const message = messages[position]
     if (
+      isEligibleMessageRecord(message.value) &&
       messageRole(message.value) === "assistant" &&
       messageText(message.value) === output
     )

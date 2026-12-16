@@ -439,6 +439,44 @@ test("direct output source matches assistant role casing before a trailing tool 
   expect(unexpected).toEqual([])
 })
 
+test("direct output source ignores ineligible reasoning records with matching text", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 530 })
+  await prepare(page)
+  const answer = "Answer"
+  const unexpected = await publicTrace(
+    page,
+    primaryAgentOutputTrace(
+      [
+        { role: "assistant", content: answer },
+        { type: "reasoning", role: "assistant", content: answer },
+      ],
+      answer
+    )
+  )
+  const source = page.locator("[data-overview-output-source]")
+  await source.focus()
+  await page.keyboard.press("Enter")
+  const panel = page.getByTestId("native-span-detail")
+  await expect(panel).toHaveAttribute("data-span-id", "primary-agent")
+  const outputSection = panel.locator(".trace-output")
+  const latest = outputSection.locator('[data-content-message-index="1"]')
+  const history = outputSection.locator("[data-content-history]")
+  const reply = history.locator('[data-content-message-index="0"]')
+  await expect(latest).toContainText(answer)
+  await expect(latest.locator("[data-message-disclosure]")).toHaveAttribute(
+    "aria-expanded",
+    "true"
+  )
+  await expect(latest.locator("[data-message-disclosure]")).not.toBeFocused()
+  await expect(history).toHaveJSProperty("open", true)
+  await expect(reply).toContainText(answer)
+  await expect(reply).toBeFocused()
+  await expect(reply).toBeInViewport({ ratio: 1 })
+  expect(unexpected).toEqual([])
+})
+
 test("direct output source navigation focuses the preview assistant reply", async ({
   page,
 }) => {
