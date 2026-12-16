@@ -174,6 +174,7 @@ export function TraceUserInput({
   onViewSource,
   compact = false,
   onViewMessage,
+  emptyMessage,
 }: {
   sources: UserInputSource[]
   masked?: boolean
@@ -183,6 +184,7 @@ export function TraceUserInput({
     source: UserInputSource,
     message: UserInputMessage
   ) => boolean | void
+  emptyMessage?: string
 }) {
   const { t } = useTranslation()
   const messagePickerId = useId()
@@ -273,7 +275,7 @@ export function TraceUserInput({
         </p>
       ) : !source || !selectedMessage ? (
         <p className="text-sm text-muted-foreground">
-          {t("traceUserInput.empty")}
+          {emptyMessage ?? t("traceUserInput.empty")}
         </p>
       ) : (
         <>

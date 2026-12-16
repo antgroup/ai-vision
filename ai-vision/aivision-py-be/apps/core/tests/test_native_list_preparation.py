@@ -375,6 +375,12 @@ class PreparedListTests(SimpleTestCase):
         with self.assertRaises(TraceQueryServiceError) as error:
             self.provider.query_traces(self.query)
         self.assertEqual(error.exception.code, 3037)
+        self.assertIsNone(error.exception.public_retry_after())
+        from apps.core.views.trace_handlers import handle_query_error
+        response = handle_query_error(error.exception, 'query traces')
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.data['code'], 3037)
+        self.assertNotIn('Retry-After', response)
 
     def test_evicted_prepared_page_restarts_preparation_without_empty_success(self):
         self.ready_storage()
@@ -573,6 +579,61 @@ class PreparedWorkerTests(SimpleTestCase):
         self.assertEqual(item['row']['status_code'], 2)
         self.assertEqual(item['row']['span_count'], 1)
         self.assertEqual(item['row']['rootObservationId'], 'child')
+
+    def test_time_filtered_window_does_not_promote_an_agent_when_a_competitor_was_excluded(self):
+        trace_id = self.detail['traceId']
+        base_ms = self.job['from']
+        resources = {'aivision.space.id': 'space', 'aivision.agent.id': 'agent-a'}
+
+        def item(identifier, parent, start, end, attributes):
+            value = {
+                'trace_id': trace_id,
+                'span_id': identifier,
+                'name': identifier,
+                'start_time_unix_nano': str((base_ms + start) * 1_000_000),
+                'end_time_unix_nano': str((base_ms + end) * 1_000_000),
+                'attributes': attributes,
+                'resource_attributes': resources,
+            }
+            if parent:
+                value['parent_span_id'] = parent
+            return value
+
+        spans = [
+            item('root', None, 0, 9000, {'gen_ai.operation.name': 'invoke_agent'}),
+            item('agent-a', 'root', 1000, 8000, {
+                'gen_ai.operation.name': 'invoke_agent',
+                'gen_ai.output.messages': [
+                    {'role': 'assistant', 'content': 'Answer A'}
+                ],
+            }),
+            item('model', 'agent-a', 2000, 7000, {'gen_ai.operation.name': 'chat'}),
+            item('agent-b', 'root', 5000, 8000, {
+                'gen_ai.operation.name': 'invoke_agent',
+                'gen_ai.output.messages': [
+                    {'role': 'assistant', 'content': 'Answer B'}
+                ],
+            }),
+        ]
+        self.snapshot.update(spans=spans, span_count=len(spans))
+        self.job['to'] = base_ms + 10000
+        full = self.build()['row']['ioPreview']
+        self.assertIsNone(full['output'])
+        self.assertIsNone(full['outputSource'])
+
+        self.job['to'] = base_ms + 4000
+        short = self.build()['row']['ioPreview']
+        self.assertIsNone(short['output'])
+        self.assertIsNone(short['outputSource'])
+
+        self.snapshot.update(spans=[span for span in spans if span['span_id'] != 'agent-b'])
+        self.snapshot['span_count'] = 3
+        control = self.build()['row']['ioPreview']
+        self.assertEqual(json.loads(control['output'])['content'], 'Answer A')
+        self.assertEqual(control['outputSource'], {
+            'spanId': 'agent-a',
+            'rule': 'primary_agent_output_final_assistant',
+        })
 
     def test_source_scope_and_generation_fail_closed(self):
         for key, value in [('maintenance_generation', 8), ('scope_valid', False), ('source_agent_product', 'other')]:

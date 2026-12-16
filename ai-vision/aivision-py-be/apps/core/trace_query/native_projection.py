@@ -9,7 +9,7 @@ import re
 from .semantics.observations import project_native_trace
 from .semantics.usage import model_prices_fingerprint
 
-PREVIEW_VERSION = "native-trace-preview-v1"
+PREVIEW_VERSION = "native-trace-preview-v2"
 PREVIEW_CHARS = 1024
 
 
@@ -42,8 +42,8 @@ def _content_text(content):
         if isinstance(part, str):
             parts.append(part)
         elif (isinstance(part, dict) and part.get("type") in (None, "text", "input_text", "output_text")
-              and isinstance(part.get("text"), str)):
-            parts.append(part["text"])
+              and (isinstance(part.get("text"), str) or isinstance(part.get("content"), str))):
+            parts.append(part["text"] if isinstance(part.get("text"), str) else part["content"])
         elif isinstance(part, dict) and isinstance(part.get("type"), str) and (
             part.get("type") in {"aivision_attachment", "aivision_media_error"}
             or (part.get("type") in {"image", "image_url", "input_image", "audio", "audio_url", "input_audio",
@@ -63,6 +63,19 @@ def _content_text(content):
     return ""
 
 
+def _message_text(message):
+    if not isinstance(message, dict):
+        return None
+    content_text = _content_text(message.get("content")) if "content" in message else None
+    if content_text not in (None, ""):
+        return content_text
+    if message.get("parts") not in (None, "", []):
+        parts_text = _content_text(message.get("parts"))
+        if parts_text is not None:
+            return parts_text
+    return content_text
+
+
 def message_content(raw):
     """Unbounded counterpart of the list's existing extractMessageContent.
 
@@ -76,11 +89,11 @@ def message_content(raw):
         return raw
     if isinstance(value, list) and value:
         last = value[-1]
-        text = _content_text(last.get("content")) if isinstance(last, dict) else None
+        text = _message_text(last)
         if text is not None and (text != "" or not any(key in last for key in ("tool_calls", "function_call", "refusal"))):
             return text
     if isinstance(value, dict):
-        text = _content_text(value.get("content"))
+        text = _message_text(value)
         if text is not None and (text != "" or not any(key in value for key in ("tool_calls", "function_call", "refusal"))):
             return text
         if isinstance(value.get("args"), list):
@@ -92,13 +105,13 @@ def message_content(raw):
         messages = value.get("messages")
         if isinstance(messages, list) and messages:
             last = messages[-1]
-            text = _content_text(last.get("content")) if isinstance(last, dict) else None
+            text = _message_text(last)
             if text is not None and (text != "" or not any(key in last for key in ("tool_calls", "function_call", "refusal"))):
                 return text
     return raw
 
 
-def _display_preview(value, *, user_input=False):
+def _display_preview(value, *, user_input=False, literal=False):
     from .media_visibility import redact_trace_media
 
     # Filter complete values before slicing: truncated serialized media cannot
@@ -106,7 +119,7 @@ def _display_preview(value, *, user_input=False):
     raw = io_text(redact_trace_media(value))
     if raw in (None, ""):
         return raw, False
-    display = message_content(raw)
+    display = raw if literal else message_content(raw)
     if user_input:
         display = re.sub(
             r'^<environment_context>\s*<cwd>[^<]*</cwd>\s*<shell>[^<]*</shell>.*?</environment_context>(?:\s*\n|$)',
@@ -130,10 +143,30 @@ def _display_preview(value, *, user_input=False):
 
 
 def io_preview(trace):
-    values = {field: _display_preview(trace[field], user_input=field == "input") for field in ("input", "output")}
+    ioSources = trace.get("ioSources") if isinstance(trace.get("ioSources"), dict) else {}
+
+    def source(field):
+        value = ioSources.get(field)
+        if not isinstance(value, dict) or trace.get(field) is None:
+            return None
+        span_id, rule = value.get("spanId"), value.get("rule")
+        return {"spanId": span_id, "rule": rule} if (
+            isinstance(span_id, str) and span_id and isinstance(rule, str) and rule
+        ) else None
+
+    sources = {field: source(field) for field in ("input", "output")}
+    values = {
+        field: _display_preview(
+            trace[field],
+            user_input=field == "input",
+            literal=sources[field] is not None,
+        )
+        for field in ("input", "output")
+    }
     return {"version": PREVIEW_VERSION, "format": "message-content-v1", "complete": True,
             "rootObservationId": trace["rootObservationId"],
             **({"rootSelectionReason": trace["rootSelectionReason"]}
                if trace.get("rootSelectionReason") == "hermes_turn" else {}),
             **{field: value[0] for field, value in values.items()},
-            **{field + "Truncated": value[1] for field, value in values.items()}}
+            **{field + "Truncated": value[1] for field, value in values.items()},
+            "inputSource": sources["input"], "outputSource": sources["output"]}

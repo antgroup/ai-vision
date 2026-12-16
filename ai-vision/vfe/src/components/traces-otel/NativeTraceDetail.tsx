@@ -153,6 +153,7 @@ import {
   parseTags,
   parseTimestampMs,
 } from "./format"
+import { resolveNativeOutputSourceSpanId } from "./nativeTracePreview"
 import {
   childToolErrorBadge,
   rootCompletionBadge,
@@ -429,6 +430,78 @@ function withPreviewEvidence(
 function parseJsonString(value: unknown): unknown {
   if (typeof value !== "string") return value ?? null
   return parseStructuredTraceJson(value) ?? value
+}
+
+function canonicalMessageText(value: unknown): string | null {
+  if (typeof value === "string") return value
+  if (Array.isArray(value)) {
+    const parts = value.flatMap((part): string[] => {
+      if (typeof part === "string") return [part]
+      if (!part || typeof part !== "object" || Array.isArray(part)) return []
+      const record = part as Record<string, unknown>
+      if (
+        record.type !== undefined &&
+        !["text", "input_text", "output_text"].includes(String(record.type))
+      )
+        return []
+      if (typeof record.text === "string") return [record.text]
+      if (typeof record.content === "string") return [record.content]
+      return []
+    })
+    return parts.length > 0 ? parts.join("\n") : null
+  }
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>
+    if (Object.hasOwn(record, "content"))
+      return canonicalMessageText(record.content)
+    if (Object.hasOwn(record, "parts"))
+      return canonicalMessageText(record.parts)
+  }
+  return null
+}
+
+function canonicalInputSource({
+  value,
+  sourceSpanId,
+  span,
+  rootSpan,
+  fallbackName,
+}: {
+  value: unknown
+  sourceSpanId: string
+  span?: OTelSpan
+  rootSpan: OTelSpan | null
+  fallbackName: string
+}): UserInputSource {
+  return {
+    id: span?.span_id ?? sourceSpanId,
+    name: span
+      ? spanNameWithToolFallback(span) || span.span_id
+      : sourceSpanId || fallbackName,
+    isRoot: Boolean(span && span.span_id === rootSpan?.span_id),
+    messages: [
+      {
+        index: 0,
+        content: value,
+        text: canonicalMessageText(value),
+        copyText:
+          typeof value === "string"
+            ? value
+            : (JSON.stringify(value, null, 2) ?? ""),
+      },
+    ],
+  }
+}
+
+function traceHasExplicitInput(spans: OTelSpan[]): boolean {
+  return spans.some((span) => {
+    const attrs = span.attributes ?? {}
+    return (
+      Object.hasOwn(attrs, "langfuse.trace.input") &&
+      attrs["langfuse.trace.input"] !== null &&
+      attrs["langfuse.trace.input"] !== undefined
+    )
+  })
 }
 
 function getRemainingAttributes(
@@ -1427,53 +1500,83 @@ export function NativeTraceDetail({
     traceDetail?.sessionId,
     rootSpan?.attributes?.["gen_ai.conversation.id"],
   ].find((id): id is string => typeof id === "string" && id.trim().length > 0)
+  const semantics = traceDetail?.semantics
+  const outputSourceSpanId = useMemo(
+    () => resolveNativeOutputSourceSpanId({ spans, rootSpan, semantics }),
+    [spans, semantics, rootSpan]
+  )
   const processModel = useMemo(
     () =>
       buildTraceProcess(processQuery.data ?? spans, {
-        output: traceDetail?.semantics?.output,
-        outputSourceSpanId:
-          traceDetail?.semantics?.ioSources?.output?.spanId ??
-          rootSpan?.span_id,
-        outputState: traceDetail?.semantics?.outputState,
+        output: semantics?.output,
+        outputSourceSpanId,
+        outputState: semantics?.outputState,
         includeModelCallsWithoutMessages: codexEntry,
       }),
     [
       spans,
       processQuery.data,
-      traceDetail?.semantics,
-      rootSpan?.span_id,
+      semantics,
+      outputSourceSpanId,
       codexEntry,
     ]
   )
   const labsEnabled = labsApi
-  const userInputSources = useMemo(
-    () =>
-      collectTraceUserInput([
-        // A trace update can originate on any span. Keep its canonical value
-        // separate from observation IO and do not invent a source-call link.
-        ...(spans.some((span) =>
-          Object.hasOwn(span.attributes ?? {}, "langfuse.trace.input")
-        )
-          ? [
-              {
-                id: "",
-                name: t("traceUserInput.traceInput"),
-                input: traceDetail?.semantics?.input,
-                isRoot: true,
-              },
-            ]
-          : []),
-        ...spans.map((span) => ({
-          id: span.span_id,
-          name: spanNameWithToolFallback(span) || span.span_id,
-          attributes: span.attributes,
-          startTime: span.start_time_unix_nano,
-          parentId: span.parent_span_id,
-          isRoot: span.span_id === rootSpan?.span_id,
-        })),
-      ]),
-    [spans, rootSpan, traceDetail?.semantics?.input, t]
+  const hasExplicitTraceInput = useMemo(
+    () => traceHasExplicitInput(spans),
+    [spans]
   )
+  const userInputSources = useMemo(() => {
+    const derived = semantics?.ioSources?.input
+    const derivedSpanId =
+      typeof derived?.spanId === "string" && derived.spanId.trim()
+        ? derived.spanId
+        : undefined
+    const spanSources = spans.map((span) => ({
+      id: span.span_id,
+      name: spanNameWithToolFallback(span) || span.span_id,
+      attributes: span.attributes,
+      startTime: span.start_time_unix_nano,
+      parentId: span.parent_span_id,
+      isRoot: span.span_id === rootSpan?.span_id,
+    }))
+    if (
+      derivedSpanId &&
+      semantics &&
+      semantics.input !== null &&
+      semantics.input !== undefined
+    ) {
+      return [
+        canonicalInputSource({
+          value: semantics.input,
+          sourceSpanId: derivedSpanId,
+          span: spans.find((span) => span.span_id === derivedSpanId),
+          rootSpan,
+          fallbackName: t("traceLabels.ioSource"),
+        }),
+      ]
+    }
+    if (!semantics) return collectTraceUserInput(spanSources)
+    return collectTraceUserInput([
+      // A trace update can originate on any span. Keep its canonical value
+      // separate from observation IO and do not invent a source-call link.
+      ...(hasExplicitTraceInput
+        ? [
+            {
+              id: "",
+              name: t("traceUserInput.traceInput"),
+              input: semantics.input,
+              isRoot: true,
+            },
+          ]
+        : []),
+      ...spanSources,
+    ])
+  }, [spans, rootSpan, semantics, hasExplicitTraceInput, t])
+  const inputNotRecorded =
+    Boolean(semantics) &&
+    (semantics?.input === null || semantics?.input === undefined) &&
+    userInputSources.length === 0
   const selectedSpan = selectedSpanId ? spanById.get(selectedSpanId) : null
   const selectedSpanDisplayName = selectedSpan
     ? spanNameWithToolFallback(selectedSpan)
@@ -1821,6 +1924,7 @@ export function NativeTraceDetail({
               childToolErrors={childToolErrors}
               childErrorsLoading={isLoading}
               semantics={traceDetail?.semantics}
+              inputNotRecorded={inputNotRecorded}
               outline={outline}
               usageSummary={traceUsage}
               demoCost={demoCost}
@@ -2976,6 +3080,7 @@ function TracePreview({
   childErrorsLoading,
   spans,
   semantics,
+  inputNotRecorded,
   outline,
   usageSummary,
   demoCost,
@@ -3001,6 +3106,7 @@ function TracePreview({
   spans: OTelSpan[]
   outline: boolean
   semantics?: NativeTraceDetailResponse["semantics"]
+  inputNotRecorded?: boolean
   usageSummary: TraceUsageSummary
   demoCost?: boolean
   formatMode: "formatted" | "json"
@@ -3072,38 +3178,48 @@ function TracePreview({
   // Trace-level canonical output can come from a different observation. Link
   // the root only when its own recorded output proves the displayed value.
   const recordedOutput = spanIO(attrs, "output")
-  let outputSourceSpanId =
-    semantics?.ioSources?.output?.spanId ??
-    (recordedOutput !== undefined &&
+  const displayedOutputPresent = outputData !== null && outputData !== undefined
+  const rootOutputSourceSpanId =
+    displayedOutputPresent &&
+    recordedOutput !== undefined &&
     JSON.stringify(recordedOutput.value) === JSON.stringify(outputData)
       ? rootSpan.span_id
-      : undefined)
-
-  // Without backend semantics, fill missing root IO from leaf spans.
+      : undefined
+  let outputSourceSpanId =
+    contentMode !== "raw" && semantics
+      ? resolveNativeOutputSourceSpanId({ spans, rootSpan, semantics })
+      : rootOutputSourceSpanId
   if (!semantics && contentMode !== "raw") {
     inputData ??= null
-    const missingRootOutput = recordedOutput === undefined
-    if (inputData === null || missingRootOutput) {
-      for (const span of spans) {
-        if (span.span_id === rootSpan.span_id) continue
+    const nonRootSpans = spans.filter(
+      (span) => span.span_id !== rootSpan.span_id
+    )
+    if (inputData === null) {
+      for (const span of nonRootSpans) {
         const spanAttrs = span.attributes ?? {}
-        if (inputData === null) {
-          inputData =
-            parseJsonString(spanAttrs["gen_ai.input.messages"]) ??
-            parseJsonString(spanAttrs["langfuse.observation.input"])
-        }
-        const candidateOutput = spanIO(spanAttrs, "output")
-        if (
-          missingRootOutput &&
-          candidateOutput !== undefined &&
-          spanAttrs["gen_ai.span.kind"] === "ENTRY"
-        ) {
-          outputData = candidateOutput.value
-          outputSourceSpanId = span.span_id
-        }
+        inputData =
+          parseJsonString(spanAttrs["gen_ai.input.messages"]) ??
+          parseJsonString(spanAttrs["langfuse.observation.input"])
+        if (inputData !== null) break
+      }
+    }
+    if (recordedOutput === undefined) {
+      const outputs = nonRootSpans.flatMap((span) => {
+        const output = spanIO(span.attributes ?? {}, "output")
+        return output === undefined
+          ? []
+          : [{ spanId: span.span_id, value: output.value }]
+      })
+      if (outputs.length === 1) {
+        outputData = outputs[0].value
+        outputSourceSpanId = outputs[0].spanId
       }
     }
   }
+  const hasCanonicalInput =
+    Boolean(semantics?.ioSources?.input?.spanId) &&
+    semantics?.input !== null &&
+    semantics?.input !== undefined
 
   const remainingAttrs =
     contentMode === "raw" ? attrs : getRemainingAttributes(attrs)
@@ -3123,8 +3239,11 @@ function TracePreview({
           key={traceId}
           sources={userInputSources}
           compact={Boolean(onViewProcess)}
-          onViewMessage={onViewMessage}
+          onViewMessage={hasCanonicalInput ? undefined : onViewMessage}
           onViewSource={onSelectSpan}
+          emptyMessage={
+            inputNotRecorded ? t("traceLabels.inputNotRecorded") : undefined
+          }
         />
       </TraceEnhancedContent>
       <TraceEnhancedContent active={contentMode === "enhanced"}>

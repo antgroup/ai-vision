@@ -3,7 +3,7 @@ import re
 import time
 from contextlib import nullcontext
 from dataclasses import asdict
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from agentlens.domain.diagnosis_record import (
@@ -14,7 +14,7 @@ from agentlens.domain.diagnosis_record import (
     normalize_record_datetime,
 )
 from agentlens.domain.enums import ExecutionStatus, ReviewStatus, TargetType, Verdict
-from agentlens.domain.errors import ExternalUnavailable, NotFound
+from agentlens.domain.errors import ExternalUnavailable, InvalidTimeRange, NotFound
 from agentlens.domain.trace_source import (
     SOURCE_REFS_ATTRIBUTE,
     NativeTraceSource,
@@ -319,7 +319,10 @@ def _list_item_from_row(row: dict[str, Any]) -> DiagnosisRecordListItem:
 
 
 _SAFE_ID = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
-_SAFE_TS = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}$")
+_SAFE_TS = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$")
+_SAFE_QUERY_TS = re.compile(
+    r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:[Zz]|[+-]\d{2}:\d{2})?$"
+)
 _SAFE_VERSION_TS = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:[+-]\d{2}:\d{2})?$"
 )
@@ -332,6 +335,49 @@ def _esc(val: str, pattern: re.Pattern = _SAFE_ID) -> str:
     if not pattern.match(val):
         raise ValueError(f"unsafe SQL literal: {val!r}")
     return val
+
+
+def _is_ambiguous_local_time(local_dt: datetime) -> bool:
+    naive = local_dt.replace(tzinfo=None)
+    first = naive.replace(fold=0).astimezone()
+    second = naive.replace(fold=1).astimezone()
+    return first.utcoffset() != second.utcoffset()
+
+
+def _parse_query_time(val: str) -> tuple[datetime, str]:
+    text = val.strip() if isinstance(val, str) else ""
+    if not _SAFE_QUERY_TS.fullmatch(text):
+        raise ValueError(f"unsafe SQL literal: {val!r}")
+    parsed = datetime.fromisoformat(text)
+    if parsed.tzinfo is not None:
+        local = parsed.astimezone()
+        if _is_ambiguous_local_time(local):
+            raise InvalidTimeRange(
+                "time range falls in an ambiguous repeated local DST hour; "
+                "run AgentLens in UTC or a fixed-offset timezone"
+            )
+        naive = local.replace(tzinfo=None)
+        aware_utc = parsed.astimezone(UTC)
+    else:
+        naive = parsed
+        aware_utc = parsed.astimezone(UTC)
+    formatted = (
+        naive.isoformat(sep=" ", timespec="microseconds")
+        if naive.microsecond
+        else naive.strftime("%Y-%m-%d %H:%M:%S")
+    )
+    return aware_utc, _esc(formatted, _SAFE_TS)
+
+
+def _normalize_query_bounds(start_time: str, end_time: str) -> tuple[str, str]:
+    start_utc, start_literal = _parse_query_time(start_time)
+    end_utc, end_literal = _parse_query_time(end_time)
+    if start_utc < end_utc and start_literal >= end_literal:
+        raise InvalidTimeRange(
+            "time range cannot be represented unambiguously in server-local naive time "
+            "across a DST transition; run AgentLens in UTC or a fixed-offset timezone"
+        )
+    return start_literal, end_literal
 
 
 def _dedup_latest(records: list[DiagnosisRecord]) -> list[DiagnosisRecord]:
@@ -557,9 +603,10 @@ class DiagnosisRecordStore:
             start_time = (datetime.now() - timedelta(days=default_days)).strftime(
                 "%Y-%m-%d %H:%M:%S"
             )
+        start_literal, end_literal = _normalize_query_bounds(start_time, end_time)
         return [
-            self.dialect.time_ge("period", _esc(start_time, _SAFE_TS)),
-            self.dialect.time_lt("period", _esc(end_time, _SAFE_TS)),
+            self.dialect.time_ge("period", start_literal),
+            self.dialect.time_lt("period", end_literal),
         ]
 
     def _target_time_where(
@@ -574,10 +621,11 @@ class DiagnosisRecordStore:
             start_time = (datetime.now() - timedelta(days=default_days)).strftime(
                 "%Y-%m-%d %H:%M:%S"
             )
+        start_literal, end_literal = _normalize_query_bounds(start_time, end_time)
         target_created_at = self._c("attributes.target_created_at")
         return [
-            f"{target_created_at} >= '{_esc(start_time, _SAFE_TS)}'",
-            f"{target_created_at} < '{_esc(end_time, _SAFE_TS)}'",
+            f"{target_created_at} >= '{start_literal}'",
+            f"{target_created_at} < '{end_literal}'",
         ]
 
     def _record_time_where(

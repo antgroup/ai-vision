@@ -62,6 +62,40 @@ does not promise that every physical column is publicly queryable.
   rewritten; Hermes owns per-turn segmentation through its session-segments
   configuration. The display-only skills-index notice is removed from user
   input without rewriting its reported message.
+- Native primary-agent IO resolves each absent field independently from one
+  unambiguous, finished primary `AGENT` child Span in a complete, non-outline
+  tree whose reported expected span count, when present, matches the delivered
+  span count. An agent is finished only when its end time is positive and not
+  earlier than its start time. Explicit trace values and selected-root IO
+  attributes, including empty, null, `[REDACTED]` and media-filtered values,
+  are preserved and block derivation. The selected root, decision spans,
+  auxiliary call roles and nested model or tool Spans never supply IO. Missing
+  parents, cycles, multiple roots, competing primary agent Spans, contradictory
+  completeness evidence, unfinished agents, outline responses and incomplete
+  previews leave the field unresolved. A competing primary agent excluded by a
+  list time window still disqualifies derivation in the remaining window.
+  Output takes a final assistant reply only when it follows the latest user
+  turn and does not require a pending tool call, so a trailing unanswered user
+  turn or an intermediate response ending in a function call leaves output
+  unresolved. Input is derived only when that Span's own messages contain
+  exactly one user message, so earlier conversation history is never
+  substituted. Structured messages and
+  JSON-encoded strings are supported, including text parts carrying `.text` or
+  `.content` in `content` or `parts`; tool arguments/results, reasoning,
+  attachments and media payloads are excluded. Literal JSON-shaped answer text
+  is preserved in display previews instead of being decoded a second time.
+  `semantics.ioSources` records
+  `{spanId, rule}` per derived field with rules
+  `primary_agent_input_user_message` and
+  `primary_agent_output_final_assistant`, or null when the value was preserved
+  from trace/root evidence. Trace previews (`native-trace-preview-v2`) expose
+  nullable `inputSource` and `outputSource` with the same shape. Session
+  previews (`native-session-preview-v2`) use the first Trace's input and the
+  last Trace's output and expose nullable `{traceId, spanId, rule}` sources.
+  Stored summaries use projection semantics
+  `native-trace-summary-v27-primary-agent-io`; older projection contexts are
+  invalidated and rebuilt. The public Langfuse v1 facade and observation IO
+  remain unchanged.
 - Canonical IO, usage summaries and environment are trace-level fields. Other
   observation/resource fields project the first non-null value, preferring the canonical root then
   stable observation order. Positive filters match any observation per
@@ -289,8 +323,9 @@ evidence, an inspection limit (mask -1), a Trace crossing the time window or
 a missing storage capability requires the existing preparation path. Older
 summaries without `_contentIndexV1` require that preparation path until the
 projector backfills them. Adding this index does not change preview
-redaction; root evidence advances the projection context to v26, so managed
-maintenance rebuilds older summaries before reuse.
+redaction; root evidence and primary-agent IO advance the projection context
+to `native-trace-summary-v27-primary-agent-io`, so managed maintenance
+rebuilds older summaries before reuse.
 
 Prepared list pages and facets share an identity bound to media visibility.
 Background workers reuse valid, scoped summaries and inspect complete

@@ -13,7 +13,7 @@ import {
   type ReactNode,
 } from "react"
 import { useLocation, useSearchParams } from "react-router-dom"
-import { useQuery, useQueries } from "@tanstack/react-query"
+import { useQuery, useQueries, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowUp,
   ArrowDown,
@@ -24,7 +24,7 @@ import {
   X,
 } from "lucide-react"
 
-import { api, ApiBusinessError, throwOnApiError } from "@/lib/api"
+import { api, throwOnApiError } from "@/lib/api"
 import { EmptyDataBanner } from "@/agents/shared/EmptyDataBanner"
 import { useSpace } from "@/contexts/SpaceContext"
 import { useUser } from "@/contexts/UserContext"
@@ -86,15 +86,18 @@ import {
   keepTraceListPage,
   useTraceListDetailsQuery,
   useTraceListRefresh,
+  useTraceListRetention,
   type TraceListRefresh,
   type TraceListWindow,
 } from "@/agents/traces/useTraceListRefresh"
+import { TraceListRetryNotice } from "@/agents/traces/TraceListRetryNotice"
+import {
+  isTraceBusyError,
+  isTraceCapacityError,
+  traceListRetryPolicy,
+} from "@/agents/traces/tracePreparation"
 
 type TraceViewMode = "trace" | "session"
-
-function isTraceCapacityError(error: unknown): boolean {
-  return error instanceof ApiBusinessError && Number(error.code) === 3036
-}
 
 function supportedListFilters(filters: TraceListFilters, view: TraceViewMode) {
   const supported = { ...filters }
@@ -359,6 +362,7 @@ export default function TracePage({
   const markerLabels = useTraceContentMarkerLabels(t)
   const { currentSpace } = useSpace()
   const { user } = useUser()
+  const queryClient = useQueryClient()
   const fromTimestamp = timeRangeProp.fromTimestamp
   const toTimestamp = timeRangeProp.toTimestamp
 
@@ -611,6 +615,7 @@ export default function TracePage({
     listFilters.content,
     listWindow,
   ] as const
+  const traceSortIdentity = `${sortField}.${sortOrder}`
 
   // Trace query
   const {
@@ -618,8 +623,10 @@ export default function TracePage({
     isLoading: tracesLoading,
     isError: tracesError,
     error: tracesQueryError,
+    failureReason: tracesFailureReason,
     refetch: refetchTraces,
     fetchStatus: traceFetchStatus,
+    dataUpdatedAt: traceReadAt,
   } = useQuery<
     ListResponse<TraceListResponse> & { listWindow: TraceListWindow }
   >({
@@ -656,11 +663,30 @@ export default function TracePage({
     },
     enabled: !!spaceId && view === "trace",
     refetchOnWindowFocus: false,
-    retry: (failureCount, error) =>
-      !isTraceCapacityError(error) && failureCount < 1,
+    refetchOnReconnect: ({ state }) => !isTraceBusyError(state.error),
+    ...traceListRetryPolicy(queryClient, traceQueryKey),
   })
+  const traceListRetention = useTraceListRetention({
+    queryKey: traceQueryKey,
+    identity: traceSortIdentity,
+    data: tracesData,
+    dataUpdatedAt: traceReadAt,
+    error: tracesQueryError,
+    failureReason: tracesFailureReason,
+    isError: tracesError,
+  })
+  const traceDisplayData = traceListRetention.isStale
+    ? traceListRetention.staleData
+    : traceListRetention.busyError || tracesError
+      ? undefined
+      : tracesData
+  const traceDisplayError =
+    !traceListRetention.isStale &&
+    (!!traceListRetention.busyError || tracesError)
 
-  const tracesResp = tracesData?.data as TraceListResponse | undefined
+  const tracesResp = traceDisplayError
+    ? undefined
+    : (traceDisplayData?.data as TraceListResponse | undefined)
   const contentQueryCapacityExceeded =
     view === "trace" &&
     !!listFilters.content &&
@@ -680,14 +706,18 @@ export default function TracePage({
     listFilters.username,
     listWindow,
   ] as const
+  const sessionSortIdentity = `${sessionSortField}.${sessionSortOrder}`
 
   // Session query
   const {
     data: sessionsData,
     isLoading: sessionsLoading,
     isError: sessionsError,
+    error: sessionsQueryError,
+    failureReason: sessionsFailureReason,
     refetch: refetchSessions,
     fetchStatus: sessionFetchStatus,
+    dataUpdatedAt: sessionReadAt,
   } = useQuery<
     ListResponse<SessionListResponse> & { listWindow: TraceListWindow }
   >({
@@ -717,27 +747,57 @@ export default function TracePage({
     },
     enabled: !!spaceId && view === "session",
     refetchOnWindowFocus: false,
+    refetchOnReconnect: ({ state }) => !isTraceBusyError(state.error),
+    ...traceListRetryPolicy(queryClient, sessionQueryKey),
   })
+  const sessionListRetention = useTraceListRetention({
+    queryKey: sessionQueryKey,
+    identity: sessionSortIdentity,
+    data: sessionsData,
+    dataUpdatedAt: sessionReadAt,
+    error: sessionsQueryError,
+    failureReason: sessionsFailureReason,
+    isError: sessionsError,
+  })
+  const sessionDisplayData = sessionListRetention.isStale
+    ? sessionListRetention.staleData
+    : sessionListRetention.busyError || sessionsError
+      ? undefined
+      : sessionsData
+  const sessionDisplayError =
+    !sessionListRetention.isStale &&
+    (!!sessionListRetention.busyError || sessionsError)
+  const activeListKey = view === "trace" ? traceQueryKey : sessionQueryKey
+  const refetchList = view === "trace" ? refetchTraces : refetchSessions
+  const activeQueryError =
+    view === "trace" ? tracesQueryError : sessionsQueryError
+  const activeFailureReason =
+    view === "trace" ? tracesFailureReason : sessionsFailureReason
+  const activeRetention =
+    view === "trace" ? traceListRetention : sessionListRetention
+  const activeBusyError = activeRetention.busyError
 
   useTraceListRefresh({
     refresh: listRefresh,
-    queryKey: view === "trace" ? traceQueryKey : sessionQueryKey,
+    queryKey: activeListKey,
     fetchStatus: view === "trace" ? traceFetchStatus : sessionFetchStatus,
-    localSort:
-      view === "trace"
-        ? `${sortField}.${sortOrder}`
-        : `${sessionSortField}.${sessionSortOrder}`,
+    localSort: view === "trace" ? traceSortIdentity : sessionSortIdentity,
+    error: activeQueryError,
+    failureReason: activeFailureReason,
+    cooldownUntil: activeRetention.cooldownUntil,
     enabled: !!spaceId,
   })
 
   // Session-level facets: aggregated from session list response (counts sessions, not traces)
   const sessionFacets = useMemo(() => {
-    const resp = sessionsData?.data
+    const resp = sessionDisplayError ? undefined : sessionDisplayData?.data
     return resp?.facets ?? { env: undefined, username: undefined }
-  }, [sessionsData?.data])
+  }, [sessionDisplayData?.data, sessionDisplayError])
 
   // Extract raw data
-  const traceResponse = tracesData?.data ?? null
+  const traceResponse = traceDisplayError
+    ? null
+    : (traceDisplayData?.data ?? null)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const rawTraces: LangfuseTrace[] = traceResponse?.data ?? []
 
@@ -756,7 +816,9 @@ export default function TracePage({
     [rawTraces]
   )
 
-  const sessionResponse = sessionsData?.data ?? null
+  const sessionResponse = sessionDisplayError
+    ? null
+    : (sessionDisplayData?.data ?? null)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const rawSessions: LangfuseSession[] = sessionResponse?.data ?? []
   const sessionMeta = sessionResponse?.meta
@@ -772,7 +834,7 @@ export default function TracePage({
   const includeTraceIO = !desensitized
 
   // Keep hydrated cells in the window of the rows currently displayed.
-  const traceIoWindow = tracesData?.listWindow ?? listWindow
+  const traceIoWindow = traceDisplayData?.listWindow ?? listWindow
   const traceIOQuery = useTraceListDetailsQuery({
     queryKey: [
       "traceListHydration",
@@ -911,7 +973,7 @@ export default function TracePage({
 
   // Async token usage hydration for sessions
   const sessionUsageScope = JSON.stringify(sessionQueryKey.slice(0, -1))
-  const sessionUsageWindow = sessionsData?.listWindow ?? listWindow
+  const sessionUsageWindow = sessionDisplayData?.listWindow ?? listWindow
   const [sessionUsageFrom, sessionUsageTo, sessionUsageTick] =
     sessionUsageWindow
   const usageBatch = useMemo(
@@ -1005,7 +1067,12 @@ export default function TracePage({
     </Button>
   )
   const totalPages = activeMeta?.totalPages ?? 1
-  const isLoading = view === "trace" ? tracesLoading : sessionsLoading
+  const activeDisplayError =
+    view === "trace" ? traceDisplayError : sessionDisplayError
+  const isLoading =
+    !activeRetention.isStale &&
+    !activeBusyError &&
+    (view === "trace" ? tracesLoading : sessionsLoading)
   const showEmptyBanner =
     !isLoading &&
     !hasActiveListFilters &&
@@ -1240,8 +1307,16 @@ export default function TracePage({
                       username: facets?.username,
                       tags: facets?.tags,
                     }}
-                    loading={tracesLoading}
-                    error={tracesError && !contentQueryCapacityExceeded}
+                    loading={
+                      !traceListRetention.isStale &&
+                      !traceListRetention.busyError &&
+                      tracesLoading
+                    }
+                    error={
+                      tracesError &&
+                      !traceListRetention.isStale &&
+                      !contentQueryCapacityExceeded
+                    }
                     onRetry={() => void refetchTraces()}
                     filters={listFilters}
                     usernameSemantics="collector"
@@ -1348,8 +1423,12 @@ export default function TracePage({
                       env: sessionFacets.env,
                       username: sessionFacets.username,
                     }}
-                    loading={sessionsLoading}
-                    error={sessionsError}
+                    loading={
+                      !sessionListRetention.isStale &&
+                      !sessionListRetention.busyError &&
+                      sessionsLoading
+                    }
+                    error={sessionsError && !sessionListRetention.isStale}
                     onRetry={() => void refetchSessions()}
                     filters={listFilters}
                     usernameSemantics="collector"
@@ -1409,31 +1488,52 @@ export default function TracePage({
         </CardHeader>
 
         <CardContent>
-          {(view === "trace" ? tracesError : sessionsError) ? (
-            <div className="flex flex-col items-center gap-2 py-16 text-center">
-              <OctagonAlert className="size-5 text-destructive" />
-              <p className="text-sm text-muted-foreground">
-                {t(
-                  contentQueryCapacityExceeded
-                    ? "traceFilters.queryCapacity"
-                    : "traceLabels.dataLoadFailed"
-                )}
-              </p>
-              {!contentQueryCapacityExceeded && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    void (view === "trace"
-                      ? refetchTraces()
-                      : refetchSessions())
+          {activeRetention.isStale ? (
+            <TraceListRetryNotice
+              stale
+              updatedAt={activeRetention.staleUpdatedAt}
+              retryAfter={activeRetention.retryAfter}
+              cooldownUntil={activeRetention.cooldownUntil}
+              errorDetail={(activeFailureReason ?? activeQueryError)?.message}
+              onRetry={() => void refetchList()}
+              className="mb-3"
+            />
+          ) : null}
+          {activeDisplayError ? (
+            activeBusyError || isTraceBusyError(activeQueryError) ? (
+              <div className="mx-auto max-w-2xl py-6">
+                <TraceListRetryNotice
+                  retryAfter={activeRetention.retryAfter}
+                  cooldownUntil={activeRetention.cooldownUntil}
+                  errorDetail={
+                    (activeBusyError ?? activeFailureReason ?? activeQueryError)
+                      ?.message
                   }
-                >
-                  {t("common.retry")}
-                </Button>
-              )}
-              {previousTracePage}
-            </div>
+                  onRetry={() => void refetchList()}
+                />
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-2 py-16 text-center">
+                <OctagonAlert className="size-5 text-destructive" />
+                <p className="text-sm text-muted-foreground">
+                  {t(
+                    contentQueryCapacityExceeded
+                      ? "traceFilters.queryCapacity"
+                      : "traceLabels.dataLoadFailed"
+                  )}
+                </p>
+                {!contentQueryCapacityExceeded && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void refetchList()}
+                  >
+                    {t("common.retry")}
+                  </Button>
+                )}
+                {previousTracePage}
+              </div>
+            )
           ) : isLoading ? (
             <div className="flex flex-col gap-3">
               {Array.from({ length: 5 }).map((_, index) => (
