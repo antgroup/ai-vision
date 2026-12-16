@@ -27,6 +27,9 @@ _ANOMALIES = (
     "malformed_trace_row",
     "missing_trace_id",
     "invalid_timestamp",
+    "trace_io_placement:single_parentless",
+    "trace_io_placement:earliest_parentless",
+    "trace_io_placement:earliest_observation",
 )
 
 
@@ -53,6 +56,7 @@ def report_metadata(job):
         mapping_version=job.mapping_version,
         id_scheme=job.id_scheme,
         job_state=job.state,
+        closed_from=job.report_summary.get("execution_outcome"),
         window_from=job.window_from,
         window_to=job.window_to,
         finished_at=job.finished_at,
@@ -180,6 +184,17 @@ def compact_report(job):
     return build_compact_report(metadata, DjangoJournalStore(job))
 
 
+def has_execution_evidence(job):
+    """Closing an untouched cancellation must not trigger a replay warning."""
+    return bool(
+        job.heartbeat_at
+        or job.counters
+        or job.report_summary
+        or job.stages.exists()
+        or job.traces.exists()
+    )
+
+
 def persist_closed_report(job_id):
     """Freeze the compact report after close, outside the Space transition lock."""
     # Retry a transient read/write failure once. Re-read the job in case the
@@ -199,14 +214,7 @@ def _save_snapshot(job_id):
     job = closed.select_related("space", "target_agent").first()
     if job is None or "compact_report" in job.report_summary:
         return
-    # Do not turn an untouched draft into evidence of a previous import.
-    if not (
-        job.heartbeat_at
-        or job.counters
-        or job.report_summary
-        or job.stages.exists()
-        or job.traces.exists()
-    ):
+    if not has_execution_evidence(job):
         return
     snapshot = compact_report(job)
     closed.update(report_summary={**job.report_summary, "compact_report": snapshot})

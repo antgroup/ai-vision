@@ -36,7 +36,7 @@ from .credentials import (
     resolve_source_datasource,
 )
 from .id_mapping import canonicalize_source_origin
-from .journal import persist_closed_report
+from .journal import has_execution_evidence, persist_closed_report
 from .preflight import (
     OVERLAPPING_SOURCE_WINDOW,
     CheckStaleError,
@@ -533,10 +533,12 @@ def _transition_job(space, user, job_uuid, action):
         _audit(job, user, "cancel")
     elif action == "close":
         _require_state(job, TERMINAL_STATES)
+        if job.state != State.CANCELLED or has_execution_evidence(job):
+            job.report_summary = {**job.report_summary, "execution_outcome": job.state}
         job.state = State.CLOSED
         job.closed_at = timezone.now()
         erase_job_credentials(job)
-        _save_job(job, "state", "closed_at")
+        _save_job(job, "state", "closed_at", "report_summary")
         _audit(job, user, "close")
         # A report failure must never roll back credential erasure.
         transaction.on_commit(lambda: persist_closed_report(job.pk), robust=True)

@@ -390,3 +390,73 @@ class ImportReportAPITests(TestCase):
         persist_closed_report(self.job.pk)
         self.assertEqual(self.client.get(self.base + "report").json()["data"], frozen)
         self.assertEqual(frozen["counts"]["verified"], 1)
+        self.assertIsNone(frozen["execution_outcome"])
+
+    def test_close_retains_execution_outcome_before_snapshot_and_after_pruning(self):
+        for state in ("completed", "cancelled", "failed", "completed_with_errors"):
+            with self.subTest(state=state):
+                job = self.make_job(self.agent)
+                job.state = state
+                if state != "cancelled":
+                    job.report_summary = {"left_behind": {"scores_left_behind": 2}}
+                job.save()
+                self.trace(1, "already_present", job=job).save()
+                base = self.url(job)
+                status = (
+                    "unchanged_only" if state == "completed" else "no_verified_writes"
+                )
+                self.assertEqual(
+                    self.client.get(base + "verified-traces").json()["data"]["status"],
+                    status,
+                )
+                with self.captureOnCommitCallbacks(execute=True):
+                    response = self.client.post(base + "close")
+                    self.assertEqual(response.json()["data"]["state"], "closed")
+                    job.refresh_from_db()
+                    self.assertEqual(job.credentials_ciphertext, "")
+                    self.assertNotIn("compact_report", job.report_summary)
+                    self.assertEqual(
+                        self.client.get(base + "verified-traces").json()["data"][
+                            "status"
+                        ],
+                        status,
+                    )
+                    live = self.client.get(base + "report").json()["data"]
+                    self.assertEqual(live["job_state"], "closed")
+                    self.assertEqual(live["execution_outcome"], state)
+                job.refresh_from_db()
+                self.assertEqual(job.report_summary["compact_report"], live)
+                self.assertEqual(
+                    live["left_behind"]["scores_left_behind"],
+                    None if state == "cancelled" else 2,
+                )
+                self.assertEqual(
+                    self.client.get(base + "verified-traces").json()["data"]["status"],
+                    status,
+                )
+                job.closed_at = timezone.now() - timedelta(days=31)
+                job.journal_pruned_at = timezone.now()
+                job.save()
+                job.traces.all().delete()
+                self.assertEqual(
+                    self.client.get(base + "verified-traces").status_code, 410
+                )
+                self.assertEqual(self.client.get(base + "report").json()["data"], live)
+
+    def test_placement_counts_are_allowlisted_in_live_and_saved_reports(self):
+        placements = {
+            "trace_io_placement:single_parentless": 1,
+            "trace_io_placement:earliest_parentless": 2,
+            "trace_io_placement:earliest_observation": 3,
+        }
+        self.job.state = "completed"
+        self.job.counters = {**placements, "trace_io_placement:unknown": 9, "other": 4}
+        self.job.save()
+        live = self.client.get(self.base + "report").json()["data"]
+        self.assertEqual(live["anomalies"], placements)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.client.post(self.base + "close").status_code, 200)
+        self.job.refresh_from_db()
+        self.assertEqual(
+            self.job.report_summary["compact_report"]["anomalies"], placements
+        )
