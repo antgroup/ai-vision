@@ -110,6 +110,8 @@ def _mcp_span_info(span: dict) -> tuple[str, str] | None:
     attributes = span.get("attributes") if isinstance(span, dict) else None
     if not isinstance(attributes, dict):
         return None
+    if attributes.get("pilot.tool.outcome") in ("blocked", "cancelled"):
+        return None
 
     tool_type = attributes.get("agentic.tool.type", "")
     tool_type = tool_type.strip().lower() if isinstance(tool_type, str) else ""

@@ -45,6 +45,7 @@ async function preparationPage(
   const detailRequests: string[] = []
   const state = {
     code: 3039,
+    failureReason: "",
     filteredReady: false,
     retryAfter: "2",
     indexed: false,
@@ -73,9 +74,13 @@ async function preparationPage(
     }
     if (code) {
       return route.fulfill({
-        status: code === 3039 ? 503 : 409,
+        status: code === 3039 ? 503 : code === 3036 ? 413 : 409,
         headers: code === 3039 ? { "Retry-After": state.retryAfter } : {},
-        json: { code, message: "Injected preparation state" },
+        json: {
+          code,
+          message: "Injected preparation state",
+          data: state.failureReason ? { reason: state.failureReason } : null,
+        },
       })
     }
     const result = structuredClone(sample)
@@ -403,6 +408,130 @@ for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
   })
 }
 
+for (const language of ["en-US", "zh-CN", "ja-JP"] as const) {
+  test(`content inspection stops without partial matches and preserves unrelated filters on recovery (${language})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 1050 })
+    const { state, requests, rows, label, url, ioRequests, detailRequests } =
+      await preparationPage(page, language, {
+        navigate: false,
+        query: {
+          content_types: "pdf,mcp",
+          content_direction: "output",
+          content_mode: "any",
+          env: "prod",
+          query_search_type: "input",
+          query_search_keyword: "fixture",
+        },
+      })
+    state.code = 3040
+    state.failureReason = "capability_unavailable"
+    await page.goto(url)
+    const retry = page.getByRole("button", {
+      name: label("common.retry"),
+      exact: true,
+    })
+    const clearContent = page.getByRole("button", {
+      name: label("traceContentFilter.clear"),
+      exact: true,
+    })
+    const alert = page.getByRole("alert")
+    await expect(alert).toHaveText(label("traceLabels.listPreparationFailed"))
+    await expect(clearContent).toHaveCount(0)
+    state.failureReason = "content_inspection_limit"
+    await retry.click()
+    await expect(alert).toContainText("4,194,304")
+    await expect(alert).toHaveText(
+      label("traceLabels.listContentInspectionLimit")
+    )
+    await expect(alert).toContainText("20,000")
+    await expect(alert).toContainText("64")
+    await expect(retry).toHaveCount(0)
+    await expect(rows).toHaveCount(0)
+    await page.clock.fastForward(60_000)
+    expect(requests).toHaveLength(2)
+    expect(requests[0]).toMatchObject({
+      content_types: "pdf,mcp",
+      content_direction: "output",
+      content_mode: "any",
+    })
+    expect(requests[1]).toEqual(requests[0])
+    await clearContent.scrollIntoViewIfNeeded()
+    for (const control of [alert, clearContent]) {
+      await expect(control).toBeInViewport({ ratio: 1 })
+      expect(
+        await control.evaluate((node) => node.scrollWidth <= node.clientWidth)
+      ).toBe(true)
+    }
+    state.code = 0
+    await clearContent.click()
+    await expect(rows).toHaveCount(20)
+    await expect(alert).toHaveCount(0)
+    const kept = { ...requests[0] }
+    for (const key of ["content_types", "content_mode", "content_direction"]) {
+      delete kept[key]
+      expect(new URL(page.url()).searchParams.has(key)).toBe(false)
+    }
+    expect(requests[2]).toEqual(kept)
+    expect(kept).toMatchObject({
+      filters: [{ field: "environment", op: "=", value: "prod" }],
+      keyword: "fixture",
+      searchType: "input",
+      page: 1,
+    })
+    expect(ioRequests).toEqual([])
+    expect(detailRequests).toEqual([])
+  })
+}
+
+test("an exact Trace ID can recover from a direction-only inspection limit", async ({
+  page,
+}) => {
+  const id = sample.data[0].trace_id
+  const { state, requests, rows, label, url, ioRequests, detailRequests } =
+    await preparationPage(page, "en-US", {
+      navigate: false,
+      query: { content_direction: "input", query_traceid: id },
+    })
+  state.code = 3036
+  state.failureReason = "query_byte_limit"
+  await page.goto(url)
+  const capacity = page.getByText(label("traceFilters.queryCapacity"))
+  const clearContent = page.getByRole("button", {
+    name: label("traceContentFilter.clear"),
+    exact: true,
+  })
+  await expect(capacity).toBeVisible()
+  await expect(clearContent).toHaveCount(0)
+  state.failureReason = "content_inspection_limit"
+  await page.reload()
+  await expect(page.getByRole("alert")).toHaveText(
+    label("traceLabels.listContentInspectionLimit")
+  )
+  await expect(capacity).toHaveCount(0)
+  await expect(rows).toHaveCount(0)
+  expect(requests[1]).toMatchObject({
+    content_direction: "input",
+    keyword: id,
+    searchType: "traceId",
+  })
+  expect(requests[1]).not.toHaveProperty("content_types")
+  state.filteredReady = true
+  state.code = 0
+  await clearContent.click()
+  await expect(rows).toHaveCount(1)
+  expect(requests).toHaveLength(3)
+  const kept = { ...requests[1] }
+  delete kept.content_direction
+  expect(requests[2]).toEqual(kept)
+  const params = new URL(page.url()).searchParams
+  expect(params.has("content_direction")).toBe(false)
+  expect(params.get("query_traceid")).toBe(id)
+  expect(ioRequests).toEqual([])
+  expect(detailRequests).toEqual([])
+})
+
 test("preparation retries stop, terminal failures do not auto-retry, and manual retry succeeds", async ({
   page,
 }, testInfo) => {
@@ -540,6 +669,48 @@ test("paging during preparation stops retries for the previous page", async ({
     requests[0],
     { ...requests[0], page: 2 },
   ])
+})
+
+test("removing one content condition during preparation retires only the old selection", async ({
+  page,
+}) => {
+  const query = {
+    content_types: "pdf,mcp",
+    content_mode: "any",
+    content_direction: "output",
+  }
+  const { requests, state, label, rows, ioRequests, detailRequests } =
+    await preparationPage(page, "en-US", { query })
+  const preparing = page.getByText(label("traceLabels.listPreparing"), {
+    exact: true,
+  })
+  await expect(preparing).toBeVisible()
+  expect(requests[0]).toMatchObject(query)
+  const selected = page.getByRole("group", {
+    name: label("traceContentFilter.selected"),
+  })
+  await selected
+    .getByRole("button", {
+      name: label("traceFilters.clear").replace("{{label}}", "PDF"),
+      exact: true,
+    })
+    .click()
+  await expect.poll(() => requests.at(-1)?.content_types).toBe("mcp")
+  await expect(preparing).toBeVisible()
+  await expect(rows).toHaveCount(0)
+  await expect(selected.getByText("MCP", { exact: true })).toBeVisible()
+  await expect(selected.getByText("Output", { exact: true })).toBeVisible()
+  state.code = 0
+  await page.clock.fastForward(2_000)
+  await expect(rows).toHaveCount(20)
+  await page.clock.fastForward(10_000)
+  expect(requests).toEqual([
+    requests[0],
+    { ...requests[0], content_types: "mcp" },
+    { ...requests[0], content_types: "mcp" },
+  ])
+  expect(ioRequests).toEqual([])
+  expect(detailRequests).toEqual([])
 })
 
 test("switching to Sessions stops preparation even when the filters stay the same", async ({

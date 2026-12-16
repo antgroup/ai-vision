@@ -517,6 +517,69 @@ test("nullable additive buckets do not turn a known subtotal into a complete tot
   assert.equal(result.data[0].output_tokens, 5)
 })
 
+test("padded intervals do not hide a metric that neighbouring intervals reported", () => {
+  const creation = { key: "cache_creation_tokens", name: "Cache write" }
+  const result = helpers.prepareTimeseriesRows(
+    [
+      // SigNoz pads empty intervals with zeros and a null optional bucket.
+      { time: windowStart, input_tokens: 0, cache_creation_tokens: null },
+      {
+        time: windowStart + 6_000,
+        input_tokens: 29_209,
+        cache_creation_tokens: 29_206,
+      },
+      {
+        time: windowStart + 12_000,
+        input_tokens: 0,
+        cache_creation_tokens: null,
+      },
+      {
+        time: windowStart + 60_000,
+        input_tokens: 29_200,
+        cache_creation_tokens: null,
+      },
+    ],
+    [input, creation],
+    timeRange,
+    3_600_000,
+    { preserveMissingValues: true }
+  )!
+  assert.equal(result.data[0].input_tokens, 58_409)
+  // An interval with tokens but no cache write still reports the bucket as unknown.
+  assert.equal(result.data[0].cache_creation_tokens, null)
+
+  const reported = helpers.prepareTimeseriesRows(
+    [
+      { time: windowStart, input_tokens: 0, cache_creation_tokens: null },
+      {
+        time: windowStart + 6_000,
+        input_tokens: 29_209,
+        cache_creation_tokens: 29_206,
+      },
+      {
+        time: windowStart + 12_000,
+        input_tokens: 0,
+        cache_creation_tokens: null,
+      },
+    ],
+    [input, creation],
+    timeRange,
+    3_600_000,
+    { preserveMissingValues: true }
+  )!
+  assert.equal(reported.data[0].cache_creation_tokens, 29_206)
+
+  const padded = helpers.prepareTimeseriesRows(
+    [{ time: windowStart, input_tokens: 0, cache_creation_tokens: null }],
+    [input, creation],
+    timeRange,
+    3_600_000,
+    { preserveMissingValues: true }
+  )!
+  assert.equal(padded.data[0].input_tokens, 0)
+  assert.equal(padded.data[0].cache_creation_tokens, null)
+})
+
 test("measurement model identifiers cannot overwrite timestamps or inherited object fields", () => {
   const result = helpers.pivotTimeseries(
     [
@@ -858,6 +921,23 @@ for (const kind of ["counts", "tokens", "latency"] as const) {
     const withEndpoint = [...first, [to, 21]]
     assert.deepEqual(prepare(withEndpoint, from, to), withEndpoint)
   })
+
+  if (kind !== "latency") {
+    test(`sub-minute ${kind} rows add up on the five-minute display grid`, () => {
+      const from = windowStart + 60_000
+      const to = from + 480_000
+      const rows = [
+        [from + 4800, 10],
+        [from + 7200, 5],
+        [windowStart + step, 7],
+        [to - 2400, 11],
+      ]
+      assert.deepEqual(prepare(rows, from, to), [
+        [from, 15],
+        [windowStart + step, 18],
+      ])
+    })
+  }
 
   test(`offset five-minute ${kind} padding fills only missing source buckets`, () => {
     const from = windowStart + 37_000

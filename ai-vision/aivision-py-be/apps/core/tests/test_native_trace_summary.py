@@ -33,6 +33,40 @@ def trace_with_calls(totals, *, nested=False, duplicate=False):
 
 
 class NativeEnvironmentTests(unittest.TestCase):
+    def test_pilot_projects_reported_turn_io_for_any_agent_product(self):
+        # Keyed on the Pilot entry span and namespace, never on a product name.
+        for product in ("Codex", "DeepSeekHarness"):
+            with self.subTest(product=product):
+                self.check_pilot_turn_io(product)
+
+    def check_pilot_turn_io(self, product):
+        detail = environment_trace(resource={
+            "service.namespace": "loongsuite-pilot", "ant.agent.product": product,
+        })
+        root = detail["spans"][0]
+        root["name"] = "enter_ai_application_system"
+        root["attributes"]["gen_ai.span.kind"] = "ENTRY"
+        root["attributes"]["gen_ai.input.messages"] = [
+            {"role": "user", "parts": [{"type": "text", "content": "report input"}]},
+        ]
+        agent = {**root, "name": "invoke_agent " + product.lower(), "span_id": "agent", "parent_span_id": "root", "attributes": {
+            "gen_ai.span.kind": "AGENT",
+            "gen_ai.output.messages": [{"role": "assistant", "parts": [{"type": "text", "content": "final answer"}]}],
+        }}
+        call = {**root, "span_id": "call", "parent_span_id": "agent", "attributes": {
+            "gen_ai.span.kind": "LLM",
+            "gen_ai.output.messages": [{"role": "assistant", "content": "intermediate"}],
+        }}
+        detail["spans"] += [agent, call]
+        trace = project_native_trace(detail, project_id="space")
+        self.assertEqual(trace["input"], "report input")
+        self.assertEqual(trace["output"], "final answer")
+        self.assertEqual(trace["ioSources"]["output"]["spanId"], "agent")
+        self.assertEqual(trace["ioSources"]["output"]["rule"], "pilot_assistant_message")
+        self.assertIsNone(project_trace(detail, project_id="space")["output"])
+        del agent["attributes"]["gen_ai.output.messages"]
+        self.assertIsNone(project_native_trace(detail, project_id="space")["output"])
+
     def test_list_detail_shortcut_filter_and_facets_share_root_environment(self):
         cases = [
             ({"langfuse.environment": "local"}, {}, "local", "attributes.langfuse.environment"),

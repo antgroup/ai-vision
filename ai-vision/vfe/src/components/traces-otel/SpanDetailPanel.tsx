@@ -12,11 +12,11 @@ import { SkillSpanCard } from "@/labs/skill/SkillSpanCard"
 import { ContextCompactionCard } from "@/labs/context-compaction/ContextCompactionCard"
 import { ReportedFieldOmissions } from "@/labs/privacy/ReportedFieldOmissions"
 import {
-  HERMES_SKILL_RELATION_BATCH_SIZE,
-  hermesSkillRelationCandidates,
+  SKILL_RELATION_BATCH_SIZE,
+  skillRelationCandidates,
   isOpenCodeSkillCommandWithoutResult,
   resolveSkillReadEvidence,
-  resolveSkillSpanDetail,
+  resolveSkillCardDetail,
 } from "@/labs/skill/skillDisplay"
 import {
   isStructuredTraceValue,
@@ -26,7 +26,7 @@ import {
 } from "./spanContent"
 import { TraceRootIO } from "./TraceRootIO"
 import { structuredTracePreview } from "../traces/shared/traceJson"
-import { spanIO } from "./spanIO"
+import { spanIO, spanIOAttribute } from "./spanIO"
 import {
   SpanContentEnhancement,
   SpanContentExcerpt,
@@ -87,8 +87,11 @@ interface SpanDetailPanelProps {
   formatMode?: "formatted" | "json"
   spanData?: OTelSpan | null
   direct?: boolean
+  onDirectSpanLoaded?: (span: OTelSpan) => void
   rootSpan?: boolean
   focusIO?: "input" | "output"
+  focusIOAttributeKey?: string
+  focusIORequest?: number
   /** Labs MCP/decision APIs are reachable; public trace links must pass false. */
   labsApi?: boolean
   traceSpans?: OTelSpan[]
@@ -116,8 +119,11 @@ export function SpanDetailPanel({
   contentMode,
   spanData,
   direct = false,
+  onDirectSpanLoaded,
   rootSpan = false,
   focusIO,
+  focusIOAttributeKey,
+  focusIORequest,
   labsApi = true,
   traceSpans,
   focusEventIndex,
@@ -143,7 +149,7 @@ export function SpanDetailPanel({
     eventCollapse?.spanId === spanId
       ? eventCollapse.collapsed
       : selectedEventIndex === undefined
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, isFetching, error } = useQuery({
     queryKey: [
       "nativeSpanDetail",
       spaceId,
@@ -176,12 +182,23 @@ export function SpanDetailPanel({
     retry: direct ? false : undefined,
   })
   const span = spanData ?? (data?.code === 0 ? data.data : null)
+  useEffect(() => {
+    if (
+      direct &&
+      !isFetching &&
+      !error &&
+      span?.trace_id === traceId &&
+      span.span_id === spanId
+    ) {
+      onDirectSpanLoaded?.(span)
+    }
+  }, [direct, isFetching, error, span, traceId, spanId, onDirectSpanLoaded])
   const enhanced = contentMode
     ? contentMode === "enhanced"
     : formatMode !== "json"
   const relationCandidates =
     direct && enhanced && span && traceSpans
-      ? hermesSkillRelationCandidates(span, traceSpans)
+      ? skillRelationCandidates(span, traceSpans)
       : []
   const { data: relations, error: relationError } = useQuery({
     queryKey: [
@@ -206,11 +223,11 @@ export function SpanDetailPanel({
       for (
         let offset = 0;
         offset < relationCandidates.length;
-        offset += HERMES_SKILL_RELATION_BATCH_SIZE
+        offset += SKILL_RELATION_BATCH_SIZE
       ) {
         const batch = relationCandidates.slice(
           offset,
-          offset + HERMES_SKILL_RELATION_BATCH_SIZE
+          offset + SKILL_RELATION_BATCH_SIZE
         )
         const response = await fetchNativeSpanBatch(
           spaceId,
@@ -288,7 +305,10 @@ export function SpanDetailPanel({
   }
 
   const skillTraceSpans = relations
-    ? traceSpans?.map((item) => relations.get(item.span_id) ?? item)
+    ? traceSpans?.map((item) => {
+        const related = relations.get(item.span_id)
+        return related ? { ...item, ...related } : item
+      })
     : traceSpans
 
   // Legacy JSON-format callers still expect one SDK-envelope decode. Only
@@ -303,6 +323,14 @@ export function SpanDetailPanel({
   const outputData = original
     ? spanIO(attrs, "output", { preserveValue: true })
     : decodedOutput
+  const primaryFocusIO = focusIO === "input" ? inputData : outputData
+  const focusedField =
+    focusIO &&
+    focusIOAttributeKey &&
+    focusIOAttributeKey !== primaryFocusIO?.attributeKey
+      ? spanIOAttribute(attrs, focusIOAttributeKey, { preserveValue: original })
+      : undefined
+  const primaryFocusRequest = focusedField ? undefined : focusIORequest
 
   const remainingAttrs: Record<string, unknown> = {}
   for (const [key, val] of Object.entries(attrs)) {
@@ -320,7 +348,7 @@ export function SpanDetailPanel({
   const presentation = getModelSpanPresentation(span)
   const decisionInfo = resolveDecisionSpanInfo(attrs)
   const mcpInfo = resolveMcpSpanInfo(attrs)
-  const skillDetails = resolveSkillSpanDetail(span, traceSpans)
+  const skillDetails = resolveSkillCardDetail(span, traceSpans)
   const skillInfo = skillDetails?.info
   const noStandaloneSkillResult =
     enhanced &&
@@ -389,7 +417,7 @@ export function SpanDetailPanel({
       })
     : null
   if (contentModel?.kind === "tool") {
-    const outcome = skillInfo
+    const outcome = skillInfo && !skillDetails.association
       ? resolveSkillReadEvidence(span).call
       : resolveToolSpanOutcome(span, displayedOutput)
     // Preserve output-only parser semantics; native cards also report explicit
@@ -461,7 +489,10 @@ export function SpanDetailPanel({
               key={`${span.span_id}/input`}
               value={inputData.value}
               variant="input"
-              focusOnMount={focusIO === "input"}
+              focusOnMount={focusIO === "input" && !focusedField}
+              focusRequest={
+                focusIO === "input" ? primaryFocusRequest : undefined
+              }
             />
           ) : (
             <IOSection
@@ -480,6 +511,7 @@ export function SpanDetailPanel({
         (enhanced &&
         (rootSpan ||
           (focusIO === "output" &&
+            !focusedField &&
             isStructuredTraceValue(
               structuredTracePreview(outputData.value)
             ))) ? (
@@ -487,7 +519,10 @@ export function SpanDetailPanel({
             key={`${span.span_id}/output`}
             value={outputData.value}
             variant="output"
-            focusOnMount={focusIO === "output"}
+            focusOnMount={focusIO === "output" && !focusedField}
+            focusRequest={
+              focusIO === "output" ? primaryFocusRequest : undefined
+            }
           />
         ) : (
           <IOSection
@@ -638,6 +673,31 @@ export function SpanDetailPanel({
           {t("labs.privacy.originalHelp")}
         </p>
       )}
+      {focusIO && focusedField && (
+        <div className="space-y-1" data-focused-io={focusedField.attributeKey}>
+          <p className="font-mono text-xs text-muted-foreground">
+            {focusedField.attributeKey}
+          </p>
+          {enhanced ? (
+            <TraceRootIO
+              key={focusedField.attributeKey}
+              value={focusedField.value}
+              variant={focusIO}
+              focusRequest={focusIORequest}
+            />
+          ) : (
+            <IOSection
+              title={t(`nativeSpanUsage.${focusIO}`)}
+              data={focusedField.value}
+              variant={focusIO}
+              viewMode={formatMode}
+              rawText={original}
+              preserveValue
+              valuePresent
+            />
+          )}
+        </div>
+      )}
       <TraceEnhancedContent active={enhanced}>
         {powerContextInfo && (
           <PowerContextRunCard
@@ -716,7 +776,8 @@ export function SpanDetailPanel({
           <SpanContentEnhancement
             key={span.span_id}
             model={contentModel}
-            focusIO={focusIO}
+            focusIO={focusedField ? undefined : focusIO}
+            focusRequest={primaryFocusRequest}
             argumentNote={<ReportedFieldOmissions resource={span.resource} />}
           />
         </TraceEnhancedContent>

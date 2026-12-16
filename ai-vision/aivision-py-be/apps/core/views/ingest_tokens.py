@@ -132,6 +132,8 @@ def _mint(*, space, space_key, agent_uuid, ttl_value):
     agent = _ingest_agents(space).filter(uuid=agent_uuid).first()
     if agent is None or (
         isinstance(space_key, AgentInstallation) and agent.pk != space_key.agent_id
+    ) or (
+        isinstance(space_key, SpaceKey) and not space_key.permits_ingest_agent(agent)
     ):
         return error_response(
             "RESOURCE_NOT_IN_SPACE",
@@ -241,7 +243,9 @@ class SpaceKeyAgentInstallationView(APIView):
         ):
             return error_response("RESOURCE_NOT_IN_SPACE", 4004, status=404)
         agent = market_agents(space).select_for_update().filter(uuid=agent_uuid).first()
-        if agent is None:
+        if agent is None or (
+            isinstance(request.auth, SpaceKey) and not request.auth.permits_ingest_agent(agent)
+        ):
             return error_response("RESOURCE_NOT_IN_SPACE", 4004, status=404)
         if agent.observation_subject_binding.space_id != space.id:
             return error_response("INGEST_SCOPE_MISMATCH", 4003, status=409)

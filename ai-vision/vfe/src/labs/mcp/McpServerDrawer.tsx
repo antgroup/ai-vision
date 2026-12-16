@@ -896,8 +896,16 @@ function RecentCalls({
       status,
       sort,
     ],
-    queryFn: () =>
-      listMcpCallHistory(queryParams!, serverId, page, status, sort),
+    queryFn: ({ signal }) =>
+      listMcpCallHistory(
+        queryParams!,
+        serverId,
+        page,
+        status,
+        sort,
+        undefined,
+        signal
+      ),
     enabled: canFetchHistory,
     retry: false,
   })

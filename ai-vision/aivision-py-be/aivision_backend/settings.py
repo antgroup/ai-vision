@@ -43,6 +43,11 @@ ENV_FILE_MAP = {
 ENV_FILE = ENV_FILE_MAP.get(AIVISION_ENV, f".env.{AIVISION_ENV}")
 ENV_FILE_PATH = BASE_DIR / ENV_FILE
 
+# 已设置的进程环境优先，其次是本机私有覆盖，再读取环境模板。
+LOCAL_ENV_FILE = BASE_DIR / ".env.local"
+if LOCAL_ENV_FILE.is_file():
+    environ.Env.read_env(LOCAL_ENV_FILE)
+
 # 优先读取环境对应的 .env 文件，回退到默认 .env
 if ENV_FILE_PATH.exists():
     environ.Env.read_env(ENV_FILE_PATH)
@@ -369,6 +374,7 @@ AIVISION_OBSERV_AGENTS_DIR = env.str("AIVISION_OBSERV_AGENTS_DIR", default="")
 AIVISION_AGENT_PLUGINS_DIR = env.str("AIVISION_AGENT_PLUGINS_DIR", default="")
 AIVISION_PLUGIN_ARTIFACTS_DIR = env.str("AIVISION_PLUGIN_ARTIFACTS_DIR", default="")
 AIVISION_PUBLIC_BASE_URL = env.str("AIVISION_PUBLIC_BASE_URL", default="")
+AIVISION_PILOT_CATALOG_REFRESH_ENABLED = env.bool("AIVISION_PILOT_CATALOG_REFRESH_ENABLED", default=True)
 
 # Logging
 AIVISION_LOG_DIR = os.environ.get("AIVISION_LOG_DIR", "/tmp")
@@ -412,6 +418,8 @@ LOGGING = {
         "level": "INFO",
     },
     "loggers": {
+        # HTTPX's info records contain the full upstream URL and filter parameters.
+        "httpx": {"level": "WARNING"},
         "django": {
             "handlers": ["console", "file", "error_file"],
             "level": env("DJANGO_LOG_LEVEL"),

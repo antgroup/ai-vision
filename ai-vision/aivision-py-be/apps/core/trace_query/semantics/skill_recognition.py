@@ -99,6 +99,10 @@ SKILL_WRITER_TOOL_NAMES = frozenset(
         "str_replace",
     }
 )
+# Tools whose only job is loading a Skill by name: harnesses without a native
+# Skill report call one of these with the Skill name as the `name` argument.
+SKILL_LOADER_TOOL_NAMES = frozenset({"skill", "load_skill", "read_skill"})
+SKILL_LOADER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,255}")
 # Some serializers escape the slash itself (\/skills\/x\/SKILL.md).
 ESCAPED_SLASH = re.compile(r"\\/")
 
@@ -521,10 +525,19 @@ def _argument_values(attributes: dict) -> list[object]:
     return values
 
 
+def _argument_string(value: object) -> object:
+    if isinstance(value, str) and value.startswith('"') and value.endswith('"'):
+        try:
+            return json.loads(value)
+        except (ValueError, RecursionError):
+            return None
+    return value
+
+
 def _shell_command(value: object, attributes: dict) -> object:
     """The shell command text an argument payload carries, if any."""
     if isinstance(value, dict):
-        return value.get("command") or value.get("cmd")
+        return value.get("command") or value.get("cmd") or _argument_string(value.get("CommandLine"))
     if isinstance(value, str) and _raw_tool_name(attributes) == "exec":
         source = _LEADING_EXEC_COMMENTS.sub("", value.strip(), count=1)
         match = (
@@ -563,17 +576,83 @@ def _carries_shell_command(attributes: dict) -> bool:
 
 
 def _skill_path_name(text: object) -> str | None:
-    match = SKILL_MD_PATH.search(ESCAPED_SLASH.sub("/", text)) if isinstance(text, str) else None
+    match = SKILL_MD_PATH.search(ESCAPED_SLASH.sub("/", text).replace("\\", "/")) if isinstance(text, str) else None
     return match[1] if match else None
 
 
 def _file_path_argument(value: object) -> str | None:
     if isinstance(value, dict):
-        for key in ("path", "file_path", "filePath"):
-            path = value.get(key)
+        for key in ("path", "file_path", "filePath", "Path"):
+            path = _argument_string(value.get(key))
             if isinstance(path, str) and path:
                 return path
     return None
+
+
+def _relation_file_argument(value: object, attributes: dict) -> dict | None:
+    args = value if isinstance(value, dict) else {}
+    if _raw_tool_name(attributes) in SKILL_PATH_READER_TOOLS:
+        path = _file_path_argument(value)
+        fields = {"path": path}
+    else:
+        command = _shell_command(value, attributes)
+        if isinstance(command, str):
+            tokens = _shell_tokens(command, require_complete=True)
+            if not all(_LITERAL_SHELL_WORD.fullmatch(token) for token in tokens):
+                return None
+            command = [_unquote(token) for token in tokens]
+        if not isinstance(command, list) or not command or not all(isinstance(item, str) for item in command):
+            return None
+        program = command[0].rsplit("/", 1)[-1]
+        if program in {"cat", "head", "tail", "bat"} and len(command) == 2:
+            path = command[1]
+            fields = {"command": [program, path]}
+        elif re.fullmatch(r"python(?:\d+(?:\.\d+)?)?|node|ruby|perl|sh|bash|zsh|bun", program):
+            path = next((item for item in command[1:] if not re.fullmatch(r"-[BuEIqsS]|--", item)), "")
+            if path.startswith("-") or "/scripts/" not in "/" + path.replace("\\", "/"):
+                return None
+            fields = {"command": [program, path]}
+        else:
+            return None
+    if not path or len(path) > 2048 or not re.search(r"(?:^|/)(?:SKILL\.md$|references/|scripts/)", path.replace("\\", "/")):
+        return None
+    cwd = args.get("workdir") or args.get("cwd")
+    if isinstance(cwd, str) and len(cwd) <= 2048 and not path.startswith("/"):
+        fields["cwd"] = cwd
+    return fields
+
+
+def project_skill_relation(span: dict) -> dict:
+    attributes = span.get("attributes") or {}
+    fallback = project_hermes_skill_relation(span)
+    if not isinstance(attributes, dict) or fallback["attributes"] or span.get("links"):
+        return fallback
+    tool = _raw_tool_name(attributes)
+    if (
+        not tool or tool in SKILL_WRITER_TOOL_NAMES or tool.startswith("mcp__")
+        or attributes.get("agentic.tool.type") == "mcp" or not _is_skill_tool_span(attributes)
+        or not _attribute_text(attributes, "gen_ai.turn.id")
+        or attributes.get("agentic.skill.file.action") or attributes.get("gen_ai.skill.resource.name")
+    ):
+        return fallback
+    values = _argument_values(attributes)
+    if len(values) != 1 or not (args := _relation_file_argument(values[0], attributes)):
+        return fallback
+    fields = {
+        "gen_ai.tool.name": tool,
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.tool.call.arguments": json.dumps(args),
+    }
+    for key in ("gen_ai.session.id", "gen_ai.agent.id", "gen_ai.turn.id", "gen_ai.skill.name", "agentic.skill.name"):
+        if key in attributes:
+            if not isinstance(attributes[key], str) or len(attributes[key]) > 512:
+                return fallback
+            fields[key] = attributes[key]
+    outcome = tool_span_outcome(span, codex_shell=tool in ("exec_command", "exec"))
+    return {
+        **fallback, "name": tool, "attributes": fields,
+        "status": {"code": {"ok": "OK", "error": "ERROR"}.get(outcome, "UNSET")},
+    }
 
 
 def _path_reader_name(value: object, attributes: dict) -> str | None:
@@ -590,6 +669,11 @@ def _inferred_skill_read(attributes: dict) -> tuple[str, bool] | None:
     ):
         return None
     possible = None
+    if _raw_tool_name(attributes) in SKILL_LOADER_TOOL_NAMES:
+        for value in _argument_values(attributes):
+            name = _argument_string(value.get("name")) if isinstance(value, dict) else None
+            if isinstance(name, str) and SKILL_LOADER_NAME.fullmatch(name):
+                return name, True
     for value in _argument_values(attributes):
         command = _shell_command(value, attributes)
         if isinstance(command, str):
@@ -802,6 +886,20 @@ def _skill_read_outcome(
     ):
         return tool_span_outcome(span, codex_shell=codex_shell)
     return "unknown"
+
+
+def project_preview_skill(span: dict) -> dict | None:
+    info = _skill_span_info(span)
+    if not info or not info[0] or len(info[0]) > 256:
+        return None
+    native = _native_skill_name(span["attributes"]) is not None
+    outcome = _skill_read_outcome(span, info, reported=native)
+    if outcome == "unknown":
+        return None
+    return {
+        "name": info[0], "derived": info[1], "native": native,
+        "usage": "failedRead" if outcome == "error" else "counted",
+    }
 
 
 def trace_skill_tag_changes(spans: object) -> tuple[list[str], set[str]]:

@@ -134,6 +134,30 @@ class SkillSpanInfoTests(SimpleTestCase):
         }
         self.assertEqual(_skill_span_info(span), ("visualize", True))
 
+    def test_derived_loader_tool_takes_skill_name_from_its_name_argument(self):
+        # A harness without a native Skill report loads Skills through a tool
+        # named for the purpose and passes the Skill name as `name`.
+        span = {
+            "attributes": {
+                **TOOL,
+                "gen_ai.operation.name": "execute_tool",
+                "gen_ai.tool.name": "skill",
+                "gen_ai.tool.call.arguments": json.dumps({"name": "skill-aiv219-alpha"}),
+            }
+        }
+        self.assertEqual(_skill_span_info(span), ("skill-aiv219-alpha", True))
+        for arguments in (
+            json.dumps({"name": "../escape"}),
+            json.dumps({"name": ["a", "b"]}),
+            json.dumps({"command": "echo hello"}),
+        ):
+            span["attributes"]["gen_ai.tool.call.arguments"] = arguments
+            with self.subTest(arguments=arguments):
+                self.assertIsNone(_skill_span_info(span))
+        span["attributes"]["gen_ai.tool.name"] = "bash"
+        span["attributes"]["gen_ai.tool.call.arguments"] = json.dumps({"name": "skill-aiv219-alpha"})
+        self.assertIsNone(_skill_span_info(span), "other tools ignore a bare name argument")
+
     def test_derived_read_file_shape_with_escaped_slashes(self):
         span = {
             "attributes": {
@@ -142,6 +166,10 @@ class SkillSpanInfoTests(SimpleTestCase):
                 "gen_ai.tool.call.arguments": '{"file_path":"\\/skills\\/blog-post\\/SKILL.md"}',
             }
         }
+        self.assertEqual(_skill_span_info(span), ("blog-post", True))
+        span["attributes"]["gen_ai.tool.call.arguments"] = json.dumps(
+            {"Path": json.dumps(r"C:\project\skills\blog-post\SKILL.md")}
+        )
         self.assertEqual(_skill_span_info(span), ("blog-post", True))
 
     def test_derived_wrapped_and_compound_reader_commands(self):
@@ -672,6 +700,30 @@ class ScanSkillWindowTests(SimpleTestCase):
                 result = _scan_skill_window([_trace("t", [span])], "test")
                 self.assertEqual(result["overview"]["calls"], 0)
                 self.assertEqual(trace_skill_tag_changes([span]), ([], set()))
+
+    def test_read_receipt_requires_matching_path_and_complete_file_envelope(self):
+        span = _skill_span("receipt", "root", "deploy")
+        path = "/var/tmp/skills/deploy/SKILL.md"
+        receipt = f"<path>/private{path}</path>\n<type>file</type>\n<content>\n1: Deploy\n</content>"
+        for text, status, calls in (
+            (receipt, "UNSET", 1),
+            (receipt.replace("deploy", "another"), "UNSET", 0),
+            (receipt[:-2], "UNSET", 0),
+            (receipt, "ERROR", 0),
+        ):
+            span["status"] = {"code": status}
+            span["attributes"] = {
+                **TOOL,
+                "gen_ai.tool.name": "read",
+                "gen_ai.tool.call.arguments": json.dumps({"file_path": path}),
+                "gen_ai.tool.call.result": json.dumps(
+                    [{"role": "tool", "parts": [{"type": "text", "content": text}]}]
+                ),
+            }
+            result = _scan_skill_window([_trace("t", [span])], "generic")
+            self.assertEqual(result["overview"]["calls"], calls)
+            if calls:
+                self.assertEqual(result["overview"]["reportedStatusCalls"], 1)
 
     def test_opencode_native_read_uses_file_path_in_history_and_trace_tags(self):
         span = _skill_span("opencode-read", "root", "deploy")

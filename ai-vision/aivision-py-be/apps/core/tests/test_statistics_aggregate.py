@@ -127,6 +127,17 @@ class StatisticsAggregateTests(SimpleTestCase):
         self.assertEqual(reported['input'], {'value': 10, 'reportedCalls': 1})
         self.assertEqual(coverage['knownCostCalls'], 2)
 
+    def test_optional_bucket_reported_by_some_calls_sums_those_calls(self):
+        from apps.core.trace_query.signoz.statistics_aggregate import decode_usage
+        values = accumulator(call_count=3)
+        values.update(cacheReadInputSum='40', cacheReadInputKnown=2)
+        usage, reported, coverage = decode_usage(values)
+        self.assertEqual(usage['cacheReadInput'], 40)
+        self.assertEqual(usage['source']['cacheReadInput'], 'aggregate_reported_calls')
+        self.assertEqual(usage['source']['input'], 'aggregate_unique_calls')
+        self.assertIsNone(usage['cacheWriteInput'])
+        self.assertEqual(usage['total'], 36)
+
     @override_settings(AIVISION_QUERY_MODE='auto')
     def test_large_integer_accumulators_do_not_pass_through_decimal_context(self):
         payload = self.aggregate_payload()

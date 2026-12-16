@@ -4,6 +4,7 @@ The cache is a Python attribute, never a wire field or cross-request cache.
 Only the verified-detail reader creates it; arbitrary telemetry cannot inject it.
 """
 import json
+import re
 
 from .semantics.observations import project_native_trace
 from .semantics.usage import model_prices_fingerprint
@@ -97,7 +98,7 @@ def message_content(raw):
     return raw
 
 
-def _display_preview(value):
+def _display_preview(value, *, user_input=False):
     from .media_visibility import redact_trace_media
 
     # Filter complete values before slicing: truncated serialized media cannot
@@ -106,6 +107,13 @@ def _display_preview(value):
     if raw in (None, ""):
         return raw, False
     display = message_content(raw)
+    if user_input:
+        display = re.sub(
+            r'^<environment_context>\s*<cwd>[^<]*</cwd>\s*<shell>[^<]*</shell>.*?</environment_context>(?:\s*\n|$)',
+            '', display, flags=re.S,
+        )
+        display = re.sub(r'(?:^|\n)<skill>\s*<name>[^<]+</name>\s*<path>[^<]+</path>.*?</skill>\s*$',
+                         '', display, flags=re.S)
     if display == "":
         return "", False
     encode = lambda count: json.dumps({"content": display[:count]}, ensure_ascii=False, separators=(",", ":"))
@@ -122,7 +130,7 @@ def _display_preview(value):
 
 
 def io_preview(trace):
-    values = {field: _display_preview(trace[field]) for field in ("input", "output")}
+    values = {field: _display_preview(trace[field], user_input=field == "input") for field in ("input", "output")}
     return {"version": PREVIEW_VERSION, "format": "message-content-v1", "complete": True,
             "rootObservationId": trace["rootObservationId"],
             **({"rootSelectionReason": trace["rootSelectionReason"]}

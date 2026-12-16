@@ -2,6 +2,73 @@ import { expect, test } from "@playwright/test"
 import { mcpPage, prepare, uiText } from "./traceLabs.fixtures"
 
 const endpoint = "**/api/v1/spaces/space-a/signoz/traces/list"
+
+test("generic OpenCode trace names show the app and short trace ID", async ({
+  page,
+}) => {
+  await prepare(page, "zh-CN")
+  await mcpPage(page)
+  await page.route("**/api/v2/spaces/space-a/agents", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          agents: [
+            {
+              uuid: "agent",
+              agent_product: "OpenCode",
+              agent_name: "OpenCode",
+              category: "agent",
+            },
+          ],
+          agent_types: [],
+        },
+      },
+    })
+  )
+  await page.route(endpoint, (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          data: [
+            {
+              trace_id: "e8b3d511".padEnd(32, "1"),
+              name: "enter_ai_application_system",
+              span_count: 2,
+              start_time_unix_nano: "2026-11-13T00:00:00Z",
+            },
+            {
+              trace_id: "a".repeat(32),
+              name: "Custom workflow",
+              span_count: 1,
+              start_time_unix_nano: "2026-11-13T00:00:01Z",
+            },
+          ],
+          facets: { env: [], scene: [], username: [], tags: [] },
+          meta: {
+            page: 1,
+            limit: 20,
+            totalItems: 2,
+            totalPages: 1,
+            complete: true,
+          },
+        },
+      },
+    })
+  )
+  await page.route("**/signoz/traces/io", (route) =>
+    route.fulfill({ json: { code: 0, data: { data: [] } } })
+  )
+  await page.goto("/trace?spaceId=space-a&agent=OpenCode&agent_uuid=agent")
+  await expect(
+    page.getByRole("cell", { name: "OpenCode 任务 · e8b3d511", exact: true })
+  ).toBeVisible()
+  await expect(
+    page.getByRole("cell", { name: "Custom workflow", exact: true })
+  ).toBeVisible()
+})
+
 const records = [
   { id: "old-heavy", tokens: 9000, ms: 1200 },
   { id: "old-slow", tokens: 4000, ms: 7500 },

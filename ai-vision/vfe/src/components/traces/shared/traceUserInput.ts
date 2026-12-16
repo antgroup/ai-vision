@@ -302,6 +302,16 @@ function userContent(value: unknown): { content: unknown } | null {
   }
 }
 
+export function requestContent(content: unknown): unknown {
+  const single = Array.isArray(content) && content.length === 1 ? content[0] : content
+  const value = record(single) && single.type === "text" ? single.content ?? single.text : single
+  if (typeof value !== "string") return content
+  const request = value
+    .replace(/^<environment_context>\s*<cwd>[^<]*<\/cwd>\s*<shell>[^<]*<\/shell>[\s\S]*?<\/environment_context>(?:\s*\n|$)/, "")
+    .replace(/(?:^|\n)<skill>\s*<name>[^<]+<\/name>\s*<path>[^<]+<\/path>[\s\S]*?<\/skill>\s*$/, "")
+  return request === value ? content : request.trim() || null
+}
+
 function readableText(content: unknown): string | null {
   if (typeof content === "string") return content
   if (!Array.isArray(content)) return null
@@ -379,7 +389,8 @@ export function collectTraceUserInput(
       (value, index): UserInputMessage[] => {
         const user = userContent(value)
         if (!user) return []
-        const { content } = user
+        const content = requestContent(user.content)
+        if (content === null && user.content !== null) return []
         return [
           {
             index,

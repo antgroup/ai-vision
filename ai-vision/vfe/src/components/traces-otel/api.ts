@@ -3,6 +3,7 @@ import { api as coreApi, throwOnApiError } from "@/lib/api"
 import { scheduleNativeQuery } from "./nativeQueryScheduler"
 import type { TraceFacets } from "@/agents/types/langfuse"
 import type { TraceSearchType } from "@/agents/types/trace"
+import type { TraceContentQuery } from "@/agents/traces/traceContentFilter"
 import type {
   NativeTraceListResponse,
   NativeTraceDetailResponse,
@@ -63,7 +64,7 @@ function traceRoutePrefix(sourceSystem?: NativeTraceSourceSystem): string {
   return sourceSystem ?? "signoz"
 }
 
-export interface NativeTraceListParams {
+export interface NativeTraceListParams extends TraceContentQuery {
   fields: string[]
   purpose?: "diagnosis_input" | "session_members"
   page?: number
@@ -323,10 +324,13 @@ export interface NativeSpanBatchParams {
   agent_product?: string
   agent_uuid?: string | null
   skillRelations?: boolean
+  previewEvidence?: boolean
+  processView?: "raw" | "enhanced"
   sourceSystem?: NativeTraceSourceSystem
 }
 
 export interface NativeSpanBatchResponse {
+  view?: "preview_evidence"
   spans: OTelSpan[]
 }
 
@@ -336,9 +340,15 @@ export function fetchNativeSpanBatch(
   params: NativeSpanBatchParams,
   signal?: AbortSignal
 ) {
-  const { sourceSystem, skillRelations, ...payload } = params
+  const { sourceSystem, skillRelations, previewEvidence, processView, ...payload } = params
   const prefix = traceRoutePrefix(sourceSystem)
-  const query = skillRelations ? "?lookup=direct&view=skill_relations" : ""
+  const query = previewEvidence
+    ? "?lookup=direct&view=preview_evidence"
+    : skillRelations
+      ? "?lookup=direct&view=skill_relations"
+      : processView
+        ? `?lookup=direct${processView === "enhanced" ? "&media_view=1" : ""}`
+        : ""
   return api.post<ApiResponse<NativeSpanBatchResponse>>(
     `/spaces/${spaceId}/${prefix}/trace/${traceId}/spans/list${query}`,
     payload,

@@ -184,6 +184,37 @@ function structuredToolOutcome(
   return failed ? "error" : succeeded ? "ok" : "unknown"
 }
 
+/**
+ * Harnesses that render a tool result as one tool-role text message append the
+ * process exit status as the last line, and prefix a failed MCP call with an
+ * "Error: Error executing tool <name>:" wrapper. Both are transport text, so
+ * only the closing line and the opening prefix are inspected.
+ */
+const TOOL_MESSAGE_EXIT = /(?:^|\r?\n)\[exit code: (-?[0-9]{1,20})\]$/
+const TOOL_TRANSPORT_ERROR =
+  /^Error: Error (?:calling|executing) tool (?:'[^'\n]+'|[\w.-]+):/
+
+function toolMessageText(result: unknown): string | null {
+  if (!Array.isArray(result) || result.length !== 1) return null
+  const message = result[0]
+  if (!record(message) || message.role !== "tool") return null
+  const parts = message.parts
+  if (
+    !Array.isArray(parts) ||
+    parts.length !== 1 ||
+    !record(parts[0]) ||
+    parts[0].type !== "text"
+  )
+    return null
+  return typeof parts[0].content === "string" ? parts[0].content : null
+}
+
+function transportTextOutcome(text: string): "error" | "ok" | "unknown" {
+  if (TOOL_TRANSPORT_ERROR.test(text)) return "error"
+  const match = TOOL_MESSAGE_EXIT.exec(text)
+  return match ? (Number(match[1]) ? "error" : "ok") : "unknown"
+}
+
 export function resolveToolOutcome(
   output: unknown,
   requireExitForSuccess = false
@@ -194,9 +225,13 @@ export function resolveToolOutcome(
     relayToolMessageData(result),
     requireExitForSuccess
   )
-  return direct === "error" || message === "error"
+  const transportText = toolMessageText(result)
+  const transport =
+    transportText === null ? "unknown" : transportTextOutcome(transportText)
+  const outcomes = [direct, message, transport]
+  return outcomes.includes("error")
     ? "error"
-    : direct === "ok" || message === "ok"
+    : outcomes.includes("ok")
       ? "ok"
       : "unknown"
 }
@@ -228,6 +263,39 @@ export function resolveSdkToolMessageOutcome(
       : "unknown"
 }
 
+function completedFileRead(attrs: Record<string, unknown>, output: unknown) {
+  if (
+    !["read", "read_file", "readfile"].includes(
+      String(attrs["gen_ai.tool.name"])
+    )
+  )
+    return false
+  const result = decode(output)
+  if (
+    !Array.isArray(result) ||
+    result.length !== 1 ||
+    result[0]?.role !== "tool"
+  )
+    return false
+  const parts = result[0].parts
+  if (!Array.isArray(parts) || parts.length !== 1 || parts[0]?.type !== "text")
+    return false
+  const content = parts[0].content
+  if (typeof content !== "string") return false
+  const receipt =
+    /^<path>([^<>\r\n]+)<\/path>\r?\n<type>file<\/type>\r?\n<content>\r?\n[\s\S]+<\/content>$/.exec(
+      content
+    )
+  const args = decode(attrs["gen_ai.tool.call.arguments"])
+  if (!receipt || !record(args)) return false
+  const path = args.file_path || args.filePath || args.path
+  return (
+    typeof path === "string" &&
+    (receipt[1] === path ||
+      (path.startsWith("/var/") && receipt[1] === "/private" + path))
+  )
+}
+
 /** A missing error is not evidence of success; preserve explicit failures. */
 export function resolveToolSpanOutcome(
   span: Pick<OTelSpan, "attributes" | "status">,
@@ -256,7 +324,9 @@ export function resolveToolSpanOutcome(
     return "error"
   return exitCode === 0 ||
     outcome === "ok" ||
-    (!requireExitForSuccess && ["1", "OK", "STATUS_CODE_OK"].includes(code))
+    (!requireExitForSuccess &&
+      (["1", "OK", "STATUS_CODE_OK"].includes(code) ||
+        completedFileRead(span.attributes ?? {}, output)))
     ? "ok"
     : "unknown"
 }

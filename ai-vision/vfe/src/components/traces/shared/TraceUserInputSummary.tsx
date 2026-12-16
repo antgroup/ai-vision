@@ -33,6 +33,16 @@ import { TraceOverviewExcerpt } from "@/components/traces-otel/TraceOverviewExce
 import { PrivacyMarkedText } from "@/labs/privacy/PrivacyMarkedText"
 import { hasPrivacyMarker } from "@/labs/privacy/privacyMarkers"
 
+function compactUserText(text: string) {
+  const context =
+    /^<environment_context>\s*<cwd>[^<]*<\/cwd>\s*<shell>[^<]*<\/shell>[\s\S]*?<\/environment_context>\s*\n/.exec(
+      text
+    )
+  if (!context) return text
+  const request = text.slice(context[0].length).trimStart()
+  return request ? `… ${request}` : text
+}
+
 function userInputCodeParts(content: unknown) {
   if (!Array.isArray(content)) return null
   const parts = traceCodeTextParts(content.map(traceRecordedTextPart)).flatMap(
@@ -424,11 +434,18 @@ export function TraceUserInput({
                 <TraceDocumentPreviews value={selectedMessage.content} />
                 {compactCodeParts ? (
                   compactCodeParts.map(({ start, value }) => (
-                    <TraceOverviewExcerpt key={start} value={value} />
+                    <TraceOverviewExcerpt
+                      key={start}
+                      value={start === 0 ? compactUserText(value) : value}
+                    />
                   ))
                 ) : (
                   <TraceOverviewExcerpt
-                    value={selectedMessage.text ?? selectedMessage.content}
+                    value={
+                      selectedMessage.text === null
+                        ? selectedMessage.content
+                        : compactUserText(selectedMessage.text)
+                    }
                   />
                 )}
               </div>

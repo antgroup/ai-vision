@@ -56,6 +56,7 @@ import type {
   NativeTraceListItem,
   NativeSessionListItem,
   NativeTraceListResponse,
+  NativeTraceContentMatch,
 } from "@/components/traces-otel/types"
 import {
   getSessionListUsageSummary,
@@ -74,6 +75,8 @@ import {
   extractMessageContent,
   isVisibleTraceTag,
   parseTags,
+  isCodexEntry,
+  isGenericAgentEntry,
 } from "@/components/traces-otel/format"
 import { NativeTraceDetail } from "@/components/traces-otel/NativeTraceDetail"
 import { NativeSessionDetailPanel } from "@/components/traces-otel/NativeSessionDetailPanel"
@@ -94,13 +97,16 @@ type ContentSearchErrorKind = "configuration" | "request"
 const TRACE_TEXT_SEARCH_NOT_CONFIGURED_CODE = 3034
 
 function hasTraceOnlyFilters(filters: TraceListFilters) {
-  return filters.minSpanCount !== undefined || !!filters.scene
+  return (
+    filters.minSpanCount !== undefined || !!filters.scene || !!filters.content
+  )
 }
 
 function sessionListFilters(filters: TraceListFilters): TraceListFilters {
   const supported = { ...filters }
   delete supported.minSpanCount
   delete supported.scene
+  delete supported.content
   if (supported.thresholdInputs) {
     supported.thresholdInputs = { ...supported.thresholdInputs }
     delete supported.thresholdInputs.minSpanCount
@@ -144,6 +150,12 @@ import {
 } from "@/agents/traces/sofaTraceTime"
 import type { TraceListFilters, TraceFacets } from "@/agents/types/langfuse"
 import { TraceListFilters as TraceListFiltersBar } from "@/agents/traces/TraceListFilters"
+import { TraceContentMarker } from "@/components/traces/shared/TraceContentMarker"
+import {
+  useTraceContentMarkerLabels,
+  type MarkerLabels,
+} from "@/components/traces/shared/traceContentIcons"
+import { traceContentQuery } from "@/agents/traces/traceContentFilter"
 import {
   restoreTraceListThresholdInputs,
   traceListThresholdErrors,
@@ -152,6 +164,7 @@ import { useDetailNavigation } from "@/agents/traces/useDetailNavigation"
 import {
   isTraceBusyError,
   isTraceCapacityError,
+  isTraceContentInspectionLimit,
   isTracePreparationError,
   isTracePreparationFailed,
   isTracePreparationRangeError,
@@ -203,6 +216,13 @@ function nativeListNotice(
   }
   if (isTracePreparationError(error) || error instanceof CancelledError)
     return { kind: "stopped", label: "traceLabels.listPreparationDelayed" }
+  if (isTraceContentInspectionLimit(error))
+    return {
+      kind: "error",
+      label: "traceLabels.listContentInspectionLimit",
+      retryable: false,
+      clearContent: true,
+    }
   if (isTracePreparationFailed(error))
     return { kind: "error", label: "traceLabels.listPreparationFailed" }
   if (isTracePreparationRangeError(error))
@@ -240,6 +260,7 @@ export default function NativeTracePage({
   demoCost,
 }: NativeTracePageProps) {
   const { t } = useTranslation()
+  const markerLabels = useTraceContentMarkerLabels(t)
   const { user } = useUser()
   const queryClient = useQueryClient()
   // URL params for trace/session linking
@@ -274,6 +295,18 @@ export default function NativeTracePage({
     currentDetail?.kind === "session" ? currentDetail.id : null
   const selectedTraceId =
     currentDetail?.kind === "trace" ? currentDetail.id : null
+  const contentMatchScope = JSON.stringify([
+    spaceId,
+    user?.user_uuid,
+    agentProduct,
+    agentUuid,
+    sourceSystem,
+  ])
+  const [openedContentMatches, setOpenedContentMatches] = useState<{
+    scope: string
+    navigationKey: number
+    sources: NativeTraceContentMatch[]
+  } | null>(null)
   const sessionTimeRange =
     currentDetail?.kind === "session" ? (currentDetail.timeRange ?? null) : null
   // Span to focus inside the trace detail: seeded from the URL deep link
@@ -642,6 +675,8 @@ export default function NativeTracePage({
       listFilters.minDurationMs,
       listFilters.minSpanCount,
       listFilters.minTotalTokens,
+      listFilters.content,
+      user?.user_uuid,
       readId,
       view,
       listWindow,
@@ -683,6 +718,7 @@ export default function NativeTracePage({
   // Shared scope keeps the on-demand facet scan identical to the displayed list.
   const tracePredicates = {
     filters,
+    ...traceContentQuery(listFilters.content),
     agent_product: agentProduct || undefined,
     agent_uuid: agentUuid || undefined,
     searchType: effectiveTraceSearch.type,
@@ -962,6 +998,23 @@ export default function NativeTracePage({
   const tracesResp = (tracesError || isLoading ? undefined : data?.data) as
     | NativeTraceListResponse
     | undefined
+  const pinnedContentMatches =
+    openedContentMatches?.scope === contentMatchScope &&
+    openedContentMatches.navigationKey === currentDetail?.navigationKey
+      ? openedContentMatches
+      : null
+  const liveContentMatches =
+    selectedTraceId &&
+    tracesResp?.data.some((row) => row.trace_id === selectedTraceId)
+      ? tracesResp.meta.matchedContentSources?.[selectedTraceId]
+      : undefined
+  // An in-flight page can supply the locator directly. Once the server
+  // queues the whole window, a deep link can resolve just its Trace ID.
+  const waitForListContentMatches =
+    view === "trace" &&
+    listEnabled &&
+    traceFetchStatus !== "idle" &&
+    !isTracePreparationError(tracesFailureReason)
   const facets: TraceFacets | undefined = tracesResp?.facets ?? undefined
   const needsEnvironmentFacets =
     tracesResp?.meta.environmentFacetsComplete === false
@@ -969,6 +1022,7 @@ export default function NativeTracePage({
     !!tracesResp && tracesResp.meta.userIdentityFacetsComplete !== true
   const environmentFacetScope = JSON.stringify([
     spaceId,
+    user?.user_uuid,
     tracePredicates,
     timeSelectionKey,
   ])
@@ -1032,10 +1086,19 @@ export default function NativeTracePage({
     >()
     for (const trace of rawTraces) {
       const preview = getNativeTraceIOPreview(trace.ioPreview)
-      if (preview) map.set(trace.trace_id, preview)
+      // Older indexed root previews do not include Pilot's child-span messages.
+      if (
+        preview &&
+        !(
+          isCodexEntry(trace.name, agentProduct) &&
+          (preview.input === null || preview.output === null)
+        )
+      ) {
+        map.set(trace.trace_id, preview)
+      }
     }
     return map
-  }, [rawTraces])
+  }, [rawTraces, agentProduct])
 
   // Legacy and malformed rows still hydrate through the existing IO endpoint.
   const traceIds = useMemo(
@@ -1205,10 +1268,15 @@ export default function NativeTracePage({
             parseNanoToMs(trace.end_time_unix_nano),
             bounds
           )
-    detailNavigation.openFromList({
+    const navigationKey = detailNavigation.openFromList({
       kind: "trace",
       id: trace.trace_id,
       timeRange,
+    })
+    setOpenedContentMatches({
+      scope: contentMatchScope,
+      navigationKey,
+      sources: tracesResp?.meta.matchedContentSources?.[trace.trace_id] ?? [],
     })
     onTraceSelect?.(trace.trace_id, timeRange)
   }
@@ -1250,6 +1318,15 @@ export default function NativeTracePage({
     selectedTraceTimeRange,
     traces,
   ])
+  // A full Trace ID already inspected this window. Retrying it through
+  // the drawer's equality filter would repeat the same over-budget read.
+  const exactContentReadExceeded =
+    view === "trace" &&
+    traceCapacityExceeded &&
+    effectiveTraceSearch.type === "traceId" &&
+    effectiveTraceSearch.keyword.toLowerCase() === selectedTraceId &&
+    parseNanoToMs(detailTimeRange.from) === parseNanoToMs(fromTimestamp) &&
+    parseNanoToMs(detailTimeRange.to) === parseNanoToMs(toTimestamp)
 
   const handleSort = (field: SortField) => {
     if (sortField === field) {
@@ -1267,7 +1344,9 @@ export default function NativeTracePage({
     ["duration_ms", "traceFilters.duration"],
   ] as const
   const tokenSortCapacityExceeded =
-    traceCapacityExceeded && sortField === "total_tokens"
+    traceCapacityExceeded &&
+    sortField === "total_tokens" &&
+    !listFilters.content
 
   const columns = [
     "Timestamp",
@@ -1561,6 +1640,7 @@ export default function NativeTracePage({
                     onRetry={() => void refetchTraces()}
                     filters={listFilters}
                     nativeMetrics
+                    contentFilters
                     tokenMetrics
                     hasExternalSearch={hasExternalSearch}
                     onClearAll={clearAll}
@@ -1718,6 +1798,19 @@ export default function NativeTracePage({
                   }
                 >
                   {t("traceLabels.stopWaiting")}
+                </Button>
+              ) : notice.clearContent &&
+                view === "trace" &&
+                listFilters.content ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setListFilters({ ...listFilters, content: undefined })
+                    setPage(1)
+                  }}
+                >
+                  {t("traceContentFilter.clear")}
                 </Button>
               ) : notice.retryable !== false ? (
                 <Button
@@ -1895,7 +1988,13 @@ export default function NativeTracePage({
                     className="size-6 text-muted-foreground"
                     aria-hidden="true"
                   />
-                  <p className="text-sm">{t("traceSearch.emptyRangeTitle")}</p>
+                  <p className="text-sm">
+                    {t(
+                      listFilters.content
+                        ? "traceContentFilter.empty"
+                        : "traceSearch.emptyRangeTitle"
+                    )}
+                  </p>
                   <p className="max-w-xl text-sm text-muted-foreground">
                     {t("traceSearch.emptyRangeDescription")}
                   </p>
@@ -1991,6 +2090,8 @@ export default function NativeTracePage({
                           <TraceRow
                             key={traceId}
                             trace={trace}
+                            markerLabels={markerLabels}
+                            agentProduct={agentProduct}
                             onOpenSession={
                               showSessionColumn
                                 ? (sessionId) =>
@@ -2248,6 +2349,15 @@ export default function NativeTracePage({
             : undefined
         }
         traceId={selectedTraceId}
+        listContentMatches={pinnedContentMatches?.sources ?? liveContentMatches}
+        recoverContentMatches={
+          !!selectedTraceId &&
+          selectedTraceId === selectedTraceIdProp &&
+          !exactContentReadExceeded &&
+          !pinnedContentMatches
+        }
+        waitForListContentMatches={waitForListContentMatches}
+        hideMediaContentMatches={desensitized}
         focusSpanId={focusSpanId}
         agentProduct={agentProduct}
         sourceSystem={sourceSystem}
@@ -2378,6 +2488,8 @@ export default function NativeTracePage({
 
 function TraceRow({
   trace,
+  markerLabels,
+  agentProduct,
   sortField,
   isSelected,
   onClick,
@@ -2389,6 +2501,8 @@ function TraceRow({
   diagnosisSelection,
 }: {
   trace: NativeTraceListItem
+  markerLabels: MarkerLabels
+  agentProduct?: string
   sortField: SortField
   isSelected: boolean
   onClick: () => void
@@ -2471,12 +2585,24 @@ function TraceRow({
               isError ? "text-destructive" : "text-foreground"
             )}
           >
-            {trace.name || traceId?.slice(0, 16) || "-"}
+            {agentProduct && traceId && isGenericAgentEntry(trace.name)
+              ? t("traceLabels.agentTask", {
+                  agent: agentProduct,
+                  id: traceId.slice(0, 8),
+                })
+              : trace.name || traceId?.slice(0, 16) || "-"}
           </span>
           {isError && (
             <span className="shrink-0 rounded bg-destructive/10 px-1 text-xs font-medium text-destructive">
               {t("traceLabels.error")}
             </span>
+          )}
+          {!desensitized && !!trace.matchedContentTypes?.length && (
+            <TraceContentMarker
+              types={trace.matchedContentTypes}
+              labels={markerLabels}
+              showDetails
+            />
           )}
         </div>
         {(sortField === "total_tokens" || sortField === "duration_ms") && (

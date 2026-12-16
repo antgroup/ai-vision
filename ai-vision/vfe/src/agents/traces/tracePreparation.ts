@@ -1,7 +1,9 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query"
 import { ApiBusinessError } from "@/lib/api"
 
-export function isTraceCapacityError(error: unknown): boolean {
+export function isTraceCapacityError(
+  error: unknown
+): error is ApiBusinessError {
   return error instanceof ApiBusinessError && Number(error.code) === 3036
 }
 
@@ -15,8 +17,24 @@ export function isTracePreparationError(
   return error instanceof ApiBusinessError && Number(error.code) === 3039
 }
 
-export function isTracePreparationFailed(error: unknown): boolean {
+export function isTracePreparationFailed(
+  error: unknown
+): error is ApiBusinessError {
   return error instanceof ApiBusinessError && Number(error.code) === 3040
+}
+
+// An exact ID is inspected synchronously (3036). A prepared window reports
+// the same limit as a failed job (3040). Both codes also have other causes.
+export function isTraceContentInspectionLimit(error: unknown): boolean {
+  if (!isTraceCapacityError(error) && !isTracePreparationFailed(error))
+    return false
+  const { data } = error
+  return (
+    data !== null &&
+    typeof data === "object" &&
+    "reason" in data &&
+    data.reason === "content_inspection_limit"
+  )
 }
 
 export function isTracePreparationRangeError(error: unknown): boolean {

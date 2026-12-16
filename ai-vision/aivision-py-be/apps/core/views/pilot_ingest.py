@@ -1,0 +1,611 @@
+import hashlib
+import json
+import logging
+import math
+import re
+import time
+from collections import Counter, defaultdict
+
+import requests
+from django.conf import settings
+from django.http import JsonResponse
+from google.protobuf.message import DecodeError
+from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
+    ExportLogsServiceRequest,
+    ExportLogsServiceResponse,
+)
+from rest_framework.permissions import AllowAny
+from rest_framework.views import APIView
+
+from apps.core.services.agent_installation import active_ingest_agents
+from apps.core.services.ingest_token import IngestTokenError, build_ingest_token
+from apps.core.services.key_cache import key_cache
+from apps.core.services.signoz_integration import current_ingest_org_id
+from apps.core.trace_query.semantics.pilot import PilotTool, pilot_tool_fields
+from apps.core.trace_query.semantics.usage import STANDARD
+from apps.core.views.langfuse_ingest import (
+    _PILOT_APP_ALIASES,
+    _PILOT_APP_ID,
+    _PILOT_HEADER_PREFIX,
+    _lookup_basic_space_key,
+    _upstream_endpoint,
+    native_agent_product_filter,
+    pilot_project_route,
+)
+
+logger = logging.getLogger(__name__)
+
+_REQUESTS = {"llm.request", "gen_ai.model.request"}
+_RESPONSES = {"llm.response", "gen_ai.model.response"}
+_TOOL_RESULTS = {"tool.result", "gen_ai.tool.result"}
+_CALL_ID_FIELDS = ("gen_ai.request.id", "gen_ai.step.id", "opencode.message.id")
+_FORWARD_MAX_RECORDS = 100
+_FORWARD_MAX_BYTES = 8 * 1024 * 1024
+_FORWARD_TIMEOUT_SECONDS = 3
+_FORWARD_BUDGET_SECONDS = 8
+_OPENCODE_BUILTIN_TOOLS = {
+    "apply_patch",
+    "bash",
+    "edit",
+    "glob",
+    "grep",
+    "list",
+    "read",
+    "task",
+    "todowrite",
+    "webfetch",
+    "write",
+}
+_EVENT_NAMES = {"agent.input": "user_prompt", "tool.approve": "tool_decision"}
+_TEXT_FIELDS = {
+    "gen_ai.session.id": "session.id",
+    "gen_ai.turn.id": "gen_ai.turn.id",
+    "gen_ai.step.id": "gen_ai.step.id",
+    "gen_ai.request.id": "gen_ai.request.id",
+    "gen_ai.request.model": "model",
+    "gen_ai.provider.name": "provider",
+    "gen_ai.tool.name": "tool_name",
+    "gen_ai.tool.call.id": "gen_ai.tool.call.id",
+    "mcp.server_id": "mcp.server_id",
+    "mcp.tool_name": "mcp.tool_name",
+    "error.type": "error.type",
+    "error.message": "error.message",
+}
+_USAGE_FIELDS = {
+    "gen_ai.usage.input_tokens": ("input_tokens", "input_token_count"),
+    "gen_ai.usage.output_tokens": ("output_tokens", "output_token_count"),
+    "gen_ai.usage.cache_read.input_tokens": ("cache_read_tokens", "cached_token_count"),
+    "gen_ai.usage.cache_creation.input_tokens": ("cache_creation_tokens", None),
+    "gen_ai.usage.reasoning_tokens": (
+        "agentic.usage.reasoning_tokens",
+        "reasoning_token_count",
+    ),
+}
+_USAGE_ALIASES = {names[0]: names for names in STANDARD.values()}
+
+
+def _json(value):
+    return json.dumps(value, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+
+
+def _uint(value, bits=63):
+    if (
+        isinstance(value, str)
+        and len(value) <= 20
+        and value.isascii()
+        and value.isdigit()
+    ):
+        value = int(value)
+    if type(value) is int and 0 <= value < (1 << bits):
+        return value
+    return None
+
+
+def _hex_id(value, size):
+    if isinstance(value, str) and re.fullmatch(rf"[0-9a-fA-F]{{{size * 2}}}", value):
+        decoded = bytes.fromhex(value)
+        if any(decoded):
+            return decoded
+    return b""
+
+
+def _attributes(target, values):
+    for key, value in values.items():
+        if isinstance(value, str) and value:
+            target.add(key=key).value.string_value = value
+        elif type(value) is int:
+            target.add(key=key).value.int_value = value
+        elif type(value) is float and math.isfinite(value):
+            target.add(key=key).value.double_value = value
+
+
+def _model_call_attributes(entries, app):
+    """Match from strongest to weakest identity within a session and turn."""
+    calls_by_identity = defaultdict(dict)
+    for entry in entries:
+        event = entry["event.name"]
+        if event not in _REQUESTS and event not in _RESPONSES:
+            continue
+        session = entry.get("gen_ai.session.id")
+        turn = entry.get("gen_ai.turn.id") or entry.get("trace_id")
+        if not session or not turn:
+            continue
+        identity = (
+            entry["event.id"],
+            entry["time_unix_nano"],
+            entry.get("http.response.status_code"),
+        )
+        for field in _CALL_ID_FIELDS:
+            if value := entry.get(field):
+                calls_by_identity[field, session, turn, value][identity] = entry
+
+    matches = {}
+    paired = set()
+    for index, field in enumerate(_CALL_ID_FIELDS):
+        for key, candidates in calls_by_identity.items():
+            if key[0] != field or len(candidates) != 2:
+                continue
+            pair = list(candidates.values())
+            if pair[0]["event.name"] in _RESPONSES:
+                pair.reverse()
+            start, end = pair
+            if (
+                start["event.name"] not in _REQUESTS
+                or end["event.name"] not in _RESPONSES
+            ):
+                continue
+            if start["event.id"] in paired or end["event.id"] in paired:
+                continue
+            # A weaker shared ID must not override a conflict in stronger IDs.
+            if any(
+                start.get(stronger)
+                and end.get(stronger)
+                and start[stronger] != end[stronger]
+                for stronger in _CALL_ID_FIELDS[:index]
+            ):
+                continue
+            started_at = int(start["time_unix_nano"])
+            ended_at = int(end["time_unix_nano"])
+            if ended_at <= started_at:
+                continue
+            fields = {
+                "duration_ms": (ended_at - started_at) / 1_000_000,
+                "pilot.operation.started_at_unix_nano": str(started_at),
+                "pilot.operation.ended_at_unix_nano": str(ended_at),
+            }
+            status = _uint(end.get("http.response.status_code"))
+            if status is not None and 100 <= status <= 599:
+                fields["http.response.status_code"] = status
+            matches[(start if app == "codex" else end)["event.id"]] = fields
+            paired.update((start["event.id"], end["event.id"]))
+    return matches
+
+
+def _turn_call_attributes(entries):
+    """Attach an elapsed interval to the closing event, never to a model/tool duration."""
+    boundaries = defaultdict(lambda: (set(), set()))
+    for entry in entries:
+        session, turn = entry.get("gen_ai.session.id"), entry.get("gen_ai.turn.id")
+        if not session or not turn:
+            continue
+        is_start = entry.get("gen_ai.turn.start") == "true"
+        is_end = entry.get("gen_ai.turn.end") == "true"
+        if not is_start and not is_end:
+            continue
+        starts, ends = boundaries[session, turn]
+        if is_start:
+            starts.add(entry["time_unix_nano"])
+        if is_end:
+            ends.add((entry["event.id"], entry["time_unix_nano"]))
+    intervals = {}
+    for starts, ends in boundaries.values():
+        if len(starts) != 1 or len(ends) != 1:
+            continue
+        start = int(next(iter(starts)))
+        event_id, end_text = next(iter(ends))
+        end = int(end_text)
+        if end > start:
+            intervals[event_id] = {
+                "pilot.turn.started_at_unix_nano": str(start),
+                "pilot.turn.ended_at_unix_nano": str(end),
+                "pilot.turn.elapsed_ms": (end - start) / 1_000_000,
+            }
+    return intervals
+
+
+def _tool_call_attributes(entries, *, project=None):
+    results = [entry for entry in entries if entry["event.name"] in _TOOL_RESULTS]
+    if not results:
+        return {}
+    counts = Counter(entry["event.id"] for entry in entries)
+    tools = []
+    for entry in results:
+        end = int(entry["time_unix_nano"])
+        duration = _uint(entry.get("gen_ai.tool.call.duration"))
+        start = end - (duration or 0) * 1_000_000
+        tools.append(PilotTool(entry, _hex_id(entry.get("trace_id"), 16), start, end))
+    return {
+        entry["event.id"]: fields
+        for entry, fields in zip(results, pilot_tool_fields(tools, project=project), strict=True)
+        if counts[entry["event.id"]] == 1
+    }
+
+
+def _log_record(
+    records, entry, *, agent_id, product_filter, app, topic, call_attributes
+):
+    codex = app == "codex"
+    event = "pilot.raw" if topic else entry["event.name"]
+    name = event if topic else _EVENT_NAMES.get(event, f"pilot.{event}")
+    raw = _json(entry)
+    seed = (
+        [str(agent_id), "topic", raw]
+        if topic
+        else [str(agent_id), "event", entry["event.id"]]
+    )
+    fields = {
+        "pilot.raw_event": raw,
+        "pilot.event.name": event,
+        "log.record.uid": hashlib.sha256(_json(seed).encode()).hexdigest(),
+        "product": product_filter,
+    }
+    if topic:
+        fields["pilot.topic"] = topic
+    else:
+        for source, target in _TEXT_FIELDS.items():
+            fields[target] = entry.get(source)
+        fields["event.id"] = entry["event.id"]
+        for boundary in ("gen_ai.turn.start", "gen_ai.turn.end"):
+            if entry.get(boundary) == "true":
+                fields[boundary] = "true"
+        fields.update(call_attributes.get(entry["event.id"], {}))
+        if event in _REQUESTS or event in _RESPONSES:
+            status = _uint(entry.get("http.response.status_code"))
+            if (
+                "http.response.status_code" not in fields
+                and status is not None
+                and 100 <= status <= 599
+            ):
+                fields["http.response.status_code"] = status
+            if event in (_REQUESTS if codex else _RESPONSES):
+                fields["pilot.duration_state"] = (
+                    "measured" if "duration_ms" in fields else "unknown"
+                )
+        if event in _REQUESTS and codex:
+            name = "api_request"
+        elif event in _RESPONSES:
+            if codex:
+                name = "sse_event"
+                fields["event.kind"] = (
+                    "response.failed"
+                    if entry.get("error.type")
+                    else "response.completed"
+                )
+            else:
+                # Common dashboards filter their model and usage panels to
+                # api_request rows. The response is the single counted call;
+                # its matching request remains available as a separate event.
+                name = "api_request"
+            fields["model"] = entry.get("gen_ai.response.model") or fields["model"]
+            for source, names in _USAGE_FIELDS.items():
+                aliases = _USAGE_ALIASES.get(source, (source,))
+                count = _uint(next((entry[key] for key in aliases if key in entry), None))
+                if count is not None:
+                    fields[source] = count
+                    fields[names[1] if codex and names[1] else names[0]] = count
+            if app == "claude-code" and "input_tokens" in fields:
+                # Claude's existing dashboard adds cache usage to its legacy
+                # input_tokens field. Pilot's canonical input already includes it.
+                cached = fields.get("cache_read_tokens", 0) + fields.get(
+                    "cache_creation_tokens", 0
+                )
+                if cached <= fields["input_tokens"]:
+                    fields["input_tokens"] -= cached
+        elif event in _TOOL_RESULTS:
+            name = "tool_result"
+            duration = _uint(entry.get("gen_ai.tool.call.duration"))
+            fields["duration_ms"] = duration
+            fields["pilot.duration_state"] = (
+                "measured" if duration is not None else "unknown"
+            )
+            ended_at = int(entry["time_unix_nano"])
+            if duration is not None and duration * 1_000_000 <= ended_at:
+                fields["pilot.operation.started_at_unix_nano"] = str(
+                    ended_at - duration * 1_000_000
+                )
+                fields["pilot.operation.ended_at_unix_nano"] = str(ended_at)
+            tool_type = (
+                fields.get("agentic.tool.type")
+                or entry.get("agentic.tool.type")
+                or entry.get("gen_ai.tool.type")
+                or ""
+            ).strip().lower()
+            tool_name = fields.get("tool_name") or ""
+            if not tool_type or tool_type == "unknown":
+                if tool_name.startswith("mcp__") or (
+                    fields.get("mcp.server_id") and fields.get("mcp.tool_name")
+                ):
+                    tool_type = "mcp"
+                elif app == "opencode" and tool_name in _OPENCODE_BUILTIN_TOOLS:
+                    tool_type = "builtin"
+            if tool_type == "built-in":
+                tool_type = "builtin"
+            fields["agentic.tool.type"] = tool_type or "unknown"
+        if event == "tool.approve" and entry.get("gen_ai.guardrail.action") in (
+            "allow",
+            "block",
+        ):
+            fields["decision"] = entry["gen_ai.guardrail.action"]
+        if codex and name in {
+            "api_request",
+            "sse_event",
+            "tool_result",
+            "tool_decision",
+            "user_prompt",
+        }:
+            name = f"codex.{name}"
+    fields["event.name"] = name
+
+    record = records.add()
+    record.time_unix_nano = _uint(entry.get("time_unix_nano"), 64) or 0
+    observed = _uint(entry.get("observed_time_unix_nano"), 64)
+    record.observed_time_unix_nano = observed or (time.time_ns() if topic else 0)
+    record.trace_id = _hex_id(entry.get("trace_id"), 16)
+    record.span_id = _hex_id(entry.get("span_id"), 8)
+    record.body.string_value = name
+    _attributes(record.attributes, fields)
+
+
+def _export_batch(entries, *, agent_id, product_filter, app, topic, call_attributes):
+    request = ExportLogsServiceRequest()
+    # One resource per distinct host/service combination; the gateway stamps
+    # organization and user independently of Pilot's original identity fields.
+    scopes = {}
+    for entry in entries:
+        dimensions = tuple(
+            entry.get(key) if isinstance(entry.get(key), str) else ""
+            for key in (
+                "service.name",
+                "host.name",
+                "host.ip",
+                "gen_ai.agent.name",
+                "gen_ai.agent.id",
+            )
+        )
+        if dimensions not in scopes:
+            service, host, ip, agent_name, agent_instance = dimensions
+            resource = request.resource_logs.add()
+            _attributes(
+                resource.resource.attributes,
+                {
+                    "service.name": service or f"loongsuite-pilot-{app}",
+                    "ant.agent.product": product_filter,
+                    "host.name": host,
+                    "host.ip": ip,
+                    "gen_ai.agent.name": agent_name,
+                    "gen_ai.agent.id": agent_instance,
+                },
+            )
+            scopes[dimensions] = resource.scope_logs.add()
+            scopes[dimensions].scope.name = "loongsuite-pilot.http"
+        _log_record(
+            scopes[dimensions].log_records,
+            entry,
+            agent_id=agent_id,
+            product_filter=product_filter,
+            app=app,
+            topic=topic,
+            call_attributes=call_attributes,
+        )
+    return request
+
+
+def _parse_batch(request):
+    if request.content_type != "application/json":
+        raise ValueError("expected Pilot HTTP JSON")
+    if request.headers.get("Content-Encoding", "identity").lower() != "identity":
+        raise ValueError("unsupported content encoding")
+    length = request.META.get("CONTENT_LENGTH", "")
+    limit = settings.AIVISION_OTLP_MEDIA_REQUEST_MAX_BYTES
+    if not length.isdecimal() or len(length) > 12 or int(length) > limit:
+        raise OverflowError("Pilot request exceeds ingestion limit")
+    body = request.stream.read(int(length))
+    if len(body) != int(length):
+        raise ValueError("incomplete Pilot request")
+    payload = json.loads(body)
+    if not isinstance(payload, dict):
+        raise ValueError("expected a Pilot HTTP object")
+    # Reject non-JSON numbers and unpaired surrogates before building protobufs.
+    json.dumps(payload, ensure_ascii=False, allow_nan=False).encode()
+    topic = payload.get("topic")
+    if "entries" not in payload and isinstance(topic, str) and 0 < len(topic) <= 255:
+        return [payload], topic
+    entries = payload.get("entries")
+    if set(payload) != {"entries"} or not isinstance(entries, list) or not entries:
+        raise ValueError("expected a nonempty Pilot entries array")
+    for entry in entries:
+        if not isinstance(entry, dict) or any(
+            not isinstance(value, str) for value in entry.values()
+        ):
+            raise ValueError("expected string-valued Pilot event fields")
+        if not all(
+            0 < len(entry.get(key, "")) <= 255 for key in ("event.id", "event.name")
+        ):
+            raise ValueError("Pilot event identity is missing or too long")
+        if not _uint(entry.get("time_unix_nano"), 64):
+            raise ValueError("invalid Pilot event timestamp")
+    return entries, None
+
+
+def _chunks(entries, **kwargs):
+    payload = _export_batch(entries, **kwargs)
+    if payload.ByteSize() <= _FORWARD_MAX_BYTES or len(entries) == 1:
+        yield len(entries), payload
+    else:
+        middle = len(entries) // 2
+        yield from _chunks(entries[:middle], **kwargs)
+        yield from _chunks(entries[middle:], **kwargs)
+
+
+def _forward_logs(endpoint, token, payload, deadline):
+    body = payload.SerializeToString()
+    for _ in range(2):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            response = requests.post(
+                endpoint,
+                data=body,
+                timeout=min(_FORWARD_TIMEOUT_SECONDS, remaining),
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/x-protobuf",
+                },
+                allow_redirects=False,
+            )
+            if 200 <= response.status_code < 300:
+                receipt = ExportLogsServiceResponse.FromString(response.content)
+                return (
+                    "collector_rejected_records"
+                    if receipt.partial_success.rejected_log_records
+                    else None
+                )
+            if response.status_code not in {429, 500, 502, 503, 504}:
+                break
+        except (requests.RequestException, DecodeError):
+            continue
+    return "upstream_unavailable"
+
+
+class PilotHttpIngestView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        route_headers = [
+            name.lower().removeprefix(_PILOT_HEADER_PREFIX)
+            for name in request.headers
+            if name.lower().startswith(_PILOT_HEADER_PREFIX)
+        ]
+        if not route_headers or request.headers.get("Authorization"):
+            return JsonResponse(
+                {"message": "Pilot project route credentials required"}, status=401
+            )
+        try:
+            entries, topic = _parse_batch(request)
+        except OverflowError as exc:
+            return JsonResponse({"message": str(exc)}, status=413)
+        except (ValueError, RecursionError):
+            return JsonResponse({"message": "invalid Pilot HTTP payload"}, status=400)
+
+        groups = defaultdict(list)
+        rejected = Counter()
+        for entry in entries:
+            app = entry.get("gen_ai.agent.type") or entry.get("agent.type")
+            if not app and topic and len(route_headers) == 1:
+                app = route_headers[0]
+            if (
+                not isinstance(app, str)
+                or len(app) > 80
+                or not _PILOT_APP_ID.fullmatch(app)
+            ):
+                rejected["", "invalid_application"] += 1
+                continue
+            groups[_PILOT_APP_ALIASES.get(app, app)].append(entry)
+
+        endpoint = _upstream_endpoint("logs")
+        if not endpoint:
+            return JsonResponse(
+                {"message": "OTLP ingest endpoint is not configured"}, status=503
+            )
+
+        authenticated = False
+        accepted = 0
+        retryable = 0
+        deadline = time.monotonic() + _FORWARD_BUDGET_SECONDS
+        for app, group in groups.items():
+            route_app, authorization = pilot_project_route(request.headers, app)
+            if not authorization:
+                rejected[app, "missing_route"] += len(group)
+                continue
+            agent_uuid, space_key = _lookup_basic_space_key(authorization)
+            if space_key is None:
+                rejected[app, "invalid_credential"] += len(group)
+                continue
+            authenticated = True
+            agent = (
+                active_ingest_agents(space_key.space).filter(uuid=agent_uuid).first()
+            )
+            if agent is None or not space_key.permits_ingest_agent(agent):
+                rejected[app, "inactive_or_unauthorized_project"] += len(group)
+                continue
+            guide = agent.agent_type.config_guide
+            pilot = guide.get("pilot") if isinstance(guide, dict) else None
+            if not isinstance(pilot, dict) or pilot.get("agent_id") != route_app:
+                rejected[app, "application_mismatch"] += len(group)
+                continue
+            product_filter = native_agent_product_filter(agent)
+            if not product_filter:
+                retryable += len(group)
+                continue
+            try:
+                token, _ = build_ingest_token(
+                    space_uuid=space_key.space.uuid,
+                    org_id=current_ingest_org_id(),
+                    subject_id=agent.observation_subject_binding.subject_id,
+                    key_id=space_key.key_alias or str(space_key.id),
+                    agent_uuid=agent.uuid,
+                    agent_product=agent.agent_product,
+                    ttl_seconds=settings.AIVISION_INGEST_TOKEN_TTL_SECONDS,
+                )
+            except IngestTokenError:
+                logger.exception("Failed to mint Pilot HTTP ingest token")
+                retryable += len(group)
+                continue
+            key_cache.mark_space_key_used(space_key.id)
+            call_attributes = {}
+            if not topic:
+                call_attributes = _model_call_attributes(group, app)
+                call_attributes.update(_tool_call_attributes(group, project=(agent.space_id, str(agent.uuid))))
+                for event_id, fields in _turn_call_attributes(group).items():
+                    call_attributes.setdefault(event_id, {}).update(fields)
+            for offset in range(0, len(group), _FORWARD_MAX_RECORDS):
+                if time.monotonic() >= deadline:
+                    retryable += len(group) - offset
+                    break
+                for count, payload in _chunks(
+                    group[offset : offset + _FORWARD_MAX_RECORDS],
+                    agent_id=agent.uuid,
+                    product_filter=product_filter,
+                    app=app,
+                    topic=topic,
+                    call_attributes=call_attributes,
+                ):
+                    if payload.ByteSize() > _FORWARD_MAX_BYTES:
+                        rejected[app, "event_too_large"] += count
+                    else:
+                        outcome = _forward_logs(endpoint, token, payload, deadline)
+                        if outcome is None:
+                            accepted += count
+                        else:
+                            retryable += count
+
+        if not authenticated:
+            return JsonResponse(
+                {"message": "invalid Pilot project credential"}, status=401
+            )
+        receipt = {"accepted": accepted}
+        if rejected:
+            receipt["rejected"] = [
+                {"app": app, "reason": reason, "count": count}
+                for (app, reason), count in rejected.items()
+            ]
+            logger.warning(
+                "Pilot HTTP rejected route or events: %s", receipt["rejected"]
+            )
+        if retryable:
+            receipt["retryable"] = retryable
+            logger.warning("Pilot HTTP collector did not confirm %s records", retryable)
+            return JsonResponse(receipt, status=503, headers={"Retry-After": "5"})
+        return JsonResponse(receipt)

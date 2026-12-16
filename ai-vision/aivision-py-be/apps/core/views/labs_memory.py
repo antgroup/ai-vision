@@ -180,11 +180,13 @@ def _memory_evidence(
     if result_text.startswith(("{", "[")):
         try:
             parsed = json.loads(result_text)
-        except ValueError:
+        except (ValueError, RecursionError):
             parsed = None
     if isinstance(parsed, dict):
         if parsed.get("isError") is True:
             return None
+        if set(parsed) == {"result"} and isinstance(parsed["result"], (dict, str)):
+            return _memory_evidence(parsed["result"], category, depth + 1)
         structured = parsed.get("structuredContent")
         if isinstance(structured, dict):
             evidence = _memory_evidence(structured, category, depth + 1)
@@ -814,6 +816,9 @@ def _scan_memory_window(
                 default=None,
             ),
             "calls": sum(server["stats"]["calls"] for server in serialized_servers),
+            "operationCalls": sum(call["category"] in ("search", "write", "list", "read") for call in calls),
+            "managementCalls": sum(call["category"] == "manage" for call in calls),
+            "otherCalls": sum(call["category"] not in ("search", "write", "list", "read", "manage") for call in calls),
             **call_status_stats(call["status"] for call in calls),
             "searchCalls": all_search_calls,
             "searchResultCalls": all_search_result_calls,

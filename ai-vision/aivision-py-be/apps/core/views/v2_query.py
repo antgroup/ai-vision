@@ -727,6 +727,8 @@ class AgentDashboardQueryView(APIView):
         headers = {"Content-Type": "application/json", **_get_trace_id_header()}
         if access_token:
             headers["SIGNOZ-API-KEY"] = access_token
+        if query_key.endswith(".overview.event_stream"):
+            params = {"limit": 1000, **(params or {})}
         body = {
             "queryKey": query_key,
             "scope": scope,

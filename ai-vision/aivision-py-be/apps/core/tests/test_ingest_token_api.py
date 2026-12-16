@@ -140,3 +140,18 @@ class IngestTokenAPITests(SpaceKeyTestCase):
             **headers,
         )
         self.assertEqual(excessive.status_code, 422)
+
+    def test_project_key_cannot_mint_for_another_agent_in_its_own_space(self):
+        other = create_test_agent(
+            space=self.space, agent_product="OpenCode", observation_subject_binding=self.binding,
+        )
+        self.space_key.onboarding_agent = self.agent
+        self.space_key.save(update_fields=["onboarding_agent"])
+        for agent, status in ((self.agent, 200), (other, 404)):
+            response = self.client.post(
+                "/openapi/v1/ingest-tokens",
+                {"agent_uuid": agent.uuid},
+                format="json",
+                HTTP_AUTHORIZATION=f"Bearer {self.raw_key}",
+            )
+            self.assertEqual(response.status_code, status)

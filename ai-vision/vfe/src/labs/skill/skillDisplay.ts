@@ -10,8 +10,8 @@ import { ARGUMENT_KEYS } from "@/labs/mcp/mcpDisplay"
 
 const HERMES_RELAY_SKILL_VIEW = "hermes_relay_skill_view"
 // The direct skill_relations handler accepts at most 24 IDs per request.
-export const HERMES_SKILL_RELATION_BATCH_SIZE = 24
-const MAX_HERMES_SKILL_RELATION_BATCHES = 4
+export const SKILL_RELATION_BATCH_SIZE = 24
+const MAX_SKILL_RELATIONS = SKILL_RELATION_BATCH_SIZE * 4
 
 export interface SkillSpanInfo {
   name: string | null
@@ -30,11 +30,23 @@ export interface SkillSpanInfo {
 const SKILL_MD_PATH =
   /(?:^|\/)(skills\/(?:\.system\/)?([A-Za-z0-9._-]+)\/SKILL\.md)$(?![\s\S])/
 
-type SkillEntryMatch = { name: string; path: string; conditional?: boolean }
+type SkillEntryMatch = {
+  name: string
+  path: string
+  directory: string
+  conditional?: boolean
+}
 
 function matchSkillEntryPath(value: string): SkillEntryMatch | null {
-  const match = SKILL_MD_PATH.exec(value.replace(/\\\//g, "/"))
-  return match ? { name: match[2], path: match[1] } : null
+  const normalized = value.replace(/\\\//g, "/").replace(/\\/g, "/")
+  const match = SKILL_MD_PATH.exec(normalized)
+  return match
+    ? {
+        name: match[2],
+        path: match[1],
+        directory: normalized.slice(0, -"SKILL.md".length),
+      }
+    : null
 }
 // head/tail count options: -n N / -c N / --lines N / --bytes N split, and
 // -20 / -n20 / -c20 / --lines=20 / --bytes=20 attached to the count.
@@ -95,6 +107,10 @@ const SKILL_READER_PROGRAMS = new Set([
 ])
 const SKILL_WRAPPER_PROGRAMS = new Set(["sh", "bash", "zsh", "dash", "ksh"])
 const SKILL_PATH_READER_TOOLS = new Set(["read", "read_file", "readfile"])
+// Tools whose only job is loading a Skill by name: harnesses without a native
+// Skill report call one of these with the Skill name as the `name` argument.
+const SKILL_LOADER_TOOL_NAMES = new Set(["skill", "load_skill", "read_skill"])
+const SKILL_LOADER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/
 // Tool names that maintain a SKILL.md rather than use the skill: a write
 // shape never derives usage even when the path matches.
 const SKILL_WRITER_TOOL_NAMES = new Set([
@@ -338,14 +354,29 @@ function shellSkillEntry(text: string, depth = 0): SkillEntryMatch | null {
   return possible
 }
 
+function argumentString(value: unknown): unknown {
+  if (
+    typeof value !== "string" ||
+    !value.startsWith('"') ||
+    !value.endsWith('"')
+  )
+    return value
+  try {
+    return JSON.parse(value)
+  } catch {
+    return null
+  }
+}
+
 function filePathArgument(payload: unknown): string | null {
   if (!payload || typeof payload !== "object" || Array.isArray(payload))
     return null
-  const { path, file_path, filePath } = payload as Record<string, unknown>
+  const { path, file_path, filePath, Path } = payload as Record<string, unknown>
   return (
-    [path, file_path, filePath].find(
-      (value): value is string => typeof value === "string" && !!value
-    ) ?? null
+    [path, file_path, filePath, Path]
+      .map(argumentString)
+      .find((value): value is string => typeof value === "string" && !!value) ??
+    null
   )
 }
 
@@ -543,6 +574,7 @@ function shellCommand(
   const fields = payload as Record<string, unknown>
   if ("command" in fields || "cmd" in fields)
     return fields.command ?? fields.cmd ?? null
+  if ("CommandLine" in fields) return argumentString(fields.CommandLine)
   return null
 }
 
@@ -734,6 +766,19 @@ export function resolveSkillSpanInfo(
   return name ? { name, id: null, derived: true } : null
 }
 
+export function relatedSkillName(span: Pick<OTelSpan, "attributes">) {
+  const attrs = span.attributes
+  return attrs?.["gen_ai.operation.name"] === "execute_tool"
+    ? text(attrs, "gen_ai.skill.name")
+    : null
+}
+
+export function resolveSpanSkill(
+  span: Pick<OTelSpan, "attributes" | "previewSkill">
+) {
+  return span.previewSkill ?? resolveSkillSpanInfo(span.attributes ?? {})
+}
+
 function inferredSkillEntry(
   attrs: Record<string, unknown>
 ): SkillEntryMatch | null {
@@ -756,6 +801,16 @@ function inferredSkillEntry(
     SKILL_WRITER_TOOL_NAMES.has(rawToolName(attrs) ?? "")
   )
     return null
+  if (SKILL_LOADER_TOOL_NAMES.has(rawToolName(attrs) ?? "")) {
+    for (const payload of argumentValues(attrs)) {
+      const name =
+        payload && typeof payload === "object" && !Array.isArray(payload)
+          ? argumentString((payload as Record<string, unknown>).name)
+          : null
+      if (typeof name === "string" && SKILL_LOADER_NAME.test(name))
+        return { name, path: "", directory: "" }
+    }
+  }
   let possible: SkillEntryMatch | null = null
   for (const payload of argumentValues(attrs)) {
     const command = shellCommand(payload, attrs)
@@ -1185,6 +1240,23 @@ export function resolveSkillDetailFields(
       : linkedSkillName
         ? "SKILL.md"
         : null
+  return skillDetailFields(attrs, info, entryReadPath)
+}
+
+export function resolveSkillCardDetail(span: OTelSpan, traceSpans: OTelSpan[] = []) {
+  const detail = resolveSkillSpanDetail(span, traceSpans)
+  if (detail) return { ...detail, association: false }
+  const name = relatedSkillName(span)
+  if (!name) return null
+  const info = { name, id: null, derived: false }
+  return { ...skillDetailFields(span.attributes ?? {}, info, null), association: true }
+}
+
+function skillDetailFields(
+  attrs: Record<string, unknown>,
+  info: SkillSpanInfo,
+  entryReadPath: string | null
+): SkillDetailFields {
   const rawArguments = joinArguments(attrs) || null
   let invocation: string | null = null
   let source: string | null = null
@@ -1316,6 +1388,19 @@ function producerLinksRead(
   )
 }
 
+export function skillRelationCandidates(span: OTelSpan, outline: OTelSpan[]) {
+  const attrs = span.attributes ?? {}
+  if (!inferredSkillEntry(attrs) || !text(attrs, "gen_ai.turn.id"))
+    return hermesSkillRelationCandidates(span, outline)
+  const candidates = outline.filter(
+    (item) =>
+      item.trace_id === span.trace_id &&
+      item.span_id !== span.span_id &&
+      isSkillToolSpan(item.attributes ?? {})
+  )
+  return candidates.length <= MAX_SKILL_RELATIONS ? candidates : []
+}
+
 export function hermesSkillRelationCandidates(
   span: OTelSpan,
   outline: OTelSpan[]
@@ -1331,10 +1416,7 @@ export function hermesSkillRelationCandidates(
   )
   // Bound the selected call to four reads (96 candidates). Above that budget,
   // omit inferred relations because ownership depends on the entire sibling set.
-  return candidates.length <=
-    HERMES_SKILL_RELATION_BATCH_SIZE * MAX_HERMES_SKILL_RELATION_BATCHES
-    ? candidates
-    : []
+  return candidates.length <= MAX_SKILL_RELATIONS ? candidates : []
 }
 
 function linkedEntryRead(
@@ -1379,6 +1461,186 @@ function linkedEntryRead(
       /(?:^|\/)SKILL\.md$/.test(filePathArgument(payload) ?? "")
     )
   )
+}
+
+function absoluteSkillPath(value: string, cwd: unknown) {
+  const path = value.replace(/\\/g, "/").replace(/^\.\//, "")
+  const absolute = /^(?:[A-Za-z]:)?\//
+  const base =
+    typeof cwd === "string" ? cwd.replace(/\\/g, "/").replace(/\/$/, "") : ""
+  const resolved = absolute.test(path) ? path : `${base}/${path}`
+  if (!absolute.test(path) && !absolute.test(base)) return null
+  if (resolved.split("/").some((part) => part === ".." || part === "."))
+    return null
+  return resolved
+}
+
+function entryDirectory(attrs: Record<string, unknown>) {
+  const entry = inferredSkillEntry(attrs)
+  if (!entry) return null
+  const absolute = absoluteSkillPath(entry.directory, null)
+  if (absolute) return absolute
+  const directories = new Set<string>()
+  for (const payload of argumentValues(attrs)) {
+    if (typeof payload !== "object" || !payload) continue
+    const fields = payload as Record<string, unknown>
+    const directory = absoluteSkillPath(
+      entry.directory,
+      fields.workdir ?? fields.cwd
+    )
+    if (directory) directories.add(directory)
+  }
+  return directories.size === 1 ? [...directories][0] : null
+}
+
+function inferredFileOperation(
+  attrs: Record<string, unknown>,
+  directory: string
+) {
+  if (!isSkillToolSpan(attrs) || attrs["agentic.tool.type"] === "mcp")
+    return null
+  const tool = rawToolName(attrs) ?? ""
+  if (SKILL_WRITER_TOOL_NAMES.has(tool) || tool.startsWith("mcp__")) return null
+  for (const payload of argumentValues(attrs)) {
+    const fields =
+      payload && typeof payload === "object"
+        ? (payload as Record<string, unknown>)
+        : {}
+    const cwd = fields.workdir ?? fields.cwd
+    const relativePath = (value: string) => {
+      const resolved = absoluteSkillPath(value, cwd)
+      if (resolved?.startsWith(directory))
+        return safeSkillFilePath(resolved.slice(directory.length))
+      return null
+    }
+    if (SKILL_PATH_READER_TOOLS.has(tool)) {
+      const path = filePathArgument(payload)
+      if (path) return { paths: [relativePath(path)], action: "read" as const }
+    }
+    const command = shellCommand(payload, attrs)
+    let argv: string[]
+    if (typeof command === "string") {
+      const tokens = shellTokens(command, true)
+      if (
+        !tokens.every(
+          (token) =>
+            LITERAL_SHELL_WORD.test(token) || /^--[\w-]+=[\w./-]+$/.test(token)
+        )
+      )
+        continue
+      argv = tokens.map(unquote)
+    } else if (
+      Array.isArray(command) &&
+      command.every((arg) => typeof arg === "string")
+    ) {
+      argv = command
+    } else continue
+    const [program, path] = argv
+    const binary = program?.split("/").at(-1) ?? ""
+    if (
+      path &&
+      ["cat", "head", "tail", "bat"].includes(binary) &&
+      argv.slice(1).every((value) => !value.startsWith("-"))
+    )
+      return { paths: argv.slice(1).map(relativePath), action: "read" as const }
+    if (
+      path &&
+      /^(?:python(?:\d+(?:\.\d+)?)?|node|ruby|perl|sh|bash|zsh|bun)$/.test(
+        binary
+      )
+    ) {
+      const index = argv.findIndex(
+        (value, position) => position > 0 && !/^(-[BuEIqsS]|--)$/.test(value)
+      )
+      if (index < 1 || argv[index].startsWith("-")) continue
+      return { paths: [relativePath(argv[index])], action: "execute" as const }
+    }
+    if (program?.includes("/"))
+      return { paths: [relativePath(program)], action: "execute" as const }
+  }
+  return null
+}
+
+function inferRelatedFiles(span: OTelSpan, spans: OTelSpan[]) {
+  const attrs = span.attributes ?? {}
+  const entry = inferredSkillEntry(attrs)
+  const turn = text(attrs, "gen_ai.turn.id")
+  const end = parseTimestampMs(span.end_time_unix_nano ?? "")
+  const directory = entryDirectory(attrs)
+  if (
+    !turn ||
+    !end ||
+    !entry ||
+    !directory ||
+    resolveSkillUsage(span, entry.name) !== "counted"
+  )
+    return []
+  const files: SkillRelatedFile[] = []
+  let nextEntry = Infinity
+  for (const candidate of spans) {
+    const other = candidate.attributes ?? {}
+    if (
+      candidate.trace_id !== span.trace_id ||
+      candidate.span_id === span.span_id ||
+      text(other, "gen_ai.turn.id") !== turn ||
+      other["gen_ai.agent.id"] !== attrs["gen_ai.agent.id"] ||
+      other["gen_ai.session.id"] !== attrs["gen_ai.session.id"] ||
+      entryDirectory(other) !== directory
+    )
+      continue
+    const otherStart = parseTimestampMs(candidate.start_time_unix_nano ?? "")
+    const otherEnd = parseTimestampMs(candidate.end_time_unix_nano ?? "")
+    if (!otherStart || !otherEnd || otherEnd === end) return []
+    if (otherEnd < end) continue
+    if (otherStart < end) return []
+    nextEntry = Math.min(nextEntry, otherStart)
+  }
+  for (const candidate of spans) {
+    const other = candidate.attributes ?? {}
+    if (
+      candidate.trace_id !== span.trace_id ||
+      candidate.span_id === span.span_id ||
+      text(other, "gen_ai.turn.id") !== turn ||
+      other["gen_ai.agent.id"] !== attrs["gen_ai.agent.id"] ||
+      other["gen_ai.session.id"] !== attrs["gen_ai.session.id"]
+    )
+      continue
+    if (entryDirectory(other) === directory) continue
+    const owner = reportedFileOwner(other)
+    if (
+      (parseTimestampMs(candidate.start_time_unix_nano ?? "") ?? 0) < end ||
+      (parseTimestampMs(candidate.start_time_unix_nano ?? "") ?? 0) >=
+        nextEntry ||
+      candidate.links?.length ||
+      (owner && owner !== entry.name) ||
+      other["agentic.skill.file.action"] ||
+      other["gen_ai.skill.resource.name"]
+    )
+      continue
+    const operation = inferredFileOperation(other, directory)
+    if (!operation) continue
+    const result = resolveSkillReadEvidence(candidate).call
+    for (const path of new Set(operation.paths)) {
+      if (
+        !path ||
+        !(
+          path.startsWith("scripts/") ||
+          (operation.action === "read" && path.startsWith("references/"))
+        )
+      )
+        continue
+      files.push({
+        span: candidate,
+        path,
+        action: operation.action,
+        result:
+          result === "error" && operation.paths.length > 1 ? "unknown" : result,
+        entry: false,
+        current: false,
+      })
+    }
+  }
+  return files
 }
 
 export function resolveSkillSpanDetail(
@@ -1498,6 +1760,12 @@ export function resolveSkillRelatedSpans(
     if (file) files.set(candidate.span_id, file)
   }
   if (isEntryRead) {
+    if (!call) {
+      for (const file of inferRelatedFiles(span, traceSpans)) {
+        if (!files.has(file.span.span_id))
+          files.set(`${file.span.span_id}\0${file.path}`, file)
+      }
+    }
     files.set(span.span_id, {
       span,
       path: "SKILL.md",
@@ -1629,7 +1897,7 @@ function isProducerRead(span: SkillOutcomeSpan, sourceCallId: string) {
 }
 
 type SkillLinkedSpan = SkillOutcomeSpan &
-  Partial<Pick<OTelSpan, "trace_id" | "span_id" | "links">>
+  Partial<Pick<OTelSpan, "trace_id" | "span_id" | "links" | "previewSkill">>
 
 function skillLinkTargetIds(marker: SkillLinkedSpan): Set<string> {
   const targets = new Set<string>()
@@ -1695,15 +1963,15 @@ export function resolveCountedSkillSpans<
     }
     const attrs = span.attributes
     if (!attrs) continue
-    const info = resolveSkillSpanInfo(attrs)
+    const info = resolveSpanSkill(span)
     if (!info?.name) continue
-    const usage = resolveSkillUsage(span, info.name)
+    const usage = span.previewSkill?.usage ?? resolveSkillUsage(span, info.name)
     if (usage === "failedRead") {
       failedReads.push(span)
       continue
     }
     if (usage === "unconfirmed") continue
-    const native = Boolean(nativeSkillName(attrs))
+    const native = span.previewSkill?.native ?? Boolean(nativeSkillName(attrs))
     recognized.set(span, { name: info.name, derived: info.derived, native })
     if (native && otelSkillLoadName(attrs) === info.name) namedLoads.add(span)
   }

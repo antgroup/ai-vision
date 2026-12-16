@@ -5,6 +5,304 @@ import type {
 } from "../../src/components/traces-otel/types"
 import { mcpPage, prepare, trace, uiText } from "./traceLabs.fixtures"
 
+test("a filtered large outline locates body-only PDF evidence without preloading spans", async ({
+  page,
+}) => {
+  const language = "en-US"
+  const traceId = "0123456789abcdef0123456789abcdef"
+  const endpoint = `/api/v1/spaces/space-a/signoz/trace/${traceId}`
+  const from = "2026-10-15T23:59:00.000Z"
+  const to = "2026-10-16T00:01:00.000Z"
+  const report = {
+    ...trace.spans[4],
+    trace_id: traceId,
+    span_id: "pdf-node",
+    name: "PDF source span",
+    source_row_revision: "47",
+    start_time_unix_nano: "2026-10-16T00:00:00.123456789Z",
+    attributes: { "gen_ai.span.kind": "SPAN" },
+  }
+  const outline = {
+    ...trace,
+    traceId,
+    view: "outline",
+    spans: [
+      { ...trace.spans[0], trace_id: traceId },
+      ...Array.from({ length: 150 }, (_, index) => ({
+        ...report,
+        span_id: `empty-${index}`,
+        name: `Outline node ${index}`,
+      })),
+      report,
+    ],
+    meta: {
+      complete: true,
+      expectedSpanCount: 152,
+      fullPreviewAvailable: false,
+      canReadSensitiveContent: true,
+      from,
+      to,
+    },
+  } satisfies NativeTraceDetailResponse
+  const locator = {
+    topic: "pdf",
+    direction: "output",
+    spanId: report.span_id,
+    spanStartNs: (
+      BigInt(Date.parse("2026-10-16T00:00:00Z")) * 1_000_000n +
+      123_456_789n
+    ).toString(),
+  } as const
+  let match = { ...locator, sourceRevision: undefined as string | undefined }
+  let listContainsTrace = true
+  let listDelay: Promise<void> | undefined
+  let listReads = 0
+  const locatorReads: unknown[] = []
+  const traceReads: URL[] = []
+  const spanReads: URL[] = []
+
+  await prepare(page, language)
+  const fixture = await mcpPage(page, { traceDetail: true, navigate: false })
+  await page.route("**/signoz/traces/list", async (route) => {
+    const params = route.request().postDataJSON()
+    const exact = params.filters?.some(
+      (filter: { field: string }) => filter.field === "trace_id"
+    )
+    if (exact) locatorReads.push(params)
+    else {
+      listReads++
+      await listDelay
+    }
+    const includeTrace = exact || listContainsTrace
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          data: includeTrace
+            ? [
+                {
+                  trace_id: traceId,
+                  name: "Large PDF trace",
+                  start_time_unix_nano: trace.spans[0].start_time_unix_nano,
+                  end_time_unix_nano: trace.spans[0].end_time_unix_nano,
+                  matchedContentTypes: ["pdf"],
+                  ioPreview: {
+                    input: null,
+                    output: null,
+                    inputTruncated: false,
+                    outputTruncated: false,
+                    rootObservationId: "root",
+                    complete: true,
+                    version: "native-trace-preview-v1",
+                  },
+                },
+              ]
+            : [],
+          meta: {
+            page: 1,
+            limit: 20,
+            totalItems: includeTrace ? 1 : 0,
+            totalPages: includeTrace ? 1 : 0,
+            matchedContentSources: includeTrace ? { [traceId]: [match] } : {},
+          },
+        },
+      },
+    })
+  })
+  await page.route(
+    (url) => url.pathname === `${endpoint}/detail`,
+    (route) => {
+      traceReads.push(new URL(route.request().url()))
+      return route.fulfill({ json: { code: 0, data: outline } })
+    }
+  )
+  await page.route(
+    (url) => url.pathname.startsWith(`${endpoint}/span/`),
+    (route) => {
+      spanReads.push(new URL(route.request().url()))
+      return route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            ...report,
+            attributes: {
+              ...report.attributes,
+              "output.value": "ordinary tool result",
+              "langfuse.trace.output": {
+                type: "file",
+                filename: "body-only.pdf",
+                url: "https://example.test/body-only.pdf",
+              },
+            },
+          },
+        },
+      })
+    }
+  )
+  const search = new URLSearchParams({
+    spaceId: "space-a",
+    agent: "Codex",
+    agent_uuid: "agent",
+    from,
+    to,
+    content_types: "pdf",
+    content_direction: "output",
+  })
+  const drawer = page.getByTestId("native-trace-detail")
+  const pdf = drawer
+    .getByTestId("trace-content-index")
+    .getByRole("button", { name: /PDF/ })
+  const expectOutline = () =>
+    expect(
+      drawer.getByText(uiText(language, "traceLabels.outlineLoaded"))
+    ).toBeVisible()
+  const openTrace = async () => {
+    await page.goto(`/trace?${search}`)
+    await page.getByText("Large PDF trace", { exact: true }).click()
+    await expectOutline()
+  }
+
+  // Most supported SigNoz list reads do not return a revision. Confirm the
+  // timestamp-bound hint gives a navigation action without a made-up count.
+  await openTrace()
+  await expect(pdf).toHaveText("PDF")
+  await expect(pdf).toHaveAttribute("data-list-content-match", "true")
+  expect(spanReads).toHaveLength(0)
+  expect(locatorReads).toHaveLength(0)
+  expect(listReads).toBe(1)
+
+  const detailUrl = page.url()
+  let releaseList!: () => void
+  listDelay = new Promise<void>((resolve) => {
+    releaseList = resolve
+  })
+  await page.reload()
+  await expectOutline()
+  // The drawer can finish before the list. It should wait for the existing
+  // list read rather than dispatch a duplicate exact content read.
+  expect(locatorReads).toHaveLength(0)
+  releaseList()
+  listDelay = undefined
+  await expect(pdf).toHaveText("PDF")
+  expect(locatorReads).toHaveLength(0)
+  expect(listReads).toBe(2)
+
+  // An independently opened link may land on a list page without the Trace.
+  listContainsTrace = false
+  await page.goto(detailUrl)
+  await expectOutline()
+  await expect(pdf).toHaveText("PDF")
+  expect(locatorReads).toEqual([
+    expect.objectContaining({
+      agent_product: "Codex",
+      agent_uuid: "agent",
+      content_types: "pdf",
+      content_direction: "output",
+      fields: ["trace_id"],
+      filters: [{ field: "trace_id", op: "=", value: traceId }],
+      from,
+      to,
+      limit: 1,
+    }),
+  ])
+  expect(spanReads).toHaveLength(0)
+  expect(listReads).toBe(3)
+  await pdf.click()
+  await expect(drawer).toHaveAttribute("data-guide-selected", report.span_id)
+  await expect(drawer.getByText("body-only.pdf", { exact: true })).toBeVisible()
+  expect(spanReads.map((url) => url.pathname)).toEqual([
+    `${endpoint}/span/pdf-node/detail`,
+  ])
+
+  match = { ...locator, sourceRevision: "46" }
+  listContainsTrace = true
+  await openTrace()
+  await expect(pdf).toHaveCount(0)
+  // The normal selected-node read can independently establish the current match.
+  await drawer
+    .locator('[data-testid="native-chain-span"][data-span-id="pdf-node"]')
+    .click()
+  await expect(pdf).toBeVisible()
+
+  match = { ...locator, sourceRevision: "47" }
+  outline.meta.canReadSensitiveContent = false
+  listContainsTrace = false
+  await page.goto(detailUrl)
+  await expectOutline()
+  await expect(pdf).toHaveCount(0)
+  expect(spanReads.map((url) => url.pathname)).toEqual([
+    `${endpoint}/span/pdf-node/detail`,
+    `${endpoint}/span/pdf-node/detail`,
+  ])
+  expect(locatorReads).toHaveLength(1)
+  expect(traceReads).toHaveLength(5)
+  expect(traceReads.every((url) => url.searchParams.has("allow_outline"))).toBe(
+    true
+  )
+
+  // A deep link must not wait for a whole time window to finish preparing.
+  // Only the exact Trace ID is eligible for a separate locator read.
+  outline.meta.canReadSensitiveContent = true
+  await page.route("**/signoz/traces/list", (route) => {
+    const params = route.request().postDataJSON()
+    if (params.filters?.some((f: { field: string }) => f.field === "trace_id"))
+      return route.fallback()
+    return route.fulfill({
+      status: 503,
+      headers: { "Retry-After": "10" },
+      json: { code: 3039, message: "List preparation in progress" },
+    })
+  })
+  await page.goto(detailUrl)
+  await expectOutline()
+  await expect(pdf).toHaveText("PDF")
+  expect(locatorReads).toEqual([locatorReads[0], locatorReads[0]])
+  expect(spanReads).toHaveLength(2)
+
+  // An exact keyword and a trace_id equality inspect the same body. An
+  // over-limit read must not be repeated just to recover its locator.
+  const exact = new URL(detailUrl)
+  exact.searchParams.set("query_traceid", traceId.toUpperCase())
+  exact.searchParams.set("trace_from", from)
+  exact.searchParams.set("trace_to", to)
+  await page.route("**/signoz/traces/list", (route) => {
+    const params = route.request().postDataJSON()
+    if (!params.keyword) return route.fallback()
+    return route.fulfill({
+      status: 413,
+      json: {
+        code: 3036,
+        message: "Inspection limit exceeded",
+        data: { reason: "content_inspection_limit" },
+      },
+    })
+  })
+  await page.goto(exact.href)
+  await expectOutline()
+  await expect(
+    page.getByText(uiText(language, "traceLabels.listContentInspectionLimit"))
+  ).toHaveCount(1)
+  await drawer
+    .locator('[data-testid="native-chain-span"][data-span-id="pdf-node"]')
+    .click()
+  await expect(pdf).toBeVisible()
+  expect(locatorReads).toHaveLength(2)
+
+  // A different window or ID can still supply the missing locator.
+  for (const [key, value] of [
+    ["from", "2026-10-15T22:00:00.000Z"],
+    ["query_traceid", "123456789abcdef0123456789abcdef0"],
+  ]) {
+    const other = new URL(exact)
+    other.searchParams.set(key, value)
+    await page.goto(other.href)
+    await expectOutline()
+    await expect(pdf).toHaveText("PDF")
+  }
+  expect(locatorReads).toHaveLength(4)
+  expect(fixture.unexpected).toEqual([])
+})
+
 test("large trace loads its complete outline and reads only the selected node", async ({
   page,
 }) => {
@@ -137,6 +435,7 @@ test("large trace loads its complete outline and reads only the selected node", 
     traceId,
     trace_from: from,
     trace_to: to,
+    content_types: "html",
   })
   await page.goto(`/trace?${params}`)
 
@@ -147,6 +446,11 @@ test("large trace loads its complete outline and reads only the selected node", 
 
   await expect(
     drawer.getByText(uiText(language, "traceLabels.outlineLoaded"))
+  ).toBeVisible()
+  await expect(
+    drawer
+      .getByTestId("trace-content-index")
+      .getByText(uiText(language, "traceContent.indexPartial"))
   ).toBeVisible()
   const root = drawer.getByTestId("native-trace-root")
   // An older API may classify the absent output in the outline as cancelled.
@@ -977,7 +1281,12 @@ const fullPreview = (mode: string): NativeTraceDetailResponse => ({
 async function openSmallOutline(
   page: Page,
   fullPreviewAvailable: boolean,
-  servePreview: (route: Route) => Promise<void>
+  servePreview: (route: Route) => Promise<void>,
+  outlineSpans: OTelSpan[] = versionedSpans.map((span) => ({
+    ...span,
+    attributes: {},
+  })),
+  evidence?: { ids: string[]; serve: (route: Route) => Promise<void> }
 ) {
   const language = "en-US"
   const endpoint = `/api/v1/spaces/space-a/signoz/trace/${trace.traceId}`
@@ -985,6 +1294,11 @@ async function openSmallOutline(
   const selectedReads: URL[] = []
   await prepare(page, language)
   const fixture = await mcpPage(page, { traceDetail: true, navigate: false })
+  if (evidence)
+    await page.route(
+      `${endpoint}/spans/list?lookup=direct&view=preview_evidence`,
+      evidence.serve
+    )
   await page.route(
     (url) => url.pathname === `${endpoint}/detail`,
     (route) => {
@@ -997,11 +1311,12 @@ async function openSmallOutline(
             data: {
               traceId: trace.traceId,
               view: "outline",
-              meta: { ...previewMeta, fullPreviewAvailable },
-              spans: versionedSpans.map((span) => ({
-                ...span,
-                attributes: {},
-              })),
+              meta: {
+                ...previewMeta,
+                fullPreviewAvailable,
+                previewEvidenceSpanIds: evidence?.ids,
+              },
+              spans: outlineSpans,
             },
           },
         })
@@ -1067,6 +1382,169 @@ async function openSmallOutline(
     trace.spans.length
   )
   return { drawer, tree, reads, selectedReads, fixture }
+}
+
+const toolOutline = versionedSpans.map((span) =>
+  span.span_id === "plain"
+    ? {
+        ...span,
+        status: { code: "UNSET", message: "" },
+        attributes: {
+          "gen_ai.operation.name": "execute_tool",
+          "gen_ai.span.kind": "TOOL",
+          "gen_ai.tool.name": "read_file",
+        },
+      }
+    : { ...span, attributes: {} }
+)
+
+test("a late Pilot outcome keeps the same-revision input and Skill visible before selecting a node", async ({
+  page,
+}) => {
+  const full = fullPreview("Enhanced")
+  const tool = full.spans.find((span) => span.span_id === "plain")!
+  tool.resource = { "service.namespace": "loongsuite-pilot" }
+  tool.attributes = {
+    ...toolOutline.find((span) => span.span_id === "plain")!.attributes,
+    "gen_ai.tool.call.id": "read-1",
+    "gen_ai.tool.call.arguments": JSON.stringify({
+      Path: JSON.stringify("/project/skills/weather/SKILL.md"),
+    }),
+  }
+  const { drawer, tree, selectedReads } = await openSmallOutline(
+    page,
+    true,
+    (route) => route.fulfill({ json: { code: 0, data: full } }),
+    toolOutline
+  )
+  const root = drawer.getByTestId("native-trace-root")
+  await expect(root.getByTestId("trace-user-input")).toContainText(
+    "Enhanced process question"
+  )
+  await expect(tree.locator('[data-span-id="plain"]')).toContainText("weather")
+  await expect(drawer.getByTestId("native-span-detail")).toHaveCount(0)
+  await root.locator("tr").filter({ hasText: "weather" }).click()
+  await expect(drawer.getByTestId("native-span-detail")).toHaveAttribute(
+    "data-span-id",
+    "plain"
+  )
+  expect(selectedReads).toHaveLength(0)
+})
+
+for (const outcome of ["valid", "stale", "denied"] as const) {
+  test(`outline-only enhanced evidence is scoped and revision checked (${outcome})`, async ({
+    page,
+  }) => {
+    const requests: URL[] = []
+    const ids = ["root", "plain"]
+    const content =
+      "<environment_context>\n<cwd>/workspace</cwd>\n<shell>sh</shell>\n</environment_context>\nBounded request"
+    const evidence = toolOutline
+      .filter((span) => ids.includes(span.span_id))
+      .map((span) => ({
+        trace_id: span.trace_id,
+        span_id: span.span_id,
+        parent_span_id: span.parent_span_id,
+        source_row_revision:
+          outcome === "stale" && span.span_id === "plain"
+            ? "new-revision"
+            : span.source_row_revision,
+        ...(span.span_id === "root"
+          ? {
+              attributes: {
+                "gen_ai.input.messages": [{ role: "user", content }],
+              },
+            }
+          : {
+              attributes: {},
+              previewSkill: {
+                name: "weather",
+                native: false,
+                derived: true,
+                usage: "counted",
+              },
+            }),
+      }))
+    const gate = Promise.withResolvers<void>()
+    const serve = async (route: Route) => {
+      requests.push(new URL(route.request().url()))
+      expect(route.request().postDataJSON()).toMatchObject({
+        spanIds: ids,
+        agent_uuid: "agent",
+        ...previewWindow,
+      })
+      await gate.promise
+      if (outcome === "denied")
+        return route.fulfill({ status: 403, json: { code: 403 } })
+      return route.fulfill({
+        json: { code: 0, data: { view: "preview_evidence", spans: evidence } },
+      })
+    }
+    const { drawer, reads, selectedReads } = await openSmallOutline(
+      page,
+      false,
+      (route) => route.abort(),
+      toolOutline,
+      { ids, serve }
+    )
+    const root = drawer.getByTestId("native-trace-root")
+    await expect.poll(() => requests.length).toBe(1)
+    const completed = page.waitForResponse((response) =>
+      response.url().includes("view=preview_evidence")
+    )
+    gate.resolve()
+    await completed
+    if (outcome === "denied") {
+      await expect(drawer).toBeHidden()
+    } else if (outcome === "stale") {
+      await expect(root).not.toContainText("Bounded request")
+      await expect(root).not.toContainText("weather")
+    } else {
+      await expect(root.getByTestId("trace-user-input")).toContainText(
+        "Bounded request"
+      )
+      await expect(root.getByTestId("trace-user-input")).not.toContainText(
+        "/workspace"
+      )
+      await page.route(
+        `**/trace/${trace.traceId}/spans/list?lookup=direct&media_view=1`,
+        (route) => {
+          expect(route.request().postDataJSON().spanIds).toEqual(
+            toolOutline.map((span) => span.span_id)
+          )
+          const spans = toolOutline.map((span) =>
+            span.span_id === "root"
+              ? { ...span, attributes: evidence[0].attributes }
+              : span
+          )
+          return route.fulfill({ json: { code: 0, data: { spans } } })
+        }
+      )
+      await root
+        .getByRole("button", {
+          name: uiText("en-US", "traceProcess.viewMessage"),
+        })
+        .click()
+      const userStep = drawer.locator("[data-trace-process] article").first()
+      await expect(userStep).toContainText("Bounded request")
+      await expect(userStep).not.toContainText("/workspace")
+      await drawer
+        .getByRole("button", {
+          name: uiText("en-US", "traceLabels.preview"),
+          exact: true,
+        })
+        .click()
+      expect(selectedReads).toHaveLength(0)
+      await root.locator("tr").filter({ hasText: "weather" }).click()
+      await expect(drawer.getByTestId("native-span-detail")).toHaveAttribute(
+        "data-span-id",
+        "plain"
+      )
+      expect(selectedReads).toHaveLength(1)
+    }
+    expect(reads).toHaveLength(1)
+    expect(requests).toHaveLength(1)
+  })
 }
 
 test("a certified small trace keeps nodes usable while loading complete mode-specific content", async ({
@@ -1166,6 +1644,7 @@ for (const outcome of [
   "grew",
   "replaced",
   "body updated",
+  "conflicting status",
   "missing revision",
   "capacity",
 ] as const) {
@@ -1193,6 +1672,8 @@ for (const outcome of [
         if (outcome === "body updated")
           full.spans[0].source_row_revision =
             "fixture-revision-after-body-update"
+        if (outcome === "conflicting status")
+          full.spans[0].status = { code: "ERROR", message: "" }
         if (outcome === "missing revision")
           delete full.spans[0].source_row_revision
         await route.fulfill({ json: { code: 0, data: full } })

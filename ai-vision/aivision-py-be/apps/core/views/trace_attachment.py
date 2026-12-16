@@ -86,7 +86,7 @@ class TraceAttachmentUploadView(APIView):
         agent_uuid, secret = _basic_credentials(request)
         key = key_cache.get_space_key(hashlib.sha256(secret.encode()).hexdigest()) if secret else None
         agent = active_ingest_agents(key.space).filter(uuid=agent_uuid).first() if key else None
-        return key, agent
+        return key, agent if agent and key.permits_ingest_agent(agent) else None
 
     def post(self, request):
         key, agent = self.credentials(request)

@@ -1,12 +1,13 @@
 import hashlib
 import json
+import tarfile
 from importlib import import_module
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import override_settings
@@ -15,6 +16,8 @@ from rest_framework.test import APIClient
 from apps.core.models import (
     Agent, AgentTypeConfig, DataSource, ObservationSubjectBinding, Space, SpaceKey,
 )
+from apps.core.services.plugin_artifacts import plugin_catalog
+from apps.core.services.pilot_catalog import RELEASE_API_URL, RELEASES_URL, catalog_state
 from apps.core.tests.helpers import (
     SpaceKeyTestCase,
     create_local_user,
@@ -49,6 +52,79 @@ class ThirdPartyOnboardingTests(SpaceKeyTestCase):
             name="Codex",
             status=2,
         )
+
+    @patch.dict("os.environ", {"SIGNOZ_API_KEY": "test-placeholder"})
+    def test_latest_pilot_package_adds_new_market_agent_and_reuses_last_good_catalog(self):
+        package = BytesIO()
+        with tarfile.open(fileobj=package, mode="w:gz") as archive:
+            manifest = b'{"name":"loongsuite-pilot","version":"99.0.0"}'
+            member = tarfile.TarInfo("loongsuite-pilot/package.json")
+            member.size = len(manifest)
+            archive.addfile(member, BytesIO(manifest))
+            for app, mode, platform, command in (
+                ("aaaa", "hook", "win32", "aaaa-cli"),
+                ("kimi-cli", "hook", "linux", "kimi"),
+                ("cursor-cli", "hook", "linux", "cursor-agent"),
+                ("only-detected", "detection-only", "linux", "only-detected"),
+            ):
+                definition = json.dumps({
+                    "id": app, "displayName": f"Pilot {app}", "deployMode": mode,
+                    "platforms": [platform], "detection": {"commands": [command]},
+                }).encode()
+                member = tarfile.TarInfo(f"loongsuite-pilot/agents.d/{app}.json")
+                member.size = len(definition)
+                archive.addfile(member, BytesIO(definition))
+        args = {"endpoint": "http://query.test", "stdout": StringIO()}
+        digest = hashlib.sha256(package.getvalue()).hexdigest()
+        release_response = MagicMock()
+        release_response.json.return_value = {
+            "tag_name": "v99.0.0",
+            "assets": [{"name": "loongsuite-pilot.tar.gz", "digest": f"sha256:{digest}"}],
+        }
+        package_response = MagicMock()
+        package_response.__enter__.return_value = package_response
+        package_response.iter_content.return_value = [package.getvalue()]
+        with patch(
+            "apps.core.services.pilot_catalog.requests.get",
+            side_effect=[release_response, package_response, release_response],
+        ) as download:
+            call_command("sync_pilot_catalog", **args)
+            call_command("sync_pilot_catalog", **args)
+            self.assertEqual([call.args[0] for call in download.call_args_list], [
+                RELEASE_API_URL,
+                f"{RELEASES_URL}/download/v99.0.0/loongsuite-pilot.tar.gz",
+                RELEASE_API_URL,
+            ])
+            package_response.iter_content.assert_called_once()
+
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        response = client.get("/api/v1/agent-types")
+        self.assertEqual(response.status_code, 200)
+        entries = {item["agent_product"]: item for item in response.data["data"]}
+        entry = entries["aaaa"]
+        self.assertEqual(entry["display_name"], "Pilot aaaa")
+        self.assertEqual(entry["display_scope"], "ALL")
+        self.assertEqual(entry["config_guide"]["pilot"], {
+            "agent_id": "aaaa", "platforms": ["windows"], "cli_command": "aaaa-cli",
+        })
+        self.assertNotIn("only-detected", entries)
+        self.assertNotIn("cursor-cli", entries)
+        self.assertNotIn("kimi-cli", entries)
+        response = client.post(f"/api/v1/spaces/{self.space.uuid}/agents/create", {"agent_product": "aaaa"}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        agent = Agent.objects.get(uuid=response.data["data"]["agent_uuid"])
+        self.assertEqual(get_trace_datasource(self.space, agent_product=agent.agent_product).config["agent_product_filter"], "aaaa")
+
+        release_response.json.return_value["tag_name"] = "v99.1.0"
+        package_response.iter_content.return_value = [b"invalid archive"]
+        with patch(
+            "apps.core.services.pilot_catalog.requests.get", side_effect=[release_response, package_response],
+        ):
+            with self.assertRaisesMessage(CommandError, "SHA-256 does not match the GitHub release"):
+                call_command("sync_pilot_catalog", **args)
+        self.assertEqual(catalog_state()["sha256"], digest)
+        self.assertTrue(AgentTypeConfig.objects.active_shared_runtime().filter(agent_product="aaaa", display_scope="ALL").exists())
 
     def test_cli_rename_migrates_saved_guides_without_replacing_agent_config(self):
         migration = import_module("apps.core.migrations.0025_rename_cli_to_aiv")
@@ -140,6 +216,21 @@ class ThirdPartyOnboardingTests(SpaceKeyTestCase):
         self.assertNotIn("integration", guides["Codex"])
         self.assertNotIn("langsmith", guides)
 
+    @patch.dict("os.environ", {"SIGNOZ_API_KEY": "test-placeholder"})
+    def test_refresh_single_pilot_product(self):
+        call_command(
+            "configure_third_party_agents",
+            endpoint="http://query.test",
+            agent_product=["Doubao"],
+            stdout=StringIO(),
+        )
+        kind = AgentTypeConfig.objects.active_shared_runtime().get(agent_product="Doubao")
+        self.assertEqual(kind.config_guide["pilot"], {
+            "agent_id": "doubao", "platforms": ["macos", "windows"],
+        })
+        self.assertTrue(DataSource.objects.filter(agent_type=kind, datasource_type="traces").exists())
+        self.assertFalse(AgentTypeConfig.objects.filter(agent_product="DoubaoWork").exists())
+
     @override_settings(AIVISION_PUBLIC_BASE_URL="")
     @patch.dict(
         "os.environ", {"SIGNOZ_API_KEY": "test-placeholder"}
@@ -165,20 +256,32 @@ class ThirdPartyOnboardingTests(SpaceKeyTestCase):
         catalog = AgentTypeConfig.objects.active_shared_runtime().filter(
             category="CUSTOM"
         )
-        self.assertEqual(catalog.count(), 10)
+        pilots = {plugin["product"]: plugin["pilot"] for plugin in plugin_catalog() if plugin.get("pilot")}
+        pilot_only = {plugin["product"] for plugin in plugin_catalog()
+                      if plugin.get("pilot") and not (plugin.get("source") or plugin.get("native_relay_onboarding"))}
+        self.assertEqual(catalog.count(), 10 + len(pilot_only))
         self.assertEqual(
             DataSource.objects.filter(
                 agent_type__category="CUSTOM",
                 source_system="signoz",
                 enabled=1,
             ).count(),
-            30,
+            3 * (10 + len(pilot_only)),
         )
         self.agent.refresh_from_db()
         self.assertEqual(self.agent.status, 2)
         self.assertEqual(self.agent.agent_type_id, self.kind.id)
         for kind in catalog:
             guide = kind.config_guide
+            if kind.agent_product in pilots:
+                self.assertEqual(guide["pilot"], pilots[kind.agent_product])
+            if kind.agent_product in pilot_only:
+                self.assertEqual(kind.setup_mode, "OTHER")
+                route = DataSource.objects.get(
+                    agent_type=kind, datasource_type="traces", source_system="signoz",
+                )
+                self.assertEqual(route.config["agent_product_filter"], kind.agent_product)
+                continue
             if kind.setup_mode == "LANGFUSE":
                 self.assertEqual(kind.agent_product, "langfuse")
                 self.assertEqual(kind.runtime_type, "langfuse-sdk")
@@ -257,6 +360,19 @@ class ThirdPartyOnboardingTests(SpaceKeyTestCase):
             get_trace_datasource(self.space, agent_product="Codex").source_system,
             "signoz",
         )
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        response = client.post(
+            f"/api/v1/spaces/{self.space.uuid}/agents/create",
+            {"agent_product": "WorkBuddy"}, format="json",
+        )
+        self.assertEqual(response.data["code"], 0, response.data)
+        workbuddy = response.data["data"]
+        self.assertEqual(workbuddy["status"], 2)
+        route = get_trace_datasource(
+            self.space, agent_product="WorkBuddy", agent_uuid=workbuddy["agent_uuid"],
+        )
+        self.assertEqual(route.config["agent_product_filter"], "WorkBuddy")
 
     @override_settings(AIVISION_INGEST_SECRET="test-signing-secret-at-least-32-characters")
     @patch.dict("os.environ", {"SIGNOZ_API_KEY": "test-placeholder"})

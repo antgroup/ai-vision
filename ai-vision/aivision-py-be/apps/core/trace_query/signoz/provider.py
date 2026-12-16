@@ -28,7 +28,7 @@ from apps.core.services.observation_subject_service import (
     require_default_subject,
 )
 from apps.core.trace_query.config import resolve_configured_agent_product
-from apps.core.trace_query.semantics.observations import io_attribute
+from apps.core.trace_query.semantics.observations import io_attribute, span_resource
 from apps.core.trace_query.native_projection import ProjectedNativeDetail, canonical_trace, io_preview
 from apps.core.trace_query.media_visibility import redact_trace_media
 from apps.core.trace_query.types import (
@@ -140,6 +140,91 @@ def _span_snapshot_identity(span):
 def _span_source_revision(span):
     revision = span.get("source_row_revision")
     return revision if isinstance(revision, str) and revision.strip() else None
+
+
+_PREVIEW_BATCH_LIMIT = 24
+
+
+def _preview_evidence_ids(spans):
+    entries = []
+    tools = []
+    for span in spans:
+        attributes = span.get("attributes") or {}
+        if attributes.get("gen_ai.span.kind") == "ENTRY":
+            entries.append(span)
+        elif attributes.get("gen_ai.operation.name") == "execute_tool":
+            tools.append(span)
+    if not entries or len(entries) > _PREVIEW_BATCH_LIMIT:
+        return []
+    candidates = entries + tools if len(entries) + len(tools) <= _PREVIEW_BATCH_LIMIT else entries
+    if not all(_span_source_revision(span) for span in candidates):
+        return []
+    return [span["span_id"] for span in candidates]
+
+
+def _preview_messages(value):
+    if isinstance(value, str) and len(value) <= 65536:
+        try:
+            value = json.loads(value)
+        except (ValueError, RecursionError):
+            return []
+    return value if isinstance(value, list) else []
+
+
+def _preview_reply(messages):
+    if not messages or not isinstance(messages[-1], dict):
+        return None
+    last = messages[-1]
+    if last.get('role') != 'assistant' or last.get('tool_calls') or last.get('finish_reason') in ('tool_calls', 'function_call'):
+        return None
+    parts = last.get('parts', last.get('content'))
+    if isinstance(parts, str):
+        return parts or None
+    if not isinstance(parts, list):
+        return None
+    texts = []
+    for part in parts:
+        if not isinstance(part, dict) or part.get('type') not in ('text', 'output_text'):
+            return None
+        text = part.get('content', part.get('text'))
+        if not isinstance(text, str):
+            return None
+        texts.append(text)
+    return '\n'.join(texts) or None
+
+
+def _preview_evidence(span):
+    from apps.core.trace_query.semantics.skill_recognition import project_preview_skill
+
+    fields = {}
+    projected = {
+        **{key: span[key] for key in ("trace_id", "span_id", "parent_span_id", "source_row_revision") if key in span},
+        "attributes": fields,
+    }
+    attributes = span.get("attributes") or {}
+    if attributes.get("gen_ai.operation.name") == "execute_tool":
+        status = span.get("status") or {}
+        if status.get("code") in ("OK", "ERROR"):
+            projected["status"] = {"code": status["code"]}
+        for key in ("agentic.tool.name", "pilot.tool.outcome", "gen_ai.tool.name", "gen_ai.skill.name",
+                    "agentic.tool.type", "agentic.skill.name", "gen_ai.mcp.server.name", "mcp.server.name"):
+            value = attributes.get(key)
+            if isinstance(value, str) and len(value) <= 512:
+                fields[key] = value
+        if skill := project_preview_skill(span):
+            projected["previewSkill"] = skill
+    elif attributes.get("gen_ai.span.kind") == "ENTRY":
+        reply = _preview_reply(_preview_messages(attributes.get("gen_ai.output.messages")))
+        if reply and len(json.dumps(reply)) <= 16384:
+            fields["gen_ai.output.messages"] = [{"role": "assistant", "content": reply}]
+        if messages := _preview_messages(attributes.get("gen_ai.input.messages")):
+            users = [
+                {key: message[key] for key in ("role", "content", "parts") if key in message}
+                for message in messages if isinstance(message, dict) and message.get("role") == "user"
+            ]
+            if users and len(json.dumps(users)) <= 16384:
+                fields["gen_ai.input.messages"] = users
+    return projected
 
 
 class _SigNozClient:
@@ -587,26 +672,29 @@ class SignozTraceProvider:
         return query_trace_page(self, query)
 
     def query_traces(self, query: TraceListQuery) -> dict[str, Any]:
+        from ..content import parse_content_filter
+        from ..native_query import (
+            SESSION_MEMBERS_PURPOSE,
+            normalized_agent_params,
+            validate_params,
+        )
         from .query_control import query_mode
-        from ..native_query import validate_params
-        validate_params(query.query_params)
-        frozen = replace(query, query_params=self._freeze_window_params(query))
-        from .list_preparation import ordinary_list, summary_params
-        if query_mode() != 'raw' and ordinary_list(frozen.query_params):
-            frozen = replace(frozen, query_params=summary_params(frozen.query_params))
-        return self._query_traces(frozen)
-
-    def _query_traces(self, query: TraceListQuery) -> dict[str, Any]:
         from .read_model import query_read_model
-        from .query_control import query_mode
+
         mode = query_mode()
-        from ..native_query import SESSION_MEMBERS_PURPOSE, normalized_agent_params, validate_params
-        frozen = TraceListQuery(query.space, query.user, normalized_agent_params(self._freeze_window_params(query)))
+        frozen = replace(query, query_params=normalized_agent_params(self._freeze_window_params(query)))
         validate_params(frozen.query_params)
+        from .list_preparation import ordinary_list, query_prepared_list, summary_params
+        bounded = ordinary_list(frozen.query_params)
+        if mode != "raw" and bounded:
+            frozen = replace(frozen, query_params=summary_params(frozen.query_params))
+        if parse_content_filter(frozen.query_params).active:
+            from .content_trace import query_content_window
+            scoped_window = query_content_window(self, frozen)
+            if scoped_window is not None:
+                return self._list_trace_window(frozen, *scoped_window)
         if mode == "raw":
             return self._query_traces_legacy(frozen)
-        from .list_preparation import ordinary_list
-        bounded = ordinary_list(frozen.query_params)
         try:
             candidate, diagnostic = query_read_model(self, frozen, bounded_summary=bounded)
         except TraceQueryServiceError as exc:
@@ -620,8 +708,7 @@ class SignozTraceProvider:
         if candidate is not None:
             candidate["meta"]["readModel"] = {"mode": mode, **diagnostic}
             return candidate
-        from .list_preparation import ordinary_list, query_prepared_list
-        if ordinary_list(frozen.query_params):
+        if bounded:
             result = query_prepared_list(self, frozen)
             result['meta']['readModel'] = {'mode': mode, **diagnostic}
             return result
@@ -665,7 +752,11 @@ class SignozTraceProvider:
             window, meta = self._window(query, _snapshot=False)
         else:
             window, meta = snapshot
-        result = window.list(query.query_params)
+        return self._list_trace_window(query, window, meta)
+
+    @staticmethod
+    def _list_trace_window(query, window, meta):
+        result = window.list(query.query_params, allow_media=query.allow_sensitive_media)
         result["meta"].update({k: v for k, v in meta.items() if k != "totalItems"})
         result["meta"]["filters"] = query.get_param("filters", [])
         result["meta"]["agent_uuid"] = query.agent_uuid
@@ -673,11 +764,14 @@ class SignozTraceProvider:
         result["meta"].setdefault("queryMode", "compatibility_scan")
         from apps.core.trace_query.native_query import USER_IDENTITY_SEMANTICS
         result["meta"].update(userIdentityFacetsComplete=True, userIdentitySemantics=USER_IDENTITY_SEMANTICS)
-        result["facets"] = window.facets(query.query_params)
+        result["facets"] = window.facets(query.query_params, allow_media=query.allow_sensitive_media)
         return result
 
     def query_metrics(self, query: BaseTraceQuery) -> dict[str, Any]:
+        from ..content import parse_content_filter
         from .statistics_aggregate import query_metrics_aggregate
+        if parse_content_filter(query.query_params).active:
+            raise TraceQueryServiceError("Trace content filters apply to trace lists and facets", 3027)
         aggregate = query_metrics_aggregate(self, query)
         if aggregate is not None:
             result = aggregate['metrics']
@@ -692,11 +786,15 @@ class SignozTraceProvider:
         from .read_model import facet_result, query_read_model
         from .query_control import query_mode
         mode = query_mode()
-        frozen = TraceListQuery(query.space, query.user, self._freeze_window_params(query))
+        frozen = replace(query, query_params=self._freeze_window_params(query))
         if mode == "raw":
             return self._list_facets_legacy(frozen)
-        witness = TraceListQuery(query.space, query.user,
-            {**frozen.query_params, "page": 1, "limit": 1, "fields": ["trace_id"]})
+        from .content_trace import query_content_window
+        scoped_window = query_content_window(self, frozen, facets_only=True)
+        if scoped_window is not None:
+            return self._facet_window(frozen, *scoped_window)
+        witness = replace(frozen, query_params={
+            **frozen.query_params, "page": 1, "limit": 1, "fields": ["trace_id"]})
         candidate, diagnostic = query_read_model(self, witness, bounded_summary=True)
         if candidate is not None:
             projected = facet_result(candidate)
@@ -710,9 +808,15 @@ class SignozTraceProvider:
         return result
 
     def _list_facets_legacy(self, query: TraceListQuery) -> dict[str, Any]:
-        window, meta = self._window(query)
+        from .content_trace import query_content_window
+        scoped_window = query_content_window(self, query, facets_only=True)
+        window, meta = scoped_window if scoped_window is not None else self._window(query)
+        return self._facet_window(query, window, meta)
+
+    @staticmethod
+    def _facet_window(query, window, meta):
         from apps.core.trace_query.native_query import ENVIRONMENT_SEMANTICS, USER_IDENTITY_SEMANTICS
-        return {"data": window.facets(query.query_params), "meta": {
+        return {"data": window.facets(query.query_params, allow_media=query.allow_sensitive_media), "meta": {
             **meta, "supported": True, "environmentSemantics": ENVIRONMENT_SEMANTICS,
             "environmentFacetsComplete": True, "filters": query.get_param("filters", []),
             "userIdentityFacetsComplete": True, "userIdentitySemantics": USER_IDENTITY_SEMANTICS,
@@ -816,6 +920,8 @@ class SignozTraceProvider:
             is_outline = result.get("view") == "outline"
             if is_outline:
                 result["meta"]["fullPreviewAvailable"] = result.pop("fullPreviewAvailable", None) is True
+                if not result["meta"]["fullPreviewAvailable"] and (ids := _preview_evidence_ids(spans)):
+                    result["meta"]["previewEvidenceSpanIds"] = ids
             from apps.core.trace_query.semantics.observations import project_native_trace
             prices = get_space_model_prices(query.space) if prices is None else prices
             canonical = project_native_trace(result, project_id=str(query.space.uuid), prices=prices)
@@ -848,15 +954,7 @@ class SignozTraceProvider:
             return ProjectedNativeDetail(result, canonical, project_id=str(query.space.uuid), prices=prices)
         return result
 
-    @staticmethod
-    def _span_resource(span):
-        resource = span.get("resource") or {}
-        resource = dict(resource.get("attributes", resource))
-        resource.update(span.get("resource_attributes") or {})
-        for key, value in span.items():
-            if key.startswith("resource.attributes."):
-                resource[key[len("resource.attributes."):]] = value
-        return resource
+    _span_resource = staticmethod(span_resource)
 
     @classmethod
     def _verify_scope(cls, query, spans, *, verify_agent=True):
@@ -1342,9 +1440,10 @@ class SignozTraceProvider:
         span_ids = list(dict.fromkeys(query.span_ids))
         if not span_ids:
             return {"spans": []}
-        skill_relations = query.get_param("view") == "skill_relations"
-        if skill_relations and (query.get_param("lookup") != "direct" or len(span_ids) > 24):
-            raise TraceQueryServiceError("Skill relations require a direct lookup of at most 24 spans", 3027)
+        projection = query.get_param("view")
+        bounded = projection in ("skill_relations", "preview_evidence")
+        if bounded and (query.get_param("lookup") != "direct" or len(span_ids) > _PREVIEW_BATCH_LIMIT):
+            raise TraceQueryServiceError("Projection requires a direct lookup of at most 24 spans", 3027)
         if query.get_param("lookup") == "direct":
             client, config = self._context(query)
             query = replace(query, query_params=self._freeze_window_params(query))
@@ -1364,7 +1463,7 @@ class SignozTraceProvider:
                     raise TraceQueryServiceError("filters must be an array", 3027)
                 payload["filters"] = filters
             path = "/api/v1/ai-vision/spans/batch"
-            if skill_relations or query.get_param("media_view") == "1":
+            if bounded or query.get_param("media_view") == "1":
                 path += "?media_view=1"
             result = client.post(path, payload={
                 **payload, "trace_id": query.trace_id, "span_ids": span_ids,
@@ -1376,12 +1475,14 @@ class SignozTraceProvider:
             ):
                 raise TraceQueryServiceError("Invalid span batch response", 3035)
             self._verify_scope(query, spans)
-            if skill_relations:
+            if bounded:
                 if len({span["span_id"] for span in spans}) != len(spans):
-                    raise TraceQueryServiceError("Duplicate Skill relation span IDs", 3035)
-                from apps.core.trace_query.semantics.skill_recognition import project_hermes_skill_relation
+                    raise TraceQueryServiceError("Duplicate projected span IDs", 3035)
+                if projection == "preview_evidence":
+                    return {"view": projection, "spans": [_preview_evidence(span) for span in spans]}
+                from apps.core.trace_query.semantics.skill_recognition import project_skill_relation
 
-                return {"spans": [project_hermes_skill_relation(span) for span in spans]}
+                return {"spans": [project_skill_relation(span) for span in spans]}
             self._add_direct_span_usage(query, client, params, spans)
             return {"spans": spans}
         detail = self.get_trace_detail(TraceDetailQuery(query.space, query.user, query.query_params, query.trace_id))
@@ -1417,6 +1518,10 @@ class SignozTraceProvider:
             outline_span = outline_spans.get(sid, {})
             revision = _span_source_revision(span)
             outline_revision = _span_source_revision(outline_span)
+            if (revision and revision == outline_revision
+                    and (outline_span.get('status') or {}).get('code') == 'UNSET'
+                    and (span.get('status') or {}).get('code') == 'OK'):
+                outline_span = {**outline_span, 'status': span['status']}
             if (_span_snapshot_identity(outline_span) != _span_snapshot_identity(span)
                     or (revision and outline_revision and revision != outline_revision)):
                 raise TraceQueryServiceError(

@@ -13,7 +13,9 @@ uv sync --frozen --python 3.12
 .venv/bin/python manage.py runserver 127.0.0.1:8001
 ```
 
-`AIVISION_ENV` 选择 `.env.development`、`.env.prepub`、`.env.gray` 或 `.env.prod`；shell 环境变量优先于文件。提交的文件仅为模板，账号与凭据存放在仓库外。前端使用 `VITE_DEV_API_TARGET` 指向后端。
+`AIVISION_ENV` 选择 `.env.development`、`.env.prepub`、`.env.gray` 或 `.env.prod`。配置优先级为进程环境、未纳入 Git 的私有 `.env.local`、所选环境文件（不存在时回退到 `.env`）。提交的文件仅为模板。前端使用 `VITE_DEV_API_TARGET` 指向后端。
+
+如需回显新签发的 Pilot 项目 Space Key，在后端进程环境或权限为 `0600` 的 `.env.local` 中设置高熵、持久的 `CREDENTIAL_ENCRYPTION_KEY`，然后重载后端。对共享数据库的后端使用相同的配置；历史上仅保存哈希的 Space Key 无法通过此设置恢复。
 
 镜像默认入口每次启动先执行幂等迁移、平台配置与 seed，再启动 Gunicorn：一个 `gthread` worker、
 四个线程，绑定 `BE_PORT`（默认 8001），请求超时 240 秒、退出排空上限 45 秒。

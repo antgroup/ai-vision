@@ -287,6 +287,7 @@ function ProcessEntry({
 }) {
   const { t } = useTranslation()
   const tool = entry.kind === "tool"
+  const modelCall = entry.kind === "model"
   const user = !tool && entry.role === "user"
   const Icon = tool ? Wrench : entry.role === "user" ? MessageSquare : Bot
   const outcome = entry.outcome ?? "unknown"
@@ -316,6 +317,8 @@ function ProcessEntry({
           <h3 className="min-w-0 font-mono text-xs font-medium [overflow-wrap:anywhere] break-words">
             {entry.toolName || t("traceProcess.tool")}
           </h3>
+        ) : modelCall ? (
+          <span className="text-xs font-medium">{t("modelSpan.chat")}</span>
         ) : (
           <Role role={entry.role} />
         )}
@@ -328,7 +331,7 @@ function ProcessEntry({
             {primarySource.messageIndex + 1}
           </span>
         )}
-        {tool &&
+        {(tool || modelCall) &&
           entry.durationMs !== null &&
           entry.durationMs !== undefined && (
             <span className="text-xs text-muted-foreground tabular-nums">
@@ -446,6 +449,13 @@ function ProcessEntry({
             )}
           </div>
         </div>
+      ) : modelCall ? (
+        <>
+          {header()}
+          <p className="text-xs text-muted-foreground">
+            {t("traceProcess.unreportedContent")}
+          </p>
+        </>
       ) : (
         <ProcessValue
           value={entry.content}

@@ -259,7 +259,8 @@ export async function listSkillCallHistory(
   params: SkillQueryParams,
   name: string,
   filters: SkillHistoryFilters,
-  versionsOnly = false
+  versionsOnly = false,
+  signal?: AbortSignal
 ): Promise<SkillHistoryPage> {
   const search = new URLSearchParams({
     agent_product: params.agentProduct,
@@ -275,6 +276,7 @@ export async function listSkillCallHistory(
     ...(params.agentUuid ? { agent_uuid: params.agentUuid } : {}),
   })
   return (await skillFetch(
-    `/api/v2/spaces/${encodeURIComponent(params.spaceId)}/labs/skill/observations?${search}`
+    `/api/v2/spaces/${encodeURIComponent(params.spaceId)}/labs/skill/observations?${search}`,
+    { signal }
   )) as SkillHistoryPage
 }

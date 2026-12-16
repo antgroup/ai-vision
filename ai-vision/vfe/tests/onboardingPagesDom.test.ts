@@ -433,7 +433,7 @@ async function fixture(
         target: ts.ScriptTarget.ES2022,
         jsx: ts.JsxEmit.ReactJSX,
       },
-    }).outputText
+    }).outputText.replaceAll("import.meta.env.DEV", "false")
     const exports: Record<string, unknown> = {}
     cache.set(fullPath, exports)
     new Function("require", "exports", output)((name: string) => {

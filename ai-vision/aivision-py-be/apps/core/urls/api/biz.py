@@ -51,6 +51,7 @@ from apps.core.views.invitations import (
     SpaceInvitationRevokeView,
 )
 from apps.core.views.langfuse_ingest import LangfuseOtelTraceView
+from apps.core.views.pilot_ingest import PilotHttpIngestView
 from apps.core.views.langfuse_public import (
     NativePublicObservationDetailView,
     NativePublicObservationListView,
@@ -96,6 +97,7 @@ urlpatterns = [
         LangfuseOtelTraceView.as_view(),
         name="langfuse_otel_traces",
     ),
+    path("public/pilot/v1/events", PilotHttpIngestView.as_view(), name="pilot_http_events"),
     path(
         "public/onboarding/catalog.json",
         PublicAgentDownloadLatestView.as_view(),

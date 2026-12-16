@@ -3,6 +3,16 @@ from django.db import models
 from .space import Space
 
 
+class PilotToolEvidence(models.Model):
+    fingerprint = models.CharField(primary_key=True, max_length=64)
+    value = models.CharField(max_length=256, null=True)
+    observed_ns = models.PositiveBigIntegerField()
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        db_table = "aivision_pilot_tool_evidence"
+
+
 class ObservationEndpointConfig(models.Model):
     STATUS_CHOICES = [
         (0, "Disabled"),

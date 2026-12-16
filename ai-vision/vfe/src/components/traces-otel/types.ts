@@ -1,6 +1,7 @@
 /** OTel-native span and trace types returned by the signoz provider. */
 
 import type { CostCoverage } from "@/features/model-pricing/types"
+import type { TraceContentType } from "@/agents/traces/traceContentFilter"
 
 import type { TraceFacetValue } from "@/agents/types/langfuse"
 import type {
@@ -15,6 +16,12 @@ export interface OTelSpan {
   span_id: string
   /** Opaque storage revision shared by bounded outline and preview reads. */
   source_row_revision?: string
+  previewSkill?: {
+    name: string
+    derived: boolean
+    native: boolean
+    usage: "counted" | "failedRead"
+  }
   parent_span_id?: string
   name: string
   kind?: string
@@ -76,6 +83,7 @@ export interface NativeTraceUsageEvidence {
 }
 
 export interface NativeTraceListItem extends NativeTraceUsageEvidence {
+  matchedContentTypes?: TraceContentType[]
   io?: NativeIOItem
   ioPreview?: NativeTraceIOPreview | null
   environment?: string | null
@@ -148,8 +156,18 @@ export interface NativeTraceListResponse {
     userIdentitySemantics?: "trace-sdk-user-id-v1"
     /** Every current-page row carries a verified canonical display preview. */
     ioPreviewComplete?: boolean
+    /** One authorized list-match source per topic for each returned Trace. */
+    matchedContentSources?: Record<string, NativeTraceContentMatch[]>
   }
   facets?: TraceFacets | null
+}
+
+export interface NativeTraceContentMatch {
+  topic: TraceContentType
+  spanId: string
+  spanStartNs: string
+  direction?: "input" | "output"
+  sourceRevision?: string
 }
 
 import type { TraceFacets } from "@/agents/types/langfuse"
@@ -165,6 +183,8 @@ export interface NativeTraceDetailResponse {
     complete: boolean
     expectedSpanCount?: number
     fullPreviewAvailable?: boolean
+    canReadSensitiveContent?: boolean
+    previewEvidenceSpanIds?: string[]
     from?: string | number
     to?: string | number
   }

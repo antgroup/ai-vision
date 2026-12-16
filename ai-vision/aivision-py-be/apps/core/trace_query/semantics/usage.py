@@ -18,6 +18,10 @@ from typing import Any, Mapping
 from apps.core.services.official_model_pricing import OfficialModelPriceIndex, PUBLISHER_PRICE_SOURCES
 
 FIELDS = ("input", "output", "total", "cacheReadInput", "cacheWriteInput", "reasoning")
+# Buckets a provider reports only when non-zero. Across several calls in one
+# Trace, an omitted bucket on some calls means zero for those calls as long as
+# another call reported the bucket; only a bucket no call reported stays unknown.
+OPTIONAL_FIELDS = ("cacheReadInput", "cacheWriteInput", "reasoning")
 STANDARD = {
     "input": ("gen_ai.usage.input_tokens",),
     "output": ("gen_ai.usage.output_tokens",),
@@ -31,9 +35,11 @@ STANDARD = {
         "gen_ai.usage.cache_creation.input_tokens",
         "gen_ai.usage.cache_write.input_tokens",
         "gen_ai.usage.cache_creation_input_tokens",
+        "gen_ai.usage.cache_write_input_tokens",
     ),
     "reasoning": (
         "gen_ai.usage.reasoning.output_tokens",
+        "gen_ai.usage.reasoning_output_tokens",
         "gen_ai.usage.output_reasoning_tokens",
     ),
 }
@@ -883,21 +889,27 @@ def aggregate_usage(observations, *, prices=None, context=None) -> dict[str, Any
         )
         for item in unique.values()
     ]
-    result = {
-        field: (
-            sum(usage[field] for usage in usages)
-            if usages and all(usage[field] is not None for usage in usages)
-            else None
+    result = {}
+    sources = {}
+    for field in FIELDS:
+        reported = [usage[field] for usage in usages if usage[field] is not None]
+        if not reported:
+            result[field] = None
+            continue
+        # Required buckets must come from every call. Optional buckets are
+        # summed over the calls that reported them; silent calls count as zero.
+        if field not in OPTIONAL_FIELDS and len(reported) != len(usages):
+            result[field] = None
+            continue
+        result[field] = sum(reported)
+        sources[field] = (
+            "aggregate_unique_calls"
+            if len(reported) == len(usages)
+            else "aggregate_reported_calls"
         )
-        for field in FIELDS
-    }
     result.update(
         inputIncludesCache=True if result["input"] is not None else None,
-        source={
-            field: "aggregate_unique_calls"
-            for field in FIELDS
-            if result[field] is not None
-        },
+        source=sources,
         raw={},
         observationCount=len(usages),
         unknownReason=None,

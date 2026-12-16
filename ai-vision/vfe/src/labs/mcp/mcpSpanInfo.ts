@@ -15,6 +15,8 @@ const MCP_RAW_NAME = /^mcp__(.+?)__(.+)$/
 export function resolveMcpSpanInfo(
   attrs: Record<string, unknown>
 ): McpSpanInfo | null {
+  const outcome = attrs["pilot.tool.outcome"]
+  if (outcome === "blocked" || outcome === "cancelled") return null
   const text = (key: string) => {
     const value = attrs[key]
     return typeof value === "string" && value.trim() ? value.trim() : null

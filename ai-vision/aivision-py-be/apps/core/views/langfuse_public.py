@@ -64,7 +64,7 @@ class NativeTraceDeletionAuthentication(BaseAuthentication):
         if key is None:
             raise AuthenticationFailed("Invalid or disabled tracing credentials")
         agent = active_ingest_agents(key.space).filter(uuid=agent_uuid).first()
-        if agent is None:
+        if agent is None or not key.permits_ingest_agent(agent):
             raise AuthenticationFailed("Invalid tracing project")
         request.native_space, request.native_agent = key.space, agent
         request.auth_type = "space_key"
@@ -119,7 +119,7 @@ class NativeLangfuseAuthentication(BaseAuthentication):
             agent = (
                 active_ingest_agents(space_key.space).filter(uuid=public_key).first()
             )
-            if agent is None:
+            if agent is None or not space_key.permits_ingest_agent(agent):
                 raise AuthenticationFailed("Invalid tracing project")
             key_cache.mark_space_key_used(space_key.id)
             request.native_space, request.native_agent = space_key.space, agent

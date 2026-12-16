@@ -1,12 +1,18 @@
 import base64
+import gzip
 import json
 from secrets import token_hex, token_urlsafe
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.test import TestCase, override_settings
+from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
+    ExportLogsServiceRequest,
+    ExportLogsServiceResponse,
+)
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
+    ExportTraceServiceResponse,
 )
 from rest_framework.test import APIClient
 
@@ -106,6 +112,62 @@ class LangfuseOnboardingCredentialsTests(TestCase):
             f"/api/v1/spaces/{(space or self.space).uuid}/agents/"
             f"{project_uuid}/onboarding-credential"
         )
+
+    @override_settings(CREDENTIAL_ENCRYPTION_KEY="codex-pilot-test-credential-material-0123456789")
+    def test_codex_reuses_setup_credential_after_reconnecting(self):
+        AgentTypeConfig.objects.create(
+            agent_name="codex",
+            agent_product="Codex",
+            category="CUSTOM",
+            setup_mode="CLI",
+            config_guide={"schema": "v2", "plugin_key": "codex"},
+            status=1,
+        )
+        project = self.create_project("Codex")
+        url = self.credential_url(project)
+        details = {"connection_details": True}
+        self.assertFalse(SpaceKey.objects.filter(onboarding_agent__uuid=project).exists())
+        Agent.objects.filter(uuid=project).update(status=1)
+        self.assertEqual(self.client.post(url).status_code, 404)
+        legacy = self.client.post(f"/api/v1/spaces/{self.space.uuid}/space-keys", {"name": "Legacy Pilot"}, format="json")
+        self.assertEqual(legacy.data["code"], 0)
+        opened = self.client.post(url, details, format="json")
+        self.assertEqual(opened.status_code, 200)
+        self.assertEqual(opened["Cache-Control"], "private, no-store")
+        self.assertTrue(SpaceKey.objects.get(pk=legacy.data["data"]["id"]).enabled)
+        viewed = self.client.post(url, details, format="json")
+        self.assertEqual(viewed.status_code, 200)
+        self.assertEqual(viewed["Cache-Control"], "private, no-store")
+        self.assertEqual(viewed.data["data"], opened.data["data"])
+        Agent.objects.filter(uuid=project).update(status=0)
+        self.assertEqual(self.client.post(url).status_code, 404)
+        self.assertEqual(self.client.post(url, details, format="json").status_code, 404)
+        self.assertEqual(self.create_project("Codex"), project)
+        reopened = self.client.post(url)
+        self.assertEqual(reopened.status_code, 200)
+        self.assertEqual(reopened.data["data"], opened.data["data"])
+        self.assertEqual(SpaceKey.objects.filter(onboarding_agent__uuid=project).count(), 1)
+
+    @override_settings(CREDENTIAL_ENCRYPTION_KEY="pilot-test-credential-material-0123456789")
+    def test_pilot_credentials_are_available_for_market_and_pilot_only_projects(self):
+        for product, mode, guide, status in (
+            ("ClaudeCode", "CLI", {"plugin_key": "claude-code"}, 200),
+            ("AntigravityCLI", "OTHER", {"pilot": {"agent_id": "antigravity-cli"}}, 200),
+            ("KimiCLI", "CLI", {"plugin_key": "kimi"}, 404),
+        ):
+            with self.subTest(product=product):
+                AgentTypeConfig.objects.create(
+                    agent_name=product, agent_product=product, category="CUSTOM",
+                    setup_mode=mode, status=1,
+                    config_guide={"schema": "v2", "sections": [], **guide},
+                )
+                project = self.create_project(product)
+                Agent.objects.filter(uuid=project).update(status=1)
+                self.assertEqual(self.client.post(self.credential_url(project)).status_code, 404)
+                self.assertFalse(SpaceKey.objects.filter(onboarding_agent__uuid=project).exists())
+                self.assertEqual(self.client.post(self.credential_url(project), {"connection_details": True}, format="json").status_code, status)
+                Agent.objects.filter(uuid=project).update(status=2)
+                self.assertEqual(self.client.post(self.credential_url(project)).status_code, status)
 
     def test_setup_credential_requires_private_encryption_material(self):
         for django_key, dedicated in (
@@ -437,14 +499,14 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
             is_default=1,
             config={"agent_product_filter": "langfuse"},
         )
-        raw_key, key_prefix, key_hash = SpaceKey.generate_key()
+        self.raw_key, key_prefix, key_hash = SpaceKey.generate_key()
         self.space_key = SpaceKey.objects.create(
             space=self.space,
             key_prefix=key_prefix,
             key_hash=key_hash,
             name="Langfuse SDK",
         )
-        credentials = f"{self.agent.uuid}:{raw_key}".encode()
+        credentials = f"{self.agent.uuid}:{self.raw_key}".encode()
         self.authorization = "Basic " + base64.b64encode(credentials).decode()
         self.client = APIClient()
         self.url = "/api/public/otel/v1/traces"
@@ -521,6 +583,424 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
 
         self.assertEqual(response.status_code, 401)
         upstream_post.assert_not_called()
+
+    def test_pending_agent_waits_for_a_valid_trace_accepted_by_the_collector(self):
+        empty_batch = ExportTraceServiceRequest()
+        empty_batch.resource_spans.add()
+        invalid_batch = ExportTraceServiceRequest.FromString(self.payload)
+        invalid_batch.resource_spans[0].scope_spans[0].spans[0].trace_id = bytes(16)
+        rejected = ExportTraceServiceResponse(partial_success={"rejected_spans": 1})
+
+        with patch("apps.core.views.langfuse_ingest.requests.post") as post:
+            for payload, status, receipt in (
+                (empty_batch.SerializeToString(), 200, b""),
+                (invalid_batch.SerializeToString(), 200, b""),
+                (self.payload, 200, rejected.SerializeToString()),
+                (self.payload, 200, b"not an OTLP receipt"),
+                (self.payload, 503, b""),
+            ):
+                with self.subTest(status=status, receipt=receipt):
+                    post.return_value = SimpleNamespace(
+                        status_code=status, content=receipt, headers={}
+                    )
+                    response = self.client.post(
+                        self.url, data=payload, content_type="application/x-protobuf",
+                        HTTP_AUTHORIZATION=self.authorization,
+                    )
+                    self.assertEqual(response.status_code, status)
+                    self.agent.refresh_from_db()
+                    self.assertEqual(self.agent.status, 2)
+
+    def test_pilot_http_maps_request_and_usage_without_losing_original_fields(self):
+        self.agent_type.config_guide = {"pilot": {"agent_id": "codex"}}
+        self.agent_type.save(update_fields=["config_guide"])
+        request = {
+            "event.id": "request-1",
+            "event.name": "llm.request",
+            "time_unix_nano": "1796969440028000000",
+            "gen_ai.agent.type": "codex",
+            "gen_ai.session.id": "session-1",
+            "gen_ai.turn.id": "turn-1",
+            "gen_ai.step.id": "step-1",
+            "trace_id": "a" * 32,
+            "space.id": "untrusted-space",
+            "user.id": "local-user",
+        }
+        reply = {
+            **request, "event.id": "response-1", "event.name": "llm.response",
+            "time_unix_nano": "1796969440564000000", "http.response.status_code": "200",
+            "gen_ai.usage.input_tokens": "11575", "gen_ai.usage.output_tokens": "13",
+            "gen_ai.usage.cache_read.input_tokens": "0", "agent.codex.new_field": '{"x":true}',
+        }
+        with patch("apps.core.views.pilot_ingest.requests.post") as post:
+            post.return_value.status_code = 200
+            post.return_value.content = b""
+            for entries in ([request, reply], [reply]):
+                result = self.client.post(
+                    "/api/public/pilot/v1/events", {"entries": entries}, format="json",
+                    HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+                )
+                self.assertEqual(result.status_code, 200, result.content)
+
+            def attributes(call):
+                exported = ExportLogsServiceRequest.FromString(call.kwargs["data"])
+                records = exported.resource_logs[0].scope_logs[0].log_records
+                self.assertEqual(records[0].trace_id.hex(), "a" * 32)
+                return [{item.key: item.value for item in record.attributes} for record in records]
+
+            sent, received = attributes(post.call_args_list[0])
+            self.assertEqual(post.call_args.args[0], "http://gateway.test/v1/logs")
+            claims = verify_ingest_token(
+                post.call_args.kwargs["headers"]["Authorization"].removeprefix("Bearer "),
+                b"langfuse-compatibility-signing-secret",
+            )
+            self.assertEqual((claims["sp"], claims["aid"]), (self.space.uuid, self.agent.uuid))
+            self.assertEqual(sent["event.name"].string_value, "codex.api_request")
+            self.assertEqual(sent["duration_ms"].double_value, 536)
+            self.assertEqual(sent["http.response.status_code"].int_value, 200)
+            self.assertNotIn("duration_ms", received)
+            self.assertNotIn("input_token_count", sent)
+            self.assertEqual(received["event.name"].string_value, "codex.sse_event")
+            self.assertEqual(received["event.kind"].string_value, "response.completed")
+            self.assertEqual(received["input_token_count"].int_value, 11575)
+            self.assertEqual(received["output_token_count"].int_value, 13)
+            self.assertEqual(received["cached_token_count"].int_value, 0)
+            self.assertEqual(json.loads(received["pilot.raw_event"].string_value), reply)
+            self.assertNotIn("space.id", received)
+            self.assertNotIn("user.id", received)
+            self.assertEqual(attributes(post.call_args)[0]["log.record.uid"], received["log.record.uid"])
+
+            post.reset_mock()
+            result = self.client.post(
+                "/api/public/pilot/v1/events",
+                {"entries": [request, {**reply, "gen_ai.agent.type": "dsh"}]},
+                format="json", HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json(), {
+                "accepted": 1,
+                "rejected": [{"app": "dsh", "reason": "missing_route", "count": 1}],
+            })
+            post.assert_called_once()
+
+            post.return_value.content = ExportLogsServiceResponse(
+                partial_success={"rejected_log_records": 1},
+            ).SerializeToString()
+            result = self.client.post(
+                "/api/public/pilot/v1/events", {"entries": [request]}, format="json",
+                HTTP_X_AIVISION_PILOT_CODEX=self.authorization,
+            )
+            self.assertEqual(result.status_code, 503)
+            self.assertEqual(result.json(), {"accepted": 0, "retryable": 1})
+
+    def test_pilot_http_splits_large_uploads_and_only_times_matched_model_calls(self):
+        self.agent_type.config_guide = {"pilot": {"agent_id": "opencode"}}
+        self.agent_type.save(update_fields=["config_guide"])
+        start = 1796969440028000000
+        base = {
+            "gen_ai.agent.type": "opencode",
+            "gen_ai.session.id": "session",
+            "gen_ai.turn.id": "turn",
+            "gen_ai.step.id": "call",
+            "time_unix_nano": str(start),
+        }
+        events = [
+            {**base, "event.id": "req", "event.name": "llm.request", "gen_ai.turn.start": "true",
+             "gen_ai.request.id": "provider-request-1"},
+            {**base, "event.id": "res", "event.name": "llm.response",
+             "time_unix_nano": str(start + 12_500_000)},
+            {**base, "event.id": "other-response", "event.name": "llm.response",
+             "gen_ai.step.id": "unmatched", "gen_ai.turn.end": "true",
+             "time_unix_nano": str(start + 23_000_000)},
+            {**base, "event.id": "read", "event.name": "tool.result",
+             "gen_ai.tool.name": "read", "gen_ai.tool.call.duration": "9"},
+            {**base, "event.id": "unknown-tool", "event.name": "tool.result",
+             "gen_ai.tool.name": "custom_tool"},
+            {**base, "event.id": "mcp-tool", "event.name": "tool.result",
+             "gen_ai.tool.name": "lookup", "mcp.server_id": "search", "mcp.tool_name": "lookup"},
+            {**base, "event.id": "conflicting-start", "event.name": "llm.request",
+             "gen_ai.step.id": "conflicting", "gen_ai.request.id": "a"},
+            {**base, "event.id": "conflicting-end", "event.name": "llm.response",
+             "gen_ai.step.id": "conflicting", "gen_ai.request.id": "b",
+             "time_unix_nano": str(start + 12_500_000)},
+        ]
+        events.append(events[0].copy())
+        events.extend({**base, "event.id": f"other-{n}", "event.name": "other"} for n in range(1024))
+        with patch("apps.core.views.pilot_ingest.requests.post") as post:
+            post.return_value.status_code = 200
+            post.return_value.content = b""
+            result = self.client.post(
+                "/api/public/pilot/v1/events", {"entries": events}, format="json",
+                HTTP_X_AIVISION_PILOT_OPENCODE=self.authorization,
+            )
+        self.assertEqual(result.json(), {"accepted": 1033})
+        self.assertEqual(post.call_count, 11)
+        first = ExportLogsServiceRequest.FromString(post.call_args_list[0].kwargs["data"])
+        records = first.resource_logs[0].scope_logs[0].log_records
+        self.assertEqual(len(records), 100)
+        fields = [{item.key: item.value for item in record.attributes} for record in records[:8]]
+        self.assertEqual(fields[0]["gen_ai.turn.start"].string_value, "true")
+        self.assertEqual(fields[1]["duration_ms"].double_value, 12.5)
+        self.assertEqual(fields[1]["pilot.operation.started_at_unix_nano"].string_value, str(start))
+        self.assertEqual(
+            fields[1]["pilot.operation.ended_at_unix_nano"].string_value, str(start + 12_500_000)
+        )
+        self.assertNotIn("duration_ms", fields[2])
+        self.assertEqual(fields[2]["pilot.duration_state"].string_value, "unknown")
+        self.assertEqual(fields[2]["gen_ai.turn.end"].string_value, "true")
+        self.assertEqual(fields[2]["pilot.turn.elapsed_ms"].double_value, 23)
+        self.assertEqual(fields[3]["agentic.tool.type"].string_value, "builtin")
+        self.assertEqual(fields[4]["agentic.tool.type"].string_value, "unknown")
+        self.assertNotIn("duration_ms", fields[4])
+        self.assertEqual(fields[5]["agentic.tool.type"].string_value, "mcp")
+        self.assertNotIn("duration_ms", fields[7])
+
+    def test_pilot_codex_otlp_routes_with_project_key_and_preserves_call_evidence(self):
+        self.agent_type.agent_product = "Codex"
+        self.agent_type.config_guide = {"pilot": {"agent_id": "codex"}}
+        self.agent_type.save(update_fields=["agent_product", "config_guide"])
+        self.agent.agent_product = "Codex"
+        self.agent.save(update_fields=["agent_product"])
+        self.space_key.onboarding_agent = self.agent
+        self.space_key.save(update_fields=["onboarding_agent"])
+        self.datasource.config = {"agent_product_filter": "Codex"}
+        self.datasource.save(update_fields=["config"])
+
+        request = ExportTraceServiceRequest()
+        resource = request.resource_spans.add()
+        for key, value in {
+            "service.name": "loongsuite-pilot-codex",
+            "service.namespace": "loongsuite-pilot",
+            "service.version": "1.22.0",
+            "gen_ai.agent.type": "codex",
+            "ant.agent.product": "WrongProduct",
+        }.items():
+            resource.resource.attributes.add(key=key).value.string_value = value
+        scope = resource.scope_spans.add()
+        scope.scope.name = "@loongsuite/otel-util-genai"
+        trace_id = b"a" * 16
+        sentinel = bytes.fromhex("0000000000000001")
+        root_id = b"b" * 8
+        root = scope.spans.add(
+            trace_id=trace_id, span_id=root_id, parent_span_id=sentinel
+        )
+        root.attributes.add(key="gen_ai.span.kind").value.string_value = "ENTRY"
+        model = scope.spans.add(trace_id=trace_id, span_id=b"c" * 8, parent_span_id=root_id)
+        model.attributes.add(key="gen_ai.span.kind").value.string_value = "LLM"
+        model.attributes.add(key="gen_ai.request.model").value.string_value = "test-model"
+        model.attributes.add(key="gen_ai.usage.input_tokens").value.int_value = 11
+        model.attributes.add(key="gen_ai.usage.output_tokens").value.int_value = 7
+        model.attributes.add(key="product").value.string_value = "WrongProduct"
+        model.attributes.add(key="product").value.string_value = "DuplicateProduct"
+        tool = scope.spans.add(trace_id=trace_id, span_id=b"d" * 8, parent_span_id=root_id)
+        tool.attributes.add(key="gen_ai.span.kind").value.string_value = "TOOL"
+        tool.status.code = 2
+
+        other_scope = resource.scope_spans.add()
+        other_scope.scope.name = "unrelated-instrumentation"
+        other_scope.spans.add().CopyFrom(root)
+        other_scope.spans[0].trace_id = b"e" * 16
+        other_scope.spans[0].span_id = b"e" * 8
+
+        external_trace_id = b"f" * 16
+        external_root = scope.spans.add()
+        external_root.CopyFrom(root)
+        external_root.trace_id = external_trace_id
+        other_scope.spans.add(trace_id=external_trace_id, span_id=sentinel)
+
+        wrong_space = Space.objects.create(
+            name="Other Space", type=2, scope=1, creator=self.user
+        )
+        other_key, prefix, key_hash = SpaceKey.generate_key()
+        SpaceKey.objects.create(space=wrong_space, key_prefix=prefix, key_hash=key_hash)
+        wrong_authorization = "Basic " + base64.b64encode(
+            f"{self.agent.uuid}:{other_key}".encode()
+        ).decode()
+        payload = gzip.compress(request.SerializeToString())
+
+        with patch("apps.core.views.langfuse_ingest.requests.post") as post:
+            post.return_value = SimpleNamespace(status_code=200, content=b"", headers={})
+            for authorization, expected_status in (
+                (wrong_authorization, 404),
+                (self.authorization, 200),
+            ):
+                response = self.client.post(
+                    self.url,
+                    data=payload,
+                    content_type="application/x-protobuf",
+                    HTTP_CONTENT_ENCODING="gzip",
+                    HTTP_AUTHORIZATION=authorization,
+                )
+                self.assertEqual(response.status_code, expected_status, response.content)
+            post.assert_called_once()
+
+        forwarded = post.call_args.kwargs
+        self.assertEqual(forwarded["headers"]["Content-Encoding"], "gzip")
+        token = forwarded["headers"]["Authorization"].removeprefix("Bearer ")
+        claims = verify_ingest_token(token, b"langfuse-compatibility-signing-secret")
+        self.assertEqual(
+            (claims["sp"], claims["aid"], claims["ap"]),
+            (self.space.uuid, self.agent.uuid, "Codex"),
+        )
+        output = ExportTraceServiceRequest.FromString(gzip.decompress(forwarded["data"]))
+        resource = output.resource_spans[0]
+        resources = {item.key: item.value.string_value for item in resource.resource.attributes}
+        self.assertEqual(resources["ant.agent.product"], "Codex")
+        self.assertEqual(resources["service.namespace"], "loongsuite-pilot")
+        for forwarded_scope in resource.scope_spans:
+            for span in forwarded_scope.spans:
+                self.assertEqual(
+                    [item.value.string_value for item in span.attributes if item.key == "product"],
+                    ["Codex"],
+                )
+        root, model, tool, external_root = resource.scope_spans[0].spans
+        self.assertEqual(root.parent_span_id, b"")
+        self.assertEqual(
+            (model.parent_span_id, tool.parent_span_id), (root.span_id, root.span_id)
+        )
+        self.assertEqual(tool.status.code, 2)
+        self.assertEqual(resource.scope_spans[1].spans[0].parent_span_id, sentinel)
+        self.assertEqual(external_root.parent_span_id, sentinel)
+        usage = {item.key: item.value.int_value for item in model.attributes}
+        self.assertEqual(usage["gen_ai.usage.input_tokens"], 11)
+        self.assertEqual(usage["gen_ai.usage.output_tokens"], 7)
+        self.assertFalse(any(item.key.startswith("gen_ai.usage.") for item in tool.attributes))
+
+    def test_pilot_routes_respect_application_and_key_scope(self):
+        other_space = Space.objects.create(name="Team", type=2, scope=1, creator=self.user)
+
+        def project(product, app, space, agent_type=None):
+            if agent_type is None:
+                agent_type = AgentTypeConfig.objects.create(
+                    agent_product=product, agent_name=product, setup_mode="CLI",
+                    config_guide={"pilot": {"agent_id": app}},
+                )
+                DataSource.objects.create(
+                    agent_type=agent_type, datasource_type="traces", source_system="signoz",
+                    enabled=1, is_default=1, config={"agent_product_filter": product},
+                )
+            agent = create_test_agent(
+                space=space, agent_type=agent_type, agent_product=product, status=2
+            )
+            raw, prefix, key_hash = SpaceKey.generate_key()
+            key = SpaceKey.objects.create(
+                space=space, onboarding_agent=agent, key_prefix=prefix, key_hash=key_hash,
+            )
+            return agent, key, raw
+
+        def basic(agent, raw):
+            return "Basic " + base64.b64encode(f"{agent.uuid}:{raw}".encode()).decode()
+
+        def payload(*apps):
+            request = ExportTraceServiceRequest()
+            for app in apps:
+                resource = request.resource_spans.add()
+                attributes = resource.resource.attributes
+                attributes.add(key="service.namespace").value.string_value = "loongsuite-pilot"
+                attributes.add(key="gen_ai.agent.type").value.string_value = app
+                resource.scope_spans.add().spans.add(trace_id=b"a" * 16, span_id=b"b" * 8)
+            return gzip.compress(request.SerializeToString())
+
+        codex, codex_key, codex_raw = project("Codex", "codex", self.space)
+        opencode, _, opencode_raw = project("OpenCode", "opencode", self.space)
+        team_opencode, _, team_opencode_raw = project("OpenCode", "opencode", other_space, opencode.agent_type)
+        team_codex, _, team_codex_raw = project("Codex", "codex", other_space, codex.agent_type)
+        antigravity, _, antigravity_raw = project("Antigravity", "antigravity", self.space)
+        legacy_cli, _, legacy_cli_raw = project("AntigravityCLI", "antigravity-cli", other_space)
+        routes = {"HTTP_X_AIVISION_PILOT_CODEX": basic(codex, codex_raw)}
+        antigravity_route = {"HTTP_X_AIVISION_PILOT_ANTIGRAVITY": basic(antigravity, antigravity_raw)}
+        legacy_route = {"HTTP_X_AIVISION_PILOT_ANTIGRAVITY_CLI": basic(legacy_cli, legacy_cli_raw)}
+
+        def send(body, **headers):
+            return self.client.post(
+                self.url, data=body, content_type="application/x-protobuf",
+                HTTP_CONTENT_ENCODING="gzip", **headers,
+            )
+
+        with patch("apps.core.views.langfuse_ingest.requests.post") as post:
+            post.return_value = SimpleNamespace(status_code=200, content=b"", headers={})
+            local_routes = {**routes, "HTTP_X_AIVISION_PILOT_OPENCODE": basic(opencode, opencode_raw)}
+            cross_space_routes = {**routes, "HTTP_X_AIVISION_PILOT_OPENCODE": basic(team_opencode, team_opencode_raw)}
+            projects = (codex, opencode, team_opencode, team_codex)
+            for index, (app, headers) in enumerate((
+                ("codex-session", local_routes),
+                ("opencode", local_routes),
+                ("opencode", cross_space_routes),
+                ("codex", {"HTTP_X_AIVISION_PILOT_CODEX": basic(team_codex, team_codex_raw)}),
+            )):
+                response = send(payload(app), **headers)
+                self.assertEqual(response.status_code, 200, response.content)
+                for project_index, agent in enumerate(projects):
+                    agent.refresh_from_db()
+                    self.assertEqual(agent.status, 1 if project_index <= index else 2)
+            for target, call in zip(projects, post.call_args_list, strict=True):
+                token = call.kwargs["headers"]["Authorization"].removeprefix("Bearer ")
+                claims = verify_ingest_token(token, b"langfuse-compatibility-signing-secret")
+                self.assertEqual((claims["sp"], claims["aid"]), (target.space.uuid, target.uuid))
+
+            for app, headers, target in (
+                ("antigravity", antigravity_route, antigravity),
+                ("antigravity-cli", legacy_route, legacy_cli),
+                ("antigravity-cli", antigravity_route, antigravity),
+                ("antigravity-cli", {**antigravity_route, **legacy_route}, legacy_cli),
+            ):
+                response = send(payload(app), **headers)
+                self.assertEqual(response.status_code, 200, response.content)
+                forwarded = post.call_args.kwargs
+                token = forwarded["headers"]["Authorization"].removeprefix("Bearer ")
+                claims = verify_ingest_token(token, b"langfuse-compatibility-signing-secret")
+                self.assertEqual((claims["sp"], claims["aid"], claims["ap"]), (
+                    target.space.uuid, target.uuid, target.agent_product,
+                ))
+                request = ExportTraceServiceRequest.FromString(gzip.decompress(forwarded["data"]))
+                resources = {
+                    item.key: item.value.string_value for item in request.resource_spans[0].resource.attributes
+                }
+                self.assertEqual(resources["gen_ai.agent.type"], app)
+                self.assertEqual(resources["ant.agent.product"], target.agent_product)
+
+            post.reset_mock()
+            shared_routes = {
+                "HTTP_X_AIVISION_PILOT_CODEX": basic(codex, self.raw_key),
+                "HTTP_X_AIVISION_PILOT_OPENCODE": basic(opencode, self.raw_key),
+            }
+            for app, headers, target in (
+                ("codex", shared_routes, codex),
+                ("opencode", shared_routes, opencode),
+                ("codex", {"HTTP_AUTHORIZATION": basic(codex, self.raw_key)}, codex),
+            ):
+                response = send(payload(app), **headers)
+                self.assertEqual(response.status_code, 200, response.content)
+                token = post.call_args.kwargs["headers"]["Authorization"].removeprefix("Bearer ")
+                claims = verify_ingest_token(token, b"langfuse-compatibility-signing-secret")
+                self.assertEqual((claims["sp"], claims["aid"]), (self.space.uuid, target.uuid))
+
+            post.reset_mock()
+            for body, headers, status in (
+                (payload("opencode"), routes, 403),
+                (payload("codex"), {"HTTP_AUTHORIZATION": basic(opencode, opencode_raw)}, 403),
+                (payload("codex"), {"HTTP_X_AIVISION_PILOT_CODEX": basic(opencode, opencode_raw)}, 403),
+                (payload("codex"), {"HTTP_X_AIVISION_PILOT_CODEX": basic(opencode, codex_raw)}, 404),
+                (payload("codex"), {"HTTP_X_AIVISION_PILOT_CODEX": basic(team_codex, codex_raw)}, 404),
+                (payload("codex"), {"HTTP_X_AIVISION_PILOT_CODEX": basic(team_codex, self.raw_key)}, 404),
+                (payload("codex"), {"HTTP_X_AIVISION_PILOT_CODEX": basic(opencode, self.raw_key)}, 403),
+                (payload("codex", "opencode"), routes, 400),
+                (payload("codex"), {"HTTP_AUTHORIZATION": self.authorization}, 403),
+                (gzip.compress(self.payload), routes, 400),
+                (payload("antigravity"), legacy_route, 403),
+                (payload("antigravity-cli"), {
+                    "HTTP_X_AIVISION_PILOT_ANTIGRAVITY": basic(legacy_cli, legacy_cli_raw),
+                }, 403),
+                (payload("antigravity-cli"), {
+                    **antigravity_route, "HTTP_X_AIVISION_PILOT_ANTIGRAVITY_CLI": "Basic invalid",
+                }, 401),
+            ):
+                response = send(body, **headers)
+                self.assertEqual(response.status_code, status, response.content)
+            codex_key.enabled = False
+            codex_key.save(update_fields=["enabled"])
+            self.assertEqual(send(payload("codex"), **routes).status_code, 401)
+            post.assert_not_called()
 
     def test_ingest_uses_trusted_datasource_filter_not_agent_routing_id(self):
         self.datasource.config = {"agent_product_filter": "ConfiguredLangfuseRows"}

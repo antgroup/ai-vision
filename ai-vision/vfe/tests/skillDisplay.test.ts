@@ -42,6 +42,7 @@ function load<T>(file: string, cache = new Map<string, unknown>()): T {
 
 const {
   hermesSkillRelationCandidates,
+  skillRelationCandidates,
   resolveSkillSpanInfo,
   resolveSkillDetailFields,
   nativeSkillName,
@@ -58,6 +59,137 @@ const {
 )
 
 const TOOL = { "gen_ai.span.kind": "TOOL" }
+
+test("A complete file receipt confirms only the requested Skill path", () => {
+  const path = "/var/tmp/skills/deploy/SKILL.md"
+  const receipt = `<path>/private${path}</path>\n<type>file</type>\n<content>\n1: Deploy\n</content>`
+  for (const [content, expected] of [
+    [receipt, "ok"],
+    [receipt.replace("deploy", "other"), "unknown"],
+    [receipt.slice(0, -2), "unknown"],
+  ]) {
+    const attributes = {
+      ...TOOL,
+      "gen_ai.tool.name": "read",
+      "gen_ai.tool.call.arguments": JSON.stringify({ file_path: path }),
+      "gen_ai.tool.call.result": JSON.stringify([
+        { role: "tool", parts: [{ type: "text", content }] },
+      ]),
+    }
+    assert.equal(resolveSkillReadEvidence({ attributes }).read, expected)
+  }
+})
+
+test("Skill file evidence is scoped to a unique successful entry and literal path in the same turn", () => {
+  const root = "/project/skills/check"
+  const operation = (
+    id: string,
+    command: string,
+    extra: Record<string, unknown> = {}
+  ) => ({
+    trace_id: "trace",
+    span_id: id,
+    name: "shell",
+    start_time_unix_nano: "2026-01-01T00:00:01.000Z",
+    end_time_unix_nano: "2026-01-01T00:00:02.000Z",
+    attributes: {
+      ...TOOL,
+      "gen_ai.turn.id": "turn",
+      "gen_ai.skill.name": "check",
+      "gen_ai.tool.name": "shell",
+      "gen_ai.tool.call.arguments": JSON.stringify({ command, workdir: root }),
+      "gen_ai.tool.call.result": '{"exit_code":0}',
+      ...extra,
+    },
+  })
+  const entry = {
+    ...operation("load", `cat ${root}/SKILL.md`),
+    end_time_unix_nano: "2026-01-01T00:00:01.000Z",
+  }
+  const sibling = {
+    ...operation("read", "cat references/test.md"),
+    attributes: TOOL,
+  }
+  assert.deepEqual(
+    skillRelationCandidates(entry, [
+      entry,
+      sibling,
+      { ...sibling, trace_id: "other" },
+      { ...sibling, attributes: { "gen_ai.span.kind": "LLM" } },
+    ]),
+    [sibling]
+  )
+  assert.deepEqual(skillRelationCandidates(entry, Array(97).fill(sibling)), [])
+  const spans = [
+    entry,
+    operation("read", "cat references/test.md scripts/run.py"),
+    operation("script", `python3 ${root}/scripts/run.py 42`),
+    operation("mention", `echo ${root}/scripts/run.py`),
+    operation("other-dir", "cat /other/skills/check/references/test.md"),
+    operation("unsafe", "cat references/../secret"),
+    operation("other-turn", "cat references/test.md", {
+      "gen_ai.turn.id": "later",
+    }),
+    operation("other-owner", "cat references/test.md", {
+      "gen_ai.skill.name": "other",
+    }),
+    operation("other-agent", "cat references/test.md", {
+      "gen_ai.agent.id": "other",
+    }),
+  ]
+  assert.deepEqual(
+    resolveSkillRelatedSpans(entry, spans).files.map((file) => [
+      file.path,
+      file.action,
+    ]),
+    [
+      ["SKILL.md", "read"],
+      ["references/test.md", "read"],
+      ["scripts/run.py", "read"],
+      ["scripts/run.py", "execute"],
+    ]
+  )
+  assert.equal(
+    resolveSkillRelatedSpans(entry, [...spans, { ...entry, span_id: "second" }])
+      .files.length,
+    1
+  )
+  const relative = {
+    ...operation("relative", "cat skills/check/SKILL.md", {
+      "gen_ai.tool.call.arguments": JSON.stringify({
+        command: "cat skills/check/SKILL.md",
+        cwd: "/project",
+      }),
+    }),
+    end_time_unix_nano: entry.end_time_unix_nano,
+  }
+  const next = {
+    ...entry,
+    span_id: "next",
+    start_time_unix_nano: "2026-01-01T00:00:03Z",
+    end_time_unix_nano: "2026-01-01T00:00:04Z",
+  }
+  const script = operation("args", "python3 -u scripts/run.py --limit=42")
+  const later = {
+    ...script,
+    span_id: "later",
+    start_time_unix_nano: "2026-01-01T00:00:05Z",
+    end_time_unix_nano: "2026-01-01T00:00:06Z",
+  }
+  const repeated = [relative, script, next, later]
+  assert.deepEqual(
+    resolveSkillRelatedSpans(relative, repeated).files.map(
+      (file) => file.span.span_id
+    ),
+    ["relative", "args"]
+  )
+  assert.deepEqual(
+    resolveSkillRelatedSpans(next, repeated).files.map(
+      (file) => file.span.span_id
+    ),
+    ["next", "later"]
+  )
+})
 
 test("named OpenTelemetry loads are reported without an entry path or arguments", () => {
   const attrs = {
@@ -2344,4 +2476,38 @@ test("Skill trace exits retain source/window and only applicable Agent instance 
   assert.equal(other.get("agent_uuid"), null)
   assert.equal(other.get("agent"), "ClaudeCode")
   assert.equal(other.get("spaceId"), "space-a")
+})
+
+test("a loader tool derives the Skill from its name argument", () => {
+  const attrs = {
+    "gen_ai.operation.name": "execute_tool",
+    "gen_ai.tool.name": "skill",
+    "gen_ai.tool.call.arguments": JSON.stringify({
+      name: "skill-aiv219-alpha",
+    }),
+  }
+  assert.deepEqual(resolveSkillSpanInfo(attrs), {
+    name: "skill-aiv219-alpha",
+    id: null,
+    derived: true,
+  })
+  for (const arguments_ of [
+    JSON.stringify({ name: "../escape" }),
+    JSON.stringify({ name: ["a", "b"] }),
+    JSON.stringify({ command: "echo hello" }),
+  ]) {
+    assert.equal(
+      resolveSkillSpanInfo({
+        ...attrs,
+        "gen_ai.tool.call.arguments": arguments_,
+      }),
+      null,
+      arguments_
+    )
+  }
+  assert.equal(
+    resolveSkillSpanInfo({ ...attrs, "gen_ai.tool.name": "bash" }),
+    null,
+    "other tools ignore a bare name argument"
+  )
 })

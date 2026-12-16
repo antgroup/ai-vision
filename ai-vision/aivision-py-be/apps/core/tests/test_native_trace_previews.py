@@ -17,6 +17,27 @@ from apps.core.views.trace_unified import UnifiedTraceIOBatchView
 
 
 class NativeTracePreviewTests(SimpleTestCase):
+    def test_user_request_selected_before_truncation(self):
+        from apps.core.trace_query.native_projection import io_preview
+
+        context = '<environment_context><cwd>/test</cwd><shell>sh</shell>' + 'x' * 2048 + '</environment_context>'
+        request = context + '\nquestion\n<skill><name>demo</name><path>/test</path></skill>'
+        result = io_preview({'input': request, 'output': request, 'rootObservationId': 'root'})
+        self.assertEqual(json.loads(result['input'])['content'], 'question')
+        self.assertTrue(result['outputTruncated'])
+
+    def test_preview_only_returns_final_assistant_text(self):
+        from apps.core.trace_query.signoz.provider import _preview_evidence
+
+        output = 'gen_ai.output.messages'
+        attrs = {'gen_ai.span.kind': 'ENTRY', 'gen_ai.input.messages': '{'}
+        attrs[output] = [{'role': 'tool', 'content': 'internal'},
+                         {'role': 'assistant', 'parts': [{'type': 'text', 'content': 'done'}]}]
+        result = _preview_evidence({'attributes': attrs})
+        self.assertEqual(result['attributes'][output], [{'role': 'assistant', 'content': 'done'}])
+        attrs[output].append({'role': 'tool', 'content': 'internal'})
+        self.assertNotIn(output, _preview_evidence({'attributes': attrs})['attributes'])
+
     def test_preview_preserves_json_empty_and_null(self):
         detail = trace(1)
         detail['spans'][0]['attributes'].update({'langfuse.trace.input': {'question': '你好'}, 'langfuse.trace.output': ''})

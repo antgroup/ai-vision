@@ -49,6 +49,45 @@ function model(
   )
 }
 const user = { role: "user", content: "inspect" }
+
+test("a replayed tool call anchors a shared request across context changes", () => {
+  const dev = { role: "developer", content: "instructions" }
+  const env = { role: "user", content: "<environment_context><cwd>/test</cwd><shell>sh</shell></environment_context>" }
+  const call = { role: "assistant", tool_calls: [{ id: "read", function: { name: "read" } }] }
+  const result = buildTraceProcess([
+    model("first", [dev, env, user], [call]),
+    model("second", [dev, env, user, { ...dev, content: "update" }, call], [], "root", 4),
+  ])
+  assert.deepEqual(result.entries.filter((entry) => entry.role === "user").map((entry) => entry.content), ["inspect"])
+})
+
+test("metadata-only Codex model calls and tool calls appear in recorded order", () => {
+  const process = buildTraceProcess(
+    [
+      span("tool", { "gen_ai.span.kind": "TOOL" }, "root", 3),
+      span("last", { "gen_ai.span.kind": "LLM" }, "root", 4),
+      span(
+        "first",
+        { "gen_ai.span.kind": "LLM", "gen_ai.request.model": "m" },
+        "root",
+        2
+      ),
+      span("root", {}, "", 1),
+    ],
+    { includeModelCallsWithoutMessages: true }
+  )
+  assert.deepEqual(
+    process.entries.map(({ kind, spanId }) => [kind, spanId]),
+    [
+      ["model", "first"],
+      ["tool", "tool"],
+      ["model", "last"],
+    ]
+  )
+  assert.equal(process.entries[0].model, "m")
+  assert.equal(process.entries[0].content, undefined)
+  assert.equal(process.unrepresentedSpanCount, 1)
+})
 const call = {
   role: "assistant",
   content: "",

@@ -8,7 +8,8 @@
     "source": "claudecode/cchooks",
     "binary": "cchooks",
     "features": "common,tool_context",
-    "host": "claude"
+    "host": "claude",
+    "pilot": { "agent_id": "claude-code", "platforms": ["macos", "linux", "windows"] }
   },
   {
     "key": "codex",
@@ -19,7 +20,8 @@
     "source": "codex/cdxhooks",
     "binary": "cdxhooks",
     "features": "common,tool_context",
-    "host": "codex"
+    "host": "codex",
+    "pilot": { "agent_id": "codex", "platforms": ["macos", "linux", "windows"] }
   },
   {
     "key": "kimi",
@@ -40,7 +42,8 @@
     "icon": "/assets/agents/opencode.svg",
     "source": "opencode/observ-opencode",
     "package": "observ-opencode",
-    "host": "opencode"
+    "host": "opencode",
+    "pilot": { "agent_id": "opencode", "platforms": ["macos", "linux", "windows"] }
   },
   {
     "key": "openclaw",
@@ -50,7 +53,8 @@
     "icon": "/assets/agents/openclaw.svg",
     "source": "openclaw/observ-openclaw",
     "package": "observ-openclaw",
-    "host": "openclaw"
+    "host": "openclaw",
+    "pilot": { "agent_id": "openclaw", "platforms": ["macos", "linux"] }
   },
   {
     "key": "pi",
@@ -60,15 +64,17 @@
     "icon": "/assets/agents/pi.svg",
     "source": "pi/observ-pi",
     "package": "observ-pi",
-    "host": "pi"
+    "host": "pi",
+    "pilot": { "agent_id": "pi-coding-agent", "platforms": ["macos", "linux"] }
   },
   {
     "key": "hermes",
     "product": "Hermes",
     "runtime": "hermes",
     "name": "Hermes Agent",
-    "icon": "",
+    "icon": "/assets/agents/hermes.png",
     "host": "hermes",
+    "pilot": { "agent_id": "hermes-agent", "platforms": ["macos", "linux"] },
     "setup_mode": "OTHER",
     "source_install": true,
     "native_relay_onboarding": {
@@ -87,7 +93,228 @@
     "icon": "/assets/agents/dsh.svg",
     "source": "deepseek/observ-dsh",
     "package": "observ-dsh",
-    "host": "dsh"
+    "host": "dsh",
+    "pilot": { "agent_id": "dsh", "platforms": ["macos", "linux"] }
+  },
+  {
+    "key": "antigravity",
+    "product": "Antigravity",
+    "runtime": "other",
+    "name": "Antigravity",
+    "icon": "/assets/agents/antigravity-color.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "antigravity", "platforms": ["macos", "linux"] }
+  },
+  {
+    "key": "antigravity-cli",
+    "product": "AntigravityCLI",
+    "runtime": "other",
+    "name": "Antigravity CLI",
+    "icon": "/assets/agents/antigravity-color.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "antigravity-cli", "platforms": ["macos", "linux"] }
+  },
+  {
+    "key": "codebuddy-ide",
+    "product": "CodeBuddyIDE",
+    "runtime": "other",
+    "name": "CodeBuddy IDE",
+    "icon": "/assets/agents/codebuddy-color.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "codebuddy-ide", "platforms": ["macos"] }
+  },
+  {
+    "key": "codebuddy-ide-intl",
+    "product": "CodeBuddyIDEIntl",
+    "runtime": "other",
+    "name": "CodeBuddy IDE International",
+    "icon": "/assets/agents/codebuddy-color.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "codebuddy-ide-intl", "platforms": ["macos"] }
+  },
+  {
+    "key": "copilot",
+    "product": "GitHubCopilotCLI",
+    "runtime": "other",
+    "name": "GitHub Copilot CLI",
+    "icon": "/assets/agents/githubcopilot.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "copilot", "platforms": ["macos", "linux"] }
+  },
+  {
+    "key": "cursor",
+    "product": "Cursor",
+    "runtime": "other",
+    "name": "Cursor / Cursor CLI",
+    "icon": "/assets/agents/cursor.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "cursor", "platforms": ["macos", "linux", "windows"] }
+  },
+  {
+    "key": "doubao-work",
+    "product": "DoubaoWork",
+    "runtime": "other",
+    "name": "Doubao Work",
+    "icon": "/assets/agents/doubao-color.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "doubao-work", "platforms": ["macos", "windows"] }
+  },
+  {
+    "key": "doubao",
+    "product": "Doubao",
+    "runtime": "other",
+    "name": "Doubao App",
+    "icon": "/assets/agents/doubao-color.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "doubao", "platforms": ["macos", "windows"] }
+  },
+  {
+    "key": "grok-build",
+    "product": "GrokBuild",
+    "runtime": "other",
+    "name": "Grok Build",
+    "icon": "/assets/agents/grok.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "grok-build", "platforms": ["macos", "linux"] }
+  },
+  {
+    "key": "kiro-cli",
+    "product": "KiroCLI",
+    "runtime": "other",
+    "name": "Kiro CLI",
+    "icon": "/assets/agents/kiro-color.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "kiro-cli", "platforms": ["macos", "linux"] }
+  },
+  {
+    "key": "mimo-code",
+    "product": "MiMoCode",
+    "runtime": "other",
+    "name": "MiMo Code",
+    "icon": "/assets/agents/xiaomimimo.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "mimo-code", "platforms": ["macos", "linux"] }
+  },
+  {
+    "key": "qoder",
+    "product": "Qoder",
+    "runtime": "other",
+    "name": "Qoder (IDE / CLI / JetBrains)",
+    "icon": "/assets/agents/qoder-color.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "qoder", "platforms": ["macos", "linux", "windows"] }
+  },
+  {
+    "key": "qoder-cn",
+    "product": "QoderCN",
+    "runtime": "other",
+    "name": "Qoder CN",
+    "icon": "/assets/agents/qoder-color.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "qoder-cn", "platforms": ["macos", "linux"] }
+  },
+  {
+    "key": "qoder-work",
+    "product": "QoderWork",
+    "runtime": "other",
+    "name": "QoderWork",
+    "icon": "/assets/agents/qoder-color.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "qoder-work", "platforms": ["macos", "linux", "windows"] }
+  },
+  {
+    "key": "qoder-work-cn",
+    "product": "QoderWorkCN",
+    "runtime": "other",
+    "name": "QoderWork CN",
+    "icon": "/assets/agents/qoder-color.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "qoder-work-cn", "platforms": ["macos", "linux"] }
+  },
+  {
+    "key": "qwen-code-cli",
+    "product": "QwenCodeCLI",
+    "runtime": "other",
+    "name": "Qwen Code CLI",
+    "icon": "/assets/agents/qwen-color.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "qwen-code-cli", "platforms": ["macos", "linux"] }
+  },
+  {
+    "key": "qwen-work-cn",
+    "product": "QwenWorkCN",
+    "runtime": "other",
+    "name": "QwenWork CN",
+    "icon": "/assets/agents/qwen-color.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "qwen-work-cn", "platforms": ["macos", "windows"] }
+  },
+  {
+    "key": "trae-agent",
+    "product": "TraeAgent",
+    "runtime": "other",
+    "name": "trae-agent",
+    "icon": "/assets/agents/trae-color.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "trae-agent", "platforms": ["macos", "linux"] }
+  },
+  {
+    "key": "trae-cn",
+    "product": "TraeCN",
+    "runtime": "other",
+    "name": "TRAE CN",
+    "icon": "/assets/agents/trae-color.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "trae-cn", "platforms": ["macos"] }
+  },
+  {
+    "key": "workbuddy",
+    "product": "WorkBuddy",
+    "runtime": "other",
+    "name": "WorkBuddy",
+    "icon": "/assets/agents/workbuddy-color.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "workbuddy", "platforms": ["macos", "windows"] }
+  },
+  {
+    "key": "workbuddy-ai",
+    "product": "WorkBuddyAI",
+    "runtime": "other",
+    "name": "WorkBuddy AI International",
+    "icon": "/assets/agents/workbuddy-color.svg",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "workbuddy-ai", "platforms": ["macos"] }
+  },
+  {
+    "key": "wukong",
+    "product": "Wukong",
+    "runtime": "other",
+    "name": "Wukong",
+    "icon": "/assets/agents/wukong.png",
+    "setup_mode": "OTHER",
+    "source_install": true,
+    "pilot": { "agent_id": "wukong", "platforms": ["macos"] }
   },
   {
     "key": "minimax-code",

@@ -1,6 +1,12 @@
 import { writeClipboardText } from "@/lib/clipboard"
 import { toast } from "sonner"
-import { type CSSProperties, useCallback, useRef, useState } from "react"
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import type { TFunction } from "i18next"
@@ -14,6 +20,7 @@ import {
   CircleMinus,
   Copy,
   Info,
+  Layers,
   Loader2,
   Plus,
   Store,
@@ -63,6 +70,11 @@ import {
 } from "@/components/agents/guidance/localizeGuideSections"
 import { HermesRelayGuide } from "./onboarding/HermesRelayGuide"
 import { MiniMaxDesktopGuide } from "./onboarding/MiniMaxDesktopGuide"
+import { InlinePilotSetupGuide } from "./onboarding/PilotSetupGuide"
+import {
+  detectPilotEnvironment,
+  type PilotGuidePlatform,
+} from "./onboarding/pilotSetup"
 import { isHermesRelayOnboarding } from "./onboarding/hermesRelayConfiguration"
 import { ApplicationConnectionDetails } from "./onboarding/ApplicationConnectionDetails"
 import { EnableSteps, Fireworks } from "@/components/agents/celebration"
@@ -148,6 +160,32 @@ interface ModalAgent {
   disabledAgentUuid?: string
   agentUuid?: string
   readOnly?: boolean
+  fromMarket?: boolean
+  pilotVariants?: ModalAgent[]
+}
+
+// Group market cards only; each variant retains its own catalog and project identity.
+const pilotMarketFamilies = new Map([
+  ["AntigravityCLI", "Antigravity"],
+  ["CodeBuddyIDEIntl", "CodeBuddyIDE"],
+  ["DoubaoWork", "Doubao"],
+  ["QoderCN", "Qoder"],
+  ["QoderWork", "Qoder"],
+  ["QoderWorkCN", "Qoder"],
+  ["QwenWorkCN", "QwenCodeCLI"],
+  ["TraeCN", "TraeAgent"],
+  ["WorkBuddyAI", "WorkBuddy"],
+])
+const pilotFamilyTitles = new Map([
+  ["Doubao", "doubao"],
+  ["QwenCodeCLI", "qwen"],
+  ["TraeAgent", "trae"],
+])
+
+function marketPilotFamily(agent: AgentTypeData) {
+  return isConfigGuideV2(agent.config_guide) && agent.config_guide.pilot
+    ? (pilotMarketFamilies.get(agent.agent_product) ?? agent.agent_product)
+    : agent.agent_product
 }
 
 // ── Helpers ──
@@ -163,6 +201,7 @@ function getAgentDescription(
     isConfigGuideV2(configGuide) &&
     description === t("agentAccess.pluginDescription", { lng: "zh-CN" })
   ) {
+    if (configGuide.pilot) return t("pilotOnboarding.marketDescription")
     if (configGuide.native_relay_onboarding?.enabled)
       return t("hermesOnboarding.marketDescription")
     return t("agentAccess.pluginDescription")
@@ -531,13 +570,53 @@ function AgentMarketContent({
   onViewGuide: (agent: ModalAgent, trigger: HTMLButtonElement) => void
   isLoading: boolean
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const navigate = useNavigate()
+  const { compare } = new Intl.Collator(i18n?.resolvedLanguage, {
+    numeric: true,
+    sensitivity: "base",
+  })
   const {
     integrations,
     builtInAgents,
     pluginAgents: customAgents,
   } = getAgentMarketGroups(agentTypes)
+  const pilotFamilies = new Map<string, AgentTypeData[]>()
+  for (const agent of customAgents) {
+    const family = marketPilotFamily(agent)
+    const members = pilotFamilies.get(family) ?? []
+    members.push(agent)
+    pilotFamilies.set(family, members)
+  }
+  const marketCardName = (agent: AgentTypeData, grouped = false) => {
+    const familyTitle = grouped && pilotFamilyTitles.get(agent.agent_product)
+    if (familyTitle) return t(`pilotOnboarding.family.${familyTitle}`)
+    if (grouped && agent.agent_product === "Qoder") return "Qoder"
+    return resolveAgentDisplayName(agent.agent_product, [agent])
+  }
+  const integrationName = (integration: AgentIntegration) =>
+    integration.marketTitleKey
+      ? t(integration.marketTitleKey)
+      : integration.displayName
+  integrations.sort((left, right) =>
+    compare(integrationName(left), integrationName(right))
+  )
+  builtInAgents.sort((left, right) =>
+    compare(marketCardName(left), marketCardName(right))
+  )
+  const sortedCustomCards = Array.from(pilotFamilies, ([family, members]) => {
+    const agentType =
+      members.find((member) => member.agent_product === family) ?? members[0]
+    const variants =
+      members.length > 1
+        ? [agentType, ...members.filter((member) => member !== agentType)]
+        : undefined
+    return {
+      agentType,
+      variants,
+      displayName: marketCardName(agentType, Boolean(variants)),
+    }
+  }).sort((left, right) => compare(left.displayName, right.displayName))
   const builtInThemes = getCardThemes(
     builtInAgents.map((agentType) => agentType.agent_product)
   )
@@ -646,9 +725,7 @@ function AgentMarketContent({
     renderProductFrameworkCard({
       testId: integration.marketTestId,
       iconSrc: integration.icon,
-      title: integration.marketTitleKey
-        ? t(integration.marketTitleKey)
-        : integration.displayName,
+      title: integrationName(integration),
       description: integration.marketDescriptionKey
         ? t(integration.marketDescriptionKey)
         : integration.description,
@@ -667,24 +744,48 @@ function AgentMarketContent({
       gradientCss: getMarketTheme(integration.product, index).gradientCss,
     })
 
+  const marketGuide = (agentType: AgentTypeData): ModalAgent => {
+    const status = connectedAgentMap.get(agentType.agent_product)
+    const disabledAgentUuid = disabledAgentMap.get(agentType.agent_product)
+    return {
+      name: resolveAgentDisplayName(agentType.agent_product, [agentType]),
+      product: agentType.agent_product,
+      setupMode: agentType.setup_mode || "AUTO",
+      status: disabledAgentUuid
+        ? "disabled"
+        : status === 1
+          ? "connected"
+          : status === 2
+            ? "pending"
+            : "available",
+      desc: agentType.description,
+      cliCommand: agentType.cli_command || undefined,
+      disabledAgentUuid,
+      agentUuid: connectedAgentUuidMap.get(agentType.agent_product),
+      configGuide: agentType.config_guide || undefined,
+      capabilities: agentType.capabilities,
+      fromMarket: true,
+    }
+  }
+
   const renderMarketCard = (
     agentType: AgentTypeData,
-    gradientStyle: CSSProperties
+    gradientStyle: CSSProperties,
+    displayName: string,
+    variants?: AgentTypeData[]
   ) => {
-    const status = connectedAgentMap.get(agentType.agent_product)
-    const isConnected = status === 1
-    const isPending = status === 2
-    const isDisabled = disabledAgentMap.has(agentType.agent_product)
-    const disabledAgentUuid = disabledAgentMap.get(agentType.agent_product)
-    const agentUuid = connectedAgentUuidMap.get(agentType.agent_product)
-    const displayName = resolveAgentDisplayName(agentType.agent_product, [
-      agentType,
-    ])
-    const description = getAgentDescription(
-      agentType.description,
-      agentType.config_guide,
-      t
-    )
+    const primary = marketGuide(agentType)
+    const pilotVariants = variants?.map(marketGuide)
+    const statuses = (pilotVariants ?? [primary]).map((agent) => agent.status)
+    const isConnected = statuses.includes("connected")
+    const partiallyConnected =
+      isConnected && statuses.some((status) => status !== "connected")
+    const isPending = !isConnected && statuses.includes("pending")
+    const isDisabled = statuses.every((status) => status === "disabled")
+    const description =
+      isConfigGuideV2(agentType.config_guide) && agentType.config_guide.pilot
+        ? t("pilotOnboarding.marketDescription")
+        : getAgentDescription(agentType.description, agentType.config_guide, t)
 
     return (
       <article
@@ -716,7 +817,9 @@ function AgentMarketContent({
               <span className="inline-block size-2 shrink-0 rounded-full bg-current" />
               {isPending
                 ? t("agentAccess.pending")
-                : t("agentAccess.connected")}
+                : partiallyConnected
+                  ? t("pilotOnboarding.partiallyConnected")
+                  : t("agentAccess.connected")}
             </span>
           </div>
         ) : null}
@@ -755,24 +858,7 @@ function AgentMarketContent({
             aria-haspopup="dialog"
             onClick={(event) =>
               onViewGuide(
-                {
-                  name: displayName,
-                  product: agentType.agent_product,
-                  setupMode: agentType.setup_mode || "AUTO",
-                  status: isDisabled
-                    ? "disabled"
-                    : isConnected
-                      ? "connected"
-                      : isPending
-                        ? "pending"
-                        : "available",
-                  desc: agentType.description,
-                  cliCommand: agentType.cli_command || undefined,
-                  disabledAgentUuid,
-                  agentUuid,
-                  configGuide: agentType.config_guide || undefined,
-                  capabilities: agentType.capabilities,
-                },
+                { ...primary, name: displayName, pilotVariants },
                 event.currentTarget
               )
             }
@@ -814,9 +900,13 @@ function AgentMarketContent({
           </h3>
           <div className={CARD_GRID}>
             {builtInAgents.map((agentType, index) =>
-              renderMarketCard(agentType, {
-                background: builtInThemes[index].gradientCss,
-              })
+              renderMarketCard(
+                agentType,
+                {
+                  background: builtInThemes[index].gradientCss,
+                },
+                marketCardName(agentType)
+              )
             )}
           </div>
         </div>
@@ -833,12 +923,17 @@ function AgentMarketContent({
             </p>
           </div>
           <div className={CARD_GRID}>
-            {customAgents.map((agentType, index) => {
-              const theme = getMarketTheme(agentType.agent_product, index)
-              return renderMarketCard(agentType, {
-                background: theme.gradientCss,
-              })
-            })}
+            {sortedCustomCards.map(
+              ({ agentType, displayName, variants }, index) => {
+                const theme = getMarketTheme(agentType.agent_product, index)
+                return renderMarketCard(
+                  agentType,
+                  { background: theme.gradientCss },
+                  displayName,
+                  variants
+                )
+              }
+            )}
           </div>
         </div>
       )}
@@ -849,7 +944,7 @@ function AgentMarketContent({
 // ── Onboarding Guide Dialog ──
 
 function OnboardingDialog({
-  modalAgent,
+  modalAgent: primaryAgent,
   onClose,
   onReturnFocus,
   onRefresh,
@@ -863,17 +958,98 @@ function OnboardingDialog({
   const navigate = useNavigate()
   const { currentSpace } = useSpace()
   const { user } = useUser()
-  const { refreshAgents } = useAgent()
+  const { agents: liveAgents, refreshAgents } = useAgent()
   const spaceId = currentSpace?.id ?? ""
   const queryClient = useQueryClient()
   const canManage = currentSpace?.permissions.includes("agent.manage") ?? false
+  const pilotVariants = primaryAgent.pilotVariants ?? [primaryAgent]
+  const variantPlatforms = (agent: ModalAgent) =>
+    isConfigGuideV2(agent.configGuide)
+      ? (agent.configGuide.pilot?.platforms ?? [])
+      : []
+  const pilotPlatforms = Array.from(
+    new Set(pilotVariants.flatMap(variantPlatforms))
+  )
+  const mac = pilotPlatforms.includes("macos")
+  const linux = pilotPlatforms.includes("linux")
+  const splitUnix =
+    mac &&
+    linux &&
+    pilotVariants.some((agent) => {
+      const platforms = variantPlatforms(agent)
+      return platforms.includes("macos") !== platforms.includes("linux")
+    })
+  const pilotPlatformOptions: PilotGuidePlatform[] = []
+  if (splitUnix) pilotPlatformOptions.push("macos", "linux")
+  else if (mac || linux) pilotPlatformOptions.push("unix")
+  if (pilotPlatforms.includes("windows")) pilotPlatformOptions.push("windows")
+  const [pilotPlatform, setPilotPlatform] = useState<PilotGuidePlatform | "">(
+    () => {
+      const detected = detectPilotEnvironment(navigator)
+      return detected && pilotPlatformOptions.includes(detected)
+        ? detected
+        : (pilotPlatformOptions[0] ?? "")
+    }
+  )
+  const [selectedPilotProduct, setSelectedPilotProduct] = useState(
+    primaryAgent.product
+  )
+  const availableVariants = pilotVariants.filter((agent) =>
+    variantPlatforms(agent).some((platform) =>
+      pilotPlatform === "unix"
+        ? platform === "macos" || platform === "linux"
+        : platform === pilotPlatform
+    )
+  )
+  const selectedAgent =
+    availableVariants.find((agent) => agent.product === selectedPilotProduct) ??
+    availableVariants[0] ??
+    primaryAgent
+  const liveVariant =
+    primaryAgent.pilotVariants &&
+    liveAgents.find(
+      (agent) =>
+        agent.agent_product === selectedAgent.product &&
+        (agent.status === 1 || agent.status === 2)
+    )
+  const modalAgent: ModalAgent = liveVariant
+    ? {
+        ...selectedAgent,
+        agentUuid: liveVariant.uuid,
+        status: liveVariant.status === 1 ? "connected" : "pending",
+      }
+    : selectedAgent
   const v2Guide = isConfigGuideV2(modalAgent.configGuide)
     ? modalAgent.configGuide
     : undefined
   const [installPlatform, setInstallPlatform] = useState(() =>
     detectPlatform(onboardingPlatforms(v2Guide))
   )
-  const [agentUuid, setAgentUuid] = useState(modalAgent.agentUuid)
+  const [createdProjects, setCreatedProjects] = useState<
+    Record<string, string>
+  >({})
+  const agentUuid =
+    liveVariant?.uuid ??
+    createdProjects[modalAgent.product] ??
+    modalAgent.agentUuid
+  const canCreatePilotProject =
+    !agentUuid &&
+    modalAgent.status !== "connected" &&
+    modalAgent.status !== "pending"
+  const pilot = v2Guide?.pilot
+  const pilotId =
+    modalAgent.fromMarket || (modalAgent.readOnly && modalAgent.agentUuid)
+      ? pilot?.agent_id
+      : undefined
+  const usesCodexPilot = Boolean(pilotId) && modalAgent.product === "Codex"
+  const nativeRelayConfig = v2Guide?.native_relay_onboarding
+  const isNativeHermes = isHermesRelayOnboarding(
+    modalAgent.product,
+    nativeRelayConfig
+  )
+  const hermesOnboardingUnavailable =
+    modalAgent.product === "Hermes" && !isNativeHermes
+  const guideContent = useRef<HTMLDivElement>(null)
   const [issuedAuthorization, setIssuedAuthorization] = useState<{
     surface: "desktop" | "cli"
     installation_token: string
@@ -909,13 +1085,6 @@ function OnboardingDialog({
     modalAgent.setupMode,
     modalAgent.configGuide
   )
-  const nativeRelayConfig = v2Guide?.native_relay_onboarding
-  const isNativeHermes = isHermesRelayOnboarding(
-    modalAgent.product,
-    nativeRelayConfig
-  )
-  const hermesOnboardingUnavailable =
-    modalAgent.product === "Hermes" && !isNativeHermes
   const manualOnboarding = isManualPlugin || isNativeHermes
   const manualPending =
     manualOnboarding &&
@@ -941,8 +1110,10 @@ function OnboardingDialog({
   )
 
   const enableMutation = useMutation({
-    mutationFn: async (surface: "desktop" | "cli") => {
+    mutationFn: async (surface: "desktop" | "cli" | "pilot") => {
       if (!spaceId) throw new Error("Space not initialized")
+      if (surface === "pilot" && !canCreatePilotProject)
+        throw new Error(t("pilotOnboarding.variantAlreadyRegistered"))
       const response = throwOnApiError(
         await api.post<{
           code: number
@@ -960,7 +1131,7 @@ function OnboardingDialog({
       )
       if (!response.data.agent_uuid)
         throw new Error(t("agentAccess.missingAgentId"))
-      if (isPlugin) {
+      if (isPlugin && surface !== "pilot") {
         const authorization = throwOnApiError(
           await api.post<{
             code: number
@@ -978,9 +1149,13 @@ function OnboardingDialog({
         if (surface === "desktop" && !authorization.data.base_url) {
           throw new Error("Missing desktop authorization base URL")
         }
-        return { ...response.data, ...authorization.data }
+        return {
+          ...response.data,
+          ...authorization.data,
+          product: modalAgent.product,
+        }
       }
-      return response.data
+      return { ...response.data, product: modalAgent.product }
     },
     onError: (error, surface) => {
       if (
@@ -995,8 +1170,11 @@ function OnboardingDialog({
       }
     },
     onSuccess: async (agent, surface) => {
-      setAgentUuid(agent.agent_uuid)
-      if (agent.installation_token && agent.expires_at) {
+      setCreatedProjects((projects) => ({
+        ...projects,
+        [agent.product]: agent.agent_uuid,
+      }))
+      if (surface !== "pilot" && agent.installation_token && agent.expires_at) {
         setIssuedAuthorization({
           surface,
           installation_token: agent.installation_token,
@@ -1013,7 +1191,8 @@ function OnboardingDialog({
         }),
         refreshAgents({ silent: true }),
       ])
-      if (!isPlugin && !manualOnboarding) setEnablePhase("steps")
+      if (surface !== "pilot" && !isPlugin && !manualOnboarding)
+        setEnablePhase("steps")
     },
   })
 
@@ -1064,18 +1243,22 @@ function OnboardingDialog({
     },
   })
 
-  const description = getAgentDescription(
-    modalAgent.desc,
-    modalAgent.configGuide,
-    t
-  )
+  const description =
+    usesCodexPilot && !modalAgent.readOnly
+      ? t("pilotOnboarding.codex.dialogDescription")
+      : pilotId
+        ? t("pilotOnboarding.marketDescription")
+        : getAgentDescription(modalAgent.desc, modalAgent.configGuide, t)
   let actionError = enableBackMutation.error?.message
   if (enableMutation.error) {
     if (enableMutation.variables === "desktop") {
       if (desktopSelected && !unavailableFields) {
         actionError = t("agentAccess.minimaxDesktop.grantFailed")
       }
-    } else if (!desktopSelected) {
+    } else if (
+      !desktopSelected &&
+      (enableMutation.variables === "pilot") === Boolean(pilotId)
+    ) {
       actionError = enableMutation.error.message
     }
   }
@@ -1091,14 +1274,60 @@ function OnboardingDialog({
         : modalAgent.status === "connected"
           ? "agentAccess.connectedTitle"
           : "agentAccess.connectTitle",
-    { name: modalAgent.name }
+    { name: primaryAgent.pilotVariants ? primaryAgent.name : modalAgent.name }
+  )
+  const pilotGuide = pilotId && (
+    <div className="min-w-0 rounded-lg border border-border bg-muted/20 p-4">
+      <InlinePilotSetupGuide
+        agentName={modalAgent.name}
+        host={v2Guide?.host}
+        pilotCliCommand={pilot?.cli_command}
+        platform={pilotPlatform}
+        platformOptions={pilotPlatformOptions}
+        supportedPlatforms={pilotPlatforms}
+        variants={
+          primaryAgent.pilotVariants &&
+          availableVariants.map((agent) => ({
+            product: agent.product,
+            label:
+              agent.product === "Antigravity"
+                ? t("pilotOnboarding.antigravityApp")
+                : agent.product === "Qoder"
+                  ? "Qoder"
+                  : agent.name,
+          }))
+        }
+        onVariantChange={(product) => {
+          if (product !== modalAgent.product) enableMutation.reset()
+          setSelectedPilotProduct(product)
+        }}
+        isPendingProject={modalAgent.status !== "connected"}
+        showVariantStatus={Boolean(primaryAgent.pilotVariants)}
+        canCreateProject={canCreatePilotProject}
+        onPlatformChange={(platform) => {
+          if (platform !== pilotPlatform) enableMutation.reset()
+          setPilotPlatform(platform)
+        }}
+        product={modalAgent.product}
+        appId={pilotId}
+        projectUuid={agentUuid}
+        preparing={enableMutation.isPending}
+        canManage={canManage && !modalAgent.readOnly}
+        onPrepareProject={() => enableMutation.mutate("pilot")}
+        readOnly={modalAgent.readOnly}
+      />
+    </div>
   )
 
   return (
     <Dialog open onOpenChange={(open) => !open && handleClose()}>
       <DialogContent
         size="detail"
-        className="flex flex-col overflow-hidden bg-card px-0 text-card-foreground"
+        fillHeight={Boolean(pilotId)}
+        className={cn(
+          "flex flex-col overflow-hidden bg-card px-0 text-card-foreground",
+          pilotId && "gap-0 pb-0"
+        )}
         showCloseButton={false}
         {...(!description ? { "aria-describedby": undefined } : {})}
         onCloseAutoFocus={(event) => {
@@ -1128,23 +1357,39 @@ function OnboardingDialog({
               </div>
             </div>
             {!modalAgent.readOnly && (
-              <DialogClose asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="shrink-0"
-                  aria-label={t("common.close")}
-                >
-                  <X className="size-4" aria-hidden="true" />
-                </Button>
-              </DialogClose>
+              <div className="flex min-w-0 shrink-0 items-center gap-2">
+                {pilotId && currentSpace && (
+                  <span
+                    className="hidden max-w-36 items-center gap-1.5 text-xs text-muted-foreground sm:flex"
+                    title={currentSpace.name}
+                  >
+                    <Layers className="size-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{currentSpace.name}</span>
+                  </span>
+                )}
+                <DialogClose asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="shrink-0"
+                    aria-label={t("common.close")}
+                  >
+                    <X className="size-4" aria-hidden="true" />
+                  </Button>
+                </DialogClose>
+              </div>
             )}
           </div>
         </CardHeader>
 
         <CardContent
+          ref={modalAgent.readOnly ? undefined : guideContent}
           data-product-guide="plugin-setup"
-          className="flex min-h-0 flex-col gap-4 overflow-y-auto"
+          className={cn(
+            "flex min-h-0 flex-col gap-4 overflow-y-auto",
+            pilotId && "grow overscroll-contain py-4",
+            modalAgent.readOnly && "overflow-hidden"
+          )}
         >
           {actionError && (
             <p role="alert" className="text-sm text-destructive">
@@ -1153,32 +1398,39 @@ function OnboardingDialog({
           )}
           {modalAgent.readOnly ? (
             <>
-              <div className="min-h-0 space-y-5 overflow-y-auto pr-1">
+              <div
+                ref={guideContent}
+                className="min-h-0 space-y-5 overflow-y-auto pr-1"
+              >
                 <ApplicationConnectionDetails
                   spaceId={spaceId}
                   agentUuid={modalAgent.agentUuid}
                 />
-                {isConfigGuideV2(configGuide) &&
-                  !isServiceIdentity(modalAgent.capabilities) && (
-                  <OnboardingGuideSections
-                    guide={configGuide}
-                    hasInstallationCommand={false}
-                    platform={installPlatform}
-                    onPlatformChange={setInstallPlatform}
-                    agentName={modalAgent.name}
-                    agentProduct={modalAgent.product}
-                    readOnly
-                  />
+                {pilotGuide || (
+                  <>
+                    {isConfigGuideV2(configGuide) &&
+                      !isServiceIdentity(modalAgent.capabilities) && (
+                        <OnboardingGuideSections
+                          guide={configGuide}
+                          hasInstallationCommand={false}
+                          platform={installPlatform}
+                          onPlatformChange={setInstallPlatform}
+                          agentName={modalAgent.name}
+                          agentProduct={modalAgent.product}
+                          readOnly
+                        />
+                      )}
+                    {isPlugin && (
+                      <p className="text-sm text-muted-foreground">
+                        {t("agentAccess.connection.installHint")}
+                      </p>
+                    )}
+                    {isConfigGuideV2(configGuide) &&
+                      !!configGuide.warnings?.length && (
+                        <WarningsBar warnings={configGuide.warnings} />
+                      )}
+                  </>
                 )}
-                {isPlugin && (
-                  <p className="text-sm text-muted-foreground">
-                    {t("agentAccess.connection.installHint")}
-                  </p>
-                )}
-                {isConfigGuideV2(configGuide) &&
-                  !!configGuide.warnings?.length && (
-                    <WarningsBar warnings={configGuide.warnings} />
-                  )}
               </div>
               <CapabilityBadges
                 agentProduct={modalAgent.product}
@@ -1194,6 +1446,8 @@ function OnboardingDialog({
                 </Button>
               </div>
             </>
+          ) : pilotGuide ? (
+            pilotGuide
           ) : hermesOnboardingUnavailable ? (
             <>
               <p role="alert" className="text-sm text-muted-foreground">
@@ -1648,6 +1902,29 @@ function SpaceAgentsPage() {
   const handleRefresh = useCallback(() => {
     refreshAgents({ silent: true })
   }, [refreshAgents])
+
+  const hasPendingAgents = contextAgents.some((agent) => agent.status === 2)
+  useEffect(() => {
+    if (agentContextLoading || (!hasPendingAgents && activeTab !== "market"))
+      return
+
+    const controller = new AbortController()
+    const refreshDelay = hasPendingAgents ? 2_000 : 60_000
+    let timer: number
+    const refreshCatalogAndAgents = async () => {
+      if (!document.hidden) {
+        await refreshAgents({ silent: true, signal: controller.signal })
+      }
+      if (!controller.signal.aborted) {
+        timer = window.setTimeout(refreshCatalogAndAgents, refreshDelay)
+      }
+    }
+    timer = window.setTimeout(refreshCatalogAndAgents, refreshDelay)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [activeTab, agentContextLoading, hasPendingAgents, refreshAgents])
 
   const tabs: { key: AccessTab; label: string }[] = [
     { key: "fleet", label: t("agentAccess.fleetTab") },

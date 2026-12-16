@@ -575,3 +575,47 @@ test("content views honor explicit operations and original SDK kinds before deri
     )
   }
 })
+
+test("tool-role text messages expose the exit status and transport failure their wrapper states", () => {
+  const message = (content: string) =>
+    JSON.stringify([{ role: "tool", parts: [{ type: "text", content }] }])
+  for (const [content, expected] of [
+    ["[stderr]\nMARKER\n[exit code: 7]", "error"],
+    ["(no output)\n[exit code: 0]", "ok"],
+    ["AIV219-S03-TOOL-OK\n", "unknown"],
+  ] as const) {
+    assert.equal(resolveToolOutcome(message(content)), expected, content)
+  }
+  assert.equal(
+    resolveToolSpanOutcome(
+      span({
+        "gen_ai.tool.call.result": message(
+          "Error: Error executing tool fail_business: rejected"
+        ),
+      }),
+      message("Error: Error executing tool fail_business: rejected")
+    ),
+    "error",
+    "a failed MCP call whose wrapper reports the failure is an error despite UNSET status"
+  )
+  for (const output of [
+    message("see [exit code: 7] above"),
+    JSON.stringify([
+      {
+        role: "assistant",
+        parts: [{ type: "text", content: "Error: Error executing tool x: y" }],
+      },
+    ]),
+    JSON.stringify([
+      {
+        role: "tool",
+        parts: [
+          { type: "text", content: "done" },
+          { type: "text", content: "[exit code: 3]" },
+        ],
+      },
+    ]),
+  ]) {
+    assert.equal(resolveToolOutcome(output), "unknown", output)
+  }
+})
