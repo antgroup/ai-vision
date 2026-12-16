@@ -277,3 +277,85 @@ test("a one-shot list explains the fixed scope without locking the job picker", 
     .toBe(true)
   expect(fixture.unexpected).toEqual([])
 })
+
+for (const failure of ["point", "metadata"] as const) {
+  test(`a loaded trend survives a fixed ${failure} failure after switching jobs`, async ({
+    page,
+  }, info) => {
+    const { jobs, stats } = fixedBatch()
+    const { statsRequests, unexpected } = await qualityPage(
+      page,
+      "en-US",
+      "overview",
+      {
+        jobs,
+        stats,
+        pointStats: stats,
+        now: "2026-11-01T14:20:00+08:00",
+        timeRange: { range: "1h" },
+        triggerName: "Last hour",
+      }
+    )
+    const score = page.locator("main article strong").first()
+    const charts = page.locator("main .recharts-wrapper")
+    const picker = page.getByRole("combobox", { name: /Diagnosis Job/ })
+    await expect(score).toHaveText("75.0")
+    await picker.click()
+    await page.getByRole("option", { name: "Nightly review" }).click()
+    await expect(picker).toContainText("Nightly review")
+    let attempts = 0
+    await page.route("**/diagnose/**", async (route) => {
+      const url = new URL(route.request().url())
+      const matches =
+        failure === "metadata"
+          ? url.pathname.endsWith("/tasks/batch")
+          : url.pathname.endsWith("/stats") &&
+            url.searchParams.get("task_uuid") === "batch"
+      if (matches) attempts++
+      if (matches && attempts === 1)
+        return route.fulfill({
+          status: 503,
+          json: { code: 5001, message: "Batch unavailable" },
+        })
+      return route.fallback()
+    })
+    const start = statsRequests.length
+    const windowReads = () =>
+      statsRequests
+        .slice(start)
+        .filter(
+          (url) =>
+            url.searchParams.get("job_uuid") === "job" &&
+            !url.searchParams.has("task_uuid")
+        )
+    await picker.click()
+    await page.getByRole("option", { name: /Delivery/ }).click()
+    const retry = page.getByRole("button", { name: "Retry", exact: true })
+    await expect(retry).toBeVisible()
+    await expect(
+      page.getByText(uiText("en-US", "diagnose.overview.batchLoadError"))
+    ).toBeVisible()
+    expect(new URL(page.url()).searchParams.has("task")).toBe(false)
+    await expect.poll(() => windowReads().length).toBe(1)
+    await expect(score).toHaveText("—")
+    await expect(charts).toHaveCount(2)
+    await expect(
+      page.getByText(uiText("en-US", "diagnose.overview.trendNoTask"))
+    ).toHaveCount(0)
+    await page.screenshot({
+      path: info.outputPath(`batch-${failure}-error.png`),
+      animations: "disabled",
+    })
+    await retry.click()
+    await expect(score).toHaveText("75.0")
+    await expect(retry).toBeHidden()
+    await expect(charts).toHaveCount(2)
+    expect(attempts).toBe(2)
+    expect(windowReads()).toHaveLength(1)
+    expect(unexpected).toEqual([])
+    await page.screenshot({
+      path: info.outputPath(`batch-${failure}-recovered.png`),
+      animations: "disabled",
+    })
+  })
+}

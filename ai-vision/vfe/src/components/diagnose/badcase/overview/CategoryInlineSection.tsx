@@ -395,18 +395,20 @@ export function CategoryInlineSection({
                 </div>
               </div>
 
-              <CategoryTraceTable
-                key={`${category.id}:${selectedDiagnoserUuid ?? "all"}:${taskUuid ?? ""}:${jobUuid ?? ""}:${timeRange?.start_time ?? ""}:${timeRange?.end_time ?? ""}`}
-                category={categoryFilter}
-                diagnosers={diagnosers}
-                diagnoserUuid={selectedDiagnoserUuid}
-                taskUuid={taskUuid}
-                jobUuid={jobUuid}
-                ownerId={ownerId}
-                timeRange={timeRange}
-                refreshTick={refreshTick}
-                onOpenTrace={onOpenTrace}
-              />
+              {taskUuid && (
+                <CategoryTraceTable
+                  key={`${category.id}:${selectedDiagnoserUuid ?? "all"}:${taskUuid ?? ""}:${jobUuid ?? ""}:${timeRange?.start_time ?? ""}:${timeRange?.end_time ?? ""}`}
+                  category={categoryFilter}
+                  diagnosers={diagnosers}
+                  diagnoserUuid={selectedDiagnoserUuid}
+                  taskUuid={taskUuid}
+                  jobUuid={jobUuid}
+                  ownerId={ownerId}
+                  timeRange={timeRange}
+                  refreshTick={refreshTick}
+                  onOpenTrace={onOpenTrace}
+                />
+              )}
             </>
           )}
         </div>

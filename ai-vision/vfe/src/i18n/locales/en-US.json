@@ -1709,6 +1709,7 @@
       "trendTitle": "Quality Trend (per trigger)",
       "l0TrendTitle": "Quality Score Trend",
       "trendRate": "Pass Rate",
+      "batchLoadError": "Failed to load the selected diagnosis batch.",
       "invalidTrendRange": "Unable to load the trend. Select a different time range.",
       "trendNoTask": "No diagnosis data in the current time window",
       "latestBatch": "Latest Trigger",

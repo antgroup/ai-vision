@@ -3898,7 +3898,7 @@ for (const mode of ["final403", "refreshed401", "final401", "retryable503"])
         if (path.includes("records")) return success({ items: [], total: 0 })
         if (path.includes("/stats?")) {
           if (!parsed.searchParams.has("task_uuid"))
-            return success({ categories: [], tasks: [] })
+            return success({ categories: [], tasks: [batchPoint("t", 75)] })
           if (first401) {
             first401 = false
             return quickError(401, "AUTH_EXPIRED")
@@ -3947,7 +3947,7 @@ for (const mode of ["final403", "refreshed401", "final401", "retryable503"])
         assert.equal(overviewScore(dom), "—")
         assert.match(
           dom.window.document.body.textContent ?? "",
-          /overview.loadError/
+          /overview.batchLoadError/
         )
         assert.ok(client.getQueryData(["quick-task", "user:space:agent", "t"]))
         denied = false
@@ -3960,6 +3960,10 @@ for (const mode of ["final403", "refreshed401", "final401", "retryable503"])
         return
       }
       assert.equal(overviewScore(dom), undefined)
+      assert.equal(
+        dom.window.document.querySelector("[data-testid=trend-tasks]"),
+        null
+      )
       assert.match(dom.window.document.body.textContent ?? "", /permissionLost/)
       assert.equal(
         client.getQueryData(["quick-task", "user:space:agent", "t"]),
@@ -4160,7 +4164,10 @@ for (const current of [
         if (path.includes("records")) return success({ items: [], total: 0 })
         if (path.includes("/stats?")) {
           if (!parsed.searchParams.has("task_uuid"))
-            return success({ categories: [], tasks: [] })
+            return success({
+              categories: [],
+              tasks: current === "sourceDeleted" ? [batchPoint("t", 75)] : [],
+            })
           pointReads++
           return success({ categories: [], tasks: [batchPoint("t", 100)] })
         }
@@ -4203,15 +4210,23 @@ for (const current of [
         dom.window.document.querySelector(
           "[data-quality-guide=empty] [role=status]"
         )?.textContent ?? ""
+      if (current === "sourceDeleted") {
+        assert.equal(
+          dom.window.document.querySelector("[data-testid=trend-tasks]"),
+          null
+        )
+      }
       assert.match(
         status,
         current === "running"
           ? /common.loading/
           : current === "sourceDeleted"
             ? /overview.sourceDataDeleted/
-            : current.startsWith("metadata")
-              ? /overview.loadError/
-              : /states.failed/
+            : current === "metadata503"
+              ? /overview.batchLoadError/
+              : current.startsWith("metadata")
+                ? /overview.loadError/
+                : /states.failed/
       )
       assert.equal(
         pointReads,

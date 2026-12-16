@@ -1703,6 +1703,7 @@
       "trendTitle": "质量趋势（历次触发）",
       "l0TrendTitle": "质量分趋势",
       "trendRate": "达标率",
+      "batchLoadError": "当前诊断批次加载失败，请重试。",
       "invalidTrendRange": "无法加载趋势，请调整时间范围后重试。",
       "trendNoTask": "当前时间窗内无诊断数据",
       "trendSample": "样本数 {{n}}",

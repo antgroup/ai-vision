@@ -67,10 +67,23 @@ function accessDenied(error: unknown) {
   )
 }
 
+function isTemporaryFailure(error: unknown) {
+  if (error instanceof TypeError) return true // fetch failed before an HTTP response
+  if (!error || typeof error !== "object" || !("statusCode" in error))
+    return false
+  const status = error.statusCode
+  return (
+    typeof status === "number" &&
+    (status === 408 || status === 429 || status >= 500)
+  )
+}
+
 function EmptyQualityOverviewRow({
   categories,
   trendQuery,
+  showEmptyTrend,
 }: {
+  showEmptyTrend: boolean
   trendQuery: TrendQueryState
   categories: Array<Pick<DiagnosisStatsCategory, "id" | "name">>
 }) {
@@ -132,9 +145,7 @@ function EmptyQualityOverviewRow({
           </div>
         </div>
         <p className="text-xs text-muted-foreground">
-          {!trendQuery.error &&
-            !trendQuery.loading &&
-            t("diagnose.overview.trendNoTask")}
+          {showEmptyTrend && t("diagnose.overview.trendNoTask")}
         </p>
       </article>
 
@@ -155,17 +166,19 @@ function EmptyQualityOverviewRow({
         )}
       </div>
 
-      <div className="h-[252px] min-w-0" data-quality-guide="trend">
-        <L0TrendChart
-          trend={[]}
-          queryState={trendQuery}
-          dimensionTrends={categories.map((category) => ({
-            key: category.id,
-            name: category.name,
-            points: [],
-          }))}
-        />
-      </div>
+      {showEmptyTrend || trendQuery.loading || trendQuery.error ? (
+        <div className="h-[252px] min-w-0" data-quality-guide="trend">
+          <L0TrendChart
+            trend={[]}
+            queryState={trendQuery}
+            dimensionTrends={categories.map((category) => ({
+              key: category.id,
+              name: category.name,
+              points: [],
+            }))}
+          />
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -425,11 +438,6 @@ export function QualityOverviewView({
     scopeKey: string
     point: QualityTrendHoverPoint
   } | null>(null)
-  const hoveredTrendPoint =
-    seriesData && trendHoverState?.scopeKey === hoverScopeKey
-      ? trendHoverState.point
-      : null
-
   const statsTasks = useMemo(() => seriesData?.tasks ?? [], [seriesData?.tasks])
   const resolvedTask = effectiveTaskUuid
     ? pointRevoked ||
@@ -440,6 +448,27 @@ export function QualityOverviewView({
       ? undefined
       : findStatsTask(pointData?.tasks ?? [], effectiveTaskUuid)
     : findStatsTask(statsTasks)
+  // A successful window is independent of the fixed read. Its definitions
+  // can label charts, but must never supply the selected batch or its records.
+  const windowOnly =
+    !!effectiveTaskUuid &&
+    !resolvedTask &&
+    canQuerySelectedJob &&
+    !pointRevoked &&
+    !denied &&
+    !pointSourceDeleted &&
+    !taskSourceDeleted &&
+    !seriesData?.source_data_deleted_tasks?.includes(effectiveTaskUuid) &&
+    (isTemporaryFailure(taskQuery.error) ||
+      (currentTaskSucceeded &&
+        (!pointQuery.isError || isTemporaryFailure(pointQuery.error))))
+  const definitionTask =
+    resolvedTask ?? (windowOnly ? findStatsTask(statsTasks) : undefined)
+  const hoveredTrendPoint =
+    resolvedTask && seriesData && trendHoverState?.scopeKey === hoverScopeKey
+      ? trendHoverState.point
+      : null
+
   const pointReadExhausted =
     pointQuery.dataUpdatedAt > 0 &&
     (queryClient.getQueryState(pointKey)?.dataUpdateCount ?? 0) >=
@@ -450,18 +479,18 @@ export function QualityOverviewView({
   )
   const categoryViews = useMemo(
     () =>
-      resolvedTask?.global.categories.length
-        ? resolvedTask.global.categories.map((category) => ({
+      definitionTask?.global.categories.length
+        ? definitionTask.global.categories.map((category) => ({
             ...category,
             score:
-              resolvedTask.definition_source === "task_snapshot" &&
+              resolvedTask?.definition_source === "task_snapshot" &&
               category.diagnosers.some((d) => d.score_role === "quality")
                 ? category.score
                 : null,
             diagnosers: category.diagnosers.map((d) => ({
               ...d,
               score:
-                resolvedTask.definition_source === "task_snapshot" &&
+                resolvedTask?.definition_source === "task_snapshot" &&
                 d.score_role === "quality"
                   ? d.score
                   : null,
@@ -472,7 +501,7 @@ export function QualityOverviewView({
             score: null,
             diagnosers: [],
           })),
-    [categoryDefinitions, resolvedTask]
+    [categoryDefinitions, definitionTask, resolvedTask]
   )
   const totalTrend = useMemo(() => globalTrend(statsTasks), [statsTasks])
   const categoryTrends = useMemo(
@@ -727,59 +756,70 @@ export function QualityOverviewView({
         ? () => void query.refetch()
         : undefined,
   }
+  let batchStatus = null
   if (!resolvedTask) {
-    return (
-      <div data-quality-guide="empty">
-        {pointSourceDeleted ||
-        (!effectiveTaskUuid && seriesHasDeletedSource) ? (
-          <p role="status" className="mb-3 text-sm text-muted-foreground">
-            {t("diagnose.overview.sourceDataDeleted")}
-          </p>
-        ) : effectiveTaskUuid ? (
-          <div className="mb-3 flex items-center gap-2 text-sm" role="status">
-            <span>
-              {pointRevoked ||
-              denied ||
-              pointQuery.isError ||
-              taskMetadataUnavailable
-                ? t("diagnose.overview.loadError")
-                : task?.status === "failed" || task?.status === "canceled"
-                  ? t("diagnose.quick.states.failed")
-                  : pointReadExhausted
-                    ? t("diagnose.quick.states.unknown")
-                    : t("common.loading")}
-            </span>
-            {!pointRevoked &&
-            !denied &&
-            (pointReadExhausted ||
-              pointQuery.isError ||
-              taskMetadataUnavailable) ? (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  taskMetadataUnavailable
-                    ? void taskQuery.refetch()
-                    : void queryClient.resetQueries({
-                        queryKey: pointKey,
-                        exact: true,
-                      })
-                }
-              >
-                {t("common.retry")}
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-        {originalTraceLinks}
-        <EmptyQualityOverviewRow
-          categories={categoryDefinitions}
-          trendQuery={trendQuery}
-        />
-      </div>
-    )
+    batchStatus =
+      pointSourceDeleted || (!effectiveTaskUuid && seriesHasDeletedSource) ? (
+        <p role="status" className="mb-3 text-sm text-muted-foreground">
+          {t("diagnose.overview.sourceDataDeleted")}
+        </p>
+      ) : effectiveTaskUuid ? (
+        <div className="mb-3 flex items-center gap-2 text-sm" role="status">
+          <span>
+            {pointRevoked ||
+            denied ||
+            pointQuery.isError ||
+            taskMetadataUnavailable
+              ? t(
+                  windowOnly
+                    ? "diagnose.overview.batchLoadError"
+                    : "diagnose.overview.loadError"
+                )
+              : task?.status === "failed" || task?.status === "canceled"
+                ? t("diagnose.quick.states.failed")
+                : pointReadExhausted
+                  ? t("diagnose.quick.states.unknown")
+                  : t("common.loading")}
+          </span>
+          {!pointRevoked &&
+          !denied &&
+          (pointReadExhausted ||
+            pointQuery.isError ||
+            taskMetadataUnavailable) ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                taskMetadataUnavailable
+                  ? void taskQuery.refetch()
+                  : void queryClient.resetQueries({
+                      queryKey: pointKey,
+                      exact: true,
+                    })
+              }
+            >
+              {t("common.retry")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null
+    if (!definitionTask)
+      return (
+        <div data-quality-guide="empty">
+          {batchStatus}
+          {originalTraceLinks}
+          <EmptyQualityOverviewRow
+            showEmptyTrend={
+              seriesData?.tasks.length === 0 &&
+              (!effectiveTaskUuid || windowOnly)
+            }
+            categories={categoryDefinitions}
+            trendQuery={trendQuery}
+          />
+        </div>
+      )
   }
-  const resolvedTaskUuid = resolvedTask.task_uuid
+  const resolvedTaskUuid = resolvedTask?.task_uuid
   const displayedTaskUuid = hoveredTrendPoint?.taskUuid || resolvedTaskUuid
   const displayedTask = hoveredTrendPoint
     ? findStatsTask(statsTasks, displayedTaskUuid)
@@ -799,6 +839,7 @@ export function QualityOverviewView({
 
   return (
     <div className="space-y-3">
+      {batchStatus}
       {!effectiveTaskUuid && seriesHasDeletedSource ? (
         <p role="status" className="text-sm text-muted-foreground">
           {t("diagnose.overview.someSourceDataDeleted")}
@@ -888,11 +929,14 @@ export function QualityOverviewView({
               </span>
             </div>
           </div>
-          <p className="text-xs text-muted-foreground">
-            {t("diagnose.overview.totalScoreDesc", {
-              corpus: displayedTask?.target_count ?? resolvedTask.target_count,
-            })}
-          </p>
+          {resolvedTask && (
+            <p className="text-xs text-muted-foreground">
+              {t("diagnose.overview.totalScoreDesc", {
+                corpus:
+                  displayedTask?.target_count ?? resolvedTask.target_count,
+              })}
+            </p>
+          )}
         </article>
 
         <div

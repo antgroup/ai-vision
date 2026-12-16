@@ -1688,6 +1688,7 @@
       "trendTitle": "品質の推移（実行回ごと）",
       "l0TrendTitle": "品質スコアの推移",
       "trendRate": "基準達成率",
+      "batchLoadError": "選択した診断バッチを読み込めませんでした。",
       "invalidTrendRange": "推移を読み込めません。別の期間を選択してください。",
       "trendNoTask": "現在の期間に診断データがありません",
       "latestBatch": "最新の実行回",
