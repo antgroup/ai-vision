@@ -322,6 +322,57 @@ test("Hermes Relay output source focuses the final identical assistant reply", a
   expect(unexpected).toEqual([])
 })
 
+test("Hermes Relay output source ignores an ineligible tool request with matching text", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 530 })
+  await prepare(page)
+  const answer = "Same text"
+  const unexpected = await publicTrace(page, {
+    ...trace,
+    spans: [
+      trace.spans[0],
+      {
+        ...root,
+        span_id: "relay",
+        parent_span_id: "root",
+        attributes: {
+          "openinference.span.kind": "LLM",
+          "hermes.relay.schema_version": "hermes.relay.runtime.v1",
+          "llm.output_messages.0.message.role": "assistant",
+          "llm.output_messages.0.message.content": answer,
+          "llm.output_messages.1.message.role": "Assistant",
+          "llm.output_messages.1.message.content": answer,
+          "llm.output_messages.1.message.tool_calls.0.tool_call.id":
+            "lookup-call",
+          "llm.output_messages.1.message.tool_calls.0.tool_call.function.name":
+            "lookup",
+          "llm.output_messages.1.message.tool_calls.0.tool_call.function.arguments":
+            "{}",
+        },
+      },
+    ],
+    semantics: {
+      ...trace.semantics!,
+      output: answer,
+      ioSources: {
+        output: { spanId: "relay", rule: "hermes_turn_final_assistant" },
+      },
+    },
+  })
+  await page.locator("[data-overview-output-source]").click()
+  const panel = page.getByTestId("native-span-detail")
+  await expect(panel).toHaveAttribute("data-span-id", "relay")
+  await expect(
+    panel.locator('[data-focused-io="llm.output_messages.1.message.content"]')
+  ).toHaveCount(0)
+  const field = panel.locator(
+    '[data-focused-io="llm.output_messages.0.message.content"]'
+  )
+  await expect(field.getByText(answer, { exact: true })).toBeInViewport()
+  expect(unexpected).toEqual([])
+})
+
 test("direct output source renders populated parts when assistant content is empty", async ({
   page,
 }) => {

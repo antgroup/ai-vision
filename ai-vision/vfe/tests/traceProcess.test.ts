@@ -1715,11 +1715,11 @@ test("Hermes skills notices are scoped to Relay streams and OpenInference replie
   )
 })
 
-test("Hermes recorded output matching normalizes text and role and prefers the final duplicate", () => {
+test("Hermes recorded output matching handles structured text and prefers the final eligible reply", () => {
   const structured = span("relay-structured", {
     "openinference.span.kind": "LLM",
     "hermes.relay.schema_version": "hermes.relay.runtime.v1",
-    "llm.output_messages.0.message.role": "Assistant",
+    "llm.output_messages.0.message.role": "assistant",
     "llm.output_messages.0.message.content": [
       { type: "output_text", text: "Answer" },
     ],
@@ -1736,7 +1736,7 @@ test("Hermes recorded output matching normalizes text and role and prefers the f
     "hermes.relay.schema_version": "hermes.relay.runtime.v1",
     "llm.output_messages.0.message.role": "assistant",
     "llm.output_messages.0.message.content": "Same reply",
-    "llm.output_messages.1.message.role": "Assistant",
+    "llm.output_messages.1.message.role": "assistant",
     "llm.output_messages.1.message.content": "Same reply",
   })
   const duplicateResult = resolveRecordedOutput(duplicated, "Same reply")
@@ -1745,6 +1745,50 @@ test("Hermes recorded output matching normalizes text and role and prefers the f
     "llm.output_messages.1.message.content"
   )
   assert.equal(duplicateResult.hermesOutput?.index, 1)
+})
+
+test("Hermes recorded output matching ignores ineligible tool requests without falling back", () => {
+  const mixedCaseToolRequest = span("relay-mixed-case-tool-request", {
+    "openinference.span.kind": "LLM",
+    "hermes.relay.schema_version": "hermes.relay.runtime.v1",
+    "llm.output_messages.0.message.role": "assistant",
+    "llm.output_messages.0.message.content": "Same text",
+    "llm.output_messages.1.message.role": "Assistant",
+    "llm.output_messages.1.message.content": "Same text",
+    "llm.output_messages.1.message.tool_calls.0.tool_call.id": "lookup-call",
+    "llm.output_messages.1.message.tool_calls.0.tool_call.function.name":
+      "lookup",
+    "llm.output_messages.1.message.tool_calls.0.tool_call.function.arguments":
+      "{}",
+  })
+  const mixedResult = resolveRecordedOutput(mixedCaseToolRequest, "Same text")
+  assert.equal(mixedResult.outputKey, "llm.output_messages.0.message.content")
+  assert.equal(mixedResult.hermesOutput?.index, 0)
+
+  const exactToolRequests: Record<string, unknown>[] = [
+    {
+      "llm.output_messages.1.message.tool_calls.0.tool_call.id": "lookup-call",
+      "llm.output_messages.1.message.tool_calls.0.tool_call.function.name":
+        "lookup",
+    },
+    {
+      "llm.output_messages.1.message.function_call.0.function.name": "lookup",
+    },
+  ]
+  for (const toolAttributes of exactToolRequests) {
+    const exactToolRequest = span("relay-exact-tool-request", {
+      "openinference.span.kind": "LLM",
+      "hermes.relay.schema_version": "hermes.relay.runtime.v1",
+      "llm.output_messages.0.message.role": "assistant",
+      "llm.output_messages.0.message.content": "Same text",
+      "llm.output_messages.1.message.role": "assistant",
+      "llm.output_messages.1.message.content": "Same text",
+      ...toolAttributes,
+    })
+    const exactResult = resolveRecordedOutput(exactToolRequest, "Same text")
+    assert.equal(exactResult.hermesOutput, undefined)
+    assert.equal(exactResult.outputKey, undefined)
+  }
 })
 
 test("Hermes structured output attaches canonical provenance without duplicating the recorded message", () => {

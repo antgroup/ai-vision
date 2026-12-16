@@ -293,6 +293,86 @@ interface Stream {
   definitions: Set<string>
 }
 
+type HermesOutputMessage = {
+  index: number
+  prefix: string
+  role: unknown
+  content: unknown
+}
+
+function hermesOutputMessages(attrs: ObjectValue): HermesOutputMessage[] {
+  const indices = new Set<number>()
+  for (const key of Object.keys(attrs)) {
+    const match = /^llm\.output_messages\.(\d+)\.message\.[^.]+(?:\..+)?$/.exec(
+      key
+    )
+    if (!match) continue
+    const index = Number(match[1])
+    if (Number.isSafeInteger(index)) indices.add(index)
+  }
+  return [...indices]
+    .sort((left, right) => left - right)
+    .map((index) => {
+      const prefix = `llm.output_messages.${index}.message.`
+      return {
+        index,
+        prefix,
+        role:
+          attrs[`${prefix}role`] === undefined ||
+          attrs[`${prefix}role`] === null
+            ? undefined
+            : attrs[`${prefix}role`],
+        content:
+          attrs[`${prefix}content`] === undefined ||
+          attrs[`${prefix}content`] === null
+            ? undefined
+            : attrs[`${prefix}content`],
+      }
+    })
+}
+
+function hermesMessageHasToolCall(attrs: ObjectValue, prefix: string): boolean {
+  return ["tool_calls", "function_call"].some((name) => {
+    const value = attrs[`${prefix}${name}`]
+    if (value !== undefined && value !== null) return true
+    const childPrefix = `${prefix}${name}.`
+    return Object.keys(attrs).some((key) => key.startsWith(childPrefix))
+  })
+}
+
+function resolveHermesOutput(
+  attrs: ObjectValue,
+  output: string
+): SpanMessageEvidence | undefined {
+  const messages = hermesOutputMessages(attrs)
+  let finalAssistant: HermesOutputMessage | undefined
+  for (const message of messages)
+    if (message.role === "assistant") finalAssistant = message
+  if (
+    !finalAssistant ||
+    hermesMessageHasToolCall(attrs, finalAssistant.prefix) ||
+    (typeof finalAssistant.content !== "string" &&
+      !Array.isArray(finalAssistant.content))
+  )
+    return undefined
+  if (messageText({ content: finalAssistant.content }) !== output)
+    return undefined
+  const contentKey = `${finalAssistant.prefix}content`
+  return {
+    value: {
+      role: finalAssistant.role,
+      content: finalAssistant.content,
+    },
+    index: finalAssistant.index,
+    attributeKey: Object.hasOwn(attrs, contentKey)
+      ? contentKey
+      : `${finalAssistant.prefix}role`,
+    attributeKeys: Object.keys(attrs).filter((key) =>
+      key.startsWith(finalAssistant.prefix)
+    ),
+  }
+}
+
 export function resolveRecordedOutput(
   outputSpan: OTelSpan | undefined,
   output: unknown
@@ -306,19 +386,8 @@ export function resolveRecordedOutput(
     outputSpan &&
     typeof output === "string" &&
     isHermesRelayScope(outputSpan.attributes ?? {})
-  ) {
-    const messages = projectSpanMessages(outputSpan.attributes ?? {}, "output")
-    for (let position = messages.length - 1; position >= 0; position--) {
-      const message = messages[position]
-      if (
-        messageRole(message.value) === "assistant" &&
-        messageText(message.value) === output
-      ) {
-        hermesOutput = message
-        break
-      }
-    }
-  }
+  )
+    hermesOutput = resolveHermesOutput(outputSpan.attributes ?? {}, output)
   const outputKey =
     originalOutput && stable(originalOutput.value) === stable(output)
       ? originalOutput.attributeKey
