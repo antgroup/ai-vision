@@ -1654,6 +1654,9 @@ class WorkerTests(JobFixtures, TestCase):
         self.assertEqual(closed.journal_pruned_at, now)
         self.assertIsNone(young.journal_pruned_at)
 
+
+@job_settings
+class ManagementCommandTests(JobFixtures, TransactionTestCase):
     def test_management_command_exits_cleanly_when_idle(self):
         TelemetryImportJob.objects.filter(pk=self.job.pk).update(state=State.PAUSED)
         self.assertIsNone(
