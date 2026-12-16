@@ -1058,6 +1058,8 @@ function OnboardingDialog({
     base_url?: string
   } | null>(null)
   const isPlugin = Boolean(v2Guide?.plugin_key)
+  const hasNativeGuide =
+    isPlugin || (modalAgent.setupMode === "OTHER" && !pilotId)
   const desktopDownload =
     v2Guide?.plugin_key === "minimax-code" ? v2Guide.minimax_desktop : undefined
   const [installSurface, setInstallSurface] = useState("cli")
@@ -1321,6 +1323,7 @@ function OnboardingDialog({
   )
   const setupMethods =
     pilotId &&
+    hasNativeGuide &&
     !isNativeHermes &&
     !desktopDownload &&
     isConfigGuideV2(configGuide) ? (

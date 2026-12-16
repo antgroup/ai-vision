@@ -386,7 +386,7 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
       name: text("pilotOnboarding.codex.statusTitle"),
     }),
   })
-  await expect(methods).toHaveCount(0)
+  await expect(methods).toBeVisible()
   await expect(
     methods.getByRole("tab", {
       name: text("pilotOnboarding.codex.pilotCaption"),
@@ -706,7 +706,7 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     dialog.getByRole("button", { name: /LoongSuite Pilot/ })
   ).toHaveCount(0)
   await expect(guide).toHaveCount(0)
-  await expect(methods).toBeVisible()
+  await expect(methods).toHaveCount(0)
   await page.keyboard.press("Escape")
   await card("Pi").getByRole("button").click()
   await expect(guide).toBeVisible()
@@ -734,7 +734,7 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   await expect(cliGuideLink).toHaveCount(0)
   await page.keyboard.press("Escape")
   await card("WorkBuddy").getByRole("button").click()
-  await expect(methods).toBeVisible()
+  await expect(methods).toHaveCount(0)
   await expect(guide.getByRole("combobox")).toHaveCount(0)
   await expect(
     guide.getByRole("tab", { name: "macOS", exact: true })
