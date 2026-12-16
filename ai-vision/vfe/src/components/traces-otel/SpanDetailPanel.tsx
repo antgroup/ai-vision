@@ -333,6 +333,13 @@ export function SpanDetailPanel({
   useEffect(() => {
     if (focusIO !== "output") return
     const panel = panelRef.current
+    const messageTarget = panel?.querySelector<HTMLElement>(
+      ".trace-output [data-message-focus-target]"
+    )
+    if (messageTarget) {
+      messageTarget.focus({ preventScroll: true })
+      return
+    }
     const target =
       panel?.querySelector("[data-focused-io]") ??
       panel?.querySelector(".trace-output")
@@ -340,7 +347,15 @@ export function SpanDetailPanel({
       ?.querySelector<HTMLElement>("[data-output-heading]")
       ?.focus({ preventScroll: true })
     target?.scrollIntoView?.({ block: "start", inline: "nearest" })
-  }, [focusIO, focusIORequest, focusIOAttributeKey, spanId, data, spanData])
+  }, [
+    focusIO,
+    focusIORequest,
+    focusIOAttributeKey,
+    focusOutput,
+    spanId,
+    data,
+    spanData,
+  ])
 
   if (accessDenied) return null
   if (isLoading && !skipContent) {

@@ -5811,8 +5811,10 @@
   "traceRecords": {
     "shown": "全 {{total}} 件中 {{shown}} 件を表示",
     "more": "さらに {{count}} 件を表示",
+    "moreEarlier": "前の {{count}} 件を読み込む",
     "all": "すべて表示",
     "collapse": "最初の 5 件を表示",
+    "collapseWindow": "5 件を表示",
     "onlyErrors": "例外のみ",
     "matching": "一致する呼び出し {{count}} 件",
     "chronological": "時系列順",

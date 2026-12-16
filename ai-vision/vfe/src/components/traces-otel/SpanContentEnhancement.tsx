@@ -230,6 +230,9 @@ function Message({
           <button
             type="button"
             data-message-disclosure
+            data-message-focus-target={
+              focusOnMount || focusRequest !== undefined ? true : undefined
+            }
             ref={disclosureRef}
             aria-expanded={expanded}
             aria-controls={contentId}
@@ -298,6 +301,7 @@ function Message({
       <div
         ref={cardRef}
         tabIndex={cardFocusable ? -1 : undefined}
+        data-message-focus-target={cardFocusable ? true : undefined}
         className={`min-w-0 overflow-hidden rounded-lg border border-border bg-[var(--color-bg-page)]${cardFocusable ? "focus:outline-2 focus:outline-offset-2 focus:outline-ring" : ""}`}
         data-content-message-index={message.index}
       >
@@ -357,13 +361,40 @@ function History({
   focusMessageIndex?: number
 }) {
   const { t } = useTranslation()
+  const ordered = useMemo(
+    () => (sort?.newestFirst ? [...messages].reverse() : messages),
+    [messages, sort?.newestFirst]
+  )
   const focusPosition =
     focusMessageIndex === undefined
       ? -1
-      : messages.findIndex((message) => message.index === focusMessageIndex)
+      : ordered.findIndex((message) => message.index === focusMessageIndex)
+  const initialWindow = () => {
+    const size = Math.min(5, ordered.length)
+    if (size === 0) return { start: 0, end: 0 }
+    if (focusPosition < 0) return { start: 0, end: size }
+    const start = Math.max(
+      0,
+      Math.min(
+        focusPosition - Math.floor((size - 1) / 2),
+        ordered.length - size
+      )
+    )
+    return { start, end: start + size }
+  }
   const [expanded, setExpanded] = useState(focusPosition >= 0)
-  const [visible, setVisible] = useState(() => Math.max(5, focusPosition + 1))
+  const [range, setRange] = useState(initialWindow)
   if (!messages.length) return null
+  const shown = range.end - range.start
+  const loadMore = () =>
+    setRange((current) =>
+      current.start > 0
+        ? { start: Math.max(0, current.start - 5), end: current.end }
+        : {
+            start: 0,
+            end: Math.min(ordered.length, current.end + 5),
+          }
+    )
   return (
     <details
       className="rounded-md border border-border bg-muted/20 p-3 text-xs"
@@ -391,10 +422,7 @@ function History({
               )}
             </Button>
           )}
-          {(sort?.newestFirst
-            ? messages.slice(-visible).reverse()
-            : messages.slice(0, visible)
-          ).map((message) => (
+          {ordered.slice(range.start, range.end).map((message) => (
             <Message
               key={message.index}
               message={message}
@@ -402,11 +430,21 @@ function History({
             />
           ))}
           <TraceRecordControls
-            shown={Math.min(visible, messages.length)}
-            total={messages.length}
-            onMore={() => setVisible((value) => value + 5)}
-            onAll={() => setVisible(messages.length)}
-            onCollapse={() => setVisible(5)}
+            shown={shown}
+            total={ordered.length}
+            onMore={loadMore}
+            onAll={() => setRange({ start: 0, end: ordered.length })}
+            onCollapse={() => setRange(initialWindow())}
+            moreLabel={
+              range.start > 0
+                ? t("traceRecords.moreEarlier", {
+                    count: Math.min(5, range.start),
+                  })
+                : undefined
+            }
+            collapseLabel={
+              focusPosition >= 0 ? t("traceRecords.collapseWindow") : undefined
+            }
           />
         </div>
       )}
