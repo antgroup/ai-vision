@@ -371,7 +371,6 @@ def _queue(job, *, preserve_audit=False):
     job.lease_owner = ""
     job.lease_expires_at = None
     # The last heartbeat remains evidence of prior work until the next claim.
-    job.finished_at = None
     fields = [
         "state",
         "lease_owner",
@@ -379,6 +378,7 @@ def _queue(job, *, preserve_audit=False):
         "finished_at",
     ]
     if not preserve_audit:
+        job.finished_at = None
         job.report_summary = {}
         job.last_error_code = ""
         job.last_error_message = ""
@@ -453,12 +453,18 @@ def reset_retryable_traces_on_claim(job, *, now=None):
             changed_stages.append(stage)
     job.stages.bulk_update(changed_stages, ["failed_count", "gmt_modified"])
 
+    job.finished_at = None
     job.report_summary = {}
     job.counters = counters
     job.last_error_code = ""
     job.last_error_message = ""
     _save_job(
-        job, "report_summary", "counters", "last_error_code", "last_error_message"
+        job,
+        "report_summary",
+        "counters",
+        "last_error_code",
+        "last_error_message",
+        "finished_at",
     )
 
 
@@ -514,6 +520,7 @@ def _transition_job(space, user, job_uuid, action):
         _block_queue(queue_blockers(job, user, lock_active=True))
         if not job.traces.filter(delivery_state__in=RETRYABLE_OUTCOMES).exists():
             raise InvalidJobStateError("no_retryable_traces")
+        job.finished_at = job.finished_at or timezone.now()
         _queue(job, preserve_audit=True)
     elif action == "pause":
         _require_state(job, (State.QUEUED, State.RUNNING))
@@ -522,12 +529,20 @@ def _transition_job(space, user, job_uuid, action):
     elif action == "cancel":
         _require_state(job, (*IDLE_CANCEL_STATES, State.RUNNING, State.PAUSING))
         if job.state in IDLE_CANCEL_STATES:
+            if job.state == State.PAUSED:
+                # Earlier parts may have been acknowledged before the pause.
+                job.traces.filter(delivery_state=Delivery.PENDING_DISPATCH).update(
+                    delivery_state=Delivery.DELIVERY_UNCERTAIN,
+                    error_category="cancelled_partial_dispatch",
+                    gmt_modified=timezone.now(),
+                )
             job.state = State.CANCELLED
             job.finished_at = timezone.now()
             erase_job_credentials(job)
         else:
             require_enabled()
             job.state = State.CANCELLING
+            transaction.on_commit(_retouch_wake_file)
         _save_job(job, "state", "finished_at")
         _audit(job, user, "cancel")
     elif action == "close":
