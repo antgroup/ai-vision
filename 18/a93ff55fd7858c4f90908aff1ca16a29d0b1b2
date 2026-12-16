@@ -1,0 +1,45 @@
+ai-vision/vfe/tests/traceEvidence.test.ts
+  s_7a9926dd12ea45::t_6bbd0b0865f515 16-20,1988-2056
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "18a93ff55fd7858c4f90908aff1ca16a29d0b1b2",
+  "prompts": {},
+  "sessions": {
+    "s_7a9926dd12ea45": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26566-c1f6-7460-abb4-0044f36205c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0331223c4e4453": 3,
+    "t_249ceaf834c675": 3,
+    "t_3a3389cdfc5bd1": 3,
+    "t_42d20f300a5de4": 3,
+    "t_55a014a3b19b99": 3,
+    "t_6da1d6af94d7ae": 3,
+    "t_6e61a6b0eb7be7": 3,
+    "t_716b2439f72b06": 3,
+    "t_957fee7f5e0442": 3,
+    "t_99f3fad3baddbc": 3,
+    "t_99fbba683bca50": 3,
+    "t_ac6dceda152ad2": 4,
+    "t_b118b8ae26147a": 3,
+    "t_b4569f2d8ad6da": 3,
+    "t_b51799cf3a275c": 3,
+    "t_b70990a40b8a29": 3,
+    "t_bae65ec950c6ab": 3,
+    "t_ce3e5281c0d837": 3,
+    "t_cf86b6d8034b4b": 3,
+    "t_d7dc96926267d4": 3,
+    "t_d926321c61c11b": 3,
+    "t_e93fe741931e12": 3,
+    "t_ece2e5ac3e247c": 3,
+    "t_fb7367c0df5d44": 3
+  }
+}
