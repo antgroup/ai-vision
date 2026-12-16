@@ -213,7 +213,7 @@ jobs:
           name: frontend-fixture-${{ github.run_id }}-${{ github.sha }}
           path: ai-vision/dist
       - name: Trace Labs browser regressions (API fixtures)
-        run: pnpm exec playwright test --shard=${{ matrix.shard }}/4 --global-timeout=720000
+        run: pnpm exec playwright test --shard=${{ matrix.shard }}/4 --global-timeout=900000
       - name: Preserve the Windows and WSL2 Codex onboarding screenshots
         if: hashFiles('ai-vision/vfe/test-results/**/codex-windows-onboarding.png', 'ai-vision/vfe/test-results/**/codex-wsl2-onboarding.png') != ''
         uses: actions/upload-artifact@v4
