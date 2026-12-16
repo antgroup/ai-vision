@@ -58,6 +58,7 @@ import {
   formatTime,
 } from "../shared/utils"
 import { UsageBadge } from "../shared/CostUsageBadge"
+import { DetailCloseButton } from "../shared/DetailCloseButton"
 import {
   RawJsonHover,
   OutputFieldTags,
@@ -532,14 +533,9 @@ export function SessionDetailPanel({
     }
   }, [scrollToTurn, session, focusTraceId, traces])
 
-  const closeButton = (
-    <HeaderIconButton label={t("common.close")} onClick={onClose}>
-      <X className="size-4" />
-    </HeaderIconButton>
-  )
   const closeHeader = (
     <div className="flex shrink-0 justify-end border-b border-border px-6 py-4">
-      {closeButton}
+      <DetailCloseButton size="icon-sm" onClose={onClose} />
     </div>
   )
 
@@ -705,7 +701,9 @@ export function SessionDetailPanel({
               <Maximize2 className="size-4" />
             )}
           </HeaderIconButton>
-          {closeButton}
+          <HeaderIconButton label={t("common.close")} onClick={onClose}>
+            <X className="size-4" />
+          </HeaderIconButton>
         </div>
       </div>
 

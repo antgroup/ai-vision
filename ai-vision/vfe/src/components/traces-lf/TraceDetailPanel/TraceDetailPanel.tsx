@@ -76,6 +76,7 @@ import {
   type TraceIOFocus,
 } from "../shared/MetadataTree"
 import { formatJsonHighlighted } from "../shared/JsonDetailWidgets"
+import { DetailCloseButton } from "../shared/DetailCloseButton"
 import { langfuseContentAttributes } from "../shared/langfuseContentAttributes"
 import { deepParseJson, matchesObservationChainSearch } from "../shared/utils"
 import { TraceChainDiagram } from "./components/TraceChainDiagram"
@@ -494,11 +495,6 @@ export function TraceDetailPanel({
     trace,
   ])
   const overviewFocus = selectedObsId === null ? focusedIO : undefined
-  const closeButton = (
-    <HeaderIconButton label={t("common.close")} onClick={onClose}>
-      <X className="size-4" />
-    </HeaderIconButton>
-  )
 
   if (isLoading) {
     return (
@@ -510,7 +506,7 @@ export function TraceDetailPanel({
           </div>
           <div className="ml-4 flex items-center gap-2">
             <Skeleton className="size-9 rounded-md" />
-            {showHeaderActions && closeButton}
+            {showHeaderActions && <DetailCloseButton onClose={onClose} />}
           </div>
         </div>
         <div className="flex min-w-0 flex-1 overflow-hidden">
@@ -538,7 +534,9 @@ export function TraceDetailPanel({
     return (
       <div className="relative flex h-full flex-col items-center justify-center gap-1">
         {showHeaderActions && (
-          <div className="absolute top-4 right-4">{closeButton}</div>
+          <div className="absolute top-4 right-4">
+            <DetailCloseButton onClose={onClose} />
+          </div>
         )}
         <p className="text-sm text-muted-foreground">
           {notFound
@@ -925,7 +923,9 @@ export function TraceDetailPanel({
                   <Maximize2 className="size-4" />
                 )}
               </HeaderIconButton>
-              {closeButton}
+              <HeaderIconButton label={t("common.close")} onClick={onClose}>
+                <X className="size-4" />
+              </HeaderIconButton>
             </>
           ) : null}
           <ShareDialog

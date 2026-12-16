@@ -562,6 +562,41 @@ test("Langfuse list evidence opens the trace and its recorded observation", asyn
   expect(fixture.unexpected).toEqual([])
 })
 
+test("one Escape returns to the assistant while a Langfuse citation is loading", async ({
+  page,
+}) => {
+  await prepare(page)
+  await langfusePage(page)
+  const detail = Promise.withResolvers<void>()
+  await page.route("**/lf/trace/lf-trace/detail*", async (route) => {
+    await detail.promise
+    await route.fallback()
+  })
+  await page.goto(traceUrl)
+  await page.getByTestId("trace-assistant-open").click()
+  const panel = page.getByTestId("trace-assistant")
+  await panel.getByTestId("ask-latency").click()
+  const evidence = panel.getByTestId("trace-evidence")
+  const drawer = page.getByRole("dialog", {
+    name: uiText("en-US", "traceLabels.traceDetail"),
+    exact: true,
+  })
+  try {
+    await evidence.click()
+    await expect(
+      drawer.getByRole("button", {
+        name: uiText("en-US", "common.close"),
+      })
+    ).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(drawer).toBeHidden()
+    await expect(page).not.toHaveURL(/[?&]traceId=/)
+    await expect(evidence).toBeInViewport()
+  } finally {
+    detail.resolve()
+  }
+})
+
 test.describe("Langfuse touch navigation", () => {
   test.use({ hasTouch: true, viewport: { width: 960, height: 768 } })
 
