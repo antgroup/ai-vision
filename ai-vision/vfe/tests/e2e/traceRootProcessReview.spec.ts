@@ -98,12 +98,19 @@ test("a canonical output with a matching process step opens the source span", as
       ioSources: { output: { spanId: "answer", rule: "recorded" } },
     },
   })
-  await page.locator("[data-overview-output-source]").click()
+  const source = page.locator("[data-overview-output-source]")
+  await source.focus()
+  await page.keyboard.press("Enter")
   const panel = page.getByTestId("native-span-detail")
   await expect(panel).toHaveAttribute("data-span-id", "answer")
+  await expect(
+    panel.getByTestId("trace-io-output").getByRole("heading")
+  ).toBeFocused()
   await expect(panel.getByText(answer, { exact: true })).toBeInViewport({
     ratio: 1,
   })
+  await page.getByRole("button", { name: "Back to trace" }).press("Enter")
+  await expect(source).toBeFocused()
   expect(unexpected).toEqual([])
 })
 

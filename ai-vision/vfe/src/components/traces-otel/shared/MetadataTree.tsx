@@ -1089,7 +1089,13 @@ export function IOSection({
       data-testid={`trace-io-${variant}`}
     >
       <div className="mb-1 flex items-center gap-2">
-        <h4 className="text-sm font-medium text-foreground">{title}</h4>
+        <h4
+          data-output-heading={isOutput || undefined}
+          tabIndex={isOutput ? -1 : undefined}
+          className="text-sm font-medium text-foreground"
+        >
+          {title}
+        </h4>
         {preserveValue &&
           !isExplicitNull &&
           (data === null || data === undefined) && (

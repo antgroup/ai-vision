@@ -286,6 +286,9 @@ export function SpanDetailPanel({
     const target =
       panel?.querySelector("[data-focused-io]") ??
       panel?.querySelector(".trace-output")
+    target
+      ?.querySelector<HTMLElement>("[data-output-heading]")
+      ?.focus({ preventScroll: true })
     target?.scrollIntoView?.({ block: "start", inline: "nearest" })
   }, [focusIO, focusIORequest, focusIOAttributeKey, spanId, data, spanData])
 
