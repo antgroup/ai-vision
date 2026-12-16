@@ -335,6 +335,7 @@ function previewSnapshot(
     !trace.spans.length ||
     trace.spans.some(
       (span) =>
+        span.contentUnavailableReason === "span_payload_limit" ||
         typeof span.source_row_revision !== "string" ||
         !span.source_row_revision.trim()
     )
@@ -628,18 +629,31 @@ export function NativeTraceDetail({
 
   const queryClient = useQueryClient()
   const readId = useId()
-  const traceDetailKey = [
-    "nativeTraceDetail",
-    spaceId,
-    userUuid,
-    traceId,
-    agentProduct,
-    agentUuid,
-    sourceSystem,
-    effectiveFromTimestamp,
-    effectiveToTimestamp,
-    readId,
-  ]
+  const traceDetailKey = useMemo(
+    () => [
+      "nativeTraceDetail",
+      spaceId,
+      userUuid,
+      traceId,
+      agentProduct,
+      agentUuid,
+      sourceSystem,
+      effectiveFromTimestamp,
+      effectiveToTimestamp,
+      readId,
+    ],
+    [
+      spaceId,
+      userUuid,
+      traceId,
+      agentProduct,
+      agentUuid,
+      sourceSystem,
+      effectiveFromTimestamp,
+      effectiveToTimestamp,
+      readId,
+    ]
+  )
   const downloadScope = JSON.stringify(traceDetailKey)
   const downloadController = useRef<AbortController | null>(null)
   useLayoutEffect(() => {
@@ -689,6 +703,29 @@ export function NativeTraceDetail({
     !isFetching && !isError && data?.code === 0 ? data.data : null
   const outlineDetail =
     !externalTraceData && firstDetail?.view === "outline" ? firstDetail : null
+  // Node bodies, Skill relations and full previews belong to this outline,
+  // independent of which node or content mode is currently selected.
+  const outlineReadKey = outlineDetail
+    ? JSON.stringify([
+        downloadScope,
+        dataUpdatedAt,
+        outlineDetail.meta?.canReadSensitiveContent,
+      ])
+    : undefined
+  const releaseOutline = useCallback(() => {
+    if (!outlineReadKey) return
+    for (const queryKey of [
+      ["nativeSpanDetail", spaceId, userUuid, traceId, outlineReadKey],
+      [...traceDetailKey, "small-preview", outlineReadKey],
+    ]) {
+      // Let cancellation and observer teardown finish before removing entries.
+      // The scheduler still drains any request already admitted by the server.
+      void queryClient.cancelQueries({ queryKey }).then(() => {
+        queryClient.removeQueries({ queryKey })
+      })
+    }
+  }, [queryClient, spaceId, userUuid, traceId, traceDetailKey, outlineReadKey])
+  useEffect(() => releaseOutline, [releaseOutline])
   const snapshot = useMemo(
     () =>
       outlineDetail?.meta?.fullPreviewAvailable === true
@@ -710,7 +747,7 @@ export function NativeTraceDetail({
     queryKey: [
       ...traceDetailKey,
       "small-preview",
-      dataUpdatedAt,
+      outlineReadKey,
       snapshot,
       evidenceIds,
       contentMode,
@@ -760,6 +797,7 @@ export function NativeTraceDetail({
         return null
       return full
     },
+    gcTime: snapshot ? undefined : 0,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     retry: false,
@@ -784,8 +822,9 @@ export function NativeTraceDetail({
     queryKey: [...traceDetailKey, "process", dataUpdatedAt, contentMode],
     enabled: needsProcess && tab === "process" && !!traceId && !!spaceId,
     queryFn: async ({ signal }) => {
-      const result: OTelSpan[] = []
-      const expected = outlineDetail!.spans
+      const result = outlineDetail!.spans
+      const expected = result.filter((span) => !span.contentUnavailableReason)
+      const loaded = new Map<string, OTelSpan>()
       for (let start = 0; start < expected.length; start += 12) {
         const batch = expected.slice(start, start + 12)
         const response = await fetchNativeSpanBatch(
@@ -816,10 +855,10 @@ export function NativeTraceDetail({
           ) {
             throw new Error("Trace changed during process lookup")
           }
-          result.push(span)
+          loaded.set(span.span_id, span)
         }
       }
-      return result
+      return result.map((span) => loaded.get(span.span_id) ?? span)
     },
     staleTime: Infinity,
     retry: false,
@@ -830,14 +869,10 @@ export function NativeTraceDetail({
       (error && isSpaceAccessDenied(error)) ||
       (canPreview && preview.error && isSpaceAccessDenied(preview.error)))
   const closeDeniedTrace = useCallback(() => {
-    queryClient.removeQueries({
-      queryKey: ["nativeTraceDetail", spaceId, userUuid, traceId],
-    })
-    queryClient.removeQueries({
-      queryKey: ["nativeSpanDetail", spaceId, userUuid, traceId],
-    })
+    queryClient.removeQueries({ queryKey: traceDetailKey })
+    releaseOutline()
     onClose()
-  }, [queryClient, spaceId, userUuid, traceId, onClose])
+  }, [queryClient, traceDetailKey, releaseOutline, onClose])
   useEffect(() => {
     if (permissionLost) closeDeniedTrace()
   }, [permissionLost, closeDeniedTrace])
@@ -959,11 +994,7 @@ export function NativeTraceDetail({
   )
   const selectedSpanId =
     requestedSpanId && spanById.has(requestedSpanId) ? requestedSpanId : null
-  const loadedContentKey = JSON.stringify([
-    downloadScope,
-    dataUpdatedAt,
-    contentMode,
-  ])
+  const loadedContentKey = JSON.stringify([outlineReadKey, contentMode])
   const loadedOutlineContent =
     outline && loadedContent?.key === loadedContentKey ? loadedContent : null
   const onDirectSpanLoaded = useCallback(
@@ -1415,10 +1446,7 @@ export function NativeTraceDetail({
       ]),
     [spans, rootSpan, traceDetail?.semantics?.input, t]
   )
-  const selectedSpan = useMemo(
-    () => spans.find((span) => span.span_id === selectedSpanId) ?? null,
-    [spans, selectedSpanId]
-  )
+  const selectedSpan = selectedSpanId ? spanById.get(selectedSpanId) : null
   const selectedSpanDisplayName = selectedSpan
     ? spanNameWithToolFallback(selectedSpan)
     : ""
@@ -1657,6 +1685,8 @@ export function NativeTraceDetail({
                 // Signed/public pages already receive span rows with the trace.
                 // Reuse them instead of calling the protected span-detail API.
                 spanData={outline ? undefined : selectedSpan}
+                outlineSpan={outline ? selectedSpan : undefined}
+                outlineReadKey={outline ? outlineReadKey : undefined}
                 direct={outline}
                 onDirectSpanLoaded={outline ? onDirectSpanLoaded : undefined}
                 rootSpan={selectedSpanId === rootSpan?.span_id}
