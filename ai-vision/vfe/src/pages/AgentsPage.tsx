@@ -994,6 +994,7 @@ function OnboardingDialog({
   const [selectedPilotProduct, setSelectedPilotProduct] = useState(
     primaryAgent.product
   )
+  const [setupSurface, setSetupSurface] = useState<"pilot" | "native">("pilot")
   const availableVariants = pilotVariants.filter((agent) =>
     variantPlatforms(agent).some((platform) =>
       pilotPlatform === "unix"
@@ -1318,6 +1319,27 @@ function OnboardingDialog({
       />
     </div>
   )
+  const setupMethods =
+    pilotId &&
+    !isNativeHermes &&
+    !desktopDownload &&
+    isConfigGuideV2(configGuide) ? (
+      <Tabs
+        value={setupSurface}
+        onValueChange={(value) =>
+          setSetupSurface(value === "native" ? "native" : "pilot")
+        }
+      >
+        <TabsList aria-label={t("pilotOnboarding.codex.method")}>
+          <TabsTrigger value="pilot">
+            {t("pilotOnboarding.codex.pilotCaption")}
+          </TabsTrigger>
+          <TabsTrigger value="native">
+            {t("pilotOnboarding.codex.native")}
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
+    ) : undefined
 
   return (
     <Dialog open onOpenChange={(open) => !open && handleClose()}>
@@ -1406,7 +1428,10 @@ function OnboardingDialog({
                   spaceId={spaceId}
                   agentUuid={modalAgent.agentUuid}
                 />
-                {pilotGuide || (
+                {setupMethods}
+                {setupSurface === "pilot" ? (
+                  pilotGuide
+                ) : (
                   <>
                     {isConfigGuideV2(configGuide) &&
                       !isServiceIdentity(modalAgent.capabilities) && (
@@ -1447,7 +1472,21 @@ function OnboardingDialog({
               </div>
             </>
           ) : pilotGuide ? (
-            pilotGuide
+            <>
+              {setupMethods}
+              {setupSurface === "pilot" ? (
+                pilotGuide
+              ) : (
+                <OnboardingGuideSections
+                  guide={v2Guide!}
+                  hasInstallationCommand={hasInstallationCommand}
+                  platform={installPlatform}
+                  onPlatformChange={setInstallPlatform}
+                  agentName={modalAgent.name}
+                  agentProduct={modalAgent.product}
+                />
+              )}
+            </>
           ) : hermesOnboardingUnavailable ? (
             <>
               <p role="alert" className="text-sm text-muted-foreground">
