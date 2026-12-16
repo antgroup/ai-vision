@@ -251,6 +251,9 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/components/traces-otel/spanContent":
       "components/traces-otel/spanContent.ts",
     "./spanFilters": "components/traces-otel/spanFilters.ts",
+    "./toolSpanPresentation": "components/traces-otel/toolSpanPresentation.ts",
+    "./toolSpanPresentation.ts":
+      "components/traces-otel/toolSpanPresentation.ts",
     "./spanCostFilter": "components/traces-otel/spanCostFilter.ts",
     "../../features/model-pricing/currency":
       "features/model-pricing/currency.ts",
@@ -267,6 +270,11 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "@/components/traces/shared/modelSpanPresentation":
       "components/traces/shared/modelSpanPresentation.ts",
     "./diagnosisScope": "components/diagnose/diagnosisScope.ts",
+    "./ManagementFields": "components/diagnose/diagnoser/ManagementFields.tsx",
+    "./management": "components/diagnose/diagnoser/management.ts",
+    "./diagnoser/management": "components/diagnose/diagnoser/management.ts",
+    "@/components/diagnose/diagnoser/management":
+      "components/diagnose/diagnoser/management.ts",
     "./TrialResultView": "components/diagnose/diagnoser/TrialResultView.tsx",
     "./RuleTrialEvidence":
       "components/diagnose/diagnoser/RuleTrialEvidence.tsx",
@@ -372,6 +380,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
   const shells = new Set([
     "lucide-react",
     "@/components/diagnose/TraceDiagnosisHistory",
+    "@/features/powercontext/SaveOutcome",
     "@/components/product-guide/DemoControls",
     "./DashboardCost",
     "@/components/traces/shared/TraceUserInputSummary",

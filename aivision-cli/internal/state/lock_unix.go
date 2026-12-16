@@ -22,7 +22,11 @@ func acquireRecordLock(store *recordStore, rel string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := verifyRecordFile(store.root, rel, f); err != nil {
+	return lockRecordFile(f, rel, func() error { return verifyRecordFile(store.root, rel, f) })
+}
+
+func lockRecordFile(f *os.File, rel string, verify func() error) (func(), error) {
+	if err := verify(); err != nil {
 		_ = f.Close()
 		return nil, err
 	}
@@ -30,14 +34,11 @@ func acquireRecordLock(store *recordStore, rel string) (func(), error) {
 	for {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
-			if err := verifyRecordFile(store.root, rel, f); err != nil {
+			if err := verify(); err != nil {
 				_ = f.Close()
 				return nil, err
 			}
-			return func() {
-				_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-				_ = f.Close()
-			}, nil
+			return func() { _ = f.Close() }, nil
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
 			_ = f.Close()
