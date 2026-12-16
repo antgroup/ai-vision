@@ -7,7 +7,7 @@ import time
 import pymysql
 
 
-def main():
+def main(before_write=lambda: None):
     host, port = os.environ["OB_HOST"], int(os.environ.get("OB_HOST_PORT", "2881"))
     user = os.environ.get("OB_USER") or "root@" + os.environ["OB_TENANT"]
     password = os.environ["OB_TENANT_PASSWORD"]
@@ -35,19 +35,31 @@ def main():
             mode = cursor.fetchone()
             if mode and str(mode[1]).upper() != "MYSQL":
                 raise RuntimeError("AI Vision requires a MySQL-mode tenant")
+            before_write()
             for database in ("aivision", "signoz", "agentlens"):
                 cursor.execute(f"CREATE DATABASE IF NOT EXISTS `{database}`")
     print("database authentication, compatibility and application databases verified")
 
 
 def cli_main():
+    may_have_written = False
+
+    def mark_write_boundary():
+        nonlocal may_have_written
+        may_have_written = True
+
     try:
-        main()
+        main(mark_write_boundary)
     except Exception as error:
         # Never echo a DSN, connection arguments or server response containing credentials.
         print(f"database initialization failed: {type(error).__name__}: "
               f"{error if isinstance(error, RuntimeError) else 'check database access and permissions'}",
               file=sys.stderr)
+        if os.environ.get("AIVISION_DEFERRED_PROBE_PROTOCOL") == "1":
+            if not may_have_written:
+                print("AIVISION_DATABASE_PROBE_PREWRITE_V1", file=sys.stderr)
+                sys.exit(42)
+            print("AIVISION_DATABASE_PROBE_WRITE_POSSIBLE_V1", file=sys.stderr)
         sys.exit(1)
 
 

@@ -14,6 +14,8 @@ from agentlens.web.schemas.common import ResourceScopeCreate
 
 
 class DiagnoserCreate(ResourceScopeCreate):
+    creator: str | None = Field(None, max_length=64)
+    modifier: str | None = Field(None, max_length=64)
     name: str = Field(min_length=1, max_length=128)
     description: str = ""
     type: DiagnoserType
@@ -23,6 +25,8 @@ class DiagnoserCreate(ResourceScopeCreate):
 
 
 class DiagnoserUpdate(BaseModel):
+    modifier: str | None = Field(None, max_length=64)
+    spec_patch: dict[str, Any] | None = None
     name: (
         Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
         | None
@@ -33,6 +37,8 @@ class DiagnoserUpdate(BaseModel):
 
 
 class BuiltinRuleCopy(ResourceScopeCreate):
+    creator: str | None = Field(None, max_length=64)
+    modifier: str | None = Field(None, max_length=64)
     model_config = ConfigDict(extra="forbid")
 
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
