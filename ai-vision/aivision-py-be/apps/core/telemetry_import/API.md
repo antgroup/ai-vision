@@ -16,7 +16,8 @@ across Spaces and includes the project lookup performed during job creation.
 
 `POST` to the base path accepts the same source fields, plus
 `target_agent_uuid`, `window_from`, `window_to`, optional
-`source_project_id`, and optional source `rate_limit_rps`. The bounds form a
+`source_project_id`, and optional source `rate_limit_rps` (minimum 0.1,
+default 5). The bounds form a
 half-open interval. `from` and `to` are accepted aliases. A successful create
 returns HTTP 201 with the draft job. `GET` to the base path returns `items` and
 `total`, most recent first, with optional `source_type`, `page`, and `pageSize`.
@@ -26,6 +27,7 @@ Inspect `passed` and `blocking_errors` to decide whether to offer Start. Start
 reuses the last estimate and applies the current window and trace limits.
 `estimated_duration_seconds` can have a fractional part. `estimated_traces`
 and `estimated_raw_bytes` are non-negative integers.
+Repeated and concurrent Check calls share the job's source request rate.
 Resume also applies these limits while the job has no stage or trace rows. If an
 overlapping source window appears after a Check that had no overlap warning,
 Start returns HTTP 409 with `data.error_key = "telemetry_import_check_required"`.
@@ -34,8 +36,8 @@ and closed jobs contribute to this warning when their journal, heartbeat,
 counters, or report summary records prior work.
 
 `POST /{job_uuid}/retry-failed` keeps the previous journal outcomes, counters,
-and summary until the worker claims the retry. At claim, the worker clears the
-summary and recomputes the job counters and stage failure counts from the
+summary, and job-level error until the worker claims the retry. At claim, the
+worker clears the summary and job error and recomputes the counters from the
 reset journal. Cancelling and closing an unclaimed retry preserves the
 previous results and erases its source credentials.
 

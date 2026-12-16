@@ -42,6 +42,7 @@ from .preflight import (
     preflight_blockers,
     queue_blockers,
     run_preflight_checks,
+    valid_source_rate,
 )
 from .registry import get_default_registry
 from .wake import touch_wake_file
@@ -252,7 +253,7 @@ def create_job(space, user, payload):
     if space.type != 2 and agent.observation_subject_binding.user_id != user.pk:
         raise ImportJobError("target_agent_not_owned", 403)
     rate = payload.get("rate_limit_rps", 5.0)
-    if not math.isfinite(rate) or rate <= 0:
+    if not valid_source_rate(rate):
         raise ImportJobError("invalid_rate_limit")
     credentials, datasource, info = _connect(space, user, payload)
     project_id = payload.get("source_project_id")
@@ -361,25 +362,23 @@ def _retouch_wake_file():
         )
 
 
-def _queue(job, *, preserve_summary=False):
+def _queue(job, *, preserve_audit=False):
     job.state = State.QUEUED
     job.lease_owner = ""
     job.lease_expires_at = None
     # The last heartbeat remains evidence of prior work until the next claim.
     job.finished_at = None
-    job.last_error_code = ""
-    job.last_error_message = ""
     fields = [
         "state",
         "lease_owner",
         "lease_expires_at",
         "finished_at",
-        "last_error_code",
-        "last_error_message",
     ]
-    if not preserve_summary:
+    if not preserve_audit:
         job.report_summary = {}
-        fields.append("report_summary")
+        job.last_error_code = ""
+        job.last_error_message = ""
+        fields.extend(("report_summary", "last_error_code", "last_error_message"))
     _save_job(job, *fields)
     try:
         # Fail the transaction if the configured wake file cannot be touched.
@@ -452,7 +451,11 @@ def reset_retryable_traces_on_claim(job, *, now=None):
 
     job.report_summary = {}
     job.counters = counters
-    _save_job(job, "report_summary", "counters")
+    job.last_error_code = ""
+    job.last_error_message = ""
+    _save_job(
+        job, "report_summary", "counters", "last_error_code", "last_error_message"
+    )
 
 
 def transition_job(space, user, job_uuid, action):
@@ -497,7 +500,7 @@ def _transition_job(space, user, job_uuid, action):
         else:
             estimate = job.preflight_result.get("estimate")
             _block_queue(preflight_blockers(job, user, estimate, lock_active=True))
-        _queue(job, preserve_summary=True)
+        _queue(job, preserve_audit=True)
     elif action == "retry-failed":
         _require_state(job, (State.FAILED, State.COMPLETED_WITH_ERRORS))
         _require_credentials(job)
@@ -505,7 +508,7 @@ def _transition_job(space, user, job_uuid, action):
         _block_queue(queue_blockers(job, user, lock_active=True))
         if not job.traces.filter(delivery_state__in=RETRYABLE_OUTCOMES).exists():
             raise InvalidJobStateError("no_retryable_traces")
-        _queue(job, preserve_summary=True)
+        _queue(job, preserve_audit=True)
     elif action == "pause":
         _require_state(job, (State.QUEUED, State.RUNNING))
         job.state = State.PAUSED if job.state == State.QUEUED else State.PAUSING

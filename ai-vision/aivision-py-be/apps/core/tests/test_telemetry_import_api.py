@@ -891,6 +891,57 @@ class TelemetryImportAPITests(TestCase):
         self.assertEqual(job.state, State.QUEUED)
         self.assertTrue(self.wake.is_file())
 
+    def test_repeated_checks_share_the_source_request_budget(self):
+        alpha, _ = build_langfuse_v3_sample_dataset()
+        server = self.enterContext(LocalLangfuseV3Server([alpha]))
+        self.enterContext(
+            patch(f"{REGISTRY_MODULE}.default_registry", default_registry)
+        )
+        self.enterContext(
+            override_settings(AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS=[server.base_url])
+        )
+        job = self.job(
+            host=server.base_url,
+            public_key=alpha.public_key,
+            secret_key=alpha.secret_key,
+            rate_limit_rps=5,
+        )
+        requests_before_checks = len(server.request_log)
+        clock = self.now
+
+        def advance_clock(seconds):
+            nonlocal clock
+            clock += timedelta(seconds=seconds)
+
+        with (
+            patch(
+                "apps.core.telemetry_import.preflight.source_request_now",
+                side_effect=lambda: clock,
+            ),
+            patch(
+                "apps.core.telemetry_import.preflight.sleep", side_effect=advance_clock
+            ),
+        ):
+            for _ in range(2):
+                response = self.action(job, "check")
+                self.assertEqual(response.status_code, 200, response.data)
+                self.assertTrue(response.json()["data"]["preflight_result"]["passed"])
+
+        self.assertEqual(len(server.request_log) - requests_before_checks, 10)
+        self.assertEqual(clock - self.now, timedelta(seconds=1.8))
+        job.refresh_from_db()
+        self.assertEqual(job.source_request_not_before, self.now + timedelta(seconds=2))
+
+    def test_create_enforces_the_adapter_source_rate_minimum(self):
+        with patch.object(self.adapter, "test_connection") as probe:
+            self.assert_error(
+                self.create(rate_limit_rps=0.01), 400, "invalid_rate_limit"
+            )
+        probe.assert_not_called()
+        self.assertFalse(TelemetryImportJob.objects.exists())
+        job = self.job(rate_limit_rps=0.1)
+        self.assertEqual(job.rate_limit_rps, 0.1)
+
     def test_lifecycle_and_progress(self):
         probe = self.request("post", "/test-connection", self.source_payload())
         self.assertEqual(probe.status_code, 200)
@@ -1093,6 +1144,8 @@ class TelemetryImportAPITests(TestCase):
     def test_cancelling_unclaimed_retry_preserves_terminal_audit(self):
         job = self.job()
         job.state = State.COMPLETED_WITH_ERRORS
+        job.last_error_code = "source_unreachable"
+        job.last_error_message = "The source did not respond."
         job.counters = {"discovered": 3, "failed": 2, "verified": 1}
         job.report_summary = {
             "delivery_breakdown": {
@@ -1101,7 +1154,15 @@ class TelemetryImportAPITests(TestCase):
                 "verified": 1,
             }
         }
-        job.save(update_fields=["state", "counters", "report_summary"])
+        job.save(
+            update_fields=[
+                "state",
+                "counters",
+                "report_summary",
+                "last_error_code",
+                "last_error_message",
+            ]
+        )
         for index, (delivery, error, attempts) in enumerate(
             (
                 (Delivery.SOURCE_FAILED, "source_timeout", 3),
@@ -1131,6 +1192,7 @@ class TelemetryImportAPITests(TestCase):
             self.assertEqual(response.status_code, 200, response.data)
             data = response.data["data"]
             self.assertEqual(data["state"], state)
+            self.assertEqual(data["last_error_code"], job.last_error_code)
             self.assertEqual(data["counters"], job.counters)
             self.assertEqual(
                 data["delivery_breakdown"], job.report_summary["delivery_breakdown"]
@@ -1140,15 +1202,27 @@ class TelemetryImportAPITests(TestCase):
         self.assertEqual(closed.credentials_ciphertext, "")
         self.assertEqual(closed.report_summary, job.report_summary)
         self.assertEqual(closed.counters, job.counters)
+        self.assertEqual(closed.last_error_code, job.last_error_code)
+        self.assertEqual(closed.last_error_message, job.last_error_message)
         self.assertEqual(list(closed.traces.order_by("pk").values()), before)
 
     def test_retry_claim_clears_the_only_failure_from_job_and_stage_counts(self):
         job = self.job()
         job.state = State.COMPLETED_WITH_ERRORS
         job.counters = {"discovered": 1, "failed": 1}
+        job.last_error_code = "source_unreachable"
+        job.last_error_message = "The source did not respond."
         summary = {"delivery_breakdown": {"source_failed": 1}}
         job.report_summary = summary
-        job.save(update_fields=["state", "counters", "report_summary"])
+        job.save(
+            update_fields=[
+                "state",
+                "counters",
+                "report_summary",
+                "last_error_code",
+                "last_error_message",
+            ]
+        )
         stage = job.stages.create(
             stage_from=job.window_from, stage_to=job.window_to, failed_count=1
         )
@@ -1164,6 +1238,7 @@ class TelemetryImportAPITests(TestCase):
         job.refresh_from_db()
         self.assertEqual(job.counters["failed"], 1)
         self.assertEqual(job.report_summary, summary)
+        self.assertEqual(job.last_error_code, "source_unreachable")
 
         reset_retryable_traces_on_claim(job)
 
@@ -1173,6 +1248,8 @@ class TelemetryImportAPITests(TestCase):
         self.assertEqual(trace.delivery_state, Delivery.DISCOVERED)
         self.assertEqual(to_contract_delivery_state(trace.delivery_state), "pending")
         self.assertEqual(job.report_summary, {})
+        self.assertEqual(job.last_error_code, "")
+        self.assertEqual(job.last_error_message, "")
         self.assertEqual(job.counters, {"discovered": 1, "failed": 0, "verified": 0})
         self.assertEqual(stage.failed_count, 0)
 

@@ -1,10 +1,13 @@
 import math
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
+from time import sleep
 
 from django.conf import settings
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
+from django.utils.timezone import now as source_request_now
 from django.views.decorators.debug import sensitive_variables
 
 from apps.core.models import (
@@ -17,7 +20,12 @@ from apps.core.services.agent_installation import active_ingest_agents
 from apps.core.trace_query.langfuse.native import _datetime
 from apps.core.trace_query.semantics.observations import iso_timestamp, timestamp_ns
 
-from .contracts import AdapterContext, TelemetryImportAdapter, WindowEstimate
+from .contracts import (
+    MIN_SOURCE_RATE_LIMIT_RPS,
+    AdapterContext,
+    TelemetryImportAdapter,
+    WindowEstimate,
+)
 from .credentials import JobCredentialsError, decrypt_job_credentials
 from .registry import get_default_registry
 from .wake import check_wake_path_writable, resolve_wake_path
@@ -173,6 +181,8 @@ def target_error(job, user):
 
 def queue_blockers(job, user, *, lock_active=False):
     errors = []
+    if not valid_source_rate(job.rate_limit_rps):
+        errors.append("invalid_rate_limit")
     if error := target_error(job, user):
         errors.append(error)
     active = TelemetryImportJob.objects.filter(
@@ -276,6 +286,7 @@ def _estimate(job, adapter):
         http_client=registry.create_http_client(
             adapter.source_type,
             allowed_hosts=settings.AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS,
+            before_request=partial(_wait_for_source_request, job),
         ),
         rate_limit_rps=job.rate_limit_rps,
         window_from=job.window_from,
@@ -302,6 +313,31 @@ def _estimate(job, adapter):
         "estimated_duration_seconds": duration,
         "media_references_detected": bool(estimate.media_references_detected),
     }
+
+
+def valid_source_rate(rate):
+    return math.isfinite(rate) and rate >= MIN_SOURCE_RATE_LIMIT_RPS
+
+
+def _wait_for_source_request(job):
+    """Pace wire requests across Check calls and backend processes."""
+    interval = timedelta(microseconds=math.ceil(1_000_000 / job.rate_limit_rps))
+    jobs = TelemetryImportJob.objects.filter(
+        pk=job.pk, state__in=(State.DRAFT, State.READY)
+    )
+    while True:
+        row = jobs.values("source_request_not_before").first()
+        if row is None:
+            raise ValueError("Job no longer allows source checks")
+        available_at = row["source_request_not_before"]
+        now = source_request_now()
+        if available_at is not None and available_at > now:
+            sleep((available_at - now).total_seconds())
+            continue
+        if jobs.filter(source_request_not_before=available_at).update(
+            source_request_not_before=now + interval
+        ):
+            return
 
 
 def run_preflight_checks(job, user, adapter: TelemetryImportAdapter):

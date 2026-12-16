@@ -72,6 +72,7 @@ class TelemetryImportJob(models.Model):
     window_from = models.DateTimeField()
     window_to = models.DateTimeField()
     rate_limit_rps = models.FloatField()
+    source_request_not_before = models.DateTimeField(null=True, blank=True)
     mapping_version = models.PositiveSmallIntegerField(default=1)
     id_scheme = models.PositiveSmallIntegerField(default=1)
     state = models.CharField(max_length=32, choices=State.choices, default=State.DRAFT)

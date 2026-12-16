@@ -30,6 +30,7 @@ from opentelemetry.proto.trace.v1.trace_pb2 import ResourceSpans, Status
 from apps.core.trace_query.semantics.observations import timestamp_ns
 
 from ..contracts import (
+    MIN_SOURCE_RATE_LIMIT_RPS,
     SOURCE_ADDRESS_BLOCKED,
     SOURCE_API_GENERATION_UNSUPPORTED,
     SOURCE_CREDENTIALS_INVALID,
@@ -233,7 +234,7 @@ class _TokenBucket:
         clock: Callable[[], float],
         sleeper: Callable[[float], None],
     ) -> None:
-        self._rate = max(float(rate_rps), 0.1)
+        self._rate = max(float(rate_rps), MIN_SOURCE_RATE_LIMIT_RPS)
         self._capacity = max(1.0, self._rate)
         self._tokens = self._capacity
         self._clock = clock
@@ -799,7 +800,7 @@ class LangfuseImportAdapter:
         )
         # Account conservatively for observation payloads alongside trace rows.
         estimated_raw_bytes = estimated_traces * avg_trace_bytes * 2
-        rate = max(float(ctx.rate_limit_rps), 0.1)
+        rate = max(float(ctx.rate_limit_rps), MIN_SOURCE_RATE_LIMIT_RPS)
         estimated_duration_seconds = round((estimated_traces * 2.0) / rate, 2)
 
         notices: list[str] = []
