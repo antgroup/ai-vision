@@ -1,0 +1,26 @@
+ai-vision/vfe/tests/e2e-platform/collection.spec.ts
+  s_0764602e863f85::t_74a868f3dafa66 67-68,353-354,454
+  s_0764602e863f85::t_a921811c340c4c 452-453,455
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b7a71aa041320ef69c8b45bc0acaa46026f2b328",
+  "prompts": {},
+  "sessions": {
+    "s_0764602e863f85": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a236f4-9255-72f3-8a3e-91074446213f",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_74a868f3dafa66": 27,
+    "t_7849356e5148cf": 27,
+    "t_a921811c340c4c": 27,
+    "t_f11e7d254961a0": 27
+  }
+}

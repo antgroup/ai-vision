@@ -1,0 +1,27 @@
+ai-vision/vfe/tests/onboardingTraceReport.test.ts
+  s_1396641bcd6528::t_c48c31c17ca27f 121-142
+ai-vision/vfe/tests/onboardingVerification.test.ts
+  s_1396641bcd6528::t_c48c31c17ca27f 264-265,290-291
+ai-vision/vfe/src/pages/onboarding/traceVerificationReport.ts
+  s_1396641bcd6528::t_bce25d4f8a9a1e 33-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7dbd53e940356ef9ad9b8d75e67e918c2857b795",
+  "prompts": {},
+  "sessions": {
+    "s_1396641bcd6528": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24931-5059-7840-8eba-0a42e1802f87",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_bce25d4f8a9a1e": 43,
+    "t_c48c31c17ca27f": 43
+  }
+}

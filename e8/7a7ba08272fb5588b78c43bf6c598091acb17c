@@ -1,0 +1,21 @@
+.github/workflows/framework-e2e.yml
+  s_045c954dc08e15::t_15520b5961fc7c 195
+scripts/ci/README.md
+  s_045c954dc08e15::t_15520b5961fc7c 90,189
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e87a7ba08272fb5588b78c43bf6c598091acb17c",
+  "prompts": {},
+  "sessions": {
+    "s_045c954dc08e15": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23493-869f-72e2-b2f4-ff8dcb900663",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

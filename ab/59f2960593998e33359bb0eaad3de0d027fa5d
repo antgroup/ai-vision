@@ -1,0 +1,27 @@
+ai-vision/vfe/src/components/header/TimeFilterControl.tsx
+  s_7a9926dd12ea45::t_9d6256798bcc2e 174-176
+docs/testing/trace-list-review-20261214.md
+  s_7a9926dd12ea45::t_4d9938fda85c18 80
+  s_7a9926dd12ea45::t_5960add44b19d1 23-26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ab59f2960593998e33359bb0eaad3de0d027fa5d",
+  "prompts": {},
+  "sessions": {
+    "s_7a9926dd12ea45": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26566-c1f6-7460-abb4-0044f36205c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4d9938fda85c18": 11,
+    "t_5960add44b19d1": 11,
+    "t_9d6256798bcc2e": 11
+  }
+}

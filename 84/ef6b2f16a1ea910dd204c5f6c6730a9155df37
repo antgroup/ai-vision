@@ -1,0 +1,73 @@
+aivision-cli/internal/cli/connect_python_source.go
+  s_509f4bcbae7d6b::t_207f63032646f6 1
+ai-vision/agent-plugins/minimax-code/tests/test_windows_minimax_console.py
+  s_509f4bcbae7d6b::t_2887ecf2d49670 1-7,10-18,21-25,27,29-87,108,113,115-116,118-119,124-125,130,138,140-141,148-150,153-155,159,167-193,201-205
+  s_509f4bcbae7d6b::t_99372025157afe 127-129,151-152
+  s_509f4bcbae7d6b::t_51e772c30766fe 8-9,19-20,26,28,88-107,109-112,114,117,120-123,126,131-137,139,142-147,156-158,160-166,194-200
+aivision-cli/README.md
+  s_509f4bcbae7d6b::t_d009a1e4aa0c88 39,88-96
+aivision-cli/internal/cli/connect_native.go
+  s_509f4bcbae7d6b::t_207f63032646f6 1
+ai-vision/agent-plugins/scripts/connect
+  s_509f4bcbae7d6b::t_98696fda827940 278-337,599,602-604,606,608-613,615,640-641,647-651,658-660,662-666,669,775,801-803,919-921
+  s_509f4bcbae7d6b::t_99372025157afe 605,607
+ai-vision/agent-plugins/minimax-code/tests/run.test.mjs
+  s_509f4bcbae7d6b::t_9d1fc95266c98f 16,18,22-23,39,47-56,74
+aivision-cli/internal/cli/onboarding_unix.go
+  s_509f4bcbae7d6b::t_207f63032646f6 1-5
+  s_509f4bcbae7d6b::t_ed1e20a8811621 6-7
+aivision-cli/internal/cli/agent.go
+  s_509f4bcbae7d6b::t_207f63032646f6 1,62,120-121,168-171
+  s_509f4bcbae7d6b::t_9ce57c23ff0bf7 172
+aivision-cli/internal/cli/onboarding_source_windows.go
+  s_509f4bcbae7d6b::t_207f63032646f6 1-9,11-70
+  s_509f4bcbae7d6b::t_d009a1e4aa0c88 10
+.github/workflows/minimax-code-candidate.yml
+  s_509f4bcbae7d6b::t_e540e43894cb5e 129-168
+aivision-cli/internal/cli/onboarding_minimax_windows.go
+  s_509f4bcbae7d6b::t_207f63032646f6 1-5
+  s_509f4bcbae7d6b::t_d009a1e4aa0c88 6
+ai-vision/agent-plugins/scripts/tests/test_minimax_windows.py
+  s_509f4bcbae7d6b::t_1285c39970b2c2 65
+  s_509f4bcbae7d6b::t_f3df89d0aa1461 39,54
+  s_509f4bcbae7d6b::t_2887ecf2d49670 2-38,40-53,55-64,67-73,75-77,82-85
+  s_509f4bcbae7d6b::t_99372025157afe 66,74
+  s_509f4bcbae7d6b::t_c4f97cb5919f63 1,78-81
+ai-vision/agent-plugins/minimax-code/README.md
+  s_509f4bcbae7d6b::t_99372025157afe 29
+  s_509f4bcbae7d6b::t_51e772c30766fe 40
+  s_509f4bcbae7d6b::t_203160d68e44b9 3,23-28,30
+ai-vision/agent-plugins/minimax-code/tests/fixtures/windows-mcode-fixture.mjs
+  s_509f4bcbae7d6b::t_99372025157afe 1-22,26-36,39-66
+  s_509f4bcbae7d6b::t_51e772c30766fe 23-25,37-38
+aivision-cli/internal/cli/connect.go
+  s_509f4bcbae7d6b::t_207f63032646f6 1,185-186,420,426,470
+ai-vision/agent-plugins/minimax-code/run.mjs
+  s_509f4bcbae7d6b::t_1cacf052cc7682 12,22,32,44-50,53-71,74,76-77,95-99,104-106,111,113-119,165,169,187
+  s_509f4bcbae7d6b::t_99372025157afe 23,26,33,79
+  s_509f4bcbae7d6b::t_c4f97cb5919f63 81,100-103,143,170
+aivision-cli/onboarding_windows_test.go
+  s_509f4bcbae7d6b::t_207f63032646f6 93
+  s_509f4bcbae7d6b::t_e58712b4ec2f93 1-92,94-153
+aivision-cli/internal/cli/onboarding_codex_windows.go
+  s_509f4bcbae7d6b::t_d009a1e4aa0c88 6
+  s_509f4bcbae7d6b::t_207f63032646f6 5
+aivision-cli/internal/cli/onboarding_remote_windows.go
+  s_509f4bcbae7d6b::t_207f63032646f6 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "84ef6b2f16a1ea910dd204c5f6c6730a9155df37",
+  "prompts": {},
+  "sessions": {
+    "s_509f4bcbae7d6b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2158c-1004-7981-95d7-0fc4b42cd708",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

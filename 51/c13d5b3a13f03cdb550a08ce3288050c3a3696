@@ -1,0 +1,55 @@
+ai-vision/agent-plugins/scripts/connect
+  s_f52a4337e589c7::t_f10847f66cbe53 277,282-285
+  s_f52a4337e589c7::t_c804c733345441 307-321,335,337-347,900-903
+ai-vision/agent-plugins/scripts/native_config.py
+  s_f52a4337e589c7::t_67a9ca4012dad4 12,186-202,250,371-373
+  s_f52a4337e589c7::t_edde70f36e7145 39,44-50,176-185,204-208,216,230-249,251-271,408-434,452,454-466
+scripts/ci/codex_windows_app_server_probe.py
+  s_f52a4337e589c7::t_85fd8cc1f80161 6-7,46-50,125,250-255,263-266,270-279,433-498,528,596-601,1052-1053
+  s_f52a4337e589c7::t_e5766a117b8d62 329,414-416
+  s_f52a4337e589c7::t_9db81030480ffd 44,256-262,267-269,280-328,330-354,357,367-375,383,395,397-413,417-419,422-425,602,1054
+  s_f52a4337e589c7::t_b2198b1edc82ee 355-356,358-366,376-382,384-394,396,420-421,426-432
+ai-vision/agent-plugins/scripts/tests/test_onboarding_windows_permissions.py
+  s_f52a4337e589c7::t_82a5d1d05a295e 70,76-85,100,103
+  s_f52a4337e589c7::t_af5147c2b60e79 34-36,39-41,43,104
+  s_f52a4337e589c7::t_56a8006b53b95f 61
+  s_f52a4337e589c7::t_955f1f56dd63e1 64
+  s_f52a4337e589c7::t_31436837f9ab2a 86-94
+  s_f52a4337e589c7::t_8f0eca19187bad 1-13,15-33,37-38,42,44-60,62-63,65-69,71-75,95-99,101-102,105-116,118-122,128
+  s_f52a4337e589c7::t_c7cbdd6aff2790 117,124
+  s_f52a4337e589c7::t_304bdff0ec590d 14,123,125-127
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "51c13d5b3a13f03cdb550a08ce3288050c3a3696",
+  "prompts": {},
+  "sessions": {
+    "s_f52a4337e589c7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23605-1167-77b1-9c8c-38211a3838b9",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_304bdff0ec590d": 1,
+    "t_31436837f9ab2a": 1,
+    "t_56a8006b53b95f": 1,
+    "t_67a9ca4012dad4": 28,
+    "t_82a5d1d05a295e": 1,
+    "t_85fd8cc1f80161": 1,
+    "t_8f0eca19187bad": 1,
+    "t_955f1f56dd63e1": 1,
+    "t_9db81030480ffd": 1,
+    "t_af5147c2b60e79": 1,
+    "t_b2198b1edc82ee": 28,
+    "t_c7cbdd6aff2790": 1,
+    "t_c804c733345441": 3,
+    "t_e5766a117b8d62": 1,
+    "t_edde70f36e7145": 28,
+    "t_f10847f66cbe53": 28
+  }
+}

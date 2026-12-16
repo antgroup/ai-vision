@@ -1,0 +1,54 @@
+ai-vision/vfe/src/components/traces/shared/TraceMedia.tsx
+  s_68f3f4759d36d1::t_f18b1eb8d681a7 58,127,373-401,421-424,429
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_68f3f4759d36d1::t_8856091023dd80 117
+ai-vision/vfe/src/components/traces-otel/shared/MetadataTree.tsx
+  s_68f3f4759d36d1::t_77876a640d1075 6-13,1026-1029,1135-1139
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_68f3f4759d36d1::t_ddc76d0e02c142 117
+ai-vision/vfe/tests/traceMediaProjection.test.ts
+  s_68f3f4759d36d1::t_9c793a5f7789a1 6-9,23-26,33-34,40-72,74-79,82-87,89-92,136,139,201,204,263,267,273,276-277,280
+  s_68f3f4759d36d1::t_accaa5a7cb4475 73,80-81,88,93,137-138,202-203,264-266,274-275,278-279
+ai-vision/vfe/src/components/traces/shared/traceMediaProjection.ts
+  s_68f3f4759d36d1::t_0cf0e92f155d4d 3-6,21-25,30-42,54-95,100-101,103-106,213-237,242-258,260,323-332,338-339
+  s_68f3f4759d36d1::t_bb0bbdc54ec4d3 96-99,238-241
+ai-vision/vfe/src/components/traces-otel/SpanDetailPanel.tsx
+  s_68f3f4759d36d1::t_3a9e82f24585f0 29,92,122,308-314,651-675,754
+  s_68f3f4759d36d1::t_070f62b9166c54 473,492,500
+ai-vision/vfe/src/components/traces-otel/SpanTypedContent.tsx
+  s_68f3f4759d36d1::t_824be554440bb4 34-41,173-174,333-337
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_68f3f4759d36d1::t_6fb39ff3d1abbb 117
+ai-vision/vfe/src/components/traces-otel/SpanContentEnhancement.tsx
+  s_68f3f4759d36d1::t_3f0b39eff0e6d3 19-21
+  s_68f3f4759d36d1::t_8f516bc381713d 17,469,478-480
+  s_68f3f4759d36d1::t_4b59c571a84dde 18
+ai-vision/vfe/src/components/traces-otel/traceContent.ts
+  s_68f3f4759d36d1::t_714f7335a3ddbc 14,425-445,447-449
+ai-vision/vfe/src/components/traces-otel/spanIO.ts
+  s_68f3f4759d36d1::t_450313cd85f0f1 15-25,41-44,61
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_68f3f4759d36d1::t_67d8a5059e39d4 1126-1128
+ai-vision/vfe/tests/e2e/traceSpanNavigation.spec.ts
+  s_68f3f4759d36d1::t_6d9e477b7dee55 1,155-162,190-198,207-213,217-223,241-285,287-316,318
+  s_68f3f4759d36d1::t_9f74e876569873 224-231,286,317,319-320,322-323
+  s_68f3f4759d36d1::t_ffc7e7855db453 321,324-325
+ai-vision/vfe/tests/traceContentSources.test.ts
+  s_68f3f4759d36d1::t_6f9cc9b25ab3e7 54-65,67-96,138-143,167-178,195-202,252-269,296-307
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4174eacada412faa43e0ccef18eef0b90668e160",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

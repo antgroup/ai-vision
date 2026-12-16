@@ -1,0 +1,48 @@
+ai-vision/agent-plugins/scripts/tests/test_onboarding_status.py
+  s_f52a4337e589c7::t_5e2d2d6e07e5e1 11,89-90,106,159-183
+  s_f52a4337e589c7::t_97712bfbf54bda 96,98-105
+  s_f52a4337e589c7::t_2dee387088696f 184
+ai-vision/agent-plugins/scripts/native_config.py
+  s_f52a4337e589c7::t_6645b0edab3b49 46-47,224-225,234-235,252-253,283,286,322,333-339,343,352,356
+scripts/ci/codex_windows_app_server_probe.py
+  s_f52a4337e589c7::t_7466c28bf72389 723-725,728-729,792-793
+  s_f52a4337e589c7::t_f77856b2de45d6 226,229,705,708
+  s_f52a4337e589c7::t_cf8d38847eb153 186-188,197,199,201-202,207-209,212,225,227,282,351-366,679-682,693,704
+  s_f52a4337e589c7::t_ae8149941b814b 241,270-275,340,789
+  s_f52a4337e589c7::t_adaead5f4d86b3 119-120,242-269,276-277,312-313,787-788
+ai-vision/agent-plugins/scripts/connect
+  s_f52a4337e589c7::t_f345489aa92916 37,227-228,250,291-306,316-317,324-340,460-478,875-879
+  s_f52a4337e589c7::t_69b99f43bddbeb 1414,1416-1418,1423-1424,1440
+  s_f52a4337e589c7::t_7097258563c2e2 248-249,994-1002,1011-1012,1068,1076-1077,1401-1404,1427-1428
+  s_f52a4337e589c7::t_38677224b756aa 238,241-242,245,312,1406
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a895949c47754fc9de8519ddc6180d66cf6664bb",
+  "prompts": {},
+  "sessions": {
+    "s_f52a4337e589c7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23605-1167-77b1-9c8c-38211a3838b9",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_38677224b756aa": 25,
+    "t_5e2d2d6e07e5e1": 3,
+    "t_6645b0edab3b49": 25,
+    "t_69b99f43bddbeb": 25,
+    "t_7097258563c2e2": 25,
+    "t_7466c28bf72389": 1,
+    "t_97712bfbf54bda": 3,
+    "t_adaead5f4d86b3": 1,
+    "t_ae8149941b814b": 1,
+    "t_cf8d38847eb153": 1,
+    "t_f345489aa92916": 25,
+    "t_f77856b2de45d6": 1
+  }
+}

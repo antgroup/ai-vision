@@ -1,0 +1,81 @@
+ai-vision/vfe/tests/traceAssistantAnalysis.test.ts
+  s_25eddfee2590f0::t_026cd3215a210d 202-233,252-261,263-266,272-279,281-288
+  s_25eddfee2590f0::t_00bf8505ad46ea 262
+  s_25eddfee2590f0::t_6edfb430357888 242-247,267-271
+  s_25eddfee2590f0::t_7176faa93fd729 234,239-241,248-249,251,280
+  s_25eddfee2590f0::t_9cd1216a6215ae 235-238,250
+ai-vision/vfe/src/components/traces/assistant/insights.ts
+  s_25eddfee2590f0::t_36653c362aa0c1 2,30-32,44-45,50
+ai-vision/docs/traces/assistant.md
+  s_25eddfee2590f0::t_7950748c9edf87 115,129-130
+  s_25eddfee2590f0::t_236de0868cbafb 39-40,114,116,125-128
+ai-vision/vfe/tests/e2e/traceAssistantInsights.spec.ts
+  s_25eddfee2590f0::t_f33a6807c02a00 106-138
+ai-vision/vfe/tests/e2e/traceAssistant.spec.ts
+  s_25eddfee2590f0::t_495fcd22da52f4 633,645,657
+  s_25eddfee2590f0::t_e3682afd740358 627-629,631,648-650,652-656,658-669
+ai-vision/vfe/tests/traceAssistantInsights.test.ts
+  s_25eddfee2590f0::t_7b47b45a07ebf5 69,86-113
+  s_25eddfee2590f0::t_465872d83f2f2c 114-115
+ai-vision/vfe/src/components/traces/assistant/signals.ts
+  s_25eddfee2590f0::t_e503c49b87894f 23-24
+  s_25eddfee2590f0::t_1056bcec74ecc0 10,27,29,44,46-50,62-67
+ai-vision/vfe/src/components/traces/assistant/local.ts
+  s_25eddfee2590f0::t_7d4aedb6ff0802 3,197
+  s_25eddfee2590f0::t_6dde5651ecf82f 144,148-149,152-162,166-168,176-180
+ai-vision/vfe/tests/traceAssistantEvidence.test.ts
+  s_25eddfee2590f0::t_339a13eb4aae37 8-9,120-163,165-171,368-413,542-544,546-563
+  s_25eddfee2590f0::t_e503c49b87894f 545
+  s_25eddfee2590f0::t_4916a2dcb5121c 164
+ai-vision/vfe/src/components/traces/assistant/evidence.ts
+  s_25eddfee2590f0::t_1056bcec74ecc0 21,63-64,86-87,89,136-139,149-151,156-158,160
+  s_25eddfee2590f0::t_028e462eb57bc7 159
+ai-vision/vfe/src/components/traces/assistant/analysis.ts
+  s_25eddfee2590f0::t_7d4aedb6ff0802 277-285,323
+  s_25eddfee2590f0::t_6fbd76ee58cf91 289-290,295-302
+  s_25eddfee2590f0::t_6edfb430357888 291
+  s_25eddfee2590f0::t_3dc47689ff0c3a 286-288,292-294,303-305,314
+ai-vision/vfe/src/components/traces-otel/traceUsage.ts
+  s_25eddfee2590f0::t_1056bcec74ecc0 97-101,103-118,141-142
+  s_25eddfee2590f0::t_018f83b08e10f8 102
+ai-vision/vfe/src/components/traces/assistant/TraceAssistant.tsx
+  s_25eddfee2590f0::t_6bd05d26e0dec4 259-271,275,286-287,290-292
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "fdaa698bb7e6db3d80feb2bf62cc09754dc1d6cb",
+  "prompts": {},
+  "sessions": {
+    "s_25eddfee2590f0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2684e-17bd-7943-ab4f-797c1942841e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_00bf8505ad46ea": 2,
+    "t_026cd3215a210d": 2,
+    "t_1056bcec74ecc0": 5,
+    "t_236de0868cbafb": 7,
+    "t_339a13eb4aae37": 5,
+    "t_36653c362aa0c1": 7,
+    "t_3dc47689ff0c3a": 2,
+    "t_495fcd22da52f4": 1,
+    "t_6bd05d26e0dec4": 1,
+    "t_6dde5651ecf82f": 2,
+    "t_6edfb430357888": 2,
+    "t_6fbd76ee58cf91": 2,
+    "t_7176faa93fd729": 2,
+    "t_7950748c9edf87": 7,
+    "t_7b47b45a07ebf5": 7,
+    "t_7d4aedb6ff0802": 2,
+    "t_9cd1216a6215ae": 2,
+    "t_e3682afd740358": 1,
+    "t_e503c49b87894f": 5,
+    "t_f33a6807c02a00": 7
+  }
+}

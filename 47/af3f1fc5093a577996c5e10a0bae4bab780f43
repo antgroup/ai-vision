@@ -1,0 +1,23 @@
+ai-vision/aivision-py-be/apps/core/tests/test_native_span_pricing.py
+  s_68f3f4759d36d1::t_1163ee6204476d 101-144
+ai-vision/aivision-py-be/apps/core/trace_query/semantics/usage.py
+  s_68f3f4759d36d1::t_f044d49ec46ba5 697-699,703-708,710-714,793-795,799
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_68f3f4759d36d1::t_42918f0faf9e4e 1137,2050,2070,2313
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "47af3f1fc5093a577996c5e10a0bae4bab780f43",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

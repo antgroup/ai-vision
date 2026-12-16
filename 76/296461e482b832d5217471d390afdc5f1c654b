@@ -1,0 +1,103 @@
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_e5225aa329b3fd::t_db6f8fafddec56 2644
+  s_e5225aa329b3fd::t_4aaa25c10cebe2 2631
+ai-vision/agent-plugins/shared/ingest-auth.d.mts
+  s_e5225aa329b3fd::t_fdeb857f800aef 1
+ai-vision/agent-plugins/minimax-code/build.mjs
+  s_e5225aa329b3fd::t_b16caf29aed606 29-31
+ai-vision/agent-plugins/minimax-code/miniapp/node/server.mjs
+  s_e5225aa329b3fd::t_b16caf29aed606 45,130
+  s_e5225aa329b3fd::t_2a3fa75f67cdb7 108-112,137-138
+ai-vision/agent-plugins/tests/native_agent_e2e/minimax_windows_desktop.py
+  s_e5225aa329b3fd::t_eb73a6f149068a 16
+ai-vision/vfe/src/pages/onboarding/MiniMaxDesktopGuide.tsx
+  s_e5225aa329b3fd::t_eb73a6f149068a 90
+ai-vision/agent-plugins/scripts/tests/test_onboarding.py
+  s_e5225aa329b3fd::t_3b3fd7c9f2e43e 102,160-167
+ai-vision/agent-plugins/minimax-code/native.mjs
+  s_e5225aa329b3fd::t_904db884194668 9,135,138-140,143,145-151,173,176-180,211-213,239-240
+  s_e5225aa329b3fd::t_5df566fe6908bb 47,81,100,105-106,109,111,127-134,136-137,141-142,152,160-161,170,172,181,238,241-244,247,249
+  s_e5225aa329b3fd::t_9bd6828be879c8 144
+ai-vision/vfe/tests/cliOnboarding.test.ts
+  s_e5225aa329b3fd::t_ac4d6a369b3b42 653-655
+ai-vision/aivision-py-be/apps/core/management/commands/configure_third_party_agents.py
+  s_e5225aa329b3fd::t_ac4d6a369b3b42 30-34
+ai-vision/agent-plugins/minimax-code/tests/telemetry.test.mjs
+  s_e5225aa329b3fd::t_045d34c540d0c2 88-94
+  s_e5225aa329b3fd::t_e69831ec1266ff 68-87,95-96
+  s_e5225aa329b3fd::t_1591d24ab1eb43 273
+ai-vision/agent-plugins/minimax-code/miniapp/node/binding.mjs
+  s_e5225aa329b3fd::t_b16caf29aed606 16,20,57,155
+  s_e5225aa329b3fd::t_2a3fa75f67cdb7 7-12,51-55
+ai-vision/agent-plugins/minimax-code/README.md
+  s_e5225aa329b3fd::t_b16caf29aed606 1,22,36,46,50,56,64,66
+  s_e5225aa329b3fd::t_bf8933620f6410 38-40
+ai-vision/agent-plugins/minimax-code/.minimax-plugin/plugin.json
+  s_e5225aa329b3fd::t_b16caf29aed606 4-5,10
+ai-vision/vfe/tests/e2e/agentApplicationConnection.spec.ts
+  s_e5225aa329b3fd::t_eb73a6f149068a 247,251
+  s_e5225aa329b3fd::t_f5ca06aad5aebe 248-250
+ai-vision/agent-plugins/minimax-code/run.mjs
+  s_e5225aa329b3fd::t_962f4806c0dce4 10-11,72-73,161,173,190-192,197,216,218-219,223,225,227,229
+  s_e5225aa329b3fd::t_904db884194668 145,160,212-213,215
+  s_e5225aa329b3fd::t_d7d39ae7163314 201,214,217,226,228,231
+ai-vision/agent-plugins/minimax-code/tests/native.test.mjs
+  s_e5225aa329b3fd::t_904db884194668 129,149
+  s_e5225aa329b3fd::t_79e062731bbdc1 156-190
+  s_e5225aa329b3fd::t_3f21bec174578d 8-9,99,101,106,109,124-128,130-148,150-155,191-214,244,250,262-263
+  s_e5225aa329b3fd::t_5f4a926262962f 10,223-228,230-243,245
+ai-vision/agent-plugins/minimax-code/miniapp/node/private-dir.mjs
+  s_e5225aa329b3fd::t_b16caf29aed606 66
+ai-vision/agent-plugins/shared/ingest-auth.mjs
+  s_e5225aa329b3fd::t_fdeb857f800aef 5-6,47,49
+ai-vision/agent-plugins/minimax-code/miniapp/client/app.js
+  s_e5225aa329b3fd::t_0622f9537d27cd 115-116
+  s_e5225aa329b3fd::t_d9d6a52e8d65fc 29,61,109-114
+  s_e5225aa329b3fd::t_b16caf29aed606 14,36,40,50,52,62
+  s_e5225aa329b3fd::t_2a3fa75f67cdb7 8,24-25,45,57,80,82,85,103-108,117-120,144-145,160,248,253,262-278,280,285-286
+ai-vision/vfe/src/components/agents/guidance/localizeGuideSections.ts
+  s_e5225aa329b3fd::t_db6f8fafddec56 89,162-168
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_e5225aa329b3fd::t_db6f8fafddec56 2627
+  s_e5225aa329b3fd::t_39f9014711d101 2614
+ai-vision/agent-plugins/minimax-code/telemetry.mjs
+  s_e5225aa329b3fd::t_d7d39ae7163314 389,398,411,417,420
+  s_e5225aa329b3fd::t_045d34c540d0c2 57-69
+  s_e5225aa329b3fd::t_475a321a61e3da 47-56,244-245,311,315,325,348-349
+  s_e5225aa329b3fd::t_fdeb857f800aef 396-397,401
+ai-vision/agent-plugins/scripts/connect
+  s_e5225aa329b3fd::t_9ec2dd2ec5e5c6 533-543,919-922,937-939,943-944
+  s_e5225aa329b3fd::t_2f1b2fc3e4b74e 744
+ai-vision/agent-plugins/shared/ingest-auth.test.mjs
+  s_e5225aa329b3fd::t_79e062731bbdc1 61-79
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_e5225aa329b3fd::t_db6f8fafddec56 2644
+  s_e5225aa329b3fd::t_bf244c0164be15 2631
+ai-vision/agent-plugins/minimax-code/native-store.mjs
+  s_e5225aa329b3fd::t_460ca4e4cef4cd 2,8-18,26,52-77,81-88,93,97,106,118
+ai-vision/agent-plugins/minimax-code/miniapp/client/index.html
+  s_e5225aa329b3fd::t_d9d6a52e8d65fc 54
+  s_e5225aa329b3fd::t_b16caf29aed606 6,12-13,30,58,70
+ai-vision/agent-plugins/scripts/tests/test_minimax_windows.py
+  s_e5225aa329b3fd::t_0e1d06d3e3c608 25-49
+ai-vision/agent-plugins/minimax-code/tests/desktop.test.mjs
+  s_e5225aa329b3fd::t_0622f9537d27cd 6,25-82
+  s_e5225aa329b3fd::t_d9d6a52e8d65fc 127-136
+  s_e5225aa329b3fd::t_2b954faadc90f2 83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "76296461e482b832d5217471d390afdc5f1c654b",
+  "prompts": {},
+  "sessions": {
+    "s_e5225aa329b3fd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22ba9-19fd-7263-895d-540d786cfb13",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

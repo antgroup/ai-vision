@@ -1,0 +1,39 @@
+aivision-cli/internal/deploy/runtime/repofs.go
+  s_f06d3d943081fa::t_3ecb7d15ea353c 25-27
+aivision-cli/README.md
+  s_f06d3d943081fa::t_91305e5ab0b5fb 687
+  s_f06d3d943081fa::t_3ecb7d15ea353c 684-686
+aivision-cli/internal/deploy/runtime/destroy_nested.go
+  s_f06d3d943081fa::t_3ecb7d15ea353c 5,8,17-20,22-23,25-29,41-43,58-59,99-103
+  s_f06d3d943081fa::t_862d5ebcac2654 30-40
+aivision-cli/internal/cli/commands.go
+  s_f06d3d943081fa::t_3ecb7d15ea353c 459,512-517
+aivision-cli/internal/deploy/runtime/destroy_nested_test.go
+  s_f06d3d943081fa::t_f1007ccacdb660 115-137
+  s_f06d3d943081fa::t_434b0037fd25e4 140-163
+  s_f06d3d943081fa::t_424c1a68ae77fb 81-114,138-139
+aivision-cli/internal/cli/destroy_cli_test.go
+  s_f06d3d943081fa::t_71f392220b5d6a 115-140
+aivision-cli/internal/deploy/runtime/destroy_test.go
+  s_f06d3d943081fa::t_91305e5ab0b5fb 191-194
+aivision-cli/internal/deploy/runtime/destroy.go
+  s_f06d3d943081fa::t_862d5ebcac2654 276,539-547
+  s_f06d3d943081fa::t_3ecb7d15ea353c 263-265
+  s_f06d3d943081fa::t_d8a398950baf38 532-538,548-549
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bfb9fbfca8daf3044ec5478be2a315d57ad63360",
+  "prompts": {},
+  "sessions": {
+    "s_f06d3d943081fa": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21809-7ce2-7f01-bef2-e16d580906f1",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

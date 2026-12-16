@@ -1,0 +1,47 @@
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_5c4a55397bbeac::t_2a7f0042f2a71c 3502
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_5c4a55397bbeac::t_795e1a32b87664 3499
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_5c4a55397bbeac::t_2a7f0042f2a71c 3502
+ai-vision/vfe/src/labs/skill/skillDisplay.ts
+  s_5c4a55397bbeac::t_795e1a32b87664 7,833-839,842-851,853-856,859-862
+  s_5c4a55397bbeac::t_0d6adc86bacb19 840-841,852,857-858
+  s_5c4a55397bbeac::t_03b80b3701317d 863
+ai-vision/vfe/tests/enhancedCallEvidenceDom.test.ts
+  s_5c4a55397bbeac::t_2a7f0042f2a71c 302-345,349,354-356,366-369,374-390,395-399
+  s_5c4a55397bbeac::t_b5dbb794758280 360-362,364-365
+  s_5c4a55397bbeac::t_29d0c5b1ae502a 346-348,350-353,357-359,363,370-373,391-394
+ai-vision/vfe/src/components/traces-otel/format.ts
+  s_5c4a55397bbeac::t_6c5310620fedcb 284
+  s_5c4a55397bbeac::t_8d703376cf2210 265,269-270
+  s_5c4a55397bbeac::t_4ef54fae72136a 264,266-268,274,278-279,286
+ai-vision/vfe/src/labs/skill/SkillSpanCard.tsx
+  s_5c4a55397bbeac::t_795e1a32b87664 77,102,187-189,349-354
+ai-vision/vfe/src/components/traces-otel/SpanDetailPanel.tsx
+  s_5c4a55397bbeac::t_795e1a32b87664 14,222-226,249-251,282,591
+  s_5c4a55397bbeac::t_29d0c5b1ae502a 269-273
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_5c4a55397bbeac::t_6c5310620fedcb 1480,1482
+  s_5c4a55397bbeac::t_4ef54fae72136a 69,1372-1374,1481
+ai-vision/vfe/tests/traceEvidence.test.ts
+  s_5c4a55397bbeac::t_6c5310620fedcb 22,55-60,65-66
+  s_5c4a55397bbeac::t_4ef54fae72136a 61-64
+  s_5c4a55397bbeac::t_a50839972575ca 67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "8b355da33e071b670ddebd4d1b81a1732e7a94f8",
+  "prompts": {},
+  "sessions": {
+    "s_5c4a55397bbeac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a93-3413-79d1-a320-db28685c38f5",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}
