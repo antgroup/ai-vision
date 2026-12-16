@@ -20,7 +20,7 @@ import hashlib
 import json
 import re
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import quote
@@ -113,8 +113,12 @@ def _ensure_utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
-def _format_iso_utc(value: datetime) -> str:
+def _ceil_iso_millis(value: datetime) -> str:
+    """For millisecond timestamps, [a, b) equals [ceil_ms(a), ceil_ms(b))."""
     utc = _ensure_utc(value)
+    remainder = utc.microsecond % 1000
+    if remainder:
+        utc += timedelta(microseconds=1000 - remainder)
     return utc.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
@@ -739,18 +743,38 @@ class LangfuseImportAdapter:
 
         raise SourceFetchError(f"Exhausted retries calling {endpoint}: {last_error}")
 
+    def _sample_page(
+        self, ctx: AdapterContext, params: Mapping[str, Any]
+    ) -> tuple[list[Any], int]:
+        payload, _, _ = self._request_json(ctx, "/api/public/traces", params=params)
+        if not isinstance(payload, Mapping):
+            return [], 0
+        rows = payload.get("data")
+        if not isinstance(rows, list):
+            rows = []
+        meta = payload.get("meta")
+        total = meta.get("totalItems") if isinstance(meta, Mapping) else None
+        # The reported total must cover the full page before boundary exclusions.
+        if type(total) is not int or total < len(rows):
+            total = len(rows)
+        return rows, total
+
     def estimate_window(
         self, ctx: AdapterContext, from_ts: datetime, to_ts: datetime
     ) -> WindowEstimate:
-        """Stratified multi-point sampling across `[from_ts, to_ts)` (3-5 slices)."""
+        """Probe three or five slices, skipping those with no millisecond timestamps.
+
+        Sort newest first to detect inclusive servers. If boundary rows could
+        hide the sample, repeat once with the last in-window millisecond.
+        """
         start_utc = _ensure_utc(from_ts)
         end_utc = _ensure_utc(to_ts)
         if end_utc <= start_utc:
             raise ValueError("to_ts must be strictly greater than from_ts")
 
-        total_seconds = (end_utc - start_utc).total_seconds()
-        num_slices = 3 if total_seconds <= 3600 else 5
-        slice_delta = (end_utc - start_utc) / num_slices
+        duration = end_utc - start_utc
+        num_slices = 3 if duration <= timedelta(hours=1) else 5
+        sample_slices = 0
         sample_limit = 10
 
         estimated_traces = 0
@@ -759,32 +783,44 @@ class LangfuseImportAdapter:
         media_detected = False
 
         for idx in range(num_slices):
-            slice_start = start_utc + slice_delta * idx
-            slice_end = end_utc if idx == num_slices - 1 else start_utc + slice_delta * (idx + 1)
-            payload, _status, _body_len = self._request_json(
-                ctx,
-                "/api/public/traces",
-                params={
-                    "fromTimestamp": _format_iso_utc(slice_start),
-                    "toTimestamp": _format_iso_utc(slice_end),
-                    "page": 1,
-                    "limit": sample_limit,
-                },
-            )
-            if not isinstance(payload, Mapping):
+            slice_start = start_utc + duration * idx / num_slices
+            slice_end = start_utc + duration * (idx + 1) / num_slices
+            from_iso = _ceil_iso_millis(slice_start)
+            to_iso = _ceil_iso_millis(slice_end)
+            if from_iso == to_iso:
                 continue
-            rows = payload.get("data")
-            if not isinstance(rows, list):
-                rows = []
-            meta = payload.get("meta") if isinstance(payload.get("meta"), Mapping) else {}
-            total_items = meta.get("totalItems")
-            if type(total_items) is int and total_items >= 0:
-                estimated_traces += total_items
-            else:
-                estimated_traces += len(rows)
-
+            sample_slices += 1
+            params = {
+                "fromTimestamp": from_iso,
+                "toTimestamp": to_iso,
+                "orderBy": "timestamp.desc",
+                "page": 1,
+                "limit": sample_limit,
+            }
+            rows, total_items = self._sample_page(ctx, params)
+            upper_ns = _parse_datetime_ns(to_iso)
+            # A full page may hide in-window rows even when totalItems is missing.
+            may_have_more = len(rows) >= sample_limit or total_items > len(rows)
+            if may_have_more and any(
+                isinstance(row, Mapping)
+                and _parse_datetime_ns(row.get("timestamp")) == upper_ns
+                for row in rows
+            ):
+                # A full page can consist entirely of rows at the excluded end.
+                # Subtracting just those visible rows still inflates totalItems.
+                params["toTimestamp"] = _ceil_iso_millis(
+                    slice_end - timedelta(milliseconds=1)
+                )
+                rows, total_items = self._sample_page(ctx, params)
+            start_ns = _parse_datetime_ns(slice_start)
+            end_ns = _parse_datetime_ns(slice_end)
+            excluded = 0
             for trace in rows:
                 if not isinstance(trace, Mapping):
+                    continue
+                trace_ns = _parse_datetime_ns(trace.get("timestamp"))
+                if trace_ns is None or not start_ns <= trace_ns < end_ns:
+                    excluded += 1
                     continue
                 sampled_traces += 1
                 try:
@@ -794,6 +830,8 @@ class LangfuseImportAdapter:
                     pass
                 if not media_detected and _count_media_tokens(trace) > 0:
                     media_detected = True
+
+            estimated_traces += max(0, total_items - excluded)
 
         avg_trace_bytes = (
             max(1, sampled_bytes // sampled_traces) if sampled_traces > 0 else 0
@@ -813,7 +851,7 @@ class LangfuseImportAdapter:
             estimated_traces=estimated_traces,
             estimated_raw_bytes=estimated_raw_bytes,
             estimated_duration_seconds=estimated_duration_seconds,
-            sample_slices=num_slices,
+            sample_slices=sample_slices,
             sampled_traces=sampled_traces,
             media_references_detected=media_detected,
             notices=tuple(notices),
@@ -822,14 +860,14 @@ class LangfuseImportAdapter:
     def _fetch_discovery_page(
         self,
         ctx: AdapterContext,
-        stage_key: tuple[str, str],
+        query_bounds: tuple[str, str],
         sizer: _AdaptivePageSizer,
         page: int,
         page_start_offset: int,
         *,
         allow_growth: bool,
     ) -> tuple[list[Any], Mapping[str, Any], int, int]:
-        from_iso, to_iso = stage_key
+        from_iso, to_iso = query_bounds
         max_retries = int(ctx.source_config.get("max_retries", DEFAULT_MAX_RETRIES))
         max_empty_retries = min(max_retries, 2)
         timeout_attempts = 0
@@ -909,7 +947,7 @@ class LangfuseImportAdapter:
     def _restore_discovery_prefix(
         self,
         ctx: AdapterContext,
-        stage_key: tuple[str, str],
+        query_bounds: tuple[str, str],
         *,
         count: int,
         digest: str,
@@ -922,7 +960,7 @@ class LangfuseImportAdapter:
         offset = 0
         while offset < stop_offset:
             rows, _, page, limit = self._fetch_discovery_page(
-                ctx, stage_key, sizer, offset // sizer.limit + 1, offset, allow_growth=False
+                ctx, query_bounds, sizer, offset // sizer.limit + 1, offset, allow_growth=False
             )
             if not rows:
                 break
@@ -953,6 +991,8 @@ class LangfuseImportAdapter:
         if start_ns is None or end_ns is None or end_ns <= start_ns:
             raise ValueError("Invalid stage window: stage_to must be after stage_from")
 
+        stage_key = f"{start_ns}:{end_ns}"
+        query_bounds = (_ceil_iso_millis(stage_from), _ceil_iso_millis(stage_to))
         sizer = _get_page_sizer(ctx, "discover")
         page = 1
         page_start_offset = 0
@@ -970,6 +1010,14 @@ class LangfuseImportAdapter:
                 state = json.loads(cursor)
                 if not isinstance(state, Mapping):
                     raise ValueError("cursor must be a JSON object")
+                if state.get("stage_key", stage_key) != stage_key:
+                    raise ValueError("cursor belongs to another stage")
+                if "stage_key" not in state and (
+                    start_ns % 1_000_000 or end_ns % 1_000_000
+                ):
+                    # Legacy offsets and seen IDs refer to truncated bounds.
+                    # Replay from page one into the idempotent stage journal.
+                    state = {}
                 raw_page = state.get("page")
                 raw_limit = state.get("limit")
                 raw_offset = state.get("offset")
@@ -1028,9 +1076,10 @@ class LangfuseImportAdapter:
             except (ValueError, TypeError) as exc:
                 raise ValueError(f"Invalid discovery cursor: {exc}") from exc
 
-        from_iso = _format_iso_utc(stage_from)
-        to_iso = _format_iso_utc(stage_to)
-        stage_key = (from_iso, to_iso)
+        if query_bounds[0] == query_bounds[1]:
+            ctx.state.pop("discover_stage_tracking", None)
+            return DiscoveryPage(source_trace_ids=(), next_cursor=None)
+
         tracking = ctx.state.get("discover_stage_tracking")
         if (
             cursor is None
@@ -1046,7 +1095,7 @@ class LangfuseImportAdapter:
                     raise SourceFetchError("Langfuse cursor lacks discovery prefix evidence")
                 restored = self._restore_discovery_prefix(
                     ctx,
-                    stage_key,
+                    query_bounds,
                     count=evicted,
                     digest=prefix_digest,
                     stop_offset=page_start_offset,
@@ -1072,7 +1121,7 @@ class LangfuseImportAdapter:
         max_retries = int(ctx.source_config.get("max_retries", DEFAULT_MAX_RETRIES))
         max_recovery_passes = min(max_retries, 2)
         rows, meta, page, current_limit = self._fetch_discovery_page(
-            ctx, stage_key, sizer, page, page_start_offset, allow_growth=pass_attempt == 0
+            ctx, query_bounds, sizer, page, page_start_offset, allow_growth=pass_attempt == 0
         )
         total_pages = meta.get("totalPages")
         total_items = meta.get("totalItems")
@@ -1143,6 +1192,7 @@ class LangfuseImportAdapter:
             for tid in pass_seen_order[:-max_cursor_seen]:
                 prefix_digest = _extend_prefix_digest(prefix_digest, tid)
             cursor_payload: dict[str, Any] = {
+                "stage_key": stage_key,
                 "offset": next_offset,
                 "page": next_page,
                 "limit": sizer.limit,
@@ -1172,6 +1222,7 @@ class LangfuseImportAdapter:
                 ctx.sleeper(delay)
                 next_cursor = json.dumps(
                     {
+                        "stage_key": stage_key,
                         "offset": 0,
                         "page": 1,
                         "limit": sizer.limit,
@@ -1861,8 +1912,10 @@ class LangfuseImportAdapter:
             if generation == "v2"
             else ("/api/public/scores",)
         )
-        from_iso = _format_iso_utc(ctx.window_from)
-        to_iso = _format_iso_utc(ctx.window_to)
+        from_iso = _ceil_iso_millis(ctx.window_from)
+        to_iso = _ceil_iso_millis(ctx.window_to)
+        if from_iso == to_iso:
+            return {"scores_left_behind": 0, "window_bounded": True}
 
         for idx, endpoint in enumerate(endpoints):
             count = 0

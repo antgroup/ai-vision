@@ -39,6 +39,7 @@ from .id_mapping import canonicalize_source_origin
 from .journal import persist_closed_report
 from .preflight import (
     OVERLAPPING_SOURCE_WINDOW,
+    CheckStaleError,
     has_overlapping_peer,
     preflight_blockers,
     queue_blockers,
@@ -332,9 +333,12 @@ def check_job(space, user, job_uuid):
     require_enabled()
     job = get_job(space, user, job_uuid)
     _require_state(job, (State.DRAFT, State.READY))
-    result = run_preflight_checks(
-        job, user, get_default_registry().get(job.source_type)
-    )
+    try:
+        result = run_preflight_checks(
+            job, user, get_default_registry().get(job.source_type)
+        )
+    except CheckStaleError as exc:
+        raise InvalidJobStateError("telemetry_import_changed_during_check") from exc
     with transaction.atomic():
         require_space_permission(
             user=user,
@@ -480,6 +484,8 @@ def _transition_job(space, user, job_uuid, action):
     )
     job = get_job(space, user, job_uuid, lock=True)
     if action == "start":
+        if job.state == State.DRAFT and job.preflight_result:
+            raise InvalidJobStateError("telemetry_import_check_required")
         _require_state(job, (State.READY,))
         _require_credentials(job)
         get_default_registry().get(job.source_type)
