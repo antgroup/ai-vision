@@ -8,6 +8,7 @@ from django.test import SimpleTestCase
 from apps.core.telemetry_import.adapters.langfuse_v3 import LangfuseImportAdapter
 from apps.core.telemetry_import.contracts import AdapterContext
 from apps.core.telemetry_import.fixtures.langfuse_v3_server import (
+    FaultRule,
     LocalLangfuseV3Server,
     ProjectDataset,
 )
@@ -29,6 +30,24 @@ class _ExclusiveServer(LocalLangfuseV3Server):
         )
         end = timestamp_ns(to_ts)
         return [row for row in rows if timestamp_ns(row[field_name]) != end]
+
+
+class _MillisExclusiveServer(_ExclusiveServer):
+    """Model JavaScript Date precision before applying the half-open filter."""
+
+    @staticmethod
+    def _filter_by_timestamp(items, *, field_name, from_ts, to_ts):
+        def truncate(value):
+            if value is None:
+                return None
+            return datetime.fromisoformat(value).isoformat(timespec="milliseconds")
+
+        return _ExclusiveServer._filter_by_timestamp(
+            items,
+            field_name=field_name,
+            from_ts=truncate(from_ts),
+            to_ts=truncate(to_ts),
+        )
 
 
 class LangfuseWindowTests(SimpleTestCase):
@@ -103,6 +122,73 @@ class LangfuseWindowTests(SimpleTestCase):
                 if server_type is _ExclusiveServer:
                     self.assertEqual(estimate.estimated_traces, 2)
 
+    def test_estimate_excludes_out_of_window_rows_beyond_first_page(self):
+        # Newest first. A rounded-down lower bound adds an eleventh row
+        # to totalItems that the first ten sampled records cannot reveal.
+        self.project.traces = [
+            {"id": str(i), "timestamp": (TICK + timedelta(seconds=i)).isoformat()}
+            for i in range(10, -1, -1)
+        ]
+        end = TICK + timedelta(hours=5)
+        with _MillisExclusiveServer([self.project]) as server:
+            for start in (CUT, TICK + MS):
+                with self.subTest(start=start):
+                    ctx = self.context(server, start, end)
+                    estimate = self.adapter.estimate_window(ctx, start, end)
+                    page = self.adapter.discover_stage(ctx, start, end)
+                    self.assertEqual(len(page.source_trace_ids), 10)
+                    self.assertNotIn("0", page.source_trace_ids)
+                    self.assertEqual(estimate.estimated_traces, 10)
+                    self.assertEqual(estimate.sampled_traces, 10)
+
+    def test_estimate_preserves_traces_at_fractional_slice_boundaries(self):
+        # The first third of 59 seconds ends at 19.666667 seconds.
+        self.project.traces = [
+            {"id": "later", "timestamp": (TICK + timedelta(seconds=20)).isoformat()},
+            {"id": "edge", "timestamp": (TICK + 19666 * MS).isoformat()},
+        ]
+        with _MillisExclusiveServer([self.project]) as server:
+            for seconds in (59, 60):
+                with self.subTest(seconds=seconds):
+                    end = TICK + timedelta(seconds=seconds)
+                    ctx = self.context(server, TICK, end)
+                    estimate = self.adapter.estimate_window(ctx, TICK, end)
+                    page = self.adapter.discover_stage(ctx, TICK, end)
+                    self.assertCountEqual(page.source_trace_ids, ["edge", "later"])
+                    self.assertEqual(estimate.estimated_traces, 2)
+                    self.assertEqual(estimate.sampled_traces, 2)
+
+    def test_estimate_handles_inconsistent_total_items(self):
+        rows = [
+            {"id": "before", "timestamp": TICK.isoformat()},
+            {"id": "inside", "timestamp": (TICK + MS).isoformat()},
+        ]
+        end = TICK + timedelta(minutes=1)
+        self.project.traces = []
+        with LocalLangfuseV3Server([self.project]) as server:
+            for total, expected in (
+                (0, 1),
+                (1, 1),
+                (2, 1),
+                (12, 11),
+                (True, 1),
+                (None, 1),
+            ):
+                with self.subTest(total=total):
+                    server.faults.append(
+                        FaultRule(
+                            "/api/public/traces",
+                            200,
+                            body={"data": rows, "meta": {"totalItems": total}},
+                            remaining=1,
+                        )
+                    )
+                    ctx = self.context(server, CUT, end)
+                    estimate = self.adapter.estimate_window(ctx, CUT, end)
+                    self.assertEqual(estimate.sampled_traces, 1)
+                    self.assertEqual(estimate.estimated_traces, expected)
+                    self.assertGreater(estimate.estimated_raw_bytes, 0)
+
     def test_inclusive_upper_bound_does_not_crowd_out_sample(self):
         self.project.traces = [
             {"id": str(i), "timestamp": (TICK + MS).isoformat()} for i in range(1000)
@@ -115,13 +201,34 @@ class LangfuseWindowTests(SimpleTestCase):
             }
         )
         with LocalLangfuseV3Server([self.project]) as server:
-            ctx = self.context(server, TICK, CUT)
-            estimate = self.adapter.estimate_window(ctx, TICK, CUT)
-            self.assertEqual(estimate.estimated_traces, 1)
-            self.assertEqual(estimate.sampled_traces, 1)
-            self.assertGreater(estimate.estimated_raw_bytes, 0)
-            self.assertTrue(estimate.media_references_detected)
-            self.assertLessEqual(len(server.request_log), 2)
+            # The first page is full even when the server omits or understates
+            # its total. The bounded retry should still see the interior row.
+            for meta in (
+                None,  # Use the fixture's actual total of 1,001.
+                {"totalItems": 0},
+                {"totalItems": 1},
+                {"totalItems": True},
+                {"totalItems": None},
+                {},
+            ):
+                with self.subTest(meta=meta):
+                    if meta is not None:
+                        server.faults.append(
+                            FaultRule(
+                                "/api/public/traces",
+                                200,
+                                body={"data": self.project.traces[:10], "meta": meta},
+                                remaining=1,
+                            )
+                        )
+                    before = len(server.request_log)
+                    ctx = self.context(server, TICK, CUT)
+                    estimate = self.adapter.estimate_window(ctx, TICK, CUT)
+                    self.assertEqual(estimate.estimated_traces, 1)
+                    self.assertEqual(estimate.sampled_traces, 1)
+                    self.assertGreater(estimate.estimated_raw_bytes, 0)
+                    self.assertTrue(estimate.media_references_detected)
+                    self.assertLessEqual(len(server.request_log) - before, 2)
 
     def test_last_fractional_millisecond_is_sampled_on_exclusive_server(self):
         with _ExclusiveServer([self.project]) as server:

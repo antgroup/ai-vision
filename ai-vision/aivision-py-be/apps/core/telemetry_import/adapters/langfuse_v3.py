@@ -753,7 +753,10 @@ class LangfuseImportAdapter:
             rows = []
         meta = payload.get("meta")
         total = meta.get("totalItems") if isinstance(meta, Mapping) else None
-        return rows, total if type(total) is int and total >= 0 else len(rows)
+        # The reported total must cover the full page before boundary exclusions.
+        if type(total) is not int or total < len(rows):
+            total = len(rows)
+        return rows, total
 
     def estimate_window(
         self, ctx: AdapterContext, from_ts: datetime, to_ts: datetime
@@ -795,7 +798,9 @@ class LangfuseImportAdapter:
             }
             rows, total_items = self._sample_page(ctx, params)
             upper_ns = _parse_datetime_ns(to_iso)
-            if total_items > len(rows) and any(
+            # A full page may hide in-window rows even when totalItems is missing.
+            may_have_more = len(rows) >= sample_limit or total_items > len(rows)
+            if may_have_more and any(
                 isinstance(row, Mapping)
                 and _parse_datetime_ns(row.get("timestamp")) == upper_ns
                 for row in rows
