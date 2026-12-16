@@ -3,6 +3,7 @@ import test from "node:test"
 import {
   resolveSpanContent,
   contentPreview,
+  findAssistantOutputMessage,
   messageRole,
   messageContent,
   resolveToolOutcome,
@@ -492,6 +493,35 @@ test("explicit error content outranks a reported completed status and role label
     }),
     "system"
   )
+})
+
+test("assistant output lookup keeps the latest matching reply before trailing messages", () => {
+  const messages = [
+    {
+      index: 0,
+      value: { role: "assistant", content: "Earlier reply" },
+    },
+    {
+      index: 1,
+      value: {
+        role: "assistant",
+        content: [
+          { type: "text", text: "The library closes" },
+          { type: "output_text", text: "at 5 pm on Saturday." },
+        ],
+      },
+    },
+    { index: 2, value: { role: "tool", content: "Internal note" } },
+    { index: 3, value: { role: "developer", content: "Keep this note" } },
+  ]
+  assert.equal(
+    findAssistantOutputMessage(
+      messages,
+      "The library closes\nat 5 pm on Saturday."
+    )?.index,
+    1
+  )
+  assert.equal(findAssistantOutputMessage(messages, "Missing reply"), undefined)
 })
 
 test("data-wrapped human messages keep their raw record and visible content", () => {

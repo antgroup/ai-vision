@@ -97,6 +97,7 @@ interface SpanDetailPanelProps {
   focusIO?: "input" | "output"
   focusIOAttributeKey?: string
   focusIORequest?: number
+  focusOutput?: unknown
   /** Labs MCP/decision APIs are reachable; public trace links must pass false. */
   labsApi?: boolean
   traceSpans?: OTelSpan[]
@@ -131,6 +132,7 @@ export function SpanDetailPanel({
   focusIO,
   focusIOAttributeKey,
   focusIORequest,
+  focusOutput,
   labsApi = true,
   traceSpans,
   focusEventIndex,
@@ -867,6 +869,7 @@ export function SpanDetailPanel({
             model={contentModel}
             focusIO={focusedField ? undefined : focusIO}
             focusRequest={primaryFocusRequest}
+            focusOutput={focusedField ? undefined : focusOutput}
             argumentNote={<ReportedFieldOmissions resource={span.resource} />}
           />
         </TraceEnhancedContent>

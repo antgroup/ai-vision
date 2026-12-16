@@ -1192,6 +1192,8 @@ export function NativeTraceDetail({
   const revealSpan = useCallback(
     (spanId: string) => {
       if (!spanById.has(spanId)) return
+      if (!selectedSpanId && document.activeElement instanceof HTMLElement)
+        returnFocus.current = document.activeElement
       setSelectedIO(undefined)
       setSelectedEventSource(null)
       handleSearchChange("")
@@ -1202,7 +1204,7 @@ export function NativeTraceDetail({
       setSelectedSpanId(spanId)
       setCallListOpen(false)
     },
-    [spanById, handleSearchChange, visibleSpanIds]
+    [spanById, selectedSpanId, handleSearchChange, visibleSpanIds]
   )
 
   const selectVisibleSpan = useCallback(
@@ -1681,7 +1683,17 @@ export function NativeTraceDetail({
                 focusIO={focusedIO}
                 focusIOAttributeKey={outputKey ?? focusedContentField}
                 focusIORequest={
-                  focusedContentSpanId ? contentFocusRequest : undefined
+                  focusedContentSpanId || focusedIO
+                    ? contentFocusRequest
+                    : undefined
+                }
+                focusOutput={
+                  selectedIO === "output" &&
+                  !contentSource &&
+                  selectedSpanId !== null &&
+                  selectedSpanId === outputSourceSpanId
+                    ? (traceDetail?.semantics?.output ?? null)
+                    : undefined
                 }
                 labsApi={labsEnabled}
                 traceSpans={spans}
@@ -1796,8 +1808,9 @@ export function NativeTraceDetail({
               onSelectSpan={selectVisibleSpan}
               onViewMessage={openProcessMessage}
               onViewOutput={(spanId) => {
-                selectVisibleSpan(spanId)
+                revealSpan(spanId)
                 setSelectedIO("output")
+                setContentFocusRequest((request) => request + 1)
               }}
               onViewProcess={() => openTraceTab("process")}
               onViewCompactionSource={(source) => {
@@ -2655,9 +2668,7 @@ export function NativeTraceDetail({
                         tokenDefault={tokenDefault}
                         costCurrency={
                           pricingCurrency.format("0").currency as
-                            | "USD"
-                            | "CNY"
-                            | "JPY"
+                            "USD" | "CNY" | "JPY"
                         }
                         costRates={pricingCurrency.exchangeRates?.rates}
                         costRateDate={pricingCurrency.exchangeRates?.rateDate}

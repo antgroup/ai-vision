@@ -158,6 +158,83 @@ test("Hermes Relay output navigation reveals the matching recorded message", asy
   expect(unexpected).toEqual([])
 })
 
+test("direct output source navigation focuses the preview assistant reply", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 530 })
+  await prepare(page)
+  const answer = "The library closes at 5 pm on Saturday."
+  const output = [
+    {
+      role: "assistant",
+      content: answer,
+      finish_reason: "stop",
+    },
+    { role: "tool", content: "Internal note - ticket 42" },
+  ]
+  const unexpected = await publicTrace(page, {
+    ...trace,
+    spans: [
+      { ...trace.spans[0], attributes: { "gen_ai.span.kind": "AGENT" } },
+      {
+        ...root,
+        span_id: "primary-agent",
+        parent_span_id: "root",
+        name: "Primary agent",
+        attributes: {
+          "gen_ai.span.kind": "AGENT",
+          "gen_ai.operation.name": "invoke_agent",
+          "gen_ai.input.messages": JSON.stringify([
+            { role: "user", content: "What time does the library close?" },
+          ]),
+          "gen_ai.output.messages": JSON.stringify(output),
+        },
+      },
+    ],
+    semantics: {
+      ...trace.semantics!,
+      output: answer,
+      ioSources: {
+        output: {
+          spanId: "primary-agent",
+          rule: "primary_agent_output_final_assistant",
+        },
+      },
+    },
+  })
+  await expect(page.locator("[data-trace-overview-output]")).toContainText(
+    answer
+  )
+  const source = page.locator("[data-overview-output-source]")
+  await source.focus()
+  await page.keyboard.press("Enter")
+  const panel = page.getByTestId("native-span-detail")
+  await expect(panel).toHaveAttribute("data-span-id", "primary-agent")
+  const outputSection = panel.locator(".trace-output")
+  const latest = outputSection.locator('[data-content-message-index="1"]')
+  const history = outputSection.locator("[data-content-history]")
+  const reply = history.locator('[data-content-message-index="0"]')
+  await expect(latest).toContainText("Internal note - ticket 42")
+  await expect(latest.locator("[data-message-disclosure]")).toHaveAttribute(
+    "aria-expanded",
+    "true"
+  )
+  await expect(history).toHaveJSProperty("open", true)
+  await expect(reply).toBeFocused()
+  await expect(reply).toContainText(answer)
+  await expect(reply).toBeInViewport({ ratio: 1 })
+  await page.getByRole("button", { name: "Back to trace" }).press("Enter")
+  await expect(source).toBeFocused()
+  await source.click()
+  await expect(panel).toHaveAttribute("data-span-id", "primary-agent")
+  await expect(history).toHaveJSProperty("open", true)
+  await expect(reply).toBeFocused()
+  await expect(reply).toBeInViewport({ ratio: 1 })
+  await page.getByRole("button", { name: "Back to trace" }).click()
+  await expect(source).toBeFocused()
+  expect(unexpected).toEqual([])
+})
+
 test("legacy preview output follows the leaf that supplied it", async ({
   page,
 }) => {

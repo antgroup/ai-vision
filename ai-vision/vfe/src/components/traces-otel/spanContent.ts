@@ -413,6 +413,70 @@ export function messageContent(
   return content === undefined ? value : content
 }
 
+function recordedText(value: unknown): string | null {
+  if (typeof value === "string") return value
+  const parts = record(value) ? [value] : Array.isArray(value) ? value : null
+  if (!parts?.length) return null
+  const text: string[] = []
+  for (const part of parts) {
+    if (typeof part === "string") {
+      text.push(part)
+      continue
+    }
+    if (!record(part)) continue
+    const kind = part.type
+    if (
+      kind !== undefined &&
+      kind !== null &&
+      !["text", "input_text", "output_text"].includes(String(kind))
+    )
+      continue
+    const body =
+      typeof part.text === "string"
+        ? part.text
+        : typeof part.content === "string"
+          ? part.content
+          : null
+    if (body !== null) text.push(body)
+  }
+  return text.length ? text.join("\n") : null
+}
+
+function outputMessageText(value: unknown): string | null {
+  const content = recordedText(
+    messageContent(value, { includeToolCalls: false })
+  )
+  if (content !== null && content !== "") return content
+  if (!record(value)) return content
+  const body = record(value.kwargs)
+    ? value.kwargs
+    : record(value.data)
+      ? value.data
+      : value
+  if (body.parts !== undefined) {
+    const parts = recordedText(body.parts)
+    if (parts !== null && parts !== "") return parts
+  }
+  return content
+}
+
+/** Locate the recorded assistant message that supplied a canonical trace output. */
+export function findAssistantOutputMessage(
+  messages: readonly ContentMessage[],
+  output: unknown
+): ContentMessage | undefined {
+  if (typeof output !== "string") return undefined
+  for (let position = messages.length - 1; position >= 0; position--) {
+    const message = messages[position]
+    if (
+      messageRole(message.value) === "assistant" &&
+      outputMessageText(message.value) === output
+    )
+      return message
+  }
+  return undefined
+}
+
 /** Known protocol roles share the existing message labels; custom roles stay raw. */
 export function messageRole(value: unknown): string | null {
   if (!record(value)) return null
