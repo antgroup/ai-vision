@@ -79,12 +79,11 @@ function text(attrs: Record<string, unknown>, key: string): string | null {
 function validSkillName(name: string | null | undefined): string | null {
   if (typeof name !== "string") return null
   const value = name.trim()
-  if (
-    !value ||
-    value.length > 256 ||
-    /[*?[\]\u0000-\u001f\u007f]/.test(value)
-  )
-    return null
+  if (!value || value.length > 256 || /[*?[\]]/.test(value)) return null
+  for (const character of value) {
+    const code = character.charCodeAt(0)
+    if (code < 32 || code === 127) return null
+  }
   return value
 }
 
