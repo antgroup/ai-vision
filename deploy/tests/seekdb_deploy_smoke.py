@@ -583,7 +583,6 @@ class TraceCanary:
 
     def raw_request(self, path, *, body, headers=None, origin=None, timeout=30):
         request_headers = {
-            'Accept': 'application/x-protobuf',
             'Origin': self.origin,
             'Referer': self.origin + '/',
         }

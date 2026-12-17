@@ -364,6 +364,44 @@ class DeploymentSmokeTests(unittest.TestCase):
             ), self.assertRaisesRegex(AssertionError, pattern):
                 canary.write_backend_trace()
 
+    def test_backend_protobuf_request_does_not_force_unsupported_accept(self):
+        canary = trace_canary()
+        canary.basic = 'primary-basic'
+        requests = []
+
+        class Response:
+            status = 200
+
+            def __init__(self):
+                self.headers = types.SimpleNamespace(
+                    get_content_type=lambda: 'application/x-protobuf'
+                )
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self):
+                return b''
+
+        def open_request(request, timeout=30):
+            self.assertEqual(timeout, 30)
+            requests.append(request)
+            return Response()
+
+        with patch.object(canary.client, 'open', side_effect=open_request):
+            self.assertEqual(
+                canary.send_backend_trace(b'wire'),
+                (200, b'', 'application/x-protobuf'),
+            )
+        self.assertEqual(len(requests), 1)
+        request = requests[0]
+        self.assertIsNone(request.get_header('Accept'))
+        self.assertEqual(request.get_header('Content-type'), 'application/x-protobuf')
+        self.assertEqual(request.get_header('Authorization'), 'Basic primary-basic')
+
     def test_invalid_tokens_must_return_401_before_absence_is_checked(self):
         canary = trace_canary()
         canary.ingest_token = 'payload.signature'
