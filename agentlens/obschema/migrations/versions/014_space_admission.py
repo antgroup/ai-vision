@@ -14,6 +14,7 @@ def upgrade() -> None:
         "agentlens_space_admission",
         sa.Column("space_uuid", sa.String(64), primary_key=True),
         sa.Column("archived", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("seal_id", sa.String(64), nullable=True),
     )
 
 

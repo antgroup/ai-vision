@@ -231,3 +231,4 @@ class SpaceAdmissionModel(Base):
     __tablename__ = "agentlens_space_admission"
     space_uuid: Mapped[str] = mapped_column(String(64), primary_key=True)
     archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    seal_id: Mapped[str | None] = mapped_column(String(64), nullable=True)

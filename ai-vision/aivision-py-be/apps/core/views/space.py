@@ -1,6 +1,7 @@
 """Local-session Product APIs for spaces and memberships."""
 
 import logging
+from uuid import uuid4
 
 from django.conf import settings
 from django.db import transaction
@@ -452,6 +453,8 @@ class SpaceArchiveView(APIView):
             ensure_no_enabled_diagnosis_schedules(ctx.space)
         except SpaceArchiveBlocked as exc:
             return _error(exc.error_key, status=exc.status, data=exc.details)
+        operation_id = uuid4().hex
+        seal_attempted = False
         sealed = False
         try:
             with transaction.atomic():
@@ -468,16 +471,19 @@ class SpaceArchiveView(APIView):
                     space=ctx.space, status=SpaceInvitation.STATUS_PENDING
                 ).exists():
                     return _error("SPACE_PENDING_INVITATIONS", status=409)
-                seal_diagnosis_archive_work(ctx.space)
+                seal_attempted = True
+                seal_diagnosis_archive_work(ctx.space, operation_id)
                 sealed = True
                 archive_space(ctx.space)
         except SpaceArchiveBlocked as exc:
-            if sealed:
-                unseal_diagnosis_archive_work(ctx.space)
+            if seal_attempted and (
+                sealed or exc.error_key != "SPACE_WRITE_IN_PROGRESS"
+            ):
+                unseal_diagnosis_archive_work(ctx.space, operation_id)
             return _error(exc.error_key, status=exc.status, data=exc.details)
         except Exception:
-            if sealed:
-                unseal_diagnosis_archive_work(ctx.space)
+            if seal_attempted:
+                unseal_diagnosis_archive_work(ctx.space, operation_id)
             raise
         # The decorator resolves only active Spaces, and this Space is now
         # archived, so record the audit entry directly.

@@ -1,6 +1,6 @@
 """AgentLens-side Space admission controls for Archive."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from agentlens.service.space_admission import (
     read_space_work,
@@ -18,11 +18,18 @@ def work(space_uuid: str, session: SessionDep) -> dict:
 
 
 @router.post("/{space_uuid}/seal")
-def seal(space_uuid: str, session: SessionDep) -> dict:
-    return seal_space(session, space_uuid)
+def seal(
+    space_uuid: str,
+    session: SessionDep,
+    operation_id: str | None = Query(default=None, max_length=64),
+) -> dict:
+    return seal_space(session, space_uuid, operation_id)
 
 
 @router.post("/{space_uuid}/unseal")
-def unseal(space_uuid: str, session: SessionDep) -> dict:
-    unseal_space(session, space_uuid)
-    return {"sealed": False}
+def unseal(
+    space_uuid: str,
+    session: SessionDep,
+    operation_id: str | None = Query(default=None, max_length=64),
+) -> dict:
+    return unseal_space(session, space_uuid, operation_id)

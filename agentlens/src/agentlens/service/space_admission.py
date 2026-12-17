@@ -7,7 +7,7 @@ and seals the Space, so a commit cannot slip past the archive check.
 
 from types import SimpleNamespace
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import DBAPIError
@@ -76,17 +76,30 @@ def space_work_summary(session, space_uuid: str) -> dict:
             .group_by(JobModel.agent_uuid)
         )
     }
+    job_present = JobModel.uuid.is_not(None)
+    snapshot_space = TaskModel.execution_snapshot["job"]["space_uuid"].as_string()
+    snapshot_agent = TaskModel.execution_snapshot["job"]["agent_uuid"].as_string()
+    agent_expr = case(
+        (job_present, JobModel.agent_uuid), else_=snapshot_agent
+    )
     counts: dict[str, dict[str, int]] = {}
     for agent_uuid, status, total in session.execute(
-        select(JobModel.agent_uuid, TaskModel.status, func.count())
+        select(agent_expr, TaskModel.status, func.count())
         .select_from(TaskModel)
-        .join(JobModel, JobModel.uuid == TaskModel.job_uuid)
+        .outerjoin(JobModel, JobModel.uuid == TaskModel.job_uuid)
         .where(
-            JobModel.space_uuid == space_uuid,
+            or_(
+                JobModel.space_uuid == space_uuid,
+                and_(
+                    JobModel.uuid.is_(None),
+                    snapshot_space == space_uuid,
+                ),
+            ),
             TaskModel.status.in_(_LIVE_TASK_STATUSES),
         )
-        .group_by(JobModel.agent_uuid, TaskModel.status)
+        .group_by(agent_expr, TaskModel.status)
     ):
+        agent_uuid = agent_uuid or ""
         counts.setdefault(agent_uuid, {"queued": 0, "running": 0})
         if status == "running":
             counts[agent_uuid]["running"] += total
@@ -134,16 +147,8 @@ def read_space_work(session, space_uuid: str) -> dict:
     }
 
 
-def seal_space(session, space_uuid: str) -> dict:
+def seal_space(session, space_uuid: str, operation_id: str | None = None) -> dict:
     row = _lock_admission(session, space_uuid, nowait=True)
-    if row.archived:
-        return {
-            "sealed": True,
-            "active_schedules": 0,
-            "queued": 0,
-            "running": 0,
-            "agents": [],
-        }
     summary = space_work_summary(session, space_uuid)
     if (
         summary["active_schedules"]
@@ -152,6 +157,7 @@ def seal_space(session, space_uuid: str) -> dict:
     ):
         return {"sealed": False, **summary}
     row.archived = True
+    row.seal_id = operation_id
     session.commit()
     return {
         "sealed": True,
@@ -162,7 +168,15 @@ def seal_space(session, space_uuid: str) -> dict:
     }
 
 
-def unseal_space(session, space_uuid: str) -> None:
+def unseal_space(
+    session, space_uuid: str, operation_id: str | None = None
+) -> dict:
     row = _lock_admission(session, space_uuid)
+    if operation_id is not None and row.seal_id != operation_id:
+        sealed = bool(row.archived)
+        session.rollback()
+        return {"released": False, "sealed": sealed}
     row.archived = False
+    row.seal_id = None
     session.commit()
+    return {"released": True, "sealed": False}

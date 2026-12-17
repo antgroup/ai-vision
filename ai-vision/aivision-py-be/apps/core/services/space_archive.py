@@ -37,7 +37,9 @@ class SpaceArchiveBlocked(Exception):
         super().__init__(error_key)
 
 
-def _agentlens_admission(space, action: str, method: str = "GET") -> dict:
+def _agentlens_admission(
+    space, action: str, method: str = "GET", operation_id: str | None = None
+) -> dict:
     url = (
         settings.AGENTLENS_BASE_URL.rstrip("/")
         + f"/api/v1/space-admission/{space.uuid}/{action}"
@@ -47,6 +49,7 @@ def _agentlens_admission(space, action: str, method: str = "GET") -> dict:
             method,
             url,
             headers={"x-antmonitor-token": settings.AGENTLENS_TOKEN},
+            params={"operation_id": operation_id} if operation_id else None,
             timeout=15,
         )
         payload = response.json()
@@ -137,9 +140,11 @@ def ensure_no_enabled_diagnosis_schedules(space) -> None:
         raise SpaceArchiveBlocked("SPACE_OUTSTANDING_DIAGNOSES", details=work)
 
 
-def seal_diagnosis_archive_work(space) -> None:
-    """Atomically seal AgentLens work admission for this Space."""
-    payload = _agentlens_admission(space, "seal", method="POST")
+def seal_diagnosis_archive_work(space, operation_id: str) -> None:
+    """Atomically seal AgentLens work admission for this Space attempt."""
+    payload = _agentlens_admission(
+        space, "seal", method="POST", operation_id=operation_id
+    )
     if payload.get("sealed") is True:
         return
     if payload.get("sealed") is not False:
@@ -158,11 +163,20 @@ def seal_diagnosis_archive_work(space) -> None:
     )
 
 
-def unseal_diagnosis_archive_work(space) -> None:
-    try:
-        _agentlens_admission(space, "unseal", method="POST")
-    except SpaceArchiveBlocked:
-        logger.exception("Failed to release AgentLens admission seal for %s", space.uuid)
+def unseal_diagnosis_archive_work(space, operation_id: str) -> None:
+    for attempt in range(3):
+        try:
+            _agentlens_admission(
+                space, "unseal", method="POST", operation_id=operation_id
+            )
+            return
+        except SpaceArchiveBlocked:
+            if attempt == 2:
+                logger.exception(
+                    "Failed to release AgentLens admission seal %s for %s",
+                    operation_id,
+                    space.uuid,
+                )
 
 def archive_space(space, *, now=None) -> int:
     """Archive the Space and revoke its credentials.

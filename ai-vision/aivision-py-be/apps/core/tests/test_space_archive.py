@@ -74,7 +74,7 @@ class SpaceArchiveTests(TestCase):
         self.schedule_remote.start()
         self.addCleanup(self.schedule_remote.stop)
 
-    def _agentlens(self, space, action, method="GET"):
+    def _agentlens(self, space, action, method="GET", operation_id=None):
         if action == "work":
             return {
                 "busy": False,
@@ -440,7 +440,7 @@ class SpaceArchiveTests(TestCase):
         }
         calls = []
 
-        def admission(space, action, method="GET"):
+        def admission(space, action, method="GET", operation_id=None):
             calls.append(action)
             if action == "work":
                 return work
@@ -459,6 +459,44 @@ class SpaceArchiveTests(TestCase):
             response.json()["message"], "SPACE_WRITE_IN_PROGRESS"
         )
         self.assertIn("seal", calls)
+        self.space.refresh_from_db()
+        self.assertEqual(self.space.status, 1)
+
+    def test_lost_seal_response_releases_the_same_attempt(self):
+        from apps.core.services.space_archive import SpaceArchiveBlocked
+
+        work = {
+            "busy": False,
+            "archived": False,
+            "active_schedules": 0,
+            "queued": 0,
+            "running": 0,
+            "agents": [],
+        }
+        calls = []
+
+        def admission(space, action, method="GET", operation_id=None):
+            calls.append((action, operation_id))
+            if action == "work":
+                return work
+            if action == "seal":
+                raise SpaceArchiveBlocked(
+                    "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED", status=503
+                )
+            if action == "unseal":
+                return {"released": True, "sealed": False}
+            return {}
+
+        with patch(
+            "apps.core.services.space_archive._agentlens_admission",
+            side_effect=admission,
+        ):
+            self.client.force_authenticate(self.owner)
+            response = self.client.post(self.url, {}, format="json")
+        self.assertEqual(response.status_code, 503, response.content)
+        seal_id = next(op for action, op in calls if action == "seal")
+        unseal_ids = [op for action, op in calls if action == "unseal"]
+        self.assertIn(seal_id, unseal_ids)
         self.space.refresh_from_db()
         self.assertEqual(self.space.status, 1)
 

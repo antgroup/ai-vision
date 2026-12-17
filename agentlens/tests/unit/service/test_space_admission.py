@@ -83,3 +83,54 @@ def test_seal_counts_live_states_and_blocks_until_cleared(session):
         lock_space_write(session, "admission-space")
     unseal_space(session, "admission-space")
     lock_space_write(session, "admission-space")
+
+
+def test_conditional_release_does_not_clear_a_later_seal(session):
+    session.add(_job())
+    session.commit()
+
+    assert seal_space(session, "admission-space", "attempt-a")["sealed"] is True
+    assert seal_space(session, "admission-space", "attempt-b")["sealed"] is True
+    assert unseal_space(session, "admission-space", "attempt-a") == {
+        "released": False,
+        "sealed": True,
+    }
+    with pytest.raises(Conflict):
+        lock_space_write(session, "admission-space")
+    assert unseal_space(session, "admission-space", "attempt-b")["released"] is True
+    lock_space_write(session, "admission-space")
+
+
+def test_live_task_without_job_is_counted_from_snapshot(session):
+    now = datetime.now()
+    session.add(
+        TaskModel(
+            uuid="orphan-task",
+            job_uuid="deleted-job",
+            status="pending",
+            worker=None,
+            scheduled_at=now,
+            attempt=0,
+            msg="",
+            execution_snapshot={
+                "job": {
+                    "space_uuid": "admission-space",
+                    "agent_uuid": "admission-agent",
+                }
+            },
+            gmt_create=now,
+            gmt_modified=now,
+        )
+    )
+    session.commit()
+    work = read_space_work(session, "admission-space")
+    assert work["queued"] == 1
+    assert work["agents"] == [
+        {
+            "agent_uuid": "admission-agent",
+            "active_schedules": 0,
+            "queued": 1,
+            "running": 0,
+        }
+    ]
+    assert seal_space(session, "admission-space", "attempt")["sealed"] is False
