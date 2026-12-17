@@ -9,7 +9,7 @@ from apps.core.models import (
     SpaceMember,
     User,
 )
-from apps.core.services.ingest_token import verify_ingest_token
+from apps.core.services.ingest_token import build_ingest_token, verify_ingest_token
 from apps.core.tests.helpers import create_test_agent, SpaceKeyTestCase
 
 
@@ -155,3 +155,14 @@ class IngestTokenAPITests(SpaceKeyTestCase):
                 HTTP_AUTHORIZATION=f"Bearer {self.raw_key}",
             )
             self.assertEqual(response.status_code, status)
+
+    def test_backend_forwarded_token_carries_forwarded_claim(self):
+        token, _ = build_ingest_token(
+            space_uuid=self.space.uuid,
+            subject_id="subject-developer",
+            key_id="compat",
+            agent_uuid="agent-uuid",
+            agent_product="Codex",
+            forwarded_by_backend=True,
+        )
+        self.assertTrue(verify_ingest_token(token)["fwd"])
