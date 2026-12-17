@@ -1,0 +1,43 @@
+ai-vision/vfe/src/pages/AgentsPage.tsx
+  s_e5225aa329b3fd::t_3deb627f6c622a 55,363,726-731,1066-1071
+ai-vision/vfe/src/components/agents/AgentCard.tsx
+  s_e5225aa329b3fd::t_3deb627f6c622a 7,38,55,146
+ai-vision/vfe/public/assets/agents/NOTICE.md
+  s_e5225aa329b3fd::t_3deb627f6c622a 3-5,15
+ai-vision/agent-plugins/agents.json
+  s_e5225aa329b3fd::t_3deb627f6c622a 96-97
+ai-vision/.gitignore
+  s_e5225aa329b3fd::t_f6b89916f67d16 56
+  s_e5225aa329b3fd::t_7aaabdcfad01f5 50-51
+ai-vision/vfe/src/agents/lib/agent-display.ts
+  s_e5225aa329b3fd::t_3deb627f6c622a 28-31
+ai-vision/vfe/tests/e2e/agentApplicationConnection.spec.ts
+  s_e5225aa329b3fd::t_7aaabdcfad01f5 21,119-120,133,220,223-224,228-229
+  s_e5225aa329b3fd::t_084619c7e79d53 123-125,225-227
+ai-vision/agent-plugins/minimax-code/miniapp/client/index.html
+  s_e5225aa329b3fd::t_7ae8770f34e052 30,70
+ai-vision/agent-plugins/minimax-code/README.md
+  s_e5225aa329b3fd::t_7ae8770f34e052 14,35,38
+  s_e5225aa329b3fd::t_f6b89916f67d16 16
+  s_e5225aa329b3fd::t_6b96a9b6a335a3 15
+ai-vision/agent-plugins/minimax-code/miniapp/client/app.js
+  s_e5225aa329b3fd::t_7ae8770f34e052 36,55
+ai-vision/vfe/src/components/agents/guidance/types.ts
+  s_e5225aa329b3fd::t_3deb627f6c622a 42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "50d08d81c5d64aa7dc560c9c9b085afc03fdfb63",
+  "prompts": {},
+  "sessions": {
+    "s_e5225aa329b3fd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22ba9-19fd-7263-895d-540d786cfb13",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

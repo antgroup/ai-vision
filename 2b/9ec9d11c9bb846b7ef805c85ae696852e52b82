@@ -1,0 +1,35 @@
+ai-vision/vfe/src/components/traces-lf/SessionDetailPanel/SessionDetailPanel.tsx
+  s_25eddfee2590f0::t_f51b2b4de0f647 61,538
+  s_25eddfee2590f0::t_209a01d659b7da 704-705
+  s_25eddfee2590f0::t_c4cf2011d80764 706
+ai-vision/vfe/src/components/traces-lf/TraceDetailPanel/TraceDetailPanel.tsx
+  s_25eddfee2590f0::t_f51b2b4de0f647 79,509,537-539,926-927
+  s_25eddfee2590f0::t_bbcaef158a1603 928
+ai-vision/vfe/src/components/traces-lf/shared/DetailCloseButton.tsx
+  s_25eddfee2590f0::t_f51b2b4de0f647 1-26
+ai-vision/vfe/tests/e2e/traceAssistant.spec.ts
+  s_25eddfee2590f0::t_449010d4b77cef 565-585,591-599
+  s_25eddfee2590f0::t_4be5985d6cb015 586-590
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "2b9ec9d11c9bb846b7ef805c85ae696852e52b82",
+  "prompts": {},
+  "sessions": {
+    "s_25eddfee2590f0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2684e-17bd-7943-ab4f-797c1942841e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_209a01d659b7da": 20,
+    "t_449010d4b77cef": 20,
+    "t_4be5985d6cb015": 20,
+    "t_f51b2b4de0f647": 20
+  }
+}

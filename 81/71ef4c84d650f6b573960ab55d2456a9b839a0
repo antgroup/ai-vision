@@ -1,0 +1,30 @@
+scripts/ci/codex_windows_app_server_probe.py
+  s_f52a4337e589c7::t_e9635e5a5d4cfc 16,116,262-269,274-278,282-285,708
+  s_f52a4337e589c7::t_0c6b9c213e35c2 270-273,279-281
+ai-vision/agent-plugins/scripts/native_config.py
+  s_f52a4337e589c7::t_3af24f429d06b9 277-281,316-322,328,331,340,344
+ai-vision/agent-plugins/scripts/connect
+  s_f52a4337e589c7::t_2ba27d7d08b70c 36,228,237,239-260,262-266,301-302,1021
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8171ef4c84d650f6b573960ab55d2456a9b839a0",
+  "prompts": {},
+  "sessions": {
+    "s_f52a4337e589c7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23605-1167-77b1-9c8c-38211a3838b9",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0c6b9c213e35c2": 1,
+    "t_2ba27d7d08b70c": 23,
+    "t_3af24f429d06b9": 23,
+    "t_e9635e5a5d4cfc": 1
+  }
+}

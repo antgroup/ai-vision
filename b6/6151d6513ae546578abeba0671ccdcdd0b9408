@@ -1,0 +1,46 @@
+docs/deployment/en/trace-read-model.md
+  s_68f3f4759d36d1::t_51f1da53f9155a 83,90
+  s_68f3f4759d36d1::t_e0a418b477e2ea 91
+docs/deployment/zh-CN/trace-read-model.md
+  s_68f3f4759d36d1::t_51f1da53f9155a 83,90
+  s_68f3f4759d36d1::t_d24b823fcf2d54 91
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_68f3f4759d36d1::t_9cf1388781ddd3 188-199
+ai-vision/docs/traces/query-performance-contract.md
+  s_68f3f4759d36d1::t_9cf1388781ddd3 29-31
+ai-vision/aivision-py-be/apps/core/tests/test_session_capacity_recovery.py
+  s_68f3f4759d36d1::t_51f1da53f9155a 1-319
+ai-vision/aivision-py-be/apps/core/trace_query/canonical_sessions.py
+  s_68f3f4759d36d1::t_51f1da53f9155a 131-138,144,210,219,229
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_68f3f4759d36d1::t_51f1da53f9155a 17-22,204-226,892-907,914,917,925,1036-1042,1070-1090,1094
+ai-vision/aivision-py-be/apps/core/trace_query/memory_budget.py
+  s_68f3f4759d36d1::t_51f1da53f9155a 46,49-57,78-81
+  s_68f3f4759d36d1::t_9422cca18e07f5 82-83
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/session_read_model.py
+  s_68f3f4759d36d1::t_51f1da53f9155a 13,120
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/session_recovery.py
+  s_68f3f4759d36d1::t_51f1da53f9155a 1-257
+ai-vision/vfe/tests/e2e/traceAutoRefresh.spec.ts
+  s_68f3f4759d36d1::t_51f1da53f9155a 749-751,753,785-789,799,809-812
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b66151d6513ae546578abeba0671ccdcdd0b9408",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_51f1da53f9155a": 1009,
+    "t_9cf1388781ddd3": 1009
+  }
+}

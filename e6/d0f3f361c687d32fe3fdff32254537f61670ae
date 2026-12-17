@@ -1,0 +1,123 @@
+aivision-cli/internal/deploy/runtime/purge_layout.go
+  s_f06d3d943081fa::t_9b6609c9839f93 1-48
+aivision-cli/internal/deploy/runtime/fileid_unix.go
+  s_f06d3d943081fa::t_28521169ebb208 6,10
+aivision-cli/internal/state/lock_other.go
+  s_f06d3d943081fa::t_7cb0bb18d2ec6f 12,16,18-30
+aivision-cli/internal/deploy/runtime/destroy_confirmation_test.go
+  s_f06d3d943081fa::t_32ba7aeee1c5be 1-17
+aivision-cli/internal/state/state_test.go
+  s_f06d3d943081fa::t_7cb0bb18d2ec6f 352-353
+  s_f06d3d943081fa::t_a10b03918dfcde 383,399-400,404-405,412-413,416-417,497,500-507,518-522,524-549,552-553,555-556
+  s_f06d3d943081fa::t_39b55b62a07e36 60-112
+  s_f06d3d943081fa::t_6b12bed7c9f18a 386-390,418-421
+aivision-cli/internal/deploy/runtime/cast.go
+  s_f06d3d943081fa::t_af3c3b76fb5990 249-253
+.github/workflows/framework-e2e.yml
+  s_f06d3d943081fa::t_f0e9206db9498c 301-305
+aivision-cli/internal/deploy/runtime/driver_test.go
+  s_f06d3d943081fa::t_6a2f8468c00834 141-143
+  s_f06d3d943081fa::t_9219160556e3a1 139-140,144-170
+  s_f06d3d943081fa::t_9e0cec0de64073 108-138
+  s_f06d3d943081fa::t_894a0041b18981 83-84
+aivision-cli/internal/deploy/runtime/destroy_test.go
+  s_f06d3d943081fa::t_4ab5e057ad8354 311-332,334-383
+  s_f06d3d943081fa::t_e168dcca866c1c 721-723
+  s_f06d3d943081fa::t_5a5fab33547418 6-7,333
+  s_f06d3d943081fa::t_54bb6f73df0708 606
+  s_f06d3d943081fa::t_29e79fbaeb59d2 11,612-614,618-620,647,657,671,674,676-679
+aivision-cli/README.md
+  s_f06d3d943081fa::t_3e9d503a5d9066 683-687
+  s_f06d3d943081fa::t_894a0041b18981 288-293
+  s_f06d3d943081fa::t_b3bc88dcaf16c6 679-680,688-689
+  s_f06d3d943081fa::t_0773a6188976ba 681-682
+aivision-cli/internal/cli/commands.go
+  s_f06d3d943081fa::t_392ff9dc9c0005 503-505
+aivision-cli/internal/deploy/runtime/repofs.go
+  s_f06d3d943081fa::t_2fb7e0d3243334 11,129,147-150,152-156,160,176,180
+  s_f06d3d943081fa::t_408353bbbb7e24 73-74,78,82-102
+  s_f06d3d943081fa::t_28521169ebb208 7,103-104,119,122-128,130-145,171-175,177-179,181-196,237-238,248-253,255-262,266,268-277,282-327,329-338,340-341,343
+  s_f06d3d943081fa::t_e959366597cc68 146
+aivision-cli/internal/deploy/runtime/volumes.go
+  s_f06d3d943081fa::t_8505ca399deba4 1-30,32-70,74-75,79-108
+  s_f06d3d943081fa::t_606d218fe905c0 31,71-73,76-78
+aivision-cli/internal/state/lock_unix_test.go
+  s_f06d3d943081fa::t_7cb0bb18d2ec6f 24,40
+aivision-cli/internal/deploy/runtime/app.go
+  s_f06d3d943081fa::t_5be9245766e408 288-290,337,339,341,343,345-348,351,353
+aivision-cli/internal/cli/destroy_cli_test.go
+  s_f06d3d943081fa::t_b4bf54b8ce3db1 209-263,330
+  s_f06d3d943081fa::t_d93bac2e2f9828 329,332-356
+  s_f06d3d943081fa::t_0d97727ded5997 8,117-120,143-146,149-173,177,179-183,315,323,327
+  s_f06d3d943081fa::t_e0d1e47696983a 147-148
+  s_f06d3d943081fa::t_0277245c2429b1 4,12,207-208,264-314,316-322,324-326,328
+  s_f06d3d943081fa::t_8e7e94a4121988 331
+aivision-cli/internal/deploy/runtime/repoowner.go
+  s_f06d3d943081fa::t_45eab9fd799b44 17-19,34-39,44-56,64,67-80,91,93,95-99
+aivision-cli/internal/deploy/runtime/destroy_nested_test.go
+  s_f06d3d943081fa::t_ebca29364c092c 80-129
+  s_f06d3d943081fa::t_4aa7847e38ffee 1-79
+aivision-cli/internal/deploy/runtime/source_repo_test.go
+  s_f06d3d943081fa::t_c143403c9d17ee 142,277-281,283-290,292-296,298-304
+  s_f06d3d943081fa::t_79a7400a73bc7c 91,95-98
+  s_f06d3d943081fa::t_e0d1e47696983a 15,53,103,137-141
+  s_f06d3d943081fa::t_7d0c229d13bc5c 235-249
+  s_f06d3d943081fa::t_ad58c8327a0f5d 209-210,222-223,282,291,297
+  s_f06d3d943081fa::t_83fc56a68adbe7 205-208,211-221,224-234,250-276
+  s_f06d3d943081fa::t_0516a2444ba2c9 143
+aivision-cli/internal/state/lock_other_test.go
+  s_f06d3d943081fa::t_7cb0bb18d2ec6f 24,40
+aivision-cli/internal/deploy/runtime/fileid_other.go
+  s_f06d3d943081fa::t_28521169ebb208 5-8
+scripts/ci/README.md
+  s_f06d3d943081fa::t_ece8812198c0c0 91
+aivision-cli/internal/pathguard/pathguard.go
+  s_f06d3d943081fa::t_2c3c861eaa8c3a 57-63,66,69,73,75,79,82-83,87
+  s_f06d3d943081fa::t_4f12c54b21b8fa 54-56,64-65,67-68,70-72,74,76-78,80-81,84-86,88-92
+aivision-cli/internal/deploy/runtime/destroy.go
+  s_f06d3d943081fa::t_aa642d4f99b9b4 10,59,188,250,325-357,425-427,703-704
+  s_f06d3d943081fa::t_df4eaa7f25c0fd 12
+  s_f06d3d943081fa::t_ba4a37820a8ec0 30-31,112-126,132-134
+  s_f06d3d943081fa::t_8c3ed8432df95c 174-175,183,204-205,207,211-212,214,218
+  s_f06d3d943081fa::t_408353bbbb7e24 443
+  s_f06d3d943081fa::t_af2dd641996de3 35-36,140-142,277-279,428-430
+  s_f06d3d943081fa::t_e168dcca866c1c 317,319-321,363-367,376-381,630,632-634,650-654,680,684-695,706-707,709
+aivision-cli/internal/state/state.go
+  s_f06d3d943081fa::t_4f6cc16ae1aefb 559-560,603-605,636,638-641,644,655,659-661,663,666,672,675-676,678,684,701,705-706,713,725,730-731
+  s_f06d3d943081fa::t_7ef063fe4236fe 283-285,297,299-301,303,307-312,318,321-322,329,332-340,343-348,350,353-354,359-429,431-434,452-453,490-491,495-496,499-501,505-507,509,516-518,558
+  s_f06d3d943081fa::t_a184f61d490acd 12,196,198-200,202,207-208,211-227,229-233,235,237,239-241,243-244,257-264,266-267
+  s_f06d3d943081fa::t_12028344ad39ee 245-256
+  s_f06d3d943081fa::t_6b12bed7c9f18a 290,456-459,463-469,471-484,487
+aivision-cli/internal/deploy/runtime/destroy_nested.go
+  s_f06d3d943081fa::t_e3f8d454f552ae 1-20,22-49,63-64,74-75,80-92
+  s_f06d3d943081fa::t_631eef0265be37 21,50,61-62,65-73,76-79
+  s_f06d3d943081fa::t_d938e1e23d5c0c 51-60
+aivision-cli/internal/deploy/runtime/driver.go
+  s_f06d3d943081fa::t_af3c3b76fb5990 43-47
+  s_f06d3d943081fa::t_bbc2f368c16630 8,13,20-26,30,32,52-54,56-57,61-63,65-73,76,82,89,91,93,102,104-113,115-118,120
+aivision-cli/internal/state/lock_unix.go
+  s_f06d3d943081fa::t_7cb0bb18d2ec6f 17-21,25-28,33-36
+aivision-cli/internal/cli/destroy_volume_test.go
+  s_f06d3d943081fa::t_443a26a3bc0597 75,78-79,89-91
+  s_f06d3d943081fa::t_2dfca76b1a20a9 1-42,47-67,71-74,76-77,80-88,92-106,120-121,125-126,128-130,147-153,157-163,165-166
+  s_f06d3d943081fa::t_9e077a31fa6a0e 45-46,68-70,131-142,144-146,164
+  s_f06d3d943081fa::t_e353a7ea5429d7 43-44
+  s_f06d3d943081fa::t_127ede2b46e6e1 107-119,127,143
+  s_f06d3d943081fa::t_1012042ba53072 122-124,154-156
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e6d0f3f361c687d32fe3fdff32254537f61670ae",
+  "prompts": {},
+  "sessions": {
+    "s_f06d3d943081fa": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21809-7ce2-7f01-bef2-e16d580906f1",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

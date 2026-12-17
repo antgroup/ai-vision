@@ -1,0 +1,24 @@
+docs/rfcs/README.md
+  s_44239678e911df::t_a92e174ae70cbc 12
+docs/rfcs/0004-trace-deletion.md
+  s_44239678e911df::t_a92e174ae70cbc 2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "13bab367ce4515e03f1ff1e1a4ca79217fb8857d",
+  "prompts": {},
+  "sessions": {
+    "s_44239678e911df": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24544-cc3c-7fe3-b169-6887160ff95f",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a92e174ae70cbc": 1
+  }
+}

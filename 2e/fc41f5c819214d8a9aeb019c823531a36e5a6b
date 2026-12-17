@@ -1,0 +1,44 @@
+ai-vision/agent-plugins/opencode/opencode-replay/src/raw-envelope.ts
+  s_5c4a55397bbeac::t_fd4e1130c1d96e 57,90,102-104
+  s_5c4a55397bbeac::t_3e69f4b5c99a85 89
+ai-vision/agent-plugins/opencode/opencode-replay/package.json
+  s_5c4a55397bbeac::t_3e69f4b5c99a85 33-35
+ai-vision/agent-plugins/opencode/observ-opencode/src/hooks/index.ts
+  s_5c4a55397bbeac::t_fd4e1130c1d96e 305,319,353-357,359-360,362-365
+ai-vision/agent-plugins/opencode/opencode-replay/scripts/test-decoder.ts
+  s_5c4a55397bbeac::t_6624fd087179f5 40-66
+ai-vision/agent-plugins/opencode/opencode-replay/scripts/test-privacy-mode.ts
+  s_5c4a55397bbeac::t_6624fd087179f5 31-32,294-298,388-392,415-418,577,613,626-634
+ai-vision/agent-plugins/opencode/observ-opencode/src/hooks/types.ts
+  s_5c4a55397bbeac::t_fd4e1130c1d96e 181
+ai-vision/agent-plugins/opencode/opencode-replay/scripts/test-raw-envelope.ts
+  s_5c4a55397bbeac::t_2869d5f0d2325a 58-72
+ai-vision/agent-plugins/opencode/opencode-replay/README.md
+  s_5c4a55397bbeac::t_12cd530af6ea44 59-61
+  s_5c4a55397bbeac::t_e542c9b9ebf058 62
+ai-vision/agent-plugins/opencode/observ-opencode/src/index.ts
+  s_5c4a55397bbeac::t_fd4e1130c1d96e 185,190-214
+  s_5c4a55397bbeac::t_2869d5f0d2325a 161-162,167
+ai-vision/agent-plugins/opencode/observ-opencode/scripts/test-desktop-loader.ts
+  s_5c4a55397bbeac::t_2869d5f0d2325a 41-61
+ai-vision/agent-plugins/opencode/opencode-replay/src/decoder.ts
+  s_5c4a55397bbeac::t_3e69f4b5c99a85 193,197-198,201-210,218-234,236-244,246-253,258-261,268-269
+  s_5c4a55397bbeac::t_2869d5f0d2325a 199-200,211-217,235,245,254-257,262-267
+  s_5c4a55397bbeac::t_5299c87ce73183 270
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "2efc41f5c819214d8a9aeb019c823531a36e5a6b",
+  "prompts": {},
+  "sessions": {
+    "s_5c4a55397bbeac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a93-3413-79d1-a320-db28685c38f5",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

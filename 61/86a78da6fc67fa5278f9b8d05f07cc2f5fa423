@@ -1,0 +1,38 @@
+ai-vision/vfe/src/pages/traces-otel/NativeTracePage.tsx
+  s_68f3f4759d36d1::t_436de0e7b7f381 2212-2217
+  s_68f3f4759d36d1::t_ad4d184a4e0a2d 388,407,415-416,2210-2211,2218
+ai-vision/vfe/tests/e2e/traceAutoRefresh.spec.ts
+  s_68f3f4759d36d1::t_4e0a7b29db36be 579-583,585-586,591-595,597-599,723,725,729-732,737,742-746,748
+  s_68f3f4759d36d1::t_2688640a285348 584,596
+  s_68f3f4759d36d1::t_078ea31aa39c02 724,786-793,802
+  s_68f3f4759d36d1::t_49a2c81d985086 726-728,796-801
+  s_68f3f4759d36d1::t_d84c05ed419530 735-736,738-741,747
+ai-vision/vfe/src/pages/traces-lf/TracePage.tsx
+  s_68f3f4759d36d1::t_ad4d184a4e0a2d 1095,1795-1796,1803
+  s_68f3f4759d36d1::t_436de0e7b7f381 1797-1802
+ai-vision/vfe/src/agents/traces/sofaTraceTime.ts
+  s_68f3f4759d36d1::t_ad4d184a4e0a2d 191-197
+ai-vision/vfe/src/agents/traces/TraceEntry.tsx
+  s_68f3f4759d36d1::t_ad4d184a4e0a2d 50,201-202,236
+  s_68f3f4759d36d1::t_436de0e7b7f381 34-37
+ai-vision/vfe/tests/traceListPageState.test.ts
+  s_68f3f4759d36d1::t_ad4d184a4e0a2d 1019
+ai-vision/vfe/src/agents/types/trace.ts
+  s_68f3f4759d36d1::t_ad4d184a4e0a2d 18,45-46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6186a78da6fc67fa5278f9b8d05f07cc2f5fa423",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

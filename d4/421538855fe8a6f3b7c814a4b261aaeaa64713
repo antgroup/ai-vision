@@ -1,0 +1,19 @@
+ai-vision/agent-plugins/minimax-code/tests/run.test.mjs
+  s_e5225aa329b3fd::t_cf0bdb44690194 120-129
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d4421538855fe8a6f3b7c814a4b261aaeaa64713",
+  "prompts": {},
+  "sessions": {
+    "s_e5225aa329b3fd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22ba9-19fd-7263-895d-540d786cfb13",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

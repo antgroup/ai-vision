@@ -1,0 +1,58 @@
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  s_8ee806b515191f::t_64a5febb50ea59 614,616-620
+  s_8ee806b515191f::t_a0c2632b232dc1 1032,1034-1035
+  s_8ee806b515191f::t_7a3e26cf904bc0 593,596,602-613,621,1015-1017,1033,1036-1045
+  s_8ee806b515191f::t_6750d7097ca4b2 1018-1023
+  s_8ee806b515191f::t_a6c616dc15fb6d 615,626,637-638
+  s_8ee806b515191f::t_9db55010a2ed98 1024-1031
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_8ee806b515191f::t_64a5febb50ea59 4381-4382
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_8ee806b515191f::t_64a5febb50ea59 4384-4385
+ai-vision/vfe/src/components/traces-otel/types.ts
+  s_8ee806b515191f::t_ceba49bba2aa7f 152
+ai-vision/vfe/src/components/traces-otel/api.ts
+  s_8ee806b515191f::t_ceba49bba2aa7f 162,176,345,357
+ai-vision/vfe/src/components/traces-otel/SpanDetailPanel.tsx
+  s_8ee806b515191f::t_ceba49bba2aa7f 80,107,135,146-148,154,164,190-194
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_8ee806b515191f::t_64a5febb50ea59 4384-4385
+ai-vision/vfe/tests/e2e/largeTraceOutline.spec.ts
+  s_8ee806b515191f::t_dc701e65f3447f 89-91,110-113,123-125
+  s_8ee806b515191f::t_03fff9244437ac 1-88,92-109,114-122,126-136
+ai-vision/aivision-py-be/apps/core/tests/test_signoz_trace_provider.py
+  s_8ee806b515191f::t_a0c2632b232dc1 6,43-89,105-113,115-120,126-131
+  s_8ee806b515191f::t_f4ebdfd723400e 90-104
+  s_8ee806b515191f::t_9db55010a2ed98 121-122,124-125
+  s_8ee806b515191f::t_6750d7097ca4b2 114,123,132-138
+  s_8ee806b515191f::t_3d855a65a7da0f 139
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_8ee806b515191f::t_a6c616dc15fb6d 406-418,429,437
+  s_8ee806b515191f::t_ceba49bba2aa7f 438,457,891-892,980-984
+  s_8ee806b515191f::t_9db55010a2ed98 419-421,423-427
+  s_68f3f4759d36d1::t_fc7d2cbf674708 422
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b3088baa48987559365852c25b82783c107cac1e",
+  "prompts": {},
+  "sessions": {
+    "s_68f3f4759d36d1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a12f42-b296-7130-a6e5-0708f49272de",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    },
+    "s_8ee806b515191f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a57f-fb18-7542-b1e4-399633467ad0",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

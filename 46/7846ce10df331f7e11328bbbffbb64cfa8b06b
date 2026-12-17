@@ -1,0 +1,19 @@
+ai-vision/agent-plugins/tests/native_agent_e2e/minimax_deployed.py
+  s_509f4bcbae7d6b::t_01d1040c0dce7b 55-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "467846ce10df331f7e11328bbbffbb64cfa8b06b",
+  "prompts": {},
+  "sessions": {
+    "s_509f4bcbae7d6b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2158c-1004-7981-95d7-0fc4b42cd708",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

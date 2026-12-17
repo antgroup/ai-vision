@@ -1,0 +1,48 @@
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/list_preparation.py
+  s_7a9926dd12ea45::t_caf9f68ea98742 26-29,336-337,352-359,372,374,440-448,471,477,480-481,483-484,606,614-615,632-633,635-636
+ai-vision/docs/openapi/query/3_traces.md
+  s_7a9926dd12ea45::t_0596907a35199e 66-68
+ai-vision/aivision-py-be/apps/core/trace_query/NATIVE_QUERY.md
+  s_7a9926dd12ea45::t_0596907a35199e 173,196-208
+docs/deployment/en/trace-read-model.md
+  s_7a9926dd12ea45::t_0596907a35199e 59
+docs/deployment/zh-CN/trace-read-model.md
+  s_7a9926dd12ea45::t_0596907a35199e 59
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/partial_summary.py
+  s_7a9926dd12ea45::t_043405ec410f64 65-78,85-88,92,126-132,135
+ai-vision/aivision-py-be/apps/core/tests/test_native_list_preparation.py
+  s_7a9926dd12ea45::t_e5149da6172309 1169,1171
+  s_7a9926dd12ea45::t_c07a8dee3db981 1061-1077,1079-1117,1136
+  s_7a9926dd12ea45::t_85ea87d5eb9873 200-221,602-618,1078,1118-1135
+ai-vision/docs/openapi/query/openapi-external.yaml
+  s_7a9926dd12ea45::t_0596907a35199e 348-351,353-354
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c06e5a17603ca3f487237cba298f3b95e73fd06a",
+  "prompts": {},
+  "sessions": {
+    "s_7a9926dd12ea45": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26566-c1f6-7460-abb4-0044f36205c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_01ff4aba5932ca": 1,
+    "t_043405ec410f64": 6,
+    "t_0596907a35199e": 6,
+    "t_27eb8bdd7740d7": 1,
+    "t_3849d02cbc1886": 1,
+    "t_85ea87d5eb9873": 6,
+    "t_c07a8dee3db981": 6,
+    "t_caf9f68ea98742": 6,
+    "t_d0d70e38f38147": 1,
+    "t_e4962c3131dbe6": 1,
+    "t_e5149da6172309": 6
+  }
+}

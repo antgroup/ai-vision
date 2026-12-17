@@ -1,0 +1,28 @@
+ai-vision/aivision-py-be/apps/core/tests/test_native_read_model.py
+  h_84b25c2fba2fa1 72-100
+ai-vision/aivision-py-be/apps/core/tests/test_native_trace_pagination.py
+  h_84b25c2fba2fa1 116-139
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/pagination.py
+  h_84b25c2fba2fa1 130-131,133-136
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/provider.py
+  h_84b25c2fba2fa1 586-592,595-596,599,602-609,687,692-699
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/query_control.py
+  h_84b25c2fba2fa1 2-3,14-23
+ai-vision/aivision-py-be/apps/core/trace_query/signoz/read_model.py
+  h_84b25c2fba2fa1 19,176-177,179-181
+docs/deployment/en/trace-read-model.md
+  h_84b25c2fba2fa1 5
+docs/deployment/zh-CN/trace-read-model.md
+  h_84b25c2fba2fa1 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "eda38509b4c97a67f9966b05583ac63038d596f2",
+  "prompts": {},
+  "humans": {
+    "h_84b25c2fba2fa1": {
+      "author": "chuixue <2960494764@qq.com>"
+    }
+  }
+}

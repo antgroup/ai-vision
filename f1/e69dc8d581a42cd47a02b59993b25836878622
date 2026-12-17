@@ -1,0 +1,20 @@
+GOVERNANCE.md
+  s_1d380d724d5ee7::t_c48f9486e382ce 76
+  s_1d380d724d5ee7::t_1a99fd98b7dd4a 75,77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f1e69dc8d581a42cd47a02b59993b25836878622",
+  "prompts": {},
+  "sessions": {
+    "s_1d380d724d5ee7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22b35-9b3d-7860-b221-043833283b99",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  }
+}

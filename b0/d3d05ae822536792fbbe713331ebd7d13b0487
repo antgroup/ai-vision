@@ -1,0 +1,52 @@
+ai-vision/agent-plugins/opencode/opencode-replay/src/index.ts
+  s_5c4a55397bbeac::t_c520b24f459ebb 7,10,18-25
+ai-vision/agent-plugins/opencode/observ-opencode/scripts/test-command-skill.ts
+  s_5c4a55397bbeac::t_ff581d5aa607de 4,41-48,56-59,122-154
+  s_6e6555ff913a20::t_8ae842342115bb 155
+ai-vision/agent-plugins/opencode/capabilities/B6.md
+  s_5c4a55397bbeac::t_8b672732d3320f 7,13,15
+  s_5c4a55397bbeac::t_cb290bd39294c3 14
+ai-vision/agent-plugins/docs/data-use/opencode/traces.md
+  s_5c4a55397bbeac::t_8b672732d3320f 112
+ai-vision/agent-plugins/opencode/observ-opencode/scripts/test-trace-tags.ts
+  s_5c4a55397bbeac::t_ff581d5aa607de 69,85
+ai-vision/agent-plugins/opencode/observ-opencode/src/hooks/index.ts
+  s_5c4a55397bbeac::t_c520b24f459ebb 58,162,298,304-305,309-311,313,318,358-359,364,366,370,374,401
+ai-vision/agent-plugins/opencode/opencode-replay/scripts/test-plugin-coexistence.ts
+  s_5c4a55397bbeac::t_8b672732d3320f 41-45,61-63,66,68-71
+  s_5c4a55397bbeac::t_370f0ea4ff2b39 46
+ai-vision/agent-plugins/opencode/command-source.mjs
+  s_5c4a55397bbeac::t_c520b24f459ebb 1-8
+ai-vision/agent-plugins/opencode/observ-opencode/scripts/test-tool-call-event.ts
+  s_5c4a55397bbeac::t_ff581d5aa607de 210-212,214-219,221-227,229-230,237-238
+ai-vision/agent-plugins/opencode/command-source.d.mts
+  s_5c4a55397bbeac::t_c520b24f459ebb 1-13
+ai-vision/agent-plugins/opencode/observ-opencode/src/hooks/tool.ts
+  s_5c4a55397bbeac::t_c520b24f459ebb 310-315
+ai-vision/agent-plugins/opencode/observ-opencode/src/index.ts
+  s_5c4a55397bbeac::t_c520b24f459ebb 44,161
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "b0d3d05ae822536792fbbe713331ebd7d13b0487",
+  "prompts": {},
+  "sessions": {
+    "s_5c4a55397bbeac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a93-3413-79d1-a320-db28685c38f5",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    },
+    "s_6e6555ff913a20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a93-86fc-7391-a809-601f8ae76725",
+        "model": "keygate-primary/gpt-6.2-sol"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  }
+}

@@ -1,0 +1,27 @@
+ai-vision/vfe/tests/e2e/nativeTraceSessionNavigation.spec.ts
+  s_7a9926dd12ea45::t_a8a6251f7d3162 187
+  s_7a9926dd12ea45::t_8f7dc5f05928c1 171-186,188-195
+ai-vision/vfe/src/components/traces-otel/NativeTraceDetail.tsx
+  s_7a9926dd12ea45::t_25260a3c03598c 2216-2222,2226
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "422c1b33f7091de17c74a515b711b8d24061c2d5",
+  "prompts": {},
+  "sessions": {
+    "s_7a9926dd12ea45": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26566-c1f6-7460-abb4-0044f36205c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_25260a3c03598c": 3,
+    "t_8f7dc5f05928c1": 3,
+    "t_a8a6251f7d3162": 3
+  }
+}

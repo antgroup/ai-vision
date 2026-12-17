@@ -1,0 +1,32 @@
+scripts/ci/test_ci_runtime_budget.py
+  s_43e302d42a1dbe::t_27a9a47334fe19 123-125
+  s_43e302d42a1dbe::t_d6deeebd4774e2 121-122,126-131
+scripts/ci/README.md
+  s_43e302d42a1dbe::t_27a9a47334fe19 90
+.github/workflows/framework-e2e.yml
+  s_43e302d42a1dbe::t_153898ae0cb4e5 184-187
+  s_43e302d42a1dbe::t_27a9a47334fe19 167-169
+  s_43e302d42a1dbe::t_08cfcc437fe0ab 188-198
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "52e18052757a5b8c2e98308464ac37ff71ce9abf",
+  "prompts": {},
+  "sessions": {
+    "s_43e302d42a1dbe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fb2-3673-7202-aecf-5b88d5c8b984",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_08cfcc437fe0ab": 2,
+    "t_153898ae0cb4e5": 2,
+    "t_27a9a47334fe19": 2,
+    "t_d6deeebd4774e2": 2
+  }
+}
