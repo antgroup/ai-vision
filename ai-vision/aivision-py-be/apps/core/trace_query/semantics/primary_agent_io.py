@@ -458,16 +458,23 @@ def _assistant_text(message):
     return text
 
 
-def visible_message_text(message):
+def visible_message_text(message, *, default_role=None):
     """Project one selected message using native text-part and final-answer rules."""
-    if _role(message) == "assistant":
+    if (_role(message) or default_role) == "assistant":
         return _assistant_text(message)
     return _message_text(message)
 
 
+def user_messages(value):
+    """Return user messages in recorded order, including turns without visible text."""
+    return [
+        message for message in _messages(value)
+        if _valid_message(message) and _role(message) == "user"
+    ]
+
+
 def _extract_input(value):
-    messages = [message for message in _messages(value) if _valid_message(message)]
-    users = [message for message in messages if _role(message) == "user"]
+    users = user_messages(value)
     if len(users) != 1:
         return None
     return _message_text(users[0])

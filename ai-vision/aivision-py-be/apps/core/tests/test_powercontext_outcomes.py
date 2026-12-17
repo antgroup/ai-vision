@@ -12,7 +12,7 @@ from apps.core.telemetry_import.contracts import (
     SourceConnectionError,
 )
 from apps.core.tests.helpers import create_local_user, create_test_agent
-from apps.core.tests.test_primary_agent_io import agent_tree, message
+from apps.core.tests.test_primary_agent_io import agent_tree, message, span
 from apps.core.trace_query.signoz.provider import SignozTraceProvider
 
 
@@ -165,14 +165,46 @@ class OutcomeTests(TestCase):
         self.assertNotEqual(auto, source({"id": "two", "automatic": True}))
         self.assertNotEqual(auto, source(None))
 
-    @patch.object(pc.NativeLangfuseService, "_windows", return_value=[(0, 1), (1, 2)])
-    @patch.object(SignozTraceProvider, "collect_traces")
-    def test_preview_uses_native_agent_io(self, collect, _windows):
-        PowerContextConnection.objects.create(
+    def assert_exported_turn(self, tree, question, reply):
+        PowerContextConnection.objects.get_or_create(
             space=self.space,
-            url=self.url,
-            agent_scopes={str(self.agent.uuid): {"id": "scope-qa"}},
+            defaults={
+                "url": self.url,
+                "agent_scopes": {str(self.agent.uuid): {"id": "scope-qa"}},
+            },
         )
+        tree["traceId"] = self.trace
+        for item in tree["spans"]:
+            item["trace_id"] = self.trace
+        # The root and the finished agent can be read in separate windows.
+        spans = tree["spans"]
+        windows = [
+            {"data": [{**tree, "spans": part}], "meta": {"complete": True}}
+            for part in (spans[:1], spans[1:])
+        ]
+        with (
+            patch.object(
+                pc.NativeLangfuseService, "_windows", return_value=[(0, 1), (1, 2)]
+            ),
+            patch.object(SignozTraceProvider, "collect_traces", side_effect=windows * 2),
+            patch.object(pc, "server_request") as remote,
+        ):
+            response = self.client.post(self.action + "/preview", {}, format="json")
+            self.assertEqual(response.status_code, 200, response.data)
+            outcome = response.data["data"]["outcome"]
+            self.assertEqual(outcome["objective"], question)
+            self.assertEqual(outcome["summary"], reply)
+            confirm = {"source_id": response.data["data"]["source_id"]}
+            remote.return_value = {
+                "kind": "task-outcome",
+                "position": 1,
+                "source": confirm,
+            }
+            result = self.client.post(self.action + "/submit", confirm, format="json")
+            self.assertEqual(result.status_code, 200, result.data)
+            self.assertEqual(remote.call_args.kwargs["payload"]["outcome"], outcome)
+
+    def test_preview_uses_native_agent_io(self):
         question = [message("user", parts=[{"type": "text", "content": "When?"}])]
         answer = [message("assistant", parts=[{"type": "text", "content": "At 5 pm."}])]
         pending = [message("assistant", parts=[{"type": "tool_call", "name": "lookup"}])]
@@ -189,9 +221,6 @@ class OutcomeTests(TestCase):
                     input_messages=None if root_input else question,
                     output_messages=agent_output,
                 )
-                tree["traceId"] = self.trace
-                for span in tree["spans"]:
-                    span["trace_id"] = self.trace
                 root, _, model = tree["spans"]
                 if root_input:
                     root["attributes"]["gen_ai.input.messages"] = root_input
@@ -200,35 +229,97 @@ class OutcomeTests(TestCase):
                 model["attributes"].pop("gen_ai.input.messages")
                 if model_output:
                     model["attributes"]["gen_ai.output.messages"] = model_output
-                # The root and the finished agent can be read in separate windows.
-                windows = [
-                    {"data": [{**tree, "spans": spans}], "meta": {"complete": True}}
-                    for spans in ([root], tree["spans"][1:])
-                ]
-                collect.side_effect = windows
-                response = self.client.post(self.action + "/preview", {}, format="json")
-                self.assertEqual(response.status_code, 200, response.data)
-                outcome = response.data["data"]["outcome"]
-                self.assertEqual(outcome["objective"], "When?")
                 expected = (
                     "No final reply recorded." if agent_output == pending else "At 5 pm."
                 )
-                self.assertEqual(outcome["summary"], expected)
-                confirm = {"source_id": response.data["data"]["source_id"]}
-                collect.side_effect = windows
-                with patch.object(pc, "server_request") as remote:
-                    remote.return_value = {
-                        "kind": "task-outcome",
-                        "position": 1,
-                        "source": confirm,
-                    }
-                    result = self.client.post(
-                        self.action + "/submit", confirm, format="json"
-                    )
-                    self.assertEqual(result.status_code, 200, result.data)
-                    self.assertEqual(
-                        remote.call_args.kwargs["payload"]["outcome"], outcome
-                    )
+                self.assert_exported_turn(tree, "When?", expected)
+
+    def test_missing_model_input_cannot_answer_a_new_turn(self):
+        history = [
+            message("user", "Old Q"),
+            message("assistant", "Old A"),
+            message("user", "New Q"),
+        ]
+        tree = agent_tree()
+        root, _, model = tree["spans"]
+        root["attributes"]["gen_ai.input.messages"] = json.dumps({"messages": history})
+        model["parent_span_id"] = "root"
+        model["attributes"] = {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.output.messages": [message("assistant", "Old A")],
+        }
+        tree["spans"] = [root, model]
+        self.assert_exported_turn(tree, "New Q", "No final reply recorded.")
+
+    def test_multi_turn_agent_uses_the_question_from_the_answering_agent(self):
+        history = [
+            message("user", "Old Q"),
+            message("assistant", "Old A"),
+            message("user", "New Q"),
+        ]
+        tree = agent_tree(
+            input_messages=history,
+            output_messages=[message("assistant", "New A")],
+            extra_spans=[
+                span(
+                    "last",
+                    parent="agent",
+                    start=5,
+                    end=7,
+                    attributes={
+                        "gen_ai.operation.name": "chat",
+                        "gen_ai.input.messages": history,
+                    },
+                ),
+            ],
+        )
+        tree["spans"][2]["attributes"]["gen_ai.input.messages"] = history[:1]
+        self.assert_exported_turn(tree, "New Q", "New A")
+        # The primary Agent's own history wins even if a later model call
+        # contains a different internal question.
+        tree["spans"][-1]["attributes"]["gen_ai.input.messages"] = [
+            message("user", "Internal question")
+        ]
+        self.assert_exported_turn(tree, "New Q", "New A")
+
+    def test_model_only_trace_pairs_last_question_and_answer(self):
+        self.detail.update(input=None, output=None)
+        self.detail["observations"].extend(
+            {
+                "id": str(index),
+                "type": "GENERATION",
+                "input": [message("user", f"{turn} Q")],
+                "output": [message("assistant", f"{turn} A")],
+            }
+            for index, turn in enumerate(("Old", "New"))
+        )
+        outcome = pc.render_outcome(self.detail, self.space, self.agent)
+        self.assertEqual((outcome["objective"], outcome["summary"]), ("New Q", "New A"))
+
+    def test_roleless_tool_call_is_not_a_final_reply(self):
+        tree = agent_tree()
+        tree["spans"][0]["attributes"].update(
+            {
+                "gen_ai.input.messages": [message("user", "When?")],
+                "gen_ai.output.messages": {
+                    "content": "Looking up",
+                    "finish_reason": "tool_calls",
+                    "tool_calls": [{"id": "one"}],
+                },
+            }
+        )
+        self.assert_exported_turn(tree, "When?", "No final reply recorded.")
+
+    def test_roleless_reply_respects_native_completion_markers(self):
+        for value in (
+            {"text": "Looking up", "finish_reason": "tool_calls"},
+            {"content": "Looking up", "function_call": {"name": "lookup"}},
+            {"parts": [{"type": "text", "text": "Looking up"}], "stopReason": "tool_use"},
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(pc.visible_text(json.dumps(value), "assistant"), "")
+        reply = {"content": "At 5 pm.", "finish_reason": "stop"}
+        self.assertEqual(pc.visible_text(json.dumps(reply), "assistant"), "At 5 pm.")
 
     def test_unanswered_turn_never_reuses_an_earlier_reply(self):
         history = [

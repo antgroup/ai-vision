@@ -17,6 +17,7 @@ from apps.core.telemetry_import.outbound_guard import GuardedHttpClient
 from apps.core.trace_query.langfuse.native import NativeLangfuseService
 from apps.core.trace_query.semantics.primary_agent_io import (
     final_assistant_text,
+    user_messages,
     visible_message_text,
 )
 
@@ -232,7 +233,19 @@ def is_message_envelope(value):
             "image",
             "image_url",
         )
-        or any(key in value for key in ("reasoning_content", "tool_calls"))
+        or any(
+            key in value
+            for key in (
+                "reasoning_content",
+                "tool_calls",
+                "tool_call",
+                "function_call",
+                "finish_reason",
+                "finishReason",
+                "stop_reason",
+                "stopReason",
+            )
+        )
         or (bool(value) and value.keys() <= {"content", "text", "question", "answer"})
     )
 
@@ -276,8 +289,11 @@ def visible_text(value, role=None):
             return ""
         if "messages" in value:
             return visible_text(value["messages"], role)
+        if role == "assistant" and "content" not in value and "parts" not in value:
+            # Some exporters put the visible text next to finish_reason.
+            value = {**value, "content": value.get("text", value.get("answer"))}
         if "content" in value or "parts" in value:
-            return visible_text(visible_message_text(value), role)
+            return visible_text(visible_message_text(value, default_role=role), role)
         for key in (
             "text",
             "question" if role == "user" else "answer",
@@ -296,27 +312,46 @@ def trace_origin(space, agent, trace_id):
     return f"AI Vision · Space {space.uuid} · Agent {agent.uuid} · Trace {trace_id}"
 
 
+def outcome_turn(detail, spans):
+    """Keep the question and reply on the same turn, even for partial traces."""
+    request = detail.get("input")
+    output = detail.get("output")
+    # Native IO deliberately leaves a multi-user input unset. When it selected
+    # a final reply, look for the latest user message on that same span.
+    source = (detail.get("ioSources") or {}).get("output")
+    if request is None and source:
+        request = next(
+            (s.get("input") for s in spans if s["id"] == source["spanId"]), None
+        )
+    question = visible_text(request, "user")
+    generations = [s for s in spans if s.get("type") == "GENERATION"]
+    if not generations or output is not None or "ioSources" in detail or any(
+        s.get("type") == "AGENT" and s.get("parentObservationId") for s in spans
+    ):
+        if not question and generations:
+            question = visible_text(generations[-1].get("input"), "user")
+        return question, visible_text(output, "assistant")
+
+    # A lone model reply can complete a single-turn trace with missing model
+    # input. With history, require evidence that the call answers this user.
+    last = generations[-1]
+    model_question = visible_text(last.get("input"), "user")
+    if model_question:
+        if question and model_question != question:
+            return question, ""
+        question = model_question
+    elif len(generations) != 1 or len(user_messages(request)) > 1:
+        return question, ""
+    return question, visible_text(last.get("output"), "assistant")
+
+
 def render_outcome(detail, space, agent):
     spans = sorted(
         detail["observations"], key=lambda s: (s.get("startTime") or "", s["id"])
     )
-    generations = [s for s in spans if s.get("type") == "GENERATION"]
-    question = visible_text(detail.get("input"), "user")
-    if not question and generations:
-        question = visible_text(generations[0].get("input"), "user")
+    question, reply = outcome_turn(detail, spans)
     if not question:
         raise OutcomeError("No user question was recorded for this trace", 422)
-    reply = visible_text(detail.get("output"), "assistant")
-    # A non-final turn or an unresolved agent subtree must not be replaced
-    # with an intermediate model response. Keep the model-only fallback.
-    if detail.get("output") is None and generations and not any(
-        s.get("type") == "AGENT" and s.get("parentObservationId") for s in spans
-    ):
-        # A new user turn can arrive before its first model call is recorded.
-        last = generations[-1]
-        model_question = visible_text(last.get("input"), "user")
-        if not model_question or model_question == question:
-            reply = visible_text(last.get("output"), "assistant")
 
     tools = [s for s in spans if s.get("type") == "TOOL"]
     root = next((s for s in spans if not s.get("parentObservationId")), {})
