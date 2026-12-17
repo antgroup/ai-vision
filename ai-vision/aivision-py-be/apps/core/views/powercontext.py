@@ -21,7 +21,8 @@ from .common import error_response, success_response
 class PowerContextView(APIView):
     def handle_exception(self, exc):
         if isinstance(exc, pc.OutcomeError):
-            return error_response(str(exc), status=exc.status)
+            data = {"reason": exc.reason} if exc.reason else None
+            return error_response(str(exc), status=exc.status, data=data)
         if isinstance(exc, TraceQueryServiceError):
             return error_response(
                 exc.message,
@@ -48,7 +49,25 @@ def stored_server_token(target):
             "The saved Server token cannot be decrypted. Ask a Space administrator "
             "to re-enter the token in PowerContext settings.",
             409,
+            reason="authentication",
         ) from None
+
+
+class PowerContextConnectionTestView(PowerContextView):
+    def post(self, request, space_id):
+        ctx = require_space_permission(
+            user=request.user,
+            space_id=space_id.lower(),
+            permission=SPACE_SETTINGS_MANAGE,
+        )
+        target = PowerContextConnection.objects.filter(space=ctx.space).first()
+        if not isinstance(request.data, dict) or set(request.data) != {"revision"}:
+            raise pc.OutcomeError("Only the saved connection revision is required.")
+        if not target or request.data["revision"] != target.revision:
+            raise pc.OutcomeError("The connection changed. Refresh and retry.", 409)
+        server = pc.resolve_server(ctx.space.uuid, target.url)
+        pc.check_connection(server, stored_server_token(target), timeout=(3, 5))
+        return success_response({"connected": True})
 
 
 class PowerContextBindingView(PowerContextView):
@@ -60,8 +79,10 @@ class PowerContextBindingView(PowerContextView):
         )
         agent = get_agent(ctx.space, agent_id) if agent_id else None
         target = PowerContextConnection.objects.filter(space=ctx.space).first()
+        servers, allow_public = pc.server_policy(ctx.space.uuid)
         data = {
-            "servers": pc.approved_servers(ctx.space.uuid),
+            "servers": servers,
+            "allow_public_https": allow_public,
             "server": target.url if target else "",
             "has_token": bool(target and target.token_ciphertext),
             "scope": target.agent_scopes.get(str(agent.uuid))
@@ -84,9 +105,8 @@ class PowerContextBindingView(PowerContextView):
         body = request.data
         if not isinstance(body, dict):
             raise pc.OutcomeError("Expected a JSON object")
-        server = body.get("server")
-        if not server or server not in pc.approved_servers(ctx.space.uuid):
-            raise pc.OutcomeError("Choose a Server approved for this Space")
+        destination = pc.resolve_server(ctx.space.uuid, body.get("server"))
+        server = destination.url
         target = PowerContextConnection.objects.filter(space=ctx.space).first()
         current_revision = target.revision if target else 0
         if body.get("revision") != current_revision:
@@ -95,9 +115,17 @@ class PowerContextBindingView(PowerContextView):
             )
         switching = target is not None and target.url != server
         if switching and agent_id:
-            raise pc.OutcomeError("Change the Server in the Space connection settings.", 409)
-        if switching and target.agent_scopes and body.get("confirm_server_switch") is not True:
-            raise pc.OutcomeError("Confirm the Server switch for all bound Agents.", 409)
+            raise pc.OutcomeError(
+                "Change the Server in the Space connection settings.", 409
+            )
+        if (
+            switching
+            and target.agent_scopes
+            and body.get("confirm_server_switch") is not True
+        ):
+            raise pc.OutcomeError(
+                "Confirm the Server switch for all bound Agents.", 409
+            )
         token = body.get("token")
         if token is None:
             token = (
@@ -112,13 +140,9 @@ class PowerContextBindingView(PowerContextView):
             raise pc.OutcomeError("Invalid token")
         scope = None
         if agent_id:
-            scope = pc.check_scope(server, token, body.get("scope_id"))
+            scope = pc.check_scope(destination, token, body.get("scope_id"))
         else:
-            identity = pc.server_request(server, token, "GET", "/v1/access/me")
-            if not isinstance(identity.get("principal"), dict):
-                raise pc.OutcomeError(
-                    "PowerContext did not confirm the connection", 502
-                )
+            pc.check_connection(destination, token)
         with transaction.atomic():
             ctx = lock_space_permission(
                 user=request.user,
@@ -193,14 +217,14 @@ class PowerContextSavedTracesView(PowerContextView):
         agent = get_agent(ctx.space, agent_id)
         target = PowerContextConnection.objects.filter(space=ctx.space).first()
         scope = target.agent_scopes.get(str(agent.uuid)) if target else None
-        if not scope or target.url not in pc.approved_servers(ctx.space.uuid):
+        if not scope:
             raise pc.OutcomeError("No approved Scope is bound to this Agent.", 409)
         if str(target.revision) != request.query_params.get("revision"):
             raise pc.OutcomeError(
                 "The connection changed. Reopen settings and retry.", 409
             )
         page = pc.list_saved_traces(
-            target.url,
+            pc.resolve_server(ctx.space.uuid, target.url, status=409),
             stored_server_token(target),
             scope["id"],
             ctx.space,
@@ -228,10 +252,11 @@ class PowerContextOutcomeView(PowerContextView):
             raise pc.OutcomeError("Unknown trace or action", 404)
         target = PowerContextConnection.objects.filter(space=ctx.space).first()
         scope = target.agent_scopes.get(str(agent.uuid)) if target else None
-        if not target or target.url not in pc.approved_servers(ctx.space.uuid):
+        if not target:
             raise pc.OutcomeError(
                 "Configure the PowerContext connection for this Space first", 409
             )
+        server = pc.resolve_server(ctx.space.uuid, target.url, status=409)
         if (
             not scope
             and agent.agent_type
@@ -250,7 +275,7 @@ class PowerContextOutcomeView(PowerContextView):
             )
         token = stored_server_token(target)
         if not scope:
-            created = pc.create_agent_scope(target.url, token, ctx.space, agent)
+            created = pc.create_agent_scope(server, token, ctx.space, agent)
             with transaction.atomic():
                 lock_space_permission(
                     user=request.user,
@@ -278,4 +303,4 @@ class PowerContextOutcomeView(PowerContextView):
                         update_fields=["agent_scopes", "revision", "gmt_modified"]
                     )
             data["scope"] = created
-        return success_response(pc.record(data, token))
+        return success_response(pc.record(server, data, token))

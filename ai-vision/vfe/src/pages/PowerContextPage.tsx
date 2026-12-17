@@ -1,6 +1,15 @@
 import { useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Bot, Link2, Pencil, Settings2 } from "lucide-react"
+import {
+  Bot,
+  CircleCheck,
+  CircleHelp,
+  Link2,
+  LoaderCircle,
+  Pencil,
+  Plug,
+  Settings2,
+} from "lucide-react"
 import { isImageIcon } from "@/agents/lib/agentProducts"
 import { TraceCopyButton } from "@/components/traces/shared/TraceTextContent"
 import { Badge } from "@/components/ui/badge"
@@ -16,6 +25,7 @@ import {
 import { DialogContent } from "@/components/dialogs/DialogContent"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
+import { ApiBusinessError } from "@/lib/api"
 import { useSpace } from "@/contexts/SpaceContext"
 import { isServiceIdentityAgent, useAgent } from "@/contexts/AgentContext"
 import { Button } from "@/components/ui/button"
@@ -29,10 +39,16 @@ import {
 } from "@/components/ui/table"
 import { Input } from "@/components/ui/input"
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import {
   integrationPath,
   spaceIntegrationPath,
   loadConnection,
   saveBinding,
+  testConnection,
   type Binding,
   type SpaceConnectionSettings,
 } from "@/features/powercontext/api"
@@ -56,6 +72,19 @@ export default function PowerContextPage() {
   )
 }
 
+function connectionErrorKey(error: Error) {
+  if (error instanceof ApiBusinessError) {
+    const reason = (error.data as { reason?: string } | undefined)?.reason
+    if (reason === "authentication") return "pcOutcome.testAuthFailed"
+    if (reason === "timeout") return "pcOutcome.testTimeout"
+    if (reason === "blocked") return "pcOutcome.blockedServer"
+    if (reason === "invalid_address") return "pcOutcome.invalidServer"
+    if (reason === "unapproved") return "pcOutcome.unapprovedServer"
+    if (error.statusCode === 409) return "pcOutcome.testStale"
+  }
+  return "pcOutcome.testFailed"
+}
+
 function SpaceConnection({ space }: { space: string }) {
   const { t } = useTranslation()
   const [configuring, setConfiguring] = useState(false)
@@ -65,6 +94,10 @@ function SpaceConnection({ space }: { space: string }) {
     queryFn: () => loadConnection(path),
     retry: false,
   })
+  const check = useMutation({
+    mutationFn: (revision: number) => testConnection(path, revision),
+    retry: false,
+  })
   if (query.error)
     return (
       <p role="alert" className="text-sm text-destructive">
@@ -72,6 +105,9 @@ function SpaceConnection({ space }: { space: string }) {
       </p>
     )
   if (!query.data) return <p role="status">{t("pcOutcome.loading")}</p>
+  const { server, revision } = query.data
+  const current = check.variables === revision
+  const testing = current && check.isPending
   return (
     <>
       <section className="flex flex-wrap items-center gap-4 rounded-xl border bg-card p-4 sm:p-5">
@@ -82,35 +118,65 @@ function SpaceConnection({ space }: { space: string }) {
             className="size-8 object-contain"
           />
         </div>
-        <div className="min-w-0 flex-1">
-          <h2 className="font-semibold">{t("pcOutcome.spaceConnection")}</h2>
+        <div className="min-w-0 flex-[1_1_12rem]">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-semibold">{t("pcOutcome.spaceConnection")}</h2>
+            {current && check.isSuccess && (
+              <span
+                role="status"
+                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--color-success)]"
+              >
+                <CircleCheck className="size-3.5" aria-hidden="true" />
+                {t("pcOutcome.testPassed")}
+              </span>
+            )}
+          </div>
           <p className="mt-1 text-sm break-all text-muted-foreground">
-            {query.data.server || t("pcOutcome.unconfigured")}
+            {server || t("pcOutcome.unconfigured")}
           </p>
+          {current && check.isError && (
+            <p role="alert" className="mt-1 text-sm text-destructive">
+              {t(connectionErrorKey(check.error))}
+            </p>
+          )}
         </div>
-        <Dialog open={configuring} onOpenChange={setConfiguring}>
-          <DialogTrigger asChild>
+        <div className="flex flex-wrap items-center gap-2">
+          {server && (
             <Button
+              type="button"
               size="sm"
-              variant={query.data.server ? "outline" : "default"}
+              variant="outline"
+              disabled={testing}
+              onClick={() => check.mutate(revision)}
             >
-              <Settings2 />
-              {t("pcOutcome.configureConnection")}
+              {testing ? <LoaderCircle className="animate-spin" /> : <Plug />}
+              {t(testing ? "pcOutcome.testing" : "pcOutcome.testConnection")}
             </Button>
-          </DialogTrigger>
-          <DialogContent size="form" aria-describedby={undefined}>
-            <DialogHeader>
-              <DialogTitle>{t("pcOutcome.configureConnection")}</DialogTitle>
-            </DialogHeader>
-            <ConnectionForm
-              key={query.data.revision}
-              path={path}
-              space={space}
-              binding={query.data}
-              onClose={() => setConfiguring(false)}
-            />
-          </DialogContent>
-        </Dialog>
+          )}
+          <Dialog open={configuring} onOpenChange={setConfiguring}>
+            <DialogTrigger asChild>
+              <Button
+                size="sm"
+                variant={query.data.server ? "outline" : "default"}
+              >
+                <Settings2 />
+                {t("pcOutcome.configureConnection")}
+              </Button>
+            </DialogTrigger>
+            <DialogContent size="form" aria-describedby={undefined}>
+              <DialogHeader>
+                <DialogTitle>{t("pcOutcome.configureConnection")}</DialogTitle>
+              </DialogHeader>
+              <ConnectionForm
+                key={query.data.revision}
+                path={path}
+                space={space}
+                binding={query.data}
+                onClose={() => setConfiguring(false)}
+              />
+            </DialogContent>
+          </Dialog>
+        </div>
       </section>
       <BindingList space={space} connection={query.data} />
     </>
@@ -136,13 +202,25 @@ function ConnectionForm({
     binding.server || binding.servers[0] || ""
   )
   const server = address.trim().replace(/\/+$/, "")
-  const approved = binding.servers.includes(server)
-  const serverHint = !binding.servers.length
-    ? t("pcOutcome.noServer")
-    : server && !approved
-      ? t("pcOutcome.unapprovedServer")
-      : ""
+  const approved =
+    binding.servers.includes(server) ||
+    (binding.allow_public_https && /^https:\/\//i.test(server))
+  const serverHint =
+    !binding.allow_public_https && !binding.servers.length
+      ? t("pcOutcome.noServer")
+      : server && !approved
+        ? binding.allow_public_https
+          ? t("pcOutcome.blockedServer")
+          : t("pcOutcome.allowedServers", {
+              servers: binding.servers.join(", "),
+            })
+        : ""
   const [token, setToken] = useState("")
+  const hasSavedToken = binding.has_token && binding.server === server
+  const tokenHint = [
+    t("pcOutcome.tokenSource"),
+    t(hasSavedToken ? "pcOutcome.tokenClearHint" : "pcOutcome.tokenOptional"),
+  ].join(" ")
   const switching = Boolean(binding.server && binding.server !== server)
   const bindingCount = Object.keys(binding.agent_scopes).length
   const [clearToken, setClearToken] = useState(false)
@@ -184,6 +262,7 @@ function ConnectionForm({
           aria-invalid={Boolean(server && !approved)}
           aria-describedby={serverHint ? "pc-server-hint" : undefined}
           onChange={(event) => {
+            change.reset()
             setAddress(event.target.value)
             setClearToken(false)
             setToken("")
@@ -195,31 +274,58 @@ function ConnectionForm({
           </p>
         )}
       </div>
-      <label className="grid gap-2">
-        {t("pcOutcome.token")}
+      <div className="grid min-w-0 gap-2">
+        <div className="flex items-center gap-1">
+          <label htmlFor="pc-token">{t("pcOutcome.token")}</label>
+          <Tooltip>
+            <TooltipTrigger
+              type="button"
+              aria-label={t("pcOutcome.tokenHelp")}
+              className="inline-flex size-5 cursor-help items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <CircleHelp className="size-4" aria-hidden="true" />
+            </TooltipTrigger>
+            <TooltipContent
+              side="top"
+              sideOffset={6}
+              collisionPadding={12}
+              className="max-w-[min(22rem,calc(100vw-2rem))] leading-5 [overflow-wrap:anywhere]"
+            >
+              {tokenHint}
+            </TooltipContent>
+          </Tooltip>
+        </div>
+        <span id="pc-token-hint" hidden>
+          {tokenHint}
+        </span>
         <Input
+          id="pc-token"
+          aria-describedby="pc-token-hint"
           type="password"
           autoComplete="new-password"
-          disabled={clearToken}
+          disabled={clearToken || change.isPending}
           value={token}
-          onChange={(e) => setToken(e.target.value)}
+          onChange={(e) => {
+            change.reset()
+            setToken(e.target.value)
+          }}
           placeholder={
-            binding.has_token && binding.server === server
-              ? t("pcOutcome.keepToken")
-              : ""
+            hasSavedToken && !clearToken ? t("pcOutcome.keepToken") : ""
           }
         />
-      </label>
+      </div>
       {approved && switching && bindingCount > 0 && (
         <p role="status" className="rounded-lg bg-muted p-3 text-sm">
           {t("pcOutcome.switchImpact", { total: bindingCount })}
         </p>
       )}
-      {binding.has_token && binding.server === server && (
+      {hasSavedToken && (
         <label className="flex items-center gap-2">
           <Checkbox
+            disabled={change.isPending}
             checked={clearToken}
             onCheckedChange={(checked) => {
+              change.reset()
               setClearToken(checked === true)
               setToken("")
             }}
@@ -229,7 +335,7 @@ function ConnectionForm({
       )}
       {change.error && (
         <p role="alert" className="text-sm text-destructive">
-          {change.error.message}
+          {t(connectionErrorKey(change.error))}
         </p>
       )}
       <DialogFooter>

@@ -3,6 +3,7 @@ import { api, ensureCsrfToken, throwOnApiError } from "@/lib/api"
 export type Scope = { id: string; title: string; automatic?: boolean }
 export type Binding = {
   servers: string[]
+  allow_public_https: boolean
   server: string
   has_token: boolean
   scope: Scope | null
@@ -36,6 +37,17 @@ export async function loadConnection(path: string) {
   return throwOnApiError(await api.get<Response<SpaceConnectionSettings>>(path))
     .data
 }
+export async function testConnection(path: string, revision: number) {
+  await ensureCsrfToken()
+  const { data } = throwOnApiError(
+    await api.post<Response<{ connected: boolean }>>(path + "/test", {
+      revision,
+    })
+  )
+  if (data?.connected !== true)
+    throw new Error("PowerContext connection not confirmed")
+}
+
 export async function saveBinding(
   path: string,
   data: {

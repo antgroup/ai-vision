@@ -3,50 +3,123 @@
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from urllib.parse import quote, urlsplit
 
 import requests
 from django.conf import settings
 
+from apps.core.telemetry_import.contracts import (
+    SOURCE_ADDRESS_BLOCKED,
+    SourceConnectionError,
+)
+from apps.core.telemetry_import.outbound_guard import GuardedHttpClient
 from apps.core.trace_query.langfuse.native import NativeLangfuseService
 
 
 class OutcomeError(Exception):
-    def __init__(self, message, status=400):
+    def __init__(self, message, status=400, *, reason=None):
         super().__init__(message)
         self.status = status
+        self.reason = reason
 
 
-def approved_servers(space_uuid):
-    config = settings.POWERCONTEXT_SERVERS
-    urls = config.get(str(space_uuid)) if isinstance(config, dict) else None
-    if not isinstance(urls, list):
-        return []
-    approved = []
-    for value in urls:
-        if not isinstance(value, str):
-            continue
+def valid_base_url(value):
+    if not isinstance(value, str) or not value.isascii() or len(value) > 1024:
+        return False
+    if re.search(r"[\x00-\x20\x7f\\?#]", value):
+        return False
+    try:
         url = urlsplit(value)
-        if (
+        return bool(
             url.scheme in {"http", "https"}
             and url.hostname
             and url.username is None
-            and not (url.query or url.fragment)
-        ):
-            approved.append(value.rstrip("/"))
-    return approved
-
-
-def server_request(url, token, method, path, **kwargs):
-    try:
-        response = requests.request(
-            method,
-            url + path,
-            headers={"Authorization": f"Bearer {token}"} if token else {},
-            timeout=(5, 20),
-            allow_redirects=False,
-            **kwargs,
+            and url.port != 0
+            and not url.netloc.endswith(":")
+            and "%" not in url.netloc
         )
+    except ValueError:
+        return False
+
+
+def server_policy(space_uuid):
+    """Missing Space entries allow public HTTPS. Explicit lists stay restrictive."""
+    config = settings.POWERCONTEXT_SERVERS
+    if not isinstance(config, dict):
+        return [], False
+    key = str(space_uuid)
+    if key not in config:
+        return [], True
+    urls = config[key]
+    allow_public = False
+    if isinstance(urls, dict):
+        allow_public = urls.get("allow_public_https") is True
+        urls = urls.get("servers")
+    if not isinstance(urls, list):
+        return [], False
+    return [url.rstrip("/") for url in urls if valid_base_url(url)], allow_public
+
+
+@dataclass(frozen=True)
+class Server:
+    url: str
+    explicitly_allowed: bool
+
+
+def resolve_server(space_uuid, value, *, status=400):
+    if not valid_base_url(value):
+        raise OutcomeError(
+            "Invalid PowerContext Server URL", status, reason="invalid_address"
+        )
+    url = value.rstrip("/")
+    servers, allow_public = server_policy(space_uuid)
+    if url in servers:
+        return Server(url, True)
+    if not allow_public:
+        raise OutcomeError(
+            "Server not approved for this Space", status, reason="unapproved"
+        )
+    if urlsplit(url).scheme != "https":
+        raise OutcomeError(
+            "A public HTTPS Server is required", status, reason="blocked"
+        )
+    return Server(url, False)
+
+
+def server_request(
+    server, token, method, path, *, timeout=(5, 20), params=None, payload=None
+):
+    checking_identity = path == "/v1/access/me"
+    # Only the exact, deployment-approved base URL may reach a private address.
+    client = GuardedHttpClient(
+        allowed_hosts=[server.url] if server.explicitly_allowed else [],
+        allowed_http_methods=frozenset({"GET", "POST"}),
+        max_redirects=0,
+    )
+    headers = {"User-Agent": "ai-vision-powercontext/1"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+    try:
+        response = client.request(
+            method,
+            server.url + path,
+            headers=headers,
+            params=params,
+            body=json.dumps(payload, allow_nan=False).encode()
+            if payload is not None
+            else None,
+            connect_timeout=timeout[0],
+            timeout=timeout[1],
+        )
+        if checking_identity and response.status_code in (401, 403):
+            raise OutcomeError(
+                "PowerContext denied access. Check the Server token and permissions.",
+                502,
+                reason="authentication",
+            )
         if response.status_code == 403 and method == "POST" and path == "/v1/scopes":
             raise OutcomeError(
                 "PowerContext denied Scope creation. Ask a Space administrator to bind an existing Scope or grant creation access.",
@@ -57,7 +130,15 @@ def server_request(url, token, method, path, **kwargs):
                 f"PowerContext returned HTTP {response.status_code}", 502
             )
         data = response.json()
-    except requests.RequestException:
+    except SourceConnectionError as exc:
+        if exc.code == SOURCE_ADDRESS_BLOCKED:
+            raise OutcomeError("Server address blocked", reason="blocked") from None
+        if exc.details.get("timeout"):
+            raise OutcomeError(
+                "PowerContext timed out", 502, reason="timeout"
+            ) from None
+        raise OutcomeError("Could not reach PowerContext", 502) from None
+    except (ValueError, RecursionError):
         raise OutcomeError(
             "Could not reach PowerContext or decode its response", 502
         ) from None
@@ -66,7 +147,15 @@ def server_request(url, token, method, path, **kwargs):
     return data
 
 
-def check_scope(url, token, scope):
+def check_connection(server, token, **request_options):
+    identity = server_request(server, token, "GET", "/v1/access/me", **request_options)
+    principal = identity.get("principal")
+    principal_id = principal.get("id") if isinstance(principal, dict) else None
+    if not isinstance(principal_id, str) or not principal_id.strip():
+        raise OutcomeError("PowerContext did not confirm the connection", 502)
+
+
+def check_scope(server, token, scope):
     if (
         not isinstance(scope, str)
         or not scope.strip()
@@ -74,20 +163,20 @@ def check_scope(url, token, scope):
         or scope in {".", ".."}
     ):
         raise OutcomeError("Enter a valid PowerContext Scope ID")
-    data = server_request(url, token, "GET", "/v1/scopes/" + quote(scope, safe=""))
+    data = server_request(server, token, "GET", "/v1/scopes/" + quote(scope, safe=""))
     if data.get("scope_id") != scope:
         raise OutcomeError("PowerContext returned a different Scope", 502)
     return {"id": scope, "title": data.get("title") or scope}
 
 
-def create_agent_scope(url, token, space, agent):
+def create_agent_scope(server, token, space, agent):
     # Keep the entire request stable even after either display name changes.
     data = server_request(
-        url,
+        server,
         token,
         "POST",
         "/v1/scopes",
-        json={
+        payload={
             "title": f"AI Vision Agent {agent.uuid}",
             "summary": f"Trace outcomes for Agent {agent.uuid} in AI Vision Space {space.uuid}.",
             "idempotency_key": f"ai-vision-outcomes:{space.uuid}:{agent.uuid}",
@@ -281,14 +370,14 @@ def preview(space, agent, trace_id, target, scope):
     }
 
 
-def record(preview_data, token):
+def record(server, preview_data, token):
     payload = {
         "scope_id": preview_data["scope"]["id"],
         "source_id": preview_data["source_id"],
         "outcome": preview_data["outcome"],
     }
     receipt = server_request(
-        preview_data["server"], token, "POST", "/v1/work/outcomes/record", json=payload
+        server, token, "POST", "/v1/work/outcomes/record", payload=payload
     )
     source = receipt.get("source")
     if (
@@ -357,14 +446,14 @@ def saved_trace(item, scope_id, space, agent):
     }
 
 
-def list_saved_traces(url, token, scope_id, space, agent, cursor):
+def list_saved_traces(server, token, scope_id, space, agent, cursor):
     params = {"limit": 20}
     if cursor is not None:
         if not cursor or len(cursor) > 4096:
             raise OutcomeError("Invalid PowerContext page cursor")
         params["cursor"] = cursor
     page = server_request(
-        url,
+        server,
         token,
         "GET",
         "/v1/scopes/" + quote(scope_id, safe="") + "/sources",
