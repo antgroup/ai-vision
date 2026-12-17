@@ -6,12 +6,13 @@ that describe it stay; restore and permanent deletion are out of scope here.
 """
 
 import logging
+from contextlib import contextmanager
 from datetime import timedelta
 from uuid import uuid4
 
 import requests
 from django.conf import settings
-from django.db import transaction
+from django.db import OperationalError, connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -168,6 +169,60 @@ def seal_diagnosis_archive_work(space, operation_id: str) -> None:
     )
 
 
+class _ArchiveRecoveryLockBusy(Exception):
+    pass
+
+
+def _lock_is_busy(exc: OperationalError) -> bool:
+    for source in (exc, getattr(exc, "__cause__", None)):
+        args = getattr(source, "args", ())
+        if args and args[0] in {1205, 1213, 3572, 6235}:
+            return True
+    text = str(exc)
+    return any(code in text for code in ("1205", "1213", "3572", "6235", "NOWAIT"))
+
+
+@contextmanager
+def _archive_recovery_lock(space):
+    nowait = connection.vendor != "sqlite"
+    try:
+        with transaction.atomic():
+            try:
+                locked = (
+                    Space.objects.select_for_update(nowait=nowait)
+                    .filter(pk=space.pk, status=1, gmt_deleted__isnull=True)
+                    .first()
+                )
+            except OperationalError as exc:
+                if _lock_is_busy(exc):
+                    raise _ArchiveRecoveryLockBusy from exc
+                raise
+            yield locked
+    except _ArchiveRecoveryLockBusy:
+        yield None
+
+
+def _attempt_needs_recovery(attempt) -> bool:
+    return (
+        attempt.status == "failed"
+        or attempt.lease_until is None
+        or attempt.lease_until <= timezone.now()
+    )
+
+
+def claim_archive_attempt(space, operation_id: str) -> bool:
+    attempt = (
+        SpaceArchiveAttempt.objects.select_for_update()
+        .filter(space=space, operation_id=operation_id)
+        .first()
+    )
+    if attempt is None or attempt.status != "active":
+        return False
+    attempt.lease_until = timezone.now() + timedelta(minutes=5)
+    attempt.save(update_fields=["lease_until"])
+    return True
+
+
 def register_archive_attempt(space) -> str:
     operation_id = uuid4().hex
     SpaceArchiveAttempt.objects.create(
@@ -201,19 +256,19 @@ def has_unresolved_archive_attempts(space) -> bool:
     )
 
 
-def release_archive_attempt(space, operation_id: str) -> bool:
-    if not Space.objects.filter(
-        pk=space.pk, status=1, gmt_deleted__isnull=True
-    ).exists():
-        discard_archive_attempt(operation_id)
+def _release_under_space_lock(space, operation_id: str) -> bool:
+    attempt = SpaceArchiveAttempt.objects.filter(
+        space=space, operation_id=operation_id
+    ).first()
+    if attempt is None or not _attempt_needs_recovery(attempt):
         return False
-    for attempt in range(3):
+    for attempt_number in range(3):
         try:
             _agentlens_admission(
                 space, "unseal", method="POST", operation_id=operation_id
             )
         except SpaceArchiveBlocked:
-            if attempt == 2:
+            if attempt_number == 2:
                 logger.exception(
                     "Failed to release AgentLens admission seal %s for %s",
                     operation_id,
@@ -225,12 +280,14 @@ def release_archive_attempt(space, operation_id: str) -> bool:
     return False
 
 
-def reconcile_archive_attempts(space, *, exclude: str | None = None) -> None:
-    """Release failed or abandoned attempt seals when AgentLens is reachable."""
-    if not Space.objects.filter(
-        pk=space.pk, status=1, gmt_deleted__isnull=True
-    ).exists():
-        return
+def release_archive_attempt(space, operation_id: str) -> bool:
+    with _archive_recovery_lock(space) as locked:
+        if locked is None:
+            return False
+        return _release_under_space_lock(space, operation_id)
+
+
+def reconcile_archive_attempts_locked(space, *, exclude: str | None = None) -> None:
     attempts = (
         SpaceArchiveAttempt.objects.filter(space=space)
         .filter(
@@ -241,7 +298,21 @@ def reconcile_archive_attempts(space, *, exclude: str | None = None) -> None:
         .exclude(operation_id=exclude)
     )
     for operation_id in list(attempts.values_list("operation_id", flat=True)):
-        release_archive_attempt(space, operation_id)
+        _release_under_space_lock(space, operation_id)
+
+
+def reconcile_archive_attempts(space, *, exclude: str | None = None) -> None:
+    """Release failed or abandoned attempt seals when AgentLens is reachable.
+
+    Takes the same Space row lock as archive with NOWAIT so recovery defers
+    while archive holds its transaction open instead of releasing its seal.
+    """
+    if not SpaceArchiveAttempt.objects.filter(space=space).exists():
+        return
+    with _archive_recovery_lock(space) as locked:
+        if locked is None:
+            return
+        reconcile_archive_attempts_locked(space, exclude=exclude)
 
 def archive_space(space, *, now=None) -> int:
     """Archive the Space and revoke its credentials.

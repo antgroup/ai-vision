@@ -2544,7 +2544,8 @@
         "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED": "診断スケジュールを確認できませんでした。AgentLens が利用可能になってから再試行してください。",
         "SPACE_ARCHIVE_DISABLED": "このデプロイではスペースのアーカイブは無効です。",
         "SPACE_OUTSTANDING_DIAGNOSES": "このスペースをアーカイブする前に、待機中または実行中の診断を完了させるかキャンセルしてください。",
-        "SPACE_WRITE_IN_PROGRESS": "このスペースの診断リクエストがまだ処理中です。少し待ってから再試行してください。"
+        "SPACE_WRITE_IN_PROGRESS": "このスペースの診断リクエストがまだ処理中です。少し待ってから再試行してください。",
+        "SPACE_ARCHIVE_ATTEMPT_EXPIRED": "このアーカイブ試行は完了前に期限切れになりました。もう一度アーカイブしてください。"
       },
       "archiveAgentWork": "{{name}}: 有効なスケジュールジョブ {{schedules}} 件、待機中 {{queued}} 件、実行中 {{running}} 件の診断があります。",
       "archiveStatusUnavailable": "診断スケジュールを確認できませんでした。AgentLens が利用可能になってから再試行してください。",

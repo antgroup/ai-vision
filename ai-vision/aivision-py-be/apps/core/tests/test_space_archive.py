@@ -595,6 +595,18 @@ class SpaceArchiveTests(TestCase):
             ).exists()
         )
 
+    def test_claim_requires_the_attempt_still_to_be_active(self):
+        from apps.core.services.space_archive import (
+            claim_archive_attempt,
+            mark_archive_attempt_failed,
+            register_archive_attempt,
+        )
+
+        operation_id = register_archive_attempt(self.space)
+        self.assertTrue(claim_archive_attempt(self.space, operation_id))
+        mark_archive_attempt_failed(operation_id)
+        self.assertFalse(claim_archive_attempt(self.space, operation_id))
+
     def test_schedule_lookup_failure_blocks_archive(self):
         self.schedule_remote.stop()
         from apps.core.services.space_archive import SpaceArchiveBlocked

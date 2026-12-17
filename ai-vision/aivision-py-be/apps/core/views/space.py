@@ -39,12 +39,14 @@ from apps.core.services.operation_log_service import log_op, log_operation
 from apps.core.services.space_archive import (
     SpaceArchiveBlocked,
     archive_space,
+    claim_archive_attempt,
     diagnosis_archive_work,
     discard_archive_attempt,
     ensure_no_enabled_diagnosis_schedules,
     has_unresolved_archive_attempts,
     mark_archive_attempt_failed,
     reconcile_archive_attempts,
+    reconcile_archive_attempts_locked,
     register_archive_attempt,
     release_archive_attempt,
     seal_diagnosis_archive_work,
@@ -482,7 +484,11 @@ class SpaceArchiveView(APIView):
                     space=ctx.space, status=SpaceInvitation.STATUS_PENDING
                 ).exists():
                     raise SpaceArchiveBlocked("SPACE_PENDING_INVITATIONS")
-                reconcile_archive_attempts(ctx.space, exclude=operation_id)
+                if not claim_archive_attempt(ctx.space, operation_id):
+                    raise SpaceArchiveBlocked(
+                        "SPACE_ARCHIVE_ATTEMPT_EXPIRED", status=409
+                    )
+                reconcile_archive_attempts_locked(ctx.space, exclude=operation_id)
                 seal_attempted = True
                 seal_diagnosis_archive_work(ctx.space, operation_id)
                 sealed = True

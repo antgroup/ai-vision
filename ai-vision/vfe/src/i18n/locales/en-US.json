@@ -2565,7 +2565,8 @@
         "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED": "Could not check diagnosis schedules. Retry when AgentLens is available.",
         "SPACE_ARCHIVE_DISABLED": "Archiving is disabled in this deployment.",
         "SPACE_OUTSTANDING_DIAGNOSES": "Let the queued or running diagnoses finish, or cancel them, before archiving this Space.",
-        "SPACE_WRITE_IN_PROGRESS": "A diagnosis request for this Space is still in progress. Wait briefly and try again."
+        "SPACE_WRITE_IN_PROGRESS": "A diagnosis request for this Space is still in progress. Wait briefly and try again.",
+        "SPACE_ARCHIVE_ATTEMPT_EXPIRED": "This archive attempt expired before it could finish. Retry the archive."
       },
       "archiveAgentWork": "{{name}}: {{schedules}} active scheduled job(s), {{queued}} queued and {{running}} running diagnosis(es).",
       "archiveStatusUnavailable": "Could not check diagnosis schedules. Retry when AgentLens is available.",
