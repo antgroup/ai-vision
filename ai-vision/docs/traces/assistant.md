@@ -69,21 +69,66 @@ is optional for external analysis. The platform needs no global CLI or browser A
 
 ### Charts in answers
 
-Ask “Show the slowest traces on this page in a chart” or “Compare tool
-latency” in the relevant view. The [answer](../../vfe/src/components/traces/assistant/TraceAnswer.tsx)
-can plot up to five measured citations for duration or reported tokens.
-Move over a column, tap it or use the arrow keys. Select the record name
-below the plot to open the original evidence. A model answer can supply
-references from its sample. Chart values always come from the referenced
-records. A single measurement or an unsupported answer needs no ranking chart.
+The assistant calls the [visualization module](../../vfe/src/components/traces/assistant/visualization/index.ts)
+once per completed answer. The [recommendation function](../../vfe/src/components/traces/assistant/visualization/chartRecommendation.ts)
+uses the answer's original model connection to choose between AVA and local ranking rules.
+Both paths save a result for [AnswerChart](../../vfe/src/components/traces/assistant/visualization/charts/AnswerChart.tsx)
+to render. Fixed cost and time window plots reuse the renderer directly.
 
-AVA computes rankings and validates the [chart data](../../vfe/src/components/traces/assistant/plot.ts).
-The assistant selects a chart for the available evidence. It does not invoke
-AVA's model-driven `recommend()` or `visualize()`. A locally bundled
-[AntV G2 renderer](../../vfe/src/components/traces/assistant/renderPlot.ts)
-loads on demand. It receives numbers and positions only. React displays
-names, units, exact monetary strings and links. Model responses cannot
-inject chart code, arbitrary chart specifications or remote scripts.
+Ask “Show daily token usage” or “Do traces with more tokens take longer?”
+A supported model answer can include an analysis plan even when the text
+contains no citations. The assistant shows the text immediately and calls
+`ava.recommend()` once if the plan yields at least two points.
+Reopening a detail or switching models does not send the
+question again. Local answers and historical entries never request a model recommendation.
+
+The model identifies a dimension, a metric and optional call type or status
+filters. The [server](../../aivision-py-be/apps/core/services/trace_assistant.py)
+validates these selectors. The [browser](../../vfe/src/components/traces/assistant/visualization/analysisTable.ts)
+checks that the plan applies to the current scope and calculates the table
+from the exact sample of up to 100 rows submitted with the question.
+The coverage label counts contributing rows against the loaded snapshot.
+Sampling can bias totals and trends. Full-time-range queries use the separate
+aggregate workflow described below.
+
+| Dimension | Available measurements |
+| --- | --- |
+| Individual record | Duration, reported tokens, or complete token and duration pairs |
+| UTC start day or hour, model, status | Record count, errors among known statuses, mean or P95 duration, reported token sum for traces or sessions |
+
+Missing measurements and empty time buckets are omitted. Measured zeros
+are preserved. Nested spans can overlap, so token totals across spans are
+unavailable. Model names stay local during chart selection. Only opaque keys,
+status codes or UTC buckets identify rows in the table.
+
+With at least two result points, `ava.recommend()` may issue two additional
+requests through the same Space model's LLM trial API for selection and
+configuration. These calls are separate from the recorded question run.
+They use the question and structured table, with no additional history,
+excerpts or raw trace IDs. Credentials stay on the server.
+
+AVA selects the chart type and validates the configuration schema. The
+[client](../../vfe/src/components/traces/assistant/visualization/chartProjection.ts)
+compares the proposed data with the measured table, including row associations
+and repeated observations. For example, a distribution must preserve the raw
+sample, and a share needs an additive measure. A flat table cannot substantiate
+invented relationships between records.
+
+The [GPT-Vis renderer](../../vfe/src/components/traces/assistant/visualization/charts/ChartFrame.tsx)
+uses the verified AVA configuration with local labels and native tooltips.
+Charts use GPT-Vis's built-in `default` theme in light mode and `dark`
+in dark mode. Model styles, annotations and arbitrary extension fields
+cannot override the theme.
+Switching themes reuses the recommendation without a
+model request. Model groups have a numbered key below the chart. Screen
+readers can access values as a list. Evidence links open the cited records.
+
+When a table is missing or a recommendation fails validation, the model
+answer retains its text and evidence links without a chart. Neither citations
+nor keywords in a model question select a fallback chart.
+[Local analysis](../../vfe/src/components/traces/assistant/local.ts) independently
+ranks up to five measured records for duration or tokens. Switching modes
+leaves the source and presentation of each existing turn unchanged.
 
 ### Grouped calls and data coverage
 
@@ -209,9 +254,9 @@ When model call counts change, a waterfall starts with the previous total,
 adds the signed changes of up to five models and any net remainder, and
 checks the result against the current total. It describes call counts only.
 The
-[chart](../../vfe/src/components/traces/assistant/WindowChart.tsx) validates
-bar data through AVA's visualization schema and renders accessible values and
-SVG bars locally. These recommendations use measured changes and translated
+[chart](../../vfe/src/components/traces/assistant/visualization/charts/ComparisonBarChart.tsx) validates
+bar data through AVA's visualization schema and pairs GPT-Vis bars with
+accessible values. These recommendations use measured changes and translated
 prompts. No model, remote chart document or additional service is required.
 
 ### Model costs
@@ -234,8 +279,8 @@ the visible calls. A range request uses two independent metrics reads with
 These requests need the provider's full pricing evidence and can use complete
 snapshots. Ordinary range analysis still uses the cheaper numeric requests.
 AVA computes monetary coverage from counts. Only additive, complete USD
-totals can produce a decimal difference. The chart shows amounts in that
-case and coverage otherwise. The current model list prioritizes missing
+totals can produce a decimal difference. The chart uses the same display currency as the text for comparable amounts
+and shows coverage otherwise. The current model list prioritizes missing
 charges, then shows at most five models. The shared
 [cost summary](../../vfe/src/features/model-pricing/CostSummary.tsx) identifies
 reported amounts, estimates, known subtotals and subscription equivalents.
@@ -467,7 +512,13 @@ samples can include a skill and media index. For session follow-ups, it links
 only consecutive turn numbers actually present. For a follow-up on a single
 trace or call, it resolves a unique prior citation against the current rows.
 These fields are server-derived. The client cannot submit its own indexes.
-Success returns `{code: 0, message: "success", data: {answer, supported}}`.
+Success returns `{code: 0, message: "success", data: {answer, supported, analysis?}}`.
+The optional `analysis` contains only `dimension`, `metric` and optional
+`call_type` and `status` filters from the judge metric's `evidence.analysis`.
+The server omits it for unsupported answers or invalid plans. Raw metric
+evidence and execution details stay private. The browser computes both the
+measurements and the count of contributing rows. Only spans allow a
+`call_type` filter, and only traces and sessions allow grouped token sums.
 `supported` is the model's assessment of evidence sufficiency. The server checks
 numeric citations against submitted rows. It cannot verify the client's snapshot
 or the model's conclusions. Stopping the browser request may leave inference running.

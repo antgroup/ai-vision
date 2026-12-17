@@ -490,42 +490,50 @@ test("late tool errors and requested audio stay discoverable after five unrelate
   expect(fixture.unexpected).toEqual([])
 })
 
-test("typed questions chart measured citations, never model text, and open the selected call", async ({
+test("only local rankings chart citations when the model returns no analysis plan", async ({
   page,
 }, info) => {
   const { ask, panel, detail, connection, requests, fixture } =
-    await openAssistant(page, trace.spans, "999 seconds [4], [5], [999]. [4]")
+    await openAssistant(
+      page,
+      trace.spans,
+      "999 seconds [4], [5], [999]. [4] [3]"
+    )
   await ask("用图表对比工具调用耗时")
   const local = panel.getByTestId("ava-plot-column").first()
   await expect(local.locator("canvas")).toBeVisible()
-  await expect(local.getByRole("slider")).toHaveAttribute(
-    "aria-valuetext",
-    /\[4\].*github.search.*2/
-  )
+  await expect(local.getByRole("slider")).toHaveCount(0)
+  await expect(local.getByRole("listitem")).toHaveText([
+    /\[4\].*github.search.*2/,
+    /\[5\].*ordinary-tool.*100/,
+  ])
   expect(requests).toHaveLength(0)
   await panel.getByTestId("trace-assistant-model").selectOption(connection.uuid)
-  await ask("Compare tool latency in a chart")
-  const chart = panel.getByTestId("ava-plot-column").nth(1)
-  await expect(chart.locator("canvas")).toBeVisible()
-  const slider = chart.getByRole("slider")
-  await expect(slider).toHaveAttribute("aria-valuemax", "2")
-  await expect(slider).toHaveAttribute(
-    "aria-valuetext",
-    /\[4\].*github.search.*2/
+  await ask("哪次调用的 Token 用量最多？")
+  await expect(panel.getByTestId("trace-evidence").last()).toContainText(
+    "15 Token"
   )
-  await expect(chart).not.toContainText("999")
-  await slider.press("End")
-  await expect(slider).toHaveAttribute(
-    "aria-valuetext",
-    /\[5\].*ordinary-tool.*100/
-  )
-  await slider.press("Home")
+  await expect(panel.getByTestId("ava-plot-column")).toHaveCount(1)
+  await expect(panel.getByTestId("ava-recommended-chart")).toHaveCount(0)
+  await expect(local).not.toContainText("999")
   expect(requests).toHaveLength(1)
   await panel.screenshot({
     path: info.outputPath("citation-chart.png"),
     animations: "disabled",
   })
-  await chart.getByTestId("inspect-plot-point").click()
+  const canvas = local.locator("canvas")
+  const height = await canvas.evaluate((node) => node.clientHeight)
+  const initialTheme = await local.getAttribute("data-chart-theme")
+  await panel.getByTestId("trace-evidence").first().press("d")
+  await expect(local).toHaveAttribute(
+    "data-chart-theme",
+    initialTheme === "dark" ? "default" : "dark"
+  )
+  await expect(canvas).toBeVisible()
+  await expect
+    .poll(() => canvas.evaluate((node) => node.clientHeight))
+    .toBe(height)
+  await panel.getByTestId("trace-evidence").first().click()
   await expect(detail).toHaveAttribute(
     "data-guide-selected",
     trace.spans[3].span_id

@@ -92,7 +92,7 @@ test("full-window follow-ups keep the metric and switch the focused window or me
   assert.deepEqual(points(errors), [10, 25])
   assert.match(errors.text, /\+15 个百分点/)
   const previous = ask("上个时段呢？", errors)
-  assert.equal(previous.chart?.initial, 0)
+  assert.deepEqual(points(previous), [10, 25])
   assert.match(previous.text, /上一时段.*10%.*80.*8/)
   const why = ask("为什么上升了？", previous)
   assert.match(why.text, /30.*\+15 个百分点.*排查原因/)
@@ -149,10 +149,10 @@ test("verified hourly series use the right peak and never bridge missing buckets
   const { ask } = chat(await analyze())
   const trend = ask("按小时看调用趋势")
   assert.equal(trend.chart?.kind, "line")
-  assert.equal(trend.chart.initial, 1)
+  assert.match(trend.text, /110/)
   assert.deepEqual(points(trend), [60, 110, 70])
   const previous = ask("上个时段呢？", trend)
-  assert.equal(previous.chart?.initial, 2)
+  assert.match(previous.text, /65/)
   assert.deepEqual(points(previous), [45, 50, 65])
   const sparse = chat(
     await analyze((data) => {

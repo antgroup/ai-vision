@@ -48,7 +48,6 @@ import type {
 } from "@/components/traces-otel/types"
 import { cn } from "@/lib/utils"
 import { languageOptions } from "@/i18n/locales"
-import { formatDurationMs } from "@/components/traces-otel/format"
 import { nativeTraces, langfuseTraces, type EvidenceRow } from "./evidence"
 import {
   analyze,
@@ -67,20 +66,25 @@ import {
   usePanelState,
 } from "./observability/panel"
 import { TraceExcerpts } from "./TraceExcerpts"
-import { askModel, type Answer, type Excerpts } from "./answers"
+import {
+  askModel,
+  type Answer,
+  type AnswerTurn,
+  type Excerpts,
+} from "./answers"
 import { nativeSpans, langfuseSpans } from "./signals"
-import { topics, answerLocally } from "./local"
+import { topics, answerLocally, archiveLocalAnswer } from "./local"
 import { recordQuestion, useQuestionRuns } from "./runs"
 import { PeriodComparison, type PeriodRequest } from "./PeriodComparison"
 import { QuestionHistory } from "./QuestionHistory"
 import { LocalSuggestions } from "./LocalSuggestions"
-import { archivedMeasures } from "./insights"
 import { asksCost } from "./costIntent"
 import { AggregateComposer, type AggregateDraft } from "./AggregateComposer"
 import type { AggregateRequest } from "./AggregateChat"
 import type { AggregateReply } from "./aggregateTypes"
 import type { CostEvidence, CostSource } from "./costAnalysis"
 import { TraceAnswer } from "./TraceAnswer"
+import { useChartRecommendation } from "./visualization"
 
 const CostInsights = lazy(() => import("./CostInsights"))
 const WindowInsights = lazy(() => import("./WindowInsights"))
@@ -368,7 +372,7 @@ function Conversation({
   const inspecting = !!panel?.inspection
   const returnToChat = inspecting ? !browsing : browsing
   const [conversation, setConversation] = useState(createConversation)
-  const [answers, setAnswers] = useState<Answer[]>([])
+  const [answers, setAnswers] = useState<AnswerTurn[]>([])
   const [pending, setPending] = useState<Draft>()
   const [problem, setProblem] = useState<
     "modelFailure" | "analysisFailure" | null
@@ -423,11 +427,19 @@ function Conversation({
     ? available.find((m) => m.uuid === selected)
     : undefined
   useEffect(() => () => request.current?.abort(), [hidden])
+  const charts = useChartRecommendation(
+    spaceId,
+    hidden ? undefined : connection?.uuid
+  )
   useEffect(() => {
     const el = scroll.current
     if (!el) return
     const latest = answers.at(-1)
-    if (!pending && !problem && (latest?.breakdown || latest?.coverage)) {
+    if (
+      !pending &&
+      !problem &&
+      (latest?.breakdown || latest?.coverage || latest?.visualization.chart)
+    ) {
       // Long result sets should start at the question, even on a short drawer.
       const turn = el.querySelector('[role="log"]')?.lastElementChild
       if (turn) {
@@ -597,30 +609,16 @@ function Conversation({
         })
       }
       if (!signal.aborted) {
-        // Freeze the measured ranking before the source rows can change.
-        // Historical references are plain text. Never copy row names or IDs.
-        const ranking = answer.refs.flatMap((ref) => {
-          const row = rows[ref - 1]
-          if (!row || answer.model) return []
-          if (answer.topic === "tokens" && row.tokens !== null)
-            return [
-              "[" +
-                ref +
-                "] · " +
-                t("traceLabels.tokenCountValue", { count: row.tokens }),
-            ]
-          if (answer.topic === "latency" && row.durationMs !== null)
-            return ["[" + ref + "] · " + formatDurationMs(row.durationMs)]
-          return []
-        })
-        ranking.push(...archivedMeasures(answer, rows.length, t))
         const receipt = run.finish(
           answer.supported === false ? "insufficient" : "answered",
-          ranking.length
-            ? { ...answer, text: [answer.text, ...ranking].join("\n") }
-            : answer
+          connection ? answer : archiveLocalAnswer(answer, rows, t)
         )
-        setAnswers((prev) => [...prev, { ...answer, receipt }])
+        const turn = {
+          ...answer,
+          receipt,
+          visualization: charts.recommendForAnswer(answer, rows),
+        }
+        setAnswers((prev) => [...prev, turn])
       }
     } catch {
       if (!signal.aborted) {
@@ -673,6 +671,7 @@ function Conversation({
     )
   }
   function resetConversation() {
+    charts.cancel()
     setAnswers([])
     setConversation(createConversation())
     setExcerpts({})

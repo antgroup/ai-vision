@@ -65,6 +65,24 @@ export function convertUsdAmount(
   return { amount: multiplyDecimalStrings(amount, rate), currency, converted: true }
 }
 
+// Keep the converted decimal available for charts without parsing localized text.
+export function formatUsdAmount(
+  amount: string | null | undefined,
+  currency: DisplayCurrency,
+  language: string,
+  rates?: ExchangeRateStatus["rates"]
+) {
+  const converted = convertUsdAmount(amount, currency, rates)
+  return {
+    ...converted,
+    decimalAmount: converted.amount,
+    amount:
+      converted.amount === null
+        ? null
+        : formatDecimalAmount(converted.amount, converted.currency, language),
+  }
+}
+
 /** Localized grouping without Number conversion; positive tiny values stay positive. */
 export function formatDecimalAmount(value: string, currency: DisplayCurrency, language: string): string {
   const parsed = decimalParts(value)

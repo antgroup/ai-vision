@@ -1,5 +1,5 @@
 import {
-  formatDecimalAmount,
+  formatUsdAmount,
   multiplyDecimalStrings,
 } from "../../../features/model-pricing/currency.ts"
 import { pricingFailureReasons } from "../../../features/model-pricing/presentation.ts"
@@ -16,11 +16,11 @@ import {
 } from "./aggregateTypes.ts"
 import { asksCost } from "./costIntent.ts"
 import { costDelta, scaledCosts, type CostAnalysis } from "./costAnalysis.ts"
-import type { Datum } from "./plot.ts"
+import type { ChartDatum } from "./visualization"
 
 type Period = CostAnalysis["periods"][number]
 type Model = Period["models"][number]
-type Format = (amount: string) => { amount: string | null; currency: string }
+type Format = (amount: string) => ReturnType<typeof formatUsdAmount>
 
 const prior =
   /上(?:一|个|一个)?(?:期|时段|周期|时间段)|前一时段|前期|前の期間|前回|直前|\b(previous|last|prior|before)\b/i
@@ -137,13 +137,12 @@ function comparable(p: Period) {
   )
 }
 
-function chart(
+function buildCostChart(
   title: string,
-  rows: Datum[],
-  initial = 0
+  rows: ChartDatum[]
 ): AggregateReply["chart"] {
   if (rows.length >= 2 && rows.every((r) => Number.isFinite(r.value)))
-    return { kind: "column", title, rows, initial }
+    return { kind: "column", title, rows, showLabels: true }
 }
 
 export function answerCost(
@@ -152,29 +151,30 @@ export function answerCost(
   previous: AggregateReply | undefined,
   t: Translate,
   locale: string,
-  format: Format = (amount) => ({
-    amount: formatDecimalAmount(amount, "USD", locale),
-    currency: "USD",
-  })
+  format: Format = (amount) => formatUsdAmount(amount, "USD", locale)
 ): AggregateReply {
   const tr = (key: string, options?: Record<string, unknown>) =>
     t("traceAssistant.costQA." + key, options)
-  const money = (amount: string, currency = "USD") => {
-    if (currency !== "USD") return currency + " " + amount
-    const shown = format(amount)
-    return shown.amount === null
-      ? "USD " + amount
-      : shown.currency + " " + shown.amount
+  const costAmount = (amount: string, currency = "USD") => {
+    const shown = currency === "USD" ? format(amount) : null
+    return {
+      value: Number(shown?.decimalAmount ?? amount),
+      display:
+        shown && shown.amount !== null
+          ? shown.currency + " " + shown.amount
+          : currency + " " + amount,
+    }
   }
+  const money = (amount: string, currency = "USD") =>
+    costAmount(amount, currency).display
   const amountRow = (
     label: string,
     amount: string,
     i: number,
     currency = "USD"
-  ): Datum => ({
+  ): ChartDatum => ({
     label,
-    value: Number(amount),
-    display: money(amount, currency),
+    ...costAmount(amount, currency),
     tick: String(i + 1),
   })
   const { periods } = result
@@ -339,7 +339,7 @@ export function answerCost(
       // An example of missing coverage is not the subject of a total.
       if (topic === "gaps" && missing.length === 1)
         reply.model = first.label ?? undefined
-      reply.chart = chart(
+      reply.chart = buildCostChart(
         tr("gaps"),
         missing.map((m, i) => ({
           label: label(m),
@@ -355,15 +355,14 @@ export function answerCost(
       !model &&
       periods.every((p) => p.percent !== null && p.coverage.additive)
     ) {
-      reply.chart = chart(
+      reply.chart = buildCostChart(
         t("traceAssistant.cost.coverage"),
         periods.map((p, i) => ({
           label: periodsNames[i],
           tick: String(i + 1),
           value: p.percent!,
           display: percent(p.percent!),
-        })),
-        index
+        }))
       )
     }
     reply.text = sentences.join(" ")
@@ -389,14 +388,10 @@ export function answerCost(
       saved: money(saved, c.currency),
       percent,
     })
-    reply.chart = chart(
-      tr("estimate", { percent }),
-      [
-        amountRow(tr("before"), total, 0, c.currency),
-        amountRow(tr("after"), after, 1, c.currency),
-      ],
-      1
-    )
+    reply.chart = buildCostChart(tr("estimate", { percent }), [
+      amountRow(tr("before"), total, 0, c.currency),
+      amountRow(tr("after"), after, 1, c.currency),
+    ])
     return reply
   }
 
@@ -412,7 +407,7 @@ export function answerCost(
       amount: money(first.amount),
     })
     reply.model = first.label ?? undefined
-    reply.chart = chart(
+    reply.chart = buildCostChart(
       tr("models", { scope }),
       ranked.map((m, i) => amountRow(label(m), m.amount, i))
     )
@@ -433,10 +428,9 @@ export function answerCost(
     const amounts = periods.map(
       (p) => p.models.find((m) => m.label === driver.label)?.price?.total ?? "0"
     )
-    reply.chart = chart(
+    reply.chart = buildCostChart(
       tr("chart", { name: label(driver) }),
-      amounts.map((value, i) => amountRow(periodsNames[i], value, i)),
-      1
+      amounts.map((value, i) => amountRow(periodsNames[i], value, i))
     )
   } else {
     reply.text = tr("total", { scope, name, amount: money(total, c.currency) })
@@ -447,14 +441,10 @@ export function answerCost(
         : null
     if (compare && !delta) return refuse("incomplete")
     if (before?.total && after?.total && delta) {
-      reply.chart = chart(
-        tr("chart", { name }),
-        [
-          amountRow(periodsNames[0], before.total, 0),
-          amountRow(periodsNames[1], after.total, 1),
-        ],
-        index
-      )
+      reply.chart = buildCostChart(tr("chart", { name }), [
+        amountRow(periodsNames[0], before.total, 0),
+        amountRow(periodsNames[1], after.total, 1),
+      ])
       if (compare) {
         const { left, right } = scaledCosts(before.total, after.total)
         const diff = right > left ? right - left : left - right

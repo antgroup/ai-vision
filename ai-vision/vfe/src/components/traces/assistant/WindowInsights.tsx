@@ -16,8 +16,7 @@ import {
 } from "./AggregateChat"
 import type { AggregateReply } from "./aggregateTypes"
 import { answerWindow } from "./windowQuestions"
-import { AssistantPlot } from "./AssistantPlot"
-import { WindowChart } from "./WindowChart"
+import { AssistantChart, ComparisonBarChart } from "./visualization"
 
 type Props = AggregateRequest & {
   route: (question: string, context?: AggregateReply) => boolean
@@ -159,10 +158,9 @@ function Results({
       display: count(p.coverage.billableCalls),
     }))
     return (
-      <AssistantPlot
+      <AssistantChart
         title={t("traceAssistant.plots.drivers")}
         kind="waterfall"
-        initial={1}
         rows={[totals[0], ...changes, totals[1]]}
       />
     )
@@ -249,10 +247,9 @@ function Results({
                 )}
             </h3>
             {question.topic === "trend" ? (
-              <AssistantPlot
+              <AssistantChart
                 kind="line"
                 title={t("traceAssistant.plots.hourly")}
-                initial={question.peak}
                 rows={current.trend.map(({ time: start, value }) => ({
                   label:
                     formatDate.format(start) +
@@ -268,7 +265,7 @@ function Results({
             ) : (
               <>
                 {contribution()}
-                <WindowChart
+                <ComparisonBarChart
                   title={t("traceAssistant.window.chart." + topic)}
                   rows={rows}
                   formatValue={(v) => format(v) + (pct ? "%" : "")}

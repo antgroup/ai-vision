@@ -162,12 +162,11 @@ test("filtered full windows share two metrics reads across questions and preserv
   await expect(chart).toContainText(`1. ${model}`)
   await expect(chart).toContainText("2. small")
   await expect(values).toHaveText(["50", "96", "30", "24"])
+  await expect(chart.locator("canvas")).toBeVisible()
   const waterfall = panel.getByTestId("ava-plot-waterfall")
   await expect(waterfall.locator("canvas")).toBeVisible()
-  const slider = waterfall.getByRole("slider")
-  await expect(slider).toHaveAttribute("aria-valuetext", /vendor.*\+46/)
-  await slider.press("ArrowRight")
-  await expect(slider).toHaveAttribute("aria-valuetext", /small.*-6/)
+  await expect(waterfall).toContainText(/vendor.*\+46/)
+  await expect(waterfall).toContainText(/small.*-6/)
   await expect(panel.getByTestId("window-question-trend")).toHaveCount(0)
   expect(
     await result.evaluate((node) =>
@@ -323,7 +322,7 @@ test("typed full-window questions retain the metric and the model across turns",
   await expect(answer).toContainText(model)
   await ask("它增加了多少？")
   await expect(answer).toContainText("46")
-  await expect(latest.getByRole("slider")).toBeVisible()
+  await expect(latest.locator("canvas")).toBeVisible()
   await expect(field).toBeInViewport({ ratio: 0.99 })
   expect(await latest.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(
     true

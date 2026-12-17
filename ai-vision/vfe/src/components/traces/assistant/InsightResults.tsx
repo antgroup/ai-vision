@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next"
 import type { Answer } from "./answers"
-import { AssistantPlot } from "./AssistantPlot"
+import { AssistantChart } from "./visualization"
 import { formatDurationMs } from "../../traces-otel/format"
 import { groupMeasures, groupScore } from "./insights"
 
@@ -70,7 +70,7 @@ export function InsightResults({
   return (
     <>
       {plot && (
-        <AssistantPlot
+        <AssistantChart
           kind="column"
           rows={rows}
           title={t("traceAssistant.insights.ask." + sort, {
