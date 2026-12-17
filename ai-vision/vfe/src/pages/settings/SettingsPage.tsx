@@ -42,6 +42,23 @@ import {
 
 // ── Types ──
 
+interface ArchiveAgentWork {
+  agent_uuid: string
+  agent_name: string
+  active_schedules: number
+  queued: number
+  running: number
+}
+
+interface ArchiveStatus {
+  ready: boolean
+  check_failed: boolean
+  active_schedules: number
+  queued: number
+  running: number
+  agents: ArchiveAgentWork[]
+}
+
 interface SpaceSettings {
   id: string
   name: string
@@ -49,6 +66,7 @@ interface SpaceSettings {
   description: string | null
   billing_owner: string | null
   can_archive?: boolean
+  archive_status?: ArchiveStatus | null
   langfuse?: {
     project_id?: string
     project_name?: string
@@ -118,9 +136,11 @@ export default function SettingsPage() {
 function ArchiveSpaceCard({
   spaceId,
   name,
+  archiveStatus,
 }: {
   spaceId: string
   name: string
+  archiveStatus?: ArchiveStatus | null
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -150,6 +170,7 @@ function ArchiveSpaceCard({
         [
           "SPACE_PENDING_INVITATIONS",
           "SPACE_ACTIVE_DIAGNOSIS_SCHEDULES",
+          "SPACE_OUTSTANDING_DIAGNOSES",
           "SPACE_ARCHIVE_LIVE_DATASOURCE",
           "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED",
           "SPACE_ARCHIVE_DISABLED",
@@ -174,12 +195,31 @@ function ArchiveSpaceCard({
           <p className="mt-1 text-sm text-muted-foreground">
             {t("spaceSettings.page.archiveDescription")}
           </p>
+          {archiveStatus?.check_failed && (
+            <p className="mt-2 text-sm text-destructive">
+              {t("spaceSettings.page.archiveStatusUnavailable")}
+            </p>
+          )}
+          {archiveStatus?.agents?.map((agent) => (
+            <p key={agent.agent_uuid} className="mt-2 text-sm text-destructive">
+              {t("spaceSettings.page.archiveAgentWork", {
+                name: agent.agent_name,
+                schedules: agent.active_schedules,
+                queued: agent.queued,
+                running: agent.running,
+              })}
+            </p>
+          ))}
         </div>
         <Button
           variant="outline"
           className="text-destructive"
           onClick={() => setConfirmOpen(true)}
-          disabled={archiving}
+          disabled={
+            archiving ||
+            archiveStatus?.check_failed ||
+            (archiveStatus?.agents?.length ?? 0) > 0
+          }
         >
           {t("spaceSettings.page.archiveAction")}
         </Button>
@@ -680,6 +720,7 @@ function SpaceSettingsPage() {
           key={`archive-${spaceId}`}
           spaceId={spaceId}
           name={settings?.name || ""}
+          archiveStatus={settings?.archive_status}
         />
       )}
     </div>

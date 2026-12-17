@@ -2563,8 +2563,11 @@
         "SPACE_ACTIVE_DIAGNOSIS_SCHEDULES": "Disable the enabled scheduled diagnosis jobs in this Space before archiving.",
         "SPACE_ARCHIVE_LIVE_DATASOURCE": "Another active Space uses this Space's Langfuse READ key as an Agent type data source. Update or remove that dependency before archiving.",
         "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED": "Could not check diagnosis schedules. Retry when AgentLens is available.",
-        "SPACE_ARCHIVE_DISABLED": "Archiving is disabled in this deployment."
-      }
+        "SPACE_ARCHIVE_DISABLED": "Archiving is disabled in this deployment.",
+        "SPACE_OUTSTANDING_DIAGNOSES": "Let the queued or running diagnoses finish, or cancel them, before archiving this Space."
+      },
+      "archiveAgentWork": "{{name}}: {{schedules}} active scheduled job(s), {{queued}} queued and {{running}} running diagnosis(es).",
+      "archiveStatusUnavailable": "Could not check diagnosis schedules. Retry when AgentLens is available."
     },
     "keys": {
       "title": "API Keys",

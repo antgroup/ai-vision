@@ -39,6 +39,7 @@ from apps.core.services.operation_log_service import log_op, log_operation
 from apps.core.services.space_archive import (
     SpaceArchiveBlocked,
     archive_space,
+    diagnosis_archive_work,
     ensure_no_enabled_diagnosis_schedules,
 )
 from apps.core.services.space_observation_provisioning import PROVISION_FAILURE_MESSAGE
@@ -292,12 +293,12 @@ def _active_admin_count(space):
     ).count()
 
 
-def _error(error_key, *, status):
+def _error(error_key, *, status, data=None):
     return error_response(
         error_key,
         4000,
         status=status,
-        data={"error_key": error_key},
+        data={"error_key": error_key, **(data or {})},
     )
 
 
@@ -317,6 +318,33 @@ class SpaceSettingsView(APIView):
         api_key = ApiKey.objects.filter(
             space=ctx.space, gmt_deleted__isnull=True
         ).first()
+        can_archive = bool(
+            settings.AIVISION_SPACE_ARCHIVE_ENABLED
+            and ctx.space.type == 2
+            and ctx.space.owner_id == request.user.pk
+        )
+        archive_status = None
+        if can_archive:
+            try:
+                work = diagnosis_archive_work(ctx.space)
+                archive_status = {
+                    "ready": not (
+                        work["active_schedules"]
+                        or work["queued"]
+                        or work["running"]
+                    ),
+                    "check_failed": False,
+                    **work,
+                }
+            except SpaceArchiveBlocked:
+                archive_status = {
+                    "ready": False,
+                    "check_failed": True,
+                    "active_schedules": 0,
+                    "queued": 0,
+                    "running": 0,
+                    "agents": [],
+                }
         data = {
             "space_id": ctx.space.uuid,
             "name": ctx.space.name,
@@ -325,11 +353,8 @@ class SpaceSettingsView(APIView):
             "billing_owner": ctx.space.billing_owner,
             "role": ctx.membership.role,
             "permissions": sorted(ctx.permissions),
-            "can_archive": bool(
-                settings.AIVISION_SPACE_ARCHIVE_ENABLED
-                and ctx.space.type == 2
-                and ctx.space.owner_id == request.user.pk
-            ),
+            "can_archive": can_archive,
+            "archive_status": archive_status,
         }
         if ctx.space.type != 2:
             data["api_key"] = (
@@ -422,7 +447,7 @@ class SpaceArchiveView(APIView):
         try:
             ensure_no_enabled_diagnosis_schedules(ctx.space)
         except SpaceArchiveBlocked as exc:
-            return _error(exc.error_key, status=exc.status)
+            return _error(exc.error_key, status=exc.status, data=exc.details)
         try:
             with transaction.atomic():
                 ctx = lock_space_permission(
@@ -441,7 +466,7 @@ class SpaceArchiveView(APIView):
                 ensure_no_enabled_diagnosis_schedules(ctx.space)
                 archive_space(ctx.space)
         except SpaceArchiveBlocked as exc:
-            return _error(exc.error_key, status=exc.status)
+            return _error(exc.error_key, status=exc.status, data=exc.details)
         # The decorator resolves only active Spaces, and this Space is now
         # archived, so record the audit entry directly.
         log_operation(

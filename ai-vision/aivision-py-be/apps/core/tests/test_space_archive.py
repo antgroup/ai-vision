@@ -70,10 +70,15 @@ class SpaceArchiveTests(TestCase):
         self.gate_url = "/api/internal/ingest/space-state"
         self.schedule_remote = patch(
             "apps.core.services.diagnosis_quick_run.remote",
-            return_value={"items": []},
+            side_effect=self._agentlens,
         )
         self.schedule_remote.start()
         self.addCleanup(self.schedule_remote.stop)
+
+    def _agentlens(self, method, path, **kwargs):
+        if path == "tasks":
+            return {"items": [], "total": 0}
+        return {"items": []}
 
     def gate(self, credential, space_uuid, agent_uuid):
         return self.client.post(
@@ -88,6 +93,7 @@ class SpaceArchiveTests(TestCase):
             f"/api/v1/spaces/{self.space.uuid}/settings"
         )
         self.assertEqual(settings_response.json()["data"]["can_archive"], True)
+        self.assertTrue(settings_response.json()["data"]["archive_status"]["ready"])
         response = self.client.post(self.url, {}, format="json")
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(response.json()["code"], 0)
@@ -340,17 +346,22 @@ class SpaceArchiveTests(TestCase):
 
     def test_enabled_scheduled_diagnosis_blocks_archive(self):
         self.schedule_remote.stop()
+        def remote(method, path, **kwargs):
+            if path == "jobs":
+                return {
+                    "items": [
+                        {
+                            "uuid": "job-a",
+                            "status": "enabled",
+                            "trigger_type": "schedule",
+                        }
+                    ]
+                }
+            return {"items": [], "total": 0}
+
         with patch(
             "apps.core.services.diagnosis_quick_run.remote",
-            return_value={
-                "items": [
-                    {
-                        "uuid": "job-a",
-                        "status": "enabled",
-                        "trigger_type": "schedule",
-                    }
-                ]
-            },
+            side_effect=remote,
         ):
             self.client.force_authenticate(self.owner)
             response = self.client.post(self.url, {}, format="json")
@@ -361,6 +372,45 @@ class SpaceArchiveTests(TestCase):
         self.space.refresh_from_db()
         self.assertEqual(self.space.status, 1)
         self.schedule_remote.start()
+
+    def test_outstanding_diagnoses_block_archive_and_are_reported(self):
+        def remote(method, path, **kwargs):
+            if path == "jobs":
+                return {
+                    "items": [
+                        {
+                            "uuid": "job-a",
+                            "status": "disabled",
+                            "trigger_type": "manual",
+                        }
+                    ]
+                }
+            return {
+                "items": [],
+                "total": 2 if kwargs["params"]["status"] == "pending" else 0,
+            }
+
+        self.client.force_authenticate(self.owner)
+        with patch(
+            "apps.core.services.diagnosis_quick_run.remote",
+            side_effect=remote,
+        ):
+            settings_response = self.client.get(
+                f"/api/v1/spaces/{self.space.uuid}/settings"
+            )
+            status = settings_response.json()["data"]["archive_status"]
+            self.assertFalse(status["ready"])
+            self.assertEqual(status["queued"], 2)
+            self.assertEqual(status["agents"][0]["agent_name"], "Agent")
+            self.assertEqual(status["agents"][0]["queued"], 2)
+            response = self.client.post(self.url, {}, format="json")
+        self.assertEqual(response.status_code, 409, response.content)
+        self.assertEqual(
+            response.json()["message"], "SPACE_OUTSTANDING_DIAGNOSES"
+        )
+        self.assertEqual(response.json()["data"]["queued"], 2)
+        self.space.refresh_from_db()
+        self.assertEqual(self.space.status, 1)
 
     def test_schedule_lookup_failure_blocks_archive(self):
         self.schedule_remote.stop()
