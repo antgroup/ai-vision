@@ -264,3 +264,28 @@ func TestLogoutLastProfileRemovesShellBlockWithoutEnvFile(t *testing.T) {
 		t.Fatalf("logout created env.sh during cleanup: %v", err)
 	}
 }
+
+func TestLogoutHintsWhenShellStillSelectsRemovedProfile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell integration is unavailable on Windows")
+	}
+	setupLogoutProfiles(t)
+	t.Setenv(config.EnvProfile, "work")
+	if err := config.WriteEnvFile("work", config.Profile{
+		Endpoint:     "https://work.test",
+		SpaceID:      "space-work",
+		SpaceKey:     "sk-aiv-work-secret",
+		AgentProduct: "codex",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	commandErr, output := runAuthWithStdout(t, []string{"logout", "--profile", "work"})
+	if commandErr != nil {
+		t.Fatalf("logout active profile: %v", commandErr)
+	}
+	if !strings.Contains(output, `This shell still selects "work" via `+config.EnvProfile) ||
+		!strings.Contains(output, "unset "+config.EnvProfile) {
+		t.Fatalf("logout did not hint about the stale %s selection:\n%s", config.EnvProfile, output)
+	}
+}

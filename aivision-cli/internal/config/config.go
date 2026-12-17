@@ -495,7 +495,7 @@ func replaceBlock(content, block string) string {
 	i := strings.Index(content, shellBlockBegin)
 	j := strings.Index(content, shellBlockEnd)
 	if i >= 0 && j > i {
-		if block == "" && !strings.Contains(content[i:j], "\n"+shellSourceLine()+"\n") {
+		if block == "" && !shellBlockOwnedByCurrentConfig(content[i:j]) {
 			return content
 		}
 		rest := strings.TrimPrefix(content[j+len(shellBlockEnd):], "\n")
@@ -518,6 +518,67 @@ func replaceBlock(content, block string) string {
 		return block
 	}
 	return strings.TrimRight(content, "\n") + "\n\n" + block
+}
+
+// shellBlockOwnedByCurrentConfig reports whether the managed block sources the
+// current configuration's env.sh, including through an alias of its directory.
+func shellBlockOwnedByCurrentConfig(region string) bool {
+	path, ok := shellBlockEnvPath(region)
+	if !ok || filepath.Base(path) != filepath.Base(EnvFilePath()) {
+		return false
+	}
+	if filepath.Clean(filepath.Dir(path)) == filepath.Clean(Dir()) {
+		return true
+	}
+	blockDir, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		return false
+	}
+	currentDir, err := os.Stat(Dir())
+	if err != nil {
+		return false
+	}
+	return os.SameFile(blockDir, currentDir)
+}
+
+// shellBlockEnvPath extracts the env.sh path from a generated source line.
+func shellBlockEnvPath(region string) (string, bool) {
+	for _, line := range strings.Split(region, "\n") {
+		line = strings.TrimSpace(line)
+		for offset := 0; ; {
+			idx := strings.Index(line[offset:], "source ")
+			if idx < 0 {
+				break
+			}
+			start := offset + idx + len("source ")
+			if path, ok := unquoteShell(strings.TrimSpace(line[start:])); ok {
+				return path, true
+			}
+			offset = start
+		}
+	}
+	return "", false
+}
+
+// unquoteShell reverses shellQuote for a complete single-quoted argument.
+func unquoteShell(s string) (string, bool) {
+	if len(s) < 2 || s[0] != '\'' || s[len(s)-1] != '\'' {
+		return "", false
+	}
+	var b strings.Builder
+	for i := 1; i < len(s)-1; {
+		if s[i] != '\'' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		if !strings.HasPrefix(s[i:], `'\''`) {
+			return "", false
+		}
+		b.WriteByte('\'')
+		i += len(`'\''`)
+	}
+	return b.String(), true
 }
 
 // shellQuote wraps s in single quotes, escaping embedded single quotes.

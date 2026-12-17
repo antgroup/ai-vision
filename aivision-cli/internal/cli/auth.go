@@ -314,7 +314,7 @@ func authLogout(args []string) error {
 			return err
 		}
 		log.OK("Account session revoked and profile %q removed; installed Agent ingest credentials remain valid", name)
-		logActiveProfileAfterLogout(log)
+		logActiveProfileAfterLogout(log, name)
 		return nil
 	}
 	result, err := auth.Logout(name)
@@ -336,20 +336,33 @@ func authLogout(args []string) error {
 	if result.ShellRC != "" {
 		log.Info("Removed the managed source block from %s", result.ShellRC)
 	}
-	logActiveProfileAfterLogout(log)
+	logActiveProfileAfterLogout(log, result.Name)
 	return nil
 }
 
-func logActiveProfileAfterLogout(log *runner.Logger) {
+func logActiveProfileAfterLogout(log *runner.Logger, removed string) {
 	cfg, err := config.Load()
 	if err != nil {
 		return
 	}
-	if active := cfg.Active(); active != "" {
+	active := cfg.Active()
+	if active != "" {
 		log.Info("Active profile is now %q", active)
+	} else {
+		log.Info("No active profile remains; run: aiv auth login ... to configure one")
+	}
+	if runtime.GOOS == "windows" || removed == "" || os.Getenv(config.EnvProfile) != removed {
 		return
 	}
-	log.Info("No active profile remains; run: aiv auth login ... to configure one")
+	if active != "" {
+		if _, statErr := os.Stat(config.EnvFilePath()); statErr == nil {
+			log.Info("This shell still selects %q via %s; run `unset %s` or source %s to use %q", removed, config.EnvProfile, config.EnvProfile, config.EnvFilePath(), active)
+			return
+		}
+		log.Info("This shell still selects %q via %s; run `unset %s` to use %q", removed, config.EnvProfile, config.EnvProfile, active)
+		return
+	}
+	log.Info("This shell still selects %q via %s; run `unset %s` to clear the removed selection", removed, config.EnvProfile, config.EnvProfile)
 }
 
 // Refresh an existing shell export file. CLI commands resolve the profile on
