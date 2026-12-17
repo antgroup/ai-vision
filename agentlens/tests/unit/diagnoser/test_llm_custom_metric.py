@@ -426,16 +426,23 @@ def test_span_attribution_in_trial_and_frozen_execution(mode, role, path, answer
 
 @pytest.mark.parametrize("mode", ["trial", "frozen"])
 @pytest.mark.parametrize("role", ["user", "system"])
-def test_deep_span_json_only_fails_attribution(mode, role):
-    import sys
+def test_span_preprocessing_recursion_error_only_fails_attribution(mode, role):
+    from unittest.mock import patch
 
-    depth = sys.getrecursionlimit() + 100
-    span = {"name": "node", "ticket": "ABC", "attributes": {"extra": "[" * depth + "]" * depth}}
+    span = {"name": "node", "ticket": "ABC", "attributes": {"extra": "[]"}}
     trace = Trace("sample", "codex", [span])
     prompts = {"classification_user_prompt": "Classify {{trace_id}}"}
     prompts[f"classification_{role}_prompt"] = "Read {{spans[0].ticket}}"
-    calls, outcome = _run_attribution(trace, mode=mode, **prompts)
 
+    calls, outcome = _run_attribution(trace, mode=mode, **prompts)
+    assert len(calls) == 2
+    prompt = calls[1].args[0] if role == "user" else calls[1].kwargs["system_prompt"]
+    assert prompt.startswith("Read ABC")
+    assert outcome["status"] == "succeeded"
+
+    # JSON decoder recursion limits vary across Python versions.
+    with patch("agentlens.diagnoser.executors.llm.base.preprocess", side_effect=RecursionError):
+        calls, outcome = _run_attribution(trace, mode=mode, **prompts)
     assert len(calls) == 1
     assert outcome == {
         "status": "invalid_input",
