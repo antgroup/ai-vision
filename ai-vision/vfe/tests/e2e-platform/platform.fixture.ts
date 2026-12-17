@@ -7,7 +7,11 @@ import {
   type Request,
   type TestInfo,
 } from "@playwright/test"
-import { assertNativeExport } from "../platformAssertions"
+import {
+  assertNativeExport,
+  checkTraceListPolls,
+  type TraceListPoll,
+} from "../platformAssertions"
 import { test as base } from "./auth.fixture"
 export { uiText } from "../e2e/traceLabs.fixtures"
 
@@ -206,6 +210,7 @@ export const test = base.extend<{
   checkRealPlatform: [
     async ({ page, uiLocale, uiTheme }, use, testInfo) => {
       const errors: string[] = []
+      const listPolls: Promise<TraceListPoll>[] = []
       const stopObserving = observeNativeReads(page)
       page.on("pageerror", (error) =>
         errors.push(error.name + ": " + error.message)
@@ -213,11 +218,30 @@ export const test = base.extend<{
       page.on("response", (response) => {
         const url = new URL(response.url())
         if (
-          url.origin === new URL(page.url()).origin &&
-          url.pathname.startsWith("/api/") &&
-          response.status() >= 400
+          url.origin !== new URL(page.url()).origin ||
+          !url.pathname.startsWith("/api/")
         )
-          errors.push(`${response.status()} ${url.pathname}`)
+          return
+        const status = response.status()
+        const request = response.request()
+        if (
+          (status === 503 || (status === 200 && listPolls.length > 0)) &&
+          request.method() === "POST" &&
+          /^\/api\/v1\/spaces\/[^/]+\/signoz\/traces\/list$/.test(url.pathname)
+        ) {
+          const query = request.postDataJSON()
+          listPolls.push(
+            response
+              .json()
+              .catch(() => null)
+              .then((reply) => ({
+                path: url.pathname,
+                query,
+                status,
+                reply,
+              }))
+          )
+        } else if (status >= 400) errors.push(`${status} ${url.pathname}`)
       })
       await page.addInitScript(
         ({ uiLocale, uiTheme }) => {
@@ -233,7 +257,19 @@ export const test = base.extend<{
       expect(body.data?.user?.user_uuid).toBeTruthy()
       await use()
       try {
-        await settleNativeReads(page)
+        // A Session can open its Trace before the background list retries.
+        // Wait for the page's own retry rather than issuing a separate read.
+        await expect
+          .poll(
+            async () => {
+              await settleNativeReads(page)
+              const checks = checkTraceListPolls(await Promise.all(listPolls))
+              errors.push(...checks.errors)
+              return errors.length ? [] : checks.pending
+            },
+            { message: "Every preparing Trace list completed" }
+          )
+          .toEqual([])
       } finally {
         stopObserving()
       }

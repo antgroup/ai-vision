@@ -240,6 +240,10 @@ func (s *State) openPurgeParent() (*os.Root, error) {
 		_ = work.Close()
 		return nil, fmt.Errorf("state root %s is not a namespace directory", s.Root)
 	}
+	if err := ProtectDriverLocksFromPurge(info); err != nil {
+		_ = work.Close()
+		return nil, err
+	}
 	// Lstat also succeeds with another namespace's spelling on a
 	// case-insensitive filesystem. Registries and resource names retain case.
 	alternate := strings.ToLower(s.Namespace)

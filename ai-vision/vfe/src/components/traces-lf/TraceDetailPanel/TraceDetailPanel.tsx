@@ -1,3 +1,7 @@
+import {
+  TraceAssistant,
+  TraceAssistantButton,
+} from "@/components/traces/assistant/TraceAssistant"
 import { writeClipboardText } from "@/lib/clipboard"
 import { ReportedCost } from "@/features/model-pricing/ReportedCost"
 import {
@@ -72,6 +76,8 @@ import {
   type TraceIOFocus,
 } from "../shared/MetadataTree"
 import { formatJsonHighlighted } from "../shared/JsonDetailWidgets"
+import { DetailCloseButton } from "../shared/DetailCloseButton"
+import { langfuseContentAttributes } from "../shared/langfuseContentAttributes"
 import { deepParseJson, matchesObservationChainSearch } from "../shared/utils"
 import { TraceChainDiagram } from "./components/TraceChainDiagram"
 import { AgentGraphView } from "../graph"
@@ -126,36 +132,6 @@ function getTimeRange(values: number[]) {
     if (value > max) max = value
   }
   return { min, max }
-}
-
-function parseAttributeRecord(value: unknown): Record<string, unknown> {
-  let parsed = value
-  if (typeof value === "string" && value.length <= 4 * 1024 * 1024) {
-    const text = value.trimStart()
-    if (!text.startsWith("{")) return {}
-    try {
-      parsed = JSON.parse(text)
-    } catch {
-      return {}
-    }
-  }
-  return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-    ? (parsed as Record<string, unknown>)
-    : {}
-}
-
-function langfuseContentAttributes(record: { metadata?: unknown }) {
-  const metadata = parseAttributeRecord(record.metadata)
-  return {
-    ...metadata,
-    ...Object.fromEntries(
-      Object.entries(metadata)
-        .filter(([key]) => key.startsWith("attributes."))
-        .map(([key, value]) => [key.slice("attributes.".length), value])
-    ),
-    ...parseAttributeRecord(metadata.attributes),
-    ...parseAttributeRecord("attributes" in record && record.attributes),
-  }
 }
 
 function langfuseContentSearchAttributes(record: { metadata?: unknown }) {
@@ -251,6 +227,7 @@ export function TraceDetailPanel({
   )
   const [copied, setCopied] = useState(false)
   const [globalCollapsed, setGlobalCollapsed] = useState(false)
+  const [assistantOpen, setAssistantOpen] = useState<boolean | null>(null)
   const [searchTerm, setSearchTerm] = useState("")
   const [debouncedSearch, setDebouncedSearch] = useState("")
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -269,7 +246,11 @@ export function TraceDetailPanel({
     }
   }, [])
 
-  const { data: traceResp, isLoading } = useQuery({
+  const {
+    data: traceResp,
+    isLoading,
+    dataUpdatedAt,
+  } = useQuery({
     queryKey: [
       "traceDetail",
       spaceId,
@@ -412,7 +393,7 @@ export function TraceDetailPanel({
       return
     setViewMode("chain")
     setTab("preview")
-    setSelectedObsId(observationId ?? null)
+    showObservation(observationId ?? null)
   }
 
   function revealContent() {
@@ -422,12 +403,17 @@ export function TraceDetailPanel({
     setDebouncedSearch("")
     setViewMode("chain")
     setTab("preview")
-    setSelectedObsId(contentSelection.observationId)
+    showObservation(contentSelection.observationId)
+  }
+
+  function showObservation(id: string | null) {
+    setAssistantOpen((open) => (open === null ? null : false))
+    setSelectedObsId(id)
   }
 
   function selectObservation(id: string | null) {
     setContentLocation(null)
-    setSelectedObsId(id)
+    showObservation(id)
   }
 
   const handleDownload = async () => {
@@ -520,7 +506,7 @@ export function TraceDetailPanel({
           </div>
           <div className="ml-4 flex items-center gap-2">
             <Skeleton className="size-9 rounded-md" />
-            <Skeleton className="size-9 rounded-md" />
+            {showHeaderActions && <DetailCloseButton onClose={onClose} />}
           </div>
         </div>
         <div className="flex min-w-0 flex-1 overflow-hidden">
@@ -546,7 +532,12 @@ export function TraceDetailPanel({
   if (!trace) {
     const notFound = traceResp?.code === 3019
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-1">
+      <div className="relative flex h-full flex-col items-center justify-center gap-1">
+        {showHeaderActions && (
+          <div className="absolute top-4 right-4">
+            <DetailCloseButton onClose={onClose} />
+          </div>
+        )}
         <p className="text-sm text-muted-foreground">
           {notFound
             ? t("traceLabels.traceNotFound")
@@ -834,7 +825,7 @@ export function TraceDetailPanel({
         data-testid="langfuse-trace-header"
         className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b p-4"
       >
-        <div className="min-w-0 flex-1 basis-48">
+        <div className="min-w-0 flex-1 basis-48 max-lg:basis-full">
           <HoverCard openDelay={200} closeDelay={100}>
             <HoverCardTrigger asChild>
               <h3 className="cursor-default truncate text-base font-medium text-foreground">
@@ -884,7 +875,7 @@ export function TraceDetailPanel({
             />
           </div>
         </div>
-        <div className="flex max-w-full flex-wrap items-center gap-2">
+        <div className="ml-auto flex max-w-full flex-wrap items-center gap-2">
           {showLangfuseLink && langfuseProjectUrl && (
             <HeaderIconButton
               label={t("traceLabels.openTrace")}
@@ -897,6 +888,12 @@ export function TraceDetailPanel({
             >
               <ExternalLink className="size-4" />
             </HeaderIconButton>
+          )}
+          {showHeaderActions && !traceData && (
+            <TraceAssistantButton
+              open={!!assistantOpen}
+              onClick={() => setAssistantOpen((v) => !v)}
+            />
           )}
           {showHeaderActions ? (
             <>
@@ -939,15 +936,17 @@ export function TraceDetailPanel({
             resourceId={traceId}
             agentProduct={agentProduct}
             protocol="lf"
+            fromTimestamp={traceTimeRange?.from}
+            toTimestamp={traceTimeRange?.to}
           />
         </div>
       </div>
 
       {/* Main content: left Chain + right Preview/Process */}
-      <div className="flex min-w-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden max-lg:flex-col">
         {/* Left panel: Chain / Graph / Timeline — view-specific width */}
         <div
-          className="flex shrink-0 flex-col overflow-hidden bg-muted/30"
+          className={`flex shrink-0 flex-col overflow-hidden bg-muted/30 max-lg:h-2/5 max-lg:!w-full ${assistantOpen ? "max-lg:hidden" : ""}`}
           style={{ width: LEFT_WIDTH[viewMode] }}
         >
           {/* Row 1: label + view toggle */}
@@ -1079,13 +1078,27 @@ export function TraceDetailPanel({
             (Dima 2026061800116826795). */}
         <div
           className={
-            isFullscreen
-              ? "min-w-0 flex-1 overflow-hidden border-l"
-              : "shrink-0 overflow-hidden border-l"
+            isFullscreen || assistantOpen
+              ? "min-h-0 min-w-0 flex-1 overflow-hidden border-l max-lg:!w-full"
+              : "shrink-0 overflow-hidden border-l max-lg:min-h-0 max-lg:!w-full max-lg:flex-1"
           }
           style={isFullscreen ? undefined : { width: "60vw" }}
         >
-          {renderRightPanel()}
+          {assistantOpen !== null && !traceData && showHeaderActions && (
+            <TraceAssistant
+              hidden={!assistantOpen}
+              masked={desensitized}
+              preview={desensitized ? undefined : trace}
+              key={JSON.stringify([spaceId, traceId, agentUuid, agentProduct])}
+              snapshotKey={JSON.stringify([traceTimeRange, dataUpdatedAt])}
+              source="langfuseSpans"
+              items={observations}
+              spaceId={spaceId}
+              onClose={() => setAssistantOpen(false)}
+              onInspect={selectObservation}
+            />
+          )}
+          {!assistantOpen && renderRightPanel()}
         </div>
       </div>
     </div>

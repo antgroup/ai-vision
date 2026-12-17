@@ -30,6 +30,7 @@ import { ApiAuthRedirectError, ApiBusinessError } from "@/lib/api"
 import { getTask } from "@/components/diagnose/jobApi"
 import type { QuickInvalidatedScope } from "@/components/diagnose/TraceDiagnosisPanel"
 import { getDataset, listJobs } from "@/components/diagnose/diagnoseApi"
+import { formatDiagnosisTime } from "@/components/diagnose/qualityApi"
 import { formatTraceDuration } from "@/components/diagnose/job/jobFormModel"
 
 import { NativeDetailDrawer } from "@/components/traces-otel/DetailDrawer/NativeDetailDrawer"
@@ -43,12 +44,6 @@ import type {
   BadCaseResult,
   OverviewTraceEvidence,
 } from "@/components/diagnose/types"
-
-function toBackendTime(value: string): string {
-  const date = new Date(value)
-  const pad = (part: number) => String(part).padStart(2, "0")
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
-}
 
 function readDatasetTimeOffset(
   spec: Record<string, unknown> | null | undefined
@@ -411,8 +406,8 @@ export function BadCasePage() {
 
   const resolvedRange = useMemo(
     () => ({
-      start_time: toBackendTime(boardTimeWindow.from),
-      end_time: toBackendTime(boardTimeWindow.to),
+      start_time: formatDiagnosisTime(boardTimeWindow.from),
+      end_time: formatDiagnosisTime(boardTimeWindow.to),
     }),
     [boardTimeWindow]
   )
@@ -649,7 +644,7 @@ export function BadCasePage() {
           openFromList({
             kind: "trace",
             id: traceId,
-            timeRange: traceWindow,
+            timeRange: traceWindow ?? boardTimeWindow,
           })
         }}
       />
@@ -665,6 +660,9 @@ export function BadCasePage() {
           agentUuid={agentUuid || null}
           sourceSystem={"signoz"}
           traceId={rawTraceId}
+          focusSpanId={
+            rawDetail?.kind === "trace" ? (rawDetail.focusSpanId ?? null) : null
+          }
           traceTimeRange={rawDetail?.timeRange}
           sessionId={rawDetail?.kind === "session" ? rawDetail.id : null}
           sessionTimeRange={rawDetail?.timeRange}
@@ -673,8 +671,13 @@ export function BadCasePage() {
             rawDetail?.kind === "session" ? rawDetail.focusTraceId : null
           }
           onClose={() => closeCurrent(rawDetail?.navigationKey)}
-          onOpenTrace={(id) =>
-            openRelated({ kind: "trace", id, timeRange: rawDetail?.timeRange })
+          onOpenTrace={(id, spanId) =>
+            openRelated({
+              kind: "trace",
+              id,
+              timeRange: rawDetail?.timeRange,
+              focusSpanId: spanId ?? null,
+            })
           }
           onOpenSession={(id, focusTraceId) =>
             openRelated({

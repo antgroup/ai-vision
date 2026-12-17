@@ -116,10 +116,40 @@ AIVISION_NATIVE_TRACE_FUTURE_SKEW_SECONDS = env.int(
 AIVISION_NATIVE_TRACE_MAX_WINDOWS = env.int(
     "AIVISION_NATIVE_TRACE_MAX_WINDOWS", default=120
 )
+AIVISION_TELEMETRY_IMPORT_ENABLED = env.bool(
+    "AIVISION_TELEMETRY_IMPORT_ENABLED", default=False
+)
+AIVISION_TELEMETRY_IMPORT_WORKER_MODE = env(
+    "AIVISION_TELEMETRY_IMPORT_WORKER_MODE", default="embedded"
+)
+AIVISION_TELEMETRY_IMPORT_MAX_RUNNING = env.int(
+    "AIVISION_TELEMETRY_IMPORT_MAX_RUNNING", default=1
+)
+AIVISION_TELEMETRY_IMPORT_WAKE_FILE = env(
+    "AIVISION_TELEMETRY_IMPORT_WAKE_FILE", default=""
+)
+AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS = env.int(
+    "AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS", default=1
+)
+AIVISION_TELEMETRY_IMPORT_MAX_WINDOW_DAYS = env.int(
+    "AIVISION_TELEMETRY_IMPORT_MAX_WINDOW_DAYS", default=30
+)
+AIVISION_TELEMETRY_IMPORT_MAX_TRACES = env.int(
+    "AIVISION_TELEMETRY_IMPORT_MAX_TRACES", default=100000
+)
+AIVISION_TELEMETRY_IMPORT_WRITE_RATE_LIMIT_RPS = env.float(
+    "AIVISION_TELEMETRY_IMPORT_WRITE_RATE_LIMIT_RPS", default=2.0
+)
 AIVISION_NATIVE_TRACE_DELETE_ENABLED = env.bool(
     "AIVISION_NATIVE_TRACE_DELETE_ENABLED", default=False
 )
 AIVISION_TRACE_DELETION_EPOCH = env("AIVISION_TRACE_DELETION_EPOCH", default="")
+# Operator allowlist of hostnames, wildcard suffixes (*.example.internal), CIDRs,
+# or explicit plain-HTTP entries (http://...) permitted for outbound historical
+# telemetry import requests to private or loopback addresses.
+AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS = env.list(
+    "AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS", default=[]
+)
 # --- SigNoz integration bootstrap (`bootstrap_signoz_integration` command) ---
 # The local forge stack starts signoz UNREGISTERED; the backend bootstrap command
 # registers the root user (=> produces the single deployment org), mints an
@@ -318,6 +348,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "space_key": "1000/min",
         "external_api": "1000/min",
+        "ava_trace_write": "120/min",
         "local_register": "10/hour",
         "local_login": "10/min",
         "local_refresh": "30/min",

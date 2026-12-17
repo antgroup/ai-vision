@@ -449,15 +449,19 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(reads, 3)
         self.assertEqual(elapsed, 2)
 
-    def convergence_case(self, mutation):
+    def convergence_case(self, mutation=None, *, initial_pages=()):
         report = fixture()
         delegate = api_fixture(report)
+        responses = iter(initial_pages)
         reads = []
         clock = [0.0]
         def query(target, path, **kwargs):
             if path.endswith('/traces/list'):
                 page = kwargs['body']['page']
                 reads.append(page)
+                response = next(responses, None)
+                if response is not None:
+                    return response
                 if mutation == 'unauthorized' and len(reads) == 1:
                     return 401, {'code': 1}
                 if mutation == 'http_error' and len(reads) == 1:
@@ -487,6 +491,39 @@ class PlatformTests(unittest.TestCase):
              patch('platform_verify.time.sleep', side_effect=sleep):
             result = verify_platform(report, TARGET, query=query, poll_seconds=2)
         return result, reads, clock[0]
+
+    def test_native_preparation_retries_the_same_window_before_reading_both_pages(self):
+        details = {'from': 0, 'to': 3000, 'reason': 'preparing', 'query_id': 'e' * 64}
+        for pending in (details, {'from': 0, 'to': 3000, 'reason': 'preparation_not_found'}):
+            with self.subTest(reason=pending['reason']):
+                response = (503, {'code': 3039, 'message': 'private details', 'data': pending})
+                result, reads, elapsed = self.convergence_case(initial_pages=[response])
+                self.assertTrue(result['verified'], result['failures'])
+                self.assertEqual(reads, [1, 1, 2])
+                self.assertEqual(elapsed, 2)
+                attempts = result['pagination_reads']['native_traces']
+                self.assertEqual([p['pages'][0]['code'] for p in attempts], [3039, 0])
+                self.assertNotIn('private details', json.dumps(result))
+                self.assertNotIn('e' * 64, json.dumps(result))
+
+    def test_native_preparation_never_masks_errors_or_resets_the_deadline(self):
+        details = {'from': 0, 'to': 3000, 'reason': 'preparing', 'query_id': 'e' * 64}
+        pending = (503, {'code': 3039, 'data': details})
+        for pages, expected_reads, wait in (
+            ([(409, {'code': 3040, 'data': {'reason': 'capability_unavailable'}})], [1], 0),
+            ([(503, {'code': 3037, 'data': details})], [1], 0),
+            ([(503, {'code': 3039, 'data': {**details, 'reason': 'failed'}})], [1], 0),
+            ([(503, {'code': 3039, 'data': {**details, 'to': 3001}})], [1], 0),
+            ([(503, {'code': 3039, 'data': {**details, 'query_id': 'invalid'}})], [1], 0),
+            ([(503, {'code': 3039, 'data': {**details, 'data': []}})], [1], 0),
+            ([None, pending], [1, 2], 0),
+            ([pending, pending], [1, 1], 2),
+        ):
+            with self.subTest(pages=pages):
+                result, reads, elapsed = self.convergence_case(initial_pages=pages)
+                self.assertIn('platform.native.pagination', result['failures'])
+                self.assertEqual(reads, expected_reads)
+                self.assertEqual(elapsed, wait)
 
     def test_native_pagination_waits_only_for_a_valid_expected_subset(self):
         for mutation in ('subset', 'empty'):

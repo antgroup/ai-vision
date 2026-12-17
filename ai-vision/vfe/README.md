@@ -20,6 +20,14 @@ To use the components in your app, import them as follows:
 import { Button } from "@/components/ui/button"
 ```
 
+## Trace assistant
+
+The [Trace assistant design](../docs/traces/assistant.md) describes local AVA
+analysis, Space model questions, privacy controls and evidence navigation for
+SigNoz and Langfuse traces and sessions. Run `pnpm test:trace-evidence` for the adapters and
+analysis engine. The browser suites in `tests/e2e/traceAssistant*.spec.ts` use
+the AVA browser engine with fixture API responses.
+
 ## Trace Labs regression tests
 
 Run from `ai-vision/vfe` with the Node version in `../.nvmrc` and the locked

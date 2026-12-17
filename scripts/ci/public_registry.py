@@ -20,14 +20,10 @@ IMAGE_TYPES = ("application/vnd.oci.image.manifest.v1+json",
                "application/vnd.docker.distribution.manifest.v2+json")
 MANIFEST_TYPES = ", ".join((*INDEX_TYPES, *IMAGE_TYPES, "application/vnd.oci.artifact.manifest.v1+json"))
 LIMIT = 8 * 1024 * 1024
-SOURCE_SIGNOZ_FIXTURE = (
-    "ghcr.io/ob-labs/signoz-ob@sha256:"
-    "40a59a7dd2917c34d985d72dfc1e4f649603b0f7eaddf9709f6437ab2f8ddaaf"
-)
 
 
-def source_fixtures(manifest, *, use_data_backend=False):
-    """Select the precision fixture or the run's mirrored data backend."""
+def source_fixtures(manifest):
+    """Bind every public platform suite to the verified deployment image set."""
     if manifest.get("source_repository") != PUBLIC_REPOSITORY:
         raise ValueError("source fixtures require a public product candidate")
     images = manifest["images"]
@@ -35,10 +31,8 @@ def source_fixtures(manifest, *, use_data_backend=False):
     database = require_digest(manifest["databases"]["oceanbase"])
     if database.split("@", 1)[0] != "oceanbase/oceanbase-ce":
         raise ValueError("source fixtures require the official OceanBase CE image")
-    signoz = SOURCE_SIGNOZ_FIXTURE
-    if use_data_backend:
-        signoz = images["signoz-ob"]
-        validate_data_backend_mirror(manifest.get("data_backend_mirror"), signoz)
+    signoz = images["signoz-ob"]
+    validate_data_backend_mirror(manifest.get("data_backend_mirror"), signoz)
     return {"oceanbase": database, "signoz": signoz,
             "gateway": images["antcollector-gw"], "backend": images["aivision-be"],
             "agentlens": images["agentlens"], "frontend": images["aivision-fe"]}
@@ -214,8 +208,6 @@ def main():
     verify.add_argument("--manifest", type=Path, required=True)
     fixtures = commands.add_parser("source-fixtures")
     fixtures.add_argument("--manifest", type=Path, required=True)
-    fixtures.add_argument("--use-data-backend", action="store_true",
-                          help="select the candidate's verified data-backend mirror for native smoke")
     args = parser.parse_args()
     if args.command == "repositories":
         print(json.dumps(product_image_repositories(os.environ["GITHUB_REPOSITORY"])))
@@ -227,8 +219,7 @@ def main():
         verify_public_images(json.loads(args.manifest.read_text())["images"])
     else:
         manifest = json.loads(args.manifest.read_text())
-        print(json.dumps(source_fixtures(manifest, use_data_backend=args.use_data_backend),
-                         separators=(",", ":")))
+        print(json.dumps(source_fixtures(manifest), separators=(",", ":")))
 
 
 if __name__ == "__main__":

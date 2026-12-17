@@ -110,6 +110,20 @@ print("no match")
         self.assertEqual(result["coverage"]["knownTokens"], 2472)
         self.assertIsNone(result["usage"]["cost"]["total"])
 
+    def test_latency_coverage_counts_zero_and_excludes_missing_durations_after_filtering(self):
+        zero, ongoing = trace(1), trace(2, status=2)
+        zero["spans"][0]["end_time_unix_nano"] = zero["spans"][0]["start_time_unix_nano"]
+        del ongoing["spans"][0]["end_time_unix_nano"]
+        window = NativeTraceWindow([zero, ongoing, trace(3)], project_id="space")
+        metrics = window.metrics({"include_cost": "false"})
+        self.assertEqual(metrics["traceCount"], 3)
+        self.assertEqual(metrics["latencyMs"], {"count": 2, "mean": 50, "p95": 100})
+        params = {"filters": '[{"field":"status_code","op":"=","value":2}]'}
+        errors = window.metrics(params)
+        self.assertEqual(errors["traceCount"], window.list(params)["meta"]["totalItems"])
+        self.assertEqual(errors["traceCount"], 1)
+        self.assertEqual(errors["latencyMs"], {"count": 0, "mean": None, "p95": None})
+
     def test_bad_fields_operators_and_parameters_fail(self):
         for params in ({"fields": ["typo"]}, {"filters": [{"field": "status_code", "op": "unknown", "value": 2}]}, {"limti": 20}, {"page": 0}):
             with self.subTest(params=params), self.assertRaises(TraceQueryServiceError):

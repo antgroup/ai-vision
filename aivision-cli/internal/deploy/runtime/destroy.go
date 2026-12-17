@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/antgroup/ai-vision/aivision-cli/internal/state"
 	"os"
 	"path/filepath"
 	"sort"
@@ -27,6 +28,16 @@ type DestroyOpts struct {
 // state so a later cast comes back up fast. --purge additionally removes named
 // volumes (wiping the OceanBase datastore) and the state directory.
 func (a *App) Destroy(opts DestroyOpts) error {
+	unlock, err := state.AcquireDriverOwnershipLock(a.State.StateDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return a.destroyLocked(opts)
+}
+
+func (a *App) destroyLocked(opts DestroyOpts) error {
+
 	volumeNames, err := a.checkedDeploymentVolumes()
 	if err != nil {
 		return err

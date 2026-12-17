@@ -21,6 +21,7 @@ import (
 	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/components"
 	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/generate"
 	"github.com/antgroup/ai-vision/aivision-cli/internal/deploy/runtime"
+	"github.com/antgroup/ai-vision/aivision-cli/internal/state"
 )
 
 const pointerName = ".compose-cli.json"
@@ -37,13 +38,13 @@ const (
 // Go lifecycle independently checks physical resources before mutations.
 func Ownership(stateDir string) (Owner, error) {
 	legacy, composed := false, false
-	for _, name := range []string{"meta.json", "datastore-backend", ".compose-state.json", pointerName} {
+	for _, name := range []string{"meta.json", "datastore-backend", state.DeferredStateFile, ".compose-state.json", pointerName} {
 		_, err := os.Lstat(filepath.Join(stateDir, name))
 		if err != nil && !os.IsNotExist(err) {
 			return Unowned, fmt.Errorf("inspect deployment ownership: %w", err)
 		}
 		if err == nil {
-			if name == "meta.json" || name == "datastore-backend" {
+			if name == "meta.json" || name == "datastore-backend" || name == state.DeferredStateFile {
 				legacy = true
 			} else {
 				composed = true
@@ -461,28 +462,8 @@ func privateFile(path string) error {
 	return nil
 }
 
-// Canonicalize existing ancestors too, including macOS /var and /tmp aliases.
 func canonicalPath(path string) (string, error) {
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	resolved, err := filepath.EvalSymlinks(absolute)
-	if err == nil {
-		return resolved, nil
-	}
-	if !os.IsNotExist(err) {
-		return "", err
-	}
-	parent := filepath.Dir(absolute)
-	if parent == absolute {
-		return "", err
-	}
-	resolved, err = canonicalPath(parent)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(resolved, filepath.Base(absolute)), nil
+	return state.CanonicalDeploymentPath(path)
 }
 
 func shellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }

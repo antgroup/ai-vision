@@ -416,6 +416,28 @@
   }
 }
 
+/* Keep the divider outside the scrolling results, including for grouped lists. */
+.searchable-command {
+  @apply h-auto rounded-xl p-1;
+
+  [data-slot="command-input-wrapper"],
+  [data-slot="command-group"] {
+    @apply p-0;
+  }
+
+  [data-slot="input-group"] {
+    @apply bg-transparent;
+  }
+
+  &:has([data-slot="command-item"]) [data-slot="command-input-wrapper"] {
+    @apply mb-1.5 border-b pb-1;
+  }
+
+  [data-slot="command-item"] {
+    @apply cursor-pointer rounded-lg font-normal;
+  }
+}
+
 [data-slot="dropdown-menu-content"],
 [data-slot="dropdown-menu-sub-content"],
 [data-slot="hover-card-content"],
