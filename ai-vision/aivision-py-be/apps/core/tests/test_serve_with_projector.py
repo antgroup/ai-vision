@@ -9,8 +9,10 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
+from django.conf import settings
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase, override_settings
 
@@ -55,25 +57,26 @@ from pathlib import Path
 import subprocess
 import sys
 import time
-from types import SimpleNamespace
-
-from apps.core.management.commands import serve_with_projector as supervisor
+import django
+from django.conf import settings
 from django.core.management.base import CommandError
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "aivision_backend.settings")
+django.setup()
+from apps.core.management.commands import serve_with_projector as supervisor
 
 directory = Path(sys.argv[1])
 api_mode, projector_mode, catalog_mode, recovery_mode, admission, epoch, importing, importer_mode = sys.argv[2:]
-supervisor.settings = SimpleNamespace(
-    AIVISION_NATIVE_TRACE_DELETE_ENABLED=admission == 'on',
-    AIVISION_TRACE_DELETION_EPOCH=epoch,
-    AIVISION_TELEMETRY_IMPORT_ENABLED=importing == 'on',
-    AIVISION_TELEMETRY_IMPORT_WORKER_MODE='embedded',
-)
+settings.AIVISION_NATIVE_TRACE_DELETE_ENABLED = admission == 'on'
+settings.AIVISION_TRACE_DELETION_EPOCH = epoch
+settings.AIVISION_TELEMETRY_IMPORT_ENABLED = importing == 'on'
+settings.AIVISION_TELEMETRY_IMPORT_WORKER_MODE = 'embedded'
+settings.AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS = 1
 def wake_path():
     (directory / 'wake-polled').touch()
     return directory / 'wake'
 supervisor.resolve_wake_path = wake_path
 supervisor.IMPORTER_WAKE_POLL_SECONDS = 0.025
-supervisor.IMPORTER_CRASH_COOLDOWN_SECONDS = 1.5
 original_popen = subprocess.Popen
 importer_starts = 0
 def launch(argv):
@@ -112,6 +115,133 @@ except CommandError as exc:
     print(str(exc), flush=True)
     sys.exit(1)
 """
+
+
+@override_settings(
+    AIVISION_NATIVE_TRACE_DELETE_ENABLED=False,
+    AIVISION_TRACE_DELETION_EPOCH="",
+    AIVISION_TELEMETRY_IMPORT_ENABLED=True,
+    AIVISION_TELEMETRY_IMPORT_WORKER_MODE="embedded",
+    AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS=1,
+)
+class ImporterScheduleTests(SimpleTestCase):
+    def run_supervisor(self, times, outcomes, *, on_tick=None):
+        now = 0.0
+        times = iter(times)
+        exits = iter(outcomes)
+        starts = []
+        daemons = {}
+
+        def launch(argv):
+            child = Mock()
+            if "run_telemetry_imports" in argv:
+                starts.append(now)
+                child.poll.return_value = next(exits)
+            elif "sync_model_pricing" in argv:
+                child.poll.return_value = 0
+            else:
+                child.poll.return_value = None
+                daemons["api" if "gunicorn" in argv else "projector"] = child
+            return child
+
+        def sleep(_delay):
+            nonlocal now
+            tick = next(times, None)
+            if tick is None:
+                handlers[signal.SIGTERM](signal.SIGTERM, None)
+                return
+            now = tick
+            if on_tick is not None:
+                on_tick(now)
+            for child in daemons.values():
+                child.send_signal.assert_not_called()
+
+        handlers = {}
+
+        def register(signum, handler):
+            previous = handlers.get(signum, signal.SIG_DFL)
+            handlers[signum] = handler
+            return previous
+
+        clock = SimpleNamespace(monotonic=lambda: now, sleep=sleep)
+        command = serve_with_projector.Command()
+        with (
+            patch.object(serve_with_projector, "time", clock),
+            patch.object(serve_with_projector.subprocess, "Popen", side_effect=launch),
+            patch.object(serve_with_projector.signal, "signal", side_effect=register),
+            patch.object(
+                serve_with_projector, "resolve_wake_path", return_value="wake"
+            ) as wake,
+            patch.object(serve_with_projector, "_wake_mtime", return_value=123),
+            patch.object(command.stderr, "write") as stderr,
+        ):
+            command.handle(address="127.0.0.1:8123")
+        self.assertCountEqual(daemons, ["api", "projector"])
+        for child in daemons.values():
+            child.send_signal.assert_called_once_with(signal.SIGTERM)
+        return starts, wake, stderr
+
+    def test_importer_retries_repeated_crashes_after_cooldown_without_wake(self):
+        cooldown = serve_with_projector.IMPORTER_CRASH_COOLDOWN_SECONDS
+        second = 1 + cooldown
+        third = second + 1 + cooldown
+        starts, _, stderr = self.run_supervisor(
+            [1, second - 1, second, second + 1, third - 1, third, third + 1, third + 2],
+            [7, 7, 0],
+        )
+        self.assertEqual(starts, [0, second, third])
+        self.assertEqual(
+            [args.args[0] for args in stderr.call_args_list],
+            ["Telemetry import worker exited with status 7."] * 2,
+        )
+
+    def test_clean_idle_exit_schedules_repeated_retention_wakes(self):
+        interval = serve_with_projector.IMPORTER_RETENTION_WAKE_SECONDS
+        first_wake = 1 + interval
+        second_wake = first_wake + 1 + interval
+        starts, _, stderr = self.run_supervisor(
+            [
+                1,
+                2,
+                first_wake - 1,
+                first_wake,
+                first_wake + 1,
+                second_wake - 1,
+                second_wake,
+                second_wake + 1,
+                second_wake + 2,
+            ],
+            [0, 0, 0],
+        )
+        self.assertEqual(starts, [0, first_wake, second_wake])
+        stderr.assert_not_called()
+
+    def test_unsupported_topology_never_polls_or_starts_importer(self):
+        for topology in (
+            {"AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS": 2},
+            {"AIVISION_TELEMETRY_IMPORT_WORKER_MODE": "external"},
+        ):
+            with self.subTest(**topology), self.settings(**topology):
+                starts, wake, _ = self.run_supervisor(
+                    [1, serve_with_projector.IMPORTER_RETENTION_WAKE_SECONDS + 1], []
+                )
+                self.assertEqual(starts, [])
+                wake.assert_not_called()
+
+    def test_topology_is_rechecked_before_crash_restart(self):
+        cooldown = serve_with_projector.IMPORTER_CRASH_COOLDOWN_SECONDS
+        restart = 1 + cooldown
+
+        def on_tick(now):
+            if now == restart:
+                settings.AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS = 2
+            elif now == restart + 2:
+                settings.AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS = 1
+
+        starts, _, _ = self.run_supervisor(
+            [1, restart, restart + 1, restart + 2, restart + 3], [7, 0], on_tick=on_tick
+        )
+        self.assertEqual(starts, [0, restart + 2])
 
 
 @override_settings(
@@ -239,23 +369,6 @@ class SupervisorLifecycleTests(SimpleTestCase):
         )
         self.assertIn(
             signal.SIGTERM, [event.get("signal") for event in self.events("importer")]
-        )
-        self.assert_children_reaped()
-
-    def test_importer_crash_cools_down_without_restarting_api(self):
-        self.launch(importing="on", importer="fail")
-        self.await_children("api", "projector", "importer")
-        (self.directory / "wake").touch()
-        time.sleep(0.75)
-        self.assertEqual(len(self.events("importer")), 1)
-        self.assertIsNone(self.process.poll())
-        self.await_importer_restart()
-        self.process.send_signal(signal.SIGTERM)
-        output, _ = self.process.communicate(timeout=5)
-        self.assertEqual(self.process.returncode, 0, output)
-        self.assertIn("Telemetry import worker exited with status 7.", output)
-        self.assertEqual(
-            sum(event["event"] == "started" for event in self.events("api")), 1
         )
         self.assert_children_reaped()
 

@@ -11,6 +11,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.core.telemetry_import.wake import resolve_wake_path
+from apps.core.telemetry_import.worker import worker_topology_supported
 
 # Gunicorn gets its full 45-second graceful timeout, with time left to reap
 # children before the container's 60-second termination grace expires.
@@ -18,6 +19,7 @@ SHUTDOWN_TIMEOUT_SECONDS = 50
 CATALOG_BOOTSTRAP_TIMEOUT_SECONDS = 60
 IMPORTER_WAKE_POLL_SECONDS = 1.0
 IMPORTER_CRASH_COOLDOWN_SECONDS = 30.0
+IMPORTER_RETENTION_WAKE_SECONDS = 3600.0
 
 
 def _wake_mtime(path):
@@ -103,13 +105,12 @@ class Command(BaseCommand):
                     self.stderr.write(
                         "Bundled models.dev catalog import could not start."
                     )
-                if (
-                    settings.AIVISION_TELEMETRY_IMPORT_ENABLED
-                    and settings.AIVISION_TELEMETRY_IMPORT_WORKER_MODE == "embedded"
-                ):
+                if worker_topology_supported():
                     wake_path = resolve_wake_path()
                     last_mtime = _wake_mtime(wake_path)
-                    next_poll = time.monotonic() + IMPORTER_WAKE_POLL_SECONDS
+                    now = time.monotonic()
+                    next_poll = now + IMPORTER_WAKE_POLL_SECONDS
+                    next_retention_at = now + IMPORTER_RETENTION_WAKE_SECONDS
                     restart_after = 0
                     import_requested = True
             while shutdown_signal is None:
@@ -136,6 +137,9 @@ class Command(BaseCommand):
                                 f"Telemetry import worker exited with status {status}."
                             )
                             restart_after = now + IMPORTER_CRASH_COOLDOWN_SECONDS
+                            import_requested = True
+                        else:
+                            next_retention_at = now + IMPORTER_RETENTION_WAKE_SECONDS
                     if now >= next_poll:
                         next_poll = now + IMPORTER_WAKE_POLL_SECONDS
                         if (mtime := _wake_mtime(wake_path)) is not None and (
@@ -143,11 +147,14 @@ class Command(BaseCommand):
                         ):
                             import_requested = True
                         last_mtime = mtime
+                    if importer is None and now >= next_retention_at:
+                        import_requested = True
                     if (
                         shutdown_signal is None
                         and import_requested
                         and importer is None
                         and now >= restart_after
+                        and worker_topology_supported()
                     ):
                         try:
                             importer = subprocess.Popen(

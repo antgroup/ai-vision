@@ -6,11 +6,13 @@ import threading
 import time
 from contextlib import suppress
 
-from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import Error, close_old_connections
 
-from apps.core.telemetry_import.worker import TelemetryImportWorker
+from apps.core.telemetry_import.worker import (
+    TelemetryImportWorker,
+    worker_topology_supported,
+)
 
 
 class Command(BaseCommand):
@@ -33,7 +35,7 @@ class Command(BaseCommand):
             and interval > 0
         ):
             raise CommandError("Invalid telemetry import idle exit or poll interval")
-        if not settings.AIVISION_TELEMETRY_IMPORT_ENABLED:
+        if not worker_topology_supported():
             return
 
         stopped = threading.Event()
@@ -44,7 +46,7 @@ class Command(BaseCommand):
         try:
             worker = TelemetryImportWorker(stopped=stopped)
             idle_since = time.monotonic()
-            while not stopped.is_set():
+            while not stopped.is_set() and worker_topology_supported():
                 try:
                     close_old_connections()
                     worked = worker.run_once()

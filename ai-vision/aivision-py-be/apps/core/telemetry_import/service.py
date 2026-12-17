@@ -104,6 +104,13 @@ def from_contract_delivery_state(contract_state: str, *, fetched: bool = False) 
     return contract_state
 
 
+def has_dispatch_evidence(trace):
+    """Identify pending rows whose delivery may already have started."""
+    return trace.attempts > 0 or any(
+        part.get("state", "ready") != "ready" for part in trace.part_manifest
+    )
+
+
 class ImportJobError(Exception):
     def __init__(self, error_key, status=400, *, blockers=None):
         super().__init__(error_key)
@@ -530,13 +537,21 @@ def _transition_job(space, user, job_uuid, action):
     elif action == "cancel":
         _require_state(job, (*IDLE_CANCEL_STATES, State.RUNNING, State.PAUSING))
         if job.state in IDLE_CANCEL_STATES:
-            if job.state == State.PAUSED:
-                # Earlier parts may have been acknowledged before the pause.
-                job.traces.filter(delivery_state=Delivery.PENDING_DISPATCH).update(
-                    delivery_state=Delivery.DELIVERY_UNCERTAIN,
-                    error_category="cancelled_partial_dispatch",
-                    gmt_modified=timezone.now(),
-                )
+            if job.state in (State.PAUSED, State.QUEUED):
+                pending = job.traces.filter(
+                    delivery_state=Delivery.PENDING_DISPATCH
+                ).only("attempts", "part_manifest")
+                for trace in pending.iterator():
+                    if has_dispatch_evidence(trace):
+                        trace.delivery_state = Delivery.DELIVERY_UNCERTAIN
+                        trace.error_category = "cancelled_partial_dispatch"
+                        trace.save(
+                            update_fields=[
+                                "delivery_state",
+                                "error_category",
+                                "gmt_modified",
+                            ]
+                        )
             job.state = State.CANCELLED
             job.finished_at = timezone.now()
             erase_job_credentials(job)

@@ -2,8 +2,10 @@
 
 import hashlib
 import logging
+import time
 from collections import ChainMap, Counter, deque
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import timedelta
 from threading import Event
 from uuid import uuid4
@@ -20,6 +22,7 @@ from apps.core.models import (
     TelemetryImportJob,
     TelemetryImportStage,
     TelemetryImportTrace,
+    TraceDeletionCommand,
 )
 from apps.core.trace_query.types import TraceQueryServiceError
 
@@ -43,13 +46,33 @@ from .contracts import (
 )
 from .credentials import JobCredentialsError, decrypt_job_credentials
 from .id_mapping import ID_SCHEME_V1, TelemetryIdMapper
+from .journal import (
+    DjangoJournalStore,
+    has_execution_evidence,
+    persist_closed_report,
+    report_metadata,
+)
 from .preflight import target_error
+from .reconciler import (
+    _NON_RETRYABLE_MISMATCH_CATEGORIES,
+    _PERMANENT_UNCERTAIN_GAPS,
+    DEFAULT_CAPACITY_BACKOFF_BASE_SECONDS,
+    DEFAULT_INITIAL_POLL_DELAY_SECONDS,
+    DEFAULT_MAX_POLL_DELAY_SECONDS,
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_MISMATCH_CIRCUIT_BREAKER_THRESHOLD,
+    DEFAULT_SETTLING_TIMEOUT_SECONDS,
+    DeliveryReconciler,
+    TraceDeliveryState,
+)
 from .registry import get_default_registry
+from .report import JournalExpiredError, build_compact_report
 from .service import (
     FAILED_OUTCOMES,
     RETRYABLE_OUTCOMES,
     TERMINAL_STATES,
     from_contract_delivery_state,
+    has_dispatch_evidence,
     reset_retryable_traces_on_claim,
     to_contract_delivery_state,
 )
@@ -73,13 +96,26 @@ MIN_STAGE_SIZE = timedelta(minutes=15)
 STAGE_TRACE_LIMIT = 1000
 JOURNAL_CHUNK_SIZE = 250
 DISCOVERY_SUMMARY_PAGES = 4
-MAX_RECEIPT_ATTEMPTS = 3
-MISMATCH_LIMIT = 5
+MAX_RECEIPT_ATTEMPTS = 1 + DEFAULT_MAX_RETRIES
+MISMATCH_LIMIT = DEFAULT_MISMATCH_CIRCUIT_BREAKER_THRESHOLD
 ACTIVE_STATES = (State.RUNNING, State.PAUSING, State.CANCELLING)
 RECONCILABLE = (Delivery.ACCEPTED_UNVERIFIED, Delivery.DELIVERY_UNCERTAIN)
 SUCCESS = (Delivery.VERIFIED, Delivery.ALREADY_PRESENT)
 FETCHABLE = (Delivery.DISCOVERED, Delivery.PENDING_DISPATCH)
 CLAIM_LOCK = "telemetry_import_worker"
+NON_RETRYABLE_MISMATCHES = _NON_RETRYABLE_MISMATCH_CATEGORIES | {
+    "root_mismatch",
+    "session_mismatch",
+    "usage_mismatch",
+    "value_mismatch",
+    "value_mismatch_with_job_key",
+    "invalid_stored_trace",
+}
+PERMANENT_READBACK_GAPS = _PERMANENT_UNCERTAIN_GAPS | {
+    "query_byte_budget_exceeded",
+    "missing_ingest_key_id",
+    "missing_span_scope",
+}
 
 
 class LeaseLost(Exception):
@@ -122,8 +158,18 @@ class PendingVerifier:
         return VerificationResult(to_contract_delivery_state(Delivery.PENDING_DISPATCH))
 
 
+def worker_topology_supported() -> bool:
+    return (
+        settings.AIVISION_TELEMETRY_IMPORT_ENABLED
+        and settings.AIVISION_TELEMETRY_IMPORT_WORKER_MODE == "embedded"
+        and settings.AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS == 1
+    )
+
+
 @transaction.atomic
 def _claim(now):
+    if not worker_topology_supported():
+        return None
     # A platform singleton serializes claims even when the active-job query is
     # empty. The write also takes a lock on backends without SELECT FOR UPDATE.
     PlatformConfig.objects.filter(platform_code=CLAIM_LOCK).update(status=F("status"))
@@ -140,7 +186,7 @@ def _claim(now):
         .order_by("pk")
         .first()
     )
-    if job is None:
+    if job is None or not worker_topology_supported():
         return None
     fields = [
         "state",
@@ -172,10 +218,50 @@ def _claim(now):
 
 
 def claim_job(now=timezone.now):
+    if not worker_topology_supported():
+        return None
     PlatformConfig.objects.get_or_create(
         platform_code=CLAIM_LOCK, defaults={"platform_name": "Telemetry import worker"}
     )
     return _claim(now)
+
+
+def _has_compact_report(job):
+    snapshot = job.report_summary.get("compact_report")
+    return isinstance(snapshot, dict) and snapshot.get("job_uuid") == job.uuid
+
+
+def _persist_retention_report(job_id):
+    try:
+        try:
+            persist_closed_report(job_id)
+        except JournalExpiredError:
+            # Public reads expire after 30 days. A missed snapshot can still
+            # be built from the intact journal before retention deletes it.
+            closed = TelemetryImportJob.objects.filter(
+                pk=job_id, state=State.CLOSED, journal_pruned_at__isnull=True
+            )
+            job = closed.select_related("space", "target_agent").first()
+            if job is None or _has_compact_report(job):
+                return
+            snapshot = build_compact_report(
+                report_metadata(job), DjangoJournalStore(job)
+            )
+            with transaction.atomic():
+                current = closed.select_for_update().first()
+                if current is not None and not _has_compact_report(current):
+                    closed.update(
+                        report_summary={
+                            **current.report_summary,
+                            "compact_report": snapshot,
+                        }
+                    )
+    except Exception as exc:
+        logger.warning(
+            "Telemetry import job %s report snapshot failed (%s)",
+            job_id,
+            type(exc).__name__,
+        )
 
 
 def sweep_retention(now):
@@ -184,25 +270,46 @@ def sweep_retention(now):
         state__in=TERMINAL_STATES, finished_at__lte=now - timedelta(days=7)
     )
     ids = list(old.order_by("pk").values_list("pk", flat=True)[:JOURNAL_CHUNK_SIZE])
-    closed = old.filter(pk__in=ids).update(
-        state=State.CLOSED,
-        credentials_ciphertext="",
-        closed_at=now,
-        gmt_modified=now,
-    )
-    with transaction.atomic():
-        job = (
-            TelemetryImportJob.objects.select_for_update()
-            .filter(
+    closed = False
+    for job_id in ids:
+        with transaction.atomic():
+            eligible = old.filter(pk=job_id)
+            job = eligible.select_for_update().first()
+            if job is None:
+                continue
+            executed = job.state != State.CANCELLED or has_execution_evidence(job)
+            summary = job.report_summary
+            if executed:
+                summary = {**summary, "execution_outcome": job.state}
+            eligible.update(
                 state=State.CLOSED,
-                closed_at__lte=now - timedelta(days=30),
-                journal_pruned_at__isnull=True,
+                closed_at=now,
+                credentials_ciphertext="",
+                report_summary=summary,
+                gmt_modified=now,
             )
-            .order_by("pk")
-            .first()
-        )
-        if job is None:
-            return bool(closed)
+            closed = True
+            if executed:
+                transaction.on_commit(
+                    lambda job_id=job_id: _persist_retention_report(job_id)
+                )
+
+    expired = TelemetryImportJob.objects.filter(
+        state=State.CLOSED,
+        closed_at__lte=now - timedelta(days=30),
+        journal_pruned_at__isnull=True,
+    )
+    job = expired.order_by("pk").first()
+    if job is None:
+        return closed
+    if not _has_compact_report(job) and has_execution_evidence(job):
+        _persist_retention_report(job.pk)
+    with transaction.atomic():
+        job = expired.select_for_update().filter(pk=job.pk).first()
+        if job is None or (
+            not _has_compact_report(job) and has_execution_evidence(job)
+        ):
+            return closed
         ids = list(
             job.traces.order_by("pk").values_list("pk", flat=True)[:JOURNAL_CHUNK_SIZE]
         )
@@ -250,19 +357,51 @@ def _previous_bounds(trace):
     return None
 
 
-def _retryable_parts(trace, result):
-    if result.evidence_gap:
-        return set()
-    if result.retryable_part_indices:
-        return set(result.retryable_part_indices) & {
-            part["index"] for part in trace.part_manifest
-        }
-    retry_ids = set(result.missing_span_ids) | set(result.stale_span_ids)
-    return {
-        part["index"]
-        for part in trace.part_manifest
-        if retry_ids.intersection(part["span_ids"])
+def _non_retryable_mismatch(result):
+    return (
+        result.evidence_gap
+        or result.unexpected_span_ids
+        or result.error_category in NON_RETRYABLE_MISMATCHES
+    )
+
+
+def _trace_delivery(trace):
+    parts = trace.part_manifest
+    metadata = parts[0] if parts else {}
+    accepted = {
+        part["index"] for part in parts if _part_state(part) in ("accepted", "observed")
     }
+    batch_reason = metadata.get("batch_reason")
+    if batch_reason is None:
+        # Older journals kept the write outcome on the trace itself.
+        if trace.error_category == "interrupted_dispatch":
+            batch_reason = "interrupted_send"
+        elif trace.error_category in ("partial_acceptance", "write_timeout"):
+            batch_reason = trace.error_category
+        elif trace.delivery_state == Delivery.ACCEPTED_UNVERIFIED:
+            batch_reason = "clean_accept"
+    dispatched = {part["index"] for part in parts if _part_state(part) != "ready"}
+    delivery = TraceDeliveryState(
+        source_trace_id=trace.source_trace_id,
+        mapped_trace_id=trace.mapped_trace_id,
+        expectation=VerificationExpectation.from_dict(trace.verification_expectation),
+        part_span_ids=tuple(tuple(part["span_ids"]) for part in parts),
+        delivery_state=to_contract_delivery_state(trace.delivery_state),
+        batch_reason=batch_reason,
+        ever_clean_accepted=metadata.get(
+            "ever_clean_accepted", bool(parts) and len(accepted) == len(parts)
+        ),
+        previous_bounds_ns=_previous_bounds(trace),
+        check_full_inventory=trace.delivery_state == Delivery.DELIVERY_UNCERTAIN,
+        attempts=trace.attempts,
+        accepted_parts=accepted,
+        dispatched_parts=dispatched,
+    )
+    if parts:
+        # The reconciler assumes all parts were sent when no evidence is
+        # supplied. A persisted manifest can explicitly show all parts ready.
+        delivery.dispatched_parts = dispatched
+    return delivery
 
 
 def _verification_state(result):
@@ -281,6 +420,13 @@ class TelemetryImportWorker:
         verifier: TelemetryImportVerifier | None = None,
         stopped=None,
         now=timezone.now,
+        clock=time.monotonic,
+        sleeper=None,
+        settling_timeout_seconds=DEFAULT_SETTLING_TIMEOUT_SECONDS,
+        initial_poll_delay_seconds=DEFAULT_INITIAL_POLL_DELAY_SECONDS,
+        max_poll_delay_seconds=DEFAULT_MAX_POLL_DELAY_SECONDS,
+        capacity_backoff_base_seconds=DEFAULT_CAPACITY_BACKOFF_BASE_SECONDS,
+        is_trace_deleted=None,
     ):
         self.registry = registry if registry is not None else get_default_registry()
         self.stopped = stopped if stopped is not None else Event()
@@ -291,9 +437,16 @@ class TelemetryImportWorker:
             verifier if verifier is not None else SignozTelemetryImportVerifier()
         )
         self.now = now
+        self.clock = clock
+        self.sleeper = sleeper if sleeper is not None else self.stopped.wait
+        self.settling_timeout_seconds = settling_timeout_seconds
+        self.initial_poll_delay_seconds = initial_poll_delay_seconds
+        self.max_poll_delay_seconds = max_poll_delay_seconds
+        self.capacity_backoff_base_seconds = capacity_backoff_base_seconds
+        self.is_trace_deleted = is_trace_deleted
 
     def run_once(self) -> bool:
-        if not settings.AIVISION_TELEMETRY_IMPORT_ENABLED or self.stopped.is_set():
+        if not worker_topology_supported() or self.stopped.is_set():
             return False
         cleaned = sweep_retention(self.now())
         job = claim_job(self.now)
@@ -316,7 +469,11 @@ class TelemetryImportWorker:
             yield owned.get()
 
     def _check_running(self, current):
-        if current.state != State.RUNNING or self.stopped.is_set():
+        if (
+            current.state != State.RUNNING
+            or self.stopped.is_set()
+            or not worker_topology_supported()
+        ):
             raise JobHalted
 
     def _boundary(self, job):
@@ -331,10 +488,13 @@ class TelemetryImportWorker:
         with self._checkpoint(job) as current:
             self._check_running(current)
             _add_counters(current, {category: 1})
+        self._sleep(job, delay, self.writer.sleep)
+
+    def _sleep(self, job, delay, sleeper):
         while delay > 0:
             self._boundary(job)
             pause = min(delay, 1.0)
-            self.writer.sleep(pause)
+            sleeper(pause)
             delay -= pause
 
     def run_claimed_job(self, job):
@@ -357,11 +517,14 @@ class TelemetryImportWorker:
                     http_client=self.registry.create_http_client(
                         adapter.source_type,
                         allowed_hosts=settings.AIVISION_TELEMETRY_IMPORT_ALLOWED_HOSTS,
+                        before_request=lambda: self._boundary(job),
                     ),
                     rate_limit_rps=job.rate_limit_rps,
                     window_from=job.window_from,
                     window_to=job.window_to,
                     project_id=job.source_project_id,
+                    clock=self.clock,
+                    sleeper=lambda delay: self._sleep(job, delay, self.sleeper),
                 )
                 for trace in _journal_rows(
                     job.traces.filter(delivery_state__in=RECONCILABLE)
@@ -562,10 +725,6 @@ class TelemetryImportWorker:
                             > settings.AIVISION_TELEMETRY_IMPORT_MAX_TRACES
                         ):
                             raise JobFailure("trace_limit_exceeded")
-                    if can_split and discovered > STAGE_TRACE_LIMIT:
-                        break
-                if can_split and discovered > STAGE_TRACE_LIMIT:
-                    break
             job.traces.filter(pk__in=collisions).update(
                 delivery_state=Delivery.ID_COLLISION,
                 error_category="id_collision",
@@ -787,8 +946,10 @@ class TelemetryImportWorker:
             count += len(part.span_ids)
         flush()
 
-    def _send_pending_parts(self, job, trace, prepared):
+    def _send_pending_parts(self, job, trace, prepared, *, indices=None):
         for index, part in enumerate(prepared.parts):
+            if indices is not None and index not in indices:
+                continue
             status = _part_state(trace.part_manifest[index])
             if status not in ("ready", "retry"):
                 continue
@@ -801,6 +962,9 @@ class TelemetryImportWorker:
         # exact sum of the serialized parts is also its on-wire byte size.
         payload = b"".join(part.payload for _, _, part in entries)
         self._boundary(job)
+        previous_states = [
+            _part_state(trace.part_manifest[index]) for trace, index, _ in entries
+        ]
 
         def admit():
             self._boundary(job)
@@ -827,8 +991,10 @@ class TelemetryImportWorker:
             # An explicit overload rejected this request. Checkpoint it before
             # waiting so a pause or restart can safely resume the unsent part.
             with self._checkpoint(job):
-                for trace, index, _ in entries:
-                    trace.part_manifest[index]["state"] = "ready"
+                for (trace, index, _), status in zip(
+                    entries, previous_states, strict=True
+                ):
+                    trace.part_manifest[index]["state"] = status
                     trace.save(update_fields=["part_manifest", "gmt_modified"])
             self._backoff(job, delay, "write_backoffs")
 
@@ -869,6 +1035,15 @@ class TelemetryImportWorker:
         }
         trace.part_manifest[index]["state"] = statuses[result]
         parts = {_part_state(part) for part in trace.part_manifest}
+        metadata = trace.part_manifest[0]
+        if result == Delivery.DELIVERY_UNCERTAIN:
+            metadata["batch_reason"] = error
+        elif result == Delivery.ACCEPTED_UNVERIFIED and parts <= {
+            "accepted",
+            "observed",
+        }:
+            metadata["batch_reason"] = "clean_accept"
+            metadata["ever_clean_accepted"] = True
         if result == Delivery.DELIVERY_UNCERTAIN or "uncertain" in parts:
             state = Delivery.DELIVERY_UNCERTAIN
         elif "rejected" in parts:
@@ -900,6 +1075,8 @@ class TelemetryImportWorker:
     def _recover_pending(self, job):
         pending = job.traces.filter(delivery_state=Delivery.PENDING_DISPATCH)
         for trace in _journal_rows(pending):
+            if not has_dispatch_evidence(trace):
+                continue
             states = {_part_state(part) for part in trace.part_manifest}
             if (
                 states & {"accepted", "observed", "ready", "retry"}
@@ -910,6 +1087,8 @@ class TelemetryImportWorker:
                 for part in trace.part_manifest:
                     if _part_state(part) == "sending":
                         part["state"] = "uncertain"
+                if trace.part_manifest:
+                    trace.part_manifest[0]["batch_reason"] = "interrupted_send"
                 self._save_outcome(
                     trace,
                     Delivery.DELIVERY_UNCERTAIN,
@@ -917,21 +1096,15 @@ class TelemetryImportWorker:
                     "part_manifest",
                 )
 
-    def _query_verifier(self, job, query, *, cancelling=False):
+    def _query_verifier(self, job, query):
         for attempt in range(MAX_BACKOFF_RETRIES + 1):
-            if cancelling:
-                with self._checkpoint(job):
-                    pass
-                if self.stopped.is_set():
-                    return None
-            else:
-                self._boundary(job)
+            self._boundary(job)
             try:
                 return query()
             except TraceQueryServiceError as exc:
                 if exc.code != 3037:
                     raise
-                if cancelling or attempt == MAX_BACKOFF_RETRIES:
+                if attempt == MAX_BACKOFF_RETRIES:
                     return None
                 self._backoff(
                     job,
@@ -971,37 +1144,187 @@ class TelemetryImportWorker:
                 )
         return False
 
-    def _readback(self, job, trace, *, cancelling):
-        expectation = VerificationExpectation.from_dict(trace.verification_expectation)
-        return self._query_verifier(
-            job,
-            lambda: self.verifier.verify_trace(
+    def _readback(self, job, delivery, *, cancelling=False):
+        if cancelling:
+            with self._checkpoint(job):
+                pass
+        else:
+            self._boundary(job)
+        try:
+            result = self.verifier.verify_trace(
                 job.space,
                 job.target_agent,
                 import_job_key_id(job),
-                expectation,
-                part_span_ids=tuple(
-                    tuple(part["span_ids"]) for part in trace.part_manifest
-                ),
-                previous_bounds_ns=_previous_bounds(trace),
-                check_full_inventory=trace.delivery_state
-                == Delivery.DELIVERY_UNCERTAIN,
-            ),
-            cancelling=cancelling,
+                delivery.expectation,
+                part_span_ids=delivery.part_span_ids,
+                previous_bounds_ns=delivery.previous_bounds_ns,
+                check_full_inventory=delivery.check_full_inventory,
+            )
+        except TraceQueryServiceError as exc:
+            if exc.code != 3037:
+                raise
+            result = VerificationResult(
+                Delivery.DELIVERY_UNCERTAIN, error_category="query_capacity_busy"
+            )
+        with self._checkpoint(job) as current:
+            if not cancelling:
+                self._check_running(current)
+        return result
+
+    def _trace_deleted(self, job, mapped_trace_id):
+        if self.is_trace_deleted is not None:
+            return self.is_trace_deleted(mapped_trace_id)
+        # Only sources confirmed by storage have replay markers. A command's
+        # submitted trace IDs may include IDs that were already absent.
+        phase = TraceDeletionCommand.Phase
+        sources = TraceDeletionCommand.objects.filter(
+            space_uuid=job.space.uuid,
+            agent_uuid=job.target_agent.uuid,
+            phase__in=(phase.COMMITTED, phase.WITHDRAWN),
+        ).values_list("sources", flat=True)
+        return any(
+            source.get("trace_id") == mapped_trace_id
+            for command_sources in sources.iterator()
+            for source in command_sources
         )
 
+    def _settle(self, job, delivery, reconciler):
+        deadline = self.clock() + self.settling_timeout_seconds
+        poll_attempt = capacity_attempt = 0
+        while True:
+            result = self._readback(job, delivery)
+            state = _verification_state(result)
+            if state == Delivery.VERIFY_MISMATCH:
+                if (
+                    _non_retryable_mismatch(result)
+                    or reconciler._only_queued_parts_unresolved(delivery, result)
+                    or (
+                        reconciler._is_all_absent(result, delivery)
+                        and reconciler._is_trace_deleted(delivery.mapped_trace_id)
+                    )
+                ):
+                    return result
+            elif state == Delivery.DELIVERY_UNCERTAIN:
+                if any(
+                    gap in PERMANENT_READBACK_GAPS
+                    or (gap or "").startswith("non_full_detail_view:")
+                    for gap in (result.error_category, result.evidence_gap)
+                ):
+                    return result
+            else:
+                return result
+
+            if (
+                state == Delivery.DELIVERY_UNCERTAIN
+                and result.error_category == "query_capacity_busy"
+            ):
+                with self._checkpoint(job) as current:
+                    self._check_running(current)
+                    _add_counters(current, {"readback_backoffs": 1})
+                delay = reconciler._jittered_backoff(
+                    self.capacity_backoff_base_seconds, capacity_attempt
+                )
+                capacity_attempt += 1
+            else:
+                delay = reconciler._jittered_backoff(
+                    self.initial_poll_delay_seconds, poll_attempt
+                )
+                poll_attempt += 1
+            remaining = deadline - self.clock()
+            if remaining <= 0:
+                return result
+            self._sleep(job, min(delay, remaining), self.sleeper)
+
     def _reconcile(self, job, ctx, adapter, mapper, trace):
-        while trace.delivery_state in RECONCILABLE and trace.verification_expectation:
-            result = self._readback(job, trace, cancelling=False)
-            if result is None:
-                return
-            retrying, breaker = self._record_verification(job, trace, result)
-            if breaker:
+        deleted = False
+
+        def check_deleted(trace_id):
+            nonlocal deleted
+            # A completed deletion can clear its command while we are settling.
+            if not deleted:
+                deleted = self._trace_deleted(job, trace_id)
+            return deleted
+
+        reconciler = DeliveryReconciler(
+            self.verifier,
+            job.space,
+            job.target_agent,
+            import_job_key_id(job),
+            max_poll_delay_seconds=self.max_poll_delay_seconds,
+            rng=lambda: self.writer.jitter(0, 1),
+            is_deleted_trace=check_deleted,
+        )
+        while (
+            trace.delivery_state in (*RECONCILABLE, Delivery.PENDING_DISPATCH)
+            and trace.verification_expectation
+        ):
+            delivery = _trace_delivery(trace)
+            result = self._settle(job, delivery, reconciler)
+            if (
+                result.delivery_state == Delivery.VERIFY_MISMATCH
+                and not _non_retryable_mismatch(result)
+            ):
+                deleted_and_absent = reconciler._is_all_absent(
+                    result, delivery
+                ) and reconciler._is_trace_deleted(delivery.mapped_trace_id)
+                if not deleted_and_absent:
+                    queued = reconciler._only_queued_parts_unresolved(delivery, result)
+                    retries = ()
+                    if not queued and trace.attempts < MAX_RECEIPT_ATTEMPTS:
+                        retries = reconciler._retryable_dispatched_parts(
+                            delivery, result
+                        )
+                    if queued or retries:
+                        self._queue_parts(job, trace, delivery, result, retries)
+                        if prepared := self._prepare(job, ctx, adapter, mapper, trace):
+                            self._send_pending_parts(
+                                job, trace, prepared, indices=retries or None
+                            )
+                        continue
+                reconciler._finalize_non_verified(delivery, result)
+                result = replace(
+                    result,
+                    delivery_state=delivery.delivery_state,
+                    error_category=(
+                        delivery.batch_reason or "write_timeout"
+                        if delivery.delivery_state == Delivery.DELIVERY_UNCERTAIN
+                        else delivery.error_category
+                    ),
+                )
+            if self._record_verification(job, trace, result):
                 raise JobHalted
-            if not retrying:
-                return
-            if prepared := self._prepare(job, ctx, adapter, mapper, trace):
-                self._send_pending_parts(job, trace, prepared)
+            return
+
+    def _queue_parts(self, job, trace, delivery, result, retries):
+        with self._checkpoint(job) as current:
+            self._check_running(current)
+            if trace.part_manifest:
+                metadata = trace.part_manifest[0]
+                metadata["batch_reason"] = delivery.batch_reason
+                metadata["ever_clean_accepted"] = delivery.ever_clean_accepted
+            for part in trace.part_manifest:
+                if _part_state(part) != "ready":
+                    part["state"] = "retry" if part["index"] in retries else "observed"
+            if retries:
+                trace.attempts += 1
+                _add_counters(current, {"trace_retries": 1})
+            self._set_observed_bounds(trace, result)
+            self._save_outcome(
+                trace,
+                Delivery.PENDING_DISPATCH,
+                "",
+                "attempts",
+                "observed_start_ns",
+                "observed_end_ns",
+                "part_manifest",
+            )
+
+    @staticmethod
+    def _set_observed_bounds(trace, result):
+        if result.observed_start_ns is not None:
+            trace.observed_start_ns = result.observed_start_ns
+        if result.observed_end_ns is not None:
+            trace.observed_end_ns = result.observed_end_ns
 
     def _record_verification(
         self, job, trace, result, *, cancelling=False, pre_dispatch=False
@@ -1025,19 +1348,17 @@ class TelemetryImportWorker:
             Delivery.PARTIALLY_REJECTED,
         ):
             raise JobFailure("invalid_verification_result")
-        retrying = breaker = False
         with self._checkpoint(job) as current:
             if not cancelling:
                 self._check_running(current)
-            counters = current.counters
-            mismatches = counters.get("consecutive_verify_mismatches", 0)
-            if state == Delivery.VERIFY_MISMATCH:
-                mismatches += 1
-            else:
-                mismatches = 0
-            breaker = mismatches >= MISMATCH_LIMIT and not cancelling
-            counters["consecutive_verify_mismatches"] = mismatches
-            current.save(update_fields=["counters", "gmt_modified"])
+            breaker = False
+            if state in SUCCESS:
+                current.counters["consecutive_verify_mismatches"] = 0
+            elif state == Delivery.VERIFY_MISMATCH and not cancelling:
+                _add_counters(current, {"consecutive_verify_mismatches": 1})
+                breaker = (
+                    current.counters["consecutive_verify_mismatches"] >= MISMATCH_LIMIT
+                )
 
             if state in SUCCESS:
                 trace.verified_at = self.now()
@@ -1053,49 +1374,28 @@ class TelemetryImportWorker:
                     status=1,
                     gmt_modified=self.now(),
                 )
-            if result.observed_start_ns is not None:
-                trace.observed_start_ns = result.observed_start_ns
-            if result.observed_end_ns is not None:
-                trace.observed_end_ns = result.observed_end_ns
+            self._set_observed_bounds(trace, result)
 
             category = result.error_category or result.evidence_gap
-            if state in (*RECONCILABLE, Delivery.PENDING_DISPATCH):
+            if state in (Delivery.ACCEPTED_UNVERIFIED, Delivery.PENDING_DISPATCH):
                 state = trace.delivery_state
                 category = category or trace.error_category
             elif state not in SUCCESS:
                 category = category or result.delivery_state
 
-            if (
-                not cancelling
-                and not breaker
-                and state in (Delivery.VERIFY_MISMATCH, Delivery.ABSENT_AFTER_WRITE)
-                and trace.attempts < MAX_RECEIPT_ATTEMPTS
-            ):
-                retry_indices = _retryable_parts(trace, result)
-                if retry_indices:
-                    for part in trace.part_manifest:
-                        part["state"] = (
-                            "retry" if part["index"] in retry_indices else "observed"
-                        )
-                    retrying = True
-                    trace.attempts += 1
-                    state = Delivery.PENDING_DISPATCH
-                    _add_counters(current, {"trace_retries": 1})
             self._save_outcome(
                 trace,
                 state,
                 category or "",
-                "attempts",
                 "observed_start_ns",
                 "observed_end_ns",
                 "verified_at",
-                "part_manifest",
             )
             if breaker:
                 current.state = State.PAUSING
                 current.last_error_code = "verify_mismatch_circuit_breaker"
                 current.save(update_fields=["state", "last_error_code", "gmt_modified"])
-        return retrying, breaker
+        return breaker
 
     def _halt(self, job):
         self._recover_pending(job)
@@ -1116,19 +1416,17 @@ class TelemetryImportWorker:
         ):
             if self.stopped.is_set():
                 break
-            if trace.delivery_state == Delivery.PENDING_DISPATCH:
-                with self._checkpoint(job):
-                    self._save_outcome(
-                        trace, Delivery.DELIVERY_UNCERTAIN, "cancelled_partial_dispatch"
-                    )
-            if not trace.verification_expectation:
+            if (
+                trace.delivery_state == Delivery.PENDING_DISPATCH
+                and not has_dispatch_evidence(trace)
+            ):
                 continue
+            result = VerificationResult(Delivery.DELIVERY_UNCERTAIN)
             try:
-                result = self._readback(job, trace, cancelling=True)
-                if self.stopped.is_set():
-                    break
-                if result is not None:
-                    self._record_verification(job, trace, result, cancelling=True)
+                if trace.verification_expectation:
+                    result = self._readback(
+                        job, _trace_delivery(trace), cancelling=True
+                    )
             except LeaseLost:
                 raise
             except Exception as exc:
@@ -1137,6 +1435,15 @@ class TelemetryImportWorker:
                     job.uuid,
                     type(exc).__name__,
                 )
+            if self.stopped.is_set():
+                break
+            if result.delivery_state != Delivery.VERIFIED:
+                result = replace(
+                    result,
+                    delivery_state=Delivery.DELIVERY_UNCERTAIN,
+                    error_category=result.error_category or "cancelled_before_settled",
+                )
+            self._record_verification(job, trace, result, cancelling=True)
         self._finish(job, State.CANCELLED)
 
     def _finish_stage(self, stage):
