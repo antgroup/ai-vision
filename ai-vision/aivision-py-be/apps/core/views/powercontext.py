@@ -39,6 +39,11 @@ def get_agent(space, agent_id):
     return agent
 
 
+def require_trace_agent(agent):
+    if agent.agent_type and (agent.agent_type.capabilities or {}).get("service_identity"):
+        raise pc.OutcomeError("Select the Agent that reported the task trace", 422)
+
+
 def stored_server_token(target):
     if not target.token_ciphertext:
         return ""
@@ -93,6 +98,59 @@ class PowerContextBindingView(PowerContextView):
         if not agent_id:
             data["agent_scopes"] = target.agent_scopes if target else {}
         return success_response(data)
+
+    def post(self, request, space_id, agent_id=None):
+        """Create only the Agent's dedicated Scope using the saved connection."""
+        if not agent_id:
+            return self.http_method_not_allowed(request)
+        ctx = require_space_permission(
+            user=request.user,
+            space_id=space_id.lower(),
+            permission=TELEMETRY_TRACE_READ_SENSITIVE,
+        )
+        agent = get_agent(ctx.space, agent_id)
+        agent_id = str(agent.uuid)
+        require_trace_agent(agent)
+        body = request.data
+        if (
+            not isinstance(body, dict)
+            or set(body) != {"revision"}
+            or type(body["revision"]) is not int
+        ):
+            raise pc.OutcomeError("Only the saved connection revision is required.")
+        target = PowerContextConnection.objects.filter(space=ctx.space).first()
+        if (
+            not target
+            or target.revision != body["revision"]
+            or agent_id in target.agent_scopes
+        ):
+            raise pc.OutcomeError("The connection changed. Refresh and retry.", 409)
+        server = pc.resolve_server(ctx.space.uuid, target.url, status=409)
+        scope = pc.create_agent_scope(
+            server, stored_server_token(target), ctx.space, agent
+        )
+        with transaction.atomic():
+            lock_space_permission(
+                user=request.user,
+                space_id=ctx.space.uuid,
+                permission=TELEMETRY_TRACE_READ_SENSITIVE,
+            )
+            require_trace_agent(get_agent(ctx.space, agent_id))
+            latest = PowerContextConnection.objects.select_for_update().filter(
+                pk=target.pk
+            ).first()
+            if (
+                not latest
+                or latest.revision != target.revision
+                or latest.url != target.url
+                or latest.token_ciphertext != target.token_ciphertext
+                or agent_id in latest.agent_scopes
+            ):
+                raise pc.OutcomeError("The connection changed. Refresh and retry.", 409)
+            latest.agent_scopes[agent_id] = scope
+            latest.revision += 1
+            latest.save(update_fields=["agent_scopes", "revision", "gmt_modified"])
+        return success_response({"scope": scope, "revision": latest.revision})
 
     def put(self, request, space_id, agent_id=None):
         ctx = require_space_permission(
@@ -257,15 +315,13 @@ class PowerContextOutcomeView(PowerContextView):
                 "Configure the PowerContext connection for this Space first", 409
             )
         server = pc.resolve_server(ctx.space.uuid, target.url, status=409)
-        if (
-            not scope
-            and agent.agent_type
-            and (agent.agent_type.capabilities or {}).get("service_identity")
-        ):
-            raise pc.OutcomeError("Select the Agent that reported the task trace", 422)
+        if not scope:
+            require_trace_agent(agent)
+            if action == "submit":
+                raise pc.OutcomeError("Bind a Scope before submitting the trace.", 409)
         data = pc.preview(ctx.space, agent, trace_id, target, scope)
         if action == "preview":
-            return success_response(data)
+            return success_response({**data, "revision": target.revision})
         if (
             not isinstance(request.data, dict)
             or request.data.get("source_id") != data["source_id"]
@@ -273,34 +329,4 @@ class PowerContextOutcomeView(PowerContextView):
             raise pc.OutcomeError(
                 "The trace or target changed. Preview it again before submitting.", 409
             )
-        token = stored_server_token(target)
-        if not scope:
-            created = pc.create_agent_scope(server, token, ctx.space, agent)
-            with transaction.atomic():
-                lock_space_permission(
-                    user=request.user,
-                    space_id=ctx.space.uuid,
-                    permission=TELEMETRY_TRACE_READ_SENSITIVE,
-                )
-                get_agent(ctx.space, agent_id)
-                latest = PowerContextConnection.objects.select_for_update().get(
-                    pk=target.pk
-                )
-                binding = latest.agent_scopes.get(str(agent.uuid))
-                if (
-                    latest.url != target.url
-                    or latest.token_ciphertext != target.token_ciphertext
-                    or (binding and binding != created)
-                ):
-                    raise pc.OutcomeError(
-                        "The connection changed. Preview it again before submitting.",
-                        409,
-                    )
-                if not binding:
-                    latest.agent_scopes[str(agent.uuid)] = created
-                    latest.revision += 1
-                    latest.save(
-                        update_fields=["agent_scopes", "revision", "gmt_modified"]
-                    )
-            data["scope"] = created
-        return success_response(pc.record(server, data, token))
+        return success_response(pc.record(server, data, stored_server_token(target)))

@@ -541,7 +541,23 @@ class OutcomeTests(TestCase):
             self.assertNotIn(
                 agent.uuid, PowerContextConnection.objects.get().agent_scopes
             )
-            confirm = {"source_id": data["source_id"]}
+            unbound = {"source_id": data["source_id"]}
+            self.assertEqual(
+                self.client.post(action + "/submit", unbound, format="json").status_code,
+                409,
+            )
+            before = list(writes)
+            binding = self.client.post(
+                self.path.replace(self.agent.uuid, agent.uuid) + "/binding",
+                {"revision": data["revision"]},
+                format="json",
+            )
+            self.assertEqual(binding.status_code, 200)
+            self.assertEqual(writes, before)
+            bound = self.client.post(action + "/preview", {}, format="json").data["data"]
+            self.assertEqual(bound["scope"], binding.data["data"]["scope"])
+            self.assertEqual(bound["revision"], data["revision"] + 1)
+            confirm = {"source_id": bound["source_id"]}
             result = self.client.post(action + "/submit", confirm, format="json")
             if agent == self.agent:
                 self.assertEqual(result.status_code, 502)
@@ -561,6 +577,55 @@ class OutcomeTests(TestCase):
         self.assertEqual(set(bindings), {self.agent.uuid, other.uuid})
         self.assertEqual(bindings[other.uuid]["id"], writes[2][0])
         self.assertTrue(bindings[other.uuid]["automatic"])
+
+    @patch("apps.core.services.powercontext_outcomes.server_request")
+    def test_dedicated_binding_only_uses_the_saved_connection(self, remote):
+        target = PowerContextConnection.objects.create(space=self.space, url=self.url)
+        path = self.path + "/binding"
+        body = {"revision": target.revision}
+        self.member.role = 3
+        self.member.save()
+        self.assertEqual(self.client.post(path, body, format="json").status_code, 403)
+        self.member.role = 2
+        self.member.save()
+        for extra in ({"server": self.url}, {"scope_id": "other"}, {"token": "x"}):
+            self.assertEqual(
+                self.client.post(path, {**body, **extra}, format="json").status_code,
+                400,
+            )
+        self.assertEqual(self.bind().status_code, 403)
+        remote.assert_not_called()
+        remote.return_value = {"scope_id": "dedicated"}
+        self.assertEqual(self.client.post(path, body, format="json").status_code, 200)
+        target.refresh_from_db()
+        self.assertEqual(target.agent_scopes[self.agent.uuid]["id"], "dedicated")
+        for revision in (body["revision"], target.revision):
+            self.assertEqual(
+                self.client.post(path, {"revision": revision}, format="json").status_code,
+                409,
+            )
+        remote.assert_called_once()
+        self.assertEqual(remote.call_args.args[2:], ("POST", "/v1/scopes"))
+
+    @patch("apps.core.services.powercontext_outcomes.server_request")
+    def test_concurrent_binding_wins_while_dedicated_scope_is_created(self, remote):
+        target = PowerContextConnection.objects.create(space=self.space, url=self.url)
+        winner = {self.agent.uuid: {"id": "other", "title": "Other"}}
+
+        def concurrent_edit(*args, **kwargs):
+            PowerContextConnection.objects.filter(pk=target.pk).update(
+                agent_scopes=winner, revision=target.revision + 1
+            )
+            return {"scope_id": "dedicated"}
+
+        remote.side_effect = concurrent_edit
+        result = self.client.post(
+            self.path + "/binding", {"revision": target.revision}, format="json"
+        )
+        self.assertEqual(result.status_code, 409)
+        target.refresh_from_db()
+        self.assertEqual(target.agent_scopes, winner)
+        remote.assert_called_once()
 
     @patch("apps.core.services.powercontext_outcomes.server_request")
     def test_saved_trace_page_filters_sources_and_preserves_cursor(self, remote):

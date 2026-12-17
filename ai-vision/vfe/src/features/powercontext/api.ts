@@ -10,6 +10,7 @@ export type Binding = {
   revision: number
 }
 export type Preview = {
+  revision: number
   scope: Scope | null
   server: string
   agent: string
@@ -37,6 +38,12 @@ export async function loadConnection(path: string) {
   return throwOnApiError(await api.get<Response<SpaceConnectionSettings>>(path))
     .data
 }
+
+export async function createAgentScope(path: string, revision: number) {
+  await ensureCsrfToken()
+  throwOnApiError(await api.post<Response<unknown>>(path, { revision }))
+}
+
 export async function testConnection(path: string, revision: number) {
   await ensureCsrfToken()
   const { data } = throwOnApiError(

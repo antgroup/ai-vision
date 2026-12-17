@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('core', '0049_observation_key_cleanup_claim'),
+        ('core', '0052_telemetry_import'),
     ]
 
     operations = [

@@ -8,6 +8,7 @@ import {
   LoaderCircle,
   Pencil,
   Plug,
+  Plus,
   Settings2,
 } from "lucide-react"
 import { isImageIcon } from "@/agents/lib/agentProducts"
@@ -39,6 +40,13 @@ import {
 } from "@/components/ui/table"
 import { Input } from "@/components/ui/input"
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -49,7 +57,6 @@ import {
   loadConnection,
   saveBinding,
   testConnection,
-  type Binding,
   type SpaceConnectionSettings,
 } from "@/features/powercontext/api"
 
@@ -184,9 +191,8 @@ function SpaceConnection({ space }: { space: string }) {
 }
 
 type FormProps = {
-  path: string
   space: string
-  binding: Binding
+  binding: SpaceConnectionSettings
   onClose: () => void
 }
 
@@ -195,7 +201,7 @@ function ConnectionForm({
   space,
   binding,
   onClose,
-}: FormProps & { binding: SpaceConnectionSettings }) {
+}: FormProps & { path: string }) {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const [address, setAddress] = useState(
@@ -373,12 +379,16 @@ function BindingList({
   const canView = currentSpace?.permissions.includes(
     "telemetry.trace.read_sensitive"
   )
-  const { agents, agentTypes } = useAgent()
-  const [editing, setEditing] = useState<string | null>(null)
-  const eligible = agents.filter(
-    (a) => a.uuid && a.status !== 0 && !isServiceIdentityAgent(a, agentTypes)
+  const { agents, agentTypes, loading } = useAgent()
+  const [editor, setEditor] = useState<{ agentId?: string } | null>(null)
+  const editing = editor?.agentId
+  const eligibleIds = new Set(
+    agents.flatMap((a) =>
+      a.uuid && a.status !== 0 && !isServiceIdentityAgent(a, agentTypes)
+        ? [a.uuid]
+        : []
+    )
   )
-  const eligibleIds = new Set(eligible.map((a) => a.uuid))
   const byId = new Map(agents.map((a) => [a.uuid, a]))
   const label = (id: string) => {
     const agent = byId.get(id)
@@ -387,15 +397,44 @@ function BindingList({
   const rows = Object.entries(connection.agent_scopes).sort(
     ([a], [b]) => label(a).localeCompare(label(b)) || a.localeCompare(b)
   )
+  const unbound = [...eligibleIds]
+    .filter((id) => !connection.agent_scopes[id])
+    .map((id) => ({ id, label: label(id) }))
+  const addDisabledReason = !connection.server
+    ? t("pcOutcome.unconfigured")
+    : loading
+      ? t("pcOutcome.loading")
+      : !unbound.length
+        ? t("pcOutcome.noUnboundAgents")
+        : ""
   return (
     <section className="space-y-4" aria-labelledby="pc-bindings-heading">
-      <h2
-        id="pc-bindings-heading"
-        className="flex items-center gap-2 text-base font-semibold"
-      >
-        {t("pcOutcome.bindingList")}{" "}
-        <Badge variant="secondary">{rows.length}</Badge>
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2
+          id="pc-bindings-heading"
+          className="flex items-center gap-2 text-base font-semibold"
+        >
+          {t("pcOutcome.bindingList")}{" "}
+          <Badge variant="secondary">{rows.length}</Badge>
+        </h2>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span tabIndex={addDisabledReason ? 0 : undefined}>
+              <Button
+                size="sm"
+                disabled={!!addDisabledReason}
+                onClick={() => setEditor({})}
+              >
+                <Plus />
+                {t("pcOutcome.addBinding")}
+              </Button>
+            </span>
+          </TooltipTrigger>
+          {addDisabledReason && (
+            <TooltipContent>{addDisabledReason}</TooltipContent>
+          )}
+        </Tooltip>
+      </div>
       {rows.length ? (
         <div className="overflow-hidden rounded-xl border">
           <Table
@@ -485,7 +524,7 @@ function BindingList({
                             size="sm"
                             variant="ghost"
                             className="md:border-0"
-                            onClick={() => setEditing(id)}
+                            onClick={() => setEditor({ agentId: id })}
                           >
                             <Pencil />
                             {t("common.edit")}
@@ -505,33 +544,36 @@ function BindingList({
           <p>{t("pcOutcome.emptyBindings")}</p>
         </div>
       )}
-      {editing &&
-        eligibleIds.has(editing) &&
-        connection.agent_scopes[editing] && (
+      {editor &&
+        (editing
+          ? eligibleIds.has(editing) && connection.agent_scopes[editing]
+          : !addDisabledReason) && (
           <Dialog
             open
             onOpenChange={(open) => {
-              if (!open) setEditing(null)
+              if (!open) setEditor(null)
             }}
           >
             <DialogContent size="form">
               <DialogHeader>
                 <DialogTitle>
-                  {t("pcOutcome.editBinding", { agent: label(editing) })}
+                  {editing
+                    ? t("pcOutcome.editBinding", { agent: label(editing) })
+                    : t("pcOutcome.addBinding")}
                 </DialogTitle>
-                <DialogDescription className="font-mono break-all">
-                  {editing}
+                <DialogDescription
+                  className={editing ? "font-mono break-all" : undefined}
+                >
+                  {editing || t("pcOutcome.scopeHint")}
                 </DialogDescription>
               </DialogHeader>
-              <OverrideForm
-                key={editing + connection.revision}
-                path={integrationPath(space, editing) + "/binding"}
+              <BindingForm
+                key={connection.revision}
+                editing={editing}
+                unbound={unbound}
                 space={space}
-                binding={{
-                  ...connection,
-                  scope: connection.agent_scopes[editing],
-                }}
-                onClose={() => setEditing(null)}
+                binding={connection}
+                onClose={() => setEditor(null)}
               />
             </DialogContent>
           </Dialog>
@@ -540,13 +582,25 @@ function BindingList({
   )
 }
 
-function OverrideForm({ binding, path, space, onClose }: FormProps) {
-  const { t } = useTranslation(),
-    qc = useQueryClient()
-  const [scope, setScope] = useState(binding.scope?.id ?? "")
+function BindingForm({
+  binding,
+  editing,
+  unbound,
+  space,
+  onClose,
+}: FormProps & {
+  editing?: string
+  unbound: { id: string; label: string }[]
+}) {
+  const { t } = useTranslation()
+  const qc = useQueryClient()
+  const [selected, setSelected] = useState("")
+  const agentId = editing ?? selected
+  const currentScope = editing ? binding.agent_scopes[editing] : null
+  const [scope, setScope] = useState(currentScope?.id ?? "")
   const change = useMutation({
     mutationFn: () =>
-      saveBinding(path, {
+      saveBinding(integrationPath(space, agentId) + "/binding", {
         server: binding.server,
         scope_id: scope.trim(),
         revision: binding.revision,
@@ -557,27 +611,73 @@ function OverrideForm({ binding, path, space, onClose }: FormProps) {
       return qc.invalidateQueries({ queryKey: ["powercontext-binding", space] })
     },
   })
+  const canSave =
+    !change.isPending &&
+    !!scope.trim() &&
+    (!!editing || unbound.some(({ id }) => id === selected))
   return (
     <form
       className="grid gap-4 text-sm"
       onSubmit={(e) => {
         e.preventDefault()
-        change.mutate()
+        if (canSave) change.mutate()
       }}
     >
+      {!editing && (
+        <div className="grid min-w-0 gap-2">
+          <label htmlFor="pc-agent">Agent</label>
+          <Select
+            value={selected}
+            disabled={change.isPending}
+            onValueChange={(id) => {
+              change.reset()
+              setSelected(id)
+            }}
+          >
+            <SelectTrigger id="pc-agent" className="w-full min-w-0">
+              <SelectValue placeholder={t("pcOutcome.selectAgent")} />
+            </SelectTrigger>
+            <SelectContent
+              position="popper"
+              className="w-(--radix-select-trigger-width)"
+            >
+              {unbound.map(({ id, label }) => (
+                <SelectItem
+                  key={id}
+                  value={id}
+                  textValue={label}
+                  className="*:last:min-w-0"
+                >
+                  <span className="max-w-1/2 shrink-0 truncate">{label}</span>
+                  <span className="truncate font-mono text-xs text-muted-foreground">
+                    {id}
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
       <label className="grid gap-2">
         Scope ID
         <Input
           required
+          autoComplete="off"
+          spellCheck={false}
+          disabled={change.isPending}
+          placeholder={t("pcOutcome.scopePlaceholder")}
           value={scope}
-          onChange={(e) => setScope(e.target.value)}
+          onChange={(e) => {
+            change.reset()
+            setScope(e.target.value)
+          }}
         />
       </label>
-      {binding.scope?.title &&
-        binding.scope.title !== binding.scope.id &&
-        scope.trim() === binding.scope.id && (
+      {currentScope?.title &&
+        currentScope.title !== currentScope.id &&
+        scope.trim() === currentScope.id && (
           <p className="text-xs text-muted-foreground">
-            {t("pcOutcome.scopeName", { name: binding.scope.title })}
+            {t("pcOutcome.scopeName", { name: currentScope.title })}
           </p>
         )}
       {change.error && (
@@ -594,8 +694,8 @@ function OverrideForm({ binding, path, space, onClose }: FormProps) {
         >
           {t("common.cancel")}
         </Button>
-        <Button type="submit" disabled={!scope.trim() || change.isPending}>
-          {t("pcOutcome.bind")}
+        <Button type="submit" disabled={!canSave}>
+          {t(change.isPending ? "pcOutcome.verifying" : "pcOutcome.bind")}
         </Button>
       </DialogFooter>
     </form>

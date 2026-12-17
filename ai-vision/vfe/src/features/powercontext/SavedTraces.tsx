@@ -94,11 +94,9 @@ function SavedTraceList({
         <ul className="min-w-0 divide-y rounded-xl border">
           {records.map((record) => (
             <li key={record.source_id} className="min-w-0 p-4">
-              <details className="text-sm">
-                <summary className="cursor-pointer font-medium break-words">
-                  <span className="[overflow-wrap:anywhere] whitespace-pre-wrap">
-                    {record.objective}
-                  </span>
+              <details className="group text-sm">
+                <summary className="cursor-pointer truncate font-medium group-open:[overflow-wrap:anywhere] group-open:whitespace-pre-wrap">
+                  {record.objective}
                 </summary>
                 <dl className="mt-4 grid gap-1 text-sm [overflow-wrap:anywhere]">
                   <dt className="font-medium">{t("pcOutcome.reply")}</dt>
