@@ -44,29 +44,14 @@ https://github.com/user-attachments/assets/d1ceb5ea-fc3b-4ed9-98df-8270cc219db4
 
 ## 🚀 クイックスタート
 
-初回は、次の依頼文を一つ選び、<https://github.com/antgroup/ai-vision> と一緒に **Claude Code** や **OpenCode** に送ってください。アシスタントが[必要なスキル](skills/README.md)を探します。例文の Claude Code は[お使いの対応アプリ](https://aivision.mintlify.site/ja/integrations/agents)に置き換えられます。
-
-**これからインストールする**
+次の文を **Claude Code** や **OpenCode** に送ってください。Codex は、他のエージェント名や **LangChain** などのフレームワーク名に置き換えられます。
 
 ```text
-AI Vision の個人版をインストールし、動作確認後に URL を教えてください。
+AI Vision の個人版をインストールし、Codex を接続して、最初のトレースのリンクを教えてください。
+https://github.com/antgroup/ai-vision
 ```
 
-**初めてエージェントを接続する**
-
-```text
-利用中の AI Vision に Claude Code を接続してください。
-読み取り専用のタスクを試し、最初のトレースのリンクを教えてください。
-```
-
-**時間がかかった処理を調べる**
-
-```text
-Claude Code の直近のトレースを調べて、
-一番時間がかかった処理とその所要時間を教えてください。
-```
-
-[接続手順を図で見る](https://aivision.mintlify.site/ja/web-quickstart) · [自作エージェントの接続例](https://aivision.mintlify.site/ja/integrations/frameworks) · [デモを試す](https://aivision.mintlify.site/ja/try-sample#import-sample)
+[接続手順を図で見る](https://aivision.mintlify.site/ja/web-quickstart) · [自作エージェントの接続例](https://aivision.mintlify.site/ja/integrations/frameworks) · [デモを試す](https://aivision.mintlify.site/ja/try-sample#import-sample) · [アシスタント向けスキルガイド](skills/README.md)
 
 <a id="capabilities"></a>
 

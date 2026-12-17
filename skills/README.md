@@ -16,23 +16,28 @@ deployment assets, images, and product releases are maintained in the
 
 ## Help a user see their first trace
 
-When a user asks for help connecting an agent, check which Skills are already
+When a user asks to connect an agent or framework, check which Skills are already
 available. [Install any missing Skills](#install-or-migrate) from the catalog
 above. Read each `SKILL.md` and keep its references and scripts together.
 
 1. **Find the instance.** Reuse the user's AI Vision URL and space. If they need
    a new instance, use `aivision-deploy` to check the Linux Docker host and
-   deploy All-in-One. Have the user sign in locally and confirm the target space.
-2. **Connect the chosen app.** The assistant running setup and the app being
-   traced can be different. Check [supported apps](../ai-vision/agent-plugins/README.md)
-   and use `aivision-quickstart` to open **Agent Access**. Review the
-   [collection mode](https://aivision.mintlify.site/en/guides/privacy) with the
-   user, follow the app's setup guide on its host, and help with any
-   restart or hook approval.
-3. **Verify a new task.** In a fresh session, have the app use a tool to read
-   a test project's README. Find [that run](https://aivision.mintlify.site/en/web-quickstart#first-trace)
-   in the same space and agent by its start time. Return the trace link or ID
-   and one observed call's name, status, and duration. If the trace is missing,
+   deploy [All-in-One](https://aivision.mintlify.site/en/deployment/all-in-one).
+   Have the user sign in locally and confirm the target space.
+2. **Connect the requested target.** Use `aivision-quickstart` to open **Agent Access**.
+   - **Agent app (Codex).** Choose the [app](../ai-vision/agent-plugins/README.md)
+     the user wants to trace, which may differ from the setup assistant. Review
+     the [collection mode](https://aivision.mintlify.site/en/guides/privacy),
+     follow the setup guide on the app's host, and restart the app. For Codex,
+     confirm hook approvals and ask it to read a test project's README in a new session.
+   - **Framework (LangChain).** For a Python app, select **Via Langfuse SDK**
+     and use the project's connection settings with the
+     [LangChain example](../ai-vision/agent-plugins/langfuse/examples/langchain.yaml).
+     Run one request with the tracing callback enabled and note its trace ID.
+3. **Verify the trace.** Find [that run](https://aivision.mintlify.site/en/web-quickstart#first-trace)
+   in the same space and agent by trace ID or start time. Reopen the trace URL
+   while signed in and send the user that link with one call's name, status,
+   and duration. Keep the trace private. If the trace is missing,
    [troubleshoot collection](https://aivision.mintlify.site/en/help/no-data).
    Keep sample traces clearly labeled as examples.
 

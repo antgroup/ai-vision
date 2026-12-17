@@ -48,28 +48,14 @@ https://github.com/user-attachments/assets/6759491d-092c-467d-bcb9-0171353051d1
 
 ## 🚀 快速上手
 
-首次使用时，把仓库链接 <https://github.com/antgroup/ai-vision> 和下面任意一条请求一起发给 **WorkBuddy** 或 **Qoder**，让它按[技能指南](skills/README.md)操作。示例里的 Kimi CLI 可以换成 Codex 等[支持接入的应用](https://aivision.mintlify.site/zh-CN/integrations/agents)。
-
-**还没安装**
+把下面这句话发给 **WorkBuddy** 或 **Qoder**。Codex 可以换成你用的智能体或框架，比如 **LangChain**。
 
 ```text
-帮我安装 AI Vision 个人版，确认能正常访问后把地址发给我。
+帮我安装 AI Vision 个人版，接入 Codex，发给我第一条 Trace 的链接。
+https://github.com/antgroup/ai-vision
 ```
 
-**第一次接入智能体**
-
-```text
-帮我把 Kimi CLI 接入已有的 AI Vision。
-带我跑一次只读任务，发给我第一条 Trace 的链接。
-```
-
-**已经接入，想知道慢在哪**
-
-```text
-帮我查一下 Kimi CLI 最近一条 Trace，哪一步最慢？用了多久？
-```
-
-[图文接入教程](https://aivision.mintlify.site/zh-CN/web-quickstart) · [自建 Agent 接入示例](https://aivision.mintlify.site/zh-CN/integrations/frameworks) · [先看内置示例](https://aivision.mintlify.site/zh-CN/try-sample#import-sample)
+[图文接入教程](https://aivision.mintlify.site/zh-CN/web-quickstart) · [自建 Agent 接入示例](https://aivision.mintlify.site/zh-CN/integrations/frameworks) · [先看内置示例](https://aivision.mintlify.site/zh-CN/try-sample#import-sample) · [助手技能指南](skills/README.md)
 
 <a id="capabilities"></a>
 
