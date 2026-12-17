@@ -210,3 +210,57 @@ func TestLogoutLastProfileClearsActiveSelection(t *testing.T) {
 		t.Fatalf("env.sh remains after last profile logout: %v", err)
 	}
 }
+
+func TestLogoutLastProfileRemovesShellBlockWithoutEnvFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell integration is disabled on Windows")
+	}
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	t.Setenv(config.EnvConfigDir, filepath.Join(root, "client"))
+	t.Setenv("HOME", home)
+	t.Setenv("SHELL", "/bin/zsh")
+	t.Setenv(config.EnvProfile, "")
+	t.Setenv(config.EnvEndpoint, "")
+	t.Setenv(config.EnvSpaceID, "")
+	t.Setenv(config.EnvSpaceKey, "")
+	t.Setenv(config.EnvAgentProduct, "")
+
+	if err := cmdAuth([]string{
+		"login",
+		"--endpoint", "https://work.test",
+		"--space-key", "sk-aiv-work-secret",
+		"--space", "space-work",
+		"--agent-product", "codex",
+		"--profile", "work",
+		"--no-verify",
+		"--no-env-file",
+	}); err != nil {
+		t.Fatalf("login with shell integration: %v", err)
+	}
+	if _, err := os.Stat(config.EnvFilePath()); !os.IsNotExist(err) {
+		t.Fatalf("env.sh exists despite --no-env-file: %v", err)
+	}
+	rc := filepath.Join(home, ".zshrc")
+	before, err := os.ReadFile(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(before), "# >>> aivision env >>>") {
+		t.Fatalf("managed shell block was not installed:\n%s", before)
+	}
+
+	if err := cmdAuth([]string{"logout", "--profile", "work"}); err != nil {
+		t.Fatalf("logout last profile: %v", err)
+	}
+	after, err := os.ReadFile(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(after), "# >>> aivision env >>>") {
+		t.Fatalf("managed shell block remains after last-profile logout:\n%s", after)
+	}
+	if _, err := os.Stat(config.EnvFilePath()); !os.IsNotExist(err) {
+		t.Fatalf("logout created env.sh during cleanup: %v", err)
+	}
+}
