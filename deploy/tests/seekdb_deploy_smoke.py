@@ -47,10 +47,12 @@ import secrets
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -355,17 +357,204 @@ class Smoke:
         return errors
 
 
-class TraceCanary:
-    """One real token-authenticated OTLP write and independent v1 API read."""
+def _encode_varint(value):
+    value = int(value)
+    if value < 0:
+        value &= (1 << 64) - 1
+    encoded = bytearray()
+    while value > 0x7f:
+        encoded.append((value & 0x7f) | 0x80)
+        value >>= 7
+    encoded.append(value)
+    return bytes(encoded)
 
-    def __init__(self, smoke, namespace, *, legacy_source=False):
+
+def _proto_bytes(field, value):
+    return _encode_varint((field << 3) | 2) + _encode_varint(len(value)) + value
+
+
+def _proto_uint(field, value):
+    return _encode_varint(field << 3) + _encode_varint(value)
+
+
+def _proto_fixed64(field, value):
+    return _encode_varint((field << 3) | 1) + int(value).to_bytes(8, 'little')
+
+
+def _otlp_any_value(value):
+    if 'stringValue' in value:
+        return _proto_bytes(1, str(value['stringValue']).encode('utf-8'))
+    if 'boolValue' in value:
+        return _proto_uint(2, 1 if value['boolValue'] else 0)
+    if 'intValue' in value:
+        return _proto_uint(3, int(value['intValue']))
+    if 'doubleValue' in value:
+        return _encode_varint((4 << 3) | 1) + struct.pack('<d', float(value['doubleValue']))
+    if 'bytesValue' in value:
+        return _proto_bytes(7, base64.b64decode(value['bytesValue']))
+    raise ValueError('unsupported OTLP attribute value')
+
+
+def _otlp_key_value(item):
+    return (
+        _proto_bytes(1, str(item['key']).encode('utf-8'))
+        + _proto_bytes(2, _otlp_any_value(item['value']))
+    )
+
+
+def _otlp_span(span):
+    encoded = _proto_bytes(1, bytes.fromhex(str(span['traceId'])))
+    encoded += _proto_bytes(2, bytes.fromhex(str(span['spanId'])))
+    parent = span.get('parentSpanId') or span.get('parent_span_id')
+    if parent:
+        encoded += _proto_bytes(4, bytes.fromhex(str(parent)))
+    if span.get('name'):
+        encoded += _proto_bytes(5, str(span['name']).encode('utf-8'))
+    if span.get('kind') is not None:
+        encoded += _proto_uint(6, int(span['kind']))
+    if span.get('startTimeUnixNano') is not None:
+        encoded += _proto_fixed64(7, int(span['startTimeUnixNano']))
+    if span.get('endTimeUnixNano') is not None:
+        encoded += _proto_fixed64(8, int(span['endTimeUnixNano']))
+    for item in span.get('attributes') or []:
+        encoded += _proto_bytes(9, _otlp_key_value(item))
+    status = span.get('status') or {}
+    status_bytes = b''
+    if status.get('message'):
+        status_bytes += _proto_bytes(2, str(status['message']).encode('utf-8'))
+    if status.get('code') is not None:
+        status_bytes += _proto_uint(3, int(status['code']))
+    if status_bytes:
+        encoded += _proto_bytes(15, status_bytes)
+    return encoded
+
+
+def _otlp_trace_request(payload):
+    encoded = b''
+    for resource_spans in payload.get('resourceSpans') or []:
+        resource = b''
+        resource_body = resource_spans.get('resource') or {}
+        for item in resource_body.get('attributes') or []:
+            resource += _proto_bytes(1, _otlp_key_value(item))
+        resource_spans_bytes = _proto_bytes(1, resource) if resource else b''
+        for scope_spans in resource_spans.get('scopeSpans') or []:
+            scope_info = scope_spans.get('scope') or {}
+            scope = b''
+            if scope_info.get('name'):
+                scope += _proto_bytes(1, str(scope_info['name']).encode('utf-8'))
+            if scope_info.get('version'):
+                scope += _proto_bytes(2, str(scope_info['version']).encode('utf-8'))
+            scope_spans_bytes = _proto_bytes(1, scope) if scope else b''
+            for span in scope_spans.get('spans') or []:
+                scope_spans_bytes += _proto_bytes(2, _otlp_span(span))
+            resource_spans_bytes += _proto_bytes(2, scope_spans_bytes)
+        encoded += _proto_bytes(1, resource_spans_bytes)
+    return encoded
+
+
+def _decode_varint(payload, offset):
+    value = shift = 0
+    while offset < len(payload):
+        byte = payload[offset]
+        offset += 1
+        value |= (byte & 0x7f) << shift
+        if not byte & 0x80:
+            return value, offset
+        shift += 7
+        if shift > 63:
+            break
+    raise ValueError('invalid protobuf varint')
+
+
+def _proto_fields(payload):
+    fields = []
+    offset = 0
+    while offset < len(payload):
+        tag, offset = _decode_varint(payload, offset)
+        field, wire = tag >> 3, tag & 0x7
+        if field <= 0:
+            raise ValueError('invalid protobuf field')
+        if wire == 0:
+            value, offset = _decode_varint(payload, offset)
+        elif wire == 1:
+            if offset + 8 > len(payload):
+                raise ValueError('truncated protobuf fixed64')
+            value = payload[offset:offset + 8]
+            offset += 8
+        elif wire == 2:
+            length, offset = _decode_varint(payload, offset)
+            if offset + length > len(payload):
+                raise ValueError('truncated protobuf bytes')
+            value = payload[offset:offset + length]
+            offset += length
+        elif wire == 5:
+            if offset + 4 > len(payload):
+                raise ValueError('truncated protobuf fixed32')
+            value = payload[offset:offset + 4]
+            offset += 4
+        else:
+            raise ValueError('unsupported protobuf wire type')
+        fields.append((field, wire, value))
+    return fields
+
+
+def _otlp_partial_failure(body, content_type):
+    if not body:
+        return 0, False
+    if content_type == 'application/json' or body.lstrip().startswith(b'{'):
+        payload = json.loads(body.decode('utf-8'))
+        if not isinstance(payload, dict):
+            raise ValueError('invalid OTLP JSON response')
+        partial = payload.get('partialSuccess') or {}
+        if not isinstance(partial, dict):
+            raise ValueError('invalid OTLP partial success response')
+        rejected = partial.get('rejectedSpans', 0)
+        if type(rejected) is not int or rejected < 0:
+            raise ValueError('invalid OTLP rejected span count')
+        return rejected, bool(partial.get('errorMessage'))
+    rejected, message = 0, False
+    for field, wire, value in _proto_fields(body):
+        if field != 1 or wire != 2:
+            continue
+        for inner_field, inner_wire, inner_value in _proto_fields(value):
+            if inner_field == 1 and inner_wire == 0:
+                rejected = inner_value
+            elif inner_field == 2 and inner_wire == 2:
+                message = bool(inner_value)
+    return rejected, message
+
+
+class TraceCanary:
+    """Real token-authenticated OTLP writes and independent v1 API reads."""
+
+    def __init__(
+        self,
+        smoke,
+        namespace,
+        *,
+        legacy_source=False,
+        require_backend_otlp=False,
+        verify_identity=False,
+    ):
+        if legacy_source and (require_backend_otlp or verify_identity):
+            raise ValueError('legacy source smoke cannot require compatibility OTLP or identity verification')
         self.smoke, self.name = smoke, namespace
         self.legacy_source = legacy_source
+        self.require_backend_otlp = require_backend_otlp
+        self.verify_identity = verify_identity
         self.origin = 'http://127.0.0.1:' + smoke.values['FE_PORT']
         self.cookies = http.cookiejar.CookieJar()
         self.client = urllib.request.build_opener(urllib.request.ProxyHandler({}),
                                                   urllib.request.HTTPCookieProcessor(self.cookies))
         self.trace_id, self.span_id = secrets.token_hex(16), secrets.token_hex(8)
+        self.expected_spans = set()
+        self.backend_trace_id = self.backend_span_id = None
+        self.backend_expected_spans = set()
+        self.observer_basic = None
+        self.observer_agent_uuid = None
+        self.forged_space_id = 'forged-' + secrets.token_hex(16)
+        self.invalid_trace_ids = []
+        self.invalid_token_statuses = []
 
     def request(self, path, *, body=None, headers=None, origin=None, timeout=30):
         request_headers = {'Accept': 'application/json', 'Origin': self.origin, 'Referer': self.origin + '/'}
@@ -391,6 +580,29 @@ class TraceCanary:
         finally:
             self.smoke.private.extend(cookie.value for cookie in self.cookies)
         return status, payload
+
+    def raw_request(self, path, *, body, headers=None, origin=None, timeout=30):
+        request_headers = {
+            'Accept': 'application/x-protobuf',
+            'Origin': self.origin,
+            'Referer': self.origin + '/',
+        }
+        request_headers.update(headers or {})
+        request = urllib.request.Request(
+            (origin or self.origin) + path,
+            data=body,
+            headers=request_headers,
+            method='POST',
+        )
+        try:
+            with self.client.open(request, timeout=timeout) as response:
+                return response.status, response.read(), response.headers.get_content_type()
+        except urllib.error.HTTPError as error:
+            with error:
+                error.read(4096)
+            return error.code, b'', ''
+        finally:
+            self.smoke.private.extend(cookie.value for cookie in self.cookies)
 
     def management(self, path, body=None, headers=None):
         status, payload = self.request(path, body=body, headers=headers)
@@ -439,36 +651,326 @@ class TraceCanary:
         self.smoke.private.append(self.ingest_token)
         self.basic = base64.b64encode((agent['agent_uuid'] + ':' + key).encode()).decode()
         self.smoke.private.append(self.basic)
+        if self.verify_identity:
+            self.management('/api/v1/auth/csrf')
+            observer = self.management(
+                f'/api/v1/spaces/{space}/agents/create',
+                {'agent_product': 'langfuse', 'name': self.name + '-observer'},
+            )
+            observer_key = self.management(
+                f'/api/v1/spaces/{space}/space-keys',
+                {'name': self.name + '-observer'},
+            )['key']
+            self.smoke.private.append(observer_key)
+            self.observer_agent_uuid = observer['agent_uuid']
+            if self.observer_agent_uuid == self.agent_uuid:
+                raise AssertionError('observer Agent resolved to the primary Agent')
+            self.observer_basic = base64.b64encode(
+                (self.observer_agent_uuid + ':' + observer_key).encode()
+            ).decode()
+            self.smoke.private.append(self.observer_basic)
         self.write_trace(span_count)
+        if self.require_backend_otlp:
+            self.write_backend_trace()
+        if self.verify_identity:
+            self.reject_invalid_tokens()
 
-    def write_trace(self, span_count=1):
+    def forged_identity(self):
+        observer = self.observer_agent_uuid or 'forged-agent'
+        return {
+            'space.id': self.forged_space_id,
+            'space_id': self.forged_space_id,
+            'aivision.space.id': self.forged_space_id,
+            'ai.vision.space.id': self.forged_space_id,
+            'ant.space.id': self.forged_space_id,
+            'agent.id': observer,
+            'agent_id': observer,
+            'aivision.agent.id': observer,
+            'agent_product': 'forged-product',
+            'agent.product': 'forged-product',
+            'aivision.agent.product': 'forged-product',
+            'user.id': 'forged-user',
+            'user_id': 'forged-user',
+            'aivision.user.id': 'forged-user',
+            'aivision.ingest.key_id': 'forged-key',
+            'aivision.org.id': 'forged-org',
+            'aivision.internal.evidence_publisher': 'true',
+            'aivision.internal.source_refs': 'forged-source',
+        }
+
+    def trace_payload(self, trace_id, span_id, span_count=1, *, forged=False):
         started = time.time_ns() - 2_000_000_000
         attributes = {
             'gen_ai.span.kind': 'CHAT', 'gen_ai.operation.name': 'invoke_agent',
             'gen_ai.conversation.id': self.name, 'langfuse.trace.name': self.name,
             'langfuse.observation.input': json.dumps({'request': 'AI Vision deployment canary'}),
             'langfuse.observation.output': json.dumps({'result': 'stored'})}
+        forged_identity = self.forged_identity() if forged else {}
+        if forged:
+            attributes.update(forged_identity)
+        resource_attributes = {'service.name': self.name}
+        resource_attributes.update(forged_identity)
         payload = {'resourceSpans': [{
-            'resource': {'attributes': [{'key': 'service.name', 'value': {'stringValue': self.name}}]},
+            'resource': {'attributes': [
+                {'key': key, 'value': {'stringValue': value}}
+                for key, value in resource_attributes.items()
+            ]},
             'scopeSpans': [{'scope': {'name': 'aiv-deploy-smoke'}, 'spans': [{
-                'traceId': self.trace_id, 'spanId': self.span_id, 'name': self.name, 'kind': 2,
+                'traceId': trace_id, 'spanId': span_id, 'name': self.name, 'kind': 2,
                 'startTimeUnixNano': str(started), 'endTimeUnixNano': str(started + 1_000_000),
                 'status': {'code': 1},
                 'attributes': [{'key': key, 'value': {'stringValue': value}}
                                for key, value in attributes.items()]}]}]}]}
         spans = payload['resourceSpans'][0]['scopeSpans'][0]['spans']
-        self.expected_spans = {self.span_id}
+        expected_spans = {span_id}
         for _ in range(span_count - 1):
-            span_id = secrets.token_hex(8)
-            self.expected_spans.add(span_id)
-            spans.append(dict(spans[0], spanId=span_id, parentSpanId=self.span_id))
-        status, response = self.request('/v1/traces', body=payload,
-                                        headers={'Authorization': 'Bearer ' + self.ingest_token},
-                                        origin='http://127.0.0.1:' + self.smoke.values['GATEWAY_HTTP_PORT'])
+            child_id = secrets.token_hex(8)
+            expected_spans.add(child_id)
+            spans.append(dict(spans[0], spanId=child_id, parentSpanId=span_id))
+        return payload, expected_spans
+
+    def send_trace(self, payload, token):
+        return self.request(
+            '/v1/traces',
+            body=payload,
+            headers={'Authorization': 'Bearer ' + token},
+            origin='http://127.0.0.1:' + self.smoke.values['GATEWAY_HTTP_PORT'],
+        )
+
+    def send_backend_trace(self, payload):
+        return self.raw_request(
+            '/api/public/otel/v1/traces',
+            body=payload,
+            headers={
+                'Authorization': 'Basic ' + self.basic,
+                'Content-Type': 'application/x-protobuf',
+            },
+        )
+
+    def write_backend_trace(self):
+        print('[ingest-backend-compat-trace]', flush=True)
+        self.backend_trace_id, self.backend_span_id = secrets.token_hex(16), secrets.token_hex(8)
+        payload, self.backend_expected_spans = self.trace_payload(
+            self.backend_trace_id, self.backend_span_id, forged=self.verify_identity
+        )
+        status, body, content_type = self.send_backend_trace(_otlp_trace_request(payload))
+        if status != 200:
+            raise AssertionError(
+                f'backend OTLP compatibility ingestion failed (HTTP {status})'
+            )
+        try:
+            rejected, message = _otlp_partial_failure(body, content_type)
+        except (UnicodeDecodeError, ValueError):
+            raise AssertionError(
+                'backend OTLP compatibility ingestion returned an invalid response'
+            ) from None
+        if rejected or message:
+            raise AssertionError(
+                'backend OTLP compatibility ingestion rejected spans '
+                f'(rejected={rejected})'
+            )
+
+    def write_trace(self, span_count=1):
+        payload, self.expected_spans = self.trace_payload(
+            self.trace_id, self.span_id, span_count, forged=self.verify_identity
+        )
+        status, response = self.send_trace(payload, self.ingest_token)
         if status != 200 or int(response.get('partialSuccess', {}).get('rejectedSpans', 0)):
             raise AssertionError(f'OTLP canary ingestion failed (HTTP {status})')
 
-    def read(self):
+    def reject_invalid_tokens(self):
+        payload_part, separator, signature = self.ingest_token.rpartition('.')
+        if not payload_part or not separator or not signature:
+            raise AssertionError('minted ingest token has no signature')
+        position = len(signature) // 2
+        replacement = 'A' if signature[position] != 'A' else 'B'
+        tampered = (
+            payload_part + separator + signature[:position] + replacement
+            + signature[position + 1:]
+        )
+        attempts = (
+            ('wrong', 'invalid-ingest-token'),
+            ('tampered', tampered),
+        )
+        for label, token in attempts:
+            trace_id, span_id = secrets.token_hex(16), secrets.token_hex(8)
+            payload, _ = self.trace_payload(trace_id, span_id, forged=True)
+            status, _ = self.send_trace(payload, token)
+            if status != 401:
+                raise AssertionError(
+                    f'{label} ingest token returned HTTP {status}, expected 401'
+                )
+            self.invalid_token_statuses.append(status)
+            self.invalid_trace_ids.append(trace_id)
+
+    @staticmethod
+    def _retryable_readback(status, payload):
+        return status in (404, 429, 500, 502, 503) or (
+            isinstance(payload, dict) and payload.get('code') in (3035, 3037)
+        )
+
+    def assert_trace_absent(self, trace_id, *, basic, label):
+        deadline = time.monotonic() + 30
+        while True:
+            status, payload = self.request(
+                '/api/public/traces/' + trace_id,
+                headers={'Authorization': 'Basic ' + basic},
+            )
+            if status == 404:
+                return
+            if status == 200:
+                raise AssertionError(f'{label} is visible through the public trace API')
+            if not self._retryable_readback(status, payload) or time.monotonic() >= deadline:
+                raise RuntimeError(f'{label} readback failed (HTTP {status})')
+            time.sleep(0.5)
+
+    def verify_isolation(self):
+        if not self.verify_identity:
+            return {}
+        if not self.observer_basic:
+            raise RuntimeError('collector isolation smoke has no observer credentials')
+        observer_targets = [(self.trace_id, 'trace owned by another Agent')]
+        if self.backend_trace_id:
+            observer_targets.append(
+                (self.backend_trace_id, 'backend compatibility trace owned by another Agent')
+            )
+        for trace_id, label in observer_targets:
+            self.assert_trace_absent(
+                trace_id,
+                basic=self.observer_basic,
+                label=label,
+            )
+        invalid_reads = []
+        for trace_id in self.invalid_trace_ids:
+            self.assert_trace_absent(
+                trace_id,
+                basic=self.basic,
+                label='trace submitted with an invalid token',
+            )
+            invalid_reads.append(404)
+        result = {
+            'observer_trace_http_status': 404,
+            'invalid_token_http_statuses': list(self.invalid_token_statuses),
+            'invalid_trace_http_statuses': invalid_reads,
+        }
+        if self.backend_trace_id:
+            result['observer_backend_trace_http_status'] = 404
+        return result
+
+    @staticmethod
+    def attribute_map(value):
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                return {}
+        return dict(value) if isinstance(value, dict) else {}
+
+    @classmethod
+    def span_identity_maps(cls, span):
+        resource = cls.attribute_map(span.get('resource_attributes'))
+        nested_resource = span.get('resource')
+        if isinstance(nested_resource, dict):
+            resource.update(
+                cls.attribute_map(nested_resource.get('attributes', nested_resource))
+            )
+        attributes = cls.attribute_map(span.get('attributes'))
+        for key, value in span.items():
+            if key.startswith('resource.attributes.'):
+                resource[key[len('resource.attributes.'):]] = value
+            elif key.startswith('attributes.'):
+                attributes[key[len('attributes.'):]] = value
+        return resource, attributes
+
+    def stored_trace_spans(self, trace_id):
+        query = urllib.parse.urlencode(
+            {'agent_product': 'langfuse', 'agent_uuid': self.agent_uuid}
+        )
+        path = f'/api/v1/spaces/{self.space_id}/signoz/trace/{trace_id}/detail?{query}'
+        deadline = time.monotonic() + 30
+        while True:
+            status, payload = self.request(path)
+            if status == 200 and payload.get('code') == 0:
+                data = payload.get('data')
+                spans = data.get('spans') if isinstance(data, dict) else None
+                if isinstance(spans, list) and spans:
+                    return spans
+                if time.monotonic() >= deadline:
+                    raise AssertionError('raw trace detail readback returned no spans')
+            elif not self._retryable_readback(status, payload) or time.monotonic() >= deadline:
+                raise RuntimeError(f'raw trace detail readback failed (HTTP {status})')
+            time.sleep(1)
+
+    def verify_stored_identity(self):
+        targets = [('gateway', self.trace_id, self.span_id)]
+        if self.backend_trace_id:
+            targets.append(
+                ('backend_compatibility', self.backend_trace_id, self.backend_span_id)
+            )
+        forged_keys = set(self.forged_identity())
+        non_trusted_keys = forged_keys - {
+            'aivision.space.id',
+            'aivision.agent.id',
+            'aivision.user.id',
+            'aivision.org.id',
+            'aivision.agent.product',
+            'aivision.ingest.key_id',
+            'aivision.internal.evidence_publisher',
+        }
+        verified = {}
+        for label, trace_id, span_id in targets:
+            spans = self.stored_trace_spans(trace_id)
+            if not any(str(span.get('span_id')) == span_id for span in spans):
+                raise AssertionError(f'{label} raw trace is missing the canary root span')
+            for span in spans:
+                resource, attributes = self.span_identity_maps(span)
+                if str(resource.get('aivision.space.id')) != str(self.space_id):
+                    raise AssertionError(
+                        f'{label} trace scope does not match its authenticated Space'
+                    )
+                if str(resource.get('aivision.agent.id')) != str(self.agent_uuid):
+                    raise AssertionError(
+                        f'{label} trace scope does not match its authenticated Agent'
+                    )
+                if resource.get('aivision.agent.product') in (None, '', 'forged-product'):
+                    raise AssertionError(
+                        f'{label} trace product does not match its authenticated Agent'
+                    )
+                if resource.get('aivision.user.id') in (None, '', 'forged-user'):
+                    raise AssertionError(
+                        f'{label} trace user does not match its authenticated subject'
+                    )
+                if resource.get('aivision.org.id') == 'forged-org':
+                    raise AssertionError(f'{label} trace accepted a forged organization')
+                if resource.get('aivision.ingest.key_id') == 'forged-key':
+                    raise AssertionError(f'{label} trace accepted a forged ingest key id')
+                if (
+                    resource.get('aivision.internal.evidence_publisher')
+                    or resource.get('aivision.internal.source_refs')
+                ):
+                    raise AssertionError(f'{label} trace accepted forged internal provenance')
+                for key in sorted(non_trusted_keys):
+                    if key in resource:
+                        raise AssertionError(
+                            f'{label} trace retained forged resource attribute {key}'
+                        )
+                for key in sorted(forged_keys):
+                    if key in attributes:
+                        raise AssertionError(
+                            f'{label} trace retained forged span attribute {key}'
+                        )
+            verified[label] = {
+                'trace_id': trace_id,
+                'verified_spans': len(spans),
+                'scope': 'matched',
+            }
+        return {
+            'identity_override_verified': True,
+            'traces': verified,
+            'stripped_identity_keys': sorted(forged_keys),
+        }
+
+    def _read_one_trace(self, trace_id, span_id, expected_spans, *, ingest):
         print('[read-trace-canary]', flush=True)
         deadline = time.monotonic() + 120
         while True:
@@ -477,7 +979,7 @@ class TraceCanary:
                 # reads. Use its existing session-authenticated platform API;
                 # release candidates must still pass the native public API.
                 status, payload = self.request(
-                    f'/api/v1/spaces/{self.space_id}/signoz/trace/{self.trace_id}/detail'
+                    f'/api/v1/spaces/{self.space_id}/signoz/trace/{trace_id}/detail'
                     f'?agent_product=langfuse&agent_uuid={self.agent_uuid}')
                 trace = {}
                 if status == 200:
@@ -485,33 +987,55 @@ class TraceCanary:
                         raise RuntimeError('legacy trace readback returned an API error')
                     data = payload.get('data') or {}
                     spans = data.get('spans', [])
-                    root = next((span for span in spans if span.get('span_id') == self.span_id), None)
+                    root = next((span for span in spans if span.get('span_id') == span_id), None)
                     if root is None:
                         status = 404
                     else:
                         trace = {'id': data.get('traceId'), 'name': root.get('name'),
                                  'observations': [{'id': span.get('span_id')} for span in spans]}
             else:
-                status, trace = self.request('/api/public/traces/' + self.trace_id,
+                status, trace = self.request('/api/public/traces/' + trace_id,
                                              headers={'Authorization': 'Basic ' + self.basic})
             if status == 200:
-                if trace.get('id') != self.trace_id or trace.get('name') != self.name:
+                if trace.get('id') != trace_id or trace.get('name') != self.name:
                     raise AssertionError('trace API returned unexpected canary identity')
-                if len(self.expected_spans) > 1:
+                if len(expected_spans) > 1:
                     observed = {observation['id'] for observation in trace.get('observations', [])}
-                    if not self.expected_spans <= observed:
+                    if not expected_spans <= observed:
                         if time.monotonic() >= deadline:
                             raise AssertionError('trace readback lost spans from the authenticated burst')
                         time.sleep(2)
                         continue
-                return {'trace_id': self.trace_id, 'span_id': self.span_id,
-                        'verified_spans': len(self.expected_spans),
-                        'ingest': 'gateway OTLP JSON',
-                        'readback': 'SigNoz v1 (legacy source fixture)' if self.legacy_source else 'Langfuse v1',
-                        'http_status': 200}
-            if status not in (404, 500, 502, 503) or time.monotonic() >= deadline:
+                return {
+                    'trace_id': trace_id,
+                    'span_id': span_id,
+                    'verified_spans': len(expected_spans),
+                    'ingest': ingest,
+                    'readback': 'SigNoz v1 (legacy source fixture)' if self.legacy_source else 'Langfuse v1',
+                    'http_status': 200,
+                }
+            if not self._retryable_readback(status, trace) or time.monotonic() >= deadline:
                 raise RuntimeError(f'trace readback failed (HTTP {status})')
             time.sleep(2)
+
+    def read(self):
+        result = self._read_one_trace(
+            self.trace_id,
+            self.span_id,
+            self.expected_spans,
+            ingest='gateway OTLP JSON',
+        )
+        if self.backend_trace_id:
+            result['backend_otlp'] = self._read_one_trace(
+                self.backend_trace_id,
+                self.backend_span_id,
+                self.backend_expected_spans,
+                ingest='backend compatibility OTLP protobuf',
+            )
+        if self.verify_identity:
+            result.update(self.verify_isolation())
+            result['identity_verification'] = self.verify_stored_identity()
+        return result
 
 
 def openshell_catalog(values):
@@ -892,6 +1416,10 @@ def main(argv=None, *, local_images=None, live_check=None):
                         help='require a supplied CLI and all six immutable candidate image references')
     parser.add_argument('--require-native-memory', action='store_true',
                         help='read back one OTLP native memory operation after initial cast and recast')
+    parser.add_argument('--require-backend-otlp', action='store_true',
+                        help='send and read back one additional trace through the backend compatibility OTLP endpoint')
+    parser.add_argument('--verify-ingest-identity', action='store_true',
+                        help='exercise invalid-token rejection, Agent isolation, and forged client identity stripping')
     parser.add_argument('--source-baseline-legacy-health', action='store_true',
                         help='source CI only: private legacy HTTP/custom lifecycle fixture; strict product shutdown is not validated')
     args = parser.parse_args(argv)
@@ -899,6 +1427,13 @@ def main(argv=None, *, local_images=None, live_check=None):
         parser.error('--source-baseline-legacy-health cannot be combined with --require-pinned-images')
     if args.source_baseline_legacy_health and args.require_native_memory:
         parser.error('--require-native-memory cannot be combined with --source-baseline-legacy-health')
+    if args.source_baseline_legacy_health and (
+        args.require_backend_otlp or args.verify_ingest_identity
+    ):
+        parser.error(
+            '--source-baseline-legacy-health cannot be combined with '
+            '--require-backend-otlp or --verify-ingest-identity'
+        )
     if args.baseline_aiv and args.require_pinned_images:
         parser.error('--baseline-aiv cannot be combined with --require-pinned-images')
     if args.require_pinned_images and (not args.aiv or not args.aiv.is_file() or not os.access(args.aiv, os.X_OK)):
@@ -1010,7 +1545,13 @@ def main(argv=None, *, local_images=None, live_check=None):
             'docker', 'inspect', '--format', '{{.Id}}', values['OB_CONTAINER']]).stdout.strip()
         initial_identity = smoke.database_identity('initial')
         summary['identity'] = initial_identity
-        trace = TraceCanary(smoke, namespace, legacy_source=args.source_baseline_legacy_health)
+        trace = TraceCanary(
+            smoke,
+            namespace,
+            legacy_source=args.source_baseline_legacy_health,
+            require_backend_otlp=args.require_backend_otlp,
+            verify_identity=args.verify_ingest_identity,
+        )
         trace.ingest()
         if metadata_values:
             summary['initial_version'] = trace.version()

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import types
 import unittest
+import urllib.parse
 from unittest.mock import patch
 
 import seekdb_deploy_smoke as deploy
@@ -27,6 +28,27 @@ def smoke_values(backend):
             'SIGNOZ_USER_ROOT_PASSWORD': 'private-password', 'DOCKER_NETWORK': 'test-net',
             **{key: 'test-' + name for key, name in zip(deploy.CONTAINER_VARS, deploy.COMPONENTS)},
             **{deploy.IMAGE_VARS[key]: value for key, value in pinned_images().items()}}
+
+
+def trace_canary(*, legacy_source=False, verify_identity=False):
+    smoke = types.SimpleNamespace(
+        values={
+            'FE_PORT': '18000',
+            'GATEWAY_HTTP_PORT': '4318',
+            'SIGNOZ_USER_ROOT_PASSWORD': 'private-password',
+        },
+        private=[],
+    )
+    canary = deploy.TraceCanary(
+        smoke,
+        'fixture',
+        legacy_source=legacy_source,
+        verify_identity=verify_identity,
+    )
+    canary.space_id, canary.agent_uuid = 'space', 'agent'
+    if verify_identity:
+        canary.observer_agent_uuid = 'observer'
+    return canary
 
 
 class DeploymentSmokeTests(unittest.TestCase):
@@ -58,6 +80,560 @@ class DeploymentSmokeTests(unittest.TestCase):
                 canary.read()
         self.assertEqual(request.call_count, 1)
         self.assertEqual(request.call_args.args[0], '/api/public/traces/' + canary.trace_id)
+
+    def test_candidate_ingest_creates_observer_credentials_before_isolation_checks(self):
+        canary = trace_canary(verify_identity=True)
+        responses = iter([
+            {},
+            {'personal_space': {'space_id': 'space'}},
+            {},
+            {'key': 'sk-aiv-primary'},
+            {'agent_uuid': 'primary-agent'},
+            {'agent_uuid': 'primary-agent', 'agent_product': 'langfuse',
+             'token': 'payload.signature'},
+            {},
+            {'agent_uuid': 'observer-agent'},
+            {'key': 'sk-aiv-observer'},
+        ])
+        calls = []
+
+        def management(path, body=None, headers=None):
+            calls.append((path, body, headers))
+            return next(responses)
+
+        with patch.object(canary, 'management', side_effect=management), \
+             patch.object(canary, 'write_trace') as write_trace, \
+             patch.object(canary, 'reject_invalid_tokens') as reject:
+            canary.ingest(span_count=3)
+        self.assertEqual([call[0] for call in calls], [
+            '/api/v1/auth/csrf',
+            '/api/v1/auth/register',
+            '/api/v1/auth/csrf',
+            '/api/v1/spaces/space/space-keys',
+            '/api/v1/spaces/space/agents/create',
+            '/openapi/v1/ingest-tokens',
+            '/api/v1/auth/csrf',
+            '/api/v1/spaces/space/agents/create',
+            '/api/v1/spaces/space/space-keys',
+        ])
+        self.assertEqual(calls[7][1], {'agent_product': 'langfuse', 'name': 'fixture-observer'})
+        self.assertEqual(calls[8][1], {'name': 'fixture-observer'})
+        self.assertEqual(canary.agent_uuid, 'primary-agent')
+        self.assertEqual(canary.observer_agent_uuid, 'observer-agent')
+        self.assertEqual(
+            canary.observer_basic,
+            base64.b64encode(b'observer-agent:sk-aiv-observer').decode(),
+        )
+        self.assertIn('sk-aiv-observer', canary.smoke.private)
+        write_trace.assert_called_once_with(3)
+        reject.assert_called_once_with()
+
+    def test_candidate_ingest_skips_collector_only_checks_by_default(self):
+        canary = trace_canary()
+        responses = iter([
+            {},
+            {'personal_space': {'space_id': 'space'}},
+            {},
+            {'key': 'sk-aiv-primary'},
+            {'agent_uuid': 'primary-agent'},
+            {'agent_uuid': 'primary-agent', 'agent_product': 'langfuse',
+             'token': 'payload.signature'},
+        ])
+        calls = []
+
+        def management(path, body=None, headers=None):
+            calls.append((path, body, headers))
+            return next(responses)
+
+        with patch.object(canary, 'management', side_effect=management), \
+             patch.object(canary, 'write_trace') as write_trace, \
+             patch.object(canary, 'reject_invalid_tokens') as reject:
+            canary.ingest()
+        self.assertEqual([call[0] for call in calls], [
+            '/api/v1/auth/csrf',
+            '/api/v1/auth/register',
+            '/api/v1/auth/csrf',
+            '/api/v1/spaces/space/space-keys',
+            '/api/v1/spaces/space/agents/create',
+            '/openapi/v1/ingest-tokens',
+        ])
+        self.assertIsNone(canary.observer_agent_uuid)
+        self.assertIsNone(canary.observer_basic)
+        write_trace.assert_called_once_with(1)
+        reject.assert_not_called()
+
+    def test_default_candidate_writes_do_not_send_forged_identity(self):
+        canary = trace_canary()
+        canary.ingest_token = 'payload.signature'
+        flags = []
+        original = canary.trace_payload
+
+        def capture(*args, **kwargs):
+            flags.append(kwargs.get('forged'))
+            return original(*args, **kwargs)
+
+        with patch.object(canary, 'trace_payload', side_effect=capture), \
+             patch.object(canary, 'send_trace', return_value=(200, {})), \
+             patch.object(
+                 canary,
+                 'send_backend_trace',
+                 return_value=(200, b'', 'application/x-protobuf'),
+             ):
+            canary.write_trace()
+            canary.write_backend_trace()
+        self.assertEqual(flags, [False, False])
+
+    def test_backend_compatibility_trace_runs_between_gateway_write_and_token_rejection(self):
+        canary = trace_canary(verify_identity=True)
+        canary.require_backend_otlp = True
+        responses = iter([
+            {},
+            {'personal_space': {'space_id': 'space'}},
+            {},
+            {'key': 'sk-aiv-primary'},
+            {'agent_uuid': 'primary-agent'},
+            {'agent_uuid': 'primary-agent', 'agent_product': 'langfuse',
+             'token': 'payload.signature'},
+            {},
+            {'agent_uuid': 'observer-agent'},
+            {'key': 'sk-aiv-observer'},
+        ])
+        events = []
+
+        with patch.object(canary, 'management', side_effect=lambda *a, **k: next(responses)), \
+             patch.object(canary, 'write_trace', side_effect=lambda *a: events.append('gateway')), \
+             patch.object(canary, 'write_backend_trace', side_effect=lambda: events.append('backend')), \
+             patch.object(canary, 'reject_invalid_tokens', side_effect=lambda: events.append('reject')):
+            canary.ingest()
+        self.assertEqual(events, ['gateway', 'backend', 'reject'])
+
+    def test_forged_payload_exercises_every_client_identity_key(self):
+        canary = trace_canary(verify_identity=True)
+        payload, expected_spans = canary.trace_payload(
+            'a' * 32, 'b' * 16, span_count=2, forged=True)
+        resource = payload['resourceSpans'][0]['resource']['attributes']
+        span = payload['resourceSpans'][0]['scopeSpans'][0]['spans'][0]['attributes']
+        resource_values = {item['key']: item['value']['stringValue'] for item in resource}
+        span_values = {item['key']: item['value']['stringValue'] for item in span}
+        identity_keys = {
+            'space_id', 'space.id', 'aivision.space.id', 'ai.vision.space.id',
+            'ant.space.id', 'user_id', 'user.id', 'aivision.user.id', 'agent_id',
+            'agent.id', 'aivision.agent.id', 'agent_product', 'agent.product',
+            'aivision.agent.product', 'aivision.ingest.key_id', 'aivision.org.id',
+            'aivision.internal.evidence_publisher', 'aivision.internal.source_refs',
+        }
+        self.assertTrue(identity_keys <= resource_values.keys())
+        self.assertTrue(identity_keys <= span_values.keys())
+        self.assertEqual(resource_values['service.name'], 'fixture')
+        self.assertEqual(resource_values['space.id'], canary.forged_space_id)
+        self.assertEqual(resource_values['aivision.agent.id'], 'observer')
+        self.assertEqual(span_values['agent.id'], 'observer')
+        self.assertEqual(len(expected_spans), 2)
+        self.assertIn('b' * 16, expected_spans)
+
+    def test_otlp_protobuf_encoder_matches_export_trace_service_wire_layout(self):
+        canary = trace_canary(verify_identity=True)
+        payload, _ = canary.trace_payload('a' * 32, 'b' * 16, span_count=2, forged=True)
+        encoded = deploy._otlp_trace_request(payload)
+        outer = deploy._proto_fields(encoded)
+        self.assertEqual([field for field, _, _ in outer], [1])
+        resource_spans = deploy._proto_fields(outer[0][2])
+
+        def key_values(fields, field_number):
+            result = {}
+            for field, wire, value in fields:
+                if field != field_number or wire != 2:
+                    continue
+                parts = {
+                    inner_field: inner_value
+                    for inner_field, inner_wire, inner_value in deploy._proto_fields(value)
+                    if inner_wire == 2
+                }
+                any_value = {
+                    inner_field: inner_value
+                    for inner_field, inner_wire, inner_value in deploy._proto_fields(parts[2])
+                    if inner_wire == 2
+                }
+                result[parts[1].decode('utf-8')] = any_value[1].decode('utf-8')
+            return result
+
+        resource = deploy._proto_fields(
+            next(value for field, wire, value in resource_spans if field == 1 and wire == 2)
+        )
+        self.assertEqual(
+            key_values(resource, 1)['space.id'], canary.forged_space_id
+        )
+        scope_spans = deploy._proto_fields(
+            next(value for field, wire, value in resource_spans if field == 2 and wire == 2)
+        )
+        spans = [
+            deploy._proto_fields(value)
+            for field, wire, value in scope_spans
+            if field == 2 and wire == 2
+        ]
+        self.assertEqual(len(spans), 2)
+        root = {field: value for field, wire, value in spans[0] if wire in (0, 1, 2)}
+        self.assertEqual(root[1], bytes.fromhex('a' * 32))
+        self.assertEqual(root[2], bytes.fromhex('b' * 16))
+        self.assertEqual(root[5], b'fixture')
+        self.assertEqual(root[6], 2)
+        raw_payload = payload['resourceSpans'][0]['scopeSpans'][0]['spans'][0]
+        self.assertEqual(
+            int.from_bytes(root[7], 'little'),
+            int(raw_payload['startTimeUnixNano']),
+        )
+        self.assertEqual(
+            int.from_bytes(root[8], 'little'),
+            int(raw_payload['endTimeUnixNano']),
+        )
+        status = deploy._proto_fields(root[15])
+        self.assertIn((3, 0, 1), status)
+        self.assertEqual(
+            key_values(spans[0], 9)['aivision.agent.id'], 'observer'
+        )
+        child = {field: value for field, wire, value in spans[1] if wire in (0, 1, 2)}
+        self.assertEqual(child[4], bytes.fromhex('b' * 16))
+
+    def test_otlp_partial_failure_parses_protobuf_and_json_responses(self):
+        partial = deploy._proto_uint(1, 2) + deploy._proto_bytes(2, b'overflow')
+        response = deploy._proto_bytes(1, partial)
+        self.assertEqual(
+            deploy._otlp_partial_failure(response, 'application/x-protobuf'),
+            (2, True),
+        )
+        self.assertEqual(
+            deploy._otlp_partial_failure(
+                b'{"partialSuccess":{"rejectedSpans":3,"errorMessage":"bad"}}',
+                'application/json',
+            ),
+            (3, True),
+        )
+        self.assertEqual(
+            deploy._otlp_partial_failure(b'', 'application/x-protobuf'),
+            (0, False),
+        )
+
+    def test_backend_trace_uses_basic_protobuf_transport_and_fails_closed(self):
+        canary = trace_canary()
+        canary.basic = 'primary-basic'
+        with patch.object(
+            canary,
+            'raw_request',
+            return_value=(200, b'', 'application/x-protobuf'),
+        ) as raw:
+            self.assertEqual(
+                canary.send_backend_trace(b'wire'),
+                (200, b'', 'application/x-protobuf'),
+            )
+        raw.assert_called_once_with(
+            '/api/public/otel/v1/traces',
+            body=b'wire',
+            headers={
+                'Authorization': 'Basic primary-basic',
+                'Content-Type': 'application/x-protobuf',
+            },
+        )
+        sent = []
+        with patch.object(
+            canary,
+            'send_backend_trace',
+            side_effect=lambda payload: sent.append(payload)
+            or (200, b'', 'application/x-protobuf'),
+        ):
+            canary.write_backend_trace()
+        self.assertEqual(len(canary.backend_trace_id), 32)
+        self.assertEqual(len(canary.backend_span_id), 16)
+        self.assertNotEqual(canary.backend_trace_id, canary.trace_id)
+        self.assertEqual(
+            canary.backend_expected_spans, {canary.backend_span_id}
+        )
+        self.assertEqual(len(sent), 1)
+        for response, pattern in (
+            ((401, b'', ''), 'HTTP 401'),
+            (
+                (
+                    200,
+                    deploy._proto_bytes(1, deploy._proto_uint(1, 1)),
+                    'application/x-protobuf',
+                ),
+                'rejected=1',
+            ),
+        ):
+            with self.subTest(response=response), patch.object(
+                canary, 'send_backend_trace', return_value=response
+            ), self.assertRaisesRegex(AssertionError, pattern):
+                canary.write_backend_trace()
+
+    def test_invalid_tokens_must_return_401_before_absence_is_checked(self):
+        canary = trace_canary()
+        canary.ingest_token = 'payload.signature'
+        sent = []
+
+        def send(payload, token):
+            sent.append(token)
+            return 401, {}
+
+        with patch.object(canary, 'send_trace', side_effect=send):
+            canary.reject_invalid_tokens()
+        self.assertEqual(sent[0], 'invalid-ingest-token')
+        self.assertNotEqual(sent[1], canary.ingest_token)
+        self.assertTrue(sent[1].startswith('payload.'))
+        self.assertEqual(canary.invalid_token_statuses, [401, 401])
+        self.assertEqual(len(canary.invalid_trace_ids), 2)
+        self.assertEqual(len(set(canary.invalid_trace_ids)), 2)
+
+        rejected = trace_canary()
+        rejected.ingest_token = 'payload.signature'
+        with patch.object(rejected, 'send_trace', side_effect=[(200, {}), (401, {})]):
+            with self.assertRaisesRegex(AssertionError, 'wrong ingest token returned HTTP 200'):
+                rejected.reject_invalid_tokens()
+
+    def test_isolation_checks_observer_and_invalid_token_visibility(self):
+        canary = trace_canary(verify_identity=True)
+        canary.basic = 'primary-basic'
+        canary.observer_basic = 'observer-basic'
+        canary.invalid_trace_ids = ['a' * 32, 'b' * 32]
+        canary.invalid_token_statuses = [401, 401]
+        calls = []
+
+        def absent(trace_id, *, basic, label):
+            calls.append((trace_id, basic, label))
+
+        with patch.object(canary, 'assert_trace_absent', side_effect=absent):
+            result = canary.verify_isolation()
+        self.assertEqual(calls, [
+            (canary.trace_id, 'observer-basic', 'trace owned by another Agent'),
+            ('a' * 32, 'primary-basic', 'trace submitted with an invalid token'),
+            ('b' * 32, 'primary-basic', 'trace submitted with an invalid token'),
+        ])
+        self.assertEqual(result, {
+            'observer_trace_http_status': 404,
+            'invalid_token_http_statuses': [401, 401],
+            'invalid_trace_http_statuses': [404, 404],
+        })
+        self.assertNotIn('identity_override_verified', result)
+        canary.observer_basic = None
+        with self.assertRaisesRegex(RuntimeError, 'observer credentials'):
+            canary.verify_isolation()
+
+    def test_isolation_checks_require_explicit_identity_verification(self):
+        canary = trace_canary()
+        with patch.object(canary, 'assert_trace_absent') as absent:
+            self.assertEqual(canary.verify_isolation(), {})
+        absent.assert_not_called()
+
+    def test_isolation_hides_backend_compatibility_trace_from_observer(self):
+        canary = trace_canary(verify_identity=True)
+        canary.basic = 'primary-basic'
+        canary.observer_basic = 'observer-basic'
+        canary.backend_trace_id = 'c' * 32
+        calls = []
+        with patch.object(
+            canary,
+            'assert_trace_absent',
+            side_effect=lambda trace_id, **kwargs: calls.append((trace_id, kwargs)),
+        ):
+            result = canary.verify_isolation()
+        self.assertEqual(calls, [
+            (canary.trace_id, {'basic': 'observer-basic',
+                               'label': 'trace owned by another Agent'}),
+            (canary.backend_trace_id, {
+                'basic': 'observer-basic',
+                'label': 'backend compatibility trace owned by another Agent',
+            }),
+        ])
+        self.assertEqual(result['observer_backend_trace_http_status'], 404)
+
+    def test_trace_absence_requires_an_authenticated_404(self):
+        canary = trace_canary()
+        with patch.object(canary, 'request', return_value=(200, {'id': canary.trace_id})) as request:
+            with self.assertRaisesRegex(AssertionError, 'another Agent is visible'):
+                canary.assert_trace_absent(
+                    canary.trace_id, basic='observer', label='another Agent')
+        self.assertEqual(request.call_args.args[0], '/api/public/traces/' + canary.trace_id)
+        self.assertEqual(request.call_args.kwargs['headers'], {'Authorization': 'Basic observer'})
+        with patch.object(canary, 'request', return_value=(404, {})):
+            self.assertIsNone(canary.assert_trace_absent(
+                'a' * 32, basic='observer', label='another Agent'))
+
+    def test_candidate_read_merges_identity_checks_when_requested(self):
+        canary = trace_canary(verify_identity=True)
+        canary.basic = 'primary-basic'
+        canary.expected_spans = {canary.span_id}
+        trace = {'id': canary.trace_id, 'name': canary.name, 'observations': []}
+        with patch.object(canary, 'request', return_value=(200, trace)), \
+             patch.object(canary, 'verify_isolation',
+                          return_value={'observer_trace_http_status': 404}) as isolation, \
+             patch.object(canary, 'verify_stored_identity',
+                          return_value={'identity_override_verified': True}) as identity:
+            result = canary.read()
+        isolation.assert_called_once_with()
+        identity.assert_called_once_with()
+        self.assertEqual(result['verified_spans'], 1)
+        self.assertEqual(result['observer_trace_http_status'], 404)
+        self.assertTrue(result['identity_verification']['identity_override_verified'])
+
+    def test_default_candidate_read_skips_collector_only_checks(self):
+        canary = trace_canary()
+        canary.basic = 'primary-basic'
+        canary.expected_spans = {canary.span_id}
+        trace = {'id': canary.trace_id, 'name': canary.name, 'observations': []}
+        with patch.object(canary, 'request', return_value=(200, trace)), \
+             patch.object(canary, 'verify_isolation') as isolation, \
+             patch.object(canary, 'verify_stored_identity') as identity:
+            result = canary.read()
+        isolation.assert_not_called()
+        identity.assert_not_called()
+        self.assertEqual(result['verified_spans'], 1)
+        self.assertNotIn('observer_trace_http_status', result)
+        self.assertNotIn('identity_verification', result)
+
+    def test_trace_readback_retries_retryable_incomplete_responses(self):
+        canary = trace_canary()
+        canary.basic = 'primary-basic'
+        canary.expected_spans = {canary.span_id}
+        trace = {'id': canary.trace_id, 'name': canary.name, 'observations': []}
+        with patch.object(
+            canary,
+            'request',
+            side_effect=[(400, {'code': 3035}), (200, trace)],
+        ) as request, patch.object(deploy.time, 'sleep') as sleep:
+            result = canary.read()
+        self.assertEqual(result['http_status'], 200)
+        self.assertEqual(request.call_count, 2)
+        sleep.assert_called_once_with(2)
+
+    def test_stored_trace_detail_retries_transient_errors_and_empty_spans(self):
+        canary = trace_canary()
+        spans = [{'span_id': 'a' * 16}]
+        responses = [
+            (404, {}),
+            (400, {'code': 3035}),
+            (429, {'code': 3037}),
+            (200, {'code': 0, 'data': {'spans': []}}),
+            (200, {'code': 0, 'data': {'spans': spans}}),
+        ]
+        with patch.object(canary, 'request', side_effect=responses) as request, \
+             patch.object(deploy.time, 'sleep') as sleep:
+            self.assertEqual(canary.stored_trace_spans('b' * 32), spans)
+        self.assertEqual(request.call_count, 5)
+        self.assertEqual(sleep.call_count, 4)
+
+        with patch.object(canary, 'request', return_value=(403, {})), \
+             patch.object(deploy.time, 'sleep') as sleep, \
+             self.assertRaisesRegex(RuntimeError, 'HTTP 403'):
+            canary.stored_trace_spans('b' * 32)
+        sleep.assert_not_called()
+
+        with patch.object(canary, 'request', return_value=(400, {'code': 3027})), \
+             patch.object(deploy.time, 'sleep') as sleep, \
+             self.assertRaisesRegex(RuntimeError, 'HTTP 400'):
+            canary.stored_trace_spans('b' * 32)
+        sleep.assert_not_called()
+
+        with patch.object(
+            canary, 'request',
+            return_value=(200, {'code': 0, 'data': {'spans': []}}),
+        ), patch.object(deploy.time, 'monotonic', side_effect=[0, 31]), \
+             patch.object(deploy.time, 'sleep'):
+            with self.assertRaisesRegex(AssertionError, 'returned no spans'):
+                canary.stored_trace_spans('b' * 32)
+
+    def test_candidate_read_verifies_backend_compatibility_trace(self):
+        canary = trace_canary()
+        canary.basic = 'primary-basic'
+        canary.expected_spans = {canary.span_id}
+        canary.backend_trace_id = 'c' * 32
+        canary.backend_span_id = 'd' * 16
+        canary.backend_expected_spans = {canary.backend_span_id}
+
+        def request(path, **kwargs):
+            trace_id = path.rsplit('/', 1)[-1]
+            return 200, {'id': trace_id, 'name': canary.name, 'observations': []}
+
+        with patch.object(canary, 'request', side_effect=request) as request_mock:
+            result = canary.read()
+        self.assertEqual(result['trace_id'], canary.trace_id)
+        self.assertEqual(result['backend_otlp']['trace_id'], 'c' * 32)
+        self.assertEqual(
+            result['backend_otlp']['ingest'],
+            'backend compatibility OTLP protobuf',
+        )
+        self.assertEqual(request_mock.call_count, 2)
+
+    def test_stored_identity_verification_rejects_forged_attributes(self):
+        canary = trace_canary()
+        canary.basic = 'primary-basic'
+        canary.backend_trace_id = 'c' * 32
+        canary.backend_span_id = 'd' * 16
+
+        def detail(trace_id, span_id, *, resource=None, attributes=None):
+            resource_attributes = {
+                'aivision.space.id': 'space',
+                'aivision.agent.id': 'agent',
+                'aivision.agent.product': 'langfuse',
+                'aivision.user.id': 'user-1',
+            }
+            resource_attributes.update(resource or {})
+            span_attributes = {'gen_ai.span.kind': 'CHAT'}
+            span_attributes.update(attributes or {})
+            return {
+                'code': 0,
+                'data': {
+                    'spans': [{
+                        'span_id': span_id,
+                        'resource_attributes': resource_attributes,
+                        'attributes': span_attributes,
+                    }]
+                },
+            }
+
+        def request(path, **kwargs):
+            if canary.trace_id in path:
+                return 200, detail(canary.trace_id, canary.span_id)
+            return 200, detail('c' * 32, 'd' * 16)
+
+        with patch.object(canary, 'request', side_effect=request) as request_mock:
+            result = canary.verify_stored_identity()
+        self.assertTrue(result['identity_override_verified'])
+        self.assertEqual(set(result['traces']), {'gateway', 'backend_compatibility'})
+        self.assertEqual(result['traces']['gateway']['scope'], 'matched')
+        self.assertEqual(result['traces']['backend_compatibility']['scope'], 'matched')
+        self.assertIn(
+            'agent_product=' + urllib.parse.quote('langfuse'),
+            request_mock.call_args_list[0].args[0],
+        )
+
+        failure_cases = (
+            ('authenticated Agent', {'resource': {'aivision.agent.id': 'observer'}}),
+            ('forged resource attribute space.id', {'resource': {'space.id': 'forged'}}),
+            ('forged span attribute aivision.agent.id',
+             {'attributes': {'aivision.agent.id': 'observer'}}),
+        )
+        for message, overrides in failure_cases:
+            def failing_request(path, **kwargs):
+                trace_id = canary.trace_id if canary.trace_id in path else 'c' * 32
+                span_id = (
+                    canary.span_id
+                    if trace_id == canary.trace_id
+                    else canary.backend_span_id
+                )
+                return 200, detail(trace_id, span_id, **overrides)
+
+            with self.subTest(message=message), patch.object(
+                canary,
+                'request',
+                side_effect=failing_request,
+            ), self.assertRaisesRegex(AssertionError, message):
+                canary.verify_stored_identity()
+
+    def test_legacy_source_cannot_enable_candidate_only_checks(self):
+        smoke = types.SimpleNamespace(values={'FE_PORT': '18000'}, private=[])
+        for option in ({'require_backend_otlp': True}, {'verify_identity': True}):
+            with self.subTest(option=option), self.assertRaisesRegex(
+                ValueError, 'legacy source smoke'
+            ):
+                deploy.TraceCanary(smoke, 'fixture', legacy_source=True, **option)
 
     def test_optional_installed_release_record_is_passed_to_both_database_profiles(self):
         manifest = {'product_version': '0.1.0', 'channel': 'stable', 'source_sha': 'a' * 40,
