@@ -88,7 +88,7 @@ export function isTimeRangeLongerThanDays(
   const start = new Date(from)
   const end = new Date(to)
   const elapsed = end.getTime() - start.getTime()
-  // Diagnosis sends wall-clock times; pricing sends offset-aware timestamps.
+  // Diagnosis compares client-local calendar days while sending offset-aware ISO timestamps.
   const duration =
     basis === "elapsed"
       ? elapsed

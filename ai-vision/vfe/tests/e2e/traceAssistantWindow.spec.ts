@@ -1,0 +1,527 @@
+import { expect, test, type Page } from "@playwright/test"
+import { mcpPage, prepare, uiText } from "./traceLabs.fixtures"
+
+const from = "2026-10-16T00:00:00Z"
+const to = "2026-10-16T01:00:00Z"
+const start = Date.parse(from)
+const end = Date.parse(to)
+const environment = { field: "environment", op: "=", value: "production" }
+const model = "vendor/reasoning-long-model-identifier-2026-10-16"
+
+function metrics(current: boolean, filtered: boolean) {
+  const traceCount = current ? 120 : 80
+  const errorCount = current ? 30 : 8
+  const knownTokens = current ? 14400 : 9600
+  return {
+    traceCount,
+    errorCount,
+    errorRate: errorCount / traceCount,
+    costsIncluded: false,
+    latencyMs: { count: traceCount, p95: current ? 1600 : 800 },
+    coverage: {
+      billableCalls: traceCount,
+      knownUsageCalls: current ? 90 : traceCount,
+      knownTokens,
+    },
+    groups: [
+      { dimension: "model", value: "small", callCount: current ? 24 : 30 },
+      { dimension: "model", value: model, callCount: current ? 96 : 50 },
+    ],
+    meta: {
+      complete: true,
+      timeBoundary: "fromInclusiveToExclusive",
+      from: current ? start : start - (end - start),
+      to: current ? end : start,
+      agent_product: "Codex",
+      agent_uuid: "agent",
+      filters: filtered ? [environment] : [],
+    },
+  }
+}
+
+async function openAssistant(
+  page: Page,
+  {
+    filtered = false,
+    language = "en-US",
+    reply = (data) => ({ code: 0, data }),
+  }: {
+    filtered?: boolean
+    language?: string
+    reply?: (data: ReturnType<typeof metrics>) => unknown
+  } = {}
+) {
+  await prepare(page, language)
+  const fixture = await mcpPage(page, {
+    traceDetail: true,
+    navigate: false,
+    spacePermissions: ["telemetry.trace.read"],
+  })
+  const lists: Record<string, unknown>[] = []
+  const queries: URLSearchParams[] = []
+  await page.route("**/spaces/space-a/signoz/traces/list", (route) => {
+    lists.push(route.request().postDataJSON())
+    const data = Array.from({ length: 20 }, (_, index) => ({
+      trace_id: `current-${index}`,
+      name: "Page trace",
+      status_code: 1,
+      start_time_unix_nano: new Date(start + index * 1000).toISOString(),
+      end_time_unix_nano: new Date(
+        start + index * 1000 + index + 1
+      ).toISOString(),
+      ioPreview: {
+        input: "private-page-input",
+        output: null,
+        inputTruncated: false,
+        outputTruncated: false,
+        rootObservationId: "root",
+        complete: true,
+        version: "native-trace-preview-v2",
+        inputSource: null,
+        outputSource: null,
+      },
+    }))
+    const meta = { page: 1, limit: 20, totalItems: 120, totalPages: 6 }
+    return route.fulfill({ json: { code: 0, data: { data, meta } } })
+  })
+  await page.route(
+    "**/spaces/space-a/signoz/traces/metrics?*",
+    async (route) => {
+      const params = new URL(route.request().url()).searchParams
+      queries.push(params)
+      const data = metrics(Number(params.get("from")) === start, filtered)
+      await route.fulfill({ json: await reply(data) })
+    }
+  )
+  const url = `/trace?spaceId=space-a&agent=Codex&from=${from}&to=${to}`
+  await page.goto(url + (filtered ? "&env=production" : ""))
+  await page.getByTestId("trace-assistant-open").click()
+  const panel = page.getByTestId("trace-assistant")
+  const open = panel.getByTestId("ask-period")
+  await expect(open).toBeVisible()
+  expect(queries).toHaveLength(0)
+  expect(lists).toHaveLength(1)
+  const reports = () =>
+    fixture.writes.filter((w) => w.path.endsWith("/project/traces"))
+  function checkRequests() {
+    expect(lists).toHaveLength(1)
+    expect(fixture.writes).toEqual(reports())
+    expect(fixture.unexpected).toEqual([])
+  }
+  return { panel, open, queries, lists, reports, checkRequests }
+}
+
+test("filtered full windows share two metrics reads across questions and preserve the list", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { open, panel, queries, lists, reports, checkRequests } =
+    await openAssistant(page, { filtered: true, language: "zh-CN" })
+  expect(lists[0].filters).toEqual([environment])
+  await open.click()
+  const result = panel.getByTestId("window-result")
+  const chart = result.getByTestId("window-chart")
+  const values = chart.locator("dd")
+  await expect(chart).toBeVisible()
+  await expect(result.getByTestId("window-question-errors")).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  )
+  expect(queries).toHaveLength(2)
+  expect(
+    queries.map((q) => [Number(q.get("from")), Number(q.get("to"))])
+  ).toEqual(
+    expect.arrayContaining([
+      [start - (end - start), start],
+      [start, end],
+    ])
+  )
+  for (const q of queries) {
+    expect(Object.fromEntries(q)).toMatchObject({
+      agent_product: "Codex",
+      agent_uuid: "agent",
+      bucket: "hour",
+      groupBy: "model",
+      include_cost: "false",
+    })
+    expect(JSON.parse(q.get("filters")!)).toEqual([environment])
+    expect(q.has("page") || q.has("limit")).toBe(false)
+  }
+  await result.getByTestId("window-question-volume").click()
+  await expect(values).toHaveText(["80", "120"])
+  await result.getByTestId("window-question-errors").click()
+  await expect(values).toHaveText(["10%", "25%"])
+  await result.getByTestId("window-question-latency").click()
+  await expect(values).toHaveText(["800", "1,600"])
+  await result.getByTestId("window-question-tokens").click()
+  await expect(values).toHaveText(["100%", "75%"])
+  await expect(result).toContainText("14,400")
+  await expect(result).toContainText("9,600")
+  await result.getByTestId("window-question-models").click()
+  // The model with the largest change was the second group in the response.
+  await expect(chart).toContainText(`1. ${model}`)
+  await expect(chart).toContainText("2. small")
+  await expect(values).toHaveText(["50", "96", "30", "24"])
+  const waterfall = panel.getByTestId("ava-plot-waterfall")
+  await expect(waterfall.locator("canvas")).toBeVisible()
+  const slider = waterfall.getByRole("slider")
+  await expect(slider).toHaveAttribute("aria-valuetext", /vendor.*\+46/)
+  await slider.press("ArrowRight")
+  await expect(slider).toHaveAttribute("aria-valuetext", /small.*-6/)
+  await expect(panel.getByTestId("window-question-trend")).toHaveCount(0)
+  expect(
+    await result.evaluate((node) =>
+      [node, ...node.querySelectorAll("dt,dd,button")].every(
+        (el) => el.scrollWidth <= el.clientWidth + 1
+      )
+    )
+  ).toBe(true)
+  await chart.scrollIntoViewIfNeeded()
+  await page.screenshot({
+    path: info.outputPath("window-models.png"),
+    animations: "disabled",
+  })
+  await expect
+    .poll(() => reports()[0]?.body)
+    .toMatchObject({
+      state: "answered",
+      total_rows: 120,
+      sample_rows: null,
+    })
+  expect(JSON.stringify(reports())).not.toMatch(
+    /private-page-input|Page trace|2026-10|production|vendor\/reasoning/
+  )
+  await panel.getByTestId("page-scope").click()
+  await expect(result).toHaveCount(0)
+  await expect(panel.getByTestId("ask-latency")).toBeVisible()
+  expect(queries).toHaveLength(2)
+  checkRequests()
+})
+
+test("a failed or mismatched window requires explicit retry and never falls back to page data", async ({
+  page,
+}) => {
+  let fault = "unavailable"
+  const { panel, open, queries, checkRequests } = await openAssistant(page, {
+    reply(data) {
+      if (data.meta.from !== start) {
+        if (fault === "unavailable")
+          return { code: 3012, message: "Unavailable" }
+        if (fault === "scope") data.meta.agent_uuid = "other-agent"
+      }
+      return { code: 0, data }
+    },
+  })
+  const retry = panel.getByTestId("window-retry")
+  await open.click()
+  await expect(retry).toBeVisible()
+  await expect(panel.getByTestId("window-chart")).toHaveCount(0)
+  expect(queries).toHaveLength(2)
+  fault = "scope"
+  await retry.click()
+  await expect.poll(() => queries.length).toBe(4)
+  await expect(retry).toBeVisible()
+  await expect(panel.getByTestId("window-chart")).toHaveCount(0)
+  fault = ""
+  await retry.click()
+  await expect(panel.getByTestId("window-chart")).toBeVisible()
+  expect(queries).toHaveLength(6)
+  checkRequests()
+})
+
+test("returning to the page stops analysis before both late metrics responses drain", async ({
+  page,
+}) => {
+  const gate = Promise.withResolvers<void>()
+  const { open, panel, queries, reports, checkRequests } = await openAssistant(
+    page,
+    {
+      async reply(data) {
+        await gate.promise
+        return { code: 0, data }
+      },
+    }
+  )
+  // Native query slots remain occupied until admitted responses finish.
+  let drained = 0
+  page.on("requestfinished", (request) => {
+    if (request.url().includes("/traces/metrics?")) drained++
+  })
+  try {
+    await open.click()
+    await expect.poll(() => queries.length).toBe(2)
+    await panel.getByTestId("page-scope").click()
+    await expect
+      .poll(() => reports()[0]?.body)
+      .toMatchObject({ state: "stopped" })
+    await expect(panel.getByTestId("ask-latency")).toBeVisible()
+  } finally {
+    gate.resolve()
+  }
+  await expect.poll(() => drained).toBe(2)
+  await expect(panel.getByTestId("ask-latency")).toBeVisible()
+  await expect(panel.getByTestId("window-result")).toHaveCount(0)
+  await expect(panel.getByTestId("window-retry")).toHaveCount(0)
+  expect(reports()).toHaveLength(1)
+  checkRequests()
+})
+
+test("overlapping model calls show coverage without a duplicated token total", async ({
+  page,
+}) => {
+  const { open, panel, checkRequests } = await openAssistant(page, {
+    reply(data) {
+      return {
+        code: 0,
+        data: {
+          ...data,
+          usage: { total: null, unknownReason: "ambiguous_nested_generations" },
+        },
+      }
+    },
+  })
+  await open.click()
+  await panel.getByTestId("window-question-tokens").click()
+  const result = panel.getByTestId("window-result")
+  await expect(result).toContainText("90/120 reported")
+  await expect(result).toContainText("Possible overlap")
+  await expect(result).not.toContainText("14,400")
+  await expect(result).not.toContainText("9,600")
+  checkRequests()
+})
+
+test("typed full-window questions retain the metric and the model across turns", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { panel, queries, reports, checkRequests } = await openAssistant(page, {
+    filtered: true,
+    language: "zh-CN",
+  })
+  const direct = "完整时段的错误率是多少？"
+  await panel.locator("textarea").fill(direct)
+  await panel.locator("textarea").press("Enter")
+  const field = panel.getByTestId("aggregate-input")
+  const turns = panel.getByTestId("aggregate-turn")
+  const latest = turns.last()
+  const answer = latest.getByTestId("aggregate-answer")
+  await expect(latest).toContainText(direct)
+  await expect(answer).toContainText("25%")
+  await expect(answer).toContainText("120")
+  const ask = async (q: string) => {
+    await field.fill(q)
+    await field.press("Enter")
+    await expect(latest).toContainText(q)
+  }
+  await ask("上个时段呢？")
+  await expect(answer).toContainText("10%")
+  await expect(answer).toContainText("80")
+  await ask("那 P95 呢？")
+  await expect(answer).toContainText(/1,?600/)
+  await expect(latest.locator("canvas")).toBeVisible()
+  await ask("哪个模型调用最多？")
+  await expect(answer).toContainText(model)
+  await ask("它增加了多少？")
+  await expect(answer).toContainText("46")
+  await expect(latest.getByRole("slider")).toBeVisible()
+  await expect(field).toBeInViewport({ ratio: 0.99 })
+  expect(await latest.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(
+    true
+  )
+  await page.screenshot({
+    path: info.outputPath("range-follow-up.png"),
+    animations: "disabled",
+  })
+  await ask("2025年错误率是多少？")
+  await expect(answer).toContainText(
+    uiText("zh-CN", "traceAssistant.rangeQA.scope")
+  )
+  await expect(latest.locator("canvas")).toHaveCount(0)
+  await expect.poll(() => reports().length).toBe(6)
+  expect(reports().at(-1)?.body).toMatchObject({
+    state: "insufficient",
+    mode: "local",
+    sample_rows: null,
+    attached: false,
+  })
+  expect(JSON.stringify(reports())).not.toMatch(
+    /完整时段|production|vendor|2025年/
+  )
+  await panel.getByTestId("page-scope").click()
+  await expect(turns).toHaveCount(0)
+  await expect(panel.locator("textarea")).toHaveValue("")
+  expect(queries).toHaveLength(2)
+  checkRequests()
+})
+
+test("initial and repeated refusals agree and a new conversation restarts the execution session", async ({
+  page,
+}) => {
+  const { panel, reports, queries, checkRequests } = await openAssistant(page)
+  const initial = "Which trace was slowest in the full time range?"
+  const composer = panel.locator("textarea")
+  await composer.fill(initial)
+  await composer.press("Enter")
+  const field = panel.getByTestId("aggregate-input")
+  await expect(panel.getByTestId("aggregate-turn")).toHaveCount(1)
+  await field.fill(initial)
+  await field.press("Enter")
+  await expect(panel.getByTestId("aggregate-turn")).toHaveCount(2)
+  await expect(panel.locator("canvas")).toHaveCount(0)
+  await panel
+    .getByRole("button", {
+      name: uiText("en-US", "traceAssistant.clear"),
+      exact: true,
+    })
+    .click()
+  await expect(panel.getByTestId("aggregate-turn")).toHaveCount(0)
+  await field.fill("What was the error rate?")
+  await field.press("Enter")
+  await expect(panel.getByTestId("aggregate-answer")).toContainText("25%")
+  await expect.poll(() => reports().length).toBe(3)
+  const [first, second, fresh] = reports().map(
+    (r) => r.body as { session_id: string }
+  )
+  expect(first).toMatchObject({
+    turn: 1,
+    mode: "period",
+    state: "insufficient",
+  })
+  expect(second).toMatchObject({
+    turn: 2,
+    session_id: first.session_id,
+    state: "insufficient",
+  })
+  expect(fresh).toMatchObject({ turn: 1, state: "answered" })
+  expect(fresh.session_id).not.toBe(first.session_id)
+  expect(queries).toHaveLength(2)
+  checkRequests()
+})
+
+test("empty windows do not offer unrecorded follow-ups", async ({ page }) => {
+  const { panel, open, reports, checkRequests } = await openAssistant(page, {
+    reply: (data) => ({
+      code: 0,
+      data: {
+        ...data,
+        traceCount: 0,
+        errorCount: 0,
+        errorRate: null,
+        latencyMs: { count: 0, p95: null },
+        coverage: { billableCalls: 0, knownUsageCalls: 0, knownTokens: 0 },
+        groups: [],
+      },
+    }),
+  })
+  await open.click()
+  await expect(panel).toContainText(
+    uiText("en-US", "traceAssistant.window.empty")
+  )
+  await expect(panel.getByTestId("aggregate-input")).toBeDisabled()
+  await expect(panel.getByTestId("aggregate-prompts")).toHaveCount(0)
+  await expect.poll(() => reports().length).toBe(1)
+  expect(reports()[0].body).toMatchObject({
+    total_rows: 0,
+    state: "insufficient",
+  })
+  checkRequests()
+})
+
+async function openRefreshingAssistant(page: Page) {
+  await page.clock.install({ time: new Date("2026-10-16T02:00:00Z") })
+  await page.addInitScript(() =>
+    localStorage.setItem("autoRefreshInterval", "30000")
+  )
+  const assistant = await openAssistant(page)
+  await page.route("**/trace-assistant/project/traces/*", (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          ...(assistant.reports()[0].body as object),
+          created_at: new Date().toISOString(),
+          version: "ava-v1",
+          server_state: null,
+          spans: [],
+        },
+      },
+    })
+  )
+  return assistant
+}
+
+test("reusing a page question supersedes the range draft across a background refresh", async ({
+  page,
+}) => {
+  const { panel, lists, reports, queries } = await openRefreshingAssistant(page)
+  const pageField = panel.locator("textarea:visible")
+  const initial = "What was the P95 latency?"
+  const edit = "What was the 99th percentile latency?"
+  const log = panel.getByRole("log")
+  await pageField.fill(initial)
+  await pageField.press("Enter")
+  await expect(log).toContainText("P95 was 19ms")
+  await expect(panel.getByTestId("trace-evidence").first()).toBeVisible()
+  await panel.getByTestId("ask-period").click()
+  await panel.getByTestId("aggregate-input").fill("Draft for the full range")
+  const history = panel.getByTestId("question-history-open")
+  await history.click()
+  const item = panel.getByTestId("question-run").first()
+  await item.locator("summary").click()
+  await item.getByText(uiText("en-US", "traceAssistant.journal.reuse")).click()
+  await expect(pageField).toHaveValue(initial)
+  await pageField.fill(edit)
+  await panel.getByTestId("assistant-view-trace").click()
+  await expect(panel.getByTestId("assistant-trace-detail")).toBeVisible()
+  await page.clock.fastForward(30000)
+  await expect.poll(() => lists.length).toBeGreaterThan(1)
+  await history.click()
+  await expect(panel.getByTestId("page-scope")).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  )
+  await expect(pageField).toHaveValue(edit)
+  await expect(panel.getByTestId("trace-evidence")).toHaveCount(0)
+  await expect(panel.getByTestId("assistant-view-trace")).toHaveCount(0)
+  await pageField.press("Enter")
+  await expect(log).toContainText(
+    uiText("en-US", "traceAssistant.unsupportedPercentile")
+  )
+  await expect(log.locator("canvas")).toHaveCount(0)
+  await expect(log.getByTestId("trace-evidence")).toHaveCount(0)
+  await expect
+    .poll(() => reports().at(-1)?.body)
+    .toMatchObject({ state: "insufficient" })
+  expect(queries).toHaveLength(2)
+})
+
+test("background refresh during execution inspection retains only the unsent aggregate draft", async ({
+  page,
+}) => {
+  const { panel, lists, reports, queries } = await openRefreshingAssistant(page)
+  const original = page.url()
+  const field = panel.getByTestId("aggregate-input")
+  const draft = "What was the P95 latency?"
+  await panel
+    .locator("textarea")
+    .fill("Which model had the most calls in the full time range?")
+  await panel.locator("textarea").press("Enter")
+  await expect(panel.getByTestId("aggregate-answer")).toContainText(model)
+  await field.fill(draft)
+  await panel.getByTestId("assistant-view-trace").click()
+  await expect(panel.getByTestId("assistant-trace-detail")).toBeVisible()
+  await page.clock.fastForward(30000)
+  await expect.poll(() => lists.length).toBeGreaterThan(1)
+  await panel.getByTestId("question-history-open").click()
+  await expect(field).toHaveValue(draft)
+  await expect(panel.getByTestId("aggregate-turn")).toHaveCount(0)
+  await expect(panel.getByTestId("assistant-view-trace")).toHaveCount(0)
+  expect(reports()).toHaveLength(1)
+  expect(queries).toHaveLength(2)
+  expect(page.url()).toBe(original)
+  await field.press("Enter")
+  await expect(panel.getByTestId("aggregate-answer")).toContainText("1,600 ms")
+  await expect.poll(() => reports().length).toBe(2)
+  expect(queries).toHaveLength(4)
+  expect(JSON.stringify(reports())).not.toContain(draft)
+})

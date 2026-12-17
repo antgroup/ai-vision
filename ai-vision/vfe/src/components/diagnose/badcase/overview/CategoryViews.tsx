@@ -1,4 +1,5 @@
 import { useState } from "react"
+import type { TrendQueryState } from "./L0TrendChart"
 import { useTranslation } from "react-i18next"
 
 import { StatsCard } from "@/components/bizcharts/statscard/StatsCard"
@@ -18,6 +19,7 @@ export function CategoryDetailSection({
   detailHeading,
   diagnosers,
   statsTasks,
+  trendQuery,
   cardWidth,
   taskUuid,
   jobUuid,
@@ -33,6 +35,7 @@ export function CategoryDetailSection({
   detailHeading?: string
   diagnosers: DiagnosisStatsDiagnoser[]
   statsTasks: DiagnosisStatsTask[]
+  trendQuery?: TrendQueryState
   cardWidth?: number
   taskUuid?: string
   jobUuid?: string
@@ -59,6 +62,7 @@ export function CategoryDetailSection({
       detailHeading={detailHeading}
       diagnosers={diagnosers}
       statsTasks={statsTasks}
+      trendQuery={trendQuery}
       cardWidth={cardWidth}
       taskUuid={taskUuid}
       jobUuid={jobUuid}

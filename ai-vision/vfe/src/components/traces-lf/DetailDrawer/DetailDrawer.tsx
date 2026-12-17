@@ -67,8 +67,8 @@ export function DetailDrawer({
           isFullscreen
             ? "!w-screen !max-w-none p-0"
             : sessionId
-              ? "!w-[70vw] !max-w-[calc(100vw-48px)] !min-w-[900px] p-0 transition-[width] duration-200"
-              : "!w-fit !max-w-[calc(100vw-48px)] !min-w-[900px] p-0 transition-[width] duration-200"
+              ? "!w-screen !max-w-none p-0 transition-[width] duration-200 lg:!w-[70vw] lg:!max-w-[calc(100vw-48px)] lg:!min-w-[900px]"
+              : "!w-screen !max-w-none p-0 transition-[width] duration-200 lg:!w-fit lg:!max-w-[calc(100vw-48px)] lg:!min-w-[900px]"
         }
       >
         <SheetTitle className="sr-only">

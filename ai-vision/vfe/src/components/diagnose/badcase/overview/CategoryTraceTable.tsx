@@ -61,6 +61,8 @@ export function CategoryTraceTable({
   const readId = useId()
   const [offset, setOffset] = useState(0)
 
+  const recordTimeRange = taskUuid ? undefined : timeRange
+
   const query = useQuery<{
     items: DiagnosisRecordListItemDTO[]
     total: number
@@ -74,8 +76,8 @@ export function CategoryTraceTable({
       jobUuid ?? "nojob",
       ownerId,
       taskUuid ?? "latest",
-      timeRange?.start_time,
-      timeRange?.end_time,
+      recordTimeRange?.start_time,
+      recordTimeRange?.end_time,
       offset,
       refreshTick,
       readId,
@@ -87,8 +89,8 @@ export function CategoryTraceTable({
           job_uuid: jobUuid,
           owner_id: ownerId,
           task_uuid: taskUuid,
-          start_time: timeRange?.start_time,
-          end_time: timeRange?.end_time,
+          start_time: recordTimeRange?.start_time,
+          end_time: recordTimeRange?.end_time,
           category,
           diagnoser_uuid: diagnoserUuid,
           verdict: "bad",

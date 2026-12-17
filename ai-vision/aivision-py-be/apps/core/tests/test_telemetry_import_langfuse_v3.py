@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from django.conf import settings
 from django.test import SimpleTestCase, TestCase, override_settings
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
@@ -1382,6 +1386,29 @@ class LangfusePaginationDigestAndSeedRegressionTests(SimpleTestCase):
                         readback_exp.payload_digest, built.expectation.payload_digest
                     )
 
+    def _run_sample_cli(self, *args: str) -> dict[str, Any]:
+        env = os.environ.copy()
+        env.pop("DJANGO_SETTINGS_MODULE", None)
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "apps.core.telemetry_import.fixtures.langfuse_v3_sample",
+                *args,
+            ],
+            cwd=settings.BASE_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_sample_manifest_cli_without_django_settings(self) -> None:
+        manifest = self._run_sample_cli("manifest", "--project-id", "proj-cli")
+        self.assertEqual(manifest, build_expected_manifest(project_id="proj-cli"))
+
     def test_seed_langfuse_v3_instance_fails_on_207_errors_and_confirms_successes(self) -> None:
         """HTTP 207 with per-event errors or missing successes must raise, not return success."""
 
@@ -1441,10 +1468,11 @@ class LangfusePaginationDigestAndSeedRegressionTests(SimpleTestCase):
             self.assertIn("omitted", str(err.exception))
 
         with _ScriptedHttpServer(make_responder("ok")) as server:
-            result = seed_langfuse_v3_instance(
-                host=server.base_url,
-                public_key="pk-seed",
-                secret_key="sk-seed",
+            result = self._run_sample_cli(
+                "seed",
+                "--host", server.base_url,
+                "--public-key", "pk-seed",
+                "--secret-key", "sk-seed",
             )
             self.assertEqual(result["ingestion"]["status"], 207)
             self.assertEqual(result["ingestion"]["error_count"], 0)

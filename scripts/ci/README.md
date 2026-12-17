@@ -87,7 +87,7 @@ For ordinary PRs:
 
 - Prose and Issue forms run the metadata/policy checks. ADR changes also validate the AgentLens records, generated indexes, and English/legacy authoring compatibility. Executable deployment configuration is not treated as prose.
 - Metadata checks validate capability evidence and generated semantic-policy documentation on every PR. They run after scope selection even if planning fails; the final gate still rejects a failed planner. Go setup, compiler-backed build/CI regressions and actionlint run when the plan selects a source, deployment or ADR family. Documentation-only plans retain the lightweight validators.
-- Frontend changes run lint, unit tests, type checking, and the production build once. The Linux job also builds the development-mode fixture bundle once and uploads it under an artifact name containing the workflow run ID and source SHA. Failed browser checks reuse that bundle on retry. Rerunning the producer replaces the bundle for the same source. Four disjoint Playwright shards download that exact bundle, with at most two shards running concurrently. Every shard must pass. The shards use a digest-pinned Playwright Noble image with Chromium, system libraries, and fonts built in. Update the image tag and digest together when upgrading the locked Playwright version. Each CI shard gets 12 minutes for tests within the 20-minute job, which includes image setup and dependency installation. Individual tests retain their own timeouts (30 seconds by default).
+- Frontend changes run lint, unit tests, type checking, and the production build once. The Linux job also builds the development-mode fixture bundle once and uploads it under an artifact name containing the workflow run ID and source SHA. Failed browser checks reuse that bundle on retry. Rerunning the producer replaces the bundle for the same source. Four disjoint Playwright shards download that exact bundle, with at most two shards running concurrently. Every shard must pass. The shards use a digest-pinned Playwright Noble image with Chromium, system libraries, and fonts built in. Update the image tag and digest together when upgrading the locked Playwright version. Each CI shard gets 15 minutes for tests within the 20-minute job, which includes image setup and dependency installation. Individual tests retain their own timeouts (30 seconds by default).
 - Backend changes run API contracts and both database backends. Schema, authentication, ingestion, and trace-query changes also record the affected integration checks as deferred.
 - AgentLens changes run diagnostics contracts and database tests; affected platform checks are deferred. Collector changes compile and test the current gateway and select source ingestion contracts.
 - CLI changes run the Go unit suite and installer checks. The same job repeats the destroy, concurrent registry update, and lock tests three times with the Go race detector and shuffled test order. Basic PRs run these checks on Linux. The release tier also runs them on macOS. Blueprints, deployment code, and deployment configuration record deployment smoke as deferred.
@@ -132,7 +132,7 @@ database and platform checks, including the Linux SDK/browser suite.
 To run the Intel gate, match the workflow ref to the candidate's source SHA and
 pass the full verified `release-manifest.json` from that candidate. The workflow
 checks the manifest's source SHA against the checkout and uses the same public
-image projection and pinned SigNoz precision fixture as release source CI. Follow the
+image set and verified data-backend mirror as release source CI. Follow the
 [dispatch recipe](../../docs/deployment/en/dev-image-release.md#qualify-docker-on-intel-macos).
 
 The hosted OceanBase container on Intel macOS 15 reached Observer's first
@@ -187,7 +187,7 @@ RC, manual default coverage, missing baselines, changed dependencies, and
 unclassified paths retain the full 110-case Docker matrix. Any selected
 platform job that is missing, skipped, or failed blocks qualification.
 
-To reproduce the CI browser matrix locally, run `pnpm test:e2e --shard=N/4 --global-timeout=720000` from `ai-vision/vfe/` for each `N` from 1 through 4. This builds the fixture bundle and serves it through Vite preview. Complete validation requires all four shards. Local runs without the override use the eight-minute Playwright default.
+To reproduce the CI browser matrix locally, run `pnpm test:e2e --shard=N/4 --global-timeout=900000` from `ai-vision/vfe/` for each `N` from 1 through 4. This builds the fixture bundle and serves it through Vite preview. Complete validation requires all four shards. Local runs without the override use the eight-minute Playwright default.
 
 Each profile gate requires the plan, metadata checks, and every selected family to succeed. Reusable families reject failure, cancellation, missing results, and unexpected skips. Private-image integration remains an explicit trusted-branch operation; a fork does not receive project secrets or an implied integration pass. A separate manual integration run cannot satisfy the ordinary PR's basic check. Basic database jobs use disposable hosted runners rather than the configurable persistent integration runner.
 
@@ -225,7 +225,7 @@ Source-mounted platform suites and fake-provider scenarios verify their stated c
 
 The public Daily run passes its verified candidate image digests directly to source CI. For a manually selected platform suite, set the repository variable `AIVISION_E2E_PLATFORM_IMAGES_JSON` to a JSON object with pinned image references for `oceanbase`, `signoz`, `gateway`, `backend`, `agentlens`, and `frontend`. Basic CI needs no image fixture variable.
 
-The standalone seekdb workflow and the candidate smoke use the production blueprint, native executable probes and authenticated Langfuse v1 trace readback. For a standalone seekdb run, set `AIVISION_E2E_DEPLOY_IMAGES_JSON` to the five pinned service images built for this contract. The Daily SDK Docker matrix and seekdb deployment both use the candidate data-backend digest. The SDK gate verifies the running SigNoz image ID before running the selected cases. Browser and diagnostic source fixtures retain their independent precision coverage.
+The standalone seekdb workflow and the candidate smoke use the production blueprint, native executable probes and authenticated Langfuse v1 trace readback. For a standalone seekdb run, set `AIVISION_E2E_DEPLOY_IMAGES_JSON` to the five pinned service images built for this contract. Release qualification passes one verified image set to the SDK, browser, diagnostics, native Agent and seekdb suites. The platform harness verifies the running image IDs before ingestion. The candidate data backend must support prepared Trace lists and preserve original OTLP nanoseconds. For a standalone run of these checks, use all five public product digests and the OceanBase CE digest from one compatible manifest.
 
 ## Daily and release handoff
 
