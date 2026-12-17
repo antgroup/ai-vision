@@ -1,0 +1,117 @@
+scripts/ci/test_workflow_contracts.py
+  s_f5d0b45035935d::t_d06c3631251497 336-338,342,346,356,1287,1299-1302,1304
+ai-vision/agent-plugins/tests/diagnostics_e2e/test_docker_platform.py
+  s_f5d0b45035935d::t_1c90e7407af34b 851-859
+ai-vision/vfe/tests/e2e-platform/collection.spec.ts
+  s_f5d0b45035935d::t_deeef00485ab8f 69,203,276,353,452
+.github/workflows/ci.yml
+  s_f5d0b45035935d::t_a1cae6367e6656 38-39,83-84,86,241
+ai-vision/vfe/tests/e2e-platform/platform.fixture.ts
+  s_f5d0b45035935d::t_deeef00485ab8f 234-242,262-272
+  s_f5d0b45035935d::t_1ab0909d2c1a05 10-14,213,221-222,224-233,243-244,260-261
+ai-vision/agent-plugins/tests/native_agent_e2e/README.md
+  s_f5d0b45035935d::t_4dec6b695e8c80 281-287
+ai-vision/vfe/tests/platformAssertions.test.ts
+  s_f5d0b45035935d::t_25ff319a56dfc1 54-57,68-74
+  s_f5d0b45035935d::t_569e1c0e2d41da 83
+  s_f5d0b45035935d::t_888ade29b141e5 48-53,58-62
+  s_f5d0b45035935d::t_deeef00485ab8f 38-45
+  s_f5d0b45035935d::t_d7734bffc15cea 5,11-37,46-47,63-67,75-82
+ai-vision/vfe/src/components/traces-otel/NativeSessionDetailPanel.tsx
+  s_f5d0b45035935d::t_9491bba938b6c5 624-630
+ai-vision/agent-plugins/tests/diagnostics_e2e/docker_platform.py
+  s_f5d0b45035935d::t_cae688468043a8 778-782
+scripts/ci/README.md
+  s_f5d0b45035935d::t_0c2713d82eeea7 135,228
+ai-vision/vfe/tests/browserIOAssertions.ts
+  s_f5d0b45035935d::t_81e7702dae8047 141-150,194-195,198-200,285-286,289-291
+  s_f5d0b45035935d::t_f8dc4268929a2f 354-357
+  s_f5d0b45035935d::t_242aa0de8ca66f 8,20-25
+  s_f5d0b45035935d::t_deeef00485ab8f 297-298,300-301,311-314,325-336,338-353,358
+  s_f5d0b45035935d::t_7457098f4b889b 45-47,60-61,337
+  s_f5d0b45035935d::t_165d34043ad2b5 42-44,48-59
+ai-vision/vfe/tests/platformAssertions.ts
+  s_f5d0b45035935d::t_038ffdac12bfb0 4-11,17-24,28-30,35-48
+  s_f5d0b45035935d::t_b1d3c351be16da 12-16,25-27,31-34
+.github/workflows/release-images.yml
+  s_f5d0b45035935d::t_a1cae6367e6656 491
+aivision-cli/internal/deploy/kubernetes/app_test.go
+  s_f5d0b45035935d::t_956ab270572c83 18,379-384,391-392
+ai-vision/agent-plugins/tests/native_agent_e2e/test_platform_verify.py
+  s_f5d0b45035935d::t_26335fd8ea994f 452,495-516,518-526
+  s_f5d0b45035935d::t_5cb78a8040115a 455,462-464,517
+  s_f5d0b45035935d::t_d653ab0cf3e6ca 527
+ai-vision/vfe/tests/sessionPanel.test.ts
+  s_f5d0b45035935d::t_40173eea117cac 32-33,85-86,88,90-120,210-221
+  s_f5d0b45035935d::t_9390db1987471a 87,89,222
+ai-vision/agent-plugins/tests/framework_e2e/test_docker_platform.py
+  s_f5d0b45035935d::t_19cd82a7dfe1d9 44,51-52,59-60,80-83
+  s_f5d0b45035935d::t_1c90e7407af34b 78
+ai-vision/agent-plugins/tests/framework_e2e/README.md
+  s_f5d0b45035935d::t_0c2713d82eeea7 157-160,162-163,269-270
+  s_f5d0b45035935d::t_a1608c0b900b3c 165,169-170,189-190,193-194
+  s_f5d0b45035935d::t_71c3d4d9290f2c 266
+ai-vision/agent-plugins/tests/diagnostics_e2e/README.md
+  s_f5d0b45035935d::t_cae688468043a8 177-181
+.github/workflows/framework-e2e.yml
+  s_f5d0b45035935d::t_a1cae6367e6656 693,742
+ai-vision/agent-plugins/tests/native_agent_e2e/platform_verify.py
+  s_f5d0b45035935d::t_7553ec922b47f3 306-320,336-337,357,369-370,372-373,375,377
+ai-vision/agent-plugins/tests/native_agent_e2e/docker_platform.py
+  s_f5d0b45035935d::t_0c2713d82eeea7 4
+docs/deployment/en/dev-image-release.md
+  s_f5d0b45035935d::t_0c2713d82eeea7 50,143-144,273
+docs/deployment/zh-CN/dev-image-release.md
+  s_f5d0b45035935d::t_0c2713d82eeea7 49,128,239
+scripts/ci/test_public_registry.py
+  s_f5d0b45035935d::t_19cd82a7dfe1d9 74,77-79,81,95,100
+ai-vision/agent-plugins/tests/framework_e2e/docker_platform.py
+  s_f5d0b45035935d::t_a708977abc52a6 44,120,597-601,617,648
+scripts/ci/public_registry.py
+  s_f5d0b45035935d::t_36ebd03e8edd28 25-26,34-35,222
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "bb83a0d1a9c5eafc7de2913f22f6c004a4bbd9b6",
+  "prompts": {},
+  "sessions": {
+    "s_f5d0b45035935d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27df3-f68b-7cb1-9f08-893ec8b09465",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Haili Zhang <haili.zhang@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_038ffdac12bfb0": 1,
+    "t_0c2713d82eeea7": 1,
+    "t_165d34043ad2b5": 1,
+    "t_19cd82a7dfe1d9": 1,
+    "t_1ab0909d2c1a05": 1,
+    "t_1c90e7407af34b": 1,
+    "t_242aa0de8ca66f": 1,
+    "t_25ff319a56dfc1": 1,
+    "t_26335fd8ea994f": 1,
+    "t_40173eea117cac": 1,
+    "t_4dec6b695e8c80": 1,
+    "t_5cb78a8040115a": 1,
+    "t_71c3d4d9290f2c": 1,
+    "t_7457098f4b889b": 1,
+    "t_7553ec922b47f3": 1,
+    "t_81e7702dae8047": 1,
+    "t_888ade29b141e5": 1,
+    "t_9491bba938b6c5": 1,
+    "t_956ab270572c83": 1,
+    "t_a1608c0b900b3c": 1,
+    "t_a1cae6367e6656": 1,
+    "t_b1d3c351be16da": 1,
+    "t_cae688468043a8": 1,
+    "t_d06c3631251497": 1,
+    "t_d7734bffc15cea": 1,
+    "t_deeef00485ab8f": 1,
+    "t_f8dc4268929a2f": 1
+  }
+}
