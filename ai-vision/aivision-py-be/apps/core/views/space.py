@@ -1,7 +1,6 @@
 """Local-session Product APIs for spaces and memberships."""
 
 import logging
-from uuid import uuid4
 
 from django.conf import settings
 from django.db import transaction
@@ -41,9 +40,12 @@ from apps.core.services.space_archive import (
     SpaceArchiveBlocked,
     archive_space,
     diagnosis_archive_work,
+    discard_archive_attempt,
     ensure_no_enabled_diagnosis_schedules,
+    reconcile_archive_attempts,
+    register_archive_attempt,
+    release_archive_attempt,
     seal_diagnosis_archive_work,
-    unseal_diagnosis_archive_work,
 )
 from apps.core.services.space_observation_provisioning import PROVISION_FAILURE_MESSAGE
 
@@ -321,6 +323,8 @@ class SpaceSettingsView(APIView):
         api_key = ApiKey.objects.filter(
             space=ctx.space, gmt_deleted__isnull=True
         ).first()
+        reconcile_archive_attempts(ctx.space)
+        unresolved_attempt = ctx.space.archive_attempts.exists()
         can_archive = bool(
             settings.AIVISION_SPACE_ARCHIVE_ENABLED
             and ctx.space.type == 2
@@ -332,12 +336,14 @@ class SpaceSettingsView(APIView):
                 work = diagnosis_archive_work(ctx.space)
                 archive_status = {
                     "ready": not (
-                        work["write_in_progress"]
+                        unresolved_attempt
+                        or work["write_in_progress"]
                         or work["active_schedules"]
                         or work["queued"]
                         or work["running"]
                     ),
                     "check_failed": False,
+                    "unresolved_attempt": unresolved_attempt,
                     **work,
                 }
             except SpaceArchiveBlocked:
@@ -345,6 +351,7 @@ class SpaceSettingsView(APIView):
                     "ready": False,
                     "check_failed": True,
                     "write_in_progress": False,
+                    "unresolved_attempt": unresolved_attempt,
                     "active_schedules": 0,
                     "queued": 0,
                     "running": 0,
@@ -453,7 +460,7 @@ class SpaceArchiveView(APIView):
             ensure_no_enabled_diagnosis_schedules(ctx.space)
         except SpaceArchiveBlocked as exc:
             return _error(exc.error_key, status=exc.status, data=exc.details)
-        operation_id = uuid4().hex
+        operation_id = register_archive_attempt(ctx.space)
         seal_attempted = False
         sealed = False
         try:
@@ -462,28 +469,36 @@ class SpaceArchiveView(APIView):
                     user=request.user, space_id=space_id, permission=SPACE_READ
                 )
                 if ctx.space.type != 2:
-                    return _error("SPACE_TYPE_NOT_ARCHIVABLE", status=422)
+                    raise SpaceArchiveBlocked(
+                        "SPACE_TYPE_NOT_ARCHIVABLE", status=422
+                    )
                 if ctx.space.owner_id != request.user.pk:
-                    return _error("SPACE_OWNER_REQUIRED", status=403)
+                    raise SpaceArchiveBlocked("SPACE_OWNER_REQUIRED", status=403)
                 if not settings.AIVISION_SPACE_ARCHIVE_ENABLED:
-                    return _error("SPACE_ARCHIVE_DISABLED", status=409)
+                    raise SpaceArchiveBlocked("SPACE_ARCHIVE_DISABLED", status=409)
                 if SpaceInvitation.objects.filter(
                     space=ctx.space, status=SpaceInvitation.STATUS_PENDING
                 ).exists():
-                    return _error("SPACE_PENDING_INVITATIONS", status=409)
+                    raise SpaceArchiveBlocked("SPACE_PENDING_INVITATIONS")
                 seal_attempted = True
                 seal_diagnosis_archive_work(ctx.space, operation_id)
                 sealed = True
                 archive_space(ctx.space)
+                ctx.space.archive_attempts.all().delete()
         except SpaceArchiveBlocked as exc:
-            if seal_attempted and (
-                sealed or exc.error_key != "SPACE_WRITE_IN_PROGRESS"
-            ):
-                unseal_diagnosis_archive_work(ctx.space, operation_id)
+            if seal_attempted:
+                if sealed or exc.error_key != "SPACE_WRITE_IN_PROGRESS":
+                    release_archive_attempt(ctx.space, operation_id)
+                else:
+                    discard_archive_attempt(operation_id)
+            else:
+                discard_archive_attempt(operation_id)
             return _error(exc.error_key, status=exc.status, data=exc.details)
         except Exception:
             if seal_attempted:
-                unseal_diagnosis_archive_work(ctx.space, operation_id)
+                release_archive_attempt(ctx.space, operation_id)
+            else:
+                discard_archive_attempt(operation_id)
             raise
         # The decorator resolves only active Spaces, and this Space is now
         # archived, so record the audit entry directly.

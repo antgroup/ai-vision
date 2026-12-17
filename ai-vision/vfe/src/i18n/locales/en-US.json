@@ -2570,7 +2570,8 @@
       "archiveAgentWork": "{{name}}: {{schedules}} active scheduled job(s), {{queued}} queued and {{running}} running diagnosis(es).",
       "archiveStatusUnavailable": "Could not check diagnosis schedules. Retry when AgentLens is available.",
       "archiveWorkInProgress": "A diagnosis request is still in progress. Wait for its outcome and try again.",
-      "archiveRecheck": "Recheck"
+      "archiveRecheck": "Recheck",
+      "archiveUnresolvedAttempt": "A previous archive attempt is still being released. Retry or recheck after AgentLens is reachable."
     },
     "keys": {
       "title": "API Keys",

@@ -54,6 +54,7 @@ interface ArchiveStatus {
   ready: boolean
   check_failed: boolean
   write_in_progress: boolean
+  unresolved_attempt: boolean
   active_schedules: number
   queued: number
   running: number
@@ -214,6 +215,11 @@ function ArchiveSpaceCard({
               {t("spaceSettings.page.archiveWorkInProgress")}
             </p>
           )}
+          {archiveStatus?.unresolved_attempt && (
+            <p className="mt-2 text-sm text-destructive">
+              {t("spaceSettings.page.archiveUnresolvedAttempt")}
+            </p>
+          )}
           {archiveStatus?.agents?.map((agent) => (
             <p key={agent.agent_uuid} className="mt-2 text-sm text-destructive">
               {t("spaceSettings.page.archiveAgentWork", {
@@ -244,6 +250,7 @@ function ArchiveSpaceCard({
               archiving ||
               archiveStatus?.check_failed ||
               archiveStatus?.write_in_progress ||
+              archiveStatus?.unresolved_attempt ||
               (archiveStatus?.agents?.length ?? 0) > 0
             }
           >

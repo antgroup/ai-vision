@@ -997,6 +997,9 @@ def test_canonical_schema_tracks_sandbox_tables_before_current_head():
     assert "VALUES ('014')" in ddl
     assert ddl.index("CREATE TABLE `agentlens_sandbox_lease`") < ddl.index("VALUES ('014')")
     assert ddl.index("CREATE TABLE `agentlens_space_admission`") < ddl.index("VALUES ('014')")
+    assert ddl.index("CREATE TABLE `agentlens_space_admission_cancel`") < ddl.index(
+        "VALUES ('014')"
+    )
     for column in (
         "execution_snapshot",
         "judge_request_ledger",

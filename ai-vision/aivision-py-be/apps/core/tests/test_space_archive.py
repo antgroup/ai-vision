@@ -13,6 +13,7 @@ from apps.core.models import (
     ObservationEndpointConfig,
     ObservationUpstreamKeyCleanup,
     Space,
+    SpaceArchiveAttempt,
     SpaceKey,
     SpaceMember,
     SpaceObservationCredential,
@@ -497,6 +498,61 @@ class SpaceArchiveTests(TestCase):
         seal_id = next(op for action, op in calls if action == "seal")
         unseal_ids = [op for action, op in calls if action == "unseal"]
         self.assertIn(seal_id, unseal_ids)
+        self.space.refresh_from_db()
+        self.assertEqual(self.space.status, 1)
+
+    def test_unresolved_attempt_is_persisted_and_reconciled_by_settings(self):
+        from apps.core.services.space_archive import SpaceArchiveBlocked
+
+        work = {
+            "busy": False,
+            "archived": False,
+            "active_schedules": 0,
+            "queued": 0,
+            "running": 0,
+            "agents": [],
+        }
+        allow_release = False
+
+        def admission(space, action, method="GET", operation_id=None):
+            if action == "work":
+                return work
+            if action == "seal":
+                raise SpaceArchiveBlocked(
+                    "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED", status=503
+                )
+            if action == "unseal":
+                if not allow_release:
+                    raise SpaceArchiveBlocked(
+                        "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED", status=503
+                    )
+                return {"released": True, "sealed": False}
+            return {}
+
+        with patch(
+            "apps.core.services.space_archive._agentlens_admission",
+            side_effect=admission,
+        ):
+            self.client.force_authenticate(self.owner)
+            response = self.client.post(self.url, {}, format="json")
+            self.assertEqual(response.status_code, 503, response.content)
+            self.assertTrue(
+                SpaceArchiveAttempt.objects.filter(space=self.space).exists()
+            )
+            unresolved = self.client.get(
+                f"/api/v1/spaces/{self.space.uuid}/settings"
+            ).json()["data"]["archive_status"]
+            self.assertTrue(unresolved["unresolved_attempt"])
+            self.assertFalse(unresolved["ready"])
+            allow_release = True
+            recovered = self.client.get(
+                f"/api/v1/spaces/{self.space.uuid}/settings"
+            ).json()["data"]["archive_status"]
+            self.assertFalse(recovered["unresolved_attempt"])
+            self.assertTrue(recovered["ready"])
+        self.assertFalse(
+            SpaceArchiveAttempt.objects.filter(space=self.space).exists()
+        )
         self.space.refresh_from_db()
         self.assertEqual(self.space.status, 1)
 

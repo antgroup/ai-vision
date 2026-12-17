@@ -271,12 +271,15 @@ def _lens_headers() -> dict:
 
 
 def _check_space(request, space_id, permission=DIAGNOSIS_READ, *, lock=False):
+    from ..services.space_archive import reconcile_archive_attempts
+
     if not lock:
         ctx = require_space_permission(
             user=request.user,
             space_id=space_id,
             permission=permission,
         )
+        reconcile_archive_attempts(ctx.space)
         return ctx.space, None
     require_space_permission(
         user=request.user,
@@ -290,6 +293,7 @@ def _check_space(request, space_id, permission=DIAGNOSIS_READ, *, lock=False):
         permission=permission,
         lock=True,
     )
+    reconcile_archive_attempts(ctx.space)
     return ctx.space, None
 
 

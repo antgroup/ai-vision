@@ -6,6 +6,7 @@ that describe it stay; restore and permanent deletion are out of scope here.
 """
 
 import logging
+from uuid import uuid4
 
 import requests
 from django.conf import settings
@@ -16,6 +17,7 @@ from apps.core.models import (
     Agent,
     AgentInstallation,
     DataSource,
+    SpaceArchiveAttempt,
     SpaceKey,
     SpaceObservationCredential,
     SpaceObservationProject,
@@ -163,13 +165,22 @@ def seal_diagnosis_archive_work(space, operation_id: str) -> None:
     )
 
 
-def unseal_diagnosis_archive_work(space, operation_id: str) -> None:
+def register_archive_attempt(space) -> str:
+    operation_id = uuid4().hex
+    SpaceArchiveAttempt.objects.create(space=space, operation_id=operation_id)
+    return operation_id
+
+
+def discard_archive_attempt(operation_id: str) -> None:
+    SpaceArchiveAttempt.objects.filter(operation_id=operation_id).delete()
+
+
+def release_archive_attempt(space, operation_id: str) -> bool:
     for attempt in range(3):
         try:
             _agentlens_admission(
                 space, "unseal", method="POST", operation_id=operation_id
             )
-            return
         except SpaceArchiveBlocked:
             if attempt == 2:
                 logger.exception(
@@ -177,6 +188,20 @@ def unseal_diagnosis_archive_work(space, operation_id: str) -> None:
                     operation_id,
                     space.uuid,
                 )
+        else:
+            SpaceArchiveAttempt.objects.filter(operation_id=operation_id).delete()
+            return True
+    return False
+
+
+def reconcile_archive_attempts(space) -> None:
+    """Release durable failed-attempt seals when AgentLens is reachable again."""
+    for operation_id in list(
+        SpaceArchiveAttempt.objects.filter(space=space).values_list(
+            "operation_id", flat=True
+        )
+    ):
+        release_archive_attempt(space, operation_id)
 
 def archive_space(space, *, now=None) -> int:
     """Archive the Space and revoke its credentials.

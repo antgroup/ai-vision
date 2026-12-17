@@ -2549,7 +2549,8 @@
       "archiveAgentWork": "{{name}}: 有効なスケジュールジョブ {{schedules}} 件、待機中 {{queued}} 件、実行中 {{running}} 件の診断があります。",
       "archiveStatusUnavailable": "診断スケジュールを確認できませんでした。AgentLens が利用可能になってから再試行してください。",
       "archiveWorkInProgress": "診断リクエストがまだ処理中です。結果を待ってから再試行してください。",
-      "archiveRecheck": "再確認"
+      "archiveRecheck": "再確認",
+      "archiveUnresolvedAttempt": "前回のアーカイブ試行の解放がまだ完了していません。AgentLens が利用可能になってから再試行または再確認してください。"
     },
     "keys": {
       "title": "API キー",

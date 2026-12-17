@@ -15,7 +15,12 @@ from sqlalchemy.orm import Session as OrmSession
 
 from agentlens.domain.errors import Conflict
 from agentlens.infra.ob.engine import is_lock_conflict
-from agentlens.infra.ob.models import JobModel, SpaceAdmissionModel, TaskModel
+from agentlens.infra.ob.models import (
+    JobModel,
+    SpaceAdmissionCancelModel,
+    SpaceAdmissionModel,
+    TaskModel,
+)
 
 _LIVE_TASK_STATUSES = ("pending", "dispatched", "running")
 
@@ -147,8 +152,39 @@ def read_space_work(session, space_uuid: str) -> dict:
     }
 
 
+def _cancelled(session, space_uuid: str, operation_id: str | None) -> bool:
+    return (
+        operation_id is not None
+        and session.get(
+            SpaceAdmissionCancelModel, (space_uuid, operation_id)
+        )
+        is not None
+    )
+
+
+def _remember_cancel(session, space_uuid: str, operation_id: str | None) -> None:
+    if operation_id is None:
+        return
+    if not _cancelled(session, space_uuid, operation_id):
+        session.add(
+            SpaceAdmissionCancelModel(
+                space_uuid=space_uuid, operation_id=operation_id
+            )
+        )
+
+
 def seal_space(session, space_uuid: str, operation_id: str | None = None) -> dict:
     row = _lock_admission(session, space_uuid, nowait=True)
+    if _cancelled(session, space_uuid, operation_id):
+        session.commit()
+        return {
+            "sealed": False,
+            "cancelled": True,
+            "active_schedules": 0,
+            "queued": 0,
+            "running": 0,
+            "agents": [],
+        }
     summary = space_work_summary(session, space_uuid)
     if (
         summary["active_schedules"]
@@ -173,8 +209,9 @@ def unseal_space(
 ) -> dict:
     row = _lock_admission(session, space_uuid)
     if operation_id is not None and row.seal_id != operation_id:
+        _remember_cancel(session, space_uuid, operation_id)
         sealed = bool(row.archived)
-        session.rollback()
+        session.commit()
         return {"released": False, "sealed": sealed}
     row.archived = False
     row.seal_id = None

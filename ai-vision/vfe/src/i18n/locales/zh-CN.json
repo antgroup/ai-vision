@@ -2562,7 +2562,8 @@
       "archiveAgentWork": "{{name}}：{{schedules}} 个启用的定时任务，{{queued}} 个排队中和 {{running}} 个运行中的诊断。",
       "archiveStatusUnavailable": "无法检查诊断调度。请在 AgentLens 可用后重试。",
       "archiveWorkInProgress": "仍有诊断请求正在处理。请等待结果后重试。",
-      "archiveRecheck": "重新检查"
+      "archiveRecheck": "重新检查",
+      "archiveUnresolvedAttempt": "上一次归档尝试仍在释放中。请在 AgentLens 可用后重试或重新检查。"
     },
     "keys": {
       "title": "API 密钥",

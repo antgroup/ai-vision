@@ -57,6 +57,21 @@ class Space(models.Model):
         return self.name
 
 
+class SpaceArchiveAttempt(models.Model):
+    """Durable record of an archive seal that still needs reconciliation."""
+
+    space = models.ForeignKey(
+        Space, on_delete=models.CASCADE, related_name="archive_attempts",
+        db_constraint=False,
+    )
+    operation_id = models.CharField(max_length=64, unique=True)
+    gmt_create = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "aivision_space_archive_attempt"
+        ordering = ["gmt_create"]
+
+
 class SpaceMember(models.Model):
     ROLE_CHOICES = [
         (1, "Admin"),

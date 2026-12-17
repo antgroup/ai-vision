@@ -134,3 +134,17 @@ def test_live_task_without_job_is_counted_from_snapshot(session):
         }
     ]
     assert seal_space(session, "admission-space", "attempt")["sealed"] is False
+
+
+def test_early_release_prevents_a_late_seal(session):
+    session.add(_job())
+    session.commit()
+
+    assert unseal_space(session, "admission-space", "attempt") == {
+        "released": False,
+        "sealed": False,
+    }
+    assert seal_space(session, "admission-space", "attempt")["sealed"] is False
+    work = read_space_work(session, "admission-space")
+    assert work["archived"] is False
+    assert work["queued"] == 0
