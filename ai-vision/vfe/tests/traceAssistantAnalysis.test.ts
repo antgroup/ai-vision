@@ -2,10 +2,13 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import {
   answerLocally,
+  filteredAnswer,
   topics,
 } from "../src/components/traces/assistant/local.ts"
 import {
   analyze,
+  matchingRefs,
+  type CallFilters,
   localTopic,
   modelRows,
 } from "../src/components/traces/assistant/analysis.ts"
@@ -938,4 +941,176 @@ test("type-specific media questions and causal follow-ups stay within the eviden
   assert.equal(ask("调用 [1] 有 PDF 吗？").supported, false)
   assert.equal(ask("[1] のスキルは？").supported, false)
   assert.deepEqual(ask("Compare the latency of [1] and [2]").refs, [])
+})
+
+test("local evidence filters refine the full trace and reset for independent questions", async () => {
+  const rows: EvidenceRow[] = Array.from({ length: 8 }, (_, i) => ({
+    ...empty,
+    id: "r" + i,
+    callType: "tool",
+    tool: "render",
+    media: ["image"],
+    status: "ok",
+    durationMs: i,
+  }))
+  Object.assign(rows[5], {
+    status: "error",
+    media: ["image", "audio"],
+    tokens: 0,
+  })
+  Object.assign(rows[6], { status: "unknown", media: ["audio"] })
+  Object.assign(rows[7], { media: ["audio"], tool: "play" })
+  rows.push({ ...rows[5], callType: "model", tool: undefined, durationMs: 999 })
+  const stats = await run(rows)
+  const ask = (question: string, previous?: ReturnType<typeof answerLocally>) =>
+    answerLocally({
+      question,
+      previous,
+      rows,
+      stats,
+      scope: "spans",
+      t: (key) => key,
+    })
+  const start = ask("Which tool calls have images?")
+  assert.deepEqual(start.refs, [1, 2, 3, 4, 5])
+  assert.equal(start.selection?.total, 6)
+  const failed = ask("Only failed ones", start)
+  assert.deepEqual(failed.refs, [6])
+  for (const q of [
+    "Which ones failed?",
+    "Which of those failed?",
+    "Which one failed?",
+    "Show only failed calls",
+    "Just failures",
+    "Among those, which failed?",
+    "Which of the above failed?",
+    "其中哪些失败了？",
+    "只显示失败的",
+    "仅限失败的",
+    "そのうち失敗したのは？",
+    "失敗だけ",
+  ])
+    assert.deepEqual(ask(q, start).refs, [6], q)
+  assert.deepEqual(ask("改成音频", failed).refs, [6])
+  assert.equal(ask("这些调用中多少个成功？", start).selection?.total, 5)
+  assert.deepEqual(ask("What about unknown audio calls?", failed).refs, [7])
+  assert.deepEqual(ask("Which audio calls have unknown outcomes?").refs, [7])
+  assert.deepEqual(ask("Which tool calls did not fail?").refs, [])
+  assert.deepEqual(ask("Which tool calls succeeded or failed?").refs, [])
+  assert.equal(ask("Compare successful and failed tools").topic, "compare")
+  assert.deepEqual(ask("Did the slowest tool fail?").refs, [8])
+  assert.deepEqual(ask("哪些工具调用没有报错？").refs, [])
+  assert.deepEqual(ask("失敗しなかったツールは？").refs, [])
+  assert.deepEqual(ask("Which tools have unknown or failed outcomes?").refs, [])
+  const followUp = answerLocally({
+    question: "Which ones reported errors?",
+    suggestion: "errors",
+    previous: start,
+    rows,
+    stats,
+    scope: "spans",
+    t: (key) => key,
+  })
+  assert.deepEqual(followUp.refs, [6])
+  const ranked = ask("Which successful tool was slowest?")
+  assert.deepEqual(ranked.refs, [8])
+  assert.equal(ranked.selection?.total, 6)
+  assert.deepEqual(ask("What about images?", ranked).refs, [5, 4, 3, 2, 1])
+  assert.deepEqual(
+    ask("Compare successful and failed tools with images").refs,
+    []
+  )
+  assert.deepEqual(ask("What about successful audio?", failed).refs, [8])
+  assert.deepEqual(
+    ask("Only unknown", ask("What about audio?", failed)).refs,
+    [7]
+  )
+  assert.deepEqual(ask("Which tool calls have an unknown status?").refs, [7])
+  assert.deepEqual(ask("Did the slowest image tool fail?").refs, [])
+  assert.equal(ask("Why did image tools fail?").supported, false)
+  assert.equal(ask("Show all tool calls").selection?.total, 8)
+  assert.equal(ask("Which calls were successful?").selection?.total, 6)
+  assert.deepEqual(ask("那状态未知的音频呢？", failed).refs, [7])
+  assert.deepEqual(ask("では音声は？", failed).refs, [6])
+  assert.deepEqual(ask("What about models?", failed).refs, [9])
+  assert.deepEqual(ask("And ones that did not fail?", start).refs, [])
+  assert.deepEqual(ask("Which calls have audio?", failed).refs, [6, 7, 8, 9])
+  assert.deepEqual(ask("What about videos?", failed).refs, [])
+  assert.deepEqual(ask("How long did it take?", failed).refs, [6])
+  assert.deepEqual(
+    ask("Which were the slowest image tools?", start).refs,
+    [6, 5, 4, 3, 2]
+  )
+  assert.deepEqual(ask("Which failed tool with images was slowest?").refs, [6])
+  const filters: CallFilters = {
+    type: "tool",
+    media: ["image", "audio"],
+    tool: "render",
+  }
+  assert.deepEqual(matchingRefs(rows, filters), [1, 2, 3, 4, 5, 6, 7])
+  assert.deepEqual(matchingRefs(rows, filters, 0), [])
+  assert.deepEqual(matchingRefs(rows, { ...filters, order: "tokens" }), [6])
+  assert.deepEqual(
+    matchingRefs(rows, { type: "tool", order: "durationMs" }, 2),
+    [8, 7]
+  )
+})
+
+test("sorting and counting retain the requested outcome and named tool", async () => {
+  const call = (
+    id: string,
+    status: EvidenceRow["status"],
+    durationMs: number,
+    tokens: number,
+    tool = "run"
+  ): EvidenceRow => ({
+    ...empty,
+    id,
+    callType: "tool",
+    tool,
+    status,
+    media: ["audio"],
+    durationMs,
+    tokens,
+  })
+  const rows = [
+    call("a", "unknown", 2, 0),
+    call("b", "ok", 11, 5),
+    call("c", "unknown", 1, 3),
+    call("d", "ok", 50, 100, "other"),
+    call("e", "ok", 12, 1),
+  ]
+  const stats = await run(rows)
+  const t = (key: string) => key
+  const ask = (question: string, previous?: ReturnType<typeof answerLocally>) =>
+    answerLocally({ question, previous, rows, stats, scope: "spans", t })
+  assert.deepEqual(
+    ask("Which tool calls with unknown status were slowest?").refs,
+    [1, 3]
+  )
+  assert.deepEqual(
+    ask("Which calls with unknown status used the most tokens?").refs,
+    [3, 1]
+  )
+  assert.equal(ask("How many calls with unknown status?").selection?.total, 2)
+  assert.deepEqual(ask("Was the slowest tool's status unknown?").refs, [4])
+  const previous = filteredAnswer(
+    "Show failed tools",
+    rows,
+    {
+      type: "tool",
+      tool: "run",
+      outcome: "error",
+      media: ["image"],
+      order: "durationMs",
+    },
+    t
+  )
+  const audio = ask("What about successful audio tool calls?", previous)
+  assert.deepEqual(audio.refs, [5, 2])
+  const tokens = ask("What about successful audio sorted by tokens?", previous)
+  assert.deepEqual(tokens.refs, [2, 5])
+  assert.deepEqual(ask("Sort those by duration", tokens).refs, [5, 2])
+  assert.deepEqual(ask("Order by duration", tokens).refs, [5, 2])
+  assert.deepEqual(ask("What about all tools?", audio).refs, [4, 5, 2])
 })

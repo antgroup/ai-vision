@@ -69,7 +69,7 @@ import {
 import { TraceExcerpts } from "./TraceExcerpts"
 import { askModel, type Answer, type Excerpts } from "./answers"
 import { nativeSpans, langfuseSpans } from "./signals"
-import { topics, answerLocally } from "./local"
+import { topics, answerLocally, filteredAnswer } from "./local"
 import { recordQuestion, useQuestionRuns } from "./runs"
 import { PeriodComparison, type PeriodRequest } from "./PeriodComparison"
 import { QuestionHistory } from "./QuestionHistory"
@@ -427,7 +427,11 @@ function Conversation({
     const el = scroll.current
     if (!el) return
     const latest = answers.at(-1)
-    if (!pending && !problem && (latest?.breakdown || latest?.coverage)) {
+    if (
+      !pending &&
+      !problem &&
+      (latest?.breakdown || latest?.coverage || latest?.selection)
+    ) {
       // Long result sets should start at the question, even on a short drawer.
       const turn = el.querySelector('[role="log"]')?.lastElementChild
       if (turn) {
@@ -987,7 +991,28 @@ function Conversation({
           </div>
           <div role="log" aria-live="polite" className="space-y-6 empty:hidden">
             {answers.map((answer, i) => (
-              <TraceAnswer key={i} {...{ answer, rows, scope, onInspect }} />
+              <TraceAnswer
+                key={i}
+                {...{ answer, rows, scope, onInspect }}
+                onFilter={
+                  i === answers.length - 1 && !pending && !connection
+                    ? (filters) => {
+                        // Refine the active local view only. The recorded question,
+                        // measurements and citations stay as originally answered.
+                        const next = filteredAnswer(
+                          answer.question,
+                          rows,
+                          filters,
+                          t
+                        )
+                        setAnswers([
+                          ...answers.slice(0, -1),
+                          { ...next, receipt: answer.receipt },
+                        ])
+                      }
+                    : undefined
+                }
+              />
             ))}
             {pending && (
               <div className="space-y-3 text-sm">

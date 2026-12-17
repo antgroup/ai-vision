@@ -6,10 +6,12 @@ import {
   localTopic,
   matchesCallType,
   mediaOutcome,
-  mediaRefs,
+  matchingRefs,
+  type CallFilters,
   millisecondTerms,
   requestedCallType,
   requestedMedia,
+  requestedOrder,
   requestedRefs,
   skillFailureRefs,
   statusRanking,
@@ -61,7 +63,7 @@ function metricAnswer(
 }
 
 function localAnswer(
-  topic: Exclude<Topic, MetricTopic>,
+  topic: Exclude<Topic, MetricTopic | "media">,
   stats: CallMetrics,
   scope: Scope,
   t: Translate
@@ -82,9 +84,8 @@ function localAnswer(
           )
         : t("traceAssistant.noTime")
     case "skills":
-    case "media":
-      return t("traceAssistant." + topic, {
-        matched: topic === "skills" ? summary.skill_count : summary.media_count,
+      return t("traceAssistant.skills", {
+        matched: summary.skill_count,
         total,
       })
     case "recovery":
@@ -133,6 +134,131 @@ function pronounTarget(question: string) {
     : "previous"
 }
 
+const causeTerms = /\bwhy\b|cause|原因|为什么|为何|なぜ|根因/i
+const unknownOutcome =
+  /\bunknown\b|\b(?:missing|unreported) (?:status(?:es)?|outcomes?)\b|状态(?:不明|未上报)|未知(?:状态)?|(?:状態|ステータス)(?:が|は)?不明|不明な(?:状態|ステータス)/gi
+
+// A fresh question starts a fresh search. Only explicit refinements carry
+// criteria from the preceding local answer, never from a model or a journal.
+const followUp =
+  /^(?:(?:what|how) about\b|and\b|(?:(?:show|list) )?(?:only|just)\b|now\b|(?:sort|order)\b|其中|这些|那|只(?:看|显示|要)|仅(?:限|看|显示)|改[为成]|换成|そのうち|では|じゃあ)|\b(?:ones?|(?:among|of) (?:those|these|them|the above)|instead)\b|呢[？?]?$|だけ|は[？?]$/i
+
+function criteria(
+  question: string,
+  topic: Topic | null,
+  type: CallFilters["type"],
+  previous?: CallFilters
+): CallFilters | null | undefined {
+  const prior = followUp.test(question) ? previous : undefined
+  if (topic === "compare" && requestedMedia(question).length) return null
+  // Parse the explicit unknown outcome before testing negation (e.g. 未知).
+  const rest = question.replace(unknownOutcome, "")
+  const result = mediaOutcome(rest)
+  if (rest !== question && result !== undefined) return null
+  // Do not invert a negation to failure, or confuse a successful root
+  // mentioned in a separate clause with a choice of both outcomes.
+  if (result === null) {
+    const ambiguous =
+      topic === "errors" &&
+      rest
+        .split(/[.,;:!?，。；：！？、]/)
+        .some(
+          (clause) => errorTerms.test(clause) && mediaOutcome(clause) === null
+        )
+    return topic === "media" || prior || ambiguous ? null : undefined
+  }
+  const outcome = rest !== question ? "unknown" : result
+  // "Did the slowest image tool fail?" asks about the winner, not the
+  // slowest failure. Do not silently turn a status lookup into a filter.
+  const ranking = statusRanking(question)
+  if (
+    outcome &&
+    (ranking === "latency" || ranking === "tokens") &&
+    /(?:^|\band |[?.] +)(?:did|was|has|is|were|are)\b|是否|了吗|有没有|未知吗|ですか|しましたか/i.test(
+      question
+    )
+  )
+    return topic === "media" || prior ? null : undefined
+  const sort =
+    /\b(?:sort|order)(?:ed)? (?:those |them )?by (duration|latency|tokens?)\b/i.exec(
+      question
+    )
+  const order = sort
+    ? /^token/i.test(sort[1])
+      ? "tokens"
+      : "durationMs"
+    : requestedOrder(question)
+  const refine =
+    prior &&
+    (type || outcome || order) &&
+    (!topic || topic === "errors" || topic === "overview" || order)
+  const direct =
+    (outcome === "unknown" && (!topic || order)) ||
+    (outcome && topic === "overview") ||
+    (!topic &&
+      ((outcome && (type || /\bcalls?\b|调用|呼び出し/i.test(question))) ||
+        (type &&
+          /^(?:show|list)(?: me)?(?: all)? (?:tool|model)(?:s| calls?)?[.?]?$/i.test(
+            question
+          ))))
+  if (topic !== "media" && !refine && !direct)
+    return outcome === "unknown" ? null : undefined
+  const clearTool =
+    (type && type !== "tool") ||
+    /\b(?:all|any) (?:tools?|calls?)\b|(?:所有|全部)工具|(?:すべて|全て)のツール/i.test(
+      question
+    )
+  return {
+    type: type ?? prior?.type ?? null,
+    tool: clearTool ? undefined : prior?.tool,
+    outcome: outcome ?? prior?.outcome,
+    media: topic === "media" ? requestedMedia(question) : prior?.media,
+    order: order ?? prior?.order,
+  }
+}
+
+export function filteredAnswer(
+  question: string,
+  rows: EvidenceRow[],
+  filters: CallFilters,
+  t: Translate
+): Answer {
+  const hits = matchingRefs(rows, filters)
+  const { outcome, media, order } = filters
+  const asksWhy = causeTerms.test(question)
+  const kinds = media?.length
+    ? media.map((kind) => t("traceAssistant.kinds." + kind)).join(" / ")
+    : t("traceAssistant.anyMedia")
+  let text = !media
+    ? t("traceAssistant.filters.match", { matched: hits.length })
+    : !media.length && !filters.type && !outcome && !order
+      ? t("traceAssistant.media", { matched: hits.length, total: rows.length })
+      : outcome
+        ? t("traceAssistant.mediaOutcome", {
+            matched: hits.length,
+            kinds,
+            status: t("traceAssistant.status." + outcome),
+          })
+        : t("traceAssistant.mediaMatch", { matched: hits.length, kinds })
+  if (filters.type) {
+    const unknown = rows.filter(
+      (row) => !row.callType || row.callType === "unknown"
+    ).length
+    if (unknown)
+      text += "\n" + t("traceAssistant.unknownCallTypes", { unknown })
+  }
+  if (order) text += "\n" + t("traceAssistant.filters.measured")
+  if (asksWhy) text += "\n" + t("traceAssistant.causeLimit")
+  return {
+    question,
+    topic: media ? "media" : outcome === "error" ? "errors" : null,
+    text,
+    selection: { filters, total: hits.length },
+    refs: hits.slice(0, 5),
+    supported: hits.length > 0 && !asksWhy,
+  }
+}
+
 // Only resolve a follow-up to an unambiguous citation in this snapshot.
 // Ref numbers are local positions, never a database key or a span id.
 export function answerLocally({
@@ -168,10 +294,14 @@ export function answerLocally({
   const topic = suggestion ?? localTopic(normalized, scope)
   const metric = topic === "latency" || topic === "tokens" || topic === "errors"
   const callType = suggestion ? null : requestedCallType(question)
-  const asksWhy = /\bwhy\b|cause|原因|为什么|为何|なぜ|根因/i.test(question)
-  if (callType && topic && scope !== "spans")
+  const asksWhy = causeTerms.test(question)
+  if (scope !== "spans" && (topic === "media" || (topic && callType)))
     return missing(topic === "errors" ? "rootStatus" : "callScope")
   const stats = callType ? snapshot.byType[callType] : snapshot
+  // The error follow-up asks "Which ones?" about the current selection.
+  const prior = previous?.selection?.filters
+  if (scope === "spans" && suggestion === "errors" && prior)
+    return filteredAnswer(question, rows, { ...prior, outcome: "error" }, t)
   if (!suggestion) {
     const explicit = requestedRefs(question, scope)
     if (!explicit.size && topic === "skills" && errorTerms.test(question)) {
@@ -187,10 +317,15 @@ export function answerLocally({
         supported: hits.length > 0 && !asksWhy,
       }
     }
+    const target = pronounTarget(question)
+    if (!explicit.size && scope === "spans" && target !== "previous") {
+      const filters = criteria(question, topic, callType, prior)
+      if (filters === null) return missing("unsupportedMediaOutcome")
+      if (filters) return filteredAnswer(question, rows, filters, t)
+    }
     const ranking =
       !explicit.size && metric ? statusRanking(question) : undefined
     const asksStatus = !!ranking || /状态|status|状態/i.test(question)
-    const target = pronounTarget(question)
     if (ranking) {
       const [first, next] = stats[ranking]
       const tokens =
@@ -250,43 +385,47 @@ export function answerLocally({
             : topic === "errors"
               ? row.status !== "unknown"
               : true
+      // Keep a single winner for status questions. A ranked outcome
+      // cohort can also be expanded or refined without losing that answer.
+      let selection: Answer["selection"]
+      if (
+        scope === "spans" &&
+        ranking &&
+        ranking !== "latency" &&
+        ranking !== "tokens"
+      ) {
+        const filters: CallFilters = {
+          type: callType,
+          order: requestedOrder(question),
+          outcome: row.status,
+        }
+        selection = { filters, total: matchingRefs(rows, filters).length }
+      }
       return {
         question,
         text,
         topic: null,
         refs: [ref],
+        selection,
         supported:
           supported && !asksWhy && (!asksStatus || row.status !== "unknown"),
       }
     }
   }
   if (!topic) return missing("unsupported")
+  if (topic === "media")
+    return filteredAnswer(
+      question,
+      rows,
+      { type: null, ...prior, media: [] },
+      t
+    )
   const canCompare = !!stats.okMeasured && !!stats.errorMeasured
   let refs = topic === "overview" ? [] : stats[topic]
   if (topic === "compare" && !canCompare) refs = []
   let text = metric
     ? metricAnswer(topic, stats, t, callType)
     : localAnswer(topic, stats, scope, t)
-  if (topic === "media" && !suggestion) {
-    const requested = requestedMedia(question)
-    const outcome = mediaOutcome(question)
-    if (outcome === null) return missing("unsupportedMediaOutcome")
-    if (statusRanking(question)) return missing("unsupported")
-    if (requested.length || outcome) {
-      const hits = mediaRefs(rows, callType, requested, outcome)
-      refs = hits.slice(0, 5)
-      const kinds = requested.length
-        ? requested.map((kind) => t("traceAssistant.kinds." + kind)).join(" / ")
-        : t("traceAssistant.anyMedia")
-      text = outcome
-        ? t("traceAssistant.mediaOutcome", {
-            matched: hits.length,
-            kinds,
-            status: t("traceAssistant.status." + outcome),
-          })
-        : t("traceAssistant.mediaMatch", { matched: hits.length, kinds })
-    }
-  }
   if (callType && snapshot.unknownCallTypes)
     text +=
       "\n" +
@@ -300,7 +439,21 @@ export function answerLocally({
       : topic === "errors"
         ? !!stats.summary.status_count
         : !!refs.length
-  return { question, text, topic, refs, supported: supported && !asksWhy }
+  const selection: Answer["selection"] =
+    topic === "errors" && scope === "spans" && !asksWhy
+      ? {
+          filters: { type: callType, outcome: "error" },
+          total: stats.summary.error_count,
+        }
+      : undefined
+  return {
+    question,
+    text,
+    topic,
+    refs,
+    supported: supported && !asksWhy,
+    selection,
+  }
 }
 
 export function topics(rows: EvidenceRow[], scope: Scope): Topic[] {

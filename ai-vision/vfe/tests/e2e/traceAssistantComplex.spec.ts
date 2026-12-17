@@ -532,3 +532,99 @@ test("typed questions chart measured citations, never model text, and open the s
   )
   expect(fixture.unexpected).toEqual([])
 })
+
+test("local call filters expand, refine and open original calls without loading attachments", async ({
+  page,
+}, info) => {
+  const audio = {
+    type: "input_audio",
+    input_audio: { format: "wav", data: "AAAA" },
+  }
+  const calls = [
+    call("root", undefined, "Visual report", 0, 11000, {
+      "gen_ai.span.kind": "AGENT",
+    }),
+    ...[
+      "inspect",
+      "crop",
+      "resize",
+      "rotate",
+      "render",
+      "publish",
+      "outline",
+    ].map((tool, i) =>
+      call(
+        tool,
+        "root",
+        "image." + tool,
+        100 + i * 1000,
+        100 + i * 1000 + (i === 5 ? 2100 : 100 * (i + 1)),
+        {
+          "gen_ai.span.kind": "TOOL",
+          "gen_ai.tool.name": "image." + tool,
+          "gen_ai.input.messages": [
+            { role: "user", content: i === 1 ? [image, audio] : [image] },
+          ],
+        },
+        i === 5 ? "ERROR" : i === 6 ? "UNSET" : "OK"
+      )
+    ),
+  ]
+  const { ask, panel, citations, detail, requests, remote, fixture } =
+    await openAssistant(page, calls, "", "en-US")
+  await ask("Which tool calls contained images?")
+  const filters = panel.getByTestId("call-filters")
+  const field = (key: string) =>
+    filters.getByRole("combobox", {
+      name: uiText("en-US", "traceAssistant." + key),
+    })
+  const type = field("filters.callType")
+  const outcome = field("insights.field.status")
+  const media = field("insights.kind.media")
+  const order = field("filters.sort")
+  await expect(type).toHaveValue("tool")
+  await expect(media).toHaveValue("image")
+  await expect(citations).toHaveCount(5)
+  await expect(panel).toContainText("Showing 5 of 7 matches")
+  await panel.screenshot({
+    path: info.outputPath("filter-matches.png"),
+    animations: "disabled",
+  })
+  await panel.getByRole("button", { name: "Show 2 more" }).click()
+  await expect(citations).toHaveCount(7)
+  await expect(citations.last()).toContainText("Status unknown")
+  await order.selectOption("durationMs")
+  await expect(citations).toHaveCount(5)
+  await expect(citations.first()).toContainText(/\[7\].*image\.publish/)
+  await order.selectOption("")
+  await outcome.selectOption("error")
+  await expect(citations).toHaveText([/\[7\].*image\.publish/])
+  await outcome.selectOption("unknown")
+  await expect(citations).toHaveText([/\[8\].*image\.outline/])
+  await outcome.selectOption("")
+  await type.selectOption("tool:image.crop")
+  await expect(citations).toHaveText([/\[3\].*Image.*Audio/])
+  await media.selectOption("")
+  await expect(type).toHaveValue("tool:image.crop")
+  await type.selectOption("")
+  await expect(panel).toContainText("Showing 5 of 8 matches")
+  await type.selectOption("tool")
+  await media.selectOption("image")
+  await outcome.selectOption("error")
+  await ask("What about successful audio?")
+  await expect(media).toHaveValue("audio")
+  await expect(type).toHaveValue("tool")
+  await expect(outcome).toHaveValue("ok")
+  await expect(citations).toHaveText([
+    /\[7\].*image\.publish/,
+    /\[3\].*image\.crop/,
+  ])
+  await expect(panel.getByRole("log")).not.toContainText(
+    /media\.invalid|private-token|AAAA/
+  )
+  await citations.last().click()
+  await expect(detail).toHaveAttribute("data-guide-selected", "crop")
+  expect(requests).toEqual([])
+  expect(remote).toEqual([])
+  expect(fixture.unexpected).toEqual([])
+})
