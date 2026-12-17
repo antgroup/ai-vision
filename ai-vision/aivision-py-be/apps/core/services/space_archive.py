@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import requests
 from django.conf import settings
-from django.db import OperationalError, connection, transaction
+from django.db import DatabaseError, connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -169,11 +169,7 @@ def seal_diagnosis_archive_work(space, operation_id: str) -> None:
     )
 
 
-class _ArchiveRecoveryLockBusy(Exception):
-    pass
-
-
-def _lock_is_busy(exc: OperationalError) -> bool:
+def _lock_is_busy(exc: DatabaseError) -> bool:
     for source in (exc, getattr(exc, "__cause__", None)):
         args = getattr(source, "args", ())
         if args and args[0] in {1205, 1213, 3572, 6235}:
@@ -184,22 +180,27 @@ def _lock_is_busy(exc: OperationalError) -> bool:
 
 @contextmanager
 def _archive_recovery_lock(space):
-    nowait = connection.vendor != "sqlite"
-    try:
-        with transaction.atomic():
+    features = connection.features
+    with transaction.atomic():
+        if features.has_select_for_update_skip_locked:
+            locked = (
+                Space.objects.select_for_update(skip_locked=True)
+                .filter(pk=space.pk, status=1, gmt_deleted__isnull=True)
+                .first()
+            )
+        else:
             try:
-                locked = (
-                    Space.objects.select_for_update(nowait=nowait)
-                    .filter(pk=space.pk, status=1, gmt_deleted__isnull=True)
-                    .first()
+                query = Space.objects.select_for_update(
+                    nowait=features.has_select_for_update_nowait
                 )
-            except OperationalError as exc:
-                if _lock_is_busy(exc):
-                    raise _ArchiveRecoveryLockBusy from exc
-                raise
-            yield locked
-    except _ArchiveRecoveryLockBusy:
-        yield None
+                locked = query.filter(
+                    pk=space.pk, status=1, gmt_deleted__isnull=True
+                ).first()
+            except DatabaseError as exc:
+                if not _lock_is_busy(exc):
+                    raise
+                locked = None
+        yield locked
 
 
 def _attempt_needs_recovery(attempt) -> bool:
