@@ -6983,13 +6983,7 @@
       "doubao": "Experimental. Start a task in the Doubao app's work mode. Regular chat is outside the scope of this guide.",
       "doubaoWork": "Experimental and limited to the production client. Collects client turns and local tool activity. Tokens, full conversation text, and model tool calls are unavailable."
     },
-    "windowsEvidence": {
-      "firstRun": "Run a test task and look for its trace in this project, or verify its Trace ID below.",
-      "cursor": "Pilot’s Windows table lists the Cursor desktop client only.",
-      "qoder": "Qoder IDE requires the User edition of version 1.10.0 or later. Qoder CLI does not report token usage. Pilot’s Windows table does not list the JetBrains edition.",
-      "qoderWork": "Only the User edition is supported. Token usage is unavailable.",
-      "workBuddy": "The open-source Pilot project verified the WorkBuddy Desktop 5.3.5.0 installer on Windows 11. That check did not cover reporting to AI Vision."
-    },
+    "windowsFirstRun": "Run a test task and look for its trace in this project, or verify its Trace ID below.",
     "inline": {
       "platformHelp": "Follow these steps on the machine that runs {{name}}.",
       "installHelp": {

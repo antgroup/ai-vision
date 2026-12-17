@@ -87,15 +87,6 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
               },
             })
       }
-      if (
-        path ===
-        `/api/v1/spaces/space-a/agents/${agentUuid}/installation-tokens`
-      ) {
-        return ok({
-          installation_token: "synthetic-installation-token",
-          expires_at: "2099-01-01T00:00:00Z",
-        })
-      }
       return route.fulfill({ status: 500, json: { code: 500 } })
     }
     if (path === "/api/v1/version") return ok(localVersionObservation)
@@ -152,6 +143,7 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
             pilotId: "codex",
           },
           { product: "KimiCLI", name: "Kimi CLI", plugin: "kimi-cli" },
+          { product: "MiniMaxCode", name: "MiniMax Code", plugin: "minimax-code" },
           {
             product: "Pi",
             name: "Pi",
@@ -367,6 +359,12 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     page.getByRole("article").filter({
       has: page.getByRole("heading", { name, exact: true }),
     })
+  await expect(card("TRAE")).toContainText("LoongSuite Pilot · macOS / Linux")
+  const heights = await card("TRAE").evaluate((article) =>
+    Array.from(article.parentElement!.children, (card) => card.clientHeight)
+  )
+  expect(heights.length).toBeGreaterThan(1)
+  expect(new Set(heights).size).toBe(1)
   await card("Codex").getByRole("button").click()
   const dialog = page.getByRole("dialog")
   const guide = dialog.getByTestId("pilot-setup-guide")
@@ -406,12 +404,7 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
       name: text("pilotOnboarding.codex.statusTitle"),
     }),
   })
-  await expect(methods).toBeVisible()
-  await expect(
-    methods.getByRole("tab", {
-      name: text("pilotOnboarding.codex.pilotCaption"),
-    })
-  ).toHaveAttribute("aria-selected", "true")
+  await expect(methods).toHaveCount(0)
   await expect(
     guide.getByRole("heading", { name: "LoongSuite Pilot", exact: true })
   ).toHaveCount(0)
@@ -624,33 +617,11 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   await expect(linux).toHaveAttribute("aria-selected", "true")
   await expect(guide).toContainText(maskedCredential)
   await expect(dialog).not.toContainText("legacy-install")
-  await methods
-    .getByRole("tab", { name: text("pilotOnboarding.codex.native") })
-    .click()
-  await expect(dialog).toContainText(text("agentAccess.cliInstall.guide"))
-  const generate = dialog.getByRole("button", {
-    name: text("agentAccess.generate"),
-    exact: true,
-  })
-  await expect(generate).toBeVisible()
-  await generate.click()
-  await expect(
-    dialog.getByRole("button", {
-      name: text("agentAccess.regenerate"),
-      exact: true,
-    })
-  ).toBeVisible()
-  await methods
-    .getByRole("tab", {
-      name: text("pilotOnboarding.codex.pilotCaption"),
-    })
-    .click()
+  await expect(dialog).not.toContainText(text("agentAccess.cliInstall.guide"))
   expect(mutations).toEqual([
     ["/api/v1/spaces/space-a/agents/create", { agent_product: "Codex" }],
     [`/api/v1/spaces/space-a/agents/${agentUuid}/onboarding-credential`, {}],
     [`/api/v1/spaces/space-a/agents/${agentUuid}/onboarding-credential`, {}],
-    ["/api/v1/spaces/space-a/agents/create", { agent_product: "Codex" }],
-    [`/api/v1/spaces/space-a/agents/${agentUuid}/installation-tokens`, {}],
   ])
   await page.keyboard.press("Escape")
   await page.getByRole("button", { name: text("agentAccess.fleetTab") }).click()
@@ -735,13 +706,16 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   await reveal.click()
   await expect(copyConfig).toBeEnabled()
   await page.keyboard.press("Escape")
-  await card("Kimi CLI").getByRole("button").click()
-  await expect(
-    dialog.getByRole("button", { name: /LoongSuite Pilot/ })
-  ).toHaveCount(0)
-  await expect(guide).toHaveCount(0)
-  await expect(methods).toHaveCount(0)
-  await page.keyboard.press("Escape")
+  for (const name of ["Kimi CLI", "MiniMax Code"]) {
+    await card(name).getByRole("button").click()
+    await expect(dialog).toBeVisible()
+    await expect(
+      dialog.getByRole("button", { name: /LoongSuite Pilot/ })
+    ).toHaveCount(0)
+    await expect(guide).toHaveCount(0)
+    await expect(methods).toHaveCount(0)
+    await page.keyboard.press("Escape")
+  }
   await card("Pi").getByRole("button").click()
   await expect(guide).toBeVisible()
   await page.keyboard.press("Escape")
@@ -929,6 +903,8 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   await page.keyboard.press("Escape")
   for (const name of ["OpenCode", "Hermes Agent", "DeepSeek Harness"]) {
     await card(name).getByRole("button").click()
+    await expect(guide).toBeVisible()
+    await expect(methods).toHaveCount(0)
     const agentCheck = guide
       .getByRole("heading", {
         name: text("pilotOnboarding.checkAgentTitle").replace("{{name}}", name),

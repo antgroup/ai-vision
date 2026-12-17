@@ -6970,13 +6970,7 @@
       "doubao": "实验性接入。请在豆包 App 的工作模式中发起任务；普通聊天不在此接入说明的支持范围内。",
       "doubaoWork": "实验性接入，仅支持正式版客户端。可采集客户端轮次和本地工具；不采集 Token、完整对话正文或模型工具调用。"
     },
-    "windowsEvidence": {
-      "firstRun": "运行一次测试任务，在当前项目中查找新轨迹，或用下方的 Trace ID 确认上报。",
-      "cursor": "Pilot 的 Windows 专表只列出 Cursor 桌面端。",
-      "qoder": "Qoder IDE 需 1.10.0 或以上的 User 版本；Qoder CLI 不采集 Token。Pilot 的 Windows 专表未列出 JetBrains 版。",
-      "qoderWork": "仅支持 User 版本，不采集 Token。",
-      "workBuddy": "开源 Pilot 已在 Windows 11 验证 WorkBuddy Desktop 5.3.5.0 的安装包；该结果不含 AI Vision 上报。"
-    },
+    "windowsFirstRun": "运行一次测试任务，在当前项目中查找新轨迹，或用下方的 Trace ID 确认上报。",
     "inline": {
       "platformHelp": "请在实际运行 {{name}} 的机器上操作。",
       "installHelp": {

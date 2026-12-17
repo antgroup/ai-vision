@@ -6983,13 +6983,7 @@
       "doubao": "実験的な接続です。Doubao アプリの作業モードでタスクを開始してください。通常のチャットはこのガイドの対象外です。",
       "doubaoWork": "実験的な接続で、正式版クライアントが対象です。クライアントのターンとローカルツールの動作を収集します。トークン使用量、会話の全文、モデルのツール呼び出しは収集されません。"
     },
-    "windowsEvidence": {
-      "firstRun": "テストタスクを実行し、このプロジェクトでトレースを探すか、下の欄で Trace ID を検証してください。",
-      "cursor": "Pilot の Windows 対応表には Cursor のデスクトップ版のみが掲載されています。",
-      "qoder": "Qoder IDE は 1.10.0 以降の User 版が必要です。Qoder CLI はトークン使用量を収集しません。JetBrains 版は Pilot の Windows 対応表に掲載されていません。",
-      "qoderWork": "User 版のみ対応します。トークン使用量は収集されません。",
-      "workBuddy": "オープンソースの Pilot プロジェクトでは、Windows 11 で WorkBuddy Desktop 5.3.5.0 のインストーラーを検証済みです。この検証には AI Vision への送信は含まれていません。"
-    },
+    "windowsFirstRun": "テストタスクを実行し、このプロジェクトでトレースを探すか、下の欄で Trace ID を検証してください。",
     "inline": {
       "platformHelp": "{{name}} を実行するマシンで操作してください。",
       "installHelp": {

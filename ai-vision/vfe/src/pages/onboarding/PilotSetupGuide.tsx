@@ -30,12 +30,6 @@ const pilotCollectionLimits: Partial<Record<string, string>> = {
   Doubao: "doubao",
   DoubaoWork: "doubaoWork",
 }
-const windowsAgentLimits: Partial<Record<string, string>> = {
-  Cursor: "cursor",
-  Qoder: "qoder",
-  QoderWork: "qoderWork",
-  WorkBuddy: "workBuddy",
-}
 
 type ClientCheck = "desktop" | "ide" | "cli" | "jetbrains"
 const agentCliCommands: Partial<Record<string, string>> = {
@@ -438,7 +432,7 @@ function PilotPreview({
         <p className="text-sm text-muted-foreground">
           {t(
             windows
-              ? "pilotOnboarding.windowsEvidence.firstRun"
+              ? "pilotOnboarding.windowsFirstRun"
               : "pilotOnboarding.firstRun"
           )}
         </p>
@@ -501,7 +495,6 @@ export function InlinePilotSetupGuide({
   const [selectedClient, setSelectedClient] = useState<ClientCheck>()
   const codex = props.product === "Codex"
   const collectionLimit = pilotCollectionLimits[props.product]
-  const windowsLimit = windowsAgentLimits[props.product]
   const mac = supportedPlatforms.includes("macos")
   const linux = supportedPlatforms.includes("linux")
   const unixLabel = mac && linux ? "macOS/Linux" : mac ? "macOS" : "Linux"
@@ -653,11 +646,6 @@ export function InlinePilotSetupGuide({
               value={value}
               className="min-w-0 space-y-4 pt-2"
             >
-              {windows && windowsLimit && (
-                <p className="text-xs text-muted-foreground">
-                  {t(`pilotOnboarding.windowsEvidence.${windowsLimit}`)}
-                </p>
-              )}
               <section className="space-y-2">
                 <h4 className="font-medium">
                   {t("pilotOnboarding.checkPilotTitle")}

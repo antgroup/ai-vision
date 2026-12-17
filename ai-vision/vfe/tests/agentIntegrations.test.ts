@@ -38,7 +38,7 @@ const pluginCatalog = JSON.parse(
   pilot?: { agent_id: string; platforms: string[] }
 }[]
 
-test("Pilot Windows guides include both experimental Doubao clients", () => {
+test("Pilot Windows guides match the supported market entries in Pilot #806", () => {
   assert.deepEqual(
     pluginCatalog
       .filter(({ pilot }) => pilot?.platforms.includes("windows"))
@@ -47,13 +47,24 @@ test("Pilot Windows guides include both experimental Doubao clients", () => {
       "claude-code",
       "codex",
       "opencode",
+      "openclaw",
+      "pi",
+      "hermes",
+      "dsh",
+      "copilot",
       "cursor",
       "doubao-work",
       "doubao",
+      "grok-build",
+      "mimo-code",
       "qoder",
       "qoder-work",
+      "qwen-code-cli",
       "qwen-work-cn",
+      "trae-agent",
+      "trae-cn",
       "workbuddy",
+      "workbuddy-ai",
     ]
   )
 })

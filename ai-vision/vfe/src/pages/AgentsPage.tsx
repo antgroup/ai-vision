@@ -555,6 +555,11 @@ function AgentFleetContent({
 
 // ── Agent Market Content ──
 
+const variantPlatforms = (agent: ModalAgent) =>
+  isConfigGuideV2(agent.configGuide)
+    ? (agent.configGuide.pilot?.platforms ?? [])
+    : []
+
 function AgentMarketContent({
   agentTypes,
   connectedAgentMap,
@@ -782,10 +787,14 @@ function AgentMarketContent({
       isConnected && statuses.some((status) => status !== "connected")
     const isPending = !isConnected && statuses.includes("pending")
     const isDisabled = statuses.every((status) => status === "disabled")
-    const description =
-      isConfigGuideV2(agentType.config_guide) && agentType.config_guide.pilot
-        ? t("pilotOnboarding.marketDescription")
-        : getAgentDescription(agentType.description, agentType.config_guide, t)
+    const platforms = new Set(
+      (pilotVariants ?? [primary]).flatMap(variantPlatforms)
+    )
+    const description = platforms.size
+      ? `LoongSuite Pilot · ${Array.from(platforms)
+          .map((platform) => t(`pilotOnboarding.environments.${platform}`))
+          .join(" / ")}`
+      : getAgentDescription(agentType.description, agentType.config_guide, t)
 
     return (
       <article
@@ -898,7 +907,7 @@ function AgentMarketContent({
           <h3 className="text-sm font-medium text-foreground">
             {t("agentAccess.builtInGroup")}
           </h3>
-          <div className={CARD_GRID}>
+          <div className={cn(CARD_GRID, "auto-rows-fr")}>
             {builtInAgents.map((agentType, index) =>
               renderMarketCard(
                 agentType,
@@ -922,7 +931,7 @@ function AgentMarketContent({
               {t("agentAccess.manualCli")}
             </p>
           </div>
-          <div className={CARD_GRID}>
+          <div className={cn(CARD_GRID, "auto-rows-fr")}>
             {sortedCustomCards.map(
               ({ agentType, displayName, variants }, index) => {
                 const theme = getMarketTheme(agentType.agent_product, index)
@@ -963,10 +972,6 @@ function OnboardingDialog({
   const queryClient = useQueryClient()
   const canManage = currentSpace?.permissions.includes("agent.manage") ?? false
   const pilotVariants = primaryAgent.pilotVariants ?? [primaryAgent]
-  const variantPlatforms = (agent: ModalAgent) =>
-    isConfigGuideV2(agent.configGuide)
-      ? (agent.configGuide.pilot?.platforms ?? [])
-      : []
   const pilotPlatforms = Array.from(
     new Set(pilotVariants.flatMap(variantPlatforms))
   )
@@ -994,7 +999,6 @@ function OnboardingDialog({
   const [selectedPilotProduct, setSelectedPilotProduct] = useState(
     primaryAgent.product
   )
-  const [setupSurface, setSetupSurface] = useState<"pilot" | "native">("pilot")
   const availableVariants = pilotVariants.filter((agent) =>
     variantPlatforms(agent).some((platform) =>
       pilotPlatform === "unix"
@@ -1058,10 +1062,6 @@ function OnboardingDialog({
     base_url?: string
   } | null>(null)
   const isPlugin = Boolean(v2Guide?.plugin_key)
-  const hasNativeGuide =
-    isPlugin ||
-    isNativeHermes ||
-    (modalAgent.setupMode === "OTHER" && !pilotId)
   const desktopDownload =
     v2Guide?.plugin_key === "minimax-code" ? v2Guide.minimax_desktop : undefined
   const [installSurface, setInstallSurface] = useState("cli")
@@ -1254,17 +1254,6 @@ function OnboardingDialog({
       : pilotId
         ? t("pilotOnboarding.marketDescription")
         : getAgentDescription(modalAgent.desc, modalAgent.configGuide, t)
-  const canUsePilot = Boolean(pilotId)
-  const canUseNative =
-    Boolean(hasNativeGuide) &&
-    !desktopDownload &&
-    isConfigGuideV2(configGuide)
-  const showSetupMethods = canUsePilot && canUseNative
-  const activeSetupSurface: "pilot" | "native" = showSetupMethods
-    ? setupSurface
-    : canUsePilot
-      ? "pilot"
-      : "native"
   let actionError = enableBackMutation.error?.message
   if (enableMutation.error) {
     if (enableMutation.variables === "desktop") {
@@ -1273,8 +1262,8 @@ function OnboardingDialog({
       }
     } else if (
       enableMutation.variables === "pilot"
-        ? activeSetupSurface === "pilot"
-        : activeSetupSurface === "native" && !desktopSelected
+        ? Boolean(pilotId)
+        : !pilotId && !desktopSelected
     ) {
       actionError = enableMutation.error.message
     }
@@ -1349,25 +1338,6 @@ function OnboardingDialog({
         disabled={modalAgent.status === "disabled"}
       />
     ) : undefined
-  const setupMethods = showSetupMethods ? (
-    <Tabs
-      value={activeSetupSurface}
-      onValueChange={(value) => {
-        enableMutation.reset()
-        setEnablePhase(null)
-        setSetupSurface(value === "native" ? "native" : "pilot")
-      }}
-    >
-      <TabsList aria-label={t("pilotOnboarding.codex.method")}>
-        <TabsTrigger value="pilot">
-          {t("pilotOnboarding.codex.pilotCaption")}
-        </TabsTrigger>
-        <TabsTrigger value="native">
-          {t("pilotOnboarding.codex.native")}
-        </TabsTrigger>
-      </TabsList>
-    </Tabs>
-  ) : undefined
   const nativeSetup = isConfigGuideV2(configGuide) ? (
     <>
       <div className="max-h-[60vh] min-h-0 space-y-5 overflow-y-auto pr-1">
@@ -1610,8 +1580,7 @@ function OnboardingDialog({
                   spaceId={spaceId}
                   agentUuid={modalAgent.agentUuid}
                 />
-                {setupMethods}
-                {activeSetupSurface === "pilot" ? (
+                {pilotGuide ? (
                   pilotGuide
                 ) : (
                   <>
@@ -1664,9 +1633,9 @@ function OnboardingDialog({
                 </Button>
               </div>
             </>
-          ) : activeSetupSurface === "native" && enablePhase === "steps" ? (
+          ) : !pilotId && enablePhase === "steps" ? (
             <EnableSteps onComplete={() => setEnablePhase("celebrate")} />
-          ) : activeSetupSurface === "native" && enablePhase === "celebrate" ? (
+          ) : !pilotId && enablePhase === "celebrate" ? (
             <div className="flex flex-col items-center py-2">
               <div className="relative">
                 <Fireworks width={400} height={180} />
@@ -1703,16 +1672,10 @@ function OnboardingDialog({
                 </Button>
               </div>
             </div>
-          ) : activeSetupSurface === "pilot" && pilotGuide ? (
-            <>
-              {setupMethods}
-              {pilotGuide}
-            </>
+          ) : pilotGuide ? (
+            pilotGuide
           ) : isConfigGuideV2(configGuide) ? (
-            <>
-              {setupMethods}
-              {nativeSetup}
-            </>
+            nativeSetup
           ) : (
             <>
               {modalAgent.setupMode === "AUTO" ? (
