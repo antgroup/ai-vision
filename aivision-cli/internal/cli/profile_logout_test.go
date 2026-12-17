@@ -5,13 +5,15 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/antgroup/ai-vision/aivision-cli/internal/config"
 )
 
-func TestLogoutActiveProfileSelectsRemainingProfile(t *testing.T) {
+func setupLogoutProfiles(t *testing.T) {
+	t.Helper()
 	root := t.TempDir()
 	t.Setenv(config.EnvConfigDir, filepath.Join(root, "client"))
 	t.Setenv("HOME", filepath.Join(root, "home"))
@@ -20,7 +22,6 @@ func TestLogoutActiveProfileSelectsRemainingProfile(t *testing.T) {
 	t.Setenv(config.EnvSpaceID, "")
 	t.Setenv(config.EnvSpaceKey, "")
 	t.Setenv(config.EnvAgentProduct, "")
-
 	if err := config.Update(context.Background(), func(f *config.File) error {
 		f.Set("work", config.Profile{
 			Endpoint:     "https://work.test",
@@ -39,9 +40,40 @@ func TestLogoutActiveProfileSelectsRemainingProfile(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
 
-	if err := cmdAuth([]string{"logout", "--profile", "work"}); err != nil {
-		t.Fatalf("logout active profile: %v", err)
+func runAuthWithStdout(t *testing.T, args []string) (error, string) {
+	t.Helper()
+	output, err := os.CreateTemp(t.TempDir(), "stdout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := os.Stdout
+	os.Stdout = output
+	defer func() { os.Stdout = previous }()
+	commandErr := cmdAuth(args)
+	if err := output.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(output.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return commandErr, string(raw)
+}
+
+func TestLogoutActiveProfilePreservesAbsentEnvFile(t *testing.T) {
+	setupLogoutProfiles(t)
+	if _, err := os.Stat(config.EnvFilePath()); !os.IsNotExist(err) {
+		t.Fatalf("env.sh exists before logout: %v", err)
+	}
+
+	commandErr, output := runAuthWithStdout(t, []string{"logout", "--profile", "work"})
+	if commandErr != nil {
+		t.Fatalf("logout active profile: %v", commandErr)
+	}
+	if strings.Contains(output, config.EnvFilePath()) {
+		t.Fatalf("logout reported shell export activity when no env.sh existed:\n%s", output)
 	}
 
 	cfg, err := config.Load()
@@ -57,7 +89,37 @@ func TestLogoutActiveProfileSelectsRemainingProfile(t *testing.T) {
 	if _, ok := cfg.Profiles["lab"]; !ok {
 		t.Fatal("remaining profile was removed")
 	}
+	if _, err := (&commonFlags{}).client(); err != nil {
+		t.Fatalf("implicit profile query setup: %v", err)
+	}
+	if _, err := os.Stat(config.EnvFilePath()); !os.IsNotExist(err) {
+		t.Fatalf("logout created env.sh in a config without shell exports: %v", err)
+	}
+}
 
+func TestLogoutActiveProfileRefreshesExistingEnvFile(t *testing.T) {
+	setupLogoutProfiles(t)
+	if err := config.WriteEnvFile("work", config.Profile{
+		Endpoint:     "https://work.test",
+		SpaceID:      "space-work",
+		SpaceKey:     "sk-aiv-work-secret",
+		AgentProduct: "codex",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	commandErr, output := runAuthWithStdout(t, []string{"logout", "--profile", "work"})
+	if commandErr != nil {
+		t.Fatalf("logout active profile: %v", commandErr)
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Active(); got != "lab" {
+		t.Fatalf("active profile after logout = %q, want %q", got, "lab")
+	}
 	client, err := (&commonFlags{}).client()
 	if err != nil {
 		t.Fatalf("implicit profile query setup: %v", err)
@@ -65,7 +127,12 @@ func TestLogoutActiveProfileSelectsRemainingProfile(t *testing.T) {
 	if client.Endpoint != "https://lab.test" || client.SpaceID != "space-lab" || client.AgentProduct != "claude-code" {
 		t.Fatalf("implicit profile resolved to %#v, want lab profile", client)
 	}
-
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if !strings.Contains(output, "refreshed "+config.EnvFilePath()) {
+		t.Fatalf("logout did not report refreshing env.sh:\n%s", output)
+	}
 	envFile, err := os.ReadFile(config.EnvFilePath())
 	if err != nil {
 		t.Fatal(err)
@@ -73,11 +140,40 @@ func TestLogoutActiveProfileSelectsRemainingProfile(t *testing.T) {
 	if !strings.Contains(string(envFile), "AIVISION_PROFILE='lab'") {
 		t.Fatalf("env.sh was not refreshed for the remaining profile:\n%s", envFile)
 	}
+}
 
-	if err := cmdAuth([]string{"logout", "--profile", "lab"}); err != nil {
-		t.Fatalf("logout last profile: %v", err)
+func TestLogoutLastProfileClearsActiveSelection(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(config.EnvConfigDir, filepath.Join(root, "client"))
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	t.Setenv(config.EnvProfile, "")
+	t.Setenv(config.EnvEndpoint, "")
+	t.Setenv(config.EnvSpaceID, "")
+	t.Setenv(config.EnvSpaceKey, "")
+	t.Setenv(config.EnvAgentProduct, "")
+	if err := config.Update(context.Background(), func(f *config.File) error {
+		f.Set("work", config.Profile{
+			Endpoint: "https://work.test",
+			SpaceID:  "space-work",
+			SpaceKey: "sk-aiv-work-secret",
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
-	cfg, err = config.Load()
+	if err := config.WriteEnvFile("work", config.Profile{
+		Endpoint: "https://work.test",
+		SpaceID:  "space-work",
+		SpaceKey: "sk-aiv-work-secret",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	commandErr, output := runAuthWithStdout(t, []string{"logout", "--profile", "work"})
+	if commandErr != nil {
+		t.Fatalf("logout last profile: %v", commandErr)
+	}
+	cfg, err := config.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +183,6 @@ func TestLogoutActiveProfileSelectsRemainingProfile(t *testing.T) {
 	if len(cfg.Profiles) != 0 {
 		t.Fatalf("remaining profiles = %d, want 0", len(cfg.Profiles))
 	}
-
 	raw, err := os.ReadFile(config.Path())
 	if err != nil {
 		t.Fatal(err)
@@ -102,8 +197,16 @@ func TestLogoutActiveProfileSelectsRemainingProfile(t *testing.T) {
 	if onDisk.ActiveProfile != "" {
 		t.Fatalf("persisted activeProfile = %q, want empty:\n%s", onDisk.ActiveProfile, raw)
 	}
-
 	if _, err := (&commonFlags{}).client(); err == nil || !strings.Contains(err.Error(), "aiv auth login") {
 		t.Fatalf("implicit query after last logout = %v, want login guidance", err)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if !strings.Contains(output, "and "+config.EnvFilePath()) {
+		t.Fatalf("logout did not report removing env.sh:\n%s", output)
+	}
+	if _, err := os.Stat(config.EnvFilePath()); !os.IsNotExist(err) {
+		t.Fatalf("env.sh remains after last profile logout: %v", err)
 	}
 }

@@ -317,17 +317,24 @@ func authLogout(args []string) error {
 		logActiveProfileAfterLogout(log)
 		return nil
 	}
-	name, rc, err := auth.Logout(name)
+	result, err := auth.Logout(name)
 	if err != nil {
 		return err
 	}
 	if runtime.GOOS == "windows" {
-		log.OK("Removed profile %q", name)
+		log.OK("Removed profile %q", result.Name)
 	} else {
-		log.OK("Removed profile %q and %s", name, config.EnvFilePath())
+		switch {
+		case result.EnvFileRemoved:
+			log.OK("Removed profile %q and %s", result.Name, config.EnvFilePath())
+		case result.EnvFileRefreshed:
+			log.OK("Removed profile %q; refreshed %s for the active profile", result.Name, config.EnvFilePath())
+		default:
+			log.OK("Removed profile %q", result.Name)
+		}
 	}
-	if rc != "" {
-		log.Info("Removed the managed source block from %s", rc)
+	if result.ShellRC != "" {
+		log.Info("Removed the managed source block from %s", result.ShellRC)
 	}
 	logActiveProfileAfterLogout(log)
 	return nil
@@ -352,16 +359,8 @@ func syncEnv() error {
 		return nil
 	}
 	return config.Locked(context.Background(), func(f *config.File) error {
-		if _, err := os.Stat(config.EnvFilePath()); os.IsNotExist(err) {
-			return nil
-		}
-		p, ok := f.Get("")
-		if !ok {
-			config.RemoveEnvFile()
-			_, err := config.RemoveShellBlock()
-			return err
-		}
-		return config.WriteEnvFile(f.Active(), p)
+		_, _, _, err := config.SyncEnvFile(f)
+		return err
 	})
 }
 

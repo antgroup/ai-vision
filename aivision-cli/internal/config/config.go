@@ -374,6 +374,26 @@ func WriteEnvFile(name string, p Profile) error {
 // RemoveEnvFile deletes ~/.aivision/env.sh (used by logout).
 func RemoveEnvFile() { _ = os.Remove(EnvFilePath()) }
 
+// SyncEnvFile refreshes an existing shell export for the active profile, or
+// removes it and the managed shell block when no profile remains. It is a no-op
+// when env.sh does not exist.
+func SyncEnvFile(f *File) (refreshed, removed bool, shellRC string, err error) {
+	if _, statErr := os.Stat(EnvFilePath()); os.IsNotExist(statErr) {
+		return false, false, "", nil
+	} else if statErr != nil {
+		return false, false, "", statErr
+	}
+	if p, ok := f.Get(""); ok {
+		if err := WriteEnvFile(f.Active(), p); err != nil {
+			return false, false, "", err
+		}
+		return true, false, "", nil
+	}
+	RemoveEnvFile()
+	shellRC, err = RemoveShellBlock()
+	return false, true, shellRC, err
+}
+
 // --- managed shell rc block --------------------------------------------------
 
 // ShellRCPath returns the rc file to install the source block into, based on
