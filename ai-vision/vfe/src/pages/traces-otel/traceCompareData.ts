@@ -178,6 +178,7 @@ function taskInputText(
       name: root?.name ?? "",
       input: detail.semantics?.input ?? undefined,
       attributes: root?.attributes,
+      resource: root?.resource,
       isRoot: true,
     },
   ])

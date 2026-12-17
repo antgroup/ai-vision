@@ -457,22 +457,142 @@ def project_trace(detail, *, project_id, prices=None):
     return trace
 
 
-def _pilot_turn_text(messages, role):
+_PILOT_REASONING_PARTS = {"reasoning", "thinking", "internal_reasoning", "reasoning_content"}
+PILOT_CANCELLED_FINISH_REASONS = {"cancelled", "canceled", "aborted"}
+PILOT_NON_FINAL_FINISH_REASONS = {
+    "tool_calls",
+    "tool_call",
+    "function_call",
+    "tool_use",
+    *PILOT_CANCELLED_FINISH_REASONS,
+}
+
+
+def pilot_terminal_finish_reason(messages):
+    if isinstance(messages, str):
+        try:
+            messages = json.loads(messages)
+        except (ValueError, RecursionError):
+            return None
+    if isinstance(messages, list) and messages and isinstance(messages[-1], dict):
+        finish = messages[-1].get("finish_reason")
+        if isinstance(finish, str) and finish.strip():
+            return finish.strip().casefold()
+    return None
+
+
+def _pilot_text_parts(parts):
+    texts = []
+    for part in parts:
+        if not isinstance(part, dict):
+            return None
+        kind = part.get("type")
+        if kind in ("text", "output_text"):
+            text = (
+                part.get("content")
+                if isinstance(part.get("content"), str)
+                else part.get("text")
+            )
+            if not isinstance(text, str):
+                return None
+            texts.append(text)
+        elif kind in _PILOT_REASONING_PARTS:
+            continue
+        else:
+            return None
+    return "\n".join(texts) if texts else None
+
+
+def pilot_terminal_text(messages, role):
+    """Return only the terminal visible text of a Pilot turn envelope.
+
+    Reasoning and thinking parts are internal and never surface as the final
+    answer. Tool requests, refusals and cancelled or unfinished turns stay
+    unavailable instead of promoting intermediate text or tool JSON.
+    """
+    if isinstance(messages, str):
+        try:
+            messages = json.loads(messages)
+        except (ValueError, RecursionError):
+            return None
     if not isinstance(messages, list) or not messages:
         return None
     message = messages[-1]
     if not isinstance(message, dict) or message.get("role") != role:
         return None
-    if role == "assistant" and (message.get("tool_calls") or message.get("function_call")):
-        return None
+    if role == "assistant":
+        if (
+            message.get("tool_calls")
+            or message.get("tool_call")
+            or message.get("function_call")
+            or pilot_terminal_finish_reason(messages) in PILOT_NON_FINAL_FINISH_REASONS
+        ):
+            return None
+        parts = message.get("parts")
+        if not isinstance(parts, list) or not parts:
+            content = message.get("content")
+            if isinstance(content, str):
+                return content if content else None
+            if not isinstance(content, list):
+                return None
+            parts = content
+        return _pilot_text_parts(parts)
     parts = message.get("parts")
-    if not isinstance(parts, list):
-        return message.get("content") if isinstance(message.get("content"), str) else None
-    # Do not promote tool requests or reasoning into the final answer.
-    if any(not isinstance(part, dict) or part.get("type") != "text"
-           or not isinstance(part.get("content"), str) for part in parts):
-        return None
-    return "\n".join(part["content"] for part in parts)
+    if not isinstance(parts, list) or not parts:
+        content = message.get("content")
+        if isinstance(content, str):
+            return content
+        if not isinstance(content, list):
+            return None
+        parts = content
+    texts = []
+    for part in parts:
+        if not isinstance(part, dict) or part.get("type") != "text":
+            return None
+        text = (
+            part.get("content")
+            if isinstance(part.get("content"), str)
+            else part.get("text")
+        )
+        if not isinstance(text, str):
+            return None
+        texts.append(text)
+    return "\n".join(texts)
+
+
+def _pilot_direct_agents(observations, root):
+    agents = []
+    for item in observations:
+        if item.get("parentObservationId") != root["id"]:
+            continue
+        attrs = item.get("attributes") or {}
+        if str(attrs.get("agentic.tool.type") or "").strip().lower() == "subagent":
+            continue
+        if any(str(key).startswith("agentic.subagent.") for key in attrs):
+            continue
+        kind = str(attrs.get("gen_ai.span.kind") or item.get("type") or "").upper()
+        operation = attrs.get("gen_ai.operation.name")
+        name = item.get("name") if isinstance(item.get("name"), str) else ""
+        if kind in ("AGENT", "CHAIN") or operation == "invoke_agent" or name.startswith("invoke_agent "):
+            agents.append(item)
+    return agents
+
+
+def _pilot_has_envelope(value):
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (ValueError, RecursionError):
+            return False
+    if isinstance(value, list):
+        return any(
+            isinstance(item, dict)
+            and any(key in item for key in ("role", "parts", "content", "messages"))
+            for item in value
+        )
+    if isinstance(value, dict):
+        return any(key in value for key in ("role", "parts", "content", "messages"))
+    return False
 
 
 def _pilot_turn_io(trace):
@@ -494,18 +614,29 @@ def _pilot_turn_io(trace):
     # Pilot repeats the turn envelope on the root and the direct agent.
     # Model inputs carry entire histories, including tool and developer messages.
     # Only the recorded turn envelopes are suitable for the trace summary.
-    agents = [item for item in observations if item["parentObservationId"] == root["id"]
-              and isinstance(item["name"], str) and item["name"].startswith("invoke_agent ")]
+    agents = _pilot_direct_agents(observations, root)
     for field, role in (("input", "user"), ("output", "assistant")):
         if any(f"langfuse.trace.{field}" in item["attributes"] for item in observations):
             continue
-        source = agents[0] if trace[field] is None and len(agents) == 1 else root
-        text = _pilot_turn_text(source[field], role)
+        source = root
+        text = pilot_terminal_text(root[field], role)
+        if text is None and _pilot_has_envelope(root[field]):
+            # A recorded ENTRY envelope is authoritative even when it contains
+            # only an intermediate, cancelled or reasoning message.
+            trace[field] = None
+            trace.setdefault("ioSources", {})[field] = None
+            continue
+        if text is None and len(agents) == 1:
+            source = agents[0]
+            text = pilot_terminal_text(source[field], role)
         if text is not None:
             trace[field] = text
             trace.setdefault("ioSources", {})[field] = {
                 "spanId": source["id"], "rule": f"pilot_{role}_message",
             }
+        elif field == "output" and _pilot_has_envelope(source["output"]):
+            trace["output"] = None
+            trace.setdefault("ioSources", {})["output"] = None
 
 
 def project_native_trace(detail, *, project_id, prices=None):

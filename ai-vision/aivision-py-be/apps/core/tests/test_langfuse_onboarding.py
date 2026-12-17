@@ -620,7 +620,7 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
         self.assertEqual(response.status_code, 413)
         self.assertEqual(response.json(), {"message": "Pilot request exceeds ingestion limit"})
 
-    def test_pilot_http_maps_request_and_usage_without_losing_original_fields(self):
+    def test_pilot_http_maps_request_and_usage_without_raw_event_copy(self):
         self.agent_type.config_guide = {"pilot": {"agent_id": "codex"}}
         self.agent_type.save(update_fields=["config_guide"])
         request = {
@@ -667,6 +667,7 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
             self.assertEqual(sent["event.name"].string_value, "codex.api_request")
             self.assertEqual(sent["duration_ms"].double_value, 536)
             self.assertEqual(sent["http.response.status_code"].int_value, 200)
+            self.assertNotIn("pilot.raw_event", sent)
             self.assertNotIn("duration_ms", received)
             self.assertNotIn("input_token_count", sent)
             self.assertEqual(received["event.name"].string_value, "codex.sse_event")
@@ -674,7 +675,8 @@ class LangfuseOtelCompatibilityTests(SpaceKeyTestCase):
             self.assertEqual(received["input_token_count"].int_value, 11575)
             self.assertEqual(received["output_token_count"].int_value, 13)
             self.assertEqual(received["cached_token_count"].int_value, 0)
-            self.assertEqual(json.loads(received["pilot.raw_event"].string_value), reply)
+            self.assertEqual(received["gen_ai.turn.id"].string_value, "turn-1")
+            self.assertNotIn("pilot.raw_event", received)
             self.assertNotIn("space.id", received)
             self.assertNotIn("user.id", received)
             self.assertEqual(attributes(post.call_args)[0]["log.record.uid"], received["log.record.uid"])

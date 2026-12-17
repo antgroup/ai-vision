@@ -9,10 +9,15 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 
 from apps.core.models.observation import PilotToolEvidence
 from apps.core.trace_query.semantics.pilot import PilotTool, pilot_tool_fields
-from apps.core.views.labs_mcp import _mcp_span_info
+from apps.core.trace_query.semantics.usage import normalize_usage
+from apps.core.views.labs_mcp import _mcp_call, _mcp_span_info
 from apps.core.views.labs_memory import _scan_memory_window
 from apps.core.views.langfuse_ingest import _attribute_values, _normalize_otlp_request
-from apps.core.views.pilot_ingest import _export_batch, _tool_call_attributes
+from apps.core.views.pilot_ingest import (
+    _export_batch,
+    _model_call_attributes,
+    _tool_call_attributes,
+)
 from apps.core.views.v2_query import AgentDashboardQueryView
 
 
@@ -117,6 +122,133 @@ class PilotDeliveryTests(TestCase):
 
 
 class PilotSemanticsTests(SimpleTestCase):
+    def test_http_model_pair_rejects_conflicting_trace_or_instance(self):
+        base = {
+            "event.id": "request",
+            "event.name": "llm.request",
+            "time_unix_nano": "1000000000",
+            "gen_ai.session.id": "session",
+            "gen_ai.turn.id": "turn",
+            "gen_ai.step.id": "step",
+            "trace_id": "aa" * 16,
+            "gen_ai.agent.id": "agent-a",
+        }
+        response = {
+            **base,
+            "event.id": "response",
+            "event.name": "llm.response",
+            "time_unix_nano": "1400000000",
+            "http.response.status_code": "503",
+        }
+        for field, value in (
+            ("trace_id", "bb" * 16),
+            ("gen_ai.agent.id", "agent-b"),
+        ):
+            with self.subTest(field=field):
+                self.assertEqual(
+                    _model_call_attributes(
+                        [base, {**response, field: value}], "codex"
+                    ),
+                    {},
+                )
+        matches = _model_call_attributes([base, response], "codex")
+        self.assertEqual(matches["request"]["duration_ms"], 400.0)
+        self.assertEqual(matches["request"]["http.response.status_code"], 503)
+
+    def test_http_usage_matches_otlp_aliases_and_preserves_zero(self):
+        cases = (
+            ("codex", "gen_ai.usage.reasoning_tokens", "reasoning_token_count"),
+            (
+                "codex",
+                "gen_ai.usage.reasoning_output_tokens",
+                "reasoning_token_count",
+            ),
+            (
+                "openclaw",
+                "gen_ai.usage.reasoning_tokens",
+                "agentic.usage.reasoning_tokens",
+            ),
+        )
+        for index, (app, alias, legacy) in enumerate(cases):
+            for value in (7, 0):
+                with self.subTest(app=app, alias=alias, value=value):
+                    record = {
+                        "gen_ai.span.kind": "LLM",
+                        alias: value,
+                    }
+                    entry = {
+                        **record,
+                        "event.name": "llm.response",
+                        "event.id": f"event-{index}-{value}",
+                        "trace_id": "ab" * 16,
+                        "time_unix_nano": str(10_000_000 * (index + 1)),
+                    }
+                    request = _export_batch(
+                        [entry],
+                        agent_id="agent",
+                        product_filter="Example",
+                        app=app,
+                        topic=None,
+                        call_attributes={},
+                    )
+                    fields = _attribute_values(
+                        request.resource_logs[0]
+                        .scope_logs[0]
+                        .log_records[0]
+                        .attributes
+                    )
+                    self.assertEqual(fields["gen_ai.usage.reasoning_tokens"], value)
+                    self.assertEqual(fields[legacy], value)
+                    self.assertEqual(
+                        normalize_usage(self.normalize([record])[0]["attributes"])[
+                            "reasoning"
+                        ],
+                        value,
+                    )
+
+        legacy_only = {
+            "gen_ai.span.kind": "LLM",
+            "input_token_count": 12,
+            "output_token_count": 4,
+            "cached_token_count": 0,
+        }
+        for record in (
+            legacy_only,
+            {
+                **legacy_only,
+                "gen_ai.usage.input_tokens": 0,
+                "gen_ai.usage.cache_read.input_tokens": 5,
+            },
+        ):
+            entry = {
+                **record,
+                "event.name": "llm.response",
+                "event.id": "legacy-input",
+                "trace_id": "ab" * 16,
+                "time_unix_nano": "100000000",
+            }
+            fields = _attribute_values(
+                _export_batch(
+                    [entry],
+                    agent_id="agent",
+                    product_filter="Example",
+                    app="codex",
+                    topic=None,
+                    call_attributes={},
+                )
+                .resource_logs[0]
+                .scope_logs[0]
+                .log_records[0]
+                .attributes
+            )
+            expected_input = record.get("gen_ai.usage.input_tokens", 12)
+            expected_cache = record.get("gen_ai.usage.cache_read.input_tokens", 0)
+            self.assertEqual(fields["gen_ai.usage.input_tokens"], expected_input)
+            self.assertEqual(fields["input_token_count"], expected_input)
+            self.assertEqual(fields["gen_ai.usage.output_tokens"], 4)
+            self.assertEqual(fields["gen_ai.usage.cache_read.input_tokens"], expected_cache)
+            self.assertEqual(fields["cached_token_count"], expected_cache)
+
     def test_background_dispatch_does_not_confirm_completion(self):
         message = (
             "Created At: 2026-12-14T12:00:01+08:00\n"
@@ -138,18 +270,16 @@ class PilotSemanticsTests(SimpleTestCase):
         for result in wrapped:
             record = tool("run", result, **{"tool.result.status": "success"})
             span = self.normalize([{**record, "status": 1}])[0]
-            self.assertEqual(span["status"]["code"], 2)
-            self.assertEqual(span["attributes"]["pilot.original.status_code"], "1")
+            self.assertEqual(span["status"]["code"], 1)
+            self.assertNotIn("pilot.original.status_code", span["attributes"])
             self.assertEqual(
-                next(pilot_tool_fields([PilotTool(record, b"x", 1, 2)]))[
-                    "pilot.tool.outcome"
-                ],
+                span["attributes"]["pilot.tool.outcome"],
                 "error",
             )
         for text in ("Exit code: 1", "log\n" + wrapped[0], "text\n[exit code: 1]"):
-            self.assertEqual(
-                self.normalize([tool("run", text)])[0]["status"]["code"], 0
-            )
+            span = self.normalize([tool("run", text)])[0]
+            self.assertEqual(span["status"]["code"], 0)
+            self.assertNotIn("pilot.tool.outcome", span["attributes"])
 
     def test_wrapped_failure_and_cancelled_attempts(self):
         error = '{"error":"controlled"}'
@@ -158,15 +288,13 @@ class PilotSemanticsTests(SimpleTestCase):
             "Wall time: 0.0063 seconds\nOutput:\n" + error,
         ):
             fields = tool("lookup", raw, **{"tool.result.status": "success"})
-            self.assertEqual(self.normalize([fields])[0]["status"]["code"], 2)
-            self.assertEqual(
-                next(pilot_tool_fields([PilotTool(fields, b"x", 1, 2)]))[
-                    "pilot.tool.outcome"
-                ],
-                "error",
-            )
+            span = self.normalize([fields])[0]
+            self.assertEqual(span["status"]["code"], 0)
+            self.assertEqual(span["attributes"]["pilot.tool.outcome"], "error")
         sample = tool("lookup", "sample\nWall time: 1 seconds\nOutput:\n" + error)
-        self.assertEqual(self.normalize([sample])[0]["status"]["code"], 0)
+        span = self.normalize([sample])[0]
+        self.assertEqual(span["status"]["code"], 0)
+        self.assertNotIn("pilot.tool.outcome", span["attributes"])
         for status in (0, 1, 2):
             attempt = tool(
                 "mcp__notes__lookup",
@@ -174,9 +302,26 @@ class PilotSemanticsTests(SimpleTestCase):
                 status=status,
             )
             span = self.normalize([attempt])[0]
-            self.assertIsNone(_mcp_span_info(span))
+            self.assertEqual(_mcp_span_info(span), ("notes", "lookup"))
+            self.assertIsNone(_mcp_call(span, "Codex"))
             self.assertEqual(span["attributes"]["pilot.tool.outcome"], "cancelled")
-            self.assertEqual(span["status"]["code"], status or 2)
+            self.assertEqual(span["status"]["code"], status)
+
+    def test_wrapper_failure_keeps_original_status_and_mcp_outcome(self):
+        message = result_blocks("Error calling tool 'lookup': HTTP error 404")
+        for status in (0, 1, 2):
+            span = self.normalize(
+                [tool("mcp__notes__lookup", message, status=status)]
+            )[0]
+            self.assertEqual(span["status"]["code"], status)
+            self.assertEqual(span["attributes"]["pilot.tool.outcome"], "error")
+            self.assertEqual(_mcp_call(span, "Codex")["status"], "error")
+        ok = self.normalize(
+            [tool("mcp__notes__lookup", "lookup completed; error count is 0", status=1)]
+        )[0]
+        self.assertEqual(ok["status"]["code"], 1)
+        self.assertEqual(ok["attributes"]["pilot.tool.outcome"], "ok")
+        self.assertEqual(_mcp_call(ok, "Codex")["status"], "ok")
 
     def test_service_and_business_counts_are_distinct(self):
         spans = self.normalize(
@@ -220,7 +365,11 @@ class PilotSemanticsTests(SimpleTestCase):
             span.status.code = record.get("status", 0)
             for key, value in record.items():
                 if key not in {"trace_id", "start", "end", "status"}:
-                    span.attributes.add(key=key).value.string_value = value
+                    attribute = span.attributes.add(key=key).value
+                    if type(value) is int:
+                        attribute.int_value = value
+                    else:
+                        attribute.string_value = value
         with patch(
             "apps.core.views.langfuse_ingest.native_agent_product_filter",
             return_value=product,
@@ -301,7 +450,6 @@ class PilotSemanticsTests(SimpleTestCase):
         for batch in (
             [discovery("one"), discovery("two"), tool("lookup")],
             [{**discovery("one"), "status": 2}, tool("lookup")],
-            [tool("mcp__one__lookup", **{"tool.result.status": "blocked"})],
             [tool("tool_search", "{bad json"), tool("lookup")],
             [
                 tool("unrelated", discovery("one")["gen_ai.tool.call.result"]),
@@ -309,6 +457,11 @@ class PilotSemanticsTests(SimpleTestCase):
             ],
         ):
             self.assertIsNone(_mcp_span_info(self.normalize(batch)[-1]))
+        blocked = self.normalize(
+            [tool("mcp__one__lookup", **{"tool.result.status": "blocked"})]
+        )[0]
+        self.assertEqual(_mcp_span_info(blocked), ("one", "lookup"))
+        self.assertIsNone(_mcp_call(blocked, "Codex"))
         unrelated = self.normalize(
             [discovery("one"), tool("lookup")], namespace="unrelated"
         )
@@ -330,7 +483,11 @@ class PilotSemanticsTests(SimpleTestCase):
             ]
         )
         self.assertEqual(
-            [span["status"]["code"] for span in spans], [2, 1, 0, 2, 1, 2, 0]
+            [span["status"]["code"] for span in spans], [0, 0, 0, 0, 1, 2, 0]
+        )
+        self.assertEqual(
+            [span["attributes"].get("pilot.tool.outcome") for span in spans],
+            ["error", "ok", None, "error", "error", "error", None],
         )
 
     def test_http_and_traces_preserve_raw_events_and_explicit_cache_zero(self):
@@ -367,7 +524,7 @@ class PilotSemanticsTests(SimpleTestCase):
             for log in scope.log_records
         ]
         spans = self.normalize(records)
-        self.assertEqual(json.loads(fields[1]["pilot.raw_event"]), entries[1])
+        self.assertNotIn("pilot.raw_event", fields[1])
         self.assertEqual(fields[1]["agentic.tool.type"], "mcp")
         self.assertEqual(fields[1]["mcp.server_id"], "one")
         self.assertEqual(fields[1]["error.type"], "tool.error")
@@ -378,6 +535,9 @@ class PilotSemanticsTests(SimpleTestCase):
 
     @patch("apps.core.views.v2_query.requests.post")
     def test_event_stream_has_a_bounded_default_and_respects_caller_limits(self, post):
+        post.return_value.status_code = 200
+        post.return_value.headers = {}
+        post.return_value.text = ""
         post.return_value.json.return_value = {"rows": [], "columns": []}
         for key, params, expected in (
             ("example.overview.event_stream", {}, {"limit": 1000}),

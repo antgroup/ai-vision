@@ -52,6 +52,8 @@ const {
   resolveSkillRelatedSpans,
   resolveSkillReadEvidence,
   resolveSkillSpanDetail,
+  resolveSkillCardDetail,
+  relatedSkillName,
   splitSkillFrontmatter,
   stripRepeatedTitleHeading,
 } = load<typeof import("../src/labs/skill/skillDisplay.ts")>(
@@ -653,6 +655,74 @@ test("a shell's successful exit cannot mask a file error or imply a conditional 
   }
 })
 
+test("compound read-only commands and same-Skill fallback reads count without accepting listings", () => {
+  const shell = (
+    name: string,
+    command: string,
+    result: string,
+    status = "OK"
+  ) => ({
+    ...skillRead("read", name, 0, 30),
+    status: { code: status, message: "" },
+    attributes: {
+      ...TOOL,
+      "gen_ai.tool.name": "exec_command",
+      "gen_ai.tool.call.arguments": JSON.stringify({ command }),
+      "gen_ai.tool.call.result": result,
+      "gen_ai.skill.name": name,
+      "pilot.tool.outcome": "ok",
+    },
+  })
+
+  const compound = shell(
+    "ai-vision-frontend",
+    "cd ~/.codex/worktrees/issue-219/ai-vision/ai-vision/vfe; " +
+      "head -15 ../.codex/skills/ai-vision-frontend/SKILL.md; " +
+      "sed -n '741,772p' src/components/traces-otel/SpanDetailPanel.tsx; " +
+      "rg 'relatedSkillOnly|relatedActions' src/i18n/locales/zh-CN.json | tail -9",
+    "Chunk ID: 1\nWall time: 0.03 seconds\nProcess exited with code 0\nOutput:\n# skill"
+  )
+  assert.equal(resolveSkillReadEvidence(compound).read, "ok")
+  assert.deepEqual(resolveCountedSkillSpans([compound]).counted, [compound])
+
+  const pwdRead = shell(
+    "dws",
+    "pwd && cat /Users/sunchong/.agents/skills/dws/SKILL.md",
+    "Chunk ID: 2\nWall time: 0.01 seconds\nProcess exited with code 0\nOutput:\n# dws"
+  )
+  assert.equal(resolveSkillReadEvidence(pwdRead).read, "ok")
+
+  const fallbackFailed = shell(
+    "dws",
+    "cat /Users/sunchong/.agents/skills/dws/SKILL.md || " +
+      "cat /Users/sunchong/.codex/skills/dws/SKILL.md",
+    'exec_command failed: CreateProcess { message: "No such file" }'
+  )
+  assert.deepEqual(resolveCountedSkillSpans([fallbackFailed]), {
+    counted: [],
+    linkedNames: new Map(),
+    failedReads: [fallbackFailed],
+    nativeSeen: new Set(),
+  })
+
+  const fallbackOk = shell(
+    "dws",
+    "cat /Users/sunchong/.agents/skills/dws/SKILL.md || " +
+      "cat /Users/sunchong/.codex/skills/dws/SKILL.md",
+    "Chunk ID: 3\nWall time: 0.02 seconds\nProcess exited with code 0\nOutput:\n# dws"
+  )
+  assert.deepEqual(resolveCountedSkillSpans([fallbackOk]).counted, [fallbackOk])
+
+  const listing = shell(
+    "ai-vision-frontend",
+    "cd ~/.codex/worktrees/issue-219/ai-vision/ai-vision/vfe; " +
+      "ls ../.codex/skills/ai-vision-frontend/",
+    "Chunk ID: 4\nWall time: 0.01 seconds\nProcess exited with code 0\nOutput:\nSKILL.md"
+  )
+  assert.equal(resolveSkillReadEvidence(listing).read, "unknown")
+  assert.equal(resolveCountedSkillSpans([listing]).counted.length, 0)
+})
+
 test("linked entry reads survive redaction and custom roots without creating another call", () => {
   const { call, read, reference } = linkedCallFixture()
   reference.attributes["gen_ai.skill.name"] = "calendar"
@@ -772,6 +842,44 @@ test("a native report reads gen_ai.skill.name before the legacy column", () => {
   }
   assert.equal(resolveSkillSpanInfo(attrs)?.name, "code-review")
   assert.equal(nativeSkillName(attrs), "code-review")
+})
+
+test("wildcard skill names are ignored by cards and related spans", () => {
+  const related = {
+    attributes: {
+      ...TOOL,
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "exec_command",
+      "gen_ai.skill.name": "*",
+    },
+  }
+  assert.equal(relatedSkillName(related), null)
+  assert.equal(
+    resolveSkillCardDetail({
+      trace_id: "t",
+      span_id: "s",
+      name: "exec_command",
+      start_time_unix_nano: "1",
+      end_time_unix_nano: "2",
+      ...related,
+    }),
+    null
+  )
+  const wildcardReport = {
+    ...TOOL,
+    "agentic.tool.type": "skill",
+    "agentic.tool.name": "*",
+    "gen_ai.skill.name": "code-review",
+  }
+  assert.equal(nativeSkillName(wildcardReport), "code-review")
+  assert.equal(
+    nativeSkillName({
+      ...TOOL,
+      "agentic.tool.type": "skill",
+      "gen_ai.skill.name": "skills/*",
+    }),
+    null
+  )
 })
 
 test("a physical span attributed to a loaded Skill is a related file, not a call", () => {

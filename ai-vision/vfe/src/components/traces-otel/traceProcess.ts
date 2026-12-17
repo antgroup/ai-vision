@@ -11,7 +11,15 @@ import {
   type SpanMessageEvidence,
 } from "./spanMessageProjection.ts"
 import { resolveModelCallRole, type ModelCallRole } from "./spanModelContext.ts"
-import { requestContent, resolveReportedInputKind } from "../traces/shared/traceUserInput.ts"
+import {
+  isCodexProducer,
+  requestContent,
+  resolveReportedInputKind,
+} from "../traces/shared/traceUserInput.ts"
+import {
+  hasExplicitErrorMarker,
+  normalizedStatusCode,
+} from "./spanStatus.ts"
 import {
   isHermesRelayScope,
   stripHermesSkillsNotice,
@@ -262,12 +270,15 @@ function operationPayload(span: OTelSpan): boolean {
 }
 
 function error(span: OTelSpan): boolean {
-  const code = String(span.status?.code ?? "").toUpperCase()
-  return (
-    code === "2" ||
-    code.endsWith("ERROR") ||
-    span.attributes?.["langfuse.observation.level"] === "ERROR"
-  )
+  return hasExplicitErrorMarker(span)
+}
+
+function reportedModelOutcome(span: OTelSpan): Outcome {
+  if (error(span)) return "error"
+  const code = normalizedStatusCode(span)
+  return code === "1" || code === "OK" || code === "STATUS_CODE_OK"
+    ? "ok"
+    : "unknown"
 }
 
 function outcome(result: unknown, raw?: ObjectValue, span?: OTelSpan): Outcome {
@@ -568,9 +579,12 @@ export function buildTraceProcess(
     const conversation = indexed.filter(({ message, index }) => {
       if (toolDefinition(message)) return false
       if (field !== "input" || message.role !== "user") return true
-      const content = requestContent(message.content)
+      const content = requestContent(
+        message.content,
+        isCodexProducer(span.attributes, span.resource)
+      )
       if (content === null && message.content !== null) {
-        context.push({ role: "system", content: message.content, source: sourceFor(index) })
+        context.push({ role: message.role, content: message.content, source: sourceFor(index) })
         return false
       }
       message.content = content
@@ -846,6 +860,7 @@ export function buildTraceProcess(
         spanId: span.span_id,
         sources: [],
         model: getModelSpanPresentation(span).model ?? undefined,
+        outcome: reportedModelOutcome(span),
         durationMs: nanoDurationMs(
           span.start_time_unix_nano,
           span.end_time_unix_nano

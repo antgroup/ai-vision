@@ -1059,7 +1059,9 @@ function OnboardingDialog({
   } | null>(null)
   const isPlugin = Boolean(v2Guide?.plugin_key)
   const hasNativeGuide =
-    isPlugin || (modalAgent.setupMode === "OTHER" && !pilotId)
+    isPlugin ||
+    isNativeHermes ||
+    (modalAgent.setupMode === "OTHER" && !pilotId)
   const desktopDownload =
     v2Guide?.plugin_key === "minimax-code" ? v2Guide.minimax_desktop : undefined
   const [installSurface, setInstallSurface] = useState("cli")
@@ -1252,6 +1254,17 @@ function OnboardingDialog({
       : pilotId
         ? t("pilotOnboarding.marketDescription")
         : getAgentDescription(modalAgent.desc, modalAgent.configGuide, t)
+  const canUsePilot = Boolean(pilotId)
+  const canUseNative =
+    Boolean(hasNativeGuide) &&
+    !desktopDownload &&
+    isConfigGuideV2(configGuide)
+  const showSetupMethods = canUsePilot && canUseNative
+  const activeSetupSurface: "pilot" | "native" = showSetupMethods
+    ? setupSurface
+    : canUsePilot
+      ? "pilot"
+      : "native"
   let actionError = enableBackMutation.error?.message
   if (enableMutation.error) {
     if (enableMutation.variables === "desktop") {
@@ -1259,8 +1272,9 @@ function OnboardingDialog({
         actionError = t("agentAccess.minimaxDesktop.grantFailed")
       }
     } else if (
-      !desktopSelected &&
-      (enableMutation.variables === "pilot") === Boolean(pilotId)
+      enableMutation.variables === "pilot"
+        ? activeSetupSurface === "pilot"
+        : activeSetupSurface === "native" && !desktopSelected
     ) {
       actionError = enableMutation.error.message
     }
@@ -1321,28 +1335,193 @@ function OnboardingDialog({
       />
     </div>
   )
-  const setupMethods =
-    pilotId &&
-    hasNativeGuide &&
-    !isNativeHermes &&
-    !desktopDownload &&
-    isConfigGuideV2(configGuide) ? (
-      <Tabs
-        value={setupSurface}
-        onValueChange={(value) =>
-          setSetupSurface(value === "native" ? "native" : "pilot")
-        }
-      >
-        <TabsList aria-label={t("pilotOnboarding.codex.method")}>
-          <TabsTrigger value="pilot">
-            {t("pilotOnboarding.codex.pilotCaption")}
-          </TabsTrigger>
-          <TabsTrigger value="native">
-            {t("pilotOnboarding.codex.native")}
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
+  const hermesRelayGuide =
+    isNativeHermes && nativeRelayConfig ? (
+      <HermesRelayGuide
+        key={`${spaceId}:${agentUuid ?? ""}`}
+        config={{
+          ...nativeRelayConfig,
+          otlp_endpoint: isConfigGuideV2(configGuide)
+            ? configGuide.native_relay_onboarding?.otlp_endpoint
+            : nativeRelayConfig.otlp_endpoint,
+        }}
+        agentUuid={agentUuid}
+        disabled={modalAgent.status === "disabled"}
+      />
     ) : undefined
+  const setupMethods = showSetupMethods ? (
+    <Tabs
+      value={activeSetupSurface}
+      onValueChange={(value) => {
+        enableMutation.reset()
+        setEnablePhase(null)
+        setSetupSurface(value === "native" ? "native" : "pilot")
+      }}
+    >
+      <TabsList aria-label={t("pilotOnboarding.codex.method")}>
+        <TabsTrigger value="pilot">
+          {t("pilotOnboarding.codex.pilotCaption")}
+        </TabsTrigger>
+        <TabsTrigger value="native">
+          {t("pilotOnboarding.codex.native")}
+        </TabsTrigger>
+      </TabsList>
+    </Tabs>
+  ) : undefined
+  const nativeSetup = isConfigGuideV2(configGuide) ? (
+    <>
+      <div className="max-h-[60vh] min-h-0 space-y-5 overflow-y-auto pr-1">
+        {desktopDownload && (
+          <Tabs value={installSurface} onValueChange={setInstallSurface}>
+            <TabsList>
+              <TabsTrigger value="cli" ref={terminalTab}>
+                {t("agentAccess.minimaxDesktop.terminal")}
+              </TabsTrigger>
+              <TabsTrigger value="desktop">
+                {t("agentAccess.minimaxDesktop.desktop")}
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        )}
+        {desktopDownload && desktopSelected ? (
+          <MiniMaxDesktopGuide
+            key={installationAuthorization?.expires_at}
+            download={desktopDownload}
+            spaceName={currentSpace?.name || spaceId}
+            expiresAt={installationAuthorization?.expires_at}
+            canManage={canManage}
+            pending={enableMutation.isPending}
+            unavailableFields={unavailableFields}
+            onUseTerminal={() => {
+              setInstallSurface("cli")
+              terminalTab.current?.focus()
+            }}
+            onGenerate={handleEnable}
+            grant={
+              installationAuthorization?.base_url && agentUuid
+                ? {
+                    base_url: installationAuthorization.base_url,
+                    space_id: spaceId,
+                    agent_uuid: agentUuid,
+                    installation_token:
+                      installationAuthorization.installation_token,
+                  }
+                : undefined
+            }
+          />
+        ) : hermesRelayGuide ? (
+          hermesRelayGuide
+        ) : (
+          <OnboardingGuideSections
+            guide={configGuide}
+            hasInstallationCommand={hasInstallationCommand}
+            platform={installPlatform}
+            onPlatformChange={setInstallPlatform}
+            agentName={modalAgent.name}
+            agentProduct={modalAgent.product}
+          />
+        )}
+        {canInstallPlugin && !desktopSelected && !hasInstallationCommand && (
+          <p className="text-sm text-muted-foreground">
+            {canManage
+              ? t("agentAccess.generateHint", {
+                  name: modalAgent.name,
+                  space: currentSpace?.name,
+                })
+              : t("agentAccess.contactAdmin")}
+          </p>
+        )}
+        {canInstallPlugin &&
+          !desktopSelected &&
+          installationAuthorization && (
+            <p className="text-sm text-muted-foreground">
+              {t("agentAccess.expiresAt", {
+                time: new Date(
+                  installationAuthorization.expires_at
+                ).toLocaleTimeString(),
+              })}
+            </p>
+          )}
+        {manualPending && !isNativeHermes && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t("agentAccess.manualPendingHint")}
+          </p>
+        )}
+        {configGuide.warnings && configGuide.warnings.length > 0 && (
+          <WarningsBar warnings={configGuide.warnings} />
+        )}
+      </div>
+
+      {modalAgent.product !== "Hermes" && (
+        <CapabilityBadges
+          agentProduct={modalAgent.product}
+          capabilities={modalAgent.capabilities}
+        />
+      )}
+
+      <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t pt-4">
+        <Button
+          variant="outline"
+          className="font-normal"
+          onClick={handleClose}
+        >
+          {t("common.close")}
+        </Button>
+        {isPlugin ? (
+          canInstallPlugin &&
+          !desktopSelected && (
+            <Button
+              onClick={handleEnable}
+              disabled={enableMutation.isPending || !canManage}
+            >
+              {enableMutation.isPending && (
+                <Loader2 className="size-4 animate-spin" />
+              )}
+              {modalAgent.status === "disabled"
+                ? t("agentAccess.reconnectGenerate")
+                : hasInstallationCommand
+                  ? t("agentAccess.regenerate")
+                  : t("agentAccess.generate")}
+            </Button>
+          )
+        ) : modalAgent.status === "disabled" ? (
+          <Button
+            className="font-normal"
+            onClick={() => enableBackMutation.mutate()}
+            disabled={enableBackMutation.isPending || !canManage}
+          >
+            {enableBackMutation.isPending ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <BadgeCheck className="size-4" />
+            )}
+            {enableBackMutation.isPending
+              ? t("agentAccess.addingBack")
+              : t("agentAccess.addBack")}
+          </Button>
+        ) : manualPending ? (
+          <Button disabled>{t("agentAccess.pending")}</Button>
+        ) : modalAgent.status !== "connected" ? (
+          <Button
+            className="font-normal"
+            onClick={handleEnable}
+            disabled={enableMutation.isPending || !canManage}
+          >
+            {enableMutation.isPending ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <Plus className="size-4" />
+            )}
+            {enableMutation.isPending
+              ? t("agentAccess.enabling")
+              : manualOnboarding
+                ? t("agentAccess.createManualProject")
+                : t("agentAccess.enable")}
+          </Button>
+        ) : null}
+      </div>
+    </>
+  ) : null
 
   return (
     <Dialog open onOpenChange={(open) => !open && handleClose()}>
@@ -1432,7 +1611,7 @@ function OnboardingDialog({
                   agentUuid={modalAgent.agentUuid}
                 />
                 {setupMethods}
-                {setupSurface === "pilot" ? (
+                {activeSetupSurface === "pilot" ? (
                   pilotGuide
                 ) : (
                   <>
@@ -1474,22 +1653,6 @@ function OnboardingDialog({
                 </Button>
               </div>
             </>
-          ) : pilotGuide ? (
-            <>
-              {setupMethods}
-              {setupSurface === "pilot" ? (
-                pilotGuide
-              ) : (
-                <OnboardingGuideSections
-                  guide={v2Guide!}
-                  hasInstallationCommand={hasInstallationCommand}
-                  platform={installPlatform}
-                  onPlatformChange={setInstallPlatform}
-                  agentName={modalAgent.name}
-                  agentProduct={modalAgent.product}
-                />
-              )}
-            </>
           ) : hermesOnboardingUnavailable ? (
             <>
               <p role="alert" className="text-sm text-muted-foreground">
@@ -1501,9 +1664,9 @@ function OnboardingDialog({
                 </Button>
               </div>
             </>
-          ) : enablePhase === "steps" ? (
+          ) : activeSetupSurface === "native" && enablePhase === "steps" ? (
             <EnableSteps onComplete={() => setEnablePhase("celebrate")} />
-          ) : enablePhase === "celebrate" ? (
+          ) : activeSetupSurface === "native" && enablePhase === "celebrate" ? (
             <div className="flex flex-col items-center py-2">
               <div className="relative">
                 <Fireworks width={400} height={180} />
@@ -1540,172 +1703,15 @@ function OnboardingDialog({
                 </Button>
               </div>
             </div>
+          ) : activeSetupSurface === "pilot" && pilotGuide ? (
+            <>
+              {setupMethods}
+              {pilotGuide}
+            </>
           ) : isConfigGuideV2(configGuide) ? (
             <>
-              <div className="max-h-[60vh] min-h-0 space-y-5 overflow-y-auto pr-1">
-                {desktopDownload && (
-                  <Tabs
-                    value={installSurface}
-                    onValueChange={setInstallSurface}
-                  >
-                    <TabsList>
-                      <TabsTrigger value="cli" ref={terminalTab}>
-                        {t("agentAccess.minimaxDesktop.terminal")}
-                      </TabsTrigger>
-                      <TabsTrigger value="desktop">
-                        {t("agentAccess.minimaxDesktop.desktop")}
-                      </TabsTrigger>
-                    </TabsList>
-                  </Tabs>
-                )}
-                {desktopDownload && desktopSelected ? (
-                  <MiniMaxDesktopGuide
-                    key={installationAuthorization?.expires_at}
-                    download={desktopDownload}
-                    spaceName={currentSpace?.name || spaceId}
-                    expiresAt={installationAuthorization?.expires_at}
-                    canManage={canManage}
-                    pending={enableMutation.isPending}
-                    unavailableFields={unavailableFields}
-                    onUseTerminal={() => {
-                      setInstallSurface("cli")
-                      terminalTab.current?.focus()
-                    }}
-                    onGenerate={handleEnable}
-                    grant={
-                      installationAuthorization?.base_url && agentUuid
-                        ? {
-                            base_url: installationAuthorization.base_url,
-                            space_id: spaceId,
-                            agent_uuid: agentUuid,
-                            installation_token:
-                              installationAuthorization.installation_token,
-                          }
-                        : undefined
-                    }
-                  />
-                ) : isNativeHermes && nativeRelayConfig ? (
-                  <HermesRelayGuide
-                    key={`${spaceId}:${agentUuid ?? ""}`}
-                    config={{
-                      ...nativeRelayConfig,
-                      otlp_endpoint:
-                        configGuide.native_relay_onboarding?.otlp_endpoint,
-                    }}
-                    agentUuid={agentUuid}
-                    disabled={modalAgent.status === "disabled"}
-                  />
-                ) : (
-                  <OnboardingGuideSections
-                    guide={configGuide}
-                    hasInstallationCommand={hasInstallationCommand}
-                    platform={installPlatform}
-                    onPlatformChange={setInstallPlatform}
-                    agentName={modalAgent.name}
-                    agentProduct={modalAgent.product}
-                  />
-                )}
-                {canInstallPlugin &&
-                  !desktopSelected &&
-                  !hasInstallationCommand && (
-                    <p className="text-sm text-muted-foreground">
-                      {canManage
-                        ? t("agentAccess.generateHint", {
-                            name: modalAgent.name,
-                            space: currentSpace?.name,
-                          })
-                        : t("agentAccess.contactAdmin")}
-                    </p>
-                  )}
-                {canInstallPlugin &&
-                  !desktopSelected &&
-                  installationAuthorization && (
-                    <p className="text-sm text-muted-foreground">
-                      {t("agentAccess.expiresAt", {
-                        time: new Date(
-                          installationAuthorization.expires_at
-                        ).toLocaleTimeString(),
-                      })}
-                    </p>
-                  )}
-                {manualPending && !isNativeHermes && (
-                  <p role="status" className="text-sm text-muted-foreground">
-                    {t("agentAccess.manualPendingHint")}
-                  </p>
-                )}
-                {configGuide.warnings && configGuide.warnings.length > 0 && (
-                  <WarningsBar warnings={configGuide.warnings} />
-                )}
-              </div>
-
-              {modalAgent.product !== "Hermes" && (
-                <CapabilityBadges
-                  agentProduct={modalAgent.product}
-                  capabilities={modalAgent.capabilities}
-                />
-              )}
-
-              <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t pt-4">
-                <Button
-                  variant="outline"
-                  className="font-normal"
-                  onClick={handleClose}
-                >
-                  {t("common.close")}
-                </Button>
-                {isPlugin ? (
-                  canInstallPlugin &&
-                  !desktopSelected && (
-                    <Button
-                      onClick={handleEnable}
-                      disabled={enableMutation.isPending || !canManage}
-                    >
-                      {enableMutation.isPending && (
-                        <Loader2 className="size-4 animate-spin" />
-                      )}
-                      {modalAgent.status === "disabled"
-                        ? t("agentAccess.reconnectGenerate")
-                        : hasInstallationCommand
-                          ? t("agentAccess.regenerate")
-                          : t("agentAccess.generate")}
-                    </Button>
-                  )
-                ) : modalAgent.status === "disabled" ? (
-                  <Button
-                    className="font-normal"
-                    onClick={() => enableBackMutation.mutate()}
-                    disabled={enableBackMutation.isPending || !canManage}
-                  >
-                    {enableBackMutation.isPending ? (
-                      <Loader2 className="size-4 animate-spin" />
-                    ) : (
-                      <BadgeCheck className="size-4" />
-                    )}
-                    {enableBackMutation.isPending
-                      ? t("agentAccess.addingBack")
-                      : t("agentAccess.addBack")}
-                  </Button>
-                ) : manualPending ? (
-                  <Button disabled>{t("agentAccess.pending")}</Button>
-                ) : modalAgent.status !== "connected" ? (
-                  <Button
-                    className="font-normal"
-                    onClick={handleEnable}
-                    disabled={enableMutation.isPending || !canManage}
-                  >
-                    {enableMutation.isPending ? (
-                      <Loader2 className="size-4 animate-spin" />
-                    ) : (
-                      <Plus className="size-4" />
-                    )}
-                    {enableMutation.isPending
-                      ? t("agentAccess.enabling")
-                      : manualOnboarding
-                        ? t("agentAccess.createManualProject")
-                        : t("agentAccess.enable")}
-                  </Button>
-                ) : null}
-              </div>
+              {setupMethods}
+              {nativeSetup}
             </>
           ) : (
             <>

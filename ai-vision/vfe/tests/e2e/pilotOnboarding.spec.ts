@@ -19,6 +19,9 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     Object.defineProperty(navigator, "userAgentData", {
       value: { platform: "Linux" },
     })
+    Object.defineProperty(navigator, "userAgent", {
+      value: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
+    })
   })
   await context.grantPermissions(["clipboard-read", "clipboard-write"])
   await page.setViewportSize({ width: 390, height: 844 })
@@ -171,6 +174,7 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
             product: "Hermes",
             name: "Hermes Agent",
             plugin: "hermes-agent",
+            pilotId: "hermes-agent",
             platforms: ["macos", "linux"],
           },
           {
@@ -275,7 +279,23 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
           category: "CUSTOM",
           setup_mode: platforms ? "OTHER" : "CLI",
           description: name,
-          config_guide: platforms
+          config_guide:
+            plugin === "hermes-agent"
+              ? {
+                  schema: "v2",
+                  native_relay_onboarding: {
+                    enabled: true,
+                    integrations: ["hermes-relay"],
+                    otlp_endpoint: `${deploymentUrl}/api/public/otel/v1/traces`,
+                  },
+                  pilot: {
+                    agent_id: "hermes-agent",
+                    platforms: ["macos", "linux"],
+                    cli_command: "hermes",
+                  },
+                  sections: [],
+                }
+              : platforms
             ? {
                 schema: "v2",
                 sections: [],
@@ -608,6 +628,18 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     .getByRole("tab", { name: text("pilotOnboarding.codex.native") })
     .click()
   await expect(dialog).toContainText(text("agentAccess.cliInstall.guide"))
+  const generate = dialog.getByRole("button", {
+    name: text("agentAccess.generate"),
+    exact: true,
+  })
+  await expect(generate).toBeVisible()
+  await generate.click()
+  await expect(
+    dialog.getByRole("button", {
+      name: text("agentAccess.regenerate"),
+      exact: true,
+    })
+  ).toBeVisible()
   await methods
     .getByRole("tab", {
       name: text("pilotOnboarding.codex.pilotCaption"),
@@ -617,6 +649,8 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     ["/api/v1/spaces/space-a/agents/create", { agent_product: "Codex" }],
     [`/api/v1/spaces/space-a/agents/${agentUuid}/onboarding-credential`, {}],
     [`/api/v1/spaces/space-a/agents/${agentUuid}/onboarding-credential`, {}],
+    ["/api/v1/spaces/space-a/agents/create", { agent_product: "Codex" }],
+    [`/api/v1/spaces/space-a/agents/${agentUuid}/installation-tokens`, {}],
   ])
   await page.keyboard.press("Escape")
   await page.getByRole("button", { name: text("agentAccess.fleetTab") }).click()

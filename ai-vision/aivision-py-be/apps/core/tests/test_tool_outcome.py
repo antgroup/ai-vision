@@ -93,3 +93,41 @@ class ToolMessageOutcomeTests(TestCase):
             with self.subTest(result=result):
                 span = {"attributes": {"gen_ai.tool.call.result": result}}
                 self.assertEqual(tool_span_outcome(span), "unknown")
+
+    def test_exec_command_failure_overrides_reported_success(self):
+        failure = (
+            'exec_command failed: CreateProcess { message: '
+            '"Rejected(\\"Failed to create unified exec process: No such file or directory\\")" }'
+        )
+        for result in (
+            failure,
+            json.dumps([{"type": "text", "content": failure}]),
+            json.dumps([
+                {"type": "text", "content": "Wall time: 0.01 seconds\nOutput:"},
+                {"type": "text", "content": failure},
+            ]),
+        ):
+            with self.subTest(result=result):
+                span = {
+                    "attributes": {
+                        "pilot.tool.outcome": "ok",
+                        "gen_ai.tool.call.result": result,
+                    },
+                    "status": {"code": "OK"},
+                }
+                self.assertEqual(tool_span_outcome(span), "error")
+        confirmed = {
+            "attributes": {
+                "pilot.tool.outcome": "ok",
+                "gen_ai.tool.call.result": "completed",
+            },
+            "status": {"code": "UNSET"},
+        }
+        self.assertEqual(tool_span_outcome(confirmed), "ok")
+        plain = {
+            "attributes": {
+                "gen_ai.tool.call.result": "log\nexec_command failed: not this tool",
+            },
+            "status": {"code": "UNSET"},
+        }
+        self.assertEqual(tool_span_outcome(plain), "unknown")

@@ -326,7 +326,7 @@ function McpServerDrawerContent({
                   scan.truncated
                     ? "labs.mcp.topic.scanPartial"
                     : "labs.mcp.topic.scanComplete",
-                  { scanned: scan.scanned, total: scan.availableTraces }
+                  { scanned: scan.scanned, traces: scan.availableTraces }
                 )}
               </span>
             ) : null}

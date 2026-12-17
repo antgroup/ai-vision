@@ -992,6 +992,13 @@ def normalize_langfuse_otlp_payload(
     return _normalize_otlp_request(request, encoding, agent_product=agent_product, agent=agent)
 
 
+def _agent_project(agent):
+    space = getattr(agent, "space", None)
+    space_uuid = getattr(space, "uuid", None)
+    agent_uuid = getattr(agent, "uuid", None)
+    return (str(space_uuid), str(agent_uuid)) if space_uuid and agent_uuid else None
+
+
 def _normalize_pilot_tools(resource_spans, project=None):
     spans = []
     tools = []
@@ -1010,21 +1017,10 @@ def _normalize_pilot_tools(resource_spans, project=None):
                     span.start_time_unix_nano,
                     span.end_time_unix_nano,
                     failed=span.status.code == Status.STATUS_CODE_ERROR,
+                    status_code=span.status.code,
                 )
             )
     for span, tool, fields in zip(spans, tools, pilot_tool_fields(tools, project=project), strict=True):
-        outcome = fields.get("pilot.tool.outcome")
-        if span.status.code == Status.STATUS_CODE_OK and fields.get("code.tool.exit_code"):
-            fields["pilot.original.status_code"] = str(span.status.code)
-            span.status.code = Status.STATUS_CODE_ERROR
-        elif span.status.code != Status.STATUS_CODE_UNSET:
-            if outcome not in ("cancelled", "blocked"):
-                fields.pop("pilot.tool.outcome", None)
-            fields.pop("error.type", None)
-        elif outcome == "ok":
-            span.status.code = Status.STATUS_CODE_OK
-        elif outcome in ("error", "cancelled", "blocked"):
-            span.status.code = Status.STATUS_CODE_ERROR
         for key, value in fields.items():
             if key not in tool.attributes:
                 _set_attribute(span.attributes, key, string_value=value)
@@ -1039,7 +1035,22 @@ def _normalize_otlp_request(request, encoding, *, agent_product=None, agent=None
                 3038,
             )
 
-    virtual_parent_traces = None
+    pilot_codex_request = (
+        agent is not None
+        and agent.agent_product == "Codex"
+        and any(
+            _string_attribute(resource_spans.resource.attributes, "service.namespace") == "loongsuite-pilot"
+            and _string_attribute(resource_spans.resource.attributes, "gen_ai.agent.type") == "codex"
+            for resource_spans in request.resource_spans
+        )
+    )
+    virtual_parent_traces = {
+        span.trace_id
+        for resource in request.resource_spans
+        for scope in resource.scope_spans
+        for span in scope.spans
+        if span.span_id == _PILOT_CODEX_VIRTUAL_PARENT
+    } if pilot_codex_request else set()
     for resource_spans in request.resource_spans:
         resource_attributes = resource_spans.resource.attributes
         _remove_provenance(resource_attributes)
@@ -1051,22 +1062,13 @@ def _normalize_otlp_request(request, encoding, *, agent_product=None, agent=None
         if pilot_resource:
             _normalize_pilot_tools(
                 resource_spans,
-                (getattr(agent, "space_id", None), str(getattr(agent, "uuid", ""))),
+                _agent_project(agent),
             )
         pilot_codex = (
             pilot_resource
             and agent.agent_product == "Codex"
-            and _string_attribute(resource_attributes, "service.version") == "1.22.0"
             and _string_attribute(resource_attributes, "gen_ai.agent.type") == "codex"
         )
-        if pilot_codex and virtual_parent_traces is None:
-            virtual_parent_traces = {
-                span.trace_id
-                for resource in request.resource_spans
-                for scope in resource.scope_spans
-                for span in scope.spans
-                if span.span_id == _PILOT_CODEX_VIRTUAL_PARENT
-            }
         hermes_relay = (
             agent is not None
             and agent.agent_product.casefold() == "hermes"
@@ -1085,7 +1087,6 @@ def _normalize_otlp_request(request, encoding, *, agent_product=None, agent=None
             for span in scope_spans.spans:
                 if (
                     pilot_codex
-                    and virtual_parent_traces is not None
                     and scope_spans.scope.name == "@loongsuite/otel-util-genai"
                     and span.parent_span_id == _PILOT_CODEX_VIRTUAL_PARENT
                     and span.trace_id not in virtual_parent_traces

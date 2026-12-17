@@ -742,10 +742,10 @@ class MemoryScanTests(SimpleTestCase):
         self.assertEqual(overview["searchCalls"], 1)
         self.assertEqual(overview["searchResultCalls"], 0)
         self.assertEqual(overview["searchP95Ms"], 542)
-        self.assertEqual(overview["searchHitRate"], 0)
-        self.assertEqual(_server(result)["memoryStats"]["searchHitRate"], 0)
+        self.assertIsNone(overview["searchHitRate"])
+        self.assertIsNone(_server(result)["memoryStats"]["searchHitRate"])
 
-    def test_hit_rate_includes_failed_and_unknown_searches_but_excludes_writes(self):
+    def test_hit_rate_uses_verified_results_and_excludes_failed_or_unknown_searches(self):
         result = _scan_memory_window(
             [
                 _memory_span(span_id="hit", result=SEARCH_RESULT),
@@ -762,8 +762,8 @@ class MemoryScanTests(SimpleTestCase):
         self.assertEqual(overview["searchCalls"], 5)
         self.assertEqual(overview["searchResultCalls"], 2)
         self.assertEqual(overview["searchHitCalls"], 1)
-        self.assertEqual(overview["searchHitRate"], 0.2)
-        self.assertEqual(_server(result)["memoryStats"]["searchHitRate"], 0.2)
+        self.assertEqual(overview["searchHitRate"], 0.5)
+        self.assertEqual(_server(result)["memoryStats"]["searchHitRate"], 0.5)
         self.assertEqual(overview["totalHits"], 3)
         self.assertEqual(overview["searchP95Ms"], 542)
         self.assertEqual(overview["availableTraces"], 1)

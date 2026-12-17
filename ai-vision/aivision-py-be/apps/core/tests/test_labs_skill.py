@@ -102,6 +102,32 @@ class SkillSpanInfoTests(SimpleTestCase):
         self.assertEqual(_skill_span_info(span), ("code-review", False))
         self.assertEqual(_native_skill_name(span["attributes"]), "code-review")
 
+    def test_wildcard_skill_names_are_ignored(self):
+        for attributes in (
+            {**TOOL, "agentic.tool.type": "skill", "agentic.tool.name": "*"},
+            {**TOOL, "agentic.tool.type": "skill", "gen_ai.skill.name": "skills/*"},
+            {"agentic.skill.name": "?"},
+            {
+                **TOOL,
+                "gen_ai.operation.name": "execute_tool",
+                "gen_ai.tool.name": "load_skill",
+                "gen_ai.skill.name": "*",
+            },
+        ):
+            with self.subTest(attributes=attributes):
+                self.assertIsNone(_skill_span_info({"attributes": attributes}))
+                self.assertIsNone(_native_skill_name(attributes))
+
+        fallback = {
+            **TOOL,
+            "agentic.tool.type": "skill",
+            "agentic.tool.name": "*",
+            "gen_ai.skill.name": "code-review",
+        }
+        self.assertEqual(
+            _skill_span_info({"attributes": fallback}), ("code-review", False)
+        )
+
     def test_file_attribution_span_is_not_a_skill_call(self):
         # Physical spans under a loaded Skill carry gen_ai.skill.name with a
         # builtin tool type: related files, never a second Skill call.
@@ -1243,6 +1269,73 @@ class ScanSkillWindowTests(SimpleTestCase):
         self.assertIsNone(skill["lastSeen"])
         self.assertEqual(skill["measuredCalls"], 0)
 
+    def test_compound_read_only_and_same_skill_fallback_reads(self):
+        def shell_span(
+            name: str,
+            command: str,
+            result: str,
+            *,
+            status: str = "OK",
+            outcome: str | None = "ok",
+        ) -> dict:
+            span = _skill_span("read", "root", name)
+            span["status"] = {"code": status}
+            span["attributes"] = {
+                **TOOL,
+                "gen_ai.tool.name": "exec_command",
+                "gen_ai.tool.call.arguments": json.dumps({"command": command}),
+                "gen_ai.tool.call.result": result,
+                "gen_ai.skill.name": name,
+                **({"pilot.tool.outcome": outcome} if outcome else {}),
+            }
+            return span
+
+        compound = shell_span(
+            "ai-vision-frontend",
+            "cd ~/.codex/worktrees/issue-219/ai-vision/ai-vision/vfe; "
+            "head -15 ../.codex/skills/ai-vision-frontend/SKILL.md; "
+            "sed -n '741,772p' src/components/traces-otel/SpanDetailPanel.tsx; "
+            "rg 'relatedSkillOnly|relatedActions' src/i18n/locales/zh-CN.json | tail -9",
+            "Chunk ID: 1\nWall time: 0.03 seconds\nProcess exited with code 0\nOutput:\n# skill",
+        )
+        result = _scan_skill_window([_trace("t", [compound])], "Codex")
+        self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (1, 0))
+
+        pwd_read = shell_span(
+            "dws",
+            "pwd && cat /Users/sunchong/.agents/skills/dws/SKILL.md",
+            "Chunk ID: 2\nWall time: 0.01 seconds\nProcess exited with code 0\nOutput:\n# dws",
+        )
+        result = _scan_skill_window([_trace("t", [pwd_read])], "Codex")
+        self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (1, 0))
+
+        fallback_failed = shell_span(
+            "dws",
+            "cat /Users/sunchong/.agents/skills/dws/SKILL.md || "
+            "cat /Users/sunchong/.codex/skills/dws/SKILL.md",
+            'exec_command failed: CreateProcess { message: "No such file or directory" }',
+        )
+        result = _scan_skill_window([_trace("t", [fallback_failed])], "Codex")
+        self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (0, 1))
+
+        fallback_ok = shell_span(
+            "dws",
+            "cat /Users/sunchong/.agents/skills/dws/SKILL.md || "
+            "cat /Users/sunchong/.codex/skills/dws/SKILL.md",
+            "Chunk ID: 3\nWall time: 0.02 seconds\nProcess exited with code 0\nOutput:\n# dws",
+        )
+        result = _scan_skill_window([_trace("t", [fallback_ok])], "Codex")
+        self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (1, 0))
+
+        listing = shell_span(
+            "ai-vision-frontend",
+            "cd ~/.codex/worktrees/issue-219/ai-vision/ai-vision/vfe; "
+            "ls ../.codex/skills/ai-vision-frontend/",
+            "Chunk ID: 4\nWall time: 0.01 seconds\nProcess exited with code 0\nOutput:\nSKILL.md",
+        )
+        result = _scan_skill_window([_trace("t", [listing])], "Codex")
+        self.assertEqual((result["overview"]["calls"], result["overview"]["failedReads"]), (0, 0))
+
 
     def test_recent_calls_sort_by_time_after_trace_grouping_and_deduplicate_ids(self):
         latest = _skill_span("latest", "root", "deploy", 1000)
@@ -1917,7 +2010,8 @@ class SkillConfigApiTests(SpaceKeyTestCase):
                         self.assertEqual((first["traceId"], first["spanId"], first["durationMs"]), ("selected-199", "read", 12))
                     else:
                         self.assertEqual(data["overview"]["calls"], 200)
-                        self.assertEqual(data["overview"]["scanned"], 200)
+                        self.assertEqual(data["overview"]["scanned"], 199)
+                        self.assertEqual(data["overview"]["availableTraces"], 200)
                     lookups = [call.kwargs["trace_id"] for call in service.get_skill_source_spans.call_args_list]
                     self.assertCountEqual(lookups, day_reads.keys())
 
@@ -2346,6 +2440,8 @@ class SkillConfigApiTests(SpaceKeyTestCase):
         self.assertEqual(response.status_code, 200)
         body = response.json()["data"]
         self.assertEqual(body["overview"]["calls"], 501)
+        self.assertEqual(body["overview"]["scanned"], 501)
+        self.assertEqual(body["overview"]["availableTraces"], 1)
         self.assertEqual(
             {item["name"] for item in body["skills"]}, {"blog-post", "visualize"}
         )

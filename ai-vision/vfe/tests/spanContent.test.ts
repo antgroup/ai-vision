@@ -806,3 +806,23 @@ test("tool-role text messages expose the exit status and transport failure their
     assert.equal(resolveToolOutcome(output), "unknown", output)
   }
 })
+
+test("exec_command failures override a reported ok outcome without treating ordinary text as evidence", () => {
+  const failure = 'exec_command failed: CreateProcess { message: "No such file" }'
+  const s = span({
+    "pilot.tool.outcome": "ok",
+    "gen_ai.tool.call.result": failure,
+  })
+  assert.equal(resolveToolSpanOutcome(s, failure), "error")
+  assert.equal(resolveToolOutcome(failure), "error")
+  assert.equal(
+    resolveToolOutcome([{ type: "text", content: failure }]),
+    "error"
+  )
+  assert.equal(resolveToolOutcome("log\nexec_command failed: not this tool"), "unknown")
+  assert.equal(resolveToolOutcome("Error: Error executing tool x: y"), "unknown")
+  assert.equal(
+    resolveToolSpanOutcome(span({ "pilot.tool.outcome": "ok" }), "completed"),
+    "ok"
+  )
+})

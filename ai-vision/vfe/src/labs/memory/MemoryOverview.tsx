@@ -84,7 +84,7 @@ export function MemoryOverview({
             t("labs.memory.overview.hitRateHelp"),
             t("labs.memory.overview.hitCalculation", {
               hits: overview.searchHitCalls,
-              total: overview.searchCalls,
+              total: overview.searchResultCalls,
             }),
           ].join("\n\n"),
         },

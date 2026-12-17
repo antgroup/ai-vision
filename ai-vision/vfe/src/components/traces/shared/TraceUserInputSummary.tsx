@@ -33,16 +33,6 @@ import { TraceOverviewExcerpt } from "@/components/traces-otel/TraceOverviewExce
 import { PrivacyMarkedText } from "@/labs/privacy/PrivacyMarkedText"
 import { hasPrivacyMarker } from "@/labs/privacy/privacyMarkers"
 
-function compactUserText(text: string) {
-  const context =
-    /^<environment_context>\s*<cwd>[^<]*<\/cwd>\s*<shell>[^<]*<\/shell>[\s\S]*?<\/environment_context>\s*\n/.exec(
-      text
-    )
-  if (!context) return text
-  const request = text.slice(context[0].length).trimStart()
-  return request ? `… ${request}` : text
-}
-
 function userInputCodeParts(content: unknown) {
   if (!Array.isArray(content)) return null
   const parts = traceCodeTextParts(content.map(traceRecordedTextPart)).flatMap(
@@ -68,8 +58,9 @@ function UserMessage({
   const { t } = useTranslation()
   const structured = typeof message.content !== "string"
   const [rawOpen, setRawOpen] = useState(false)
-  const media = traceMediaParts(message.content)
-  const codeParts = media ? null : userInputCodeParts(message.content)
+  const displayedContent = message.displayContent ?? message.content
+  const media = traceMediaParts(displayedContent)
+  const codeParts = media ? null : userInputCodeParts(displayedContent)
   const fences = useMemo(
     () => (message.text === null ? [] : traceCodeFences(message.text)),
     [message.text]
@@ -213,7 +204,9 @@ export function TraceUserInput({
     : null
   const compactCodeParts =
     compact && selectedMessage && !selectedMedia
-      ? userInputCodeParts(selectedMessage.content)
+      ? userInputCodeParts(
+          selectedMessage.displayContent ?? selectedMessage.content
+        )
       : null
   const mediaSources = masked
     ? []
@@ -436,17 +429,14 @@ export function TraceUserInput({
                 <TraceDocumentPreviews value={selectedMessage.content} />
                 {compactCodeParts ? (
                   compactCodeParts.map(({ start, value }) => (
-                    <TraceOverviewExcerpt
-                      key={start}
-                      value={start === 0 ? compactUserText(value) : value}
-                    />
+                    <TraceOverviewExcerpt key={start} value={value} />
                   ))
                 ) : (
                   <TraceOverviewExcerpt
                     value={
                       selectedMessage.text === null
                         ? selectedMessage.content
-                        : compactUserText(selectedMessage.text)
+                        : selectedMessage.text
                     }
                   />
                 )}
@@ -565,11 +555,22 @@ export function ObservationTraceUserInput({
           nested && typeof nested === "object" && !Array.isArray(nested)
             ? (nested as Record<string, unknown>)
             : record
+        const nestedResource =
+          record?.resourceAttributes ??
+          record?.resource_attributes ??
+          record?.resource
+        const resource =
+          nestedResource &&
+          typeof nestedResource === "object" &&
+          !Array.isArray(nestedResource)
+            ? (nestedResource as Record<string, unknown>)
+            : undefined
         return {
           id: observation.id,
           name: observation.name || observation.id,
           input: observation.input,
           attributes,
+          resource,
           startTime: observation.startTime,
           isTool: ["TOOL", "RETRIEVER", "EMBEDDING"].includes(
             observation.type.toUpperCase()

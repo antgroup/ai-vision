@@ -340,7 +340,7 @@ function ProcessEntry({
           )}
         {entry.model && <ModelBadge model={entry.model} />}
         <ModelCallRoleBadge role={entry.callRole} />
-        {tool && (
+        {(tool || modelCall) && (
           <span
             className={cn(
               "text-xs",

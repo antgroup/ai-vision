@@ -30,7 +30,16 @@ from apps.core.services.observation_subject_service import (
     require_default_subject,
 )
 from apps.core.trace_query.config import resolve_configured_agent_product
-from apps.core.trace_query.semantics.observations import io_attribute, span_resource
+from apps.core.trace_query.semantics.observations import (
+    PILOT_CANCELLED_FINISH_REASONS,
+    PILOT_NON_FINAL_FINISH_REASONS,
+    _pilot_has_envelope,
+    io_attribute,
+    observation_source,
+    pilot_terminal_finish_reason,
+    pilot_terminal_text,
+    span_resource,
+)
 from apps.core.trace_query.native_projection import ProjectedNativeDetail, canonical_trace, io_preview
 from apps.core.trace_query.media_visibility import redact_trace_media
 from apps.core.trace_query.types import (
@@ -74,6 +83,14 @@ def _value_state(value):
 def _output_state(value, observation):
     if observation is None:
         return _value_state(value)
+
+    finish_reason = pilot_terminal_finish_reason(
+        observation["attributes"].get("gen_ai.output.messages")
+    )
+    if finish_reason in PILOT_CANCELLED_FINISH_REASONS:
+        return "cancelled"
+    if finish_reason in PILOT_NON_FINAL_FINISH_REASONS:
+        return "unknown"
 
     status = observation["otelStatus"]
     if value is None and str(status.get("code", "")).strip().upper() not in {"1", "OK", "STATUS_CODE_OK"}:
@@ -144,23 +161,152 @@ def _span_source_revision(span):
     return revision if isinstance(revision, str) and revision.strip() else None
 
 
+def _reconciled_pilot_tool_status(outline_span, span):
+    """Allow a late OK/ERROR tool outcome on a verified Pilot tool row.
+
+    The outline keeps the stored status, while the data plane can resolve the
+    final outcome from the uniquely matched Pilot evidence on a direct read.
+    Everything else must match, including the storage revision.
+    """
+    _, attributes = observation_source(span)
+    resource = span_resource(span)
+    if (
+        resource.get("service.namespace") != "loongsuite-pilot"
+        or attributes.get("gen_ai.operation.name") != "execute_tool"
+        or not attributes.get("gen_ai.tool.call.id")
+    ):
+        return None
+    outline_status = (outline_span.get("status") or {}).get("code")
+    direct_status = (span.get("status") or {}).get("code")
+    if outline_status != "UNSET" or direct_status not in ("OK", "ERROR"):
+        return None
+    return direct_status
+
+
 _PREVIEW_BATCH_LIMIT = 24
+
+
+def _pilot_direct_agent_span(span):
+    attributes = span.get("attributes") or {}
+    if str(attributes.get("agentic.tool.type") or "").strip().lower() == "subagent":
+        return False
+    if any(str(key).startswith("agentic.subagent.") for key in attributes):
+        return False
+    name = span.get("name") if isinstance(span.get("name"), str) else ""
+    return (
+        attributes.get("gen_ai.span.kind") in ("AGENT", "CHAIN")
+        or attributes.get("gen_ai.operation.name") == "invoke_agent"
+        or name.startswith("invoke_agent ")
+    )
+
+
+def _preview_is_tool_span(attributes):
+    kind = str(attributes.get("gen_ai.span.kind") or "").upper()
+    return (
+        attributes.get("gen_ai.operation.name") == "execute_tool"
+        or kind in ("TOOL", "MCP")
+        or str(attributes.get("agentic.tool.type") or "").lower() in ("mcp", "skill")
+    )
+
+
+def _preview_is_mcp(attributes):
+    if str(attributes.get("agentic.tool.type") or "").strip().lower() == "mcp":
+        return True
+    if str(attributes.get("gen_ai.span.kind") or "").upper() == "MCP":
+        return True
+    for key in (
+        "agentic.tool.raw_name",
+        "gen_ai.tool.name",
+        "gen_ai.tool.call.name",
+        "gen_ai.tool.namespace",
+    ):
+        value = attributes.get(key)
+        if isinstance(value, str) and value.startswith("mcp__"):
+            return True
+    return any(
+        isinstance(attributes.get(key), str) and attributes[key].strip()
+        for key in ("mcp.server_id", "mcp.server_name", "gen_ai.mcp.server.name", "mcp.server.name")
+    )
+
+
+def _preview_is_skill(attributes):
+    if str(attributes.get("agentic.tool.type") or "").strip().lower() == "skill":
+        return True
+    if any(
+        isinstance(attributes.get(key), str) and attributes[key].strip()
+        for key in ("gen_ai.skill.name", "agentic.skill.name")
+    ):
+        return True
+    tool = str(
+        attributes.get("gen_ai.tool.name")
+        or attributes.get("agentic.tool.raw_name")
+        or ""
+    ).lower()
+    return tool in ("load_skill", "skill", "read_skill")
+
+
+def _preview_is_failed(span, attributes):
+    status = span.get("status") if isinstance(span.get("status"), dict) else {}
+    if str(status.get("code") or "").upper() in ("2", "ERROR", "STATUS_CODE_ERROR"):
+        return True
+    if str(attributes.get("pilot.tool.outcome") or "").lower() in ("error", "cancelled", "blocked"):
+        return True
+    return bool(attributes.get("error.type") or attributes.get("gen_ai.tool.call.error"))
 
 
 def _preview_evidence_ids(spans):
     entries = []
     tools = []
+    agent_fallback = []
     for span in spans:
         if span.get("contentUnavailableReason"):
             continue
         attributes = span.get("attributes") or {}
         if attributes.get("gen_ai.span.kind") == "ENTRY":
             entries.append(span)
-        elif attributes.get("gen_ai.operation.name") == "execute_tool":
+        elif _preview_is_tool_span(attributes):
             tools.append(span)
     if not entries or len(entries) > _PREVIEW_BATCH_LIMIT:
         return []
-    candidates = entries + tools if len(entries) + len(tools) <= _PREVIEW_BATCH_LIMIT else entries
+    for entry in entries:
+        if _preview_reply(_preview_messages(entry.get("attributes", {}).get("gen_ai.output.messages"))) is not None:
+            continue
+        if _pilot_has_envelope(
+            (entry.get("attributes") or {}).get("gen_ai.output.messages")
+        ):
+            continue
+        children = [
+            span for span in spans
+            if span.get("parent_span_id") == entry["span_id"]
+            and _pilot_direct_agent_span(span)
+        ]
+        if len(children) == 1:
+            agent_fallback.append(children[0])
+    candidates = list(entries) + agent_fallback
+    if len(candidates) + len(tools) <= _PREVIEW_BATCH_LIMIT:
+        candidates += tools
+    else:
+        seen = {span["span_id"] for span in candidates}
+        for priority in (
+            lambda span: _preview_is_mcp(span.get("attributes") or {}),
+            lambda span: _preview_is_skill(span.get("attributes") or {}),
+            lambda span: _preview_is_failed(span, span.get("attributes") or {}),
+        ):
+            for span in tools:
+                if len(candidates) >= _PREVIEW_BATCH_LIMIT:
+                    break
+                if span["span_id"] in seen or not priority(span):
+                    continue
+                candidates.append(span)
+                seen.add(span["span_id"])
+        for span in tools:
+            if len(candidates) >= _PREVIEW_BATCH_LIMIT:
+                break
+            if span["span_id"] in seen:
+                continue
+            candidates.append(span)
+            seen.add(span["span_id"])
+    candidates = candidates[:_PREVIEW_BATCH_LIMIT]
     if not all(_span_source_revision(span) for span in candidates):
         return []
     return [span["span_id"] for span in candidates]
@@ -176,25 +322,7 @@ def _preview_messages(value):
 
 
 def _preview_reply(messages):
-    if not messages or not isinstance(messages[-1], dict):
-        return None
-    last = messages[-1]
-    if last.get('role') != 'assistant' or last.get('tool_calls') or last.get('finish_reason') in ('tool_calls', 'function_call'):
-        return None
-    parts = last.get('parts', last.get('content'))
-    if isinstance(parts, str):
-        return parts or None
-    if not isinstance(parts, list):
-        return None
-    texts = []
-    for part in parts:
-        if not isinstance(part, dict) or part.get('type') not in ('text', 'output_text'):
-            return None
-        text = part.get('content', part.get('text'))
-        if not isinstance(text, str):
-            return None
-        texts.append(text)
-    return '\n'.join(texts) or None
+    return pilot_terminal_text(messages, "assistant")
 
 
 def _preview_evidence(span):
@@ -202,16 +330,64 @@ def _preview_evidence(span):
 
     fields = {}
     projected = {
-        **{key: span[key] for key in ("trace_id", "span_id", "parent_span_id", "source_row_revision") if key in span},
+        **{key: span[key] for key in (
+            "trace_id", "span_id", "parent_span_id",
+            "source_row_revision", "contentUnavailableReason",
+        ) if key in span},
         "attributes": fields,
     }
+    source_resource = span_resource(span)
+    resource = {
+        key: source_resource[key]
+        for key in (
+            "service.namespace",
+            "aivision.agent.product",
+            "ant.agent.product",
+            "gen_ai.agent.type",
+        )
+        if isinstance(source_resource.get(key), str) and source_resource[key]
+    }
+    if resource:
+        projected["resource"] = resource
+    events = span.get("events")
+    if isinstance(events, list):
+        relevant_events = [
+            event for event in events
+            if isinstance(event, dict)
+            and (
+                event.get("name") in ("compaction", "compaction.attempt")
+                or any(
+                    str(key).startswith("nemo_relay.mark.")
+                    for key in (event.get("attributes") or {})
+                )
+            )
+        ]
+        if relevant_events and len(json.dumps(relevant_events, ensure_ascii=False)) <= 16384:
+            projected["events"] = relevant_events
     attributes = span.get("attributes") or {}
-    if attributes.get("gen_ai.operation.name") == "execute_tool":
+    if _preview_is_tool_span(attributes):
         status = span.get("status") or {}
         if status.get("code") in ("OK", "ERROR"):
             projected["status"] = {"code": status["code"]}
-        for key in ("agentic.tool.name", "pilot.tool.outcome", "gen_ai.tool.name", "gen_ai.skill.name",
-                    "agentic.tool.type", "agentic.skill.name", "gen_ai.mcp.server.name", "mcp.server.name"):
+        for key in (
+            "agentic.tool.name",
+            "pilot.tool.outcome",
+            "gen_ai.tool.name",
+            "gen_ai.skill.name",
+            "agentic.tool.type",
+            "agentic.skill.name",
+            "gen_ai.mcp.server.name",
+            "mcp.server.name",
+            "gen_ai.operation.name",
+            "gen_ai.span.kind",
+            "mcp.server_id",
+            "mcp.tool_name",
+            "gen_ai.tool.namespace",
+            "agentic.tool.raw_name",
+            "gen_ai.tool.call.id",
+            "pilot.mcp.source",
+            "error.type",
+        ):
             value = attributes.get(key)
             if isinstance(value, str) and len(value) <= 512:
                 fields[key] = value
@@ -228,6 +404,12 @@ def _preview_evidence(span):
             ]
             if users and len(json.dumps(users)) <= 16384:
                 fields["gen_ai.input.messages"] = users
+    elif _pilot_direct_agent_span(span):
+        # The bounded fallback to the unique direct agent. Its terminal reply
+        # stays absent when the ENTRY itself recorded one, so it never wins.
+        reply = _preview_reply(_preview_messages(attributes.get("gen_ai.output.messages")))
+        if reply and len(json.dumps(reply)) <= 16384:
+            fields["gen_ai.output.messages"] = [{"role": "assistant", "content": reply}]
     return projected
 
 
@@ -1503,24 +1685,51 @@ class SignozTraceProvider:
             path = "/api/v1/ai-vision/spans/batch"
             if bounded or query.get_param("media_view") == "1":
                 path += "?media_view=1"
-            result = client.post(path, payload={
-                **payload, "trace_id": query.trace_id, "span_ids": span_ids,
-            })
-            spans = result.get("spans")
-            if not isinstance(spans, list) or any(
-                not isinstance(span, dict) or span.get("trace_id") != query.trace_id
-                or span.get("span_id") not in span_ids for span in spans
-            ):
-                raise TraceQueryServiceError("Invalid span batch response", 3035)
-            self._verify_scope(query, spans)
+            def read_batch(ids):
+                try:
+                    result = client.post(path, payload={
+                        **payload, "trace_id": query.trace_id, "span_ids": ids,
+                    })
+                except TraceQueryServiceError as exc:
+                    if exc.code != 3036:
+                        raise
+                    if len(ids) == 1:
+                        return [{
+                            "trace_id": query.trace_id,
+                            "span_id": ids[0],
+                            "contentUnavailableReason": "span_payload_limit",
+                        }]
+                    middle = len(ids) // 2
+                    return read_batch(ids[:middle]) + read_batch(ids[middle:])
+                batch_spans = result.get("spans")
+                if not isinstance(batch_spans, list) or any(
+                    not isinstance(span, dict) or span.get("trace_id") != query.trace_id
+                    or span.get("span_id") not in ids for span in batch_spans
+                ):
+                    raise TraceQueryServiceError("Invalid span batch response", 3035)
+                self._verify_scope(
+                    query,
+                    [span for span in batch_spans if not span.get("contentUnavailableReason")],
+                )
+                return batch_spans
+
+            spans = read_batch(span_ids)
+            if len({span["span_id"] for span in spans}) != len(spans):
+                raise TraceQueryServiceError("Duplicate span batch response", 3035)
             if bounded:
                 if len({span["span_id"] for span in spans}) != len(spans):
                     raise TraceQueryServiceError("Duplicate projected span IDs", 3035)
                 if projection == "preview_evidence":
-                    return {"view": projection, "spans": [_preview_evidence(span) for span in spans]}
+                    return {"view": projection, "spans": [
+                        span if span.get("contentUnavailableReason") else _preview_evidence(span)
+                        for span in spans
+                    ]}
                 from apps.core.trace_query.semantics.skill_recognition import project_skill_relation
 
-                return {"spans": [project_skill_relation(span) for span in spans]}
+                return {"spans": [
+                    span if span.get("contentUnavailableReason") else project_skill_relation(span)
+                    for span in spans
+                ]}
             self._add_direct_span_usage(query, client, params, spans)
             return {"spans": spans}
         detail = self.get_trace_detail(TraceDetailQuery(query.space, query.user, query.query_params, query.trace_id))
@@ -1556,10 +1765,9 @@ class SignozTraceProvider:
             outline_span = outline_spans.get(sid, {})
             revision = _span_source_revision(span)
             outline_revision = _span_source_revision(outline_span)
-            if (revision and revision == outline_revision
-                    and (outline_span.get('status') or {}).get('code') == 'UNSET'
-                    and (span.get('status') or {}).get('code') == 'OK'):
-                outline_span = {**outline_span, 'status': span['status']}
+            reconciled = _reconciled_pilot_tool_status(outline_span, span)
+            if reconciled is not None and revision == outline_revision:
+                outline_span = {**outline_span, 'status': {'code': reconciled}}
             if (_span_snapshot_identity(outline_span) != _span_snapshot_identity(span)
                     or (revision and outline_revision and revision != outline_revision)):
                 raise TraceQueryServiceError(

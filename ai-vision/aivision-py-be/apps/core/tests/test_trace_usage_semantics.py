@@ -319,9 +319,7 @@ class TraceUsageSemanticsTests(unittest.TestCase):
         ):
             self.assertIsNone(normalize_usage(attrs)["cacheReadInput"])
 
-    def test_trace_aggregate_sums_optional_buckets_over_calls_that_reported_them(self):
-        # A session's first model call has nothing cached yet, so the exporter
-        # omits the cache-read bucket on that call instead of reporting zero.
+    def test_trace_aggregate_requires_every_call_for_optional_buckets(self):
         def call(identifier, start, **buckets):
             return {"traceId": "t", "id": identifier, "type": "GENERATION", "startTime": start,
                     "attributes": {f"gen_ai.usage.{name}": value for name, value in buckets.items()}}
@@ -330,14 +328,21 @@ class TraceUsageSemanticsTests(unittest.TestCase):
         second = call("c2", 2, input_tokens=29415, output_tokens=29,
                       **{"cache_creation.input_tokens": 55, "cache_read.input_tokens": 29357})
         usage = aggregate_usage([first, second])
-        self.assertEqual(usage["cacheReadInput"], 29357)
-        self.assertEqual(usage["source"]["cacheReadInput"], "aggregate_reported_calls")
+        self.assertIsNone(usage["cacheReadInput"])
+        self.assertNotIn("cacheReadInput", usage["source"])
         self.assertEqual(usage["cacheWriteInput"], 29357 + 55)
         self.assertEqual(usage["source"]["cacheWriteInput"], "aggregate_unique_calls")
         self.assertEqual(usage["input"], 29360 + 29415)
-        # A bucket no call reported stays unknown, and a required bucket that
-        # any call omitted still cannot be summed.
         self.assertIsNone(usage["reasoning"])
+
+        zero = call("c2", 2, input_tokens=10, output_tokens=5, **{"cache_read.input_tokens": 0})
+        self.assertEqual(aggregate_usage([first, zero])["cacheReadInput"], None)
+        zero_first = call("c1", 1, input_tokens=10, output_tokens=5, **{"cache_read.input_tokens": 0})
+        self.assertEqual(aggregate_usage([zero_first, zero])["cacheReadInput"], 0)
+        self.assertEqual(aggregate_usage([zero_first, zero])["source"]["cacheReadInput"], "aggregate_unique_calls")
+
+        missing_first = call("c1", 1, input_tokens=10, output_tokens=5)
+        self.assertIsNone(aggregate_usage([missing_first, zero])["cacheReadInput"])
         third = call("c3", 3, input_tokens=10, **{"cache_read.input_tokens": 5})
         partial = aggregate_usage([second, third])
         self.assertEqual(partial["cacheReadInput"], 29357 + 5)

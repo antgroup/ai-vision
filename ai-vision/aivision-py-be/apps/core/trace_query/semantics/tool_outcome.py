@@ -17,6 +17,13 @@ _SCRIPT_OUTPUT_HEADER = re.compile(
     r"Script completed\r?\nWall time:?[ \t]+[0-9]+(?:\.[0-9]+)?[ \t]+(?:seconds?|s)\r?\n"
     r"Output:[ \t]*(?:\r?\n)?"
 )
+_WALL_TIME_OUTPUT_HEADER = re.compile(
+    r"Wall time: [0-9]+(?:\.[0-9]+)?[ \t]+(?:seconds?|s)\r?\nOutput:[ \t]*(?:\r?\n)?"
+)
+_MCP_TOOL_ERROR = re.compile(
+    r"\A(?:Error:\s*)?Error (?:calling|executing) tool (?:'[^'\n]+'|[\w.-]+):"
+)
+_CODEX_EXEC_FAILED = re.compile(r"\Aexec_command failed:")
 
 
 def _reject_json_constant(value: str):
@@ -74,6 +81,53 @@ def _decode_result(output: object, *, layers: int = 2) -> object:
         except (ValueError, RecursionError):
             break
     return output
+
+
+def _wrapped_transport_text(result: object) -> str | None:
+    if isinstance(result, str):
+        text = result
+    elif isinstance(result, list) and 1 <= len(result) <= 2:
+        texts = []
+        for block in result:
+            if (
+                not isinstance(block, dict)
+                or block.get("type") not in ("text", "output_text")
+            ):
+                return None
+            content = block.get("content", block.get("text"))
+            if not isinstance(content, str):
+                return None
+            texts.append(content)
+        if len(texts) == 2:
+            if not (
+                _WALL_TIME_OUTPUT_HEADER.fullmatch(texts[0].rstrip())
+                or _SCRIPT_OUTPUT_HEADER.fullmatch(texts[0])
+            ):
+                return None
+            return texts[1]
+        text = texts[0]
+    else:
+        return None
+    for header in (_WALL_TIME_OUTPUT_HEADER, _SCRIPT_OUTPUT_HEADER):
+        match = header.match(text)
+        if match:
+            return text[match.end() :]
+    return text
+
+
+def transport_wrapper_outcome(result: object) -> str:
+    text = _wrapped_transport_text(result)
+    if not text:
+        return "unknown"
+    if _CODEX_EXEC_FAILED.match(text):
+        return "error"
+    if text.startswith("MCP tool call cancelled:"):
+        return "cancelled"
+    if text.startswith("MCP tool call requires approval,"):
+        return "blocked"
+    if isinstance(result, list) and _MCP_TOOL_ERROR.match(text):
+        return "error"
+    return "unknown"
 
 
 def script_result_blocks(output: object) -> tuple[object, ...]:
@@ -149,7 +203,7 @@ def tool_message_text(result: object) -> str | None:
 
 def transport_text_outcome(text: str) -> str:
     """Outcome asserted by the result wrapper itself, not by command output."""
-    if _TOOL_TRANSPORT_ERROR.match(text):
+    if _TOOL_TRANSPORT_ERROR.match(text) or _CODEX_EXEC_FAILED.match(text):
         return "error"
     match = _TOOL_MESSAGE_EXIT.search(text)
     if not match:
@@ -205,10 +259,15 @@ def tool_span_outcome(
     attributes = span.get("attributes") or {}
     status = span.get("status") if isinstance(span.get("status"), dict) else {}
     code = str(status.get("code", "")).upper()
+    explicit = attributes.get("pilot.tool.outcome")
+    if explicit in ("blocked", "cancelled"):
+        return explicit
     if (
         code in {"2", "ERROR", "STATUS_CODE_ERROR"}
         or attributes.get("langfuse.observation.level") == "ERROR"
     ):
+        return "error"
+    if explicit == "error":
         return "error"
     output = attributes.get("gen_ai.tool.call.result")
     if output is None:
@@ -219,6 +278,9 @@ def tool_span_outcome(
         output = attributes.get("agentic.skill.output")
     result = _decode_result(output)
     outcomes = _sdk_tool_message_outcomes(attributes, require_exit_for_success)
+    if explicit == "ok":
+        outcomes.append("ok")
+    outcomes.append(transport_wrapper_outcome(result))
     message_text = tool_message_text(result)
     if message_text is not None:
         outcomes.append(transport_text_outcome(message_text))

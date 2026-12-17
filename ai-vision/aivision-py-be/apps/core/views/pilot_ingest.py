@@ -72,16 +72,23 @@ _TEXT_FIELDS = {
     "error.message": "error.message",
 }
 _USAGE_FIELDS = {
-    "gen_ai.usage.input_tokens": ("input_tokens", "input_token_count"),
-    "gen_ai.usage.output_tokens": ("output_tokens", "output_token_count"),
-    "gen_ai.usage.cache_read.input_tokens": ("cache_read_tokens", "cached_token_count"),
-    "gen_ai.usage.cache_creation.input_tokens": ("cache_creation_tokens", None),
-    "gen_ai.usage.reasoning_tokens": (
-        "agentic.usage.reasoning_tokens",
-        "reasoning_token_count",
-    ),
+    "input": ("input_tokens", "input_token_count"),
+    "output": ("output_tokens", "output_token_count"),
+    "cacheReadInput": ("cache_read_tokens", "cached_token_count"),
+    "cacheWriteInput": ("cache_creation_tokens", None),
+    "reasoning": ("agentic.usage.reasoning_tokens", "reasoning_token_count"),
 }
-_USAGE_ALIASES = {names[0]: names for names in STANDARD.values()}
+_USAGE_ALIASES = {
+    field: tuple(
+        dict.fromkeys(
+            (
+                *STANDARD[field],
+                *(name for name in names if name),
+            )
+        )
+    )
+    for field, names in _USAGE_FIELDS.items()
+}
 
 
 def _json(value):
@@ -155,6 +162,13 @@ def _model_call_attributes(entries, app):
             ):
                 continue
             if start["event.id"] in paired or end["event.id"] in paired:
+                continue
+            if any(
+                start.get(field)
+                and end.get(field)
+                and start[field] != end[field]
+                for field in ("trace_id", "gen_ai.agent.id")
+            ):
                 continue
             # A weaker shared ID must not override a conflict in stronger IDs.
             if any(
@@ -237,19 +251,19 @@ def _log_record(
     codex = app == "codex"
     event = "pilot.raw" if topic else entry["event.name"]
     name = event if topic else _EVENT_NAMES.get(event, f"pilot.{event}")
-    raw = _json(entry)
+    raw = _json(entry) if topic else None
     seed = (
         [str(agent_id), "topic", raw]
         if topic
         else [str(agent_id), "event", entry["event.id"]]
     )
     fields = {
-        "pilot.raw_event": raw,
         "pilot.event.name": event,
         "log.record.uid": hashlib.sha256(_json(seed).encode()).hexdigest(),
         "product": product_filter,
     }
     if topic:
+        fields["pilot.raw_event"] = raw
         fields["pilot.topic"] = topic
     else:
         for source, target in _TEXT_FIELDS.items():
@@ -287,11 +301,17 @@ def _log_record(
                 # its matching request remains available as a separate event.
                 name = "api_request"
             fields["model"] = entry.get("gen_ai.response.model") or fields["model"]
-            for source, names in _USAGE_FIELDS.items():
-                aliases = _USAGE_ALIASES.get(source, (source,))
-                count = _uint(next((entry[key] for key in aliases if key in entry), None))
+            for field, names in _USAGE_FIELDS.items():
+                count = next(
+                    (
+                        value
+                        for key in _USAGE_ALIASES[field]
+                        if (value := _uint(entry.get(key))) is not None
+                    ),
+                    None,
+                )
                 if count is not None:
-                    fields[source] = count
+                    fields[STANDARD[field][0]] = count
                     fields[names[1] if codex and names[1] else names[0]] = count
             if app == "claude-code" and "input_tokens" in fields:
                 # Claude's existing dashboard adds cache usage to its legacy
@@ -567,7 +587,11 @@ class PilotHttpIngestView(APIView):
             call_attributes = {}
             if not topic:
                 call_attributes = _model_call_attributes(group, app)
-                call_attributes.update(_tool_call_attributes(group, project=(agent.space_id, str(agent.uuid))))
+                call_attributes.update(
+                    _tool_call_attributes(
+                        group, project=(str(space_key.space.uuid), str(agent.uuid))
+                    )
+                )
                 for event_id, fields in _turn_call_attributes(group).items():
                     call_attributes.setdefault(event_id, {}).update(fields)
             for offset in range(0, len(group), _FORWARD_MAX_RECORDS):

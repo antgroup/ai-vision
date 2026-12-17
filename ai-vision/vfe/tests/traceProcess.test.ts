@@ -55,13 +55,62 @@ const user = { role: "user", content: "inspect" }
 
 test("a replayed tool call anchors a shared request across context changes", () => {
   const dev = { role: "developer", content: "instructions" }
-  const env = { role: "user", content: "<environment_context><cwd>/test</cwd><shell>sh</shell></environment_context>" }
-  const call = { role: "assistant", tool_calls: [{ id: "read", function: { name: "read" } }] }
+  const env = {
+    role: "user",
+    content:
+      "<environment_context><cwd>/test</cwd><shell>sh</shell></environment_context>",
+  }
+  const call = {
+    role: "assistant",
+    tool_calls: [{ id: "read", function: { name: "read" } }],
+  }
   const result = buildTraceProcess([
     model("first", [dev, env, user], [call]),
-    model("second", [dev, env, user, { ...dev, content: "update" }, call], [], "root", 4),
+    model(
+      "second",
+      [dev, env, user, { ...dev, content: "update" }, call],
+      [],
+      "root",
+      4
+    ),
   ])
-  assert.deepEqual(result.entries.filter((entry) => entry.role === "user").map((entry) => entry.content), ["inspect"])
+  assert.deepEqual(
+    result.entries
+      .filter((entry) => entry.role === "user")
+      .map((entry) => entry.content),
+    ["inspect"]
+  )
+})
+
+test("keeps user-authored XML as the latest user process message", () => {
+  const content =
+    "Explain the following XML:\n" +
+    "<skill><name>checkout</name><path>/dev/test</path>Review me.</skill>"
+  const process = buildTraceProcess([
+    model(
+      "model",
+      [
+        { role: "user", content: "old question" },
+        { role: "assistant", content: "old answer" },
+        { role: "user", content },
+      ],
+      [{ role: "assistant", content: "done" }]
+    ),
+  ])
+  assert.ok(
+    process.entries.some(
+      (entry) => entry.role === "user" && entry.content === content
+    )
+  )
+  assert.equal(
+    process.entries.some(
+      (entry) =>
+        entry.role === "system" &&
+        typeof entry.content === "string" &&
+        entry.content.includes("<skill>")
+    ),
+    false
+  )
 })
 
 test("metadata-only Codex model calls and tool calls appear in recorded order", () => {

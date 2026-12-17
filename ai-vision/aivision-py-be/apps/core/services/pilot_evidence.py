@@ -19,24 +19,94 @@ def _key(project, scope, kind, name, call_id=""):
     ).hexdigest()
 
 
-def _merge(current, value):
+_OUTCOME_PRIORITY = {"ok": 1, "error": 2, "cancelled": 3, "blocked": 4}
+
+
+def merge_tool_outcome(current, value):
     if current is None:
         return value
-    return current[0] if value[0] == current[0] else None, min(current[1], value[1])
+    if value is None:
+        return current
+    current_value, current_ns = current
+    value_value, value_ns = value
+    if current_value == value_value:
+        return current_value, max(current_ns, value_ns)
+    current_key = (
+        int(current_ns or 0),
+        _OUTCOME_PRIORITY.get(current_value, 0),
+        str(current_value),
+    )
+    value_key = (
+        int(value_ns or 0),
+        _OUTCOME_PRIORITY.get(value_value, 0),
+        str(value_value),
+    )
+    return value if value_key > current_key else current
+
+
+def _merge_declaration(current, value):
+    if current is None:
+        return value
+    current_value, current_ns = current
+    value_value, value_ns = value
+    return (
+        current_value if current_value == value_value else None,
+        min(current_ns, value_ns),
+    )
+
+
+def stored_tool_evidence(project, scope, name, call_id):
+    """Read the canonical cross-delivery outcome for one verified Pilot call."""
+    if (
+        not project
+        or len(project) != 2
+        or not all(project)
+        or not isinstance(scope, (list, tuple))
+        or len(scope) != 4
+        or not scope[0]
+        or not scope[1]
+        or not scope[2]
+        or not isinstance(name, str)
+        or not name
+        or not isinstance(call_id, str)
+        or not call_id
+    ):
+        return None
+    try:
+        row = (
+            PilotToolEvidence.objects.filter(
+                pk=_key(project, scope, "outcome", name, call_id),
+                expires_at__gt=timezone.now(),
+            )
+            .values_list("value", "observed_ns")
+            .first()
+        )
+    except DatabaseError:
+        return None
+    return row
 
 
 def correlate_tools(project, tools, declarations, outcomes):
-    if not project or not all(project):
+    if not project or len(project) != 2 or not all(project):
         return
     keys = {}
     updates = {}
+    declaration_keys = set()
     for (scope, name), value in declarations.items():
-        if scope[-1]:
-            updates[_key(project, scope, "server", name)] = value
+        if len(scope) == 4 and scope[0] and scope[1] and scope[2]:
+            key = _key(project, scope, "server", name)
+            declaration_keys.add(key)
+            updates[key] = (
+                _merge_declaration(updates[key], value)
+                if key in updates
+                else value
+            )
     for index, tool in enumerate(tools):
         scope = tool.scope
-        name = tool.attributes.get("gen_ai.tool.name")
-        if not scope or not scope[-1] or not isinstance(name, str) or not name:
+        name = tool.attributes.get("gen_ai.tool.name") or tool.attributes.get(
+            "agentic.tool.raw_name"
+        )
+        if not scope or len(scope) != 4 or not isinstance(name, str) or not name:
             continue
         identity = _key(project, scope, "server", name)
         keys[identity] = (scope, name)
@@ -48,7 +118,12 @@ def correlate_tools(project, tools, declarations, outcomes):
             if tool.failed and outcome not in ("blocked", "cancelled"):
                 outcome = "error"
             if outcome != "unknown":
-                updates[key] = _merge(updates.get(key), (outcome, tool.end))
+                incoming = (outcome, tool.end)
+                updates[key] = (
+                    merge_tool_outcome(updates[key], incoming)
+                    if key in updates
+                    else incoming
+                )
     if not keys and not updates:
         return
     now = timezone.now()
@@ -80,7 +155,11 @@ def correlate_tools(project, tools, declarations, outcomes):
                     current = (
                         (row.value, row.observed_ns) if row.expires_at > now else None
                     )
-                    merged = _merge(current, updates[row.pk])
+                    merged = (
+                        _merge_declaration(current, updates[row.pk])
+                        if row.pk in declaration_keys
+                        else merge_tool_outcome(current, updates[row.pk])
+                    )
                     if current != merged:
                         row.value, row.observed_ns = merged
                         row.expires_at = expiry
@@ -97,5 +176,15 @@ def correlate_tools(project, tools, declarations, outcomes):
             declarations[target] = (row.value, row.observed_ns)
         elif row.value:
             for index in target:
-                if outcomes[index] == "unknown" and not tools[index].failed:
+                current_outcome = outcomes[index]
+                if tools[index].failed and current_outcome not in ("blocked", "cancelled"):
+                    current_outcome = "error"
+                if current_outcome == "unknown":
                     outcomes[index] = row.value
+                else:
+                    merged = merge_tool_outcome(
+                        (current_outcome, tools[index].end),
+                        (row.value, row.observed_ns),
+                    )
+                    if merged and merged[0]:
+                        outcomes[index] = merged[0]

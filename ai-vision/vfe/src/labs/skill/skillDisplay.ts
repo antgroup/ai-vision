@@ -76,6 +76,18 @@ function text(attrs: Record<string, unknown>, key: string): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null
 }
 
+function validSkillName(name: string | null | undefined): string | null {
+  if (typeof name !== "string") return null
+  const value = name.trim()
+  if (
+    !value ||
+    value.length > 256 ||
+    /[*?[\]\u0000-\u001f\u007f]/.test(value)
+  )
+    return null
+  return value
+}
+
 function isTrue(value: unknown): boolean {
   return value === true || value === "true" || value === "1"
 }
@@ -400,7 +412,15 @@ const MAIN_STATIC_EXEC = new RegExp(
 )
 const LEADING_EXEC_COMMENTS =
   /^(?:(?:\/\/[^\r\n\u2028\u2029]*|\/\*(?:[^*]|\*(?!\/))*\*\/)\s*)*/
-const LITERAL_SHELL_WORD = /^(?:[A-Za-z0-9_./-]+|'[^']*'|"[^"\\$`]*")$/
+const LITERAL_SHELL_WORD = /^(?:[A-Za-z0-9_.~/-]+|'[^']*'|"[^"\\$`]*")$/
+const SHELL_OPTION_ASSIGNMENT = /^--[A-Za-z0-9_-]+=[A-Za-z0-9_./:*-]+$/
+const COMPOUND_READ_PROGRAMS = new Set([
+  ...SKILL_READER_PROGRAMS,
+  "cd",
+  "pwd",
+  "ls",
+  "wc",
+])
 
 function staticExecCommand(source: string): string | null {
   const code = source.trim().replace(LEADING_EXEC_COMMENTS, "")
@@ -442,6 +462,8 @@ function readSetupAttribution(
   )
     return "both"
   if (operator !== "&&") return "unattributed"
+  if (command === "pwd")
+    return args.length === 0 ? "success-only" : "unattributed"
   const knownSetup =
     command === "cd"
       ? args.length === 1 && LITERAL_SHELL_WORD.test(args[0])
@@ -510,7 +532,7 @@ function singleReadArgv(
   return name ? { name, attribution: "both" } : null
 }
 
-function singleReadCommand(
+function simpleReadCommand(
   command: string,
   allowShellWrapper = true
 ): AttributedRead | null {
@@ -539,6 +561,140 @@ function singleReadCommand(
   return read && attribution === "success-only"
     ? { ...read, attribution }
     : read
+}
+
+function withoutStderrDevNull(segment: string): string {
+  return segment.trim().replace(/\s+2>[ \t]*\/dev\/null$/, "")
+}
+
+function commandSegments(command: string) {
+  return splitUnquotedOperators(command.trim())
+    .filter(
+      ({ segment, operator }) =>
+        segment.trim() || (operator !== "\n" && operator !== "")
+    )
+    .map(({ segment, conditional, operator }) => ({
+      segment: segment.trim(),
+      conditional,
+      operator,
+    }))
+}
+
+function directShellRead(segment: string): string | null {
+  const cleaned = withoutStderrDevNull(segment)
+  const rawTokens = shellTokens(cleaned, true, true)
+  if (
+    !rawTokens.length ||
+    rawTokens.some((token) => token === "<" || token === ">")
+  )
+    return null
+  const tokens = shellTokens(cleaned, true)
+  const argv = tokens.map(unquote)
+  if (isSingleReadShellWrapper(argv)) {
+    if (!tokens.every((token) => LITERAL_SHELL_WORD.test(token))) return null
+    return singleReadCommand(argv[2], false)?.name ?? null
+  }
+  if (/[;|&<>\r\n`]|\$\(/.test(cleaned)) return null
+  return singleReadArgv(argv, false)?.name ?? null
+}
+
+function compoundSafeSegment(segment: string): boolean {
+  const cleaned = withoutStderrDevNull(segment)
+  const rawTokens = shellTokens(cleaned, true, true)
+  if (
+    !rawTokens.length ||
+    rawTokens.some((token) => token === "<" || token === ">")
+  )
+    return false
+  if (
+    !rawTokens.every(
+      (token) =>
+        LITERAL_SHELL_WORD.test(token) ||
+        SHELL_OPTION_ASSIGNMENT.test(token)
+    )
+  )
+    return false
+  const argv = rawTokens.map(unquote)
+  const program = argv[0]?.split("/").at(-1) ?? ""
+  if (program === "cd")
+    return (
+      argv.length === 2 &&
+      argv[1] !== "-" &&
+      LITERAL_SHELL_WORD.test(rawTokens[1])
+    )
+  if (program === "pwd") return argv.length === 1
+  if (!COMPOUND_READ_PROGRAMS.has(program)) return false
+  return !(program === "sed" && editsInPlace(argv))
+}
+
+function compoundReadCommand(
+  command: string,
+  allowShellWrapper = true
+): AttributedRead | null {
+  const segments = commandSegments(command)
+  if (!segments.length) return null
+  if (
+    segments.length === 1 &&
+    ["", ";", "\n"].includes(segments[0].operator)
+  ) {
+    const tokens = shellTokens(
+      withoutStderrDevNull(segments[0].segment),
+      true
+    )
+    const argv = tokens.map(unquote)
+    if (allowShellWrapper && isSingleReadShellWrapper(argv)) {
+      if (tokens.every((token) => LITERAL_SHELL_WORD.test(token)))
+        return compoundReadCommand(argv[2], false)
+    }
+  }
+  if (segments.some(({ operator }) => operator === "||")) {
+    const names = new Set<string>()
+    for (let index = 0; index < segments.length; index += 1) {
+      const { segment, operator } = segments[index]
+      const last = index === segments.length - 1
+      if (
+        (last && !["", ";", "\n"].includes(operator)) ||
+        (!last && operator !== "||")
+      )
+        return null
+      const name = directShellRead(segment)
+      if (!name) return null
+      names.add(name)
+    }
+    return names.size === 1
+      ? { name: [...names][0], attribution: "both" }
+      : null
+  }
+  const names = new Set<string>()
+  for (const { segment, operator } of segments) {
+    if (!["", ";", "\n", "&&", "|"].includes(operator)) return null
+    const cleaned = withoutStderrDevNull(segment)
+    if (!cleaned.trim()) return null
+    if (readSetupAttribution(cleaned, operator) !== "unattributed") {
+      const [first] = shellTokens(cleaned, true)
+      if (first === "true" || first === ":") return null
+      continue
+    }
+    const name = directShellRead(cleaned)
+    if (name) {
+      names.add(name)
+      continue
+    }
+    if (!compoundSafeSegment(cleaned)) return null
+  }
+  return names.size === 1
+    ? { name: [...names][0], attribution: "success-only" }
+    : null
+}
+
+function singleReadCommand(
+  command: string,
+  allowShellWrapper = true
+): AttributedRead | null {
+  return (
+    simpleReadCommand(command, allowShellWrapper) ??
+    compoundReadCommand(command, allowShellWrapper)
+  )
 }
 
 /** Decoded argument payloads: an envelope object, argv, or raw text. */
@@ -768,9 +924,8 @@ export function resolveSkillSpanInfo(
 
 export function relatedSkillName(span: Pick<OTelSpan, "attributes">) {
   const attrs = span.attributes
-  return attrs?.["gen_ai.operation.name"] === "execute_tool"
-    ? text(attrs, "gen_ai.skill.name")
-    : null
+  if (!attrs || attrs["gen_ai.operation.name"] !== "execute_tool") return null
+  return validSkillName(text(attrs, "gen_ai.skill.name"))
 }
 
 export function resolveSpanSkill(
@@ -885,12 +1040,15 @@ export function nativeSkillName(
 function reportedSkillName(attrs: Record<string, unknown>): string | null {
   if (text(attrs, "agentic.tool.type")?.toLowerCase() === "skill") {
     return (
-      text(attrs, "agentic.tool.name") ??
-      text(attrs, "gen_ai.skill.name") ??
-      text(attrs, "agentic.skill.name")
+      validSkillName(text(attrs, "agentic.tool.name")) ??
+      validSkillName(text(attrs, "gen_ai.skill.name")) ??
+      validSkillName(text(attrs, "agentic.skill.name"))
     )
   }
-  return text(attrs, "agentic.skill.name") ?? otelSkillLoadName(attrs)
+  return (
+    validSkillName(text(attrs, "agentic.skill.name")) ??
+    validSkillName(otelSkillLoadName(attrs))
+  )
 }
 
 function otelSkillLoadName(attrs: Record<string, unknown>): string | null {

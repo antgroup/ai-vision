@@ -342,6 +342,8 @@ def _skill_span_info(span: dict) -> tuple[str, bool] | None:
         if _is_fallback_invocation(attributes):
             return None
         name = _reported_skill_name(attributes)
+        if not name:
+            return None
         derived = str(attributes.get("agentic.tool.derived", "")).strip().lower() in {
             "true",
             "1",
@@ -370,18 +372,31 @@ def _skill_span_info(span: dict) -> tuple[str, bool] | None:
     return None
 
 
+def _valid_skill_name(name: str | None) -> str | None:
+    if name is None:
+        return None
+    value = name.strip()
+    if not value or len(value) > 256:
+        return None
+    if any(ch in "*?[]" or ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        return None
+    return value
+
+
 def _reported_skill_name(attributes: object) -> str | None:
     if not isinstance(attributes, dict):
         return None
     tool_type = _attribute_text(attributes, "agentic.tool.type")
     if tool_type and tool_type.lower() == "skill":
-        return (
-            _attribute_text(attributes, "agentic.tool.name")
-            or _attribute_text(attributes, "gen_ai.skill.name")
-            or _attribute_text(attributes, "agentic.skill.name")
-        )
-    stored_name = _attribute_text(attributes, "agentic.skill.name")
-    return stored_name or _otel_skill_load_name(attributes)
+        for key in ("agentic.tool.name", "gen_ai.skill.name", "agentic.skill.name"):
+            name = _valid_skill_name(_attribute_text(attributes, key))
+            if name:
+                return name
+        return None
+    return _valid_skill_name(
+        _attribute_text(attributes, "agentic.skill.name")
+        or _otel_skill_load_name(attributes)
+    )
 
 
 def _otel_skill_load_name(attributes: dict) -> str | None:
@@ -466,7 +481,9 @@ _MAIN_STATIC_EXEC = re.compile(
     rf'await\s+{_STATIC_EXEC_CALL}\s*;?\s*\}}'
 )
 _LEADING_EXEC_COMMENTS = re.compile(r'\A(?:(?://[^\r\n\u2028\u2029]*|/\*(?:[^*]|\*(?!/))*\*/)\s*)*')
-_LITERAL_SHELL_WORD = re.compile(r'''(?:[A-Za-z0-9_./-]+|'[^']*'|"[^"\\$`]*")''')
+_LITERAL_SHELL_WORD = re.compile(r'''(?:[A-Za-z0-9_.~/-]+|'[^']*'|"[^"\\$`]*")''')
+_SHELL_OPTION_ASSIGNMENT = re.compile(r"--[A-Za-z0-9_-]+=[A-Za-z0-9_./:*-]+")
+_COMPOUND_READ_PROGRAMS = SKILL_READER_PROGRAMS | frozenset({"cd", "pwd", "ls", "wc"})
 
 
 def _reader_operands(program: str, paths: list[str]) -> list[str] | None:
@@ -709,7 +726,9 @@ def _read_setup_attribution(segment: str, operator: str) -> _ReadAttribution:
         and tokens[0] == "cd"
         and bool(_LITERAL_SHELL_WORD.fullmatch(tokens[1]))
     )
-    if operator == "&&" and (literal_cd or tokens in (["true"], [":"])):
+    if operator == "&&" and (
+        literal_cd or tokens in (["true"], [":"], ["pwd"])
+    ):
         return "success-only"
     return "unattributed"
 
@@ -729,6 +748,15 @@ def _single_read_argv(
 
 
 def _single_read_command(
+    command: str, *, allow_shell_wrapper: bool = True
+) -> tuple[str, _ReadAttribution] | None:
+    simple = _simple_read_command(command, allow_shell_wrapper=allow_shell_wrapper)
+    if simple is not None:
+        return simple
+    return _compound_read_command(command, allow_shell_wrapper=allow_shell_wrapper)
+
+
+def _simple_read_command(
     command: str, *, allow_shell_wrapper: bool = True
 ) -> tuple[str, _ReadAttribution] | None:
     segments = [
@@ -760,6 +788,114 @@ def _single_read_command(
     if read is None:
         return None
     return (read[0], "success-only") if attribution == "success-only" else read
+
+
+def _without_stderr_dev_null(segment: str) -> str:
+    return re.sub(r"\s+2>[ \t]*/dev/null\s*\Z", "", segment.strip())
+
+
+def _command_segments(command: str) -> list[tuple[str, bool, str]]:
+    return [
+        (segment.strip(), conditional, operator)
+        for segment, conditional, operator in _split_unquoted_operators(command.strip())
+        if segment.strip() or operator not in {"\n", ""}
+    ]
+
+
+def _direct_shell_read(segment: str) -> str | None:
+    cleaned = _without_stderr_dev_null(segment)
+    raw_tokens = _shell_tokens(cleaned, split_redirects=True, require_complete=True)
+    if not raw_tokens or any(token in {"<", ">"} for token in raw_tokens):
+        return None
+    tokens = _shell_tokens(cleaned, require_complete=True)
+    argv = [_unquote(token) for token in tokens]
+    if _is_single_read_shell_wrapper(argv):
+        if not all(_LITERAL_SHELL_WORD.fullmatch(token) for token in tokens):
+            return None
+        read = _single_read_command(argv[2], allow_shell_wrapper=False)
+        return read[0] if read else None
+    if re.search(r"[;|&<>\r\n`]|\$\(", cleaned):
+        return None
+    read = _single_read_argv(argv, allow_shell_wrapper=False)
+    return read[0] if read else None
+
+
+def _compound_safe_segment(segment: str) -> bool:
+    cleaned = _without_stderr_dev_null(segment)
+    raw_tokens = _shell_tokens(cleaned, split_redirects=True, require_complete=True)
+    if not raw_tokens or any(token in {"<", ">"} for token in raw_tokens):
+        return False
+    if not all(
+        _LITERAL_SHELL_WORD.fullmatch(token)
+        or _SHELL_OPTION_ASSIGNMENT.fullmatch(token)
+        for token in raw_tokens
+    ):
+        return False
+    argv = [_unquote(token) for token in raw_tokens]
+    program = argv[0].rsplit("/", 1)[-1]
+    if program == "cd":
+        return (
+            len(argv) == 2
+            and argv[1] != "-"
+            and bool(_LITERAL_SHELL_WORD.fullmatch(raw_tokens[1]))
+        )
+    if program == "pwd":
+        return len(argv) == 1
+    if program not in _COMPOUND_READ_PROGRAMS:
+        return False
+    return not (program == "sed" and _edits_in_place(argv))
+
+
+def _compound_read_command(
+    command: str, *, allow_shell_wrapper: bool = True
+) -> tuple[str, _ReadAttribution] | None:
+    segments = _command_segments(command)
+    if not segments:
+        return None
+    if len(segments) == 1 and segments[0][2] in {"", ";", "\n"}:
+        tokens = _shell_tokens(
+            _without_stderr_dev_null(segments[0][0]), require_complete=True
+        )
+        argv = [_unquote(token) for token in tokens]
+        if allow_shell_wrapper and _is_single_read_shell_wrapper(argv):
+            if all(_LITERAL_SHELL_WORD.fullmatch(token) for token in tokens):
+                return _compound_read_command(argv[2], allow_shell_wrapper=False)
+    if any(operator == "||" for _segment, _conditional, operator in segments):
+        names = set()
+        for index, (segment, _conditional, operator) in enumerate(segments):
+            last = index == len(segments) - 1
+            if (last and operator not in {"", ";", "\n"}) or (
+                not last and operator != "||"
+            ):
+                return None
+            name = _direct_shell_read(segment)
+            if name is None:
+                return None
+            names.add(name)
+        if len(names) != 1:
+            return None
+        return next(iter(names)), "both"
+    names = set()
+    for segment, _conditional, operator in segments:
+        if operator not in {"", ";", "\n", "&&", "|"}:
+            return None
+        cleaned = _without_stderr_dev_null(segment)
+        if not cleaned.strip():
+            return None
+        if _read_setup_attribution(cleaned, operator) != "unattributed":
+            tokens = _shell_tokens(cleaned, require_complete=True)
+            if tokens and tokens[0] in {"true", ":"}:
+                return None
+            continue
+        name = _direct_shell_read(cleaned)
+        if name is not None:
+            names.add(name)
+            continue
+        if not _compound_safe_segment(cleaned):
+            return None
+    if len(names) != 1:
+        return None
+    return next(iter(names)), "success-only"
 
 
 def _read_outcome_attribution(attributes: dict, name: str) -> _ReadAttribution:

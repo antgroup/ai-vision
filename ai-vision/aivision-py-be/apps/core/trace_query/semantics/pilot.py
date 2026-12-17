@@ -16,6 +16,7 @@ class PilotTool:
     start: int
     end: int
     failed: bool = False
+    status_code: int = 0
 
     @property
     def scope(self):
@@ -166,7 +167,7 @@ def _transport_exit(fields):
     return None
 
 
-def _outcome(fields):
+def _outcome(fields, status_code=0):
     status = fields.get("tool.result.status")
     success = fields.get("gen_ai.tool.success")
     if status in ("cancelled", "canceled", "blocked"):
@@ -194,9 +195,18 @@ def _outcome(fields):
     exit_code = _transport_exit(fields)
     if exit_code is not None:
         return "error" if exit_code else "ok"
-    outcome = tool_span_outcome({"attributes": fields})
-    if outcome == "unknown" and isinstance(raw, str):
-        outcome = shell_header_outcome(raw)
+    header_outcome = (
+        shell_header_outcome(raw) if isinstance(raw, str) else "unknown"
+    )
+    if header_outcome == "error":
+        return "error"
+    outcome = tool_span_outcome(
+        {"attributes": fields, "status": {"code": status_code}}
+    )
+    if outcome == "error":
+        return "error"
+    if header_outcome == "ok":
+        return "ok"
     if outcome == "unknown" and (status == "success" or success in (True, "true")):
         return "ok"
     return outcome
@@ -204,7 +214,7 @@ def _outcome(fields):
 
 def pilot_tool_fields(tools: list[PilotTool], *, project=None):
     declarations = {}
-    outcomes = [_outcome(tool.attributes) for tool in tools]
+    outcomes = [_outcome(tool.attributes, tool.status_code) for tool in tools]
     for tool, outcome in zip(tools, outcomes, strict=True):
         if not tool.scope or not tool.end or tool.failed:
             continue
