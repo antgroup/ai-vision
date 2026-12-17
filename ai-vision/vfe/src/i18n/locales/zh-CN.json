@@ -2549,7 +2549,14 @@
       "initialStatus": "初始状态",
       "ready": "就绪",
       "failed": "失败",
-      "initializing": "初始化中"
+      "initializing": "初始化中",
+      "archiveErrors": {
+        "SPACE_PENDING_INVITATIONS": "请先撤销待接受的邀请，再归档该空间。",
+        "SPACE_ACTIVE_DIAGNOSIS_SCHEDULES": "请先停用该空间中已启用的定时诊断任务，再归档。",
+        "SPACE_ARCHIVE_LIVE_DATASOURCE": "另一个活跃空间正在把该空间的 Langfuse READ Key 用作 Agent 类型数据源。请先更新或移除该依赖，再归档。",
+        "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED": "无法检查诊断调度。请在 AgentLens 可用后重试。",
+        "SPACE_ARCHIVE_DISABLED": "当前部署未启用空间归档。"
+      }
     },
     "keys": {
       "title": "API 密钥",

@@ -144,7 +144,21 @@ function ArchiveSpaceCard({
       }
     } catch (err) {
       const msg = extractServerMessage(err)
-      toast.error(msg || t("spaceSettings.page.networkError"))
+      const blocker = msg?.trim()
+      const blockerKnown =
+        blocker &&
+        [
+          "SPACE_PENDING_INVITATIONS",
+          "SPACE_ACTIVE_DIAGNOSIS_SCHEDULES",
+          "SPACE_ARCHIVE_LIVE_DATASOURCE",
+          "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED",
+          "SPACE_ARCHIVE_DISABLED",
+        ].includes(blocker)
+      toast.error(
+        blockerKnown
+          ? t(`spaceSettings.page.archiveErrors.${blocker}`)
+          : msg || t("spaceSettings.page.networkError")
+      )
     } finally {
       setArchiving(false)
     }
