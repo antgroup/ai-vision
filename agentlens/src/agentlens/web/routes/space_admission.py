@@ -23,5 +23,6 @@ def seal(space_uuid: str, session: SessionDep) -> dict:
 
 
 @router.post("/{space_uuid}/unseal")
-def unseal(space_uuid: str, session: SessionDep) -> None:
+def unseal(space_uuid: str, session: SessionDep) -> dict:
     unseal_space(session, space_uuid)
+    return {"sealed": False}
