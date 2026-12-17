@@ -151,7 +151,11 @@ def has_competing_primary_agents(spans):
     """
     if not isinstance(spans, list) or not spans:
         return False
-    from .observations import observation_source, reported_observation_kinds, timestamp_ns
+    from .observations import (
+        observation_source,
+        reported_observation_kinds,
+        timestamp_ns,
+    )
 
     observations = []
     for span in spans:
@@ -452,6 +456,13 @@ def _assistant_text(message):
     if text == "" and any(message.get(key) not in (None, "", [], {}) for key in _NON_TEXT_OUTPUT_FIELDS):
         return None
     return text
+
+
+def visible_message_text(message):
+    """Project one selected message using native text-part and final-answer rules."""
+    if _role(message) == "assistant":
+        return _assistant_text(message)
+    return _message_text(message)
 
 
 def _extract_input(value):

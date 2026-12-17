@@ -329,4 +329,28 @@ class PowerContextOutcomeView(PowerContextView):
             raise pc.OutcomeError(
                 "The trace or target changed. Preview it again before submitting.", 409
             )
-        return success_response(pc.record(server, data, stored_server_token(target)))
+        # SigNoz can be slow. Recheck access and the destination after reading
+        # the trace without holding database locks across the outbound request.
+        current = require_space_permission(
+            user=request.user,
+            space_id=ctx.space.uuid,
+            permission=TELEMETRY_TRACE_READ_SENSITIVE,
+        )
+        active = get_agent(current.space, agent_id)
+        latest = PowerContextConnection.objects.filter(
+            pk=target.pk, space=current.space
+        ).first()
+        if (
+            active.pk != agent.pk
+            or active.observation_subject_binding.user_id
+            != agent.observation_subject_binding.user_id
+            or not latest
+            or latest.revision != target.revision
+            or latest.url != target.url
+            or latest.token_ciphertext != target.token_ciphertext
+            or latest.agent_scopes.get(str(agent.uuid)) != scope
+        ):
+            raise pc.OutcomeError(
+                "The trace or target changed. Preview it again before submitting.", 409
+            )
+        return success_response(pc.record(server, data, stored_server_token(latest)))

@@ -104,6 +104,121 @@ class OutcomeTests(TestCase):
         )
         remote.assert_not_called()
 
+    @patch("apps.core.services.powercontext_outcomes.server_request")
+    @patch("apps.core.services.powercontext_outcomes.NativeLangfuseService.traces")
+    def test_recheck_before_dispatch(self, traces, remote):
+        remote.return_value = {"scope_id": "scope-qa"}
+        self.assertEqual(self.bind().status_code, 200)
+        remote.reset_mock()
+        traces.return_value = self.detail
+        data = self.client.post(self.action + "/preview", {}, format="json").data[
+            "data"
+        ]
+        target = PowerContextConnection.objects.get()
+        remote.return_value = {
+            "kind": "task-outcome",
+            "position": 1,
+            "source": {"source_id": data["source_id"]},
+        }
+        for change, expected in (
+            ({"agent_scopes": {self.agent.uuid: {"id": "other"}}}, 409),
+            ({"url": "https://other.example.test"}, 409),
+            ({"token_ciphertext": "rotated"}, 409),
+            ({"revision": target.revision + 1}, 409),
+            (None, 403),
+        ):
+            with self.subTest(change=change):
+
+                def during_read(*args, change=change):
+                    if change:
+                        PowerContextConnection.objects.filter(pk=target.pk).update(
+                            **change
+                        )
+                    else:
+                        SpaceMember.objects.filter(pk=self.member.pk).update(role=3)
+                    return self.detail
+
+                traces.side_effect = during_read
+                response = self.client.post(
+                    self.action + "/submit",
+                    {"source_id": data["source_id"]},
+                    format="json",
+                )
+                target.save()
+                self.assertEqual(response.status_code, expected)
+                remote.assert_not_called()
+
+    @patch("apps.core.services.powercontext_outcomes.NativeLangfuseService.traces")
+    def test_source_id_uses_scope_id_independent_of_binding_method(self, traces):
+        traces.return_value = self.detail
+        target = PowerContextConnection.objects.create(space=self.space, url=self.url)
+
+        def source(scope):
+            return pc.preview(self.space, self.agent, self.trace, target, scope)[
+                "source_id"
+            ]
+
+        auto = source({"id": "one", "automatic": True})
+        self.assertEqual(auto, source({"id": "one"}))
+        self.assertNotEqual(auto, source({"id": "two", "automatic": True}))
+        self.assertNotEqual(auto, source(None))
+
+    def test_structured_message_parts(self):
+        for role in ("user", "assistant"):
+            messages = [
+                {"role": "system", "parts": [{"type": "text", "content": "private"}]},
+                {
+                    "role": role,
+                    "parts": [
+                        {"type": "text", "content": "Visible"},
+                        {"type": "reasoning", "text": "private"},
+                        {"type": "tool_result", "content": "private"},
+                        {"type": "text", "text": "part"},
+                    ],
+                },
+            ]
+            for value in (
+                messages,
+                json.dumps(messages),
+                {"messages": messages},
+                messages[-1],
+            ):
+                self.assertEqual(pc.visible_text(value, role), "Visible\npart")
+
+    def test_native_input_and_generation_parts_in_outcome(self):
+        self.detail.update(
+            input=json.dumps(
+                [
+                    {
+                        "role": "user",
+                        "parts": [{"type": "text", "content": "Question from OTel"}],
+                    }
+                ]
+            ),
+            output=None,
+        )
+        self.detail["observations"].append(
+            {
+                "id": "model",
+                "type": "GENERATION",
+                "parentObservationId": "root",
+                "output": [
+                    {
+                        "role": "assistant",
+                        "finish_reason": "stop",
+                        "parts": [
+                            {"type": "thinking", "text": "hidden"},
+                            {"type": "text", "content": "Visible final answer"},
+                        ],
+                    }
+                ],
+            }
+        )
+        outcome = pc.render_outcome(self.detail, self.space, self.agent)
+        self.assertEqual(outcome["objective"], "Question from OTel")
+        self.assertEqual(outcome["summary"], "Visible final answer")
+        self.assertNotIn("hidden", str(outcome))
+
     def test_visible_text_after_tool_and_thinking_messages(self):
         messages = [
             {"role": "user", "content": "Earlier question"},
@@ -235,12 +350,17 @@ class OutcomeTests(TestCase):
             unchanged = PowerContextConnection.objects.get()
             for field in ("url", "agent_scopes", "token_ciphertext", "revision"):
                 self.assertEqual(getattr(unchanged, field), getattr(old, field))
-            remote.return_value = {"principal": {"id": "new-service"}}
+            remote.return_value = {
+                "server_id": "new-server",
+                "access_mode": "enforced",
+                "authentication": "authenticated",
+                "principal": {"id": "new-service"},
+            }
             self.assertEqual(
                 self.client.put(path, body, format="json").status_code, 200
             )
             remote.assert_called_with(
-                pc.Server(second, True), "", "GET", "/v1/access/me"
+                pc.Server(second, True), "", "GET", "/v1/connection/identity"
             )
             new = PowerContextConnection.objects.get()
             self.assertEqual(new.url, second)
@@ -414,6 +534,47 @@ class OutcomeTests(TestCase):
                 self.assertEqual((result.data["data"] or {}).get("reason"), reason)
                 self.assertNotIn("Authorization", remote.call_args.kwargs["headers"])
 
+    @patch("apps.core.services.powercontext_outcomes.GuardedHttpClient.request")
+    def test_auth_disabled_requires_explicit_connection_identity(self, request):
+        identity = {
+            "server_id": "test-server",
+            "authentication": "disabled",
+            "access_mode": "disabled",
+            "principal": None,
+        }
+        request.return_value.status_code = 200
+        request.return_value.json.return_value = identity
+        path = self.connection_test.removesuffix("/test")
+        result = self.client.put(
+            path, {"server": self.url, "revision": 0}, format="json"
+        )
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(
+            request.call_args.args, ("GET", self.url + "/v1/connection/identity")
+        )
+        self.assertNotIn("Authorization", request.call_args.kwargs["headers"])
+        for status, body in (
+            (200, identity),
+            (200, {**identity, "server_id": ""}),
+            (200, {**identity, "authentication": "authenticated"}),
+            (200, {**identity, "access_mode": "enforced"}),
+            (200, {**identity, "principal": {"id": "unexpected"}}),
+            (200, {k: v for k, v in identity.items() if k != "principal"}),
+            (401, identity),
+            (403, identity),
+            (503, identity),
+        ):
+            with self.subTest(status=status, body=body):
+                request.return_value.status_code = status
+                request.return_value.json.return_value = body
+                response = self.client.post(
+                    self.connection_test, {"revision": 1}, format="json"
+                )
+                self.assertEqual(
+                    response.status_code,
+                    200 if status == 200 and body == identity else 502,
+                )
+
     def test_tool_errors_and_truncation(self):
         self.detail["observations"].append(
             {
@@ -543,7 +704,9 @@ class OutcomeTests(TestCase):
             )
             unbound = {"source_id": data["source_id"]}
             self.assertEqual(
-                self.client.post(action + "/submit", unbound, format="json").status_code,
+                self.client.post(
+                    action + "/submit", unbound, format="json"
+                ).status_code,
                 409,
             )
             before = list(writes)
@@ -554,9 +717,18 @@ class OutcomeTests(TestCase):
             )
             self.assertEqual(binding.status_code, 200)
             self.assertEqual(writes, before)
-            bound = self.client.post(action + "/preview", {}, format="json").data["data"]
+            bound = self.client.post(action + "/preview", {}, format="json").data[
+                "data"
+            ]
             self.assertEqual(bound["scope"], binding.data["data"]["scope"])
             self.assertEqual(bound["revision"], data["revision"] + 1)
+            self.assertEqual(
+                self.client.post(
+                    action + "/submit", unbound, format="json"
+                ).status_code,
+                409,
+            )
+            self.assertEqual(writes, before)
             confirm = {"source_id": bound["source_id"]}
             result = self.client.post(action + "/submit", confirm, format="json")
             if agent == self.agent:
@@ -569,7 +741,8 @@ class OutcomeTests(TestCase):
             self.assertEqual(
                 new_preview["scope"]["id"], result.data["data"]["scope_id"]
             )
-            self.assertEqual(new_preview["source_id"], data["source_id"])
+            self.assertEqual(new_preview["source_id"], bound["source_id"])
+            self.assertNotEqual(new_preview["source_id"], data["source_id"])
         self.assertEqual(writes[0], writes[1])
         self.assertNotEqual(writes[1][0], writes[2][0])
         self.assertEqual(len(creations), 2)
@@ -601,7 +774,9 @@ class OutcomeTests(TestCase):
         self.assertEqual(target.agent_scopes[self.agent.uuid]["id"], "dedicated")
         for revision in (body["revision"], target.revision):
             self.assertEqual(
-                self.client.post(path, {"revision": revision}, format="json").status_code,
+                self.client.post(
+                    path, {"revision": revision}, format="json"
+                ).status_code,
                 409,
             )
         remote.assert_called_once()

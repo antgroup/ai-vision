@@ -15,6 +15,7 @@ from apps.core.telemetry_import.contracts import (
 )
 from apps.core.telemetry_import.outbound_guard import GuardedHttpClient
 from apps.core.trace_query.langfuse.native import NativeLangfuseService
+from apps.core.trace_query.semantics.primary_agent_io import visible_message_text
 
 
 class OutcomeError(Exception):
@@ -90,7 +91,7 @@ def resolve_server(space_uuid, value, *, status=400):
 def server_request(
     server, token, method, path, *, timeout=(5, 20), params=None, payload=None
 ):
-    checking_identity = path == "/v1/access/me"
+    checking_identity = path in ("/v1/access/me", "/v1/connection/identity")
     # Only the exact, deployment-approved base URL may reach a private address.
     client = GuardedHttpClient(
         allowed_hosts=[server.url] if server.explicitly_allowed else [],
@@ -148,7 +149,24 @@ def server_request(
 
 
 def check_connection(server, token, **request_options):
-    identity = server_request(server, token, "GET", "/v1/access/me", **request_options)
+    # Preserve the authenticated check for Servers predating connection identity.
+    path = "/v1/access/me" if token else "/v1/connection/identity"
+    identity = server_request(server, token, "GET", path, **request_options)
+    if not token:
+        server_id = identity.get("server_id")
+        if not isinstance(server_id, str) or not server_id.strip():
+            raise OutcomeError("PowerContext did not confirm the Server identity", 502)
+        if (
+            identity.get("authentication") == "disabled"
+            and identity.get("access_mode") == "disabled"
+            and "principal" in identity
+            and identity["principal"] is None
+        ):
+            return
+        if identity.get("authentication") != "authenticated" or identity.get(
+            "access_mode"
+        ) not in ("disabled", "enforced"):
+            raise OutcomeError("PowerContext did not confirm the connection", 502)
     principal = identity.get("principal")
     principal_id = principal.get("id") if isinstance(principal, dict) else None
     if not isinstance(principal_id, str) or not principal_id.strip():
@@ -197,6 +215,7 @@ def is_message_envelope(value):
         value.get("role")
         in ("system", "developer", "user", "assistant", "tool", "function")
         or isinstance(value.get("messages"), list)
+        or isinstance(value.get("parts"), list)
         or value.get("type")
         in (
             "text",
@@ -236,7 +255,7 @@ def visible_text(value, role=None):
         if any(isinstance(item, dict) and "role" in item for item in value):
             for item in reversed(value):
                 if isinstance(item, dict) and item.get("role") == role:
-                    content = visible_text(item.get("content"))
+                    content = visible_text(item, role)
                     if content:
                         return content
             return ""
@@ -247,11 +266,14 @@ def visible_text(value, role=None):
             "text",
             "input_text",
             "output_text",
+            "message",
         ):
             return ""
+        if "messages" in value:
+            return visible_text(value["messages"], role)
+        if "content" in value or "parts" in value:
+            return visible_text(visible_message_text(value), role)
         for key in (
-            "messages",
-            "content",
             "text",
             "question" if role == "user" else "answer",
         ):
@@ -350,9 +372,8 @@ def preview(space, agent, trace_id, target, scope):
     if detail.get("id") != trace_id:
         raise OutcomeError("Trace not found for the selected Agent", 404)
     outcome = render_outcome(detail, space, agent)
-    # An automatic destination is already determined by the Space and Agent.
-    # The first preview and every subsequent retry must produce the same Source ID.
-    destination = None if not scope or scope.get("automatic") else scope["id"]
+    # Binding provenance is not part of the exported evidence or destination.
+    destination = scope["id"] if scope else None
     identity = [space.uuid, agent.uuid, trace_id, target.url, destination, outcome]
     digest = hashlib.sha256(
         json.dumps(
