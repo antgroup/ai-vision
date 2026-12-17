@@ -1,0 +1,43 @@
+ai-vision/vfe/src/pages/AgentsPage.tsx
+  s_44442941f48271::t_b3bd7bb4e33f5d 910,934
+  s_44442941f48271::t_6f732789e39b16 558-562,790-797,1265-1266,1583,1636,1638,1675-1676,1678
+ai-vision/vfe/tests/e2e/pilotOnboarding.spec.ts
+  s_44442941f48271::t_b3bd7bb4e33f5d 363-367
+  s_44442941f48271::t_dd5416b82fa5ca 146,709-718
+  s_44442941f48271::t_6f732789e39b16 362,407,620,906-907
+ai-vision/agent-plugins/agents.json
+  s_44442941f48271::t_09fe1abbdb7bac 57,68,77,97,107,117,147,187,207,257,267,277,287,297,307,317
+ai-vision/vfe/src/i18n/locales/en-US.json
+  s_44442941f48271::t_f067c012dd0b81 6986
+ai-vision/vfe/src/i18n/locales/ja-JP.json
+  s_44442941f48271::t_52fbc12a1c989f 6986
+ai-vision/vfe/src/i18n/locales/zh-CN.json
+  s_44442941f48271::t_121f42cdf98259 6973
+ai-vision/vfe/src/pages/onboarding/PilotSetupGuide.tsx
+  s_44442941f48271::t_d32f95a77431a1 435
+ai-vision/vfe/tests/agentIntegrations.test.ts
+  s_44442941f48271::t_7d180d73f7093f 41,50-54,58-59,62,64-65,67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "54a2bc1cb2cbcef0cbeed49d14346cfc17e61692",
+  "prompts": {},
+  "sessions": {
+    "s_44442941f48271": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a281d2-4cb3-7073-a6df-81631582d19e",
+        "model": "auto/gpt-6.3-astra"
+      },
+      "human_author": "laochou.sc <laochou.sc@digital-engine.com>"
+    }
+  },
+  "trace_turns": {
+    "t_517195d2434c17": 9,
+    "t_6f732789e39b16": 8,
+    "t_b3bd7bb4e33f5d": 6,
+    "t_c6228afa1ac985": 9,
+    "t_dd5416b82fa5ca": 1
+  }
+}
