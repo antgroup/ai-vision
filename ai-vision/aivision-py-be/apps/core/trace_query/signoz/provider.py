@@ -31,14 +31,14 @@ from apps.core.services.observation_subject_service import (
 )
 from apps.core.trace_query.config import resolve_configured_agent_product
 from apps.core.trace_query.semantics.observations import (
-    PILOT_CANCELLED_FINISH_REASONS,
-    PILOT_NON_FINAL_FINISH_REASONS,
     _pilot_has_envelope,
+    _value_state,
     io_attribute,
     observation_source,
-    pilot_terminal_finish_reason,
+    project_observation,
     pilot_terminal_text,
     span_resource,
+    trace_output_state,
 )
 from apps.core.trace_query.native_projection import ProjectedNativeDetail, canonical_trace, io_preview
 from apps.core.trace_query.media_visibility import redact_trace_media
@@ -60,59 +60,6 @@ from apps.core.trace_query.types import (
 
 
 logger = logging.getLogger(__name__)
-
-
-_CANCEL_EXCEPTION_TYPES = {
-    "cancellederror", "cancelederror",
-    "cancellationexception", "operationcanceledexception", "taskcanceledexception",
-    "aborterror", "messageabortederror",
-}
-_CANCEL_ERROR_TYPES = _CANCEL_EXCEPTION_TYPES | {"cancelled", "canceled", "aborted"}
-_LEGACY_CANCEL_MESSAGES = {
-    "cancelled", "cancelled by user",
-    "request cancelled", "request cancelled by user", "request was cancelled",
-    "operation cancelled", "operation cancelled by user", "operation was cancelled",
-    "turn cancelled", "turn cancelled by user", "turn aborted or cancelled",
-}
-
-
-def _value_state(value):
-    return "unknown" if value is None else "empty" if value in ("", [], {}) else "available"
-
-
-def _output_state(value, observation):
-    if observation is None:
-        return _value_state(value)
-
-    finish_reason = pilot_terminal_finish_reason(
-        observation["attributes"].get("gen_ai.output.messages")
-    )
-    if finish_reason in PILOT_CANCELLED_FINISH_REASONS:
-        return "cancelled"
-    if finish_reason in PILOT_NON_FINAL_FINISH_REASONS:
-        return "unknown"
-
-    status = observation["otelStatus"]
-    if value is None and str(status.get("code", "")).strip().upper() not in {"1", "OK", "STATUS_CODE_OK"}:
-        error_type = observation["attributes"].get("error.type")
-        if isinstance(error_type, str) and error_type.strip():
-            # OTel error.type may contain a qualified exception name.
-            cancelled = error_type.strip().rsplit(".", 1)[-1].casefold() in _CANCEL_ERROR_TYPES
-        else:
-            # Relay can report just the class, and Langfuse streaming can append
-            # its message. Check the exact leading class without reading the message as evidence.
-            message = str(status.get("message", "")).strip().casefold()
-            exception, separator, detail = message.partition(":")
-            legacy_message = " ".join(message.rstrip(".").split())
-            cancelled = (
-                (bool(separator) and exception in _CANCEL_EXCEPTION_TYPES and (not detail or detail.startswith(" ")))
-                or legacy_message in _CANCEL_ERROR_TYPES
-                or legacy_message.replace("canceled", "cancelled") in _LEGACY_CANCEL_MESSAGES
-            )
-        if cancelled:
-            return "cancelled"
-
-    return "unfinished" if not observation["endTime"] else _value_state(value)
 
 
 def _detail_user_id(value):
@@ -184,6 +131,7 @@ def _reconciled_pilot_tool_status(outline_span, span):
 
 
 _PREVIEW_BATCH_LIMIT = 24
+_PREVIEW_TEXT_LIMIT = 16384
 
 
 def _pilot_direct_agent_span(span):
@@ -395,22 +343,90 @@ def _preview_evidence(span):
             projected["previewSkill"] = skill
     elif attributes.get("gen_ai.span.kind") == "ENTRY":
         reply = _preview_reply(_preview_messages(attributes.get("gen_ai.output.messages")))
-        if reply and len(json.dumps(reply)) <= 16384:
+        if reply and len(json.dumps(reply)) <= _PREVIEW_TEXT_LIMIT:
             fields["gen_ai.output.messages"] = [{"role": "assistant", "content": reply}]
         if messages := _preview_messages(attributes.get("gen_ai.input.messages")):
             users = [
                 {key: message[key] for key in ("role", "content", "parts") if key in message}
                 for message in messages if isinstance(message, dict) and message.get("role") == "user"
             ]
-            if users and len(json.dumps(users)) <= 16384:
+            if users and len(json.dumps(users)) <= _PREVIEW_TEXT_LIMIT:
                 fields["gen_ai.input.messages"] = users
     elif _pilot_direct_agent_span(span):
         # The bounded fallback to the unique direct agent. Its terminal reply
         # stays absent when the ENTRY itself recorded one, so it never wins.
         reply = _preview_reply(_preview_messages(attributes.get("gen_ai.output.messages")))
-        if reply and len(json.dumps(reply)) <= 16384:
+        if reply and len(json.dumps(reply)) <= _PREVIEW_TEXT_LIMIT:
             fields["gen_ai.output.messages"] = [{"role": "assistant", "content": reply}]
     return projected
+
+
+def _preview_output_semantics(spans):
+    """Carry the confirmed Pilot terminal reply into outline preview evidence."""
+    entries = [
+        span for span in spans
+        if not span.get("contentUnavailableReason")
+        and observation_source(span)[1].get("gen_ai.span.kind") == "ENTRY"
+    ]
+    if len(entries) != 1:
+        return None
+    root_span = entries[0]
+    root_resource = span_resource(root_span)
+    if (
+        root_span.get("name") != "enter_ai_application_system"
+        or root_resource.get("service.namespace") != "loongsuite-pilot"
+    ):
+        return None
+    if any("langfuse.trace.output" in observation_source(span)[1] for span in spans):
+        return None
+    try:
+        root = project_observation(root_span, project_id="")
+    except ValueError:
+        return None
+    text = pilot_terminal_text(root["output"], "assistant")
+    source = root
+    if text is not None and len(json.dumps(text)) > _PREVIEW_TEXT_LIMIT:
+        return None
+    if text is None and _pilot_has_envelope(root["output"]):
+        return {
+            "output": None,
+            "outputState": trace_output_state(None, root),
+            "ioSources": {"output": None},
+        }
+    if text is None and trace_output_state(None, root) == "cancelled":
+        return {
+            "output": None,
+            "outputState": "cancelled",
+            "ioSources": {"output": None},
+        }
+    if text is None:
+        agents = []
+        for span in spans:
+            if (
+                span.get("contentUnavailableReason")
+                or span.get("parent_span_id") != root["id"]
+            ):
+                continue
+            _, attributes = observation_source(span)
+            if _pilot_direct_agent_span({**span, "attributes": attributes}):
+                agents.append(span)
+        if len(agents) != 1:
+            return None
+        try:
+            agent = project_observation(agents[0], project_id="")
+        except ValueError:
+            return None
+        text = pilot_terminal_text(agent["output"], "assistant")
+        if text is None or len(json.dumps(text)) > _PREVIEW_TEXT_LIMIT:
+            return None
+        source = agent
+    return {
+        "output": text,
+        "outputState": trace_output_state(text, root),
+        "ioSources": {
+            "output": {"spanId": source["id"], "rule": "pilot_assistant_message"},
+        },
+    }
 
 
 class _SigNozClient:
@@ -1151,7 +1167,7 @@ class SignozTraceProvider:
                 "rootObservationId", "rootSelectionReason", "missingParentIds")}
             # A complete outline proves span membership, but omits output and
             # error.type. Its status text alone cannot establish cancellation.
-            result["semantics"]["outputState"] = "unknown" if is_outline else _output_state(canonical["output"], root)
+            result["semantics"]["outputState"] = "unknown" if is_outline else trace_output_state(canonical["output"], root)
             result["semantics"]["userId"] = _detail_user_id(canonical["userId"])
             result["semantics"]["ioSources"] = canonical.get("ioSources")
             result["sessionId"] = canonical["sessionId"]
@@ -1363,7 +1379,7 @@ class SignozTraceProvider:
         return {"id": identifier, "input": text(input_value), "output": text(output_value),
                 "inputValue": input_value, "outputValue": output_value,
                 "inputSource": input_source, "outputSource": output_source,
-                "inputState": _value_state(input_value), "outputState": _output_state(output_value, root)}
+                "inputState": _value_state(input_value), "outputState": trace_output_state(output_value, root)}
 
     def _projected_traces(self, query, trace_ids, *, parallel=True):
         """Project distinct traces in request order with one frozen price book."""
@@ -1720,10 +1736,13 @@ class SignozTraceProvider:
                 if len({span["span_id"] for span in spans}) != len(spans):
                     raise TraceQueryServiceError("Duplicate projected span IDs", 3035)
                 if projection == "preview_evidence":
-                    return {"view": projection, "spans": [
+                    response = {"view": projection, "spans": [
                         span if span.get("contentUnavailableReason") else _preview_evidence(span)
                         for span in spans
                     ]}
+                    if semantics := _preview_output_semantics(spans):
+                        response["semantics"] = semantics
+                    return response
                 from apps.core.trace_query.semantics.skill_recognition import project_skill_relation
 
                 return {"spans": [

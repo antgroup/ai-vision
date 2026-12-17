@@ -67,6 +67,30 @@ class NativeEnvironmentTests(unittest.TestCase):
         del agent["attributes"]["gen_ai.output.messages"]
         self.assertIsNone(project_native_trace(detail, project_id="space")["output"])
 
+    def test_cancelled_pilot_entry_does_not_promote_direct_agent_answer(self):
+        detail = environment_trace(resource={"service.namespace": "loongsuite-pilot"})
+        root = detail["spans"][0]
+        root["name"] = "enter_ai_application_system"
+        root["attributes"] = {"gen_ai.span.kind": "ENTRY"}
+        root["status"] = {"code": 2, "message": "request cancelled"}
+        detail["spans"].append({
+            **root,
+            "name": "invoke_agent Codex",
+            "span_id": "agent",
+            "parent_span_id": "root",
+            "status": {"code": "OK"},
+            "attributes": {
+                "gen_ai.span.kind": "AGENT",
+                "gen_ai.output.messages": [{
+                    "role": "assistant",
+                    "parts": [{"type": "text", "content": "child answer"}],
+                }],
+            },
+        })
+        trace = project_native_trace(detail, project_id="space")
+        self.assertIsNone(trace["output"])
+        self.assertIsNone(trace["ioSources"]["output"])
+
     def test_list_detail_shortcut_filter_and_facets_share_root_environment(self):
         cases = [
             ({"langfuse.environment": "local"}, {}, "local", "attributes.langfuse.environment"),

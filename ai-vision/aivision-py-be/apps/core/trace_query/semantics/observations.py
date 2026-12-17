@@ -466,6 +466,18 @@ PILOT_NON_FINAL_FINISH_REASONS = {
     "tool_use",
     *PILOT_CANCELLED_FINISH_REASONS,
 }
+_CANCEL_EXCEPTION_TYPES = {
+    "cancellederror", "cancelederror",
+    "cancellationexception", "operationcanceledexception", "taskcanceledexception",
+    "aborterror", "messageabortederror",
+}
+_CANCEL_ERROR_TYPES = _CANCEL_EXCEPTION_TYPES | {"cancelled", "canceled", "aborted"}
+_LEGACY_CANCEL_MESSAGES = {
+    "cancelled", "cancelled by user",
+    "request cancelled", "request cancelled by user", "request was cancelled",
+    "operation cancelled", "operation cancelled by user", "operation was cancelled",
+    "turn cancelled", "turn cancelled by user", "turn aborted or cancelled",
+}
 
 
 def pilot_terminal_finish_reason(messages):
@@ -479,6 +491,45 @@ def pilot_terminal_finish_reason(messages):
         if isinstance(finish, str) and finish.strip():
             return finish.strip().casefold()
     return None
+
+
+def _value_state(value):
+    return "unknown" if value is None else "empty" if value in ("", [], {}) else "available"
+
+
+def trace_output_state(value, observation):
+    if observation is None:
+        return _value_state(value)
+
+    finish_reason = pilot_terminal_finish_reason(
+        observation["attributes"].get("gen_ai.output.messages")
+    )
+    if finish_reason in PILOT_CANCELLED_FINISH_REASONS:
+        return "cancelled"
+    if finish_reason in PILOT_NON_FINAL_FINISH_REASONS:
+        return "unknown"
+
+    status = observation["otelStatus"]
+    if value is None and str(status.get("code", "")).strip().upper() not in {"1", "OK", "STATUS_CODE_OK"}:
+        error_type = observation["attributes"].get("error.type")
+        if isinstance(error_type, str) and error_type.strip():
+            # OTel error.type may contain a qualified exception name.
+            cancelled = error_type.strip().rsplit(".", 1)[-1].casefold() in _CANCEL_ERROR_TYPES
+        else:
+            # Relay can report just the class, and Langfuse streaming can append
+            # its message. Check the exact leading class without reading the message as evidence.
+            message = str(status.get("message", "")).strip().casefold()
+            exception, separator, detail = message.partition(":")
+            legacy_message = " ".join(message.rstrip(".").split())
+            cancelled = (
+                (bool(separator) and exception in _CANCEL_EXCEPTION_TYPES and (not detail or detail.startswith(" ")))
+                or legacy_message in _CANCEL_ERROR_TYPES
+                or legacy_message.replace("canceled", "cancelled") in _LEGACY_CANCEL_MESSAGES
+            )
+        if cancelled:
+            return "cancelled"
+
+    return "unfinished" if not observation["endTime"] else _value_state(value)
 
 
 def _pilot_text_parts(parts):
@@ -625,6 +676,11 @@ def _pilot_turn_io(trace):
             # only an intermediate, cancelled or reasoning message.
             trace[field] = None
             trace.setdefault("ioSources", {})[field] = None
+            continue
+        if text is None and field == "output" and trace_output_state(None, root) == "cancelled":
+            # A cancelled ENTRY must not promote a child agent's answer.
+            trace["output"] = None
+            trace.setdefault("ioSources", {})["output"] = None
             continue
         if text is None and len(agents) == 1:
             source = agents[0]

@@ -337,6 +337,10 @@ export interface NativeSpanBatchParams {
 export interface NativeSpanBatchResponse {
   view?: "preview_evidence"
   spans: OTelSpan[]
+  semantics?: Pick<
+    NonNullable<NativeTraceDetailResponse["semantics"]>,
+    "output" | "outputState" | "ioSources"
+  >
 }
 
 export function fetchNativeSpanBatch(

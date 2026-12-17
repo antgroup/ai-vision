@@ -98,6 +98,7 @@ import {
   fetchNativeTraceDetail,
   fetchNativeTraceList,
   type NativeSpanBatchParams,
+  type NativeSpanBatchResponse,
   type NativeTraceSourceSystem,
 } from "./api"
 import { SpanTree } from "./SpanTree"
@@ -420,10 +421,18 @@ async function fetchSpanBatchWithinBudget(
   traceId: string,
   params: NativeSpanBatchParams,
   signal?: AbortSignal
-): Promise<{ spans: OTelSpan[]; unavailable: Set<string> }> {
+): Promise<{
+  spans: OTelSpan[]
+  unavailable: Set<string>
+  semantics?: NativeSpanBatchResponse["semantics"]
+}> {
   const load = async (
     ids: string[]
-  ): Promise<{ spans: OTelSpan[]; unavailable: Set<string> }> => {
+  ): Promise<{
+    spans: OTelSpan[]
+    unavailable: Set<string>
+    semantics?: NativeSpanBatchResponse["semantics"]
+  }> => {
     try {
       const response = await fetchNativeSpanBatch(
         spaceId,
@@ -434,6 +443,7 @@ async function fetchSpanBatchWithinBudget(
       return {
         spans: response.data?.spans ?? [],
         unavailable: new Set<string>(),
+        semantics: response.data?.semantics,
       }
     } catch (error) {
       if (!isOversizedResponse(error)) throw error
@@ -446,10 +456,47 @@ async function fetchSpanBatchWithinBudget(
       return {
         spans: [...left.spans, ...right.spans],
         unavailable: new Set([...left.unavailable, ...right.unavailable]),
+        semantics: left.semantics ?? right.semantics,
       }
     }
   }
   return load(params.spanIds)
+}
+
+function validPreviewEvidenceSemantics(
+  value: NativeSpanBatchResponse["semantics"],
+  loadedIds: ReadonlySet<string>
+): NativeSpanBatchResponse["semantics"] | null {
+  if (!value) return null
+  if (value.output !== null && typeof value.output !== "string") return null
+  if (
+    !["available", "empty", "unknown", "unfinished", "cancelled"].includes(
+      value.outputState
+    )
+  )
+    return null
+  const outputSource = value.ioSources?.output
+  if (
+    outputSource !== null &&
+    outputSource !== undefined &&
+    (typeof outputSource !== "object" ||
+      typeof outputSource.spanId !== "string" ||
+      !outputSource.spanId.trim() ||
+      typeof outputSource.rule !== "string" ||
+      !outputSource.rule.trim() ||
+      !loadedIds.has(outputSource.spanId))
+  )
+    return null
+  if (
+    (value.output !== null && !outputSource) ||
+    (value.output === null && outputSource)
+  )
+    return null
+  return {
+    output: value.output,
+    outputState: value.outputState,
+    ioSources: { output: outputSource ?? null },
+  }
 }
 
 function withPreviewEvidence(
@@ -459,7 +506,12 @@ function withPreviewEvidence(
   {
     raw = false,
     unavailable = new Set<string>(),
-  }: { raw?: boolean; unavailable?: Set<string> } = {}
+    semantics,
+  }: {
+    raw?: boolean
+    unavailable?: Set<string>
+    semantics?: NativeSpanBatchResponse["semantics"]
+  } = {}
 ): NativeTraceDetailResponse | null {
   if (!Array.isArray(evidence)) return null
   const byId = new Map(evidence.map((span) => [span.span_id, span]))
@@ -480,8 +532,33 @@ function withPreviewEvidence(
     )
       return null
   }
+  const loadedIds = new Set(
+    ids.filter(
+      (id) =>
+        !unavailable.has(id) &&
+        byId.has(id) &&
+        !byId.get(id)?.contentUnavailableReason
+    )
+  )
+  const confirmedSemantics =
+    !raw && outline.semantics
+      ? validPreviewEvidenceSemantics(semantics, loadedIds)
+      : null
+  const nextSemantics =
+    confirmedSemantics && outline.semantics
+      ? {
+          ...outline.semantics,
+          output: confirmedSemantics.output,
+          outputState: confirmedSemantics.outputState,
+          ioSources: {
+            ...(outline.semantics.ioSources ?? {}),
+            output: confirmedSemantics.ioSources?.output ?? null,
+          },
+        }
+      : outline.semantics
   return {
     ...outline,
+    semantics: nextSemantics,
     spans: outline.spans.map((span) => {
       const item = byId.get(span.span_id)
       if (
@@ -988,6 +1065,7 @@ export function NativeTraceDetail({
         )
         return withPreviewEvidence(outlineDetail, evidenceIds, result.spans, {
           unavailable: result.unavailable,
+          semantics: result.semantics,
         })
       }
       const response = await fetchNativeTraceDetail(spaceId, traceId!, {
@@ -3458,6 +3536,11 @@ function TracePreview({
     outline,
   })
 
+  const confirmedOutlineOutput = Boolean(
+    outline &&
+      semantics?.ioSources &&
+      Object.hasOwn(semantics.ioSources, "output")
+  )
   let inputData =
     semantics && contentMode !== "raw"
       ? semantics.input
@@ -3466,8 +3549,10 @@ function TracePreview({
         : (parseJsonString(attrs["gen_ai.input.messages"]) ??
           parseJsonString(attrs["langfuse.observation.input"]))
   let outputData =
-    semantics && contentMode !== "raw" && !outline
-      ? semantics.output
+    semantics && contentMode !== "raw"
+      ? outline && !confirmedOutlineOutput
+        ? spanIO(attrs, "output")?.value
+        : semantics.output
       : spanIO(attrs, "output", { preserveValue: contentMode === "raw" })?.value
 
   // Trace-level canonical output can come from a different observation. Link
@@ -3484,30 +3569,9 @@ function TracePreview({
     contentMode !== "raw" && semantics
       ? resolveNativeOutputSourceSpanId({ spans, rootSpan, semantics })
       : rootOutputSourceSpanId
-  const missingCanonicalOutput =
-    contentMode !== "raw" &&
-    recordedOutput === undefined &&
-    (outputData === undefined || outputData === null) &&
-    (!semantics || !["available", "empty"].includes(semantics.outputState))
-  if (outline && missingCanonicalOutput) {
-    const directAgents = spans.filter(
-      (span) =>
-        span.parent_span_id === rootSpan.span_id &&
-        span.attributes?.["agentic.tool.type"] !== "subagent" &&
-        !Object.keys(span.attributes ?? {}).some((key) =>
-          key.startsWith("agentic.subagent.")
-        ) &&
-        (span.attributes?.["gen_ai.span.kind"] === "AGENT" ||
-          span.attributes?.["gen_ai.span.kind"] === "CHAIN" ||
-          span.attributes?.["gen_ai.operation.name"] === "invoke_agent" ||
-          span.name?.startsWith("invoke_agent ")) &&
-        spanIO(span.attributes ?? {}, "output") !== undefined
-    )
-    if (directAgents.length === 1) {
-      outputData = spanIO(directAgents[0].attributes ?? {}, "output")?.value
-      outputSourceSpanId = directAgents[0].span_id
-    }
-  }
+  const hasOutlineOutput = confirmedOutlineOutput
+    ? outputData !== null && outputData !== undefined
+    : recordedOutput !== undefined
   if (!semantics && contentMode !== "raw") {
     inputData ??= null
     const nonRootSpans = spans.filter(
@@ -3580,7 +3644,7 @@ function TracePreview({
       </TraceEnhancedContent>
       {contentMode === "enhanced" && onViewProcess ? (
         <>
-          {(!outline || recordedOutput !== undefined) && (
+          {(!outline || hasOutlineOutput) && (
             <TraceOverviewValue
               value={
                 outputData === null &&
@@ -3615,7 +3679,7 @@ function TracePreview({
             </Button>
           </div>
         </>
-      ) : outline && !recordedOutput ? null : (
+      ) : outline && !hasOutlineOutput ? null : (
         <IOSection
           title={t("nativeSpanUsage.output")}
           data={

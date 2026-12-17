@@ -999,6 +999,125 @@ class SigNozTraceProviderTests(SimpleTestCase):
         client.post.assert_not_called()
 
     @patch.object(SignozTraceProvider, "_context")
+    def test_outline_preview_evidence_carries_confirmed_direct_agent_semantics(
+        self, context
+    ):
+        client = Mock()
+        context.return_value = client, self.config
+        base = {
+            "trace_id": "trace-1",
+            "start_time_unix_nano": "1000000000",
+            "end_time_unix_nano": "2000000000",
+            "source_row_revision": "revision",
+            "resource": {
+                "aivision.space.id": "space-1",
+                "aivision.agent.id": "agent-1",
+                "service.namespace": "loongsuite-pilot",
+            },
+        }
+
+        def spans(root_attributes=None, root_status=None, agent_answer="direct answer"):
+            root = {
+                **base,
+                "span_id": "entry",
+                "parent_span_id": "",
+                "name": "enter_ai_application_system",
+                "attributes": {
+                    "gen_ai.span.kind": "ENTRY",
+                    "gen_ai.input.messages": [{"role": "user", "content": "question"}],
+                    **(root_attributes or {}),
+                },
+            }
+            if root_status is not None:
+                root["status"] = root_status
+            agent = {
+                **base,
+                "span_id": "agent",
+                "parent_span_id": "entry",
+                "name": "invoke_agent Codex",
+                "attributes": {
+                    "gen_ai.span.kind": "AGENT",
+                    "gen_ai.output.messages": [{
+                        "role": "assistant",
+                        "content": agent_answer,
+                    }],
+                },
+            }
+            return root, agent
+
+        params = {
+            "from": 1000, "to": 2000, "agent_uuid": "agent-1",
+            "lookup": "direct", "view": "preview_evidence",
+        }
+        cases = (
+            (
+                spans(),
+                {
+                    "output": "direct answer",
+                    "outputState": "available",
+                    "ioSources": {
+                        "output": {"spanId": "agent", "rule": "pilot_assistant_message"},
+                    },
+                },
+            ),
+            (
+                spans(
+                    root_attributes={
+                        "gen_ai.output.messages": [{
+                            "role": "assistant", "content": "root answer",
+                        }],
+                    },
+                ),
+                {
+                    "output": "root answer",
+                    "outputState": "available",
+                    "ioSources": {
+                        "output": {"spanId": "entry", "rule": "pilot_assistant_message"},
+                    },
+                },
+            ),
+            (
+                spans(root_status={"code": 2, "message": "request cancelled"}),
+                {"output": None, "outputState": "cancelled", "ioSources": {"output": None}},
+            ),
+            (
+                spans(root_attributes={
+                    "gen_ai.output.messages": [{
+                        "role": "assistant",
+                        "parts": [{"type": "reasoning", "content": "private"}],
+                        "finish_reason": "cancelled",
+                    }],
+                }),
+                {"output": None, "outputState": "cancelled", "ioSources": {"output": None}},
+            ),
+        )
+        for returned, expected in cases:
+            with self.subTest(expected=expected):
+                client.post.return_value = {"spans": list(returned)}
+                query = SpanBatchQuery(
+                    self.space, self.user, params, "trace-1", ["entry", "agent"],
+                )
+                response = self.provider.get_span_batch(query)
+                self.assertEqual(response["view"], "preview_evidence")
+                self.assertEqual(response["semantics"], expected)
+                self.assertNotIn("private", json.dumps(response))
+
+        root, agent = spans()
+        client.post.return_value = {
+            "spans": [
+                root,
+                agent,
+                {**agent, "span_id": "agent-2"},
+            ],
+        }
+        query = SpanBatchQuery(
+            self.space, self.user, params, "trace-1",
+            ["entry", "agent", "agent-2"],
+        )
+        response = self.provider.get_span_batch(query)
+        self.assertNotIn("semantics", response)
+
+    @patch.object(SignozTraceProvider, "_context")
     def test_skill_relation_batch_is_scoped_and_returns_only_file_evidence(self, context):
         client = Mock()
         context.return_value = client, self.config

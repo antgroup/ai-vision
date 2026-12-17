@@ -174,6 +174,29 @@ class NativeTracePreviewTests(SimpleTestCase):
         self.assertEqual(len(ids), 24)
         self.assertTrue({"tool-26", "tool-27", "tool-28"}.issubset(ids))
 
+    def test_preview_evidence_selects_unique_direct_agent_reply(self):
+        from apps.core.trace_query.signoz.provider import _preview_evidence_ids
+
+        entry = {
+            "trace_id": "trace-1", "span_id": "entry",
+            "source_row_revision": "entry",
+            "attributes": {"gen_ai.span.kind": "ENTRY"},
+        }
+        agent = {
+            "trace_id": "trace-1", "span_id": "agent", "parent_span_id": "entry",
+            "source_row_revision": "agent", "name": "invoke_agent Codex",
+            "attributes": {"gen_ai.span.kind": "AGENT"},
+        }
+        self.assertEqual(_preview_evidence_ids([entry, agent]), ["entry", "agent"])
+        self.assertEqual(
+            _preview_evidence_ids([entry, agent, {**agent, "span_id": "other"}]),
+            ["entry"],
+        )
+        entry["attributes"]["gen_ai.output.messages"] = [
+            {"role": "assistant", "content": "root answer"},
+        ]
+        self.assertEqual(_preview_evidence_ids([entry, agent]), ["entry"])
+
     def test_preview_skill_accepts_compound_reads_and_exec_failures(self):
         from apps.core.trace_query.signoz.provider import _preview_evidence
 
