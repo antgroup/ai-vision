@@ -6965,11 +6965,6 @@
     "existingMethod": "原有接入方式",
     "previewCaption": "试用接入",
     "connectedCredentialLocked": "此 Agent 已接入。请在「我的 Agent 频道 → 接入详情」查看并复制新配置，无需移除 Agent。",
-    "collectionLimits": {
-      "codeBuddy": "macOS 实验性接入。Token、Craft 文本和工具调用取决于本地记录。",
-      "doubao": "实验性接入。请在豆包 App 的工作模式中发起任务；普通聊天不在此接入说明的支持范围内。",
-      "doubaoWork": "实验性接入，仅支持正式版客户端。可采集客户端轮次和本地工具；不采集 Token、完整对话正文或模型工具调用。"
-    },
     "windowsFirstRun": "运行一次测试任务，在当前项目中查找新轨迹，或用下方的 Trace ID 确认上报。",
     "inline": {
       "platformHelp": "请在实际运行 {{name}} 的机器上操作。",
@@ -6994,12 +6989,7 @@
     "environments": {
       "macos": "macOS",
       "linux": "Linux",
-      "windows": "原生 Windows",
-      "wsl2": "WSL2"
-    },
-    "pending": {
-      "windows": "原生 Windows 尚未验证。Windows 桌面应用不跑在 WSL2 里。如果有原有接入方式，请先用原有方式。",
-      "wsl2": "WSL2 尚未验证。Pilot 需要装在 Agent 所在的 Linux 发行版里，并用同一个 Linux 用户运行。如果有原有接入方式，请先用原有方式。"
+      "windows": "原生 Windows"
     },
     "freshInstall": "这是全新安装。这个环境没有其他 Pilot 在采集，这个应用原有的采集也已关闭。",
     "leaveExisting": "如果已经装了 Pilot，或者不确定它在上报什么，请保留现有设置。直接增加上报目标可能把其他应用的数据也发过去。请先用原有接入方式。",

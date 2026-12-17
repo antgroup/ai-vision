@@ -47,7 +47,7 @@ export function detectCodexPilotPlatform(
     : environment
 }
 
-export type PilotEnvironment = "macos" | "linux" | "windows" | "wsl2"
+export type PilotEnvironment = "macos" | "linux" | "windows"
 
 export function pilotTraceEndpoint(deploymentUrl: string, allowHttp = false) {
   let url: URL

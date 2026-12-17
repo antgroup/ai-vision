@@ -6978,11 +6978,6 @@
     "existingMethod": "Existing setup",
     "previewCaption": "Preview setup",
     "connectedCredentialLocked": "This Agent is connected. Open Connection details in My Agent Channels to copy the updated configuration without removing the Agent.",
-    "collectionLimits": {
-      "codeBuddy": "Experimental on macOS. Token usage, Craft text, and tool calls depend on local records.",
-      "doubao": "Experimental. Start a task in the Doubao app's work mode. Regular chat is outside the scope of this guide.",
-      "doubaoWork": "Experimental and limited to the production client. Collects client turns and local tool activity. Tokens, full conversation text, and model tool calls are unavailable."
-    },
     "windowsFirstRun": "Run a test task and look for its trace in this project, or verify its Trace ID below.",
     "inline": {
       "platformHelp": "Follow these steps on the machine that runs {{name}}.",
@@ -7007,12 +7002,7 @@
     "environments": {
       "macos": "macOS",
       "linux": "Linux",
-      "windows": "Native Windows",
-      "wsl2": "WSL2"
-    },
-    "pending": {
-      "windows": "Native Windows is not verified yet. Windows desktop apps run outside WSL2. Use the existing setup where available.",
-      "wsl2": "WSL2 is not verified yet. Pilot must run in the same Linux distribution and under the same Linux user as the agent. Use the existing setup where available."
+      "windows": "Native Windows"
     },
     "freshInstall": "This is a fresh Pilot install. No existing Pilot instance collects from this environment, and the existing collector for this app is off.",
     "leaveExisting": "If Pilot is already installed or you are not sure what it sends, leave its settings alone. Adding a destination can send other apps’ traces there too. Use the existing setup instead.",

@@ -24,13 +24,6 @@ import {
   useProjectOnboardingCredential,
 } from "./useOnboarding"
 
-const pilotCollectionLimits: Partial<Record<string, string>> = {
-  CodeBuddyIDE: "codeBuddy",
-  CodeBuddyIDEIntl: "codeBuddy",
-  Doubao: "doubao",
-  DoubaoWork: "doubaoWork",
-}
-
 type ClientCheck = "desktop" | "ide" | "cli" | "jetbrains"
 const agentCliCommands: Partial<Record<string, string>> = {
   AntigravityCLI: "agy",
@@ -494,7 +487,6 @@ export function InlinePilotSetupGuide({
   const platformLabelId = useId()
   const [selectedClient, setSelectedClient] = useState<ClientCheck>()
   const codex = props.product === "Codex"
-  const collectionLimit = pilotCollectionLimits[props.product]
   const mac = supportedPlatforms.includes("macos")
   const linux = supportedPlatforms.includes("linux")
   const unixLabel = mac && linux ? "macOS/Linux" : mac ? "macOS" : "Linux"
@@ -549,11 +541,6 @@ export function InlinePilotSetupGuide({
               { name: agentName }
             )}
           </p>
-          {collectionLimit && (
-            <p className="text-xs text-muted-foreground">
-              {t(`pilotOnboarding.collectionLimits.${collectionLimit}`)}
-            </p>
-          )}
         </div>
         {platformOptions.map((value) => {
           const windows = value === "windows"

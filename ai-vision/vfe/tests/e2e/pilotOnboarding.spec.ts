@@ -183,6 +183,18 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
             platforms: ["macos", "windows"],
           },
           {
+            product: "CodeBuddyIDE",
+            name: "CodeBuddy IDE",
+            plugin: "codebuddy-ide",
+            platforms: ["macos"],
+          },
+          {
+            product: "CodeBuddyIDEIntl",
+            name: "CodeBuddy IDE International",
+            plugin: "codebuddy-ide-intl",
+            platforms: ["macos"],
+          },
+          {
             product: "Doubao",
             name: "Doubao App",
             plugin: "doubao",
@@ -775,11 +787,19 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   const variants = guide.getByRole("group", {
     name: text("pilotOnboarding.chooseIntegration"),
   })
+  await card("CodeBuddy IDE").getByRole("button").click()
+  for (const name of ["CodeBuddy IDE", "CodeBuddy IDE International"]) {
+    await variants.getByRole("button", { name, exact: true }).click()
+    await expect(guide).toContainText(
+      text("pilotOnboarding.installSelection.codeBuddy")
+    )
+    await expect(guide).not.toContainText("Craft text")
+  }
+  await page.keyboard.press("Escape")
   await expect(card("Doubao Work")).toHaveCount(0)
   await card("Doubao").getByRole("button").click()
-  await expect(guide).toContainText(
-    text("pilotOnboarding.collectionLimits.doubao")
-  )
+  await expect(guide).toBeVisible()
+  await expect(guide).not.toContainText("Regular chat is outside")
   await expect(
     guide.getByRole("link", { name: /open-source LoongSuite Pilot/ })
   ).toHaveCount(0)
@@ -795,6 +815,7 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     .getByRole("button", { name: "Doubao Work", exact: true })
     .click()
   await expect(guide).toContainText("agents.doubao-work.enabled")
+  await expect(guide).not.toContainText("limited to the production client")
   await page.keyboard.press("Escape")
   for (const { family, cliName, desktop, desktopKey } of [
     {

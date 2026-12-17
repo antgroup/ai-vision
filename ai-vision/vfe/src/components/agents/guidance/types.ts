@@ -42,7 +42,7 @@ export interface ConfigGuideV2 {
   preview?: boolean
   pilot?: {
     agent_id: string
-    platforms: ("macos" | "linux" | "windows" | "wsl2")[]
+    platforms: ("macos" | "linux" | "windows")[]
     cli_command?: string
   }
   plugin_key?: string
