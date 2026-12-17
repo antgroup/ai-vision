@@ -90,6 +90,16 @@ def test_conditional_release_does_not_clear_a_later_seal(session):
     session.commit()
 
     assert seal_space(session, "admission-space", "attempt-a")["sealed"] is True
+    stale = seal_space(session, "admission-space", "attempt-b")
+    assert stale["sealed"] is False
+    assert stale["archived_by_other"] is True
+    assert unseal_space(session, "admission-space", "attempt-b") == {
+        "released": False,
+        "sealed": True,
+    }
+    with pytest.raises(Conflict):
+        lock_space_write(session, "admission-space")
+    assert unseal_space(session, "admission-space", "attempt-a")["released"] is True
     assert seal_space(session, "admission-space", "attempt-b")["sealed"] is True
     assert unseal_space(session, "admission-space", "attempt-a") == {
         "released": False,

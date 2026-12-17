@@ -16,6 +16,8 @@ class Migration(migrations.Migration):
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('operation_id', models.CharField(max_length=64, unique=True)),
+                ('status', models.CharField(default='active', max_length=16)),
+                ('lease_until', models.DateTimeField(blank=True, null=True)),
                 ('gmt_create', models.DateTimeField(auto_now_add=True)),
                 ('space', models.ForeignKey(db_constraint=False, on_delete=django.db.models.deletion.CASCADE, related_name='archive_attempts', to='core.space')),
             ],

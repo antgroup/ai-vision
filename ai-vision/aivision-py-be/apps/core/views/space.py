@@ -42,6 +42,8 @@ from apps.core.services.space_archive import (
     diagnosis_archive_work,
     discard_archive_attempt,
     ensure_no_enabled_diagnosis_schedules,
+    has_unresolved_archive_attempts,
+    mark_archive_attempt_failed,
     reconcile_archive_attempts,
     register_archive_attempt,
     release_archive_attempt,
@@ -324,7 +326,7 @@ class SpaceSettingsView(APIView):
             space=ctx.space, gmt_deleted__isnull=True
         ).first()
         reconcile_archive_attempts(ctx.space)
-        unresolved_attempt = ctx.space.archive_attempts.exists()
+        unresolved_attempt = has_unresolved_archive_attempts(ctx.space)
         can_archive = bool(
             settings.AIVISION_SPACE_ARCHIVE_ENABLED
             and ctx.space.type == 2
@@ -480,6 +482,7 @@ class SpaceArchiveView(APIView):
                     space=ctx.space, status=SpaceInvitation.STATUS_PENDING
                 ).exists():
                     raise SpaceArchiveBlocked("SPACE_PENDING_INVITATIONS")
+                reconcile_archive_attempts(ctx.space, exclude=operation_id)
                 seal_attempted = True
                 seal_diagnosis_archive_work(ctx.space, operation_id)
                 sealed = True
@@ -488,6 +491,7 @@ class SpaceArchiveView(APIView):
         except SpaceArchiveBlocked as exc:
             if seal_attempted:
                 if sealed or exc.error_key != "SPACE_WRITE_IN_PROGRESS":
+                    mark_archive_attempt_failed(operation_id)
                     release_archive_attempt(ctx.space, operation_id)
                 else:
                     discard_archive_attempt(operation_id)
@@ -496,6 +500,7 @@ class SpaceArchiveView(APIView):
             return _error(exc.error_key, status=exc.status, data=exc.details)
         except Exception:
             if seal_attempted:
+                mark_archive_attempt_failed(operation_id)
                 release_archive_attempt(ctx.space, operation_id)
             else:
                 discard_archive_attempt(operation_id)

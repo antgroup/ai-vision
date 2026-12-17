@@ -65,6 +65,8 @@ class SpaceArchiveAttempt(models.Model):
         db_constraint=False,
     )
     operation_id = models.CharField(max_length=64, unique=True)
+    status = models.CharField(max_length=16, default="active")
+    lease_until = models.DateTimeField(null=True, blank=True)
     gmt_create = models.DateTimeField(auto_now_add=True)
 
     class Meta:

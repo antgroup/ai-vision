@@ -192,6 +192,16 @@ def seal_space(session, space_uuid: str, operation_id: str | None = None) -> dic
         or summary["running"]
     ):
         return {"sealed": False, **summary}
+    if row.archived:
+        if row.seal_id == operation_id:
+            return {
+                "sealed": True,
+                "active_schedules": 0,
+                "queued": 0,
+                "running": 0,
+                "agents": [],
+            }
+        return {"sealed": False, "archived_by_other": True, **summary}
     row.archived = True
     row.seal_id = operation_id
     session.commit()

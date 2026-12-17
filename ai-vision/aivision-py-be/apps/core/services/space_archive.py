@@ -6,17 +6,20 @@ that describe it stay; restore and permanent deletion are out of scope here.
 """
 
 import logging
+from datetime import timedelta
 from uuid import uuid4
 
 import requests
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.core.models import (
     Agent,
     AgentInstallation,
     DataSource,
+    Space,
     SpaceArchiveAttempt,
     SpaceKey,
     SpaceObservationCredential,
@@ -167,15 +170,43 @@ def seal_diagnosis_archive_work(space, operation_id: str) -> None:
 
 def register_archive_attempt(space) -> str:
     operation_id = uuid4().hex
-    SpaceArchiveAttempt.objects.create(space=space, operation_id=operation_id)
+    SpaceArchiveAttempt.objects.create(
+        space=space,
+        operation_id=operation_id,
+        status="active",
+        lease_until=timezone.now() + timedelta(minutes=5),
+    )
     return operation_id
+
+
+def mark_archive_attempt_failed(operation_id: str) -> None:
+    SpaceArchiveAttempt.objects.filter(operation_id=operation_id).update(
+        status="failed"
+    )
 
 
 def discard_archive_attempt(operation_id: str) -> None:
     SpaceArchiveAttempt.objects.filter(operation_id=operation_id).delete()
 
 
+def has_unresolved_archive_attempts(space) -> bool:
+    return (
+        SpaceArchiveAttempt.objects.filter(space=space)
+        .filter(
+            Q(status="failed")
+            | Q(lease_until__lt=timezone.now())
+            | Q(lease_until__isnull=True)
+        )
+        .exists()
+    )
+
+
 def release_archive_attempt(space, operation_id: str) -> bool:
+    if not Space.objects.filter(
+        pk=space.pk, status=1, gmt_deleted__isnull=True
+    ).exists():
+        discard_archive_attempt(operation_id)
+        return False
     for attempt in range(3):
         try:
             _agentlens_admission(
@@ -189,18 +220,27 @@ def release_archive_attempt(space, operation_id: str) -> bool:
                     space.uuid,
                 )
         else:
-            SpaceArchiveAttempt.objects.filter(operation_id=operation_id).delete()
+            discard_archive_attempt(operation_id)
             return True
     return False
 
 
-def reconcile_archive_attempts(space) -> None:
-    """Release durable failed-attempt seals when AgentLens is reachable again."""
-    for operation_id in list(
-        SpaceArchiveAttempt.objects.filter(space=space).values_list(
-            "operation_id", flat=True
+def reconcile_archive_attempts(space, *, exclude: str | None = None) -> None:
+    """Release failed or abandoned attempt seals when AgentLens is reachable."""
+    if not Space.objects.filter(
+        pk=space.pk, status=1, gmt_deleted__isnull=True
+    ).exists():
+        return
+    attempts = (
+        SpaceArchiveAttempt.objects.filter(space=space)
+        .filter(
+            Q(status="failed")
+            | Q(lease_until__lt=timezone.now())
+            | Q(lease_until__isnull=True)
         )
-    ):
+        .exclude(operation_id=exclude)
+    )
+    for operation_id in list(attempts.values_list("operation_id", flat=True)):
         release_archive_attempt(space, operation_id)
 
 def archive_space(space, *, now=None) -> int:

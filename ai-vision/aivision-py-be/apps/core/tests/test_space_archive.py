@@ -556,6 +556,45 @@ class SpaceArchiveTests(TestCase):
         self.space.refresh_from_db()
         self.assertEqual(self.space.status, 1)
 
+    def test_active_attempt_is_not_released_by_a_settings_read(self):
+        SpaceArchiveAttempt.objects.create(
+            space=self.space,
+            operation_id="active-attempt",
+            status="active",
+            lease_until=timezone.now() + timedelta(minutes=5),
+        )
+        work = {
+            "busy": False,
+            "archived": False,
+            "active_schedules": 0,
+            "queued": 0,
+            "running": 0,
+            "agents": [],
+        }
+        calls = []
+
+        def admission(space, action, method="GET", operation_id=None):
+            calls.append((action, operation_id))
+            if action == "work":
+                return work
+            return {"released": True, "sealed": False}
+
+        with patch(
+            "apps.core.services.space_archive._agentlens_admission",
+            side_effect=admission,
+        ):
+            self.client.force_authenticate(self.owner)
+            response = self.client.get(
+                f"/api/v1/spaces/{self.space.uuid}/settings"
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("unseal", [action for action, _ in calls])
+        self.assertTrue(
+            SpaceArchiveAttempt.objects.filter(
+                operation_id="active-attempt"
+            ).exists()
+        )
+
     def test_schedule_lookup_failure_blocks_archive(self):
         self.schedule_remote.stop()
         from apps.core.services.space_archive import SpaceArchiveBlocked
