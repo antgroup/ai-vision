@@ -235,10 +235,52 @@ def test_metric_definitions_require_object_items():
         metric_definitions({"metrics": ["quality"]})
 
 
-def _run_attribution(trace, **prompts):
-    from unittest.mock import Mock
+def _execute_attribution(mode, trace, spec, judge):
+    from dataclasses import replace
+    from unittest.mock import Mock, patch
 
     from agentlens.diagnoser.base import execute_with_applicability
+    from agentlens.domain.enums import DiagnoserType, ModelConnectionStatus
+    from agentlens.service.execution_snapshot import (
+        build_execution_snapshot,
+        restore_execution_snapshot,
+    )
+    from agentlens.web.routes.diagnoser import llm_trial
+    from agentlens.web.schemas.diagnoser import LlmTrialRequest
+    from tests.unit.diagnoser.test_core_execution_policy import inputs
+
+    if mode == "direct":
+        return execute_with_applicability(LlmCustomExecutor(spec, judge=judge), trace)
+
+    row, job, dataset, connection = inputs()
+    connection.status = ModelConnectionStatus.AVAILABLE
+    spec = {**spec, "model_connection_uuid": connection.uuid}
+    if mode == "trial":
+        request = LlmTrialRequest(
+            space_uuid=job.space_uuid,
+            spec=spec,
+            test_input={
+                "runtime_type": trace.runtime_type,
+                "trace_id": trace.trace_id,
+                "spans": trace.spans,
+            },
+        )
+        models = Mock()
+        models.get_in_space.return_value = connection
+        with patch("agentlens.diagnoser.executors.llm.base.LLMJudge", return_value=judge):
+            return llm_trial(request, models)
+
+    assert mode == "frozen"
+    custom = replace(row, type=DiagnoserType.CUSTOM, version="v1", spec=spec)
+    snapshot = build_execution_snapshot(
+        job, dataset, [custom], model_connections={connection.uuid: connection}
+    )
+    frozen = restore_execution_snapshot(snapshot)[2][0]
+    return execute_with_applicability(LlmCustomExecutor(frozen.spec, judge=judge), trace)
+
+
+def _run_attribution(trace, *, mode="direct", **prompts):
+    from unittest.mock import Mock
 
     spec = {
         "prompt": "Review {{trace_id}}",
@@ -250,7 +292,7 @@ def _run_attribution(trace, **prompts):
     cause = {"name": "quality", "classification": "missing", "classification_reason": "item 1"}
     judge = Mock()
     judge.judge.side_effect = [{"metrics": [metric]}, {"classifications": [cause]}]
-    result = execute_with_applicability(LlmCustomExecutor(spec, judge=judge), trace)
+    result = _execute_attribution(mode, trace, spec, judge)
 
     assert result.verdict is Verdict.BAD
     assert result.metrics[0].reason == "gap"
@@ -344,6 +386,39 @@ def test_attribution_accepts_trace_roots_and_span_paths():
     assert calls[1].kwargs["system_prompt"] == 'other signoz {"batch": 1}'
     assert calls[0].kwargs["system_prompt"] == "Judge trace-1 ABC"
     assert calls[1].args[0].startswith("trace-1 ABC")
+
+
+@pytest.mark.parametrize("mode", ["trial", "frozen"])
+@pytest.mark.parametrize("role", ["user", "system"])
+@pytest.mark.parametrize(
+    "path,answer,expected",
+    [
+        ("spans[*].answer", [None, "  "], None),
+        ("spans.answer", [None, "\t"], None),
+        ("spans[*].answer", [], None),
+        ("spans[0].answer", [], "[]"),
+        ("spans[*].answer", [None, 0], "[\n  null,\n  0\n]"),
+        ("spans[*].answer", [None, False], "[\n  null,\n  false\n]"),
+        ("spans[0].answer", 0, "0"),
+        ("spans[0].answer", False, "false"),
+        ("spans[*].answer", ["first", "second"], "first\nsecond"),
+    ],
+)
+def test_span_attribution_in_trial_and_frozen_execution(mode, role, path, answer, expected):
+    trace = Trace("sample", "codex", [{"name": "node", "answer": answer}])
+    prompts = {"classification_user_prompt": "Classify {{trace_id}}"}
+    prompts[f"classification_{role}_prompt"] = "Read {{" + path + "}}!"
+    calls, outcome = _run_attribution(trace, mode=mode, **prompts)
+
+    if expected is None:
+        assert len(calls) == 1
+        assert outcome["status"] == "invalid_input"
+        assert outcome["classification"] == "unknown"
+    else:
+        assert len(calls) == 2
+        prompt = calls[1].args[0] if role == "user" else calls[1].kwargs["system_prompt"]
+        assert prompt.startswith(f"Read {expected}!")
+        assert outcome["status"] == "succeeded"
 
 
 def test_placeholder_padding_is_ignored_in_both_stages():

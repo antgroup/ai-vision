@@ -23,7 +23,10 @@ from agentlens.service.datasource.projection import Projection
 from agentlens.service.datasource.projection.expressions import (
     FanOutResult,
     iter_template_expressions,
+    preprocess,
+    query,
     replace_template_expressions,
+    serialize,
 )
 from agentlens.service.datasource.trace import Trace
 from agentlens.service.datasource.variables import (
@@ -75,6 +78,24 @@ def _has_attribution_input(value: Any) -> bool:
     if isinstance(value, str):
         return bool(value.strip())
     return value is not None
+
+
+def _resolve_attribution_inputs(trace: Trace, variables: set[str]) -> dict[str, Any]:
+    # The normal Span renderer loses the distinction between no matches and a literal [].
+    span_paths = {name for name in variables if name.startswith(("spans[", "spans."))}
+    inputs = _resolve_llm_inputs(trace, variables - span_paths)
+    if span_paths:
+        data = preprocess({"spans": trace.spans})
+        inputs.update({path: query(path, data) for path in span_paths})
+    for name in variables:
+        if is_unsupported_trace_subpath(name):
+            raise ValueError("Attribution requires a supported Trace path")
+        if not _has_attribution_input(inputs.get(name)):
+            raise ValueError("Attribution requires unavailable Trace inputs")
+    for path in span_paths:
+        value = inputs[path]
+        inputs[path] = "[]" if value == [] else serialize(value)
+    return inputs
 
 
 def _valid_attribution_text(value: Any) -> bool:
@@ -276,12 +297,7 @@ class LlmMetricExecutor(Executor):
             system = self.spec.get("classification_system_prompt") or ""
             user = self.spec["classification_user_prompt"]
             variables = _extract_var_names(system) | _extract_var_names(user)
-            inputs = _resolve_llm_inputs(trace, variables)
-            for variable in variables:
-                if is_unsupported_trace_subpath(variable):
-                    raise ValueError("Attribution requires a supported Trace path")
-                if not _has_attribution_input(inputs.get(variable)):
-                    raise ValueError("Attribution requires unavailable Trace inputs")
+            inputs = _resolve_attribution_inputs(trace, variables)
             findings = [
                 {"name": item.name, "reason": item.reason, "evidence": item.evidence}
                 for item in bad
