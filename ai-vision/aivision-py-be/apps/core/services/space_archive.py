@@ -7,6 +7,8 @@ that describe it stay; restore and permanent deletion are out of scope here.
 
 import logging
 
+import requests
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -35,104 +37,132 @@ class SpaceArchiveBlocked(Exception):
         super().__init__(error_key)
 
 
-def diagnosis_archive_work(space) -> dict:
-    """Return active schedule and queued/running diagnosis counts per Agent.
+def _agentlens_admission(space, action: str, method: str = "GET") -> dict:
+    url = (
+        settings.AGENTLENS_BASE_URL.rstrip("/")
+        + f"/api/v1/space-admission/{space.uuid}/{action}"
+    )
+    try:
+        response = requests.request(
+            method,
+            url,
+            headers={"x-antmonitor-token": settings.AGENTLENS_TOKEN},
+            timeout=15,
+        )
+        payload = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        raise SpaceArchiveBlocked(
+            "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED", status=503
+        ) from exc
+    if response.status_code == 409:
+        raise SpaceArchiveBlocked("SPACE_WRITE_IN_PROGRESS", status=409)
+    if not response.ok or not isinstance(payload, dict):
+        raise SpaceArchiveBlocked(
+            "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED", status=503
+        )
+    return payload
 
-    Raises ``SpaceArchiveBlocked`` with the retryable check-failure key when
-    AgentLens cannot be read or returns an incomplete listing.
-    """
-    from apps.core.services.diagnosis_quick_run import QuickRunError, remote
 
-    def call(path, params):
-        try:
-            return remote("GET", path, params=params)
-        except QuickRunError as exc:
+def _admission_work(payload: dict, space) -> dict:
+    counts = {
+        "active_schedules": payload.get("active_schedules"),
+        "queued": payload.get("queued"),
+        "running": payload.get("running"),
+    }
+    items = payload.get("agents")
+    if (
+        not isinstance(items, list)
+        or any(
+            not isinstance(value, int) or value < 0 for value in counts.values()
+        )
+    ):
+        raise SpaceArchiveBlocked(
+            "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED", status=503
+        )
+    names = dict(
+        Agent.objects.filter(space=space).values_list("uuid", "name")
+    )
+    agents = []
+    for item in items:
+        if not isinstance(item, dict):
             raise SpaceArchiveBlocked(
                 "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED", status=503
-            ) from exc
-
-    def task_total(job_uuid, status):
-        payload = call(
-            "tasks",
-            {"job_uuid": job_uuid, "status": status, "limit": 1},
-        )
+            )
+        agent_uuid = item.get("agent_uuid")
+        values = {
+            key: item.get(key)
+            for key in ("active_schedules", "queued", "running")
+        }
         if (
-            not isinstance(payload, dict)
-            or not isinstance(payload.get("items"), list)
-            or not isinstance(payload.get("total"), int)
-            or payload["total"] < 0
+            not isinstance(agent_uuid, str)
+            or any(
+                not isinstance(value, int) or value < 0
+                for value in values.values()
+            )
         ):
             raise SpaceArchiveBlocked(
                 "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED", status=503
             )
-        return payload["total"]
-
-    agents = []
-    total_schedules = 0
-    total_queued = 0
-    total_running = 0
-    for agent in Agent.objects.filter(space=space).order_by("uuid"):
-        payload = call(
-            "jobs",
-            {"space_uuid": space.uuid, "agent_uuid": agent.uuid},
+        agents.append(
+            {
+                "agent_uuid": agent_uuid,
+                "agent_name": names.get(agent_uuid, agent_uuid),
+                **values,
+            }
         )
-        jobs = payload.get("items") if isinstance(payload, dict) else None
-        if not isinstance(jobs, list):
-            raise SpaceArchiveBlocked(
-                "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED", status=503
-            )
-        schedules = 0
-        queued = 0
-        running = 0
-        for job in jobs:
-            if (
-                not isinstance(job, dict)
-                or not isinstance(job.get("uuid"), str)
-                or not job["uuid"]
-                or not isinstance(job.get("status"), str)
-                or not isinstance(job.get("trigger_type"), str)
-            ):
-                raise SpaceArchiveBlocked(
-                    "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED", status=503
-                )
-            if (
-                job["status"] == "enabled"
-                and job["trigger_type"] == "schedule"
-            ):
-                schedules += 1
-            queued += task_total(job["uuid"], "pending")
-            queued += task_total(job["uuid"], "dispatched")
-            running += task_total(job["uuid"], "running")
-        if schedules or queued or running:
-            agents.append(
-                {
-                    "agent_uuid": str(agent.uuid),
-                    "agent_name": agent.name,
-                    "active_schedules": schedules,
-                    "queued": queued,
-                    "running": running,
-                }
-            )
-            total_schedules += schedules
-            total_queued += queued
-            total_running += running
     return {
-        "active_schedules": total_schedules,
-        "queued": total_queued,
-        "running": total_running,
+        **counts,
         "agents": agents,
     }
+
+
+def diagnosis_archive_work(space) -> dict:
+    """Read active schedules and live tasks from one AgentLens snapshot."""
+    payload = _agentlens_admission(space, "work")
+    work = _admission_work(payload, space)
+    work["write_in_progress"] = bool(payload.get("busy"))
+    return work
 
 
 def ensure_no_enabled_diagnosis_schedules(space) -> None:
     """Refuse archive while scheduled or outstanding diagnosis work remains."""
     work = diagnosis_archive_work(space)
+    if work["write_in_progress"]:
+        raise SpaceArchiveBlocked("SPACE_WRITE_IN_PROGRESS", details=work)
     if work["active_schedules"]:
         raise SpaceArchiveBlocked(
             "SPACE_ACTIVE_DIAGNOSIS_SCHEDULES", details=work
         )
     if work["queued"] or work["running"]:
         raise SpaceArchiveBlocked("SPACE_OUTSTANDING_DIAGNOSES", details=work)
+
+
+def seal_diagnosis_archive_work(space) -> None:
+    """Atomically seal AgentLens work admission for this Space."""
+    payload = _agentlens_admission(space, "seal", method="POST")
+    if payload.get("sealed") is True:
+        return
+    if payload.get("sealed") is not False:
+        raise SpaceArchiveBlocked(
+            "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED", status=503
+        )
+    work = _admission_work(payload, space)
+    if work["active_schedules"]:
+        raise SpaceArchiveBlocked(
+            "SPACE_ACTIVE_DIAGNOSIS_SCHEDULES", details=work
+        )
+    if work["queued"] or work["running"]:
+        raise SpaceArchiveBlocked("SPACE_OUTSTANDING_DIAGNOSES", details=work)
+    raise SpaceArchiveBlocked(
+        "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED", status=503
+    )
+
+
+def unseal_diagnosis_archive_work(space) -> None:
+    try:
+        _agentlens_admission(space, "unseal", method="POST")
+    except SpaceArchiveBlocked:
+        logger.exception("Failed to release AgentLens admission seal for %s", space.uuid)
 
 def archive_space(space, *, now=None) -> int:
     """Archive the Space and revoke its credentials.

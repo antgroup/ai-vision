@@ -2556,10 +2556,13 @@
         "SPACE_ARCHIVE_LIVE_DATASOURCE": "另一个活跃空间正在把该空间的 Langfuse READ Key 用作 Agent 类型数据源。请先更新或移除该依赖，再归档。",
         "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED": "无法检查诊断调度。请在 AgentLens 可用后重试。",
         "SPACE_ARCHIVE_DISABLED": "当前部署未启用空间归档。",
-        "SPACE_OUTSTANDING_DIAGNOSES": "请先等待排队或运行中的诊断完成，或将其取消，再归档该空间。"
+        "SPACE_OUTSTANDING_DIAGNOSES": "请先等待排队或运行中的诊断完成，或将其取消，再归档该空间。",
+        "SPACE_WRITE_IN_PROGRESS": "该空间仍有诊断请求正在处理，请稍后重试。"
       },
       "archiveAgentWork": "{{name}}：{{schedules}} 个启用的定时任务，{{queued}} 个排队中和 {{running}} 个运行中的诊断。",
-      "archiveStatusUnavailable": "无法检查诊断调度。请在 AgentLens 可用后重试。"
+      "archiveStatusUnavailable": "无法检查诊断调度。请在 AgentLens 可用后重试。",
+      "archiveWorkInProgress": "仍有诊断请求正在处理。请等待结果后重试。",
+      "archiveRecheck": "重新检查"
     },
     "keys": {
       "title": "API 密钥",

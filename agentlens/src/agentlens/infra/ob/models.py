@@ -3,6 +3,7 @@ from datetime import datetime
 from sqlalchemy import (
     JSON,
     BigInteger,
+    Boolean,
     DateTime,
     Index,
     Integer,
@@ -224,3 +225,9 @@ class TraceDeletionActivityModel(Base):
     manifest_digest: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     affected_task_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
     __table_args__ = (Index("idx_trace_deletion_activity", "space_uuid", "phase", "agent_uuid"),)
+
+
+class SpaceAdmissionModel(Base):
+    __tablename__ = "agentlens_space_admission"
+    space_uuid: Mapped[str] = mapped_column(String(64), primary_key=True)
+    archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

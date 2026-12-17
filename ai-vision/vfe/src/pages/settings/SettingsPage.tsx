@@ -53,6 +53,7 @@ interface ArchiveAgentWork {
 interface ArchiveStatus {
   ready: boolean
   check_failed: boolean
+  write_in_progress: boolean
   active_schedules: number
   queued: number
   running: number
@@ -144,9 +145,12 @@ function ArchiveSpaceCard({
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const { refreshSpaces } = useSpace()
   const [archiving, setArchiving] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const refreshArchiveStatus = () =>
+    queryClient.invalidateQueries({ queryKey: ["settings", spaceId] })
 
   const executeArchive = async () => {
     setArchiving(true)
@@ -171,6 +175,7 @@ function ArchiveSpaceCard({
           "SPACE_PENDING_INVITATIONS",
           "SPACE_ACTIVE_DIAGNOSIS_SCHEDULES",
           "SPACE_OUTSTANDING_DIAGNOSES",
+          "SPACE_WRITE_IN_PROGRESS",
           "SPACE_ARCHIVE_LIVE_DATASOURCE",
           "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED",
           "SPACE_ARCHIVE_DISABLED",
@@ -180,6 +185,10 @@ function ArchiveSpaceCard({
           ? t(`spaceSettings.page.archiveErrors.${blocker}`)
           : msg || t("spaceSettings.page.networkError")
       )
+      if (blockerKnown && blocker !== "SPACE_ARCHIVE_DISABLED") {
+        setConfirmOpen(false)
+        void refreshArchiveStatus()
+      }
     } finally {
       setArchiving(false)
     }
@@ -200,6 +209,11 @@ function ArchiveSpaceCard({
               {t("spaceSettings.page.archiveStatusUnavailable")}
             </p>
           )}
+          {archiveStatus?.write_in_progress && (
+            <p className="mt-2 text-sm text-destructive">
+              {t("spaceSettings.page.archiveWorkInProgress")}
+            </p>
+          )}
           {archiveStatus?.agents?.map((agent) => (
             <p key={agent.agent_uuid} className="mt-2 text-sm text-destructive">
               {t("spaceSettings.page.archiveAgentWork", {
@@ -211,18 +225,31 @@ function ArchiveSpaceCard({
             </p>
           ))}
         </div>
-        <Button
-          variant="outline"
-          className="text-destructive"
-          onClick={() => setConfirmOpen(true)}
-          disabled={
-            archiving ||
-            archiveStatus?.check_failed ||
-            (archiveStatus?.agents?.length ?? 0) > 0
-          }
-        >
-          {t("spaceSettings.page.archiveAction")}
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          {archiveStatus &&
+            (!archiveStatus.ready || archiveStatus.check_failed) && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => void refreshArchiveStatus()}
+              >
+                {t("spaceSettings.page.archiveRecheck")}
+              </Button>
+            )}
+          <Button
+            variant="outline"
+            className="text-destructive"
+            onClick={() => setConfirmOpen(true)}
+            disabled={
+              archiving ||
+              archiveStatus?.check_failed ||
+              archiveStatus?.write_in_progress ||
+              (archiveStatus?.agents?.length ?? 0) > 0
+            }
+          >
+            {t("spaceSettings.page.archiveAction")}
+          </Button>
+        </div>
       </CardContent>
       <ArchiveConfirmDialog
         open={confirmOpen}

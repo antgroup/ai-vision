@@ -19,7 +19,6 @@ from apps.core.models import (
     SpaceObservationProject,
     SpaceOperationLog,
 )
-from apps.core.services.diagnosis_quick_run import QuickRunError
 from apps.core.services.invitation_service import create_invitations
 from apps.core.tests.helpers import create_local_user, create_test_agent
 
@@ -69,16 +68,31 @@ class SpaceArchiveTests(TestCase):
         self.url = f"/api/v1/spaces/{self.space.uuid}/archive"
         self.gate_url = "/api/internal/ingest/space-state"
         self.schedule_remote = patch(
-            "apps.core.services.diagnosis_quick_run.remote",
+            "apps.core.services.space_archive._agentlens_admission",
             side_effect=self._agentlens,
         )
         self.schedule_remote.start()
         self.addCleanup(self.schedule_remote.stop)
 
-    def _agentlens(self, method, path, **kwargs):
-        if path == "tasks":
-            return {"items": [], "total": 0}
-        return {"items": []}
+    def _agentlens(self, space, action, method="GET"):
+        if action == "work":
+            return {
+                "busy": False,
+                "archived": False,
+                "active_schedules": 0,
+                "queued": 0,
+                "running": 0,
+                "agents": [],
+            }
+        if action == "seal":
+            return {
+                "sealed": True,
+                "active_schedules": 0,
+                "queued": 0,
+                "running": 0,
+                "agents": [],
+            }
+        return {}
 
     def gate(self, credential, space_uuid, agent_uuid):
         return self.client.post(
@@ -346,22 +360,24 @@ class SpaceArchiveTests(TestCase):
 
     def test_enabled_scheduled_diagnosis_blocks_archive(self):
         self.schedule_remote.stop()
-        def remote(method, path, **kwargs):
-            if path == "jobs":
-                return {
-                    "items": [
-                        {
-                            "uuid": "job-a",
-                            "status": "enabled",
-                            "trigger_type": "schedule",
-                        }
-                    ]
+        work = {
+            "busy": False,
+            "archived": False,
+            "active_schedules": 1,
+            "queued": 0,
+            "running": 0,
+            "agents": [
+                {
+                    "agent_uuid": str(self.agent.uuid),
+                    "active_schedules": 1,
+                    "queued": 0,
+                    "running": 0,
                 }
-            return {"items": [], "total": 0}
-
+            ],
+        }
         with patch(
-            "apps.core.services.diagnosis_quick_run.remote",
-            side_effect=remote,
+            "apps.core.services.space_archive._agentlens_admission",
+            return_value=work,
         ):
             self.client.force_authenticate(self.owner)
             response = self.client.post(self.url, {}, format="json")
@@ -374,26 +390,25 @@ class SpaceArchiveTests(TestCase):
         self.schedule_remote.start()
 
     def test_outstanding_diagnoses_block_archive_and_are_reported(self):
-        def remote(method, path, **kwargs):
-            if path == "jobs":
-                return {
-                    "items": [
-                        {
-                            "uuid": "job-a",
-                            "status": "disabled",
-                            "trigger_type": "manual",
-                        }
-                    ]
+        work = {
+            "busy": False,
+            "archived": False,
+            "active_schedules": 0,
+            "queued": 2,
+            "running": 0,
+            "agents": [
+                {
+                    "agent_uuid": str(self.agent.uuid),
+                    "active_schedules": 0,
+                    "queued": 2,
+                    "running": 0,
                 }
-            return {
-                "items": [],
-                "total": 2 if kwargs["params"]["status"] == "pending" else 0,
-            }
-
+            ],
+        }
         self.client.force_authenticate(self.owner)
         with patch(
-            "apps.core.services.diagnosis_quick_run.remote",
-            side_effect=remote,
+            "apps.core.services.space_archive._agentlens_admission",
+            return_value=work,
         ):
             settings_response = self.client.get(
                 f"/api/v1/spaces/{self.space.uuid}/settings"
@@ -412,11 +427,50 @@ class SpaceArchiveTests(TestCase):
         self.space.refresh_from_db()
         self.assertEqual(self.space.status, 1)
 
+    def test_unsettled_agentlens_write_blocks_archive(self):
+        from apps.core.services.space_archive import SpaceArchiveBlocked
+
+        work = {
+            "busy": False,
+            "archived": False,
+            "active_schedules": 0,
+            "queued": 0,
+            "running": 0,
+            "agents": [],
+        }
+        calls = []
+
+        def admission(space, action, method="GET"):
+            calls.append(action)
+            if action == "work":
+                return work
+            if action == "seal":
+                raise SpaceArchiveBlocked("SPACE_WRITE_IN_PROGRESS")
+            return {}
+
+        with patch(
+            "apps.core.services.space_archive._agentlens_admission",
+            side_effect=admission,
+        ):
+            self.client.force_authenticate(self.owner)
+            response = self.client.post(self.url, {}, format="json")
+        self.assertEqual(response.status_code, 409, response.content)
+        self.assertEqual(
+            response.json()["message"], "SPACE_WRITE_IN_PROGRESS"
+        )
+        self.assertIn("seal", calls)
+        self.space.refresh_from_db()
+        self.assertEqual(self.space.status, 1)
+
     def test_schedule_lookup_failure_blocks_archive(self):
         self.schedule_remote.stop()
+        from apps.core.services.space_archive import SpaceArchiveBlocked
+
         with patch(
-            "apps.core.services.diagnosis_quick_run.remote",
-            side_effect=QuickRunError("QUICK_UPSTREAM_UNAVAILABLE", 503, True),
+            "apps.core.services.space_archive._agentlens_admission",
+            side_effect=SpaceArchiveBlocked(
+                "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED", status=503
+            ),
         ):
             self.client.force_authenticate(self.owner)
             response = self.client.post(self.url, {}, format="json")

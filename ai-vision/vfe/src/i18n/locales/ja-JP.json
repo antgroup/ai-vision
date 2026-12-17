@@ -2543,10 +2543,13 @@
         "SPACE_ARCHIVE_LIVE_DATASOURCE": "別の有効なスペースがこのスペースの Langfuse READ キーを Agent タイプのデータソースとして使用しています。先にその依存関係を更新または削除してください。",
         "SPACE_DIAGNOSIS_SCHEDULE_CHECK_FAILED": "診断スケジュールを確認できませんでした。AgentLens が利用可能になってから再試行してください。",
         "SPACE_ARCHIVE_DISABLED": "このデプロイではスペースのアーカイブは無効です。",
-        "SPACE_OUTSTANDING_DIAGNOSES": "このスペースをアーカイブする前に、待機中または実行中の診断を完了させるかキャンセルしてください。"
+        "SPACE_OUTSTANDING_DIAGNOSES": "このスペースをアーカイブする前に、待機中または実行中の診断を完了させるかキャンセルしてください。",
+        "SPACE_WRITE_IN_PROGRESS": "このスペースの診断リクエストがまだ処理中です。少し待ってから再試行してください。"
       },
       "archiveAgentWork": "{{name}}: 有効なスケジュールジョブ {{schedules}} 件、待機中 {{queued}} 件、実行中 {{running}} 件の診断があります。",
-      "archiveStatusUnavailable": "診断スケジュールを確認できませんでした。AgentLens が利用可能になってから再試行してください。"
+      "archiveStatusUnavailable": "診断スケジュールを確認できませんでした。AgentLens が利用可能になってから再試行してください。",
+      "archiveWorkInProgress": "診断リクエストがまだ処理中です。結果を待ってから再試行してください。",
+      "archiveRecheck": "再確認"
     },
     "keys": {
       "title": "API キー",

@@ -29,6 +29,7 @@ from agentlens.service.execution_snapshot import (
     validate_current_managed_definitions,
 )
 from agentlens.service.job_schedule import validate_job_schedule
+from agentlens.service.space_admission import lock_space_write
 from agentlens.utils.uuid_gen import new_job_uuid, new_task_uuid
 from agentlens.web.deps import (
     SettingsDep,
@@ -157,6 +158,7 @@ def create_job(
     payload: JobCreate, table: JobWriterDep, datasets: DatasetsDep, diagnosers: DiagnosersDep
 ) -> JobOut:
     validate_job_schedule(payload.trigger_type, payload.schedule_cron)
+    lock_space_write(table.s, payload.space_uuid)
     _validate_job_bindings(
         payload.space_uuid,
         payload.agent_uuid,
@@ -225,6 +227,10 @@ def update_job(
     datasets: DatasetsDep,
     diagnosers: DiagnosersDep,
 ) -> JobOut:
+    initial = table.get_by_uuid(uuid)
+    if initial is None:
+        raise NotFound(f"job {uuid!r} not found")
+    lock_space_write(table.s, initial.space_uuid)
     current = _lock_editable_job(table, uuid)
     fields = _job_update_fields(current, payload)
     # A status-only enable is also execution authorization, including old saved Jobs.
@@ -285,6 +291,10 @@ def update_job_configuration(
     diagnosers: DiagnosersDep,
 ) -> JobConfigurationOut:
     try:
+        initial = table.get_by_uuid(uuid)
+        if initial is None:
+            raise NotFound(f"job {uuid!r} not found")
+        lock_space_write(table.s, initial.space_uuid)
         current = _lock_editable_job(table, uuid)
         if current.dataset_uuid != payload.dataset_uuid:
             raise Conflict("job dataset binding changed; reload before saving")
@@ -388,6 +398,7 @@ async def trigger_job(
         if active is not None:
             tasks.s.commit()
             return JobTriggerResponse(task_uuid=active.uuid)
+        lock_space_write(tasks.s, j.space_uuid)
         snapshot = snapshot_from_tables(j, datasets, diagnosers, ModelConnectionTable(tasks.s))
         t = Task(
             uuid=new_task_uuid(),

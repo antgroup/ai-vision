@@ -41,6 +41,8 @@ from apps.core.services.space_archive import (
     archive_space,
     diagnosis_archive_work,
     ensure_no_enabled_diagnosis_schedules,
+    seal_diagnosis_archive_work,
+    unseal_diagnosis_archive_work,
 )
 from apps.core.services.space_observation_provisioning import PROVISION_FAILURE_MESSAGE
 
@@ -329,7 +331,8 @@ class SpaceSettingsView(APIView):
                 work = diagnosis_archive_work(ctx.space)
                 archive_status = {
                     "ready": not (
-                        work["active_schedules"]
+                        work["write_in_progress"]
+                        or work["active_schedules"]
                         or work["queued"]
                         or work["running"]
                     ),
@@ -340,6 +343,7 @@ class SpaceSettingsView(APIView):
                 archive_status = {
                     "ready": False,
                     "check_failed": True,
+                    "write_in_progress": False,
                     "active_schedules": 0,
                     "queued": 0,
                     "running": 0,
@@ -448,6 +452,7 @@ class SpaceArchiveView(APIView):
             ensure_no_enabled_diagnosis_schedules(ctx.space)
         except SpaceArchiveBlocked as exc:
             return _error(exc.error_key, status=exc.status, data=exc.details)
+        sealed = False
         try:
             with transaction.atomic():
                 ctx = lock_space_permission(
@@ -463,10 +468,17 @@ class SpaceArchiveView(APIView):
                     space=ctx.space, status=SpaceInvitation.STATUS_PENDING
                 ).exists():
                     return _error("SPACE_PENDING_INVITATIONS", status=409)
-                ensure_no_enabled_diagnosis_schedules(ctx.space)
+                seal_diagnosis_archive_work(ctx.space)
+                sealed = True
                 archive_space(ctx.space)
         except SpaceArchiveBlocked as exc:
+            if sealed:
+                unseal_diagnosis_archive_work(ctx.space)
             return _error(exc.error_key, status=exc.status, data=exc.details)
+        except Exception:
+            if sealed:
+                unseal_diagnosis_archive_work(ctx.space)
+            raise
         # The decorator resolves only active Spaces, and this Space is now
         # archived, so record the audit entry directly.
         log_operation(
