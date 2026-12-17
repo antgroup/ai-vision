@@ -44,19 +44,17 @@ https://github.com/user-attachments/assets/d1976037-ac4b-42ba-aa10-238df307e871
 
 ## 🚀 Quick start
 
-Copy **one** request into **Codex** or **Claude Code**. The repository points your assistant to the [skills it needs](skills/README.md). Replace Codex with [the app you use](https://aivision.mintlify.site/en/integrations/agents).
+When you first ask **Codex** or **Claude Code** for help, include <https://github.com/antgroup/ai-vision> with one request below so it can find the [skills it needs](skills/README.md). Replace Codex with [the app you use](https://aivision.mintlify.site/en/integrations/agents).
 
 **I need to install AI Vision**
 
 ```text
-https://github.com/antgroup/ai-vision
 Install AI Vision All-in-One, check that it works, and give me the URL.
 ```
 
 **I want to connect my first agent**
 
 ```text
-https://github.com/antgroup/ai-vision
 Connect Codex to my AI Vision instance.
 Help me run a read-only task and send me the link to its trace.
 ```
@@ -64,7 +62,6 @@ Help me run a read-only task and send me the link to its trace.
 **I want to know what took so long**
 
 ```text
-https://github.com/antgroup/ai-vision
 Find my latest Codex trace. Which step took the longest, and how long was it?
 ```
 

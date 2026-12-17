@@ -48,19 +48,17 @@ https://github.com/user-attachments/assets/6759491d-092c-467d-bcb9-0171353051d1
 
 ## 🚀 快速上手
 
-**选一段发给 WorkBuddy 或 Qoder**，让它按仓库里的[技能指南](skills/README.md)帮你操作。下面以 Kimi CLI 为例，你可以换成 Codex 等[支持接入的应用](https://aivision.mintlify.site/zh-CN/integrations/agents)。
+首次使用时，把仓库链接 <https://github.com/antgroup/ai-vision> 和下面任意一条请求一起发给 **WorkBuddy** 或 **Qoder**，让它按[技能指南](skills/README.md)操作。示例里的 Kimi CLI 可以换成 Codex 等[支持接入的应用](https://aivision.mintlify.site/zh-CN/integrations/agents)。
 
 **还没安装**
 
 ```text
-https://github.com/antgroup/ai-vision
 帮我安装 AI Vision 个人版，确认能正常访问后把地址发给我。
 ```
 
 **第一次接入智能体**
 
 ```text
-https://github.com/antgroup/ai-vision
 帮我把 Kimi CLI 接入已有的 AI Vision。
 带我跑一次只读任务，发给我第一条 Trace 的链接。
 ```
@@ -68,7 +66,6 @@ https://github.com/antgroup/ai-vision
 **已经接入，想知道慢在哪**
 
 ```text
-https://github.com/antgroup/ai-vision
 帮我查一下 Kimi CLI 最近一条 Trace，哪一步最慢？用了多久？
 ```
 

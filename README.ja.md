@@ -44,19 +44,17 @@ https://github.com/user-attachments/assets/d1ceb5ea-fc3b-4ed9-98df-8270cc219db4
 
 ## 🚀 クイックスタート
 
-やりたいことを一つ選び、**Claude Code** や **OpenCode** に貼り付けてください。アシスタントがリポジトリから[必要なスキル](skills/README.md)を探します。例文の Claude Code は[お使いの対応アプリ](https://aivision.mintlify.site/ja/integrations/agents)に置き換えられます。
+初回は、次の依頼文を一つ選び、<https://github.com/antgroup/ai-vision> と一緒に **Claude Code** や **OpenCode** に送ってください。アシスタントが[必要なスキル](skills/README.md)を探します。例文の Claude Code は[お使いの対応アプリ](https://aivision.mintlify.site/ja/integrations/agents)に置き換えられます。
 
 **これからインストールする**
 
 ```text
-https://github.com/antgroup/ai-vision
 AI Vision の個人版をインストールし、動作確認後に URL を教えてください。
 ```
 
 **初めてエージェントを接続する**
 
 ```text
-https://github.com/antgroup/ai-vision
 利用中の AI Vision に Claude Code を接続してください。
 読み取り専用のタスクを試し、最初のトレースのリンクを教えてください。
 ```
@@ -64,7 +62,6 @@ https://github.com/antgroup/ai-vision
 **時間がかかった処理を調べる**
 
 ```text
-https://github.com/antgroup/ai-vision
 Claude Code の直近のトレースを調べて、
 一番時間がかかった処理とその所要時間を教えてください。
 ```
